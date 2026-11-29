@@ -430,6 +430,11 @@ repository's harmless fixture:
 sudo bash sandbox/verify-linux-sandbox.sh
 ```
 
+A sample that is still running when the 120-second guest window ends (exit
+124 or 137) is a complete detonation: bots never exit on their own. The
+report marks it `sample_window_reached: true` and adds it to the risk score,
+but `run_status` stays `completed` (#4041).
+
 If a report says `host-timeout` or `guest-no-result`, the payload was not
 successfully analyzed. Empty evidence in that report is an infrastructure
 failure, not proof that the payload was inactive. The runner records the guest

@@ -1216,7 +1216,9 @@ impl Notifier {
                     "sandbox high-risk behavior: sha256={sha} score={} level={}",
                     source["risk_score"], source["risk_level"].as_str().unwrap_or("")
                 );
-                self.observe(&format!("sandbox:risk:{job}"), message, &format!("/sandbox/{job}"), mark_only)
+                // The dashboard's run page lives on the payload (#4041).
+                let link = if sha.is_empty() { format!("/sandbox/{job}") } else { format!("/payloads/{sha}/sandbox") };
+                self.observe(&format!("sandbox:risk:{job}"), message, &link, mark_only)
                     .await;
             }
         }

@@ -36,9 +36,31 @@ async fn one_doc(
     index: &str,
     query: Value,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    one_doc_body(state, index, json!({"size": 1, "query": query})).await
+}
+
+/// The newest matching doc, for a key that several runs can share.
+async fn newest_doc(
+    state: &AppState,
+    index: &str,
+    query: Value,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    one_doc_body(
+        state,
+        index,
+        json!({"size": 1, "query": query, "sort": [{"@timestamp": {"order": "desc", "unmapped_type": "date"}}]}),
+    )
+    .await
+}
+
+async fn one_doc_body(
+    state: &AppState,
+    index: &str,
+    body: Value,
+) -> Result<Json<Value>, (StatusCode, String)> {
     let result = state
         .es
-        .search_index(&[index], json!({"size": 1, "query": query}))
+        .search_index(&[index], body)
         .await
         .map_err(bad_gateway)?;
     result["hits"]["hits"]
@@ -57,7 +79,7 @@ async fn one_doc(
     path = "/api/v1/sandbox/{job}",
     summary = "One sandbox run.",
     params(
-        ("job" = inline(String), Path, description = "Sandbox job id."),
+        ("job" = inline(String), Path, description = "Sandbox job id, or a payload SHA-256 for that sample's newest run."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -70,6 +92,21 @@ pub async fn sandbox_run(
     State(state): State<AppState>,
     Path(job): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    // #4041: the payload page's Sandbox tab asks by the payload's SHA-256,
+    // and job ids (`linux-<stamp>-<sha12>`) are never 64 hex characters, so
+    // the two keys cannot collide. A sample can have several runs; the
+    // newest one answers.
+    if let Some(sha) = sandbox_sha_key(&job) {
+        return newest_doc(
+            &state,
+            "sandbox-analysis-v1",
+            json!({"bool": {"should": [
+                {"term": {"file.hash.sha256": &sha}},
+                {"term": {"sandbox.sha256": &sha}}
+            ], "minimum_should_match": 1}}),
+        )
+        .await;
+    }
     one_doc(
         &state,
         "sandbox-analysis-v1",
@@ -79,6 +116,11 @@ pub async fn sandbox_run(
         ], "minimum_should_match": 1}}),
     )
     .await
+}
+
+/// A 64-character hex path segment is a payload SHA-256, not a job id.
+fn sandbox_sha_key(key: &str) -> Option<String> {
+    (key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())).then(|| key.to_ascii_lowercase())
 }
 
 #[utoipa::path(
@@ -906,4 +948,21 @@ pub async fn ml_anomaly_disposition(
         "status": body.status,
         "disposed_at": chrono::Utc::now().to_rfc3339(),
     })))
+}
+
+#[cfg(test)]
+mod sandbox_key_tests {
+    use super::sandbox_sha_key;
+
+    #[test]
+    fn a_payload_sha256_is_a_hash_key() {
+        let sha = "12013662C71DA69DE977C04CD7021F13A70CF7BED4CA6C82ACBC100464D4B0EF";
+        assert_eq!(sandbox_sha_key(sha).as_deref(), Some(sha.to_ascii_lowercase().as_str()));
+    }
+
+    #[test]
+    fn a_job_id_is_not_a_hash_key() {
+        assert_eq!(sandbox_sha_key("linux-20261129T091556Z-12013662c71d"), None);
+        assert_eq!(sandbox_sha_key("d41d8cd98f00b204e9800998ecf8427e"), None);
+    }
 }

@@ -634,7 +634,10 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                 if let Some(result) = found {
                     child.updated_at = now_str.clone();
                     child.cancelable = false;
-                    child.result_url = format!("/sandbox/{}", result["job"].as_str().unwrap_or(""));
+                    // #4041: the dashboard shows a run on the payload's Sandbox
+                    // tab; its /sandbox/{x} route expects a payload hash, so a
+                    // job id there opened "no captured payload".
+                    child.result_url = format!("/payloads/{}/sandbox", run.payload_sha256);
                     let incomplete = result["incomplete"].as_bool().unwrap_or(false);
                     if incomplete || result["run_status"].as_str() == Some("failed") {
                         child.state = "failed".into();
