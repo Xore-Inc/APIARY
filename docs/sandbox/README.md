@@ -86,8 +86,8 @@ not part of the shared lock at all — either can run fully concurrently with
 any of the other three.
 
 **`windows-ghosts` is the one route that deliberately does not air-gap the
-guest.** Every other route's guest reaches only a fake internet (INetSim,
-or nothing at all in the fully isolated Linux/Windows default) — a sample's
+guest.** Every other route's guest reaches only a fake internet (INetSim
+on the Linux and Windows bridges, FakeNet-NG inside the Windows guest) — a sample's
 C2 checkins and second-stage downloads go nowhere real. `windows-ghosts`'s
 `virbr-ghosts` network firewalls off only LAN/RFC1918 ranges and leaves the
 real internet reachable, specifically so a GHOSTS-driven persona's
@@ -106,7 +106,10 @@ Windows realism, but host secrets must never be enrolled into the guest.
 
 `network.xml` defines a layer-2-only libvirt bridge with no `<forward>`, DHCP,
 NAT, or physical uplink. The default `SANDBOX_NETWORK_MODE=isolated` therefore
-cannot reach the host, LAN, WireGuard, Docker bridges, or Internet. Optional
+cannot reach the host, LAN, WireGuard, Docker bridges, or Internet. The host
+enforces that on its own as well (`linux-isolation.nft`, #4041), and INetSim
+answers the guest's DNS and HTTP/S at `198.18.0.1`; see
+[Linux sandbox: install, isolation, re-verification](#linux-sandbox-install-isolation-re-verification-4041). Optional
 controlled forensic egress adds only a DNS endpoint and an allowlisted
 HTTP/HTTPS proxy at `198.18.0.1`; an early nftables chain rejects every other
 host or forwarded packet. It never enables IP forwarding or libvirt NAT.
@@ -179,7 +182,9 @@ the nftables chain accepts only DNS and the allowlisted proxy, nothing else.
    and causes guest APT to report that `/var/cache/apt/archives` is full.
 3. Validate that a test guest cannot reach the host's LAN, WireGuard addresses,
    Docker bridges, DNS resolvers, or Internet. Capture these tests as release
-   gates before permitting malware execution.
+   gates before permitting malware execution:
+   `sudo bash ./verify-linux-isolation.sh --guest --evidence <dir>` (#4041,
+   described in the next section).
 4. Start a job with `sudo bash ./run-linux-sample.sh
    --i-understand-this-executes-untrusted-code /absolute/path/to/sample`. The
    runner injects one sample offline, boots with fixed CPU/RAM/time limits, and
@@ -236,6 +241,136 @@ egress, runs both smoke tests, and re-enables the queue only after success:
 sudo bash /opt/stacks/apiary/sandbox/install-windows-forensics.sh
 ```
 
+## Linux sandbox: install, isolation, re-verification (#4041)
+
+This is the current, measured state of the `linux-sandbox` route on the
+homeserver. Everything here runs as root on the host from a checkout of this
+repository.
+
+### How one detonation runs
+
+| Aspect | What the runner does |
+|---|---|
+| Boundary | A transient KVM domain (`virt-install --transient`), never a container. Fresh qcow2 overlay on the read-only Ubuntu 24.04 base, destroyed with the domain after extraction. |
+| Sample delivery | `virt-customize` copies the sample into the powered-off overlay. Results come back with `virt-copy-out` after power-off. No guest agent, no shared folder, no SSH. |
+| Guest hardware | 2 vCPU (`host-model`, VMX removed), 3 GiB (`SANDBOX_VM_MEMORY_MB`), one SATA disk, one virtio NIC with a fixed per-job MAC and the `honeypot-sandbox-strict` nwfilter (no MAC spoofing, no non-IP L2). No graphics, video, sound, USB or host devices. |
+| Sample process | uid 1500, `setpriv --no-new-privs`, under `strace -ff`, `timeout 120s` (TERM, then KILL 10 s later). The guest kernel is the only one the sample can attack. |
+| Host confinement | QEMU runs as `qemu` under SELinux sVirt (host is `Enforcing`); the libguestfs appliance that injects and extracts also uses the libvirt backend, so it is confined the same way. |
+| Time limit | 240 s host deadline, then `virsh destroy`. The worker unit has `TimeoutStartSec=20min`. |
+| Evidence | Host-side `tcpdump` on `virbr-hpsbx` filtered to the job's MAC (`network.pcap`), guest-side capture, strace per process, process/socket/file snapshots, INetSim's `service.log`. Raw results stay root-only in `results/`; a bounded JSON report goes to `export/`. |
+
+### Network
+
+```
+guest 198.18.0.2/24, default via 198.18.0.1, resolver 198.18.0.1
+   |  virbr-hpsbx (libvirt "honeypot-sandbox": no <forward>, no <ip>, no DHCP)
+   +-- sbx-linux-inetsim 198.18.0.1  (macvlan, internal: true, per job)
+   x   host: no address on the bridge, and linux-isolation.nft drops
+       input, forward and ARP from virbr-hpsbx at priority -300
+```
+
+- **INetSim** (`linux-inetsim.compose.yml`, image `honeypot-sandbox-inetsim:local`
+  from `sandbox/windows/gateway/inetsim`) is started by `run-linux-sample.sh`
+  right before the guest boots and removed with its network right after. Its
+  macvlan is `internal: true`, so it has no route anywhere, and a macvlan
+  cannot talk to its parent's host stack. All capabilities are dropped except
+  `NET_BIND_SERVICE`/`SETUID`/`SETGID`. Its logs land in the job's result
+  directory; `service.log` is exported as `artifacts.inetsim_service_log`.
+- **Host egress-deny** (`linux-isolation.nft`, loaded by
+  `honeypot-sandbox-isolation.service` at boot and by `install-worker.sh`):
+  `inet` input and forward, and `arp` input, drop everything on
+  `virbr-hpsbx`. Without it the bridge sits in firewalld's `libvirt` zone,
+  which accepts ssh/dns/dhcp/icmp to the host; what kept a rooted guest out
+  until now was only strict `rp_filter` on the bridge. The two `return` rules
+  for `198.18.0.1:53/3128` only matter in controlled forensic-egress mode.
+- **Fail closed:** `run-linux-sample.sh` runs `linux-isolation.sh verify`
+  before every isolated-mode job and refuses to boot the guest if the tables
+  are missing, the network gained a `<forward>` or `<ip>`, or the bridge has
+  a host address.
+- `SANDBOX_FAKE_INTERNET=none` in `/etc/default/honeypot-sandbox` turns
+  INetSim off (the resolver then answers nothing). Controlled mode always
+  turns it off, because the host takes `198.18.0.1` there.
+
+### Install
+
+```bash
+# once per host: KVM/libvirt, the network, the nwfilter, the directory tree
+sudo bash sandbox/install-host.sh
+# signed Ubuntu 24.04 base + direct-boot kernel (needs internet on the host)
+sudo bash sandbox/prepare-linux-base.sh
+# if archive.ubuntu.com / security.ubuntu.com are unreachable, use an official
+# country mirror for the image's package fetches (signatures still checked):
+#   sudo SANDBOX_UBUNTU_MIRROR=de.archive.ubuntu.com bash sandbox/prepare-linux-base.sh
+# build INetSim and load the isolation table, then prove the isolation
+sudo docker build -t honeypot-sandbox-inetsim:local sandbox/windows/gateway/inetsim
+sudo bash sandbox/linux-isolation.sh apply
+sudo bash sandbox/verify-linux-isolation.sh --guest --evidence /var/tmp/linux-isolation
+# only after RESULT: PASS
+sudo bash sandbox/install-worker.sh
+sudo bash sandbox/verify-linux-sandbox.sh
+```
+
+`prepare-linux-base.sh` uses libguestfs' direct backend for its own build
+(Canonical's verified image, root-only work directory); the per-job overlay
+work in `run-linux-sample.sh` keeps the confined libvirt backend and grants
+`qemu` read/write on the fresh overlay before customizing it.
+
+`install-worker.sh` installs the scripts to `/usr/local/libexec/honeypot-sandbox`
+(SELinux will not let systemd run them from `/home`), including the
+`windows/setup/host-paths.sh` helper the runner sources, the isolation table,
+and the INetSim compose file and config. It enables, in this order:
+
+| Unit | Role |
+|---|---|
+| `honeypot-sandbox-isolation.service` | oneshot, `RemainAfterExit`, loads `linux-isolation.nft`; ordered before libvirt and the worker |
+| `honeypot-sandbox-web-requests.path` → `.service` | validates `{hash}.request` markers the dashboard drops in `requests/pending/`, resolves the capture, queues it |
+| `honeypot-sandbox-worker.path` → `.service` | drains `inbox/queued/`, one guest at a time, writes the export |
+| `honeypot-sandbox-cleanup.timer` | retention |
+
+`linux-runner.service` is **not** a host unit. It is copied into each guest
+overlay and runs the sample inside the VM. Never install or enable it on the
+host.
+
+The dashboard backend and the ES importer read `export/` as uid 65534.
+`install-worker.sh`, `worker.sh` and `submit-capture.sh` grant that uid read
+on the directory with a default ACL (the #4024 pattern); `process-web-requests.sh`
+grants it write on `requests/pending/`.
+
+### Re-verify the isolation
+
+Run this after any change to the host firewall, firewalld, Docker, libvirt or
+the kernel, and before re-enabling the queue after maintenance:
+
+```bash
+sudo bash /usr/local/libexec/honeypot-sandbox/linux-isolation.sh verify
+sudo bash sandbox/verify-linux-isolation.sh --guest --evidence /var/tmp/linux-isolation-$(date -u +%Y%m%dT%H%M%SZ)
+```
+
+`verify-linux-isolation.sh` is benign: it executes nothing captured.
+
+- **Part A** attaches a root-capable network namespace to `virbr-hpsbx`
+  (the worst case: a guest whose kernel is compromised), gives it its own
+  address and the host bridge MAC as default gateway, and tries TCP and ICMP
+  to 1.1.1.1, 8.8.8.8, WireGuard `10.8.0.1`/`10.8.0.2`, every host address
+  on the uplinks, WireGuard and the other sandbox bridges (ssh, https, 2375),
+  the Elasticsearch and backend containers, the host resolvers, the metadata
+  address and ARP for each host address. It also tries egress from inside
+  the INetSim container. Every one must fail. INetSim DNS must answer
+  `198.18.0.1` for a real domain, and INetSim HTTP must answer 200.
+- **Part B** (`--guest`) submits `isolation-probe-guest.sh` through
+  `run-linux-sample.sh`, so the same checks run as uid 1500 inside a real
+  disposable guest.
+
+It prints `PASS`/`FAIL` per check and the drop counters before and after,
+and exits non-zero on any failure. Any `FAIL` means: do not detonate, stop
+the queue (`systemctl stop honeypot-sandbox-worker.path
+honeypot-sandbox-web-requests.path`), and find out why.
+
+During a detonation, real egress shows up (if it ever did) in
+`conntrack -L -s 198.18.0.0/24` and in the input/forward counters of
+`nft list table inet honeypot_linux_sandbox`; both should show nothing but
+dropped attempts.
+
 ## Required operating controls
 
 - Reserve at most 4 vCPU and 8 GiB RAM per analysis VM; run one job initially.
@@ -276,7 +411,10 @@ The runner classifies content rather than trusting a filename (captures are
 stored by SHA-256). PE executables route to Wine, PE DLLs remain static-only,
 VBS/JScript/batch/PowerShell route through their Wine interpreters, shell,
 Python, PHP, and Node.js scripts route through the matching Linux interpreter,
-and ELF executables run natively under strace. Archives, documents, shared
+and ELF executables run under strace: x86 natively, MIPS/ARM/PowerPC and other
+architectures through the base image's `qemu-user-static` binfmt handlers
+(`execution_mode` `linux-qemu-user`, #4041), still inside the same VM as the
+same unprivileged UID. Archives, documents, shared
 libraries, plain text, and unknown binaries receive static collection without
 being blindly executed. Rebuild the golden image after adding or changing
 guest interpreters:
@@ -387,9 +525,11 @@ unprivileged UID with `no_new_privs`, a 120-second guest timeout, and a separate
 240-second host deadline. There are no shared folders, guest agent, graphical
 console, clipboard, sound device, or host block devices. Every job creates a
 new overlay and transient domain, then destroys and undefines both after
-powered-off extraction. The default network has no working DNS, gateway, NAT,
-or physical uplink; controlled mode provides only the restricted services
-described above.
+powered-off extraction. The default network has no NAT, no physical uplink
+and no host address; its only other member is the per-job INetSim at
+`198.18.0.1`, which answers DNS with its own address and serves fake HTTP/S,
+SMTP, FTP and IRC. Controlled mode replaces INetSim with the restricted
+services described above.
 
 This substantially reduces risk but cannot eliminate hypervisor or kernel
 escape risk. Keep QEMU/libvirt and firmware patched, never attach

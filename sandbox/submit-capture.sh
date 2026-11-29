@@ -10,7 +10,12 @@ root_dir=/var/lib/honeypot-sandbox
 queue="$root_dir/inbox/queued"
 samples="$root_dir/inbox/samples"
 mkdir -p "$queue" "$samples" "$root_dir/inbox/completed" "$root_dir/inbox/failed" "$root_dir/export"
-chmod 0700 "$root_dir/inbox" "$queue" "$samples" "$root_dir/inbox/completed" "$root_dir/inbox/failed" "$root_dir/export"
+chmod 0700 "$root_dir/inbox" "$queue" "$samples" "$root_dir/inbox/completed" "$root_dir/inbox/failed"
+# The dashboard backend and the ES importer read export/ as uid 65534 (#4024,
+# #4041). chmod recomputes an ACL mask from the group bits, so the grant is
+# reasserted after every mode change.
+chmod 0750 "$root_dir/export"
+setfacl -m u:65534:rx,d:u:65534:rx,mask::rx "$root_dir/export" 2>/dev/null || true
 
 roots=(/opt/stacks/apiary/logs/cowrie/downloads)
 labels=(cowrie)

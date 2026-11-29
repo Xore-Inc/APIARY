@@ -2703,6 +2703,19 @@ step_backup_timer_install() {
   "$REPO_DIR/analysis/install-backup-timer.sh"
 }
 
+step_analyzer_readiness_install() {
+  # #4031: the host probe the Payload Workbench catalog reads to decide which
+  # analyzer routes are ready. Read-only on the host; without it every probed
+  # route reports "no probe report" (docs/payload-analysis-workbench.md).
+  bash "$REPO_DIR/scripts/install-analyzer-readiness.sh"
+}
+
+step_payload_rekey_install() {
+  # #4030: path unit that gives each new MD5-named Dionaea capture a SHA-256
+  # hardlink, so Ghidra, Rev·Deck and the sandboxes can address it.
+  bash "$REPO_DIR/scripts/install-payload-sha256-rekey.sh"
+}
+
 # ---------------------------------------------------------------------------
 # Phase 10 — verification
 # ---------------------------------------------------------------------------
@@ -3214,6 +3227,24 @@ step_linux_sandbox_base() {
   bash "$REPO_DIR/sandbox/prepare-linux-base.sh"
 }
 
+step_linux_sandbox_isolation() {
+  # #4041: build INetSim, load the host egress-deny table for virbr-hpsbx and
+  # prove the isolation with a root-capable probe namespace and a benign probe
+  # guest. Any FAIL stops the install here, before the queue is armed.
+  if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
+    docker build -t honeypot-sandbox-inetsim:local "$REPO_DIR/sandbox/windows/gateway/inetsim"
+  fi
+  bash "$REPO_DIR/sandbox/linux-isolation.sh" apply
+  bash "$REPO_DIR/sandbox/verify-linux-isolation.sh" --guest \
+    --evidence "/var/tmp/linux-isolation-$(date -u +%Y%m%dT%H%M%SZ)"
+}
+
+step_linux_sandbox_worker() {
+  # Installs the queue worker, the dashboard handoff and the isolation unit
+  # (docs/sandbox/README.md, "Linux sandbox: install, isolation, re-verification").
+  bash "$REPO_DIR/sandbox/install-worker.sh"
+}
+
 step_linux_sandbox_verify() {
   bash "$REPO_DIR/sandbox/verify-linux-sandbox.sh"
 }
@@ -3314,6 +3345,8 @@ else
 fi
 
 run_step backup-timer-install  "Install daily Elasticsearch/stack backup timer" step_backup_timer_install
+run_step analyzer-readiness    "Install the analyzer readiness probe timer (#4031)" step_analyzer_readiness_install
+run_step payload-sha256-rekey  "Install the Dionaea SHA-256 re-key path unit (#4030)" step_payload_rekey_install
 run_step verify-containers     "Check for unhealthy containers"     step_verify_containers_healthy
 run_step verify-exited         "Check for non-zero-exit containers" step_verify_exited
 run_step verify-es-events      "Check Elasticsearch is reachable"   step_verify_elasticsearch_events
@@ -3336,6 +3369,8 @@ if [[ "$ENABLE_SANDBOX_RESTORE" == "true" ]]; then
   run_step sandbox-park-vms       "Shut the detonation VMs back down"      step_sandbox_park_detonation_vms
   run_step sandbox-host-foundation "Set up Linux sandbox network + dirs"   step_sandbox_host_foundation
   run_step linux-sandbox-base     "Download + verify Linux base image"    step_linux_sandbox_base
+  run_step linux-sandbox-isolation "Prove Linux sandbox isolation (#4041)" step_linux_sandbox_isolation
+  run_step linux-sandbox-worker   "Install Linux sandbox queue worker"     step_linux_sandbox_worker
   run_step linux-sandbox-verify   "Run Linux sandbox smoke test"          step_linux_sandbox_verify
 else
   skip_step libvirt-install "Install libvirt/KVM/QEMU" "ENABLE_SANDBOX_RESTORE=false"
@@ -3355,6 +3390,8 @@ else
   skip_step sandbox-park-vms "Shut the detonation VMs back down" "ENABLE_SANDBOX_RESTORE=false"
   skip_step sandbox-host-foundation "Set up Linux sandbox network + dirs" "ENABLE_SANDBOX_RESTORE=false"
   skip_step linux-sandbox-base "Download + verify Linux base image" "ENABLE_SANDBOX_RESTORE=false"
+  skip_step linux-sandbox-isolation "Prove Linux sandbox isolation (#4041)" "ENABLE_SANDBOX_RESTORE=false"
+  skip_step linux-sandbox-worker "Install Linux sandbox queue worker" "ENABLE_SANDBOX_RESTORE=false"
   skip_step linux-sandbox-verify "Run Linux sandbox smoke test" "ENABLE_SANDBOX_RESTORE=false"
 fi
 

@@ -1,0 +1,44 @@
+# Host egress-deny for the Linux detonation bridge (virbr-hpsbx, #4041).
+#
+# The bridge has no address and the libvirt network has no <forward>, so an
+# unprivileged sample has no route off it. These tables make the host refuse
+# the bridge even when a guest is rooted and crafts its own frames: nothing
+# that arrives on virbr-hpsbx may reach a host socket (input), be routed
+# anywhere (forward), or get an ARP answer from the host.
+#
+# Without this the bridge sits in firewalld's libvirt zone, which accepts
+# ssh, dns, dhcp and icmp to the host, and a multi-homed Linux host answers
+# for every one of its addresses on every interface (weak host model).
+#
+# INetSim (linux-inetsim.compose.yml) is unaffected: it sits on a macvlan
+# over the bridge, so guest <-> INetSim frames are delivered to the
+# container's own network namespace and never enter these host hooks.
+#
+# Priority -300 runs ahead of firewalld (filter, 0), Docker and libvirt. A
+# drop here is final whatever a later chain says. The two return rules keep
+# controlled forensic egress (forensic-egress-network.nft, 198.18.0.1 on the
+# host) working when an operator deliberately turns it on. In the default
+# isolated mode the host owns no 198.18.0.1, so nothing ever matches them.
+
+table inet honeypot_linux_sandbox {
+  chain input {
+    type filter hook input priority -300; policy accept;
+    iifname "virbr-hpsbx" ip daddr 198.18.0.1 udp dport 53 return
+    iifname "virbr-hpsbx" ip daddr 198.18.0.1 tcp dport { 53, 3128 } return
+    iifname "virbr-hpsbx" counter drop
+  }
+
+  chain forward {
+    type filter hook forward priority -300; policy accept;
+    iifname "virbr-hpsbx" counter drop
+    oifname "virbr-hpsbx" counter drop
+  }
+}
+
+table arp honeypot_linux_sandbox {
+  chain input {
+    type filter hook input priority -300; policy accept;
+    iifname "virbr-hpsbx" arp daddr ip 198.18.0.1 return
+    iifname "virbr-hpsbx" counter drop
+  }
+}

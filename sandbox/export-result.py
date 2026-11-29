@@ -475,6 +475,7 @@ def main():
         "risk_score": risk_score,
         "risk_level": risk_level,
         "network": "isolated",
+        "fake_internet": str(report.get("fake_internet", "none"))[:32],
         "file_type": text(result / "file-type.txt", 2048).strip(),
         "platform": text(result / "platform.txt", 128).strip(),
         "analysis_path": text(result / "analysis-path.txt", 512).strip(),
@@ -517,6 +518,8 @@ def main():
             "domain_state": text(result / "domain-state.txt", 4096),
             "qemu_status": text(result / "qemu-status.txt", 4096),
             "host_phase": text(result / "host-phase.txt", 256).strip(),
+            # #4041: what the guest asked INetSim (DNS names, HTTP requests).
+            "inetsim_service_log": text(result / "inetsim" / "service.log", 32768),
         },
         "techniques": techniques,
         "truncated": True,

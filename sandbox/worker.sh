@@ -5,7 +5,12 @@ root=/var/lib/honeypot-sandbox
 exec 9>/run/lock/honeypot-sandbox-worker.lock
 flock -n 9 || exit 0
 mkdir -p "$root/inbox"/{queued,running,completed,failed,samples} "$root/export"
-chmod 0700 "$root/inbox"/{queued,running,completed,failed,samples} "$root/export"
+chmod 0700 "$root/inbox"/{queued,running,completed,failed,samples}
+# The dashboard backend and the ES importer read export/ as uid 65534 (#4024,
+# #4041). chmod recomputes an ACL mask from the group bits, so the grant is
+# reasserted after every mode change.
+chmod 0750 "$root/export"
+setfacl -m u:65534:rx,d:u:65534:rx,mask::rx "$root/export" 2>/dev/null || true
 status_export=/usr/local/libexec/honeypot-sandbox/status-export.py
 
 # A job whose worker died mid-run (OOM kill, SIGKILL, the 20min

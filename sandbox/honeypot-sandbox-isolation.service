@@ -1,0 +1,15 @@
+[Unit]
+Description=Host egress-deny for the Linux detonation bridge virbr-hpsbx (#4041)
+# Loaded before any guest can boot and before the queue is armed. The tables
+# match by interface name, so they do not need the bridge to exist yet.
+After=nftables.service firewalld.service
+Before=libvirtd.service virtqemud.service honeypot-sandbox-worker.service honeypot-sandbox-worker.path
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/honeypot-sandbox/linux-isolation.sh apply
+ExecStop=/usr/local/libexec/honeypot-sandbox/linux-isolation.sh teardown
+
+[Install]
+WantedBy=multi-user.target

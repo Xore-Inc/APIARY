@@ -43,6 +43,25 @@ memory_mb=${SANDBOX_VM_MEMORY_MB:-3072}
 virsh net-info honeypot-sandbox >/dev/null
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# #4041: fail closed. In isolated mode no guest boots unless the host
+# egress-deny tables for virbr-hpsbx are loaded and the network still has no
+# <forward> and no host address (linux-isolation.sh verify).
+fake_internet=${SANDBOX_FAKE_INTERNET:-inetsim}
+[[ $fake_internet == inetsim || $fake_internet == none ]] || {
+  echo "SANDBOX_FAKE_INTERNET must be inetsim or none" >&2
+  exit 1
+}
+if [[ $network_mode == isolated ]]; then
+  bash "$script_dir/linux-isolation.sh" verify >/dev/null || {
+    echo "virbr-hpsbx isolation is not in place (run: linux-isolation.sh verify); refusing to boot a guest" >&2
+    exit 1
+  }
+else
+  # Controlled mode puts 198.18.0.1 on the host itself; INetSim would collide.
+  fake_internet=none
+fi
+inetsim_compose="$script_dir/linux-inetsim.compose.yml"
+inetsim_up=false
 # The account QEMU runs as is libvirt-qemu on Debian and qemu on EL (#3019,
 # same class of fix as repair-permissions.sh in #3015/#3020). Resolved
 # through the same helper the Windows sandbox uses.
@@ -78,8 +97,16 @@ stop_capture() {
   fi
 }
 
+stop_inetsim() {
+  if $inetsim_up; then
+    docker compose -p honeypot-linux-inetsim -f "$inetsim_compose" down --timeout 5 >/dev/null 2>&1 || true
+    inetsim_up=false
+  fi
+}
+
 cleanup() {
   stop_capture
+  stop_inetsim
   virsh destroy "$vm" >/dev/null 2>&1 || true
   virsh undefine "$vm" --nvram >/dev/null 2>&1 || virsh undefine "$vm" >/dev/null 2>&1 || true
   rm -f -- "$overlay"
@@ -91,6 +118,10 @@ chmod 0700 "$result"
 date -u +%FT%TZ >"$result/host-started-at.txt"
 printf 'preparing-overlay\n' >"$result/host-phase.txt"
 qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$overlay"
+# libguestfs' libvirt backend runs the appliance as the qemu account, which
+# needs the same narrow grant on the fresh overlay before customization
+# (#4041); without it virt-customize cannot open the overlay at all.
+setfacl -m "u:${qemu_user}:rw" "$overlay"
 virt-customize -a "$overlay" \
   --mkdir /opt/honeypot/input \
   --copy-in "$sample:/opt/honeypot/input" \
@@ -126,6 +157,28 @@ pcap_pid=$!
 sleep 1
 kill -0 "$pcap_pid" 2>/dev/null || { cat "$result/tcpdump.log" >&2; exit 1; }
 
+# #4041: INetSim answers the guest's DNS and HTTP/S at 198.18.0.1 for this job
+# only. It runs on an internal macvlan over virbr-hpsbx (no route anywhere),
+# and its logs land in this job's result directory.
+if [[ $fake_internet == inetsim ]]; then
+  printf 'starting-inetsim\n' >"$result/host-phase.txt"
+  install -d -m 0700 -o root -g root "$result/inetsim"
+  # A container left behind by a killed run would hold 198.18.0.1.
+  docker compose -p honeypot-linux-inetsim -f "$inetsim_compose" down --timeout 5 >/dev/null 2>&1 || true
+  INETSIM_LOG_DIR="$result/inetsim" docker compose -p honeypot-linux-inetsim \
+    -f "$inetsim_compose" up -d >"$result/inetsim-compose.log" 2>&1 || {
+    cat "$result/inetsim-compose.log" >&2
+    exit 1
+  }
+  inetsim_up=true
+  sleep 3
+  [[ $(docker inspect -f '{{.State.Running}}' sbx-linux-inetsim 2>/dev/null) == true ]] || {
+    docker logs sbx-linux-inetsim >>"$result/inetsim-compose.log" 2>&1 || true
+    echo "INetSim did not start; see $result/inetsim-compose.log" >&2
+    exit 1
+  }
+fi
+
 printf 'starting-guest\n' >"$result/host-phase.txt"
 virt-install --name "$vm" --import --transient --noautoconsole \
   --memory "$memory_mb" --vcpus 2 --cpu host-model,disable=vmx --osinfo ubuntu24.04 \
@@ -150,6 +203,7 @@ if virsh domstate "$vm" >/dev/null 2>&1; then
   virsh destroy "$vm" >/dev/null
 fi
 stop_capture
+stop_inetsim
 
 if [[ -f /var/log/libvirt/qemu/$vm.log ]]; then
   tail -c 65536 "/var/log/libvirt/qemu/$vm.log" >"$result/qemu.log" 2>/dev/null || true
@@ -184,8 +238,8 @@ jq -n \
   --arg job "$job" --arg sha256 "$hash" --arg sample "$(basename "$sample")" \
   --arg completed_at "$(date -u +%FT%TZ)" \
   --arg exit_status "$(if [[ -f $result/host-timeout.txt ]]; then printf host-timeout; else cat "$result/exit-status.txt" 2>/dev/null || printf guest-no-result; fi)" \
-  --arg network "$network_mode" \
-  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,overlay_destroyed:true}' \
+  --arg network "$network_mode" --arg fake_internet "$fake_internet" \
+  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,fake_internet:$fake_internet,overlay_destroyed:true}' \
   >"$result/report.json"
 setfacl -b "$result" "$result/console.log" 2>/dev/null || true
 chmod -R go-rwx "$result"

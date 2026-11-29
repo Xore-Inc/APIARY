@@ -7,10 +7,31 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bash "$script_dir/extract-linux-boot.sh"
 target=/usr/local/libexec/honeypot-sandbox
 install -d -m 0755 -o root -g root "$target"
-for file in run-linux-sample.sh guest-runner.sh guest-pe-forensics.py guest-payload-classifier.py guest-clean-strings.py linux-runner.service worker.sh process-web-requests.sh export-result.py status-export.py cleanup.sh; do
+for file in run-linux-sample.sh guest-runner.sh guest-pe-forensics.py guest-payload-classifier.py guest-clean-strings.py linux-runner.service worker.sh process-web-requests.sh export-result.py status-export.py cleanup.sh linux-isolation.sh; do
   install -m 0755 -o root -g root "$script_dir/$file" "$target/$file"
 done
+# run-linux-sample.sh sources this helper relative to its own directory, so it
+# has to sit next to the installed copy too (#4041).
+install -d -m 0755 -o root -g root "$target/windows/setup"
+install -m 0644 -o root -g root "$script_dir/windows/setup/host-paths.sh" "$target/windows/setup/host-paths.sh"
+for file in linux-isolation.nft linux-inetsim.compose.yml linux-inetsim.conf; do
+  install -m 0644 -o root -g root "$script_dir/$file" "$target/$file"
+done
 bash "$script_dir/apply-network-filter.sh"
+
+# #4041: host egress-deny for virbr-hpsbx, loaded now and at every boot before
+# libvirt and the queue. run-linux-sample.sh refuses to boot a guest without it.
+install -m 0644 -o root -g root "$script_dir/honeypot-sandbox-isolation.service" /etc/systemd/system/honeypot-sandbox-isolation.service
+systemctl daemon-reload
+systemctl enable honeypot-sandbox-isolation.service
+systemctl restart honeypot-sandbox-isolation.service
+"$target/linux-isolation.sh" verify
+
+# #4041: the per-job INetSim uses the same image as the Windows gateway. Built
+# here, on the host with internet; the container itself never gets a route.
+if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
+  docker build -t honeypot-sandbox-inetsim:local "$script_dir/windows/gateway/inetsim"
+fi
 install -m 0755 -o root -g root "$script_dir/submit-capture.sh" /usr/local/sbin/honeypot-sandbox-submit
 if [[ ! -e /etc/default/honeypot-sandbox ]]; then
   install -m 0644 -o root -g root "$script_dir/sandbox.env.example" /etc/default/honeypot-sandbox
@@ -21,6 +42,10 @@ done
 install -d -m 0700 -o root -g root /var/lib/honeypot-sandbox/inbox/{queued,running,completed,failed,samples}
 install -d -m 0700 -o root -g root /var/lib/honeypot-sandbox/requests/{pending,rejected}
 install -d -m 0750 -o root -g xore /var/lib/honeypot-sandbox/export
+# The dashboard backend and the ES importer read export/ as uid 65534 (#4024,
+# #4041). Default ACL so every new report, pcap and status.json is readable too.
+setfacl -m u:65534:rx,d:u:65534:rx /var/lib/honeypot-sandbox/export
+setfacl -R -m u:65534:rX /var/lib/honeypot-sandbox/export
 # Backfill bounded captures for retained reports so older investigations gain
 # the same administrator-only Wireshark downloads as new worker results.
 shopt -s nullglob
