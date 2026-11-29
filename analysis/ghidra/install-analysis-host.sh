@@ -334,12 +334,23 @@ fi
 install -d -m 0700 -o root -g root \
   /var/lib/honeypot-ghidra/requests/pending /var/lib/honeypot-ghidra/results
 
+# The dashboard backend (uid 65534, nobody) reads the results spool to see
+# whether Ghidra is up (status.json) and to reconcile finished jobs. Without
+# this grant every read fails: Ghidra shows "status is stale" and its results
+# are skipped, so runs stay queued. Read and traverse only, for that uid; the
+# default ACL covers results written later (the worker's UMask is 0077). The
+# requests spool already carries the same grant.
+setfacl -m u:65534:rx,d:u:65534:rx /var/lib/honeypot-ghidra/results
+setfacl -m u:65534:r /var/lib/honeypot-ghidra/results/status.json 2>/dev/null || true
+
 # Standalone Rev·Deck spool (#78), same posture as above. Created
 # unconditionally, same as the Ghidra one -- REVDECK_API_BASE (empty by
 # default) is what actually gates whether a request submitted here can
 # succeed, not whether this directory exists.
 install -d -m 0700 -o root -g root \
   /var/lib/honeypot-revdeck/requests/pending /var/lib/honeypot-revdeck/results
+# Same grant as the Ghidra results spool above (see the comment there).
+setfacl -m u:65534:rx,d:u:65534:rx /var/lib/honeypot-revdeck/results
 
 # #3334: injection-suite reports. Owner-only directory with owner-only files
 # inside, same posture as the qualification reports the governance README asks
