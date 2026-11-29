@@ -455,6 +455,35 @@ fn key_string(bucket: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// The overview's top-credentials rows: accounts with their counts.
+///
+/// #3213 narrowed the `creds` aggregation from a `multi_terms` over
+/// (username, password) to one `terms` on the username, so a bucket key is
+/// a string. This parser still read the key as an array, found nothing, and
+/// the panel showed "nothing recorded" against a populated index. Both
+/// shapes are read here, and only the account is ever kept: a legacy pair
+/// key contributes its first part and the password is dropped, so the
+/// #3213 rule holds for old snapshots too.
+fn top_creds_rows(behavior: &Value) -> Vec<Kv> {
+    behavior["aggregations"]["creds"]["buckets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|bucket| {
+            let account = match &bucket["key"] {
+                Value::Array(parts) => parts.first().and_then(Value::as_str).unwrap_or(""),
+                other => other.as_str().unwrap_or(""),
+            };
+            let account = clean(account);
+            (!account.trim().is_empty()).then(|| Kv {
+                key: account,
+                count: bucket["doc_count"].as_u64().unwrap_or(0),
+                link: "/events?kind=login".to_string(),
+            })
+        })
+        .collect()
+}
+
 fn kv_rows(result: &Value, agg: &str, link: impl Fn(&str) -> String) -> Vec<Kv> {
     result["aggregations"][agg]["buckets"]
         .as_array()
@@ -585,26 +614,7 @@ pub async fn dashboard(
         })
         .collect();
 
-    // Credential pairs come back "user|pass" from multi_terms.
-    let top_creds = behavior["aggregations"]["creds"]["buckets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|bucket| {
-            let parts: Vec<String> = bucket["key"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|part| clean(part.as_str().unwrap_or("")))
-                .collect();
-            Kv {
-                key: parts.join(" / "),
-                count: bucket["doc_count"].as_u64().unwrap_or(0),
-                link: "/events?kind=login".to_string(),
-            }
-        })
-        .filter(|row| !row.key.trim().is_empty() && row.key != " / ")
-        .collect();
+    let top_creds = top_creds_rows(&behavior);
 
     // Payload rows: "seen | sha-256 | attacker target path | lookup",
     // ported from aggregate.go's payloadRows (overview.html:400-412).
@@ -1044,5 +1054,35 @@ mod tests {
         let (_, behavior_allowed) = allowed_aggs(Some("heatmap"));
         let body = limit_aggs(json!({"size": 0, "aggs": {"creds": {}}}), &behavior_allowed);
         assert!(body["aggs"].as_object().unwrap().is_empty());
+    }
+
+    #[test]
+    fn top_creds_reads_the_account_bucket_key_and_keeps_counts() {
+        // Shape of the live `creds` terms aggregation (accounts, 7-day
+        // window, real counts). #3213: no password reaches an aggregation.
+        let behavior = json!({"aggregations": {"creds": {"buckets": [
+            {"key": "root", "doc_count": 280653},
+            {"key": "admin", "doc_count": 151537},
+            {"key": "enable", "doc_count": 15422},
+            {"key": "", "doc_count": 3},
+        ]}}});
+        let rows: Vec<(String, u64)> = top_creds_rows(&behavior).into_iter().map(|r| (r.key, r.count)).collect();
+        assert_eq!(
+            rows,
+            vec![("root".to_string(), 280653), ("admin".to_string(), 151537), ("enable".to_string(), 15422)]
+        );
+    }
+
+    #[test]
+    fn top_creds_reads_a_legacy_pair_key_as_its_account_only() {
+        // The pre-#3213 multi_terms key is still accepted from an old
+        // snapshot, but the password half is dropped before the row is built.
+        let behavior = json!({"aggregations": {"creds": {"buckets": [
+            {"key": ["root", "sentinel-not-a-real-pw"], "doc_count": 9},
+        ]}}});
+        let rows = top_creds_rows(&behavior);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].key.as_str(), rows[0].count), ("root", 9));
+        assert!(!rows.iter().any(|r| r.key.contains("sentinel")));
     }
 }
