@@ -289,6 +289,124 @@ fn with_recent_sensors(mut snapshot: Value, recent: &Value) -> Value {
     snapshot
 }
 
+/// The admin-only credential pairs (D4): the top username and password pairs
+/// over the overview window, with their counts.
+///
+/// #3213 kept passwords out of every overview aggregation, because a bucket key
+/// cannot be scrubbed after Elasticsearch assembles it. Xore decided
+/// (2026-11-29) that credential pairs are admin-only, so this one query carries
+/// them. The BFF refuses it to a viewer (`ADMIN_READS` in authorize.ts), and the
+/// viewer keeps the account-only panel (`top_creds`). Nothing here logs a key.
+pub(crate) fn credential_pairs_body() -> Value {
+    // The same window, probe and self-address exclusions as the overview; only
+    // the aggregation differs.
+    let mut body = behavior_body();
+    body["aggs"] = json!({"pairs": {"multi_terms": {
+        "terms": [{"field": "honeypot.username"}, {"field": "honeypot.password"}],
+        "size": 15
+    }}});
+    body
+}
+
+/// One pair. The password is the captured value, shown only to an administrator.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct CredentialPair {
+    pub username: String,
+    pub password: String,
+    pub count: u64,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct CredentialPairs {
+    pub pairs: Vec<CredentialPair>,
+}
+
+/// The pairs in an answer to `credential_pairs_body`. A bucket without both a
+/// username and a password is not a credential and is dropped.
+pub(crate) fn credential_pairs_from(result: &Value) -> Vec<CredentialPair> {
+    result["aggregations"]["pairs"]["buckets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|bucket| {
+            let key = bucket["key"].as_array()?;
+            let username = clean(key.first()?.as_str()?);
+            let password = clean(key.get(1)?.as_str()?);
+            if username.trim().is_empty() || password.is_empty() {
+                return None;
+            }
+            Some(CredentialPair {
+                username,
+                password,
+                count: bucket["doc_count"].as_u64().unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/overview/credential-pairs",
+    summary = "Admin-only: the top username and password pairs over the overview window, with counts.",
+    responses(
+        (status = 200, description = "Success.", body = CredentialPairs, content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the query.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn credential_pairs(
+    State(state): State<AppState>,
+) -> Result<Json<CredentialPairs>, (StatusCode, String)> {
+    let result = state
+        .es
+        .search_agg(credential_pairs_body())
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    Ok(Json(CredentialPairs {
+        pairs: credential_pairs_from(&result),
+    }))
+}
+
+#[cfg(test)]
+mod credential_pair_tests {
+    use super::*;
+
+    #[test]
+    fn the_pairs_body_keeps_the_overview_window_and_aggregates_only_pairs() {
+        let body = credential_pairs_body();
+        let base = behavior_body();
+        assert_eq!(body["query"], base["query"], "the window and exclusions are the overview's");
+        let aggs = body["aggs"].as_object().unwrap();
+        assert_eq!(aggs.keys().collect::<Vec<_>>(), vec!["pairs"]);
+        let terms = &aggs["pairs"]["multi_terms"]["terms"];
+        assert_eq!(terms[0]["field"], "honeypot.username");
+        assert_eq!(terms[1]["field"], "honeypot.password");
+    }
+
+    #[test]
+    fn a_pair_keeps_its_account_password_and_count() {
+        // Shape of the live multi_terms answer. The password is a sentinel, not a
+        // captured value.
+        let result = json!({"aggregations": {"pairs": {"buckets": [
+            {"key": ["root", "sentinel-password-1"], "doc_count": 280653},
+            {"key": ["admin", "sentinel-password-2"], "doc_count": 151537},
+        ]}}});
+        let pairs = credential_pairs_from(&result);
+        let rows: Vec<(&str, &str, u64)> = pairs.iter().map(|p| (p.username.as_str(), p.password.as_str(), p.count)).collect();
+        assert_eq!(rows, vec![("root", "sentinel-password-1", 280653), ("admin", "sentinel-password-2", 151537)]);
+    }
+
+    #[test]
+    fn a_bucket_without_both_halves_is_not_a_credential() {
+        let result = json!({"aggregations": {"pairs": {"buckets": [
+            {"key": ["root"], "doc_count": 9},
+            {"key": ["", "x"], "doc_count": 4},
+            {"key": ["admin", ""], "doc_count": 2},
+        ]}}});
+        assert!(credential_pairs_from(&result).is_empty());
+    }
+}
+
 #[cfg(test)]
 const TUNNEL_PEER_IP: &str = crate::fleet::DEFAULT_TUNNEL_PEER_IP;
 

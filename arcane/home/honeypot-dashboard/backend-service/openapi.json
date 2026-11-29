@@ -7869,6 +7869,57 @@
         ]
       }
     },
+    "/api/v1/overview/credential-pairs": {
+      "get": {
+        "operationId": "get_api_v1_overview_credential_pairs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialPairs"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Admin-only: the top username and password pairs over the overview window, with counts.",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
     "/api/v1/overview/dashboard": {
       "get": {
         "operationId": "get_api_v1_overview_dashboard",

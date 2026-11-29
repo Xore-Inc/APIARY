@@ -207,7 +207,7 @@ pub fn detail_for(sensor: &str, src: &Value) -> String {
     }
 }
 
-/// The one-line headline of an event, for its page title (D3 #4035).
+/// The one-line headline of an event, for its page title (D3 item 5).
 ///
 /// `detail` is the event's full summary. Its own separator (a double space)
 /// sets the body, credential, payload and tarpit fragments off from the
