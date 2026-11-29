@@ -41,6 +41,7 @@ pub mod charts;
 pub mod config;
 pub mod config_history;
 pub mod agent_intrusion;
+pub mod analyzer_readiness;
 pub mod campaign_correlator;
 pub mod correlator;
 pub mod correlations;

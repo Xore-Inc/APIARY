@@ -1,0 +1,7 @@
+[Unit]
+Description=Write the Payload Workbench analyzer readiness report (#4031)
+After=libvirtd.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/apiary-analyzer-readiness-probe.py
