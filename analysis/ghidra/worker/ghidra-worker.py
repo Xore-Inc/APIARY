@@ -90,6 +90,26 @@ def _reassert_dir_perms(path: Path) -> None:
     except OSError:
         pass  # setfacl/acl package not installed -- degrade to chmod-only, don't crash drain()
 
+
+def _grant_backend_read(path: Path) -> None:
+    """Re-grant the apiary-backend nobody-uid read on one results-spool entry.
+
+    The results spool is owner-only (0700 root). The dashboard backend, uid
+    65534, reads it to see whether Ghidra is up (status.json) and to reconcile
+    finished jobs; without the grant every read fails and runs stay queued.
+    Any chmod on an entry recomputes its ACL mask from the group bits and drops
+    the grant, so this runs straight after every chmod on the spool. A directory
+    also gets the default entries, so files written later are readable too.
+    """
+    if path.is_dir():
+        spec = "u:65534:rx,mask::rx,d:u:65534:rx,d:mask::rx"
+    else:
+        spec = "u:65534:r,mask::r"
+    try:
+        subprocess.run(["setfacl", "-m", spec, str(path)], check=False, capture_output=True)
+    except OSError:
+        pass  # setfacl not installed -- the backend shows the spool as stale, nothing crashes
+
 # #1114: the dashboard's Ghidra/Rev-Deck submission path deliberately never
 # writes sample content -- only sandbox/submit-capture.sh's Linux-sandbox flow
 # ever populates SAMPLES_DIR. A Ghidra/Rev-Deck request whose sample was never
@@ -1345,6 +1365,7 @@ def _build_call_graph(client: "GhidraClient", job: str, functions: list,
     dot_path = RESULTS_DIR / f"{sha}_callgraph.dot"
     dot_path.write_text("\n".join(dot_lines))
     dot_path.chmod(0o600)
+    _grant_backend_read(dot_path)
 
     svg_path = RESULTS_DIR / f"{sha}_callgraph.svg"
     try:
@@ -1359,6 +1380,7 @@ def _build_call_graph(client: "GhidraClient", job: str, functions: list,
         log(f"  [!] graphviz failed: {e}")
         return None
     svg_path.chmod(0o600)
+    _grant_backend_read(svg_path)
     log(f"  [+] call graph: {len(nodes)} nodes, {len(edges)} edges")
     return svg_path.name
 
@@ -2066,6 +2088,7 @@ def write_result(sha: str, payload: dict) -> None:
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True))
     os.replace(tmp, final)
     final.chmod(0o600)
+    _grant_backend_read(final)
 
 
 def patch_result_triage(sha: str, ai_triage: dict) -> bool:
@@ -2088,6 +2111,7 @@ def patch_result_triage(sha: str, ai_triage: dict) -> bool:
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True))
     os.replace(tmp, final)
     final.chmod(0o600)
+    _grant_backend_read(final)
     return True
 
 
@@ -2107,6 +2131,7 @@ def write_status() -> None:
     tmp = RESULTS_DIR / ".status.json.tmp"
     tmp.write_text(json.dumps(status, indent=2, sort_keys=True))
     os.replace(tmp, RESULTS_DIR / "status.json")
+    _grant_backend_read(RESULTS_DIR / "status.json")
 
 
 def write_revdeck_result(results_dir: Path, sha: str, payload: dict) -> None:
@@ -2117,6 +2142,7 @@ def write_revdeck_result(results_dir: Path, sha: str, payload: dict) -> None:
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True))
     os.replace(tmp, final)
     final.chmod(0o600)
+    _grant_backend_read(final)
 
 
 def ghidra_failure_result(sha: str, requested_at: str, error: str) -> dict:
@@ -2319,6 +2345,7 @@ def drain_revdeck() -> int:
     results_dir.mkdir(parents=True, exist_ok=True)
     _reassert_dir_perms(request_dir)
     os.chmod(results_dir, 0o700)
+    _grant_backend_read(results_dir)
 
     # #2246: same stranded-claim recovery the embedded spool gets; needs no
     # Rev·Deck reachability and runs even when this spool looks empty.
@@ -2521,6 +2548,7 @@ def drain() -> int:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     _reassert_dir_perms(REQUEST_DIR)
     os.chmod(RESULTS_DIR, 0o700)
+    _grant_backend_read(RESULTS_DIR)
 
     # #2246: recover claims stranded by dead drains before anything else.
     # Needs no Ghidra reachability; runs before the empty-queue early return
