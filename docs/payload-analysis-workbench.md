@@ -75,16 +75,34 @@ the answer for it.
 `/state/analyzer-readiness.json` (`ANALYZER_READINESS_FILE`) and calls a route
 ready only when its spool is usable **and** a report younger than five minutes
 says so. A missing or stale report means not ready. The probe is read-only:
-`systemctl show`, `virsh domstate`, a presence check of a few files, and a read
-of the Ghidra defaults file. It never starts anything.
+`systemctl show`, `virsh domstate`, a presence check of a few files, the
+detonation bridges' isolation gates and drop counters (#4047), and a read of
+the Ghidra defaults file. It never starts anything.
 
 | Route | Ready when |
 |---|---|
-| `linux-sandbox` | `honeypot-sandbox-isolation.service`, `honeypot-sandbox-worker.path` and `honeypot-sandbox-web-requests.path` active; base image, `vmlinuz` and `initrd.img` present under `/var/lib/honeypot-sandbox/base` (#4041) |
-| `windows-sandbox` | a Windows runner unit is installed (none yet) and `win11-cape` is running |
+| `linux-sandbox` | `honeypot-sandbox-isolation.service`, `honeypot-sandbox-worker.path` and `honeypot-sandbox-web-requests.path` active; base image, `vmlinuz` and `initrd.img` present under `/var/lib/honeypot-sandbox/base` (#4041) and sealed read-only; `linux-isolation.sh verify` passes and no isolation alert (#4047) |
+| `windows-sandbox` | a Windows runner unit is installed (none yet), `win11-sandbox` is running, `bridge-isolation.sh verify windows` passes and no isolation alert (#4048) |
 | `windows-ghosts` | a GHOSTS runner unit is installed (none yet) and `win11-ghosts` is running |
-| `cape` | `honeypot-cape-worker.path` active and `win11-cape` running |
+| `cape` | `cape`, `cape-processor`, `cape-rooter`, `cape-web`, `honeypot-cape-inetsim` and `honeypot-cape-worker.path` active; golden image and `/etc/default/honeypot-cape` present; `win11-cape` defined (CAPE boots it per analysis); `bridge-isolation.sh verify cape` passes and no isolation alert (#4049) |
 | `revdeck` | `REVDECK_API_BASE` set in `/etc/default/honeypot-ghidra` |
+
+**Isolation alert (#4047).** The report also carries `isolation`: per
+detonation bridge, whether its gate passed and the packets its host table has
+dropped since it was loaded. A drop on an alerting chain is an alert: on
+`virbr-hpsbx` any `inet` input or forward drop (strict `rp_filter` drops
+everything from that bridge first, so a table drop means a guest got past
+it); on `virbr-cape` and `virbr-sandbox` a forward drop (a guest tried to
+leave its segment through the host). The route is then not ready, and
+`GET /api/v1/source-health` `sandbox_isolation` carries it, so the source
+health page shows an error banner and the dashboard raises a danger toast.
+Source health was chosen over the alert webhook because the probe already
+hands its report to the backend through the state volume (no new write path
+from the host into Elasticsearch, and no synthetic alerts mixed in with
+attacker-derived ones), because it is the page an operator opens when
+something is wrong, and because the webhook is optional per deployment.
+After investigating, reset with `linux-isolation.sh reset-counters` or
+`bridge-isolation.sh reset-counters <cape|windows>`.
 
 The run dialog shows the probe's reason for every route that is not ready,
 and `create_run` refuses a route that is not ready.

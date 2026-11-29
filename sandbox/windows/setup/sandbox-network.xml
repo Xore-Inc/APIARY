@@ -29,7 +29,11 @@
 -->
 <network xmlns:dnsmasq='http://libvirt.org/schemas/network/dnsmasq/1.0'>
   <name>sandbox</name>
-  <bridge name='virbr-sandbox' stp='on' delay='0'/>
+  <!-- #4048: firewalld's DROP zone instead of `libvirt`, and no host DNS
+       (the guest's resolver is INetSim, dhcp-option=6 below). The primary
+       barrier is the raw nft table windows-isolation.nft. -->
+  <bridge name='virbr-sandbox' stp='on' delay='0' zone='drop'/>
+  <dns enable='no'/>
 
   <!-- Zeek and Suricata sniff this bridge from the host (Phase 4), so it
        has to be a normal Linux bridge with a host-side address — not an

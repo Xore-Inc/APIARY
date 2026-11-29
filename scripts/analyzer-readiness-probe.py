@@ -7,17 +7,35 @@ JSON report to the dashboard state volume. The backend reads it and marks a
 route ready only when this report says so.
 
 What it checks, per route. Everything here is read-only: systemctl show,
-virsh domstate, a presence check of a few files, and a read of the Ghidra
-defaults file. It never starts a unit,
+virsh domstate, a presence check of a few files, the bridge isolation gates
+and their drop counters, and a read of the Ghidra defaults file. It never
+starts a unit,
 a VM, or a runner, and it never prints a config value.
 
   linux-sandbox    honeypot-sandbox-isolation.service, honeypot-sandbox-worker.path
-                   and honeypot-sandbox-web-requests.path active, and the guest
-                   base image and direct-boot kernel present (#4041)
-  windows-sandbox  VM win11-cape running, and a Windows runner unit installed
+                   and honeypot-sandbox-web-requests.path active, the guest base
+                   image and direct-boot kernel present (#4041) and sealed
+                   read-only, and `linux-isolation.sh verify` passing (#4047)
+  windows-sandbox  VM win11-sandbox running, a Windows runner unit installed, and
+                   `bridge-isolation.sh verify windows` passing (#4048)
   windows-ghosts   VM win11-ghosts running, and a GHOSTS runner unit installed
   revdeck          REVDECK_API_BASE non-empty in the Ghidra worker defaults file
-  cape             honeypot-cape-worker.path active and VM win11-cape running
+  cape             CAPE's four services, its INetSim and honeypot-cape-worker.path
+                   active, the golden image present, VM win11-cape defined (CAPE
+                   starts it per analysis from a fresh overlay), and
+                   `bridge-isolation.sh verify cape` passing (#4049)
+
+Isolation (#4047, #4048). For every detonation bridge the report also carries
+an `isolation` entry: whether the bridge's gate passes, and the packets its
+host table has dropped since it was loaded. A non-zero count on an alerting
+chain is an alert: on virbr-hpsbx any inet input or forward drop (nothing
+from that bridge should even reach the table, strict rp_filter drops it
+first, so a drop means a guest got past rp_filter); on virbr-cape and
+virbr-sandbox a forward drop (a guest tried to leave its segment through the
+host). The route is then not ready until an operator has looked and reset the
+counters (`linux-isolation.sh reset-counters`, `bridge-isolation.sh
+reset-counters <cape|windows>`). The backend shows it on source health.
+Running a gate (`verify`) is read-only; reading counters is read-only.
 
 No Windows or GHOSTS runner unit exists on this host, so those two routes are
 not ready until one is installed and named in RUNNER_UNITS below. A route with
@@ -58,7 +76,14 @@ RUNNER_UNITS = {
     ],
     "windows-sandbox": [],
     "windows-ghosts": [],
-    "cape": ["honeypot-cape-worker.path"],
+    "cape": [
+        "cape.service",
+        "cape-processor.service",
+        "cape-rooter.service",
+        "cape-web.service",
+        "honeypot-cape-inetsim.service",
+        "honeypot-cape-worker.path",
+    ],
 }
 
 # Guest VM each route needs running.
@@ -69,19 +94,62 @@ REQUIRED_FILES = {
         "/var/lib/honeypot-sandbox/base/boot/vmlinuz",
         "/var/lib/honeypot-sandbox/base/boot/initrd.img",
     ],
+    "cape": [
+        "/var/dockge/sandbox/golden-images/win11-cape.qcow2",
+        "/etc/default/honeypot-cape",
+    ],
 }
 
+# Guest VM each route needs running. The Windows sandbox's domain is
+# win11-sandbox (orchestrate/run_sample.py VM_DOMAIN); #4031 listed win11-cape
+# here by mistake.
 VMS = {
-    "windows-sandbox": "win11-cape",
+    "windows-sandbox": "win11-sandbox",
     "windows-ghosts": "win11-ghosts",
+}
+
+# Guest VM a route needs defined but not necessarily running: CAPE's own
+# machinery (capekvm.py) boots it per analysis from a fresh overlay and powers
+# it off afterwards, so "shut off" is its idle state.
+VMS_DEFINED = {
     "cape": "win11-cape",
 }
 
+LIBEXEC = "/usr/local/libexec/honeypot-sandbox"
 
-def _run(argv):
+# Detonation bridges, their gate, their counters and which counted inet chains
+# raise an alert when non-zero (see the module docstring).
+BRIDGES = {
+    "virbr-hpsbx": {
+        "route": "linux-sandbox",
+        "verify": [f"{LIBEXEC}/linux-isolation.sh", "verify"],
+        "counters": [f"{LIBEXEC}/linux-isolation.sh", "counters"],
+        "reset": "linux-isolation.sh reset-counters",
+        "alert_chains": ("input", "forward"),
+    },
+    "virbr-cape": {
+        "route": "cape",
+        "verify": [f"{LIBEXEC}/bridge-isolation.sh", "verify", "cape"],
+        "counters": [f"{LIBEXEC}/bridge-isolation.sh", "counters", "cape"],
+        "reset": "bridge-isolation.sh reset-counters cape",
+        "alert_chains": ("forward",),
+    },
+    "virbr-sandbox": {
+        "route": "windows-sandbox",
+        "verify": [f"{LIBEXEC}/bridge-isolation.sh", "verify", "windows"],
+        "counters": [f"{LIBEXEC}/bridge-isolation.sh", "counters", "windows"],
+        "reset": "bridge-isolation.sh reset-counters windows",
+        "alert_chains": ("forward",),
+    },
+}
+
+SEAL_STATUS = [f"{LIBEXEC}/seal-linux-base.sh", "status"]
+
+
+def _run(argv, timeout=15):
     """Run a read-only command and return (exit_code, stdout). Never raises."""
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=15, check=False)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
         return done.returncode, done.stdout.strip()
     except (OSError, subprocess.TimeoutExpired) as error:
         return 1, str(error)
@@ -106,6 +174,60 @@ def vm_state(domain):
     return state.strip()
 
 
+def parse_counters(text):
+    """{"inet": {"input": n, ...}, "arp": {"input": n}} from `counters` output
+    ("<family> <chain> <packets>" per counted drop rule; a chain with two drop
+    rules is summed)."""
+    drops = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) != 3 or not parts[2].isdigit():
+            continue
+        family, chain, packets = parts
+        drops.setdefault(family, {})
+        drops[family][chain] = drops[family].get(chain, 0) + int(packets)
+    return drops
+
+
+def bridge_isolation(bridge):
+    """One bridge's gate and drop counters. Fails closed: a gate that cannot be
+    run, times out or prints a FAIL line is "not verified"."""
+    spec = BRIDGES[bridge]
+    code, out = _run(spec["verify"], timeout=60)
+    failures = [line[len("FAIL: "):] for line in out.splitlines() if line.startswith("FAIL")]
+    verified = code == 0 and not failures
+    if not verified and not failures:
+        failures = [f"isolation gate did not run ({out.splitlines()[-1] if out else 'no output'})"]
+    _, counters = _run(spec["counters"])
+    drops = parse_counters(counters)
+    inet = drops.get("inet", {})
+    alerting = {chain: inet.get(chain, 0) for chain in spec["alert_chains"] if inet.get(chain, 0) > 0}
+    reason = ""
+    if alerting:
+        detail = ", ".join(f"{chain} {count}" for chain, count in sorted(alerting.items()))
+        reason = (
+            f"isolation alert on {bridge}: the host table dropped packets ({detail}); "
+            f"investigate, then reset with {spec['reset']}"
+        )
+    return {
+        "route": spec["route"],
+        "verified": verified,
+        "failures": failures[:5],
+        "drops": {
+            "input": inet.get("input", 0),
+            "forward": inet.get("forward", 0),
+            "output": inet.get("output", 0),
+            "arp": drops.get("arp", {}).get("input", 0),
+        },
+        "alert": bool(alerting),
+        "reason": reason,
+    }
+
+
+def isolation_report():
+    return {bridge: bridge_isolation(bridge) for bridge in BRIDGES}
+
+
 def revdeck_api_base_set(defaults_path):
     """True when REVDECK_API_BASE is set to a non-empty value. The value is never returned."""
     try:
@@ -122,7 +244,7 @@ def revdeck_api_base_set(defaults_path):
     return False
 
 
-def route_probe(route, defaults_path):
+def route_probe(route, defaults_path, isolation=None):
     """One route's {'ready': bool, 'reason': str}. Every failing check is named."""
     problems = []
 
@@ -142,6 +264,26 @@ def route_probe(route, defaults_path):
         state = vm_state(domain)
         if state != "running":
             problems.append(f"VM {domain} is {state}")
+    domain = VMS_DEFINED.get(route)
+    if domain:
+        state = vm_state(domain)
+        if state not in ("shut off", "running"):
+            problems.append(f"VM {domain} is {state}")
+
+    if route == "linux-sandbox":
+        code, out = _run(SEAL_STATUS)
+        if code != 0:
+            failed = [line[len("FAIL: "):] for line in out.splitlines() if line.startswith("FAIL")]
+            problems.append("base image is not sealed read-only" + (f" ({failed[0]})" if failed else ""))
+
+    for bridge, spec in BRIDGES.items():
+        if spec["route"] != route:
+            continue
+        state = (isolation or {}).get(bridge) or bridge_isolation(bridge)
+        if not state["verified"]:
+            problems.append(f"{bridge} isolation gate fails: " + "; ".join(state["failures"][:3]))
+        if state["alert"]:
+            problems.append(state["reason"])
 
     if route == "revdeck" and not revdeck_api_base_set(defaults_path):
         problems.append("REVDECK_API_BASE is not set in the Ghidra worker defaults")
@@ -155,9 +297,11 @@ ROUTES = ("linux-sandbox", "windows-sandbox", "windows-ghosts", "revdeck", "cape
 
 
 def build_report(defaults_path):
+    isolation = isolation_report()
     return {
         "probed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "routes": {route: route_probe(route, defaults_path) for route in ROUTES},
+        "routes": {route: route_probe(route, defaults_path, isolation) for route in ROUTES},
+        "isolation": isolation,
     }
 
 

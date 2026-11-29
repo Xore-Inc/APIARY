@@ -252,12 +252,13 @@ repository.
 | Aspect | What the runner does |
 |---|---|
 | Boundary | A transient KVM domain (`virt-install --transient`), never a container. Fresh qcow2 overlay on the read-only Ubuntu 24.04 base, destroyed with the domain after extraction. |
+| Base image | Root-owned `0444`, labelled `virt_content_t`, on a read-only bind mount of `base/` (`seal-linux-base.sh`, `honeypot-sandbox-base.mount`, #4047). The runner refuses an unsealed base. `chattr +i` is not used: libvirt relabels and locks every image in the backing chain by opening it read-write, which fails with `EPERM` on an immutable file (the guest never starts); on a read-only mount the same calls fail with `EROFS`, which libvirt accepts. `prepare-linux-base.sh` and `extract-linux-boot.sh` unseal and reseal around their writes. |
 | Sample delivery | `virt-customize` copies the sample into the powered-off overlay. Results come back with `virt-copy-out` after power-off. No guest agent, no shared folder, no SSH. |
-| Guest hardware | 2 vCPU (`host-model`, VMX removed), 3 GiB (`SANDBOX_VM_MEMORY_MB`), one SATA disk, one virtio NIC with a fixed per-job MAC and the `honeypot-sandbox-strict` nwfilter (no MAC spoofing, no non-IP L2). No graphics, video, sound, USB or host devices. |
+| Guest hardware | 2 vCPU (`host-model`, VMX removed), 3 GiB (`SANDBOX_VM_MEMORY_MB`), one SATA disk, one virtio NIC with a fixed per-job MAC and the `honeypot-sandbox-strict` nwfilter (no MAC spoofing, no non-IP L2). No graphics, video, sound or host devices. Since #4047 also no `org.qemu.guest_agent.0` virtio-serial channel (virt-install adds one by default), no USB controller, no balloon, no vmport and no virtio-rng: the 6.8 guest kernel seeds its CRNG from RDRAND/RDSEED (`crng init done` at 0.02 s). The q35 chipset's iTCO watchdog and PS/2 controller cannot be removed; the watchdog powers the guest off instead of resetting it, and `on_reboot`/`on_crash` destroy the guest, so it cannot re-run itself. |
 | Sample process | uid 1500, `setpriv --no-new-privs`, under `strace -ff`, `timeout 120s` (TERM, then KILL 10 s later). The guest kernel is the only one the sample can attack. |
 | Host confinement | QEMU runs as `qemu` under SELinux sVirt (host is `Enforcing`); the libguestfs appliance that injects and extracts also uses the libvirt backend, so it is confined the same way. |
 | Time limit | 240 s host deadline, then `virsh destroy`. The worker unit has `TimeoutStartSec=20min`. |
-| Evidence | Host-side `tcpdump` on `virbr-hpsbx` filtered to the job's MAC (`network.pcap`), guest-side capture, strace per process, process/socket/file snapshots, INetSim's `service.log`. Raw results stay root-only in `results/`; a bounded JSON report goes to `export/`. |
+| Evidence | Host-side `tcpdump` on `virbr-hpsbx` filtered to the job's MAC (`network.pcap`), guest-side capture, strace per process, process/socket/file snapshots, INetSim's `service.log`. Since #4047 also `egress-any.pcap`: `tcpdump -i any` of the sandbox subnet on every host interface (256-byte snaplen, 200,000 packets), summarised per interface in `egress-summary.json` and `report.json` `egress` by `egress-summary.py`, which reads the interface index from each packet (the guest's tap is gone by the time `tcpdump -r` would name it). `off_bridge_packets` is the egress figure: packets on anything but the bridge and the guest's tap; an interface no snapshot names counts as egress. Raw results stay root-only in `results/` (30-day retention); a bounded JSON report goes to `export/`. |
 
 ### Network
 
@@ -283,10 +284,36 @@ guest 198.18.0.2/24, default via 198.18.0.1, resolver 198.18.0.1
   which accepts ssh/dns/dhcp/icmp to the host; what kept a rooted guest out
   until now was only strict `rp_filter` on the bridge. The two `return` rules
   for `198.18.0.1:53/3128` only matter in controlled forensic-egress mode.
+- **Kernel settings** (`90-apiary-sandbox-bridges.conf` in `/etc/sysctl.d`,
+  #4047): strict `rp_filter`, IPv4 `forwarding=0`, no redirects and IPv6 off
+  on `virbr-hpsbx`, `virbr-cape` and `virbr-sandbox`. udev applies the file
+  when libvirt creates each bridge. The runners re-apply it before every boot
+  (`linux-isolation.sh pin-sysctl`), because the first
+  `net.ipv4.ip_forward=1` after a bridge exists (Docker, or the NAT `ghosts`
+  network starting) resets forwarding on every interface. `all.rp_filter`
+  stays 0 on purpose: it would also apply to the asymmetric WireGuard paths.
+- **firewalld:** the bridge is in the built-in `drop` zone (target DROP),
+  named in `network.xml` (`zone="drop"`) so libvirt puts it back there at
+  every net-start; intra-zone forwarding is off. No firewalld reload is ever
+  done for this (the host's runtime and permanent configs differ).
 - **Fail closed:** `run-linux-sample.sh` runs `linux-isolation.sh verify`
   before every isolated-mode job and refuses to boot the guest if the tables
-  are missing, the network gained a `<forward>` or `<ip>`, or the bridge has
-  a host address.
+  are missing, the network gained a `<forward>` or `<ip>`, the bridge has a
+  host address, the bridge sysctls or the zone are wrong, or a NAT rule
+  matches the subnet. Controlled mode has its own gate,
+  `linux-isolation.sh verify-controlled` (#4047; before that it skipped the
+  gate entirely): every isolated-mode layer, plus the egress table exactly
+  as `forensic-egress-network.nft`, `198.18.0.1/24` as the bridge's only
+  address, both egress units active, only DNS and the proxy listening on
+  `198.18.0.1`, and no catch-all entry in the allowlists.
+- **Alert:** the readiness probe (`docs/payload-analysis-workbench.md`) reads the table's drop counters
+  every minute. With strict `rp_filter` nothing from the bridge should even
+  reach the table, so any `inet` input or forward drop means a guest got past
+  `rp_filter`: source health shows an error banner, the dashboard raises a
+  danger toast, and the route stays not ready until someone has looked and
+  run `linux-isolation.sh reset-counters`. ARP drops are normal (guest ARP
+  probes) and do not alert. `verify-linux-isolation.sh` zeroes the counters
+  after its own deliberate probes, but only when they were zero before it.
 - `SANDBOX_FAKE_INTERNET=none` in `/etc/default/honeypot-sandbox` turns
   INetSim off (the resolver then answers nothing). Controlled mode always
   turns it off, because the host takes `198.18.0.1` there.
@@ -322,7 +349,8 @@ and the INetSim compose file and config. It enables, in this order:
 
 | Unit | Role |
 |---|---|
-| `honeypot-sandbox-isolation.service` | oneshot, `RemainAfterExit`, loads `linux-isolation.nft`; ordered before libvirt and the worker |
+| `honeypot-sandbox-isolation.service` | oneshot, `RemainAfterExit`, loads `linux-isolation.nft` and the CAPE and Windows bridge tables (`bridge-isolation.sh apply cape|windows`); ordered before libvirt, the workers and CAPE |
+| `var-lib-honeypot\x2dsandbox-base.mount` | read-only bind mount of `base/` (`seal-linux-base.sh seal`) |
 | `honeypot-sandbox-web-requests.path` → `.service` | validates `{hash}.request` markers the dashboard drops in `requests/pending/`, resolves the capture, queues it |
 | `honeypot-sandbox-worker.path` → `.service` | drains `inbox/queued/`, one guest at a time, writes the export |
 | `honeypot-sandbox-cleanup.timer` | retention |
@@ -335,6 +363,34 @@ The dashboard backend and the ES importer read `export/` as uid 65534.
 `install-worker.sh`, `worker.sh` and `submit-capture.sh` grant that uid read
 on the directory with a default ACL (the #4024 pattern); `process-web-requests.sh`
 grants it write on `requests/pending/`.
+
+### The Windows detonation bridges: CAPE and windows-sandbox (#4048)
+
+`virbr-cape` and `virbr-sandbox` get the same model as `virbr-hpsbx`, with
+the few host exceptions their designs need. Both keep a host address, because
+the host talks to the guest (CAPE's agent; the orchestrator's WinRM/SMB).
+
+| | `virbr-cape` (10.40.50.0/24) | `virbr-sandbox` (10.10.10.0/24) |
+|---|---|---|
+| Host table | `cape/cape-isolation.nft` | `windows/setup/windows-isolation.nft` |
+| Guest -> host accepted | tcp `10.40.50.50 -> 10.40.50.1:2042` (CAPE result server), DHCP | DHCP |
+| Host -> guest accepted | tcp `:8000` (CAPE agent) and replies | tcp `:445`, `:5985`, `:5986` and replies |
+| Forward | dropped both ways | dropped both ways |
+| Resolver and router | INetSim `10.40.50.2` (`cape-inetsim.compose.yml`, internal macvlan) | INetSim/FakeNet `10.10.10.1` (`docker-compose.sandbox.yml`) |
+| Host dnsmasq | DHCP only (`<dns enable='no'/>`), one MAC-pinned reservation, no pool | DHCP only, one address |
+| firewalld | `drop` zone, rich rules for DHCP and (CAPE) 2042 only | `drop` zone, rich rules for DHCP only |
+| Runner gate | `capekvm.py` before every boot (via a two-command sudoers rule for `cape`), and `cape-worker.py` before every submission | `orchestrate/run_sample.py` before every boot |
+| Drop alert | forward drops (a guest tried to leave its segment through the host) | forward drops |
+
+DHCP stays on the host because the Windows golden images are DHCP clients
+and Debian's INetSim has no DHCP module. Neither network has a NAT
+`<forward>`, and the gate checks that no masquerade or SNAT rule anywhere
+matches the bridge or its subnet. `bridge-isolation.sh verify <cape|windows>`
+renders the repo table in a throwaway network namespace and compares it with
+the live one rule by rule, so any drift fails the gate.
+
+`virbr-ghosts` is deliberately not on this list: it is a NAT network by
+design (`sandbox/ghosts/network.xml`). See #4048 for the open decision.
 
 ### Re-verify the isolation
 

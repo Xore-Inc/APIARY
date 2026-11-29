@@ -1,8 +1,9 @@
-"""Tests for scripts/analyzer-readiness-probe.py, linux-sandbox route (#4041).
+"""Tests for scripts/analyzer-readiness-probe.py (#4041, #4047, #4048, #4049).
 
-The route is ready only when the host-side units are active and the guest
-base image and kernel exist. linux-runner.service is the guest-side unit and
-must never be what the probe waits for on the host.
+The linux-sandbox route is ready only when the host-side units are active, the
+guest base image and kernel exist and are sealed read-only, and the bridge's
+isolation gate passes with no alerting drop counter. linux-runner.service is
+the guest-side unit and must never be what the probe waits for on the host.
 """
 
 import importlib.util
@@ -16,7 +17,25 @@ probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 
 
+CLEAN = {"route": "", "verified": True, "failures": [], "drops": {}, "alert": False, "reason": ""}
+
+
+def isolation(**overrides):
+    state = dict(CLEAN)
+    state.update(overrides)
+    return {bridge: dict(state, route=spec["route"]) for bridge, spec in probe.BRIDGES.items()}
+
+
+def sealed(argv, timeout=15):
+    return (0, "PASS: sealed") if argv == probe.SEAL_STATUS else (1, "")
+
+
 class LinuxSandboxProbeTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(probe, "_run", side_effect=sealed)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_guest_unit_is_not_a_host_runner(self):
         self.assertNotIn("linux-runner.service", probe.RUNNER_UNITS["linux-sandbox"])
         self.assertIn("honeypot-sandbox-isolation.service", probe.RUNNER_UNITS["linux-sandbox"])
@@ -24,7 +43,7 @@ class LinuxSandboxProbeTests(unittest.TestCase):
     def test_ready_when_units_active_and_files_present(self):
         with mock.patch.object(probe, "unit_state", return_value=("active", "active")), \
                 mock.patch.object(probe.os.path, "isfile", return_value=True):
-            self.assertEqual(probe.route_probe("linux-sandbox", "/nonexistent"), {"ready": True, "reason": ""})
+            self.assertEqual(probe.route_probe("linux-sandbox", "/nonexistent", isolation()), {"ready": True, "reason": ""})
 
     def test_inactive_isolation_unit_is_named(self):
         def state(unit):
@@ -34,16 +53,101 @@ class LinuxSandboxProbeTests(unittest.TestCase):
 
         with mock.patch.object(probe, "unit_state", side_effect=state), \
                 mock.patch.object(probe.os.path, "isfile", return_value=True):
-            result = probe.route_probe("linux-sandbox", "/nonexistent")
+            result = probe.route_probe("linux-sandbox", "/nonexistent", isolation())
         self.assertFalse(result["ready"])
         self.assertIn("honeypot-sandbox-isolation.service is inactive", result["reason"])
 
     def test_missing_base_image_is_named(self):
         with mock.patch.object(probe, "unit_state", return_value=("active", "active")), \
                 mock.patch.object(probe.os.path, "isfile", return_value=False):
-            result = probe.route_probe("linux-sandbox", "/nonexistent")
+            result = probe.route_probe("linux-sandbox", "/nonexistent", isolation())
         self.assertFalse(result["ready"])
         self.assertIn("ubuntu-noble.qcow2 is missing", result["reason"])
+
+    def test_failing_gate_is_not_ready_and_names_the_check(self):
+        state = isolation(verified=False, failures=["virbr-hpsbx is in firewalld zone drop (is libvirt)"])
+        with mock.patch.object(probe, "unit_state", return_value=("active", "active")), \
+                mock.patch.object(probe.os.path, "isfile", return_value=True):
+            result = probe.route_probe("linux-sandbox", "/nonexistent", state)
+        self.assertFalse(result["ready"])
+        self.assertIn("virbr-hpsbx isolation gate fails", result["reason"])
+        self.assertIn("zone drop", result["reason"])
+
+    def test_drop_alert_is_not_ready(self):
+        state = isolation(alert=True, reason="isolation alert on virbr-hpsbx: the host table dropped packets (input 3)")
+        with mock.patch.object(probe, "unit_state", return_value=("active", "active")), \
+                mock.patch.object(probe.os.path, "isfile", return_value=True):
+            result = probe.route_probe("linux-sandbox", "/nonexistent", state)
+        self.assertFalse(result["ready"])
+        self.assertIn("isolation alert on virbr-hpsbx", result["reason"])
+
+    def test_unsealed_base_is_not_ready(self):
+        with mock.patch.object(probe, "_run", return_value=(1, "FAIL: /var/lib/honeypot-sandbox/base is a read-only mount")), \
+                mock.patch.object(probe, "unit_state", return_value=("active", "active")), \
+                mock.patch.object(probe.os.path, "isfile", return_value=True):
+            result = probe.route_probe("linux-sandbox", "/nonexistent", isolation())
+        self.assertFalse(result["ready"])
+        self.assertIn("base image is not sealed read-only", result["reason"])
+
+
+class IsolationTests(unittest.TestCase):
+    def test_counters_are_summed_per_chain(self):
+        drops = probe.parse_counters("inet input 0\ninet forward 2\ninet forward 3\narp input 84\nnoise\n")
+        self.assertEqual(drops, {"inet": {"input": 0, "forward": 5}, "arp": {"input": 84}})
+
+    def run_bridge(self, bridge, counters, verify=(0, "PASS: all")):
+        def run(argv, timeout=15):
+            return verify if "verify" in argv else (0, counters)
+
+        with mock.patch.object(probe, "_run", side_effect=run):
+            return probe.bridge_isolation(bridge)
+
+    def test_linux_bridge_alerts_on_any_input_drop(self):
+        state = self.run_bridge("virbr-hpsbx", "inet input 4\ninet forward 0\narp input 120")
+        self.assertTrue(state["verified"])
+        self.assertTrue(state["alert"])
+        self.assertIn("input 4", state["reason"])
+        self.assertEqual(state["drops"]["arp"], 120)
+
+    def test_arp_drops_alone_are_not_an_alert(self):
+        state = self.run_bridge("virbr-hpsbx", "inet input 0\ninet forward 0\narp input 120")
+        self.assertFalse(state["alert"])
+
+    def test_cape_bridge_alerts_on_forward_not_input(self):
+        state = self.run_bridge("virbr-cape", "inet input 9\ninet forward 0\ninet output 0")
+        self.assertFalse(state["alert"])
+        state = self.run_bridge("virbr-cape", "inet input 9\ninet forward 1\ninet output 0")
+        self.assertTrue(state["alert"])
+        self.assertIn("reset-counters cape", state["reason"])
+
+    def test_gate_failure_lines_are_kept_and_unrunnable_gate_fails_closed(self):
+        state = self.run_bridge("virbr-cape", "", verify=(1, "PASS: a\nFAIL: virbr-cape is in firewalld zone drop"))
+        self.assertFalse(state["verified"])
+        self.assertEqual(state["failures"], ["virbr-cape is in firewalld zone drop"])
+        state = self.run_bridge("virbr-sandbox", "", verify=(1, "[Errno 2] No such file or directory"))
+        self.assertFalse(state["verified"])
+        self.assertIn("did not run", state["failures"][0])
+
+
+class CapeAndWindowsRouteTests(unittest.TestCase):
+    def test_cape_accepts_a_shut_off_vm_and_needs_its_services(self):
+        self.assertIn("cape.service", probe.RUNNER_UNITS["cape"])
+        self.assertIn("honeypot-cape-inetsim.service", probe.RUNNER_UNITS["cape"])
+        with mock.patch.object(probe, "unit_state", return_value=("active", "active")), \
+                mock.patch.object(probe.os.path, "isfile", return_value=True), \
+                mock.patch.object(probe, "vm_state", return_value="shut off"):
+            self.assertEqual(probe.route_probe("cape", "/nonexistent", isolation()), {"ready": True, "reason": ""})
+
+    def test_cape_undefined_vm_is_named(self):
+        with mock.patch.object(probe, "unit_state", return_value=("active", "active")), \
+                mock.patch.object(probe.os.path, "isfile", return_value=True), \
+                mock.patch.object(probe, "vm_state", return_value="unknown"):
+            result = probe.route_probe("cape", "/nonexistent", isolation())
+        self.assertFalse(result["ready"])
+        self.assertIn("VM win11-cape is unknown", result["reason"])
+
+    def test_windows_sandbox_waits_for_its_own_domain(self):
+        self.assertEqual(probe.VMS["windows-sandbox"], "win11-sandbox")
 
 
 if __name__ == "__main__":

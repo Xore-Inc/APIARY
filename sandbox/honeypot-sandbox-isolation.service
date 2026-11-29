@@ -1,14 +1,20 @@
 [Unit]
-Description=Host egress-deny for the Linux detonation bridge virbr-hpsbx (#4041)
-# Loaded before any guest can boot and before the queue is armed. The tables
-# match by interface name, so they do not need the bridge to exist yet.
+Description=Host egress-deny for the detonation bridges virbr-hpsbx, virbr-cape, virbr-sandbox (#4041, #4047, #4048)
+# Loaded before any guest can boot and before the queues are armed. The tables
+# match by interface name, so they do not need the bridges to exist yet; the
+# bridge sysctls are applied by udev when libvirt creates each bridge
+# (90-apiary-sandbox-bridges.conf) and re-pinned by every runner before a boot.
 After=nftables.service firewalld.service
-Before=libvirtd.service virtqemud.service honeypot-sandbox-worker.service honeypot-sandbox-worker.path
+Before=libvirtd.service virtqemud.service virtnetworkd.service honeypot-sandbox-worker.service honeypot-sandbox-worker.path honeypot-cape-worker.path cape.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/libexec/honeypot-sandbox/linux-isolation.sh apply
+ExecStart=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh apply cape
+ExecStart=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh apply windows
+ExecStop=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh teardown windows
+ExecStop=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh teardown cape
 ExecStop=/usr/local/libexec/honeypot-sandbox/linux-isolation.sh teardown
 
 [Install]

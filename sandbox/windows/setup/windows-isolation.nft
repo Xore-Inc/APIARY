@@ -1,0 +1,46 @@
+# Host isolation for the Windows detonation bridge virbr-sandbox (#4048).
+#
+# Same model as linux-isolation.nft. The bridge keeps its host address
+# (10.10.10.254) because the orchestrator (orchestrate/run_sample.py) reaches
+# the guest from the host. The only guest-initiated traffic the host accepts
+# is DHCP for the guest's one MAC-pinned reservation (host dnsmasq, DNS off:
+# the guest's resolver is INetSim at 10.10.10.1 on an internal macvlan,
+# docker-compose.sandbox.yml).
+#
+#   guest -> host  udp 68 -> 67                          DHCP
+#   host  -> guest tcp 10.10.10.254 -> 10.10.10.2:5985   WinRM (and 5986)
+#   host  -> guest tcp 10.10.10.254 -> 10.10.10.2:445    SMB (Inbox/Logs shares)
+#
+# Nothing is forwarded in either direction; there is no NAT for 10.10.10.0/24.
+# Loaded by bridge-isolation.sh (honeypot-sandbox-isolation.service).
+
+table inet honeypot_windows_sandbox {
+  chain input {
+    type filter hook input priority -300; policy accept;
+    iifname "virbr-sandbox" ct state established,related return
+    iifname "virbr-sandbox" udp sport 68 udp dport 67 return
+    iifname "virbr-sandbox" counter drop
+  }
+
+  chain forward {
+    type filter hook forward priority -300; policy accept;
+    iifname "virbr-sandbox" counter drop
+    oifname "virbr-sandbox" counter drop
+  }
+
+  chain output {
+    type filter hook output priority -300; policy accept;
+    oifname "virbr-sandbox" ct state established,related return
+    oifname "virbr-sandbox" ip saddr 10.10.10.254 ip daddr 10.10.10.2 tcp dport { 445, 5985, 5986 } return
+    oifname "virbr-sandbox" udp sport 67 udp dport 68 return
+    oifname "virbr-sandbox" counter drop
+  }
+}
+
+table arp honeypot_windows_sandbox {
+  chain input {
+    type filter hook input priority -300; policy accept;
+    iifname "virbr-sandbox" arp daddr ip 10.10.10.254 return
+    iifname "virbr-sandbox" counter drop
+  }
+}

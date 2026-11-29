@@ -20,6 +20,8 @@ root_dir=/var/lib/honeypot-sandbox
 # which hold untrusted content, keep the confined libvirt backend.
 export LIBGUESTFS_BACKEND=${LIBGUESTFS_BACKEND:-direct}
 base="$root_dir/base/ubuntu-${release}.qcow2"
+# #4047: the base directory is a read-only mount between builds.
+bash "$script_dir/seal-linux-base.sh" unseal
 work=$(mktemp -d /var/lib/honeypot-sandbox/base/.prepare.XXXXXX)
 trap 'rm -rf -- "$work"; rm -f -- "$base.new"' EXIT
 
@@ -174,7 +176,8 @@ virt-customize -a "$base.new" \
   --selinux-relabel
 
 mv -f -- "$base.new" "$base"
-chmod 0640 "$base"
 bash "$script_dir/extract-linux-boot.sh" "$base"
+# #4047: root-owned 0444 on a read-only bind mount from here on.
+bash "$script_dir/seal-linux-base.sh" seal
 qemu-img info "$base"
 echo "Verified Linux base prepared: $base"

@@ -40,14 +40,33 @@
   boots, which a MAC-pinned reservation already guarantees — this pin
   must keep matching conf/kvm.conf's [cuckoo1] ip=10.40.50.50 on the CAPE
   host.
+
+  #4048 (host isolation, same model as the Linux bridge virbr-hpsbx):
+    * zone='drop': firewalld's built-in DROP zone instead of `libvirt`
+      (which offered ssh, dns, dhcp and tftp to the host). The primary
+      barrier is the raw nft table cape/cape-isolation.nft.
+    * <dns enable='no'/>: the host runs no resolver for this guest. dnsmasq
+      is DHCP only (port=0) and hands out INetSim (10.40.50.2, on an
+      internal macvlan, cape-inetsim.compose.yml) as both resolver and
+      default router, so every name resolves to INetSim and every
+      off-subnet packet goes to INetSim, never to the host. CAPE's result
+      server (10.40.50.1:2042) is on-link and needs no route.
+    * One reservation and no pool: an unknown MAC gets no lease.
+    * DHCP stays on the host because Debian's INetSim has no DHCP module and
+      the golden image is a DHCP client; the nft table and the DROP zone
+      allow udp 67 and nothing else.
 -->
-<network>
+<network xmlns:dnsmasq='http://libvirt.org/schemas/network/dnsmasq/1.0'>
   <name>cape</name>
-  <bridge name='virbr-cape' stp='on' delay='0'/>
+  <bridge name='virbr-cape' stp='on' delay='0' zone='drop'/>
+  <dns enable='no'/>
   <ip address='10.40.50.1' netmask='255.255.255.0'>
     <dhcp>
-      <range start='10.40.50.10' end='10.40.50.99'/>
       <host mac='00:1a:a0:3c:4d:71' name='win11-cape' ip='10.40.50.50'/>
     </dhcp>
   </ip>
+  <dnsmasq:options>
+    <dnsmasq:option value='dhcp-option=3,10.40.50.2'/>
+    <dnsmasq:option value='dhcp-option=6,10.40.50.2'/>
+  </dnsmasq:options>
 </network>

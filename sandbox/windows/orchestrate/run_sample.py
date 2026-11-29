@@ -172,6 +172,32 @@ def virsh(cmd: list, timeout: int = 120) -> str:
     return result.stdout.strip()
 
 
+BRIDGE_ISOLATION = os.environ.get(
+    'BRIDGE_ISOLATION', '/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh')
+
+
+def require_bridge_isolation():
+    """#4048: refuse to boot any guest on virbr-sandbox unless the host
+    isolation for that bridge is in place: the raw nft table exactly as
+    windows-isolation.nft says, strict rp_filter and no forwarding on the
+    bridge, firewalld's DROP zone, no NAT, DNS off on the host. Fail closed:
+    a missing script, a timeout or any FAIL line stops the run before qemu
+    starts. The bridge sysctls are re-pinned first, because a NAT network or
+    Docker turning ip_forward on resets forwarding on every interface."""
+    subprocess.run([BRIDGE_ISOLATION, 'pin-sysctl', 'windows'],
+                   capture_output=True, text=True, timeout=60)
+    try:
+        result = subprocess.run([BRIDGE_ISOLATION, 'verify', 'windows'],
+                                capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError(f'virbr-sandbox isolation could not be verified ({error}); refusing to boot a guest') from error
+    if result.returncode != 0:
+        failed = [line for line in result.stdout.splitlines() if line.startswith('FAIL')]
+        raise RuntimeError('virbr-sandbox isolation is not in place; refusing to boot a guest: '
+                           + '; '.join(failed[:5] or [result.stderr.strip() or 'verify failed']))
+    log.info('virbr-sandbox isolation verified')
+
+
 def verify_golden_checksum():
     """Verify GOLDEN_IMAGE against its .sha256 before trusting it for a clone.
 
@@ -244,6 +270,7 @@ def revert_to_golden(start: bool = True):
     for calling virsh(['start', VM_DOMAIN]) itself once staging is done.
     """
     log.info(f'Resetting {VM_DOMAIN} to a fresh clone of {GOLDEN_IMAGE}')
+    require_bridge_isolation()
     verify_golden_checksum()
     subprocess.run([VIRSH_PATH, '--connect', LIBVIRT_URI, 'destroy', VM_DOMAIN],
                     capture_output=True, text=True)  # ignore: may already be stopped
@@ -623,6 +650,7 @@ def regenerate_registry_baseline():
     xml_tmp = Path(f'/tmp/{edit_domain}.xml')
     clone_disk = VM_DISK.with_name(f'{edit_domain}.qcow2')
 
+    require_bridge_isolation()
     verify_golden_checksum()
     clone_disk.unlink(missing_ok=True)
     subprocess.run(

@@ -34,11 +34,57 @@ pub struct RouteProbe {
     pub reason: String,
 }
 
+/// Packets a detonation bridge's host table dropped since it was loaded
+/// (#4047, #4048), by chain. `arp` is the ARP input drop count.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct BridgeDrops {
+    #[serde(default)]
+    pub input: u64,
+    #[serde(default)]
+    pub forward: u64,
+    #[serde(default)]
+    pub output: u64,
+    #[serde(default)]
+    pub arp: u64,
+}
+
+/// One detonation bridge as the host probe saw it: whether its isolation
+/// gate passed, and whether a drop counter that should stay at zero did not
+/// (the probe decides which chains alert; see analyzer-readiness-probe.py).
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct BridgeIsolation {
+    #[serde(default)]
+    pub route: String,
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub failures: Vec<String>,
+    #[serde(default)]
+    pub drops: BridgeDrops,
+    #[serde(default)]
+    pub alert: bool,
+    #[serde(default)]
+    pub reason: String,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct ReadinessReport {
     pub probed_at: String,
     #[serde(default)]
     pub routes: HashMap<String, RouteProbe>,
+    /// Keyed by bridge name. Absent from a probe older than #4047.
+    #[serde(default)]
+    pub isolation: HashMap<String, BridgeIsolation>,
+}
+
+/// True when the report is younger than `MAX_PROBE_AGE` and not from the
+/// future. The same freshness rule `probe_for` applies to a route.
+pub fn is_fresh(report: &ReadinessReport, now: DateTime<Utc>) -> bool {
+    let Ok(probed_at) = DateTime::parse_from_rfc3339(&report.probed_at) else {
+        return false;
+    };
+    let age = now.signed_duration_since(probed_at.with_timezone(&Utc));
+    age >= chrono::Duration::zero() && age <= chrono::Duration::from_std(MAX_PROBE_AGE).unwrap_or_default()
 }
 
 /// Reads the report from `ANALYZER_READINESS_FILE` (or the default path).
@@ -105,6 +151,7 @@ mod tests {
 
     fn report_at(probed_at: &str, routes: &[(&str, bool, &str)]) -> ReadinessReport {
         ReadinessReport {
+            isolation: HashMap::new(),
             probed_at: probed_at.into(),
             routes: routes
                 .iter()

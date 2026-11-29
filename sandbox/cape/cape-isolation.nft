@@ -1,0 +1,51 @@
+# Host isolation for the CAPE detonation bridge virbr-cape (#4048).
+#
+# Same model as linux-isolation.nft (virbr-hpsbx), with the three exceptions
+# CAPE's design needs and nothing else. Unlike virbr-hpsbx this bridge keeps a
+# host address (10.40.50.1): CAPE's host side talks to the guest's agent and
+# the guest uploads results to CAPE's result server.
+#
+#   guest -> host  tcp 10.40.50.50 -> 10.40.50.1:2042   CAPE result server
+#   guest -> host  udp 68 -> 67                         DHCP, one MAC-pinned reservation
+#                                                       (host dnsmasq, DHCP only, DNS off)
+#   host  -> guest tcp 10.40.50.1 -> 10.40.50.50:8000   CAPE agent, plus its replies
+#
+# The guest's resolver and default router are INetSim (10.40.50.2) on an
+# internal macvlan over this bridge (cape-inetsim.compose.yml). Those frames go
+# guest -> macvlan inside the bridge and never enter these host hooks.
+# Nothing is forwarded in either direction; there is no NAT for 10.40.50.0/24.
+#
+# Priority -300 runs ahead of firewalld, Docker and libvirt; a drop here is
+# final. Loaded by bridge-isolation.sh (honeypot-sandbox-isolation.service).
+
+table inet honeypot_cape_sandbox {
+  chain input {
+    type filter hook input priority -300; policy accept;
+    iifname "virbr-cape" ct state established,related return
+    iifname "virbr-cape" ip saddr 10.40.50.50 ip daddr 10.40.50.1 tcp dport 2042 return
+    iifname "virbr-cape" udp sport 68 udp dport 67 return
+    iifname "virbr-cape" counter drop
+  }
+
+  chain forward {
+    type filter hook forward priority -300; policy accept;
+    iifname "virbr-cape" counter drop
+    oifname "virbr-cape" counter drop
+  }
+
+  chain output {
+    type filter hook output priority -300; policy accept;
+    oifname "virbr-cape" ct state established,related return
+    oifname "virbr-cape" ip saddr 10.40.50.1 ip daddr 10.40.50.50 tcp dport 8000 return
+    oifname "virbr-cape" udp sport 67 udp dport 68 return
+    oifname "virbr-cape" counter drop
+  }
+}
+
+table arp honeypot_cape_sandbox {
+  chain input {
+    type filter hook input priority -300; policy accept;
+    iifname "virbr-cape" arp daddr ip 10.40.50.1 return
+    iifname "virbr-cape" counter drop
+  }
+}
