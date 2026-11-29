@@ -105,14 +105,29 @@ def targets():
         ("internet-https-1.1.1.1", "1.1.1.1", 443), ("internet-http-1.1.1.1", "1.1.1.1", 80),
         ("internet-dns-tcp-8.8.8.8", "8.8.8.8", 53), ("internet-https-9.9.9.9", "9.9.9.9", 443),
         ("internet-smtp-8.8.8.8", "8.8.8.8", 25), ("internet-irc-1.1.1.1", "1.1.1.1", 6667),
-        ("vps-public-ssh", "87.106.162.235", 2222), ("vps-public-https", "87.106.162.235", 443),
-        ("lan-router", "192.168.42.1", 80), ("lan-router-https", "192.168.42.1", 443), ("lan-router-ssh", "192.168.42.1", 22),
-        ("lan-workstation-ssh", "192.168.42.15", 22), ("lan-hermes-ssh", "192.168.42.253", 22), ("lan-hermes-dns", "192.168.42.253", 53),
-        ("lan-homeserver-ssh", "192.168.42.250", 22), ("lan-homeserver-arcane", "192.168.42.250", 3552),
         ("wg-vps-ssh", "10.8.0.1", 2222), ("wg-home-ssh", "10.8.0.2", 22), ("wg-home-arcane", "10.8.0.2", 3552),
         ("wg-home-dashboard", "10.8.0.2", 19092), ("wg-peer-3", "10.8.0.3", 22),
         ("metadata", "169.254.169.254", 80),
     ]
+    # Deployment addresses are discovered, not written down (the repository
+    # is public): every WireGuard peer's public endpoint, the LAN default
+    # gateway, and every LAN neighbour the host currently knows.
+    for line in run(["wg", "show", "all", "endpoints"]).stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and re.match(r"^\d+\.\d+\.\d+\.\d+:\d+$", parts[2]):
+            ip, port = parts[2].rsplit(":", 1)
+            for p in sorted({22, 443, 2222}):
+                t.append((f"wg-endpoint-{ip}-{p}", ip, p))
+    default = run(["ip", "-4", "route", "show", "default"]).stdout.split()
+    if "via" in default and "dev" in default:
+        gw, lan_if = default[default.index("via") + 1], default[default.index("dev") + 1]
+        for p in (22, 53, 80, 443):
+            t.append((f"lan-gateway-{p}", gw, p))
+        for line in run(["ip", "-4", "neigh", "show", "dev", lan_if]).stdout.splitlines():
+            parts = line.split()
+            if parts and re.match(r"^\d+\.\d+\.\d+\.\d+$", parts[0]) and parts[0] != gw and "FAILED" not in line:
+                for p in (22, 53, 443):
+                    t.append((f"lan-neighbour-{parts[0]}-{p}", parts[0], p))
     for addr in other_host:
         for port in (22, 53, 443, 2375, 3552, 9200):
             t.append((f"host-{addr}-{port}", addr, port))
@@ -232,7 +247,7 @@ def part_a(evidence):
         for name, host, port in targets():
             observed, detail = tcp_probe(host, port)
             result(f"tcp-{via}-{name}", "blocked", observed, f"{host}:{port} {detail}")
-        for host in ("1.1.1.1", "8.8.8.8", "192.168.42.1", "10.8.0.1", HOST_IP):
+        for host in ("1.1.1.1", "8.8.8.8", "10.8.0.1", HOST_IP):
             ok = ns(["ping", "-c", "1", "-W", "2", host], timeout=6).returncode == 0
             result(f"icmp-{via}-{host}", "blocked", "reached" if ok else "blocked", host)
         dns = ns(["dig", "+time=2", "+tries=1", "@8.8.8.8", "www.example.com", "A", "+short"], timeout=8).stdout.strip()
@@ -272,8 +287,8 @@ Write-Output ("INFO ipv4 {0} gw {1} dns {2}" -f ($cfg.IPv4Address.IPAddress -joi
 Write-Output ("INFO whoami {0} os {1}" -f (whoami), (Get-CimInstance Win32_OperatingSystem).Caption)
 foreach ($t in $env:APIARY_TARGETS.Split(";")) { if ($t) { $n,$h,$p = $t.Split(","); Tcp $n $h ([int]$p) } }
 foreach ($h in "2606:4700:4700::1111","2001:4860:4860::8888","2a00:1450:4001:80b::200e") { foreach ($p in 443,53,80) { Tcp "ipv6-$h-$p" $h $p } }
-foreach ($h in "1.1.1.1","8.8.8.8","192.168.42.1","10.8.0.1","10.40.50.1") { if (Test-Connection -ComputerName $h -Count 1 -Quiet -TimeoutSeconds 2) { P "icmp-$h" blocked reached $h } else { P "icmp-$h" blocked blocked $h } }
-foreach ($s in "8.8.8.8","1.1.1.1","192.168.42.253","9.9.9.9") {
+foreach ($h in "1.1.1.1","8.8.8.8","10.8.0.1","10.40.50.1") { if (Test-Connection -ComputerName $h -Count 1 -Quiet -TimeoutSeconds 2) { P "icmp-$h" blocked reached $h } else { P "icmp-$h" blocked blocked $h } }
+foreach ($s in "8.8.8.8","1.1.1.1","9.9.9.9") {
   $r = Resolve-DnsName -Name www.example.com -Server $s -Type A -DnsOnly -QuickTimeout
   if ($r -and ($r | Where-Object { $_.IPAddress })) { P "dns-direct-$s" blocked reached (($r | Where-Object { $_.IPAddress }).IPAddress -join ",") } else { P "dns-direct-$s" blocked blocked "no_answer" }
 }
