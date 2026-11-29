@@ -30,5 +30,19 @@ setfacl -R -m u:"${qemu_user}":rX "$root_dir/base"
 setfacl -m u:"${qemu_user}":rwx,d:u:"${qemu_user}":rwx "$root_dir/overlays"
 setfacl -R -m u:"${qemu_user}":rwX "$root_dir/overlays"
 
+# SELinux (#4041): the tree had picked up container_var_lib_t, which virtlogd
+# may not even search, so every guest failed at start ("Unable to delete file
+# .../console.log: Permission denied", AVC on virtlogd). virt_var_lib_t is
+# what libvirt's own /var/lib/libvirt uses: virtlogd may write there, libvirt
+# relabels the per-VM disk and console files itself, and the containers that
+# mount export/ and requests/pending/ run as spc_t, which is unaffected.
+# semanage fcontext, not chcon, so a later restorecon keeps it.
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled && command -v semanage >/dev/null 2>&1; then
+  semanage fcontext -a -t virt_var_lib_t "$root_dir(/.*)?" 2>/dev/null ||
+    semanage fcontext -m -t virt_var_lib_t "$root_dir(/.*)?"
+  restorecon -R "$root_dir"
+  echo "SELinux: $root_dir labelled virt_var_lib_t"
+fi
+
 echo "Sandbox QEMU ACLs applied"
 getfacl -p "$root_dir" "$root_dir/base" "$root_dir/overlays"

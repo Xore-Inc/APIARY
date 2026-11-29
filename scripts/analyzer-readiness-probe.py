@@ -7,10 +7,13 @@ JSON report to the dashboard state volume. The backend reads it and marks a
 route ready only when this report says so.
 
 What it checks, per route. Everything here is read-only: systemctl show,
-virsh domstate, and a read of the Ghidra defaults file. It never starts a unit,
+virsh domstate, a presence check of a few files, and a read of the Ghidra
+defaults file. It never starts a unit,
 a VM, or a runner, and it never prints a config value.
 
-  linux-sandbox    linux-runner.service and honeypot-sandbox-worker.path active
+  linux-sandbox    honeypot-sandbox-isolation.service, honeypot-sandbox-worker.path
+                   and honeypot-sandbox-web-requests.path active, and the guest
+                   base image and direct-boot kernel present (#4041)
   windows-sandbox  VM win11-cape running, and a Windows runner unit installed
   windows-ghosts   VM win11-ghosts running, and a GHOSTS runner unit installed
   revdeck          REVDECK_API_BASE non-empty in the Ghidra worker defaults file
@@ -42,14 +45,32 @@ REPORT_OWNER_GID = 65534
 
 # Runner units that must all be active for a route to count as having a runner.
 # An empty list means no runner is installed for that route on this host.
+#
+# linux-sandbox (#4041): the host side is the isolation table, the queue
+# worker's path unit and the dashboard handoff's path unit. linux-runner.service
+# is the GUEST unit that runs the sample inside the VM; it is never installed
+# on the host and must not be checked for here.
 RUNNER_UNITS = {
-    "linux-sandbox": ["linux-runner.service", "honeypot-sandbox-worker.path"],
+    "linux-sandbox": [
+        "honeypot-sandbox-isolation.service",
+        "honeypot-sandbox-worker.path",
+        "honeypot-sandbox-web-requests.path",
+    ],
     "windows-sandbox": [],
     "windows-ghosts": [],
     "cape": ["honeypot-cape-worker.path"],
 }
 
 # Guest VM each route needs running.
+# Files a route needs on the host, checked for presence only (never read).
+REQUIRED_FILES = {
+    "linux-sandbox": [
+        "/var/lib/honeypot-sandbox/base/ubuntu-noble.qcow2",
+        "/var/lib/honeypot-sandbox/base/boot/vmlinuz",
+        "/var/lib/honeypot-sandbox/base/boot/initrd.img",
+    ],
+}
+
 VMS = {
     "windows-sandbox": "win11-cape",
     "windows-ghosts": "win11-ghosts",
@@ -111,6 +132,10 @@ def route_probe(route, defaults_path):
             problems.append(f"runner unit {unit} is {detail}")
     if route in ("windows-sandbox", "windows-ghosts") and not RUNNER_UNITS[route]:
         problems.append("no runner unit is installed for this route on this host")
+
+    for path in REQUIRED_FILES.get(route, []):
+        if not os.path.isfile(path):
+            problems.append(f"{path} is missing")
 
     domain = VMS.get(route)
     if domain:

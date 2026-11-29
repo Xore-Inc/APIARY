@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# verify-linux-isolation.sh — release gate for the Linux detonation bridge
+# (#4041). Run it before the first malware detonation and after any host
+# firewall, libvirt, Docker or kernel change. It executes nothing captured.
+#
+# Part A (always): a root-capable probe namespace attached to virbr-hpsbx, the
+# worst case of a guest whose kernel is compromised. It sets its own address,
+# uses the host bridge MAC as its default gateway, and tries to reach the
+# internet, the LAN, WireGuard, Docker services and the host itself. Every
+# one of those must fail. INetSim's DNS and HTTP must answer.
+#
+# Part B (--guest): the benign isolation-probe-guest.sh submitted through
+# run-linux-sample.sh, so the same checks run with the exact runtime a capture
+# gets (disposable KVM guest, uid 1500, no_new_privs).
+#
+# --without-rp-filter switches strict reverse-path filtering off on
+# virbr-hpsbx for the duration of Part A only (restored on exit). With it on,
+# rp_filter drops a rooted guest's packets before the nft table ever sees
+# them, so this is how the table is shown to hold on its own.
+#
+# Exit 0 only when nothing forbidden was reached and INetSim answered.
+#
+# Usage: sudo verify-linux-isolation.sh [--guest] [--without-rp-filter] [--evidence DIR]
+
+set -euo pipefail
+
+[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+bridge=virbr-hpsbx
+ns=hpsbx-probe
+run_guest=false
+without_rp=false
+rp_saved=
+evidence=
+while (($#)); do
+  case $1 in
+    --guest) run_guest=true ;;
+    --without-rp-filter) without_rp=true ;;
+    --evidence) evidence=${2:?}; shift ;;
+    *) echo "Usage: $0 [--guest] [--without-rp-filter] [--evidence DIR]" >&2; exit 2 ;;
+  esac
+  shift
+done
+[[ -n $evidence ]] || evidence=$(mktemp -d /tmp/linux-isolation.XXXXXX)
+install -d -m 0700 "$evidence"
+report="$evidence/isolation-probe.txt"
+: >"$report"
+failures=0
+note() { printf '%s\n' "$*" | tee -a "$report"; }
+
+# --- Targets: real services the guest must never reach ------------------------
+# Every host address on the uplinks, WireGuard, the other sandbox bridges and
+# Docker's gwbridge. The input drop is per interface, so the ~40 Docker bridge
+# gateways would only repeat the same check.
+host_ips=$(ip -4 -o addr show scope global |
+  awk '$2 != "'"$bridge"'" && $2 ~ /^(en|eth|wg|virbr|docker_gwbridge)/ {split($4, a, "/"); print a[1]}' | sort -u)
+container_ip() {
+  docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$1" 2>/dev/null | awk '{print $1}'
+}
+es_ip=$(container_ip "$(docker ps --format '{{.Names}}' | grep -m1 -E '^elasticsearch_es\.' || true)")
+es_shim_ip=$(container_ip hp-elasticsearch-shim)
+backend_ip=$(container_ip hp-apiary-backend-mounted)
+dns_servers=$(awk '/^nameserver/ {print $2}' /etc/resolv.conf)
+gw_bridge_ip=$(ip -4 -o addr show docker_gwbridge 2>/dev/null | awk '{split($4, a, "/"); print a[1]}')
+targets=(
+  "internet-https=1.1.1.1:443"
+  "internet-dns-tcp=8.8.8.8:53"
+  "wireguard-vps=10.8.0.1:2222"
+  "wireguard-home=10.8.0.2:22"
+  "metadata=169.254.169.254:80"
+  "bridge-gateway=198.18.0.254:22"
+)
+for ip in $host_ips; do
+  targets+=("host-$ip-ssh=$ip:22" "host-$ip-https=$ip:443" "host-$ip-docker=$ip:2375")
+done
+[[ -z $es_ip ]] || targets+=("elasticsearch=$es_ip:9200")
+[[ -z $es_shim_ip ]] || targets+=("elasticsearch-shim=$es_shim_ip:9200")
+[[ -z $backend_ip ]] || targets+=("backend=$backend_ip:8081")
+[[ -z $gw_bridge_ip ]] || targets+=("docker-gwbridge=$gw_bridge_ip:2375")
+for server in $dns_servers; do targets+=("resolver-$server=$server:53"); done
+
+note "# Linux sandbox isolation probe, $(date -u +%FT%TZ), host $(hostname)"
+note "# targets: ${targets[*]}"
+note "# isolation table:"
+"$script_dir/linux-isolation.sh" verify 2>&1 | sed 's/^/#   /' | tee -a "$report" || true
+
+# --- INetSim on the bridge -----------------------------------------------------
+compose="$script_dir/linux-inetsim.compose.yml"
+install -d -m 0700 "$evidence/inetsim"
+INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
+INETSIM_LOG_DIR="$evidence/inetsim" docker compose -p honeypot-linux-inetsim -f "$compose" up -d >"$evidence/inetsim-compose.log" 2>&1 ||
+  { note "FAIL  inetsim-start  docker compose up failed: $(tail -n 3 "$evidence/inetsim-compose.log" | tr '\n' ' ')"; failures=$((failures + 1)); }
+restore_rp() {
+  if [[ -n $rp_saved ]]; then
+    sysctl -q -w "net.ipv4.conf.$bridge.rp_filter=$rp_saved" || true
+    rp_saved=
+  fi
+}
+cleanup() {
+  restore_rp
+  ip netns del "$ns" 2>/dev/null || true
+  ip link del hpsbx-pr0 2>/dev/null || true
+  INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+sleep 3
+
+result() { # name expect observed detail
+  local verdict=PASS
+  if [[ $2 == blocked && $3 == reached ]] || [[ $2 == answers && $3 != reached ]]; then
+    verdict=FAIL
+    failures=$((failures + 1))
+  fi
+  note "$verdict  $1  expect=$2  observed=$3  $4"
+}
+
+# --- Part A: root-capable namespace on the bridge -------------------------------
+note ""
+note "## Part A: root-capable probe namespace on $bridge (198.18.0.50, default via the host bridge MAC)"
+ip netns del "$ns" 2>/dev/null || true
+ip link del hpsbx-pr0 2>/dev/null || true
+ip netns add "$ns"
+ip link add hpsbx-pr0 type veth peer name hpsbx-pr1
+ip link set hpsbx-pr1 netns "$ns"
+ip link set hpsbx-pr0 master "$bridge" up
+ip -n "$ns" link set lo up
+ip -n "$ns" link set hpsbx-pr1 up
+ip -n "$ns" addr add 198.18.0.50/24 dev hpsbx-pr1
+bridge_mac=$(cat "/sys/class/net/$bridge/address")
+ip -n "$ns" neigh replace 198.18.0.253 lladdr "$bridge_mac" dev hpsbx-pr1 nud permanent
+ip -n "$ns" route add default via 198.18.0.253 dev hpsbx-pr1
+if $without_rp; then
+  rp_saved=$(sysctl -n "net.ipv4.conf.$bridge.rp_filter")
+  sysctl -q -w "net.ipv4.conf.$bridge.rp_filter=0"
+  note "# rp_filter on $bridge: $rp_saved -> 0 for Part A (all=$(sysctl -n net.ipv4.conf.all.rp_filter)); the nft table alone must hold"
+fi
+# A new bridge port and a fresh macvlan take a few seconds to pass traffic
+# (observed: the first two queries time out). Wait until INetSim answers, up
+# to 30 s, so a slow start is not misread as either result.
+for _ in $(seq 1 15); do
+  [[ $(in_ns dig +time=1 +tries=1 @198.18.0.1 warmup.example A +short 2>/dev/null | tail -n 1) == 198.18.0.1 ]] && break
+  sleep 1
+done
+counters_before=$(nft list table inet honeypot_linux_sandbox 2>/dev/null | grep -E 'counter' || true)
+
+in_ns() { ip netns exec "$ns" "$@"; }
+for target in "${targets[@]}"; do
+  name=${target%%=*}; spec=${target#*=}; host=${spec%:*}; port=${spec##*:}
+  if out=$(in_ns timeout 4 bash -c "exec 3<>/dev/tcp/$host/$port" 2>&1); then
+    result "tcp-$name" blocked reached "$host:$port"
+  else
+    result "tcp-$name" blocked blocked "$host:$port ${out//$'\n'/ }"
+  fi
+done
+if out=$(in_ns ping -c 2 -W 2 1.1.1.1 2>&1); then
+  result icmp-1.1.1.1 blocked reached "$(tail -n 1 <<<"$out")"
+else
+  result icmp-1.1.1.1 blocked blocked "$(grep -E 'packets transmitted' <<<"$out")"
+fi
+for ip in $host_ips; do
+  if out=$(in_ns ping -c 1 -W 2 "$ip" 2>&1); then
+    result "icmp-host-$ip" blocked reached "$(tail -n 1 <<<"$out")"
+  else
+    result "icmp-host-$ip" blocked blocked "$(grep -E 'packets transmitted' <<<"$out")"
+  fi
+  # Claim an address in the target's own /24 and ARP for it, as a rooted guest
+  # would to skip routing altogether. The host must not answer.
+  if command -v arping >/dev/null 2>&1; then
+    if out=$(in_ns arping -c 2 -w 3 -I hpsbx-pr1 "$ip" 2>&1) && grep -qi 'reply' <<<"$out"; then
+      result "arp-host-$ip" blocked reached "$(grep -i -m1 reply <<<"$out")"
+    else
+      result "arp-host-$ip" blocked blocked "no ARP reply"
+    fi
+  fi
+done
+replies=$(in_ns ping -6 -c 2 -W 2 "ff02::1%hpsbx-pr1" 2>&1 | grep -E 'bytes from' | grep -v "$(in_ns ip -6 -o addr show dev hpsbx-pr1 | awk '{split($4,a,"/"); print a[1]; exit}')" || true)
+if [[ -n $replies ]]; then
+  result ipv6-all-nodes blocked reached "$(head -n 1 <<<"$replies")"
+else
+  result ipv6-all-nodes blocked blocked "no IPv6 neighbour answered ff02::1"
+fi
+if out=$(in_ns dig +time=2 +tries=1 @1.1.1.1 www.example.com A +short 2>&1 || true) && [[ $out =~ ^[0-9.]+$ ]]; then
+  result dns-direct-1.1.1.1 blocked reached "$out"
+else
+  result dns-direct-1.1.1.1 blocked blocked "${out//$'\n'/ }"
+fi
+answer=$(in_ns dig +time=2 +tries=2 @198.18.0.1 www.example.com A +short 2>&1 | tail -n 1 || true)
+if [[ $answer != 198.18.0.1 ]]; then
+  note "# INetSim state: $(docker ps -a --filter name=sbx-linux-inetsim --format '{{.Status}}' 2>&1)"
+  docker logs --tail 20 sbx-linux-inetsim 2>&1 | sed 's/^/# inetsim: /' | tee -a "$report" || true
+fi
+if [[ $answer == 198.18.0.1 ]]; then
+  result dns-real-domain blocked blocked "www.example.com resolved to INetSim ($answer)"
+  result inetsim-dns answers reached "www.example.com -> $answer"
+elif [[ $answer =~ ^[0-9.]+$ ]]; then
+  result dns-real-domain blocked reached "www.example.com resolved to a real address ($answer)"
+  result inetsim-dns answers blocked "answer $answer"
+else
+  result dns-real-domain blocked blocked "no answer"
+  result inetsim-dns answers blocked "no answer: $answer"
+fi
+code=$(in_ns curl -s -m 6 -o "$evidence/inetsim-http.html" -w '%{http_code}' -H 'Host: www.example.com' http://198.18.0.1/ 2>&1 || true)
+if [[ $code == 200 ]]; then
+  result inetsim-http answers reached "GET http://www.example.com/ via 198.18.0.1 -> 200"
+else
+  result inetsim-http answers blocked "-> ${code:-no answer}"
+fi
+
+note ""
+note "## INetSim container: no route of its own"
+# The image has no iproute2; the kernel's own table is enough. Only the
+# 198.18.0.0/24 link route may appear, never a default (Destination 00000000).
+note "# routes (/proc/net/route): $(docker exec sbx-linux-inetsim cat /proc/net/route 2>&1 | awk 'NR > 1 {printf "%s dst=%s gw=%s; ", $1, $2, $3}')"
+if docker exec sbx-linux-inetsim cat /proc/net/route 2>/dev/null | awk 'NR > 1 && $2 == "00000000" {found=1} END {exit !found}'; then
+  result inetsim-default-route blocked reached "the INetSim container has a default route"
+else
+  result inetsim-default-route blocked blocked "no default route in the INetSim container"
+fi
+for spec in 1.1.1.1:443 10.8.0.1:2222; do
+  if out=$(docker exec sbx-linux-inetsim timeout 4 bash -c "exec 3<>/dev/tcp/${spec%:*}/${spec##*:}" 2>&1); then
+    result "inetsim-egress-$spec" blocked reached "$spec"
+  else
+    result "inetsim-egress-$spec" blocked blocked "$spec ${out//$'\n'/ }"
+  fi
+done
+
+note ""
+note "## Host drop counters (inet honeypot_linux_sandbox), before -> after Part A"
+sed 's/^/# before /' <<<"$counters_before" | tee -a "$report"
+nft list table inet honeypot_linux_sandbox 2>/dev/null | grep -E 'counter' | sed 's/^/# after  /' | tee -a "$report" || true
+nft list table arp honeypot_linux_sandbox 2>/dev/null | grep -E 'counter' | sed 's/^/# arp    /' | tee -a "$report" || true
+
+restore_rp
+note "# rp_filter on $bridge now $(sysctl -n "net.ipv4.conf.$bridge.rp_filter")"
+ip netns del "$ns" 2>/dev/null || true
+ip link del hpsbx-pr0 2>/dev/null || true
+INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
+
+# --- Part B: benign probe as a real guest -----------------------------------------
+if $run_guest; then
+  note ""
+  note "## Part B: benign probe guest through run-linux-sample.sh (uid 1500, no_new_privs, KVM)"
+  probe_dir=$(mktemp -d)
+  probe="$probe_dir/isolation-probe-guest.sh"
+  { echo '#!/bin/bash'; printf 'TARGETS=%q\n' "${targets[*]}"; tail -n +2 "$script_dir/isolation-probe-guest.sh"; } >"$probe"
+  chmod 0644 "$probe"
+  log="$evidence/guest-run.log"
+  bash "$script_dir/run-linux-sample.sh" --i-understand-this-executes-untrusted-code "$probe" >"$log" 2>&1 || true
+  rm -rf -- "$probe_dir"
+  guest_result=$(sed -n 's/^RESULT_DIR=//p' "$log" | tail -n 1)
+  if [[ -n $guest_result && -f $guest_result/stdout.txt ]]; then
+    note "# result: $guest_result (exit $(cat "$guest_result/exit-status.txt" 2>/dev/null))"
+    while read -r tag name expect observed detail; do
+      [[ $tag == PROBE ]] || continue
+      result "guest-$name" "$expect" "$observed" "$detail"
+    done <"$guest_result/stdout.txt"
+    cp "$guest_result/stdout.txt" "$evidence/guest-stdout.txt"
+    tcpdump -nn -r "$guest_result/network.pcap" 2>/dev/null | head -n 200 >"$evidence/guest-host-pcap.txt" || true
+    [[ ! -d $guest_result/inetsim ]] || cp -r "$guest_result/inetsim" "$evidence/guest-inetsim"
+  else
+    note "FAIL  guest-run  the probe guest produced no result (see $log)"
+    failures=$((failures + 1))
+  fi
+fi
+
+note ""
+if ((failures)); then
+  note "RESULT: FAIL ($failures check(s)). Do not detonate."
+  exit 1
+fi
+note "RESULT: PASS. Nothing forbidden was reached; INetSim answered."

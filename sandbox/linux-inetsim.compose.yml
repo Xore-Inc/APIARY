@@ -1,0 +1,71 @@
+# linux-inetsim.compose.yml — the fake internet for the Linux detonation guest
+# (#4041). Same INetSim image and the same isolation pattern as the Windows
+# gateway in docker-compose.sandbox.yml, on the Linux bridge instead.
+#
+# NOT PART OF APIARY. run-linux-sample.sh starts it right before a guest boots
+# and removes it (container and network) right after the guest stops:
+#
+#   INETSIM_LOG_DIR=<job result>/inetsim docker compose \
+#     -p honeypot-linux-inetsim -f linux-inetsim.compose.yml up -d
+#   docker compose -p honeypot-linux-inetsim -f linux-inetsim.compose.yml down
+#
+# Address plan on 198.18.0.0/24 (virbr-hpsbx, sandbox/network.xml):
+#
+#   198.18.0.1    INetSim   DNS answers every name with 198.18.0.1; HTTP/S,
+#                           SMTP, FTP, IRC answer with fake content
+#   198.18.0.2    the guest static address set by guest-runner.sh
+#   198.18.0.254  unused    docker requires a gateway in the IPAM block; with
+#                           `internal: true` no route to it is installed
+#
+# Barriers, each independent of the others:
+#   1. the libvirt network has no <forward> and the bridge no host address;
+#   2. this macvlan is `internal: true`, so the container has no default
+#      route, and macvlan cannot talk to its parent's host stack at all;
+#   3. linux-isolation.nft drops everything the host receives on the bridge.
+# The image is built ahead of time on a host with internet. Never add a
+# second network to this service "to pull something".
+
+name: honeypot-linux-inetsim
+
+services:
+  inetsim:
+    image: honeypot-sandbox-inetsim:local
+    pull_policy: never
+    container_name: sbx-linux-inetsim
+    restart: "no"
+    init: true
+    networks:
+      linux-sandbox:
+        ipv4_address: 198.18.0.1
+    volumes:
+      - ./linux-inetsim.conf:/etc/inetsim/inetsim.conf:ro
+      - ${INETSIM_LOG_DIR:?set INETSIM_LOG_DIR to the job result directory}:/var/log/inetsim
+    cap_drop:
+      - ALL
+    cap_add:
+      # Binds 21/25/53/80/443; SETUID/SETGID for INetSim's own user switch
+      # (#4005). Nothing else.
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+networks:
+  linux-sandbox:
+    driver: macvlan
+    internal: true
+    driver_opts:
+      parent: virbr-hpsbx
+    ipam:
+      config:
+        - subnet: 198.18.0.0/24
+          gateway: 198.18.0.254

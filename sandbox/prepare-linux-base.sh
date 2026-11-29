@@ -11,6 +11,14 @@ image_name=${SANDBOX_UBUNTU_IMAGE:-${release}-server-cloudimg-amd64.img}
 image_url="https://cloud-images.ubuntu.com/${release}/current"
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root_dir=/var/lib/honeypot-sandbox
+# #4041: on EL, libguestfs defaults to its libvirt backend, which runs the
+# appliance as the unprivileged qemu account. That account cannot read the
+# root-only mktemp work directory below, so the first libguestfs call failed
+# with "Cannot access backing file". The input here is Canonical's image,
+# signature- and checksum-verified before any libguestfs call, so the direct
+# backend is used for this build only. Per-job overlays (run-linux-sample.sh),
+# which hold untrusted content, keep the confined libvirt backend.
+export LIBGUESTFS_BACKEND=${LIBGUESTFS_BACKEND:-direct}
 base="$root_dir/base/ubuntu-${release}.qcow2"
 work=$(mktemp -d /var/lib/honeypot-sandbox/base/.prepare.XXXXXX)
 trap 'rm -rf -- "$work"; rm -f -- "$base.new"' EXIT
@@ -125,10 +133,30 @@ virt-resize --expand "$root_partition" "$work/$image_name" "$base.new"
 chown root:libvirt "$base.new"
 chmod 0640 "$base.new"
 
+# Optional: an official Ubuntu mirror host (for example de.archive.ubuntu.com)
+# for the image's own package fetches, used when archive.ubuntu.com and
+# security.ubuntu.com are unreachable from this host (#4041: both timed out
+# from the homeserver and the workstation on 2026-11-29 while the country
+# mirror answered). The image keeps the mirror in its sources; packages are
+# still verified against the archive's signed Release files by apt.
+mirror_args=()
+if [[ -n ${SANDBOX_UBUNTU_MIRROR:-} ]]; then
+  [[ $SANDBOX_UBUNTU_MIRROR =~ ^[a-z0-9.-]+\.ubuntu\.com$ ]] || {
+    echo "SANDBOX_UBUNTU_MIRROR must be an *.ubuntu.com mirror host name" >&2
+    exit 1
+  }
+  mirror_args=(--run-command "sed -i -E 's#https?://(archive|security)\.ubuntu\.com/#http://${SANDBOX_UBUNTU_MIRROR}/#g' /etc/apt/sources.list.d/ubuntu.sources")
+fi
+
 # Customization happens offline. The base never boots and never sees a sample.
+# qemu-user-static registers binfmt handlers so MIPS/ARM/PowerPC ELF (every
+# captured ELF on the homeserver was MIPS or ARM on 2026-11-29, #4041) runs
+# under user-mode emulation inside the guest instead of failing with
+# "Exec format error". It changes nothing for x86 ELF.
 virt-customize -a "$base.new" \
+  "${mirror_args[@]}" \
   --run-command 'dpkg --add-architecture i386 && apt-get update' \
-  --install strace,lsof,file,jq,procps,iproute2,tcpdump,binutils,python3-pefile,libimage-exiftool-perl,osslsigncode,cabextract,p7zip-full,xvfb,wine,wine64,wine32:i386,nodejs,php-cli \
+  --install strace,lsof,file,jq,procps,iproute2,tcpdump,binutils,python3-pefile,libimage-exiftool-perl,osslsigncode,cabextract,p7zip-full,xvfb,wine,wine64,wine32:i386,nodejs,php-cli,qemu-user-static,binfmt-support \
   --run-command 'useradd --create-home --shell /bin/bash --uid 1500 sandbox 2>/dev/null || true' \
   --run-command 'passwd --lock sandbox' \
   --run-command 'install -d -m 0700 -o sandbox -g sandbox /home/sandbox/.wine' \

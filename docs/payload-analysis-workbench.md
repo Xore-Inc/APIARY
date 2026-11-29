@@ -1,6 +1,6 @@
 # Payload analysis workbench
 
-The dashboard's `/payload-workbench/results` route is the owner-isolated review surface, and its `workbench-builder` section is the unified orchestration surface for issue #155. It is a separate page rather than an extension of `/ghidra`: recipes and parent runs span deterministic analysis, Ghidra, and two sandbox backends, while `/ghidra/{sha256}`, `/sandbox/{job}` and `/payload-analysis/{sha256}` remain the canonical native result renderers.
+The dashboard's `/payload-workbench/results` route is the owner-isolated review surface, and its `workbench-builder` section is the unified orchestration surface for issue #155. It is a separate page rather than an extension of `/ghidra`: recipes and parent runs span deterministic analysis, Ghidra, and two sandbox backends, while `/ghidra/{sha256}`, `/payloads/{sha256}/sandbox` and `/payload-analysis/{sha256}` remain the canonical native result renderers. (#4041: sandbox links use the payload path because the dashboard's `/sandbox/{x}` route takes a payload hash; `GET /api/v1/sandbox/{key}` accepts a job id or a SHA-256, newest run first.)
 
 ## Trust boundary
 
@@ -22,9 +22,9 @@ rejects zero selections, more than 5, an unknown ID, or a duplicate.
 |---|---|---|---|---|
 | `deterministic` | every captured payload | immediate bounded local analysis | `/payload-analysis/{sha256}` | CPU |
 | `ghidra` | executable, library, or unknown binary | existing Ghidra request spool | `/ghidra/{sha256}` | shared GPU |
-| `linux-sandbox` | dynamically supported non-Windows payload | existing Linux web-request spool | `/sandbox/{job}` | Linux KVM |
-| `windows-sandbox` | dynamically supported Windows payload | existing **isolated** Windows web-request spool | `/sandbox/{job}` | Windows KVM |
-| `windows-ghosts` | dynamically supported Windows payload | separate, **WAN-permitted** GHOSTS-driven Windows spool | `/sandbox/{job}` | Windows/GHOSTS KVM |
+| `linux-sandbox` | dynamically supported non-Windows payload | existing Linux web-request spool | `/payloads/{sha256}/sandbox` | Linux KVM |
+| `windows-sandbox` | dynamically supported Windows payload | existing **isolated** Windows web-request spool | `/payloads/{sha256}/sandbox` | Windows KVM |
+| `windows-ghosts` | dynamically supported Windows payload | separate, **WAN-permitted** GHOSTS-driven Windows spool | `/payloads/{sha256}/sandbox` | Windows/GHOSTS KVM |
 | `revdeck` | code artifacts | independent spool (`REVDECK_REQUEST_DIR`/`REVDECK_RESULTS_DIR`), drained by `drain_revdeck()` -- no dependency on the Ghidra REST job (#78/#276) | `/revdeck/{sha256}` | shared GPU |
 | `cape` | dynamically supported Windows payload | independent CAPE-managed spool, its own guest/bridge/API worker and golden image | `/cape/{sha256}` | CAPE KVM |
 
@@ -60,6 +60,60 @@ true` on all seven) — nothing in this registry calls out to a third-party
 service.
 
 Availability and applicability are computed on the server. An unavailable or incompatible child is retained as `skipped` with a reason, so a parent run explains what did not execute. Model drift is advisory and never changes this decision: deterministic analysis and ingestion continue when the model-status adapter is unavailable or reports drift.
+
+## Host readiness probe and SHA-256 re-key (#4031, #4030)
+
+A route that has a spool is not necessarily a route that runs: nothing may
+consume the spool, the guest VM may be shut off, or Rev·Deck may have no API
+base. The backend container cannot see systemd or libvirt, so the host writes
+the answer for it.
+
+**Readiness probe.** `scripts/analyzer-readiness-probe.py`, run every 60 s by
+`analyzer-readiness.timer`, writes
+`/var/lib/docker/volumes/dashboard-state/_data/analyzer-readiness.json`
+(owned by uid 65534, the backend's user). The backend reads it as
+`/state/analyzer-readiness.json` (`ANALYZER_READINESS_FILE`) and calls a route
+ready only when its spool is usable **and** a report younger than five minutes
+says so. A missing or stale report means not ready. The probe is read-only:
+`systemctl show`, `virsh domstate`, a presence check of a few files, and a read
+of the Ghidra defaults file. It never starts anything.
+
+| Route | Ready when |
+|---|---|
+| `linux-sandbox` | `honeypot-sandbox-isolation.service`, `honeypot-sandbox-worker.path` and `honeypot-sandbox-web-requests.path` active; base image, `vmlinuz` and `initrd.img` present under `/var/lib/honeypot-sandbox/base` (#4041) |
+| `windows-sandbox` | a Windows runner unit is installed (none yet) and `win11-cape` is running |
+| `windows-ghosts` | a GHOSTS runner unit is installed (none yet) and `win11-ghosts` is running |
+| `cape` | `honeypot-cape-worker.path` active and `win11-cape` running |
+| `revdeck` | `REVDECK_API_BASE` set in `/etc/default/honeypot-ghidra` |
+
+The run dialog shows the probe's reason for every route that is not ready,
+and `create_run` refuses a route that is not ready.
+
+Install, and re-run after every change to the probe (systemd cannot execute a
+script under `/home` on this host, so the installer copies it to
+`/usr/local/libexec`):
+
+```bash
+bash scripts/install-analyzer-readiness.sh
+sudo /usr/local/libexec/apiary-analyzer-readiness-probe.py --print   # what the backend will see
+```
+
+**SHA-256 re-key of Dionaea captures.** Dionaea names Windows captures by MD5;
+Ghidra, Rev·Deck and the sandboxes address samples by SHA-256.
+`payload-sha256-rekey.path` watches
+`/var/lib/docker/volumes/dionaea-lib/_data/binaries` and runs
+`payload-sha256-rekey.service`, which gives each new MD5-named capture a
+hardlink under its SHA-256. It never copies, moves, deletes or executes a
+capture; the MD5 name stays as an alias on the same inode.
+
+```bash
+bash scripts/install-payload-sha256-rekey.sh
+# one-off backfill, dry run first, then --apply
+sudo python3 -I /usr/local/libexec/apiary-payload-sha256-rekey.py --dir /var/lib/docker/volumes/dionaea-lib/_data/binaries
+```
+
+`install-homeserver.sh` runs both installers (`analyzer-readiness`,
+`payload-sha256-rekey` steps).
 
 ## Recipes and runs
 

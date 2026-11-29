@@ -10476,7 +10476,7 @@
         "operationId": "get_api_v1_sandbox__job_",
         "parameters": [
           {
-            "description": "Sandbox job id.",
+            "description": "Sandbox job id, or a payload SHA-256 for that sample's newest run.",
             "in": "path",
             "name": "job",
             "required": true,

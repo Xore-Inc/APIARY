@@ -398,7 +398,14 @@ def main():
     started, completed = parse_time(started_at), parse_time(completed_at)
     duration_seconds = max(0, round((completed - started).total_seconds(), 3)) if started and completed else 0
     exit_status = str(report.get("exit_status", "unknown"))
-    timeout_reason = "host deadline" if (result / "host-timeout.txt").exists() else ("guest execution deadline" if exit_status in ("124", "137") else "")
+    # The guest's 120 s `timeout` is the sample's execution window, not an
+    # analysis failure: a bot never exits on its own, so reaching the window
+    # (124 TERM, 137 KILL after the grace period) is the normal end of a
+    # complete detonation (#4041). Only the host deadline, or a guest that
+    # never produced a result, means the analysis itself did not finish
+    # (docs/sandbox/README.md).
+    sample_window_reached = exit_status in ("124", "137")
+    timeout_reason = "host deadline" if (result / "host-timeout.txt").exists() else ""
     guest_started = (result / "started-at.txt").exists()
     run_status = "failed" if timeout_reason or not guest_started else "completed"
     failure_reason = ""
@@ -450,7 +457,7 @@ def main():
     risk_score += 20 if any(calls[name] for name in ("setuid", "setgid", "mount", "ptrace", "bpf")) else 0
     risk_score += min(25, 5 * len(suspicious_imports))
     risk_score += 10 if dns_queries and network_syscalls else 0
-    risk_score += 15 if timeout_reason else 0
+    risk_score += 15 if timeout_reason or sample_window_reached else 0
     risk_score = min(100, risk_score)
     risk_level = "critical" if risk_score >= 75 else "high" if risk_score >= 50 else "medium" if risk_score >= 25 else "low"
     if not guest_started:
@@ -472,9 +479,11 @@ def main():
         "guest_started": guest_started,
         "failure_reason": failure_reason,
         "timeout_reason": timeout_reason,
+        "sample_window_reached": sample_window_reached,
         "risk_score": risk_score,
         "risk_level": risk_level,
         "network": "isolated",
+        "fake_internet": str(report.get("fake_internet", "none"))[:32],
         "file_type": text(result / "file-type.txt", 2048).strip(),
         "platform": text(result / "platform.txt", 128).strip(),
         "analysis_path": text(result / "analysis-path.txt", 512).strip(),
@@ -517,6 +526,8 @@ def main():
             "domain_state": text(result / "domain-state.txt", 4096),
             "qemu_status": text(result / "qemu-status.txt", 4096),
             "host_phase": text(result / "host-phase.txt", 256).strip(),
+            # #4041: what the guest asked INetSim (DNS names, HTTP requests).
+            "inetsim_service_log": text(result / "inetsim" / "service.log", 32768),
         },
         "techniques": techniques,
         "truncated": True,

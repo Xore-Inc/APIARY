@@ -22,6 +22,13 @@ if [[ -n $iface ]]; then
   ip link set "$iface" up
   ip address flush dev "$iface"
   ip address add 198.18.0.2/24 dev "$iface"
+  # #4041: in isolated mode INetSim owns 198.18.0.1. A default route to it
+  # puts a sample's direct-IP connection attempts on the wire, where the host
+  # capture records them; INetSim's namespace has no route onward, so they
+  # end there. Controlled mode keeps its existing proxy-only setup.
+  if [[ $(cat /etc/honeypot-sandbox-network-mode 2>/dev/null || printf isolated) != controlled ]]; then
+    ip route replace default via 198.18.0.1 dev "$iface"
+  fi
 fi
 rm -f /etc/resolv.conf
 printf 'nameserver 198.18.0.1\noptions attempts:1 timeout:2\n' >/etc/resolv.conf
@@ -158,7 +165,17 @@ case "$kind" in
   python) runner=(/usr/bin/python3 "$sample"); printf 'python3\n' >"$result/execution-mode.txt" ;;
   javascript) runner=(/usr/bin/node "$sample"); printf 'nodejs\n' >"$result/execution-mode.txt" ;;
   php) runner=(/usr/bin/php "$sample"); printf 'php-cli\n' >"$result/execution-mode.txt" ;;
-  elf-exe) chmod 0500 "$sample"; runner=("$sample"); printf 'linux-native\n' >"$result/execution-mode.txt" ;;
+  elf-exe)
+    chmod 0500 "$sample"
+    runner=("$sample")
+    # #4041: a non-x86 ELF runs through the base image's qemu-user binfmt
+    # handler (still inside this VM, same uid, same strace). Say so.
+    if grep -qE 'x86-64|80386' "$result/file-type.txt"; then
+      printf 'linux-native\n' >"$result/execution-mode.txt"
+    else
+      printf 'linux-qemu-user\n' >"$result/execution-mode.txt"
+    fi
+    ;;
   *) printf 'static-unsupported-type\n' >"$result/execution-mode.txt" ;;
 esac
 
