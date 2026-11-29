@@ -416,6 +416,18 @@ pub async fn create_run(
 
     let now = chrono::Utc::now().to_rfc3339();
     let registry = workbench_domain::registry(&classification);
+    // #4031: a route that is not applicable or not ready cannot be queued. The
+    // catalog shows the reason, so the refusal names the same reason.
+    for selection in &selections {
+        if let Some(analyzer) = workbench_domain::analyzer_by_id(&registry, &selection.analyzer_id) {
+            if !analyzer.applicable || !analyzer.available {
+                return Err(CreateRunError::Validation(format!(
+                    "{} cannot be queued for this payload: {}",
+                    analyzer.display_name, analyzer.reason
+                )));
+            }
+        }
+    }
     // Fetched once, up front, only when a "deterministic" child is
     // actually selected — see fetch_yara_matches's own doc comment for why
     // this has to happen here rather than inside submit_child.

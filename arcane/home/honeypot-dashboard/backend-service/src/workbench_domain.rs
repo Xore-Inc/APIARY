@@ -328,6 +328,23 @@ pub fn registry(
     let windows_configured = pair(Root::WindowsSandboxRequests, Root::WindowsSandboxResults);
     let ghosts_configured = pair(Root::GhostsSandboxRequests, Root::GhostsSandboxResults);
 
+    // #4031: a route is ready only when its spool is usable AND the host probe
+    // (analyzer_readiness.rs) reports it ready. (available, reason) per route.
+    let readiness = crate::analyzer_readiness::load();
+    let now = chrono::Utc::now();
+    let verdict = |configured: bool, unconfigured: &str, route: &str| {
+        crate::analyzer_readiness::verdict(
+            configured,
+            unconfigured,
+            crate::analyzer_readiness::probe_for(route, readiness.as_ref(), now),
+        )
+    };
+    let linux = verdict(linux_configured, "Linux sandbox spool is not configured", "linux-sandbox");
+    let windows = verdict(windows_configured, "Windows sandbox spool is not configured", "windows-sandbox");
+    let ghosts = verdict(ghosts_configured, "GHOSTS sandbox spool is not configured", "windows-ghosts");
+    let revdeck = verdict(revdeck_configured, "Rev\u{b7}Deck spool is not configured", "revdeck");
+    let cape = verdict(cape_configured, "CAPE spool is not configured", "cape");
+
     vec![
         WorkbenchAnalyzer {
             id: "deterministic".into(),
@@ -371,10 +388,10 @@ pub fn registry(
             display_name: "Linux sandbox".into(),
             description: "Dynamic detonation in the isolated Linux KVM runner with its fixed network policy.".into(),
             accepted_kinds: vec!["linux".into(), "cross-platform".into()],
-            availability: availability_name(linux_configured, linux_configured).into(),
-            available: linux_configured,
+            availability: availability_name(linux_configured, linux.0).into(),
+            available: linux.0,
             applicable: linux_applicable,
-            reason: analyzer_reason(linux_applicable, linux_configured, linux_configured, "payload is not compatible with the Linux detonation route", "Linux sandbox spool is not configured", "Linux sandbox is unavailable"),
+            reason: if linux_applicable { linux.1.clone() } else { "payload is not compatible with the Linux detonation route".into() },
             result_link_shape: "/sandbox/{job}".into(),
             required_role: "admin".into(),
             confirmation: "detonation".into(),
@@ -390,10 +407,10 @@ pub fn registry(
             display_name: "Windows sandbox".into(),
             description: "Dynamic detonation in the isolated Windows KVM runner. The protected live VM cannot be selected here.".into(),
             accepted_kinds: vec!["windows".into()],
-            availability: availability_name(windows_configured, windows_configured).into(),
-            available: windows_configured,
+            availability: availability_name(windows_configured, windows.0).into(),
+            available: windows.0,
             applicable: windows_applicable,
-            reason: analyzer_reason(windows_applicable, windows_configured, windows_configured, "payload is not compatible with the Windows detonation route", "Windows sandbox spool is not configured", "Windows sandbox is unavailable"),
+            reason: if windows_applicable { windows.1.clone() } else { "payload is not compatible with the Windows detonation route".into() },
             result_link_shape: "/sandbox/{job}".into(),
             required_role: "admin".into(),
             confirmation: "detonation".into(),
@@ -409,10 +426,10 @@ pub fn registry(
             display_name: "Windows sandbox (WAN-permitted, GHOSTS)".into(),
             description: "Real internet access. Dynamic detonation on a separate, WAN-permitted Windows guest with a GHOSTS-driven NPC persona.".into(),
             accepted_kinds: vec!["windows".into()],
-            availability: availability_name(ghosts_configured, ghosts_configured).into(),
-            available: ghosts_configured,
+            availability: availability_name(ghosts_configured, ghosts.0).into(),
+            available: ghosts.0,
             applicable: windows_applicable,
-            reason: analyzer_reason(windows_applicable, ghosts_configured, ghosts_configured, "payload is not compatible with the Windows detonation route", "GHOSTS sandbox spool is not configured", "GHOSTS sandbox is unavailable"),
+            reason: if windows_applicable { ghosts.1.clone() } else { "payload is not compatible with the Windows detonation route".into() },
             result_link_shape: "/sandbox/{job}".into(),
             required_role: "admin".into(),
             confirmation: "detonation".into(),
@@ -429,10 +446,10 @@ pub fn registry(
             display_name: "Rev\u{b7}Deck / GhidrAssist".into(),
             description: "Rev\u{b7}Deck's own bounded, autonomous tool-calling loop against the Ghidra REST service, run standalone.".into(),
             accepted_kinds: vec!["executable".into(), "library".into()],
-            availability: availability_name(revdeck_configured, revdeck_configured).into(),
-            available: revdeck_configured,
+            availability: availability_name(revdeck_configured, revdeck.0).into(),
+            available: revdeck.0,
             applicable: code_like,
-            reason: analyzer_reason(code_like, revdeck_configured, revdeck_configured, "payload does not contain a supported code image", "Rev\u{b7}Deck spool is not configured", "Rev\u{b7}Deck spool is not configured"),
+            reason: if code_like { revdeck.1.clone() } else { "payload does not contain a supported code image".into() },
             result_link_shape: "/revdeck/{sha256}".into(),
             required_role: "admin".into(),
             confirmation: "none".into(),
@@ -448,10 +465,10 @@ pub fn registry(
             display_name: "CAPE sandbox".into(),
             description: "Dynamic detonation in a dedicated CAPE-managed Windows guest, isolated from win11-sandbox. Purpose-built for debugger-class time evasion.".into(),
             accepted_kinds: vec!["windows".into()],
-            availability: availability_name(cape_configured, cape_configured).into(),
-            available: cape_configured,
+            availability: availability_name(cape_configured, cape.0).into(),
+            available: cape.0,
             applicable: windows_applicable,
-            reason: analyzer_reason(windows_applicable, cape_configured, cape_configured, "payload is not compatible with the Windows detonation route", "CAPE spool is not configured", "CAPE spool is not configured"),
+            reason: if windows_applicable { cape.1.clone() } else { "payload is not compatible with the Windows detonation route".into() },
             result_link_shape: "/cape/{sha256}".into(),
             required_role: "admin".into(),
             confirmation: "detonation".into(),
