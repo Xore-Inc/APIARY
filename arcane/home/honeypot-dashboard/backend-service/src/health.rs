@@ -149,6 +149,88 @@ pub struct SourceHealth {
     /// other figure here leaves them out; the per-sensor split is on the
     /// zeek rows' `modbus_pdus`. 0 when the count could not be read.
     pub modbus_pdus: u64,
+    /// Payload Workbench runs the reconcile sweep has not finished (see
+    /// `WorkbenchHealth`). Shown here because this is the page an operator
+    /// opens when analysis results stop arriving.
+    pub workbench: WorkbenchHealth,
+}
+
+/// Grace after a child's own limit before it counts as stuck. The reconcile
+/// sweep times an open child out within about a minute of its limit, so a child
+/// still open past this has not been reconciled at all.
+const WORKBENCH_STUCK_GRACE_S: i64 = 10 * 60;
+
+/// Workbench runs whose reconcile is not making progress.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct WorkbenchHealth {
+    /// False when the runs index could not be read; the counts are then unknown.
+    pub checked: bool,
+    pub stuck_runs: u64,
+    pub stuck_children: u64,
+    /// Minutes past its limit of the most overdue stuck child; 0 when none.
+    pub oldest_stuck_minutes: i64,
+}
+
+/// Counts open children, in the non-terminal runs of an ES search response,
+/// that are past their limit by more than the grace. A queued child's limit is
+/// the earlier of its queue deadline and its deadline, which is how the sweep
+/// (workbench_orchestrator::reconcile_run) times it out.
+pub fn workbench_stuck_from(runs: &serde_json::Value, now: chrono::DateTime<chrono::Utc>) -> WorkbenchHealth {
+    let mut health = WorkbenchHealth { checked: true, ..Default::default() };
+    let grace = chrono::Duration::seconds(WORKBENCH_STUCK_GRACE_S);
+    for hit in runs["hits"]["hits"].as_array().into_iter().flatten() {
+        let mut run_stuck = false;
+        for child in hit["_source"]["children"].as_array().into_iter().flatten() {
+            let state = child["state"].as_str().unwrap_or("");
+            if crate::workbench_domain::is_terminal_state(state) {
+                continue;
+            }
+            let parse = |key: &str| {
+                child[key]
+                    .as_str()
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            };
+            let Some(deadline) = parse("deadline") else {
+                continue;
+            };
+            let limit = match (state == "queued", parse("queue_deadline")) {
+                (true, Some(queue)) if queue < deadline => queue,
+                _ => deadline,
+            };
+            let overdue = now - limit.with_timezone(&chrono::Utc);
+            if overdue > grace {
+                health.stuck_children += 1;
+                run_stuck = true;
+                health.oldest_stuck_minutes = health.oldest_stuck_minutes.max(overdue.num_minutes());
+            }
+        }
+        if run_stuck {
+            health.stuck_runs += 1;
+        }
+    }
+    health
+}
+
+/// Reads the non-terminal runs and reports the stuck ones. An ES error leaves
+/// `checked` false, which the page says rather than reading as "none stuck".
+async fn workbench_health(state: &AppState) -> WorkbenchHealth {
+    let runs = state
+        .es
+        .search_index(
+            &[crate::workbench_es::RUNS_INDEX],
+            json!({
+                "size": 500,
+                "query": {"bool": {"must_not": [
+                    {"terms": {"state": crate::workbench_domain::TERMINAL_STATES}}
+                ]}},
+                "_source": ["id", "children"]
+            }),
+        )
+        .await;
+    match runs {
+        Ok(runs) => workbench_stuck_from(&runs, chrono::Utc::now()),
+        Err(_) => WorkbenchHealth::default(),
+    }
 }
 
 /// Total and per-sensor document counts of the per-PDU Modbus log (#3908).
@@ -572,6 +654,7 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
         })
         .unwrap_or_default();
 
+    let workbench = workbench_health(&state).await;
     Ok(Json(SourceHealth {
         cluster_status,
         total_documents,
@@ -587,6 +670,7 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
         webhook: crate::webhook_delivery::summary(&state.es).await,
         unattributed_24h: result["aggregations"]["unattributed"]["doc_count"].as_u64().unwrap_or(0),
         modbus_pdus,
+        workbench,
     }))
 }
 
@@ -738,5 +822,75 @@ mod tests {
             }
             assert!(seen_quiet, "rate {rate} never passed through QUIET");
         }
+    }
+}
+
+#[cfg(test)]
+mod workbench_stuck_tests {
+    use super::*;
+
+    fn at(s: &str) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&chrono::Utc)
+    }
+
+    fn run(children: serde_json::Value) -> serde_json::Value {
+        json!({"hits": {"hits": [{"_source": {"id": "run_x", "children": children}}]}})
+    }
+
+    #[test]
+    fn a_child_inside_its_limit_or_grace_is_not_stuck() {
+        let now = at("2026-11-29T12:00:00Z");
+        // Running, deadline 5 minutes ago: inside the 10 minute grace.
+        let health = workbench_stuck_from(
+            &run(json!([{"state": "running", "deadline": "2026-11-29T11:55:00Z", "queue_deadline": "2026-11-29T11:55:00Z"}])),
+            now,
+        );
+        assert_eq!(health, WorkbenchHealth { checked: true, ..Default::default() });
+        // Queued, deadline in the future.
+        let health = workbench_stuck_from(
+            &run(json!([{"state": "queued", "deadline": "2026-11-29T13:00:00Z", "queue_deadline": "2026-11-29T13:00:00Z"}])),
+            now,
+        );
+        assert_eq!(health.stuck_children, 0);
+    }
+
+    #[test]
+    fn a_running_child_past_grace_is_stuck_and_its_run_counted_once() {
+        let now = at("2026-11-29T12:00:00Z");
+        let health = workbench_stuck_from(
+            &run(json!([
+                {"state": "running", "deadline": "2026-11-29T11:30:00Z", "queue_deadline": "2026-11-29T11:30:00Z"},
+                {"state": "running", "deadline": "2026-11-29T11:45:00Z", "queue_deadline": "2026-11-29T11:45:00Z"}
+            ])),
+            now,
+        );
+        assert_eq!(health.stuck_runs, 1);
+        assert_eq!(health.stuck_children, 2);
+        assert_eq!(health.oldest_stuck_minutes, 30);
+    }
+
+    #[test]
+    fn a_queued_child_is_limited_by_its_earlier_deadline() {
+        let now = at("2026-11-29T12:00:00Z");
+        // Queue deadline long past, timeout deadline still in the future: the sweep
+        // times the child out at the queue deadline, so it is stuck.
+        let health = workbench_stuck_from(
+            &run(json!([{"state": "queued", "deadline": "2026-11-29T14:00:00Z", "queue_deadline": "2026-11-29T11:00:00Z"}])),
+            now,
+        );
+        assert_eq!(health.stuck_children, 1);
+        assert_eq!(health.oldest_stuck_minutes, 60);
+    }
+
+    #[test]
+    fn terminal_children_and_empty_responses_are_not_stuck() {
+        let now = at("2026-11-29T12:00:00Z");
+        let health = workbench_stuck_from(
+            &run(json!([{"state": "completed", "deadline": "2026-11-29T01:00:00Z"}, {"state": "timed_out", "deadline": "2026-11-29T01:00:00Z"}])),
+            now,
+        );
+        assert_eq!(health.stuck_children, 0);
+        assert!(health.checked);
+        assert_eq!(workbench_stuck_from(&json!({"hits": {"hits": []}}), now).stuck_runs, 0);
     }
 }
