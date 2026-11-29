@@ -1,0 +1,6 @@
+[Unit]
+Description=Give new Dionaea captures a SHA-256 hardlink (#4030)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/apiary-payload-sha256-rekey.py --apply --dir /var/lib/docker/volumes/dionaea-lib/_data/binaries

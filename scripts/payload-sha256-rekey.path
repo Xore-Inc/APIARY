@@ -1,0 +1,8 @@
+[Unit]
+Description=Re-key new Dionaea captures by SHA-256 when the binaries directory changes (#4030)
+
+[Path]
+PathModified=/var/lib/docker/volumes/dionaea-lib/_data/binaries
+
+[Install]
+WantedBy=multi-user.target

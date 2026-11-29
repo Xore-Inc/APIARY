@@ -36,6 +36,12 @@ const HEAD_BYTES: usize = 64 << 10;
 struct CapturedFile {
     #[serde(rename = "Hash")]
     hash: String,
+    /// The SHA-256 of the bytes when the file is stored under one (#4030).
+    #[serde(rename = "sha256")]
+    sha256: String,
+    /// The Dionaea MD5 this file is also stored under, as an alias (#4030).
+    #[serde(rename = "md5")]
+    md5: String,
     #[serde(rename = "Size")]
     size: u64,
     #[serde(rename = "SizeH")]
@@ -168,21 +174,69 @@ fn walk_dir(dir: &Path, out: &mut Vec<PathBuf>) {
 /// source label/copy-count/newest-mtime across directories sharing a hash.
 /// Ported from scan.go's scanDirs. Blocking (real filesystem I/O) — call
 /// through spawn_blocking.
-fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u64)>) {
-    let mut files: HashMap<String, CapturedFile> = HashMap::new();
-    let mut paths: HashMap<String, (PathBuf, u64)> = HashMap::new();
-    let mut source_sets: HashMap<String, HashSet<String>> = HashMap::new();
-
-    for dir in dirs {
-        let source = payload_source_name(dir);
-        let mut entries = Vec::new();
-        walk_dir(Path::new(dir), &mut entries);
+/// #4030: a capture stored under both its SHA-256 and its Dionaea MD5 is one
+/// file (a hardlink). Returns the MD5 alias of each SHA-256 name, and the MD5
+/// paths that are aliases, which the scan skips so the file is indexed once.
+/// Keys are (device, inode), so links are found across every directory.
+fn sha_aliases(listed: &[(String, Vec<PathBuf>)]) -> (HashMap<String, String>, HashSet<PathBuf>) {
+    use std::os::unix::fs::MetadataExt;
+    let mut sha_by_inode: HashMap<(u64, u64), String> = HashMap::new();
+    let mut md5_paths: Vec<(PathBuf, String, (u64, u64))> = Vec::new();
+    for (_, entries) in listed {
         for path in entries {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
             if !is_valid_hash(name) {
                 continue;
             }
+            let Ok(meta) = path.metadata() else { continue };
+            let key = (meta.dev(), meta.ino());
+            match name.len() {
+                64 => {
+                    sha_by_inode.insert(key, name.to_lowercase());
+                }
+                32 => md5_paths.push((path.clone(), name.to_lowercase(), key)),
+                _ => {}
+            }
+        }
+    }
+    let mut md5_by_sha = HashMap::new();
+    let mut alias_paths = HashSet::new();
+    for (path, md5, key) in md5_paths {
+        if let Some(sha) = sha_by_inode.get(&key) {
+            md5_by_sha.insert(sha.clone(), md5);
+            alias_paths.insert(path);
+        }
+    }
+    (md5_by_sha, alias_paths)
+}
+
+fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u64)>) {
+    let mut files: HashMap<String, CapturedFile> = HashMap::new();
+    let mut paths: HashMap<String, (PathBuf, u64)> = HashMap::new();
+    let mut source_sets: HashMap<String, HashSet<String>> = HashMap::new();
+
+    let listed: Vec<(String, Vec<PathBuf>)> = dirs
+        .iter()
+        .map(|dir| {
+            let mut entries = Vec::new();
+            walk_dir(Path::new(dir), &mut entries);
+            (payload_source_name(dir), entries)
+        })
+        .collect();
+    let (md5_by_sha, alias_paths) = sha_aliases(&listed);
+
+    for (source, entries) in &listed {
+        for path in entries {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            if !is_valid_hash(name) || alias_paths.contains(path) {
+                continue;
+            }
             let hash = name.to_lowercase();
+            let sha256 = if hash.len() == 64 { hash.clone() } else { String::new() };
+            let md5 = md5_by_sha
+                .get(&hash)
+                .cloned()
+                .unwrap_or_else(|| if hash.len() == 32 { hash.clone() } else { String::new() });
             source_sets.entry(hash.clone()).or_default().insert(source.clone());
 
             if let Some(existing) = files.get_mut(&hash) {
@@ -212,7 +266,7 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
             // stands on binary defaults and the log names the file.
             let classified = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 use std::io::Read;
-                let mut file = std::fs::File::open(&path)?;
+                let mut file = std::fs::File::open(path)?;
                 let mut head = vec![0u8; HEAD_BYTES];
                 let n = file.read(&mut head)?;
                 head.truncate(n);
@@ -260,6 +314,8 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
                 hash.clone(),
                 CapturedFile {
                     hash: hash.clone(),
+                    sha256,
+                    md5,
                     size,
                     size_h: human_bytes(size),
                     mtime: mtime_local_minutes(meta.modified()),
@@ -276,7 +332,7 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
                     preview_truncated: size > PREVIEW_CAP as u64,
                 },
             );
-            paths.insert(hash, (path, size));
+            paths.insert(hash, (path.clone(), size));
         }
     }
 
@@ -513,3 +569,52 @@ mod tests {
         assert!(!fields_unchanged(existing.as_object().unwrap(), fresh.as_object().unwrap()));
     }
 }
+
+#[cfg(test)]
+mod alias_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("inventory-alias-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const MD5: &str = "395e5fb381b50a61445ae4dcc8d33f53";
+    const SHA: &str = "3a1f0c9b2d7e4a6f8b5c1d0e9f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c";
+
+    #[test]
+    fn md5_name_sharing_an_inode_with_a_sha256_name_is_an_alias() {
+        let dir = scratch("paired");
+        std::fs::write(dir.join(MD5), b"MZ").unwrap();
+        std::fs::hard_link(dir.join(MD5), dir.join(SHA)).unwrap();
+        let listed = vec![("dionaea".to_string(), vec![dir.join(MD5), dir.join(SHA)])];
+        let (md5_by_sha, alias_paths) = sha_aliases(&listed);
+        assert_eq!(md5_by_sha.get(SHA).map(String::as_str), Some(MD5));
+        assert!(alias_paths.contains(&dir.join(MD5)));
+        assert!(!alias_paths.contains(&dir.join(SHA)));
+    }
+
+    #[test]
+    fn md5_name_without_a_sha256_link_stays_a_primary_entry() {
+        let dir = scratch("unpaired");
+        std::fs::write(dir.join(MD5), b"MZ").unwrap();
+        let listed = vec![("dionaea".to_string(), vec![dir.join(MD5)])];
+        let (md5_by_sha, alias_paths) = sha_aliases(&listed);
+        assert!(md5_by_sha.is_empty());
+        assert!(alias_paths.is_empty());
+    }
+
+    #[test]
+    fn md5_and_sha256_with_different_inodes_are_not_aliased() {
+        let dir = scratch("separate");
+        std::fs::write(dir.join(MD5), b"one").unwrap();
+        std::fs::write(dir.join(SHA), b"one").unwrap();
+        let listed = vec![("dionaea".to_string(), vec![dir.join(MD5), dir.join(SHA)])];
+        let (md5_by_sha, alias_paths) = sha_aliases(&listed);
+        assert!(md5_by_sha.is_empty());
+        assert!(alias_paths.is_empty());
+    }
+}
+

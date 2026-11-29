@@ -89,8 +89,34 @@ pub fn resolve_payload_path(hash: &str) -> Result<PathBuf, &'static str> {
     resolve_in(&payload_dirs(), hash)
 }
 
+/// The SHA-256 copy of a captured file, found by inode (#4030). A Dionaea
+/// capture is stored under its MD5, and the re-key hardlinks the same inode
+/// under its SHA-256. Returns that SHA-256 name, or None when the file has no
+/// SHA-256 alias in `dir`. Only names that are exactly 64 hex characters count.
+fn sha256_alias_of(dir: &Path, md5_path: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let target = std::fs::metadata(md5_path).ok()?;
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.len() != 64 || !is_valid_hash(name) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_file() && meta.dev() == target.dev() && meta.ino() == target.ino() {
+            return Some(entry.path());
+        }
+    }
+    None
+}
+
 /// `resolve_payload_path` over an explicit directory list (the host gateway
 /// passes its own, so it never depends on this process's environment).
+///
+/// Accepts either key (#4030). A SHA-256 name resolves to its file. An MD5
+/// name resolves to the SHA-256 copy when one shares its inode, and otherwise
+/// to the MD5 file, so an MD5 that predates the re-key still opens.
 pub fn resolve_in(dirs: &[String], hash: &str) -> Result<PathBuf, &'static str> {
     if !is_valid_hash(hash) {
         return Err("invalid payload id");
@@ -98,6 +124,11 @@ pub fn resolve_in(dirs: &[String], hash: &str) -> Result<PathBuf, &'static str> 
     for dir in dirs {
         let direct = Path::new(dir).join(hash);
         if std::fs::metadata(&direct).map(|meta| meta.is_file()).unwrap_or(false) {
+            if hash.len() == 32 {
+                if let Some(sha256) = sha256_alias_of(Path::new(dir), &direct) {
+                    return Ok(sha256);
+                }
+            }
             return Ok(direct);
         }
         if let Some(found) = find_case_insensitive(Path::new(dir), hash) {
@@ -121,3 +152,62 @@ const HEAD_BYTES: usize = 64 << 10;
 pub fn read_payload_head(payload: &PayloadRef) -> std::io::Result<Vec<u8>> {
     crate::host_fs::host().read_payload(payload, HEAD_BYTES as u64).map(|(head, _)| head)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("payload-paths-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const MD5: &str = "395e5fb381b50a61445ae4dcc8d33f53";
+    const SHA: &str = "3a1f0c9b2d7e4a6f8b5c1d0e9f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c";
+
+    #[test]
+    fn sha256_name_resolves_to_itself() {
+        let dir = scratch("sha-direct");
+        std::fs::write(dir.join(SHA), b"MZ").unwrap();
+        let dirs = vec![dir.to_string_lossy().into_owned()];
+        assert_eq!(resolve_in(&dirs, SHA).unwrap(), dir.join(SHA));
+    }
+
+    #[test]
+    fn md5_with_sha256_hardlink_resolves_to_the_sha256_copy() {
+        let dir = scratch("md5-alias");
+        std::fs::write(dir.join(MD5), b"MZ payload").unwrap();
+        std::fs::hard_link(dir.join(MD5), dir.join(SHA)).unwrap();
+        let dirs = vec![dir.to_string_lossy().into_owned()];
+        assert_eq!(resolve_in(&dirs, MD5).unwrap(), dir.join(SHA));
+        assert_eq!(resolve_in(&dirs, SHA).unwrap(), dir.join(SHA));
+    }
+
+    #[test]
+    fn md5_without_alias_still_resolves_to_the_md5_file() {
+        let dir = scratch("md5-only");
+        std::fs::write(dir.join(MD5), b"MZ payload").unwrap();
+        let dirs = vec![dir.to_string_lossy().into_owned()];
+        assert_eq!(resolve_in(&dirs, MD5).unwrap(), dir.join(MD5));
+    }
+
+    #[test]
+    fn md5_whose_sha256_name_is_a_different_file_is_not_aliased() {
+        let dir = scratch("md5-other");
+        std::fs::write(dir.join(MD5), b"one").unwrap();
+        std::fs::write(dir.join(SHA), b"two").unwrap();
+        let dirs = vec![dir.to_string_lossy().into_owned()];
+        assert_eq!(resolve_in(&dirs, MD5).unwrap(), dir.join(MD5));
+    }
+
+    #[test]
+    fn unknown_and_malformed_keys_are_refused() {
+        let dir = scratch("refuse");
+        let dirs = vec![dir.to_string_lossy().into_owned()];
+        assert_eq!(resolve_in(&dirs, MD5), Err("captured payload not found"));
+        assert_eq!(resolve_in(&dirs, "not-a-hash"), Err("invalid payload id"));
+    }
+}
+
