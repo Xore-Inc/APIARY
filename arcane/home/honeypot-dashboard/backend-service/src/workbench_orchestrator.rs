@@ -361,7 +361,9 @@ pub async fn create_run(
     state: &AppState,
     request: CreateRunRequest,
 ) -> Result<(WorkbenchRun, bool), CreateRunError> {
-    let hash = request.payload_sha256.trim().to_lowercase();
+    // #4030: a run opened by a Dionaea MD5 is keyed by the SHA-256 copy, so the
+    // Ghidra and sandbox request markers carry the key those workers accept.
+    let hash = crate::payload_paths::canonical_key(request.payload_sha256.trim()).to_lowercase();
     if !crate::payload_paths::is_valid_hash(&hash) {
         return Err(CreateRunError::Validation("invalid payload hash".into()));
     }
