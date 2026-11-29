@@ -266,7 +266,7 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
             // stands on binary defaults and the log names the file.
             let classified = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 use std::io::Read;
-                let mut file = std::fs::File::open(&path)?;
+                let mut file = std::fs::File::open(path)?;
                 let mut head = vec![0u8; HEAD_BYTES];
                 let n = file.read(&mut head)?;
                 head.truncate(n);
