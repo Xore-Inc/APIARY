@@ -85,37 +85,29 @@ fn marker_root(analyzer_id: &str) -> Option<Root> {
 }
 
 const MAX_SPOOL_READ_BYTES: u64 = 1024 * 1024;
+/// Largest single Ghidra or Rev·Deck result read; the host's own read ceiling.
+const MAX_RESULT_READ_BYTES: u64 = 32 << 20;
 
-/// loadGhidraResultsLocal / loadRevdeckResultsLocal: every `{sha256}{suffix}`
-/// file in `root`, parsed, with `sha256` taken from the name. Files over
-/// MAX_SPOOL_READ_BYTES or that do not parse are skipped, as before; one
-/// `list` call carries the content, so a remote root costs one round trip.
-fn local_named_results(root: Root, suffix: &str) -> Vec<Value> {
-    let filter = ListFilter { suffix: suffix.into(), ..Default::default() }.with_content(MAX_SPOOL_READ_BYTES);
-    host()
-        .list(root, &filter)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|entry| {
-            let sha = entry.name.strip_suffix(suffix)?;
-            if !crate::payload_paths::is_valid_hash(sha) {
-                return None;
-            }
-            let mut value: Value = serde_json::from_slice(entry.content.as_deref()?).ok()?;
-            if let Value::Object(ref mut map) = value {
-                map.insert("sha256".into(), json!(sha));
-            }
-            Some(value)
-        })
-        .collect()
+/// One `{sha256}{suffix}` result from `root`, read by name, with `sha256`
+/// taken from the name. Only the result of a child the reconcile is still
+/// waiting on is read: a sweep over the whole spool re-read every result each
+/// pass and skipped any file above the per-file cap, so a Ghidra result over
+/// MAX_SPOOL_READ_BYTES never reconciled and its run stayed queued.
+fn read_named_result(root: Root, suffix: &str, sha: &str) -> Option<Value> {
+    if !crate::payload_paths::is_valid_hash(sha) {
+        return None;
+    }
+    let (body, _) = host().read(root, &format!("{sha}{suffix}"), MAX_RESULT_READ_BYTES).ok()?;
+    named_result_from_body(&body, sha)
 }
 
-fn local_ghidra_results() -> Vec<Value> {
-    local_named_results(Root::GhidraResults, "_ghidra.json")
-}
-
-fn local_revdeck_results() -> Vec<Value> {
-    local_named_results(Root::RevdeckResults, "_revdeck.json")
+/// The parse half of read_named_result, separate so it is testable without a spool.
+fn named_result_from_body(body: &[u8], sha: &str) -> Option<Value> {
+    let mut value: Value = serde_json::from_slice(body).ok()?;
+    if let Value::Object(ref mut map) = value {
+        map.insert("sha256".into(), json!(sha));
+    }
+    Some(value)
 }
 
 fn sandbox_results_roots() -> Vec<Root> {
@@ -507,8 +499,6 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
     }
     let now = chrono::Utc::now();
     let now_str = now.to_rfc3339();
-    let ghidra_results = local_ghidra_results();
-    let revdeck_results = local_revdeck_results();
     let sandbox_results = local_sandbox_results();
     let status = sandbox_status();
 
@@ -524,10 +514,9 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                 } else {
                     child.target_hash.clone()
                 };
-                if let Some(result) = ghidra_results.iter().find(|r| {
-                    r["sha256"].as_str() == Some(target.as_str())
-                        && result_after(r["completed_at"].as_str().unwrap_or(""), &child.created_at)
-                }) {
+                if let Some(result) = read_named_result(Root::GhidraResults, "_ghidra.json", &target)
+                    .filter(|r| result_after(r["completed_at"].as_str().unwrap_or(""), &child.created_at))
+                {
                     child.updated_at = now_str.clone();
                     child.cancelable = false;
                     child.result_url = format!("/ghidra/{target}");
@@ -570,10 +559,9 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                 } else {
                     child.target_hash.clone()
                 };
-                if let Some(result) = revdeck_results.iter().find(|r| {
-                    r["sha256"].as_str() == Some(target.as_str())
-                        && result_after(r["completed_at"].as_str().unwrap_or(""), &child.created_at)
-                }) {
+                if let Some(result) = read_named_result(Root::RevdeckResults, "_revdeck.json", &target)
+                    .filter(|r| result_after(r["completed_at"].as_str().unwrap_or(""), &child.created_at))
+                {
                     child.updated_at = now_str.clone();
                     child.cancelable = false;
                     child.result_url = format!("/revdeck/{target}");
@@ -1167,5 +1155,34 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
 
         assert_eq!(result, Err("deterministic analysis failed".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod named_result_tests {
+    use super::*;
+
+    #[test]
+    fn names_the_result_by_its_hash() {
+        let body = br#"{"exit_status":"ok","completed_at":"2026-11-29T01:00:00+00:00"}"#;
+        let sha = "a".repeat(64);
+        let value = named_result_from_body(body, &sha).expect("valid json");
+        assert_eq!(value["sha256"], sha.as_str());
+        assert_eq!(value["exit_status"], "ok");
+    }
+
+    #[test]
+    fn a_result_above_the_old_list_cap_still_parses() {
+        // Ghidra results routinely exceed 1 MiB (the live one that stalled was 1.4 MB).
+        let pad = "x".repeat(2 << 20);
+        let body = format!(r#"{{"exit_status":"ok","pad":"{pad}"}}"#);
+        assert!(body.len() > 1024 * 1024);
+        let value = named_result_from_body(body.as_bytes(), &"c".repeat(64)).expect("parses");
+        assert_eq!(value["exit_status"], "ok");
+    }
+
+    #[test]
+    fn a_body_that_is_not_json_is_none() {
+        assert!(named_result_from_body(b"not json", &"b".repeat(64)).is_none());
     }
 }
