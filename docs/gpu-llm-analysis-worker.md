@@ -334,6 +334,15 @@ Model pulling stays an explicit operator action in the Ghidra/Ollama stack.
 standard structured logging, and an Elasticsearch state index in captured-data
 mode. Dry-run mode constructs neither an Elasticsearch nor an Ollama client.
 
+**GPU queue yield.** Before each cycle the worker checks the shared GPU queue
+(`gpu-job-queue`, see section 5). While any job is queued or running it unloads
+its model (`keep_alive: 0` to Ollama) and skips the cycle, then checks again
+after `POLL_INTERVAL`. The model stays out of VRAM until the queue is clear, so
+a queued Ghidra job can start. It is a pause, not a stop: the worker resumes
+when the queue is empty. An unreadable queue does not pause the worker. Source
+health shows a "GPU queue stalled" warning for queued jobs waiting over an hour
+(`gpu_queue` in `/api/v1/source-health`).
+
 ```
 loop every POLL_INTERVAL seconds:
 

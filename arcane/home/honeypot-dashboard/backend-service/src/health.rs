@@ -153,6 +153,9 @@ pub struct SourceHealth {
     /// `WorkbenchHealth`). Shown here because this is the page an operator
     /// opens when analysis results stop arriving.
     pub workbench: WorkbenchHealth,
+    /// The shared GPU queue (`gpu-job-queue`): Ghidra's jobs waiting for the
+    /// GPU's headroom (see `GpuQueueHealth`).
+    pub gpu_queue: GpuQueueHealth,
     /// #4047: the detonation bridges' host isolation, from the analyzer
     /// readiness probe. An alert means a host table dropped packets that
     /// should never reach it; the route stays unavailable until it is reset.
@@ -289,6 +292,67 @@ async fn workbench_health(state: &AppState) -> WorkbenchHealth {
     match runs {
         Ok(runs) => workbench_stuck_from(&runs, chrono::Utc::now()),
         Err(_) => WorkbenchHealth::default(),
+    }
+}
+
+/// A queued GPU job waiting longer than this is stalled.
+pub const GPU_QUEUE_STALL_MINUTES: i64 = 60;
+
+/// The shared GPU queue (`gpu-job-queue`, gpu_queue.py) as source health reads
+/// it: jobs waiting for the GPU's headroom, and how long the oldest has
+/// waited. A job still waiting past `GPU_QUEUE_STALL_MINUTES` is stalled.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct GpuQueueHealth {
+    /// False when the queue index could not be read; the counts are then unknown.
+    pub checked: bool,
+    pub queued: u64,
+    pub stalled: u64,
+    /// Minutes the oldest queued job has waited; 0 when none.
+    pub oldest_queued_minutes: i64,
+}
+
+/// Counts the queued jobs of a `gpu-job-queue` search response by how long
+/// each has waited since `requested_at`.
+pub fn gpu_queue_health_from(jobs: &serde_json::Value, now: chrono::DateTime<chrono::Utc>) -> GpuQueueHealth {
+    let mut health = GpuQueueHealth { checked: true, ..Default::default() };
+    let stall = chrono::Duration::minutes(GPU_QUEUE_STALL_MINUTES);
+    for hit in jobs["hits"]["hits"].as_array().into_iter().flatten() {
+        let source = &hit["_source"];
+        if source["status"].as_str() != Some("queued") {
+            continue;
+        }
+        health.queued += 1;
+        let Some(requested) = source["requested_at"]
+            .as_str()
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        else {
+            continue;
+        };
+        let waited = now - requested.with_timezone(&chrono::Utc);
+        health.oldest_queued_minutes = health.oldest_queued_minutes.max(waited.num_minutes());
+        if waited > stall {
+            health.stalled += 1;
+        }
+    }
+    health
+}
+
+/// Reads the queued GPU jobs. An ES error leaves `checked` false.
+async fn gpu_queue_health(state: &AppState) -> GpuQueueHealth {
+    let jobs = state
+        .es
+        .search_index(
+            &["gpu-job-queue"],
+            json!({
+                "size": 500,
+                "query": {"term": {"status.keyword": "queued"}},
+                "_source": ["status", "requested_at"]
+            }),
+        )
+        .await;
+    match jobs {
+        Ok(jobs) => gpu_queue_health_from(&jobs, chrono::Utc::now()),
+        Err(_) => GpuQueueHealth::default(),
     }
 }
 
@@ -714,6 +778,7 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
         .unwrap_or_default();
 
     let workbench = workbench_health(&state).await;
+    let gpu_queue = gpu_queue_health(&state).await;
     Ok(Json(SourceHealth {
         cluster_status,
         total_documents,
@@ -730,6 +795,7 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
         unattributed_24h: result["aggregations"]["unattributed"]["doc_count"].as_u64().unwrap_or(0),
         modbus_pdus,
         workbench,
+        gpu_queue,
         sandbox_isolation: sandbox_isolation_from(crate::analyzer_readiness::load().as_ref(), chrono::Utc::now()),
     }))
 }
@@ -1014,5 +1080,34 @@ mod workbench_stuck_tests {
         assert_eq!(health.stuck_children, 0);
         assert!(health.checked);
         assert_eq!(workbench_stuck_from(&json!({"hits": {"hits": []}}), now).stuck_runs, 0);
+    }
+}
+
+
+#[cfg(test)]
+mod gpu_queue_health_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_queued_job_waiting_past_the_threshold_is_stalled() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-11-29T12:00:00Z").unwrap().with_timezone(&chrono::Utc);
+        let jobs = json!({"hits": {"hits": [
+            {"_source": {"status": "queued", "requested_at": "2026-11-29T01:00:00Z"}},
+            {"_source": {"status": "queued", "requested_at": "2026-11-29T11:30:00Z"}},
+            {"_source": {"status": "running", "requested_at": "2026-11-29T00:00:00Z"}}
+        ]}});
+        let health = gpu_queue_health_from(&jobs, now);
+        assert!(health.checked);
+        assert_eq!(health.queued, 2);
+        assert_eq!(health.stalled, 1);
+        assert_eq!(health.oldest_queued_minutes, 660);
+    }
+
+    #[test]
+    fn an_empty_queue_is_checked_and_clear() {
+        let now = chrono::Utc::now();
+        let health = gpu_queue_health_from(&json!({"hits": {"hits": []}}), now);
+        assert_eq!(health, GpuQueueHealth { checked: true, ..Default::default() });
     }
 }
