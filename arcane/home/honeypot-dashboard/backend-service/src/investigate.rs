@@ -465,6 +465,7 @@ fn portbridge_row(src: &Value) -> EventRow {
         techniques: Vec::new(),
         port,
         proto: String::new(),
+        headline: crate::event_detail::headline_of(&detail),
         detail,
         session: String::new(),
         // portbridge docs carry no honeypot.* namespace, so every pivot
