@@ -273,6 +273,10 @@ pub struct EventRow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub techniques: Vec<String>,
     pub proto: String,
+    /// The event's one-line headline for its page title (event_detail::headline_of).
+    /// Derived from `detail`, so every event kind gets the same short title.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub headline: String,
     pub detail: String,
     pub session: String,
     /// Detail-pane pivot groups (#1653) — see EventPivots.
@@ -614,7 +618,10 @@ pub fn row_from_source(src: &Value) -> EventRow {
     // #1873: never our own address, and dionaea's nested peer when
     // the promoted field is empty. See attacker_ip.
     let src_ip = attacker_ip(src);
+    let detail = detail_for(&sensor, src);
+    let headline = crate::event_detail::headline_of(&detail);
     EventRow {
+        headline,
         src_ip_claimed: {
             let claimed = text(&src["honeypot"]["src_ip_claimed"]);
             // Never echo our own address as a claim, for the same reason
@@ -635,7 +642,7 @@ pub fn row_from_source(src: &Value) -> EventRow {
         proto,
         // #1611 workstream A: per-sensor rich detail rendering, ported
         // from dashboard/classify.go (src/detail.rs).
-        detail: detail_for(&sensor, src),
+        detail,
         session: {
             let s1 = text(&src["honeypot"]["session"]);
             if s1.is_empty() { text(&src["session"]["id"]) } else { s1 }

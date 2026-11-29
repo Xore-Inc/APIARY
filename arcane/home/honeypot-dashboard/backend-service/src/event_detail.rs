@@ -207,6 +207,31 @@ pub fn detail_for(sensor: &str, src: &Value) -> String {
     }
 }
 
+/// The one-line headline of an event, for its page title (D3 #4035).
+///
+/// `detail` is the event's full summary. Its own separator (a double space)
+/// sets the body, credential, payload and tarpit fragments off from the
+/// headline, so the headline is the text before the first one, with an HTTP
+/// method upper-cased and the whole cut to `HEADLINE_LIMIT` characters. The
+/// full summary is unchanged: it is still shown in full in the page body.
+pub fn headline_of(detail: &str) -> String {
+    const HEADLINE_LIMIT: usize = 120;
+    const METHODS: [&str; 9] = ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "PATCH", "CONNECT", "TRACE"];
+    let first = detail.split("  ").next().unwrap_or("").trim();
+    let head = match first.split_once(' ') {
+        Some((verb, rest)) if METHODS.iter().any(|m| m.eq_ignore_ascii_case(verb)) => {
+            format!("{} {}", verb.to_ascii_uppercase(), rest)
+        }
+        _ => first.to_string(),
+    };
+    if head.chars().count() > HEADLINE_LIMIT {
+        let cut: String = head.chars().take(HEADLINE_LIMIT - 1).collect();
+        format!("{cut}…")
+    } else {
+        head
+    }
+}
+
 fn cowrie_detail(hp: &Value) -> String {
     let eid = s(&hp["eventid"]);
     let short = eid.strip_prefix("cowrie.").unwrap_or(eid);
@@ -1076,5 +1101,36 @@ mod tests {
     fn unknown_sensor_falls_back_to_honeypot_event_then_message() {
         let v = json!({"event": {"sensor": "some-new-sensor"}, "honeypot": {}, "message": "raw fallback line"});
         assert_eq!(detail_for("some-new-sensor", &v), "raw fallback line");
+    }
+
+    #[test]
+    fn headline_is_the_one_line_summary_without_the_body() {
+        // The cisco-asa request body from event suw5JaIBRoScrgjuRJgD (XML, shortened).
+        let src = json!({"honeypot": {
+            "event": "post",
+            "path": "/",
+            "data": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><config-auth client=\"vpn\" type=\"init\"><version who=\"vpn\">5.1.7.80</version></config-auth>",
+        }});
+        let detail = detail_for("cisco-asa-honeypot", &src);
+        assert!(detail.contains("<config-auth"), "the full summary keeps the body: {detail}");
+        assert_eq!(headline_of(&detail), "POST /");
+    }
+
+    #[test]
+    fn headline_drops_the_fragments_and_keeps_the_verb_case_rule() {
+        assert_eq!(headline_of("GET /admin  (root / pass)"), "GET /admin");
+        assert_eq!(headline_of("login.failed: root / pass  (key abcd)"), "login.failed: root / pass");
+        // A summary with no fragments is its own headline.
+        assert_eq!(headline_of("Connection from 198.51.100.4"), "Connection from 198.51.100.4");
+        // A word that is not a method is left as it is.
+        assert_eq!(headline_of("options: x"), "options: x");
+    }
+
+    #[test]
+    fn headline_is_cut_to_120_characters_with_an_ellipsis() {
+        let h = headline_of(&"a".repeat(300));
+        assert_eq!(h.chars().count(), 120);
+        assert!(h.ends_with('\u{2026}'));
+        assert_eq!(headline_of(""), "");
     }
 }
