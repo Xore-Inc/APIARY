@@ -260,6 +260,7 @@ fn submit_child(
                 crate::payload_static_analysis::analyze(&data, real_size, yara_matches.to_vec());
             child.state = "completed".into();
             child.result_url = format!("/payload-analysis/{hash}");
+            child.result = serde_json::to_value(&result).unwrap_or(serde_json::Value::Null);
             child.summary = format!(
                 "risk {}/100 ({}); {} IOC(s); {} rule match(es)",
                 result.risk_score,
@@ -1124,6 +1125,11 @@ mod tests {
         assert!(result.is_ok(), "expected a completed result, got {result:?}");
         assert_eq!(child.state, "completed");
         assert_eq!(child.result_url, format!("/payload-analysis/{hash}"));
+        // The full result is kept on the child, so the page can show it
+        // without re-running the analysis.
+        assert!(child.result["risk_score"].is_i64(), "risk kept: {}", child.result);
+        assert!(child.result["iocs"].is_array(), "iocs kept: {}", child.result);
+        assert!(child.result["rules"].is_array(), "rule matches kept: {}", child.result);
         assert!(!child.retryable);
         assert!(!child.cancelable);
         // Real IOC extraction (the URL and the IP literal in the sample)
