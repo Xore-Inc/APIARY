@@ -1,30 +1,30 @@
-# Scoped down from CAPEv2's own systemd/cape.service (User=cape unchanged --
-# already correctly least-privilege upstream; cape's own group membership
-# in libvirt+kvm, set up separately, is what actually lets this process
-# talk to qemu:///system and manage win11-cape). No changes needed here
-# beyond documenting why upstream's defaults were kept as-is.
-#
-# PYTHONUNBUFFERED=1: found live (2026-08-07) that Python block-buffers
-# stdout by default when it isn't a TTY (true for every process systemd
-# launches), so `journalctl -u cape` could sit with no new lines for
-# minutes even while cuckoo.py was actively logging -- made diagnosing a
-# real startup hang (see capekvm.py / cape-rooter.service's own headers
-# for what it actually was) much harder than it needed to be. Applied to
-# all four units, not just this one.
+# CAPEv2's systemd/cape.service (uv era, upstream 76ea2a63), with two
+# additions for this host (#4049):
+#   * Requires= and After= the detonation-bridge isolation unit, so the
+#     scheduler never starts without the virbr-cape host table loaded. The
+#     machinery (capekvm.py) also runs the isolation gate before every boot.
+#   * After= the CAPE INetSim, the guest's resolver and default router.
+# User=cape is upstream's own least-privilege choice; cape's membership in
+# the libvirt and kvm groups is what lets it manage win11-cape.
 [Unit]
 Description=CAPE
 Documentation=https://github.com/kevoreilly/CAPEv2
-Wants=cape-rooter.service
-After=cape-rooter.service
+Wants=cape-rooter.service honeypot-cape-inetsim.service
+Requires=honeypot-sandbox-isolation.service
+After=cape-rooter.service honeypot-sandbox-isolation.service honeypot-cape-inetsim.service libvirtd.service
 
 [Service]
+SyslogIdentifier=cape
 WorkingDirectory=/opt/CAPEv2/
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/etc/poetry/bin/poetry run python cuckoo.py
+Environment=UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python
+Environment=UV_PYTHON_DOWNLOADS=never
+ExecStart=/usr/local/bin/uv run --no-sync python cuckoo.py
 User=cape
 Group=cape
 Restart=always
 RestartSec=5m
+KillMode=mixed
 TimeoutStopSec=4m
 LimitNOFILE=100000
 

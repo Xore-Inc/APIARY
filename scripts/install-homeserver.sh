@@ -3108,51 +3108,41 @@ step_windows_sandbox_vm_start() {
 #   golden_image = /var/dockge/sandbox/golden-images/win11-cape.qcow2
 #   vm_disk      = /var/dockge/sandbox/vms/win11-cape.qcow2
 step_cape_network_setup() {
+  # #4049: the cape network (DROP zone, DHCP-only dnsmasq, INetSim as router
+  # and resolver) and its host isolation are set up by sandbox/cape/install-host.sh
+  # in step_cape_vm_create; defining it here first keeps the order of the
+  # Windows steps above. redefine_idle_network never restarts a busy bridge.
   local net_xml="$REPO_DIR/sandbox/cape/network.xml"
   [[ -f "$net_xml" ]] || { echo "missing $net_xml"; return 1; }
-  if virsh net-info cape >/dev/null 2>&1; then
-    virsh net-info cape | grep -qi 'Active:.*yes' || virsh net-start cape
-    echo "cape network already defined"
-    return 0
-  fi
-  virsh net-define "$net_xml"
-  virsh net-start cape
-  virsh net-autostart cape
+  # shellcheck source=../sandbox/isolation-lib.sh
+  . "$REPO_DIR/sandbox/isolation-lib.sh"
+  redefine_idle_network cape "$net_xml" virbr-cape
 }
 
 step_cape_vm_create() {
   local golden="/var/dockge/sandbox/golden-images/win11-cape.qcow2"
   if [[ ! -f "$golden" ]]; then
-    echo "no $golden -- win11-cape golden image not restored, skipping VM create"
-    echo "  (build it with sandbox/cape/packer/win11-cape.pkr.hcl, or restore it"
-    echo "   from the sandbox backup; nothing else here can synthesise it)"
+    echo "no $golden -- win11-cape golden image not restored, skipping CAPE"
+    echo "  (restore it from the sandbox backup, e.g."
+    echo "   sudo sandbox/cape/install-host.sh --golden-from <backup>/golden-images/win11-cape.qcow2)"
     return 0
   fi
-  ensure_nvram_vars /var/lib/libvirt/qemu/nvram/win11-cape_VARS.qcow2
-  if virsh list --all --name | grep -qx win11-cape; then
-    echo "win11-cape already defined -- skipping create"
-    return 0
-  fi
-  # Same reasoning as win11-sandbox's create: kvm_manage.sh refuses to clone
-  # over an existing $VM_DISK, and a restore can leave a stale thin-clone from
-  # before the backup. Safe to clear here because the domain is not defined yet.
-  rm -f /var/dockge/sandbox/vms/win11-cape.qcow2
-  VM_NAME=win11-cape \
-  GOLDEN_IMAGE="$golden" \
-  GOLDEN_CONTENT_CHECK=none \
-  VM_DISK=/var/dockge/sandbox/vms/win11-cape.qcow2 \
-  VM_XML="$REPO_DIR/sandbox/cape/win11-cape-kvm.xml" \
-  NET_NAME=cape \
-  NET_XML="$REPO_DIR/sandbox/cape/network.xml" \
-    bash "$REPO_DIR/sandbox/windows/setup/kvm_manage.sh" create
+  # #4049: CAPE itself (EL10, uv + CPython 3.14), its INetSim and MongoDB,
+  # the read-only golden image, the win11-cape domain and the spool worker.
+  # Needs sandbox/install-worker.sh's bridge isolation (step linux-sandbox-worker).
+  bash "$REPO_DIR/sandbox/cape/install-host.sh"
 }
 
 step_cape_vm_start() {
+  # #4049: never a plain `virsh start`. The isolation proof boots win11-cape
+  # behind the same gate capekvm.py uses, probes from inside Windows through
+  # the CAPE agent, then destroys the guest and reverts its overlay.
   virsh list --all --name | grep -qx win11-cape || {
-    echo "win11-cape not defined (golden image absent?) -- nothing to start"
+    echo "win11-cape not defined (golden image absent?) -- nothing to prove"
     return 0
   }
-  virsh domstate win11-cape | grep -q running || virsh start win11-cape
+  python3 -I "$REPO_DIR/sandbox/cape/verify-cape-isolation.py" --guest \
+    --evidence "/var/tmp/cape-isolation-$(date -u +%Y%m%dT%H%M%SZ)"
 }
 
 # Detonation guests are started per sample by the pipeline, never left up:
@@ -3170,14 +3160,13 @@ step_cape_vm_start() {
 # So the install still boots each domain once -- that is the check that
 # catches firmware/nvram breakage at install time, which is exactly what
 # #1609 found on EL -- and then puts them back down.
-SANDBOX_DETONATION_DOMAINS=(win11-sandbox win11-cape)
+SANDBOX_DETONATION_DOMAINS=(win11-sandbox)
 
 step_sandbox_verify_running() {
   local dom rc=0
-  # win11-cape is included only when defined: its golden image is optional (see
-  # step_cape_vm_create), and a host without it should not fail this check.
+  # win11-cape is not checked here (#4049): CAPE boots it per analysis behind
+  # its isolation gate, and step_cape_vm_start already proved it boots.
   local doms=(win11-ghosts win11-sandbox)
-  virsh list --all --name | grep -qx win11-cape && doms+=(win11-cape)
   for dom in "${doms[@]}"; do
     local state; state=$(virsh domstate "$dom" 2>&1)
     echo "$dom: $state"
@@ -3365,9 +3354,6 @@ if [[ "$ENABLE_SANDBOX_RESTORE" == "true" ]]; then
   run_step windows-sandbox-network "Set up Windows sandbox libvirt network" step_windows_sandbox_network_setup
   run_step windows-sandbox-create "Create win11-sandbox thin-clone VM"     step_windows_sandbox_vm_create
   run_step windows-sandbox-start  "Start win11-sandbox VM"                 step_windows_sandbox_vm_start
-  run_step cape-network           "Set up CAPE libvirt network"            step_cape_network_setup
-  run_step cape-vm-create         "Create win11-cape thin-clone VM (#1609 Phase 7)" step_cape_vm_create
-  run_step cape-vm-start          "Start win11-cape VM"                    step_cape_vm_start
   run_step sandbox-verify         "Verify sandbox VMs running"             step_sandbox_verify_running
   run_step sandbox-park-vms       "Shut the detonation VMs back down"      step_sandbox_park_detonation_vms
   run_step sandbox-host-foundation "Set up Linux sandbox network + dirs"   step_sandbox_host_foundation
@@ -3375,6 +3361,11 @@ if [[ "$ENABLE_SANDBOX_RESTORE" == "true" ]]; then
   run_step linux-sandbox-isolation "Prove Linux sandbox isolation (#4041)" step_linux_sandbox_isolation
   run_step linux-sandbox-worker   "Install Linux sandbox queue worker"     step_linux_sandbox_worker
   run_step linux-sandbox-verify   "Run Linux sandbox smoke test"          step_linux_sandbox_verify
+  # #4049: after the Linux worker, which installs the bridge isolation CAPE's
+  # installer and gate require.
+  run_step cape-network           "Set up CAPE libvirt network"            step_cape_network_setup
+  run_step cape-vm-create         "Install CAPE host stack + win11-cape (#4049)" step_cape_vm_create
+  run_step cape-vm-start          "Prove CAPE isolation from inside win11-cape (#4049)" step_cape_vm_start
 else
   skip_step libvirt-install "Install libvirt/KVM/QEMU" "ENABLE_SANDBOX_RESTORE=false"
   skip_step vfio-gpu-passthrough "Bind the sandbox GPU to vfio-pci (#1609 Phase 7)" "ENABLE_SANDBOX_RESTORE=false"

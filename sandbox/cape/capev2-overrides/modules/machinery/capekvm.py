@@ -35,6 +35,32 @@ from lib.cuckoo.common.exceptions import CuckooMachineError
 
 log = logging.getLogger(__name__)
 
+# #4049: the host isolation gate for virbr-cape (sandbox/bridge-isolation.sh,
+# #4048). cape.service runs as the unprivileged `cape` user; a sudoers
+# drop-in (sandbox/cape/honeypot-cape-isolation.sudoers) allows exactly these
+# two invocations as root (verify is read-only, pin-sysctl idempotent).
+ISOLATION_GATE = ["sudo", "-n", "/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh"]
+
+
+def require_isolation(label):
+    """Refuse to boot `label` unless virbr-cape's host isolation is in place:
+    the raw nft table exactly as cape-isolation.nft says, strict rp_filter and
+    no forwarding on the bridge, firewalld's DROP zone with only the DHCP and
+    result-server exceptions, no NAT, no host DNS. Fails closed: a missing
+    sudo rule, a timeout or any FAIL line stops the task before qemu starts.
+    The bridge sysctls are re-pinned first (a NAT network or Docker turning
+    ip_forward on resets forwarding on every interface)."""
+    try:
+        subprocess.run(ISOLATION_GATE + ["pin-sysctl", "cape"], capture_output=True, text=True, timeout=60, check=False)
+        result = subprocess.run(ISOLATION_GATE + ["verify", "cape"], capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CuckooMachineError(f"virbr-cape isolation could not be verified ({error}); refusing to start {label}") from error
+    if result.returncode != 0:
+        failed = [line for line in result.stdout.splitlines() if line.startswith("FAIL")]
+        detail = "; ".join(failed[:5]) or result.stderr.strip() or "verify failed"
+        raise CuckooMachineError(f"virbr-cape isolation is not in place; refusing to start {label}: {detail}")
+    log.info("virbr-cape isolation verified before starting %s", label)
+
 
 class CapeKVM(LibVirtMachinery):
     """Virtualization layer for KVM guests that can't use libvirt snapshots."""
@@ -100,17 +126,8 @@ class CapeKVM(LibVirtMachinery):
         if not os.path.exists(golden_image):
             raise CuckooMachineError(f"golden_image not found for {label}: {golden_image}")
 
-        if os.path.exists(vm_disk):
-            os.remove(vm_disk)
-        try:
-            subprocess.run(
-                ["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", golden_image, vm_disk],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-        except subprocess.CalledProcessError as e:
-            raise CuckooMachineError(f"Unable to recreate overlay disk for {label}: {e.stderr}") from e
+        require_isolation(label)
+        self._fresh_overlay(label, golden_image, vm_disk)
 
         conn = self._connect(label)
         try:
@@ -128,6 +145,34 @@ class CapeKVM(LibVirtMachinery):
                 self.db.set_machine_interface(label, iface)
             else:
                 log.warning("Can't get iface for %s", label)
+
+    @staticmethod
+    def _fresh_overlay(label, golden_image, vm_disk):
+        """Throw the overlay away and make a new thin one on the read-only
+        golden image: the "revert to the clean snapshot" of this machinery."""
+        if os.path.exists(vm_disk):
+            os.remove(vm_disk)
+        try:
+            subprocess.run(
+                ["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", golden_image, vm_disk],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        except subprocess.CalledProcessError as e:
+            raise CuckooMachineError(f"Unable to recreate overlay disk for {label}: {e.stderr}") from e
+
+    def stop(self, label=None):
+        """Power the guest off, then revert it straight away (#4049): the
+        overlay the sample ran on is deleted and replaced by a fresh one, so
+        no infected disk state is left at rest between analyses."""
+        super().stop(label)
+        machine_opts = self._machine_opts_for_label(label)
+        golden_image = machine_opts.get("golden_image")
+        vm_disk = machine_opts.get("vm_disk")
+        if golden_image and vm_disk and os.path.exists(golden_image):
+            self._fresh_overlay(label, golden_image, vm_disk)
+            log.info("Reverted %s to a fresh overlay on %s", label, golden_image)
 
     def store_vnc_port(self, label: str, task_id: int):
         xml = ET.fromstring(self._lookup(label).XMLDesc())

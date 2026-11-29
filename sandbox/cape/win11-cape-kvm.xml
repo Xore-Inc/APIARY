@@ -28,13 +28,10 @@
   │ the Windows 11 requirement checks fail.                               │
   └─────────────────────────────────────────────────────────────────────┘
 
-  Not yet defined on the host: sandbox/cape/packer/win11-cape.pkr.hcl has
-  to finish building /var/dockge/sandbox/golden-images/win11-cape.qcow2
-  first (#315, in progress). `virsh define win11-cape-kvm.xml` once a thin
-  overlay clone exists at the disk path below (same convention
-  kvm_manage.sh already uses for win11-sandbox: not duplicated here yet;
-  add a CAPE equivalent once this domain has actually been defined and
-  booted once, so it is written against real, not guessed, behavior).
+  Defined by sandbox/cape/install-host.sh (#4049). The disk below is the
+  thin overlay capekvm.py recreates from the read-only golden image
+  /var/dockge/sandbox/golden-images/win11-cape.qcow2 before every boot and
+  again right after every stop.
 -->
 <domain type='kvm' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'>
   <name>win11-cape</name>
@@ -66,8 +63,10 @@
   <os>
     <type arch='x86_64' machine='q35'>hvm</type>
     <smbios mode='sysinfo'/>
-    <loader readonly='yes' secure='yes' type='pflash'>/usr/share/OVMF/OVMF_CODE_4M.secboot.fd</loader>
-    <nvram template='/usr/share/OVMF/OVMF_VARS_4M.ms.fd' templateFormat='raw' format='qcow2'>/var/lib/libvirt/qemu/nvram/win11-cape_VARS.qcow2</nvram>
+    <!-- #4049: EL10 (edk2-ovmf) firmware paths; the host was Ubuntu when
+         this image was built (OVMF_CODE_4M.secboot.fd / OVMF_VARS_4M.ms.fd). -->
+    <loader readonly='yes' secure='yes' type='pflash' format='raw'>/usr/share/edk2/ovmf/OVMF_CODE.secboot.fd</loader>
+    <nvram template='/usr/share/edk2/ovmf/OVMF_VARS.secboot.fd' templateFormat='raw' format='raw'>/var/lib/libvirt/qemu/nvram/win11-cape_VARS.fd</nvram>
     <boot dev='hd'/>
   </os>
 
@@ -99,7 +98,7 @@
   </pm>
 
   <devices>
-    <emulator>/usr/bin/qemu-system-x86_64</emulator>
+    <emulator>/usr/libexec/qemu-kvm</emulator>
 
     <disk type='file' device='disk'>
       <driver name='qemu' type='qcow2' cache='none' io='native' discard='unmap'/>
@@ -133,6 +132,10 @@
       <mac address='00:1a:a0:3c:4d:71'/>
       <source network='cape'/>
       <model type='e1000e'/>
+      <!-- #4049: same L2 filter as the Linux guest (sandbox/network-filter.xml):
+           no MAC spoofing, nothing but ARP/IPv4/IPv6, so a rooted guest
+           cannot pose as INetSim or the host on the bridge. -->
+      <filterref filter='honeypot-sandbox-strict'/>
     </interface>
 
     <graphics type='vnc' port='-1' autoport='yes' listen='127.0.0.1'/>

@@ -1,6 +1,7 @@
-# Unmodified from CAPEv2's own systemd/cape-processor.service -- User=cape
-# already least-privilege (report post-processing needs no elevated
-# access, just read/write under /opt/CAPEv2/storage).
+# CAPEv2's systemd/cape-processor.service (uv era, upstream 76ea2a63).
+# Unmodified apart from the uv environment: report post-processing needs no
+# elevated access, only /opt/CAPEv2/storage. CAPE_PARALLEL lowered from 7 to 2:
+# one KVM detonation runs at a time on this host (#320).
 [Unit]
 Description=CAPE report processor
 Documentation=https://github.com/kevoreilly/CAPEv2
@@ -9,17 +10,17 @@ After=cape-rooter.service
 
 [Service]
 Type=exec
+SyslogIdentifier=cape-processor
 WorkingDirectory=/opt/CAPEv2
+Environment=PYTHONUNBUFFERED=1
+Environment=UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python
+Environment=UV_PYTHON_DOWNLOADS=never
 Environment=CAPE_PROCESSING_TIMEOUT=900
-Environment=CAPE_PARALLEL=7
+Environment=CAPE_PARALLEL=2
 Environment=CAPE_MAXTASKSPERCHILD=7
 Environment=CAPE_ID=auto
-Environment=PYTHONUNBUFFERED=1
-
-EnvironmentFile=-/opt/CAPEv2/conf/default/cape-processor.env
 EnvironmentFile=-/opt/CAPEv2/conf/cape-processor.env
-
-ExecStart=/etc/poetry/bin/poetry run python utils/process.py
+ExecStart=/usr/local/bin/uv run --no-sync python utils/process.py
 User=cape
 Group=cape
 Restart=always

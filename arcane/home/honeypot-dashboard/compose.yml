@@ -110,6 +110,10 @@ services:
       - GHOSTS_SANDBOX_REQUEST_DIR=${GHOSTS_SANDBOX_REQUEST_DIR:-}
       - WINDOWS_SANDBOX_RESULTS_DIR=${WINDOWS_SANDBOX_RESULTS_DIR:-}
       - GHOSTS_SANDBOX_RESULTS_DIR=${GHOSTS_SANDBOX_RESULTS_DIR:-}
+      # #4049: the CAPE route's spool (sandbox/cape/install-host.sh). Inert
+      # until the operator sets both, like the other optional spools.
+      - CAPE_REQUEST_DIR=${CAPE_REQUEST_DIR:-}
+      - CAPE_RESULTS_DIR=${CAPE_RESULTS_DIR:-}
       - GHIDRA_REQUEST_DIR=${GHIDRA_REQUEST_DIR:-}
       - GHIDRA_RESULTS_DIR=${GHIDRA_RESULTS_DIR:-}
       - GITHUB_ANALYSIS_REQUEST_DIR=${GITHUB_ANALYSIS_REQUEST_DIR:-}
@@ -149,6 +153,8 @@ services:
       - /var/lib/honeypot-ghosts-sandbox/requests/pending:/ghosts-sandbox-requests
       - /var/lib/honeypot-windows-sandbox/export:/windows-sandbox-results:ro
       - /var/lib/honeypot-ghosts-sandbox/export:/ghosts-sandbox-results:ro
+      - /var/lib/honeypot-cape/requests/pending:/cape-requests
+      - /var/lib/honeypot-cape/results:/cape-results:ro
       - /var/lib/honeypot-ghidra/requests/pending:/ghidra-requests
       - /var/lib/honeypot-ghidra/results:/ghidra-results:ro
       - /var/lib/honeypot-github/requests/pending:/github-analysis-requests

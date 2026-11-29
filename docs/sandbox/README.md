@@ -373,17 +373,25 @@ the host talks to the guest (CAPE's agent; the orchestrator's WinRM/SMB).
 | | `virbr-cape` (10.40.50.0/24) | `virbr-sandbox` (10.10.10.0/24) |
 |---|---|---|
 | Host table | `cape/cape-isolation.nft` | `windows/setup/windows-isolation.nft` |
-| Guest -> host accepted | tcp `10.40.50.50 -> 10.40.50.1:2042` (CAPE result server), DHCP | DHCP |
+| Guest -> host accepted | tcp `10.40.50.50 -> 10.40.50.1:2042` (CAPE result server), nothing else | DHCP |
 | Host -> guest accepted | tcp `:8000` (CAPE agent) and replies | tcp `:445`, `:5985`, `:5986` and replies |
 | Forward | dropped both ways | dropped both ways |
 | Resolver and router | INetSim `10.40.50.2` (`cape-inetsim.compose.yml`, internal macvlan) | INetSim/FakeNet `10.10.10.1` (`docker-compose.sandbox.yml`) |
-| Host dnsmasq | DHCP only (`<dns enable='no'/>`), one MAC-pinned reservation, no pool | DHCP only, one address |
-| firewalld | `drop` zone, rich rules for DHCP and (CAPE) 2042 only | `drop` zone, rich rules for DHCP only |
+| DHCP | `sbx-cape-dhcp` `10.40.50.3` on the same macvlan (`cape-dhcp.pl`, one MAC-pinned reservation); no dnsmasq on the host | host dnsmasq, DHCP only (`<dns enable='no'/>`), one address (see below) |
+| firewalld | `drop` zone, one rich rule for 2042 | `drop` zone, rich rules for DHCP only |
 | Runner gate | `capekvm.py` before every boot (via a two-command sudoers rule for `cape`), and `cape-worker.py` before every submission | `orchestrate/run_sample.py` before every boot |
 | Drop alert | forward drops (a guest tried to leave its segment through the host) | forward drops |
 
-DHCP stays on the host because the Windows golden images are DHCP clients
-and Debian's INetSim has no DHCP module. Neither network has a NAT
+Host-side DHCP does not work through these bridges: Docker turns
+`br_netfilter` on host-wide (`bridge-nf-call-iptables=1`, not switchable per
+bridge), and a broadcast DHCP request that crosses the bridge to a host
+socket reaches firewalld's input without a conntrack entry, which firewalld
+drops as `ct state invalid` before any zone rule (seen 2026-11-29; `notrack`
+does not help). CAPE therefore gets its DHCP from a container on its internal
+macvlan (`cape-dhcp.pl`, run from the INetSim image, which already has Perl),
+and the host offers that guest nothing but the result server. The Windows
+sandbox still uses host dnsmasq and needs the same change before its route
+goes live (#4051). Neither network has a NAT
 `<forward>`, and the gate checks that no masquerade or SNAT rule anywhere
 matches the bridge or its subnet. `bridge-isolation.sh verify <cape|windows>`
 renders the repo table in a throwaway network namespace and compares it with

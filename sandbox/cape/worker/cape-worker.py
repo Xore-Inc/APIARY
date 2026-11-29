@@ -293,6 +293,30 @@ def acquire_kvm_lock():
     return handle
 
 
+ISOLATION_GATE = os.environ.get(
+    "CAPE_ISOLATION_GATE", "/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh")
+
+
+def isolation_problem() -> str | None:
+    """#4049: None when virbr-cape's host isolation verifies, else why not.
+
+    Checked before anything is handed to CAPE, in addition to the same gate in
+    the machinery (capekvm.py) right before each boot: a request is never
+    submitted while the bridge is not isolated. Fails closed: a missing
+    script or a timeout is a problem, not a pass."""
+    import subprocess
+
+    try:
+        subprocess.run([ISOLATION_GATE, "pin-sysctl", "cape"], capture_output=True, text=True, timeout=60, check=False)
+        result = subprocess.run([ISOLATION_GATE, "verify", "cape"], capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"isolation gate did not run: {error}"
+    if result.returncode == 0:
+        return None
+    failed = [line for line in result.stdout.splitlines() if line.startswith("FAIL")]
+    return "; ".join(failed[:5]) or result.stderr.strip() or "verify failed"
+
+
 def analyse_one(client: CapeClient, sha: str, sample: Path,
                  requested_at: str) -> dict:
     started_at = now()
@@ -508,6 +532,13 @@ def drain() -> int:
         # Leave the spool untouched -- the path unit fires again on the next
         # change, same contract ghidra-worker.py's drain() holds itself to.
         log(f"CAPE API at {API_BASE} is not ready; leaving queue intact")
+        write_status()
+        return 1
+
+    problem = isolation_problem()
+    if problem:
+        # Same contract as an unready CAPE: leave the spool intact.
+        log(f"virbr-cape isolation is not in place, not submitting anything: {problem}")
         write_status()
         return 1
 
