@@ -82,7 +82,7 @@ for server in $dns_servers; do targets+=("resolver-$server=$server:53"); done
 note "# Linux sandbox isolation probe, $(date -u +%FT%TZ), host $(hostname)"
 note "# targets: ${targets[*]}"
 note "# isolation table:"
-"$script_dir/linux-isolation.sh" verify 2>&1 | sed 's/^/#   /' | tee -a "$report" || true
+bash "$script_dir/linux-isolation.sh" verify 2>&1 | sed 's/^/#   /' | tee -a "$report" || true
 
 # --- INetSim on the bridge -----------------------------------------------------
 compose="$script_dir/linux-inetsim.compose.yml"
@@ -232,6 +232,17 @@ nft list table arp honeypot_linux_sandbox 2>/dev/null | grep -E 'counter' | sed 
 
 restore_rp
 note "# rp_filter on $bridge now $(sysctl -n "net.ipv4.conf.$bridge.rp_filter")"
+# #4047: the readiness probe raises an alert on any inet drop on this bridge.
+# Part A's drops are this gate's own deliberate probes, so the counters are
+# zeroed again here, but only when they were zero before Part A: a count that
+# was already there is someone else's and stays for the operator to review.
+before_drops=$(awk '/counter packets/ {for (i = 1; i <= NF; i++) if ($i == "packets") s += $(i + 1)} END {print s + 0}' <<<"$counters_before")
+if [[ $before_drops -eq 0 ]]; then
+  bash "$script_dir/linux-isolation.sh" reset-counters >/dev/null
+  note "# inet/arp counters reset after Part A (they were 0 before it)"
+else
+  note "# inet counters were $before_drops before Part A: left as they are for review (linux-isolation.sh reset-counters)"
+fi
 ip netns del "$ns" 2>/dev/null || true
 ip link del hpsbx-pr0 2>/dev/null || true
 INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
@@ -255,6 +266,20 @@ if $run_guest; then
       result "guest-$name" "$expect" "$observed" "$detail"
     done <"$guest_result/stdout.txt"
     cp "$guest_result/stdout.txt" "$evidence/guest-stdout.txt"
+    # #4047: the runner's own -i any capture of the sandbox subnet. Anything
+    # on an interface other than the bridge and the guest's tap is egress.
+    if [[ -r $guest_result/egress-summary.json ]]; then
+      cp "$guest_result/egress-summary.json" "$evidence/guest-egress-summary.json"
+      off=$(jq -r '.off_bridge_packets' "$guest_result/egress-summary.json")
+      if [[ $off == 0 ]]; then
+        result guest-egress-off-bridge blocked blocked "0 sandbox-subnet packets on any other interface ($(jq -c '.by_interface' "$guest_result/egress-summary.json"))"
+      else
+        result guest-egress-off-bridge blocked reached "$off sandbox-subnet packets on other interfaces ($(jq -c '.by_interface' "$guest_result/egress-summary.json"))"
+      fi
+    else
+      note "FAIL  guest-egress-capture  the runner wrote no egress-summary.json"
+      failures=$((failures + 1))
+    fi
     tcpdump -nn -r "$guest_result/network.pcap" 2>/dev/null | head -n 200 >"$evidence/guest-host-pcap.txt" || true
     [[ ! -d $guest_result/inetsim ]] || cp -r "$guest_result/inetsim" "$evidence/guest-inetsim"
   else

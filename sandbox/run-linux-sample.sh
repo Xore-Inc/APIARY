@@ -51,14 +51,33 @@ fake_internet=${SANDBOX_FAKE_INTERNET:-inetsim}
   echo "SANDBOX_FAKE_INTERNET must be inetsim or none" >&2
   exit 1
 }
+# #4047: the bridge sysctls are re-pinned first (a NAT network or Docker
+# setting ip_forward resets forwarding on every interface), then the mode's
+# own gate runs. Controlled forensic egress no longer skips the gate: it has
+# its own (verify-controlled), which checks every isolated-mode layer plus
+# the egress table, the one host address and the two allowlisted listeners.
+bash "$script_dir/linux-isolation.sh" pin-sysctl >/dev/null 2>&1 || true
 if [[ $network_mode == isolated ]]; then
-  bash "$script_dir/linux-isolation.sh" verify >/dev/null || {
-    echo "virbr-hpsbx isolation is not in place (run: linux-isolation.sh verify); refusing to boot a guest" >&2
-    exit 1
-  }
+  gate=verify
 else
+  gate=verify-controlled
   # Controlled mode puts 198.18.0.1 on the host itself; INetSim would collide.
   fake_internet=none
+fi
+bash "$script_dir/linux-isolation.sh" "$gate" >/dev/null || {
+  echo "virbr-hpsbx isolation is not in place for $network_mode mode (run: linux-isolation.sh $gate); refusing to boot a guest" >&2
+  exit 1
+}
+
+# #4047: the base image is root-owned, 0444, on a read-only bind mount
+# (honeypot-sandbox-base.mount). QEMU opens it read-only anyway; this makes
+# the file itself unchangeable while a job runs, and the runner refuses a base
+# that is not sealed so a rebuild cannot silently stay writable.
+base_mount_opts=$(findmnt -n -o OPTIONS -T "$base" 2>/dev/null || true)
+base_meta=$(stat -c '%u %a' -- "$base")
+if [[ ,$base_mount_opts, != *,ro,* || $base_meta != "0 444" ]]; then
+  echo "base image $base is not sealed read-only (mount: ${base_mount_opts:-unknown}; uid/mode: $base_meta); run sandbox/seal-linux-base.sh seal" >&2
+  exit 1
 fi
 inetsim_compose="$script_dir/linux-inetsim.compose.yml"
 inetsim_up=false
@@ -88,13 +107,33 @@ result="$root_dir/results/$job"
 vm="hpsbx-${hash:0:12}-${stamp//[^0-9]/}"
 mac="52:54:00:${hash:0:2}:${hash:2:2}:${hash:4:2}"
 pcap_pid=
+egress_pid=
+guest_tap=
+egress_cap=200000
 
 stop_capture() {
-  if [[ -n ${pcap_pid:-} ]]; then
-    kill -INT "$pcap_pid" >/dev/null 2>&1 || true
-    wait "$pcap_pid" 2>/dev/null || true
-    pcap_pid=
-  fi
+  local pid
+  for pid in "${pcap_pid:-}" "${egress_pid:-}"; do
+    [[ -n $pid ]] || continue
+    kill -INT "$pid" >/dev/null 2>&1 || true
+    wait "$pid" 2>/dev/null || true
+  done
+  pcap_pid=
+  egress_pid=
+}
+
+# Packets per interface in the -i any capture. The guest's own tap and the
+# bridge are where sandbox traffic is supposed to be; anything on another
+# interface (an uplink, WireGuard, a Docker bridge) is egress. The interface
+# is read from each packet's SLL2 header and named from the snapshots taken
+# while the guest ran (egress-summary.py says why tcpdump -r cannot).
+summarize_egress() {
+  ip -o link show >"$result/interfaces-at-end.txt" 2>/dev/null || true
+  python3 -I "$script_dir/egress-summary.py" "$result/egress-any.pcap" \
+    --allowed "virbr-hpsbx${guest_tap:+,$guest_tap}" \
+    --links "$result/interfaces-at-boot.txt" --links "$result/interfaces-at-end.txt" \
+    --cap "$egress_cap" --filter "net 198.18.0.0/24" >"$result/egress-summary.json" ||
+    printf '{"packets":0,"off_bridge_packets":-1,"error":"egress-summary.py failed"}\n' >"$result/egress-summary.json"
 }
 
 stop_inetsim() {
@@ -159,8 +198,18 @@ setfacl -m "u:${qemu_user}:rw" "$result/console.log"
 tcpdump -i virbr-hpsbx -U -n -s 0 -w "$result/network.pcap" "ether host $mac" \
   >"$result/tcpdump.log" 2>&1 &
 pcap_pid=$!
+# #4047: a second, raw capture on every interface, filtered to the sandbox
+# subnet only, so "zero egress" is something the evidence shows rather than
+# something the absence of uplink rules implies. Bounded: 256-byte snaplen
+# and 200,000 packets (about 60 MiB) per run. The full frames are already in
+# network.pcap above.
+egress_cap=200000
+tcpdump -i any -U -n -s 256 -c "$egress_cap" -w "$result/egress-any.pcap" "net 198.18.0.0/24" \
+  >"$result/tcpdump-egress.log" 2>&1 &
+egress_pid=$!
 sleep 1
 kill -0 "$pcap_pid" 2>/dev/null || { cat "$result/tcpdump.log" >&2; exit 1; }
+kill -0 "$egress_pid" 2>/dev/null || { cat "$result/tcpdump-egress.log" >&2; exit 1; }
 
 # #4041: INetSim answers the guest's DNS and HTTP/S at 198.18.0.1 for this job
 # only. It runs on an internal macvlan over virbr-hpsbx (no route anywhere),
@@ -191,7 +240,22 @@ virt-install --name "$vm" --import --transient --noautoconsole \
   --disk "path=$overlay,format=qcow2,bus=sata,cache=none" \
   --network "network=honeypot-sandbox,model=virtio,mac=$mac,filterref.filter=honeypot-sandbox-strict" \
   --graphics none --video none --sound none \
+  --channel none --controller usb,model=none --memballoon none --rng none \
+  --features vmport.state=off \
+  --watchdog itco,action=poweroff --events on_reboot=destroy,on_crash=destroy \
   --serial "file,path=$result/console.log"
+# #4047: no device the guest does not need. --channel none drops the
+# org.qemu.guest_agent.0 virtio-serial port virt-install adds by default (a
+# guest-writable channel into libvirtd); no USB controller, balloon, vmport
+# or virtio-rng (the 6.8 guest kernel seeds its CRNG from RDRAND/RDSEED: "crng
+# init done" at 0.02 s). The q35 chipset's iTCO watchdog and PS/2 controller
+# cannot be removed; the watchdog powers the guest off instead of resetting
+# it, and a guest-initiated reboot or crash ends the job instead of re-running.
+# Captured first: under pipefail, `virsh | awk '...; exit'` dies on SIGPIPE and
+# set -e would end the job right here.
+iflist=$(virsh domiflist "$vm" 2>/dev/null || true)
+guest_tap=$(awk '$3 == "honeypot-sandbox" {print $1; exit}' <<<"$iflist")
+ip -o link show >"$result/interfaces-at-boot.txt" 2>/dev/null || true
 
 printf 'waiting-for-guest\n' >"$result/host-phase.txt"
 deadline=$((SECONDS + 240))
@@ -209,6 +273,7 @@ if virsh domstate "$vm" >/dev/null 2>&1; then
 fi
 stop_capture
 stop_inetsim
+summarize_egress
 
 if [[ -f /var/log/libvirt/qemu/$vm.log ]]; then
   tail -c 65536 "/var/log/libvirt/qemu/$vm.log" >"$result/qemu.log" 2>/dev/null || true
@@ -244,7 +309,8 @@ jq -n \
   --arg completed_at "$(date -u +%FT%TZ)" \
   --arg exit_status "$(if [[ -f $result/host-timeout.txt ]]; then printf host-timeout; else cat "$result/exit-status.txt" 2>/dev/null || printf guest-no-result; fi)" \
   --arg network "$network_mode" --arg fake_internet "$fake_internet" \
-  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,fake_internet:$fake_internet,overlay_destroyed:true}' \
+  --slurpfile egress "$result/egress-summary.json" \
+  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,fake_internet:$fake_internet,overlay_destroyed:true,egress:$egress[0]}' \
   >"$result/report.json"
 setfacl -b "$result" "$result/console.log" 2>/dev/null || true
 chmod -R go-rwx "$result"

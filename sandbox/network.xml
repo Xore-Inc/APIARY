@@ -1,5 +1,9 @@
 <network ipv6="no">
   <name>honeypot-sandbox</name>
-  <bridge name="virbr-hpsbx" stp="on" delay="0"/>
+  <!-- zone="drop" (#4047): libvirt puts the bridge in firewalld's built-in DROP
+       zone at every net-start instead of the permissive `libvirt` zone, which
+       offers ssh, dns, dhcp and tftp to the host. The raw nft table
+       (linux-isolation.nft) stays the primary barrier. -->
+  <bridge name="virbr-hpsbx" stp="on" delay="0" zone="drop"/>
   <!-- Deliberately no forward, IP, DHCP, DNS, or host gateway element. -->
 </network>

@@ -1,0 +1,16 @@
+# Installed by seal-linux-base.sh as var-lib-honeypot\x2dsandbox-base.mount
+# (the name must match the mount point). Read-only bind mount of the Linux
+# sandbox base image directory onto itself (#4047).
+[Unit]
+Description=Read-only Linux sandbox base image (#4047)
+RequiresMountsFor=/var/lib/honeypot-sandbox
+Before=honeypot-sandbox-worker.service honeypot-sandbox-worker.path
+
+[Mount]
+What=/var/lib/honeypot-sandbox/base
+Where=/var/lib/honeypot-sandbox/base
+Type=none
+Options=bind,ro
+
+[Install]
+WantedBy=multi-user.target

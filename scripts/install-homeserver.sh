@@ -3234,6 +3234,9 @@ step_linux_sandbox_isolation() {
   if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
     docker build -t honeypot-sandbox-inetsim:local "$REPO_DIR/sandbox/windows/gateway/inetsim"
   fi
+  # #4047: the gate also checks the bridge sysctls (from this drop-in) and
+  # firewalld's drop zone, which `apply` sets at runtime.
+  install -m 0644 -o root -g root "$REPO_DIR/sandbox/90-apiary-sandbox-bridges.conf" /etc/sysctl.d/90-apiary-sandbox-bridges.conf
   bash "$REPO_DIR/sandbox/linux-isolation.sh" apply
   bash "$REPO_DIR/sandbox/verify-linux-isolation.sh" --guest \
     --evidence "/var/tmp/linux-isolation-$(date -u +%Y%m%dT%H%M%SZ)"

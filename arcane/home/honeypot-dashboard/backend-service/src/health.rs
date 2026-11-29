@@ -153,6 +153,65 @@ pub struct SourceHealth {
     /// `WorkbenchHealth`). Shown here because this is the page an operator
     /// opens when analysis results stop arriving.
     pub workbench: WorkbenchHealth,
+    /// #4047: the detonation bridges' host isolation, from the analyzer
+    /// readiness probe. An alert means a host table dropped packets that
+    /// should never reach it; the route stays unavailable until it is reset.
+    pub sandbox_isolation: SandboxIsolationHealth,
+}
+
+/// Host isolation of every detonation bridge (#4047, #4048), as the host
+/// readiness probe last reported it.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+pub struct SandboxIsolationHealth {
+    /// False when there is no probe report at all; the page then says so.
+    pub checked: bool,
+    /// The report exists but is older than the probe's freshness limit, so
+    /// the bridges below may no longer be true.
+    pub stale: bool,
+    pub probed_at: String,
+    pub bridges: Vec<BridgeIsolationHealth>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct BridgeIsolationHealth {
+    pub bridge: String,
+    pub route: String,
+    pub verified: bool,
+    pub alert: bool,
+    pub reason: String,
+    pub failures: Vec<String>,
+    pub input_drops: u64,
+    pub forward_drops: u64,
+}
+
+pub fn sandbox_isolation_from(
+    report: Option<&crate::analyzer_readiness::ReadinessReport>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> SandboxIsolationHealth {
+    let Some(report) = report else {
+        return SandboxIsolationHealth::default();
+    };
+    let mut bridges: Vec<BridgeIsolationHealth> = report
+        .isolation
+        .iter()
+        .map(|(bridge, state)| BridgeIsolationHealth {
+            bridge: bridge.clone(),
+            route: state.route.clone(),
+            verified: state.verified,
+            alert: state.alert,
+            reason: state.reason.clone(),
+            failures: state.failures.clone(),
+            input_drops: state.drops.input,
+            forward_drops: state.drops.forward,
+        })
+        .collect();
+    bridges.sort_by(|a, b| a.bridge.cmp(&b.bridge));
+    SandboxIsolationHealth {
+        checked: true,
+        stale: !crate::analyzer_readiness::is_fresh(report, now),
+        probed_at: report.probed_at.clone(),
+        bridges,
+    }
 }
 
 /// Grace after a child's own limit before it counts as stuck. The reconcile
@@ -671,6 +730,7 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
         unattributed_24h: result["aggregations"]["unattributed"]["doc_count"].as_u64().unwrap_or(0),
         modbus_pdus,
         workbench,
+        sandbox_isolation: sandbox_isolation_from(crate::analyzer_readiness::load().as_ref(), chrono::Utc::now()),
     }))
 }
 
@@ -822,6 +882,68 @@ mod tests {
             }
             assert!(seen_quiet, "rate {rate} never passed through QUIET");
         }
+    }
+}
+
+#[cfg(test)]
+mod sandbox_isolation_tests {
+    use super::sandbox_isolation_from;
+    use crate::analyzer_readiness::{BridgeDrops, BridgeIsolation, ReadinessReport};
+    use chrono::TimeZone;
+    use std::collections::HashMap;
+
+    fn report(probed_at: &str) -> ReadinessReport {
+        let mut isolation = HashMap::new();
+        isolation.insert(
+            "virbr-hpsbx".to_string(),
+            BridgeIsolation {
+                route: "linux-sandbox".into(),
+                verified: true,
+                drops: BridgeDrops { input: 3, forward: 0, output: 0, arp: 90 },
+                alert: true,
+                reason: "isolation alert on virbr-hpsbx".into(),
+                ..Default::default()
+            },
+        );
+        isolation.insert(
+            "virbr-cape".to_string(),
+            BridgeIsolation { route: "cape".into(), verified: false, failures: vec!["zone".into()], ..Default::default() },
+        );
+        ReadinessReport { probed_at: probed_at.into(), routes: HashMap::new(), isolation }
+    }
+
+    #[test]
+    fn no_report_is_unchecked() {
+        let now = chrono::Utc.with_ymd_and_hms(2026, 11, 29, 12, 0, 0).unwrap();
+        let health = sandbox_isolation_from(None, now);
+        assert!(!health.checked);
+        assert!(health.bridges.is_empty());
+    }
+
+    #[test]
+    fn bridges_are_sorted_and_carry_alert_and_counts() {
+        let now = chrono::Utc.with_ymd_and_hms(2026, 11, 29, 12, 0, 30).unwrap();
+        let health = sandbox_isolation_from(Some(&report("2026-11-29T12:00:00Z")), now);
+        assert!(health.checked);
+        assert!(!health.stale);
+        assert_eq!(health.bridges[0].bridge, "virbr-cape");
+        assert!(!health.bridges[0].verified);
+        assert_eq!(health.bridges[1].bridge, "virbr-hpsbx");
+        assert!(health.bridges[1].alert);
+        assert_eq!(health.bridges[1].input_drops, 3);
+    }
+
+    #[test]
+    fn an_old_report_is_stale() {
+        let now = chrono::Utc.with_ymd_and_hms(2026, 11, 29, 13, 0, 0).unwrap();
+        assert!(sandbox_isolation_from(Some(&report("2026-11-29T12:00:00Z")), now).stale);
+    }
+
+    #[test]
+    fn a_probe_older_than_4047_parses_without_isolation() {
+        let parsed: ReadinessReport =
+            serde_json::from_str(r#"{"probed_at":"2026-11-29T12:00:00Z","routes":{}}"#).unwrap();
+        assert!(parsed.isolation.is_empty());
     }
 }
 

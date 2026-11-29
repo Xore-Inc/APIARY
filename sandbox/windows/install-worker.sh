@@ -34,6 +34,20 @@ target=/usr/local/libexec/honeypot-sandbox/windows
 python3 -m pip install --break-system-packages pywinrm paramiko python-evtx
 
 install -d -m 0755 -o root -g root "$target" "$target/orchestrate" "$target/packer" "$target/vnc-bridge" "$target/analysis"
+
+# #4048: run_sample.py refuses to boot a guest unless bridge-isolation.sh
+# verify windows passes. The script, its table and the isolation unit come
+# from sandbox/install-worker.sh (shared by every detonation bridge); the
+# sandbox network gets firewalld's DROP zone and no host DNS from its XML.
+[[ -x /usr/local/libexec/honeypot-sandbox/bridge-isolation.sh ]] || {
+  echo "Run sandbox/install-worker.sh first (it installs the bridge isolation the Windows runner requires)" >&2
+  exit 1
+}
+# shellcheck source=../isolation-lib.sh
+. "$script_dir/../isolation-lib.sh"
+redefine_idle_network sandbox "$script_dir/setup/sandbox-network.xml" virbr-sandbox
+/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh apply windows
+/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh verify windows
 install -m 0755 -o root -g root "$script_dir/run_pending.sh" "$target/run_pending.sh"
 install -m 0755 -o root -g root "$script_dir/process-windows-web-requests.sh" "$target/process-windows-web-requests.sh"
 install -m 0755 -o root -g root "$script_dir/golden-image-status.sh" "$target/golden-image-status.sh"

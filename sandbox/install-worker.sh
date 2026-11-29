@@ -7,9 +7,14 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bash "$script_dir/extract-linux-boot.sh"
 target=/usr/local/libexec/honeypot-sandbox
 install -d -m 0755 -o root -g root "$target"
-for file in run-linux-sample.sh guest-runner.sh guest-pe-forensics.py guest-payload-classifier.py guest-clean-strings.py linux-runner.service worker.sh process-web-requests.sh export-result.py status-export.py cleanup.sh linux-isolation.sh; do
+for file in run-linux-sample.sh guest-runner.sh guest-pe-forensics.py guest-payload-classifier.py guest-clean-strings.py linux-runner.service worker.sh process-web-requests.sh export-result.py status-export.py cleanup.sh linux-isolation.sh bridge-isolation.sh seal-linux-base.sh egress-summary.py; do
   install -m 0755 -o root -g root "$script_dir/$file" "$target/$file"
 done
+install -m 0644 -o root -g root "$script_dir/isolation-lib.sh" "$target/isolation-lib.sh"
+install -m 0644 -o root -g root "$script_dir/honeypot-sandbox-base.mount" "$target/honeypot-sandbox-base.mount"
+# #4048: the Windows bridges' tables sit next to bridge-isolation.sh.
+install -m 0644 -o root -g root "$script_dir/cape/cape-isolation.nft" "$target/cape-isolation.nft"
+install -m 0644 -o root -g root "$script_dir/windows/setup/windows-isolation.nft" "$target/windows-isolation.nft"
 # run-linux-sample.sh sources this helper relative to its own directory, so it
 # has to sit next to the installed copy too (#4041).
 install -d -m 0755 -o root -g root "$target/windows/setup"
@@ -18,6 +23,17 @@ for file in linux-isolation.nft linux-inetsim.compose.yml linux-inetsim.conf; do
   install -m 0644 -o root -g root "$script_dir/$file" "$target/$file"
 done
 bash "$script_dir/apply-network-filter.sh"
+
+# #4047/#4048: kernel settings for the detonation bridges, applied by udev when
+# a bridge appears and re-pinned by the runners before every boot.
+install -m 0644 -o root -g root "$script_dir/90-apiary-sandbox-bridges.conf" /etc/sysctl.d/90-apiary-sandbox-bridges.conf
+# #4047: the bridge belongs in firewalld's DROP zone. The network XML names the
+# zone, so redefine it and restart it when nothing is attached.
+# shellcheck source=isolation-lib.sh
+. "$script_dir/isolation-lib.sh"
+redefine_idle_network honeypot-sandbox "$script_dir/network.xml" virbr-hpsbx
+# #4047: base image root-owned 0444 on a read-only bind mount.
+bash "$script_dir/seal-linux-base.sh" seal
 
 # #4041: host egress-deny for virbr-hpsbx, loaded now and at every boot before
 # libvirt and the queue. run-linux-sample.sh refuses to boot a guest without it.
