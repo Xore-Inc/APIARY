@@ -71,6 +71,11 @@ pub struct WorkbenchChild {
     pub gpu: bool,
     pub local_only: bool,
     pub stale: bool,
+    /// The analyzer's full result when it keeps one: the deterministic
+    /// analysis's risk, IOCs and rule matches. Null for every other analyzer,
+    /// and for runs recorded before it was kept.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub result: serde_json::Value,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

@@ -37,26 +37,54 @@ pub struct PayloadDetail {
 }
 
 /// The Workbench result for the payload page: the newest run that carries a
-/// deterministic child, shown with that child's state and summary. The
-/// result lives in the run document (dashboard-workbench-runs-v1), not in
-/// dashboard-static-analysis-v1, so without this the page's static numbers
-/// stay at the legacy document's zeros. `runs` is the search response.
+/// deterministic child, shown with that child's state and summary, its full
+/// result when the run kept one, and the payload's other deterministic runs
+/// as `history`, newest first. The result lives in the run document
+/// (dashboard-workbench-runs-v1), not in dashboard-static-analysis-v1, so
+/// without this the page's static numbers stay at the legacy document's
+/// zeros. `runs` is the search response. This is the one source of a
+/// payload's latest analysis: the payload page, the analysis page and the
+/// results list all read it.
 fn workbench_static_from(runs: &Value) -> Option<Value> {
-    runs["hits"]["hits"].as_array()?.iter().find_map(|hit| {
-        let run = &hit["_source"];
-        let child = run["children"]
+    let hits = runs["hits"]["hits"].as_array()?;
+    let deterministic = |run: &Value| -> Option<Value> {
+        run["children"]
             .as_array()?
             .iter()
-            .find(|child| child["analyzer_id"] == "deterministic")?;
-        Some(json!({
-            "run_id": run["id"],
-            "run_state": run["state"],
-            "state": child["state"],
-            "summary": child["summary"],
-            "result_url": child["result_url"],
-            "updated_at": child["updated_at"],
-        }))
-    })
+            .find(|child| child["analyzer_id"] == "deterministic")
+            .cloned()
+    };
+    let history: Vec<Value> = hits
+        .iter()
+        .filter_map(|hit| {
+            let run = &hit["_source"];
+            let child = deterministic(run)?;
+            Some(json!({
+                "run_id": run["id"],
+                "state": child["state"],
+                "summary": child["summary"],
+                "created_at": run["created_at"],
+                "has_result": !child["result"].is_null(),
+            }))
+        })
+        .collect();
+    let newest = hits.iter().find_map(|hit| {
+        let run = &hit["_source"];
+        let child = deterministic(run)?;
+        Some((run, child))
+    })?;
+    let (run, child) = newest;
+    Some(json!({
+        "run_id": run["id"],
+        "run_state": run["state"],
+        "state": child["state"],
+        "summary": child["summary"],
+        "result_url": child["result_url"],
+        "created_at": run["created_at"],
+        "updated_at": child["updated_at"],
+        "result": child["result"],
+        "history": history,
+    }))
 }
 
 /// Best-effort: an Elasticsearch error costs this card, not the page.
@@ -196,6 +224,29 @@ mod workbench_static_tests {
         assert_eq!(card["run_state"], "completed");
         assert_eq!(card["state"], "completed");
         assert_eq!(card["summary"], "risk 85/100 (critical); 83 IOC(s); 2 rule match(es)");
+        // A run from before the full result was kept has no result, and says so.
+        assert!(card["result"].is_null());
+        assert_eq!(card["history"].as_array().map(Vec::len), Some(1));
+        assert_eq!(card["history"][0]["has_result"], false);
+    }
+
+    #[test]
+    fn carries_the_kept_result_and_the_older_deterministic_runs() {
+        let result = json!({"risk_score": 85, "risk_level": "critical", "iocs": ["1.2.3.4"], "rules": [], "yara_matches": []});
+        let runs = json!({"hits": {"hits": [
+            {"_source": {"id": "run_new", "state": "completed", "created_at": "t2", "children": [
+                {"analyzer_id": "deterministic", "state": "completed", "summary": "risk 85/100 (critical)", "result_url": "/payload-analysis/x", "updated_at": "t2", "result": result}
+            ]}},
+            {"_source": {"id": "run_old", "state": "completed", "created_at": "t1", "children": [
+                {"analyzer_id": "deterministic", "state": "completed", "summary": "risk 5/100 (low)", "updated_at": "t1"}
+            ]}}
+        ]}});
+        let card = workbench_static_from(&runs).expect("a deterministic child is present");
+        assert_eq!(card["result"]["risk_score"], 85);
+        assert_eq!(card["history"].as_array().map(Vec::len), Some(2));
+        assert_eq!(card["history"][0]["run_id"], "run_new");
+        assert_eq!(card["history"][0]["has_result"], true);
+        assert_eq!(card["history"][1]["has_result"], false);
     }
 
     #[test]
