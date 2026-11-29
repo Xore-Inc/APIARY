@@ -99,6 +99,7 @@ pub async fn ghidra_run(
     State(state): State<AppState>,
     Path(sha): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    let sha = crate::payload_paths::canonical_key(&sha);
     let Json(mut doc) = one_doc(&state, "ghidra-analysis-v1", json!({"term": {"file.hash.sha256": &sha}})).await?;
     // #1735: the Floss/Windows-sandbox IOC correlation the Go tier computed
     // in ghidraData() for the viewed row. Folded into this response rather
@@ -140,6 +141,7 @@ pub async fn ghidra_callgraph(
     State(state): State<AppState>,
     Path(sha): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    let sha = crate::payload_paths::canonical_key(&sha);
     let result = state
         .es
         .search_index(&["ghidra-analysis-v1"], json!({"size": 1, "query": {"term": {"file.hash.sha256": sha}}}))
@@ -271,6 +273,7 @@ pub async fn revdeck_run(
     State(state): State<AppState>,
     Path(sha): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    let sha = crate::payload_paths::canonical_key(&sha);
     let doc = state
         .es
         .get_doc("revdeck-analysis-v1", &format!("revdeck:{sha}"))
@@ -306,6 +309,7 @@ pub async fn cape_run(
     State(state): State<AppState>,
     Path(sha): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    let sha = crate::payload_paths::canonical_key(&sha);
     let doc = state
         .es
         .get_doc("cape-analysis-v1", &format!("cape:{sha}"))
@@ -343,6 +347,7 @@ pub async fn cape_raw(
     State(state): State<AppState>,
     Path(sha): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    let sha = crate::payload_paths::canonical_key(&sha);
     let doc = state
         .es
         .get_doc("cape-analysis-v1", &format!("cape:{sha}"))
@@ -377,6 +382,7 @@ pub async fn github_analysis_run(
     State(state): State<AppState>,
     Path(sha): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    let sha = crate::payload_paths::canonical_key(&sha);
     let doc = state
         .es
         .get_doc("github-analysis-v1", &format!("github_analysis:{sha}"))
