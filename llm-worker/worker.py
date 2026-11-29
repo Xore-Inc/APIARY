@@ -51,6 +51,7 @@ from contracts import (
     sanitize_text,
     session_prompt,
 )
+import gpu_queue
 import injection_suite
 
 
@@ -1920,6 +1921,37 @@ def configure_logging(level: str) -> None:
     )
 
 
+# The shared GPU queue (gpu_queue.py) holds Ghidra's AI-triage jobs, which
+# start only when the GPU has the memory free. This worker keeps its model
+# resident (keep_alive on every cycle), so the queue never saw the headroom
+# it needs and its jobs waited for days. While any job waits or runs, this
+# worker unloads its model and skips the cycle; it resumes when the queue is
+# clear. It is a pause, not a stop.
+
+
+def gpu_queue_counts(es_host: str) -> tuple[int, int]:
+    """(waiting, running) jobs in the shared GPU queue. A queue this worker
+    cannot read fails open to (0, 0): an unreadable queue must not stop the
+    analysis."""
+    try:
+        return (
+            len(gpu_queue.list_queue(es_host, status="queued", size=100)),
+            len(gpu_queue.list_queue(es_host, status="running", size=100)),
+        )
+    except Exception as exc:  # any read failure fails open, logged by type only
+        LOG.warning("GPU queue unreadable, not yielding: %s", type(exc).__name__)
+        return (0, 0)
+
+
+def unload_ollama_model(base_url: str, model: str) -> None:
+    """Evict the model now (keep_alive 0) so the queued job has its VRAM. Best
+    effort: a failure only means the model leaves on its own keep-alive."""
+    try:
+        requests.post(f"{base_url}/api/generate", json={"model": model, "keep_alive": 0}, timeout=30)
+    except requests.RequestException as exc:
+        LOG.warning("could not unload %s: %s", model, type(exc).__name__)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--selftest", action="store_true", help="run synthetic offline contract checks and exit")
@@ -2034,7 +2066,16 @@ def main() -> int:
         started = time.monotonic()
         cycle_ok = True
         try:
-            result = worker.run_once()
+            waiting, running = (0, 0) if config.dry_run else gpu_queue_counts(config.es_host)
+            if waiting or running:
+                # A job that is running holds the model it is generating with:
+                # only waiting jobs need the VRAM this worker frees.
+                if not running:
+                    unload_ollama_model(config.ollama_url, config.model)
+                LOG.info("GPU queue has %d waiting, %d running; yielding this cycle", waiting, running)
+                result = {"mode": "captured-data", "yielded_to_gpu_queue": {"waiting": waiting, "running": running}}
+            else:
+                result = worker.run_once()
             # A cycle that completed with a failed stage is still a cycle that
             # did useful work -- but it is not healthy, and the healthcheck
             # reads this file.
