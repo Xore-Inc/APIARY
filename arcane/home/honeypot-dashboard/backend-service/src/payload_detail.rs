@@ -32,6 +32,44 @@ pub struct PayloadDetail {
     pub size_bytes: u64,
     /// classic hexdump rows of the first bytes ("00000000  4d 5a 90 …  |MZ..|").
     pub hex_preview: Vec<String>,
+    /// The newest Workbench deterministic run for this payload, if any.
+    pub workbench_static: Option<Value>,
+}
+
+/// The Workbench result for the payload page: the newest run that carries a
+/// deterministic child, shown with that child's state and summary. The
+/// result lives in the run document (dashboard-workbench-runs-v1), not in
+/// dashboard-static-analysis-v1, so without this the page's static numbers
+/// stay at the legacy document's zeros. `runs` is the search response.
+fn workbench_static_from(runs: &Value) -> Option<Value> {
+    runs["hits"]["hits"].as_array()?.iter().find_map(|hit| {
+        let run = &hit["_source"];
+        let child = run["children"]
+            .as_array()?
+            .iter()
+            .find(|child| child["analyzer_id"] == "deterministic")?;
+        Some(json!({
+            "run_id": run["id"],
+            "run_state": run["state"],
+            "state": child["state"],
+            "summary": child["summary"],
+            "result_url": child["result_url"],
+            "updated_at": child["updated_at"],
+        }))
+    })
+}
+
+/// Best-effort: an Elasticsearch error costs this card, not the page.
+async fn workbench_static(state: &AppState, hash: &str) -> Option<Value> {
+    let runs = state
+        .es
+        .search_index(
+            &[crate::workbench_es::RUNS_INDEX],
+            json!({"size": 5, "sort": [{"created_at": {"order": "desc"}}], "query": {"match": {"payload_sha256": hash}}}),
+        )
+        .await
+        .ok()?;
+    workbench_static_from(&runs)
 }
 
 fn hexdump(bytes: &[u8]) -> Vec<String> {
@@ -136,7 +174,35 @@ pub async fn detail(
         return Err((StatusCode::NOT_FOUND, "no such payload".into()));
     }
 
-    Ok(Json(PayloadDetail { hash, inventory, analysis, yara: yara_rows, size_bytes, hex_preview }))
+    let workbench_static = workbench_static(&state, &hash).await;
+    Ok(Json(PayloadDetail { hash, inventory, analysis, yara: yara_rows, size_bytes, hex_preview, workbench_static }))
+}
+
+#[cfg(test)]
+mod workbench_static_tests {
+    use super::*;
+
+    #[test]
+    fn picks_the_newest_run_with_a_deterministic_child() {
+        let runs = json!({"hits": {"hits": [
+            {"_source": {"id": "run_a", "state": "queued", "children": [{"analyzer_id": "ghidra", "state": "queued"}]}},
+            {"_source": {"id": "run_b", "state": "completed", "children": [
+                {"analyzer_id": "deterministic", "state": "completed", "summary": "risk 85/100 (critical); 83 IOC(s); 2 rule match(es)", "result_url": "/payload-analysis/x", "updated_at": "t1"}
+            ]}}
+        ]}});
+        let card = workbench_static_from(&runs).expect("a deterministic child is present");
+        assert_eq!(card["run_id"], "run_b");
+        assert_eq!(card["run_state"], "completed");
+        assert_eq!(card["state"], "completed");
+        assert_eq!(card["summary"], "risk 85/100 (critical); 83 IOC(s); 2 rule match(es)");
+    }
+
+    #[test]
+    fn no_runs_or_no_deterministic_child_gives_none() {
+        assert!(workbench_static_from(&json!({"hits": {"hits": []}})).is_none());
+        assert!(workbench_static_from(&json!({"hits": {"hits": [{"_source": {"id": "r", "children": [{"analyzer_id": "ghidra"}]}}]}})).is_none());
+        assert!(workbench_static_from(&json!({})).is_none());
+    }
 }
 
 #[utoipa::path(
