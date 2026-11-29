@@ -1945,9 +1945,20 @@ def gpu_queue_counts(es_host: str) -> tuple[int, int]:
 
 def unload_ollama_model(base_url: str, model: str) -> None:
     """Evict the model now (keep_alive 0) so the queued job has its VRAM. Best
-    effort: a failure only means the model leaves on its own keep-alive."""
+    effort: a failure only means the model leaves on its own keep-alive. Only
+    the configured local Ollama endpoint is called, and redirects are refused
+    as they are for the chat calls."""
+    if not endpoint_is_local(base_url, ollama_service_names()):
+        LOG.warning("not unloading %s: OLLAMA_URL is not a local endpoint", model)
+        return
     try:
-        requests.post(f"{base_url}/api/generate", json={"model": model, "keep_alive": 0}, timeout=30)
+        response = requests.post(
+            f"{base_url}/api/generate",
+            json={"model": model, "keep_alive": 0},
+            timeout=30,
+            allow_redirects=False,
+        )
+        response.raise_for_status()
     except requests.RequestException as exc:
         LOG.warning("could not unload %s: %s", model, type(exc).__name__)
 
