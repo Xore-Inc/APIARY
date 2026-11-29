@@ -61,6 +61,7 @@ for report in /var/lib/honeypot-sandbox/export/{linux,windows}-*.json; do
     [[ $capture == guest-network.pcap ]] && suffix=guest
     install -m 0640 -o root -g xore "$result/$capture" \
       "/var/lib/honeypot-sandbox/export/$job.$suffix.pcap"
+    setfacl -m u:65534:r "/var/lib/honeypot-sandbox/export/$job.$suffix.pcap"
   done
 done
 systemctl daemon-reload

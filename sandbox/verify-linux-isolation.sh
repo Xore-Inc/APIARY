@@ -87,7 +87,7 @@ note "# isolation table:"
 # --- INetSim on the bridge -----------------------------------------------------
 compose="$script_dir/linux-inetsim.compose.yml"
 install -d -m 0700 "$evidence/inetsim"
-docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
+INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
 INETSIM_LOG_DIR="$evidence/inetsim" docker compose -p honeypot-linux-inetsim -f "$compose" up -d >"$evidence/inetsim-compose.log" 2>&1 ||
   { note "FAIL  inetsim-start  docker compose up failed: $(tail -n 3 "$evidence/inetsim-compose.log" | tr '\n' ' ')"; failures=$((failures + 1)); }
 restore_rp() {
@@ -100,7 +100,7 @@ cleanup() {
   restore_rp
   ip netns del "$ns" 2>/dev/null || true
   ip link del hpsbx-pr0 2>/dev/null || true
-  docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
+  INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 sleep 3
@@ -234,7 +234,7 @@ restore_rp
 note "# rp_filter on $bridge now $(sysctl -n "net.ipv4.conf.$bridge.rp_filter")"
 ip netns del "$ns" 2>/dev/null || true
 ip link del hpsbx-pr0 2>/dev/null || true
-docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
+INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
 
 # --- Part B: benign probe as a real guest -----------------------------------------
 if $run_guest; then

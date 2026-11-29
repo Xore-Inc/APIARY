@@ -88,6 +88,9 @@ while true; do
             suffix=host
             [[ $capture == guest-network.pcap ]] && suffix=guest
             install -m 0640 -o root -g xore "$result/$capture" "$root/export/$job.$suffix.pcap"
+            # install -m replaces any ACL with the mode bits, so the default
+            # ACL never reaches the copy; grant the backend (uid 65534) again.
+            setfacl -m u:65534:r "$root/export/$job.$suffix.pcap" 2>/dev/null || true
           done
           # #87: index the host-side capture into Arkime, tagged with the
           # sample's own hash so a result page and an Arkime session view

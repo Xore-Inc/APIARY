@@ -99,7 +99,12 @@ stop_capture() {
 
 stop_inetsim() {
   if $inetsim_up; then
-    docker compose -p honeypot-linux-inetsim -f "$inetsim_compose" down --timeout 5 >/dev/null 2>&1 || true
+    # The compose file requires INETSIM_LOG_DIR, so `down` needs a value too;
+    # without one compose refused and the container outlived the job.
+    INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$inetsim_compose" down --timeout 5 >/dev/null 2>&1 || true
+    if [[ -n $(docker ps -aq --filter name='^sbx-linux-inetsim$' 2>/dev/null) ]]; then
+      docker rm -f sbx-linux-inetsim >/dev/null 2>&1 || true
+    fi
     inetsim_up=false
   fi
 }
@@ -164,7 +169,7 @@ if [[ $fake_internet == inetsim ]]; then
   printf 'starting-inetsim\n' >"$result/host-phase.txt"
   install -d -m 0700 -o root -g root "$result/inetsim"
   # A container left behind by a killed run would hold 198.18.0.1.
-  docker compose -p honeypot-linux-inetsim -f "$inetsim_compose" down --timeout 5 >/dev/null 2>&1 || true
+  INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$inetsim_compose" down --timeout 5 >/dev/null 2>&1 || true
   INETSIM_LOG_DIR="$result/inetsim" docker compose -p honeypot-linux-inetsim \
     -f "$inetsim_compose" up -d >"$result/inetsim-compose.log" 2>&1 || {
     cat "$result/inetsim-compose.log" >&2
