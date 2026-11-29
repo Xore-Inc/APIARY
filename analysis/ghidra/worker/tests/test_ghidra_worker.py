@@ -621,7 +621,12 @@ def test_spool(ghidra):
         check(d["capa"] is None, "statictools disabled leaves capa null")
         check(d["floss"] is None, "statictools disabled leaves floss null")
         check(d["revdeck"] is None, "revdeck disabled by default leaves revdeck null")
-        check(oct(rf.stat().st_mode)[-3:] == "600", "result is 0600")
+        # Owner-only posture kept. The only widening is the named apiary-backend
+        # (uid 65534) ACL grant, which makes the group bits show its mask, so the
+        # mode may read 640 where the grant applies; other users get nothing.
+        mode = rf.stat().st_mode
+        check(mode & 0o007 == 0, "result gives other users no access")
+        check(mode & 0o600 == 0o600, "result stays readable and writable by its owner")
 
     check(not (req / f"{good}.request").exists(), "consumed request removed")
     check((req / f"{bad}.request.invalid").exists(), "malformed hash quarantined")
