@@ -138,6 +138,31 @@ pub fn resolve_in(dirs: &[String], hash: &str) -> Result<PathBuf, &'static str> 
     Err("captured payload not found")
 }
 
+/// The SHA-256 key of a payload id (#4030), so a page or handler opened by its
+/// MD5 reads the records keyed by SHA-256. A SHA-256 comes back unchanged. An
+/// MD5 with a SHA-256 copy on disk comes back as that SHA-256. Anything else
+/// comes back unchanged, and the caller reports its usual not-found.
+pub fn canonical_key(hash: &str) -> String {
+    canonical_key_in(&payload_dirs(), hash)
+}
+
+/// `canonical_key` over an explicit directory list.
+pub fn canonical_key_in(dirs: &[String], hash: &str) -> String {
+    let lower = hash.trim().to_lowercase();
+    if lower.len() != 32 || !is_valid_hash(&lower) {
+        return hash.to_string();
+    }
+    match resolve_in(dirs, &lower) {
+        Ok(path) => path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| name.len() == 64 && is_valid_hash(name))
+            .map(|name| name.to_lowercase())
+            .unwrap_or_else(|| hash.to_string()),
+        Err(_) => hash.to_string(),
+    }
+}
+
 /// Resolves a hash through the host seam (#3582): this host's disk, or the
 /// host gateway when `HOST_GATEWAY_URL` is set. What every request handler uses.
 pub fn resolve_payload(hash: &str) -> Result<PayloadRef, &'static str> {
@@ -200,6 +225,25 @@ mod tests {
         std::fs::write(dir.join(SHA), b"two").unwrap();
         let dirs = vec![dir.to_string_lossy().into_owned()];
         assert_eq!(resolve_in(&dirs, MD5).unwrap(), dir.join(MD5));
+    }
+
+    #[test]
+    fn canonical_key_maps_an_md5_with_a_sha256_copy_to_the_sha256() {
+        let dir = scratch("canonical-alias");
+        std::fs::write(dir.join(MD5), b"MZ payload").unwrap();
+        std::fs::hard_link(dir.join(MD5), dir.join(SHA)).unwrap();
+        let dirs = vec![dir.to_string_lossy().into_owned()];
+        assert_eq!(canonical_key_in(&dirs, MD5), SHA);
+        assert_eq!(canonical_key_in(&dirs, SHA), SHA);
+    }
+
+    #[test]
+    fn canonical_key_leaves_an_md5_without_a_copy_and_non_hashes_alone() {
+        let dir = scratch("canonical-plain");
+        std::fs::write(dir.join(MD5), b"MZ payload").unwrap();
+        let dirs = vec![dir.to_string_lossy().into_owned()];
+        assert_eq!(canonical_key_in(&dirs, MD5), MD5);
+        assert_eq!(canonical_key_in(&dirs, "not-a-hash"), "not-a-hash");
     }
 
     #[test]

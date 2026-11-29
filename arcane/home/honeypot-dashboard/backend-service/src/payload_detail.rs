@@ -105,6 +105,7 @@ pub async fn detail(
     State(state): State<AppState>,
     Path(hash): Path<String>,
 ) -> Result<Json<PayloadDetail>, (StatusCode, String)> {
+    let hash = crate::payload_paths::canonical_key(&hash);
     let bad_gateway = |error: anyhow::Error| (StatusCode::BAD_GATEWAY, error.to_string());
     let first_hit = |result: &Value| -> Option<Value> {
         result["hits"]["hits"].as_array().and_then(|hits| hits.first()).map(|hit| hit["_source"].clone())
@@ -230,6 +231,7 @@ pub async fn raw(
     State(state): State<AppState>,
     Path(hash): Path<String>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let hash = crate::payload_paths::canonical_key(&hash);
     if !crate::payload_paths::is_valid_hash(&hash) {
         return Err((StatusCode::BAD_REQUEST, "invalid payload id".into()));
     }
