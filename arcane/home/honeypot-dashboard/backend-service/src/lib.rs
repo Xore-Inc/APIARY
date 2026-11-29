@@ -666,6 +666,7 @@ pub fn api_router() -> ContractRouter {
     ContractRouter::default()
         .routes(utoipa_axum::routes!(overview::kpis))
         .routes(utoipa_axum::routes!(dashboard::dashboard))
+        .routes(utoipa_axum::routes!(dashboard::credential_pairs))
         .routes(utoipa_axum::routes!(events::list))
         .routes(utoipa_axum::routes!(exports::events_csv))
         .routes(utoipa_axum::routes!(exports::commands_csv))

@@ -376,6 +376,21 @@ def test_the_password_aggregation_cannot_be_asked_for_over_the_api():
     """
     for filename in ("dashboard.rs", "investigate.rs"):
         text = _read(BACKEND / filename)
+        if filename == "dashboard.rs":
+            # D4 (Xore, 2026-11-29): the one exception is the admin-only pairs
+            # query, the only function allowed to name the password, and the BFF
+            # refuses it to a viewer (ADMIN_READS in authorize.ts). Everything
+            # else in this file, the overview included, stays password-free.
+            text, found = re.subn(
+                r"pub\(crate\) fn credential_pairs_body\(\) -> Value \{.*?\n\}\n",
+                "",
+                text,
+                count=1,
+                flags=re.S,
+            )
+            assert found == 1, "the admin-only pairs body is no longer the one named exception"
+            # Its unit tests name the field they check; they are part of the same exception.
+            text = re.sub(r"mod credential_pair_tests \{.*?\n\}\n", "", text, count=1, flags=re.S)
         assert "honeypot.password" not in text, (
             f"{filename} still asks Elasticsearch to aggregate honeypot.password; "
             "a bucket key carrying a secret cannot be scrubbed on the way out"
