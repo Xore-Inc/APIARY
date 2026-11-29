@@ -21,6 +21,34 @@
 > (this chain), decided in
 > [#299](https://github.com/Xore/APIARY/issues/299).
 
+> **2026-11-29 (#4048, #4049): rebuilt on Rocky Linux 10.** The host was
+> reinstalled and `/var` lost (#3708, #3840), so CAPE, the golden image and
+> the overlay were gone. The section "Current deployment (EL10)" below is the
+> authority for how it runs now; everything after it is the 2026-08 history
+> on Ubuntu and is kept for the reasoning.
+
+## Current deployment (EL10, #4049)
+
+Install: `sudo sandbox/cape/install-host.sh [--golden-from <backup>/golden-images/win11-cape.qcow2]`
+after `sandbox/install-worker.sh` (which installs the bridge isolation). Then,
+before any sample: `sudo python3 -I sandbox/cape/verify-cape-isolation.py --guest --evidence DIR`.
+
+| Piece | How |
+|---|---|
+| CAPEv2 | `/opt/CAPEv2` at a pinned commit (`CAPE_COMMIT` in install-host.sh), owned by `cape`. Upstream now needs Python 3.14 and `uv`; EL10 ships 3.12/3.13, so a pinned `uv` release (checksum-verified) installs a managed CPython 3.14 in `/usr/local/share/uv/python` and `uv sync --locked` builds `/opt/CAPEv2/.venv`. `libvirt-python` matches the host's libvirt. |
+| Config | Only overrides, as `conf/<name>.conf.d/50-apiary.conf` (`capev2-overrides/conf/`): machinery `capekvm`, result server `10.40.50.1:2042`, sniffer on `virbr-cape`, `route = none` (no rooter routing, no Tor/VPN/SOCKS), MongoDB `127.0.0.1:27018`, and no third-party or real-DNS lookups while processing (`virustotal`, `resolve_dns`, `reverse_dns`, `country_lookup` off). |
+| Units | `capev2-overrides/systemd/`: upstream's uv units; `cape.service` requires `honeypot-sandbox-isolation.service`; web on loopback; rooter capability-bounded, calling the venv interpreter directly. |
+| Machinery | `capekvm.py`: runs the virbr-cape isolation gate (`sudo -n bridge-isolation.sh verify cape`, a two-command sudoers rule) before every boot and refuses on any FAIL; makes a fresh overlay before every boot and again right after every stop, so no infected disk is left at rest. |
+| Golden image | `/var/dockge/sandbox/golden-images/win11-cape.qcow2`, root-owned 0444, `virt_content_t`, on a read-only bind mount. Restored from the 2026-09-03 sandbox backup (sha256 `b8c670ba…`, built 2026-08-07). |
+| Network | `virbr-cape`: DROP zone, no DHCP or DNS on the host; DHCP from `sbx-cape-dhcp` (10.40.50.3, `cape-dhcp.pl`) and INetSim `10.40.50.2` as router and resolver, both on an internal macvlan (`cape-inetsim.compose.yml`, `honeypot-cape-inetsim.service`); host table `cape-isolation.nft` accepts only the result server (docs/sandbox/README.md, "The Windows detonation bridges"). |
+| Domain | `win11-cape-kvm.xml` with EL10 firmware paths and the `honeypot-sandbox-strict` nwfilter on the NIC. |
+| Spool | `/var/lib/honeypot-cape/requests/pending` (backend writes as uid 65534) and `/results`; `honeypot-cape-worker.path` runs `cape-worker.py`, which also runs the gate before submitting anything. The dashboard project's compose mounts both and reads `CAPE_REQUEST_DIR`/`CAPE_RESULTS_DIR` (set them to `/cape-requests` and `/cape-results` in its `.env`). |
+| Pcap | CAPE's sniffer uses a private tcpdump copy (`/usr/local/libexec/honeypot-cape/tcpdump`, root:pcap 0750, `cap_net_raw,cap_net_admin`), not a setcap on the system tcpdump. |
+
+The Windows 11 Enterprise evaluation the image was built from was activated
+on 2026-08-07; its 90-day evaluation period has passed. See #4049 for what
+that means for runs.
+
 ---
 
 ## Why this exists, and why it is different from `sandbox/windows`

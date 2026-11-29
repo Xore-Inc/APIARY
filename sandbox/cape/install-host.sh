@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# install-host.sh — CAPE on the homeserver (Rocky/EL 10), #4049.
+#
+# Installs CAPEv2 natively (upstream's installer/cape2.sh is apt-only), the
+# repo's machinery/config/unit overrides, CAPE's INetSim and MongoDB, the
+# read-only golden image, the win11-cape domain, the spool worker and its
+# directories. Idempotent; re-run after `git pull`.
+#
+# Order matters for safety: the virbr-cape host isolation (bridge-isolation.sh,
+# installed by sandbox/install-worker.sh) must verify before anything here can
+# boot the guest, and capekvm.py re-runs that gate before every boot.
+#
+# Usage: sudo sandbox/cape/install-host.sh [--golden-from PATH]
+#   --golden-from  a verified win11-cape.qcow2 to install as the golden image
+#                  (with PATH.sha256 next to it); omitted when one is in place.
+#
+# Pins (bump deliberately):
+#   CAPE_COMMIT  CAPEv2 commit (upstream master, 2026-11-28)
+#   UV_VERSION   uv release; CAPEv2 >= 2026-10 needs Python 3.14, which EL10
+#                does not ship, so uv installs a managed CPython 3.14
+
+set -euo pipefail
+
+[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+sandbox_dir=$(cd -- "$script_dir/.." && pwd)
+CAPE_COMMIT=${CAPE_COMMIT:-76ea2a63cf5a828a51d28d9f1dfbe136d7281734}
+UV_VERSION=${UV_VERSION:-0.13.10}
+cape_root=/opt/CAPEv2
+uv_python=/usr/local/share/uv/python
+golden_dir=/var/dockge/sandbox/golden-images
+vms_dir=/var/dockge/sandbox/vms
+golden=$golden_dir/win11-cape.qcow2
+libexec=/usr/local/libexec/honeypot-cape
+golden_from=
+while (($#)); do
+  case $1 in
+    --golden-from) golden_from=${2:?}; shift ;;
+    *) echo "Usage: $0 [--golden-from PATH]" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+gate=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh
+[[ -x $gate ]] || { echo "Run sandbox/install-worker.sh first: it installs the bridge isolation CAPE requires" >&2; exit 1; }
+
+echo "== packages"
+dnf -q -y install git tcpdump swtpm python3-devel libvirt-devel libxml2-devel libxslt-devel \
+  openssl-devel libffi-devel zlib-devel libjpeg-turbo-devel ssdeep-devel p7zip unzip wireshark-cli >/dev/null
+
+echo "== uv $UV_VERSION and CPython 3.14"
+if [[ $(/usr/local/bin/uv --version 2>/dev/null | awk '{print $2}') != "$UV_VERSION" ]]; then
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  base=https://github.com/astral-sh/uv/releases/download/$UV_VERSION
+  (cd "$work" &&
+    curl -sSfLO "$base/uv-x86_64-unknown-linux-gnu.tar.gz" &&
+    curl -sSfLO "$base/uv-x86_64-unknown-linux-gnu.tar.gz.sha256" &&
+    sha256sum -c uv-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
+    tar xzf uv-x86_64-unknown-linux-gnu.tar.gz)
+  install -m 0755 -o root -g root "$work/uv-x86_64-unknown-linux-gnu/uv" "$work/uv-x86_64-unknown-linux-gnu/uvx" /usr/local/bin/
+fi
+install -d -m 0755 "$uv_python"
+UV_PYTHON_INSTALL_DIR=$uv_python /usr/local/bin/uv python install 3.14 >/dev/null
+chmod -R a+rX "$uv_python"
+
+echo "== cape user"
+getent group cape >/dev/null || groupadd --system cape
+id cape >/dev/null 2>&1 || useradd --system --gid cape --home-dir /home/cape --create-home --shell /usr/sbin/nologin cape
+usermod -aG kvm,libvirt cape
+
+echo "== CAPEv2 $CAPE_COMMIT"
+as_cape() { runuser -u cape -- env HOME=/home/cape UV_PYTHON_INSTALL_DIR="$uv_python" UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy "$@"; }
+if [[ ! -d $cape_root/.git ]]; then
+  git clone -q https://github.com/kevoreilly/CAPEv2.git "$cape_root"
+fi
+chown -R cape:cape "$cape_root"
+# The tree belongs to cape, so git runs as cape (root's git refuses a
+# repository another user owns).
+as_cape git -C "$cape_root" fetch -q origin "$CAPE_COMMIT" 2>/dev/null || as_cape git -C "$cape_root" fetch -q --unshallow origin 2>/dev/null || true
+as_cape git -C "$cape_root" -c advice.detachedHead=false checkout -q "$CAPE_COMMIT"
+(cd "$cape_root" && as_cape /usr/local/bin/uv sync --locked --no-install-project --inexact --python 3.14 -q)
+libvirt_version=$(rpm -q --qf '%{VERSION}' libvirt-devel)
+(cd "$cape_root" && as_cape /usr/local/bin/uv pip install -q --python "$cape_root/.venv/bin/python" "libvirt-python==$libvirt_version")
+
+echo "== APIARY overrides (machinery, config, units)"
+overrides=$script_dir/capev2-overrides
+install -m 0644 -o cape -g cape "$overrides/modules/machinery/capekvm.py" "$cape_root/modules/machinery/capekvm.py"
+install -m 0644 -o cape -g cape "$overrides/conf/capekvm.conf" "$cape_root/conf/capekvm.conf"
+for dir in "$overrides"/conf/*.conf.d; do
+  name=$(basename "$dir")
+  install -d -m 0755 -o cape -g cape "$cape_root/conf/$name"
+  install -m 0644 -o cape -g cape "$dir/50-apiary.conf" "$cape_root/conf/$name/50-apiary.conf"
+done
+# CAPE's sniffer runs tcpdump as `cape`. A private copy with the two capture
+# capabilities, executable by the cape group only, instead of upstream's
+# setcap on the system tcpdump (which would let every local user sniff).
+# CAPE checks for a `pcap` group owning its tcpdump; only cape is in it.
+getent group pcap >/dev/null || groupadd --system pcap
+usermod -aG pcap cape
+install -d -m 0755 "$libexec"
+install -m 0750 -o root -g pcap "$(command -v tcpdump)" "$libexec/tcpdump"
+setcap cap_net_raw,cap_net_admin=eip "$libexec/tcpdump"
+sed -i "s|^tcpdump = .*|tcpdump = $libexec/tcpdump|" "$cape_root/conf/auxiliary.conf.d/50-apiary.conf"
+for unit in cape.service cape-processor.service cape-rooter.service cape-web.service; do
+  install -m 0644 -o root -g root "$overrides/systemd/$unit" "/etc/systemd/system/$unit"
+done
+install -m 0440 -o root -g root "$script_dir/honeypot-cape-isolation.sudoers" /etc/sudoers.d/honeypot-cape-isolation
+visudo -cqf /etc/sudoers.d/honeypot-cape-isolation
+
+echo "== virbr-cape: network definition and isolation"
+# shellcheck source=../isolation-lib.sh
+. "$sandbox_dir/isolation-lib.sh"
+redefine_idle_network cape "$script_dir/network.xml" virbr-cape
+"$gate" apply cape
+"$gate" verify cape
+
+echo "== CAPE INetSim (10.40.50.2), DHCP (10.40.50.3) and MongoDB (127.0.0.1:27018)"
+install -m 0644 -o root -g root "$script_dir/cape-inetsim.compose.yml" "$script_dir/cape-inetsim.conf" "$script_dir/cape-dhcp.pl" "$libexec/"
+install -m 0644 -o root -g root "$script_dir/compose.yml" "$libexec/mongo.compose.yml"
+install -d -m 0700 -o root -g root /var/lib/honeypot-cape/inetsim
+install -m 0644 -o root -g root "$script_dir/honeypot-cape-inetsim.service" /etc/systemd/system/honeypot-cape-inetsim.service
+if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
+  docker build -t honeypot-sandbox-inetsim:local "$sandbox_dir/windows/gateway/inetsim"
+fi
+docker compose -p cape -f "$libexec/mongo.compose.yml" up -d
+
+echo "== golden image (read-only) and overlay directory"
+install -d -m 0755 -o root -g root /var/dockge/sandbox "$golden_dir"
+install -d -m 0770 -o cape -g qemu "$vms_dir"
+semanage_contexts=$(semanage fcontext -l)
+grep -qF "$golden_dir(/.*)?" <<<"$semanage_contexts" || semanage fcontext -a -t virt_content_t "$golden_dir(/.*)?"
+grep -qF "$vms_dir(/.*)?" <<<"$semanage_contexts" || semanage fcontext -a -t virt_image_t "$vms_dir(/.*)?"
+mount_unit=$(systemd-escape -p --suffix=mount "$golden_dir")
+if [[ -n $golden_from ]]; then
+  [[ -r $golden_from && -r $golden_from.sha256 ]] || { echo "need $golden_from and $golden_from.sha256" >&2; exit 1; }
+  want=$(awk '{print $1}' "$golden_from.sha256")
+  systemctl stop "$mount_unit" 2>/dev/null || true
+  cp --sparse=always "$golden_from" "$golden.new"
+  [[ $(sha256sum "$golden.new" | awk '{print $1}') == "$want" ]] || { rm -f "$golden.new"; echo "golden image checksum mismatch" >&2; exit 1; }
+  mv -f "$golden.new" "$golden"
+  printf '%s  %s\n' "$want" "$(basename "$golden")" >"$golden.sha256"
+fi
+[[ -f $golden ]] || { echo "no golden image at $golden (pass --golden-from)" >&2; exit 1; }
+systemctl stop "$mount_unit" 2>/dev/null || true
+chown root:root "$golden" "$golden.sha256" 2>/dev/null || true
+chmod 0444 "$golden" "$golden.sha256" 2>/dev/null || true
+restorecon -RF /var/dockge/sandbox
+sed "s|/var/lib/honeypot-sandbox/base|$golden_dir|g; s|Linux sandbox base image|CAPE golden image|; s|honeypot-sandbox-worker.service honeypot-sandbox-worker.path|cape.service|; s|RequiresMountsFor=.*|RequiresMountsFor=/var/dockge/sandbox|" \
+  "$sandbox_dir/honeypot-sandbox-base.mount" >"/etc/systemd/system/$mount_unit"
+systemctl daemon-reload
+systemctl enable --now "$mount_unit" >/dev/null
+[[ ,$(findmnt -n -o OPTIONS --mountpoint "$golden_dir"), == *,ro,* ]] || { echo "$golden_dir is not read-only" >&2; exit 1; }
+
+echo "== win11-cape domain"
+# The repo XML has no UUID; libvirt refuses to redefine an existing domain
+# without its own, so the live one is carried over.
+domain_xml=$(mktemp)
+uuid=$(virsh domuuid win11-cape 2>/dev/null || true)
+if [[ -n $uuid ]]; then
+  sed "0,/<\/name>/s//<\/name>\n  <uuid>$uuid<\/uuid>/" "$script_dir/win11-cape-kvm.xml" >"$domain_xml"
+else
+  cp "$script_dir/win11-cape-kvm.xml" "$domain_xml"
+fi
+[[ $(virsh domstate win11-cape 2>/dev/null) != running ]] || { echo "win11-cape is running; not redefining it" >&2; exit 1; }
+virsh define "$domain_xml" >/dev/null
+rm -f -- "$domain_xml"
+rm -f -- "$vms_dir/win11-cape.qcow2"
+runuser -u cape -- qemu-img create -q -f qcow2 -F qcow2 -b "$golden" "$vms_dir/win11-cape.qcow2"
+
+echo "== spool worker"
+install -d -m 0755 -o root -g root /opt/honeypot-cape/worker
+install -m 0755 -o root -g root "$script_dir/worker/cape-worker.py" /opt/honeypot-cape/worker/cape-worker.py
+install -d -m 0755 /var/lib/honeypot-cape /var/lib/honeypot-cape/requests
+install -d -m 0770 -o root -g root /var/lib/honeypot-cape/requests/pending
+install -d -m 0750 -o root -g root /var/lib/honeypot-cape/results
+# The dashboard backend writes requests and reads results as uid 65534.
+setfacl -m u:65534:rwx,d:u:65534:rwx /var/lib/honeypot-cape/requests/pending
+setfacl -m u:65534:rx,d:u:65534:rx /var/lib/honeypot-cape/results
+if [[ ! -e /etc/default/honeypot-cape ]]; then
+  install -m 0644 -o root -g root "$script_dir/worker/honeypot-cape.default.example" /etc/default/honeypot-cape
+fi
+for unit in honeypot-cape-worker.service honeypot-cape-worker.path; do
+  install -m 0644 -o root -g root "$script_dir/worker/$unit" "/etc/systemd/system/$unit"
+done
+
+echo "== start"
+install -m 0644 -o root -g root "$script_dir/91-apiary-inotify.conf" /etc/sysctl.d/91-apiary-inotify.conf
+sysctl -q -p /etc/sysctl.d/91-apiary-inotify.conf
+systemctl daemon-reload
+systemctl enable --now honeypot-cape-inetsim.service cape-rooter.service
+# The scheduler creates CAPE's SQLite schema; starting the processor and web
+# at the same moment on a fresh database races it ("table ... already exists").
+systemctl enable --now cape.service
+for _ in $(seq 1 30); do [[ -s $cape_root/db/cuckoo.db ]] && break; sleep 2; done
+systemctl enable --now cape-processor.service cape-web.service
+systemctl enable --now honeypot-cape-worker.path
+"$gate" verify cape >/dev/null && echo "virbr-cape isolation: PASS"
+echo "CAPE installed. Prove isolation from inside the guest before any sample:"
+echo "  sudo sandbox/cape/verify-cape-isolation.sh --guest --evidence DIR"

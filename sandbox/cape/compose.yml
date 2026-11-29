@@ -53,7 +53,8 @@ services:
       # Loopback only -- CAPE itself runs on the host (not in this compose
       # file, see header), so this is the one consumer that needs to reach
       # it, and it does so via 127.0.0.1.
-      - "127.0.0.1:27017:27017"
+      # 27018 on the host (#4049): 27017 is taken by a honeypot sensor here.
+      - "127.0.0.1:27018:27017"
     healthcheck:
       test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
       interval: 10s

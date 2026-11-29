@@ -1,0 +1,10 @@
+# /etc/sudoers.d/honeypot-cape-isolation (#4049), installed 0440 by
+# sandbox/cape/install-host.sh and checked with `visudo -cf`.
+#
+# CAPE's scheduler runs as `cape`. Its machinery (capekvm.py) must run the
+# virbr-cape isolation gate before every guest boot, which needs root to read
+# the nft ruleset and firewalld state. Exactly these two argument lists, and
+# nothing else: `verify cape` is read-only, `pin-sysctl cape` re-applies
+# APIARY's own sysctl drop-in to the bridge.
+Defaults:cape !requiretty
+cape ALL=(root) NOPASSWD: /usr/local/libexec/honeypot-sandbox/bridge-isolation.sh verify cape, /usr/local/libexec/honeypot-sandbox/bridge-isolation.sh pin-sysctl cape

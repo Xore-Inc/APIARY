@@ -184,6 +184,7 @@ def test_unexpected_exception_records_failure_and_continues():
         worker.SAMPLES_DIR = samples
         worker.CapeClient = FakeClient
         worker.analyse_one = fake_analyse_one
+        worker.isolation_problem = lambda: None
 
         for sha in (sha_bad, sha_good):
             (req / (sha + ".request")).write_text("")
@@ -210,7 +211,47 @@ def test_unexpected_exception_records_failure_and_continues():
               f"both results counted done: {status}")
 
 
+def test_drain_refuses_to_submit_when_isolation_fails():
+    """#4049: virbr-cape not isolated means nothing is handed to CAPE and the
+    spool stays exactly as it was, the same contract as an unready CAPE."""
+    sha = "e" * 64
+    submitted = []
+
+    class FakeClient:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def ready(self):
+            return True
+
+    with tempfile.TemporaryDirectory() as td:
+        req, res = Path(td) / "req", Path(td) / "res"
+        req.mkdir()
+        res.mkdir()
+        worker = load_worker(req, res)
+        worker.CapeClient = FakeClient
+        worker.analyse_one = lambda *args: submitted.append(args)
+        worker.isolation_problem = lambda: "FAIL: virbr-cape is in firewalld zone drop"
+        (req / (sha + ".request")).write_text("")
+
+        rc = worker.drain()
+
+        check(rc == 1, f"drain() reports the refusal: {rc}")
+        check(submitted == [], "nothing was submitted to CAPE")
+        check(sorted(p.name for p in req.iterdir()) == [sha + ".request"], "the request is left untouched")
+
+
+def test_missing_gate_is_a_problem_not_a_pass():
+    with tempfile.TemporaryDirectory() as td:
+        worker = load_worker(Path(td), Path(td))
+        worker.ISOLATION_GATE = str(Path(td) / "no-such-gate.sh")
+        problem = worker.isolation_problem()
+        check(problem is not None and "did not run" in problem, f"missing gate fails closed: {problem}")
+
+
 def main():
+    test_drain_refuses_to_submit_when_isolation_fails()
+    test_missing_gate_is_a_problem_not_a_pass()
     test_write_status_counts_match_ghidra_worker_shape()
     test_write_status_is_atomic()
     test_drain_empty_queue_still_writes_status()

@@ -1,0 +1,112 @@
+# cape-inetsim.compose.yml — the fake internet for the CAPE guest (#4049).
+# Same INetSim image and the same isolation pattern as linux-inetsim.compose.yml,
+# on the CAPE bridge, and long-running: CAPE's machinery owns the VM lifecycle,
+# so there is no per-job runner to start and stop it around each analysis. One
+# guest at a time uses it (one KVM detonation at a time on this host, #320),
+# and CAPE's own sniffer on virbr-cape captures every guest <-> INetSim frame
+# per analysis.
+#
+# NOT PART OF APIARY. Run by honeypot-cape-inetsim.service:
+#   INETSIM_LOG_DIR=/var/lib/honeypot-cape/inetsim/<UTC start> \
+#     docker compose -p honeypot-cape-inetsim -f cape-inetsim.compose.yml up -d
+#
+# Address plan on 10.40.50.0/24 (virbr-cape, network.xml):
+#   10.40.50.1    host: CAPE result server (:2042), nothing else for the guest
+#   10.40.50.2    INetSim: the guest's resolver and default router (DHCP options 6 and 3)
+#   10.40.50.3    sbx-cape-dhcp (cape-dhcp.pl): the guest's DHCP, one reservation
+#   10.40.50.50   win11-cape (MAC-pinned reservation)
+#   10.40.50.254  unused: docker requires a gateway in the IPAM block; with
+#                 `internal: true` no route to it is installed
+#
+# Barriers, each independent of the others:
+#   1. the libvirt network has no <forward> and no DHCP/DNS, and
+#      cape-isolation.nft drops everything the host receives from the bridge
+#      except the result server, and forwards nothing;
+#   2. this macvlan is `internal: true`, so the container has no default
+#      route, and macvlan cannot talk to its parent's host stack at all;
+#   3. firewalld's DROP zone on the bridge.
+# Never add a second network to this service "to pull something".
+
+name: honeypot-cape-inetsim
+
+services:
+  inetsim:
+    image: honeypot-sandbox-inetsim:local
+    pull_policy: never
+    container_name: sbx-cape-inetsim
+    restart: "no"
+    init: true
+    networks:
+      cape-sandbox:
+        ipv4_address: 10.40.50.2
+    volumes:
+      - ./cape-inetsim.conf:/etc/inetsim/inetsim.conf:ro
+      # One directory per start (honeypot-cape-inetsim.service): INetSim
+      # refuses to reuse a main.log it did not create with its own group.
+      - ${INETSIM_LOG_DIR:?set INETSIM_LOG_DIR to a fresh directory under /var/lib/honeypot-cape/inetsim}:/var/log/inetsim
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  dhcp:
+    # The guest's DHCP (cape-dhcp.pl), from the same image, on the same internal
+    # macvlan: the host offers the guest no DHCP at all (#4049).
+    image: honeypot-sandbox-inetsim:local
+    pull_policy: never
+    container_name: sbx-cape-dhcp
+    restart: "no"
+    init: true
+    entrypoint: ["perl", "/opt/cape-dhcp.pl"]
+    networks:
+      cape-sandbox:
+        ipv4_address: 10.40.50.3
+    environment:
+      DHCP_MAC: "00:1a:a0:3c:4d:71"
+      DHCP_IP: 10.40.50.50
+      DHCP_MASK: 255.255.255.0
+      DHCP_ROUTER: 10.40.50.2
+      DHCP_DNS: 10.40.50.2
+      DHCP_SERVER: 10.40.50.3
+      DHCP_LEASE: "86400"
+    volumes:
+      - ./cape-dhcp.pl:/opt/cape-dhcp.pl:ro
+    user: "0:0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    pids_limit: 16
+    mem_limit: 64m
+    cpus: 0.25
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  cape-sandbox:
+    driver: macvlan
+    internal: true
+    driver_opts:
+      parent: virbr-cape
+    ipam:
+      config:
+        - subnet: 10.40.50.0/24
+          gateway: 10.40.50.254

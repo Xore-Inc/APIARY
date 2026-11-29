@@ -61,9 +61,13 @@ case $profile in
     # except CAPE's result server. DHCP binds the wildcard address.
     allowed_listeners='tcp:2042'
     rich_rules=(
-      'rule family="ipv4" source address="0.0.0.0" port port="67" protocol="udp" accept'
-      'rule family="ipv4" source address="10.40.50.0/24" destination address="10.40.50.1" port port="67" protocol="udp" accept'
       'rule family="ipv4" source address="10.40.50.50" destination address="10.40.50.1" port port="2042" protocol="tcp" accept'
+    )
+    # Host DHCP for the CAPE guest was dropped in #4049 (cape-dhcp.pl says why);
+    # these must not linger in the zone.
+    stale_rules=(
+      'rule family="ipv4" source address="10.40.50.0/24" destination address="10.40.50.1" port port="67" protocol="udp" accept'
+      'rule family="ipv4" source address="10.40.50.0/24" destination address="255.255.255.255" port port="67" protocol="udp" accept'
     )
     ;;
   windows)
@@ -75,9 +79,11 @@ case $profile in
     table=honeypot_windows_sandbox
     rules=$(rules_file windows-isolation.nft windows/setup)
     allowed_listeners=''
+    stale_rules=()
     rich_rules=(
       'rule family="ipv4" source address="0.0.0.0" port port="67" protocol="udp" accept'
       'rule family="ipv4" source address="10.10.10.0/24" destination address="10.10.10.254" port port="67" protocol="udp" accept'
+      'rule family="ipv4" source address="10.10.10.0/24" destination address="255.255.255.255" port port="67" protocol="udp" accept'
     )
     ;;
   *)
@@ -103,7 +109,10 @@ expected_tables() {
 
 apply() {
   [[ -r $rules ]] || { echo "missing $rules" >&2; exit 1; }
-  nft -c -f "$rules"
+  # Checked in an empty network namespace: `nft -c` against the live ruleset
+  # rejects a file whose chain declaration differs from the loaded table,
+  # which is exactly what an update does.
+  unshare --net nft -c -f "$rules"
   nft delete table inet "$table" 2>/dev/null || true
   nft delete table arp "$table" 2>/dev/null || true
   nft -f "$rules"
@@ -116,6 +125,10 @@ apply() {
     firewall-cmd -q --zone="$SANDBOX_FIREWALLD_ZONE" --remove-forward || true
     firewall-cmd -q --permanent --zone="$SANDBOX_FIREWALLD_ZONE" --remove-forward || true
     local rule
+    for rule in "${stale_rules[@]}"; do
+      firewall-cmd -q --zone="$SANDBOX_FIREWALLD_ZONE" --remove-rich-rule="$rule" 2>/dev/null || true
+      firewall-cmd -q --permanent --zone="$SANDBOX_FIREWALLD_ZONE" --remove-rich-rule="$rule" 2>/dev/null || true
+    done
     for rule in "${rich_rules[@]}"; do
       firewall-cmd -q --zone="$SANDBOX_FIREWALLD_ZONE" --query-rich-rule="$rule" ||
         firewall-cmd -q --zone="$SANDBOX_FIREWALLD_ZONE" --add-rich-rule="$rule"
@@ -160,6 +173,14 @@ verify() {
   check_libvirt_network "$network" || ok=1
   local xml
   xml=$(virsh net-dumpxml "$network" 2>/dev/null || true)
+  if [[ $profile == cape ]]; then
+    if grep -q "<dhcp" <<<"$xml"; then
+      echo "FAIL: $network runs no DHCP on the host (the guest's DHCP is sbx-cape-dhcp)"
+      ok=1
+    else
+      echo "PASS: $network runs no DHCP on the host (the guest's DHCP is sbx-cape-dhcp)"
+    fi
+  fi
   if grep -q "<dns enable='no'" <<<"$xml"; then
     echo "PASS: $network runs no DNS on the host (resolver is INetSim)"
   else

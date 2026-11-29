@@ -170,8 +170,18 @@ redefine_idle_network() {
     echo "started libvirt network $network"
     return 0
   fi
+  # A macvlan whose container lives in another network namespace does not show
+  # up under upper_*, so Docker macvlan networks on this parent count too
+  # (restarting the bridge would orphan e.g. the CAPE INetSim, #4049).
+  local docker_children=0 net
+  if command -v docker >/dev/null 2>&1; then
+    for net in $(docker network ls -q --filter driver=macvlan 2>/dev/null); do
+      [[ $(docker network inspect -f '{{index .Options "parent"}}' "$net" 2>/dev/null) == "$bridge" ]] || continue
+      docker_children=$((docker_children + $(docker network inspect -f '{{len .Containers}}' "$net" 2>/dev/null || echo 0)))
+    done
+  fi
   if [[ -n $(ls -A "/sys/class/net/$bridge/brif" 2>/dev/null) ]] ||
-     compgen -G "/sys/class/net/$bridge/upper_*" >/dev/null; then
+     compgen -G "/sys/class/net/$bridge/upper_*" >/dev/null || ((docker_children > 0)); then
     echo "libvirt network $network has attached devices; the new definition applies at its next restart" >&2
     return 0
   fi

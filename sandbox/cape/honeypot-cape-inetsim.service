@@ -1,0 +1,21 @@
+[Unit]
+Description=INetSim for the CAPE guest on virbr-cape (#4049)
+Documentation=file:/usr/local/libexec/honeypot-cape/cape-inetsim.compose.yml
+Requires=docker.service
+After=docker.service libvirtd.service honeypot-sandbox-isolation.service
+Before=cape.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/usr/local/libexec/honeypot-cape
+# The macvlan needs its parent; libvirt creates virbr-cape when it autostarts
+# the network.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do [ -d /sys/class/net/virbr-cape ] && exit 0; sleep 1; done; echo "virbr-cape does not exist" >&2; exit 1'
+# A fresh log directory per start; earlier ones stay as evidence.
+ExecStart=/bin/sh -c 'd=/var/lib/honeypot-cape/inetsim/$(date -u +%%Y%%m%%dT%%H%%M%%SZ); install -d -m 0700 "$d" && INETSIM_LOG_DIR="$d" exec /usr/bin/docker compose -p honeypot-cape-inetsim -f cape-inetsim.compose.yml up -d'
+ExecStartPost=/bin/sh -c 'sleep 3; [ "$(docker inspect -f {{.State.Running}} sbx-cape-inetsim)" = true ]'
+ExecStop=/usr/bin/env INETSIM_LOG_DIR=/nonexistent /usr/bin/docker compose -p honeypot-cape-inetsim -f cape-inetsim.compose.yml down --timeout 5
+
+[Install]
+WantedBy=multi-user.target

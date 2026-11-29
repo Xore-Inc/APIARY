@@ -28,8 +28,12 @@ table inet honeypot_windows_sandbox {
     oifname "virbr-sandbox" counter drop
   }
 
+  # Output runs at -150, not -300: for locally generated packets conntrack
+  # only runs at -200 in this hook, so at -300 `ct state established` never
+  # matches and the replies the host owes the guest (SYN-ACK, DHCP) would be
+  # dropped. A drop here is still final.
   chain output {
-    type filter hook output priority -300; policy accept;
+    type filter hook output priority -150; policy accept;
     oifname "virbr-sandbox" ct state established,related return
     oifname "virbr-sandbox" ip saddr 10.10.10.254 ip daddr 10.10.10.2 tcp dport { 445, 5985, 5986 } return
     oifname "virbr-sandbox" udp sport 67 udp dport 68 return
