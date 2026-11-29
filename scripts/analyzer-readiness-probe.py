@@ -34,6 +34,13 @@ from datetime import datetime, timezone
 DEFAULT_OUT = "/var/lib/docker/volumes/dashboard-state/_data/analyzer-readiness.json"
 DEFAULT_DEFAULTS = "/etc/default/honeypot-ghidra"
 
+# The dashboard backend runs as nobody (uid/gid 65534) and reads the report, so
+# the report is owned by that user and readable by its group only. The report
+# holds route states and reasons, no secrets.
+REPORT_OWNER_UID = 65534
+REPORT_OWNER_GID = 65534
+REPORT_MODE = 0o640
+
 # Runner units that must all be active for a route to count as having a runner.
 # An empty list means no runner is installed for that route on this host.
 RUNNER_UNITS = {
@@ -137,7 +144,8 @@ def write_atomic(path, report):
     with os.fdopen(handle, "w", encoding="utf-8") as out:
         json.dump(report, out, indent=2, sort_keys=True)
         out.write("\n")
-    os.chmod(tmp, 0o644)
+    os.chown(tmp, REPORT_OWNER_UID, REPORT_OWNER_GID)
+    os.chmod(tmp, REPORT_MODE)
     os.replace(tmp, path)
 
 
