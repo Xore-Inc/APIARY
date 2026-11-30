@@ -390,6 +390,21 @@ def test_revdeck_jobs_run_through_the_drainer():
     check(rc == 1 and fake.writes["rd1"][0] == "failed" and "no longer resolves" in fake.writes["rd1"][1],
           "a sample that no store or the bytes index can produce fails the job honestly")
 
+    # And it fails before the card is touched: a full card and a resident model, a sample that
+    # cannot be produced, and the shared model must not be unloaded to make room for it.
+    RevDeckWorker.reset(resolved=False)
+    job = revdeck_job("embedded")
+    fake = FakeQueue([job])
+    fake.writes = {}
+    fake.update_status = lambda es_host, job_id, status, error=None, result=None: fake.writes.__setitem__(job_id, (status, error))
+    card = Card(free=3000, resident=[("qwen3:14b", 14000)])
+    card.install(fake)
+    drain.gpu_queue = fake
+    drain._load_ghidra_worker = lambda: RevDeckWorker
+    rc = drain.main()
+    check(rc == 1 and fake.writes["rd1"][0] == "failed" and card.posts == [],
+          "a revdeck job whose sample cannot be produced fails before the shared model is unloaded for it")
+
     RevDeckWorker.reset()
     RevDeckWorker.REVDECK_API_BASE = "https://openrouter.ai/api/v1"
     RevDeckWorker.endpoint_is_local = staticmethod(lambda base: not base.startswith("https://openrouter"))
