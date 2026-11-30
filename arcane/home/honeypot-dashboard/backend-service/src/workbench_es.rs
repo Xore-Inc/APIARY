@@ -160,9 +160,21 @@ pub async fn find_run(es: &Es, id: &str, owner: &str) -> Option<WorkbenchRun> {
     Some(run)
 }
 
-pub async fn list_runs_for_owner_and_hash(
+/// A run an actor may read (#4102). Mutations keep using `find_run`, which
+/// stays owner-only.
+pub async fn find_run_visible(es: &Es, id: &str, actor: &str, admin: bool) -> Option<WorkbenchRun> {
+    if !crate::workbench_domain::valid_run_id(id) {
+        return None;
+    }
+    let doc = es.get_doc(RUNS_INDEX, id).await.ok().flatten()?;
+    let run: WorkbenchRun = serde_json::from_value(doc).ok()?;
+    (run.id == id && crate::workbench_domain::visible_to(&run, actor, admin)).then_some(run)
+}
+
+pub async fn list_runs_visible(
     es: &Es,
-    owner: &str,
+    actor: &str,
+    admin: bool,
     hash: &str,
     limit: usize,
     window: Option<serde_json::Value>,
@@ -176,9 +188,15 @@ pub async fn list_runs_for_owner_and_hash(
     // bounds created_at: the newest `limit` runs that match. This used to pull
     // the whole index (10,000 documents) and filter it in memory.
     let mut filter = vec![
-        serde_json::json!({"term": {"owner": owner}}),
         serde_json::json!({"term": {"schema_version": crate::workbench_domain::SCHEMA_VERSION}}),
     ];
+    // Admins see every run; anyone else sees their own runs and the team's.
+    if !admin {
+        filter.push(serde_json::json!({"bool": {
+            "should": [{"term": {"owner": actor}}, {"term": {"visibility": "team"}}],
+            "minimum_should_match": 1
+        }}));
+    }
     if !hash.is_empty() {
         filter.push(serde_json::json!({"term": {"payload_sha256": hash}}));
     }
@@ -201,6 +219,7 @@ pub async fn list_runs_for_owner_and_hash(
         .flatten()
         .filter_map(|hit| serde_json::from_value::<WorkbenchRun>(hit["_source"].clone()).ok())
         .filter(|run| run.schema_version == crate::workbench_domain::SCHEMA_VERSION && crate::workbench_domain::valid_run_id(&run.id))
+        .filter(|run| crate::workbench_domain::visible_to(run, actor, admin))
         .collect())
 }
 

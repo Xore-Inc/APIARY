@@ -20,6 +20,9 @@
 //! exists, with its own authorization.
 
 use crate::contract;
+use std::collections::BTreeMap;
+use crate::run_options::{RunOptions, RunPrivacy};
+use crate::run_presets;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -33,6 +36,16 @@ use crate::AppState;
 
 fn error(status: StatusCode, message: impl Into<String>) -> (StatusCode, Json<Value>) {
     (status, Json(json!({"error": message.into()})))
+}
+
+/// Admin role from the verified actor assertion (trust.rs rewrites the header
+/// under `enforce`). Used only to widen what a read may show, never a write.
+fn is_admin(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-actor-role")
+        .and_then(|value| value.to_str().ok())
+        .map(|role| role.trim().eq_ignore_ascii_case("admin"))
+        .unwrap_or(false)
 }
 
 /// The caller identity the BFF verified and forwarded — see the module doc
@@ -97,6 +110,9 @@ pub struct CreateRunBody {
     recipe_name: String,
     #[serde(default)]
     analyzers: Vec<WorkbenchSelection>,
+    /// Run-level privacy and retention (#4102).
+    #[serde(default)]
+    privacy: crate::run_options::RunPrivacy,
 }
 
 #[utoipa::path(
@@ -131,6 +147,7 @@ pub async fn create_run(
         recipe_revision: body.recipe_revision,
         recipe_name: body.recipe_name,
         analyzers: body.analyzers,
+        privacy: body.privacy,
     };
     match workbench_orchestrator::create_run(&state, request).await {
         Ok((run, reused)) => Ok(Json(json!({"run": run, "reused": reused}))),
@@ -164,6 +181,15 @@ pub async fn get_run(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
+    let admin = is_admin(&headers);
+    let Some(visible) = workbench_es::find_run_visible(&state.es, &id, &actor, admin).await else {
+        return Err(error(StatusCode::NOT_FOUND, "workbench record not found"));
+    };
+    // Reading someone else's run (a team run, or any run as admin) returns the
+    // stored record as-is: the reconcile below writes, and only the owner writes.
+    if visible.owner != actor {
+        return Ok(Json(json!({"run": visible})));
+    }
     match workbench_orchestrator::get_run(&state, &id, &actor).await {
         Ok(run) => Ok(Json(json!({"run": run}))),
         Err(UpdateRunError::NotFound) => {
@@ -218,7 +244,8 @@ pub async fn list_runs(
     let actor = require_actor(&headers)?;
     let window = crate::store_window::window_clause("created_at", query.since.as_deref(), query.from.as_deref(), query.to.as_deref())
         .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
-    let runs = workbench_es::list_runs_for_owner_and_hash(&state.es, &actor, &query.hash, query.limit, window)
+    let admin = is_admin(&headers);
+    let runs = workbench_es::list_runs_visible(&state.es, &actor, admin, &query.hash, query.limit, window)
         .await
         .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?;
     Ok(Json(json!({"runs": runs})))
@@ -419,5 +446,142 @@ mod tests {
         }))
         .expect("legacy recipe bodies carrying `owner` must still parse");
         assert_eq!(recipe.name, "r");
+    }
+}
+
+/// Body for a preset: the name, each sandbox route's options, and privacy.
+#[derive(Deserialize)]
+pub struct PresetBody {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    route_options: BTreeMap<String, RunOptions>,
+    #[serde(default)]
+    privacy: RunPrivacy,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/workbench/presets",
+    summary = "The caller's run-option presets and autosave preference (#4102).",
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the query.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn list_presets(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    let presets = run_presets::list(&state.es, &actor)
+        .await
+        .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?;
+    let prefs = run_presets::prefs(&state.es, &actor).await;
+    Ok(Json(json!({"presets": presets, "prefs": prefs})))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/workbench/presets",
+    summary = "Save a run-option preset for the caller (#4102).",
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the options or name are not acceptable.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn create_preset(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<PresetBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    match run_presets::create(&state.es, &actor, &body.name, body.route_options, body.privacy).await {
+        Ok(preset) => Ok(Json(json!({"preset": preset}))),
+        Err(message) => Err(error(StatusCode::BAD_REQUEST, message)),
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/workbench/presets/{id}",
+    summary = "Update one of the caller's presets (#4102). Autosave calls this.",
+    params(("id" = inline(String), Path, description = "Preset id.")),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the options or name are not acceptable, or the preset is not the caller's.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn update_preset(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<PresetBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    match run_presets::update(&state.es, &actor, &id, &body.name, body.route_options, body.privacy).await {
+        Ok(preset) => Ok(Json(json!({"preset": preset}))),
+        Err(message) => Err(error(StatusCode::BAD_REQUEST, message)),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/workbench/presets/{id}",
+    summary = "Delete one of the caller's presets (#4102).",
+    params(("id" = inline(String), Path, description = "Preset id.")),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the preset is not the caller's or does not exist.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn delete_preset(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    run_presets::delete(&state.es, &actor, &id)
+        .await
+        .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+    Ok(Json(json!({"deleted": id})))
+}
+
+#[derive(Deserialize)]
+pub struct PresetPrefsBody {
+    #[serde(default)]
+    autosave: bool,
+    #[serde(default)]
+    selected_preset: String,
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/workbench/preset-prefs",
+    summary = "The caller's autosave flag and selected preset (#4102).",
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the selected preset is not the caller's.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn set_preset_prefs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<PresetPrefsBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    match run_presets::set_prefs(&state.es, &actor, body.autosave, &body.selected_preset).await {
+        Ok(prefs) => Ok(Json(json!({"prefs": prefs}))),
+        Err(message) => Err(error(StatusCode::BAD_REQUEST, message)),
     }
 }

@@ -66,6 +66,30 @@ timeout 30s strings -a -n 4 "$sample" 2>/dev/null | honeypot-clean-strings | hea
 timeout 30s strings -a -e l -n 4 "$sample" 2>/dev/null | honeypot-clean-strings | head -n 4000 >"$result/strings-utf16le.txt" || true
 timeout 30s exiftool "$sample" >"$result/exiftool.txt" 2>&1 || true
 
+# #4102: run options written by run-linux-sample.sh. Absent means the defaults
+# this runner always used (120 s window, the sample as uid 1500 at its own path).
+run_config=/etc/honeypot-sandbox-run.json
+has_run_config=false
+window=120
+start_location=home
+change_extension=false
+hide_source=false
+elevate=false
+command_line=""
+locale=default
+capture_name=""
+if [[ -r $run_config ]] && jq -e '.version == 1' "$run_config" >/dev/null 2>&1; then
+  has_run_config=true
+  window=$(jq -r '.duration_seconds // 120' "$run_config")
+  [[ $window =~ ^[0-9]+$ ]] && ((window >= 30 && window <= 200)) || window=120
+  start_location=$(jq -r '.start_location // "home"' "$run_config")
+  change_extension=$(jq -r '.change_extension // false' "$run_config")
+  hide_source=$(jq -r '.hide_source // false' "$run_config")
+  elevate=$(jq -r '.elevate // false' "$run_config")
+  command_line=$(jq -r '.command_line // ""' "$run_config")
+  locale=$(jq -r '.locale // "default"' "$run_config")
+  capture_name=$(jq -r '.capture_name // ""' "$run_config")
+fi
 windows_mode=$(cat /etc/honeypot-sandbox-windows-mode 2>/dev/null || printf static)
 network_mode=$(cat /etc/honeypot-sandbox-network-mode 2>/dev/null || printf isolated)
 [[ $windows_mode == static || $windows_mode == wine ]] || windows_mode=static
@@ -96,6 +120,80 @@ if [[ $kind == pe-exe || $kind == pe-dll ]]; then
     >"$result/pe-forensics.json" 2>"$result/pe-forensics-error.txt" || true
   timeout 30s objdump -x "$sample" 2>&1 | head -c 262144 >"$result/pe-objdump.txt" || true
   timeout 30s osslsigncode verify -in "$sample" >"$result/authenticode.txt" 2>&1 || true
+fi
+
+# #4102: where the sample runs from, and the name it runs under.
+run_dir=/opt/honeypot/input
+run_uid=1500
+run_user=sandbox
+run_home=/home/sandbox
+if $has_run_config; then
+  case $start_location in
+    home) start_dir=/home/sandbox ;;
+    desktop) start_dir=/home/sandbox/Desktop ;;
+    downloads) start_dir=/home/sandbox/Downloads ;;
+    appdata) start_dir=/home/sandbox/.config ;;
+    temp) start_dir=/tmp ;;
+    system) start_dir=/usr/local/bin ;;
+    root) start_dir=/ ;;
+    *) start_dir=/home/sandbox ;;
+  esac
+  case $kind in
+    elf-exe) ext=.elf ;;
+    shell) ext=.sh ;;
+    python) ext=.py ;;
+    javascript|jscript) ext=.js ;;
+    php) ext=.php ;;
+    pe-exe) ext=.exe ;;
+    pe-dll) ext=.dll ;;
+    vbscript) ext=.vbs ;;
+    batch) ext=.bat ;;
+    powershell) ext=.ps1 ;;
+    *) ext= ;;
+  esac
+  stem=$capture_name
+  if [[ -n $capture_name && $capture_name == *.* && ${capture_name%.*} != "" ]]; then
+    stem=${capture_name%.*}
+  fi
+  if [[ $hide_source == true ]]; then
+    sample_name="sample$ext"
+  elif [[ $change_extension == true ]]; then
+    sample_name="${stem:-sample}$ext"
+  else
+    sample_name=${capture_name:-sample}
+  fi
+  sample_name=$(printf '%s' "$sample_name" | tr -cd 'A-Za-z0-9._-' | cut -c1-128)
+  [[ -n $sample_name && $sample_name != .* ]] || sample_name=sample
+  extension_changed=false
+  [[ $change_extension == true && -n $ext ]] && extension_changed=true
+  if [[ $elevate == true ]]; then
+    run_uid=0
+    run_user=root
+    run_home=/root
+  fi
+  if [[ ! -d $start_dir ]]; then
+    mkdir -p "$start_dir"
+    chown 1500:1500 "$start_dir"
+  fi
+  run_dir=$start_dir
+  # The copy is the sample the run executes. The original stays where the
+  # host put it, root-only.
+  if [[ $elevate == true ]]; then
+    install -m 0500 -o 0 -g 0 "$sample" "$run_dir/$sample_name"
+  else
+    install -m 0500 -o 1500 -g 1500 "$sample" "$run_dir/$sample_name"
+  fi
+  sample="$run_dir/$sample_name"
+  cd "$run_dir" || true
+fi
+
+# #4102: the command line as argv, split the way the host validated it (shlex,
+# no shell). Empty when no command line was given.
+argv=()
+argv_json='[]'
+if [[ -n $command_line ]]; then
+  argv_json=$(python3 -I -c 'import json, shlex, sys; print(json.dumps(shlex.split(sys.argv[1])))' "$command_line") || argv_json='[]'
+  mapfile -t argv < <(python3 -I -c 'import shlex, sys; print("\n".join(shlex.split(sys.argv[1])))' "$command_line")
 fi
 
 runner=()
@@ -180,6 +278,7 @@ case "$kind" in
 esac
 
 if ((${#runner[@]})); then
+  runner+=("${argv[@]}")
   if $wine_route; then
     configure_wine_proxy
     runner=(xvfb-run -a -s '-screen 0 1024x768x24' "${runner[@]}")
@@ -187,10 +286,16 @@ if ((${#runner[@]})); then
   errexit_was_set=false
   case $- in *e*) errexit_was_set=true ;; esac
   set +e
-  timeout --signal=TERM --kill-after=10s 120s \
+  # #4102: the window is the requested duration (120 s when no options), and
+  # elevate runs the sample as root instead of uid 1500. no_new_privs stays on.
+  drop=(setpriv --reuid=1500 --regid=1500 --init-groups --no-new-privs)
+  if [[ $run_uid == 0 ]]; then
+    drop=(setpriv --no-new-privs)
+  fi
+  timeout --signal=TERM --kill-after=10s "${window}s" \
     strace -ff -tt -yy -s 512 -o "$result/trace/strace" -- \
-    setpriv --reuid=1500 --regid=1500 --init-groups --no-new-privs \
-    env HOME=/home/sandbox USER=sandbox LOGNAME=sandbox \
+    "${drop[@]}" \
+    env HOME="$run_home" USER="$run_user" LOGNAME="$run_user" \
     "${proxy_env[@]}" WINEPREFIX=/home/sandbox/.wine WINEDEBUG=-all \
     WINEDLLOVERRIDES=winemenubuilder.exe=d "${runner[@]}" \
     >"$result/stdout.txt" 2>"$result/stderr.txt"
@@ -215,5 +320,17 @@ comm -13 "$result/files-before.tsv" "$result/files-after.tsv" >"$result/files-cr
 stop_instrumentation
 pcap_pid=
 date -u +%FT%TZ >"$result/finished-at.txt"
+# #4102: what the guest did with the options, for the run record and the report.
+if $has_run_config; then
+  jq -n --argjson window "$window" --arg start_dir "$run_dir" --arg sample_path "$sample" \
+    --arg sample_name "$sample_name" --argjson argv "$argv_json" \
+    --argjson uid "$run_uid" --arg user "$run_user" --argjson elevate "$([[ $run_uid == 0 ]] && echo true || echo false)" \
+    --argjson extension_changed "$extension_changed" --arg locale "$locale" \
+    --arg started "$(cat "$result/started-at.txt" 2>/dev/null)" --arg finished "$(cat "$result/finished-at.txt")" \
+    '{version: 1, applied: {window_seconds: $window, start_dir: $start_dir, sample_path: $sample_path,
+      sample_name: $sample_name, command_line_argv: $argv, uid: $uid, user: $user, elevate: $elevate,
+      extension_changed: $extension_changed, locale: $locale, started_at: $started, finished_at: $finished}}' \
+    >"$result/applied-run-options.json" || true
+fi
 sync
 systemctl poweroff --no-wall --force

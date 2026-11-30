@@ -70,8 +70,16 @@ while true; do
       continue
     fi
     log="$root/inbox/running/$sha.log"
+    # #4102: run options, when the job has them. Named without a .json suffix so
+    # the stranded-job sweep above never reads it as a job.
+    run_options_file="$root/inbox/running/$sha.run-options"
+    run_args=()
+    if jq -e '(.run_options | type) == "object"' "$running" >/dev/null 2>&1; then
+      jq -c '{options: .run_options, capture_name: (.capture_name // ""), source: (.source // "")}' "$running" >"$run_options_file"
+      run_args=(--run-options "$run_options_file")
+    fi
     if /usr/local/libexec/honeypot-sandbox/run-linux-sample.sh \
-        --i-understand-this-executes-untrusted-code "$root/inbox/samples/$sha" | tee "$log"; then
+        --i-understand-this-executes-untrusted-code "$root/inbox/samples/$sha" "${run_args[@]}" | tee "$log"; then
       result=$(sed -n 's/^RESULT_DIR=//p' "$log" | tail -n 1)
       if [[ $result == "$root/results/"* && -f $result/report.json ]]; then
         export_tmp="$root/export/$(basename "$result").json.new"
@@ -124,7 +132,7 @@ while true; do
               || echo "Arkime import failed for $job (continuing)" >&2
           fi
           mv "$running" "$root/inbox/completed/$name"
-          rm -f "$root/inbox/samples/$sha" "$log"
+          rm -f "$root/inbox/samples/$sha" "$log" "$run_options_file"
           "$status_export" --worker-state running
           continue
         fi
@@ -132,11 +140,13 @@ while true; do
       printf 'result export failed at %s\n' "$(date -u +%FT%TZ)" >"$root/inbox/failed/$name.error"
       mv "$running" "$root/inbox/failed/$name"
       mv "$log" "$root/inbox/failed/$sha.log" 2>/dev/null || true
+      rm -f "$run_options_file"
       "$status_export" --worker-state running
     else
       printf 'analysis failed at %s\n' "$(date -u +%FT%TZ)" >"$root/inbox/failed/$name.error"
       mv "$running" "$root/inbox/failed/$name"
       mv "$log" "$root/inbox/failed/$sha.log" 2>/dev/null || true
+      rm -f "$run_options_file"
       "$status_export" --worker-state running
     fi
   done

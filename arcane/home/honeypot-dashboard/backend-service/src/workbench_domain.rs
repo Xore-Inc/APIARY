@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::run_options::RunOptions;
+
 pub const SCHEMA_VERSION: i64 = 1;
 pub const MAX_RUNS: usize = 500;
 pub const MAX_RECIPES: usize = 100;
@@ -24,6 +26,9 @@ pub struct WorkbenchSelection {
     pub analyzer_id: String,
     #[serde(default)]
     pub options: WorkbenchOptions,
+    /// Phase 1 run options (#4102) for the sandbox routes; empty elsewhere.
+    #[serde(default)]
+    pub run: RunOptions,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -76,6 +81,9 @@ pub struct WorkbenchChild {
     /// and for runs recorded before it was kept.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub result: serde_json::Value,
+    /// The normalized run options this child was submitted with (#4102).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_options: Option<RunOptions>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -94,6 +102,13 @@ pub struct WorkbenchRun {
     pub recipe_name: String,
     #[serde(default)]
     pub recipe_snapshot: Vec<WorkbenchSelection>,
+    /// "only_me" or "team" (#4102). Empty on runs created before privacy existed,
+    /// which read as only_me.
+    #[serde(default)]
+    pub visibility: String,
+    /// RFC 3339 expiry for the retention sweep, or empty to keep the run.
+    #[serde(default)]
+    pub expires_at: String,
     pub idempotency_key: String,
     pub state: String,
     pub created_at: String,
@@ -135,6 +150,9 @@ pub struct WorkbenchAnalyzer {
     pub requires_opt_in: bool,
     pub default_options: WorkbenchOptions,
     pub option_schema: WorkbenchOptionSchema,
+    /// The route's run-option spec (#4102): duration bounds and each option's
+    /// supported flag with its reason. Null for routes without run options.
+    pub run_options: Value,
 }
 
 pub fn default_options(id: &str) -> WorkbenchOptions {
@@ -296,6 +314,16 @@ pub fn spool_status_stale(results: crate::host_fs::Root, request: crate::host_fs
 /// submit_child: same "not implemented yet" gap the Go source itself has
 /// today (its own comment: "#315's golden image doesn't exist yet").
 pub fn registry(
+    classification: &crate::payload_kind::PayloadClassification,
+) -> Vec<WorkbenchAnalyzer> {
+    let mut analyzers = registry_base(classification);
+    for analyzer in &mut analyzers {
+        analyzer.run_options = crate::run_options::spec_json(&analyzer.id);
+    }
+    analyzers
+}
+
+fn registry_base(
     classification: &crate::payload_kind::PayloadClassification,
 ) -> Vec<WorkbenchAnalyzer> {
     let option_schema = WorkbenchOptionSchema {
@@ -511,9 +539,11 @@ pub fn idempotency_key(
     revision: i64,
     owner: &str,
     selections: &[WorkbenchSelection],
+    privacy: &crate::run_options::RunPrivacy,
 ) -> String {
     let body = serde_json::to_string(selections).unwrap_or_default();
-    let material = format!("{hash}\x00{recipe_id}\x00{revision}\x00{owner}\x00{body}");
+    let privacy = serde_json::to_string(privacy).unwrap_or_default();
+    let material = format!("{hash}\x00{recipe_id}\x00{revision}\x00{owner}\x00{body}\x00{privacy}");
     let digest = Sha256::digest(material.as_bytes());
     to_hex(&digest)
 }
@@ -523,6 +553,13 @@ pub fn valid_id(id: &str, prefix: &str) -> bool {
         Some(rest) => rest.len() == 32 && rest.chars().all(|c| c.is_ascii_hexdigit()),
         None => false,
     }
+}
+
+/// Who may read a run (#4102 privacy, authorization matrix): its owner and
+/// admins always; any signed-in operator when the run is shared with the team.
+/// Runs written before privacy existed have no visibility and stay owner-only.
+pub fn visible_to(run: &WorkbenchRun, actor: &str, admin: bool) -> bool {
+    admin || run.owner == actor || run.visibility == "team"
 }
 
 pub fn valid_run_id(id: &str) -> bool {

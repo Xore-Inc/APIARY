@@ -350,6 +350,10 @@ def main():
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     request = json.loads(Path(args.request).read_text(encoding="utf-8"))
+    # #4102: the options the run was asked for, and what the guest applied.
+    # Hide source drops the capture's name and source from the export.
+    run_options = request.get("run_options") if isinstance(request.get("run_options"), dict) else None
+    hide_source = bool(run_options and run_options.get("hide_source"))
     result = Path(args.result).resolve(strict=True)
     root = Path("/var/lib/honeypot-sandbox/results").resolve(strict=True)
     if result.parent != root:
@@ -468,8 +472,13 @@ def main():
         "version": 2,
         "job": report.get("job", result.name),
         "sha256": request["sha256"],
-        "capture_name": request.get("capture_name", ""),
-        "source": request.get("source", ""),
+        "capture_name": "" if hide_source else request.get("capture_name", ""),
+        "source": "" if hide_source else request.get("source", ""),
+        "run_options": None if run_options is None else {
+            "requested": run_options,
+            "applied": json_object(result / "applied-run-options.json") or None,
+            "hide_source": hide_source,
+        },
         "requested_at": request.get("requested_at", ""),
         "started_at": started_at,
         "completed_at": completed_at,

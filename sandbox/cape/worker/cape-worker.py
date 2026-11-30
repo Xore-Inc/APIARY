@@ -157,6 +157,80 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+# #4102: run options. The dashboard writes them as JSON into the request
+# (version 1, the normalized options it already validated). This worker checks
+# the shape again and maps each option onto what CAPE really accepts:
+#   duration_seconds  -> task timeout (multipart "timeout")
+#   change_extension  -> submitted filename gets .exe (the exe package)
+#   hide_source       -> submitted filename is neutral (sample.exe)
+#   command_line      -> option "arguments" (PE executables only, no commas)
+#   start_location    -> option "appdata=1" for AppData; others refused upstream
+#   interactivity     -> option "nohuman=1" when off; the human module is on by default
+RUN_OPTIONS_VERSION = 1
+CAPE_DEFAULT_TIMEOUT = int(os.environ.get("RUN_DURATION_CAPE_DEFAULT_SECONDS", "120"))
+CAPE_MAX_TIMEOUT = int(os.environ.get("RUN_DURATION_CAPE_MAX_SECONDS", "300"))
+
+
+class RunPlan:
+    """What one CAPE task is asked to do, from one request's run options."""
+
+    def __init__(self, requested: dict, sample: Path) -> None:
+        self.requested = requested
+        self.sample = sample
+        duration = int(requested.get("duration_seconds") or CAPE_DEFAULT_TIMEOUT)
+        self.timeout = max(30, min(duration, CAPE_MAX_TIMEOUT, 600))
+        stem = sample.stem if sample.suffix else sample.name
+        if requested.get("hide_source"):
+            self.filename = "sample.exe"
+        elif requested.get("change_extension"):
+            self.filename = f"{stem}.exe"
+        else:
+            self.filename = sample.name
+        parts: list[str] = []
+        command_line = str(requested.get("command_line") or "").strip()
+        if command_line:
+            parts.append(f"arguments={command_line}")
+        if requested.get("start_location") == "appdata":
+            parts.append("appdata=1")
+        if requested.get("interactivity") == "off":
+            parts.append("nohuman=1")
+        self.options = ",".join(parts)
+
+    @classmethod
+    def from_request(cls, request: Path, sample: Path) -> "RunPlan | None":
+        """The plan for one request file, or None when it carries no options."""
+        try:
+            body = request.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            return None
+        if not body:
+            return None
+        try:
+            value = json.loads(body)
+        except json.JSONDecodeError:
+            log(f"  [!] {request.name}: run options are not JSON; running with defaults")
+            return None
+        if not isinstance(value, dict) or value.get("version") != RUN_OPTIONS_VERSION:
+            log(f"  [!] {request.name}: unknown run-options version; running with defaults")
+            return None
+        options = value.get("options")
+        if not isinstance(options, dict):
+            return None
+        return cls(options, sample)
+
+    def describe(self) -> dict:
+        return {
+            "version": RUN_OPTIONS_VERSION,
+            "requested": self.requested,
+            "applied": {
+                "task_timeout_seconds": self.timeout,
+                "submitted_filename": self.filename,
+                "cape_options": self.options,
+                "human_module": self.requested.get("interactivity") != "off",
+            },
+        }
+
+
 def log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
@@ -230,16 +304,18 @@ class CapeClient:
         except CapeError:
             return False
 
-    def submit(self, sample: Path) -> int:
+    def submit(self, sample: Path, plan: "RunPlan | None" = None) -> int:
         """Upload a sample. Returns the numeric task id.
 
         Multipart POST, field "file" plus the routing-mode option -- the
         same shape ghidra-worker.py's GhidraClient.analyze() and
         _revdeck_upload() already use for their own multipart bodies in this
         repo, kept consistent rather than reaching for a third convention.
+        A RunPlan (#4102) adds the filename CAPE sees, the task timeout and
+        the analysis options; without one the request is the one it always was.
         """
         boundary = uuid.uuid4().hex
-        filename = sample.name
+        filename = plan.filename if plan else sample.name
         ctype = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         parts = [
             f"--{boundary}\r\n".encode(),
@@ -250,8 +326,17 @@ class CapeClient:
             f"\r\n--{boundary}\r\n".encode(),
             b'Content-Disposition: form-data; name="route"\r\n\r\n',
             ROUTE.encode(),
-            f"\r\n--{boundary}--\r\n".encode(),
         ]
+        if plan:
+            parts += [
+                f"\r\n--{boundary}\r\n".encode(),
+                b'Content-Disposition: form-data; name="timeout"\r\n\r\n',
+                str(plan.timeout).encode(),
+                f"\r\n--{boundary}\r\n".encode(),
+                b'Content-Disposition: form-data; name="options"\r\n\r\n',
+                plan.options.encode(),
+            ]
+        parts.append(f"\r\n--{boundary}--\r\n".encode())
         resp = self._request(
             "POST", "/apiv2/tasks/create/file/", body=b"".join(parts),
             content_type=f"multipart/form-data; boundary={boundary}",
@@ -351,12 +436,13 @@ def fresh_inetsim() -> None:
 
 
 def analyse_one(client: CapeClient, sha: str, sample: Path,
-                 requested_at: str) -> dict:
+                 requested_at: str, plan: "RunPlan | None" = None) -> dict:
     started_at = now()
     kvm_lock = acquire_kvm_lock()
     try:
         fresh_inetsim()
-        task_id = client.submit(sample)
+        # Without a plan the call is the one it always was (no run options).
+        task_id = client.submit(sample, plan) if plan is not None else client.submit(sample)
         log(f"  [+] {sha}: submitted as CAPE task {task_id} (route={ROUTE})")
         state = client.wait(task_id)
         report = client.report(task_id)
@@ -367,7 +453,7 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
     info = report.get("info") if isinstance(report, dict) else None
     signatures = report.get("signatures") if isinstance(report, dict) else None
     target = report.get("target") if isinstance(report, dict) else None
-    return {
+    result = {
         "version": RESULT_VERSION,
         "sha256": sha,
         "requested_at": requested_at,
@@ -397,6 +483,11 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         # dashboard/cape.go picks out what it needs from this.
         "report": report if isinstance(report, dict) else {},
     }
+    if plan is not None:
+        # #4102: what was asked and what CAPE was actually sent, so the run
+        # record shows the options took effect (or did not).
+        result["run_options"] = plan.describe()
+    return result
 
 
 BACKEND_UID = 65534  # the dashboard backend (image USER nobody)
@@ -575,7 +666,7 @@ def resolve_sample(sha: str) -> Path | None:
 
 
 def drain_cape_one(client: 'CapeClient', sha: str, sample: Path, claimed: Path,
-                   requested_at: str) -> bool:
+                   requested_at: str, plan: "RunPlan | None" = None) -> bool:
     """Analyse one sample and dispose of its claim. True when it completed.
 
     Both failure layers live here (#2246): the anticipated CapeError path
@@ -589,7 +680,7 @@ def drain_cape_one(client: 'CapeClient', sha: str, sample: Path, claimed: Path,
     ghidra-worker.py's generate_report does the same fail-soft move.
     """
     try:
-        result = analyse_one(client, sha, sample, requested_at)
+        result = analyse_one(client, sha, sample, requested_at, plan)
         write_result(sha, result)
         claimed.unlink()
         log(f"  [+] {sha} done")
@@ -691,10 +782,11 @@ def drain() -> int:
         # already out of the spool, so the path unit will not hand the same
         # sample back on the next boot.
         claimed = request.with_suffix(".request.running")
+        plan = RunPlan.from_request(request, sample)
         request.rename(claimed)
         write_status()
 
-        if drain_cape_one(client, sha, sample, claimed, requested_at):
+        if drain_cape_one(client, sha, sample, claimed, requested_at, plan):
             processed += 1
         write_status()
 

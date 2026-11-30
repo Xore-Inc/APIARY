@@ -419,6 +419,40 @@ pub mod local {
         }
     }
 
+    /// O_CREAT|O_EXCL with content (#4102). The body goes to a temporary sibling
+    /// first and is hard-linked into place, so a runner never sees the marker
+    /// half-written. `Ok(false)` when the name already existed.
+    pub fn create_new_with(dirs: &Dirs, root: Root, name: &str, body: &[u8]) -> io::Result<bool> {
+        if body.is_empty() {
+            return create_new(dirs, root, name);
+        }
+        if !root.writable() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "root is read-only"));
+        }
+        let path = safe_path(dirs, root, name)?;
+        let parent = path.parent().ok_or_else(|| io::Error::other("no parent directory"))?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let temp = parent.join(format!(".{name}.{}.{stamp:x}.tmp", std::process::id()));
+        {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+            if let Err(error) = file.write_all(body).and_then(|()| file.sync_all()) {
+                let _ = std::fs::remove_file(&temp);
+                return Err(error);
+            }
+        }
+        let linked = std::fs::hard_link(&temp, &path);
+        let _ = std::fs::remove_file(&temp);
+        match linked {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn remove(dirs: &Dirs, root: Root, name: &str) -> io::Result<()> {
         if !root.writable() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "root is read-only"));
@@ -500,6 +534,10 @@ impl Remote {
     /// the production runtime; the fallback paths build their own, because a
     /// pooled connection must not outlive the runtime it was opened on.
     fn call(&self, method: reqwest::Method, path: &str, query: &[(&str, String)]) -> io::Result<(reqwest::StatusCode, reqwest::header::HeaderMap, Vec<u8>)> {
+        self.call_body(method, path, query, Vec::new())
+    }
+
+    fn call_body(&self, method: reqwest::Method, path: &str, query: &[(&str, String)], body: Vec<u8>) -> io::Result<(reqwest::StatusCode, reqwest::header::HeaderMap, Vec<u8>)> {
         let url = format!("{}{path}", self.base);
         let token = self.token.clone();
         let shared = self.client.clone();
@@ -510,10 +548,14 @@ impl Remote {
         block_on(move |_| {
             Box::pin(async move {
                 let client = if on_shared { shared } else { Self::client().map_err(io::Error::other)? };
-                let response = client
+                let mut request = client
                     .request(method, url)
                     .header(TOKEN_HEADER, token)
-                    .query(&query)
+                    .query(&query);
+                if !body.is_empty() {
+                    request = request.header(reqwest::header::CONTENT_TYPE, "application/json").body(body);
+                }
+                let response = request
                     .send()
                     .await
                     .map_err(transport_error)?;
@@ -581,11 +623,22 @@ impl Remote {
     }
 
     pub fn create_new(&self, root: Root, name: &str) -> io::Result<bool> {
-        let (status, _, body) = self.call(reqwest::Method::POST, &Self::name_path(root, "create", name)?, &[])?;
+        self.create_new_with(root, name, &[])
+    }
+
+    /// POST create with the runner's request body (#4102). The gateway refuses
+    /// bodies over 16 KiB and any root that is not a request spool.
+    pub fn create_new_with(&self, root: Root, name: &str, body: &[u8]) -> io::Result<bool> {
+        let (status, _, response) = self.call_body(
+            reqwest::Method::POST,
+            &Self::name_path(root, "create", name)?,
+            &[],
+            body.to_vec(),
+        )?;
         match status.as_u16() {
             201 => Ok(true),
             200 => Ok(false),
-            _ => Err(status_error(status, &String::from_utf8_lossy(&body))),
+            _ => Err(status_error(status, &String::from_utf8_lossy(&response))),
         }
     }
 
@@ -783,9 +836,13 @@ impl HostFs {
     }
 
     pub fn create_new(&self, root: Root, name: &str) -> io::Result<bool> {
+        self.create_new_with(root, name, &[])
+    }
+
+    pub fn create_new_with(&self, root: Root, name: &str, body: &[u8]) -> io::Result<bool> {
         match self {
-            HostFs::Local => local::create_new(&Dirs::from_env(), root, name),
-            HostFs::Remote(remote) => remote.create_new(root, name),
+            HostFs::Local => local::create_new_with(&Dirs::from_env(), root, name, body),
+            HostFs::Remote(remote) => remote.create_new_with(root, name, body),
         }
     }
 
