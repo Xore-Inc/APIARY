@@ -45,7 +45,7 @@ before any sample: `sudo python3 -I sandbox/cape/verify-cape-isolation.py --gues
 | Spool | `/var/lib/honeypot-cape/requests/pending` (backend writes as uid 65534) and `/results`; `honeypot-cape-worker.path` runs `cape-worker.py`, which also runs the gate before submitting anything. The dashboard project's compose mounts both and reads `CAPE_REQUEST_DIR`/`CAPE_RESULTS_DIR` (set them to `/cape-requests` and `/cape-results` in its `.env`). |
 | Pcap | CAPE's sniffer uses a private tcpdump copy (`/usr/local/libexec/honeypot-cape/tcpdump`, root:pcap 0750, `cap_net_raw,cap_net_admin`), not a setcap on the system tcpdump. |
 
-**Evaluation expiry: 2027-02-28 (UTC); rebuild by 2027-02-14.** The image runs the Windows 11
+**Evaluation expiry: 2027-02-27 23:56 UTC; rebuild by 2027-02-13.** The image runs the Windows 11
 Enterprise evaluation, 90 days from its activation at the end of the build.
 Rebuild it before then with [golden-image-rebuild.md](golden-image-rebuild.md);
 the readiness probe warns from 14 days before and takes the cape route out

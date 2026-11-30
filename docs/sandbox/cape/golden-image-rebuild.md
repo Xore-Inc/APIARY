@@ -9,13 +9,14 @@ the whole procedure; it takes about two hours, most of it unattended.
 | | |
 |---|---|
 | Current image | built 2026-11-30 from `26300.9457.260913-1737.26h2_ge_release_svc_refresh` (Windows 11 Enterprise Evaluation, 26H2, en-US) |
-| Evaluation expires | **2027-02-28** (activated 2026-11-30 00:55 UTC, 129,600 minutes = 90 days, read from the guest's licensing service at the end of the build; `.eval` says `2027-02-28T00:55Z`) |
-| Rebuild by | **2027-02-14** (two weeks before expiry); the readiness probe warns from 14 days before and takes the cape route out of service once it has passed |
+| Evaluation expires | **2027-02-27 23:56 UTC** (activated 2026-11-30; `.eval` says `2027-02-27T23:56Z`: host clock plus the guest's remaining grace minutes right after activation) |
+| Rebuild by | **2027-02-13** (two weeks before expiry); the readiness probe warns from 14 days before and takes the cape route out of service once it has passed |
 | Previous image (rollback) | `/var/dockge/sandbox/rollback/`, see "Rollback" |
 
 Renewal cadence: every 90 days, start the rebuild in the two weeks before the
-date above. Update this table and the `.eval` sidecar (step 7) with the new
-date each time.
+date above. Update this table, `docs/sandbox/cape/IMPLEMENTATION_PLAN.md` and
+`docs/sandbox/README.md` with the new date; the `.eval` sidecar is written by
+step 7.
 
 ## What is where
 
@@ -40,17 +41,20 @@ anything. Never print it, paste it into an issue or commit it.
   `127.0.0.1`.
 - **Everything the guest installs is downloaded and checked on the host**
   (step 3) and uploaded by Packer from `offline/`.
-- **Activation is the only outside contact**, and it is narrow: one QEMU
-  `guestfwd` address (`10.0.5.4:3128`) is piped to `activation-proxy.py` on
-  the host's loopback, which lets through only `CONNECT :443` and plain
-  `GET`/`HEAD` on port 80 to `*.sls.microsoft.com`,
-  `licensing.mp.microsoft.com`, `crl.microsoft.com` and `www.microsoft.com`,
-  refuses everything else with 403, and logs every request to
-  `activation-proxy.log`. The guest's WinHTTP proxy is set for the
+- **Activation is the only outside contact**, and it is narrow. It happens
+  after the build (step 6), on the win11-cape domain's exact virtual
+  hardware: activation is bound to a hardware ID, and an image activated in
+  the Packer VM came up as "Notification, 0xC004F00F" (hardware changed:
+  not genuine, hourly shutdowns) under the real domain. One QEMU `guestfwd`
+  address (`10.0.5.4:3128`) is piped to `activation-proxy.py` on the host's
+  loopback, which lets through only `CONNECT :443` and plain `GET`/`HEAD` on
+  port 80 to `*.sls.microsoft.com`, `licensing.mp.microsoft.com`,
+  `crl.microsoft.com` and `www.microsoft.com`, refuses everything else with
+  403, and logs every request. The guest's WinHTTP proxy is set for the
   activation call only and reset straight after. An evaluation installed
   offline stays unactivated (no grace time, hourly shutdowns), which is why
-  this one exception exists. The image is clean at that point: no sample is
-  ever on the build VM.
+  this one exception exists. The image is clean at that point: no sample
+  has ever been on it.
 - **The password is never committed.** `autounattend.xml` holds the
   placeholder `${analyst_password}`; `win11-cape.pkr.hcl` renders it with
   `templatefile()` into the build's own CD (`cd_content`). `winrm_pass` has
@@ -142,7 +146,8 @@ sudo cp -r sandbox/cape/packer sandbox/windows/packer/pxe /var/lib/apiary-cape-b
   ISO; unsigned, the CAPE template boots non-secboot OVMF):
   `cd /var/lib/apiary-cape-build/pxe && sudo ./prepare-pxe.sh --no-secureboot /var/dockge/sandbox/isos/<name>.iso`.
   Needs gcc/make/perl/git; without the full `7z` it loop-mounts the ISO.
-- `ncat` (nmap-ncat) for the activation forward; `xorriso` for Packer's CD.
+- `ncat` (nmap-ncat) and `swtpm` for the activation boot; `xorriso` for
+  Packer's CD.
 
 ## 4. Build
 
@@ -162,21 +167,9 @@ specialize, the `analyst` account, WinRM) → `01-hardening.ps1` (Defender
 preferences, Windows Update, telemetry, UAC, firewall, SmartScreen off) →
 restart → `02-cape-agent.ps1` (Python and Pillow from the offline cache, the
 CAPE agent as the at-logon "CAPE Agent" task, Teredo/LLMNR off, the permanent
-Winlogon autologon for `analyst` with no `AutoLogonCount`) →
-`03-activate-eval.ps1` (activation through the proxy, expiry into
-`C:\golden_image_provenance.txt` and the log line `eval_activation=status1 ...
-expires_utc=...`) → cleanup (DNS back to DHCP, event logs, temp files) →
+Winlogon autologon for `analyst` with no `AutoLogonCount`) → cleanup (DNS back to DHCP, event logs, temp files) →
 shutdown. Result: `/var/lib/apiary-cape-build/win11-cape-<ts>.qcow2` and
 `.sha256`, both 0400.
-
-Check `activation-proxy.log`: every line `allowed` or `denied`, all hosts
-Microsoft licensing ones (2026-11-30: two CONNECTs, `activation-v2` and
-`validation-v2.sls.microsoft.com`, nothing denied).
-
-The expiry the guest prints is computed on the guest clock, which runs in
-the persona's Eastern time zone on a UTC RTC and reads a few hours ahead;
-use activation time (from the proxy log) + `grace_minutes` for the `.eval`
-date.
 
 ## 5. Offline Defender pass
 
@@ -188,16 +181,45 @@ sudo sh -c 'cd /var/lib/apiary-cape-build && sha256sum win11-cape-<ts>.qcow2 > w
 It writes the Defender service `Start=4` values and `TamperProtection=4`
 into the offline hive (nothing is running to revert them) and reads them
 back. The hash changes, so write the `.sha256` again afterwards. The
-in-guest probe (step 7) reports what Defender says after a real boot.
+in-guest probe (step 8) reports what Defender says after a real boot.
 
-## 6. Install as the golden image
+## 6. Activate on the domain's hardware
+
+With `win11-cape` shut off:
+
+```bash
+sudo python3 -I sandbox/cape/packer/activate-golden.py \
+  --image /var/lib/apiary-cape-build/win11-cape-<ts>.qcow2 \
+  --out /var/lib/apiary-cape-build/win11-cape-<ts>-activated.qcow2 --log-dir /var/lib/apiary-cape-build/activate-log
+```
+
+It takes libvirt's own QEMU command line for `win11-cape`
+(`virsh domxml-to-native`), so CPU, memory, SMBIOS identity, UUID, Secure
+Boot firmware, disk model and serial, NIC model and MAC are those of the
+domain, and swaps only guest-invisible backends: a throwaway overlay on the
+candidate, copies of the domain's NVRAM and TPM state (the live ones are not
+touched), and for the NIC a `restrict=on` user network whose only openings
+are a loopback forward to the CAPE agent and the activation `guestfwd`. It
+waits for the agent (so autologon is proven here too), runs `slmgr /ato`
+through the proxy (retrying while Windows' own at-logon attempt holds the
+licensing service, `0xC004E028`), checks `LicenseStatus=1`, prints
+`eval_expires_utc=...` (host clock plus the guest's remaining grace
+minutes), shuts the guest down cleanly and flattens the result into `--out`
+with a `.sha256`. Check `activate-log/activation-proxy.log`: on 2026-11-30 it
+showed two CONNECTs (`activation-v2` and `validation-v2.sls.microsoft.com`)
+and nothing denied.
+
+The 90 days count from the first activation of an installation, so do not
+activate anywhere else first (the template does not).
+
+## 7. Install as the golden image
 
 With `win11-cape` shut off and the CAPE worker path stopped:
 
 ```bash
 sudo systemctl stop honeypot-cape-worker.path
 sudo sandbox/cape/install-host.sh --golden-only \
-  --golden-from /var/lib/apiary-cape-build/win11-cape-<ts>.qcow2 --eval-expires <YYYY-MM-DDTHH:MMZ>
+  --golden-from /var/lib/apiary-cape-build/win11-cape-<ts>-activated.qcow2 --eval-expires <eval_expires_utc>
 ```
 
 It stops the read-only mount, copies the image and checks its hash, moves the
@@ -206,7 +228,7 @@ previous image to `/var/dockge/sandbox/rollback/win11-cape.<ts>.<sha12>.qcow2`
 root 0444 and `virt_content_t`, remounts read-only and recreates the overlay.
 Nothing else in the CAPE stack is touched.
 
-## 7. Prove isolation from inside the guest, before any sample
+## 8. Prove isolation from inside the guest, before any sample
 
 ```bash
 sudo python3 -I sandbox/cape/verify-cape-isolation.py --guest --evidence <dir> \
@@ -219,7 +241,8 @@ agent: public IPv4 and IPv6 on 25/53/80/443/6667, the LAN (pass specific
 hosts with `--target`; the repository is public), WireGuard, Docker
 gateways, Elasticsearch, backend, Arcane, direct DNS; only the result server
 and INetSim may answer and every name must resolve to INetSim. It also
-prints Defender's state and the licence status. `RESULT: PASS` or no
+prints Defender's state and the licence status (must be `status=1` with
+grace minutes left; `status=5` means the activation did not hold). `RESULT: PASS` or no
 detonation. The guest is destroyed and the overlay replaced afterwards.
 
 Then let the readiness probe pick it up

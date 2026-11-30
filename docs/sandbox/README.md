@@ -370,7 +370,8 @@ CAPE's guest image (`win11-cape.qcow2`) runs a 90-day Windows evaluation and
 is rebuilt with Packer before each expiry:
 [cape/golden-image-rebuild.md](cape/golden-image-rebuild.md) (ISO source,
 offline build, guest password file, expiry and renewal, rollback). Current
-expiry: 2027-02-28; the readiness probe warns 14 days ahead.
+expiry: 2027-02-27 23:56 UTC (rebuild by 2027-02-13); the readiness probe
+warns 14 days ahead.
 
 `virbr-cape` and `virbr-sandbox` get the same model as `virbr-hpsbx`, with
 the few host exceptions their designs need. Both keep a host address, because

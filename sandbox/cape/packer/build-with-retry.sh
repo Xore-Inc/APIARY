@@ -22,8 +22,6 @@
 #     (install-host.sh --golden-only --golden-from ...).
 #   * reads the sandbox-only guest password from a root-only file into
 #     PKR_VAR_winrm_pass (never a command-line argument, never committed).
-#   * optionally runs activation-proxy.py for the activation step
-#     (ACTIVATION=1, the default), see win11-cape.pkr.hcl's header.
 #
 # Environment (defaults in brackets; the runbook,
 # docs/sandbox/cape/golden-image-rebuild.md, is the full procedure):
@@ -32,7 +30,6 @@
 #   ISO_PATH       [the template's iso_path default]
 #   QEMU_BINARY    [/usr/libexec/qemu-kvm if present]
 #   OVMF_CODE / OVMF_VARS  [EL or Debian non-secboot pair, whichever exists]
-#   ACTIVATION     [1] 0 skips activation
 #
 # NOT pxe/unplug-pxe-on-reset.sh (tried first, 2026-08-07): its own
 # device_del approach needs QEMU hotplug support, which q35's implicit
@@ -56,9 +53,6 @@ staging_dir="$build_root/out"
 vm_name="win11-cape"
 staged_qcow2_path="$staging_dir/$vm_name.qcow2"
 qmp_sock="/tmp/win11-cape-qmp.sock"
-proxy_port=3128
-proxy_guest_addr="10.0.5.4:$proxy_port"
-proxy_log="$build_root/activation-proxy.log"
 
 [[ -f $password_file && $(stat -c '%u %a' "$password_file") == "0 600" ]] ||
   { echo "need $password_file, root-owned, mode 0600 (the sandbox-only guest password)" >&2; exit 1; }
@@ -85,19 +79,6 @@ for need in "$build_root/offline/python-3.11.9.exe" "$build_root/pxe/ipxe.efi" "
   [[ -f $need ]] || { echo "missing $need: stage the build area first (runbook)" >&2; exit 1; }
 done
 ls "$build_root"/offline/wheels/*.whl >/dev/null 2>&1 || { echo "missing $build_root/offline/wheels/*.whl" >&2; exit 1; }
-
-proxy_pid=""
-stop_proxy() { [[ -n $proxy_pid ]] && kill "$proxy_pid" 2>/dev/null; proxy_pid=""; }
-trap stop_proxy EXIT
-if [[ ${ACTIVATION:-1} == 1 ]]; then
-  command -v ncat >/dev/null || { echo "ncat (nmap-ncat) is needed for the activation guestfwd" >&2; exit 1; }
-  python3 -I "$dir/activation-proxy.py" --log "$proxy_log" --port "$proxy_port" &
-  proxy_pid=$!
-  export PKR_VAR_activation_proxy="$proxy_guest_addr"
-  echo "=== activation-proxy.py on 127.0.0.1:$proxy_port (guest $proxy_guest_addr), log $proxy_log ==="
-else
-  export PKR_VAR_activation_proxy=""
-fi
 
 # The PXE build area's own copy of the unplug script (see pxe_dir in the
 # template: a different ISO means a separate copy of sandbox/windows/packer/pxe).
@@ -169,7 +150,7 @@ while (( attempt <= max_attempts )); do
       ( cd "$build_root" && sha256sum "$(basename "$final")" > "$final.sha256" )
       chmod 0400 "$final" "$final.sha256"
       echo "=== build-with-retry (cape): built $final ($(cut -c1-16 "$final.sha256")...) ==="
-      echo "=== next: harden-defender-offline.sh $final, then install-host.sh --golden-only --golden-from $final (runbook) ==="
+      echo "=== next: harden-defender-offline.sh $final, activate-golden.py --image $final, then install-host.sh --golden-only (runbook) ==="
     else
       echo "=== build-with-retry (cape): WARNING: packer reported success but $staged_qcow2_path is missing, nothing moved ===" >&2
     fi

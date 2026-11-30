@@ -39,7 +39,8 @@
 # Usage: run build-with-retry.sh, not `packer build` directly (same
 # WinRM-transport-error retry reasoning win11-analysis.pkr.hcl's own header
 # gives, #194). The full procedure (ISO download and hash, the offline
-# staging directory, the guest password file, PXE staging, activation,
+# staging directory, the guest password file, PXE staging, activation on
+# the domain's hardware (activate-golden.py),
 # offline Defender pass, installing the result as the golden image) is
 # docs/sandbox/cape/golden-image-rebuild.md.
 # Output: $output_dir/win11-cape.qcow2 (~20-30 GB, ~1-2 h)
@@ -48,12 +49,12 @@
 # with restrict=on, so the guest reaches only QEMU's built-in DHCP/TFTP (the
 # PXE chain) and the WinRM host forward. Everything the guest installs is
 # downloaded and checked on the host first and uploaded from var.offline_dir.
-# The one exception is Windows activation, which the evaluation needs to
-# start its 90-day period (an evaluation installed offline stays
-# unactivated, "not genuine", and shuts down every hour): when
-# activation_proxy is set, one guestfwd address leads to a host-side
-# allow-list proxy (activation-proxy.py) that only lets the Microsoft
-# licensing hosts through, for the activation step only.
+# Windows activation (the evaluation's 90 days start there) is NOT done in
+# this build: activation is bound to the hardware ID, and this VM's virtual
+# hardware differs from the win11-cape domain's beyond tolerance (an image
+# activated here came up "Notification, 0xC004F00F" under the domain).
+# activate-golden.py activates the finished image afterwards on the
+# domain's exact hardware, through the allow-list activation-proxy.py.
 #
 # The guest password is never in this repository: winrm_pass has no
 # default, build-with-retry.sh reads it from a root-only file into
@@ -100,12 +101,6 @@ variable "offline_dir" {
   # Python installer and the Pillow wheel, each checked on the host
   # (signature or index hash) before the build. See the runbook.
   default = "/var/lib/apiary-cape-build/offline"
-}
-
-variable "activation_proxy" {
-  # "" skips activation. Otherwise the guest-side address:port of the
-  # guestfwd to activation-proxy.py (build-with-retry.sh sets it).
-  default = ""
 }
 
 variable "qemu_binary" {
@@ -244,12 +239,12 @@ source "qemu" "win11cape" {
     ["-qmp", "unix:/tmp/win11-cape-qmp.sock,server,nowait"],
     ["-device", "e1000e,netdev=pxenet0,bootindex=1,id=pxenet0dev"],
     # restrict=on (#4049): no route out of either network. QEMU still serves
-    # its own DHCP and TFTP inside them, and the WinRM hostfwd and the
-    # optional activation guestfwd are explicit forwards restrict leaves on.
+    # its own DHCP and TFTP inside them, and the WinRM hostfwd is an
+    # explicit forward restrict leaves on.
     # The WinRM forward listens on the host loopback only.
     ["-netdev", "user,id=pxenet0,net=10.0.4.0/24,dhcpstart=10.0.4.15,restrict=on,tftp=${var.pxe_dir},bootfile=ipxe.efi"],
     ["-device", "e1000e,netdev=user.0"],
-    ["-netdev", var.activation_proxy == "" ? "user,id=user.0,net=10.0.5.0/24,dhcpstart=10.0.5.15,restrict=on,hostfwd=tcp:127.0.0.1:{{ .SSHHostPort }}-:5985" : "user,id=user.0,net=10.0.5.0/24,dhcpstart=10.0.5.15,restrict=on,hostfwd=tcp:127.0.0.1:{{ .SSHHostPort }}-:5985,guestfwd=tcp:${var.activation_proxy}-cmd:ncat 127.0.0.1 3128"],
+    ["-netdev", "user,id=user.0,net=10.0.5.0/24,dhcpstart=10.0.5.15,restrict=on,hostfwd=tcp:127.0.0.1:{{ .SSHHostPort }}-:5985"],
   ]
 }
 
@@ -296,18 +291,6 @@ build {
     # Only for the permanent Winlogon autologon at the end of the script.
     environment_vars = ["APIARY_ANALYST_PASSWORD=${var.winrm_pass}"]
     timeout          = "30m"
-  }
-
-  # Step 3b: activate the evaluation (starts its 90-day period) through the
-  # host's allow-list proxy, then remove the proxy setting again. Skipped
-  # when activation_proxy is "". The outcome and the expiry go into
-  # C:\golden_image_provenance.txt and the build log.
-  provisioner "powershell" {
-    script            = "scripts/03-activate-eval.ps1"
-    elevated_user     = var.winrm_user
-    elevated_password = var.winrm_pass
-    environment_vars  = ["APIARY_ACTIVATION_PROXY=${var.activation_proxy}"]
-    timeout           = "15m"
   }
 
   # Step 4: final cleanup -- same structure win11-analysis.pkr.hcl's own

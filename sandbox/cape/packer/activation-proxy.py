@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""activation-proxy.py: allow-list HTTP proxy for the win11-cape build (#4049).
+"""activation-proxy.py: allow-list HTTP proxy for activating win11-cape (#4049).
 
-The build VM has no internet (restrict=on in win11-cape.pkr.hcl). Windows
-activation is the one thing the build needs from outside: an evaluation
-installed offline stays unactivated and shuts down every hour. QEMU's
-guestfwd hands the guest one address (10.0.5.4:3128) whose connections are
-piped to this proxy on 127.0.0.1. It lets through only:
+The image is built and activated with no route out (QEMU user networks with
+restrict=on). Windows activation is the one thing it needs from outside: an
+evaluation installed offline stays unactivated and shuts down every hour.
+During activate-golden.py's activation boot, QEMU's guestfwd hands the guest
+one address (10.0.5.4:3128) whose connections are piped to this proxy on
+127.0.0.1. It lets through only:
 
   * CONNECT host:443 and plain http://host/ (GET/HEAD, port 80, for CRLs)
   * where host is one of ALLOWED or a subdomain of one of them
 
 and refuses everything else with 403. Every request, allowed or not, is one
-JSON line in the log. It is started and stopped by build-with-retry.sh and
-runs only while the build runs. Stdlib only.
+JSON line in the log. activate-golden.py starts it and stops it with the
+activation boot. Stdlib only.
 
 Usage: activation-proxy.py --log FILE [--port 3128]
 """
