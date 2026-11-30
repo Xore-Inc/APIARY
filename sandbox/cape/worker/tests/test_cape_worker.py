@@ -249,6 +249,31 @@ def test_missing_gate_is_a_problem_not_a_pass():
         check(problem is not None and "did not run" in problem, f"missing gate fails closed: {problem}")
 
 
+def test_resolve_sample_from_capture_roots_verifies_content():
+    """#4049: a request is resolved against the capture roots when nothing is
+    staged in SAMPLES_DIR; only content that hashes to the request counts."""
+    import hashlib
+    with tempfile.TemporaryDirectory() as td:
+        worker = load_worker(Path(td), Path(td))
+        worker.SAMPLES_DIR = Path(td) / "samples"
+        worker.SAMPLES_DIR.mkdir()
+        captures = Path(td) / "captures"
+        captures.mkdir()
+        worker._payload_roots = lambda: [captures]
+        body = b"MZ sample bytes"
+        sha = hashlib.sha256(body).hexdigest()
+        (captures / "395e5fb381b50a61445ae4dcc8d33f53").write_bytes(body)
+        found = worker.resolve_sample(sha)
+        check(found == captures / "395e5fb381b50a61445ae4dcc8d33f53", f"MD5-named capture resolved by content: {found}")
+        (captures / sha).write_bytes(body)
+        check(worker.resolve_sample(sha) == captures / sha, "hash-named capture preferred")
+        liar = "e" * 64
+        (captures / liar).write_bytes(body)
+        check(worker.resolve_sample(liar) is None, "a file merely named after a hash is not trusted")
+        (worker.SAMPLES_DIR / liar).write_bytes(b"staged")
+        check(worker.resolve_sample(liar) == worker.SAMPLES_DIR / liar, "a staged sample in SAMPLES_DIR wins")
+
+
 def main():
     test_drain_refuses_to_submit_when_isolation_fails()
     test_missing_gate_is_a_problem_not_a_pass()
@@ -257,6 +282,7 @@ def main():
     test_drain_empty_queue_still_writes_status()
     test_drain_sweeps_stale_running_claims()
     test_unexpected_exception_records_failure_and_continues()
+    test_resolve_sample_from_capture_roots_verifies_content()
     if fails:
         print(f"\n{len(fails)} FAILURE(S):")
         for f in fails:
