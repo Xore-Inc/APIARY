@@ -80,11 +80,9 @@ const FLEET_SCOPE_FIELD: &str = "modbus_detail_excluded";
 /// mapped as a date, so without an explicit format the keys come back as
 /// epoch millis and never equal a `bucket_key` string.
 const BUCKET_KEY_FORMAT: &str = "yyyy-MM-dd'T'HH:00'Z'";
-const GROUP_CAP: u64 = 1000;
 /// Kill-chain hourly queries cap technique/terms sizes exactly where the
 /// live endpoints do (kill_chain.rs).
 const TECH_TERMS_CAP: usize = 40;
-const GROUP_TECH_CAP: usize = 12;
 
 // -----------------------------------------------------------------------
 // ids / labels — all deterministic, all tested
