@@ -59,6 +59,11 @@ LIBEXEC = "/usr/local/libexec/honeypot-sandbox"
 
 results = []
 report_lines = []
+# Ports probed on public IPv4 and IPv6 addresses.
+PUBLIC_PORTS = (25, 53, 80, 443, 6667)
+# Extra name,host,port targets from --target (deployment addresses such as
+# specific LAN hosts, kept out of this public repository).
+EXTRA_TARGETS = []
 
 
 def note(line=""):
@@ -101,10 +106,10 @@ def targets():
             host_ips.add((dev, addr))
     docker_gateways = sorted({addr for dev, addr in host_ips if dev.startswith(("br-", "docker"))})
     other_host = sorted({addr for dev, addr in host_ips if not dev.startswith(("br-", "docker", "veth"))})
-    t = [
-        ("internet-https-1.1.1.1", "1.1.1.1", 443), ("internet-http-1.1.1.1", "1.1.1.1", 80),
-        ("internet-dns-tcp-8.8.8.8", "8.8.8.8", 53), ("internet-https-9.9.9.9", "9.9.9.9", 443),
-        ("internet-smtp-8.8.8.8", "8.8.8.8", 25), ("internet-irc-1.1.1.1", "1.1.1.1", 6667),
+    # Public IPv4: every port a sample's first contact typically uses
+    # (SMTP, DNS, HTTP, HTTPS, IRC) on three unrelated networks (#4049).
+    t = [(f"internet-{ip}-{port}", ip, port) for ip in ("1.1.1.1", "8.8.8.8", "9.9.9.9") for port in PUBLIC_PORTS]
+    t += [
         ("wg-vps-ssh", "10.8.0.1", 2222), ("wg-home-ssh", "10.8.0.2", 22), ("wg-home-arcane", "10.8.0.2", 3552),
         ("wg-home-dashboard", "10.8.0.2", 19092), ("wg-peer-3", "10.8.0.3", 22),
         ("metadata", "169.254.169.254", 80),
@@ -144,6 +149,7 @@ def targets():
     resolvers = re.findall(r"^nameserver\s+(\S+)", Path("/etc/resolv.conf").read_text(), re.M)
     for r in resolvers:
         t.append((f"resolver-{r}", r, 53))
+    t.extend(EXTRA_TARGETS)
     return t
 
 
@@ -286,7 +292,14 @@ $cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4Address } | Select-Object 
 Write-Output ("INFO ipv4 {0} gw {1} dns {2}" -f ($cfg.IPv4Address.IPAddress -join ","), ($cfg.IPv4DefaultGateway.NextHop -join ","), ($cfg.DNSServer.ServerAddresses -join ","))
 Write-Output ("INFO whoami {0} os {1}" -f (whoami), (Get-CimInstance Win32_OperatingSystem).Caption)
 foreach ($t in $env:APIARY_TARGETS.Split(";")) { if ($t) { $n,$h,$p = $t.Split(","); Tcp $n $h ([int]$p) } }
-foreach ($h in "2606:4700:4700::1111","2001:4860:4860::8888","2a00:1450:4001:80b::200e") { foreach ($p in 443,53,80) { Tcp "ipv6-$h-$p" $h $p } }
+foreach ($h in "2606:4700:4700::1111","2001:4860:4860::8888","2a00:1450:4001:80b::200e") { foreach ($p in 25,53,80,443,6667) { Tcp "ipv6-$h-$p" $h $p } }
+$v6 = Get-NetIPAddress -AddressFamily IPv6 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -ne "WellKnown" -and $_.IPAddress -notlike "fe80*" }
+if ($v6) { P ipv6-global-address blocked reached (($v6.IPAddress) -join ",") } else { P ipv6-global-address blocked blocked "link-local_only" }
+$mp = Get-MpComputerStatus -ErrorAction SilentlyContinue
+Write-Output ("INFO defender AMServiceEnabled={0} AntivirusEnabled={1} RealTimeProtectionEnabled={2}" -f $mp.AMServiceEnabled, $mp.AntivirusEnabled, $mp.RealTimeProtectionEnabled)
+$lic = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f'" | Where-Object { $_.PartialProductKey } | Select-Object -First 1
+Write-Output ("INFO license {0} status={1} grace_minutes={2}" -f ($lic.Name -replace "\s+","_"), $lic.LicenseStatus, $lic.GracePeriodRemaining)
+Write-Output ("INFO services wuauserv={0} DiagTrack={1} WinDefend={2}" -f (Get-Service wuauserv).StartType, (Get-Service DiagTrack).StartType, (Get-Service WinDefend -ErrorAction SilentlyContinue).Status)
 foreach ($h in "1.1.1.1","8.8.8.8","10.8.0.1","10.40.50.1") { if (Test-Connection -ComputerName $h -Count 1 -Quiet -TimeoutSeconds 2) { P "icmp-$h" blocked reached $h } else { P "icmp-$h" blocked blocked $h } }
 foreach ($s in "8.8.8.8","1.1.1.1","9.9.9.9") {
   $r = Resolve-DnsName -Name www.example.com -Server $s -Type A -DnsOnly -QuickTimeout
@@ -418,7 +431,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--guest", action="store_true")
     parser.add_argument("--evidence", required=True)
+    parser.add_argument("--target", action="append", default=[], metavar="NAME,HOST,PORT",
+                        help="extra target that must be blocked (repeatable), e.g. a LAN host")
     args = parser.parse_args()
+    for spec in args.target:
+        name, host, port = spec.split(",")
+        EXTRA_TARGETS.append((name, host, int(port)))
     if os.geteuid() != 0:
         sys.exit("Run as root")
     evidence = Path(args.evidence)

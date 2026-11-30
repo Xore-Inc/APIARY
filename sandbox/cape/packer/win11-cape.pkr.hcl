@@ -36,20 +36,33 @@
 #     secboot pair win11-analysis.pkr.hcl's requirements list also names,
 #     see the comment above the efi_firmware_* lines in the source block
 #
-# Usage:
-#   packer init win11-cape.pkr.hcl
-#   packer validate win11-cape.pkr.hcl
-#   packer build -var iso_checksum=sha256:<hex> win11-cape.pkr.hcl
-# Output: $output_dir/win11-cape.qcow2 (~25-35 GB, 3-5 h)
+# Usage: run build-with-retry.sh, not `packer build` directly (same
+# WinRM-transport-error retry reasoning win11-analysis.pkr.hcl's own header
+# gives, #194). The full procedure (ISO download and hash, the offline
+# staging directory, the guest password file, PXE staging, activation,
+# offline Defender pass, installing the result as the golden image) is
+# docs/sandbox/cape/golden-image-rebuild.md.
+# Output: $output_dir/win11-cape.qcow2 (~20-30 GB, ~1-2 h)
 #
-# Prefer build-with-retry.sh <checksum> [max_attempts] over calling `packer
-# build` directly -- same WinRM-transport-error retry reasoning
-# win11-analysis.pkr.hcl's own header gives (#194).
+# The build VM has no internet (#4049): both QEMU user-mode networks run
+# with restrict=on, so the guest reaches only QEMU's built-in DHCP/TFTP (the
+# PXE chain) and the WinRM host forward. Everything the guest installs is
+# downloaded and checked on the host first and uploaded from var.offline_dir.
+# The one exception is Windows activation, which the evaluation needs to
+# start its 90-day period (an evaluation installed offline stays
+# unactivated, "not genuine", and shuts down every hour): when
+# activation_proxy is set, one guestfwd address leads to a host-side
+# allow-list proxy (activation-proxy.py) that only lets the Microsoft
+# licensing hosts through, for the activation step only.
 #
-# The ISO is not fetched here. This host already has
-# /var/dockge/sandbox/isos/Win11_Eval_x64.iso (the same Microsoft Windows
-# 11 Enterprise evaluation build win11-analysis.qcow2 and win11-ghosts.qcow2
-# were both built from) -- no separate licensed ISO needed for this build.
+# The guest password is never in this repository: winrm_pass has no
+# default, build-with-retry.sh reads it from a root-only file into
+# PKR_VAR_winrm_pass, and autounattend.xml is rendered with templatefile()
+# into the build's own CD (cd_content), not written next to this file.
+#
+# The ISO is not fetched here: a Microsoft Windows 11 Enterprise evaluation
+# ISO from the Evaluation Center, downloaded and hashed on the host first
+# (see the runbook). No licensed ISO is needed.
 
 packer {
   required_plugins {
@@ -61,32 +74,53 @@ packer {
 }
 
 variable "iso_path" {
-  description = "Path to the Windows 11 installation ISO"
-  default     = "/var/dockge/sandbox/isos/Win11_Eval_x64.iso"
+  description = "Path to the Windows 11 Enterprise evaluation ISO"
+  default     = "/var/dockge/sandbox/isos/Win11_26H2_Enterprise_Eval_x64_en-US.iso"
 }
 
 variable "iso_checksum" {
   description = <<-EOT
-    Checksum of the Windows 11 evaluation ISO, as "sha256:<hex>".
-    Same ISO win11-analysis.pkr.hcl already builds from -- reuse its
-    known-good checksum (see build-with-retry.sh invocations in this
-    repo's history) rather than re-deriving one, unless the ISO file has
-    changed since.
+    Checksum of the Windows 11 evaluation ISO, as "sha256:<hex>": the
+    hash recorded when the ISO was downloaded (the runbook's ISO step).
   EOT
   default     = "none"
 }
 
 variable "output_dir" {
-  # NOT /var/dockge/sandbox/golden-images directly, unlike
-  # win11-analysis.pkr.hcl's own default. Confirmed live: Packer's qemu
-  # builder refuses to run at all when output_directory already exists
-  # ("It must not exist"), and that directory already holds
-  # win11-analysis.qcow2/win11-ghosts.qcow2 from prior builds -- an
-  # isolated, guaranteed-fresh staging directory is what actually lets
-  # this build run without touching either of those. build-with-retry.sh
-  # moves the finished win11-cape.qcow2 into the shared directory and
-  # removes this one after a successful build, not before.
-  default = "/var/dockge/sandbox/golden-images/.building-win11-cape"
+  # NOT /var/dockge/sandbox/golden-images: that directory is a read-only
+  # mount (#4047), and Packer's qemu builder refuses to run when
+  # output_directory already exists ("It must not exist"). The build lands
+  # in a fresh directory under the root-only build area; install-host.sh
+  # --golden-only --golden-from installs it as the golden image afterwards.
+  default = "/var/lib/apiary-cape-build/out"
+}
+
+variable "offline_dir" {
+  # Host-side cache uploaded to C:/Windows/Temp/apiary-offline: the 32-bit
+  # Python installer and the Pillow wheel, each checked on the host
+  # (signature or index hash) before the build. See the runbook.
+  default = "/var/lib/apiary-cape-build/offline"
+}
+
+variable "activation_proxy" {
+  # "" skips activation. Otherwise the guest-side address:port of the
+  # guestfwd to activation-proxy.py (build-with-retry.sh sets it).
+  default = ""
+}
+
+variable "qemu_binary" {
+  # EL ships QEMU as /usr/libexec/qemu-kvm.
+  default = "qemu-system-x86_64"
+}
+
+variable "efi_firmware_code" {
+  # Non-secboot OVMF, see the comment in the source block. EL path:
+  # /usr/share/edk2/ovmf/OVMF_CODE.fd (+ OVMF_VARS.fd).
+  default = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+}
+
+variable "efi_firmware_vars" {
+  default = "/usr/share/OVMF/OVMF_VARS_4M.fd"
 }
 
 variable "vm_name" {
@@ -115,7 +149,10 @@ variable "winrm_user" {
 }
 
 variable "winrm_pass" {
-  default = "malware123!"
+  # No default on purpose: the sandbox-only guest password comes from a
+  # root-only file via PKR_VAR_winrm_pass (build-with-retry.sh).
+  type      = string
+  sensitive = true
 }
 
 # PXE staging directory. Reused IN PLACE from win11-analysis.pkr.hcl's own
@@ -129,7 +166,10 @@ variable "winrm_pass" {
 # copy -- don't edit the shared one out from under win11-analysis's own
 # builds.
 variable "pxe_dir" {
-  default = "/var/dockge/stacks/apiary/sandbox/windows/packer/pxe"
+  # A copy of sandbox/windows/packer/pxe prepared for THIS ISO (the paragraph
+  # above: a different ISO means a separate copy). The runbook builds it
+  # under the root-only build area with prepare-pxe.sh --no-secureboot.
+  default = "/var/lib/apiary-cape-build/pxe"
 }
 
 source "qemu" "win11cape" {
@@ -160,13 +200,19 @@ source "qemu" "win11cape" {
   # Revisit secure boot only once that reset is root-caused; the pair to
   # move to then is OVMF_CODE_4M.secboot.fd + OVMF_VARS_4M.ms.fd.
   efi_boot          = true
-  efi_firmware_code = "/usr/share/OVMF/OVMF_CODE_4M.fd"
-  efi_firmware_vars = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+  efi_firmware_code = var.efi_firmware_code
+  efi_firmware_vars = var.efi_firmware_vars
 
   vtpm            = true
   tpm_device_type = "tpm-tis"
 
-  cd_files = ["autounattend.xml"]
+  qemu_binary = var.qemu_binary
+
+  # Rendered in memory: the committed autounattend.xml carries only the
+  # analyst_password placeholder.
+  cd_content = {
+    "autounattend.xml" = templatefile("${path.root}/autounattend.xml", { analyst_password = var.winrm_pass })
+  }
   cd_label = "cidata"
 
   communicator   = "winrm"
@@ -197,9 +243,13 @@ source "qemu" "win11cape" {
   qemuargs = [
     ["-qmp", "unix:/tmp/win11-cape-qmp.sock,server,nowait"],
     ["-device", "e1000e,netdev=pxenet0,bootindex=1,id=pxenet0dev"],
-    ["-netdev", "user,id=pxenet0,net=10.0.4.0/24,dhcpstart=10.0.4.15,tftp=${var.pxe_dir},bootfile=ipxe.efi"],
+    # restrict=on (#4049): no route out of either network. QEMU still serves
+    # its own DHCP and TFTP inside them, and the WinRM hostfwd and the
+    # optional activation guestfwd are explicit forwards restrict leaves on.
+    # The WinRM forward listens on the host loopback only.
+    ["-netdev", "user,id=pxenet0,net=10.0.4.0/24,dhcpstart=10.0.4.15,restrict=on,tftp=${var.pxe_dir},bootfile=ipxe.efi"],
     ["-device", "e1000e,netdev=user.0"],
-    ["-netdev", "user,id=user.0,net=10.0.5.0/24,dhcpstart=10.0.5.15,hostfwd=tcp::{{ .SSHHostPort }}-:5985"],
+    ["-netdev", var.activation_proxy == "" ? "user,id=user.0,net=10.0.5.0/24,dhcpstart=10.0.5.15,restrict=on,hostfwd=tcp:127.0.0.1:{{ .SSHHostPort }}-:5985" : "user,id=user.0,net=10.0.5.0/24,dhcpstart=10.0.5.15,restrict=on,hostfwd=tcp:127.0.0.1:{{ .SSHHostPort }}-:5985,guestfwd=tcp:${var.activation_proxy}-cmd:ncat 127.0.0.1 3128"],
   ]
 }
 
@@ -214,6 +264,13 @@ build {
   provisioner "file" {
     source      = "agent/agent.py"
     destination = "C:/Windows/Temp/agent.py"
+  }
+
+  # Offline cache (#4049): the guest has no internet, so the installers
+  # 02-cape-agent.ps1 needs come from the host.
+  provisioner "file" {
+    source      = "${var.offline_dir}/"
+    destination = "C:/Windows/Temp/apiary-offline"
   }
 
   # Step 1: hardening + Chocolatey (copied from sandbox/windows, see its
@@ -236,7 +293,21 @@ build {
     script            = "scripts/02-cape-agent.ps1"
     elevated_user     = var.winrm_user
     elevated_password = var.winrm_pass
-    timeout           = "30m"
+    # Only for the permanent Winlogon autologon at the end of the script.
+    environment_vars = ["APIARY_ANALYST_PASSWORD=${var.winrm_pass}"]
+    timeout          = "30m"
+  }
+
+  # Step 3b: activate the evaluation (starts its 90-day period) through the
+  # host's allow-list proxy, then remove the proxy setting again. Skipped
+  # when activation_proxy is "". The outcome and the expiry go into
+  # C:\golden_image_provenance.txt and the build log.
+  provisioner "powershell" {
+    script            = "scripts/03-activate-eval.ps1"
+    elevated_user     = var.winrm_user
+    elevated_password = var.winrm_pass
+    environment_vars  = ["APIARY_ACTIVATION_PROXY=${var.activation_proxy}"]
+    timeout           = "15m"
   }
 
   # Step 4: final cleanup -- same structure win11-analysis.pkr.hcl's own
@@ -248,12 +319,10 @@ build {
   provisioner "powershell" {
     inline = [
       "Set-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters' -Name EnablePrefetcher -Value 3 -Type DWord -Force -ErrorAction SilentlyContinue",
-      # virbr-cape's own gateway (10.40.50.1) -- harmless under the default
-      # 'drop' route (#316) since nothing resolves anyway, and correct in
-      # advance if a future CAPE-dedicated INetSim instance lands on this
-      # same address -- per network.xml's own header block (the inetsim
-      # paragraph there leaves such an instance as follow-up work).
-      "$adapter = Get-NetAdapter | Where-Object {$_.Status -eq 'Up'} | Select-Object -First 1; Set-DnsClientServerAddress -InterfaceAlias $adapter.Name -ServerAddresses '10.40.50.1'",
+      # DNS back to DHCP (#4049): on virbr-cape the lease from sbx-cape-dhcp
+      # names INetSim (10.40.50.2) as the resolver, and the host answers no
+      # DNS at all. The old static 10.40.50.1 pin predates that.
+      "Get-NetAdapter | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }",
       "Get-EventLog -List | ForEach-Object { Clear-EventLog -LogName $_.Log -ErrorAction SilentlyContinue }",
       "wevtutil cl Microsoft-Windows-Sysmon/Operational 2>$null; $global:LASTEXITCODE = 0",
       "wevtutil cl Microsoft-Windows-PowerShell/Operational 2>$null; $global:LASTEXITCODE = 0",

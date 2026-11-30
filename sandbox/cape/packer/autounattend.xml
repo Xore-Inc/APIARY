@@ -95,19 +95,18 @@
 
       <ImageInstall>
         <OSImage>
-          <!-- The retail/ESD media carries seven editions and no ei.cfg, so
-               setup shows an edition picker unless one is named here. In an
-               unattended headless build nothing answers it and Packer waits
-               out winrm_timeout with no diagnostic. Pro is the analysis
-               baseline: the N editions omit the Media Feature Pack that some
-               samples and tooling expect, and Home has no Group Policy for
-               the hardening pass. Run wiminfo against sources/install.esd if
-               the media is ever replaced — this string must match a Name
-               exactly. -->
+          <!-- The build media is the Windows 11 Enterprise evaluation ISO
+               (docs/sandbox/cape/golden-image-rebuild.md). Its install.wim
+               carries a single image, "Windows 11 Enterprise Evaluation"; the
+               name must match exactly or Setup stops at an edition picker
+               that nothing answers in a headless build (Packer then waits out
+               winrm_timeout with no diagnostic). When the media is replaced,
+               read the image name off sources/install.wim first (the runbook
+               has a one-liner) and change it here if it differs. -->
           <InstallFrom>
             <MetaData wcm:action="add">
               <Key>/IMAGE/NAME</Key>
-              <Value>Windows 11 Pro</Value>
+              <Value>Windows 11 Enterprise Evaluation</Value>
             </MetaData>
           </InstallFrom>
           <InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo>
@@ -117,11 +116,13 @@
 
       <UserData>
         <!-- Empty ProductKey suppresses the "enter a product key" prompt,
-             which is the other place an unattended install stops. The guest
-             stays unactivated on purpose: it never reaches the internet, and
-             it is reverted to the golden snapshot after every detonation, so
-             activation would buy nothing. Unactivated Windows runs
-             indefinitely with only cosmetic personalisation limits. -->
+             which is the other place an unattended install stops. The
+             evaluation edition needs no key and runs for 90 days from
+             installation; after that Windows shuts down every hour, so the
+             image is rebuilt from a fresh evaluation ISO before it expires
+             (expiry date and renewal steps in
+             docs/sandbox/cape/golden-image-rebuild.md). The guest never
+             reaches the internet and is reverted after every detonation. -->
         <ProductKey>
           <Key></Key>
           <WillShowUI>Never</WillShowUI>
@@ -295,7 +296,7 @@
       <UserAccounts>
         <LocalAccounts>
           <LocalAccount wcm:action="add">
-            <Password><Value>malware123!</Value><PlainText>true</PlainText></Password>
+            <Password><Value>${analyst_password}</Value><PlainText>true</PlainText></Password>
             <Description>Analysis account</Description>
             <DisplayName>analyst</DisplayName>
             <Group>Administrators</Group>
@@ -304,8 +305,17 @@
         </LocalAccounts>
       </UserAccounts>
 
+      <!-- The password values are a placeholder (analyst_password): win11-cape.pkr.hcl renders
+           this file with templatefile() at build time, filling in the
+           sandbox-only guest password that build-with-retry.sh reads from a
+           root-only file (never committed). This AutoLogon only covers the
+           build's own first logon: Windows clears DefaultPassword once
+           AutoLogonCount runs out, which is how the 2026-08 image ended up
+           at a password prompt with the at-logon CAPE agent never started
+           (#4049). 02-cape-agent.ps1 writes the permanent Winlogon
+           autologon at the end of the build. -->
       <AutoLogon>
-        <Password><Value>malware123!</Value><PlainText>true</PlainText></Password>
+        <Password><Value>${analyst_password}</Value><PlainText>true</PlainText></Password>
         <Enabled>true</Enabled>
         <Username>analyst</Username>
       </AutoLogon>

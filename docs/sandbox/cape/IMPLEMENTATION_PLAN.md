@@ -39,15 +39,18 @@ before any sample: `sudo python3 -I sandbox/cape/verify-cape-isolation.py --gues
 | Config | Only overrides, as `conf/<name>.conf.d/50-apiary.conf` (`capev2-overrides/conf/`): machinery `capekvm`, result server `10.40.50.1:2042`, sniffer on `virbr-cape`, `route = none` (no rooter routing, no Tor/VPN/SOCKS), MongoDB `127.0.0.1:27018`, and no third-party or real-DNS lookups while processing (`virustotal`, `resolve_dns`, `reverse_dns`, `country_lookup` off). |
 | Units | `capev2-overrides/systemd/`: upstream's uv units; `cape.service` requires `honeypot-sandbox-isolation.service`; web on loopback; rooter capability-bounded, calling the venv interpreter directly. |
 | Machinery | `capekvm.py`: runs the virbr-cape isolation gate (`sudo -n bridge-isolation.sh verify cape`, a two-command sudoers rule) before every boot and refuses on any FAIL; makes a fresh overlay before every boot and again right after every stop, so no infected disk is left at rest. |
-| Golden image | `/var/dockge/sandbox/golden-images/win11-cape.qcow2`, root-owned 0444, `virt_content_t`, on a read-only bind mount. Restored from the 2026-09-03 sandbox backup (sha256 `b8c670ba…`, built 2026-08-07). |
+| Golden image | `/var/dockge/sandbox/golden-images/win11-cape.qcow2`, root-owned 0444, `virt_content_t`, on a read-only bind mount, with `.sha256` and `.eval` (evaluation expiry, read by the readiness probe). Rebuilt 2026-11-30 with Packer from the Windows 11 Enterprise 26H2 evaluation, offline build VM, permanent autologon for `analyst` (#4049): [golden-image-rebuild.md](golden-image-rebuild.md). The 2026-08-07 image (sha256 `b8c670ba…`) is the rollback copy in `/var/dockge/sandbox/rollback/`. |
 | Network | `virbr-cape`: DROP zone, no DHCP or DNS on the host; DHCP from `sbx-cape-dhcp` (10.40.50.3, `cape-dhcp.pl`) and INetSim `10.40.50.2` as router and resolver, both on an internal macvlan (`cape-inetsim.compose.yml`, `honeypot-cape-inetsim.service`); host table `cape-isolation.nft` accepts only the result server (docs/sandbox/README.md, "The Windows detonation bridges"). |
 | Domain | `win11-cape-kvm.xml` with EL10 firmware paths and the `honeypot-sandbox-strict` nwfilter on the NIC. |
 | Spool | `/var/lib/honeypot-cape/requests/pending` (backend writes as uid 65534) and `/results`; `honeypot-cape-worker.path` runs `cape-worker.py`, which also runs the gate before submitting anything. The dashboard project's compose mounts both and reads `CAPE_REQUEST_DIR`/`CAPE_RESULTS_DIR` (set them to `/cape-requests` and `/cape-results` in its `.env`). |
 | Pcap | CAPE's sniffer uses a private tcpdump copy (`/usr/local/libexec/honeypot-cape/tcpdump`, root:pcap 0750, `cap_net_raw,cap_net_admin`), not a setcap on the system tcpdump. |
 
-The Windows 11 Enterprise evaluation the image was built from was activated
-on 2026-08-07; its 90-day evaluation period has passed. See #4049 for what
-that means for runs.
+**Evaluation expiry: 2027-02-28 (UTC); rebuild by 2027-02-14.** The image runs the Windows 11
+Enterprise evaluation, 90 days from its activation at the end of the build.
+Rebuild it before then with [golden-image-rebuild.md](golden-image-rebuild.md);
+the readiness probe warns from 14 days before and takes the cape route out
+of service once the date has passed. (The 2026-08-07 image's evaluation had
+expired, and it no longer logged on by itself; both are why it was rebuilt.)
 
 ---
 
@@ -419,12 +422,11 @@ recreating the overlay completely from scratch, the same way `capekvm`
   way: a custom machinery module, `sandbox/cape/capev2-overrides/modules/
   machinery/capekvm.py` (`CapeKVM`), whose `start()` destroys the overlay
   disk and recreates a fresh thin qcow2 clone from the golden image
-  before every single boot instead of ever touching a snapshot. This also
-  means the golden image's own single-use `unattend.xml` `AutoLogon`
-  fires correctly on *every* analysis, not just the first: each new
-  overlay's first boot is that overlay's actual first boot, reading the
-  same pristine, never-logged-in-from-its-own-perspective base state off
-  the read-only golden image every time. Config lives alongside it in
+  before every single boot instead of ever touching a snapshot. (2026-11-30 correction, #4049: this does
+  *not* replay `unattend.xml`'s `AutoLogon`, which Windows counts down
+  and clears during the build's own logons; the 2026-08 image ended up at
+  the password prompt for that reason. The rebuilt image carries a
+  permanent Winlogon autologon written by `02-cape-agent.ps1`.) Config lives alongside it in
   `conf/capekvm.conf` (own `golden_image`/`vm_disk` keys read directly by
   the module, not part of stock `kvm.py`'s machine schema). Considered
   and rejected: setting `migratable='on'` instead, which would let the

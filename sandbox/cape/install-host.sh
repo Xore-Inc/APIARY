@@ -10,9 +10,18 @@
 # installed by sandbox/install-worker.sh) must verify before anything here can
 # boot the guest, and capekvm.py re-runs that gate before every boot.
 #
-# Usage: sudo sandbox/cape/install-host.sh [--golden-from PATH]
-#   --golden-from  a verified win11-cape.qcow2 to install as the golden image
-#                  (with PATH.sha256 next to it); omitted when one is in place.
+# Usage: sudo sandbox/cape/install-host.sh [--golden-from PATH [--eval-expires DATE]] [--golden-only]
+#   --golden-from   a verified win11-cape.qcow2 to install as the golden image
+#                   (with PATH.sha256 next to it); omitted when one is in place.
+#                   The image it replaces is kept as a rollback copy under
+#                   /var/dockge/sandbox/rollback (root, 0444, with .sha256).
+#   --eval-expires  the image's Windows evaluation expiry (UTC, e.g.
+#                   2027-02-28T01:50Z), written to win11-cape.qcow2.eval for
+#                   the readiness probe (#4049).
+#   --golden-only   only swap the golden image (and recreate the overlay);
+#                   everything else, including starting the spool worker, is
+#                   left as it is. The rebuild runbook uses this
+#                   (docs/sandbox/cape/golden-image-rebuild.md).
 #
 # Pins (bump deliberately):
 #   CAPE_COMMIT  CAPEv2 commit (upstream master, 2026-11-28)
@@ -32,18 +41,27 @@ golden_dir=/var/dockge/sandbox/golden-images
 vms_dir=/var/dockge/sandbox/vms
 golden=$golden_dir/win11-cape.qcow2
 libexec=/usr/local/libexec/honeypot-cape
+rollback_dir=/var/dockge/sandbox/rollback
 golden_from=
+eval_expires=
+golden_only=0
 while (($#)); do
   case $1 in
     --golden-from) golden_from=${2:?}; shift ;;
-    *) echo "Usage: $0 [--golden-from PATH]" >&2; exit 2 ;;
+    --eval-expires) eval_expires=${2:?}; shift ;;
+    --golden-only) golden_only=1 ;;
+    *) echo "Usage: $0 [--golden-from PATH [--eval-expires DATE]] [--golden-only]" >&2; exit 2 ;;
   esac
   shift
 done
+[[ -z $eval_expires || $eval_expires =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z$ ]] ||
+  { echo "--eval-expires wants YYYY-MM-DDTHH:MMZ" >&2; exit 2; }
+((golden_only == 0)) || [[ -n $golden_from ]] || { echo "--golden-only needs --golden-from" >&2; exit 2; }
 
 gate=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh
 [[ -x $gate ]] || { echo "Run sandbox/install-worker.sh first: it installs the bridge isolation CAPE requires" >&2; exit 1; }
 
+if ((golden_only == 0)); then
 echo "== packages"
 dnf -q -y install git tcpdump swtpm python3-devel libvirt-devel libxml2-devel libxslt-devel \
   openssl-devel libffi-devel zlib-devel libjpeg-turbo-devel ssdeep-devel p7zip unzip wireshark-cli >/dev/null
@@ -125,6 +143,8 @@ if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
 fi
 docker compose -p cape -f "$libexec/mongo.compose.yml" up -d
 
+fi # golden_only skips the stack above
+
 echo "== golden image (read-only) and overlay directory"
 install -d -m 0755 -o root -g root /var/dockge/sandbox "$golden_dir"
 install -d -m 0770 -o cape -g qemu "$vms_dir"
@@ -135,22 +155,49 @@ mount_unit=$(systemd-escape -p --suffix=mount "$golden_dir")
 if [[ -n $golden_from ]]; then
   [[ -r $golden_from && -r $golden_from.sha256 ]] || { echo "need $golden_from and $golden_from.sha256" >&2; exit 1; }
   want=$(awk '{print $1}' "$golden_from.sha256")
+  [[ $(virsh domstate win11-cape 2>/dev/null) != running ]] || { echo "win11-cape is running; not swapping its golden image" >&2; exit 1; }
   systemctl stop "$mount_unit" 2>/dev/null || true
   cp --sparse=always "$golden_from" "$golden.new"
   [[ $(sha256sum "$golden.new" | awk '{print $1}') == "$want" ]] || { rm -f "$golden.new"; echo "golden image checksum mismatch" >&2; exit 1; }
+  if [[ -f $golden ]]; then
+    old=$(sha256sum "$golden" | awk '{print $1}')
+    if [[ $old != "$want" ]]; then
+      install -d -m 0755 -o root -g root "$rollback_dir"
+      keep="$rollback_dir/win11-cape.$(date -u +%Y%m%dT%H%M%SZ).${old:0:12}.qcow2"
+      mv "$golden" "$keep"
+      [[ -f $golden.eval ]] && mv "$golden.eval" "$keep.eval"
+      printf '%s  %s\n' "$old" "$(basename "$keep")" >"$keep.sha256"
+      chown root:root "$keep"*
+      chmod 0444 "$keep"*
+      echo "previous golden image kept as $keep"
+    fi
+  fi
   mv -f "$golden.new" "$golden"
   printf '%s  %s\n' "$want" "$(basename "$golden")" >"$golden.sha256"
+  rm -f "$golden.eval"
+fi
+if [[ -n $eval_expires ]]; then
+  systemctl stop "$mount_unit" 2>/dev/null || true
+  printf 'expires_utc=%s\n' "$eval_expires" >"$golden.eval"
 fi
 [[ -f $golden ]] || { echo "no golden image at $golden (pass --golden-from)" >&2; exit 1; }
 systemctl stop "$mount_unit" 2>/dev/null || true
-chown root:root "$golden" "$golden.sha256" 2>/dev/null || true
-chmod 0444 "$golden" "$golden.sha256" 2>/dev/null || true
+chown root:root "$golden" "$golden.sha256" "$golden.eval" 2>/dev/null || true
+chmod 0444 "$golden" "$golden.sha256" "$golden.eval" 2>/dev/null || true
 restorecon -RF /var/dockge/sandbox
 sed "s|/var/lib/honeypot-sandbox/base|$golden_dir|g; s|Linux sandbox base image|CAPE golden image|; s|honeypot-sandbox-worker.service honeypot-sandbox-worker.path|cape.service|; s|RequiresMountsFor=.*|RequiresMountsFor=/var/dockge/sandbox|" \
   "$sandbox_dir/honeypot-sandbox-base.mount" >"/etc/systemd/system/$mount_unit"
 systemctl daemon-reload
 systemctl enable --now "$mount_unit" >/dev/null
 [[ ,$(findmnt -n -o OPTIONS --mountpoint "$golden_dir"), == *,ro,* ]] || { echo "$golden_dir is not read-only" >&2; exit 1; }
+
+if ((golden_only)); then
+  [[ $(virsh domstate win11-cape 2>/dev/null) != running ]] || { echo "win11-cape is running; overlay left alone" >&2; exit 1; }
+  rm -f -- "$vms_dir/win11-cape.qcow2"
+  runuser -u cape -- qemu-img create -q -f qcow2 -F qcow2 -b "$golden" "$vms_dir/win11-cape.qcow2"
+  echo "golden image $(cut -c1-16 "$golden.sha256")... installed read-only; overlay recreated"
+  exit 0
+fi
 
 echo "== win11-cape domain"
 # The repo XML has no UUID; libvirt refuses to redefine an existing domain
