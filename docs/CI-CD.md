@@ -1826,8 +1826,11 @@ exactly the limit it is being installed to fix.
 
 ## VPS deployment
 
-Create a protected `production-vps` environment with a required reviewer and
-these environment secrets:
+Create a protected `production-vps` environment with a required reviewer, a
+deployment branch policy that allows only `main` (Settings, Environments,
+Deployment branches: "Selected branches", add `main`; the API equivalent is
+`deployment_branch_policy` with `custom_branch_policies: true` plus a `main`
+branch policy), and these environment secrets:
 
 | Secret | Purpose |
 |---|---|
@@ -2015,7 +2018,9 @@ is #2027's own argument for doing the VPS half before it grows again.
 ## Diagnostics
 
 `diagnostics.yml` is the read-only counterpart to `deploy.yml`. It runs on
-`workflow_dispatch` and every six hours on a schedule; only a scheduled run
+`workflow_dispatch` and every six hours on a schedule. Both jobs are guarded
+to the default branch, so a manual dispatch from any other ref is skipped and
+never receives the `production-home` or `production-vps` secrets (#3990). Only a scheduled run
 turns red on a degraded finding (#2222). It mirrors the deployment topology: the home job runs
 on the `[self-hosted, linux, x64, honeypot-home]` runner, and the VPS job runs
 on a GitHub-hosted runner over the same SSH deployment key. Neither changes
