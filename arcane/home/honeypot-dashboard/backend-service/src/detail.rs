@@ -479,6 +479,69 @@ fn commit_re() -> &'static regex::Regex {
     RE.get_or_init(|| regex::Regex::new(r"^[0-9a-f]{40}$").expect("static commit pattern"))
 }
 
+/// CAPE's `CAPE.payloads` is a list of objects (name, cape_type, sha256, plus
+/// the dump's base64 `data`); the summary's contract, and the page that renders
+/// it, take one line per payload. Rendering the objects crashed the CAPE tab.
+fn cape_payload_lines(payloads: &Value) -> Vec<String> {
+    payloads
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|payload| match payload {
+            Value::String(text) => text.clone(),
+            _ => {
+                let name = payload["name"].as_str().filter(|s| !s.is_empty()).unwrap_or("payload");
+                let kind = payload["cape_type"].as_str().unwrap_or("");
+                let sha: String = payload["sha256"].as_str().unwrap_or("").chars().take(12).collect();
+                let detail: Vec<String> = [kind.to_string(), sha].into_iter().filter(|s| !s.is_empty()).collect();
+                if detail.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{name} ({})", detail.join(", "))
+                }
+            }
+        })
+        .collect()
+}
+
+/// `CAPE.configs` is a list of `{family: {key: value}}` extractions; the page
+/// takes one flat string-to-string map.
+fn cape_config_map(configs: &Value) -> Value {
+    let mut flat = serde_json::Map::new();
+    let text = |value: &Value| -> String {
+        let rendered = match value {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        rendered.chars().take(500).collect()
+    };
+    match configs {
+        Value::Object(map) => {
+            for (key, value) in map {
+                flat.insert(key.clone(), Value::String(text(value)));
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                for (family, body) in item.as_object().into_iter().flatten() {
+                    match body {
+                        Value::Object(fields) => {
+                            for (key, value) in fields {
+                                flat.insert(format!("{family}.{key}"), Value::String(text(value)));
+                            }
+                        }
+                        other => {
+                            flat.insert(family.clone(), Value::String(text(other)));
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Value::Object(flat)
+}
+
 fn summarize_cape_report(report: &Value) -> Value {
     if !report.is_object() {
         return Value::Null;
@@ -516,8 +579,8 @@ fn summarize_cape_report(report: &Value) -> Value {
         "summary_keys": summary_keys,
         "processes": processes,
         "total_calls": total_calls,
-        "payloads": report["CAPE"]["payloads"],
-        "configs": report["CAPE"]["configs"],
+        "payloads": cape_payload_lines(&report["CAPE"]["payloads"]),
+        "configs": cape_config_map(&report["CAPE"]["configs"]),
         "debug_log": report["debug"]["log"],
         "debug_errors": report["debug"]["errors"],
     })
@@ -952,7 +1015,7 @@ pub async fn ml_anomaly_disposition(
 
 #[cfg(test)]
 mod sandbox_key_tests {
-    use super::sandbox_sha_key;
+    use super::{cape_config_map, cape_payload_lines, sandbox_sha_key};
 
     #[test]
     fn a_payload_sha256_is_a_hash_key() {
@@ -965,4 +1028,23 @@ mod sandbox_key_tests {
         assert_eq!(sandbox_sha_key("linux-20261129T091556Z-12013662c71d"), None);
         assert_eq!(sandbox_sha_key("d41d8cd98f00b204e9800998ecf8427e"), None);
     }
+    #[test]
+    fn cape_summary_payloads_are_lines_and_configs_a_flat_map() {
+        use serde_json::json;
+        let lines = cape_payload_lines(&json!([
+            {"name": "3208_dump", "cape_type": "PE image", "sha256": "0123456789abcdef0123", "data": "AAAA"},
+            {"cape_type": "Unpacked"},
+            "plain",
+        ]));
+        assert_eq!(lines, vec!["3208_dump (PE image, 0123456789ab)", "payload (Unpacked)", "plain"]);
+        assert!(cape_payload_lines(&json!(null)).is_empty());
+
+        let flat = cape_config_map(&json!([{"Emotet": {"c2": ["1.2.3.4"], "key": "k"}}, {"Other": "x"}]));
+        assert_eq!(flat["Emotet.c2"], json!("[\"1.2.3.4\"]"));
+        assert_eq!(flat["Emotet.key"], json!("k"));
+        assert_eq!(flat["Other"], json!("x"));
+        assert_eq!(cape_config_map(&json!({})), json!({}));
+        assert_eq!(cape_config_map(&json!(null)), json!({}));
+    }
+
 }
