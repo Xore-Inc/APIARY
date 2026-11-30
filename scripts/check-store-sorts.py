@@ -15,7 +15,7 @@ which its documents do not carry in any spelling.
 CI cannot see Elasticsearch, so this is not a CI check -- run it against a
 real cluster after a deploy, or when adding a store:
 
-    ssh homeserver "docker exec hp-elasticsearch curl -s \\
+    ssh homeserver "docker exec \\$(docker ps -q --filter label=com.docker.swarm.service.name=elasticsearch_es --filter status=running | head -1) curl -s \\
         'http://localhost:9200/_mapping'" > mappings.json
     python scripts/check-store-sorts.py mappings.json
 

@@ -132,7 +132,9 @@ start_stacks() {
     if [[ "$name" == "honeypot-elk" ]]; then
       log "waiting for elasticsearch to report healthy"
       for _ in $(seq 1 60); do
-        [[ "$(docker inspect -f '{{.State.Health.Status}}' hp-elasticsearch 2>/dev/null)" == "healthy" ]] && break
+        # #3906: elasticsearch is the swarm service elasticsearch_es; hp-elasticsearch is a stopped rollback copy.
+        es_c=$(docker ps -q --filter label=com.docker.swarm.service.name=elasticsearch_es --filter status=running | head -1)
+        [[ -n "$es_c" && "$(docker inspect -f '{{.State.Health.Status}}' "$es_c" 2>/dev/null)" == "healthy" ]] && break
         sleep 5
       done
     fi

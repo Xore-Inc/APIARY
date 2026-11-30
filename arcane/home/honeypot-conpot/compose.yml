@@ -153,6 +153,9 @@ services:
     <<: *runtime-defaults
     build: ./conpot
     container_name: hp-conpot-s7-1200
+    # #3956: Compose rollback copy of the swarm stack sensor-*; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     # #127: waits on the marker directly instead of depends_on-ing
     # init-wait-log (same-project-only mechanism). See conpot above for why
@@ -217,6 +220,9 @@ services:
     <<: *runtime-defaults
     build: ./conpot
     container_name: hp-conpot-s7-1500
+    # #3956: Compose rollback copy of the swarm stack sensor-*; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     # #127: waits on the marker directly instead of depends_on-ing
     # init-wait-log (same-project-only mechanism). See conpot above for why
@@ -272,6 +278,9 @@ services:
     <<: *runtime-defaults
     build: ./conpot
     container_name: hp-conpot-iec104
+    # #3956: Compose rollback copy of the swarm stack sensor-*; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     # #127: waits on the marker directly instead of depends_on-ing
     # init-wait-log (same-project-only mechanism). See conpot above for why
@@ -326,6 +335,9 @@ services:
     <<: *runtime-defaults
     build: ./conpot
     container_name: hp-conpot-guardian
+    # #3956: Compose rollback copy of the swarm stack sensor-*; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     # #127: waits on the marker directly instead of depends_on-ing
     # init-wait-log (same-project-only mechanism). See conpot above for why
@@ -387,6 +399,9 @@ services:
     <<: *runtime-defaults
     build: ./conpot
     container_name: hp-conpot-kamstrup
+    # #3956: Compose rollback copy of the swarm stack sensor-*; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     # #127: waits on the marker directly instead of depends_on-ing
     # init-wait-log (same-project-only mechanism). See conpot above for why

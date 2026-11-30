@@ -37,6 +37,9 @@ services:
     <<: *runtime-defaults
     build: ./hellpot
     container_name: hp-hellpot
+    # #3956: Compose rollback copy of the swarm stack sensor-*; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     environment:
       - TZ=Europe/Berlin
