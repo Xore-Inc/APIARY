@@ -1,5 +1,8 @@
 [Unit]
 Description=Purge expired Linux sandbox job files on request
+# The path unit fires on any change to the spool; the purge itself is idempotent,
+# so the start rate limit only turns a busy spool into a failed unit.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
