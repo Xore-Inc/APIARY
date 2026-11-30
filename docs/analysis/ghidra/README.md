@@ -232,6 +232,21 @@ GPU settings arrive as `compose.override.yml`, the one extra file `docker
 compose` loads without being told to, because Dockge runs compose with no `-f`
 of its own.
 
+**The homeserver (decided 2026-11-30, #4078).** `/var/dockge/stacks/ghidra` is a
+real directory, not a symlink into an apiary checkout: `compose.yml` (a copy of
+`docker-compose.ghidra.yml` at the deployed commit), `compose.override.yml` (the
+GPU overlay), the `service/`, `statictools/` and `revdeck-proxyfix/` build
+contexts, `revdeck/ai-reverse-engineering` at the pinned commit, and a `.env`
+whose `HP_BIND` is `127.0.0.1`. It used to point at `/var/dockge/stacks/apiary/analysis/ghidra`,
+a git checkout 234 commits behind `main` with local edits to the compose file and
+the statictools Dockerfile, which made every `compose` command there run a stale,
+dirty file. Nothing in this stack is an Arcane project, so there is no GitOps
+sync to run; refresh it by re-running the installer's stack step from a clean
+export of `main` (or copy the same files by hand), and before any `up` run
+`docker compose -p ghidra up -d --dry-run` in the directory: a service shown
+as `Recreate` is a config change you are about to apply (the Arcane
+GitOps sync, by contrast, redeploys a running project, see #3891).
+
 Containers created from somewhere else keep the compose labels they were born
 with, and `up -d` leaves them alone because nothing about the service changed.
 Once, after moving an already-running stack:
