@@ -73,3 +73,5 @@ tcp 19220
 tcp 19389
 tcp 19800
 tcp 19880
+# phase 6 (#3593): dns-honeypot (swarm/stacks/sensor-dns-honeypot), remapped; the public port is udp 53 on the VPS
+udp 19053

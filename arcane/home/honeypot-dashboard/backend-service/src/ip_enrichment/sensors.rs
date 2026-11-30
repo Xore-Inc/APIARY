@@ -1252,9 +1252,28 @@ mod tests {
         // logged port (9200) maps to the homeserver port it is dialled on.
         assert_eq!(want_port("multipot", &json!({"port": 9200})), 19200);
         assert_eq!(want_port("multipot", &json!({"port": 110})), 19110);
-        // dns-honeypot maps to its own host port once its RULES change lands;
-        // until then the EXPOSURE row is 53 -> 53 and this stays the logged port.
-        assert_eq!(want_port("dns-honeypot", &json!({"port": 53})), 53);
+        assert_eq!(want_port("dns-honeypot", &json!({"port": 53})), 19053);
+        // The dial to 19053 attributes the query; a dial to the logged 53 does not.
+        let line = json!({"port": 53, "src_ip": TUNNEL_PEER_IP, "src_port": 4000, "sensor": "dns-honeypot"}).to_string();
+        let mut dialled = ViaMap::new();
+        dialled.insert(4000, vec![super::super::viamap::ViaEntry {
+            ip: "203.0.113.9".to_string(),
+            target_port: 19053,
+            ..Default::default()
+        }]);
+        let (out, resolved) = enrich_line(line.as_bytes(), &dialled, &ViaMap::new(), "dns-honeypot");
+        assert!(resolved);
+        let out: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(out["src_ip"], json!("203.0.113.9"), "the dial to 19053 attributes the query");
+        let mut stale = ViaMap::new();
+        stale.insert(4000, vec![super::super::viamap::ViaEntry {
+            ip: "203.0.113.9".to_string(),
+            target_port: 53,
+            ..Default::default()
+        }]);
+        let (out, _) = enrich_line(line.as_bytes(), &stale, &ViaMap::new(), "dns-honeypot");
+        let out: Value = serde_json::from_slice(&out).unwrap();
+        assert_ne!(out["src_ip"], json!("203.0.113.9"), "a dial to 53 is not this sensor's dial");
         // Not remapped, or port-agnostic on purpose: unchanged.
         assert_eq!(want_port("cisco-asa-honeypot", &json!({"port": 8443})), 8443);
         assert_eq!(want_port("beelzebub", &json!({"port": 2200})), 0);
