@@ -17,6 +17,9 @@ services:
     <<: *runtime-defaults
     build: ./multipot
     container_name: hp-multipot
+    # #3593: Compose rollback copy of the swarm stack sensor-multipot; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     # #128: waits on the marker directly instead of depends_on-ing
     # init-wait-log (same-project-only mechanism). Unlike most other
