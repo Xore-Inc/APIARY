@@ -31,6 +31,9 @@
 # can move into the pipeline as its own provisioner-independent stage.
 #
 # Usage: harden-defender-offline.sh [path-to-qcow2]
+#   The CAPE rebuild runs it against its fresh build output too
+#   (docs/sandbox/cape/golden-image-rebuild.md). On EL the QEMU process is
+#   qemu-kvm, not qemu-system-*; the open-image guard matches both.
 #   Defaults to the standard build output path. Refuses to touch the image
 #   if any qemu-system process currently has it open (Packer build in
 #   progress, or someone reverted a domain to it) -- libguestfs writing to
@@ -45,7 +48,7 @@ if [ ! -f "$image" ]; then
   exit 1
 fi
 
-if pgrep -af qemu-system | grep -qF -- "$image"; then
+if pgrep -af "qemu-(system|kvm)" | grep -qF -- "$image"; then
   echo "harden-defender-offline: refusing to touch $image -- a qemu-system process has it open right now (build in progress, or a domain is running against it)." >&2
   exit 1
 fi
@@ -116,7 +119,7 @@ echo "--- writing ---"
 # someone reverting a domain to this image) to have opened it in the
 # meantime. Writing against an image a live qemu process also has open is
 # exactly the corruption this script's header warns about.
-if pgrep -af qemu-system | grep -qF -- "$image"; then
+if pgrep -af "qemu-(system|kvm)" | grep -qF -- "$image"; then
   echo "harden-defender-offline: refusing to write $image -- a qemu-system process has it open now (it did not when this script started)." >&2
   exit 1
 fi

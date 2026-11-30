@@ -62,12 +62,22 @@
 #      by Secure Boot"), proving enforcement is real and not silently
 #      bypassed.
 #
-# Usage: ./prepare-pxe.sh [path-to-Win11-iso]
+# Usage: ./prepare-pxe.sh [--no-secureboot] [path-to-Win11-iso]
 # Regenerate after ever replacing the pinned ISO (autounattend.xml's
 # iso_checksum comment explains why the checksum must match exactly).
+#
+# --no-secureboot (win11-cape.pkr.hcl, #4049): that template boots
+# non-secboot OVMF, so the unsigned ipxe.efi is used as is and the signing
+# cert, sbsign and the custom OVMF vars (steps 1-3 above) are skipped. Run
+# it in a copy of this directory under the CAPE build area, never in place.
 set -euo pipefail
 
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+no_secureboot=0
+if [[ ${1:-} == --no-secureboot ]]; then
+  no_secureboot=1
+  shift
+fi
 iso="${1:-/var/dockge/sandbox/isos/Win11_Eval_x64.iso}"
 
 if [[ ! -f "$iso" ]]; then
@@ -78,7 +88,20 @@ fi
 echo "==> Extracting BCD, boot.sdi, boot.wim from $iso"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
-7z x "$iso" -o"$tmpdir" boot/bcd boot/boot.sdi sources/boot.wim -y >/dev/null
+# Current Windows ISOs carry their files only in UDF (the ISO 9660 layer is
+# a stub), and the standalone 7za has no UDF reader, so without the full 7z
+# the ISO is loop-mounted read-only instead (needs root, #4049).
+if command -v 7z >/dev/null; then
+  7z x -tudf "$iso" -o"$tmpdir" boot/bcd boot/boot.sdi sources/boot.wim -y >/dev/null
+else
+  [[ ${EUID} -eq 0 ]] || { echo "no 7z: run as root to loop-mount the ISO instead" >&2; exit 1; }
+  mkdir -p "$tmpdir/iso" "$tmpdir/boot" "$tmpdir/sources"
+  mount -o loop,ro "$iso" "$tmpdir/iso"
+  trap 'umount "$tmpdir/iso" 2>/dev/null || true; rm -rf "$tmpdir"' EXIT
+  cp "$tmpdir/iso/boot/bcd" "$tmpdir/iso/boot/boot.sdi" "$tmpdir/boot/"
+  cp "$tmpdir/iso/sources/boot.wim" "$tmpdir/sources/"
+  umount "$tmpdir/iso"
+fi
 mv "$tmpdir/boot/bcd" "$dir/BCD"
 mv "$tmpdir/boot/boot.sdi" "$dir/BOOT.SDI"
 mv "$tmpdir/sources/boot.wim" "$dir/boot.wim"
@@ -117,6 +140,13 @@ if [[ ! -f "$dir/ipxe.efi.unsigned" ]]; then
   cp "$dir/boot.ipxe" "$dir/ipxe/src/embed.ipxe"
   make -C "$dir/ipxe/src" bin-x86_64-efi/ipxe.efi EMBED=embed.ipxe -j"$(nproc)"
   cp "$dir/ipxe/src/bin-x86_64-efi/ipxe.efi" "$dir/ipxe.efi.unsigned"
+fi
+
+if (( no_secureboot )); then
+  cp "$dir/ipxe.efi.unsigned" "$dir/ipxe.efi"
+  echo "==> PXE staging ready in $dir (unsigned ipxe.efi, for non-secboot OVMF)"
+  ls -la "$dir"/{BCD,BOOT.SDI,boot.wim,wimboot,ipxe.efi}
+  exit 0
 fi
 
 if [[ ! -f "$dir/pxe-cert.pem" ]]; then

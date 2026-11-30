@@ -14,11 +14,13 @@
 # win11-sandbox, for the identical underlying reason (see that domain's
 # own win11-kvm.xml header): destroy the domain, throw away its overlay
 # disk, recreate a fresh thin qcow2 overlay from the golden image, then a
-# plain vm.create() -- no snapshot involved at any point. This also means
-# the golden image's own single-use unattend.xml AutoLogon fires fresh on
-# every single analysis: each new overlay's first boot IS that overlay's
-# first boot, reading the SAME pristine (never-logged-in-from-its-own-
-# perspective) base state off the read-only golden image every time.
+# plain vm.create() -- no snapshot involved at any point. Every analysis
+# boots the same pristine state off the read-only golden image. That does
+# NOT replay autounattend.xml's AutoLogon (it is counted down and cleared
+# during the build itself, which left the 2026-08 image at the password
+# prompt, #4049); the image carries a permanent Winlogon autologon for
+# analyst instead, written by 02-cape-agent.ps1, so the at-logon CAPE agent
+# starts on every boot.
 #
 # golden_image / vm_disk are read from this module's own conf file
 # (conf/capekvm.conf's per-machine section), not hardcoded here, so they

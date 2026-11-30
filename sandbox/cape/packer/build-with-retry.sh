@@ -16,12 +16,20 @@
 #     alongside; wrapping it here means this build doesn't depend on a
 #     human remembering to do that a second time for a second vm_name.
 #   * vm_name/output/checksum-file naming: win11-cape, not win11-analysis
-#   * builds into a staging_dir, then moves the result into shared_dir --
-#     see win11-cape.pkr.hcl's own output_dir comment: Packer's qemu
-#     builder refuses to run when output_directory already exists, and
-#     shared_dir already holds win11-analysis.qcow2/win11-ghosts.qcow2.
-#     win11-analysis.pkr.hcl never needed this because it always was the
-#     first build into an empty shared_dir.
+#   * builds into $BUILD_ROOT/out and leaves the result there with its
+#     .sha256 (#4049): the golden directory is a read-only mount now, and
+#     installing the image is a separate, checked step
+#     (install-host.sh --golden-only --golden-from ...).
+#   * reads the sandbox-only guest password from a root-only file into
+#     PKR_VAR_winrm_pass (never a command-line argument, never committed).
+#
+# Environment (defaults in brackets; the runbook,
+# docs/sandbox/cape/golden-image-rebuild.md, is the full procedure):
+#   BUILD_ROOT     [/var/lib/apiary-cape-build] root-only build area
+#   PASSWORD_FILE  [/etc/apiary/cape-guest-analyst] root:root 0600
+#   ISO_PATH       [the template's iso_path default]
+#   QEMU_BINARY    [/usr/libexec/qemu-kvm if present]
+#   OVMF_CODE / OVMF_VARS  [EL or Debian non-secboot pair, whichever exists]
 #
 # NOT pxe/unplug-pxe-on-reset.sh (tried first, 2026-08-07): its own
 # device_del approach needs QEMU hotplug support, which q35's implicit
@@ -31,23 +39,50 @@
 # + eject, neither of which needs hotplug at all). Direct instruction: use
 # the fixed-delay script, 120s.
 #
-# Usage: build-with-retry.sh <iso_checksum> [max_attempts]
+# Usage: sudo build-with-retry.sh <iso_checksum> [max_attempts]
 set -euo pipefail
 
 checksum="${1:?usage: build-with-retry.sh <iso_checksum> [max_attempts]}"
 max_attempts="${2:-3}"
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ ${EUID} -eq 0 ]] || { echo "Run as root (the password file and build area are root-only)" >&2; exit 1; }
 
-shared_dir="/var/dockge/sandbox/golden-images"
-staging_dir="$shared_dir/.building-win11-cape"
+build_root="${BUILD_ROOT:-/var/lib/apiary-cape-build}"
+password_file="${PASSWORD_FILE:-/etc/apiary/cape-guest-analyst}"
+staging_dir="$build_root/out"
 vm_name="win11-cape"
 staged_qcow2_path="$staging_dir/$vm_name.qcow2"
-qcow2_path="$shared_dir/$vm_name.qcow2"
 qmp_sock="/tmp/win11-cape-qmp.sock"
-# Shared PXE staging script -- see win11-cape.pkr.hcl's pxe_dir variable
-# comment for why this points at win11-analysis's own prepared directory
-# rather than a second copy.
-unplug_script="/var/dockge/stacks/apiary/sandbox/windows/packer/pxe/unplug-pxe-after-delay.sh"
+
+[[ -f $password_file && $(stat -c '%u %a' "$password_file") == "0 600" ]] ||
+  { echo "need $password_file, root-owned, mode 0600 (the sandbox-only guest password)" >&2; exit 1; }
+PKR_VAR_winrm_pass=$(head -n1 "$password_file")
+[[ -n $PKR_VAR_winrm_pass && $PKR_VAR_winrm_pass != *[\<\>\&\"\'\$%]* ]] ||
+  { echo "$password_file is empty or holds characters autounattend.xml cannot carry verbatim" >&2; exit 1; }
+export PKR_VAR_winrm_pass
+export PKR_VAR_output_dir="$staging_dir" PKR_VAR_offline_dir="$build_root/offline" PKR_VAR_pxe_dir="$build_root/pxe"
+[[ -n ${ISO_PATH:-} ]] && export PKR_VAR_iso_path="$ISO_PATH"
+if [[ -n ${QEMU_BINARY:-} ]]; then
+  export PKR_VAR_qemu_binary="$QEMU_BINARY"
+elif [[ -x /usr/libexec/qemu-kvm ]]; then
+  export PKR_VAR_qemu_binary=/usr/libexec/qemu-kvm
+fi
+for pair in "${OVMF_CODE:-}:${OVMF_VARS:-}" /usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd \
+            /usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd; do
+  code=${pair%%:*} vars=${pair#*:}
+  if [[ -n $code && -f $code && -f $vars ]]; then
+    export PKR_VAR_efi_firmware_code="$code" PKR_VAR_efi_firmware_vars="$vars"
+    break
+  fi
+done
+for need in "$build_root/offline/python-3.11.9.exe" "$build_root/pxe/ipxe.efi" "$build_root/pxe/wimboot" "$build_root/pxe/boot.wim"; do
+  [[ -f $need ]] || { echo "missing $need: stage the build area first (runbook)" >&2; exit 1; }
+done
+ls "$build_root"/offline/wheels/*.whl >/dev/null 2>&1 || { echo "missing $build_root/offline/wheels/*.whl" >&2; exit 1; }
+
+# The PXE build area's own copy of the unplug script (see pxe_dir in the
+# template: a different ISO means a separate copy of sandbox/windows/packer/pxe).
+unplug_script="$build_root/pxe/unplug-pxe-after-delay.sh"
 unplug_delay=120
 # ide1-cd0: confirmed against this build's own actual qemu command line
 # (ide0-hd0 the disk, ide1-cd0 the Windows ISO, ide2-cd0 the autounattend
@@ -97,7 +132,7 @@ while (( attempt <= max_attempts )); do
   rm -rf "$staging_dir"
 
   build_ok=1
-  packer build -var "iso_checksum=${checksum}" "$dir/win11-cape.pkr.hcl" || build_ok=0
+  packer build -var "iso_checksum=${checksum}" "$dir/win11-cape.pkr.hcl" 2>&1 | tee -a "$build_root/packer-build.log" || build_ok=0
 
   if [[ -n "$unplug_pid" ]]; then
     kill "$unplug_pid" 2>/dev/null || true
@@ -107,21 +142,15 @@ while (( attempt <= max_attempts )); do
   if [[ $build_ok -eq 1 ]]; then
     echo "=== build-with-retry (cape): attempt ${attempt} succeeded $(date -u +%FT%TZ) ==="
     if [[ -f "$staged_qcow2_path" ]]; then
-      echo "=== build-with-retry (cape): moving $staged_qcow2_path -> $qcow2_path ==="
-      # -n: refuses to clobber an existing win11-cape.qcow2 rather than
-      # silently overwriting a previously-built golden image on a rebuild
-      # -- move the old one aside by hand first if that's really wanted.
-      # Checked explicitly (not just relying on set -e) so this exits with a
-      # clear message instead of an unexplained crash, and so the freshly
-      # built qcow2 is not left in $staging_dir to be silently deleted by
-      # the next invocation's own top-of-loop cleanup.
-      if ! mv -n "$staged_qcow2_path" "$qcow2_path"; then
-        echo "=== build-with-retry (cape): $qcow2_path already exists -- move it aside by hand first if you want to replace it. The freshly built image is left at $staged_qcow2_path, not deleted. ===" >&2
-        exit 1
-      fi
+      # Moved out of $staging_dir so the next run's top-of-loop rm -rf can
+      # never delete a finished image.
+      final="$build_root/$vm_name-$(date -u +%Y%m%dT%H%M%SZ).qcow2"
+      mv -n "$staged_qcow2_path" "$final"
       rm -rf "$staging_dir"
-      echo "=== build-with-retry (cape): writing $qcow2_path.sha256 ==="
-      ( cd "$shared_dir" && sha256sum "$vm_name.qcow2" > "$vm_name.qcow2.sha256" )
+      ( cd "$build_root" && sha256sum "$(basename "$final")" > "$final.sha256" )
+      chmod 0400 "$final" "$final.sha256"
+      echo "=== build-with-retry (cape): built $final ($(cut -c1-16 "$final.sha256")...) ==="
+      echo "=== next: harden-defender-offline.sh $final, activate-golden.py --image $final, then install-host.sh --golden-only (runbook) ==="
     else
       echo "=== build-with-retry (cape): WARNING: packer reported success but $staged_qcow2_path is missing, nothing moved ===" >&2
     fi

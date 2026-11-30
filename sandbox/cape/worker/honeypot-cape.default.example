@@ -32,10 +32,12 @@ CAPE_API_TOKEN=
 # Per-sample budget, in seconds.
 CAPE_ANALYSIS_TIMEOUT=1200
 
-# Routing-mode decision (#316): drop (default) or inetsim. internet/VPN are
-# not offered here -- ruled out outright by this repo's blanket
-# no-outbound-network posture.
-CAPE_ROUTE=drop
+# Routing-mode decision (#316, #4049): none. CAPE's rooter routing is off
+# (routing.conf.d/50-apiary.conf: route = none, drop = no): virbr-cape is
+# isolated by the host table, and the guest's default router and resolver
+# are CAPE's own INetSim (10.40.50.2), so every network attempt a sample
+# makes lands on INetSim or nowhere. internet/VPN/Tor are not offered.
+CAPE_ROUTE=none
 
 # ── Resource coexistence (#320) ─────────────────────────────────────────────
 # Cross-pipeline lock shared with sandbox/windows/run_pending.sh -- only one

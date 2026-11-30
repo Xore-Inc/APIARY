@@ -1,5 +1,7 @@
 """Tests for scripts/analyzer-readiness-probe.py (#4041, #4047, #4048, #4049).
 
+CAPE also checks its golden image's Windows evaluation expiry (#4049).
+
 The linux-sandbox route is ready only when the host-side units are active, the
 guest base image and kernel exist and are sealed read-only, and the bridge's
 isolation gate passes with no alerting drop counter. linux-runner.service is
@@ -145,6 +147,41 @@ class CapeAndWindowsRouteTests(unittest.TestCase):
             result = probe.route_probe("cape", "/nonexistent", isolation())
         self.assertFalse(result["ready"])
         self.assertIn("VM win11-cape is unknown", result["reason"])
+
+    def _cape_with_eval(self, text, now):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".eval", delete=False) as handle:
+            handle.write(text)
+        self.addCleanup(Path(handle.name).unlink)
+        with mock.patch.dict(probe.GOLDEN_EVAL, {"cape": handle.name}), \
+                mock.patch.object(probe, "unit_state", return_value=("active", "active")), \
+                mock.patch.object(probe.os.path, "isfile", return_value=True), \
+                mock.patch.object(probe, "vm_state", return_value="shut off"):
+            return probe.route_probe("cape", "/nonexistent", isolation(), now=now)
+
+    def test_cape_eval_far_from_expiry_is_ready_without_warning(self):
+        from datetime import datetime, timezone
+        result = self._cape_with_eval("expires_utc=2027-02-28T01:00Z\n", datetime(2026, 11, 30, tzinfo=timezone.utc))
+        self.assertEqual(result, {"ready": True, "reason": ""})
+
+    def test_cape_eval_close_to_expiry_warns_but_stays_ready(self):
+        from datetime import datetime, timezone
+        result = self._cape_with_eval("expires_utc=2027-02-28T01:00Z\n", datetime(2027, 2, 20, tzinfo=timezone.utc))
+        self.assertTrue(result["ready"])
+        self.assertIn("expires on 2027-02-28T01:00Z (8 days)", result["warning"])
+
+    def test_cape_expired_eval_is_not_ready(self):
+        from datetime import datetime, timezone
+        result = self._cape_with_eval("expires_utc=2027-02-28T01:00Z\n", datetime(2027, 3, 1, tzinfo=timezone.utc))
+        self.assertFalse(result["ready"])
+        self.assertIn("expired on 2027-02-28T01:00Z", result["reason"])
+        self.assertIn("golden-image-rebuild.md", result["reason"])
+
+    def test_unparseable_eval_sidecar_is_ignored(self):
+        self.assertIsNone(probe.golden_eval("/nonexistent/win11-cape.qcow2.eval"))
+        from datetime import datetime, timezone
+        result = self._cape_with_eval("expires_utc=soon\n", datetime(2026, 11, 30, tzinfo=timezone.utc))
+        self.assertEqual(result, {"ready": True, "reason": ""})
 
     def test_windows_sandbox_waits_for_its_own_domain(self):
         self.assertEqual(probe.VMS["windows-sandbox"], "win11-sandbox")

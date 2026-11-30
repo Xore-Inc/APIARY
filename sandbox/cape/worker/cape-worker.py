@@ -61,10 +61,12 @@ matching acquisition in sandbox/windows/run_pending.sh.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import mimetypes
 import os
 import re
+import subprocess
 import sys
 import time
 import traceback
@@ -81,6 +83,14 @@ REQUEST_DIR = Path(os.environ.get("CAPE_REQUEST_DIR", "/cape-requests"))
 RESULTS_DIR = Path(os.environ.get("CAPE_RESULTS_DIR", "/cape-results"))
 SAMPLES_DIR = Path(os.environ.get(
     "CAPE_SAMPLES_DIR", "/var/lib/honeypot-sandbox/inbox/samples"))
+# #4049: the dashboard writes only {sha256}.request, never sample bytes, and
+# nothing staged them into SAMPLES_DIR for CAPE, so a workbench run could
+# only ever end as .request.missing-sample. The same capture roots
+# ghidra-worker.py's resolve_sample() searches (#1114) are searched here.
+COWRIE_DOWNLOADS_DIR = Path(os.environ.get(
+    "CAPE_COWRIE_DOWNLOADS_DIR", "/opt/stacks/apiary/logs/cowrie/downloads"))
+DIONAEA_VOLUME = os.environ.get("CAPE_DIONAEA_VOLUME", "dionaea-lib")
+DASHBOARD_STATE_VOLUME = os.environ.get("CAPE_DASHBOARD_STATE_VOLUME", "dashboard-state")
 
 # CAPE web's default apiv2 port (utils/api.py, Django devserver / gunicorn in
 # front of it -- see docs/sandbox/cape/IMPLEMENTATION_PLAN.md Phase 4).
@@ -131,7 +141,9 @@ STALE_RUNNING_SECS = int(os.environ.get(
 # inetsim is CAPE's own alternative, deliberately not pointed at the
 # existing docker-compose.sandbox.yml INetSim instance the other two
 # guests share -- see sandbox/cape/network.xml's header for why.
-ROUTE = os.environ.get("CAPE_ROUTE", "drop")
+# #4049: on this host CAPE's rooter routing is off (routing.conf.d: route =
+# none) and the host table plus INetSim do the containment, so "none".
+ROUTE = os.environ.get("CAPE_ROUTE", "none")
 
 
 def now() -> str:
@@ -452,6 +464,71 @@ def sweep_stranded_claims(request_dir: Path) -> int:
     return recovered
 
 
+def _docker_volume_mountpoint(volume: str) -> Path | None:
+    try:
+        out = subprocess.run(["docker", "volume", "inspect", volume, "--format", "{{.Mountpoint}}"],
+                             capture_output=True, text=True, timeout=20, check=False).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return None
+    return Path(out) if out.startswith("/") else None
+
+
+def _payload_roots() -> list[Path]:
+    """Raw capture directories (Cowrie downloads, Dionaea binaries, generated
+    script payloads), skipping any that are absent or unreadable."""
+    candidates = [COWRIE_DOWNLOADS_DIR]
+    dionaea = _docker_volume_mountpoint(DIONAEA_VOLUME)
+    if dionaea is not None:
+        candidates.append(dionaea / "binaries")
+    state = _docker_volume_mountpoint(DASHBOARD_STATE_VOLUME)
+    if state is not None:
+        candidates.append(state / "script-payloads")
+    roots = []
+    for root in candidates:
+        try:
+            if root.is_dir():
+                roots.append(root)
+        except OSError:
+            pass
+    return roots
+
+
+def _sha256_of(path: Path) -> str | None:
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def resolve_sample(sha: str) -> Path | None:
+    """The sample for `sha`: SAMPLES_DIR/<sha> if staged there, else a capture
+    whose content hashes to `sha` (a file named after the hash first, then
+    every file, for captures not named by SHA-256). Content is verified for
+    every capture-root hit, so a misnamed file is never detonated as
+    something it is not. Nothing is copied: CAPE uploads the bytes itself."""
+    direct = SAMPLES_DIR / sha
+    if direct.is_file():
+        return direct
+    roots = _payload_roots()
+    for root in roots:
+        candidate = root / sha
+        if candidate.is_file() and _sha256_of(candidate) == sha:
+            return candidate
+    for root in roots:
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_file() and _sha256_of(entry) == sha:
+                return entry
+    return None
+
+
 def drain_cape_one(client: 'CapeClient', sha: str, sample: Path, claimed: Path,
                    requested_at: str) -> bool:
     """Analyse one sample and dispose of its claim. True when it completed.
@@ -551,9 +628,9 @@ def drain() -> int:
             request.rename(request.with_suffix(".request.invalid"))
             continue
 
-        sample = SAMPLES_DIR / sha
-        if not sample.is_file():
-            log(f"sample {sha} is not in {SAMPLES_DIR} - dropping request")
+        sample = resolve_sample(sha)
+        if sample is None:
+            log(f"sample {sha} is not in {SAMPLES_DIR} or any capture root - dropping request")
             request.rename(request.with_suffix(".request.missing-sample"))
             continue
 

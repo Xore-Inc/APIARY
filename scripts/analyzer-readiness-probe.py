@@ -23,7 +23,16 @@ a VM, or a runner, and it never prints a config value.
   cape             CAPE's four services, its INetSim and honeypot-cape-worker.path
                    active, the golden image present, VM win11-cape defined (CAPE
                    starts it per analysis from a fresh overlay), and
-                   `bridge-isolation.sh verify cape` passing (#4049)
+                   `bridge-isolation.sh verify cape` passing (#4049), and the
+                   golden image's Windows evaluation not expired (below)
+
+Evaluation expiry (#4049). The CAPE golden image runs a 90-day Windows
+Enterprise evaluation; after it expires Windows shuts down every hour. The
+rebuild (docs/sandbox/cape/golden-image-rebuild.md) installs a sidecar
+win11-cape.qcow2.eval next to the image with `expires_utc=<ISO date>`. The
+report carries it under `golden_images`; from EVAL_WARN_DAYS before the date
+the cape route carries a `warning` (still ready), and once it has passed the
+route is not ready until the image is rebuilt.
 
 Isolation (#4047, #4048). For every detonation bridge the report also carries
 an `isolation` entry: whether the bridge's gate passes, and the packets its
@@ -116,6 +125,13 @@ VMS_DEFINED = {
 }
 
 LIBEXEC = "/usr/local/libexec/honeypot-sandbox"
+
+# Windows evaluation expiry of each route's golden image (#4049).
+GOLDEN_EVAL = {
+    "cape": "/var/dockge/sandbox/golden-images/win11-cape.qcow2.eval",
+}
+EVAL_WARN_DAYS = 14
+RUNBOOK = "docs/sandbox/cape/golden-image-rebuild.md"
 
 # Detonation bridges, their gate, their counters and which counted inet chains
 # raise an alert when non-zero (see the module docstring).
@@ -244,7 +260,29 @@ def revdeck_api_base_set(defaults_path):
     return False
 
 
-def route_probe(route, defaults_path, isolation=None):
+def golden_eval(path, now=None):
+    """{"expires_utc": str, "days_left": int} from a golden image's .eval
+    sidecar, or None when there is none or it cannot be parsed."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return None
+    for line in text.splitlines():
+        key, _, value = line.strip().partition("=")
+        if key == "expires_utc" and value:
+            try:
+                expires = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            now = now or datetime.now(timezone.utc)
+            return {"expires_utc": expires.strftime("%Y-%m-%dT%H:%MZ"), "days_left": int((expires - now).total_seconds() // 86400)}
+    return None
+
+
+def route_probe(route, defaults_path, isolation=None, now=None):
     """One route's {'ready': bool, 'reason': str}. Every failing check is named."""
     problems = []
 
@@ -288,8 +326,24 @@ def route_probe(route, defaults_path, isolation=None):
     if route == "revdeck" and not revdeck_api_base_set(defaults_path):
         problems.append("REVDECK_API_BASE is not set in the Ghidra worker defaults")
 
+    warning = ""
+    if route in GOLDEN_EVAL:
+        evaluation = golden_eval(GOLDEN_EVAL[route], now)
+        if evaluation and evaluation["days_left"] < 0:
+            problems.append(
+                f"the golden image's Windows evaluation expired on {evaluation['expires_utc']} "
+                f"(Windows shuts down every hour); rebuild it ({RUNBOOK})"
+            )
+        elif evaluation and evaluation["days_left"] <= EVAL_WARN_DAYS:
+            warning = (
+                f"the golden image's Windows evaluation expires on {evaluation['expires_utc']} "
+                f"({evaluation['days_left']} days); rebuild it before then ({RUNBOOK})"
+            )
+
     if problems:
         return {"ready": False, "reason": "; ".join(problems)}
+    if warning:
+        return {"ready": True, "reason": "", "warning": warning}
     return {"ready": True, "reason": ""}
 
 
@@ -302,6 +356,7 @@ def build_report(defaults_path):
         "probed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "routes": {route: route_probe(route, defaults_path, isolation) for route in ROUTES},
         "isolation": isolation,
+        "golden_images": {route: golden_eval(path) for route, path in GOLDEN_EVAL.items()},
     }
 
 
@@ -328,6 +383,9 @@ def main(argv=None):
         sys.stdout.write("\n")
         return 0
     write_atomic(args.out, report)
+    for route, state in report["routes"].items():
+        if state.get("warning"):
+            print(f"{route}: {state['warning']}", file=sys.stderr)
     return 0
 
 
