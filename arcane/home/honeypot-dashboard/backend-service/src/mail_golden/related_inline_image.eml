@@ -1,0 +1,17 @@
+From: Shop <offers@example.net>
+To: victim@example.org
+Subject: inline image
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="REL"
+
+--REL
+Content-Type: text/html; charset=utf-8
+
+<img src="cid:logo1"> logo text
+--REL
+Content-Type: image/png
+Content-ID: <logo1>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--REL--

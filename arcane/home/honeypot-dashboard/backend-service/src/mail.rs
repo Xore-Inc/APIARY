@@ -22,7 +22,7 @@ use axum::{
     Json,
 };
 use base64::Engine;
-use mail_parser::{MessageParser, MimeHeaders};
+use mail_parser::{AddressList, Mailbox, MessageParser};
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -63,17 +63,21 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn addr(a: &mail_parser::Addr) -> MailAddress {
+fn addr(a: Mailbox<'_>) -> MailAddress {
     MailAddress {
-        name: a.name.as_deref().unwrap_or("").to_string(),
-        address: a.address.as_deref().unwrap_or("").to_string(),
+        name: a.name().unwrap_or("").to_string(),
+        address: a.address().unwrap_or("").to_string(),
     }
 }
 
-fn addr_list(value: Option<&mail_parser::Address>) -> Vec<MailAddress> {
-    value
-        .map(|address| address.as_list().unwrap_or(&[]).iter().map(addr).collect())
-        .unwrap_or_default()
+/// A header list that contains a group yields no addresses, as it did under
+/// mail-parser 0.11 (`Address::as_list` was `None` for a group). Kept so the
+/// 1.0 upgrade parses captured mail identically; see the golden tests.
+fn addr_list(value: Option<AddressList<'_>>) -> Vec<MailAddress> {
+    match value {
+        Some(list) if !list.has_groups() => list.mailboxes().map(addr).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Everything derivable from the raw .eml bytes alone (no ES fields) —
@@ -99,23 +103,23 @@ fn parse_eml(raw: &[u8]) -> Option<ParsedMail> {
     let attachments = message
         .attachments()
         .map(|part| {
-            let bytes = part.contents();
+            let bytes = part.decoded();
             MailAttachment {
                 filename: part.attachment_name().unwrap_or("").to_string(),
                 content_type: part
                     .content_type()
-                    .map(|ct| match &ct.c_subtype {
-                        Some(sub) => format!("{}/{sub}", ct.c_type),
-                        None => ct.c_type.to_string(),
+                    .map(|ct| match ct.subtype() {
+                        Some(sub) => format!("{}/{sub}", ct.ctype()),
+                        None => ct.ctype().to_string(),
                     })
                     .unwrap_or_default(),
                 size_bytes: bytes.len(),
-                sha256: hex(&Sha256::digest(bytes)),
+                sha256: hex(&Sha256::digest(&bytes)),
             }
         })
         .collect();
     Some(ParsedMail {
-        from: message.from().and_then(|a| a.first()).map(addr),
+        from: message.from().and_then(|list| list.first()).map(addr),
         to: addr_list(message.to()),
         subject: message.subject().unwrap_or("").to_string(),
         date: message.date().map(|d| d.to_rfc3339()).unwrap_or_default(),
@@ -265,5 +269,60 @@ aGVsbG8=\r\n\
         // this asserts we don't panic on malformed input, not that it
         // necessarily returns None.
         let _ = parse_eml(b"not an email at all, just bytes \x00\x01\x02");
+    }
+
+    /// One line per field, in a form that stays the same across parser
+    /// versions, so a parser upgrade shows up as a diff against the golden
+    /// files in `src/mail_golden/`.
+    fn fmt_addr(a: &MailAddress) -> String {
+        format!("{} <{}>", a.name, a.address)
+    }
+
+    fn summary(parsed: &ParsedMail) -> String {
+        let mut out = String::new();
+        let from = parsed.from.as_ref().map(fmt_addr).unwrap_or_default();
+        out += &format!("from: {from}\n");
+        for to in &parsed.to {
+            out += &format!("to: {}\n", fmt_addr(to));
+        }
+        out += &format!("subject: {:?}\n", parsed.subject);
+        out += &format!("date: {}\n", parsed.date);
+        out += &format!("message_id: {}\n", parsed.message_id);
+        out += &format!("body: {:?}\n", parsed.body_text);
+        for a in &parsed.attachments {
+            out += &format!(
+                "attachment: {:?} {} {} {}\n",
+                a.filename, a.content_type, a.size_bytes, a.sha256
+            );
+        }
+        out
+    }
+
+    #[test]
+    fn golden_fixtures_parse_as_recorded() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/mail_golden");
+        let mut checked = 0;
+        let mut mismatches = Vec::new();
+        for entry in std::fs::read_dir(&dir).expect("golden dir") {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("eml") {
+                continue;
+            }
+            let raw = std::fs::read(&path).expect("read fixture");
+            let expected = std::fs::read_to_string(path.with_extension("expected"))
+                .expect("expected summary next to fixture");
+            // `None` (mail-parser 1.0 finds no header or body structure) is
+            // recorded as UNPARSEABLE, which the endpoint answers with a 502.
+            let actual = match parse_eml(&raw) {
+                Some(parsed) => summary(&parsed),
+                None => "UNPARSEABLE\n".to_string(),
+            };
+            if actual != expected {
+                mismatches.push(format!("{}\n--- expected\n{expected}--- actual\n{actual}", path.display()));
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 12, "every golden fixture is checked");
+        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
     }
 }

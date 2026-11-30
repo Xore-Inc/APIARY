@@ -1,0 +1,20 @@
+From: Forwarder <fwd@example.org>
+To: victim@example.org
+Subject: forwarded
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="OUT"
+
+--OUT
+Content-Type: text/plain
+
+see the forwarded message
+--OUT
+Content-Type: message/rfc822
+
+From: Inner <inner@example.org>
+To: victim@example.org
+Subject: inner subject
+Content-Type: text/plain
+
+inner body
+--OUT--

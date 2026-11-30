@@ -1,0 +1,7 @@
+From: "john smith"@example.com
+To: Team: a@example.org, b@example.org;
+Cc: c@example.org
+Subject: groups
+Message-ID: <grp-1@example.org>
+
+body line

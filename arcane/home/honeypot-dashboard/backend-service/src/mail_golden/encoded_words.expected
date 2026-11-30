@@ -1,0 +1,6 @@
+from: Jürgen <juergen@example.org>
+to: André <andre@example.org>
+subject: "Ärger mit Umlaut and plain"
+date: 2026-08-15T12:00:00+02:00
+message_id: enc-1@example.org
+body: "Café au lait = soft break\r\n"

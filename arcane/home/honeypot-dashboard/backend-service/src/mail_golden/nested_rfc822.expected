@@ -1,0 +1,7 @@
+from: Forwarder <fwd@example.org>
+to:  <victim@example.org>
+subject: "forwarded"
+date: 
+message_id: 
+body: "see the forwarded message"
+attachment: "" message/rfc822 119 1565c822bed4582d8c35fcb3530fee3ae3c41cfff839a9787e1c8c47701a5a4f

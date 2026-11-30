@@ -1,0 +1,9 @@
+From: Attacker <attacker@evil.example>
+To: victim@example.org
+Subject: qp
+Content-Type: text/plain; charset=us-ascii
+Content-Transfer-Encoding: quoted-printable
+
+a==b invalid==escape =20
+trailing text=
+continued

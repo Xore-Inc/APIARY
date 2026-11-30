@@ -1,0 +1,17 @@
+From: Shop <offers@example.net>
+To: victim@example.org
+Subject: Sale today
+Date: Mon, 17 Aug 2026 09:30:00 -0500
+Message-ID: <alt-1@example.net>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="ALT"
+
+--ALT
+Content-Type: text/plain; charset=utf-8
+
+Plain part wins.
+--ALT
+Content-Type: text/html; charset=utf-8
+
+<html><body><b>HTML</b> part</body></html>
+--ALT--
