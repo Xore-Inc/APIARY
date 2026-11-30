@@ -71,3 +71,50 @@ password, and that a second run adds nothing.
 ```bash
 python3 -m unittest discover -s scripts/tests -p 'test_export_payload_samples.py'
 ```
+
+## Primary store: encrypted copy on the store host's USB drive
+
+`scripts/payload-samples-store.py` is the backup of every deduplicated sample. Each sample is one
+GPG symmetric file (AES-256), named by its SHA-256 and kept in the same sorted layout:
+
+```
+/mnt/usb-recovery/apiary-payload-samples/<platform>/<kind>/<family>/<YYYY-MM>/<sha256><ext>.gpg
+/mnt/usb-recovery/apiary-payload-samples/INDEX.csv
+```
+
+- The destination must be a mount point with free space, and the passphrase file must be root-only
+  (mode 0600). The run refuses otherwise.
+- Plaintext never touches disk: GPG reads the sample from the store and writes only the encrypted file.
+- Every new file is decrypted again and its SHA-256 and size are compared with the name. A file that
+  fails is removed and reported in `store-failures.json`; the run exits non-zero.
+- `INDEX.csv` has one row per sample: sha256, md5, size, kind, platform, family, `truncated`,
+  first_seen, source sensor, `store_path`, `enc_sha256` (the hash of the encrypted file) and
+  `verified_utc`. It holds no attacker addresses, hostnames or internal paths.
+- Truncated captures are stored too, flagged `truncated=true`, because a backup should be complete.
+- Incremental: a sample already in the index with its file present is skipped.
+
+The passphrase is the backup-set passphrase (`/etc/apiary-backup.pass` on the backup host, in the
+password manager). The store host has the same value in `/etc/apiary-payload-store.pass` (root, 0600).
+
+### Restore
+
+```bash
+gpg --batch --quiet --decrypt --passphrase-file <passphrase file> \
+  /mnt/usb-recovery/apiary-payload-samples/<store_path> > /some/empty/dir/<sha256><ext>
+sha256sum /some/empty/dir/<sha256><ext>   # must equal the name
+```
+
+Restore test, which decrypts one sample to a pipe and writes a proof record:
+
+```bash
+python3 -I scripts/payload-samples-store.py restore-test --dest <store root> \
+  --sha256 <sha256> --passphrase-file <passphrase file> --evidence <evidence dir>
+```
+
+### Timer
+
+`payload-samples-store.timer` runs the job daily at 03:30 (randomised by up to 15 minutes), as root,
+with `nice` and `ionice -c3`. `scripts/payload-samples-store-sync.sh` fetches the inventory and the
+YARA verdicts through the worker container's Docker network alias, then runs the store. Install with
+`sudo scripts/install-payload-samples-store.sh` on the store host. Install and enable only after the
+first full run and the restore test have passed.

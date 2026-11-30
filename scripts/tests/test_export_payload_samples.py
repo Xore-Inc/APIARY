@@ -137,6 +137,11 @@ class ExportPayloadSamplesTest(unittest.TestCase):
             self.assertTrue(member.exists(), row["member"])
             self.assertEqual(sha(member.read_bytes()), row["sha256"])
 
+        for row in rows:
+            self.assertEqual(row["archive"], f"{row['archive'].rsplit('/', 1)[0]}/{row['sha256']}.7z")
+            self.assertTrue((self.repo / row["archive"]).exists())
+            self.assertEqual(sum(1 for r in rows if r["archive"] == row["archive"]), 1)
+
         self.assertTrue((self.repo / "payloads" / "README.md").exists())
         self.assertFalse(self.staging.exists(), "staging with plaintext must be removed")
 

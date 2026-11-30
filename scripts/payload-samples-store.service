@@ -1,0 +1,11 @@
+[Unit]
+Description=APIARY encrypted payload sample store (incremental)
+Documentation=file:///usr/local/libexec/apiary-payload-store/PAYLOAD-EXPORT.md
+RequiresMountsFor=/mnt/usb-recovery
+ConditionPathIsMountPoint=/mnt/usb-recovery
+ConditionFileNotEmpty=/etc/apiary-payload-store.pass
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/apiary-payload-store/payload-samples-store-sync.sh
+TimeoutStartSec=infinity

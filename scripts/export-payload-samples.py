@@ -19,10 +19,10 @@ Inputs
 Behaviour
   * Dedup is by content SHA-256. Truncated captures are excluded. Samples already
     present in --exclude-sha or in the existing payloads/INDEX.csv are skipped.
-  * Layout: payloads/<platform>/<kind>/<family>/<YYYY-MM>/part-NN.7z, with members
-    named <sha256><ext> inside the archive. Family is "unknown" unless known.
-  * Archives are 7z with AES-256 and encrypted headers (7za -mhe=on).
-  * Incremental: existing parts are never rewritten; new samples get the next part number.
+  * Layout: payloads/<platform>/<kind>/<family>/<YYYY-MM>/<sha256>.7z, one archive per
+    sample, with the member <sha256><ext> inside. Family is "unknown" unless known.
+  * Archives are 7z with AES-256 and encrypted headers (7za -mhe=on), LZMA2 at -mx9.
+  * Incremental: samples already in INDEX.csv are skipped and existing archives are never rewritten.
   * Writes payloads/INDEX.csv and payloads/README.md (regenerated from the full index).
 """
 import argparse
@@ -199,47 +199,27 @@ def sevenz(args, cwd, listfile, out_path, password):
 
 
 def pack_leaf(leaf_items, repo, staging, limit_bytes, password):
-    """Pack one leaf directory into part-NN.7z archives under the limit. Returns archive rows."""
+    """One archive per sample: <leaf>/<sha256>.7z holding <platform>/<kind>/<family>/<YYYY-MM>/<sha256><ext>."""
     leaf = leaf_items[0]["leaf"]
     target_dir = os.path.join(repo, leaf)
     os.makedirs(target_dir, exist_ok=True)
-    existing_parts = [f for f in os.listdir(target_dir) if f.startswith("part-") and f.endswith(".7z")]
-    part_no = len(existing_parts) + 1
     rows = []
-    pos = 0
-    budget = 400 * (1 << 20)
-    while pos < len(leaf_items):
-        # Pick a chunk by raw size budget, then shrink the budget until the archive fits.
-        while True:
-            chunk, raw = [], 0
-            i = pos
-            while i < len(leaf_items) and (raw + leaf_items[i]["size_bytes"] <= budget or not chunk):
-                chunk.append(leaf_items[i])
-                raw += leaf_items[i]["size_bytes"]
-                i += 1
-            name = f"part-{part_no:02d}.7z"
-            out_path = os.path.join(target_dir, name)
-            listfile = os.path.join(staging, f".list-{part_no}.txt")
-            with open(listfile, "w", encoding="utf-8") as lf:
-                for item in chunk:
-                    lf.write(f"{leaf_rel(leaf)}/{item['sha256']}{item['ext']}\n")
-            if os.path.exists(out_path):
-                os.remove(out_path)
-            sevenz(None, staging, listfile, out_path, password)
-            size = os.path.getsize(out_path)
-            os.remove(listfile)
-            if size <= limit_bytes:
-                break
-            if len(chunk) == 1:
-                raise SystemExit(f"single sample archive exceeds limit: {chunk[0]['sha256']}")
+    for item in leaf_items:
+        member = f"{leaf_rel(leaf)}/{item['sha256']}{item['ext']}"
+        name = f"{item['sha256']}.7z"
+        out_path = os.path.join(target_dir, name)
+        listfile = os.path.join(staging, f".list-{item['sha256']}.txt")
+        with open(listfile, "w", encoding="utf-8") as lf:
+            lf.write(member + "\n")
+        if os.path.exists(out_path):
             os.remove(out_path)
-            budget = max(int(raw * (limit_bytes / size) * 0.9), chunk[0]["size_bytes"])
-        for item in chunk:
-            rows.append({**{k: item[k] for k in INDEX_FIELDS if k not in ("archive", "member")},
-                         "archive": f"{leaf}/{name}",
-                         "member": f"{leaf_rel(leaf)}/{item['sha256']}{item['ext']}"})
-        pos += len(chunk)
-        part_no += 1
+        sevenz(None, staging, listfile, out_path, password)
+        os.remove(listfile)
+        size = os.path.getsize(out_path)
+        if size > limit_bytes:
+            raise SystemExit(f"archive over limit: {item['sha256']} {size} bytes")
+        rows.append({**{k: item[k] for k in INDEX_FIELDS if k not in ("archive", "member")},
+                     "archive": f"{leaf}/{name}", "member": member})
     return rows
 
 
@@ -275,16 +255,17 @@ def write_readme(repo, rows, generated):
         "## Unpack",
         "",
         "```bash",
-        "7z x -pinfected payloads/<platform>/<kind>/<family>/<YYYY-MM>/part-NN.7z -o<dest>",
+        "7z x -pinfected payloads/<platform>/<kind>/<family>/<YYYY-MM>/<sha256>.7z -o<dest>",
         "```",
         "",
-        "Members are named by content: `<sha256><ext>`. The directory layout inside an archive",
-        "is `<platform>/<kind>/<family>/<YYYY-MM>/`, the same as the path above.",
+        "One archive per sample, named by its SHA-256. The member inside is `<sha256><ext>` under",
+        "`<platform>/<kind>/<family>/<YYYY-MM>/`, the same directory as the archive. `INDEX.csv`",
+        "maps every sha256 to its archive path.",
         "",
         "## Layout",
         "",
         "```",
-        "payloads/<platform>/<kind>/<family>/<YYYY-MM>/part-NN.7z",
+        "payloads/<platform>/<kind>/<family>/<YYYY-MM>/<sha256>.7z",
         "```",
         "",
         "- platform: windows, linux, cross-platform, unknown",
@@ -304,7 +285,7 @@ def write_readme(repo, rows, generated):
         "| verdict | YARA rule names from the local ruleset; `none` = scanned, no match; empty = not scanned |",
         "| first_seen | date of the file's modification time in the capture store (UTC), not the first sensor event |",
         "| source_sensor | capture source (dionaea, cowrie, zeek-proxy-extract) |",
-        "| archive / member | archive path in this repository and the member name inside it |",
+        "| archive / member | archive path (one per sample) and the member path inside it |",
         "",
         f"Samples in index: **{len(rows)}**. Archives: **{len(archives)}**. Generated {generated}.",
         "",
@@ -315,9 +296,7 @@ def write_readme(repo, rows, generated):
     ]
     for (platform, kind), n in sorted(kinds.items()):
         lines.append(f"| {platform} | {kind} | {n} |")
-    lines += ["", "## Archives", "", "| archive | samples | archive bytes |", "|---|---:|---:|"]
-    for arch in sorted(archives):
-        lines.append(f"| `{arch}` | {archives[arch]['members']} | {archive_size[arch]} |")
+    lines += ["", f"Archives: one per sample, {len(archives)} in total; `INDEX.csv` gives each archive path.", ""]
     lines += [
         "",
         "## Exclusions",

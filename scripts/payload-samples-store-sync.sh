@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# payload-samples-store-sync.sh: incremental run of the encrypted sample store.
+#
+# Fetches the payload inventory and the YARA verdicts from the search index through the
+# worker container (its Docker network alias; no published host port), then runs
+# payload-samples-store.py. Runs as root (the Dionaea store is root-only). Refuses to run
+# unless the USB store is mounted. Plaintext never touches disk: GPG reads each sample and
+# writes only the encrypted file. See docs/PAYLOAD-EXPORT.md.
+set -euo pipefail
+
+ROOT=${PAYLOAD_STORE_ROOT:-/usr/local/libexec/apiary-payload-store}
+MOUNT=${PAYLOAD_STORE_MOUNT:-/mnt/usb-recovery}
+DEST=${PAYLOAD_STORE_DEST:-$MOUNT/apiary-payload-samples}
+PASS=${PAYLOAD_STORE_PASSFILE:-/etc/apiary-payload-store.pass}
+EVIDENCE=${PAYLOAD_STORE_EVIDENCE:-/var/lib/apiary-payload-store/evidence}
+WORKER=${PAYLOAD_STORE_WORKER:-hp-apiary-worker-payload-inventory}
+ES=${PAYLOAD_STORE_ES:-http://elasticsearch:9200}
+
+[[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+mountpoint -q "$MOUNT" || { echo "$MOUNT is not mounted; refusing to write" >&2; exit 1; }
+[[ -s $PASS ]] || { echo "passphrase file $PASS missing or empty" >&2; exit 1; }
+
+WORK=$(mktemp -d /run/apiary-payload-store.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+chmod 0700 "$WORK"
+install -d -m 0700 "$EVIDENCE"
+
+docker exec "$WORKER" curl -sf -m 300 -H 'Content-Type: application/json' \
+  "$ES/dashboard-payload-inventory-v1/_search?size=10000" \
+  -d '{"size":10000,"query":{"match_all":{}},"_source":{"excludes":["Preview","AnalysisPath"]}}' \
+  > "$WORK/inventory.json"
+
+docker exec "$WORKER" curl -sf -m 300 -H 'Content-Type: application/json' \
+  "$ES/yara-analysis-v1/_search?size=10000" \
+  -d '{"size":10000,"query":{"match_all":{}},"_source":["file.hash.sha256","yara.matches"]}' \
+  > "$WORK/yara.json"
+
+exec nice -n 10 ionice -c3 /usr/bin/python3 -I "$ROOT/payload-samples-store.py" \
+  --inventory "$WORK/inventory.json" \
+  --yara "$WORK/yara.json" \
+  --store "dionaea=/var/lib/docker/volumes/dionaea-lib/_data/binaries" \
+  --store "cowrie=/opt/stacks/apiary/logs/cowrie/downloads" \
+  --store "zeek-proxy-extract=/opt/stacks/apiary/logs/zeek-proxy-extract" \
+  --dest "$DEST" --mount "$MOUNT" --passphrase-file "$PASS" \
+  --evidence "$EVIDENCE" --min-free-gb 20
