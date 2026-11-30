@@ -77,3 +77,14 @@ udp 5060
 udp 5070
 udp 19161
 udp 47808
+# phase 6 (#3593): multipot swarm stack, remapped ports (see swarm/stacks/sensor-multipot/README.md)
+tcp 19110
+tcp 19143
+tcp 19180
+tcp 19200
+tcp 19257
+tcp 19375
+tcp 19379
+tcp 19432
+tcp 19555
+tcp 19590
