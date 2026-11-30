@@ -680,7 +680,11 @@ def drain_cape_one(client: 'CapeClient', sha: str, sample: Path, claimed: Path,
     ghidra-worker.py's generate_report does the same fail-soft move.
     """
     try:
-        result = analyse_one(client, sha, sample, requested_at, plan)
+        # Without a plan the call keeps its original shape (no run options).
+        if plan is not None:
+            result = analyse_one(client, sha, sample, requested_at, plan)
+        else:
+            result = analyse_one(client, sha, sample, requested_at)
         write_result(sha, result)
         claimed.unlink()
         log(f"  [+] {sha} done")
