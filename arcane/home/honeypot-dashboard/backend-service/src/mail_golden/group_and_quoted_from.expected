@@ -1,0 +1,5 @@
+from:  <"john smith"@example.com>
+subject: "groups"
+date: 
+message_id: grp-1@example.org
+body: "body line\r\n"

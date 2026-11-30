@@ -1,0 +1,6 @@
+from: Shop <offers@example.net>
+to:  <victim@example.org>
+subject: "html only"
+date: 
+message_id: 
+body: "Hello world\nSecond\u{a0}line\n"

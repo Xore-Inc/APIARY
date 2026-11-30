@@ -1,0 +1,7 @@
+From: Shop <offers@example.net>
+To: victim@example.org
+Subject: html only
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<p><b>Hello</b> world</p><p>Second&nbsp;line</p>

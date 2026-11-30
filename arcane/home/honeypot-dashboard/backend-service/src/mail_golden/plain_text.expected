@@ -1,0 +1,6 @@
+from: Attacker <attacker@evil.example>
+to:  <victim@example.org>
+subject: "test payload"
+date: 2026-08-18T10:00:00Z
+message_id: abc123@evil.example
+body: "hello from mailoney\r\n"

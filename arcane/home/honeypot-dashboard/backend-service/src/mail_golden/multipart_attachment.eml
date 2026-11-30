@@ -1,0 +1,17 @@
+From: Attacker <attacker@evil.example>
+To: victim@example.org
+Subject: with attachment
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="BOUNDARY"
+
+--BOUNDARY
+Content-Type: text/plain
+
+see attached
+--BOUNDARY
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename="payload.bin"
+Content-Transfer-Encoding: base64
+
+aGVsbG8=
+--BOUNDARY--

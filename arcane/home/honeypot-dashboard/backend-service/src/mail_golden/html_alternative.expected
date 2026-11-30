@@ -1,0 +1,6 @@
+from: Shop <offers@example.net>
+to:  <victim@example.org>
+subject: "Sale today"
+date: 2026-08-17T09:30:00-05:00
+message_id: alt-1@example.net
+body: "Plain part wins."

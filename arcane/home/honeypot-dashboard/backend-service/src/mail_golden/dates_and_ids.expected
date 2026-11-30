@@ -1,0 +1,7 @@
+from: Dated <dated@example.org>
+to:  <a@example.org>
+to: Bee <b@example.org>
+subject: "dates"
+date: 2026-08-14T23:59:59-05:00
+message_id: bare-id-no-brackets@example.org
+body: "x\r\n"

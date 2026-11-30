@@ -1,0 +1,6 @@
+from: Attacker <attacker@evil.example>
+to:  <victim@example.org>
+subject: "qp"
+date: 
+message_id: 
+body: "a==b invalid==escape  \r\ntrailing textcontinued\r\n"

@@ -1,0 +1,8 @@
+From: Attacker <attacker@evil.example>
+To: victim@example.org
+Subject: test payload
+Date: Tue, 18 Aug 2026 10:00:00 +0000
+Message-ID: <abc123@evil.example>
+Content-Type: text/plain
+
+hello from mailoney
