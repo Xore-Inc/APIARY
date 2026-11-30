@@ -7,7 +7,7 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bash "$script_dir/extract-linux-boot.sh"
 target=/usr/local/libexec/honeypot-sandbox
 install -d -m 0755 -o root -g root "$target"
-for file in run-linux-sample.sh guest-runner.sh guest-pe-forensics.py guest-payload-classifier.py guest-clean-strings.py linux-runner.service worker.sh process-web-requests.sh export-result.py status-export.py cleanup.sh linux-isolation.sh bridge-isolation.sh seal-linux-base.sh egress-summary.py; do
+for file in honeypot-sandbox-purge.sh run-linux-sample.sh guest-runner.sh guest-pe-forensics.py guest-payload-classifier.py guest-clean-strings.py linux-runner.service worker.sh process-web-requests.sh export-result.py status-export.py cleanup.sh linux-isolation.sh bridge-isolation.sh seal-linux-base.sh egress-summary.py; do
   install -m 0755 -o root -g root "$script_dir/$file" "$target/$file"
 done
 install -m 0644 -o root -g root "$script_dir/isolation-lib.sh" "$target/isolation-lib.sh"
@@ -52,7 +52,7 @@ install -m 0755 -o root -g root "$script_dir/submit-capture.sh" /usr/local/sbin/
 if [[ ! -e /etc/default/honeypot-sandbox ]]; then
   install -m 0644 -o root -g root "$script_dir/sandbox.env.example" /etc/default/honeypot-sandbox
 fi
-for unit in honeypot-sandbox-worker.service honeypot-sandbox-worker.path honeypot-sandbox-web-requests.service honeypot-sandbox-web-requests.path honeypot-sandbox-cleanup.service honeypot-sandbox-cleanup.timer; do
+for unit in honeypot-sandbox-purge.service honeypot-sandbox-purge.path honeypot-sandbox-worker.service honeypot-sandbox-worker.path honeypot-sandbox-web-requests.service honeypot-sandbox-web-requests.path honeypot-sandbox-cleanup.service honeypot-sandbox-cleanup.timer; do
   install -m 0644 -o root -g root "$script_dir/$unit" "/etc/systemd/system/$unit"
 done
 install -d -m 0700 -o root -g root /var/lib/honeypot-sandbox/inbox/{queued,running,completed,failed,samples}
@@ -82,7 +82,7 @@ for report in /var/lib/honeypot-sandbox/export/{linux,windows}-*.json; do
 done
 systemctl daemon-reload
 systemctl reset-failed honeypot-sandbox-worker.service honeypot-sandbox-web-requests.service 2>/dev/null || true
-systemctl enable --now honeypot-sandbox-worker.path honeypot-sandbox-web-requests.path honeypot-sandbox-cleanup.timer
+systemctl enable --now honeypot-sandbox-worker.path honeypot-sandbox-web-requests.path honeypot-sandbox-purge.path honeypot-sandbox-cleanup.timer
 /usr/local/libexec/honeypot-sandbox/status-export.py --worker-state idle
 systemctl start --no-block honeypot-sandbox-web-requests.service honeypot-sandbox-worker.service
 echo "Sandbox queues installed. Dashboard requests and direct hash submissions are enabled."

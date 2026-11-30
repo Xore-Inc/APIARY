@@ -84,6 +84,23 @@ pub struct WorkbenchChild {
     /// The normalized run options this child was submitted with (#4102).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_options: Option<RunOptions>,
+    /// The sandbox job id this child's result came from (#4102). Retention uses it
+    /// to purge the job's export files.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub job: String,
+}
+
+/// A share link's record on its run (#4102): who made it, when it expires, and
+/// whether it was revoked. The signed token lives with the BFF; this record is
+/// what decides whether the token still grants the view.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct RunShare {
+    pub id: String,
+    pub created_by: String,
+    pub created_at: String,
+    pub expires_at: String,
+    pub revoked_at: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -109,6 +126,9 @@ pub struct WorkbenchRun {
     /// RFC 3339 expiry for the retention sweep, or empty to keep the run.
     #[serde(default)]
     pub expires_at: String,
+    /// Share links issued for this run (#4102).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<RunShare>,
     pub idempotency_key: String,
     pub state: String,
     pub created_at: String,

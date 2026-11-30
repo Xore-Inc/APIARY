@@ -534,6 +534,7 @@ pub async fn create_run(
         recipe_snapshot: selections,
         visibility: privacy.visibility.clone(),
         expires_at: crate::run_options::expires_at(chrono::Utc::now(), privacy.auto_delete_days),
+        shares: Vec::new(),
         idempotency_key: idempotency,
         state: "queued".into(),
         created_at: now.clone(),
@@ -711,6 +712,7 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     // tab; its /sandbox/{x} route expects a payload hash, so a
                     // job id there opened "no captured payload".
                     child.result_url = format!("/payloads/{}/sandbox", run.payload_sha256);
+                    child.job = result["job"].as_str().unwrap_or("").to_string();
                     let incomplete = result["incomplete"].as_bool().unwrap_or(false);
                     if incomplete || result["run_status"].as_str() == Some("failed") {
                         child.state = "failed".into();
@@ -1058,7 +1060,7 @@ pub async fn sweep_expired_runs(state: &AppState, now: chrono::DateTime<chrono::
             json!({
                 "size": workbench_domain::MAX_RUNS,
                 "query": {"exists": {"field": "expires_at"}},
-                "_source": ["id", "expires_at"]
+                "_source": ["id", "expires_at", "children.analyzer_id", "children.job"]
             }),
         )
         .await?;
@@ -1076,6 +1078,35 @@ pub async fn sweep_expired_runs(state: &AppState, now: chrono::DateTime<chrono::
             continue;
         };
         if at.with_timezone(&chrono::Utc) > now {
+            continue;
+        }
+        // The run's artifacts first: each Linux job's export files are purged by
+        // the host watcher (run_purge). If a purge request cannot be written the
+        // run stays, so the next sweep tries again.
+        let mut purged = true;
+        for child in source["children"].as_array().into_iter().flatten() {
+            if child["analyzer_id"].as_str() != Some("linux-sandbox") {
+                continue;
+            }
+            let Some(job) = child["job"].as_str().filter(|job| !job.is_empty()) else {
+                continue;
+            };
+            if !crate::run_purge::is_linux_job_id(job) {
+                tracing::warn!(run = id, "workbench-retention: job id not in the Linux shape; kept");
+                purged = false;
+                continue;
+            }
+            let body = crate::run_purge::purge_body(job);
+            if let Err(error) = crate::host_fs::host().create_new_with(
+                crate::host_fs::Root::SandboxRequests,
+                &crate::run_purge::purge_name(job),
+                body.as_bytes(),
+            ) {
+                tracing::warn!(run = id, %error, "workbench-retention: purge request not written; run kept");
+                purged = false;
+            }
+        }
+        if !purged {
             continue;
         }
         match state.es.delete_doc(crate::workbench_es::RUNS_INDEX, id).await {

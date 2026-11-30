@@ -29,7 +29,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::workbench_domain::{self, WorkbenchRecipe, WorkbenchSelection};
+use crate::workbench_domain::{self, WorkbenchRecipe, WorkbenchRun, WorkbenchSelection};
 use crate::workbench_es::{self, SaveRecipeError, UpdateRunError};
 use crate::workbench_orchestrator::{self, CreateRunError, CreateRunRequest};
 use crate::AppState;
@@ -584,4 +584,126 @@ pub async fn set_preset_prefs(
         Ok(prefs) => Ok(Json(json!({"prefs": prefs}))),
         Err(message) => Err(error(StatusCode::BAD_REQUEST, message)),
     }
+}
+
+/// Body for a new share link: how many days until it expires (#4102).
+#[derive(Deserialize)]
+pub struct CreateShareBody {
+    expires_in_days: u32,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/workbench/runs/{id}/shares",
+    summary = "Create a read-only share record for one of the caller's runs (#4102).",
+    params(("id" = inline(String), Path, description = "Run id.")),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the expiry is out of bounds, or the run is not the caller's.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn create_run_share(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<CreateShareBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    let share = crate::run_shares::new_share(&actor, body.expires_in_days, chrono::Utc::now())
+        .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+    let stored = share.clone();
+    match workbench_es::update_run(&state.es, &id, &actor, |run| {
+        run.shares.push(stored.clone());
+        Ok(true)
+    })
+    .await
+    {
+        Ok(_) => Ok(Json(json!({"share": share}))),
+        Err(UpdateRunError::NotFound) => Err(error(StatusCode::NOT_FOUND, "workbench record not found")),
+        Err(UpdateRunError::Mutate(message)) => Err(error(StatusCode::BAD_REQUEST, message)),
+        Err(UpdateRunError::Storage(err)) => Err(error(StatusCode::BAD_GATEWAY, err.to_string())),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/workbench/runs/{id}/shares/{share_id}",
+    summary = "Revoke one share link on the caller's run (#4102). The next view refuses it.",
+    params(
+        ("id" = inline(String), Path, description = "Run id."),
+        ("share_id" = inline(String), Path, description = "Share id."),
+    ),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: no such share on this run.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn revoke_run_share(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, share_id)): Path<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    let now = chrono::Utc::now().to_rfc3339();
+    match workbench_es::update_run(&state.es, &id, &actor, |run| {
+        let share = run
+            .shares
+            .iter_mut()
+            .find(|share| share.id == share_id)
+            .ok_or_else(|| "share not found on this run".to_string())?;
+        if !share.revoked_at.is_empty() {
+            return Ok(false);
+        }
+        share.revoked_at = now.clone();
+        Ok(true)
+    })
+    .await
+    {
+        Ok(_) => Ok(Json(json!({"revoked": share_id}))),
+        Err(UpdateRunError::NotFound) => Err(error(StatusCode::NOT_FOUND, "workbench record not found")),
+        Err(UpdateRunError::Mutate(message)) => Err(error(StatusCode::BAD_REQUEST, message)),
+        Err(UpdateRunError::Storage(err)) => Err(error(StatusCode::BAD_GATEWAY, err.to_string())),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/workbench/runs/{id}/shares/{share_id}",
+    summary = "The redacted report behind a live share link (#4102). The BFF calls it; it answers 404 for a revoked, expired or unknown share.",
+    params(
+        ("id" = inline(String), Path, description = "Run id."),
+        ("share_id" = inline(String), Path, description = "Share id."),
+    ),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No live share with that id on that run.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the query.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn view_run_share(
+    State(state): State<AppState>,
+    Path((id, share_id)): Path<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let not_found = || error(StatusCode::NOT_FOUND, "shared report not found");
+    if !workbench_domain::valid_run_id(&id) {
+        return Err(not_found());
+    }
+    let doc = state
+        .es
+        .get_doc(workbench_es::RUNS_INDEX, &id)
+        .await
+        .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
+        .ok_or_else(not_found)?;
+    let run: WorkbenchRun = serde_json::from_value(doc).map_err(|_| not_found())?;
+    let share = crate::run_shares::find_share(&run, &share_id).ok_or_else(not_found)?;
+    if !crate::run_shares::share_is_live(share, chrono::Utc::now()) {
+        return Err(not_found());
+    }
+    Ok(Json(crate::run_shares::redacted_view(&run, share)))
 }

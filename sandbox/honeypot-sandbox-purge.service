@@ -1,0 +1,8 @@
+[Unit]
+Description=Purge expired Linux sandbox job files on request
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/honeypot-sandbox/honeypot-sandbox-purge.sh
+UMask=0077
+TimeoutStartSec=2min

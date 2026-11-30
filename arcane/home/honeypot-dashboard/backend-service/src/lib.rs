@@ -86,6 +86,8 @@ pub mod payload_paths;
 pub mod payload_static_analysis;
 pub mod run_options;
 pub mod run_presets;
+pub mod run_purge;
+pub mod run_shares;
 pub mod preferences;
 pub mod problem_reports;
 pub mod replay;
@@ -858,6 +860,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(workbench_api::list_presets, workbench_api::create_preset))
         .routes(utoipa_axum::routes!(workbench_api::update_preset, workbench_api::delete_preset))
         .routes(utoipa_axum::routes!(workbench_api::set_preset_prefs))
+        .routes(utoipa_axum::routes!(workbench_api::create_run_share))
+        .routes(utoipa_axum::routes!(workbench_api::revoke_run_share, workbench_api::view_run_share))
 }
 
 /// The unauthenticated routes: the two liveness names, readiness, and the

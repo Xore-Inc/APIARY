@@ -423,6 +423,14 @@ pub mod local {
     /// first and is hard-linked into place, so a runner never sees the marker
     /// half-written. `Ok(false)` when the name already existed.
     pub fn create_new_with(dirs: &Dirs, root: Root, name: &str, body: &[u8]) -> io::Result<bool> {
+        // A purge marker (#4102) is the only other shape a request root takes, and
+        // only in the sandbox request spool, and only when it names one Linux job.
+        if name.ends_with(crate::run_purge::PURGE_SUFFIX) {
+            if root != Root::SandboxRequests {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "purge markers belong to the sandbox request spool"));
+            }
+            crate::run_purge::validate_purge_marker(name, body).map_err(|message| invalid(&message))?;
+        }
         if body.is_empty() {
             return create_new(dirs, root, name);
         }
