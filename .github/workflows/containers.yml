@@ -430,19 +430,17 @@ jobs:
           # GHA cache export against the same builder (#2639).
           cleanup: true
           buildkitd-config: ${{ steps.buildkit.outputs.config }}
-      # #2819: authenticate to Docker Hub, INCLUDING on pull_request --
-      # that is precisely the event where the gap bites. Docker Hub meters
-      # anonymous pulls per source IP, all 18 matrix rows leave the
-      # homeserver through one address, and the tree carries 74 non-scratch
-      # Hub FROM lines, so a single cold run spends roughly three quarters
-      # of the ~100/6h anonymous budget and the run after it 429s. The
-      # layer cache does not help here: #2771's type=gha scopes store our
-      # own layers, never the base image, so every run re-resolves every
-      # FROM against the registry. Guarded on the secret being non-empty
-      # so a fork pull_request -- which by design cannot see secrets --
-      # keeps building anonymously rather than failing on empty creds.
+      # Registry login runs only on push and workflow_dispatch, never on a
+      # pull_request run (decision 2026-11-27, #3991). A pull_request build
+      # is untrusted code and must not hold a registry session. The Hub
+      # login used to run on pull_request for #2819: anonymous Hub pulls
+      # are metered per source IP, and all 18 matrix rows leave the
+      # homeserver through one address, so a cold pull_request run can
+      # 429 on base-image pulls. Those runs now pull anonymously, and the
+      # pull-through cache (CI_REGISTRY_MIRROR, above) is the mitigation.
+      # The secret guard is kept for push and dispatch runs.
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: env.DOCKERHUB_USERNAME != ''
+        if: github.event_name != 'pull_request' && env.DOCKERHUB_USERNAME != ''
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         with:

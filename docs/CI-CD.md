@@ -1749,10 +1749,13 @@ Two halves, both required.
 
 **Authentication.** Repo secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`
 (a "Public repo read-only" personal access token), consumed by a
-`docker/login-action` step that deliberately runs on `pull_request` too --
-that is the event where the gap bites. The step is guarded on the secret
-being non-empty so a fork `pull_request`, which by design cannot read
-secrets, keeps building anonymously instead of failing on empty
+`docker/login-action` step that runs on `push` and `workflow_dispatch` only.
+It does not run on `pull_request` (decision 2026-11-27, #3991): a pull request
+build is untrusted code and must not hold a registry session. A cold
+`pull_request` run therefore pulls base images anonymously and can hit the
+per-IP limit. The pull-through cache below is the mitigation for that case.
+The step is also guarded on the secret being non-empty, so a `push` run
+without the secret keeps building anonymously instead of failing on empty
 credentials. Authenticated pulls meter against the account rather than the
 shared IP.
 
