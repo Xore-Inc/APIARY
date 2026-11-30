@@ -221,6 +221,7 @@ pub async fn get(
     if kind != "events" {
         return Err((StatusCode::NOT_FOUND, format!("unknown facet kind {kind:?}; only \"events\" is served")));
     }
+    crate::events::check_time_window(&q).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     let filters = build_filters(&q);
     let indices = facet_indices(&q);
     let body = facet_body(filters.clone());
