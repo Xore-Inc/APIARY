@@ -21,6 +21,9 @@ services:
     <<: *runtime-defaults
     build: ./cisco-asa-honeypot
     container_name: hp-cisco-asa-honeypot
+    # #3956: Compose rollback copy of the swarm stack sensor-cisco-asa; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     environment:
       - HTTPS_LISTEN_ADDR=:8443

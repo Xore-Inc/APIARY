@@ -47,3 +47,6 @@ tcp 19082
 tcp 19601
 # phase 9 (#3596): Keycloak (swarm/stacks/keycloak), reached by the VPS socat-hp-keycloak
 tcp 18080
+# phase 6 (#3593): cisco-asa-honeypot (swarm/stacks/sensor-cisco-asa), WebVPN and IKE
+tcp 8443
+udp 500
