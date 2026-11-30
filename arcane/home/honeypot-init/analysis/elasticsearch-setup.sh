@@ -11,6 +11,34 @@ curl -fsS -X PUT "$es_url/_snapshot/honeypot-fs" \
   -H 'Content-Type: application/json' \
   --data-binary '{"type":"fs","settings":{"location":"/snapshots","compress":true}}' >/dev/null
 
+# #3904: the daily snapshot. indices "*" with expand_wildcards "all" is what
+# includes the honeypot-v2-* data streams and their .ds-* backing indices; the
+# old "*,-.*" pattern silently dropped every one of them, because the dot
+# exclusion also matched the backing indices. Do not add a "-.*" exclusion
+# here. ignore_unavailable keeps a transient system index from failing the
+# whole run. Retention keeps 14 days, never fewer than 3 snapshots.
+curl -fsS -X PUT "$es_url/_slm/policy/honeypot-daily" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- >/dev/null <<'JSON'
+{
+  "schedule": "0 30 3 * * ?",
+  "name": "<honeypot-daily-{now/d}>",
+  "repository": "honeypot-fs",
+  "config": {
+    "indices": ["*"],
+    "expand_wildcards": "all",
+    "include_global_state": true,
+    "feature_states": ["kibana"],
+    "ignore_unavailable": true
+  },
+  "retention": {
+    "expire_after": "14d",
+    "min_count": 3,
+    "max_count": 14
+  }
+}
+JSON
+
 # #3283: the per-node shard ceiling stays at Elasticsearch's 1000 default, and
 # is deliberately NOT pinned here. The 1000 default is what stopped every new
 # index being created on 2026-09-21, dead-lettering all sensor ingest -- but the
@@ -607,18 +635,19 @@ curl -fsS -X PUT "$es_url/_index_template/zeek-events" \
     "mappings": {
       "properties": {
         "zeek": {
-          "type": "flattened"
+          "type": "flattened",
+          "ignore_above": 32000
         },
         "zeek_kw": {
           "properties": {
             "schema": { "type": "byte" },
-            "ja4t": { "type": "keyword" },
-            "ja4l": { "type": "keyword" },
-            "ja4ls": { "type": "keyword" },
-            "func": { "type": "keyword" },
-            "function_name": { "type": "keyword" },
-            "fc_request": { "type": "keyword" },
-            "type_id": { "type": "keyword" }
+            "ja4t": { "type": "keyword", "ignore_above": 1024 },
+            "ja4l": { "type": "keyword", "ignore_above": 1024 },
+            "ja4ls": { "type": "keyword", "ignore_above": 1024 },
+            "func": { "type": "keyword", "ignore_above": 1024 },
+            "function_name": { "type": "keyword", "ignore_above": 1024 },
+            "fc_request": { "type": "keyword", "ignore_above": 1024 },
+            "type_id": { "type": "keyword", "ignore_above": 1024 }
           }
         },
         "event": {
@@ -750,16 +779,16 @@ curl -fsS -X PUT "$es_url/_index_template/zeek-proxy-events" \
     },
     "mappings": {
       "properties": {
-        "zeek": { "type": "flattened" },
+        "zeek": { "type": "flattened", "ignore_above": 32000 },
         "zeek_kw": { "properties": {
           "schema": { "type": "byte" },
-          "ja4t": { "type": "keyword" },
-          "ja4l": { "type": "keyword" },
-          "ja4ls": { "type": "keyword" },
-          "func": { "type": "keyword" },
-          "function_name": { "type": "keyword" },
-          "fc_request": { "type": "keyword" },
-          "type_id": { "type": "keyword" }
+          "ja4t": { "type": "keyword", "ignore_above": 1024 },
+          "ja4l": { "type": "keyword", "ignore_above": 1024 },
+          "ja4ls": { "type": "keyword", "ignore_above": 1024 },
+          "func": { "type": "keyword", "ignore_above": 1024 },
+          "function_name": { "type": "keyword", "ignore_above": 1024 },
+          "fc_request": { "type": "keyword", "ignore_above": 1024 },
+          "type_id": { "type": "keyword", "ignore_above": 1024 }
         } },
         "event": { "properties": { "sensor": { "type": "keyword" }, "category": { "type": "keyword" } } },
         "source": { "properties": {

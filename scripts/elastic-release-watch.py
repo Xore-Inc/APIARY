@@ -11,11 +11,16 @@ image's tag family, and opens (or updates) one tracking issue naming
 whichever of elasticsearch/kibana/filebeat has a newer patch/minor
 available than what the compose files pin today.
 
-Every compose file in COMPOSE_FILES is scanned, not just honeypot-elk:
-elasticsearch is pinned twice (honeypot-elk *and* honeypot-init), and the
-honeypot-init copy is precisely the pin #2315 found stale because nothing
-was watching it. All pins for one image must be byte-identical
-(tag *and* digest); a divergence is reported as a failure, not ignored.
+Every tracked file in the repository is scanned for an Elastic image pin
+(#3995), not just two Compose files. The Compose files (honeypot-elk and
+honeypot-init) are only part of it: the live Swarm stacks
+(swarm/stacks/elasticsearch, swarm/stacks/kibana), the weekly schemathesis
+workflow and the analysis/tests harnesses each pin the image too, and the
+watcher used to see none of them. A pin that drifts in any of those places
+must be seen here, not discovered by accident. All pins for one image must be
+byte-identical (tag *and* digest); a divergence is reported as a failure, not
+ignored. Markdown and docs/ are not scanned: they hold records and examples
+(docs/runtime-compatibility-record.md quotes the old 9.5.1 pin on purpose).
 
 It does NOT bump the pin itself -- verification (CONTAINER-UPDATES.md's
 own checklist: real release notes, the Arkime-as-second-consumer check,
@@ -44,14 +49,41 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# Every compose file that pins one of the watched images. honeypot-init is
-# in here deliberately: its duplicate elasticsearch pin is the one #2315
-# calls out as "easy to miss", and leaving it out would let the exact same
-# drift recur under a green watcher.
-COMPOSE_FILES = [
-    ROOT / "arcane" / "home" / "honeypot-elk" / "compose.yml",
-    ROOT / "arcane" / "home" / "honeypot-init" / "compose.yml",
-]
+# Directories whose contents are records or examples, not deployed pins.
+SCAN_EXCLUDED_DIRS = {".git", "graphify-out", "docs", "node_modules", "target", ".grit"}
+# Pins for the watched images are plain text: compose, YAML, shell, Python, Go,
+# Rust sources and the GitHub workflows. Anything larger than this is skipped.
+SCAN_MAX_BYTES = 2_000_000
+
+
+def pin_files() -> list[Path]:
+    """Every tracked text file that could carry an Elastic image pin.
+
+    `git ls-files` is authoritative when the repo is a git checkout (the CI
+    job and the homeserver both are); a plain walk is the fallback. Docs and
+    Markdown are excluded on purpose, see the module docstring.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z"],
+            check=True, capture_output=True,
+        ).stdout.decode("utf-8", "surrogateescape")
+        rels = [r for r in out.split("\0") if r]
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        rels = [str(p.relative_to(ROOT)) for p in ROOT.rglob("*") if p.is_file()]
+    files: list[Path] = []
+    for rel in rels:
+        parts = Path(rel).parts
+        if any(part in SCAN_EXCLUDED_DIRS for part in parts):
+            continue
+        if Path(rel).suffix.lower() == ".md":
+            continue
+        path = ROOT / rel
+        if path.is_file() and path.stat().st_size <= SCAN_MAX_BYTES:
+            files.append(path)
+    return files
+
+
 REPO = "Xore/APIARY"
 TRACKING_LABELS = ["ops", "dependencies"]
 
@@ -77,7 +109,7 @@ TAGS_URL = "https://docker.elastic.co/v2/{repo}/tags/list"
 
 
 def find_pins(repo: str) -> list[tuple[Path, str, str]]:
-    """Every pin of `repo` across COMPOSE_FILES, as (file, version, full ref).
+    """Every pin of `repo` across the repository, as (file, version, full ref).
 
     Returns one entry per occurrence -- duplicates across (or within) files
     are kept, precisely so main() can assert they all agree.
@@ -86,10 +118,9 @@ def find_pins(repo: str) -> list[tuple[Path, str, str]]:
         rf"docker\.elastic\.co/{re.escape(repo)}:(\d+\.\d+\.\d+)@(sha256:[0-9a-f]{{64}})"
     )
     pins: list[tuple[Path, str, str]] = []
-    for path in COMPOSE_FILES:
-        if not path.exists():
-            continue
-        for m in pattern.finditer(path.read_text()):
+    for path in pin_files():
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for m in pattern.finditer(text):
             pins.append((path, m.group(1), f"{m.group(1)}@{m.group(2)}"))
     return pins
 
@@ -141,8 +172,7 @@ def main(dry_run: bool = False) -> int:
         pins = find_pins(repo)
         if not pins:
             unchecked.append(
-                f"{name}: no {repo} pin found in any of "
-                + ", ".join(str(p.relative_to(ROOT)) for p in COMPOSE_FILES)
+                f"{name}: no {repo} pin found in the repository's tracked files"
             )
             continue
 
@@ -154,7 +184,7 @@ def main(dry_run: bool = False) -> int:
             detail = "; ".join(
                 f"{p.relative_to(ROOT)} -> {ref}" for p, _, ref in pins
             )
-            unchecked.append(f"{name}: pins disagree across compose files ({detail})")
+            unchecked.append(f"{name}: pins disagree across the repository ({detail})")
             continue
 
         pinned = pins[0][1]
