@@ -530,6 +530,17 @@ services:
     environment:
       - LISTEN_IP=0.0.0.0
       - CONN_LOG=/logs/portbridge/portbridge.json
+      # #3573: UDP sessions outlive their first datagram, so the single
+      # "connect" line a session writes goes stale while the session is still
+      # carrying traffic. Each active session also writes a "refresh" line here
+      # at most every UDP_REFRESH_LOG_SECONDS, which is what lets the
+      # enrichment join attribute a UDP event from late in a long session
+      # (SIP scanners hold one via_port for hours). A separate file on purpose:
+      # portbridge.json is shipped to Elasticsearch and counted as connections;
+      # this one is read from disk by the enrichment worker only. Same rotation
+      # (LOG_MAX_BYTES) and pruning as portbridge.json. Unset disables.
+      - CONN_LOG_UDP=/logs/portbridge/portbridge-udp.json
+      - UDP_REFRESH_LOG_SECONDS=30
       # #1776: portbridge rotates its own connection log by rename-and-reopen
       # (connLogger.rotate). This threshold used to live in a separate
       # copytruncate sidecar that fired at 8 MiB while this default sat at

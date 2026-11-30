@@ -45,7 +45,7 @@ func TestUDPConnLogViaPortIsTheSourcePortTheHoneypotSees(t *testing.T) {
 	// serveUDP never returns, so the log file stays open for the rest of the
 	// run; close it before the temp dir is torn down.
 	t.Cleanup(func() { cl.f.Close() })
-	go serveUDP("127.0.0.1", r, cl, newBlackhole(""))
+	go serveUDP("127.0.0.1", r, cl, nil, newBlackhole(""))
 
 	// serveUDP binds asynchronously, so keep sending until it forwards one.
 	// Every datagram comes from the same client socket, so they all belong to
@@ -144,7 +144,7 @@ func TestServeUDPBindsWildcardAlongsideExistingLoopbackListener(t *testing.T) {
 	}()
 
 	r := rule{proto: "udp", listenPort: strconv.Itoa(port), target: honeypot.LocalAddr().String()}
-	go serveUDP("0.0.0.0", r, newConnLogger(""), newBlackhole(""))
+	go serveUDP("0.0.0.0", r, newConnLogger(""), nil, newBlackhole(""))
 
 	bridge, err := net.ResolveUDPAddr("udp4", net.JoinHostPort("127.0.0.1", r.listenPort))
 	if err != nil {
@@ -566,5 +566,139 @@ func TestUDPBlackholedClientNeverEvictsALegitimateSession(t *testing.T) {
 	f.mu.Unlock()
 	if !aLive || size != 1 {
 		t.Fatalf("blackholed source disturbed the session table: aLive=%v size=%d", aLive, size)
+	}
+}
+
+// readUDPLog decodes every line of a conn log file.
+func readUDPLog(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line is not JSON: %v (%q)", err, line)
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+// A UDP session that keeps carrying datagrams has to keep writing lines, or the
+// one line written when it opened is hours too old to explain a sensor event
+// from late in the session (a SIP scanner holds one via_port as long as replies
+// keep coming). The refresh line names the same client and the same via_port,
+// and is throttled per session rather than per datagram.
+func TestUDPSessionWritesRefreshLinesWhileActive(t *testing.T) {
+	echo := udpEcho(t)
+	f, clock := newTestForwarder(t, 4, echo, newBlackhole(""))
+	logPath := filepath.Join(t.TempDir(), "portbridge-udp.json")
+	f.ul = newConnLogger(logPath)
+	if f.ul == nil {
+		t.Fatal("refresh logger not created")
+	}
+	t.Cleanup(func() { f.ul.f.Close() })
+	f.refresh = 30 * time.Second
+
+	client := dialFresh(t, f, "a") // opens the session; its "connect" line belongs to cl
+	defer client.Close()
+	clientAddr := client.LocalAddr().(*net.UDPAddr)
+
+	send := func() {
+		t.Helper()
+		if n := f.forward(clientAddr, []byte("x")); n != 1 {
+			t.Fatalf("datagram not forwarded: %d", n)
+		}
+	}
+
+	clock.advance(10 * time.Second)
+	send()
+	if got := readUDPLog(t, logPath); len(got) != 0 {
+		t.Fatalf("10s into the session wrote %d refresh lines, want 0", len(got))
+	}
+
+	clock.advance(25 * time.Second) // 35s since the session opened
+	send()
+	send() // same instant: throttled
+	lines := readUDPLog(t, logPath)
+	if len(lines) != 1 {
+		t.Fatalf("got %d refresh lines after 35s, want exactly 1: %v", len(lines), lines)
+	}
+	f.mu.Lock()
+	via := f.sessions[clientAddr.String()].conn.LocalAddr().(*net.UDPAddr).Port
+	f.mu.Unlock()
+	rec := lines[0]
+	if rec["event"] != "refresh" || rec["proto"] != "udp" || rec["sensor"] != "portbridge" {
+		t.Errorf("unexpected record shape: %v", rec)
+	}
+	if rec["src_ip"] != clientAddr.IP.String() || int(rec["src_port"].(float64)) != clientAddr.Port {
+		t.Errorf("refresh names %v:%v, want the client %v", rec["src_ip"], rec["src_port"], clientAddr)
+	}
+	if int(rec["via_port"].(float64)) != via {
+		t.Errorf("via_port = %v, want the session socket's port %d", rec["via_port"], via)
+	}
+	if rec["target"] != echo.String() {
+		t.Errorf("target = %v, want %s", rec["target"], echo)
+	}
+	if _, ok := rec["os"]; ok {
+		t.Error("a refresh line must not carry a p0f guess")
+	}
+
+	clock.advance(31 * time.Second)
+	send()
+	if got := readUDPLog(t, logPath); len(got) != 2 {
+		t.Fatalf("a second interval should write a second line, have %d", len(got))
+	}
+}
+
+// Refresh lines are opt-out, and absent without a file.
+func TestUDPRefreshLinesCanBeDisabled(t *testing.T) {
+	echo := udpEcho(t)
+	f, clock := newTestForwarder(t, 4, echo, newBlackhole(""))
+	logPath := filepath.Join(t.TempDir(), "portbridge-udp.json")
+	ul := newConnLogger(logPath)
+	f.ul = ul
+	t.Cleanup(func() { ul.f.Close() })
+	f.refresh = 0
+
+	client := dialFresh(t, f, "a")
+	defer client.Close()
+	clock.advance(time.Hour)
+	f.forward(client.LocalAddr().(*net.UDPAddr), []byte("x"))
+	if got := readUDPLog(t, logPath); len(got) != 0 {
+		t.Fatalf("refresh disabled but %d lines written", len(got))
+	}
+
+	f.ul = nil
+	f.refresh = 30 * time.Second
+	clock.advance(time.Hour)
+	f.forward(client.LocalAddr().(*net.UDPAddr), []byte("x")) // must not panic without a logger
+}
+
+func TestUDPRefreshIntervalFromEnv(t *testing.T) {
+	t.Setenv("UDP_REFRESH_LOG_SECONDS", "")
+	if got := udpRefreshInterval(); got != defaultUDPRefreshLog {
+		t.Errorf("default = %v", got)
+	}
+	t.Setenv("UDP_REFRESH_LOG_SECONDS", "5")
+	if got := udpRefreshInterval(); got != 5*time.Second {
+		t.Errorf("5 = %v", got)
+	}
+	t.Setenv("UDP_REFRESH_LOG_SECONDS", "0")
+	if got := udpRefreshInterval(); got != 0 {
+		t.Errorf("0 = %v", got)
+	}
+	t.Setenv("UDP_REFRESH_LOG_SECONDS", "banana")
+	if got := udpRefreshInterval(); got != defaultUDPRefreshLog {
+		t.Errorf("banana = %v", got)
 	}
 }

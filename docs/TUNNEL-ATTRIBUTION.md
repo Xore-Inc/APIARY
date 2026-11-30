@@ -105,6 +105,30 @@ its window, so a rival dial that is still in flight can't be missed. Backfill
 only: a window that overlaps a gap in `portbridge-v2` (no dial at all for more
 than 300 s) is `no_coverage` and never attributed.
 
+## UDP: refresh lines
+
+portbridge binds one socket per UDP client and logs one `connect` line when it
+opens. A session stays open while the sensor keeps replying, so a SIP scanner
+can hold one `via_port` for hours, and a sensor event from late in the session
+finds its `connect` line far outside any tight window. Measured 2026-11-30:
+dionaea UDP events in the last 24 hours, 61,565 attributed and 49,722 not, and
+a 10-event sample found 0 of 10 portbridge lines within 120 s, while every one
+of them had 1 to 4 lines on the same `via_port` and target inside 72 h.
+
+portbridge therefore also writes a `refresh` line (same record shape,
+`"event":"refresh"`, no `os`) to `CONN_LOG_UDP`
+(`/logs/portbridge/portbridge-udp.json`) for the first datagram that arrives at
+least `UDP_REFRESH_LOG_SECONDS` (default 30, 0 disables) after the session's
+last line. Volume is bounded per session (two lines a minute at most), not per
+datagram. The file is separate from `portbridge.json` on purpose: that one is
+shipped to Elasticsearch and counted as connections, and refreshes are
+bookkeeping for the join. It rotates at `LOG_MAX_BYTES` like the main log and is
+pruned by `portbridge-log-maintenance.sh` (`portbridge*.json.*`).
+
+Old UDP stays unrecoverable. Sessions that were already long-lived before the
+change have no refresh lines, and nothing before 2026-11-30 can be
+reconstructed from `connect` lines alone without guessing between clients.
+
 ## What a document carries
 
 | Field | Meaning |
