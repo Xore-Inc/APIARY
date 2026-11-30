@@ -484,6 +484,64 @@ processors:
       when.equals:
         logset: "zeek-proxy"
 
+  # #3921: the VPS Zeek logs reach this host over sshfs, and sshfs hands out
+  # inode numbers that change, so an hourly rotation copy (conn.2026-...log)
+  # is read again as a new file and every record ships twice. Filebeat cannot
+  # tell it is the same file (see the zeek-logs input, #2708), so the fix is
+  # at the record: every Zeek document gets a deterministic _id computed from
+  # its content. The second copy is a bit-identical payload and overwrites the
+  # first instead of adding a document.
+  #
+  # Two details make that hold:
+  # - The key is the parsed zeek object serialised with sorted keys. Go maps
+  #   reach this script in no fixed order, so a plain JSON.stringify gave two
+  #   copies of one record different keys (caught by the live test, #3921).
+  #   @timestamp, log.file.path and the file-name suffix differ between copies
+  #   and are deliberately left out of the key.
+  # - The index is chosen from the record's own time (zeek.ts), not from the
+  #   read time. Otherwise a copy read just after midnight lands in the next
+  #   day's index and the _id cannot collapse it. Index names keep their shape.
+  # Events without a zeek object (a line that did not parse) keep their raw
+  # message as the key; an event with neither gets no _id and is indexed as
+  # before. zeek-proxy is not changed: its files are local and it shows no
+  # duplicates.
+  - script:
+      id: zeek-record-key
+      lang: javascript
+      when.equals:
+        logset: "zeek"
+      source: |
+        function canon(v) {
+          if (v === null || typeof v !== "object") { return JSON.stringify(v); }
+          if (Array.isArray(v)) { return "[" + v.map(canon).join(",") + "]"; }
+          var keys = Object.keys(v).sort();
+          return "{" + keys.map(function (k) { return JSON.stringify(k) + ":" + canon(v[k]); }).join(",") + "}";
+        }
+        function process(event) {
+          var z = event.Get("zeek");
+          var ts = (z && z.ts) ? Number(z.ts) : 0;
+          var d = ts > 0 ? new Date(ts * 1000) : new Date();
+          var iso = d.toISOString();
+          event.Put("@metadata.zeek_day", iso.slice(0, 10).replace(/-/g, "."));
+          event.Put("@metadata.zeek_month", iso.slice(0, 7).replace(/-/g, "."));
+          var key = null;
+          if (z) {
+            key = event.Get("zeek_log") + "|" + canon(z);
+          } else if (event.Get("message")) {
+            key = event.Get("zeek_log") + "|raw|" + event.Get("message");
+          }
+          if (key !== null) { event.Put("zeek_record_key", key); }
+        }
+  - fingerprint:
+      when.equals:
+        logset: "zeek"
+      fields: ["zeek_record_key"]
+      ignore_missing: true
+      target_field: "@metadata._id"
+  - drop_fields:
+      fields: ["zeek_record_key"]
+      ignore_missing: true
+
   # Lifecycle records use an empty src_ip. Remove that field before the
   # Elasticsearch IP mapping/GeoIP processor sees it; the record remains
   # searchable and no longer enters the dead-letter index.
@@ -635,6 +693,8 @@ processors:
 
 output.elasticsearch:
   hosts: ["http://elasticsearch:9200"]
+  # #3921: one document per Zeek record (see the zeek-record-key script above).
+  document_id: "%{[@metadata._id]}"
   # Suricata events are split per event type (suricata-alert-*, suricata-dns-*,
   # suricata-flow-*, ...). EveBox reads the whole suricata-v2-* set through one
   # index prefix; the generic suricata-* data view still matches all of them.
@@ -689,13 +749,13 @@ output.elasticsearch:
     # match; the monthly conn indices written before stay as they are and
     # age out under the same policy. This rule must stay above the
     # monthly one: Filebeat uses the first rule that matches.
-    - index: "zeek-v1-conn-%{+yyyy.MM.dd}"
+    - index: "zeek-v1-conn-%{[@metadata.zeek_day]}"
       when.and:
         - equals:
             logset: "zeek"
         - equals:
             zeek_log: "conn"
-    - index: "zeek-v1-%{[zeek_log]}-%{+yyyy.MM}.01"
+    - index: "zeek-v1-%{[zeek_log]}-%{[@metadata.zeek_month]}.01"
       when.equals:
         logset: "zeek"
     # Its own family: same fields, different vantage point. Mixing them would

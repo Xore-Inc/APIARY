@@ -126,9 +126,11 @@ def cadence(pattern: str) -> str:
     all, but `none` is still returned explicitly so a missing date is a
     readable outcome rather than a silent zero.
     """
-    if re.search(r"%\{\+yyyy\.MM\}\.01$", pattern):
+    # #3921: Zeek's routing takes its date from the record's own time, carried
+    # in @metadata.zeek_day / @metadata.zeek_month, rather than from +yyyy.
+    if re.search(r"%\{\+yyyy\.MM\}\.01$", pattern) or re.search(r"%\{\[@metadata\.zeek_month\]\}\.01$", pattern):
         return "monthly"
-    if re.search(r"%\{\+yyyy\.MM\.dd\}$", pattern):
+    if re.search(r"%\{\+yyyy\.MM\.dd\}$", pattern) or re.search(r"%\{\[@metadata\.zeek_day\]\}$", pattern):
         return "daily"
     if re.search(r"%\{\+yyyy", pattern):
         return "unknown"
@@ -146,6 +148,9 @@ def cardinality(pattern: str, suricata_types: int) -> int:
     fields = re.findall(r"%\{\[([^\]]+)\]\}", pattern)
     total = 1
     for field in fields:
+        if field in ("@metadata.zeek_day", "@metadata.zeek_month"):
+            # A date partition (see cadence()), not a multiplier.
+            continue
         if field == "suricata.eve.event_type":
             total *= suricata_types
         elif field == "zeek_log":
