@@ -115,8 +115,9 @@ services:
       # the #1801 sweep that times out / re-classifies workbench runs nobody
       # is looking at. It is the one loop here that reads the analyzer spools
       # (marker_state / spool_status_stale / result files) rather than pure
-      # ES, and it only ever READS them -- every spool mount below is :ro and
-      # the sweep writes only dashboard-workbench-runs-v1 over ES (CAS). Must
+      # ES, and it only ever READS them -- every spool mount below is :ro except
+      # the sandbox request spool, which the retention sweep writes purge markers
+      # into (#4102). The sweep writes dashboard-workbench-runs-v1 over ES (CAS). Must
       # stay wired in exactly one service (#1628): a second consumer would
       # race the same CAS updates. The homeserver pin is deliberate (#3592
       # decision 2): spools are host paths, so the loop must stay on the
@@ -187,7 +188,11 @@ services:
         bind:
           propagation: rslave
       - /var/lib/honeypot-sandbox/export:/sandbox-results:ro
-      - /var/lib/honeypot-sandbox/requests/pending:/sandbox-requests:ro
+      # rw, not ro: the retention sweep writes one <job>.purge marker here
+      # (#4102 P1, run_purge.rs), as honeypot-dashboard's mounted backend already
+      # does. The host watcher validates every marker and deletes only that job's
+      # export files.
+      - /var/lib/honeypot-sandbox/requests/pending:/sandbox-requests
       - /var/lib/honeypot-windows-sandbox/export:/windows-sandbox-results:ro
       - /var/lib/honeypot-windows-sandbox/requests/pending:/windows-sandbox-requests:ro
       - /var/lib/honeypot-ghosts-sandbox/export:/ghosts-sandbox-results:ro
