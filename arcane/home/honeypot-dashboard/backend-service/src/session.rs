@@ -48,9 +48,14 @@ pub struct SessionDetail {
     pub first: String,
     pub last: String,
     /// Every record the session has, by the search's own count. `events`
-    /// holds the first 1000 of them (the search size), so a longer session
-    /// is shown partially there and says so here.
+    /// holds the first 1000 of them (the search size).
     pub total: u64,
+    /// #4021: how many records the aggregates below were computed from. It is
+    /// `total` unless the session is longer than SESSION_AGGREGATE_CAP.
+    pub aggregated: u64,
+    /// #4021: false when `aggregated` is short of `total`, so the page does not
+    /// present the aggregates as complete.
+    pub aggregates_complete: bool,
     pub sensors: Vec<Kv>,
     pub commands: Vec<Kv>,
     pub credentials: Vec<Kv>,
@@ -136,60 +141,31 @@ fn adb_recon_fingerprint(cmds: &[String]) -> bool {
     })
 }
 
-#[utoipa::path(
-    get,
-    path = "/api/v1/sessions/{id}",
-    summary = "One session: its events, commands and credentials.",
-    params(
-        ("id" = inline(String), Path, description = "Session id."),
-    ),
-    responses(
-        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
-        (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
-        (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
-        (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
-    ),
-    security(("serviceToken" = [])),
-)]
-pub async fn detail(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<SessionDetail>, (StatusCode, String)> {
-    let id = id.trim().to_string();
-    if id.is_empty() || id.len() > 256 {
-        return Err((StatusCode::BAD_REQUEST, "invalid session id".into()));
-    }
-    // The pane that hands out session ids matches the same vocabulary
-    // every other reader uses (#2119).
-    let body = json!({
-        "size": 1000,
-        "sort": [{"@timestamp": {"order": "asc"}}],
-        "query": crate::events::any_of(crate::events::SESSION_FIELDS, &id)
-    });
-    let result = state
-        .es
-        .search(body)
-        .await
-        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
-    let hits = result["hits"]["hits"].as_array().cloned().unwrap_or_default();
-    if hits.is_empty() {
-        return Err((StatusCode::NOT_FOUND, "no such session".into()));
-    }
-    // Was the number of hits loaded (at most 1000), which reported a long
-    // session as if it had only that many records.
-    let total = result["hits"]["total"]["value"].as_u64().unwrap_or(hits.len() as u64);
+/// #4021: the aggregates cover every record of the session, walked a page at a
+/// time with a point-in-time cursor, up to this many records. Past it they
+/// cover the first SESSION_AGGREGATE_CAP and `aggregates_complete` says so.
+const SESSION_AGGREGATE_CAP: u64 = 20_000;
+/// Page size of the walk; also the number of event rows the page lists.
+const SESSION_PAGE: u64 = 1000;
 
-    let mut sensors: HashMap<String, u64> = HashMap::new();
-    let mut commands: HashMap<String, u64> = HashMap::new();
-    let mut credentials: HashMap<String, u64> = HashMap::new();
-    let mut payloads: HashMap<String, u64> = HashMap::new();
-    let mut techniques: HashMap<String, u64> = HashMap::new();
-    let mut redis_cmds: Vec<String> = Vec::new();
-    let mut adb_cmds: Vec<String> = Vec::new();
-    let mut rows: Vec<EventRow> = Vec::new();
+/// The per-record tally behind the session's sensors, commands, credentials,
+/// payloads, techniques and command sequences. Every record goes through
+/// `add`, so the same secrets-boundary rules apply to all of them.
+#[derive(Default)]
+struct SessionTally {
+    sensors: HashMap<String, u64>,
+    commands: HashMap<String, u64>,
+    credentials: HashMap<String, u64>,
+    payloads: HashMap<String, u64>,
+    techniques: HashMap<String, u64>,
+    redis_cmds: Vec<String>,
+    adb_cmds: Vec<String>,
+    aggregated: u64,
+}
 
-    let text = |value: &Value| value.as_str().unwrap_or("").to_string();
-    for hit in &hits {
+impl SessionTally {
+    fn add(&mut self, hit: &Value) {
+        self.aggregated += 1;
         let source = &hit["_source"];
         // #3213: the same boundary, on the same rule as everywhere else --
         // a session summary is an aggregate, and an aggregate that reprints
@@ -199,16 +175,16 @@ pub async fn detail(
         let scrubbed = crate::secrets_boundary::scrub_event(&text(&source["event"]["sensor"]), &source["honeypot"]);
         let hp = scrubbed.as_ref().unwrap_or(&source["honeypot"]);
         let row = crate::events::row_from_hit(hit);
-        *sensors.entry(row.sensor.clone()).or_insert(0) += 1;
+        *self.sensors.entry(row.sensor.clone()).or_insert(0) += 1;
         let command = {
             let input = text(&hp["input"]);
             if input.is_empty() { text(&hp["command"]) } else { input }
         };
         if !command.is_empty() {
-            *commands.entry(command.clone()).or_insert(0) += 1;
+            *self.commands.entry(command.clone()).or_insert(0) += 1;
             match text(&hp["proto"]).as_str() {
-                "redis" => redis_cmds.push(command.clone()),
-                "adb" => adb_cmds.push(command.clone()),
+                "redis" => self.redis_cmds.push(command.clone()),
+                "adb" => self.adb_cmds.push(command.clone()),
                 _ => {}
             }
         }
@@ -236,29 +212,103 @@ pub async fn detail(
             }
         };
         if !label.is_empty() {
-            *credentials.entry(label).or_insert(0) += 1;
+            *self.credentials.entry(label).or_insert(0) += 1;
         }
         let shasum = text(&hp["shasum"]);
         if !shasum.is_empty() {
-            *payloads.entry(shasum).or_insert(0) += 1;
+            *self.payloads.entry(shasum).or_insert(0) += 1;
         }
         for technique in hp["canonical_attck_techniques"].as_array().into_iter().flatten() {
             if let Some(id) = technique.as_str() {
-                *techniques.entry(id.to_string()).or_insert(0) += 1;
+                *self.techniques.entry(id.to_string()).or_insert(0) += 1;
             }
         }
-        rows.push(row);
     }
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or("").to_string()
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/sessions/{id}",
+    summary = "One session: its events, commands and credentials.",
+    params(
+        ("id" = inline(String), Path, description = "Session id."),
+    ),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn detail(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<SessionDetail>, (StatusCode, String)> {
+    let id = id.trim().to_string();
+    if id.is_empty() || id.len() > 256 {
+        return Err((StatusCode::BAD_REQUEST, "invalid session id".into()));
+    }
+    // The pane that hands out session ids matches the same vocabulary
+    // every other reader uses (#2119).
+    let body = json!({
+        "track_total_hits": true,
+        "sort": [{"@timestamp": {"order": "asc"}}],
+        "query": crate::events::any_of(crate::events::SESSION_FIELDS, &id)
+    });
+
+    // #4021: walk the whole session (up to the cap) so the aggregates are not
+    // the first page's. The event list keeps the first page.
+    let mut tally = SessionTally::default();
+    let mut rows: Vec<EventRow> = Vec::new();
+    let mut total = 0u64;
+    let mut last = (String::new(), String::new(), String::new());
+    let mut after: Option<String> = None;
+    let mut first_page = true;
+    loop {
+        let page = state
+            .es
+            .search_cursor(crate::es::EVENT_INDICES, body.clone(), SESSION_PAGE, after.as_deref())
+            .await
+            .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+        if first_page {
+            if page.hits.is_empty() {
+                return Err((StatusCode::NOT_FOUND, "no such session".into()));
+            }
+            total = page.total;
+            first_page = false;
+        }
+        for hit in &page.hits {
+            if tally.aggregated >= SESSION_AGGREGATE_CAP {
+                break;
+            }
+            tally.add(hit);
+            let row = crate::events::row_from_hit(hit);
+            last = (row.time.clone(), row.src_ip.clone(), row.country.clone());
+            if rows.len() < SESSION_PAGE as usize {
+                rows.push(row);
+            }
+        }
+        match page.next {
+            Some(next) if tally.aggregated < SESSION_AGGREGATE_CAP => after = Some(next),
+            _ => break,
+        }
+    }
+    let aggregates_complete = tally.aggregated >= total;
 
     let mut sequences = Vec::new();
-    if redis_ssh_key_injection(&redis_cmds) {
+    if redis_ssh_key_injection(&tally.redis_cmds) {
         sequences.push(Sequence {
             name: "Unauthenticated Redis-to-SSH RCE (SSH key injection)".into(),
             severity: "critical".into(),
             summary: "CONFIG SET dir/dbfilename redirected the RDB save path into ~/.ssh, an attacker SSH public key was written as a value, then BGSAVE forced the save — the result is passwordless SSH access on any real Redis instance configured this permissively.".into(),
         });
     }
-    if adb_recon_fingerprint(&adb_cmds) {
+    if adb_recon_fingerprint(&tally.adb_cmds) {
         sequences.push(Sequence {
             name: "ADB botnet-recruitment device fingerprinting".into(),
             severity: "high".into(),
@@ -266,27 +316,72 @@ pub async fn detail(
         });
     }
 
-    let mut technique_rows: Vec<Technique> = techniques.into_iter().map(|(id, count)| technique_row(id, count)).collect();
+    let mut technique_rows: Vec<Technique> = tally.techniques.into_iter().map(|(id, count)| technique_row(id, count)).collect();
     technique_rows.sort_by(|a, b| b.count.cmp(&a.count).then(a.id.cmp(&b.id)));
 
     let first = rows.first().map(|row| row.time.clone()).unwrap_or_default();
-    let last = rows.last().map(|row| row.time.clone()).unwrap_or_default();
-    let ip = rows.last().map(|row| row.src_ip.clone()).unwrap_or_default();
-    let country = rows.last().map(|row| row.country.clone()).unwrap_or_default();
+    let (last_time, ip, country) = last;
 
     Ok(Json(SessionDetail {
         id,
         ip,
         country,
         first,
-        last,
+        last: last_time,
         total,
-        sensors: top_n(sensors, 20),
-        commands: top_n(commands, 30),
-        credentials: top_n(credentials, 20),
-        payloads: top_n(payloads, 20),
+        aggregated: tally.aggregated,
+        aggregates_complete,
+        sensors: top_n(tally.sensors, 20),
+        commands: top_n(tally.commands, 30),
+        credentials: top_n(tally.credentials, 20),
+        payloads: top_n(tally.payloads, 20),
         techniques: technique_rows,
         sequences,
         events: rows,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit(sensor: &str, honeypot: Value) -> Value {
+        json!({
+            "_id": "x",
+            "_source": {
+                "@timestamp": "2026-11-30T10:00:00Z",
+                "event": {"sensor": sensor},
+                "honeypot": honeypot
+            }
+        })
+    }
+
+    /// #4021: a session longer than one page must count every record, not the
+    /// first page. The tally sees each record once and in order.
+    #[test]
+    fn the_tally_counts_every_record_it_is_given() {
+        let mut tally = SessionTally::default();
+        for _ in 0..2500 {
+            tally.add(&hit("cowrie", json!({"input": "uname -a", "username": "root", "password": "toor"})));
+        }
+        tally.add(&hit("cowrie", json!({"command": "id", "username": "root"})));
+        assert_eq!(tally.aggregated, 2501);
+        assert_eq!(tally.sensors["cowrie"], 2501);
+        assert_eq!(tally.commands["uname -a"], 2500);
+        assert_eq!(tally.commands["id"], 1);
+        assert_eq!(tally.credentials["root / toor"], 2500);
+        assert_eq!(tally.credentials["root"], 1);
+    }
+
+    /// The secrets boundary still applies per record: a credential-bearing
+    /// sensor never shows its password, and its status decides the marker.
+    #[test]
+    fn credential_bearing_records_are_scrubbed_in_the_tally() {
+        let mut tally = SessionTally::default();
+        tally.add(&hit("http-honeypot", json!({"username": "admin", "password": "hunter2", "credential_status": "extracted"})));
+        tally.add(&hit("http-honeypot", json!({"username": "", "credential_status": "extracted"})));
+        assert_eq!(tally.credentials["admin / [redacted]"], 1);
+        assert_eq!(tally.credentials["[redacted]"], 1);
+        assert!(tally.credentials.keys().all(|label| !label.contains("hunter2")));
+    }
 }

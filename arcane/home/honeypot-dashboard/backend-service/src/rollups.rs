@@ -41,7 +41,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::AppState;
 
@@ -80,11 +80,9 @@ const FLEET_SCOPE_FIELD: &str = "modbus_detail_excluded";
 /// mapped as a date, so without an explicit format the keys come back as
 /// epoch millis and never equal a `bucket_key` string.
 const BUCKET_KEY_FORMAT: &str = "yyyy-MM-dd'T'HH:00'Z'";
-const GROUP_CAP: u64 = 1000;
 /// Kill-chain hourly queries cap technique/terms sizes exactly where the
 /// live endpoints do (kill_chain.rs).
 const TECH_TERMS_CAP: usize = 40;
-const GROUP_TECH_CAP: usize = 12;
 
 // -----------------------------------------------------------------------
 // ids / labels — all deterministic, all tested
@@ -132,14 +130,6 @@ fn attack_tech_id(technique: &str, key: &str) -> String {
     format!("arv1-t-{technique}-{key}")
 }
 
-fn attack_link_id(source: &str, target: &str, key: &str) -> String {
-    format!("arv1-l-{source}>{target}-{key}")
-}
-
-fn attack_touch_id(tactic: &str, key: &str) -> String {
-    format!("arv1-x-{tactic}-{key}")
-}
-
 fn geo_doc_id(country: &str, city: &str) -> String {
     // Same encoder the map pin URLs use, plus one extra rule: urlencode
     // deliberately leaves `_` alone (it's legal in URLs), so "city__extra"
@@ -180,24 +170,6 @@ fn kv_list_from_buckets(value: &Value) -> KvList {
 /// live path (it reads as "not caught up", never as "no attacks happened").
 pub(crate) fn covered(docs_found: usize, hours_requested: usize) -> bool {
     docs_found > 0 && docs_found * 10 >= hours_requested * 9
-}
-
-/// One group's deduped tactic sequence → its sankey contribution: the
-/// consecutive tactic-pair flows plus the touched-tactic set (kill_chain.rs
-/// buildKillChainSankey semantics: each group flows one unit between
-/// consecutive distinct tactics in attack-chain order).
-fn tactic_pairs(tactics: &[&str]) -> (Vec<(&'static str, &'static str)>, HashSet<&'static str>) {
-    use crate::kill_chain::{tactic_for, tactic_index};
-    let mut ordered: Vec<&'static str> =
-        tactics.iter().filter_map(|t| tactic_for(t)).collect::<Vec<_>>();
-    ordered.sort_by_key(|tactic| tactic_index(tactic));
-    ordered.dedup();
-    let mut touched = HashSet::new();
-    for tactic in &ordered {
-        touched.insert(*tactic);
-    }
-    let pairs = ordered.windows(2).map(|pair| (pair[0], pair[1])).collect();
-    (pairs, touched)
 }
 
 // -----------------------------------------------------------------------
@@ -517,9 +489,10 @@ async fn write_overview_bucket(state: &AppState, hour: DateTime<Utc>) -> anyhow:
 }
 
 /// One bucket's kill-chain counters: hourly per-technique counts (coverage
-/// grid material) plus per-group tactic transitions/touches (sankey
-/// material), replicating kill_chain.rs's session-then-ip grouping units —
-/// including its deliberate quirk that both groupings contribute flows.
+/// grid material). The hourly link/touch docs that used to sit beside them
+/// were dropped (#3937): a group active in several hours was counted once
+/// per hour, so they overcounted the live sankey 3x to 30x and nothing read
+/// them. The sankey is served from the live grouping (kill_chain.rs).
 async fn write_attack_bucket(state: &AppState, hour: DateTime<Utc>) -> anyhow::Result<()> {
     let key = bucket_key(hour);
     let gte = hour.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -539,57 +512,8 @@ async fn write_attack_bucket(state: &AppState, hour: DateTime<Utc>) -> anyhow::R
     });
     let techs = kv_list_from_buckets(&state.es.search_agg(tech_body).await?["aggregations"]["techs"]);
 
-    let group_body = json!({
-        "size": 0,
-        // #2145: this is the hourly materialization of the kill-chain view;
-        // the same probe exclusion kill_chain.rs applies at read time has
-        // to hold at write time or every bucket bakes the probes in.
-        "query": {"bool": {
-            "filter": [{"range": {"@timestamp": {"gte": gte, "lt": lt}}}],
-            "must_not": [crate::es::internal_probe_exclusion()]
-        }},
-        "aggs": {
-            "sessions": {
-                "terms": {"field": "honeypot.session", "size": GROUP_CAP},
-                "aggs": {"techs":
-                    {"terms": {"field": "honeypot.canonical_attck_techniques", "size": GROUP_TECH_CAP}}}
-            },
-            "ips": {
-                "terms": {"field": "source.ip", "size": GROUP_CAP},
-                "aggs": {"techs":
-                    {"terms": {"field": "honeypot.canonical_attck_techniques", "size": GROUP_TECH_CAP}}}
-            }
-        }
-    });
-    let grouped = state.es.search_agg(group_body).await?;
-    let mut flows: HashMap<(String, String), u64> = HashMap::new();
-    let mut touches: HashMap<String, u64> = HashMap::new();
-    for group_agg in ["sessions", "ips"] {
-        for bucket in grouped["aggregations"][group_agg]["buckets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            let techniques: Vec<String> = bucket["techs"]["buckets"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|tech| tech["key"].as_str().unwrap_or("").to_string())
-                .filter(|t| !t.is_empty())
-                .collect();
-            let borrowed: Vec<&str> = techniques.iter().map(String::as_str).collect();
-            let (pairs, touched) = tactic_pairs(&borrowed);
-            for (source, target) in pairs {
-                *flows.entry((source.to_string(), target.to_string())).or_insert(0) += 1;
-            }
-            for tactic in touched {
-                *touches.entry(tactic.to_string()).or_insert(0) += 1;
-            }
-        }
-    }
-
     let updated = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let mut operations: Vec<(String, String, Value)> = techs
+    let operations: Vec<(String, String, Value)> = techs
         .into_iter()
         .map(|(technique, count)| {
             (
@@ -600,22 +524,6 @@ async fn write_attack_bucket(state: &AppState, hour: DateTime<Utc>) -> anyhow::R
             )
         })
         .collect();
-    for ((source, target), count) in flows {
-        operations.push((
-            ATTACK_INDEX.to_string(),
-            attack_link_id(&source, &target, &key),
-            json!({"kind": "link", "bucket": key, "source": source, "target": target,
-                   "count": count, "updated": updated}),
-        ));
-    }
-    for (tactic, count) in touches {
-        operations.push((
-            ATTACK_INDEX.to_string(),
-            attack_touch_id(&tactic, &key),
-            json!({"kind": "touch", "bucket": key, "tactic": tactic,
-                   "count": count, "updated": updated}),
-        ));
-    }
     let failed = state
         .es
         .bulk_index(
@@ -638,6 +546,29 @@ async fn write_attack_bucket(state: &AppState, hour: DateTime<Utc>) -> anyhow::R
 /// anything whose stamp is older — cities that aged out of the window leave
 /// the rollup the same cycle. One bulk upsert of ≤500 tiny docs per cycle
 /// replaces one multi-field aggregation per map render.
+/// Stored shape of one geo-rollup-v1 city doc. The map reader
+/// (`dashboard::map_point_from_geo_city`) reads these exact field names;
+/// the source-IP count is `unique_ips` (#3938).
+pub(crate) fn geo_city_doc(
+    city: &str,
+    country: &str,
+    lat: f64,
+    lon: f64,
+    events: u64,
+    unique_ips: u64,
+    updated: &str,
+) -> Value {
+    json!({
+        "city": city,
+        "country": country,
+        "lat": lat,
+        "lon": lon,
+        "events": events,
+        "unique_ips": unique_ips,
+        "updated": updated
+    })
+}
+
 async fn write_geo_cycle(state: &AppState) -> anyhow::Result<()> {
     let tick = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let body = json!({
@@ -685,15 +616,15 @@ async fn write_geo_cycle(state: &AppState) -> anyhow::Result<()> {
         operations.push((
             GEO_INDEX.to_string(),
             geo_doc_id(&country, &city),
-            json!({
-                "city": city,
-                "country": country,
-                "lat": lat,
-                "lon": lon,
-                "events": bucket["doc_count"].as_u64().unwrap_or(0),
-                "unique_ips": bucket["unique_ips"]["value"].as_u64().unwrap_or(0),
-                "updated": tick
-            }),
+            geo_city_doc(
+                &city,
+                &country,
+                lat,
+                lon,
+                bucket["doc_count"].as_u64().unwrap_or(0),
+                bucket["unique_ips"]["value"].as_u64().unwrap_or(0),
+                &tick,
+            ),
         ));
     }
     let failed = state
@@ -961,29 +892,6 @@ mod tests {
         assert!(!covered(43, days24)); // 43*10 < 48*9
         assert!(covered(44, days24)); // ≥90%
         assert!(covered(days24, days24));
-    }
-
-    #[test]
-    fn tactic_pairs_order_and_deduplicate_like_the_live_sankey() {
-        let (pairs, touched) = tactic_pairs(&[
-            "T1105",
-            "T1059",
-            "T1595",
-            "T1059.001",
-            "unmapped-thing",
-        ]);
-        // Execution variants dedup to Execution; chain runs in tactic order.
-        assert_eq!(pairs.len(), 2);
-        assert_eq!(pairs[0], ("Reconnaissance", "Execution"));
-        assert_eq!(pairs[1], ("Execution", "Command and Control"));
-        assert_eq!(touched.len(), 3);
-        assert!(touched.contains("Command and Control"));
-
-        // A single-tactic group contributes touch but no flow — the case
-        // that keeps nodes alive without any link between tactics.
-        let (pairs, touched) = tactic_pairs(&["T1110"]);
-        assert!(pairs.is_empty());
-        assert!(touched.contains("Credential Access"));
     }
 
     #[test]

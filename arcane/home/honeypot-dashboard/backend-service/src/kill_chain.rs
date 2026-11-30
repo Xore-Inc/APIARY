@@ -257,59 +257,6 @@ pub struct SankeyData {
     pub links: Vec<SankeyLink>,
 }
 
-/// Whether the sankey may be served from the hourly `link`/`touch` docs. Off
-/// since #3929: those sums count a group once per hour it was active, the live
-/// grouping once over the whole window, so the two never agreed. The docs are
-/// still written, for the day the rollup carries a distinct count.
-const ROLLED_SANKEY: bool = false;
-
-/// #2046: the sankey rebuilt from the rollup's hourly `link`/`touch` docs.
-/// Summing per-hour link counts reproduces the live group-flow totals
-/// except at hour boundaries, where a group (session or IP burst)
-/// straddling two hours contributes once per hour instead of once — a
-/// documented divergence of precomputing on an hourly grid. Touchedness
-/// is "any touch doc with count > 0", matching the live path's presence
-/// check.
-async fn sankey_from_rollup(state: &AppState, hours: usize) -> Option<SankeyData> {
-    let docs = crate::rollups::attack_hours(state, hours).await.ok()?;
-    let mut flows: HashMap<(String, String), u64> = HashMap::new();
-    let mut touched: HashMap<String, u64> = HashMap::new();
-    for doc in &docs {
-        match doc["kind"].as_str().unwrap_or("") {
-            "link" => {
-                let source = doc["source"].as_str()?;
-                let target = doc["target"].as_str()?;
-                *flows
-                    .entry((source.to_string(), target.to_string()))
-                    .or_insert(0) += doc["count"].as_u64().unwrap_or(0);
-            }
-            "touch" => {
-                let tactic = doc["tactic"].as_str()?;
-                *touched.entry(tactic.to_string()).or_insert(0) +=
-                    doc["count"].as_u64().unwrap_or(0);
-            }
-            _ => {}
-        }
-    }
-    let nodes: Vec<SankeyNode> = TACTICS
-        .iter()
-        .filter(|tactic| touched.get(**tactic).copied().unwrap_or(0) > 0)
-        .map(|tactic| SankeyNode {
-            name: tactic.to_string(),
-        })
-        .collect();
-    let mut links: Vec<SankeyLink> = flows
-        .into_iter()
-        .map(|((source, target), value)| SankeyLink {
-            source,
-            target,
-            value,
-        })
-        .collect();
-    links.sort_by_key(|link| (tactic_index(&link.source), tactic_index(&link.target)));
-    Some(SankeyData { nodes, links })
-}
-
 #[utoipa::path(
     get,
     path = "/api/v1/charts/kill-chain-sankey",
@@ -340,16 +287,8 @@ pub async fn sankey(
             return Ok(Json(sankey_from_groups(&snapshot)));
         }
     }
-    // #2046: rolled links/touches would be the next path, but they do not
-    // answer the same question (#3929: on production the hourly sums were 3x
-    // to 30x the live flows, because a session or address active over many
-    // hours is one group live and one per hour in the rollup), so the
-    // two-level grouping aggregation below is the only fall-through.
-    if ROLLED_SANKEY && crate::rollups::window_covered(&state, hours).await {
-        if let Some(data) = sankey_from_rollup(&state, hours).await {
-            return Ok(Json(data));
-        }
-    }
+    // The sankey is always the live two-level grouping: hourly link/touch
+    // sums overcount it (#3929, #3937), so the rollup is not used here.
     let result = state
         .es
         .search_agg(sankey_body_for(hours))

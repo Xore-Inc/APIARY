@@ -36,6 +36,22 @@ func TestBuildEvent_ParsesCanarytokensTimeFormat(t *testing.T) {
 	}
 }
 
+// #3899: the webhook test ping is stamped in the sender's zone (CET). It was
+// read as UTC, so it landed an hour in the future.
+func TestBuildEvent_ReadsSenderZoneAbbreviations(t *testing.T) {
+	now := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	cases := map[string]string{
+		"2026-11-20 20:18:11 (CET)":  "2026-11-20T19:18:11Z",
+		"2026-07-01 12:00:00 (CEST)": "2026-07-01T10:00:00Z",
+		"2026-08-15 12:34:56 (UTC)":  "2026-08-15T12:34:56Z",
+	}
+	for in, want := range cases {
+		if got := buildEvent(alertPayload{Time: in}, now)["timestamp"]; got != want {
+			t.Errorf("time %q: timestamp = %v, want %s", in, got, want)
+		}
+	}
+}
+
 func TestBuildEvent_FallsBackToNowOnUnparseableTime(t *testing.T) {
 	fallback := time.Date(2026, 8, 15, 9, 0, 0, 0, time.UTC)
 	p := alertPayload{Time: "not-a-real-timestamp"}
@@ -90,5 +106,30 @@ func TestWriteEvent_WritesJSONLineToLogFile(t *testing.T) {
 	}
 	if !strings.Contains(string(written), `"src_ip":"198.51.100.9"`) {
 		t.Errorf("log line missing src_ip: %s", written)
+	}
+}
+
+// #3899: upstream's webhook test ping is acknowledged but never written.
+func TestWriteEvent_DropsUpstreamWebhookTestPing(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "canarytokens-*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	logFile = f
+
+	body := `{"channel":"HTTP","token_type":"web","src_ip":"127.0.0.1","token":"a+test+token","time":"2026-11-20 20:18:11 (CET)","memo":"Congrats! The newly saved webhook works"}`
+	rec := httptest.NewRecorder()
+	writeEvent(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)))
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("status = %d, want 200 so upstream does not retry", rec.Code)
+	}
+	written, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(written) != 0 {
+		t.Errorf("test ping was written as a fire: %s", written)
 	}
 }

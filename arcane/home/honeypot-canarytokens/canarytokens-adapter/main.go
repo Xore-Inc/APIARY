@@ -58,6 +58,30 @@ func waitForMarker(markerPath string) {
 // own "%Y-%m-%d %H:%M:%S (UTC)" strftime format (canarytokens/models/common.py).
 const canarytokensTimeLayout = "2006-01-02 15:04:05 (MST)"
 
+// senderZones are the zone abbreviations the webhook test ping is stamped
+// with (the frontend runs in Europe/Berlin). time.Parse does not know CET or
+// CEST and would read them as UTC, which put the ping one hour ahead (#3899).
+var senderZones = map[string]*time.Location{
+	"CET":  time.FixedZone("CET", 1*3600),
+	"CEST": time.FixedZone("CEST", 2*3600),
+}
+
+// upstreamWebhookTestToken is the token Canarytokens sends when a webhook is
+// saved ("Congrats! The newly saved webhook works"). Nobody planted it, so it
+// is not a fire and is not indexed (#3899). A generated token never equals it.
+const upstreamWebhookTestToken = "a+test+token"
+
+// parseCanarytokensTime reads a payload time in canarytokensTimeLayout, and
+// the same wall-clock layout stamped with a CET/CEST abbreviation.
+func parseCanarytokensTime(s string) (time.Time, error) {
+	if i := strings.LastIndex(s, " ("); i >= 0 && strings.HasSuffix(s, ")") {
+		if loc, ok := senderZones[s[i+2:len(s)-1]]; ok {
+			return time.ParseInLocation("2006-01-02 15:04:05", s[:i], loc)
+		}
+	}
+	return time.Parse(canarytokensTimeLayout, s)
+}
+
 type alertPayload struct {
 	Channel        string         `json:"channel"`
 	TokenType      string         `json:"token_type"`
@@ -126,7 +150,7 @@ func getenvInt64(k string, def int64) int64 {
 func buildEvent(p alertPayload, now time.Time) map[string]any {
 	ts := now.Format(time.RFC3339)
 	if p.Time != "" {
-		if parsed, err := time.Parse(canarytokensTimeLayout, p.Time); err == nil {
+		if parsed, err := parseCanarytokensTime(p.Time); err == nil {
 			ts = parsed.UTC().Format(time.RFC3339)
 		}
 	}
@@ -160,6 +184,13 @@ func writeEvent(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(body, &p); err != nil {
 		log.Printf("malformed webhook payload: %v", err)
 		http.Error(w, "malformed json", http.StatusBadRequest)
+		return
+	}
+	if p.Token == upstreamWebhookTestToken {
+		// Acknowledged so upstream does not retry, but not written: it is
+		// the webhook save test, not a token fire (#3899).
+		log.Printf("ignored upstream webhook test ping")
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 
