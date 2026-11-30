@@ -188,6 +188,14 @@ const MAX_ARTIFACT_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 /// of exactly what is wrong with the set. Input must be sorted by
 /// chunk_index ascending, as the download query guarantees.
 fn validated_chunk_set(sources: &[&Value]) -> Result<(u64, Option<u64>), String> {
+    // A whole-document artifact: the importer writes the Ghidra report and the
+    // callgraph as one document each, with no chunk fields at all. One such
+    // document is the complete artifact, and its size_bytes is checked against
+    // the decoded bytes by the caller. Before this, the reader refused every
+    // one of them (503) as a chunk set missing its total_chunks stamp.
+    if sources.len() == 1 && sources[0]["total_chunks"].is_null() && sources[0]["chunk_index"].is_null() {
+        return Ok((1, sources[0]["size_bytes"].as_u64()));
+    }
     let mut total_chunks: Option<u64> = None;
     let mut declared_size: Option<u64> = None;
     let mut indices: Vec<u64> = Vec::with_capacity(sources.len());
@@ -233,6 +241,16 @@ mod tests {
 
     fn chunk(index: u64, total: u64, size: u64) -> Value {
         json!({"chunk_index": index, "total_chunks": total, "size_bytes": size, "data_base64": ""})
+    }
+
+    #[test]
+    fn a_whole_document_artifact_validates_without_chunk_fields() {
+        // The Ghidra report and callgraph: one document, no chunk fields.
+        let whole = json!({"data_base64": "aGk=", "size_bytes": 2, "content_type": "text/html"});
+        assert_eq!(validated_chunk_set(&[&whole]), Ok((1, Some(2))));
+        // Several documents that lack the stamp are still refused.
+        let stamped_less = json!({"data_base64": "aGk="});
+        assert!(validated_chunk_set(&[&stamped_less, &stamped_less]).is_err());
     }
 
     #[test]
