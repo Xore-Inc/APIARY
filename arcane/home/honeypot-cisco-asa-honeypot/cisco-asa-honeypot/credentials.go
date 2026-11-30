@@ -210,21 +210,64 @@ const bodyReadCap = 64 << 10
 // so X-Api-Key and Proxy-Authorization are covered by the same list.
 var secretHeaderNames = []string{"authorization", "proxy-authorization", "cookie", "api-key", "apikey", "auth-token"}
 
-// redactSecretHeaders replaces the value of every header in
-// secretHeaderNames, keeping the header itself. Which credential channel a
-// request used is recorded in auth_type; what it put in there is not the
-// log's business.
+// benignHeaderNames are the standard request headers whose values describe
+// the request rather than authenticate it. Only these keep their value in an
+// event (#3983): any other header is a custom one, and a custom header can
+// carry a credential under any name (X-Login-Token, X-Auth-Blob,
+// X-Vendor-Pass). Matched case-insensitively, exact name or the prefix in
+// benignHeaderPrefixes.
+var benignHeaderNames = map[string]bool{
+	"accept": true, "accept-charset": true, "accept-encoding": true,
+	"accept-language": true, "cache-control": true, "connection": true,
+	"content-length": true, "content-type": true, "dnt": true, "expect": true,
+	"host": true, "if-modified-since": true, "if-none-match": true,
+	"origin": true, "pragma": true, "range": true, "referer": true,
+	"te": true, "transfer-encoding": true, "upgrade-insecure-requests": true,
+	"user-agent": true, "x-forwarded-for": true, "x-forwarded-host": true,
+	"x-forwarded-proto": true, "x-real-ip": true,
+}
+
+// benignHeaderPrefixes are the families of standard headers that carry no
+// credential: Fetch metadata and Client Hints.
+var benignHeaderPrefixes = []string{"sec-fetch-", "sec-ch-"}
+
+// redactSecretHeaders replaces the value of every header that is not a known
+// benign header, keeping the header name itself (#3213, #3983). Known
+// credential headers (secretHeaderNames) are always replaced; any other
+// header that is not on the benign list is replaced by default, so a custom
+// credential header cannot reach an event. Which credential channel a request
+// used is recorded in auth_type; what it put in there is not the log's
+// business.
 func redactSecretHeaders(headers map[string]string) map[string]string {
 	for name := range headers {
 		lower := strings.ToLower(name)
-		for _, secret := range secretHeaderNames {
-			if strings.Contains(lower, secret) {
-				headers[name] = redactMarker
-				break
-			}
+		if isBenignHeader(lower) && !containsSecretHeaderName(lower) {
+			continue
 		}
+		headers[name] = redactMarker
 	}
 	return headers
+}
+
+func containsSecretHeaderName(lower string) bool {
+	for _, secret := range secretHeaderNames {
+		if strings.Contains(lower, secret) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBenignHeader(lower string) bool {
+	if benignHeaderNames[lower] {
+		return true
+	}
+	for _, prefix := range benignHeaderPrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // decoySessionCookies are this decoy's own cookie names (see
