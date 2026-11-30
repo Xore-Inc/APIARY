@@ -125,7 +125,9 @@ def test_doc_enumeration_matches_real_repo_inventory():
     text = _doc_text()
     # Pull the doc's own parenthetical enumeration, e.g.
     # "(`geoip-update`, `threat-intel`, ...)"
-    m = re.search(r"eight distinct groups\s*\(([^)]*)\)", text)
+    # The count word moves with the set (eight before #4078 made revdeck
+    # default-on; seven now). The set comparison below is what matters.
+    m = re.search(r"(?:seven|eight) distinct groups\s*\(([^)]*)\)", text)
     assert m, (
         f"{DOC_PATH} no longer enumerates the profile groups it claims "
         "exist -- has the status-basis paragraph been reworded? If so, "
