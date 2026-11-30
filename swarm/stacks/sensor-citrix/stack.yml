@@ -1,0 +1,93 @@
+# #3593 (phase 6): the Citrix ADC / NetScaler Gateway decoy hp-citrix-honeypot
+# as a sensor stack, pinned to the homeserver. Same image and environment as
+# the citrix-honeypot service in arcane/home/honeypot-citrix-honeypot/compose.yml,
+# which stays defined as the rollback (see README.md next to this file).
+#
+# Differences a stack forces, and what covers them:
+# - The port publishes in `mode: host` on every node address (Compose bound
+#   10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to 443/tcp unless
+#   they come from the VPS hub on wg0; 443 is listed in
+#   ops/firewall/hosts/homeserver-swarm-host-ports.txt. No other listener on
+#   the homeserver uses 443 (ss on 2026-11-30: only the Compose citrix service
+#   on 10.8.0.2), so the guard's port match cannot hit a listener it does not
+#   own (#3769).
+# - `security_opt` is not supported. The image has no setuid or setgid
+#   regular file (checked on this digest 2026-11-30) and runs as 65534 with
+#   cap_drop ALL and read_only, the same posture as the Compose service.
+# - The healthcheck is restated (the image's HEALTHCHECK is the same) because
+#   the lint requires it in the stack.
+# - autoheal does not act on swarm tasks; the restart policy and the
+#   healthcheck replace it.
+#
+# Reached from the VPS on public 4443 (portbridge, PROXY header, as in
+# Compose).
+services:
+  citrix:
+    image: ghcr.io/xore-inc/honeypot-citrix-honeypot@sha256:873d8bc27ba27c152ba4375a6d4f250281ec4b2ab14fa11676d9816c5514efb9
+    ports:
+      - target: 443
+        published: 443
+        protocol: tcp
+        mode: host
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/citrix-honeypot
+        target: /var/log/honeypot
+      - type: bind
+        source: /opt/stacks/apiary/state/init-markers
+        target: /markers
+        read_only: true
+    environment:
+      LISTEN_ADDR: ":443"
+      LOG_FILE: /var/log/honeypot/citrix-honeypot.json
+      PROXY_PROTOCOL: "1"
+      TZ: Europe/Berlin
+    read_only: true
+    cap_drop: [ALL]
+    networks: [decoy]
+    healthcheck:
+      test: ["CMD", "/citrix-honeypot", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 100s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # Host-mode port: two tasks must never contend for 443.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 100s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "standalone Citrix decoy, no dependents (scripts/honeypot-pause.sh)"
+networks:
+  decoy:
+    driver: overlay
+    # Pinned inside the fleet pool (#3763); unique across stacks.
+    ipam:
+      config:
+        - subnet: 10.200.39.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"

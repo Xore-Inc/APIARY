@@ -53,3 +53,5 @@ udp 500
 # phase 6 (#3593): sentrypeer (swarm/stacks/sensor-sentrypeer), SIP on 5070 tcp and udp
 tcp 5070
 udp 5070
+# phase 6 (#3593): citrix-honeypot (swarm/stacks/sensor-citrix), TLS on 443
+tcp 443
