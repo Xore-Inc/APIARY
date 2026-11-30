@@ -65,6 +65,7 @@ homeserver — how it runs, its config shape, and a host-side inotify finding).
 [Windows 11 malware lab](windows11-malware-lab-hardening.md) ·
 [ES consume patterns](ES-CONSUME-PATTERNS.md) ·
 [dionaea bistreams retention](dionaea-bistreams-retention.md) ·
+[payload export to the public repo](PAYLOAD-EXPORT.md) ·
 [knowledge store](knowledge-store-design.md)
 
 Analysis and sandbox components:

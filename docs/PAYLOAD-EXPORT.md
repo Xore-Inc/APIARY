@@ -1,0 +1,73 @@
+# Payload sample export to the public repository
+
+`scripts/export-payload-samples.py` exports the deduplicated payload samples from the
+payload inventory into the public research repository `Xore/Honeypot`. The export is
+incremental and reproducible. It never executes a sample.
+
+## Where it runs
+
+On the store host, as root. The Dionaea store (`/var/lib/docker/volumes/dionaea-lib/_data/binaries`)
+is root-only. The script needs python3 and `7za` (p7zip). Plaintext samples exist only in a
+staging directory on that host, created 0700 and removed when the run finishes.
+
+## Inputs
+
+| flag | source |
+|---|---|
+| `--inventory` | `dashboard-payload-inventory-v1`, exported with `_search` (size 10000, `Preview` and `AnalysisPath` excluded) |
+| `--store NAME=DIR` | one per store; NAME must match the inventory `Sources` value (`dionaea`, `cowrie`, `zeek-proxy-extract`) |
+| `--yara` | optional `yara-analysis-v1` `_search` result, for the verdict column |
+| `--exclude-sha` | optional file of sha256 values already in the repository |
+| `--repo` | a checkout of the public repository; the script writes `payloads/` only |
+| `--evidence` | a directory for the run summary and the excluded list |
+| `--staging` | scratch directory for plaintext copies (0700, removed on success) |
+
+Queries go to the search index through the Docker network alias of the cluster, not
+through any published host port.
+
+## Rules
+
+1. Dedup is by content SHA-256. The inventory key is the SHA-256, and every on-disk file is hashed before it is matched.
+2. Excluded, in order: already in the index (`payloads/INDEX.csv`), already in the repository (`--exclude-sha`), truncated captures (the store kept a partial file), missing from disk (the run stops unless `--allow-missing`).
+3. Kind is taken from the inventory. PE files are split into `dll` and `exe` by the PE header characteristics.
+4. Layout: `payloads/<platform>/<kind>/<family>/<YYYY-MM>/part-NN.7z`. Family is `unknown` until a family is attributed. The month is the UTC month of the file modification time in the store.
+5. Each archive is 7z with LZMA2, AES-256 encryption and encrypted headers (`7za -mhe=on`). Password `infected`, the research convention documented in `payloads/README.md`.
+6. Each archive stays under `--archive-limit-mb` (default 90, GitHub's file limit is 100 MB). The raw budget per archive shrinks until the archive fits.
+7. Incremental: existing parts are never rewritten. New samples get the next part number. Re-running with nothing new adds nothing.
+
+## Outputs
+
+- `payloads/<leaf>/part-NN.7z`: the archives.
+- `payloads/INDEX.csv`: one row per sample. Columns are sha256, md5, size_bytes, kind, platform, family, verdict, first_seen, source_sensor, archive, member.
+- `payloads/README.md`: regenerated from the full index on every run (password, layout, totals, archive table).
+- Evidence: `summary.json` (counts by reason) and `excluded.csv`.
+
+`first_seen` is the file modification time in the store, not the first sensor event. The index
+has no attacker addresses, internal hostnames or internal paths.
+
+## Running it
+
+```bash
+# 1. Export the inventory and YARA verdicts from the search index (on the store host, read-only).
+# 2. Hash-check and export as root, into a fresh work directory.
+sudo -n python3 -I export-payload-samples.py \
+  --inventory inventory.json --yara yara.json --exclude-sha exclude.txt \
+  --store dionaea=/var/lib/docker/volumes/dionaea-lib/_data/binaries \
+  --store cowrie=<cowrie downloads dir> \
+  --store zeek-proxy-extract=<zeek proxy extract dir> \
+  --repo <checkout of Xore/Honeypot> --evidence <evidence dir> --staging <staging dir>
+```
+
+Then copy `payloads/` into the public repository checkout, commit only the archives, the index
+and the README, and push. The workflow `.github/workflows/payload-static-scan.yml` in that
+repository scans every new archive.
+
+## Tests
+
+`scripts/tests/test_export_payload_samples.py` builds synthetic files only (no real samples).
+It checks dedup, exclusions, layout, the round trip through `7za` with the documented
+password, and that a second run adds nothing.
+
+```bash
+python3 -m unittest discover -s scripts/tests -p 'test_export_payload_samples.py'
+```
