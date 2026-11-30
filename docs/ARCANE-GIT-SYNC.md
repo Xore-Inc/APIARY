@@ -747,12 +747,12 @@ clone, or from an explicit argument:
 ```
 # On a host with a real clone of apiary, the full check:
 scripts/verify-deploy.sh --healthz-exec \
-  'docker exec hp-apiary-backend curl -sf http://127.0.0.1:8081/healthz' \
+  'docker exec hp-apiary-backend curl -sf http://172.16.6.200:8081/healthz' \
   --image apiary-backend:latest
 
 # Without one, name the expected revision yourself:
 scripts/verify-deploy.sh --behind-days 0 "$(git rev-parse origin/main)" \
-  --healthz-exec 'docker exec hp-apiary-backend curl -sf http://127.0.0.1:8081/healthz'
+  --healthz-exec 'docker exec hp-apiary-backend curl -sf http://172.16.6.200:8081/healthz'
 ```
 
 `--healthz-url URL` reads the same JSON over HTTP when the endpoint is
