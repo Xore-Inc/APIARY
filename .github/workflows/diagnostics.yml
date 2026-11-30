@@ -223,7 +223,7 @@ jobs:
             report "not checked: $verify is not on this host yet (it arrives with the merge that adds it)"
           else
             if stamp=$("$verify" --warn-only --repo-root "$stack" \
-              --healthz-exec 'docker exec hp-apiary-backend curl -sf http://127.0.0.1:8081/healthz' \
+              --healthz-exec 'docker exec hp-apiary-backend curl -sf http://172.16.6.200:8081/healthz' \
               --image apiary-backend:latest --behind-days 0 "$GITHUB_SHA" 2>&1); then
               printf '%s\n' "$stamp" | tee -a "$GITHUB_STEP_SUMMARY"
             else

@@ -108,7 +108,14 @@ services:
     container_name: hp-apiary-backend
     restart: unless-stopped
     environment:
-      - LISTEN_ADDR=0.0.0.0:8081
+      # #4081: listen on the honeynet address only, not 0.0.0.0. The same
+      # container also joins honeypot-llm and the llm_ollama overlay (Ollama
+      # calls), where other containers could reach the plain-HTTP routes that
+      # need no token (/livez, /readyz, /healthz, /metrics). The dashboard
+      # reaches this listener as backend-service:8081 over honeynet, so that
+      # is the only address that needs to answer. Pinned by the static
+      # ipv4_address below; the healthcheck probes the same address.
+      - LISTEN_ADDR=172.16.6.200:8081
       # A remote API host needs the private authenticated ES transport from
       # #3577; keep the same-host bridge address as this Compose default.
       - ELASTICSEARCH_URL=${ELASTICSEARCH_URL:-http://elasticsearch:9200}
@@ -262,12 +269,28 @@ services:
       # they ship into one ES index family keyed by their logset values.
       - /opt/stacks/apiary/logs/dashboard-backend:/logs/dashboard-backend
     networks:
-      - honeynet
-      - honeypot-llm
+      honeynet:
+        # #4081: fixed address inside honeynet's 172.16.6.0/24 (the subnet the
+        # live network already has). A high address on purpose: Docker's
+        # allocator hands out low addresses first, so a restart of this
+        # container cannot collide with a sibling that grabbed the lowest free
+        # one. A fresh host whose honeynet subnet does not contain it fails
+        # loudly at `up`, which is the intent.
+        ipv4_address: 172.16.6.200
+      honeypot-llm:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
-    # #2051: HEALTHCHECK is baked into backend-service/Dockerfile itself,
-    # invisible to a compose-only grep for healthcheck:.
+    # #2051: the image HEALTHCHECK (backend-service/Dockerfile) probes
+    # 127.0.0.1:<port>, which no longer matches once LISTEN_ADDR is a
+    # non-loopback address (#4081). This override probes the bound address.
+    # autoheal restarts the container on failure, so keep it in step with
+    # LISTEN_ADDR above.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://172.16.6.200:8081/livez || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     labels:
       - autoheal=true
     deploy:
