@@ -292,10 +292,17 @@ func trimTrailingNewline(s string) (body, trailing string) {
 // scanQuoted returns the index just past the closing quote of the quoted
 // run starting at i, or len(raw) when the run is unterminated. raw[i] is
 // the opening quote.
+//
+// A backslash escapes the byte after it, so the quote in `\"` is data, not
+// the end of the value (#3983). Without that, `"pa\"ss"` closed at the
+// escaped quote and the suffix after it was left in the log.
 func scanQuoted(raw string, i int) int {
 	quote := raw[i]
 	for j := i + 1; j < len(raw); j++ {
-		if raw[j] == quote {
+		switch raw[j] {
+		case '\\':
+			j++ // skip the escaped byte
+		case quote:
 			return j + 1
 		}
 	}

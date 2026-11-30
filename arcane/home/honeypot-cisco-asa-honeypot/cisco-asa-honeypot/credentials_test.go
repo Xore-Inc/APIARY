@@ -978,3 +978,50 @@ func TestAContentTypeThatLiesIsNotBelievedOnTheASA(t *testing.T) {
 		t.Errorf("the secret survived into the event data: %q", post.Data)
 	}
 }
+
+// TestEscapedQuotesDoNotEndAQuotedValue is #3983: a backslash escapes the
+// byte after it, so an escaped quote inside a quoted value is data. Before
+// the fix the value closed at the escaped quote and the suffix was logged.
+func TestEscapedQuotesDoNotEndAQuotedValue(t *testing.T) {
+	cases := []string{
+		`{"password":"pre\"` + canarySecret + `"}`,
+		`{"password":"pre\\\"` + canarySecret + `"}`,
+		`{'password': 'pre\'` + canarySecret + `'}`,
+		`{"user":"admin","password":"a\\b\"` + canarySecret + `\"c","next":"/"}`,
+	}
+	for _, in := range cases {
+		got, _ := redactOpaque(in)
+		if strings.Contains(got, canarySecret) {
+			t.Errorf("redactOpaque(%q) = %q -- the suffix after an escaped quote leaked", in, got)
+		}
+		if !strings.Contains(got, redactMarker) {
+			t.Errorf("redactOpaque(%q) = %q -- nothing was redacted", in, got)
+		}
+	}
+}
+
+// TestCustomCredentialHeadersAreRedactedByDefault is #3983's second half: a
+// header that is not a known benign header keeps its name and loses its value,
+// whatever its name, while standard request headers keep theirs.
+func TestCustomCredentialHeadersAreRedactedByDefault(t *testing.T) {
+	headers := map[string]string{
+		"X-Login-Token":   canarySecret,
+		"X-Vendor-Auth":   canarySecret,
+		"X-Vendor-Pass":   canarySecret,
+		"X-Custom-Thing":  canarySecret,
+		"User-Agent":      "curl/8.5.0",
+		"X-Forwarded-For": "203.0.113.9",
+		"Sec-Fetch-Site":  "none",
+	}
+	got := redactSecretHeaders(headers)
+	for _, name := range []string{"X-Login-Token", "X-Vendor-Auth", "X-Vendor-Pass", "X-Custom-Thing"} {
+		if got[name] != redactMarker {
+			t.Errorf("%s = %q, want %q", name, got[name], redactMarker)
+		}
+	}
+	for name, want := range map[string]string{"User-Agent": "curl/8.5.0", "X-Forwarded-For": "203.0.113.9", "Sec-Fetch-Site": "none"} {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q (a benign header must survive)", name, got[name], want)
+		}
+	}
+}
