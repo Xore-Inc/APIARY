@@ -1,4 +1,6 @@
 [Unit]
+# A busy spool retriggers this unit; the handler is idempotent, so no start rate limit.
+StartLimitIntervalSec=0
 Description=Watch for dashboard sandbox-analysis requests
 
 [Path]

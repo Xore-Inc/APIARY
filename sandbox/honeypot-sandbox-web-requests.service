@@ -1,4 +1,6 @@
 [Unit]
+# A busy spool retriggers this unit; the handler is idempotent, so no start rate limit.
+StartLimitIntervalSec=0
 Description=Validate dashboard sandbox-analysis requests
 After=docker.service libvirtd.service
 
