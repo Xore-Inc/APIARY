@@ -73,6 +73,65 @@ pub struct StoreQuery {
 /// per-directory labels), with `source_other` disclosed on top (#2179).
 const SOURCES_AGG_TERMS: usize = 50;
 
+/// #430: the payload inventory's kind and platform filters. `kind` takes the
+/// machine code (`KindCode`: pe-dll, elf-exe, text, shell), `platform` the
+/// `Platform` value (Windows, Linux, Unknown). Both take a comma-separated
+/// list, so one URL holds a multi-select.
+#[derive(Deserialize, Default)]
+pub struct PayloadFilters {
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub platform: Option<String>,
+}
+
+const FACET_VALUES_MAX: usize = 32;
+const KIND_AGG_TERMS: usize = 50;
+const PLATFORM_AGG_TERMS: usize = 20;
+
+/// The values in one comma-separated list. A value must be a plain token
+/// (letters, digits, `-`, `_`, `.` and space): the codes and platform names
+/// are, and anything else could widen a term query, so it is refused.
+pub(crate) fn facet_values(raw: Option<&str>) -> Result<Vec<String>, String> {
+    let Some(text) = raw else { return Ok(Vec::new()) };
+    let values: Vec<String> = text.split(',').map(str::trim).filter(|value| !value.is_empty()).map(str::to_string).collect();
+    if values.len() > FACET_VALUES_MAX {
+        return Err(format!("at most {FACET_VALUES_MAX} values per filter"));
+    }
+    if values.iter().any(|value| !value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))) {
+        return Err("kind and platform take plain values, separated by commas".to_string());
+    }
+    Ok(values)
+}
+
+/// The filter clause for the kind and platform lists; None when neither is set.
+pub(crate) fn facet_filter(filters: &PayloadFilters) -> Result<Option<Value>, String> {
+    let mut clauses = Vec::new();
+    let kinds = facet_values(filters.kind.as_deref())?;
+    if !kinds.is_empty() {
+        clauses.push(json!({"terms": {"KindCode": kinds}}));
+    }
+    let platforms = facet_values(filters.platform.as_deref())?;
+    if !platforms.is_empty() {
+        clauses.push(json!({"terms": {"Platform": platforms}}));
+    }
+    Ok((!clauses.is_empty()).then(|| json!({"bool": {"filter": clauses}})))
+}
+
+/// The option-count aggregations asked by `aggs` (a comma list of `sources`,
+/// `kinds`, `platforms`). The counts are over the window, not the filters:
+/// each option shows how many payloads of the range it would select.
+pub(crate) fn facet_aggs(wanted: &[&str]) -> serde_json::Map<String, Value> {
+    let mut aggs = serde_json::Map::new();
+    if wanted.contains(&"kinds") {
+        aggs.insert("kinds".into(), json!({"terms": {"field": "KindCode", "size": KIND_AGG_TERMS}, "aggs": {"label": {"terms": {"field": "Kind", "size": 1}}}}));
+    }
+    if wanted.contains(&"platforms") {
+        aggs.insert("platforms".into(), json!({"terms": {"field": "Platform", "size": PLATFORM_AGG_TERMS}}));
+    }
+    aggs
+}
+
 fn default_size() -> u64 {
     25
 }
@@ -478,7 +537,9 @@ pub(crate) fn payload_search_filter(text: &str) -> Option<Value> {
         ("size" = inline(Option<contract::PositiveInt>), Query, description = "Page size."),
         ("q" = inline(Option<String>), Query, description = "Free text, matched case-insensitively against the hash prefix, kind, kind code, platform, MIME type, source and analysis path. Not a Lucene query on this route."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
-        ("aggs" = inline(Option<String>), Query, description = "`sources` adds the payload-inventory source buckets; anything else is ignored."),
+        ("aggs" = inline(Option<String>), Query, description = "Comma list of counts over the window: `sources` (the source buckets), `kinds` (kind_buckets: key = KindCode, label, count), `platforms` (platform_buckets: key, count). Anything else is ignored."),
+        ("kind" = inline(Option<String>), Query, description = "Comma list of KindCode values to keep (for example `pe-dll,elf-exe`). Multi-select, combined with the other filters and the window (#430)."),
+        ("platform" = inline(Option<String>), Query, description = "Comma list of Platform values to keep (for example `Windows,Linux`). Multi-select, combined with the other filters and the window (#430)."),
         ("since" = inline(Option<String>), Query, description = "Window of a store sorted by a date: `all`, or a duration such as `24h` or `7d`. from/to replace it. Unset, the store is unbounded."),
         ("from" = inline(Option<String>), Query, description = "Window start, RFC 3339, inclusive. Replaces since."),
         ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, inclusive. Replaces since."),
@@ -496,12 +557,18 @@ pub(crate) fn payload_search_filter(text: &str) -> Option<Value> {
 pub async fn payloads(
     State(state): State<AppState>,
     Query(q): Query<StoreQuery>,
+    Query(facets): Query<PayloadFilters>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     // The payload picker searches the whole inventory, not just the first
     // page it loads, so `q` here is free text rather than the generic
     // Lucene string every other store takes (see payload_search_filter).
     // Blank input is the unfiltered inventory, not the raw text as Lucene.
-    let filter = q.q.as_deref().and_then(payload_search_filter).unwrap_or_else(|| json!({"match_all": {}}));
+    let text = q.q.as_deref().and_then(payload_search_filter).unwrap_or_else(|| json!({"match_all": {}}));
+    // #430: kind and platform narrow the same list, and the cursor pages it.
+    let filter = match facet_filter(&facets).map_err(bad_request)? {
+        Some(clause) => json!({"bool": {"filter": [text, clause]}}),
+        None => text,
+    };
     check_store_query(&q, "MtimeUTC")?;
     let mut page = store_page(&state, &["dashboard-payload-inventory-v1"], "MtimeUTC", "date", &q, Some(filter))
         .await
@@ -514,8 +581,14 @@ pub async fn payloads(
     // Sources value on record with its exact count; `source_other` carries
     // sum_other_doc_count so the UI can still say "+N more" if the terms
     // size itself ever becomes the bound.
-    if q.aggs.as_deref() == Some("sources") {
-        // The census counts the same window the list shows.
+    // The census counts the same window the list shows; `aggs` names what to count.
+    let wanted_text = q.aggs.clone().unwrap_or_default();
+    let wanted: Vec<&str> = wanted_text.split(',').map(str::trim).collect();
+    let mut census = facet_aggs(&wanted);
+    if wanted.contains(&"sources") {
+        census.insert("sources".into(), json!({"terms": {"field": "Sources", "size": SOURCES_AGG_TERMS}}));
+    }
+    if !census.is_empty() {
         let window = crate::store_window::window_clause("MtimeUTC", q.since.as_deref(), q.from.as_deref(), q.to.as_deref()).map_err(bad_request)?;
         let result = state
             .es
@@ -524,13 +597,35 @@ pub async fn payloads(
                 json!({
                     "size": 0,
                     "query": window.unwrap_or_else(|| json!({"match_all": {}})),
-                    "aggs": {"sources": {"terms": {"field": "Sources", "size": SOURCES_AGG_TERMS}}}
+                    "aggs": Value::Object(census)
                 }),
             )
             .await
             .map_err(bad_gateway)?;
-        page["source_buckets"] = result["aggregations"]["sources"]["buckets"].clone();
-        page["source_other"] = result["aggregations"]["sources"]["sum_other_doc_count"].clone();
+        if wanted.contains(&"sources") {
+            page["source_buckets"] = result["aggregations"]["sources"]["buckets"].clone();
+            page["source_other"] = result["aggregations"]["sources"]["sum_other_doc_count"].clone();
+        }
+        if wanted.contains(&"kinds") {
+            page["kind_buckets"] = Value::Array(
+                result["aggregations"]["kinds"]["buckets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|bucket| json!({"key": bucket["key"], "count": bucket["doc_count"], "label": bucket["label"]["buckets"][0]["key"]}))
+                    .collect(),
+            );
+        }
+        if wanted.contains(&"platforms") {
+            page["platform_buckets"] = Value::Array(
+                result["aggregations"]["platforms"]["buckets"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|bucket| json!({"key": bucket["key"], "count": bucket["doc_count"]}))
+                    .collect(),
+            );
+        }
     }
     Ok(Json(page))
 }
@@ -1019,3 +1114,56 @@ mod payload_search_tests {
         assert_eq!(should[0]["wildcard"]["Kind"]["value"], "*ab*");
     }
 }
+
+#[cfg(test)]
+mod payload_facet_tests {
+    use super::*;
+
+    fn filters(kind: Option<&str>, platform: Option<&str>) -> PayloadFilters {
+        PayloadFilters { kind: kind.map(str::to_string), platform: platform.map(str::to_string) }
+    }
+
+    #[test]
+    fn a_comma_list_is_a_multi_select() {
+        assert_eq!(facet_values(Some("pe-dll, elf-exe")).unwrap(), vec!["pe-dll", "elf-exe"]);
+        assert_eq!(facet_values(Some(" , ")).unwrap(), Vec::<String>::new());
+        assert_eq!(facet_values(None).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_value_that_could_widen_the_query_is_refused() {
+        assert!(facet_values(Some("pe-dll*")).is_err());
+        assert!(facet_values(Some("a\"b")).is_err());
+        assert!(facet_values(Some("x:y")).is_err());
+    }
+
+    #[test]
+    fn too_many_values_are_refused() {
+        let many = (0..=FACET_VALUES_MAX).map(|i| format!("v{i}")).collect::<Vec<_>>().join(",");
+        assert!(facet_values(Some(&many)).is_err());
+    }
+
+    #[test]
+    fn no_filter_adds_no_clause() {
+        assert_eq!(facet_filter(&filters(None, None)).unwrap(), None);
+    }
+
+    #[test]
+    fn kind_and_platform_are_each_a_terms_clause_on_their_own_field() {
+        let clause = facet_filter(&filters(Some("pe-dll,elf-exe"), Some("Linux"))).unwrap().unwrap();
+        let clauses = clause["bool"]["filter"].as_array().unwrap();
+        assert_eq!(clauses[0], json!({"terms": {"KindCode": ["pe-dll", "elf-exe"]}}));
+        assert_eq!(clauses[1], json!({"terms": {"Platform": ["Linux"]}}));
+    }
+
+    #[test]
+    fn only_the_counts_asked_for_are_aggregated() {
+        let kinds = facet_aggs(&["kinds"]);
+        assert!(kinds.contains_key("kinds") && !kinds.contains_key("platforms"));
+        assert_eq!(kinds["kinds"]["terms"]["field"], json!("KindCode"));
+        assert!(facet_aggs(&["sources"]).is_empty(), "sources is built by its own census, not here");
+        let both = facet_aggs(&["kinds", "platforms"]);
+        assert_eq!(both["platforms"]["terms"]["field"], json!("Platform"));
+    }
+}
+
