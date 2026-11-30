@@ -4,3 +4,23 @@
 /sandbox/ @Xore
 /vps/ @Xore
 /docker-compose.yml @Xore
+
+# Security-sensitive code outside the directories above (#3513). Review is
+# routed to @Xore. Enforcement stays as the repository rulesets define it.
+#
+# Backend auth, trust and credential boundary (who may call the API, actor
+# identity, secret handling, host gateway access).
+/arcane/home/honeypot-dashboard/backend-service/src/trust.rs @Xore
+/arcane/home/honeypot-dashboard/backend-service/src/trust_router_tests.rs @Xore
+/arcane/home/honeypot-dashboard/backend-service/src/secrets_boundary.rs @Xore
+/arcane/home/honeypot-dashboard/backend-service/src/host_gateway.rs @Xore
+/arcane/home/honeypot-dashboard/backend-service/src/host_gateway_tests.rs @Xore
+# Sandbox submission path into the sandbox runner.
+/arcane/home/honeypot-dashboard/backend-service/src/sandbox_submit.rs @Xore
+/docker-compose.sandbox.yml @Xore
+/scripts/sandbox-standdown.sh @Xore
+/arcane/home/honeypot-tanner/tanner/sandbox/ @Xore
+# OIDC client provisioning and the auth-tier and redirect checks.
+/arcane/home/honeypot-keycloak/keycloak/ @Xore
+/scripts/check-api-auth-tier.py @Xore
+/scripts/validate-oidc-redirects.py @Xore
