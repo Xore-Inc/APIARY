@@ -418,6 +418,8 @@ const DIAL_SHIP_MARGIN_SECONDS: i64 = 600;
 /// portbridge shard failed, no dial was returned and nothing resolved (only a
 /// "partial results" warning said so). Keep this at or under the window.
 const DIAL_PAGE: usize = 10_000;
+const _: () = assert!(DIAL_PAGE <= 10_000);
+const _: () = assert!(DIAL_PAGE >= BATCH, "a page must at least hold one dial per flow of a batch");
 
 /// Updates per `_bulk` request.
 const WRITE_CHUNK: usize = 500;
@@ -1167,8 +1169,3 @@ mod tests {
     }
 
 }
-
-// index.max_result_window defaults to 10,000; a larger `size` fails every shard
-// and the 200 that comes back is partial and empty. Checked at compile time.
-const _: () = assert!(DIAL_PAGE <= 10_000);
-const _: () = assert!(DIAL_PAGE >= BATCH, "a page must at least hold one dial per flow of a batch");
