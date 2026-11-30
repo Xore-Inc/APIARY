@@ -101,6 +101,13 @@ as_cape git -C "$cape_root" -c advice.detachedHead=false checkout -q "$CAPE_COMM
 libvirt_version=$(rpm -q --qf '%{VERSION}' libvirt-devel)
 (cd "$cape_root" && as_cape /usr/local/bin/uv pip install -q --python "$cape_root/.venv/bin/python" "libvirt-python==$libvirt_version")
 
+# CAPE ships without its detection content: no signatures (so no malscore) and
+# no community YARA. Fetched on the host (never the guest) from CAPE's community
+# repository; -f answers its per-file prompt, -w rewrites. Files core-tracked in
+# CAPEv2 itself are kept (utils/community.py skips them without --shadow-core).
+echo "== CAPE community signatures and YARA"
+(cd "$cape_root" && as_cape /usr/local/bin/uv run --no-sync python utils/community.py -s -data -f -w >/dev/null)
+
 echo "== APIARY overrides (machinery, config, units)"
 overrides=$script_dir/capev2-overrides
 install -m 0644 -o cape -g cape "$overrides/modules/machinery/capekvm.py" "$cape_root/modules/machinery/capekvm.py"
