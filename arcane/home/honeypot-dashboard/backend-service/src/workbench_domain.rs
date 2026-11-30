@@ -575,13 +575,6 @@ pub fn valid_id(id: &str, prefix: &str) -> bool {
     }
 }
 
-/// Who may read a run (#4102 privacy, authorization matrix): its owner and
-/// admins always; any signed-in operator when the run is shared with the team.
-/// Runs written before privacy existed have no visibility and stay owner-only.
-pub fn visible_to(run: &WorkbenchRun, actor: &str, admin: bool) -> bool {
-    admin || run.owner == actor || run.visibility == "team"
-}
-
 pub fn valid_run_id(id: &str) -> bool {
     match id.strip_prefix("run_") {
         Some(rest) => rest.len() == 64 && rest.chars().all(|c| c.is_ascii_hexdigit()),

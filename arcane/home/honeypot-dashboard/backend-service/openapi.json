@@ -1536,7 +1536,17 @@
     "/api/v1/charts/attck-coverage": {
       "get": {
         "operationId": "get_api_v1_charts_attck_coverage",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Window: `all` (capped at 168 hours), or a duration such as `24h` or `7d` (capped at 168 hours). Unset, the last 48 hours (#426).",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1545,6 +1555,16 @@
               }
             },
             "description": "Success."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the window is not one this endpoint reads (since, from or to)."
           },
           "401": {
             "content": {
@@ -2026,7 +2046,17 @@
     "/api/v1/charts/kill-chain-sankey": {
       "get": {
         "operationId": "get_api_v1_charts_kill_chain_sankey",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Window: `all` (capped at 168 hours), or a duration such as `24h` or `7d` (capped at 168 hours). Unset, the last 48 hours (#426).",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2035,6 +2065,16 @@
               }
             },
             "description": "Success."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the window is not one this endpoint reads (since, from or to)."
           },
           "401": {
             "content": {
@@ -8010,7 +8050,35 @@
     "/api/v1/overview/kpis": {
       "get": {
         "operationId": "get_api_v1_overview_kpis",
-        "parameters": [],
+        "parameters": [
+          {
+            "description": "Window: `all`, or a duration such as `24h` or `7d`. Naming any of since, from or to gives the window answer; from/to replace since.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window start, RFC 3339, inclusive.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window end, RFC 3339, exclusive. Unset, the window ends now.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -8019,6 +8087,16 @@
               }
             },
             "description": "Success."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the window is not one this endpoint reads (since, from or to)."
           },
           "401": {
             "content": {
@@ -8050,7 +8128,7 @@
             "serviceToken": []
           }
         ],
-        "summary": "KPI counters behind the overview tiles.",
+        "summary": "KPI counters behind the overview tiles: the last 24 hours, or the window named by since/from/to (#426).",
         "tags": [
           "platform"
         ]
@@ -12933,7 +13011,7 @@
             }
           },
           {
-            "description": "Operator identity the BFF forwards; workbench_api.rs's require_actor rejects a missing or blank value with a JSON 401.",
+            "description": "Operator identity the BFF forwards; workbench_api.rs's require_actor rejects a missing or blank value with a JSON 401. A verified administrator (the actor assertion) lists every account's runs; any other caller lists its own.",
             "in": "header",
             "name": "X-Actor-Username",
             "required": true,
@@ -12992,7 +13070,7 @@
             "serviceToken": []
           }
         ],
-        "summary": "Payload Workbench runs owned by the calling operator.",
+        "summary": "Payload Workbench runs: the calling operator's own, or every account's for a verified administrator.",
         "tags": [
           "reports"
         ]

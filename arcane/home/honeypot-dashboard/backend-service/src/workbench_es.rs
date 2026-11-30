@@ -160,21 +160,67 @@ pub async fn find_run(es: &Es, id: &str, owner: &str) -> Option<WorkbenchRun> {
     Some(run)
 }
 
-/// A run an actor may read (#4102). Mutations keep using `find_run`, which
-/// stays owner-only.
-pub async fn find_run_visible(es: &Es, id: &str, actor: &str, admin: bool) -> Option<WorkbenchRun> {
-    if !crate::workbench_domain::valid_run_id(id) {
-        return None;
-    }
-    let doc = es.get_doc(RUNS_INDEX, id).await.ok().flatten()?;
-    let run: WorkbenchRun = serde_json::from_value(doc).ok()?;
-    (run.id == id && crate::workbench_domain::visible_to(&run, actor, admin)).then_some(run)
+/// Which accounts' runs a listing reads (#426). `Owner` is the scope every
+/// caller gets unless the handler has verified an administrator; `AllAccounts`
+/// is chosen only there, so the widening is one decision in one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunScope<'a> {
+    Owner(&'a str),
+    AllAccounts,
 }
 
-pub async fn list_runs_visible(
+impl RunScope<'_> {
+    /// Whether a run owned by `owner` is in this scope.
+    pub fn includes(self, owner: &str) -> bool {
+        match self {
+            RunScope::Owner(own) => own == owner,
+            RunScope::AllAccounts => true,
+        }
+    }
+}
+
+/// One run for a read, when its owner is in `scope` (#426). Read only: an
+/// administrator who opens another account's run leaves its document as it is.
+pub async fn view_run_in_scope(
     es: &Es,
-    actor: &str,
-    admin: bool,
+    id: &str,
+    scope: RunScope<'_>,
+) -> anyhow::Result<Option<WorkbenchRun>> {
+    if !crate::workbench_domain::valid_run_id(id) {
+        return Ok(None);
+    }
+    let Some(doc) = es.get_doc(RUNS_INDEX, id).await? else {
+        return Ok(None);
+    };
+    let run: WorkbenchRun = serde_json::from_value(doc)?;
+    Ok((run.id == id && scope.includes(&run.owner)).then_some(run))
+}
+
+/// The bool filter for a runs listing. Pure, so the scope is testable without
+/// Elasticsearch: only `Owner` adds a `term` on `owner`.
+pub fn runs_filter(
+    scope: RunScope<'_>,
+    hash: &str,
+    window: Option<serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    let mut filter = vec![
+        serde_json::json!({"term": {"schema_version": crate::workbench_domain::SCHEMA_VERSION}}),
+    ];
+    if let RunScope::Owner(owner) = scope {
+        filter.push(serde_json::json!({"term": {"owner": owner}}));
+    }
+    if !hash.is_empty() {
+        filter.push(serde_json::json!({"term": {"payload_sha256": hash}}));
+    }
+    if let Some(clause) = window {
+        filter.push(clause);
+    }
+    filter
+}
+
+pub async fn list_runs_in_scope(
+    es: &Es,
+    scope: RunScope<'_>,
     hash: &str,
     limit: usize,
     window: Option<serde_json::Value>,
@@ -184,25 +230,10 @@ pub async fn list_runs_visible(
     } else {
         limit
     };
-    // The owner, the payload and the schema are the query, and the window
+    // The scope, the payload and the schema are the query, and the window
     // bounds created_at: the newest `limit` runs that match. This used to pull
     // the whole index (10,000 documents) and filter it in memory.
-    let mut filter = vec![
-        serde_json::json!({"term": {"schema_version": crate::workbench_domain::SCHEMA_VERSION}}),
-    ];
-    // Admins see every run; anyone else sees their own runs and the team's.
-    if !admin {
-        filter.push(serde_json::json!({"bool": {
-            "should": [{"term": {"owner": actor}}, {"term": {"visibility": "team"}}],
-            "minimum_should_match": 1
-        }}));
-    }
-    if !hash.is_empty() {
-        filter.push(serde_json::json!({"term": {"payload_sha256": hash}}));
-    }
-    if let Some(clause) = window {
-        filter.push(clause);
-    }
+    let filter = runs_filter(scope, hash, window);
     let result = es
         .search_index(
             &[RUNS_INDEX],
@@ -218,9 +249,66 @@ pub async fn list_runs_visible(
         .into_iter()
         .flatten()
         .filter_map(|hit| serde_json::from_value::<WorkbenchRun>(hit["_source"].clone()).ok())
-        .filter(|run| run.schema_version == crate::workbench_domain::SCHEMA_VERSION && crate::workbench_domain::valid_run_id(&run.id))
-        .filter(|run| crate::workbench_domain::visible_to(run, actor, admin))
+        .filter(|run| {
+            run.schema_version == crate::workbench_domain::SCHEMA_VERSION
+                && crate::workbench_domain::valid_run_id(&run.id)
+        })
         .collect())
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    fn has_owner_term(filter: &[serde_json::Value]) -> bool {
+        filter
+            .iter()
+            .any(|clause| clause.get("term").and_then(|t| t.get("owner")).is_some())
+    }
+
+    #[test]
+    fn owner_scope_pins_the_listing_to_that_account() {
+        let filter = runs_filter(RunScope::Owner("alice"), "", None);
+        assert!(has_owner_term(&filter));
+        assert!(filter.iter().any(|c| c["term"]["owner"] == "alice"));
+    }
+
+    #[test]
+    fn all_accounts_scope_has_no_owner_term() {
+        let filter = runs_filter(RunScope::AllAccounts, "", None);
+        assert!(
+            !has_owner_term(&filter),
+            "an administrator listing must not name an owner"
+        );
+        // The schema stays pinned: other accounts' runs are still this schema.
+        assert!(filter
+            .iter()
+            .any(|c| c["term"]["schema_version"].is_number()));
+    }
+
+    #[test]
+    fn owner_scope_includes_only_its_own_runs() {
+        assert!(RunScope::Owner("alice").includes("alice"));
+        assert!(!RunScope::Owner("alice").includes("bob"));
+    }
+
+    #[test]
+    fn all_accounts_scope_includes_every_owner() {
+        assert!(RunScope::AllAccounts.includes("alice"));
+        assert!(RunScope::AllAccounts.includes("bob"));
+    }
+
+    #[test]
+    fn hash_and_window_narrow_either_scope() {
+        let window = serde_json::json!({"range": {"created_at": {"gte": "2026-11-01T00:00:00Z"}}});
+        for scope in [RunScope::Owner("alice"), RunScope::AllAccounts] {
+            let filter = runs_filter(scope, &"a".repeat(64), Some(window.clone()));
+            assert!(filter
+                .iter()
+                .any(|c| c["term"]["payload_sha256"].is_string()));
+            assert!(filter.contains(&window));
+        }
+    }
 }
 
 pub async fn count_runs(es: &Es) -> anyhow::Result<usize> {

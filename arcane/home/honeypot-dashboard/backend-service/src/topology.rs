@@ -264,7 +264,7 @@ const EXPOSURE: &[SensorExposure] = &[
         stack: "honeypot-dns-honeypot",
         containers: &["hp-dns-honeypot"],
         ingress: &[PORTBRIDGE],
-        ports: &[udp(53, 53)],
+        ports: &[udp(53, 19053)],
         hostnames: &[],
     },
     SensorExposure {
@@ -950,7 +950,7 @@ mod tests {
     fn portbridge_host_port_maps_only_the_rows_it_knows() {
         assert_eq!(portbridge_host_port("multipot", 9200), Some(19200));
         assert_eq!(portbridge_host_port("multipot", 110), Some(19110));
-        assert_eq!(portbridge_host_port("dns-honeypot", 53), Some(53), "dns is remapped in its own change");
+        assert_eq!(portbridge_host_port("dns-honeypot", 53), Some(19053));
         assert_eq!(portbridge_host_port("cisco-asa-honeypot", 8443), Some(8443));
         assert_eq!(portbridge_host_port("multipot", 19200), None, "the host port is not a logged port");
         assert_eq!(portbridge_host_port("dns-honeypot", 0), None);

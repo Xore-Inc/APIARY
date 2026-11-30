@@ -18,7 +18,12 @@
 //!     cardinalities would over-count, and HLL++ sketches aren't carried by
 //!     the plain long docs — so that single query stays computed-on-read.
 
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{
+    extract::{Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Json,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -155,12 +160,25 @@ fn kpis_from_rollup(
         return None;
     }
     let hourly: Vec<u64> = (0..24)
-        .map(|offset| by_hour.get(&(day_start + chrono::Duration::hours(offset))).copied().unwrap_or(0))
+        .map(|offset| {
+            by_hour
+                .get(&(day_start + chrono::Duration::hours(offset)))
+                .copied()
+                .unwrap_or(0)
+        })
         .collect();
-    Some(RollupKpis { total, last24h, previous24h, hourly, logins, logins_24h, logins_previous24h })
+    Some(RollupKpis {
+        total,
+        last24h,
+        previous24h,
+        hourly,
+        logins,
+        logins_24h,
+        logins_previous24h,
+    })
 }
 
-fn change24h_str(previous24h: u64, last24h: u64) -> String {
+pub(crate) fn change24h_str(previous24h: u64, last24h: u64) -> String {
     if previous24h > 0 {
         let delta = (last24h as i64 - previous24h as i64) * 100 / previous24h as i64;
         format!("{}{}%", if delta >= 0 { "+" } else { "" }, delta)
@@ -175,7 +193,10 @@ fn change24h_str(previous24h: u64, last24h: u64) -> String {
 fn session_aggs(window: Value) -> Value {
     let mut fields = serde_json::Map::new();
     for (index, field) in SESSION_FIELDS.iter().enumerate() {
-        fields.insert(format!("session_{index}"), json!({"cardinality": {"field": field}}));
+        fields.insert(
+            format!("session_{index}"),
+            json!({"cardinality": {"field": field}}),
+        );
     }
     json!({
         "filter": {"bool": {"filter": [window], "must_not": [internal_probe_exclusion()]}},
@@ -187,7 +208,11 @@ fn session_aggs(window: Value) -> Value {
 /// as zero, so a window with no session-bearing documents reads 0.
 fn sessions_from_aggs(window_aggs: &Value) -> u64 {
     (0..SESSION_FIELDS.len())
-        .map(|index| window_aggs[format!("session_{index}")]["value"].as_u64().unwrap_or(0))
+        .map(|index| {
+            window_aggs[format!("session_{index}")]["value"]
+                .as_u64()
+                .unwrap_or(0)
+        })
         .sum()
 }
 
@@ -233,8 +258,12 @@ fn parse_live_window(aggregations: &Value) -> LiveWindow {
         .unwrap_or(&[]);
     LiveWindow {
         unique_ips: aggregations["unique_ips"]["value"].as_u64().unwrap_or(0),
-        unique_ips_24h: aggregations["unique_ips_last24h"]["ips"]["value"].as_u64().unwrap_or(0),
-        unique_ips_previous24h: aggregations["unique_ips_previous24h"]["ips"]["value"].as_u64().unwrap_or(0),
+        unique_ips_24h: aggregations["unique_ips_last24h"]["ips"]["value"]
+            .as_u64()
+            .unwrap_or(0),
+        unique_ips_previous24h: aggregations["unique_ips_previous24h"]["ips"]["value"]
+            .as_u64()
+            .unwrap_or(0),
         sessions_24h: sessions_from_aggs(&aggregations["sessions_last24h"]),
         sessions_previous24h: sessions_from_aggs(&aggregations["sessions_previous24h"]),
         hourly_by_protocol: timeline_from_buckets(buckets),
@@ -248,9 +277,14 @@ fn parse_live_window(aggregations: &Value) -> LiveWindow {
 fn timeline_from_buckets(buckets: &[Value]) -> Vec<HourlyByProtocol> {
     let mut window_totals: std::collections::HashMap<&str, u64> = std::collections::HashMap::new();
     for bucket in buckets {
-        for protocol in bucket["protocols"]["buckets"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+        for protocol in bucket["protocols"]["buckets"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
             if let Some(name) = protocol["key"].as_str() {
-                *window_totals.entry(name).or_insert(0) += protocol["doc_count"].as_u64().unwrap_or(0);
+                *window_totals.entry(name).or_insert(0) +=
+                    protocol["doc_count"].as_u64().unwrap_or(0);
             }
         }
     }
@@ -269,8 +303,14 @@ fn timeline_from_buckets(buckets: &[Value]) -> Vec<HourlyByProtocol> {
             let mut counts: std::collections::BTreeMap<String, u64> =
                 top.iter().map(|name| ((*name).to_string(), 0)).collect();
             let mut named = 0u64;
-            for protocol in bucket["protocols"]["buckets"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
-                let Some(name) = protocol["key"].as_str() else { continue };
+            for protocol in bucket["protocols"]["buckets"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+            {
+                let Some(name) = protocol["key"].as_str() else {
+                    continue;
+                };
                 if top.contains(&name) {
                     let count = protocol["doc_count"].as_u64().unwrap_or(0);
                     counts.insert(name.to_string(), count);
@@ -278,7 +318,11 @@ fn timeline_from_buckets(buckets: &[Value]) -> Vec<HourlyByProtocol> {
                 }
             }
             counts.insert("other".to_string(), total.saturating_sub(named));
-            Some(HourlyByProtocol { hour, total, counts })
+            Some(HourlyByProtocol {
+                hour,
+                total,
+                counts,
+            })
         })
         .collect()
 }
@@ -287,7 +331,9 @@ fn timeline_from_buckets(buckets: &[Value]) -> Vec<HourlyByProtocol> {
 /// #3910: the worker's snapshot of [`live_window_body`] (`page_rollup`)
 /// while a recent one exists, else the live search.
 async fn live_window(state: &AppState) -> Result<LiveWindow, (StatusCode, String)> {
-    if let Some(snapshot) = crate::page_rollup::read(state, crate::page_rollup::OVERVIEW_KPIS_WINDOW).await {
+    if let Some(snapshot) =
+        crate::page_rollup::read(state, crate::page_rollup::OVERVIEW_KPIS_WINDOW).await
+    {
         return Ok(parse_live_window(&snapshot["aggregations"]));
     }
     let result = state
@@ -323,14 +369,35 @@ pub(crate) fn live_window_body() -> Value {
 #[utoipa::path(
     get,
     path = "/api/v1/overview/kpis",
-    summary = "KPI counters behind the overview tiles.",
+    summary = "KPI counters behind the overview tiles: the last 24 hours, or the window named by since/from/to (#426).",
+    params(
+        ("since" = inline(Option<String>), Query, description = "Window: `all`, or a duration such as `24h` or `7d`. Naming any of since, from or to gives the window answer; from/to replace since."),
+        ("from" = inline(Option<String>), Query, description = "Window start, RFC 3339, inclusive."),
+        ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, exclusive. Unset, the window ends now."),
+    ),
     responses(
+        (status = 400, description = "Rejected: the window is not one this endpoint reads (since, from or to).", body = String, content_type = "text/plain"),
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
-pub async fn kpis(State(state): State<AppState>) -> Result<Json<OverviewKpis>, (StatusCode, String)> {
+pub async fn kpis(
+    State(state): State<AppState>,
+    Query(window): Query<crate::overview_range::WindowQuery>,
+) -> Result<Response, (StatusCode, String)> {
+    // #426: a named window (since, from or to) answers the range the page
+    // chose; without one the answer is the last 24 hours, as before.
+    if crate::overview_range::has_window(&window) {
+        return crate::overview_range::range_kpis(&state, &window)
+            .await
+            .map(IntoResponse::into_response);
+    }
+    kpis_24h(state).await.map(IntoResponse::into_response)
+}
+
+/// The last-24-hours KPI strip (no window).
+pub(crate) async fn kpis_24h(state: AppState) -> Result<Json<OverviewKpis>, (StatusCode, String)> {
     // #2046: the rolled fleet hours are the primary path; the aggregation
     // below runs only while the worker hasn't covered the window yet (fresh
     // deploy, disabled loop) or the rollup read itself errors. The session
@@ -384,11 +451,11 @@ pub(crate) fn fallback_body() -> Value {
             "extended_bounds": {"min": "now-23h/h", "max": "now/h"}
         }}}
     });
-    aggs["previous24h"] = json!({"filter": {"range": {"@timestamp": {"gte": "now-48h", "lt": "now-24h"}}}});
+    aggs["previous24h"] =
+        json!({"filter": {"range": {"@timestamp": {"gte": "now-48h", "lt": "now-24h"}}}});
     aggs["logins"] = json!({"filter": logins_filter()});
     aggs["logins_last24h"] = json!({"filter": {"bool": {"filter": [logins_filter(), {"range": {"@timestamp": {"gte": "now-24h"}}}]}}});
-    aggs["logins_previous24h"] =
-        json!({"filter": {"bool": {"filter": [logins_filter(), {"range": {"@timestamp": {"gte": "now-48h", "lt": "now-24h"}}}]}}});
+    aggs["logins_previous24h"] = json!({"filter": {"bool": {"filter": [logins_filter(), {"range": {"@timestamp": {"gte": "now-48h", "lt": "now-24h"}}}]}}});
     json!({
         "size": 0,
         "track_total_hits": true,
@@ -400,11 +467,21 @@ pub(crate) fn fallback_body() -> Value {
 /// The KPIs from an answer to [`fallback_body`] (or its snapshot).
 fn kpis_from_answer(result: &Value) -> OverviewKpis {
     let total = result["hits"]["total"]["value"].as_u64().unwrap_or(0);
-    let last24h = result["aggregations"]["last24h"]["doc_count"].as_u64().unwrap_or(0);
-    let previous24h = result["aggregations"]["previous24h"]["doc_count"].as_u64().unwrap_or(0);
-    let logins = result["aggregations"]["logins"]["doc_count"].as_u64().unwrap_or(0);
-    let logins_24h = result["aggregations"]["logins_last24h"]["doc_count"].as_u64().unwrap_or(0);
-    let logins_previous24h = result["aggregations"]["logins_previous24h"]["doc_count"].as_u64().unwrap_or(0);
+    let last24h = result["aggregations"]["last24h"]["doc_count"]
+        .as_u64()
+        .unwrap_or(0);
+    let previous24h = result["aggregations"]["previous24h"]["doc_count"]
+        .as_u64()
+        .unwrap_or(0);
+    let logins = result["aggregations"]["logins"]["doc_count"]
+        .as_u64()
+        .unwrap_or(0);
+    let logins_24h = result["aggregations"]["logins_last24h"]["doc_count"]
+        .as_u64()
+        .unwrap_or(0);
+    let logins_previous24h = result["aggregations"]["logins_previous24h"]["doc_count"]
+        .as_u64()
+        .unwrap_or(0);
     let hourly: Vec<u64> = result["aggregations"]["last24h"]["hourly"]["buckets"]
         .as_array()
         .into_iter()
@@ -457,7 +534,9 @@ mod tests {
     fn session_clause_sums_one_cardinality_per_session_field_within_the_window() {
         let aggs = live_window_aggs();
         let last = &aggs["sessions_last24h"];
-        let filters = last["filter"]["bool"]["filter"].as_array().expect("filter array");
+        let filters = last["filter"]["bool"]["filter"]
+            .as_array()
+            .expect("filter array");
         assert_eq!(filters[0]["range"]["@timestamp"]["gte"], "now-24h");
         assert_eq!(
             last["filter"]["bool"]["must_not"],
@@ -465,11 +544,18 @@ mod tests {
             "session counts must drop the health-check probes like every attacker-facing aggregation"
         );
         for (index, field) in SESSION_FIELDS.iter().enumerate() {
-            assert_eq!(last["aggs"][format!("session_{index}")]["cardinality"]["field"], *field);
+            assert_eq!(
+                last["aggs"][format!("session_{index}")]["cardinality"]["field"],
+                *field
+            );
         }
-        assert_eq!(last["aggs"].as_object().map(|m| m.len()), Some(SESSION_FIELDS.len()));
+        assert_eq!(
+            last["aggs"].as_object().map(|m| m.len()),
+            Some(SESSION_FIELDS.len())
+        );
 
-        let previous = &aggs["sessions_previous24h"]["filter"]["bool"]["filter"][0]["range"]["@timestamp"];
+        let previous =
+            &aggs["sessions_previous24h"]["filter"]["bool"]["filter"][0]["range"]["@timestamp"];
         assert_eq!(previous["gte"], "now-48h");
         assert_eq!(previous["lt"], "now-24h");
     }
@@ -477,12 +563,18 @@ mod tests {
     #[test]
     fn timeline_query_is_a_24_hour_date_histogram_with_a_protocol_terms_split() {
         let timeline = &live_window_aggs()["timeline_last24h"];
-        assert_eq!(timeline["filter"]["range"]["@timestamp"]["gte"], "now-23h/h");
+        assert_eq!(
+            timeline["filter"]["range"]["@timestamp"]["gte"],
+            "now-23h/h"
+        );
         let histogram = &timeline["aggs"]["hourly_by_protocol"]["date_histogram"];
         assert_eq!(histogram["field"], "@timestamp");
         assert_eq!(histogram["fixed_interval"], "1h");
         assert_eq!(histogram["min_doc_count"], 0);
-        assert_eq!(histogram["extended_bounds"], json!({"min": "now-23h/h", "max": "now/h"}));
+        assert_eq!(
+            histogram["extended_bounds"],
+            json!({"min": "now-23h/h", "max": "now/h"})
+        );
         let protocols = &timeline["aggs"]["hourly_by_protocol"]["aggs"]["protocols"]["terms"];
         assert_eq!(protocols["field"], "network.protocol");
         assert_eq!(protocols["size"], TIMELINE_TERMS_SIZE);
@@ -526,7 +618,10 @@ mod tests {
         assert_eq!(rows[1].hour, "2027-01-15T09:00:00.000Z");
         for row in &rows {
             assert_eq!(row.total, 0);
-            assert_eq!(row.counts, std::collections::BTreeMap::from([("other".to_string(), 0)]));
+            assert_eq!(
+                row.counts,
+                std::collections::BTreeMap::from([("other".to_string(), 0)])
+            );
         }
     }
 
@@ -535,7 +630,18 @@ mod tests {
         // Window totals: a=60, b=50, c=25, d=15, e=5, f=5, g=5 (e, f, g tie;
         // the alphabetically first wins the fifth slot).
         let buckets = [
-            bucket(0, 100, &[("a", 30), ("b", 25), ("c", 20), ("d", 15), ("e", 5), ("f", 5)]),
+            bucket(
+                0,
+                100,
+                &[
+                    ("a", 30),
+                    ("b", 25),
+                    ("c", 20),
+                    ("d", 15),
+                    ("e", 5),
+                    ("f", 5),
+                ],
+            ),
             bucket(1, 60, &[("a", 30), ("b", 25), ("c", 5)]),
             bucket(2, 10, &[("g", 5)]),
         ];
@@ -585,27 +691,47 @@ mod tests {
     #[test]
     fn unique_ips_is_also_split_into_the_two_24h_windows() {
         let aggs = live_window_aggs();
-        assert_eq!(aggs["unique_ips_last24h"]["filter"]["range"]["@timestamp"], json!({"gte": "now-24h"}));
-        assert_eq!(aggs["unique_ips_previous24h"]["filter"]["range"]["@timestamp"], json!({"gte": "now-48h", "lt": "now-24h"}));
+        assert_eq!(
+            aggs["unique_ips_last24h"]["filter"]["range"]["@timestamp"],
+            json!({"gte": "now-24h"})
+        );
+        assert_eq!(
+            aggs["unique_ips_previous24h"]["filter"]["range"]["@timestamp"],
+            json!({"gte": "now-48h", "lt": "now-24h"})
+        );
         for window in ["unique_ips_last24h", "unique_ips_previous24h"] {
-            assert_eq!(aggs[window]["aggs"]["ips"], json!({"cardinality": {"field": "source.ip"}}));
+            assert_eq!(
+                aggs[window]["aggs"]["ips"],
+                json!({"cardinality": {"field": "source.ip"}})
+            );
         }
         let window = parse_live_window(&json!({
             "unique_ips": {"value": 50},
             "unique_ips_last24h": {"doc_count": 9, "ips": {"value": 31}},
             "unique_ips_previous24h": {"doc_count": 7, "ips": {"value": 27}}
         }));
-        assert_eq!((window.unique_ips, window.unique_ips_24h, window.unique_ips_previous24h), (50, 31, 27));
+        assert_eq!(
+            (
+                window.unique_ips,
+                window.unique_ips_24h,
+                window.unique_ips_previous24h
+            ),
+            (50, 31, 27)
+        );
     }
 
     #[test]
     fn the_rollup_splits_logins_on_the_same_hour_boundary_as_events() {
-        let now = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(HOUR_MS + 1_800_000).unwrap();
+        let now =
+            chrono::DateTime::<chrono::Utc>::from_timestamp_millis(HOUR_MS + 1_800_000).unwrap();
         let current = rollups::hour_floor(now);
         let docs: Vec<_> = (0..48)
             .map(|back| {
                 let recent = back < 24;
-                (current - chrono::Duration::hours(back), json!({"events": 10, "logins": if recent { 3 } else { 1 }}))
+                (
+                    current - chrono::Duration::hours(back),
+                    json!({"events": 10, "logins": if recent { 3 } else { 1 }}),
+                )
             })
             .collect();
         let rolled = kpis_from_rollup(now, docs).expect("48 hours cover the window");

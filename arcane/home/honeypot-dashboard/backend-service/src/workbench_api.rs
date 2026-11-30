@@ -23,29 +23,20 @@ use crate::contract;
 use std::collections::BTreeMap;
 use crate::run_options::{RunOptions, RunPrivacy};
 use crate::run_presets;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::trust::{Role, VerifiedActor};
 use crate::workbench_domain::{self, WorkbenchRecipe, WorkbenchRun, WorkbenchSelection};
-use crate::workbench_es::{self, SaveRecipeError, UpdateRunError};
+use crate::workbench_es::{self, RunScope, SaveRecipeError, UpdateRunError};
 use crate::workbench_orchestrator::{self, CreateRunError, CreateRunRequest};
 use crate::AppState;
 
 fn error(status: StatusCode, message: impl Into<String>) -> (StatusCode, Json<Value>) {
     (status, Json(json!({"error": message.into()})))
-}
-
-/// Admin role from the verified actor assertion (trust.rs rewrites the header
-/// under `enforce`). Used only to widen what a read may show, never a write.
-fn is_admin(headers: &HeaderMap) -> bool {
-    headers
-        .get("x-actor-role")
-        .and_then(|value| value.to_str().ok())
-        .map(|role| role.trim().eq_ignore_ascii_case("admin"))
-        .unwrap_or(false)
 }
 
 /// The caller identity the BFF verified and forwarded — see the module doc
@@ -60,6 +51,19 @@ fn require_actor(headers: &HeaderMap) -> Result<String, (StatusCode, Json<Value>
         .filter(|value| !value.is_empty())
         .map(str::to_string)
         .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "actor identity required"))
+}
+
+/// Which runs a listing reads (#426). Only a verified administrator, a
+/// `trust::VerifiedActor` with the admin role that the actor gate attaches
+/// under `enforce`, sees every account's runs. Everyone else, a viewer, a
+/// caller in `off`/`log` mode with no verified extension, is scoped to the
+/// operator they authenticated as: the pre-#426 behaviour. The forwarded
+/// `x-actor-role` header is never read here (see the module doc).
+pub fn run_list_scope<'a>(verified: Option<&VerifiedActor>, actor: &'a str) -> RunScope<'a> {
+    match verified {
+        Some(verified) if verified.role == Role::Admin => RunScope::AllAccounts,
+        _ => RunScope::Owner(actor),
+    }
 }
 
 #[derive(Deserialize)]
@@ -178,17 +182,27 @@ pub async fn create_run(
 pub async fn get_run(
     State(state): State<AppState>,
     headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
-    let admin = is_admin(&headers);
-    let Some(visible) = workbench_es::find_run_visible(&state.es, &id, &actor, admin).await else {
-        return Err(error(StatusCode::NOT_FOUND, "workbench record not found"));
-    };
-    // Reading someone else's run (a team run, or any run as admin) returns the
-    // stored record as-is: the reconcile below writes, and only the owner writes.
-    if visible.owner != actor {
-        return Ok(Json(json!({"run": visible})));
+    let scope = run_list_scope(verified.as_ref().map(|Extension(v)| v), &actor);
+    if scope == RunScope::AllAccounts {
+        // #426: an administrator opens another account's run read only. The
+        // owner's own path reconciles and persists the run; that is not done
+        // on someone else's behalf here.
+        let run = workbench_es::view_run_in_scope(&state.es, &id, scope)
+            .await
+            .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?;
+        match run {
+            None => return Err(error(StatusCode::NOT_FOUND, "workbench record not found")),
+            Some(run) if run.owner != actor => {
+                return Ok(Json(
+                    json!({"run": workbench_orchestrator::reconcile_run(run).0}),
+                ));
+            }
+            Some(_) => {}
+        }
     }
     match workbench_orchestrator::get_run(&state, &id, &actor).await {
         Ok(run) => Ok(Json(json!({"run": run}))),
@@ -219,14 +233,14 @@ pub struct ListRunsQuery {
 #[utoipa::path(
     get,
     path = "/api/v1/workbench/runs",
-    summary = "Payload Workbench runs owned by the calling operator.",
+    summary = "Payload Workbench runs: the calling operator's own, or every account's for a verified administrator.",
     params(
         ("hash" = inline(Option<String>), Query, description = "Narrow to one payload id."),
         ("limit" = inline(Option<contract::PositiveCount>), Query, description = "How many runs to return, newest first."),
         ("since" = inline(Option<String>), Query, description = "Window of the runs' created_at: `all`, or a duration such as `24h` or `7d`. from/to replace it."),
         ("from" = inline(Option<String>), Query, description = "Window start, RFC 3339, inclusive. Replaces since."),
         ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, inclusive. Replaces since."),
-        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards; workbench_api.rs's require_actor rejects a missing or blank value with a JSON 401."),
+        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards; workbench_api.rs's require_actor rejects a missing or blank value with a JSON 401. A verified administrator (the actor assertion) lists every account's runs; any other caller lists its own."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -239,13 +253,19 @@ pub struct ListRunsQuery {
 pub async fn list_runs(
     State(state): State<AppState>,
     headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
     Query(query): Query<ListRunsQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
-    let window = crate::store_window::window_clause("created_at", query.since.as_deref(), query.from.as_deref(), query.to.as_deref())
-        .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
-    let admin = is_admin(&headers);
-    let runs = workbench_es::list_runs_visible(&state.es, &actor, admin, &query.hash, query.limit, window)
+    let window = crate::store_window::window_clause(
+        "created_at",
+        query.since.as_deref(),
+        query.from.as_deref(),
+        query.to.as_deref(),
+    )
+    .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+    let scope = run_list_scope(verified.as_ref().map(|Extension(v)| v), &actor);
+    let runs = workbench_es::list_runs_in_scope(&state.es, scope, &query.hash, query.limit, window)
         .await
         .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?;
     Ok(Json(json!({"runs": runs})))
@@ -374,7 +394,9 @@ pub async fn save_recipe(
 
 #[cfg(test)]
 mod tests {
-    use super::{require_actor, CreateRunBody, SaveRecipeBody};
+    use super::{require_actor, run_list_scope, CreateRunBody, SaveRecipeBody};
+    use crate::trust::{Role, VerifiedActor};
+    use crate::workbench_es::RunScope;
     use axum::http::{HeaderMap, StatusCode};
 
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
@@ -421,6 +443,52 @@ mod tests {
         ]))
         .expect("must accept");
         assert_eq!(actor, "root");
+    }
+
+    fn verified(role: Role) -> VerifiedActor {
+        VerifiedActor {
+            subject: "sub-x".into(),
+            username: "x".into(),
+            role,
+        }
+    }
+
+    #[test]
+    fn an_admin_lists_every_account() {
+        // Per role, #426: a verified administrator sees all accounts' runs.
+        let admin = verified(Role::Admin);
+        assert_eq!(run_list_scope(Some(&admin), "root"), RunScope::AllAccounts);
+    }
+
+    #[test]
+    fn a_viewer_lists_only_their_own_runs() {
+        // The viewer decision (#3976) is not widened: a viewer is scoped to
+        // its own runs, which for a read-only account is none.
+        let viewer = verified(Role::Viewer);
+        assert_eq!(
+            run_list_scope(Some(&viewer), "analyst"),
+            RunScope::Owner("analyst")
+        );
+    }
+
+    #[test]
+    fn no_verified_actor_lists_only_their_own_runs() {
+        // off/log mode attaches no verified extension; the header is not
+        // evidence, so the caller stays on its own runs.
+        assert_eq!(
+            run_list_scope(None, "operator"),
+            RunScope::Owner("operator")
+        );
+    }
+
+    #[test]
+    fn an_admin_header_without_a_verified_actor_does_not_widen() {
+        let actor = require_actor(&headers(&[
+            ("x-actor-username", "root"),
+            ("x-actor-role", "admin"),
+        ]))
+        .expect("must accept");
+        assert_eq!(run_list_scope(None, &actor), RunScope::Owner("root"));
     }
 
     #[test]
