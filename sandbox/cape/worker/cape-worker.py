@@ -397,6 +397,26 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
     }
 
 
+BACKEND_UID = 65534  # the dashboard backend (image USER nobody)
+
+
+def grant_backend(path: Path, spec: str) -> None:
+    """Re-apply the dashboard backend's ACL grant after a chmod (#4049).
+
+    chmod on an entry that carries an ACL recomputes the ACL mask from the
+    group bits, so chmod 0700 silently turns the backend's entry into "no
+    effect": it then cannot create requests or read results ("Permission
+    denied" from the workbench, results never reconcile). Same trap and same
+    fix as ghidra-worker.py (_reassert_dir_perms, _grant_backend_read), so the
+    grant has to be re-applied straight after every chmod. Best effort: without
+    setfacl the spool degrades to owner-only and the backend shows it stale.
+    """
+    try:
+        subprocess.run(["setfacl", "-m", spec, str(path)], check=False, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def write_result(sha: str, result: dict) -> None:
     """Atomic write: a reader must never see a half-written result.
 
@@ -408,6 +428,7 @@ def write_result(sha: str, result: dict) -> None:
     tmp.write_text(json.dumps(result, indent=2))
     tmp.chmod(0o600)
     tmp.rename(final)
+    grant_backend(final, f"u:{BACKEND_UID}:r,mask::r")
 
 
 def failure_result(sha: str, requested_at: str, error: str) -> dict:
@@ -611,7 +632,9 @@ def drain() -> int:
     REQUEST_DIR.mkdir(parents=True, exist_ok=True)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(REQUEST_DIR, 0o700)
+    grant_backend(REQUEST_DIR, f"u:{BACKEND_UID}:rwx,mask::rwx,d:u:{BACKEND_UID}:rwx,d:mask::rwx")
     os.chmod(RESULTS_DIR, 0o700)
+    grant_backend(RESULTS_DIR, f"u:{BACKEND_UID}:rx,mask::rx,d:u:{BACKEND_UID}:rx,d:mask::rx")
 
     # #2246: recover claims stranded by dead drains before anything else.
     # Runs unconditionally -- an otherwise-empty queue and an unreachable
