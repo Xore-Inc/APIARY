@@ -319,6 +319,14 @@ filebeat.inputs:
     fields:
       logset: traefik
     fields_under_root: true
+    # #4122: the dashboard's own router is its UI, not a decoy. Its requests
+    # (server-function calls, page loads) were ingested as honeypot traffic.
+    # Dropped at the source, so new documents never reach traefik-v1-*.
+    processors:
+      - drop_event:
+          when:
+            equals:
+              traefik.RouterName: "honeypot-dashboard@file"
 
   # Suricata IDS events (alerts, http, dns, tls, flow).
   # #79: eve output rotates hourly server-side (vps/suricata/suricata.yaml's
