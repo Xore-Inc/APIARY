@@ -144,6 +144,11 @@ pub struct SourceHealth {
     /// totals beside them; without this the discrepancy reads as a bug in
     /// the dashboard rather than a property of tunnel-delivered traffic.
     pub unattributed_24h: u64,
+    /// #3573: events in the last 24h that carry no source address because the
+    /// fleet itself produced them (our VPS and homeserver, health checks,
+    /// operator UIs, link-local and loopback). Not attacker traffic, so not in
+    /// `unattributed_24h`; shown as its own line.
+    pub fleet_internal_24h: u64,
     /// #3908: all documents in Zeek's per-PDU Modbus log
     /// (`es::MODBUS_DETAIL_INDICES`), counted separately because every
     /// other figure here leaves them out; the per-sensor split is on the
@@ -628,10 +633,28 @@ pub(crate) fn all_time_body() -> serde_json::Value {
             // two "last 24h" figures on this page mean the same thing.
             // must_not exists rather than a term on "": a tunnel-delivered
             // event has no source.ip field at all.
+            //
+            // #3573: split in two. The fleet's own traffic (DNS, NTP, ICMP,
+            // health checks, operator UIs, our VPS and homeserver) is not an
+            // attacker whose address went missing, and was most of this
+            // number (290k of 692k over 24h on 2026-11-30). It is counted on
+            // its own line below; what stays here is traffic that came
+            // through the tunnel and whose client address is not recovered.
             "unattributed": {
                 "filter": {
                     "bool": {
                         "filter": [{"range": {"@timestamp": {"gte": "now-24h"}}}],
+                        "must_not": [{"exists": {"field": "source.ip"}}, crate::fleet::fleet_internal_filter()]
+                    }
+                }
+            },
+            "fleet_internal": {
+                "filter": {
+                    "bool": {
+                        "filter": [
+                            {"range": {"@timestamp": {"gte": "now-24h"}}},
+                            crate::fleet::fleet_internal_filter()
+                        ],
                         "must_not": [{"exists": {"field": "source.ip"}}]
                     }
                 }
@@ -793,6 +816,7 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
         // the card states its own reason.
         webhook: crate::webhook_delivery::summary(&state.es).await,
         unattributed_24h: result["aggregations"]["unattributed"]["doc_count"].as_u64().unwrap_or(0),
+        fleet_internal_24h: result["aggregations"]["fleet_internal"]["doc_count"].as_u64().unwrap_or(0),
         modbus_pdus,
         workbench,
         gpu_queue,

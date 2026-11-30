@@ -105,6 +105,7 @@ fn read_session_lines(path: &Path, m: &mut ViaMap) {
             // #1917's destination-port check rather than failing it.
             target_port: 0,
             transport: super::viamap::Transport::Udp,
+            until: 0,
         });
     }
 }

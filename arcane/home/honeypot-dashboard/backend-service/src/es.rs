@@ -746,6 +746,53 @@ impl Es {
         Ok(failed)
     }
 
+    /// Partial-document updates in one `_bulk` request: `(index, id, doc)`
+    /// each, merged like [`Es::update_doc`] (and, like it, re-running the
+    /// index's `default_pipeline` on the result). Returns the `(index, id)` of
+    /// every update the cluster did not confirm; a transport or request-level
+    /// failure returns all of them, so the caller leaves those documents for
+    /// the next pass. Version conflicts are retried three times (#3573: the
+    /// attribution loop writes thousands of flows a pass, one request each was
+    /// slower than they arrive).
+    pub async fn bulk_update(
+        &self,
+        operations: Vec<(String, String, Value)>,
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        if operations.is_empty() {
+            return Ok(Vec::new());
+        }
+        let all: Vec<(String, String)> = operations.iter().map(|(i, d, _)| (i.clone(), d.clone())).collect();
+        let ops: Vec<BulkOperation<Value>> = operations
+            .into_iter()
+            .map(|(index, id, doc)| {
+                BulkOperation::update(id, serde_json::json!({"doc": doc}))
+                    .index(index)
+                    .retry_on_conflict(3)
+                    .into()
+            })
+            .collect();
+        let response = match self.client.bulk(BulkParts::None).body(ops).send().await {
+            Ok(response) => response,
+            Err(_) => return Ok(all),
+        };
+        let status = response.status_code();
+        let json = response.json::<Value>().await?;
+        if !status.is_success() {
+            return Ok(all);
+        }
+        let mut failed = Vec::new();
+        for item in json["items"].as_array().into_iter().flatten() {
+            let result = &item["update"];
+            let ok = result["status"].as_u64().map(|s| (200..300).contains(&s)).unwrap_or(false);
+            if !ok {
+                if let (Some(index), Some(id)) = (result["_index"].as_str(), result["_id"].as_str()) {
+                    failed.push((index.to_string(), id.to_string()));
+                }
+            }
+        }
+        Ok(failed)
+    }
+
     /// Point-in-time + search_after pagination, needed because
     /// Elasticsearch's *default* `index.max_result_window` is 10,000 — a
     /// single oversized `size` request hard-fails past that, not just
