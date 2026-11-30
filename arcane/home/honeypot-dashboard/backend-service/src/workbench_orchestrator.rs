@@ -39,7 +39,7 @@ use serde_json::{json, Value};
 use crate::host_fs::{host, ListFilter, Root};
 use crate::payload_kind::{classify_payload, PayloadClassification};
 use crate::payload_paths::{read_payload_head, resolve_payload};
-use crate::sandbox_submit::{create_request_marker, sandbox_request_root};
+use crate::sandbox_submit::{create_request_marker_with, sandbox_request_root};
 use crate::workbench_domain::{self, WorkbenchChild, WorkbenchRun, WorkbenchSelection};
 use crate::AppState;
 
@@ -250,6 +250,12 @@ fn submit_child(
     child: &mut WorkbenchChild,
     yara_matches: &[String],
 ) -> Result<(), String> {
+    // #4102: the sandbox routes hand their normalized run options to the runner
+    // in the request marker. Other routes write an empty marker, as before.
+    let run_body = |route: &str| {
+        let options = child.run_options.clone().unwrap_or_default();
+        crate::run_options::marker_body(route, hash, &options)
+    };
     let now = chrono::Utc::now().to_rfc3339();
     child.updated_at = now;
     match child.analyzer_id.as_str() {
@@ -286,7 +292,7 @@ fn submit_child(
             if classification.platform == "Windows" || !classification.dynamic {
                 return Err("payload is not compatible with the Linux sandbox".into());
             }
-            create_marker(sandbox_request_root("linux"), hash)
+            create_marker_with_body(sandbox_request_root("linux"), hash, &run_body("linux-sandbox"))
                 .map_err(|e| format!("Linux sandbox request spool unavailable: {e}"))?;
             child.state = "queued".into();
             child.reason = "waiting for the Linux sandbox handoff".into();
@@ -328,7 +334,7 @@ fn submit_child(
             if classification.platform != "Windows" || !classification.dynamic {
                 return Err("payload is not compatible with the CAPE sandbox".into());
             }
-            create_marker(Root::CapeRequests, hash)
+            create_marker_with_body(Root::CapeRequests, hash, &run_body("cape"))
                 .map_err(|e| format!("CAPE request spool unavailable: {e}"))?;
             child.target_hash = hash.to_string();
             child.state = "queued".into();
@@ -343,6 +349,12 @@ fn submit_child(
 /// createWorkbenchMarker: queue-depth-capped marker creation (no
 /// cross-process flock — see module doc comment).
 fn create_marker(root: Root, hash: &str) -> Result<(), String> {
+    create_marker_with_body(root, hash, "")
+}
+
+/// create_marker with the request body the runner reads (#4102). An empty
+/// body writes the empty marker every route used before.
+fn create_marker_with_body(root: Root, hash: &str, body: &str) -> Result<(), String> {
     if !host().configured(root) || !crate::payload_paths::is_valid_hash(hash) {
         return Err("backend is not configured".into());
     }
@@ -353,7 +365,7 @@ fn create_marker(root: Root, hash: &str) -> Result<(), String> {
     if pending >= workbench_domain::MAX_QUEUE_DEPTH {
         return Err("queue capacity reached".into());
     }
-    create_request_marker(root, hash)
+    create_request_marker_with(root, hash, body)
 }
 
 pub struct CreateRunRequest {
@@ -363,6 +375,7 @@ pub struct CreateRunRequest {
     pub recipe_revision: i64,
     pub recipe_name: String,
     pub analyzers: Vec<WorkbenchSelection>,
+    pub privacy: crate::run_options::RunPrivacy,
 }
 
 pub enum CreateRunError {
@@ -407,6 +420,19 @@ pub async fn create_run(
     };
     selections =
         workbench_domain::validate_selections(selections).map_err(CreateRunError::Validation)?;
+    // #4102: each route's run options are checked against that route's
+    // capabilities and bounds, for this sample, before anything is queued.
+    let pe_executable = classification.code == "pe-exe";
+    for selection in &mut selections {
+        selection.run = crate::run_options::normalize(
+            &selection.analyzer_id,
+            pe_executable,
+            selection.run.clone(),
+        )
+        .map_err(CreateRunError::Validation)?;
+    }
+    let privacy = crate::run_options::normalize_privacy(request.privacy.clone())
+        .map_err(CreateRunError::Validation)?;
 
     let idempotency = workbench_domain::idempotency_key(
         &hash,
@@ -414,6 +440,7 @@ pub async fn create_run(
         recipe_revision,
         &request.owner,
         &selections,
+        &privacy,
     );
     let run_id = format!("run_{idempotency}");
 
@@ -475,6 +502,8 @@ pub async fn create_run(
             detonates,
             gpu,
             local_only,
+            run_options: crate::run_options::route_spec(&selection.analyzer_id)
+                .map(|_| selection.run.clone()),
             ..Default::default()
         };
         match analyzer {
@@ -503,6 +532,9 @@ pub async fn create_run(
         recipe_revision,
         recipe_name,
         recipe_snapshot: selections,
+        visibility: privacy.visibility.clone(),
+        expires_at: crate::run_options::expires_at(chrono::Utc::now(), privacy.auto_delete_days),
+        shares: Vec::new(),
         idempotency_key: idempotency,
         state: "queued".into(),
         created_at: now.clone(),
@@ -680,6 +712,7 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     // tab; its /sandbox/{x} route expects a payload hash, so a
                     // job id there opened "no captured payload".
                     child.result_url = format!("/payloads/{}/sandbox", run.payload_sha256);
+                    child.job = result["job"].as_str().unwrap_or("").to_string();
                     let incomplete = result["incomplete"].as_bool().unwrap_or(false);
                     if incomplete || result["run_status"].as_str() == Some("failed") {
                         child.state = "failed".into();
@@ -1009,7 +1042,79 @@ pub async fn workbench_reconcile_loop(state: AppState) {
     loop {
         ticker.tick().await;
         sweep_once(&state).await;
+        match sweep_expired_runs(&state, chrono::Utc::now()).await {
+            Ok(0) => {}
+            Ok(deleted) => tracing::info!(deleted, "workbench-retention: deleted expired runs"),
+            Err(error) => tracing::warn!(%error, "workbench-retention: sweep failed"),
+        }
     }
+}
+
+/// Retention (#4102): deletes each run whose auto-delete date has passed. A run
+/// with no date (`expires_at` empty) is kept. Returns how many were deleted.
+pub async fn sweep_expired_runs(state: &AppState, now: chrono::DateTime<chrono::Utc>) -> anyhow::Result<usize> {
+    let result = state
+        .es
+        .search_index(
+            &[crate::workbench_es::RUNS_INDEX],
+            json!({
+                "size": workbench_domain::MAX_RUNS,
+                "query": {"exists": {"field": "expires_at"}},
+                "_source": ["id", "expires_at", "children.analyzer_id", "children.job"]
+            }),
+        )
+        .await?;
+    let mut deleted = 0;
+    for hit in result["hits"]["hits"].as_array().into_iter().flatten() {
+        let source = &hit["_source"];
+        let (Some(id), Some(expires)) = (source["id"].as_str(), source["expires_at"].as_str()) else {
+            continue;
+        };
+        if expires.is_empty() || !workbench_domain::valid_run_id(id) {
+            continue;
+        }
+        let Ok(at) = chrono::DateTime::parse_from_rfc3339(expires) else {
+            tracing::warn!(run = id, "workbench-retention: unparseable expires_at; kept");
+            continue;
+        };
+        if at.with_timezone(&chrono::Utc) > now {
+            continue;
+        }
+        // The run's artifacts first: each Linux job's export files are purged by
+        // the host watcher (run_purge). If a purge request cannot be written the
+        // run stays, so the next sweep tries again.
+        let mut purged = true;
+        for child in source["children"].as_array().into_iter().flatten() {
+            if child["analyzer_id"].as_str() != Some("linux-sandbox") {
+                continue;
+            }
+            let Some(job) = child["job"].as_str().filter(|job| !job.is_empty()) else {
+                continue;
+            };
+            if !crate::run_purge::is_linux_job_id(job) {
+                tracing::warn!(run = id, "workbench-retention: job id not in the Linux shape; kept");
+                purged = false;
+                continue;
+            }
+            let body = crate::run_purge::purge_body(job);
+            if let Err(error) = crate::host_fs::host().create_new_with(
+                crate::host_fs::Root::SandboxRequests,
+                &crate::run_purge::purge_name(job),
+                body.as_bytes(),
+            ) {
+                tracing::warn!(run = id, %error, "workbench-retention: purge request not written; run kept");
+                purged = false;
+            }
+        }
+        if !purged {
+            continue;
+        }
+        match state.es.delete_doc(crate::workbench_es::RUNS_INDEX, id).await {
+            Ok(()) => deleted += 1,
+            Err(error) => tracing::warn!(run = id, %error, "workbench-retention: delete failed"),
+        }
+    }
+    Ok(deleted)
 }
 
 async fn sweep_once(state: &AppState) {

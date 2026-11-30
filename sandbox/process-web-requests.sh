@@ -27,12 +27,29 @@ while true; do
       printf 'invalid hash request at %s\n' "$(date -u +%FT%TZ)" >"$rejected/$name.error"
       continue
     fi
-    if output=$(/usr/local/sbin/honeypot-sandbox-submit "$hash" 2>&1); then
+    # #4102: a request body carries the run options. Accept only the version-1
+    # Linux shape for this hash, then hand the options object to the submit step.
+    options_file=
+    if [[ -s $request ]]; then
+      if ! jq -e --arg hash "$hash" \
+          '.version == 1 and .sha256 == $hash and .route == "linux-sandbox" and (.options | type == "object")' \
+          "$request" >/dev/null 2>&1; then
+        mv -f "$request" "$rejected/$name"
+        printf 'invalid run options at %s\n' "$(date -u +%FT%TZ)" >"$rejected/$name.error"
+        logger -t honeypot-sandbox "rejected web request $hash: invalid run options"
+        continue
+      fi
+      options_file=$(mktemp -p /run honeypot-sandbox-options.XXXXXX)
+      jq -c '.options' "$request" >"$options_file"
+    fi
+    if output=$(/usr/local/sbin/honeypot-sandbox-submit "$hash" ${options_file:+"$options_file"} 2>&1); then
       rm -f "$request"
+      [[ -z $options_file ]] || rm -f "$options_file"
       logger -t honeypot-sandbox "web request $hash: $output"
     else
       mv -f "$request" "$rejected/$name"
       printf '%s\n' "$output" >"$rejected/$name.error"
+      [[ -z $options_file ]] || rm -f "$options_file"
       logger -t honeypot-sandbox "rejected web request $hash: $output"
     fi
   done

@@ -10,6 +10,13 @@ usage() {
 [[ ${1:-} == --i-understand-this-executes-untrusted-code ]] || usage
 sample=${2:-}
 [[ $sample == /* && -f $sample && ! -L $sample ]] || usage
+# #4102: optional run options, {options, capture_name, source}, from worker.sh.
+# The host reads them only through jq; nothing in them is evaluated.
+run_options_file=
+if [[ ${3:-} == --run-options ]]; then
+  run_options_file=${4:-}
+  [[ $run_options_file == /* && -f $run_options_file && ! -L $run_options_file ]] || usage
+fi
 
 root_dir=/var/lib/honeypot-sandbox
 if [[ -r /etc/default/honeypot-sandbox ]]; then
@@ -41,6 +48,46 @@ memory_mb=${SANDBOX_VM_MEMORY_MB:-3072}
   exit 1
 }
 virsh net-info honeypot-sandbox >/dev/null
+
+# #4102: the run options, bounded here as well as by the dashboard. The guest
+# window must end before the 240 s host deadline below, so 200 s is the ceiling.
+has_run_config=false
+guest_run_config=
+if [[ -n $run_options_file ]]; then
+  jq -e '.options | type == "object"' "$run_options_file" >/dev/null || {
+    echo "run options file has no options object" >&2
+    exit 1
+  }
+  duration=$(jq -r '.options.duration_seconds // 120' "$run_options_file")
+  [[ $duration =~ ^[0-9]+$ ]] && ((duration >= 30 && duration <= 200)) || {
+    echo "duration_seconds must be between 30 and 200 on the Linux sandbox" >&2
+    exit 1
+  }
+  start_location=$(jq -r '.options.start_location // "home"' "$run_options_file")
+  case $start_location in
+    home|desktop|downloads|appdata|temp|system|root) ;;
+    *) echo "unknown Linux start location $start_location" >&2; exit 1 ;;
+  esac
+  elevate=$(jq -r '.options.elevate // false' "$run_options_file")
+  if [[ $start_location == system || $start_location == root ]] && [[ $elevate != true ]]; then
+    echo "start location $start_location needs elevate" >&2
+    exit 1
+  fi
+  hide_source=$(jq -r '.options.hide_source // false' "$run_options_file")
+  # The guest sees the capture name only when the source is not hidden.
+  guest_run_config=$(jq -c --arg hide "$hide_source" '{
+      version: 1,
+      duration_seconds: (.options.duration_seconds // 120),
+      start_location: (.options.start_location // "home"),
+      change_extension: (.options.change_extension // false),
+      hide_source: ($hide == "true"),
+      elevate: (.options.elevate // false),
+      command_line: (.options.command_line // ""),
+      locale: (.options.locale // "default"),
+      capture_name: (if $hide == "true" then "" else (.capture_name // "") end)
+    }' "$run_options_file")
+  has_run_config=true
+fi
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # #4041: fail closed. In isolated mode no guest boots unless the host
@@ -161,6 +208,11 @@ mkdir -p "$result"
 chmod 0700 "$result"
 date -u +%FT%TZ >"$result/host-started-at.txt"
 printf 'preparing-overlay\n' >"$result/host-phase.txt"
+run_config_args=()
+if $has_run_config; then
+  run_config_args=(--write "/etc/honeypot-sandbox-run.json:$guest_run_config")
+  printf '%s\n' "$guest_run_config" >"$result/run-options.json"
+fi
 qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$overlay"
 # libguestfs' libvirt backend runs the appliance as the qemu account, which
 # needs the same narrow grant on the fresh overlay before customization
@@ -181,6 +233,7 @@ virt-customize -a "$overlay" \
   --run-command 'chmod 0500 /usr/local/sbin/guest-clean-strings.py && mv /usr/local/sbin/guest-clean-strings.py /usr/local/sbin/honeypot-clean-strings' \
   --write "/etc/honeypot-sandbox-windows-mode:$windows_mode" \
   --write "/etc/honeypot-sandbox-network-mode:$network_mode" \
+  "${run_config_args[@]}" \
   --run-command 'ln -sf /etc/systemd/system/linux-runner.service /etc/systemd/system/multi-user.target.wants/linux-runner.service' \
   --run-command 'rm -f /etc/machine-id && touch /etc/machine-id' \
   --run-command 'rm -rf /var/lib/cloud/instance /var/lib/cloud/instances'

@@ -219,12 +219,19 @@ async fn read(State(state): State<GatewayState>, Path((root, name)): Path<(Strin
     }
 }
 
-async fn create(State(state): State<GatewayState>, Path((root, name)): Path<(String, String)>) -> Response {
+/// Largest request body the gateway accepts for a marker (#4102). A marker
+/// carries one run-options object, which is a few hundred bytes.
+const MAX_MARKER_BODY: usize = 16 * 1024;
+
+async fn create(State(state): State<GatewayState>, Path((root, name)): Path<(String, String)>, body: axum::body::Bytes) -> Response {
     let root = match root_of(&root) {
         Ok(root) => root,
         Err(refusal) => return refusal.into_response(),
     };
-    match blocking(move || local::create_new(&state.dirs, root, &name)).await {
+    if body.len() > MAX_MARKER_BODY {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    match blocking(move || local::create_new_with(&state.dirs, root, &name, &body)).await {
         Ok(Ok(true)) => StatusCode::CREATED.into_response(),
         Ok(Ok(false)) => StatusCode::OK.into_response(),
         Ok(Err(error)) => io_response(error),

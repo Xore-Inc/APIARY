@@ -4,7 +4,17 @@ set -euo pipefail
 [[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
 hash=${1:-}
 hash=${hash,,}
-[[ $hash =~ ^[0-9a-f]{32,64}$ ]] || { echo "Usage: $0 <captured MD5/SHA-1/SHA-256 filename or SHA-256>" >&2; exit 2; }
+[[ $hash =~ ^[0-9a-f]{32,64}$ ]] || { echo "Usage: $0 <captured MD5/SHA-1/SHA-256 filename or SHA-256> [run-options.json]" >&2; exit 2; }
+# #4102: an explicit run with options is a new detonation, so the analysed-
+# already skip below does not apply to it. The options object is checked again
+# here; the dashboard's validation is the first gate, this is the host's.
+options_file=${2:-}
+run_options=
+if [[ -n $options_file ]]; then
+  [[ -f $options_file && ! -L $options_file ]] || { echo "run options file is not a regular file" >&2; exit 2; }
+  jq -e 'type == "object"' "$options_file" >/dev/null || { echo "run options are not a JSON object" >&2; exit 2; }
+  run_options=$(jq -c . "$options_file")
+fi
 
 root_dir=/var/lib/honeypot-sandbox
 queue="$root_dir/inbox/queued"
@@ -30,7 +40,7 @@ if [[ -e $queue/$hash.json ]]; then
 fi
 
 previous_request=
-if [[ ${#hash} -eq 64 && -f $root_dir/inbox/completed/$hash.json ]]; then
+if [[ -z $options_file && ${#hash} -eq 64 && -f $root_dir/inbox/completed/$hash.json ]]; then
   previous_request=$root_dir/inbox/completed/$hash.json
   latest_export=
   shopt -s nullglob
@@ -89,7 +99,8 @@ mv -f "$samples/$sha256.new" "$samples/$sha256"
 request="$queue/$sha256.json"
 jq -n --arg sha256 "$sha256" --arg requested_at "$(date -u +%FT%TZ)" \
   --arg source "$source_name" --arg capture_name "$(basename "$candidate")" \
-  '{version:1,sha256:$sha256,requested_at:$requested_at,source:$source,capture_name:$capture_name}' \
+  --argjson run_options "${run_options:-null}" \
+  '{version:1,sha256:$sha256,requested_at:$requested_at,source:$source,capture_name:$capture_name} + (if $run_options == null then {} else {run_options:$run_options} end)' \
   >"$request.new"
 mv -f "$request.new" "$request"
 /usr/local/libexec/honeypot-sandbox/status-export.py --worker-state idle 2>/dev/null || true

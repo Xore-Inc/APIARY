@@ -49,11 +49,17 @@ pub fn sandbox_request_root(target: &str) -> Root {
 /// idempotence a second click on an already-queued job relies on in the Go
 /// tier.
 pub fn create_request_marker(root: Root, hash: &str) -> Result<(), String> {
+    create_request_marker_with(root, hash, "")
+}
+
+/// create_request_marker with the runner's request body (#4102). The body is
+/// written before the marker becomes visible; an existing marker is success.
+pub fn create_request_marker_with(root: Root, hash: &str, body: &str) -> Result<(), String> {
     let fs = host();
     if !fs.configured(root) {
         return Err("spool is not configured".into());
     }
-    fs.create_new(root, &format!("{hash}.request"))
+    fs.create_new_with(root, &format!("{hash}.request"), body.as_bytes())
         .map(|_| ())
         .map_err(|error| format!("request spool unavailable: {error}"))
 }
