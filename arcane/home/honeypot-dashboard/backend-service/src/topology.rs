@@ -127,7 +127,7 @@ const EXPOSURE: &[SensorExposure] = &[
         ingress: &[PORTBRIDGE],
         // LDAP/MCP fill real protocol gaps; no Traefik hostname because
         // beelzebub cannot parse PROXY or read X-Forwarded-For (#1418).
-        ports: &[tcp(2200, 2200), tcp(389, 389), tcp(8000, 8000), tcp(8880, 8880)],
+        ports: &[tcp(2200, 19220), tcp(389, 19389), tcp(8000, 19800), tcp(8880, 19880)],
         hostnames: &[],
     },
     SensorExposure {

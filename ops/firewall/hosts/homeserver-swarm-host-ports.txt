@@ -67,3 +67,9 @@ tcp 19143
 tcp 19180
 tcp 19257
 tcp 19555
+# phase 6 (#3593): beelzebub (swarm/stacks/sensor-beelzebub), remapped; the public
+# ports are unchanged on the VPS (2200, 389, 8000, 8880)
+tcp 19220
+tcp 19389
+tcp 19800
+tcp 19880

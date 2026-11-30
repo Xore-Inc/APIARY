@@ -77,3 +77,8 @@ udp 5060
 udp 5070
 udp 19161
 udp 47808
+# phase 6 (#3593): beelzebub swarm stack, remapped ports
+tcp 19220
+tcp 19389
+tcp 19800
+tcp 19880

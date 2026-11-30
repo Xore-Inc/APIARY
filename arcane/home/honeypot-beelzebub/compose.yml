@@ -51,6 +51,9 @@ services:
     <<: *runtime-defaults
     build: ./beelzebub
     container_name: hp-beelzebub
+    # #3593: Compose rollback copy of the swarm stack sensor-beelzebub; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     environment:
       - TZ=Europe/Berlin
