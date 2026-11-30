@@ -4,9 +4,38 @@ FROM dinotools/dionaea:latest@sha256:6f06d0a6035c865cb60ef51bd96ff3b1f25ee4bfcd8
 # into download.dir, and a hardlink carries the inode's permissions rather than
 # the directory's default ACL -- so the one entry that lets the inventory
 # worker read the sample has to be applied explicitly (#1789).
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends acl \
-    && rm -rf /var/lib/apt/lists/*
+#
+# The base image is Ubuntu 18.04 (bionic) and its sources.list points at
+# archive.ubuntu.com / security.ubuntu.com. GitHub-hosted runners time out on
+# those hosts intermittently, so the step retries with apt timeouts and then
+# tries regional/official mirrors that carry the same bionic suites. The
+# first entry is the upstream archive, so a healthy network changes nothing.
+# Each mirror is applied to a copy of the original sources.list, which is
+# restored afterwards, so the image keeps its upstream sources.
+ARG APT_MIRRORS="http://archive.ubuntu.com/ubuntu http://de.archive.ubuntu.com/ubuntu http://mirrors.edge.kernel.org/ubuntu"
+RUN set -eux; \
+    printf '%s\n' \
+        'Acquire::Retries "3";' \
+        'Acquire::http::Timeout "20";' \
+        'Acquire::https::Timeout "20";' \
+        > /etc/apt/apt.conf.d/80-ci-resilient; \
+    cp /etc/apt/sources.list /etc/apt/sources.list.upstream; \
+    ok=; \
+    for mirror in ${APT_MIRRORS}; do \
+        sed -e "s|http://archive.ubuntu.com/ubuntu|${mirror}|g" \
+            -e "s|http://security.ubuntu.com/ubuntu|${mirror}|g" \
+            /etc/apt/sources.list.upstream > /etc/apt/sources.list; \
+        if apt-get update > /tmp/apt-update.log 2>&1 \
+            && ! grep -q 'Failed to fetch\|Some index files failed' /tmp/apt-update.log; then \
+            ok=1; break; \
+        fi; \
+        echo "apt-get update failed via ${mirror}, trying the next mirror" >&2; \
+    done; \
+    test -n "$ok" || { cat /tmp/apt-update.log >&2; exit 1; }; \
+    apt-get install -y --no-install-recommends acl; \
+    cp /etc/apt/sources.list.upstream /etc/apt/sources.list; \
+    rm -f /etc/apt/sources.list.upstream /tmp/apt-update.log; \
+    rm -rf /var/lib/apt/lists/*
 
 # No USER directive: the base image already runs as root by default
 # (confirmed via `docker inspect --format '{{.Config.User}}'`, empty) so
