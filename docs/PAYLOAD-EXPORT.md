@@ -30,15 +30,15 @@ through any published host port.
 1. Dedup is by content SHA-256. The inventory key is the SHA-256, and every on-disk file is hashed before it is matched.
 2. Excluded, in order: already in the index (`payloads/INDEX.csv`), already in the repository (`--exclude-sha`), truncated captures (the store kept a partial file), missing from disk (the run stops unless `--allow-missing`).
 3. Kind is taken from the inventory. PE files are split into `dll` and `exe` by the PE header characteristics.
-4. Layout: `payloads/<platform>/<kind>/<family>/<YYYY-MM>/part-NN.7z`. Family is `unknown` until a family is attributed. The month is the UTC month of the file modification time in the store.
-5. Each archive is 7z with LZMA2, AES-256 encryption and encrypted headers (`7za -mhe=on`). Password `infected`, the research convention documented in `payloads/README.md`.
-6. Each archive stays under `--archive-limit-mb` (default 90, GitHub's file limit is 100 MB). The raw budget per archive shrinks until the archive fits.
-7. Incremental: existing parts are never rewritten. New samples get the next part number. Re-running with nothing new adds nothing.
+4. Layout: `payloads/<platform>/<kind>/<family>/<YYYY-MM>/<sha256>.7z`, one archive per sample. Family is `unknown` until a family is attributed. The month is the UTC month of the file modification time in the store.
+5. Each archive is 7z with LZMA2 (-mx9), AES-256 encryption and encrypted headers (`7za -mhe=on`). It holds one member, `<sha256><ext>`, at the same directory path. Password `infected`, the research convention documented in `payloads/README.md`.
+6. Each archive must stay under `--archive-limit-mb` (default 90, GitHub's file limit is 100 MB). The script stops if one does not.
+7. Incremental: samples already in the index are skipped and existing archives are never rewritten. Re-running with nothing new adds nothing.
 
 ## Outputs
 
-- `payloads/<leaf>/part-NN.7z`: the archives.
-- `payloads/INDEX.csv`: one row per sample. Columns are sha256, md5, size_bytes, kind, platform, family, verdict, first_seen, source_sensor, archive, member.
+- `payloads/<platform>/<kind>/<family>/<YYYY-MM>/<sha256>.7z`: one archive per sample.
+- `payloads/INDEX.csv`: one row per sample, mapping sha256 to its archive path and member. Columns are sha256, md5, size_bytes, kind, platform, family, verdict, first_seen, source_sensor, archive, member.
 - `payloads/README.md`: regenerated from the full index on every run (password, layout, totals, archive table).
 - Evidence: `summary.json` (counts by reason) and `excluded.csv`.
 
@@ -60,7 +60,7 @@ sudo -n python3 -I export-payload-samples.py \
 
 Then copy `payloads/` into the public repository checkout, commit only the archives, the index
 and the README, and push. The `payload-static-scan` workflow in that
-repository scans every new archive.
+repository scans each new archive, and every archive on manual dispatch.
 
 ## Tests
 
