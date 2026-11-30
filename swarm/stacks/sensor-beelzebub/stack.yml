@@ -1,0 +1,108 @@
+# #3593 (phase 6): the adaptive SSH/LDAP/HTTP decoy hp-beelzebub as a sensor
+# stack, pinned to the homeserver. Same image and environment as the beelzebub
+# service in arcane/home/honeypot-beelzebub/compose.yml, which stays defined as
+# the rollback (see README.md next to this file).
+#
+# Port remap (decided 2026-11-30, Xore approved): each service port publishes on a
+# free high port of the homeserver, and the VPS portbridge maps the SAME public
+# port to the new target. The container keeps the ports its configuration binds
+# (2200, 389, 8000, 8880), so the events keep their emulated port. 8000 moves
+# because CAPE holds 127.0.0.1:8000 and a wildcard host-mode bind cannot share it.
+# The table is in README.md next to this file.
+#
+# Differences a stack forces, and what covers them:
+# - Every port publishes in `mode: host` on every node address (Compose bound
+#   10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to these ports unless
+#   they come from the VPS hub on wg0; all of them are listed in
+#   ops/firewall/hosts/homeserver-swarm-host-ports.txt.
+# - beelzebub cannot parse the PROXY header (no PROXY import in the vendored
+#   source), so its portbridge rules have no :pp flag, as in Compose. Source
+#   attribution stays on the via_port join.
+# - `security_opt` is not supported. cap_drop ALL with NET_BIND_SERVICE (for the
+#   LDAP port 389) is the same posture as Compose.
+# - The healthcheck is restated from the Compose service because the lint requires
+#   it in the stack.
+# - autoheal does not act on swarm tasks; the restart policy and the healthcheck
+#   replace it.
+#
+# Reached from the VPS on public 2200, 389, 8000 and 8880 (plain relay, no PROXY).
+services:
+  beelzebub:
+    image: ghcr.io/xore-inc/honeypot-beelzebub@sha256:32c7e471ca7492dfbcd84b7361573a14d75e9697d31c96338c6043cdac2f89e5
+    ports:
+      - target: 2200
+        published: 19220
+        protocol: tcp
+        mode: host
+      - target: 389
+        published: 19389
+        protocol: tcp
+        mode: host
+      - target: 8000
+        published: 19800
+        protocol: tcp
+        mode: host
+      - target: 8880
+        published: 19880
+        protocol: tcp
+        mode: host
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/beelzebub
+        target: /var/log/honeypot
+      - type: bind
+        source: /opt/stacks/apiary/state/init-markers
+        target: /markers
+        read_only: true
+    environment:
+      TZ: Europe/Berlin
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks: [decoy]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8880"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 100s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # Host-mode ports: two tasks must never contend for the same published port.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 100s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "standalone adaptive decoy, no dependents (scripts/honeypot-pause.sh)"
+networks:
+  decoy:
+    driver: overlay
+    # Pinned inside the fleet pool (#3763); unique across stacks.
+    ipam:
+      config:
+        - subnet: 10.200.41.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
