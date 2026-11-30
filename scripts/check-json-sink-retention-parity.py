@@ -463,10 +463,6 @@ EXEMPT: dict[str, str | dict[str, Any]] = {
         "in the fleet mounts it writable and it is empty on the live host -- "
         "carved files land in /logs/zeek-proxy-extract, which has its own "
         "row above (#2323).",
-    "/logs/snare":
-        "snare's runtime directory: a .cfg/.uuid/.pid plus a text snare.log "
-        "and snare.err. No JSON event sink -- SNARE's events reach ES through "
-        "tanner, not through this mount.",
     "/logs/tanner":
         "tanner.log/tanner.err text logs plus a static tanner_report.json "
         "the app writes once at startup; no appended event stream.",
