@@ -947,29 +947,49 @@ async fn map_points_from_rollup(state: &AppState) -> Option<Vec<MapPoint>> {
     if cities.is_empty() {
         return None;
     }
-    Some(
-        cities
-            .iter()
-            .filter_map(|city| {
-                let country = city["country"].as_str()?;
-                let name = city["city"].as_str()?;
-                Some(MapPoint {
-                    url: pin_url(country, name),
-                    city: name.to_string(),
-                    country: country.to_string(),
-                    lat: city["lat"].as_f64()?,
-                    lon: city["lon"].as_f64()?,
-                    events: city["events"].as_u64().unwrap_or(0),
-                    ips: city["ips"].as_u64().unwrap_or(0),
-                })
-            })
-            .collect(),
-    )
+    Some(cities.iter().filter_map(map_point_from_geo_city).collect())
+}
+
+/// One geo-rollup-v1 city doc to a map pin. The IP count is stored as
+/// `unique_ips` by `rollups::geo_city_doc` (#3938: this used to read `ips`,
+/// so every rollup pin showed 0 addresses).
+fn map_point_from_geo_city(city: &Value) -> Option<MapPoint> {
+    let country = city["country"].as_str()?;
+    let name = city["city"].as_str()?;
+    Some(MapPoint {
+        url: pin_url(country, name),
+        city: name.to_string(),
+        country: country.to_string(),
+        lat: city["lat"].as_f64()?,
+        lon: city["lon"].as_f64()?,
+        events: city["events"].as_u64().unwrap_or(0),
+        ips: city["unique_ips"].as_u64().unwrap_or(0),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #3938: a city doc written by the geo writer must read back with its
+    /// address count (the rollup path used to read `ips` and serve 0).
+    #[test]
+    fn map_pin_reads_the_unique_ip_count_the_geo_writer_stores() {
+        let doc = crate::rollups::geo_city_doc(
+            "Munich",
+            "DE",
+            48.14,
+            11.58,
+            42,
+            7,
+            "2026-11-30T00:00:00.000Z",
+        );
+        let pin = map_point_from_geo_city(&doc).expect("a complete city doc makes a pin");
+        assert_eq!(pin.ips, 7);
+        assert_eq!(pin.events, 42);
+        assert_eq!(pin.city, "Munich");
+        assert_eq!(pin.country, "DE");
+    }
 
     #[test]
     fn a_different_relay_is_always_excluded_once() {
