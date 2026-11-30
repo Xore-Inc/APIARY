@@ -55,3 +55,15 @@ tcp 5070
 udp 5070
 # phase 6 (#3593): citrix-honeypot (swarm/stacks/sensor-citrix), TLS on 443
 tcp 443
+# phase 6 (#3593): multipot (swarm/stacks/sensor-multipot), remapped; the public
+# ports are unchanged on the VPS (9200, 5432, 6379, 5900, 2375, 110, 143, 1080, 2575, 5555)
+tcp 19200
+tcp 19432
+tcp 19379
+tcp 19590
+tcp 19375
+tcp 19110
+tcp 19143
+tcp 19180
+tcp 19257
+tcp 19555

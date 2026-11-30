@@ -55,6 +55,23 @@ const fn udp(public: u16, host: u16) -> ExposedPort {
     ExposedPort { proto: "udp", public, host, proxy: false }
 }
 
+/// The homeserver port portbridge dials for `sensor` when the sensor logs
+/// `logged_port` as its own listen port (`honeypot.port`). The remapped
+/// sensors (#3593) publish a container port on a free high host port, and the
+/// VPS RULES dial that host port, so the ip-enrichment join must compare the
+/// host port, not the logged one. A row whose public port equals the logged
+/// port gives that row's host port; unknown sensors or ports give None.
+/// Derived from EXPOSURE so the join and the RULES parity test share a source.
+pub fn portbridge_host_port(sensor: &str, logged_port: i64) -> Option<i64> {
+    let port = u16::try_from(logged_port).ok()?;
+    EXPOSURE
+        .iter()
+        .filter(|s| s.sensor == sensor)
+        .flat_map(|s| s.ports.iter())
+        .find(|p| p.public == port && p.public != 0)
+        .map(|p| i64::from(p.host))
+}
+
 /// How a surface is reached from outside. `traefik` = terminated HTTPS on a
 /// hostname; `portbridge` = raw TCP/UDP forwarding; `tunnel-only` =
 /// reachable from the WireGuard network only, never advertised.
@@ -154,16 +171,16 @@ const EXPOSURE: &[SensorExposure] = &[
         // All PROXY-flagged: multipot is one Go binary speaking many
         // protocols, every one of them PROXY-aware (#403 notes ES-only).
         ports: &[
-            tcpx(110, 110),
-            tcpx(143, 143),
-            tcpx(1080, 1080),
-            tcpx(2375, 2375),
-            tcpx(2575, 2575),
-            tcpx(5432, 5432),
-            tcpx(5555, 5555),
-            tcpx(5900, 5900),
-            tcpx(6379, 6379),
-            tcpx(9200, 9200),
+            tcpx(110, 19110),
+            tcpx(143, 19143),
+            tcpx(1080, 19180),
+            tcpx(2375, 19375),
+            tcpx(2575, 19257),
+            tcpx(5432, 19432),
+            tcpx(5555, 19555),
+            tcpx(5900, 19590),
+            tcpx(6379, 19379),
+            tcpx(9200, 19200),
         ],
         hostnames: &[],
     },
@@ -925,6 +942,19 @@ mod tests {
                 p.host
             );
         }
+    }
+
+    /// #3593: the join maps a remapped sensor's logged port to the port
+    /// portbridge dials. Unmapped and unknown inputs must stay None.
+    #[test]
+    fn portbridge_host_port_maps_only_the_rows_it_knows() {
+        assert_eq!(portbridge_host_port("multipot", 9200), Some(19200));
+        assert_eq!(portbridge_host_port("multipot", 110), Some(19110));
+        assert_eq!(portbridge_host_port("dns-honeypot", 53), Some(53), "dns is remapped in its own change");
+        assert_eq!(portbridge_host_port("cisco-asa-honeypot", 8443), Some(8443));
+        assert_eq!(portbridge_host_port("multipot", 19200), None, "the host port is not a logged port");
+        assert_eq!(portbridge_host_port("dns-honeypot", 0), None);
+        assert_eq!(portbridge_host_port("no-such-sensor", 53), None);
     }
 
     /// Exposure rows and pipeline rows describe the same sensor set.

@@ -1,0 +1,136 @@
+# #3593 (phase 6): the multi-protocol decoy hp-multipot as a sensor stack, pinned
+# to the homeserver. Same image and environment as the multipot service in
+# arcane/home/honeypot-multipot/compose.yml, which stays defined as the rollback
+# (see README.md next to this file).
+#
+# Port remap (decided 2026-11-30, Xore approved): every service port publishes on
+# a free high port of the homeserver, and the VPS portbridge maps the SAME public
+# port to the new target. The container still listens on the port the sensor
+# expects (9200, 5432, ...), so the events keep their emulated port. The table is
+# in README.md next to this file, and the same numbers are in
+# ops/firewall/hosts/homeserver-swarm-host-ports.txt and vps/docker-compose.yml.
+#
+# Differences a stack forces, and what covers them:
+# - Every port publishes in `mode: host` on every node address (Compose bound
+#   10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to these ports unless
+#   they come from the VPS hub on wg0; all of them are listed in
+#   ops/firewall/hosts/homeserver-swarm-host-ports.txt.
+# - No published port is 5432, 6379 or 9200 (the lint forbids them on a
+#   homeserver stack), so the ES decoy answers on 19200 and the public 9200 still
+#   reaches it through portbridge.
+# - `security_opt` is not supported. The image runs as 65534 with cap_drop ALL,
+#   read_only, and no setuid/setgid file, which covers the same ground.
+# - The healthcheck is restated (the image's HEALTHCHECK is the same) because the
+#   lint requires it in the stack.
+# - autoheal does not act on swarm tasks; the restart policy and the healthcheck
+#   replace it.
+#
+# Reached from the VPS on the public ports (portbridge with a PROXY header on
+# every TCP rule, PROXY_PROTOCOL=1 as in Compose).
+services:
+  multipot:
+    image: ghcr.io/xore-inc/honeypot-multipot@sha256:c3eebc94bf460861cd3aff1320ad56da70cfebc98b78426cbcd51ec055c49dbc
+    ports:
+      - target: 9200
+        published: 19200
+        protocol: tcp
+        mode: host
+      - target: 5432
+        published: 19432
+        protocol: tcp
+        mode: host
+      - target: 6379
+        published: 19379
+        protocol: tcp
+        mode: host
+      - target: 5900
+        published: 19590
+        protocol: tcp
+        mode: host
+      - target: 2375
+        published: 19375
+        protocol: tcp
+        mode: host
+      - target: 110
+        published: 19110
+        protocol: tcp
+        mode: host
+      - target: 143
+        published: 19143
+        protocol: tcp
+        mode: host
+      - target: 1080
+        published: 19180
+        protocol: tcp
+        mode: host
+      - target: 2575
+        published: 19257
+        protocol: tcp
+        mode: host
+      - target: 5555
+        published: 19555
+        protocol: tcp
+        mode: host
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/multipot
+        target: /var/log/honeypot
+      - type: bind
+        source: /opt/stacks/apiary/state/init-markers
+        target: /markers
+        read_only: true
+    environment:
+      LOG_FILE: /var/log/honeypot/multipot.json
+      MULTIPOT_DISABLE: ftp,mysql,mssql,mongodb,smtp
+      PROXY_PROTOCOL: "1"
+      MAX_CLIENTS: "4096"
+      TZ: Europe/Berlin
+    read_only: true
+    cap_drop: [ALL]
+    networks: [decoy]
+    healthcheck:
+      test: ["CMD", "/multipot", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 100s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # Host-mode ports: two tasks must never contend for the same published port.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 100s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "standalone multi-protocol decoy, no dependents (scripts/honeypot-pause.sh)"
+networks:
+  decoy:
+    driver: overlay
+    # Pinned inside the fleet pool (#3763); unique across stacks.
+    ipam:
+      config:
+        - subnet: 10.200.40.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"

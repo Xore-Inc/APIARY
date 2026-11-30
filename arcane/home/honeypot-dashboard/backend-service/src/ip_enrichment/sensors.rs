@@ -357,7 +357,13 @@ fn want_port(persona: &str, e: &Value) -> i64 {
             9200 => 9201,
             _ => 0,
         },
-        "dns-honeypot" | "cisco-asa-honeypot" => number("port"),
+        // #3593: a remapped sensor logs its container port but portbridge dials
+        // the homeserver port that EXPOSURE gives it (dns 53 -> 19053, multipot
+        // 9200 -> 19200). Unmapped ports keep their logged number.
+        "dns-honeypot" | "cisco-asa-honeypot" | "multipot" => {
+            let logged = number("port");
+            crate::topology::portbridge_host_port(persona, logged).unwrap_or(logged)
+        }
         "cowrie" => match number("dst_port") {
             2222 => 19022,
             2223 => 19023,
@@ -1240,6 +1246,20 @@ fn join_host_port(ip: &str, port: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remapped_sensors_join_on_the_port_portbridge_dialled() {
+        // #3593: the join compares the port portbridge dialled. For multipot the
+        // logged port (9200) maps to the homeserver port it is dialled on.
+        assert_eq!(want_port("multipot", &json!({"port": 9200})), 19200);
+        assert_eq!(want_port("multipot", &json!({"port": 110})), 19110);
+        // dns-honeypot maps to its own host port once its RULES change lands;
+        // until then the EXPOSURE row is 53 -> 53 and this stays the logged port.
+        assert_eq!(want_port("dns-honeypot", &json!({"port": 53})), 53);
+        // Not remapped, or port-agnostic on purpose: unchanged.
+        assert_eq!(want_port("cisco-asa-honeypot", &json!({"port": 8443})), 8443);
+        assert_eq!(want_port("beelzebub", &json!({"port": 2200})), 0);
+    }
+
     #[test]
     fn loopback_source_is_marked_as_an_internal_probe() {
         // #1677: every sensor here is fronted by a Docker healthcheck that
