@@ -46,11 +46,13 @@ compares side by side.
 `cape` is a second, independent Windows detonation route alongside
 `windows-sandbox` and `windows-ghosts` — its own guest, network, and golden
 image, purpose-built for debugger-class time evasion (long sleeps, `rdtsc`
-checks) that persona realism alone cannot defeat. As of this writing its
-golden image doesn't exist yet, so it always reports "spool is not
-configured" — an honest unavailable, not a bug, the same story
-`ghidraConfigured`/`revdeckConfigured` already tell until their own
-backends land.
+checks) that persona realism alone cannot defeat. The backend queues a
+`{sha256}.request` marker in `CAPE_REQUEST_DIR` (#4049), the host's
+`honeypot-cape-worker.path` runs the analysis, and the run reconciles from
+`{sha256}_cape.json` in `CAPE_RESULTS_DIR` (summary: malscore, signature
+count, category; result link `/cape/{sha256}`). A route whose spool is not
+configured, or whose host probe is not ready, is listed as unavailable with
+the reason and cannot be queued.
 
 The registry's declared `Concurrency` class is per-run metadata attached to
 each child record, not (today) a semaphore this Go process itself enforces

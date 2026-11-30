@@ -80,6 +80,7 @@ fn marker_root(analyzer_id: &str) -> Option<Root> {
         "windows-ghosts" => Some(sandbox_request_root("ghosts")),
         "linux-sandbox" => Some(sandbox_request_root("linux")),
         "revdeck" => Some(Root::RevdeckRequests),
+        "cape" => Some(Root::CapeRequests),
         _ => None,
     }
 }
@@ -320,6 +321,18 @@ fn submit_child(
             child.target_hash = hash.to_string();
             child.state = "queued".into();
             child.reason = "waiting for the host-side Rev\u{b7}Deck drain".into();
+            child.cancelable = true;
+            Ok(())
+        }
+        "cape" => {
+            if classification.platform != "Windows" || !classification.dynamic {
+                return Err("payload is not compatible with the CAPE sandbox".into());
+            }
+            create_marker(Root::CapeRequests, hash)
+                .map_err(|e| format!("CAPE request spool unavailable: {e}"))?;
+            child.target_hash = hash.to_string();
+            child.state = "queued".into();
+            child.reason = "waiting for the host-side CAPE worker".into();
             child.cancelable = true;
             Ok(())
         }
@@ -610,6 +623,34 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     }
                 }
             }
+            "cape" => {
+                let target = if child.target_hash.is_empty() {
+                    run.payload_sha256.clone()
+                } else {
+                    child.target_hash.clone()
+                };
+                if let Some(result) = read_named_result(Root::CapeResults, "_cape.json", &target)
+                    .filter(|r| result_after(r["completed_at"].as_str().unwrap_or(""), &child.created_at))
+                {
+                    let (state, reason, summary) = cape_outcome(&result);
+                    child.updated_at = now_str.clone();
+                    child.cancelable = false;
+                    child.result_url = format!("/cape/{target}");
+                    child.retryable = state == "failed" && child.attempts <= child.options.retry_limit;
+                    child.state = state;
+                    child.reason = reason;
+                    child.summary = summary;
+                    continue;
+                }
+                if let Some((state, reason)) = marker_state(Root::CapeRequests, &target) {
+                    child.state = state.clone();
+                    child.reason = reason;
+                    child.cancelable = state == "queued";
+                    if state == "failed" {
+                        child.retryable = child.attempts <= child.options.retry_limit;
+                    }
+                }
+            }
             "linux-sandbox" | "windows-sandbox" | "windows-ghosts" => {
                 let wanted_prefix = match child.analyzer_id.as_str() {
                     "windows-sandbox" => "windows-",
@@ -720,6 +761,32 @@ fn normalize_queue_state(state: &str) -> String {
         _ => "running",
     }
     .to_string()
+}
+
+/// What a finished `{sha256}_cape.json` means for its workbench child:
+/// (state, reason, summary). The CAPE worker writes `exit_status: "error"`
+/// with an `error` text when the analysis could not run; otherwise `score`,
+/// `signatures` and `category` are CAPE's own.
+fn cape_outcome(result: &Value) -> (String, String, String) {
+    if result["exit_status"].as_str() == Some("error") {
+        let reason = result["error"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("CAPE analysis failed")
+            .to_string();
+        return ("failed".into(), reason, String::new());
+    }
+    let signatures = result["signatures"].as_array().map(|a| a.len()).unwrap_or(0);
+    let score = result["score"]
+        .as_f64()
+        .map(|s| format!("{s:.1}"))
+        .unwrap_or_else(|| "unscored".into());
+    let category = result["category"].as_str().unwrap_or("file");
+    (
+        "completed".into(),
+        String::new(),
+        format!("malscore {score}; {signatures} signature(s); {category}"),
+    )
 }
 
 const MARKER_STATES: &[(&str, &str, &str)] = &[
@@ -1208,4 +1275,30 @@ mod named_result_tests {
     fn a_body_that_is_not_json_is_none() {
         assert!(named_result_from_body(b"not json", &"b".repeat(64)).is_none());
     }
+
+    #[test]
+    fn cape_outcome_reads_the_workers_result_envelope() {
+        let (state, reason, summary) = cape_outcome(&json!({
+            "exit_status": "ok", "score": 6.5, "category": "file",
+            "signatures": [{"name": "a"}, {"name": "b"}],
+        }));
+        assert_eq!((state.as_str(), reason.as_str()), ("completed", ""));
+        assert_eq!(summary, "malscore 6.5; 2 signature(s); file");
+
+        let (state, _, summary) = cape_outcome(&json!({"exit_status": "ok", "score": null, "signatures": []}));
+        assert_eq!(state, "completed");
+        assert_eq!(summary, "malscore unscored; 0 signature(s); file");
+
+        let (state, reason, summary) =
+            cape_outcome(&json!({"exit_status": "error", "error": "isolation gate failed"}));
+        assert_eq!((state.as_str(), reason.as_str(), summary.as_str()), ("failed", "isolation gate failed", ""));
+        let (_, reason, _) = cape_outcome(&json!({"exit_status": "error"}));
+        assert_eq!(reason, "CAPE analysis failed");
+    }
+
+    #[test]
+    fn cape_requests_cancel_through_the_cape_spool() {
+        assert!(matches!(marker_root("cape"), Some(Root::CapeRequests)));
+    }
+
 }
