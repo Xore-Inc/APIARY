@@ -1025,3 +1025,21 @@ func TestCustomCredentialHeadersAreRedactedByDefault(t *testing.T) {
 		}
 	}
 }
+
+// TestAnyConnectPlatformHeaderKeepsItsValue is the regression for the
+// AnyConnect client tag. It is a custom header, so the default redaction
+// would blank it; it is benign, so its value must survive, while a
+// credential header sent next to it is still replaced.
+func TestAnyConnectPlatformHeaderKeepsItsValue(t *testing.T) {
+	headers := map[string]string{
+		"X-Anyconnect-Platform": "linux-64",
+		"X-Vendor-Auth":         canarySecret,
+	}
+	got := redactSecretHeaders(headers)
+	if got["X-Anyconnect-Platform"] != "linux-64" {
+		t.Errorf("X-Anyconnect-Platform = %q, want %q", got["X-Anyconnect-Platform"], "linux-64")
+	}
+	if got["X-Vendor-Auth"] != redactMarker {
+		t.Errorf("X-Vendor-Auth = %q, want %q", got["X-Vendor-Auth"], redactMarker)
+	}
+}
