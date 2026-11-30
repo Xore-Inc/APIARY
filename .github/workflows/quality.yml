@@ -2022,7 +2022,14 @@ jobs:
             home: true
             run: |
               python3 -m pip install pytest pyyaml
-              python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+              # #3970: pytest, not unittest discover. Three files in this
+              # directory are pytest-style (plain test_ functions, no
+              # TestCase), and unittest discovery collected zero tests from
+              # them while the row stayed green. pytest runs the TestCase
+              # classes too, so it is a strict superset: 600 collected here
+              # against 584 under unittest. The pytest summary line in the
+              # log is the proof of the count.
+              python3 -m pytest scripts/tests -v
 
     permissions:
       contents: read
