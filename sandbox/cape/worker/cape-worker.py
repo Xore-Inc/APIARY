@@ -145,6 +145,13 @@ STALE_RUNNING_SECS = int(os.environ.get(
 # none) and the host table plus INetSim do the containment, so "none".
 ROUTE = os.environ.get("CAPE_ROUTE", "none")
 
+# #4057: CAPE's INetSim forks a DNS child per query and never reaps it; the
+# zombies fill the container's pids_limit and DNS dies ("cannot fork") after
+# a few hundred queries, i.e. within a run or two. A fresh INetSim before
+# every analysis keeps DNS answering and gives each run its own INetSim log
+# directory (the unit's ExecStart makes a dated one). Empty disables it.
+INETSIM_UNIT = os.environ.get("CAPE_INETSIM_UNIT", "honeypot-cape-inetsim.service")
+
 
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -329,11 +336,26 @@ def isolation_problem() -> str | None:
     return "; ".join(failed[:5]) or result.stderr.strip() or "verify failed"
 
 
+def fresh_inetsim() -> None:
+    """Restart CAPE's INetSim (#4057). Raises CapeError when it does not come
+    back: a run without a working fake internet would only record noise."""
+    if not INETSIM_UNIT:
+        return
+    try:
+        done = subprocess.run(["systemctl", "restart", INETSIM_UNIT], capture_output=True, text=True, timeout=180, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise CapeError(f"could not restart {INETSIM_UNIT}: {error}") from error
+    if done.returncode != 0:
+        raise CapeError(f"{INETSIM_UNIT} did not restart: {(done.stderr or done.stdout).strip()[:200]}")
+    log(f"  [+] fresh {INETSIM_UNIT} for this analysis")
+
+
 def analyse_one(client: CapeClient, sha: str, sample: Path,
                  requested_at: str) -> dict:
     started_at = now()
     kvm_lock = acquire_kvm_lock()
     try:
+        fresh_inetsim()
         task_id = client.submit(sample)
         log(f"  [+] {sha}: submitted as CAPE task {task_id} (route={ROUTE})")
         state = client.wait(task_id)
