@@ -225,6 +225,12 @@ var benignHeaderNames = map[string]bool{
 	"te": true, "transfer-encoding": true, "upgrade-insecure-requests": true,
 	"user-agent": true, "x-forwarded-for": true, "x-forwarded-host": true,
 	"x-forwarded-proto": true, "x-real-ip": true,
+
+	// Cisco AnyConnect's client-platform tag (linux-64, win, mac-intel).
+	// It is a custom header, so it is redacted unless listed here, and it
+	// describes the client rather than authenticating it. Restored after
+	// #3983 (PR #4135) dropped it from events.
+	"x-anyconnect-platform": true,
 }
 
 // benignHeaderPrefixes are the families of standard headers that carry no
