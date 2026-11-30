@@ -1,0 +1,99 @@
+# #3593 (phase 6): the Cisco ASA WebVPN and IKE decoy hp-cisco-asa-honeypot as
+# a sensor stack, pinned to the homeserver. Same image and environment as the
+# cisco-asa-honeypot service in arcane/home/honeypot-cisco-asa-honeypot/compose.yml,
+# which stays defined as the rollback (see README.md next to this file).
+#
+# Differences a stack forces, and what covers them:
+# - Both ports publish in `mode: host` on every node address (Compose bound
+#   10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to 8443/tcp and
+#   500/udp unless they come from the VPS hub on wg0; both are listed in
+#   ops/firewall/hosts/homeserver-swarm-host-ports.txt. Neither port is used by
+#   another container on the homeserver (8443 is the Compose service only, and
+#   500/udp is bound to 10.8.0.2 only), so the guard's port match cannot hit
+#   unrelated traffic (#3769).
+# - `security_opt` is not supported. Gate for moving before the homeserver got
+#   daemon-wide no-new-privileges (#3593): non-root (65534), cap_drop ALL,
+#   read_only, and no setuid/setgid file in the image (checked on this digest
+#   2026-11-30).
+# - The healthcheck is restated (the image's HEALTHCHECK is the same) because
+#   the lint requires it in the stack.
+# - autoheal does not act on swarm tasks; the restart policy and the
+#   healthcheck replace it.
+#
+# Reached from the VPS on public 8443 and 500/udp (portbridge, PROXY header on
+# the TCP side only; the IKE side is a plain UDP relay, as in Compose).
+services:
+  cisco-asa:
+    image: ghcr.io/xore-inc/honeypot-cisco-asa-honeypot@sha256:62fee480b37676b56a88755821f2c731e71047def507f761884dd084ca5e5266
+    ports:
+      - target: 8443
+        published: 8443
+        protocol: tcp
+        mode: host
+      - target: 500
+        published: 500
+        protocol: udp
+        mode: host
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/cisco-asa-honeypot
+        target: /var/log/honeypot
+      - type: bind
+        source: /opt/stacks/apiary/state/init-markers
+        target: /markers
+        read_only: true
+    environment:
+      HTTPS_LISTEN_ADDR: ":8443"
+      IKE_LISTEN_ADDR: ":500"
+      LOG_FILE: /var/log/honeypot/cisco-asa-honeypot.json
+      PROXY_PROTOCOL: "1"
+      TZ: Europe/Berlin
+    read_only: true
+    cap_drop: [ALL]
+    networks: [decoy]
+    healthcheck:
+      test: ["CMD", "/cisco-asa-honeypot", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 100s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # Host-mode ports: two tasks must never contend for 8443 or 500.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 100s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "standalone Cisco ASA decoy, no dependents (scripts/honeypot-pause.sh)"
+networks:
+  decoy:
+    driver: overlay
+    # Pinned inside the fleet pool (#3763); unique across stacks.
+    ipam:
+      config:
+        - subnet: 10.200.37.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"
