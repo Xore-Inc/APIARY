@@ -451,7 +451,13 @@ jobs:
           diag_ledger_report
 
   vps:
-    if: github.event_name == 'schedule' || inputs.target == 'vps' || inputs.target == 'both'
+    # Same guard as the home job: the production-vps secrets (SSH key, host)
+    # are only ever exposed to reviewed code on the default branch. A manual
+    # dispatch is honoured solely when it targets the default branch.
+    # (A schedule trigger always runs against the default branch.)
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'schedule' || inputs.target == 'vps' || inputs.target == 'both')
     runs-on: ubuntu-latest
     environment: production-vps
     steps:
