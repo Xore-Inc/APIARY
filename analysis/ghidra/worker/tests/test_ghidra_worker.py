@@ -1098,11 +1098,11 @@ def revdeck_run(tmp, name, ghidra, extra):
 def test_revdeck(ghidra, revdeck):
     tmp = Path(tempfile.mkdtemp())
 
-    print("--- disabled by default leaves revdeck null ---")
-    r, d = revdeck_run(tmp, "disabled", ghidra, {})
-    check(r.returncode == 0, "exit 0 with REVDECK_API_BASE unset")
+    print("--- an empty REVDECK_API_BASE switches revdeck off ---")
+    r, d = revdeck_run(tmp, "disabled", ghidra, {"REVDECK_API_BASE": ""})
+    check(r.returncode == 0, "exit 0 with REVDECK_API_BASE empty")
     check(d is not None and d["revdeck"] is None,
-          "revdeck disabled by default (empty REVDECK_API_BASE) leaves revdeck null")
+          "empty REVDECK_API_BASE leaves revdeck null")
 
     print("--- happy path: upload -> poll -> chat SSE ---")
     RevDeckStub.chat_mode = "complete"
@@ -1251,10 +1251,10 @@ def test_revdeck_standalone(revdeck):
              "REVDECK_REQUEST_DIR": "", "REVDECK_RESULTS_DIR": ""})
     check(r.returncode == 0, "exit 0 with the standalone spool unset")
 
-    print("--- REVDECK_API_BASE unset leaves an explicit error, not a null ---")
+    print("--- REVDECK_API_BASE empty leaves an explicit error, not a null ---")
     RevDeckStub.chat_mode = "complete"
-    r, d, sha = revdeck_standalone_run(tmp, "unset", {})
-    check(r.returncode == 0, "exit 0 with REVDECK_API_BASE unset")
+    r, d, sha = revdeck_standalone_run(tmp, "unset", {"REVDECK_API_BASE": ""})
+    check(r.returncode == 0, "exit 0 with REVDECK_API_BASE empty")
     check(d is not None and d["exit_status"] == "error", "the request is a failure, not a silent null")
     check(d is not None and d["revdeck"] is None, "revdeck left null")
     check(d is not None and "REVDECK_API_BASE is not configured" in (d.get("error") or ""),

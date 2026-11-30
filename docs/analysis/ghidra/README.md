@@ -53,7 +53,7 @@ flowchart LR
     ghidra["ghidra<br/>headless REST :9090"]
     ollama["ollama<br/>local model :11434"]
     statictools["statictools<br/>ssdeep/tlsh/lief/capa/floss :9091"]
-    revdeck["revdeck (optional, profile-gated)<br/>:5000"]
+    revdeck["revdeck<br/>:5000 (loopback)"]
   end
 
   submit -->|writes| spool
@@ -289,7 +289,7 @@ which documents each setting inline. The ones worth knowing:
 | `GHIDRA_TRIAGE_TIMEOUT` | `300` | Per workflow call; two calls run per sample |
 | `GHIDRA_TRIAGE_MAX_STRINGS` / `_IMPORTS` / `_FUNCTIONS` | `200` / `150` / `100` | How much of the binary the model is shown. Around 8000 tokens together — see [the context window](AI_TRIAGE.md#the-context-window-is-part-of-the-configuration) before raising them |
 | `STATICTOOLS_API_BASE` | `http://127.0.0.1:9091` | ssdeep/tlsh/lief/capa/floss sidecar, see [its contract above](#the-statictools-sidecar-contract). Empty switches it off |
-| `REVDECK_API_BASE` | *(empty)* | Empty switches Rev·Deck automation off (default). Same `endpoint_is_local()` rule as `GHIDRA_TRIAGE_API_BASE`. Gates both the embedded call inside a Ghidra analysis and the standalone spool below |
+| `REVDECK_API_BASE` | `http://127.0.0.1:19500` | Empty switches Rev·Deck automation off. Same `endpoint_is_local()` rule as `GHIDRA_TRIAGE_API_BASE`. Gates both the embedded call inside a Ghidra analysis and the standalone spool below |
 | `REVDECK_WORKFLOW` | `program_triage` | Which Rev·Deck workflow the worker drives; `suspicious_behavior` is swappable, not run alongside it |
 | `REVDECK_REQUEST_DIR` / `REVDECK_RESULTS_DIR` | *(unset)* | A second, independent spool (#78) so a dashboard operator can ask for just Rev·Deck's opinion without paying for a full Ghidra analysis alongside it — see [Rev·Deck](#revdeck) below. `REVDECK_API_BASE` above still gates whether a request here can succeed |
 
@@ -351,7 +351,7 @@ docstrings before (#142):
 | `lief` | statictools unreachable/off, **or** lief did not recognise the format | *(collapses to `null` — lief has no distinct decline signal, unlike capa/floss below)* | structural metadata: format, entrypoint, sections, libraries, ... |
 | `capa` | statictools unreachable/off | capa's default (vivisect) backend can't handle this architecture/format/OS — a real decline, not an outage ([#195](https://github.com/Xore/APIARY/issues/195)) | capability/ATT&CK/MBC tags |
 | `floss` | statictools unreachable/off | floss's decoding/stack-string analysis only covers PE/raw shellcode — this honeypot's dominant ELF catch lands here on every run ([#207](https://github.com/Xore/APIARY/issues/207)) | decoded/stack/tight/static strings |
-| `revdeck` | `REVDECK_API_BASE` unset, endpoint refused/unreachable, or no usable answer | *(no unsupported state)* | workflow/status/answer/tool_calls/citations |
+| `revdeck` | `REVDECK_API_BASE` empty, endpoint refused/unreachable, or no usable answer | *(no unsupported state)* | workflow/status/answer/tool_calls/citations |
 | `ai_triage` | no endpoint configured, refused, unreachable, model error, unparseable answer, or the prompt was truncated | *(no unsupported state)* | family_guess/risk_level/behaviors/model/evidence_shown — see [`AI_TRIAGE.md`](AI_TRIAGE.md) |
 
 The `null`-vs-`unsupported` distinction matters operationally: an operator
@@ -436,13 +436,14 @@ system-RAM capacity to operate it, not `100% GPU` as a correctness gate.
 
 ### Rev·Deck
 
-The `revdeck` service is behind a `revdeck` profile and is not started by
-default. Its build context is not vendored. Set `REVDECK_API_BASE` (subject to
-the same `endpoint_is_local()` rule as `GHIDRA_TRIAGE_API_BASE`) and the
+The `revdeck` service is on by default (#4078). Its build context is the
+upstream source at a pinned commit, placed by `install-analysis-host.sh`.
+`REVDECK_API_BASE` defaults to the loopback port (subject to the same
+`endpoint_is_local()` rule as `GHIDRA_TRIAGE_API_BASE`), and the
 worker automates it too — `revdeck_triage()` drives a verified
 upload/poll/chat contract, writing a `revdeck` field distinct from the
 worker's own `ai_triage`, a second and independent AI aid rather than a
-replacement for it. Off by default. See
+replacement for it. Set `REVDECK_API_BASE` empty to turn it off. See
 [`revdeck/README.md`](revdeck/README.md).
 
 Two ways to get that automation, both gated by `REVDECK_API_BASE`:

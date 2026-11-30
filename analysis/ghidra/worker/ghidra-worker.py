@@ -336,10 +336,10 @@ TRIAGE_STRING_CHARS = int(os.environ.get("GHIDRA_TRIAGE_STRING_CHARS", "200"))
 # forcing it removes the case entirely rather than trusting that.
 #
 # Set REVDECK_API_BASE empty to switch this off entirely, same convention as
-# STATICTOOLS_API_BASE/GHIDRA_TRIAGE_API_BASE. Unlike those two, empty is the
-# *default*: revdeck is profile-gated and, per docs/analysis/ghidra/revdeck/README.md, has never
-# shipped running — an operator opts in once it actually is.
-REVDECK_API_BASE = os.environ.get("REVDECK_API_BASE", "").rstrip("/")
+# STATICTOOLS_API_BASE/GHIDRA_TRIAGE_API_BASE. The default is the loopback port
+# docker-compose.ghidra.yml publishes revdeck on (#4078): Rev·Deck is on by
+# default, and an operator who does not want it sets the variable empty.
+REVDECK_API_BASE = os.environ.get("REVDECK_API_BASE", "http://127.0.0.1:19500").rstrip("/")
 # program_triage has no requires_address and most directly parallels what
 # triage() above already does: a whole-program summary, no analyst-selected
 # target. suspicious_behavior is the other no-address workflow worth trying;

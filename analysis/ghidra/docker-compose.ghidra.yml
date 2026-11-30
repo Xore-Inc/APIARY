@@ -3,9 +3,10 @@
 # sidecar.
 #
 # Run: analysis/ghidra/install-analysis-host.sh
-#   or docker compose -f docker-compose.ghidra.yml up -d ghidra ollama statictools
+#   or docker compose -f docker-compose.ghidra.yml up -d ghidra ollama statictools revdeck
 #
-# None of the three is reachable off this host. All publish on 127.0.0.1
+# None of them is reachable off this host (revdeck publishes on HP_BIND, which
+# defaults to 127.0.0.1 -- see its service block below). All publish on 127.0.0.1
 # only, because between them they hold captured malware and every string,
 # fuzzy hash and structural fact extracted from it.
 #
@@ -252,20 +253,20 @@ services:
       retries: 10
 
   revdeck:
-    # biniamf/ai-reverse-engineering — the analyst-facing chat UI.
+    # biniamf/ai-reverse-engineering -- the Rev·Deck analyst chat and its
+    # autonomous workflows, the LLM route the worker drives through
+    # REVDECK_API_BASE (default http://127.0.0.1:19500, #4078).
     #
-    # Behind a profile, and not started by default, for two reasons. Its build
-    # context is not vendored: ./revdeck/ai-reverse-engineering must be cloned
-    # by hand (see docs/analysis/ghidra/revdeck/README.md), and while it is missing an unprofiled
-    # service here would fail `docker compose up` for the whole file including
-    # the two services that do exist. And triage does not go through it — the
-    # worker calls the model directly, so that #103's local-only rule is
-    # enforced in code rather than in this file's .env.
+    # On by default (no profile since #4078). Its build context is the upstream
+    # source checked out at the commit pinned in install-analysis-host.sh
+    # (REVDECK_REF), placed at ./revdeck/ai-reverse-engineering by that script.
+    # `up` fails for the whole file while that directory is missing, so a host
+    # that runs the containers must run the installer first (or clone and
+    # checkout the pinned commit by hand, see docs/analysis/ghidra/revdeck/README.md).
     #
-    #   git clone https://github.com/biniamf/ai-reverse-engineering \
-    #     analysis/ghidra/revdeck/ai-reverse-engineering
-    #   docker compose --profile revdeck up -d revdeck
-    profiles: ['revdeck']
+    # Triage does not go through it: the worker calls the model directly, so
+    # #103's local-only rule is enforced in code rather than in this file's .env.
+    image: ghidra-revdeck:741520f
     build:
       # Upstream's own main branch (the "Rev·Deck" rebrand -- real
       # tokens/layout/components theme, Mermaid diagrams, citations, a much
@@ -288,20 +289,15 @@ services:
     command: ['gunicorn', '-c', 'gunicorn.conf.py', 'wsgi_proxyfix:app']
     restart: unless-stopped
     ports:
-      # HP_BIND (the WireGuard address), not 127.0.0.1: this is the one
-      # service in this file meant to be reached off-host, via the same
-      # Traefik + Keycloak/oauth2-proxy SSO gateway every other investigation
-      # UI (dashboard, Kibana, Arkime, ...) already uses -- the old
-      # forward-auth middleware this comment used to name is retired (hard
-      # cutover, docs/KEYCLOAK-CUTOVER.md) -- see vps/docker-compose.yml's
-      # socat-hp-revdeck and vps/traefik/dynamic.yml.
-      # ghidra/ollama/statictools above stay loopback-only; nothing about
-      # exposing the analyst UI changes how triage reaches the model
-      # (still worker -> Ollama directly, enforced in code per #103).
+      # Loopback unless HP_BIND says otherwise. The worker reaches this at
+      # http://127.0.0.1:19500 (REVDECK_API_BASE, #4078). HP_BIND set to the
+      # WireGuard address publishes it to the VPS route instead: Traefik +
+      # Keycloak/oauth2-proxy SSO via socat-hp-revdeck in vps/docker-compose.yml
+      # and the honeypot-revdeck router in vps/traefik/dynamic.yml. Triage still
+      # goes worker -> Ollama directly, enforced in code per #103.
       - '${HP_BIND:-127.0.0.1}:19500:5000'
-    # required: false — the profile keeps this service out of a default `up`,
-    # but a missing env_file is a config-time error that would still break
-    # `docker compose config` for the whole file.
+    # required: false — a missing env_file is a config-time error that would
+    # still break `docker compose config` for the whole file.
     env_file:
       - path: .env
         required: false
