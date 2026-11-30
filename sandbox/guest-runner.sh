@@ -278,7 +278,9 @@ case "$kind" in
 esac
 
 if ((${#runner[@]})); then
-  runner+=("${argv[@]}")
+  # argv is empty unless a run's command line was set above; the defaults keep
+  # this tail valid under set -u when it is driven on its own.
+  runner+=(${argv[@]+"${argv[@]}"})
   if $wine_route; then
     configure_wine_proxy
     runner=(xvfb-run -a -s '-screen 0 1024x768x24' "${runner[@]}")
@@ -289,13 +291,13 @@ if ((${#runner[@]})); then
   # #4102: the window is the requested duration (120 s when no options), and
   # elevate runs the sample as root instead of uid 1500. no_new_privs stays on.
   drop=(setpriv --reuid=1500 --regid=1500 --init-groups --no-new-privs)
-  if [[ $run_uid == 0 ]]; then
+  if [[ ${run_uid:-1500} == 0 ]]; then
     drop=(setpriv --no-new-privs)
   fi
-  timeout --signal=TERM --kill-after=10s "${window}s" \
+  timeout --signal=TERM --kill-after=10s "${window:-120}s" \
     strace -ff -tt -yy -s 512 -o "$result/trace/strace" -- \
     "${drop[@]}" \
-    env HOME="$run_home" USER="$run_user" LOGNAME="$run_user" \
+    env HOME="${run_home:-/home/sandbox}" USER="${run_user:-sandbox}" LOGNAME="${run_user:-sandbox}" \
     "${proxy_env[@]}" WINEPREFIX=/home/sandbox/.wine WINEDEBUG=-all \
     WINEDLLOVERRIDES=winemenubuilder.exe=d "${runner[@]}" \
     >"$result/stdout.txt" 2>"$result/stderr.txt"
@@ -321,7 +323,7 @@ stop_instrumentation
 pcap_pid=
 date -u +%FT%TZ >"$result/finished-at.txt"
 # #4102: what the guest did with the options, for the run record and the report.
-if $has_run_config; then
+if ${has_run_config:-false}; then
   jq -n --argjson window "$window" --arg start_dir "$run_dir" --arg sample_path "$sample" \
     --arg sample_name "$sample_name" --argjson argv "$argv_json" \
     --argjson uid "$run_uid" --arg user "$run_user" --argjson elevate "$([[ $run_uid == 0 ]] && echo true || echo false)" \
