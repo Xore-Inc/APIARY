@@ -39,6 +39,10 @@ CAPE_ANALYSIS_TIMEOUT=1200
 # makes lands on INetSim or nowhere. internet/VPN/Tor are not offered.
 CAPE_ROUTE=none
 
+# #4057: restart CAPE's INetSim before every analysis (its DNS leaks a
+# zombie per query until the container runs out of pids). Empty disables.
+CAPE_INETSIM_UNIT=honeypot-cape-inetsim.service
+
 # ── Resource coexistence (#320) ─────────────────────────────────────────────
 # Cross-pipeline lock shared with sandbox/windows/run_pending.sh -- only one
 # KVM-backed detonation runs at a time on this host. Leave as-is on a

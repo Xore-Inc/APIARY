@@ -274,6 +274,34 @@ def test_resolve_sample_from_capture_roots_verifies_content():
         check(worker.resolve_sample(liar) == worker.SAMPLES_DIR / liar, "a staged sample in SAMPLES_DIR wins")
 
 
+def test_fresh_inetsim_restarts_the_unit_and_fails_closed():
+    """#4057: INetSim is restarted before every analysis; a failed restart
+    stops the analysis instead of running it without a fake internet."""
+    import subprocess as sp
+    with tempfile.TemporaryDirectory() as td:
+        worker = load_worker(Path(td), Path(td))
+        calls = []
+
+        class Done:
+            def __init__(self, rc):
+                self.returncode, self.stdout, self.stderr = rc, "", "unit failed"
+
+        worker.subprocess.run = lambda argv, **kw: calls.append(argv) or Done(0)
+        worker.INETSIM_UNIT = "honeypot-cape-inetsim.service"
+        worker.fresh_inetsim()
+        check(calls == [["systemctl", "restart", "honeypot-cape-inetsim.service"]], f"restart issued: {calls}")
+        worker.subprocess.run = lambda argv, **kw: Done(1)
+        try:
+            worker.fresh_inetsim()
+            check(False, "a failed restart raises")
+        except worker.CapeError as error:
+            check("did not restart" in str(error), f"a failed restart raises CapeError: {error}")
+        worker.INETSIM_UNIT = ""
+        worker.subprocess.run = lambda argv, **kw: check(False, "no restart when disabled")
+        worker.fresh_inetsim()
+        worker.subprocess.run = sp.run
+
+
 def main():
     test_drain_refuses_to_submit_when_isolation_fails()
     test_missing_gate_is_a_problem_not_a_pass()
@@ -283,6 +311,7 @@ def main():
     test_drain_sweeps_stale_running_claims()
     test_unexpected_exception_records_failure_and_continues()
     test_resolve_sample_from_capture_roots_verifies_content()
+    test_fresh_inetsim_restarts_the_unit_and_fails_closed()
     if fails:
         print(f"\n{len(fails)} FAILURE(S):")
         for f in fails:
