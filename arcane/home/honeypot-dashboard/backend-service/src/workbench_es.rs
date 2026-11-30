@@ -165,30 +165,42 @@ pub async fn list_runs_for_owner_and_hash(
     owner: &str,
     hash: &str,
     limit: usize,
+    window: Option<serde_json::Value>,
 ) -> anyhow::Result<Vec<WorkbenchRun>> {
     let limit = if limit == 0 || limit > crate::workbench_domain::MAX_RUNS {
         crate::workbench_domain::MAX_RUNS
     } else {
         limit
     };
+    // The owner, the payload and the schema are the query, and the window
+    // bounds created_at: the newest `limit` runs that match. This used to pull
+    // the whole index (10,000 documents) and filter it in memory.
+    let mut filter = vec![
+        serde_json::json!({"term": {"owner": owner}}),
+        serde_json::json!({"term": {"schema_version": crate::workbench_domain::SCHEMA_VERSION}}),
+    ];
+    if !hash.is_empty() {
+        filter.push(serde_json::json!({"term": {"payload_sha256": hash}}));
+    }
+    if let Some(clause) = window {
+        filter.push(clause);
+    }
     let result = es
-        .search_index(&[RUNS_INDEX], serde_json::json!({"size": 10000}))
+        .search_index(
+            &[RUNS_INDEX],
+            serde_json::json!({
+                "size": limit,
+                "query": {"bool": {"filter": filter}},
+                "sort": [{"created_at": {"order": "desc", "unmapped_type": "date"}}]
+            }),
+        )
         .await?;
-    let mut all: Vec<WorkbenchRun> = result["hits"]["hits"]
+    Ok(result["hits"]["hits"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|hit| serde_json::from_value::<WorkbenchRun>(hit["_source"].clone()).ok())
-        .filter(|run| {
-            run.schema_version == crate::workbench_domain::SCHEMA_VERSION
-                && crate::workbench_domain::valid_run_id(&run.id)
-        })
-        .collect();
-    all.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    Ok(all
-        .into_iter()
-        .filter(|run| run.owner == owner && (hash.is_empty() || run.payload_sha256 == hash))
-        .take(limit)
+        .filter(|run| run.schema_version == crate::workbench_domain::SCHEMA_VERSION && crate::workbench_domain::valid_run_id(&run.id))
         .collect())
 }
 

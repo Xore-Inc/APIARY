@@ -180,6 +180,14 @@ pub struct ListRunsQuery {
     hash: String,
     #[serde(default)]
     limit: usize,
+    /// The window of the runs' created_at (store_window.rs): `all`, a duration
+    /// such as `24h`, or `from`/`to` (RFC 3339) which replace it.
+    #[serde(default)]
+    since: Option<String>,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
 }
 
 #[utoipa::path(
@@ -188,7 +196,10 @@ pub struct ListRunsQuery {
     summary = "Payload Workbench runs owned by the calling operator.",
     params(
         ("hash" = inline(Option<String>), Query, description = "Narrow to one payload id."),
-        ("limit" = inline(Option<contract::PositiveCount>), Query, description = "How many runs to return."),
+        ("limit" = inline(Option<contract::PositiveCount>), Query, description = "How many runs to return, newest first."),
+        ("since" = inline(Option<String>), Query, description = "Window of the runs' created_at: `all`, or a duration such as `24h` or `7d`. from/to replace it."),
+        ("from" = inline(Option<String>), Query, description = "Window start, RFC 3339, inclusive. Replaces since."),
+        ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, inclusive. Replaces since."),
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards; workbench_api.rs's require_actor rejects a missing or blank value with a JSON 401."),
     ),
     responses(
@@ -205,7 +216,9 @@ pub async fn list_runs(
     Query(query): Query<ListRunsQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
-    let runs = workbench_es::list_runs_for_owner_and_hash(&state.es, &actor, &query.hash, query.limit)
+    let window = crate::store_window::window_clause("created_at", query.since.as_deref(), query.from.as_deref(), query.to.as_deref())
+        .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+    let runs = workbench_es::list_runs_for_owner_and_hash(&state.es, &actor, &query.hash, query.limit, window)
         .await
         .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?;
     Ok(Json(json!({"runs": runs})))
