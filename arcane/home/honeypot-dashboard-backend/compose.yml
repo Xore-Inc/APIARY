@@ -152,6 +152,9 @@ services:
       # at 607,288 events over 48h. The tunnel peer is always excluded
       # whether or not it is listed here. Comma-separated.
       - HONEYPOT_SELF_IPS=${HONEYPOT_SELF_IPS:-}
+      # #3573: tunnel-side ports only the fleet's own services use; traffic to
+      # them is counted as fleet-internal on source health. Unset = built-in list.
+      - HONEYPOT_FLEET_SERVICE_PORTS=${HONEYPOT_FLEET_SERVICE_PORTS:-}
       # #2183: empty SERVICE_TOKEN refuses to boot with [E-SERVICE-TOKEN];
       # the override below is the one sanctioned dev escape hatch.
       - SERVICE_TOKEN=${DASHBOARD_SERVICE_TOKEN:-}

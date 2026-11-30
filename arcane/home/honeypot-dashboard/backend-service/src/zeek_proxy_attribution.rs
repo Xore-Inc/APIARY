@@ -100,7 +100,7 @@ use std::time::Duration;
 /// 120s this ceiling is 15,000/hour, which keeps pace and still drains a
 /// backlog. 200 did not: it capped the loop at 6,000/hour against 9,200
 /// arriving, and the shortfall accumulated silently.
-const BATCH: usize = 500;
+const BATCH: usize = 2000;
 
 /// How far back to look for unresolved documents. portbridge and zeek-proxy
 /// write independently, so a zeek-proxy record can arrive before the
@@ -128,10 +128,21 @@ const LOOKBACK: &str = "now-6h";
 /// latency on a flow that would have resolved anyway.
 const SETTLE: &str = "now-2m";
 
-/// How long before a relayed flow a portbridge dial may have happened and
-/// still explain it. Same bound, for the same reason, as
-/// `ip_enrichment::viamap`'s MAX_AGE_SECONDS.
-const MAX_DIAL_AGE_SECONDS: i64 = 6 * 3600;
+/// How long before a flow's recorded start a portbridge dial may have
+/// happened and still explain it (#3573). A flow's start is the SYN, and
+/// portbridge logs the dial it makes for that very connection a moment later,
+/// so the true dial is within a second or two. The window used to be six hours,
+/// which let a reused ephemeral port hand a flow to whoever dialled it hours
+/// earlier whenever the real dial was missing; it is now short enough that a
+/// flow with no dial of its own stays unattributed.
+const MAX_DIAL_AGE_SECONDS: i64 = 30;
+
+/// How far after a flow's recorded start a dial may be stamped and still have
+/// opened it. portbridge logs once its dial completes (whole seconds), after
+/// the SYN that Zeek stamps as the flow's start, so the dial is usually the
+/// same second or the next one; the old rule (dial strictly before the flow)
+/// rejected the latter.
+pub const DIAL_LAG_SECONDS: i64 = 3;
 
 /// How long to keep re-examining a flow that nothing explains yet.
 ///
@@ -245,7 +256,7 @@ pub async fn zeek_proxy_attribution_loop(state: AppState) {
 pub fn dial_for(dials: &[Dial], flow_at: i64) -> Option<&Dial> {
     dials
         .iter()
-        .filter(|dial| dial.at <= flow_at && flow_at - dial.at <= MAX_DIAL_AGE_SECONDS)
+        .filter(|dial| dial.at <= flow_at + DIAL_LAG_SECONDS && flow_at - dial.at <= MAX_DIAL_AGE_SECONDS)
         .max_by_key(|dial| dial.at)
 }
 
@@ -260,7 +271,7 @@ pub fn dial_for_via(dials: &[Dial], flow_at: i64, want_target_port: i64) -> Opti
     dials
         .iter()
         .filter(|dial| dial.target_port != 0 && dial.target_port == want_target_port)
-        .filter(|dial| dial.at <= flow_at && flow_at - dial.at <= MAX_DIAL_AGE_SECONDS)
+        .filter(|dial| dial.at <= flow_at + DIAL_LAG_SECONDS && flow_at - dial.at <= MAX_DIAL_AGE_SECONDS)
         .max_by_key(|dial| dial.at)
 }
 
@@ -377,74 +388,103 @@ fn dials_by_via_port(hits: &Value) -> (HashMap<i64, Vec<Dial>>, usize) {
     (map, without_dial_time)
 }
 
+/// What a flow is joined on, chosen per document by what it carries.
+#[derive(Debug, Clone, PartialEq)]
+enum Pick {
+    /// A `conn` record: join portbridge's dial directly ([`Join`]).
+    Dial(Join),
+    /// Any other Zeek log of a connection (ssh, http, ntlm, sip, files...).
+    /// These carry the connection's `uid` but not its start, and the dial
+    /// window only fits a flow's start, so they inherit the answer from the
+    /// `conn` record with the same uid once that one is attributed.
+    Uid(String),
+}
+
+/// Zeek documents considered per search: the families this loop reads.
+const FLOW_INDICES: &[&str] = &["zeek-proxy-v1-*", "zeek-v1-*"];
+
+/// Written to `source.ip_recovered` on every attribution this loop makes, so a
+/// recovered address can always be told from one the sensor saw itself.
+pub const RECOVERED_BY: &str = "portbridge-join";
+
+/// How much older than the oldest flow of a pass a portbridge record may be
+/// shipped and still be fetched, on top of [`MAX_DIAL_AGE_SECONDS`]. Covers the
+/// shipping lag of portbridge's own log.
+const DIAL_SHIP_MARGIN_SECONDS: i64 = 600;
+
+/// Updates per `_bulk` request.
+const WRITE_CHUNK: usize = 500;
+
+/// The family of Zeek indices a document belongs to, by its index name. The
+/// two sensors number connections independently, so a `uid` only means
+/// something inside its own family.
+fn family_of(index: &str) -> &'static str {
+    if index.starts_with("zeek-proxy-v1-") {
+        "zeek-proxy-v1-conn-*"
+    } else {
+        "zeek-v1-conn-*"
+    }
+}
+
+/// The Zeek `uid` of the connection a document belongs to: `zeek.uid`, or the
+/// first of `zeek.conn_uids` (files.log lists the connections that carried the
+/// file).
+fn uid_of(zeek: &Value) -> Option<String> {
+    zeek["uid"]
+        .as_str()
+        .or_else(|| zeek["conn_uids"].as_array().and_then(|uids| uids.first()).and_then(Value::as_str))
+        .filter(|uid| !uid.is_empty())
+        .map(String::from)
+}
+
+/// The address a `conn` record was attributed to, as inheritors need it.
+#[derive(Debug, Clone, PartialEq)]
+struct Attributed {
+    attacker: String,
+    relay_ip: String,
+    attacker_key: String,
+}
+
 async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
+    let peer = crate::fleet::tunnel_peer_ip();
     let pending = state
         .es
         .search_index(
-            &["zeek-proxy-v1-*"],
+            FLOW_INDICES,
             json!({
                 "size": BATCH,
                 "track_total_hits": false,
                 "query": {"bool": {
                     "filter": [
                         {"range": {"@timestamp": {"gte": LOOKBACK, "lte": SETTLE}}},
-                        // Either join is enough to be worth fetching. This was
-                        // `exists: network.community_id` alone, which silently
-                        // excluded every per-protocol log zeek writes -- they
-                        // reference a connection without repeating its
-                        // community_id, so the loop never saw them and they
-                        // kept the tunnel as their source indefinitely
-                        // (#1876; 8,928 of them in 24h when measured).
-                        //
-                        // The second arm asks for the tunnel tuple explicitly.
-                        // Without that it would match every unattributed flow
-                        // in the window, including ones whose source is
-                        // already a real attacker and which need nothing.
-                        {"bool": {
-                            "minimum_should_match": 1,
-                            "should": [
-                                {"exists": {"field": "network.community_id"}},
-                                {"bool": {"filter": [
-                                    {"terms": {"source.ip": [crate::fleet::tunnel_peer_ip(), crate::fleet::tunnel_sensor_ip()]}},
-                                    {"exists": {"field": "source.port"}},
-                                    {"exists": {"field": "destination.port"}}
-                                ]}}
-                            ]
-                        }}
+                        // The tunnel peer is where a forwarded flow shows up.
+                        // `source.ip` cannot be used to find these: the ingest
+                        // pipeline removes fleet addresses from it (#3560), so
+                        // a flow that still needs an attacker has none. The
+                        // address Zeek saw survives in `zeek.id.orig_h`.
+                        {"term": {"zeek.id.orig_h": peer}}
                     ],
                     "must_not": [
+                        {"exists": {"field": "source.ip"}},
                         {"exists": {"field": "network.relay_ip"}},
                         {"exists": {"field": "network.relay_unresolved"}}
                     ]
                 }},
-                // Newest first. Oldest-first is the intuitive choice and it is
-                // the wrong one: with a backlog larger than a pass, the loop
-                // pins itself to the trailing edge of the window and spends
-                // every batch on flows that are minutes from ageing out of it,
-                // while the flows someone is actually looking at on the
-                // dashboard stay unattributed. Measured that way: oldest
-                // candidate 04:45 against a newest document of 10:45, six
-                // hours of lag that would have taken most of a day to close.
-                //
-                // Capacity exceeds the arrival rate (BATCH per pass against
-                // ~9,200/hour), so newest-first attributes new flows within a
-                // pass or two of arrival and spends what is left over working
-                // backwards into the backlog. The tail still ages out, but it
-                // ages out having been the lowest-value part of the window
-                // rather than the only part that got attention.
+                // Newest first, for the reason given in #1876: with a backlog
+                // larger than a pass, oldest-first pins the loop to flows that
+                // are minutes from ageing out of the window.
                 "sort": [{"@timestamp": {"order": "desc"}}],
                 "_source": [
                     "network.community_id",
-                    "source.ip",
-                    // The via_port join's key and its guard. Fetching them is
-                    // not optional in the way an unused field would be: a
-                    // missing source.port drops the flow from the join
-                    // entirely rather than degrading it, which is the failure
-                    // dials_by_key's warning exists to make loud.
+                    // The via_port join's key and its guard. A missing
+                    // source.port drops the flow from that join entirely.
                     "source.port",
                     "destination.port",
                     "@timestamp",
-                    "zeek.ts"
+                    "zeek.ts",
+                    "zeek.uid",
+                    "zeek.conn_uids",
+                    "zeek.id.orig_h"
                 ]
             }),
         )
@@ -453,7 +493,8 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
     struct Pending {
         index: String,
         id: String,
-        join: Join,
+        /// None: the document offers nothing to join on; it is only aged out.
+        pick: Option<Pick>,
         /// When the flow opened (`zeek.ts`) -- compared against dial times.
         at: i64,
         /// When the record was shipped (`@timestamp`) -- used only to decide
@@ -468,29 +509,30 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
         .flatten()
         .filter_map(|hit| {
             let source = &hit["_source"];
+            let ingested_at = source["@timestamp"].as_str().and_then(parse_seconds)?;
+            let pick = match source["network"]["community_id"].as_str() {
+                // The relayed community_id when zeek computed one (conn.log).
+                Some(cid) if !cid.is_empty() => Some(Pick::Dial(Join::Relayed(cid.to_string()))),
+                _ => match uid_of(&source["zeek"]) {
+                    Some(uid) => Some(Pick::Uid(uid)),
+                    None => match (source["source"]["port"].as_i64(), source["destination"]["port"].as_i64()) {
+                        (Some(via_port), Some(target_port)) => {
+                            Some(Pick::Dial(Join::Via { via_port, target_port }))
+                        }
+                        _ => None,
+                    },
+                },
+            };
             Some(Pending {
                 index: hit["_index"].as_str()?.to_string(),
                 id: hit["_id"].as_str()?.to_string(),
-                // The relayed community_id when zeek computed one, the
-                // tunnel tuple when it did not. A flow offering neither is
-                // dropped here rather than carried to a join that cannot
-                // answer it.
-                join: match source["network"]["community_id"].as_str() {
-                    Some(cid) if !cid.is_empty() => Join::Relayed(cid.to_string()),
-                    _ => Join::Via {
-                        via_port: source["source"]["port"].as_i64()?,
-                        target_port: source["destination"]["port"].as_i64()?,
-                    },
-                },
+                pick,
                 // zeek.ts is epoch seconds as a float; @timestamp is the
                 // ship time and is the wrong clock for the ordering rule,
                 // but is the only one available if zeek.ts is missing.
-                at: source["zeek"]["ts"]
-                    .as_f64()
-                    .map(|ts| ts as i64)
-                    .or_else(|| source["@timestamp"].as_str().and_then(parse_seconds))?,
-                ingested_at: source["@timestamp"].as_str().and_then(parse_seconds)?,
-                observed: source["source"]["ip"].as_str().unwrap_or_default().to_string(),
+                at: source["zeek"]["ts"].as_f64().map(|ts| ts as i64).unwrap_or(ingested_at),
+                ingested_at,
+                observed: source["zeek"]["id.orig_h"].as_str().unwrap_or(peer).to_string(),
             })
         })
         .collect();
@@ -500,17 +542,17 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
 
     let keys: Vec<&str> = docs
         .iter()
-        .filter_map(|doc| match &doc.join {
-            Join::Relayed(cid) => Some(cid.as_str()),
-            Join::Via { .. } => None,
+        .filter_map(|doc| match &doc.pick {
+            Some(Pick::Dial(Join::Relayed(cid))) => Some(cid.as_str()),
+            _ => None,
         })
         .collect();
     let via_ports: Vec<i64> = {
         let mut ports: Vec<i64> = docs
             .iter()
-            .filter_map(|doc| match doc.join {
-                Join::Via { via_port, .. } => Some(via_port),
-                Join::Relayed(_) => None,
+            .filter_map(|doc| match doc.pick {
+                Some(Pick::Dial(Join::Via { via_port, .. })) => Some(via_port),
+                _ => None,
             })
             .collect();
         // A terms query wants each value once; a busy port appears in the
@@ -519,32 +561,54 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
         ports.dedup();
         ports
     };
-    let relayed = state
-        .es
-        .search_index(
-            &["portbridge-v2-*"],
-            json!({
-                // Several dials per key is the normal case, not an anomaly --
-                // that is what makes the time constraint necessary -- so fetch
-                // generously and let dial_for choose.
-                "size": BATCH * 8,
-                "track_total_hits": false,
-                "query": {"terms": {"portbridge.community_id_relayed": keys}},
-                // portbridge.time is the dial time and is what dials_by_key
-                // actually joins on. Leaving it out of this list -- which is
-                // how it shipped in #1834 -- does not fail: the parser falls
-                // back to @timestamp and silently resumes comparing ship
-                // times, which is the bug that change existed to fix.
-                "_source": [
-                    "@timestamp",
-                    "portbridge.time",
-                    "portbridge.community_id_relayed",
-                    "portbridge.community_id",
-                    "portbridge.src_ip"
-                ]
-            }),
-        )
-        .await?;
+
+    // Only dials that can explain a flow of this batch are fetched. This bound
+    // is the point of the #3573 fix: the same ephemeral port is dialled many
+    // times over portbridge's whole history, so without it the first
+    // BATCH * 8 hits ES returned were arbitrary old dials of the same key, the
+    // right one fell outside the page, and the loop resolved nothing at all
+    // (resolved=0 deferred=500, pass after pass, while the cap warning fired).
+    let oldest_flow = docs.iter().map(|doc| doc.at).min().unwrap_or(0);
+    let dial_floor = chrono::DateTime::from_timestamp(oldest_flow - MAX_DIAL_AGE_SECONDS - DIAL_SHIP_MARGIN_SECONDS, 0)
+        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_default();
+
+    let relayed = if keys.is_empty() {
+        Value::Null
+    } else {
+        state
+            .es
+            .search_index(
+                &["portbridge-v2-*"],
+                json!({
+                    // Several dials per key is the normal case, not an anomaly --
+                    // that is what makes the time constraint necessary -- so fetch
+                    // generously and let dial_for choose.
+                    "size": BATCH * 8,
+                    "track_total_hits": false,
+                    "query": {"bool": {"filter": [
+                        {"terms": {"portbridge.community_id_relayed": keys}},
+                        {"range": {"@timestamp": {"gte": dial_floor}}}
+                    ]}},
+                    // Newest first, so if the page is ever full it is the oldest
+                    // dials that fall off.
+                    "sort": [{"@timestamp": {"order": "desc"}}],
+                    // portbridge.time is the dial time and is what dials_by_key
+                    // actually joins on. Leaving it out of this list -- which is
+                    // how it shipped in #1834 -- does not fail: the parser falls
+                    // back to @timestamp and silently resumes comparing ship
+                    // times, which is the bug that change existed to fix.
+                    "_source": [
+                        "@timestamp",
+                        "portbridge.time",
+                        "portbridge.community_id_relayed",
+                        "portbridge.community_id",
+                        "portbridge.src_ip"
+                    ]
+                }),
+            )
+            .await?
+    };
 
     // #2179: "fetch generously" is still finite, and with track_total_hits
     // false a full page is the only truncation signal ES hands back -- so say
@@ -569,7 +633,11 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
                 json!({
                     "size": BATCH * 8,
                     "track_total_hits": false,
-                    "query": {"terms": {"portbridge.via_port": via_ports}},
+                    "query": {"bool": {"filter": [
+                        {"terms": {"portbridge.via_port": via_ports}},
+                        {"range": {"@timestamp": {"gte": dial_floor}}}
+                    ]}},
+                    "sort": [{"@timestamp": {"order": "desc"}}],
                     // portbridge.target is this join's guard, not decoration:
                     // without it dial_for_via refuses every candidate and the
                     // join silently resolves nothing. Same projection trap
@@ -615,18 +683,90 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
              so the join fell back to ship times -- check the query's _source projection"
         );
     }
+
+    // Connections already attributed, for the logs that inherit from them.
+    let mut inherited: HashMap<(&'static str, String), Attributed> = HashMap::new();
+    for family in ["zeek-proxy-v1-conn-*", "zeek-v1-conn-*"] {
+        let uids: Vec<&str> = docs
+            .iter()
+            .filter(|doc| family_of(&doc.index) == family)
+            .filter_map(|doc| match &doc.pick {
+                Some(Pick::Uid(uid)) => Some(uid.as_str()),
+                _ => None,
+            })
+            .collect();
+        if uids.is_empty() {
+            continue;
+        }
+        let answer = state
+            .es
+            .search_index(
+                &[family],
+                json!({
+                    "size": uids.len().min(10_000),
+                    "track_total_hits": false,
+                    "query": {"bool": {"filter": [
+                        {"terms": {"zeek.uid": uids}},
+                        {"exists": {"field": "source.ip"}},
+                        {"exists": {"field": "network.relay_ip"}},
+                        {"range": {"@timestamp": {"gte": "now-12h"}}}
+                    ]}},
+                    "_source": ["zeek.uid", "source.ip", "network.relay_ip", "network.community_id_attacker"]
+                }),
+            )
+            .await?;
+        for hit in answer["hits"]["hits"].as_array().into_iter().flatten() {
+            let source = &hit["_source"];
+            if let (Some(uid), Some(attacker), Some(relay_ip)) = (
+                source["zeek"]["uid"].as_str(),
+                source["source"]["ip"].as_str(),
+                source["network"]["relay_ip"].as_str(),
+            ) {
+                inherited.insert(
+                    (family, uid.to_string()),
+                    Attributed {
+                        attacker: attacker.to_string(),
+                        relay_ip: relay_ip.to_string(),
+                        attacker_key: source["network"]["community_id_attacker"].as_str().unwrap_or_default().to_string(),
+                    },
+                );
+            }
+        }
+    }
+
     let now = chrono::Utc::now().timestamp();
 
-    let (mut resolved, mut marked, mut deferred) = (0usize, 0usize, 0usize);
+    let (mut resolved, mut marked, mut deferred, mut inherited_count) = (0usize, 0usize, 0usize, 0usize);
+    let mut writes: Vec<(String, String, Value)> = Vec::new();
     for doc in &docs {
-        let matched = match &doc.join {
-            Join::Relayed(cid) => dials.get(cid).and_then(|candidates| dial_for(candidates, doc.at)),
-            Join::Via { via_port, target_port } => via_dials
+        let matched: Option<Attributed> = match &doc.pick {
+            Some(Pick::Dial(Join::Relayed(cid))) => dials
+                .get(cid)
+                .and_then(|candidates| dial_for(candidates, doc.at))
+                .map(|dial| Attributed {
+                    attacker: dial.attacker.clone(),
+                    relay_ip: doc.observed.clone(),
+                    attacker_key: dial.attacker_key.clone(),
+                }),
+            Some(Pick::Dial(Join::Via { via_port, target_port })) => via_dials
                 .get(via_port)
-                .and_then(|candidates| dial_for_via(candidates, doc.at, *target_port)),
+                .and_then(|candidates| dial_for_via(candidates, doc.at, *target_port))
+                .map(|dial| Attributed {
+                    attacker: dial.attacker.clone(),
+                    relay_ip: doc.observed.clone(),
+                    attacker_key: dial.attacker_key.clone(),
+                }),
+            Some(Pick::Uid(uid)) => {
+                let found = inherited.get(&(family_of(&doc.index), uid.clone())).cloned();
+                if found.is_some() {
+                    inherited_count += 1;
+                }
+                found
+            }
+            None => None,
         };
 
-        let Some(dial) = matched else {
+        let Some(found) = matched else {
             // Nothing explains this flow. Whether that is temporary or
             // permanent is a question of age, not of this pass -- see
             // GRACE_SECONDS. Marking the permanent ones is what keeps the
@@ -638,36 +778,45 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
             match unmatched_action(doc.ingested_at, now) {
                 Unmatched::Retry => deferred += 1,
                 Unmatched::Mark => {
-                    let update = json!({"network": {"relay_unresolved": true}});
-                    match state.es.update_doc(&doc.index, &doc.id, update).await {
-                        Ok(()) => marked += 1,
-                        Err(error) => tracing::warn!(
-                            %error, doc_id = %doc.id,
-                            "zeek-proxy-attribution: could not mark unresolved"
-                        ),
-                    }
+                    writes.push((doc.index.clone(), doc.id.clone(), json!({"network": {"relay_unresolved": true}})));
+                    marked += 1;
                 }
             }
             continue;
         };
 
-        let mut network = json!({"relay_ip": doc.observed});
-        if !dial.attacker_key.is_empty() {
-            network["community_id_attacker"] = json!(dial.attacker_key);
+        let mut network = json!({"relay_ip": found.relay_ip});
+        if !found.attacker_key.is_empty() {
+            network["community_id_attacker"] = json!(found.attacker_key);
         }
-        let update = json!({"source": {"ip": dial.attacker}, "network": network});
-        if let Err(error) = state.es.update_doc(&doc.index, &doc.id, update).await {
-            tracing::warn!(%error, doc_id = %doc.id, "zeek-proxy-attribution: update failed");
-            continue;
-        }
+        writes.push((
+            doc.index.clone(),
+            doc.id.clone(),
+            json!({"source": {"ip": found.attacker, "ip_recovered": RECOVERED_BY}, "network": network}),
+        ));
         resolved += 1;
+    }
+
+    let mut failed = 0usize;
+    while !writes.is_empty() {
+        let rest = writes.split_off(writes.len().min(WRITE_CHUNK));
+        let chunk = std::mem::replace(&mut writes, rest);
+        match state.es.bulk_update(chunk).await {
+            Ok(rejected) => failed += rejected.len(),
+            Err(error) => tracing::warn!(%error, "zeek-proxy-attribution: bulk update failed"),
+        }
+    }
+    if failed > 0 {
+        tracing::warn!(failed, "zeek-proxy-attribution: updates not confirmed; they stay candidates for the next pass");
     }
 
     if resolved > 0 || marked > 0 || deferred > 0 {
         tracing::debug!(
             resolved,
+            inherited = inherited_count,
             marked,
             deferred,
+            failed,
             candidates = docs.len(),
             "zeek-proxy-attribution pass complete"
         );
@@ -694,19 +843,21 @@ mod tests {
         // whoever reused the ephemeral port.
         let dials = vec![
             dial(1_000, "203.0.113.1"),
-            dial(2_000, "198.51.100.2"),
-            dial(3_000, "203.0.113.9"),
+            dial(1_010, "198.51.100.2"),
+            dial(1_020, "203.0.113.9"),
         ];
-        assert_eq!(dial_for(&dials, 3_500).unwrap().attacker, "203.0.113.9");
-        assert_eq!(dial_for(&dials, 2_500).unwrap().attacker, "198.51.100.2");
+        assert_eq!(dial_for(&dials, 1_025).unwrap().attacker, "203.0.113.9");
+        assert_eq!(dial_for(&dials, 1_015).unwrap().attacker, "198.51.100.2");
     }
 
     #[test]
     fn refuses_a_dial_that_happened_after_the_flow() {
-        // portbridge logs at dial time, strictly before the relayed connection
-        // can exist, so a later dial cannot explain this flow.
+        // portbridge logs once the dial completes, a moment after the SYN
+        // Zeek stamps as the flow's start: a dial stamped within
+        // DIAL_LAG_SECONDS after the flow is its own, a later one is not.
         let dials = vec![dial(5_000, "203.0.113.1")];
-        assert!(dial_for(&dials, 4_999).is_none());
+        assert!(dial_for(&dials, 5_000 - DIAL_LAG_SECONDS).is_some());
+        assert!(dial_for(&dials, 5_000 - DIAL_LAG_SECONDS - 1).is_none());
     }
 
     #[test]
@@ -839,7 +990,15 @@ mod tests {
         // destination.port is its guard. A flow missing either is dropped
         // from the batch entirely rather than degraded.
         let flows = projection_after("\"lte\": SETTLE");
-        for field in ["network.community_id", "source.ip", "source.port", "destination.port", "zeek.ts"] {
+        for field in [
+            "network.community_id",
+            "source.port",
+            "destination.port",
+            "zeek.ts",
+            "zeek.uid",
+            "zeek.conn_uids",
+            "zeek.id.orig_h",
+        ] {
             assert!(
                 flows.contains(field),
                 "{field} is read when building Pending but not requested in the flow query"
@@ -906,10 +1065,10 @@ mod tests {
     fn among_dials_to_the_same_sensor_the_most_recent_before_the_flow_wins() {
         let flow_at = 5_000;
         let dials = vec![
-            dial_to(4_000, "203.0.113.1", 5060),
-            dial_to(4_900, "203.0.113.2", 5060),
-            dial_to(4_950, "198.51.100.7", 19023), // right time, wrong sensor
-            dial_to(5_100, "203.0.113.3", 5060),   // after the flow
+            dial_to(4_975, "203.0.113.1", 5060),
+            dial_to(4_990, "203.0.113.2", 5060),
+            dial_to(4_995, "198.51.100.7", 19023), // right time, wrong sensor
+            dial_to(5_100, "203.0.113.3", 5060),   // well after the flow
         ];
         assert_eq!(dial_for_via(&dials, flow_at, 5060).map(|d| d.attacker.as_str()), Some("203.0.113.2"));
     }
@@ -917,7 +1076,11 @@ mod tests {
     #[test]
     fn the_via_join_keeps_dial_for_s_own_two_rules() {
         let flow_at = 5_000;
-        assert_eq!(dial_for_via(&[dial_to(5_001, "a", 5060)], flow_at, 5060), None, "a dial after the flow");
+        assert_eq!(
+            dial_for_via(&[dial_to(flow_at + DIAL_LAG_SECONDS + 1, "a", 5060)], flow_at, 5060),
+            None,
+            "a dial after the flow"
+        );
         let stale = flow_at - MAX_DIAL_AGE_SECONDS - 1;
         assert_eq!(dial_for_via(&[dial_to(stale, "a", 5060)], flow_at, 5060), None, "older than the window");
     }

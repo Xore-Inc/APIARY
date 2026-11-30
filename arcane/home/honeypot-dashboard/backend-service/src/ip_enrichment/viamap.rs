@@ -70,6 +70,20 @@ pub struct ViaEntry {
     pub target_port: i64,
     /// #3573: portbridge's `proto` for the rule that carried the connection.
     pub transport: Transport,
+    /// A UDP session outlives its first datagram, so one `connect` line goes
+    /// stale while the session is still carrying traffic. portbridge writes a
+    /// `refresh` line for an active session (`CONN_LOG_UDP`); each one that
+    /// continues this entry's session moves `until` forward instead of adding
+    /// an entry. 0 when no refresh was seen, which is every TCP entry.
+    pub until: i64,
+}
+
+impl ViaEntry {
+    /// The last moment this entry is known to have been live: its dial, or its
+    /// newest refresh.
+    pub fn end(&self) -> i64 {
+        self.at.max(self.until)
+    }
 }
 
 /// via_port -> the recent connections that used it, oldest first, plus the
@@ -168,6 +182,13 @@ pub const DIAL_LEAD_SECONDS: i64 = 4;
 /// cap only bounds how much a gap in the log could ever cost.
 pub const UDP_SESSION_MAX_AGE_SECONDS: i64 = 3600;
 
+/// #3573: how long after an entry's last line a `refresh` from the same client,
+/// via_port and target still belongs to that session. portbridge reaps a
+/// session after two minutes without a reply and writes a refresh at most every
+/// 30 s, so five minutes covers the longest silence a live session can show in
+/// the log without ever bridging two sessions of one client on one port.
+pub const REFRESH_CONTINUITY_SECONDS: i64 = 300;
+
 /// #3573: how far back a rival client is looked for when a TCP line does not
 /// say which port portbridge dialled.
 ///
@@ -180,6 +201,10 @@ pub const UDP_SESSION_MAX_AGE_SECONDS: i64 = 3600;
 /// line turns that case into AMBIGUOUS. Only sensors that log no listen port
 /// pay for it (beelzebub, TCP sentrypeer).
 pub const RIVAL_LOOKBACK_SECONDS: i64 = 600;
+
+/// The file portbridge writes UDP `refresh` lines to (`CONN_LOG_UDP`), next to
+/// `portbridge.json`. It is not shipped to Elasticsearch.
+pub const UDP_REFRESH_LOG: &str = "portbridge-udp.json";
 
 pub fn read_portbridge_lines(path: &Path, m: &mut ViaMap) {
     let Ok(file) = File::open(path) else { return };
@@ -205,11 +230,26 @@ pub fn parse_portbridge_line(line: &[u8], m: &mut ViaMap) {
             .and_then(|(_, port)| port.parse().ok())
             .unwrap_or(0),
         transport: e.get("proto").and_then(Value::as_str).map(Transport::parse).unwrap_or_default(),
+        until: 0,
     };
     if entry.at > m.newest_at {
         m.newest_at = entry.at;
     }
     let slot = m.entry(via_port as i64).or_default();
+    // #3573: a UDP refresh extends the session it belongs to. With no such
+    // session in memory (the worker started mid-session) it stands as an entry
+    // of its own, dated by the refresh, which is the best the log says.
+    if e.get("event").and_then(Value::as_str) == Some("refresh") && entry.at != 0 {
+        if let Some(open) = slot.iter_mut().rev().find(|o| {
+            o.transport == Transport::Udp
+                && o.ip == entry.ip
+                && o.target_port == entry.target_port
+                && o.end() + REFRESH_CONTINUITY_SECONDS >= entry.at
+        }) {
+            open.until = open.until.max(entry.at);
+            return;
+        }
+    }
     // portbridge ships each connection once; the duplicate-shipping bug that
     // made every line arrive twice (#1776) would otherwise fill the history
     // with copies of one connection and push real ones out. #3573: checked
@@ -366,8 +406,10 @@ pub fn resolve(m: &ViaMap, q: JoinQuery) -> Join<'_> {
         slot.iter().filter(|e| e.at == 0).filter(fits).collect()
     } else {
         let lead = if q.transport == Transport::Udp { UDP_SESSION_MAX_AGE_SECONDS } else { DIAL_LEAD_SECONDS };
+        // A refreshed UDP session is live until its newest refresh, not only
+        // until its opening dial (`end()` is `at` for everything else).
         slot.iter()
-            .filter(|e| e.at != 0 && e.at >= q.at - lead && e.at <= q.at + CLOCK_SKEW_SECONDS)
+            .filter(|e| e.at != 0 && e.end() >= q.at - lead && e.at <= q.at + CLOCK_SKEW_SECONDS)
             .filter(fits)
             .collect()
     };
@@ -377,7 +419,7 @@ pub fn resolve(m: &ViaMap, q: JoinQuery) -> Join<'_> {
     let ambiguous = if q.transport == Transport::Udp && q.at != 0 {
         // Only a rival close enough to the line that the clocks cannot order
         // it against the newest dial makes a UDP join ambiguous.
-        rivals(&|e: &ViaEntry| e.at >= q.at - DIAL_LEAD_SECONDS || e.at == newest.at)
+        rivals(&|e: &ViaEntry| e.end() >= q.at - DIAL_LEAD_SECONDS || e.at == newest.at)
     } else if q.want_port == 0 && q.at != 0 {
         rivals(&|_| true)
             || slot.iter().filter(fits).any(|e| {
@@ -470,13 +512,15 @@ pub struct ViaMapBuilder {
     portbridge_dir: PathBuf,
     map: ViaMap,
     live_offset: i64,
+    /// Offset into `portbridge-udp.json` (#3573), the UDP refresh log.
+    udp_offset: i64,
     gen_mtime: Option<SystemTime>,
     gen_size: u64,
 }
 
 impl ViaMapBuilder {
     pub fn new(portbridge_dir: PathBuf) -> Self {
-        let mut b = Self { portbridge_dir, map: ViaMap::new(), live_offset: 0, gen_mtime: None, gen_size: 0 };
+        let mut b = Self { portbridge_dir, map: ViaMap::new(), live_offset: 0, udp_offset: 0, gen_mtime: None, gen_size: 0 };
         b.refresh();
         b
     }
@@ -503,6 +547,17 @@ impl ViaMapBuilder {
                 self.live_offset = new_offset;
             }
             Err(error) => note_readability(&live_path, Err(&error)),
+        }
+
+        // #3573: the UDP refresh log. Absent until portbridge has written one
+        // (and on a VPS that predates it), which is not an error. Read after
+        // the main log so a refresh always finds the session it extends.
+        let udp_path = self.portbridge_dir.join(UDP_REFRESH_LOG);
+        if let Ok((lines, new_offset)) = read_new_lines(&udp_path, self.udp_offset) {
+            for line in &lines {
+                parse_portbridge_line(line, &mut self.map);
+            }
+            self.udp_offset = new_offset;
         }
 
         self.map.clone()
@@ -715,7 +770,7 @@ mod tests {
     // ---- #3573: resolve -- one answer, or an honest refusal ----
 
     fn timed(ip: &str, at: i64, target_port: i64, transport: Transport) -> ViaEntry {
-        ViaEntry { ip: ip.to_string(), at, target_port, transport }
+        ViaEntry { ip: ip.to_string(), at, target_port, transport, until: 0 }
     }
 
     fn tcp(port: i64, at: i64) -> JoinQuery {
@@ -886,5 +941,81 @@ mod tests {
         assert_eq!(resolve(&m, tcp(48132, T)), Join::Ambiguous);
         let told = JoinQuery { want_port: 445, ..tcp(48132, T) };
         assert_eq!(resolve(&m, told), Join::Attributed("198.51.100.30"), "a known target needs no look-back");
+    }
+
+    // ---- #3573: UDP refresh lines ----
+
+    fn pb_line(event: &str, ip: &str, at: i64, via: i64) -> String {
+        let when = chrono::DateTime::from_timestamp(at, 0).unwrap().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        format!(
+            r#"{{"sensor":"portbridge","event":"{event}","proto":"udp","src_ip":"{ip}","via_port":{via},"time":"{when}","port":5060,"target":"10.8.0.2:5060"}}"#
+        )
+    }
+
+    #[test]
+    fn a_refresh_extends_its_session_instead_of_adding_an_entry() {
+        let mut m = ViaMap::new();
+        parse_portbridge_line(pb_line("connect", "203.0.113.20", T, 40000).as_bytes(), &mut m);
+        for step in 1..=20 {
+            parse_portbridge_line(pb_line("refresh", "203.0.113.20", T + 30 * step, 40000).as_bytes(), &mut m);
+        }
+        let slot = &m[&40000];
+        assert_eq!(slot.len(), 1, "twenty refreshes must not push other connections out of the history");
+        assert_eq!(slot[0].at, T);
+        assert_eq!(slot[0].end(), T + 600);
+        assert_eq!(m.newest_at(), T + 600);
+    }
+
+    #[test]
+    fn an_event_late_in_a_long_udp_session_resolves_through_its_refreshes() {
+        // The measured failure: a SIP scanner holds one via_port for hours, the
+        // dionaea event is far from the opening connect, and the old rule only
+        // looked back an hour from the dial.
+        let mut m = ViaMap::new();
+        parse_portbridge_line(pb_line("connect", "203.0.113.20", T, 40000).as_bytes(), &mut m);
+        for step in 1..=480 {
+            parse_portbridge_line(pb_line("refresh", "203.0.113.20", T + 30 * step, 40000).as_bytes(), &mut m);
+        }
+        let late = T + 4 * 3600 - 10; // four hours in, 10 s before the last refresh
+        let q = JoinQuery { via_port: 40000, at: late, want_port: 5060, transport: Transport::Udp };
+        assert_eq!(resolve(&m, q), Join::Attributed("203.0.113.20"));
+        // Without refreshes the same event is out of reach, as before.
+        let mut bare = ViaMap::new();
+        parse_portbridge_line(pb_line("connect", "203.0.113.20", T, 40000).as_bytes(), &mut bare);
+        assert_eq!(resolve(&bare, q), Join::Unmatched);
+    }
+
+    #[test]
+    fn a_refresh_of_another_client_is_its_own_session() {
+        let mut m = ViaMap::new();
+        parse_portbridge_line(pb_line("connect", "203.0.113.20", T, 40000).as_bytes(), &mut m);
+        parse_portbridge_line(pb_line("refresh", "198.51.100.7", T + 30, 40000).as_bytes(), &mut m);
+        assert_eq!(m[&40000].len(), 2);
+        let q = JoinQuery { via_port: 40000, at: T + 40, want_port: 5060, transport: Transport::Udp };
+        assert_eq!(resolve(&m, q), Join::Attributed("198.51.100.7"), "the newest session owns the port");
+    }
+
+    #[test]
+    fn a_refresh_with_no_session_in_memory_stands_alone() {
+        let mut m = ViaMap::new();
+        parse_portbridge_line(pb_line("refresh", "203.0.113.20", T, 40000).as_bytes(), &mut m);
+        assert_eq!(m[&40000].len(), 1);
+        let q = JoinQuery { via_port: 40000, at: T + 5, want_port: 5060, transport: Transport::Udp };
+        assert_eq!(resolve(&m, q), Join::Attributed("203.0.113.20"));
+    }
+
+    #[test]
+    fn the_builder_reads_the_udp_refresh_file_next_to_the_main_log() {
+        let dir = std::env::temp_dir().join(format!("viamap-udp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("portbridge.json"), format!("{}\n", pb_line("connect", "203.0.113.20", T, 40000))).unwrap();
+        let mut builder = ViaMapBuilder::new(dir.clone());
+        let before = builder.refresh();
+        assert_eq!(before[&40000][0].end(), T);
+        std::fs::write(dir.join(UDP_REFRESH_LOG), format!("{}\n", pb_line("refresh", "203.0.113.20", T + 90, 40000))).unwrap();
+        let after = builder.refresh();
+        assert_eq!(after[&40000].len(), 1);
+        assert_eq!(after[&40000][0].end(), T + 90);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

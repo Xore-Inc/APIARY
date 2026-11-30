@@ -637,6 +637,9 @@ curl -fsS -X PUT "$es_url/_index_template/zeek-events" \
               "type": "ip",
               "ignore_malformed": true
             },
+            "ip_recovered": {
+              "type": "keyword"
+            },
             "port": {
               "type": "integer",
               "ignore_malformed": true
@@ -761,6 +764,7 @@ curl -fsS -X PUT "$es_url/_index_template/zeek-proxy-events" \
         "event": { "properties": { "sensor": { "type": "keyword" }, "category": { "type": "keyword" } } },
         "source": { "properties": {
           "ip": { "type": "ip", "ignore_malformed": true },
+          "ip_recovered": { "type": "keyword" },
           "port": { "type": "integer", "ignore_malformed": true },
           "geo": { "properties": {
             "location": { "type": "geo_point" },

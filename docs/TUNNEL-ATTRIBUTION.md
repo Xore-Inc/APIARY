@@ -125,6 +125,13 @@ shipped to Elasticsearch and counted as connections, and refreshes are
 bookkeeping for the join. It rotates at `LOG_MAX_BYTES` like the main log and is
 pruned by `portbridge-log-maintenance.sh` (`portbridge*.json.*`).
 
+The enrichment worker (`viamap.rs`) reads both files. A `refresh` line extends
+the session entry it belongs to (same client, `via_port` and target, within five
+minutes of its last line) instead of adding one, so a long session cannot push
+other connections out of the per-port history; an event late in the session then
+joins to it. Observed live on 2026-11-30 after the deploy: refresh lines arrive
+at about two a minute per active SIP session.
+
 Old UDP stays unrecoverable. Sessions that were already long-lived before the
 change have no refresh lines, and nothing before 2026-11-30 can be
 reconstructed from `connect` lines alone without guessing between clients.
@@ -154,6 +161,79 @@ ip-enrichment: tunnel-peer join stats source=cowrie ... attributed=.. ambiguous=
 
 If it can't read the log, it also logs one error line naming the path and the
 `errno` (`cannot read the portbridge log`).
+
+## Zeek records: `zeek` and `zeek-proxy`
+
+Zeek watches the tunnel, so a forwarded connection is `10.8.0.1 -> 10.8.0.2`
+there and the ingest pipeline drops the fleet address from `source.ip`. The
+loop in `backend-service/src/zeek_proxy_attribution.rs` joins those records back
+to portbridge. It reads `zeek-proxy-v1-*` and `zeek-v1-*` (it used to read only
+the first) and selects on `zeek.id.orig_h` = the tunnel peer, because
+`source.ip` is no longer there to select on.
+
+| Record | Rule |
+|---|---|
+| `conn` | the tunnel-side tuple: `source.port` = `via_port`, `destination.port` = the dialled target, same transport (a `community_id_relayed` key when Zeek computed one). A dial matches from 30 s before the flow's start (`zeek.ts`) to 3 s after it; the newest wins |
+| any other Zeek log of a connection (ssh, http, ntlm, sip, files...) | inherits from the `conn` record with the same `uid` (`zeek.conn_uids[0]` for files), once that one is attributed |
+| nothing to join on, or no dial | left alone, then marked `network.relay_unresolved` after 30 minutes so it stops being a candidate |
+
+It writes `source.ip` (the attacker), `source.ip_recovered: portbridge-join`,
+`network.relay_ip` (the tunnel peer, which also stops the pipeline from
+re-deriving `source.ip`; `_update` re-runs `geoip-honeypot`) and
+`network.community_id_attacker`.
+
+Why it resolved nothing before: the portbridge lookup had no time bound. The
+same `community_id_relayed` key (one tunnel-side port and target) is dialled
+many times over portbridge's history, so the 4,000-hit page filled with old
+dials and the right one was not in it (`resolved=0 deferred=500` every pass).
+The lookup is now bounded to the batch's window and newest-first, and the
+dial window went from six hours to seconds, so a flow whose own dial is missing
+stays unattributed instead of being given to whoever used the port hours
+earlier. Updates go out in `_bulk` (2,000 flows a pass).
+
+Not recoverable from portbridge: UDP flows that began inside a session that was
+already open (only the session's first datagram writes a line to the Elasticsearch
+log; the refresh lines are read by the enrichment worker only), and flows that
+never went through portbridge (Traefik-routed HTTP honeypots, whose client is
+in the Traefik log).
+
+### Backfill of Zeek records
+
+`scripts/backfill-zeek-tunnel-attribution.py`, same rule, window by window
+(one hour at a time), `_bulk` updates with a rate limit. `portbridge-v2` begins
+2026-11-10, so nothing earlier has a dial to join.
+
+```sh
+docker run --rm --network honeynet -v "$PWD/scripts:/s:ro" python:3-alpine \
+  python /s/backfill-zeek-tunnel-attribution.py --since 2026-11-10            # dry run
+docker run --rm --network honeynet -v "$PWD/scripts:/s:ro" python:3-alpine \
+  python /s/backfill-zeek-tunnel-attribution.py --since 2026-11-10 --apply --rps 1500
+```
+
+It only touches records with no `source.ip`, `network.relay_ip` or
+`network.relay_unresolved`, so a re-run does nothing and it never fights the
+live loop.
+
+## Fleet-internal traffic on source health
+
+"No source address" mixed attackers whose address was not recovered with the
+fleet's own traffic: our VPS and homeserver (DNS, NTP, ICMP, 443/80), health
+checks, link-local, and the operator UIs the VPS gateways reach through the
+tunnel. On 2026-11-30, 700,830 events in 24 hours had no `source.ip`;
+291,399 of them were the fleet's own.
+
+Source health now counts them on their own line (`fleet_internal_24h`) and the
+unattributed figure is what is left. A record is fleet-internal when:
+
+- `zeek.id.orig_h` is one of ours: `HONEYPOT_SELF_IPS` (the maintained list, the
+  tunnel peer excluded) plus the homeserver's tunnel address, or link-local or
+  loopback;
+- a sensor kept one of ours as `honeypot.fleet_peer`; or
+- it came from the tunnel peer to a port only the fleet's services use
+  (`HONEYPOT_FLEET_SERVICE_PORTS`, default 19500 8899 19601 19091 19636 19080
+  19092 18080 3552 7946).
+
+The tunnel peer alone is not fleet-internal: that is a forwarded attacker.
 
 ## Runbook
 
