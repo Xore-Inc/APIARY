@@ -49,10 +49,10 @@ def test_show_finds_known_gates():
     check("REVDECK_API_BASE" in result.stdout, "discovers REVDECK_API_BASE from ghidra-worker.py")
     check("STATICTOOLS_API_BASE" in result.stdout, "discovers STATICTOOLS_API_BASE")
     check("CAPA_SIGS_DIR" in result.stdout, "discovers CAPA_SIGS_DIR from statictools/server.py")
-    # REVDECK_API_BASE's own code default is "" -- the established
-    # "empty disables it" convention this pipeline already follows.
-    off_section = result.stdout.split("OFF (")[1] if "OFF (" in result.stdout else ""
-    check("REVDECK_API_BASE" in off_section, "REVDECK_API_BASE is classified OFF with no env file present")
+    # REVDECK_API_BASE's code default is the loopback port (#4078), so it is ON
+    # with no env file present; "empty disables it" is still the off switch.
+    on_section = result.stdout.split("ON  (")[1].split("OFF (")[0]
+    check("REVDECK_API_BASE" in on_section, "REVDECK_API_BASE is classified ON by its loopback default")
 
 
 def test_preset_all_on_then_minimal():

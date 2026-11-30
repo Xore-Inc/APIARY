@@ -19,7 +19,7 @@ last known-good pre-#1165 image, if ever needed:
 ```bash
 cd analysis/ghidra
 docker tag ghidra-revdeck:backup-pre-pr1-20260810 ghidra-revdeck:latest
-docker compose -f docker-compose.ghidra.yml --profile revdeck up -d --no-build revdeck
+docker compose -f docker-compose.ghidra.yml up -d --no-build revdeck
 ```
 
 **CORS/403 fix (2026-08-11, #1156-adjacent):** the deployed build's own
@@ -34,14 +34,22 @@ re-clone of upstream `main` doesn't silently lose it.
 
 ## Setup
 
+Rev·Deck is on by default (#4078). `analysis/ghidra/install-analysis-host.sh`
+clones the upstream source into `analysis/ghidra/revdeck/ai-reverse-engineering`
+at the commit pinned in its `REVDECK_REF` and builds the `revdeck` service
+from it. Re-running the installer keeps that checkout at the pin and refuses
+a checkout with local changes.
+
+To do it by hand, check out the same commit:
+
 ```bash
-# Clone Rev·Deck into this folder
 git clone https://github.com/biniamf/ai-reverse-engineering \
     analysis/ghidra/revdeck/ai-reverse-engineering
-
-# Copy and configure .env
-cp ai-reverse-engineering/.env.example ai-reverse-engineering/.env
+git -C analysis/ghidra/revdeck/ai-reverse-engineering checkout --detach 741520f4756f0e0758eba0faa0cd12a58220deca
 ```
+
+The upstream `.env.example` is not needed: the compose file sets the
+Ollama endpoint, model and paths itself (see below).
 
 `docker-compose.ghidra.yml` sets `API_BASE`, `API_KEY` and `MODEL_NAME` in
 its own `environment:` block, and a compose `environment:` entry wins over
@@ -73,7 +81,7 @@ Option 2 is illustrative only: the compose file hard-pins `API_BASE` to the
 
 ```bash
 cd analysis/ghidra
-docker compose -f docker-compose.ghidra.yml --profile revdeck up -d
+docker compose -f docker-compose.ghidra.yml up -d revdeck
 
 # Pull the shared analysis model into the Ollama volume. The analysis-host
 # installer already pulls it (--model, default qwen3:14b); this is the manual
@@ -133,12 +141,12 @@ run against a live container. See the comment block above `REVDECK_API_BASE`
 in [`worker/ghidra-worker.py`](../../../../analysis/ghidra/worker/ghidra-worker.py) for the full
 contract, including why `analyze_as_raw=true` is always sent.
 
-**Off by default.** Set `REVDECK_API_BASE` (e.g.
+**On by default (#4078).** `REVDECK_API_BASE` defaults to
 `http://127.0.0.1:19500`, the published host port, not the container's
-internal `5000`) on the worker host to turn it on — same convention
-as `STATICTOOLS_API_BASE`/`GHIDRA_TRIAGE_API_BASE`, except empty is the
-default here rather than a loopback address, since this stack has never
-shipped running before now. `endpoint_is_local()` refuses anything that
+internal `5000`. The worker's code default and `/etc/default/honeypot-ghidra`
+(from `honeypot-ghidra.default.example`) both carry it. Set it empty on the
+worker host to turn Rev·Deck off; the readiness probe then reports the route
+unavailable with that reason. `endpoint_is_local()` refuses anything that
 is not this host or its network before the sample itself is uploaded (#103,
 applied harder here than for text-only triage). The result lands in the
 `revdeck` field of `{sha256}_ghidra.json`, distinct from the worker's own
@@ -159,14 +167,9 @@ own conclusion — is kept as a best-effort partial answer rather than
 discarded; only an `"error"` status or an empty answer is thrown away. See
 `_revdeck_chat()` in the worker for the reasoning.
 
-**Bring the container up, then opt in on the worker:**
-
-```bash
-cd analysis/ghidra
-docker compose -f docker-compose.ghidra.yml --profile revdeck up -d
-# on the worker host:
-export REVDECK_API_BASE=http://127.0.0.1:19500
-```
+**Bring the container up.** It is part of the default `up`, so
+`docker compose -f docker-compose.ghidra.yml up -d` starts it too. The worker
+needs no extra step beyond `REVDECK_API_BASE` (default above).
 
 The interactive UI at http://127.0.0.1:19500 keeps working exactly as before —
 turning on automation does not remove the ability to drive Rev·Deck by hand

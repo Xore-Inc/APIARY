@@ -56,6 +56,13 @@ compose_file="$here/docker-compose.ghidra.yml"
 gpu_file="$here/docker-compose.ghidra.gpu.yml"
 env_file=/etc/default/honeypot-ghidra
 target=/opt/honeypot-ghidra
+# Rev·Deck (#4078): the upstream source the revdeck compose service builds. Not
+# vendored; cloned here at exactly this commit so a reinstall rebuilds the same
+# image. Bump the ref deliberately, together with the image tag in
+# docker-compose.ghidra.yml (ghidra-revdeck:<short ref>).
+REVDECK_REPO="https://github.com/biniamf/ai-reverse-engineering"
+REVDECK_REF="741520f4756f0e0758eba0faa0cd12a58220deca"
+revdeck_src="$here/revdeck/ai-reverse-engineering"
 
 CONTAINERS_ONLY=0
 HOST_FILES_ONLY=0
@@ -125,12 +132,37 @@ if [ "$USE_GPU" = auto ]; then
   fi
 fi
 
+# ── Rev·Deck source (#4078) ──────────────────────────────────────────────────
+# The revdeck service builds from ./revdeck/ai-reverse-engineering, which the
+# compose file cannot start without. Clone it, or move an existing checkout to
+# the pinned commit. Refuses a checkout with local changes rather than building
+# something other than what is pinned.
+ensure_revdeck_source() {
+  command -v git >/dev/null 2>&1 || die "git is required to fetch the Rev·Deck source"
+  if [ ! -d "$revdeck_src/.git" ]; then
+    say "cloning Rev·Deck at $REVDECK_REF"
+    mkdir -p "$(dirname "$revdeck_src")"
+    git clone --quiet "$REVDECK_REPO" "$revdeck_src" || die "cloning $REVDECK_REPO failed"
+  fi
+  if [ -n "$(git -C "$revdeck_src" status --porcelain)" ]; then
+    die "$revdeck_src has local changes; move it aside and re-run"
+  fi
+  if [ "$(git -C "$revdeck_src" rev-parse HEAD)" != "$REVDECK_REF" ]; then
+    say "checking out Rev·Deck at $REVDECK_REF"
+    git -C "$revdeck_src" fetch --quiet origin "$REVDECK_REF" 2>/dev/null ||
+      git -C "$revdeck_src" fetch --quiet origin || die "fetching Rev·Deck failed"
+    git -C "$revdeck_src" checkout --quiet --detach "$REVDECK_REF" || die "checking out $REVDECK_REF failed"
+  fi
+}
+
 # ── Deploy the compose file ──────────────────────────────────────────────────
 # Dockge lists a stack per directory under /opt/stacks and shells out to
 # `docker compose` inside it with no -f, so the GPU settings have to reach it
 # as compose.override.yml — the one extra file compose loads on its own. A
 # stack whose card says "not managed by Dockge" is one whose start, stop and
 # logs buttons do nothing, which is worth this copy.
+ensure_revdeck_source
+
 if [ -n "$STACK_DIR" ]; then
   say "deploying the compose file to $STACK_DIR"
   mkdir -p "$STACK_DIR"
@@ -157,15 +189,23 @@ if [ -n "$STACK_DIR" ]; then
   fi
   while IFS= read -r ctx; do
     [ -n "$ctx" ] || continue
-    ctx_name="$(basename "$ctx")"
-    ctx_src="$here/$ctx_name"
+    # Keep the path relative to this directory (./revdeck/ai-reverse-engineering
+    # is nested, unlike ./service), whether compose printed it absolute or not.
+    rel="${ctx#"$here"/}"
+    rel="${rel#./}"
+    ctx_src="$here/$rel"
     if [ ! -d "$ctx_src" ]; then
-      echo "  note: build context '$ctx_name' not present in $here, skipping (profile-gated service?)" >&2
+      echo "  note: build context '$rel' not present in $here, skipping" >&2
       continue
     fi
-    rm -rf "${STACK_DIR:?}/$ctx_name"
-    cp -r "$ctx_src" "$STACK_DIR/$ctx_name"
+    rm -rf "${STACK_DIR:?}/$rel"
+    mkdir -p "$(dirname "$STACK_DIR/$rel")"
+    cp -r "$ctx_src" "$STACK_DIR/$rel"
   done <<< "$build_contexts"
+  # Read-only bind mount of the ProxyFix/preset shim for revdeck (not a build
+  # context, so the loop above never sees it).
+  rm -rf "${STACK_DIR:?}/revdeck-proxyfix"
+  cp -r "$here/revdeck-proxyfix" "$STACK_DIR/revdeck-proxyfix"
   if [ "$USE_GPU" = yes ]; then
     cp "$gpu_file" "$STACK_DIR/compose.override.yml"
   else
@@ -200,7 +240,8 @@ dc pull --quiet ghidra ollama
 # statictools has no image: entry, only build: — `pull` on it fails rather
 # than doing nothing, so it gets its own step.
 dc build --quiet statictools
-dc up -d ghidra ollama statictools
+dc build --quiet revdeck
+dc up -d ghidra ollama statictools revdeck
 
 # `up -d` returns when the containers are started, not when the services inside
 # them answer. Ghidra unpacks its own installation on first boot and takes a
@@ -223,6 +264,7 @@ wait_for() {
 wait_for ghidra http://127.0.0.1:9090/v1/health
 wait_for ollama http://127.0.0.1:11434/api/tags
 wait_for statictools http://127.0.0.1:9091/v1/health
+wait_for revdeck http://127.0.0.1:19500/healthz
 
 if [ "$SKIP_PULL" = 0 ]; then
   say "pulling model $MODEL"
