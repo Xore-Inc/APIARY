@@ -107,6 +107,34 @@ def test_drain_and_write_result_keep_the_backend_grant():
               f"result file: backend read re-granted after chmod 0600: {calls}")
 
 
+def test_result_score_is_cape_malscore():
+    """#4049: CAPE reports the score as top-level `malscore`; `info` has none,
+    so every result carried score null before."""
+    with tempfile.TemporaryDirectory() as td:
+        worker = load_worker(Path(td) / "req", Path(td) / "res")
+        worker.acquire_kvm_lock = lambda: None
+        worker.fresh_inetsim = lambda: None
+
+        class Client:
+            def __init__(self, report):
+                self._report = report
+            def submit(self, sample):
+                return 7
+            def wait(self, task_id):
+                return "reported"
+            def report(self, task_id):
+                return self._report
+
+        sha = "b" * 64
+        got = worker.analyse_one(Client({"malscore": 9.0, "info": {}, "signatures": [{"name": "x"}], "target": {"category": "file"}}), sha, Path("/x"), "t")
+        check(got["score"] == 9.0, f"score is malscore: {got['score']}")
+        check(got["signatures"][0]["name"] == "x", "signatures carried")
+        got = worker.analyse_one(Client({"info": {"score": 4.0}}), sha, Path("/x"), "t")
+        check(got["score"] == 4.0, f"falls back to info.score: {got['score']}")
+        got = worker.analyse_one(Client({}), sha, Path("/x"), "t")
+        check(got["score"] is None, f"no score stays null: {got['score']}")
+
+
 def test_drain_empty_queue_still_writes_status():
     """An empty spool must not skip status.json -- otherwise a quiet
     honeypot (zero submissions) is indistinguishable from a dead worker,
@@ -332,6 +360,7 @@ def main():
     test_write_status_counts_match_ghidra_worker_shape()
     test_write_status_is_atomic()
     test_drain_and_write_result_keep_the_backend_grant()
+    test_result_score_is_cape_malscore()
     test_drain_empty_queue_still_writes_status()
     test_drain_sweeps_stale_running_claims()
     test_unexpected_exception_records_failure_and_continues()

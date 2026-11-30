@@ -377,7 +377,9 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         "task_id": task_id,
         "cape_status": state,
         "route": ROUTE,
-        "score": (info or {}).get("score") if isinstance(info, dict) else None,
+        # CAPE keeps the score at the top of the report ("malscore"); the
+        # info block carries none, so reading info.score left every run unscored.
+        "score": report.get("malscore") if isinstance(report, dict) and report.get("malscore") is not None else ((info or {}).get("score") if isinstance(info, dict) else None),
         "category": (target or {}).get("category") if isinstance(target, dict) else None,
         "signatures": [
             {
