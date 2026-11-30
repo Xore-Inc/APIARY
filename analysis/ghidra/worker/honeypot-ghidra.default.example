@@ -18,6 +18,19 @@ GHIDRA_RESULTS_DIR=/var/lib/honeypot-ghidra/results
 # the sandbox worker, read-only as far as this worker is concerned.
 GHIDRA_SAMPLES_DIR=/var/lib/honeypot-sandbox/inbox/samples
 
+# #4078: every sample is analysed from a file in a store the payload inventory
+# indexes, named by its SHA-256. One that arrives from anywhere else (the
+# samples directory above, or the Elasticsearch bytes mirror when its file left
+# the disk) is first placed here, SHA-256 verified, so its analysis never
+# outlives a file the dashboard cannot list. Unset, this is the dashboard-state
+# volume's script-payloads/submitted directory (the inventory walks that root
+# recursively); the unit's ReadWritePaths must allow the parent of whatever is
+# set here. A request keyed by a Dionaea MD5 is accepted too and resolved to
+# its SHA-256. With no store the request is refused; "false" analyses from
+# where the file is instead, for a host that has neither volume nor directory.
+#GHIDRA_SAMPLE_STORE_DIR=/var/lib/docker/volumes/dashboard-state/_data/script-payloads/submitted
+#GHIDRA_SAMPLE_STORE_REQUIRED=true
+
 # ── Ghidra REST service ──────────────────────────────────────────────────────
 # Published on loopback by docker-compose.ghidra.yml.
 GHIDRA_API_BASE=http://127.0.0.1:9090
@@ -95,6 +108,16 @@ STATICTOOLS_API_BASE=http://127.0.0.1:9091
 # and everything else is unaffected.
 REVDECK_API_BASE=http://127.0.0.1:19500
 REVDECK_WORKFLOW=program_triage
+
+# With the GPU queue on (GPU_QUEUE_ENABLED, the default) every Rev·Deck run is a
+# queued `revdeck` job that gpu-queue-drain.py runs one at a time (#4078): the
+# worker only enqueues it, and Ghidra triage joins the queue behind it instead
+# of calling the model while Rev·Deck holds the card. This is the VRAM the queue
+# reserves for one (the same qwen3:14b as triage, at Rev·Deck's own context);
+# when the card has less free, the drainer unloads the resident model first.
+#GHIDRA_REVDECK_ESTIMATED_VRAM_MIB=14500
+# Seconds the drainer waits for the card to show the freed VRAM after that unload.
+#GPU_QUEUE_UNLOAD_WAIT=90
 
 # Standalone Rev·Deck spool: a second, independent request/results pair so a
 # dashboard operator can ask for just Rev·Deck's opinion, without paying for

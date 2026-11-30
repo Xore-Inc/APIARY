@@ -45,7 +45,15 @@ ProtectHome=true
 # REVDECK_REQUEST_DIR/REVDECK_RESULTS_DIR in /etc/default/honeypot-ghidra.
 # systemd cannot expand EnvironmentFile values here, so pointing the worker
 # at a different directory means editing both.
-ReadWritePaths=/var/lib/honeypot-ghidra/requests/pending /var/lib/honeypot-ghidra/results /run/lock /var/lib/honeypot-revdeck/requests/pending /var/lib/honeypot-revdeck/results
+#
+# The last path is the dashboard-state volume's script-payloads root (#4078),
+# where the worker places a sample that did not come from a capture root, as
+# <sha256> in its "submitted" subdirectory, before analysing it (the payload
+# inventory walks that root, so the sample stays listable). A Docker volume has
+# no fixed path by contract, but on a default Docker root this is it; it must
+# agree with GHIDRA_SAMPLE_STORE_DIR when that is set. The leading "-" skips it
+# when the volume does not exist rather than failing the unit.
+ReadWritePaths=/var/lib/honeypot-ghidra/requests/pending /var/lib/honeypot-ghidra/results /run/lock /var/lib/honeypot-revdeck/requests/pending /var/lib/honeypot-revdeck/results -/var/lib/docker/volumes/dashboard-state/_data/script-payloads
 
 [Install]
 WantedBy=multi-user.target

@@ -79,6 +79,36 @@ just the `ai_triage` field on the already-written result, atomically).
 Processes at most one job per invocation — simple, and the next tick picks
 up wherever this one left off.
 
+**Rev·Deck jobs (#4078).** All of Rev·Deck's work is a queued `revdeck` job
+(`job_type: "revdeck"`, `ref` the sample's SHA-256, `payload.mode`
+`embedded` or `standalone`, `payload.requested_at`), and this drainer is the
+single serialization point for the card. `ghidra-worker.py` no longer calls
+Rev·Deck while holding the GPU: after a Ghidra result is written it enqueues
+the embedded job, and a standalone spool request becomes a queued job with its
+`.request.running` claim left in place. The drainer resolves the job's key
+through the worker's `resolve_key()` (a SHA-256 or a Dionaea MD5, with the
+Elasticsearch bytes mirror as a fallback when the file is gone, SHA-256
+verified), runs `revdeck_triage()`, and then either patches the revdeck
+fields of the sample's `{sha256}_ghidra.json` and re-renders its report
+(`embedded`), or writes `{sha256}_revdeck.json` and settles the claim
+(`standalone`). A request for the same sample and mode that is already
+queued or running reuses that job. If the queue cannot take the job the work
+runs inline, as it did before the queue.
+
+**Triage yields.** Ghidra triage joins the queue, behind whatever is there,
+whenever a job is running or waiting (not only when VRAM is short), instead of
+calling the model directly while Rev·Deck holds or is about to take the card.
+**Unload before refusing.** When a job needs more VRAM than is free, the
+drainer unloads what Ollama has resident (`keep_alive: 0` for each model in
+`/api/ps`; the model files are never touched), waits up to
+`GPU_QUEUE_UNLOAD_WAIT` (90 s) for the card to show the room, and only then
+starts the job. It unloads only when what is resident would actually free
+enough; a card held by something that is not the shared Ollama leaves the job
+queued, as before. `GHIDRA_REVDECK_ESTIMATED_VRAM_MIB` (default 14500) is a
+`revdeck` job's claim. The unit's `ReadWritePaths` now include the Rev·Deck
+spool and results and the sample store's parent (see
+[the Ghidra docs](../ghidra/README.md#where-a-sample-is-analysed-from)).
+
 **Dashboard** (`arcane/home/honeypot-dashboard/backend-service/src/gpu_queue.rs`,
 routes `/api/v1/gpu-queue` and `/api/v1/gpu-queue/{job_id}/abort`): the payload
 workbench's "GPU queue" section lists every job (ES-only `search_index` against
@@ -95,9 +125,9 @@ starting a queued one), just a no-op.
   or enqueue yet — `llm-worker/gpu_queue.py` is vendored and contract-tested,
   ready to wire in, but the actual integration (llm-worker's own equivalent
   of `_triage`'s headroom check) hasn't been done.
-- **Rev·Deck** (interactive chat) has no queueing at all — an interactive
-  session waiting on a queue doesn't have an obvious UX yet, unlike a
-  background triage job.
+- **Rev·Deck's interactive chat** (the web UI on loopback, driven by hand) has
+  no queueing: an interactive session waiting on a queue doesn't have an
+  obvious UX. Its automated runs are queued, see above (#4078).
 - **GitHub-analysis publishing** — not GPU-bound itself (it publishes
   already-computed Ghidra results), out of scope.
 - **Concurrent-model-loading awareness**: the queue only checks free VRAM

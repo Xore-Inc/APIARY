@@ -21,6 +21,18 @@ and patch_result_triage() rather than duplicating the exact assembly logic
 a live triage run uses -- a deferred job's result must look identical to
 what it would have been if the GPU had been free the first time.
 
+A `revdeck` job (#4078) is all of Rev·Deck's work: the autonomous triage
+ghidra-worker.py used to run synchronously, while holding the card, now queued
+here so this drainer is the one place that decides who has the GPU. Its payload
+says where the answer goes: mode "embedded" patches the revdeck fields of the
+sample's Ghidra result, mode "standalone" writes {sha256}_revdeck.json and
+settles the spool claim. The job's ref is the sample's key, resolved by
+ghidra-worker.py's resolve_key() (a SHA-256 or a Dionaea MD5, with the
+Elasticsearch bytes mirror as a fallback when the file is gone). When a job
+needs more VRAM than is free, the shared Ollama model is unloaded first
+(keep_alive 0 on whatever /api/ps lists) rather than refusing the job while a
+resident instance idles on the card.
+
 A `vault-rag` job (enqueued by backend-service/src/vault_rag.rs when
 Ollama's /api/ps shows no headroom) has no result file to patch: its
 answer lands on the queue document itself, under `result`, where
@@ -64,10 +76,22 @@ VAULT_RAG_TIMEOUT = int(os.environ.get("GPU_QUEUE_VAULT_RAG_TIMEOUT", "120"))
 # Per-job-type staleness bound; also the registry of job types this
 # drainer knows how to run. Anything else is failed at pickup rather than
 # left to block the single-slot queue forever.
+# revdeck (#4078): one upload, one wait for Rev·Deck's own Ghidra job, one
+# bounded chat, each with the worker's own timeout and default.
+REVDECK_RUN_TIMEOUT = (int(os.environ.get("REVDECK_UPLOAD_TIMEOUT", "300"))
+                       + int(os.environ.get("REVDECK_STATUS_TIMEOUT", "1800"))
+                       + int(os.environ.get("REVDECK_CHAT_TIMEOUT", "900")))
 STALE_BOUNDS = {
     "ghidra-triage": STALE_RUNNING_SECONDS,
     "vault-rag": VAULT_RAG_TIMEOUT + 600,
+    "revdeck": REVDECK_RUN_TIMEOUT + 600,
 }
+
+# How long to wait for the card to show the freed VRAM after unloading the
+# resident model (#4078): Ollama releases it asynchronously, once the runner
+# has no request in flight.
+UNLOAD_WAIT_SECONDS = int(os.environ.get("GPU_QUEUE_UNLOAD_WAIT", "90"))
+UNLOAD_POLL_SECONDS = 3
 
 # vault_rag.rs's retrieval contract, duplicated rather than shared because
 # that side is Rust: same env var and default as the backend reads, same
@@ -157,6 +181,86 @@ def _ollama_post(base: str, path: str, body: dict, timeout: int) -> dict:
         return json.loads(response.read())
 
 
+def _ollama_get(base: str, path: str, timeout: int = 10) -> dict:
+    with urllib.request.urlopen(f"{base}{path}", timeout=timeout) as response:
+        return json.loads(response.read())
+
+
+def resident_models(base: str) -> list[dict]:
+    """What Ollama has loaded right now (/api/ps), or [] when it cannot say."""
+    if not base:
+        return []
+    try:
+        models = _ollama_get(base, "/api/ps").get("models")
+    except Exception as e:  # noqa: BLE001
+        print(f"[gpu-queue-drain] cannot list resident models ({e!r})")
+        return []
+    return [m for m in models if isinstance(m, dict)] if isinstance(models, list) else []
+
+
+def make_headroom(needed_mib: int, base: str) -> bool:
+    """Free the card for a job that needs `needed_mib` (#4078).
+
+    True when the job can start. With enough free VRAM that is immediate.
+    Otherwise the resident Ollama models are unloaded (a generate call with
+    keep_alive 0 and no prompt; Ollama finishes any request in flight first),
+    but only when unloading them would actually free enough: a card held by
+    something that is not Ollama is not worth emptying the model for. The
+    model files are never touched, only what is resident in VRAM."""
+    if gpu_queue.has_headroom(needed_mib):
+        return True
+    free = gpu_queue.nvidia_free_mib()
+    models = resident_models(base)
+    reclaimable = sum(int(m.get("size_vram") or 0) for m in models) // (1024 * 1024)
+    margin = 1024
+    if free is None or not models or free + reclaimable < needed_mib + margin:
+        print(f"[gpu-queue-drain] {free} MiB free, {reclaimable} MiB held by {len(models)} resident "
+              f"model(s): unloading would not make the {needed_mib} MiB this job needs, leaving it queued")
+        return False
+    names = [m.get("name") or m.get("model") for m in models]
+    for name in names:
+        try:
+            _ollama_post(base, "/api/generate", {"model": name, "keep_alive": 0}, 30)
+        except Exception as e:  # noqa: BLE001
+            print(f"[gpu-queue-drain] could not unload {name} ({e!r})")
+    print(f"[gpu-queue-drain] unloaded {names} to make room for {needed_mib} MiB")
+    deadline = time.monotonic() + UNLOAD_WAIT_SECONDS
+    while True:
+        if gpu_queue.has_headroom(needed_mib):
+            return True
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(UNLOAD_POLL_SECONDS)
+    print(f"[gpu-queue-drain] the card still shows no headroom {UNLOAD_WAIT_SECONDS}s after the unload, leaving the job queued")
+    return False
+
+
+def run_revdeck(worker, job: dict) -> tuple[bool, str]:
+    """One queued Rev·Deck job (#4078). (completed, message)."""
+    payload = job.get("payload") or {}
+    mode = payload.get("mode", "standalone")
+    try:
+        resolved = worker.resolve_key(job["ref"])
+    except worker.SampleError as e:
+        return False, f"sample refused: {e}"
+    if resolved is None:
+        return False, "sample no longer resolves from any store or the bytes index"
+    sha, sample = resolved
+    started = worker.now()
+    info = worker.revdeck_triage(sample)
+    if mode == "embedded":
+        info, threads, recovery = worker.split_revdeck(info)
+        if info is None:
+            return False, "Rev·Deck produced no usable answer"
+        if not worker.patch_result_revdeck(sha, info, threads, recovery):
+            return False, "result no longer exists to patch"
+        return True, f"embedded in the Ghidra result ({info['tool_calls']} tool call(s))"
+    if not worker.REVDECK_REQUEST_DIR or not worker.REVDECK_RESULTS_DIR:
+        return False, "the standalone Rev·Deck spool is not configured on this host"
+    ok = worker.complete_standalone_revdeck(sha, payload.get("requested_at") or started, started, info, None)
+    return ok, "standalone result written" if ok else "Rev·Deck produced no usable answer"
+
+
 def run_vault_rag(base: str, model: str, query: str) -> dict | None:
     """One deferred /api/v1/vault-rag answer: embed, kNN over the vault,
     generate with the notes framed as untrusted data. Returns
@@ -221,28 +325,42 @@ def main() -> int:
         print(f"[gpu-queue-drain] {job_id} ({ref}): unknown job_type {job_type!r}, marking failed")
         return 1
 
-    if not gpu_queue.has_headroom(job["estimated_vram_mib"]):
-        print(f"[gpu-queue-drain] {job_id} ({ref}): still not enough free VRAM, leaving queued")
-        return 0
-
     worker = _load_ghidra_worker()
 
     # Config may have changed since this job was enqueued (an operator
     # disabling triage entirely, say) -- re-check rather than trusting the
     # decision that was valid at enqueue time. vault-rag talks to the same
     # Ollama (TRIAGE_RUNTIME_BASE is derived from this base), so #103's
-    # local-only rule is enforced once here for both job types.
-    if not worker.TRIAGE_API_BASE or not worker.endpoint_is_local(worker.TRIAGE_API_BASE):
+    # local-only rule is enforced once here for both job types. A revdeck job
+    # sends the sample itself to Rev·Deck, so that endpoint must be local.
+    if job_type == "revdeck":
+        endpoint, label = worker.REVDECK_API_BASE, "Rev·Deck endpoint"
+    else:
+        endpoint, label = worker.TRIAGE_API_BASE, "triage endpoint"
+    if not endpoint or not worker.endpoint_is_local(endpoint):
         gpu_queue.update_status(ES_HOST, job_id, "failed",
-                                 error="triage endpoint no longer configured/local")
-        print(f"[gpu-queue-drain] {job_id} ({ref}): triage endpoint no longer "
+                                 error=f"{label} no longer configured/local")
+        print(f"[gpu-queue-drain] {job_id} ({ref}): {label} no longer "
               f"configured or local, marking failed rather than retrying forever")
         return 1
+
+    if not make_headroom(job["estimated_vram_mib"], worker.TRIAGE_RUNTIME_BASE):
+        print(f"[gpu-queue-drain] {job_id} ({ref}): still not enough free VRAM, leaving queued")
+        return 0
 
     gpu_queue.update_status(ES_HOST, job_id, "running")
     gpu_queue.increment_attempts(ES_HOST, job_id)
     try:
         payload = job.get("payload") or {}
+        if job_type == "revdeck":
+            completed, message = run_revdeck(worker, job)
+            if not completed:
+                gpu_queue.update_status(ES_HOST, job_id, "failed", error=message)
+                print(f"[gpu-queue-drain] {job_id} ({ref}): revdeck failed: {message}")
+                return 1
+            gpu_queue.update_status(ES_HOST, job_id, "completed")
+            print(f"[gpu-queue-drain] {job_id} ({ref}): revdeck completed ({message})")
+            return 0
         if job_type == "vault-rag":
             result = run_vault_rag(worker.TRIAGE_RUNTIME_BASE, job.get("model") or worker.TRIAGE_MODEL,
                                    payload.get("query", ""))

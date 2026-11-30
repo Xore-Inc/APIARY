@@ -34,6 +34,19 @@ pub struct PayloadDetail {
     pub hex_preview: Vec<String>,
     /// The newest Workbench deterministic run for this payload, if any.
     pub workbench_static: Option<Value>,
+    /// False when neither an inventory row nor mirrored bytes exist: the
+    /// captured file is not in the store, and only analysis records remain
+    /// (#4078). The record is still served; the page says the file is absent.
+    pub sample_in_store: bool,
+    /// Which analyses hold a record for this hash, in a fixed order:
+    /// static, yara, workbench, ghidra, revdeck, cape, github.
+    pub analyses: Vec<&'static str>,
+}
+
+/// Which analyses have a record for the hash. The order is the page's tab
+/// order, so a view with no captured file lists them the way the tabs read.
+fn present_analyses(flags: [(&'static str, bool); 7]) -> Vec<&'static str> {
+    flags.into_iter().filter_map(|(name, present)| present.then_some(name)).collect()
 }
 
 /// The Workbench result for the payload page: the newest run that carries a
@@ -139,7 +152,9 @@ pub async fn detail(
         result["hits"]["hits"].as_array().and_then(|hits| hits.first()).map(|hit| hit["_source"].clone())
     };
 
-    let (inventory, analysis, yara, bytes) = tokio::try_join!(
+    let (ghidra_id, revdeck_id, cape_id, github_id) =
+        (format!("ghidra:{hash}"), format!("revdeck:{hash}"), format!("cape:{hash}"), format!("github_analysis:{hash}"));
+    let (inventory, analysis, yara, bytes, ghidra, revdeck, cape, github) = tokio::try_join!(
         state.es.search_index(
             &["dashboard-payload-inventory-v1"],
             json!({"size": 1, "query": {"term": {"Hash": hash}}}),
@@ -159,6 +174,14 @@ pub async fn detail(
             &["dashboard-payload-bytes-v1"],
             json!({"size": 1, "query": {"term": {"hash": hash}}}),
         ),
+        // The analysis result indexes are keyed by the same hash and outlive
+        // the captured file (#4078): a sample that was analysed and later left
+        // the store still has its records, so these count as the payload
+        // existing. Existence checks by document id; nothing here is served.
+        state.es.get_doc("ghidra-analysis-v1", &ghidra_id),
+        state.es.get_doc("revdeck-analysis-v1", &revdeck_id),
+        state.es.get_doc("cape-analysis-v1", &cape_id),
+        state.es.get_doc("github-analysis-v1", &github_id),
     )
     .map_err(bad_gateway)?;
 
@@ -199,12 +222,47 @@ pub async fn detail(
 
     let inventory = first_hit(&inventory);
     let analysis = first_hit(&analysis);
-    if inventory.is_none() && analysis.is_none() && bytes_source.is_none() && yara_rows.is_empty() {
+    let workbench_static = workbench_static(&state, &hash).await;
+    let analyses = present_analyses([
+        ("static", analysis.is_some()),
+        ("yara", !yara_rows.is_empty()),
+        ("workbench", workbench_static.is_some()),
+        ("ghidra", ghidra.is_some()),
+        ("revdeck", revdeck.is_some()),
+        ("cape", cape.is_some()),
+        ("github", github.is_some()),
+    ]);
+    let sample_in_store = inventory.is_some() || bytes_source.is_some();
+    if !sample_in_store && analyses.is_empty() {
         return Err((StatusCode::NOT_FOUND, "no such payload".into()));
     }
 
-    let workbench_static = workbench_static(&state, &hash).await;
-    Ok(Json(PayloadDetail { hash, inventory, analysis, yara: yara_rows, size_bytes, hex_preview, workbench_static }))
+    Ok(Json(PayloadDetail { hash, inventory, analysis, yara: yara_rows, size_bytes, hex_preview, workbench_static, sample_in_store, analyses }))
+}
+
+#[cfg(test)]
+mod analysis_only_tests {
+    use super::*;
+
+    #[test]
+    fn lists_only_the_analyses_that_hold_a_record_in_tab_order() {
+        let flags = [
+            ("static", false),
+            ("yara", false),
+            ("workbench", false),
+            ("ghidra", true),
+            ("revdeck", true),
+            ("cape", false),
+            ("github", false),
+        ];
+        assert_eq!(present_analyses(flags), vec!["ghidra", "revdeck"]);
+    }
+
+    #[test]
+    fn no_record_anywhere_lists_nothing_so_the_route_answers_not_found() {
+        let flags = [("static", false), ("yara", false), ("workbench", false), ("ghidra", false), ("revdeck", false), ("cape", false), ("github", false)];
+        assert!(present_analyses(flags).is_empty());
+    }
 }
 
 #[cfg(test)]

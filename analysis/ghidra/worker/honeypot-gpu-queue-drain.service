@@ -21,7 +21,15 @@ ProtectHome=true
 # docstring for why this host-side process can't resolve `elasticsearch`
 # directly) -- no User=/Group= override, matching
 # honeypot-model-drift.service's own docker-socket access pattern.
-ReadWritePaths=/var/lib/honeypot-ghidra/results
+#
+# A queued `revdeck` job (#4078) writes where the worker would have: the Ghidra
+# results spool (embedded mode patches the sample's result), the Rev·Deck spool
+# and results (standalone mode writes {sha256}_revdeck.json and settles the
+# request claim), and the dashboard-state script-payloads root when resolving
+# the job's sample places it in the inventory store (see
+# honeypot-ghidra-worker.service for that last path and the leading "-").
+# These must agree with the paths in /etc/default/honeypot-ghidra.
+ReadWritePaths=/var/lib/honeypot-ghidra/results /var/lib/honeypot-revdeck/requests/pending /var/lib/honeypot-revdeck/results -/var/lib/docker/volumes/dashboard-state/_data/script-payloads
 
 [Install]
 WantedBy=multi-user.target

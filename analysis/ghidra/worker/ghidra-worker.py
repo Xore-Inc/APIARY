@@ -35,6 +35,7 @@ endpoint_is_local() refuses to send it anywhere but this host or its network.
 
 from __future__ import annotations
 
+import base64
 import fcntl
 import hashlib
 import ipaddress
@@ -42,6 +43,7 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -55,6 +57,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+# A request may be keyed by either hash of a capture (#4078): Dionaea stores
+# a capture under its MD5, everything else under its SHA-256. Both go through
+# resolve_key(); the result, the claim and every record are keyed by the
+# SHA-256 of the bytes, never by what the request happened to be named.
+SAMPLE_KEY_RE = re.compile(r"^(?:[0-9a-f]{64}|[0-9a-f]{32})$")
 # 9: added ai_triage.slot_generation (#2646). Informational only — nothing
 # reads this field to decide how to parse the rest of the document; it exists
 # so a result can be tied to the worker version that produced it. (8: added
@@ -139,6 +146,21 @@ COWRIE_DOWNLOADS_DIR = Path(os.environ.get(
 DIONAEA_VOLUME = os.environ.get("GHIDRA_DIONAEA_VOLUME", "dionaea-lib")
 DASHBOARD_STATE_VOLUME = os.environ.get(
     "GHIDRA_DASHBOARD_STATE_VOLUME", "dashboard-state")
+# #4078: every sample is analysed from a file that sits in a store the payload
+# inventory indexes, named by its SHA-256. A sample that arrives from anywhere
+# else (SAMPLES_DIR, the Elasticsearch bytes mirror) is placed here, with its
+# SHA-256 verified, BEFORE analysis -- otherwise its analysis outlives a file
+# the dashboard can never list, which is how a result page came to answer
+# "no captured payload has this hash". The default is a subdirectory of the
+# dashboard's script-payloads root: the inventory worker walks that root
+# recursively, and the backend (the only reader) already has it mounted.
+SAMPLE_STORE_DIR = os.environ.get("GHIDRA_SAMPLE_STORE_DIR", "").strip()
+SAMPLE_STORE_SUBDIR = ("script-payloads", "submitted")
+# Fail closed: with no store to place a stray sample in, the request is
+# refused rather than analysed from a location nothing indexes. "false" is for
+# test hosts that have neither the Docker volume nor a configured directory.
+SAMPLE_STORE_REQUIRED = os.environ.get("GHIDRA_SAMPLE_STORE_REQUIRED", "true").strip().lower() in ("1", "true", "yes", "on")
+BYTES_INDEX = "dashboard-payload-bytes-v1"
 API_BASE = os.environ.get("GHIDRA_API_BASE", "http://127.0.0.1:9090").rstrip("/")
 LOCK_FILE = Path(os.environ.get(
     "GHIDRA_LOCK", "/run/lock/honeypot-ghidra-worker.lock"))
@@ -289,9 +311,16 @@ GPU_QUEUE_ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "http://elasticsearch:92
 # correctness -- Ollama enforces the real limit regardless.
 GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB", "14500"))
 
-if GPU_QUEUE_ENABLED:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import gpu_queue  # noqa: E402
+# Imported even with the queue off: the sample resolver's bytes-index fallback
+# (#4078) reads Elasticsearch through the same transport.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gpu_queue  # noqa: E402
+
+# #4078: Rev·Deck's own VRAM claim for the queue's admission check. It serves the
+# same qwen3:14b as triage (REVDECK_MODEL in the compose file), at its own
+# context, so it is a second instance beside triage's, not a shared one.
+GHIDRA_REVDECK_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_REVDECK_ESTIMATED_VRAM_MIB", "14500"))
+REVDECK_JOB_TYPE = "revdeck"
 TRIAGE_PROMPT_VERSION = "ghidra-triage-v1"
 
 # Prompt budget. A real binary has thousands of strings and functions and will
@@ -346,6 +375,9 @@ REVDECK_API_BASE = os.environ.get("REVDECK_API_BASE", "http://127.0.0.1:19500").
 # swap it in per-deployment rather than running both and doubling the cost of
 # every analysis.
 REVDECK_WORKFLOW = os.environ.get("REVDECK_WORKFLOW", "program_triage")
+# The model the revdeck container serves (docker-compose.ghidra.yml sets its
+# MODEL_NAME from the same variable); recorded on its queue job (#4078).
+REVDECK_MODEL = os.environ.get("REVDECK_MODEL", "qwen3:14b")
 REVDECK_MESSAGE = os.environ.get(
     "REVDECK_MESSAGE",
     "Run the standard automated triage workflow for this job and summarize "
@@ -542,6 +574,185 @@ def resolve_sample(sha: str) -> Path | None:
             if digest == sha:
                 return entry
     return None
+
+
+class SampleError(RuntimeError):
+    """A sample that resolved but cannot be placed in the inventory-indexed
+    store (#4078): refused, not analysed from somewhere nothing indexes."""
+
+
+def _digests(path: Path) -> tuple[str, str]:
+    """(sha256, md5) of a file in one chunked pass. Whole captures reach tens
+    of MiB, so never read_bytes() it just to hash it."""
+    sha, md5 = hashlib.sha256(), hashlib.md5()  # noqa: S324 -- identity of a Dionaea capture name, not security
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            sha.update(chunk)
+            md5.update(chunk)
+    return sha.hexdigest(), md5.hexdigest()
+
+
+def sample_store_dir() -> Path | None:
+    """The directory a stray sample is placed in before analysis, or None when
+    this host has none (no GHIDRA_SAMPLE_STORE_DIR and no dashboard-state
+    volume)."""
+    if SAMPLE_STORE_DIR:
+        return Path(SAMPLE_STORE_DIR)
+    mount = _docker_volume_mountpoint(DASHBOARD_STATE_VOLUME)
+    return mount.joinpath(*SAMPLE_STORE_SUBDIR) if mount is not None else None
+
+
+def _is_under(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def _place_in_store(sha: str, write) -> Path:
+    """Write one sample into the store as <sha256>, atomically and verified.
+
+    `write(tmp)` produces the bytes. The copy is hashed again before the
+    rename, so a short write or a wrong source cannot become a file whose name
+    claims a hash it does not have. 0644: the backend (uid 65534) mirrors it."""
+    store = sample_store_dir()
+    if store is None:
+        raise SampleError(
+            "no inventory store to place this sample in (set GHIDRA_SAMPLE_STORE_DIR "
+            f"or provide the {DASHBOARD_STATE_VOLUME} volume)")
+    dest = store / sha
+    try:
+        store.mkdir(parents=True, exist_ok=True)
+        os.chmod(store, 0o755)
+        if dest.is_file() and _digests(dest)[0] == sha:
+            return dest
+        tmp = store / f".{sha}.tmp"
+        write(tmp)
+        if _digests(tmp)[0] != sha:
+            tmp.unlink(missing_ok=True)
+            raise SampleError(f"sha256 of the copy placed in {store} does not match {sha}")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dest)
+    except OSError as e:
+        raise SampleError(f"cannot place {sha} in {store}: {e}") from e
+    log(f"  [i] sample {sha} placed in the inventory store {store}")
+    return dest
+
+
+def stage_sample(sha: str, path: Path) -> Path:
+    """The path to analyse from, guaranteed to be inside a store the payload
+    inventory indexes (#4078).
+
+    A file already under a capture root is that store. A copy of the same
+    capture under a root, named by its SHA-256, is preferred over a stray one.
+    Anything else (SAMPLES_DIR, a hand-staged file) is copied into the
+    submitted-samples store with its SHA-256 verified. Fails closed when there
+    is no store: see SAMPLE_STORE_REQUIRED."""
+    roots = _payload_roots()
+    if any(_is_under(path, root) for root in roots):
+        return path
+    for root in roots:
+        candidate = root / sha
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    try:
+        return _place_in_store(sha, lambda tmp: shutil.copyfile(path, tmp))
+    except SampleError:
+        if SAMPLE_STORE_REQUIRED:
+            raise
+        log(f"  [!] {sha}: no inventory store; analysing it from {path} (GHIDRA_SAMPLE_STORE_REQUIRED=false)")
+        return path
+
+
+def _resolve_md5(md5: str) -> Path | None:
+    """A Dionaea capture by its MD5: the file named by it, else a content scan
+    of SAMPLES_DIR and the capture roots (the same two passes resolve_sample()
+    makes; a file there is named by its SHA-256, so only the content scan can
+    match it)."""
+    roots = [SAMPLES_DIR, *_payload_roots()]
+    for root in roots:
+        candidate = root / md5
+        try:
+            if candidate.is_file() and _digests(candidate)[1] == md5:
+                return candidate
+        except OSError:
+            continue
+    for root in roots:
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_file() and _digests(entry)[1] == md5:
+                    return entry
+            except OSError:
+                continue
+    return None
+
+
+def _bytes_from_index(key: str) -> tuple[str, bytes] | None:
+    """The captured bytes from the dashboard's Elasticsearch mirror, for a
+    capture whose file left the disk (#4078). Never trusted: the SHA-256 (or
+    the MD5, for an MD5 key) of what comes back must equal the key. None when
+    there is no document, no bytes in it (too large to mirror) or a mismatch."""
+    try:
+        found = gpu_queue._request(GPU_QUEUE_ES_HOST, "POST", f"/{BYTES_INDEX}/_search", {
+            "size": 1, "query": {"term": {"hash": key}}})
+    except Exception as e:  # noqa: BLE001 -- ES down must not fail a drain, only the fallback
+        log(f"  [i] bytes-index fallback for {key}: Elasticsearch unavailable ({e!r})")
+        return None
+    hits = found.get("hits", {}).get("hits", [])
+    source = hits[0]["_source"] if hits else {}
+    encoded = source.get("data_base64")
+    if not encoded or source.get("too_large"):
+        return None
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        log(f"  [!] bytes-index document for {key} is not valid base64")
+        return None
+    sha = hashlib.sha256(data).hexdigest()
+    if (sha if len(key) == 64 else hashlib.md5(data).hexdigest()) != key:  # noqa: S324
+        log(f"  [!] bytes-index document for {key} hashes to {sha}; refusing it")
+        return None
+    return sha, data
+
+
+def resolve_key(key: str) -> tuple[str, Path] | None:
+    """Resolve a request key -- a SHA-256 or a Dionaea MD5 -- to (sha256, path).
+
+    The order: SAMPLES_DIR and the capture roots (resolve_sample, or the MD5
+    search), then the Elasticsearch bytes mirror when no file exists. Whatever
+    is found is hashed and must equal the key, and is then placed in the
+    inventory-indexed store if it is not already in one (stage_sample).
+    None when nothing resolves; SampleError when it resolves but cannot be
+    placed or verified."""
+    key = key.strip().lower()
+    if not SAMPLE_KEY_RE.match(key):
+        return None
+    path = resolve_sample(key) if len(key) == 64 else _resolve_md5(key)
+    sha = None
+    if path is not None:
+        digest, md5 = _digests(path)
+        if (digest if len(key) == 64 else md5) != key:
+            log(f"  [!] {path} is named {key} but its content hashes to "
+                f"{digest if len(key) == 64 else md5}; not using it")
+            path = None
+        else:
+            sha = digest
+    if path is None:
+        mirrored = _bytes_from_index(key)
+        if mirrored is None:
+            return None
+        sha, data = mirrored
+        log(f"  [i] {key}: no file on disk; restoring it from the bytes index")
+        return sha, _place_in_store(sha, lambda tmp: tmp.write_bytes(data))
+    return sha, stage_sample(sha, path)
 
 
 class GhidraError(RuntimeError):
@@ -1791,6 +2002,22 @@ def _ask_model(workflow: str, evidence: str, should_abort=None) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def gpu_queue_busy() -> bool:
+    """True while the shared GPU queue has a job running or waiting (#4078).
+
+    The drainer is the single serialization point for the card: a Ghidra
+    triage that would call the model directly while a Rev·Deck job holds it (or
+    waits to take it) joins the queue instead, behind it. Fails open -- an
+    unreachable queue must not stop triage, the same posture as the enqueue
+    fallback below -- so a failed check reads as idle."""
+    try:
+        return any(gpu_queue.list_queue(GPU_QUEUE_ES_HOST, status=status, size=1)
+                   for status in ("running", "queued"))
+    except Exception as e:  # noqa: BLE001
+        log(f"  [i] GPU queue status unavailable ({e!r}); treating it as idle")
+        return False
+
+
 def triage(parts: dict, sha: str) -> dict | None:
     """Run the triage workflows against the local model. None if unavailable.
 
@@ -1817,7 +2044,7 @@ def _triage(parts: dict, sha: str) -> dict | None:
 
     evidence, note = _evidence(parts)
 
-    if GPU_QUEUE_ENABLED and not gpu_queue.has_headroom(GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB):
+    if GPU_QUEUE_ENABLED and (gpu_queue_busy() or not gpu_queue.has_headroom(GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB)):
         # The queue is a best-effort optimization layered on top of triage's
         # existing fail-soft contract, never a new way for triage to fail
         # worse than it did before this existed. If the queue itself is
@@ -1830,8 +2057,8 @@ def _triage(parts: dict, sha: str) -> dict | None:
                 GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB,
                 payload={"evidence": evidence, "note": note},
             )
-            log(f"  [i] triage: not enough free VRAM right now, queued as {job_id} "
-                f"(gpu-queue-drain.py will retry when the card frees up)")
+            log(f"  [i] triage: the GPU queue is busy or the card has no headroom, queued as {job_id} "
+                f"(gpu-queue-drain.py will run it in turn)")
             return None
         except Exception as e:  # noqa: BLE001
             log(f"  [!] triage: GPU queue enqueue failed ({e!r}), calling the "
@@ -2189,6 +2416,103 @@ def revdeck_failure_result(sha: str, requested_at: str, error: str) -> dict:
     }
 
 
+def revdeck_via_queue() -> bool:
+    """Rev·Deck work goes through the GPU queue whenever the queue is on and
+    Rev·Deck is configured (#4078)."""
+    return GPU_QUEUE_ENABLED and bool(REVDECK_API_BASE)
+
+
+def enqueue_revdeck(sha: str, mode: str, requested_at: str) -> str | None:
+    """Queue one Rev·Deck job for the drainer; its id, or None when the queue
+    cannot take it (the caller then runs the work inline, as before the queue).
+
+    mode "embedded" patches the revdeck fields of the sample's Ghidra result;
+    "standalone" writes {sha}_revdeck.json and finishes the spool claim. A
+    second request for the same sample and mode that is still waiting or
+    running reuses that job rather than queueing the work twice."""
+    try:
+        for status in ("queued", "running"):
+            for job in gpu_queue.list_queue(GPU_QUEUE_ES_HOST, status=status, job_type=REVDECK_JOB_TYPE):
+                if job.get("ref") == sha and (job.get("payload") or {}).get("mode") == mode:
+                    log(f"  [i] revdeck {mode} for {sha} is already {status} as {job['_id']}")
+                    return job["_id"]
+        job_id = gpu_queue.enqueue(
+            GPU_QUEUE_ES_HOST, REVDECK_JOB_TYPE, sha, REVDECK_MODEL,
+            GHIDRA_REVDECK_ESTIMATED_VRAM_MIB,
+            payload={"mode": mode, "requested_at": requested_at})
+    except Exception as e:  # noqa: BLE001
+        log(f"  [!] revdeck {mode} for {sha}: GPU queue enqueue failed ({e!r}); running it inline")
+        return None
+    log(f"  [i] revdeck {mode} for {sha} queued as {job_id} (gpu-queue-drain.py runs it in turn)")
+    return job_id
+
+
+def split_revdeck(info: dict | None) -> tuple[dict | None, dict | None, dict | None]:
+    """revdeck_triage()'s answer as the three top-level result fields (#1193):
+    chat_threads and recovery are popped out of `revdeck` so its shape stays
+    what the dashboard already reads."""
+    if not info:
+        return None, None, None
+    threads = info.pop("chat_threads", None)
+    recovery = info.pop("recovery", None)
+    return info, threads, recovery
+
+
+def patch_result_revdeck(sha: str, info: dict | None, threads: dict | None, recovery: dict | None) -> bool:
+    """Fill in the revdeck fields of an already-written Ghidra result -- the
+    counterpart of patch_result_triage for a Rev·Deck job the queue ran later
+    (#4078). The report is rendered again, since it has a Rev·Deck section.
+    False when the result is gone."""
+    final = RESULTS_DIR / f"{sha}_ghidra.json"
+    if not final.is_file():
+        return False
+    payload = json.loads(final.read_text())
+    payload["revdeck"] = info
+    payload["revdeck_chat_threads"] = threads
+    payload["revdeck_recovery"] = recovery
+    payload["report_pdf"] = generate_report(payload) or payload.get("report_pdf")
+    tmp = RESULTS_DIR / f".{sha}_ghidra.json.tmp"
+    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True))
+    os.replace(tmp, final)
+    final.chmod(0o600)
+    _grant_backend_read(final)
+    return True
+
+
+def complete_standalone_revdeck(sha: str, requested_at: str, started: str,
+                                info: dict | None, reason: str | None) -> bool:
+    """Write the standalone Rev·Deck result for one claimed request and settle
+    the claim: removed on success, renamed .failed beside an error result
+    otherwise. Shared by the inline path and the queue drainer (#4078). True
+    when the answer was usable."""
+    results_dir = Path(REVDECK_RESULTS_DIR)
+    claimed = Path(REVDECK_REQUEST_DIR) / f"{sha}.request.running"
+    info, threads, recovery = split_revdeck(info)
+    if info:
+        log(f"  [+] revdeck {sha} ({info['workflow']}, status={info['status']}): "
+            f"{info['tool_calls']} tool call(s)")
+        write_revdeck_result(results_dir, sha, {
+            "version": REVDECK_STANDALONE_RESULT_VERSION,
+            "sha256": sha,
+            "requested_at": requested_at,
+            "started_at": started,
+            "completed_at": now(),
+            "exit_status": "ok",
+            "revdeck": info,
+            "revdeck_chat_threads": threads,
+            "revdeck_recovery": recovery,
+        })
+        claimed.unlink(missing_ok=True)
+        return True
+    reason = reason or ("Rev·Deck produced no usable answer - see worker logs for the "
+                        "specific reason (unreachable, refused, or an empty/discarded answer)")
+    log(f"  [!] revdeck {sha}: {reason}")
+    write_revdeck_result(results_dir, sha, revdeck_failure_result(sha, requested_at, reason))
+    if claimed.exists():
+        claimed.rename(claimed.with_suffix(".failed"))
+    return False
+
+
 def result_exit_ok(path: Path) -> bool:
     """Is there a completed analysis already sitting at this result path?
 
@@ -2287,6 +2611,21 @@ def sweep_stranded_claims(request_dir: Path, on_stranded) -> int:
     return recovered
 
 
+def defer_embedded_revdeck(sha: str, sample: Path, requested_at: str) -> None:
+    """The Rev·Deck half of a finished Ghidra analysis (#4078): queued for the
+    drainer after the result exists, so the drainer has a result to patch. When
+    the queue cannot take it the work runs here, as it did before the queue;
+    never lets a Rev·Deck failure undo the Ghidra result already written."""
+    if enqueue_revdeck(sha, "embedded", requested_at):
+        return
+    try:
+        info, threads, recovery = split_revdeck(revdeck_triage(sample))
+        if info:
+            patch_result_revdeck(sha, info, threads, recovery)
+    except Exception as e:  # noqa: BLE001 -- the Ghidra result is already on disk
+        log(f"  [!] revdeck inline for {sha} failed unexpectedly: {e!r}")
+
+
 def drain_ghidra_one(client: GhidraClient, sha: str, sample: Path,
                      claimed: Path, requested_at: str) -> bool:
     """Analyse one sample and dispose of its claim. True when it completed.
@@ -2303,9 +2642,12 @@ def drain_ghidra_one(client: GhidraClient, sha: str, sample: Path,
     """
     try:
         result = analyse_one(client, sha, sample, requested_at)
+        deferred = result.pop("revdeck_deferred", False)
         write_result(sha, result)
         claimed.unlink()
         log(f"  [+] {sha} done")
+        if deferred:
+            defer_embedded_revdeck(sha, sample, requested_at)
         return True
     except GhidraError as e:
         # Record the failure as a result too. A dashboard that shows
@@ -2355,18 +2697,24 @@ def drain_revdeck() -> int:
 
     processed = 0
     for request in sorted(request_dir.glob("*.request")):
-        sha = request.name[: -len(".request")]
+        key = request.name[: -len(".request")]
 
-        if not SHA256_RE.match(sha):
+        if not SAMPLE_KEY_RE.match(key):
             log(f"skipping malformed revdeck request: {request.name}")
             request.rename(request.with_suffix(".request.invalid"))
             continue
 
-        sample = resolve_sample(sha)
-        if sample is None:
-            log(f"sample {sha} could not be resolved from {SAMPLES_DIR} or any known capture root - dropping revdeck request")
+        try:
+            resolved = resolve_key(key)
+        except SampleError as e:
+            log(f"sample {key} refused: {e} - dropping revdeck request")
             request.rename(request.with_suffix(".request.missing-sample"))
             continue
+        if resolved is None:
+            log(f"sample {key} could not be resolved from {SAMPLES_DIR}, any known capture root or the bytes index - dropping revdeck request")
+            request.rename(request.with_suffix(".request.missing-sample"))
+            continue
+        sha, sample = resolved
 
         try:
             requested_at = datetime.fromtimestamp(
@@ -2374,7 +2722,7 @@ def drain_revdeck() -> int:
         except OSError:
             requested_at = now()
 
-        claimed = request.with_suffix(".request.running")
+        claimed = request.parent / f"{sha}.request.running"
         request.rename(claimed)
         started = now()
 
@@ -2385,12 +2733,20 @@ def drain_revdeck() -> int:
         else:
             reason = None
 
+        # #4078: with the GPU queue on, the claim stays in place and the work
+        # becomes a queued job; the drainer runs it in turn, writes the result
+        # and settles the claim (complete_standalone_revdeck). The stranded-
+        # claim sweep above still covers a drainer that never comes back.
+        if not reason and revdeck_via_queue() and enqueue_revdeck(sha, "standalone", requested_at):
+            processed += 1
+            continue
+
         # #2246: revdeck_triage() negotiates with an external service and
         # parses its answers -- exactly where an unanticipated exception used
         # to escape drain_revdeck() entirely (which has NO per-request try at
         # all), killing the process and stranding this claim as eternal
         # .request.running. Recorded into the same error-result shape the
-        # deliberate-fail branches below write instead.
+        # deliberate-fail branches write instead.
         if reason:
             revdeck_info = None
         else:
@@ -2401,36 +2757,7 @@ def drain_revdeck() -> int:
                 traceback.print_exc()
                 reason = f"unexpected {type(e).__name__}: {e}"
                 revdeck_info = None
-        # #1193: see the matching comment in analyse_one() -- pop chat_threads/
-        # recovery into their own top-level fields so revdeck_info (once
-        # popped) stays exactly the shape revdeckStandaloneResult.RevDeck
-        # already expects.
-        revdeck_chat_threads = revdeck_info.pop("chat_threads", None) if revdeck_info else None
-        revdeck_recovery = revdeck_info.pop("recovery", None) if revdeck_info else None
-        if revdeck_info:
-            log(f"  [+] revdeck {sha} ({revdeck_info['workflow']}, "
-                f"status={revdeck_info['status']}): "
-                f"{revdeck_info['tool_calls']} tool call(s)")
-            write_revdeck_result(results_dir, sha, {
-                "version": REVDECK_STANDALONE_RESULT_VERSION,
-                "sha256": sha,
-                "requested_at": requested_at,
-                "started_at": started,
-                "completed_at": now(),
-                "exit_status": "ok",
-                "revdeck": revdeck_info,
-                "revdeck_chat_threads": revdeck_chat_threads,
-                "revdeck_recovery": revdeck_recovery,
-            })
-            claimed.unlink()
-        else:
-            if not reason:
-                reason = ("Rev·Deck produced no usable answer - see "
-                          "worker logs for the specific reason (unreachable, "
-                          "refused, or an empty/discarded answer)")
-            log(f"  [!] revdeck {sha}: {reason}")
-            write_revdeck_result(results_dir, sha, revdeck_failure_result(
-                sha, requested_at, reason))
+        complete_standalone_revdeck(sha, requested_at, started, revdeck_info, reason)
         processed += 1
 
     log(f"drained {processed} standalone revdeck request(s)")
@@ -2475,14 +2802,17 @@ def analyse_one(client: GhidraClient, sha: str, sample: Path,
     lief_info = lief_parse(sample)
     capa_info = capa_scan(sample)
     floss_info = floss_scan(sample)
-    revdeck_info = revdeck_triage(sample)
+    # #4078: with the GPU queue on, Rev·Deck is a queued job the drainer runs
+    # after this result is written (drain_ghidra_one), not a call made here
+    # that holds the card while triage waits behind it.
+    revdeck_deferred = revdeck_via_queue()
+    revdeck_info = None if revdeck_deferred else revdeck_triage(sample)
     # #1193: chat_threads/recovery are distinct signal from the one-shot
     # triage chat above -- popped into their own top-level result fields
     # (revdeck-analysis-v1... this doc's own top level) rather than left
     # nested under "revdeck", so ghidraRevDeck's Go shape on the dashboard
     # side stays exactly what it already was.
-    revdeck_chat_threads = revdeck_info.pop("chat_threads", None) if revdeck_info else None
-    revdeck_recovery = revdeck_info.pop("recovery", None) if revdeck_info else None
+    revdeck_info, revdeck_chat_threads, revdeck_recovery = split_revdeck(revdeck_info)
     if revdeck_info:
         log(f"  [+] revdeck ({revdeck_info['workflow']}, "
             f"status={revdeck_info['status']}): "
@@ -2522,6 +2852,8 @@ def analyse_one(client: GhidraClient, sha: str, sample: Path,
         "revdeck": revdeck_info,
         "revdeck_chat_threads": revdeck_chat_threads,
         "revdeck_recovery": revdeck_recovery,
+        # Not a result field: drain_ghidra_one() pops it before writing.
+        "revdeck_deferred": revdeck_deferred,
         # Overwritten below by generate_report(), which needs the rest of
         # this dict built first. Emitted as null here rather than omitted so
         # the dashboard reads one stable shape even if report generation
@@ -2577,18 +2909,26 @@ def drain() -> int:
 
     processed = 0
     for request in pending:
-        sha = request.name[: -len(".request")]
+        key = request.name[: -len(".request")]
 
-        if not SHA256_RE.match(sha):
+        if not SAMPLE_KEY_RE.match(key):
             log(f"skipping malformed request: {request.name}")
             request.rename(request.with_suffix(".request.invalid"))
             continue
 
-        sample = resolve_sample(sha)
-        if sample is None:
-            log(f"sample {sha} could not be resolved from {SAMPLES_DIR} or any known capture root - dropping request")
+        try:
+            resolved = resolve_key(key)
+        except SampleError as e:
+            log(f"sample {key} refused: {e} - dropping request")
             request.rename(request.with_suffix(".request.missing-sample"))
             continue
+        if resolved is None:
+            log(f"sample {key} could not be resolved from {SAMPLES_DIR}, any known capture root or the bytes index - dropping request")
+            request.rename(request.with_suffix(".request.missing-sample"))
+            continue
+        # From here on everything is keyed by the SHA-256 of the bytes, which is
+        # not the request's name when it was an MD5 (#4078).
+        sha, sample = resolved
 
         try:
             requested_at = datetime.fromtimestamp(
@@ -2599,7 +2939,7 @@ def drain() -> int:
         # Claim before working. If the host dies mid-analysis the file is
         # already out of the spool, so the path unit will not hand the same
         # sample back on the next boot.
-        claimed = request.with_suffix(".request.running")
+        claimed = request.parent / f"{sha}.request.running"
         request.rename(claimed)
         write_status()
 
@@ -2627,6 +2967,11 @@ def selftest() -> int:
     print(f"REQUEST_DIR   : {REQUEST_DIR} (exists={REQUEST_DIR.is_dir()})")
     print(f"RESULTS_DIR   : {RESULTS_DIR} (exists={RESULTS_DIR.is_dir()})")
     print(f"SAMPLES_DIR   : {SAMPLES_DIR} (exists={SAMPLES_DIR.is_dir()})")
+    store = sample_store_dir()
+    print(f"SAMPLE_STORE  : {store if store is not None else 'NONE'} "
+          f"(exists={store.is_dir() if store is not None else False}, required={SAMPLE_STORE_REQUIRED})")
+    print(f"GPU_QUEUE     : {'on' if GPU_QUEUE_ENABLED else 'off'}, Rev·Deck "
+          f"{'queued' if revdeck_via_queue() else 'inline'}")
     print(f"TRIAGE        : {triage_state()}")
     print(f"STATICTOOLS   : {statictools_state()}")
     print(f"REVDECK       : {revdeck_state()}")

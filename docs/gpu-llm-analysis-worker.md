@@ -240,6 +240,12 @@ answer there. The drainer needs `LLM_EMBEDDING_MODEL` in
 `/etc/default/honeypot-ghidra` to match the backend's, and its stale-running
 sweep bounds a `vault-rag` job by `GPU_QUEUE_VAULT_RAG_TIMEOUT` (120s) instead
 of the ghidra triage bound.
+A queued `revdeck` job (#4078) is the third type this drainer runs: all
+Rev·Deck automation (the embedded triage after a Ghidra analysis and the
+standalone spool) is queued rather than run inside the worker, so the drainer
+is the only place that decides who has the card. Ghidra triage yields to a busy
+queue, and a job that lacks VRAM unloads the resident Ollama model first
+instead of being refused (`docs/analysis/gpu-queue/README.md`).
 
 Hard rules:
 
