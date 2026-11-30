@@ -11,6 +11,8 @@ The image is the GHCR build of the same source as the Compose service
 digest from the `image-digests` manifest of Containers run 46406383429 (`main`
 2c89a92a). Re-pinned to sha256:2e16822b (`sha-f3b56b2`, #3983: escaped quotes and
 custom credential headers redacted before the event is written).
+Re-pinned to sha256:7b799d02 (`sha-435300f`, #4150: X-Anyconnect-Platform kept
+in events, credentials still redacted).
 
 ## Cutover
 
