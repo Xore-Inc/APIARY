@@ -9,7 +9,8 @@ header) and public 500/udp (plain UDP relay) to `10.8.0.2`.
 The image is the GHCR build of the same source as the Compose service
 (`arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot`), pinned by
 digest from the `image-digests` manifest of Containers run 46406383429 (`main`
-2c89a92a).
+2c89a92a). Re-pinned to sha256:2e16822b (`sha-f3b56b2`, #3983: escaped quotes and
+custom credential headers redacted before the event is written).
 
 ## Cutover
 
