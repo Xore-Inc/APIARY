@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily incremental run of the encrypted payload sample store
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=900
+Persistent=true
+Unit=payload-samples-store.service
+
+[Install]
+WantedBy=timers.target

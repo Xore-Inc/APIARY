@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Encrypted, sorted store of every deduplicated payload sample (the primary backup).
+
+Each sample is written once as one GPG symmetric file (AES-256), named by its SHA-256 and kept in
+the same sorted layout as the public export:
+
+    <dest>/<platform>/<kind>/<family>/<YYYY-MM>/<sha256><ext>.gpg
+    <dest>/INDEX.csv
+
+Nothing is written in plaintext: GPG reads the sample from the store and writes only the encrypted
+file. Every new file is decrypted again and its SHA-256 is compared with the name before the file
+is kept. A failed file is removed and reported, and the run exits non-zero.
+
+Run as root on the store host (the Dionaea store is root-only). Incremental: a sample is skipped when
+INDEX.csv already lists it and its encrypted file is present. The destination must be a mount point
+with free space, and the passphrase file must be root-only.
+
+Inputs are the same as scripts/export-payload-samples.py (inventory JSON, --store NAME=DIR), plus
+--dest, --mount, --passphrase-file and --evidence.
+"""
+import argparse
+import csv
+import datetime as dt
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+from collections import Counter
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location(
+    "export_payload_samples", os.path.join(HERE, "export-payload-samples.py"))
+export = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(export)
+
+INDEX_FIELDS = [
+    "sha256", "md5", "size_bytes", "kind", "platform", "family", "truncated",
+    "first_seen", "source_sensor", "store_path", "enc_sha256", "verified_utc",
+]
+CHUNK = 1 << 20
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(CHUNK), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def gpg_encrypt(src, out_path, passphrase_file):
+    cmd = ["gpg", "--batch", "--yes", "--quiet", "--no-tty", "--symmetric",
+           "--cipher-algo", "AES256", "--passphrase-file", passphrase_file,
+           "--output", out_path, src]
+    subprocess.run(cmd, check=True)
+
+
+def gpg_decrypt_sha256(enc_path, passphrase_file):
+    """Decrypt to a pipe and hash the plaintext; the plaintext never touches disk."""
+    proc = subprocess.Popen(
+        ["gpg", "--batch", "--quiet", "--no-tty", "--decrypt",
+         "--passphrase-file", passphrase_file, enc_path],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    h = hashlib.sha256()
+    size = 0
+    for block in iter(lambda: proc.stdout.read(CHUNK), b""):
+        h.update(block)
+        size += len(block)
+    proc.stdout.close()
+    err = proc.stderr.read().decode("utf-8", "replace")
+    proc.stderr.close()
+    rc = proc.wait()
+    if rc != 0:
+        raise RuntimeError(f"gpg decrypt failed ({rc}): {err[-200:]}")
+    return h.hexdigest(), size
+
+
+def check_destination(dest, mount, passphrase_file, min_free_bytes):
+    if mount and not os.path.ismount(mount):
+        raise SystemExit(f"{mount} is not a mount point; refusing to write")
+    if not os.path.isfile(passphrase_file) or os.path.getsize(passphrase_file) == 0:
+        raise SystemExit(f"passphrase file {passphrase_file} missing or empty")
+    mode = os.stat(passphrase_file).st_mode & 0o777
+    if mode & 0o077:
+        raise SystemExit(f"passphrase file {passphrase_file} must not be group or world readable")
+    os.makedirs(dest, exist_ok=True)
+    free = shutil.disk_usage(dest).free
+    if free < min_free_bytes:
+        raise SystemExit(f"not enough free space at {dest}: {free} < {min_free_bytes}")
+    return free
+
+
+def load_existing(index_path):
+    if not os.path.exists(index_path):
+        return {}
+    with open(index_path, newline="", encoding="utf-8") as f:
+        return {row["sha256"]: row for row in csv.DictReader(f)}
+
+
+def write_index(index_path, rows):
+    tmp = index_path + ".tmp"
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=INDEX_FIELDS)
+        writer.writeheader()
+        for sha in sorted(rows):
+            writer.writerow({k: rows[sha].get(k, "") for k in INDEX_FIELDS})
+    os.replace(tmp, index_path)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--inventory", required=True)
+    ap.add_argument("--store", action="append", required=True, metavar="NAME=DIR")
+    ap.add_argument("--yara")
+    ap.add_argument("--dest", required=True, help="store root, e.g. /mnt/usb-recovery/apiary-payload-samples")
+    ap.add_argument("--mount", default="/mnt/usb-recovery", help="must be a mount point ('' to skip, tests only)")
+    ap.add_argument("--passphrase-file", default="/etc/apiary-payload-store.pass")
+    ap.add_argument("--evidence", required=True)
+    ap.add_argument("--min-free-gb", type=float, default=20.0)
+    ap.add_argument("--limit", type=int, default=0, help="store at most N new samples (testing)")
+    args = ap.parse_args(argv)
+
+    stores = []
+    for spec in args.store:
+        name, _, directory = spec.partition("=")
+        stores.append((name, directory))
+
+    inventory = export.load_inventory(args.inventory)
+    yara = export.load_yara(args.yara)
+    index_path = os.path.join(args.dest, "INDEX.csv")
+    check_destination(args.dest, args.mount, args.passphrase_file, int(args.min_free_gb * (1 << 30)))
+    rows = load_existing(index_path)
+
+    on_disk, raw_files = export.scan_stores(stores, set(inventory))
+    stored, skipped, failed, missing = 0, 0, [], []
+    new_rows = {}
+    for sha, src in sorted(inventory.items()):
+        if sha in rows and os.path.exists(os.path.join(args.dest, rows[sha]["store_path"])):
+            skipped += 1
+            continue
+        rec = on_disk.get(sha)
+        if rec is None:
+            missing.append(sha)
+            continue
+        if rec["size"] != int(src["Size"]):
+            raise SystemExit(f"size mismatch for {sha}")
+        kind_code = src.get("KindCode", "binary")
+        if kind_code == "pe-dll":
+            is_dll = export.pe_is_dll(rec["path"])
+            kind_dir, ext = ("binary", ".bin") if is_dll is None else (("dll", ".dll") if is_dll else ("exe", ".exe"))
+        else:
+            kind_dir, ext = export.KIND_DIR.get(kind_code, ("binary", ".bin"))
+        platform_dir = export.PLATFORM_DIR.get(src.get("Platform", "Unknown"), "unknown")
+        month = (src.get("MtimeUTC") or "")[:7] or "unknown"
+        rel = os.path.join(platform_dir, kind_dir, "unknown", month, sha + ext + ".gpg")
+        out_path = os.path.join(args.dest, rel)
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        part = out_path + ".partial"
+        if os.path.exists(part):
+            os.remove(part)
+        try:
+            gpg_encrypt(rec["path"], part, args.passphrase_file)
+            got, size = gpg_decrypt_sha256(part, args.passphrase_file)
+            if got != sha or size != rec["size"]:
+                raise RuntimeError(f"verify mismatch: got {got} size {size}")
+            enc_sha = sha256_file(part)
+            os.replace(part, out_path)
+        except Exception as exc:  # keep going, report, and never keep a bad file
+            if os.path.exists(part):
+                os.remove(part)
+            failed.append({"sha256": sha, "error": str(exc)[:300]})
+            continue
+        new_rows[sha] = {
+            "sha256": sha, "md5": src.get("md5") or rec["md5"], "size_bytes": rec["size"],
+            "kind": kind_dir, "platform": platform_dir, "family": "unknown",
+            "truncated": "true" if src.get("Truncated") else "false",
+            "first_seen": (src.get("MtimeUTC") or "")[:10],
+            "source_sensor": (src.get("Sources") or [""])[0],
+            "store_path": rel, "enc_sha256": enc_sha,
+            "verified_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        stored += 1
+        if stored % 200 == 0:
+            rows.update(new_rows)
+            new_rows = {}
+            write_index(index_path, rows)
+        if args.limit and stored >= args.limit:
+            break
+
+    rows.update(new_rows)
+    write_index(index_path, rows)
+    os.makedirs(args.evidence, exist_ok=True)
+    summary = {
+        "inventory_items": len(inventory),
+        "raw_files_per_store": dict(raw_files),
+        "already_stored": skipped,
+        "stored_new": stored,
+        "failed": len(failed),
+        "missing_on_disk": len(missing),
+        "index_rows_total": len(rows),
+        "truncated_rows_total": sum(1 for r in rows.values() if r.get("truncated") == "true"),
+        "run_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    with open(os.path.join(args.evidence, "store-summary.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2)
+    if failed:
+        with open(os.path.join(args.evidence, "store-failures.json"), "w", encoding="utf-8") as f:
+            json.dump(failed, f, indent=2)
+    json.dump(summary, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return 1 if (failed or missing) else 0
+
+
+def restore_test(dest, sha, passphrase_file, evidence):
+    """Decrypt one stored sample to a pipe, hash it, and compare with its name. Writes a proof JSON."""
+    rows = load_existing(os.path.join(dest, "INDEX.csv"))
+    row = rows.get(sha)
+    if not row:
+        raise SystemExit(f"{sha} not in INDEX.csv")
+    enc = os.path.join(dest, row["store_path"])
+    got, size = gpg_decrypt_sha256(enc, passphrase_file)
+    proof = {
+        "sha256_expected": sha, "sha256_restored": got, "match": got == sha,
+        "size_restored": size, "size_index": int(row["size_bytes"]), "store_path": row["store_path"],
+        "enc_sha256_matches_index": sha256_file(enc) == row["enc_sha256"],
+        "run_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    os.makedirs(evidence, exist_ok=True)
+    with open(os.path.join(evidence, f"restore-{sha}.json"), "w", encoding="utf-8") as f:
+        json.dump(proof, f, indent=2)
+    print(json.dumps(proof, indent=2))
+    return 0 if proof["match"] and proof["size_restored"] == proof["size_index"] and proof["enc_sha256_matches_index"] else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "restore-test":
+        p = argparse.ArgumentParser(prog="payload-samples-store.py restore-test")
+        p.add_argument("restore-test")
+        p.add_argument("--dest", required=True)
+        p.add_argument("--sha256", required=True)
+        p.add_argument("--passphrase-file", default="/etc/apiary-payload-store.pass")
+        p.add_argument("--evidence", required=True)
+        a = p.parse_args()
+        sys.exit(restore_test(a.dest, a.sha256, a.passphrase_file, a.evidence))
+    sys.exit(main())

@@ -1,0 +1,126 @@
+"""Tests for scripts/payload-samples-store.py using synthetic files only (no real samples)."""
+import csv
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+import contextlib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SCRIPT = HERE.parent / "payload-samples-store.py"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("payload_samples_store", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def pe_bytes(tag):
+    data = bytearray(0x200)
+    data[0:2] = b"MZ"
+    data[0x3C:0x40] = (0x80).to_bytes(4, "little")
+    data[0x80:0x84] = b"PE\0\0"
+    data[0x80 + 22:0x80 + 24] = (0x2102).to_bytes(2, "little")
+    data[0x100:0x110] = tag.encode().ljust(16, b"_")
+    return bytes(data)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class PayloadSamplesStoreTest(unittest.TestCase):
+    def setUp(self):
+        if not shutil.which("gpg"):
+            self.skipTest("gpg not installed")
+        self.mod = load_module()
+        self.tmp = Path(tempfile.mkdtemp(prefix="store-test-"))
+        self.store = self.tmp / "store"
+        self.store.mkdir()
+        self.dest = self.tmp / "dest"
+        self.evidence = self.tmp / "evidence"
+        self.passfile = self.tmp / "pass"
+        self.passfile.write_text("test-passphrase-only\n")
+        os.chmod(self.passfile, 0o600)
+
+        self.payloads = {"a": pe_bytes("alpha"), "b": pe_bytes("bravo"), "t": b"\x7fELF" + os.urandom(64)}
+        self.hashes = {k: sha(v) for k, v in self.payloads.items()}
+        for k, v in self.payloads.items():
+            (self.store / self.hashes[k]).write_bytes(v)
+
+        def item(k, kind, truncated=False):
+            return {"_source": {
+                "sha256": self.hashes[k], "md5": "", "Size": len(self.payloads[k]),
+                "KindCode": kind, "Platform": "Linux" if kind == "elf-exe" else "Windows",
+                "MtimeUTC": "2026-11-05T10:00:00+00:00", "Sources": ["dionaea"], "Truncated": truncated}}
+        inv = {"hits": {"hits": [item("a", "pe-dll"), item("b", "pe-dll"), item("t", "elf-exe", True)]}}
+        self.inventory = self.tmp / "inventory.json"
+        self.inventory.write_text(json.dumps(inv))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_store(self, extra=()):
+        buf = io.StringIO()
+        argv = ["--inventory", str(self.inventory), "--store", f"dionaea={self.store}",
+                "--dest", str(self.dest), "--mount", "", "--passphrase-file", str(self.passfile),
+                "--evidence", str(self.evidence), "--min-free-gb", "0", *extra]
+        with contextlib.redirect_stdout(buf):
+            rc = self.mod.main(argv)
+        return rc, json.loads(buf.getvalue())
+
+    def test_encrypts_verifies_and_indexes_every_sample(self):
+        rc, summary = self.run_store()
+        self.assertEqual(rc, 0)
+        self.assertEqual(summary["stored_new"], 3)
+        self.assertEqual(summary["truncated_rows_total"], 1)
+        with open(self.dest / "INDEX.csv", newline="", encoding="utf-8") as f:
+            rows = {r["sha256"]: r for r in csv.DictReader(f)}
+        self.assertEqual(set(rows), set(self.hashes.values()))
+        for r in rows.values():
+            path = self.dest / r["store_path"]
+            self.assertTrue(path.exists())
+            self.assertTrue(r["store_path"].endswith(".gpg"))
+            # Encrypted file is not the plaintext.
+            self.assertNotEqual(path.read_bytes()[:2], b"MZ")
+            self.assertEqual(sha(path.read_bytes()), r["enc_sha256"])
+        # No plaintext or partial files are left behind.
+        leftovers = [p for p in self.dest.rglob("*") if p.is_file() and not p.name.endswith(".gpg") and p.name != "INDEX.csv"]
+        self.assertEqual(leftovers, [])
+
+    def test_rerun_is_incremental(self):
+        self.run_store()
+        rc, summary = self.run_store()
+        self.assertEqual(rc, 0)
+        self.assertEqual(summary["stored_new"], 0)
+        self.assertEqual(summary["already_stored"], 3)
+
+    def test_restore_proof_matches_sha(self):
+        self.run_store()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = self.mod.restore_test(str(self.dest), self.hashes["a"], str(self.passfile), str(self.evidence))
+        self.assertEqual(rc, 0)
+        proof = json.loads((self.evidence / f"restore-{self.hashes['a']}.json").read_text())
+        self.assertTrue(proof["match"])
+        self.assertEqual(proof["size_restored"], len(self.payloads["a"]))
+
+    def test_refuses_unmounted_destination(self):
+        argv = ["--inventory", str(self.inventory), "--store", f"dionaea={self.store}",
+                "--dest", str(self.dest), "--passphrase-file", str(self.passfile),
+                "--evidence", str(self.evidence), "--min-free-gb", "0", "--mount", str(self.tmp)]
+        with self.assertRaises(SystemExit):
+            self.mod.main(argv)  # tmp is not a mount point
+
+
+if __name__ == "__main__":
+    unittest.main()
