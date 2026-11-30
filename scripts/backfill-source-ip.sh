@@ -34,7 +34,7 @@
 #   ES_URL               default http://localhost:9200
 #   ES_EXEC              optional command prefix that runs curl somewhere with
 #                        access to Elasticsearch, e.g.
-#                        ES_EXEC="docker exec -i hp-elasticsearch"
+#                        ES_EXEC="docker exec -i <swarm task of elasticsearch_es>"  (#3906; see scripts/lib/task-container.sh)
 #   HONEYPOT_SELF_IPS    comma-separated addresses of this deployment (same
 #                        variable the backend uses); counted as fleet. Use the
 #                        same value as the pipeline's ES_HOME_NET.

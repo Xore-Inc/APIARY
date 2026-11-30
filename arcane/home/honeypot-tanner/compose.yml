@@ -298,77 +298,9 @@ services:
         limits:
           cpus: "4.0"
           memory: 2G
-  snare:
-    <<: *runtime-defaults
-    build:
-      context: ./snare
-      args:
-        PAGE_URL: portal.meridian.example
-        TANNER: tanner
-        PORT: "8080"
-    container_name: hp-snare
-    # SNARE drops privileges at startup (setgid/setuid), which is why the
-    # otherwise-empty set the other tanner services use makes it exit with
-    # PermissionError: [Errno 1] Operation not permitted before it binds.
-    # SETUID+SETGID is the measured minimum.
-    #
-    # #3160: the earlier note here ("CHOWN and DAC_OVERRIDE were tested on
-    # top and changed nothing") was wrong -- that measurement predates
-    # snare.pid existing on disk. Root without CAP_DAC_OVERRIDE cannot
-    # truncate-open an *existing* file it does not own; the dir's own mode
-    # (0757) only gates create/unlink, not truncating a file someone else
-    # owns -- confirmed live by reproducing the EACCES with capsh under
-    # this exact cap set. The owning uid flips each stack start: snare's
-    # own prior run leaves these files root:root, then honeypot-init's
-    # `chown -R 65534:65534 .../logs/snare` (see honeypot-init compose)
-    # re-owns them to nobody before snare's next start -- either way the
-    # file is 0644 (other=read only) and snare starts as root, so it hits
-    # the same EACCES regardless of which non-root uid currently owns the
-    # file. Same trap hits snare.err and snare.log (opened next, same
-    # pre-drop root context) -- confirmed by clearing each in turn and
-    # watching the next one fail. Adding DAC_OVERRIDE would fix it too but
-    # widens what a network-exposed honeypot can do as root; instead the
-    # entrypoint below removes its own state files before each start, so
-    # SNARE always creates them fresh.
-    cap_drop:
-      - ALL
-    cap_add:
-      - SETUID
-      - SETGID
-    security_opt:
-      - no-new-privileges:true
-    restart: unless-stopped
-    # #124: snare_clone used to be a same-project one-shot job this depended
-    # on via condition: service_completed_successfully. It moved to
-    # honeypot-init (that condition cannot cross a Compose project boundary
-    # -- same reason the init-wait-* services exist), so this waits on its
-    # completion marker directly instead, same mechanism as init-wait-log.
-    # #128: same treatment for the init-wait-log dependency -- both markers
-    # gate startup now.
-    entrypoint:
-      - /bin/sh
-      - -c
-      - >
-        until [ -f /markers/snare-clone.done ] && [ -f /markers/log-init.done ]; do sleep 3; done;
-        rm -f /opt/snare/snare.pid /opt/snare/snare.err /opt/snare/snare.log;
-        exec /usr/local/bin/snare-entry.sh
-    ports:
-      - ${HP_BIND:-10.8.0.2}:19082:8080
-    volumes:
-      - /opt/stacks/apiary/logs/snare:/opt/snare
-      - snare-pages:/opt/snare/pages
-      - /opt/stacks/apiary/state/init-markers:/markers:ro
-    depends_on:
-      tanner:
-        condition: service_started
-    read_only: true
-    networks:
-      - tanner_local
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 1G
+  # #3878 / #3593: the snare service was removed from this project. It runs
+  # as the swarm stack sensor-snare (swarm/stacks/sensor-snare); the Compose
+  # hp-snare rollback copy is gone, so a sync cannot start it beside the stack.
 
 networks:
   # Wholly private to this stack -- confirmed by grep across every compose

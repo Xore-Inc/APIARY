@@ -18,6 +18,9 @@ services:
     <<: *runtime-defaults
     build: ./sonicwall-sma-honeypot
     container_name: hp-sonicwall-sma-honeypot
+    # #3956: Compose rollback copy of the swarm stack sensor-*; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=:8443
