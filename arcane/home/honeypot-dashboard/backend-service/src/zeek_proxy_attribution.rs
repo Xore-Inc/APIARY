@@ -1168,15 +1168,7 @@ mod tests {
 
 }
 
-#[cfg(test)]
-mod page_size_tests {
-    use super::*;
-
-    #[test]
-    fn a_dial_page_never_exceeds_elasticsearchs_result_window() {
-        // index.max_result_window defaults to 10,000; a larger `size` fails
-        // every shard and the 200 that comes back is partial and empty.
-        assert!(DIAL_PAGE <= 10_000);
-        assert!(DIAL_PAGE >= BATCH, "a page must at least hold one dial per flow of a batch");
-    }
-}
+// index.max_result_window defaults to 10,000; a larger `size` fails every shard
+// and the 200 that comes back is partial and empty. Checked at compile time.
+const _: () = assert!(DIAL_PAGE <= 10_000);
+const _: () = assert!(DIAL_PAGE >= BATCH, "a page must at least hold one dial per flow of a batch");
