@@ -19,7 +19,12 @@ set -euo pipefail
 
 env_file=${GITHUB_ANALYSIS_ENV_FILE:-/etc/honeypot-github.env}
 # shellcheck disable=SC1090
-[[ -f $env_file ]] && source "$env_file"
+if [[ -f $env_file ]]; then
+  # set -a: the token and settings must reach the publish and collect children (#4141).
+  set -a
+  source "$env_file"
+  set +a
+fi
 
 GITHUB_PUBLISH_ENABLED=${GITHUB_PUBLISH_ENABLED:-0}
 GITHUB_ANALYSIS_REQUEST_DIR=${GITHUB_ANALYSIS_REQUEST_DIR:-/var/lib/honeypot-github/requests/pending}
@@ -45,6 +50,8 @@ results="$GITHUB_ANALYSIS_RESULTS_DIR"
 owner_args=()
 [[ $EUID -eq 0 ]] && owner_args=(-o root -g root)
 install -d -m 0700 "${owner_args[@]}" "$pending" "$rejected" "$results" "$GITHUB_ANALYSIS_PENDING_DIR"
+# #4141: 0700 tmpfs scratch for the decrypted denylist copy. Plaintext never leaves it.
+GH_ANALYSIS_WORK=${GH_ANALYSIS_WORK_ROOT:-/run/honeypot-github-work}
 export GITHUB_ANALYSIS_PENDING_DIR
 # apiary-backend's backend-service-mounted (image USER nobody, uid 65534)
 # is what CREATES the *.request files here -- install -d resets the base
@@ -142,9 +149,14 @@ while true; do
 
     sample=$("$script_dir/resolve-sample.sh" "$sha" 2>/dev/null || true)
     if [[ -z $sample || ! -f $sample ]]; then
-      mv -f "$request" "$rejected/$name"
-      printf 'no captured sample resolves to %s at %s\n' "$sha" "$requested_at" >"$rejected/$name.error"
-      continue
+      # #4141: the encrypted store is the primary copy. A store-only sample has no
+      # path on this disk; it is decrypted for the denylist gate only, further down.
+      if ! python3 -I "$script_dir/publish-archive.py" --check "$sha" >/dev/null 2>&1; then
+        mv -f "$request" "$rejected/$name"
+        printf 'no captured sample or stored copy resolves to %s at %s\n' "$sha" "$requested_at" >"$rejected/$name.error"
+        continue
+      fi
+      sample=""
     fi
 
     # Everything from here on is keyed by the sample's real content SHA-256,
@@ -153,7 +165,9 @@ while true; do
     # iocs/hashes.csv are SHA-256, and mixing the two hash spaces in result
     # records would make later lookups ambiguous. Same migration
     # sandbox/submit-capture.sh already does for the same reason.
-    sha=$(sha256sum "$sample" | cut -d' ' -f1)
+    if [[ -n $sample ]]; then
+      sha=$(sha256sum "$sample" | cut -d' ' -f1)
+    fi
 
     # A dry-run result isn't terminal: once GITHUB_PUBLISH_ENABLED flips to 1,
     # a request for a hash that was only ever seen while disabled must still
@@ -175,8 +189,23 @@ while true; do
       continue
     fi
 
-    if ! reason=$("$script_dir/check-denylist.sh" "$sample" "$sha" \
-        "$GITHUB_ANALYSIS_DENYLIST_STRINGS" "$GITHUB_ANALYSIS_DENYLIST_SOURCE_CIDRS" 2>&1); then
+    denylist_dir=""
+    if [[ -z $sample ]]; then
+      install -d -m 0700 "$GH_ANALYSIS_WORK"
+      denylist_dir=$(mktemp -d "$GH_ANALYSIS_WORK/denylist.XXXXXX")
+      if ! sample=$(python3 -I "$script_dir/publish-archive.py" --decrypt-to "$denylist_dir" "$sha" 2>/dev/null); then
+        rm -rf "$denylist_dir"
+        mv -f "$request" "$rejected/$name"
+        printf 'store copy of %s did not decrypt to its SHA-256 at %s\n' "$sha" "$requested_at" >"$rejected/$name.error"
+        continue
+      fi
+    fi
+    reason_rc=0
+    reason=$("$script_dir/check-denylist.sh" "$sample" "$sha" \
+        "$GITHUB_ANALYSIS_DENYLIST_STRINGS" "$GITHUB_ANALYSIS_DENYLIST_SOURCE_CIDRS" 2>&1) || reason_rc=$?
+    # The decrypted copy exists only for this check (#4141): remove it on every path.
+    [[ -z $denylist_dir ]] || rm -rf "$denylist_dir"
+    if (( reason_rc != 0 )); then
       write_result "$sha" "denylist_blocked" "\"reason\":$(jq -Rn --arg r "$reason" '$r')"
       rm -f "$request"
       logger -t honeypot-github "denylist blocked $sha: $reason"
