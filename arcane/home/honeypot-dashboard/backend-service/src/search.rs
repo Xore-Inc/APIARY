@@ -70,15 +70,38 @@ struct GroupSpec {
     url: fn(&str) -> String,
 }
 
+/// One document per value, the newest, so a value that matches exactly one
+/// event can lead to that event (#palette).
+fn sample_doc() -> Value {
+    json!({"top_hits": {"size": 1, "_source": false}})
+}
+
+/// The groups whose values are event attributes: a hit there is an explorer
+/// filter, and a hit matching one event is that event's own page.
+fn is_event_pivot(agg: &str) -> bool {
+    matches!(agg, "users" | "commands" | "fingerprints" | "personas")
+}
+
+/// Where a value's palette hit leads: its own event page when exactly one
+/// document matches it, otherwise the explorer filtered to the value.
+fn event_or(list_url: String, bucket: &Value) -> String {
+    if bucket["doc_count"].as_u64() == Some(1) {
+        if let Some(id) = bucket["sample"]["hits"]["hits"][0]["_id"].as_str().filter(|id| !id.is_empty()) {
+            return format!("/events/{}", crate::services_control::urlencode(id));
+        }
+    }
+    list_url
+}
+
 const GROUPS: &[GroupSpec] = &[
     GroupSpec { title: "Sessions", agg: "sessions", field: "honeypot.session", url: |v| format!("/sessions/{v}") },
     // Per-hit pivots target the events explorer's pivot filters
     // (events.rs, #1653) — a search hit lands on the exact filtered
     // scope, not a generic list page (the Go tier's own hit-URL shape).
     GroupSpec { title: "Payloads", agg: "payloads", field: "honeypot.shasum", url: |v| format!("/payload-analysis/{v}") },
-    GroupSpec { title: "Commands", agg: "commands", field: "honeypot.canonical_command", url: |v| format!("/events?cmd={}", crate::services_control::urlencode(v)) },
+    GroupSpec { title: "Commands", agg: "commands", field: "honeypot.canonical_command", url: |v| format!("/events?command={}", crate::services_control::urlencode(v)) },
     // "HTTP paths" (url.path, wildcard) is queried separately below.
-    GroupSpec { title: "Credentials (usernames)", agg: "users", field: "honeypot.username", url: |_| "/events?kind=login".to_string() },
+    GroupSpec { title: "Credentials (usernames)", agg: "users", field: "honeypot.username", url: |v| format!("/events?kind=login&username={}", crate::services_control::urlencode(v)) },
     GroupSpec { title: "Fingerprints", agg: "fingerprints", field: "honeypot.canonical_fingerprint", url: |v| format!("/events?fingerprint={}", crate::services_control::urlencode(v)) },
     GroupSpec { title: "Personas", agg: "personas", field: "honeypot.persona_id", url: |v| format!("/events?persona={}", crate::services_control::urlencode(v)) },
 ];
@@ -116,7 +139,7 @@ pub async fn search(
             // supported on flattened leaves).
             json!({
                 "filter": {"prefix": {spec.field: needle.clone()}},
-                "aggs": {"values": {"terms": {"field": spec.field, "size": GROUP_LIMIT}}}
+                "aggs": {"values": {"terms": {"field": spec.field, "size": GROUP_LIMIT}, "aggs": {"sample": sample_doc()}}}
             }),
         );
     }
@@ -125,7 +148,7 @@ pub async fn search(
         "signatures".to_string(),
         json!({
             "filter": {"wildcard": {"suricata.eve.alert.signature.keyword": {"value": format!("*{needle}*"), "case_insensitive": true}}},
-            "aggs": {"values": {"terms": {"field": "suricata.eve.alert.signature.keyword", "size": GROUP_LIMIT}}}
+            "aggs": {"values": {"terms": {"field": "suricata.eve.alert.signature.keyword", "size": GROUP_LIMIT}, "aggs": {"sample": sample_doc()}}}
         }),
     );
     // HTTP paths: wildcard mapping (workstream F), real substring wildcard
@@ -135,7 +158,7 @@ pub async fn search(
         "paths".to_string(),
         json!({
             "filter": {"wildcard": {"url.path": {"value": format!("*{needle}*"), "case_insensitive": true}}},
-            "aggs": {"values": {"terms": {"field": "url.path", "size": GROUP_LIMIT}}}
+            "aggs": {"values": {"terms": {"field": "url.path", "size": GROUP_LIMIT}, "aggs": {"sample": sample_doc()}}}
         }),
     );
     // Exact IP (or CIDR) → source group with count.
@@ -189,7 +212,8 @@ pub async fn search(
             .flatten()
             .filter_map(|bucket| {
                 let label = bucket["key"].as_str()?.to_string();
-                Some(Hit { url: (spec.url)(&label), count: bucket["doc_count"].as_u64().unwrap_or(0), label })
+                let url = if is_event_pivot(spec.agg) { event_or((spec.url)(&label), bucket) } else { (spec.url)(&label) };
+                Some(Hit { url, count: bucket["doc_count"].as_u64().unwrap_or(0), label })
             })
             .collect();
         if !hits.is_empty() {
@@ -205,7 +229,8 @@ pub async fn search(
         .flatten()
         .filter_map(|bucket| {
             let label = bucket["key"].as_str()?.to_string();
-            Some(Hit { url: "/events".to_string(), count: bucket["doc_count"].as_u64().unwrap_or(0), label })
+            let url = event_or(format!("/events?signature={}", crate::services_control::urlencode(&label)), bucket);
+            Some(Hit { url, count: bucket["doc_count"].as_u64().unwrap_or(0), label })
         })
         .collect();
     if !signature_hits.is_empty() {
@@ -220,7 +245,8 @@ pub async fn search(
         .flatten()
         .filter_map(|bucket| {
             let label = bucket["key"].as_str()?.to_string();
-            Some(Hit { url: "/sensors".to_string(), count: bucket["doc_count"].as_u64().unwrap_or(0), label })
+            let url = event_or(format!("/events?path={}", crate::services_control::urlencode(&label)), bucket);
+            Some(Hit { url, count: bucket["doc_count"].as_u64().unwrap_or(0), label })
         })
         .collect();
     if !path_hits.is_empty() {
@@ -243,3 +269,48 @@ pub async fn search(
 
     Ok(Json(SearchResult { query: needle, redirect, groups, total }))
 }
+
+#[cfg(test)]
+mod palette_link_tests {
+    use super::*;
+
+    fn bucket(count: u64, id: Option<&str>) -> Value {
+        let sample = match id {
+            Some(id) => json!({"hits": {"hits": [{"_id": id}]}}),
+            None => json!({"hits": {"hits": []}}),
+        };
+        json!({"key": "luca", "doc_count": count, "sample": sample})
+    }
+
+    #[test]
+    fn a_value_matching_one_event_leads_to_that_event() {
+        assert_eq!(event_or("/events?kind=login&username=luca".into(), &bucket(1, Some("evt-42"))), "/events/evt-42");
+    }
+
+    #[test]
+    fn a_value_matching_several_events_leads_to_the_filtered_explorer() {
+        assert_eq!(event_or("/events?kind=login&username=luca".into(), &bucket(3, Some("evt-42"))), "/events?kind=login&username=luca");
+    }
+
+    #[test]
+    fn a_single_match_without_an_id_keeps_the_filter() {
+        assert_eq!(event_or("/events?path=%2Fx".into(), &bucket(1, None)), "/events?path=%2Fx");
+    }
+
+    #[test]
+    fn only_attribute_groups_are_event_pivots() {
+        for agg in ["users", "commands", "fingerprints", "personas"] {
+            assert!(is_event_pivot(agg), "{agg}");
+        }
+        for agg in ["sessions", "payloads", "ips", "signatures", "paths"] {
+            assert!(!is_event_pivot(agg), "{agg}");
+        }
+    }
+
+    #[test]
+    fn a_credential_hit_is_the_login_filter_for_that_username() {
+        let spec = GROUPS.iter().find(|g| g.agg == "users").expect("credentials group");
+        assert_eq!((spec.url)("luca"), "/events?kind=login&username=luca");
+    }
+}
+
