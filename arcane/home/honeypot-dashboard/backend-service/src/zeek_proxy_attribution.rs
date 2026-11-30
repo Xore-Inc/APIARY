@@ -412,6 +412,15 @@ pub const RECOVERED_BY: &str = "portbridge-join";
 /// shipping lag of portbridge's own log.
 const DIAL_SHIP_MARGIN_SECONDS: i64 = 600;
 
+/// Portbridge records fetched per lookup. Elasticsearch refuses a page larger
+/// than `index.max_result_window` (10,000) with a per-shard failure that comes
+/// back as a *partial* 200: BATCH * 8 became 16,000 when BATCH was raised, every
+/// portbridge shard failed, no dial was returned and nothing resolved (only a
+/// "partial results" warning said so). Keep this at or under the window.
+const DIAL_PAGE: usize = 10_000;
+const _: () = assert!(DIAL_PAGE <= 10_000);
+const _: () = assert!(DIAL_PAGE >= BATCH, "a page must at least hold one dial per flow of a batch");
+
 /// Updates per `_bulk` request.
 const WRITE_CHUNK: usize = 500;
 
@@ -564,8 +573,8 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
 
     // Only dials that can explain a flow of this batch are fetched. This bound
     // is the point of the #3573 fix: the same ephemeral port is dialled many
-    // times over portbridge's whole history, so without it the first
-    // BATCH * 8 hits ES returned were arbitrary old dials of the same key, the
+    // times over portbridge's whole history, so without it the first page
+    // of hits ES returned was arbitrary old dials of the same key, the
     // right one fell outside the page, and the loop resolved nothing at all
     // (resolved=0 deferred=500, pass after pass, while the cap warning fired).
     let oldest_flow = docs.iter().map(|doc| doc.at).min().unwrap_or(0);
@@ -584,7 +593,7 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
                     // Several dials per key is the normal case, not an anomaly --
                     // that is what makes the time constraint necessary -- so fetch
                     // generously and let dial_for choose.
-                    "size": BATCH * 8,
+                    "size": DIAL_PAGE,
                     "track_total_hits": false,
                     "query": {"bool": {"filter": [
                         {"terms": {"portbridge.community_id_relayed": keys}},
@@ -614,9 +623,9 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
     // false a full page is the only truncation signal ES hands back -- so say
     // so rather than letting those keys resolve thin this pass and converge
     // again only by retry luck.
-    if relayed["hits"]["hits"].as_array().is_some_and(|a| a.len() >= BATCH * 8) {
+    if relayed["hits"]["hits"].as_array().is_some_and(|a| a.len() >= DIAL_PAGE) {
         tracing::warn!(
-            cap = BATCH * 8,
+            cap = DIAL_PAGE,
             "zeek-proxy-attribution: relayed-dial candidate fetch filled its size cap this pass, some keys may resolve on a later pass"
         );
     }
@@ -631,7 +640,7 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
             .search_index(
                 &["portbridge-v2-*"],
                 json!({
-                    "size": BATCH * 8,
+                    "size": DIAL_PAGE,
                     "track_total_hits": false,
                     "query": {"bool": {"filter": [
                         {"terms": {"portbridge.via_port": via_ports}},
@@ -660,9 +669,9 @@ async fn resolve_once(state: &AppState) -> anyhow::Result<()> {
         (HashMap::new(), 0)
     } else {
         // #2179: same full-page disclosure as the relayed side above.
-        if via_hits["hits"]["hits"].as_array().is_some_and(|a| a.len() >= BATCH * 8) {
+        if via_hits["hits"]["hits"].as_array().is_some_and(|a| a.len() >= DIAL_PAGE) {
             tracing::warn!(
-                cap = BATCH * 8,
+                cap = DIAL_PAGE,
                 "zeek-proxy-attribution: via-port dial candidate fetch filled its size cap this pass, some keys may resolve on a later pass"
             );
         }
