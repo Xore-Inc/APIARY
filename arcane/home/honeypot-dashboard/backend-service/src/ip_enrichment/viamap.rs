@@ -12,12 +12,12 @@
 //! historical backfill can never disagree about what counts as a match.
 
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 use super::tail::read_new_lines;
@@ -450,21 +450,40 @@ pub fn settled(m: &ViaMap, at: i64) -> bool {
 /// was dropped. Every tunnel line then timed out unattributed while the
 /// worker reported nothing but "timed_out" counts. The stats line now prints
 /// this flag, and the transition is logged at error level.
-static PORTBRIDGE_READABLE: AtomicBool = AtomicBool::new(true);
+///
+/// Keyed by the log's path: each builder reports on the file it reads, so a
+/// builder reading some other directory (a test's, or a second worker's) never
+/// changes what this one reports. A path not yet read counts as readable.
+static PORTBRIDGE_READABLE: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
 
+fn readability_states() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, bool>> {
+    // A panicked reader cannot leave a bool inconsistent, so a poisoned lock is still read.
+    PORTBRIDGE_READABLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Whether every portbridge log read so far is readable (the stats line's flag).
 pub fn portbridge_readable() -> bool {
-    PORTBRIDGE_READABLE.load(Ordering::Relaxed)
+    readability_states().values().all(|readable| *readable)
+}
+
+/// Whether the portbridge log at `path` was last read successfully; None if it has not been read.
+#[cfg(test)]
+pub fn portbridge_log_readable(path: &Path) -> Option<bool> {
+    readability_states().get(path).copied()
 }
 
 fn note_readability(path: &Path, result: Result<(), &std::io::Error>) {
+    let was_readable = readability_states().get(path).copied().unwrap_or(true);
     match result {
         Ok(()) => {
-            if !PORTBRIDGE_READABLE.swap(true, Ordering::Relaxed) {
+            readability_states().insert(path.to_path_buf(), true);
+            if !was_readable {
                 tracing::info!(path = %path.display(), "ip-enrichment: portbridge log readable again; tunnel joins resume");
             }
         }
         Err(error) => {
-            if PORTBRIDGE_READABLE.swap(false, Ordering::Relaxed) {
+            readability_states().insert(path.to_path_buf(), false);
+            if was_readable {
                 tracing::error!(
                     path = %path.display(),
                     %error,
@@ -916,15 +935,16 @@ mod tests {
         // EACCES did live, without depending on who runs the test.
         std::fs::create_dir_all(dir.join("portbridge.json")).unwrap();
 
+        let live = dir.join("portbridge.json");
         let mut builder = ViaMapBuilder::new(dir.clone());
-        assert!(!portbridge_readable(), "an unreadable live log is reported, not swallowed");
+        assert_eq!(portbridge_log_readable(&live), Some(false), "an unreadable live log is reported, not swallowed");
         let m = builder.refresh();
         assert_eq!(m[&4000][0].ip, "203.0.113.20", "the rotated segment is read under its real name");
 
         std::fs::remove_dir_all(dir.join("portbridge.json")).unwrap();
         std::fs::write(dir.join("portbridge.json"), b"").unwrap();
         builder.refresh();
-        assert!(portbridge_readable(), "and the recovery is noticed");
+        assert_eq!(portbridge_log_readable(&live), Some(true), "and the recovery is noticed");
         std::fs::remove_dir_all(&dir).ok();
     }
 
