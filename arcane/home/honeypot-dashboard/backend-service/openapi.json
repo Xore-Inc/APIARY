@@ -8179,9 +8179,27 @@
             }
           },
           {
-            "description": "`sources` adds the payload-inventory source buckets; anything else is ignored.",
+            "description": "Comma list of counts over the window: `sources` (the source buckets), `kinds` (kind_buckets: key = KindCode, label, count), `platforms` (platform_buckets: key, count). Anything else is ignored.",
             "in": "query",
             "name": "aggs",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma list of KindCode values to keep (for example `pe-dll,elf-exe`). Multi-select, combined with the other filters and the window (#430).",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma list of Platform values to keep (for example `Windows,Linux`). Multi-select, combined with the other filters and the window (#430).",
+            "in": "query",
+            "name": "platform",
             "required": false,
             "schema": {
               "type": "string"
