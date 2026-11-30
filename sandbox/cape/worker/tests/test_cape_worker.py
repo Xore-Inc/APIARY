@@ -83,6 +83,58 @@ def test_write_status_is_atomic():
         check((res / "status.json").exists(), "status.json was written")
 
 
+def test_drain_and_write_result_keep_the_backend_grant():
+    """#4049: chmod 0700 recomputes the ACL mask and silently removes the
+    dashboard backend's grant, so every chmod is followed by a setfacl."""
+    with tempfile.TemporaryDirectory() as td:
+        req, res = Path(td) / "req", Path(td) / "res"
+        worker = load_worker(req, res)
+        calls = []
+
+        class Done:
+            returncode = 0
+
+        worker.subprocess.run = lambda cmd, **kw: calls.append(cmd) or Done()
+        worker.drain()
+        targets = {c[-1]: c[2] for c in calls if c[0] == "setfacl"}
+        check(targets.get(str(req), "").startswith("u:65534:rwx,mask::rwx"),
+              f"requests spool: backend rwx re-granted after chmod: {targets}")
+        check(targets.get(str(res), "").startswith("u:65534:rx,mask::rx"),
+              f"results spool: backend rx re-granted after chmod: {targets}")
+        calls.clear()
+        worker.write_result("a" * 64, {"exit_status": "ok"})
+        check(any(c[0] == "setfacl" and c[-1].endswith("_cape.json") and "u:65534:r," in c[2] for c in calls),
+              f"result file: backend read re-granted after chmod 0600: {calls}")
+
+
+def test_result_score_is_cape_malscore():
+    """#4049: CAPE reports the score as top-level `malscore`; `info` has none,
+    so every result carried score null before."""
+    with tempfile.TemporaryDirectory() as td:
+        worker = load_worker(Path(td) / "req", Path(td) / "res")
+        worker.acquire_kvm_lock = lambda: None
+        worker.fresh_inetsim = lambda: None
+
+        class Client:
+            def __init__(self, report):
+                self._report = report
+            def submit(self, sample):
+                return 7
+            def wait(self, task_id):
+                return "reported"
+            def report(self, task_id):
+                return self._report
+
+        sha = "b" * 64
+        got = worker.analyse_one(Client({"malscore": 9.0, "info": {}, "signatures": [{"name": "x"}], "target": {"category": "file"}}), sha, Path("/x"), "t")
+        check(got["score"] == 9.0, f"score is malscore: {got['score']}")
+        check(got["signatures"][0]["name"] == "x", "signatures carried")
+        got = worker.analyse_one(Client({"info": {"score": 4.0}}), sha, Path("/x"), "t")
+        check(got["score"] == 4.0, f"falls back to info.score: {got['score']}")
+        got = worker.analyse_one(Client({}), sha, Path("/x"), "t")
+        check(got["score"] is None, f"no score stays null: {got['score']}")
+
+
 def test_drain_empty_queue_still_writes_status():
     """An empty spool must not skip status.json -- otherwise a quiet
     honeypot (zero submissions) is indistinguishable from a dead worker,
@@ -307,6 +359,8 @@ def main():
     test_missing_gate_is_a_problem_not_a_pass()
     test_write_status_counts_match_ghidra_worker_shape()
     test_write_status_is_atomic()
+    test_drain_and_write_result_keep_the_backend_grant()
+    test_result_score_is_cape_malscore()
     test_drain_empty_queue_still_writes_status()
     test_drain_sweeps_stale_running_claims()
     test_unexpected_exception_records_failure_and_continues()
