@@ -4089,9 +4089,27 @@
             }
           },
           {
-            "description": "Go-style relative window (24h, 7d).",
+            "description": "Go-style relative window (24h, 7d), or `all` for every event on record.",
             "in": "query",
             "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Absolute window start, RFC 3339. Replaces since.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Absolute window end, RFC 3339. Replaces since.",
+            "in": "query",
+            "name": "to",
             "required": false,
             "schema": {
               "type": "string"
