@@ -18,9 +18,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::payload_kind::classify_payload;
+use crate::payload_kind::{classify_payload, elf_truncated};
 use crate::payload_paths::{is_valid_hash, payload_dirs};
 use crate::AppState;
+use sha2::{Digest, Sha256};
+use std::sync::{Mutex, OnceLock};
 
 const INVENTORY_INDEX: &str = "dashboard-payload-inventory-v1";
 const BYTES_INDEX: &str = "dashboard-payload-bytes-v1";
@@ -70,6 +72,10 @@ struct CapturedFile {
     preview: String,
     #[serde(rename = "PreviewTruncated")]
     preview_truncated: bool,
+    /// #4043: an ELF whose segments or section table run past EOF. Its
+    /// Dynamic flag is forced off, so no sandbox route is offered for it.
+    #[serde(rename = "Truncated")]
+    truncated: bool,
 }
 
 /// dionaea/cowrie/script → a fixed label; otherwise the directory's own
@@ -210,6 +216,56 @@ fn sha_aliases(listed: &[(String, Vec<PathBuf>)]) -> (HashMap<String, String>, H
     (md5_by_sha, alias_paths)
 }
 
+/// A capture whose name is not its hash (cowrie's `tmp*` temp files that were
+/// never renamed, Zeek's extracted files) is indexed by the SHA-256 of its
+/// bytes, unless it is text. Text (html, json, logs) is not a payload. The
+/// verdict is cached per (path, size, mtime), so the five-minute scan does not
+/// rehash the store on every cycle.
+fn unnamed_capture_key(path: &Path) -> Option<String> {
+    use std::io::Read;
+    type Key = (PathBuf, u64, u128);
+    static CACHE: OnceLock<Mutex<HashMap<Key, Option<String>>>> = OnceLock::new();
+    let meta = path.metadata().ok()?;
+    if !meta.is_file() || meta.len() == 0 {
+        return None;
+    }
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let key: Key = (path.to_path_buf(), meta.len(), mtime);
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(verdict) = cache.lock().ok()?.get(&key) {
+        return verdict.clone();
+    }
+    let verdict = (|| -> Option<String> {
+        let mut file = std::fs::File::open(path).ok()?;
+        let mut head = vec![0u8; HEAD_BYTES];
+        let n = file.read(&mut head).ok()?;
+        head.truncate(n);
+        if classify_payload(&head).category == "text" {
+            return None;
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(&head);
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = file.read(&mut buf).ok()?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    })();
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, verdict.clone());
+    }
+    verdict
+}
+
 fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u64)>) {
     let mut files: HashMap<String, CapturedFile> = HashMap::new();
     let mut paths: HashMap<String, (PathBuf, u64)> = HashMap::new();
@@ -228,10 +284,17 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
     for (source, entries) in &listed {
         for path in entries {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-            if !is_valid_hash(name) || alias_paths.contains(path) {
+            if alias_paths.contains(path) {
                 continue;
             }
-            let hash = name.to_lowercase();
+            let hash = if is_valid_hash(name) {
+                name.to_lowercase()
+            } else {
+                match unnamed_capture_key(path) {
+                    Some(key) => key,
+                    None => continue,
+                }
+            };
             let sha256 = if hash.len() == 64 { hash.clone() } else { String::new() };
             let md5 = md5_by_sha
                 .get(&hash)
@@ -257,6 +320,7 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
             let (mut kind, mut kind_code, mut platform, mut analysis_path, mut dynamic) =
                 ("".to_string(), "".to_string(), "".to_string(), "".to_string(), false);
             let mut preview = String::new();
+            let mut truncated = false;
 
             // #2118: classify each file fault-isolated. A panic in any
             // heuristic used to unwind out of scan_dirs entirely — aborting
@@ -280,16 +344,19 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
                     classification.analysis_path,
                     classification.dynamic,
                     preview,
+                    elf_truncated(&head, size),
                 ))
             }));
             match classified {
-                Ok(Ok((read_mime, read_kind, read_code, read_platform, read_analysis, read_dynamic, dumped))) => {
+                Ok(Ok((read_mime, read_kind, read_code, read_platform, read_analysis, read_dynamic, dumped, read_truncated))) => {
+                    truncated = read_truncated;
                     mime = read_mime;
                     kind = read_kind;
                     kind_code = read_code;
                     platform = read_platform;
                     analysis_path = read_analysis;
-                    dynamic = read_dynamic;
+                    // #4043: a truncated ELF is never offered for detonation.
+                    dynamic = read_dynamic && !read_truncated;
                     preview = dumped;
                 }
                 // Vanished or unreadable mid-walk — benign silent skip of
@@ -330,6 +397,7 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
                     copies: 1,
                     preview,
                     preview_truncated: size > PREVIEW_CAP as u64,
+                    truncated,
                 },
             );
             paths.insert(hash, (path.clone(), size));
@@ -618,3 +686,62 @@ mod alias_tests {
     }
 }
 
+
+#[cfg(test)]
+mod unnamed_capture_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pi-unnamed-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn hex_sha(bytes: &[u8]) -> String {
+        Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn unnamed_binary_is_keyed_by_its_content_sha256() {
+        let dir = scratch("binary");
+        let mut data = b"\x7fELF".to_vec();
+        data.extend((0..4096u32).map(|i| (i.wrapping_mul(31) % 251) as u8));
+        std::fs::write(dir.join("tmp11bq7r7w"), &data).unwrap();
+        assert_eq!(unnamed_capture_key(&dir.join("tmp11bq7r7w")), Some(hex_sha(&data)));
+    }
+
+    #[test]
+    fn bytes_past_the_head_are_part_of_the_key() {
+        let dir = scratch("large");
+        let data: Vec<u8> = (0..(3u32 << 20)).map(|i| (i.wrapping_mul(131) % 253) as u8).collect();
+        std::fs::write(dir.join("F0v2ke4eARpPLsRaG5.bin"), &data).unwrap();
+        assert_eq!(unnamed_capture_key(&dir.join("F0v2ke4eARpPLsRaG5.bin")), Some(hex_sha(&data)));
+    }
+
+    #[test]
+    fn unnamed_text_is_not_a_payload() {
+        let dir = scratch("text");
+        std::fs::write(dir.join("page123"), b"hello world, this is a plain log line\n").unwrap();
+        assert_eq!(unnamed_capture_key(&dir.join("page123")), None);
+    }
+
+    #[test]
+    fn empty_unnamed_file_is_skipped() {
+        let dir = scratch("empty");
+        std::fs::write(dir.join("tmp0d67lj5t"), b"").unwrap();
+        assert_eq!(unnamed_capture_key(&dir.join("tmp0d67lj5t")), None);
+    }
+
+    #[test]
+    fn verdict_is_stable_across_scans() {
+        let dir = scratch("cache");
+        let data = b"\x7fELF-second-scan".repeat(64);
+        let path = dir.join("tmpstable");
+        std::fs::write(&path, &data).unwrap();
+        let first = unnamed_capture_key(&path);
+        let second = unnamed_capture_key(&path);
+        assert_eq!(first, Some(hex_sha(&data)));
+        assert_eq!(first, second);
+    }
+}

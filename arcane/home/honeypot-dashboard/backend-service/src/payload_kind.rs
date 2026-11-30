@@ -463,6 +463,107 @@ pub fn classify_payload(data: &[u8]) -> PayloadClassification {
     )
 }
 
+/// #4043: an ELF whose last PT_LOAD segment, or whose section-header table,
+/// runs past the end of the file is a truncated capture. The loader maps the
+/// segment anyway, so the sample dies at once in the guest (SIGBUS) and its
+/// report reads like an inactive sample. `head` is the start of the file and
+/// `total_size` its full length. Anything that is not an ELF, or whose header
+/// tables are not inside `head`, is not judged (false).
+pub fn elf_truncated(head: &[u8], total_size: u64) -> bool {
+    if head.len() < 64 || &head[..4] != b"\x7fELF" {
+        return false;
+    }
+    let little = match head[5] {
+        1 => true,
+        2 => false,
+        _ => return false,
+    };
+    let is64 = match head[4] {
+        1 => false,
+        2 => true,
+        _ => return false,
+    };
+    let read = |off: usize, n: usize| -> Option<u64> {
+        let bytes = head.get(off..off.checked_add(n)?)?;
+        Some(if little {
+            bytes.iter().rev().fold(0u64, |acc, b| (acc << 8) | *b as u64)
+        } else {
+            bytes.iter().fold(0u64, |acc, b| (acc << 8) | *b as u64)
+        })
+    };
+    let (phoff, shoff, phentsize, phnum, shentsize, shnum) = if is64 {
+        (read(0x20, 8), read(0x28, 8), read(0x36, 2), read(0x38, 2), read(0x3a, 2), read(0x3c, 2))
+    } else {
+        (read(0x1c, 4), read(0x20, 4), read(0x2a, 2), read(0x2c, 2), read(0x2e, 2), read(0x30, 2))
+    };
+    let (Some(phoff), Some(shoff), Some(phentsize), Some(phnum), Some(shentsize), Some(shnum)) =
+        (phoff, shoff, phentsize, phnum, shentsize, shnum)
+    else {
+        return false;
+    };
+    if shnum > 0 && shentsize > 0 && shoff.saturating_add(shnum.saturating_mul(shentsize)) > total_size {
+        return true;
+    }
+    for i in 0..phnum {
+        let Ok(entry) = usize::try_from(phoff.saturating_add(i.saturating_mul(phentsize))) else {
+            return false;
+        };
+        let Some(p_type) = read(entry, 4) else { return false };
+        let (offset, filesz) = if is64 {
+            (read(entry + 8, 8), read(entry + 32, 8))
+        } else {
+            (read(entry + 4, 4), read(entry + 16, 4))
+        };
+        let (Some(offset), Some(filesz)) = (offset, filesz) else { return false };
+        if p_type == 1 && offset.saturating_add(filesz) > total_size {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod truncation_tests {
+    use super::*;
+
+    /// A minimal little-endian ELF64 with one PT_LOAD and an optional section table.
+    fn elf64(filesz: u64, shoff: u64, shnum: u16) -> Vec<u8> {
+        let mut b = vec![0u8; 120];
+        b[..4].copy_from_slice(b"\x7fELF");
+        b[4] = 2;
+        b[5] = 1;
+        b[0x20..0x28].copy_from_slice(&64u64.to_le_bytes());
+        b[0x28..0x30].copy_from_slice(&shoff.to_le_bytes());
+        b[0x36..0x38].copy_from_slice(&56u16.to_le_bytes());
+        b[0x38..0x3a].copy_from_slice(&1u16.to_le_bytes());
+        b[0x3a..0x3c].copy_from_slice(&64u16.to_le_bytes());
+        b[0x3c..0x3e].copy_from_slice(&shnum.to_le_bytes());
+        b[64..68].copy_from_slice(&1u32.to_le_bytes());
+        b[72..80].copy_from_slice(&0u64.to_le_bytes());
+        b[96..104].copy_from_slice(&filesz.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn pt_load_past_eof_is_truncated() {
+        let head = elf64(200, 0, 0);
+        assert!(elf_truncated(&head, 150));
+        assert!(!elf_truncated(&head, 200));
+    }
+
+    #[test]
+    fn section_table_past_eof_is_truncated() {
+        let head = elf64(10, 1000, 3);
+        assert!(elf_truncated(&head, 500));
+        assert!(!elf_truncated(&head, 1200));
+    }
+
+    #[test]
+    fn non_elf_is_not_judged() {
+        assert!(!elf_truncated(b"MZ\x90\x00 not an elf but long enough to pass the length guard................................................", 10));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
