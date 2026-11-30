@@ -430,7 +430,12 @@ def spool(tmp, name, data=b"MZ\x90\x00fake pe"):
 
 
 def run(env):
-    return subprocess.run([sys.executable, WORKER], env=dict(os.environ, **env),
+    # The GPU queue is off unless a test turns it on, and then only against a stub
+    # (GPU_QUEUE_TRANSPORT=direct, which also keeps the bytes-index fallback off the
+    # real index). The default is on, and on a host with Docker and
+    # the honeynet (a self-hosted CI runner on the analysis host) the worker would
+    # otherwise queue real jobs for these fake samples on the live queue (#4078).
+    return subprocess.run([sys.executable, WORKER], env={**os.environ, "GPU_QUEUE_ENABLED": "false", "GPU_QUEUE_TRANSPORT": "direct", **env},
                           capture_output=True, text=True)
 
 
@@ -779,6 +784,7 @@ def test_triage_gpu_queue_falls_back_when_enqueue_fails(ghidra, model):
         "GPU_QUEUE_ENABLED": "true",
         "GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB": "999999999",
         "GPU_QUEUE_ES_HOST": "http://gpu-queue-test-host.invalid:9200",
+        "GPU_QUEUE_TRANSPORT": "direct",
     })
     check(r.returncode == 0, "exit 0 when the GPU queue itself is unreachable")
     check(d is not None and d["exit_status"] == "ok",
@@ -1508,6 +1514,8 @@ def test_resolve_key():
     w.SAMPLE_STORE_REQUIRED = True
     w._payload_roots = lambda: [dionaea]
     original_queue = w.gpu_queue
+    # Never the real bytes index: a host with Docker and the honeynet would query it.
+    w.gpu_queue = type("EmptyIndex", (), {"_request": staticmethod(lambda *a, **k: {"hits": {"hits": []}})})
 
     print("--- resolve_key (#4078) ---")
     capture = b"MZ dionaea capture stored under its md5 and re-keyed by hardlink"
