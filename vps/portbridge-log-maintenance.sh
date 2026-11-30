@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# Delete rotated portbridge.json.* files once they age past the retention
+# Delete rotated portbridge.json.* (and portbridge-udp.json.*, #3573) files once they age past the retention
 # window. #120: portbridge's own connLogger now rotates itself (close,
 # rename, reopen at the same path -- see vps/portbridge/main.go), the same
 # fix #79 gave Suricata's eve.json via rotate-interval, but nothing prunes
@@ -27,6 +27,6 @@ log_dir="${LOG_DIR:-/logs/portbridge}"
 sleep "$start_delay"
 
 while true; do
-  find "$log_dir" -maxdepth 1 -name 'portbridge.json.*' -mmin "+${retention_min}" -print -delete 2>/dev/null || true
+  find "$log_dir" -maxdepth 1 -name 'portbridge*.json.*' -mmin "+${retention_min}" -print -delete 2>/dev/null || true
   sleep "$interval"
 done

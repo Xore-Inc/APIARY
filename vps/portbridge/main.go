@@ -22,6 +22,18 @@
 // the src_port the honeypot sees — for UDP sessions as well as TCP. UDP has no
 // PROXY-protocol equivalent, so that join is its only route to a real source.
 //
+// A UDP session outlives its first datagram: replies keep it open, so a
+// scanner that probes SIP every few seconds can hold one via_port for hours.
+// The one "connect" line written when the session opens is then too old to
+// explain a sensor event from later in the session. CONN_LOG_UDP names a
+// second file that gets one "refresh" line (same shape, event "refresh") for
+// the first datagram of a flow and again whenever UDP_REFRESH_LOG_SECONDS
+// (default 30, 0 disables) have passed since the session last logged, so the
+// enrichment join always has a line within that interval of any datagram.
+// It is a separate file on purpose: portbridge.json is shipped to
+// Elasticsearch and counted as connections on the dashboard; refresh lines are
+// bookkeeping for the join and are read from disk only.
+//
 // LISTEN_IP (default 0.0.0.0) is the interface to bind. On the VPS raw-tunnel
 // side run with network_mode: host so it can reach the WireGuard peer; set
 // LISTEN_IP=0.0.0.0 to expose publicly. On the home side set LISTEN_IP to the
@@ -204,6 +216,18 @@ func getenvInt64(k string, def int64) int64 {
 // so cannot report which of our addresses a datagram was sent to; PUBLIC_IP
 // fills that gap when configured. Only used to build the Community ID.
 func (c *connLogger) log(r rule, src net.Addr, dst net.Addr, via net.Addr) {
+	c.logEvent("connect", true, r, src, dst, via)
+}
+
+// logRefresh records that a UDP session is still carrying datagrams from src
+// through via. Same record as log, event "refresh", and no p0f lookup: the OS
+// guess belongs to the session's "connect" line, and a lookup per refresh
+// would only add latency to the forwarding path.
+func (c *connLogger) logRefresh(r rule, src net.Addr, dst net.Addr, via net.Addr) {
+	c.logEvent("refresh", false, r, src, dst, via)
+}
+
+func (c *connLogger) logEvent(event string, withOS bool, r rule, src net.Addr, dst net.Addr, via net.Addr) {
 	if c == nil || c.f == nil {
 		return
 	}
@@ -212,7 +236,7 @@ func (c *connLogger) log(r rule, src net.Addr, dst net.Addr, via net.Addr) {
 	rec := map[string]any{
 		"time":     time.Now().UTC().Format(time.RFC3339),
 		"sensor":   "portbridge",
-		"event":    "connect",
+		"event":    event,
 		"proto":    r.proto,
 		"port":     lport,
 		"src_ip":   host,
@@ -224,8 +248,10 @@ func (c *connLogger) log(r rule, src net.Addr, dst net.Addr, via net.Addr) {
 	// -- no port/session correlation needed, just ask it about this IP.
 	// Best-effort: queryP0f never blocks noticeably or errors out to the
 	// caller, so a down/undeployed p0f only ever costs a missing "os" field.
-	if osGuess := queryP0f(c.p0fSock, host); osGuess != "" {
-		rec["os"] = osGuess
+	if withOS {
+		if osGuess := queryP0f(c.p0fSock, host); osGuess != "" {
+			rec["os"] = osGuess
+		}
 	}
 	if via != nil {
 		if _, vp := splitHostPort(via); vp != 0 {
@@ -285,6 +311,7 @@ func main() {
 		os.Exit(1)
 	}
 	cl := newConnLogger(os.Getenv("CONN_LOG"))
+	ul := newConnLogger(os.Getenv("CONN_LOG_UDP"))
 	bh := newBlackhole(os.Getenv("BLACKHOLE_LIST"), os.Getenv("BLACKHOLE_MANUAL_LIST"))
 
 	var wg sync.WaitGroup
@@ -299,7 +326,7 @@ func main() {
 				if r.proxy {
 					fmt.Fprintf(os.Stderr, "portbridge: PROXY protocol not supported for udp rule :%s — ignoring pp flag\n", r.listenPort)
 				}
-				serveUDP(listenIP, r, cl, bh)
+				serveUDP(listenIP, r, cl, ul, bh)
 			default:
 				fmt.Fprintf(os.Stderr, "portbridge: unknown proto %q\n", r.proto)
 			}
@@ -401,6 +428,24 @@ func (l *rateLimitedLog) allow(now time.Time) bool {
 	return false
 }
 
+// defaultUDPRefreshLog is how long a UDP session may go without writing a
+// line while it is still carrying datagrams. Short enough that the join's
+// window around a sensor event stays small (a SIP scanner's events are seconds
+// apart), long enough that a busy session costs two lines a minute, not one
+// per datagram.
+const defaultUDPRefreshLog = 30 * time.Second
+
+// udpRefreshInterval reads UDP_REFRESH_LOG_SECONDS: unset gives the default,
+// 0 turns refresh lines off, anything unparseable keeps the default.
+func udpRefreshInterval() time.Duration {
+	if v := os.Getenv("UDP_REFRESH_LOG_SECONDS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			return time.Duration(n) * time.Second
+		}
+	}
+	return defaultUDPRefreshLog
+}
+
 func udpMaxSessions() int {
 	if v := os.Getenv("UDP_MAX_SESSIONS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -476,6 +521,9 @@ type udpSession struct {
 	// lastUse is the last time this session forwarded a client datagram.
 	// Guarded by udpForwarder.mu; consulted for LRU eviction.
 	lastUse time.Time
+	// lastLogged is the last time this session wrote a "connect" or
+	// "refresh" line. Guarded by udpForwarder.mu.
+	lastLogged time.Time
 }
 
 // udpForwarder is serveUDP's per-rule state: one front listener, the capped
@@ -489,6 +537,13 @@ type udpForwarder struct {
 	cl     *connLogger
 	bh     *blackhole
 	max    int
+
+	// ul receives a "refresh" line while a session stays active (see the
+	// file header); nil disables. refresh is the minimum gap between two
+	// lines of one session, so the volume is bounded by sessions, not by
+	// datagrams.
+	ul      *connLogger
+	refresh time.Duration
 
 	// Two independent limiters: a shed storm must not starve write-failure
 	// diagnostics of their slot, or vice versa.
@@ -505,7 +560,7 @@ type udpForwarder struct {
 
 // serveUDP forwards datagrams with a per-client session table, capped since
 // #2255 so replies find their way back without the table growing unbounded.
-func serveUDP(ip string, r rule, cl *connLogger, bh *blackhole) {
+func serveUDP(ip string, r rule, cl *connLogger, ul *connLogger, bh *blackhole) {
 	listenNetwork := "udp4"
 	if parsed := net.ParseIP(ip); parsed != nil && parsed.To4() == nil {
 		listenNetwork = "udp6"
@@ -547,6 +602,8 @@ func serveUDP(ip string, r rule, cl *connLogger, bh *blackhole) {
 		rule:     r,
 		target:   target,
 		cl:       cl,
+		ul:       ul,
+		refresh:  udpRefreshInterval(),
 		bh:       bh,
 		max:      udpMaxSessions(),
 		shedLog:  &rateLimitedLog{interval: logThrottleInterval},
@@ -606,7 +663,7 @@ func (f *udpForwarder) forward(client *net.UDPAddr, payload []byte) int {
 			f.mu.Unlock()
 			return 0
 		}
-		s = &udpSession{conn: up, target: f.target, lastUse: f.now()}
+		s = &udpSession{conn: up, target: f.target, lastUse: f.now(), lastLogged: f.now()}
 		f.sessions[key] = s
 		// Log once per new client session. The per-session socket is bound
 		// before the first datagram leaves, so its local port is already
@@ -625,7 +682,16 @@ func (f *udpForwarder) forward(client *net.UDPAddr, payload []byte) int {
 		// the request; subsequent client datagrams follow that selected port.
 		go f.replyLoop(s, client, key)
 	}
-	s.lastUse = f.now()
+	now := f.now()
+	s.lastUse = now
+	// A datagram on a session that has been quiet in the log for a whole
+	// refresh interval: say it is still alive. The session's own socket is
+	// the via_port the sensor will see, so the line is the join key for every
+	// event this session produces from here on.
+	if f.ul != nil && f.refresh > 0 && now.Sub(s.lastLogged) >= f.refresh {
+		s.lastLogged = now
+		f.ul.logRefresh(f.rule, client, nil, s.conn.LocalAddr())
+	}
 	f.mu.Unlock()
 
 	s.mu.RLock()
