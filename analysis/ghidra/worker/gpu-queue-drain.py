@@ -235,16 +235,23 @@ def make_headroom(needed_mib: int, base: str) -> bool:
     return False
 
 
-def run_revdeck(worker, job: dict) -> tuple[bool, str]:
-    """One queued Rev·Deck job (#4078). (completed, message)."""
-    payload = job.get("payload") or {}
-    mode = payload.get("mode", "standalone")
+def resolve_revdeck_sample(worker, job: dict) -> tuple[tuple | None, str | None]:
+    """The job's sample as (sha256, path), or (None, why not). Done before the
+    card is touched: a job whose sample cannot be produced must fail at once,
+    not first unload the shared model to make room for nothing (#4078)."""
     try:
         resolved = worker.resolve_key(job["ref"])
     except worker.SampleError as e:
-        return False, f"sample refused: {e}"
+        return None, f"sample refused: {e}"
     if resolved is None:
-        return False, "sample no longer resolves from any store or the bytes index"
+        return None, "sample no longer resolves from any store or the bytes index"
+    return resolved, None
+
+
+def run_revdeck(worker, job: dict, resolved: tuple) -> tuple[bool, str]:
+    """One queued Rev·Deck job (#4078). (completed, message)."""
+    payload = job.get("payload") or {}
+    mode = payload.get("mode", "standalone")
     sha, sample = resolved
     started = worker.now()
     info = worker.revdeck_triage(sample)
@@ -344,6 +351,14 @@ def main() -> int:
               f"configured or local, marking failed rather than retrying forever")
         return 1
 
+    resolved = None
+    if job_type == "revdeck":
+        resolved, problem = resolve_revdeck_sample(worker, job)
+        if problem:
+            gpu_queue.update_status(ES_HOST, job_id, "failed", error=problem)
+            print(f"[gpu-queue-drain] {job_id} ({ref}): revdeck failed before using the card: {problem}")
+            return 1
+
     if not make_headroom(job["estimated_vram_mib"], worker.TRIAGE_RUNTIME_BASE):
         print(f"[gpu-queue-drain] {job_id} ({ref}): still not enough free VRAM, leaving queued")
         return 0
@@ -353,7 +368,7 @@ def main() -> int:
     try:
         payload = job.get("payload") or {}
         if job_type == "revdeck":
-            completed, message = run_revdeck(worker, job)
+            completed, message = run_revdeck(worker, job, resolved)
             if not completed:
                 gpu_queue.update_status(ES_HOST, job_id, "failed", error=message)
                 print(f"[gpu-queue-drain] {job_id} ({ref}): revdeck failed: {message}")
