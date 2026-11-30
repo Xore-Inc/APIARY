@@ -517,6 +517,10 @@ services:
     image: ghcr.io/xore-inc/honeypot-backend-service:${APIARY_BACKEND_VERSION:?set APIARY_BACKEND_VERSION}@${APIARY_BACKEND_DIGEST:?set APIARY_BACKEND_DIGEST}
     container_name: hp-apiary-cowrie-download-readable
     restart: unless-stopped
+    # The backend image's own healthcheck probes /livez on LISTEN_ADDR, which
+    # this shell loop does not serve. The sidecar has no service to probe.
+    healthcheck:
+      disable: true
     user: "2000:2000"
     entrypoint: ["/bin/sh", "-c"]
     command:
