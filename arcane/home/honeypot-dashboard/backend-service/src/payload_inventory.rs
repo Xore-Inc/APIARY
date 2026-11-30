@@ -221,8 +221,8 @@ fn sha_aliases(listed: &[(String, Vec<PathBuf>)]) -> (HashMap<String, String>, H
 /// bytes, unless it is text. Text (html, json, logs) is not a payload. The
 /// verdict is cached per (path, size, mtime), so the five-minute scan does not
 /// rehash the store on every cycle.
-fn unnamed_capture_key(path: &Path) -> Option<String> {
-    unnamed_capture_key_at(path, std::time::Instant::now())
+fn unnamed_capture_key(path: &Path, roots: &[PathBuf]) -> Option<String> {
+    unnamed_capture_key_at(path, roots, std::time::Instant::now())
 }
 
 /// Retry window for an unreadable capture (#4137): 30 s, doubled per failed
@@ -235,11 +235,18 @@ const UNREADABLE_RETRY_MAX: Duration = Duration::from_secs(3600);
 /// read is never cached: it is retried after an exponential backoff, so a
 /// file that becomes readable (a chmod by the sensor stack) is picked up on a
 /// later cycle instead of being skipped for the life of the process.
-fn unnamed_capture_key_at(path: &Path, now: std::time::Instant) -> Option<String> {
+fn unnamed_capture_key_at(path: &Path, roots: &[PathBuf], now: std::time::Instant) -> Option<String> {
     type Key = (PathBuf, u64, u128);
     type Failed = HashMap<PathBuf, (u32, std::time::Instant)>;
     static CACHE: OnceLock<Mutex<HashMap<Key, Option<String>>>> = OnceLock::new();
     static FAILED: OnceLock<Mutex<Failed>> = OnceLock::new();
+    // Only files that resolve inside a configured capture root are read (the
+    // roots are canonical, computed once per scan).
+    let real = path.canonicalize().ok()?;
+    if !roots.iter().any(|root| real.starts_with(root)) {
+        return None;
+    }
+    let path: &Path = &real;
     let meta = path.metadata().ok()?;
     if !meta.is_file() || meta.len() == 0 {
         return None;
@@ -261,7 +268,7 @@ fn unnamed_capture_key_at(path: &Path, now: std::time::Instant) -> Option<String
             return None;
         }
     }
-    match read_unnamed_verdict(path) {
+    match read_unnamed_verdict(path, roots) {
         Ok(verdict) => {
             if let Ok(mut guard) = failed.lock() {
                 guard.remove(path);
@@ -294,9 +301,14 @@ fn unnamed_capture_key_at(path: &Path, now: std::time::Instant) -> Option<String
 
 /// The category check and the SHA-256 of one capture. An I/O error is returned
 /// (not swallowed) so the caller can back off and retry.
-fn read_unnamed_verdict(path: &Path) -> std::io::Result<Option<String>> {
+fn read_unnamed_verdict(path: &Path, roots: &[PathBuf]) -> std::io::Result<Option<String>> {
     use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
+    // The open happens only on a canonical path that resolves inside a capture root.
+    let real = path.canonicalize()?;
+    if !roots.iter().any(|root| real.starts_with(root)) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "outside the capture roots"));
+    }
+    let mut file = std::fs::File::open(&real)?;
     let mut head = vec![0u8; HEAD_BYTES];
     let n = file.read(&mut head)?;
     head.truncate(n);
@@ -330,6 +342,7 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
         })
         .collect();
     let (md5_by_sha, alias_paths) = sha_aliases(&listed);
+    let roots: Vec<PathBuf> = dirs.iter().filter_map(|dir| Path::new(dir).canonicalize().ok()).collect();
 
     for (source, entries) in &listed {
         for path in entries {
@@ -340,7 +353,7 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
             let hash = if is_valid_hash(name) {
                 name.to_lowercase()
             } else {
-                match unnamed_capture_key(path) {
+                match unnamed_capture_key(path, &roots) {
                     Some(key) => key,
                     None => continue,
                 }
@@ -752,6 +765,10 @@ mod unnamed_capture_tests {
         dir
     }
 
+    fn roots(dir: &Path) -> Vec<PathBuf> {
+        vec![dir.canonicalize().unwrap()]
+    }
+
     fn hex_sha(bytes: &[u8]) -> String {
         Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -762,7 +779,7 @@ mod unnamed_capture_tests {
         let mut data = b"\x7fELF".to_vec();
         data.extend((0..4096u32).map(|i| (i.wrapping_mul(31) % 251) as u8));
         std::fs::write(dir.join("tmp11bq7r7w"), &data).unwrap();
-        assert_eq!(unnamed_capture_key(&dir.join("tmp11bq7r7w")), Some(hex_sha(&data)));
+        assert_eq!(unnamed_capture_key(&dir.join("tmp11bq7r7w"), &roots(&dir)), Some(hex_sha(&data)));
     }
 
     #[test]
@@ -770,21 +787,21 @@ mod unnamed_capture_tests {
         let dir = scratch("large");
         let data: Vec<u8> = (0..(3u32 << 20)).map(|i| (i.wrapping_mul(131) % 253) as u8).collect();
         std::fs::write(dir.join("F0v2ke4eARpPLsRaG5.bin"), &data).unwrap();
-        assert_eq!(unnamed_capture_key(&dir.join("F0v2ke4eARpPLsRaG5.bin")), Some(hex_sha(&data)));
+        assert_eq!(unnamed_capture_key(&dir.join("F0v2ke4eARpPLsRaG5.bin"), &roots(&dir)), Some(hex_sha(&data)));
     }
 
     #[test]
     fn unnamed_text_is_not_a_payload() {
         let dir = scratch("text");
         std::fs::write(dir.join("page123"), b"hello world, this is a plain log line\n").unwrap();
-        assert_eq!(unnamed_capture_key(&dir.join("page123")), None);
+        assert_eq!(unnamed_capture_key(&dir.join("page123"), &roots(&dir)), None);
     }
 
     #[test]
     fn empty_unnamed_file_is_skipped() {
         let dir = scratch("empty");
         std::fs::write(dir.join("tmp0d67lj5t"), b"").unwrap();
-        assert_eq!(unnamed_capture_key(&dir.join("tmp0d67lj5t")), None);
+        assert_eq!(unnamed_capture_key(&dir.join("tmp0d67lj5t"), &roots(&dir)), None);
     }
 
     #[test]
@@ -793,8 +810,9 @@ mod unnamed_capture_tests {
         let data = b"\x7fELF-second-scan".repeat(64);
         let path = dir.join("tmpstable");
         std::fs::write(&path, &data).unwrap();
-        let first = unnamed_capture_key(&path);
-        let second = unnamed_capture_key(&path);
+        let roots = roots(&dir);
+        let first = unnamed_capture_key(&path, &roots);
+        let second = unnamed_capture_key(&path, &roots);
         assert_eq!(first, Some(hex_sha(&data)));
         assert_eq!(first, second);
     }
@@ -820,12 +838,13 @@ mod unreadable_retry_tests {
             return;
         }
         let t0 = std::time::Instant::now();
-        assert_eq!(unnamed_capture_key_at(&path, t0), None);
+        let roots = vec![dir.canonicalize().unwrap()];
+        assert_eq!(unnamed_capture_key_at(&path, &roots, t0), None);
         // Still inside the backoff window: skipped without a read.
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(unnamed_capture_key_at(&path, t0 + Duration::from_secs(1)), None);
+        assert_eq!(unnamed_capture_key_at(&path, &roots, t0 + Duration::from_secs(1)), None);
         // After the window the retry succeeds: the failure was never cached.
         let hex: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(unnamed_capture_key_at(&path, t0 + Duration::from_secs(31)), Some(hex));
+        assert_eq!(unnamed_capture_key_at(&path, &roots, t0 + Duration::from_secs(31)), Some(hex));
     }
 }
