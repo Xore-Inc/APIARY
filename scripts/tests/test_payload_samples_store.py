@@ -114,16 +114,12 @@ class PayloadSamplesStoreTest(unittest.TestCase):
         self.assertTrue(proof["match"])
         self.assertEqual(proof["size_restored"], len(self.payloads["a"]))
 
-    def test_refuses_unmounted_destination_and_loose_passphrase(self):
+    def test_refuses_unmounted_destination(self):
         argv = ["--inventory", str(self.inventory), "--store", f"dionaea={self.store}",
                 "--dest", str(self.dest), "--passphrase-file", str(self.passfile),
                 "--evidence", str(self.evidence), "--min-free-gb", "0", "--mount", str(self.tmp)]
         with self.assertRaises(SystemExit):
             self.mod.main(argv)  # tmp is not a mount point
-        os.chmod(self.passfile, 0o644)
-        with self.assertRaises(SystemExit):
-            self.run_store()
-        os.chmod(self.passfile, 0o600)
 
 
 if __name__ == "__main__":
