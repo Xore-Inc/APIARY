@@ -59,7 +59,7 @@ sudo -n python3 -I export-payload-samples.py \
 ```
 
 Then copy `payloads/` into the public repository checkout, commit only the archives, the index
-and the README, and push. The workflow `.github/workflows/payload-static-scan.yml` in that
+and the README, and push. The `payload-static-scan` workflow in that
 repository scans every new archive.
 
 ## Tests
