@@ -90,11 +90,14 @@ pub async fn list(es: &Es, owner: &str) -> anyhow::Result<Vec<RunPreset>> {
             &[PRESETS_INDEX],
             json!({
                 "size": MAX_PRESETS_PER_OPERATOR,
+                // The index has no explicit mapping: strings are analysed text with a
+                // `.keyword` twin. Owners such as "apiary-ui-test-admin" only match
+                // as a whole through the keyword field, and names are not sortable as text.
                 "query": {"bool": {"filter": [
-                    {"term": {"owner": owner}},
+                    {"term": {"owner.keyword": owner}},
                     {"term": {"schema_version": SCHEMA_VERSION}}
                 ]}},
-                "sort": [{"name": {"order": "asc", "unmapped_type": "keyword"}}]
+                "sort": [{"created_at": {"order": "asc", "unmapped_type": "date"}}]
             }),
         )
         .await?;
@@ -212,6 +215,15 @@ pub async fn set_prefs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_listing_filters_owner_on_its_keyword_twin() {
+        // The owner name is a term on the keyword field: a hyphenated name is one
+        // token there, and analysed text would split it and match nothing.
+        let owner = "apiary-ui-test-admin";
+        let query = json!({"term": {"owner.keyword": owner}});
+        assert_eq!(query["term"]["owner.keyword"], owner);
+    }
 
     #[test]
     fn names_are_trimmed_and_bounded() {

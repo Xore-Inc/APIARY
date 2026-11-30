@@ -171,26 +171,47 @@ CAPE_DEFAULT_TIMEOUT = int(os.environ.get("RUN_DURATION_CAPE_DEFAULT_SECONDS", "
 CAPE_MAX_TIMEOUT = int(os.environ.get("RUN_DURATION_CAPE_MAX_SECONDS", "300"))
 
 
+def pe_is_dll(sample: Path) -> bool:
+    """True when the sample is a PE DLL (COFF Characteristics bit 0x2000). Reads the header only."""
+    try:
+        with sample.open("rb") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return False
+    if len(head) < 0x40 or head[:2] != b"MZ":
+        return False
+    offset = int.from_bytes(head[0x3C:0x40], "little")
+    if offset + 24 > len(head) or head[offset:offset + 4] != b"PE\0\0":
+        return False
+    return bool(int.from_bytes(head[offset + 22:offset + 24], "little") & 0x2000)
+
+
 class RunPlan:
     """What one CAPE task is asked to do, from one request's run options."""
 
     def __init__(self, requested: dict, sample: Path) -> None:
         self.requested = requested
         self.sample = sample
+        self.is_dll = pe_is_dll(sample)
         duration = int(requested.get("duration_seconds") or CAPE_DEFAULT_TIMEOUT)
         self.timeout = max(30, min(duration, CAPE_MAX_TIMEOUT, 600))
         stem = sample.stem if sample.suffix else sample.name
+        ext = ".dll" if self.is_dll else ".exe"
         if requested.get("hide_source"):
-            self.filename = "sample.exe"
+            self.filename = f"sample{ext}"
         elif requested.get("change_extension"):
-            self.filename = f"{stem}.exe"
+            self.filename = f"{stem}{ext}"
         else:
             self.filename = sample.name
         parts: list[str] = []
         command_line = str(requested.get("command_line") or "").strip()
-        if command_line:
+        # CAPE's exe package takes arguments and appdata; its DLL package takes neither,
+        # so for a DLL they are left out and the record says so.
+        self.arguments_applied = bool(command_line) and not self.is_dll
+        if self.arguments_applied:
             parts.append(f"arguments={command_line}")
-        if requested.get("start_location") == "appdata":
+        self.appdata_applied = requested.get("start_location") == "appdata" and not self.is_dll
+        if self.appdata_applied:
             parts.append("appdata=1")
         if requested.get("interactivity") == "off":
             parts.append("nohuman=1")
@@ -226,6 +247,9 @@ class RunPlan:
                 "task_timeout_seconds": self.timeout,
                 "submitted_filename": self.filename,
                 "cape_options": self.options,
+                "pe_kind": "dll" if self.is_dll else "exe",
+                "arguments_applied": self.arguments_applied,
+                "appdata_applied": self.appdata_applied,
                 "human_module": self.requested.get("interactivity") != "off",
             },
         }
