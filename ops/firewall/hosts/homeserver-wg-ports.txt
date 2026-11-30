@@ -93,3 +93,5 @@ tcp 19379
 tcp 19432
 tcp 19555
 tcp 19590
+# phase 6 (#3593): dns-honeypot swarm stack, remapped port
+udp 19053
