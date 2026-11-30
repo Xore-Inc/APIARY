@@ -98,18 +98,37 @@ different mechanism than `ghidra`/`ollama`/`statictools`: those three bind
 off-host; `revdeck`'s binding is `HP_BIND`-controlled because it is the one
 service here meant to be reachable remotely (see below).
 
-### Reaching it remotely (Traefik + Keycloak/oauth2-proxy SSO)
+### Access: loopback only
 
-Set `HP_BIND` in this directory's `.env` (copy from `.env.example`) to the
-same WireGuard address `APIARY`'s own `HP_BIND` uses, then redeploy
-this stack — `revdeck`'s port publish reads it, everything else in this file
-stays loopback-only regardless. The VPS side (`socat-hp-revdeck` in
-`vps/docker-compose.yml`, the `honeypot-revdeck` router in
-`vps/traefik/dynamic.yml`) is already wired to a `rev.<domain>` route
-behind the same shared Keycloak/oauth2-proxy SSO gateway every other
-gateway-fronted investigation UI (Kibana, Arkime, ...) uses — register the DNS record and it's
-reachable at `https://rev.<your-domain>`. No new auth pattern; this is
-the existing one extended to one more service.
+Decision (#4078, 2026-11-30): Rev·Deck is reachable from the host it runs on
+and from nowhere else. `HP_BIND` stays at its `127.0.0.1` default in this
+stack's `.env`; do not set it to the WireGuard address or `0.0.0.0`.
+
+**What the VPS `rev.<domain>` route was for.** It was the operator UI: the
+analyst chat at http://127.0.0.1:19500, published for a person at a browser.
+The chain was `rev.<domain>` on the VPS Traefik (`honeypot-revdeck` router in
+`vps/traefik/dynamic.yml`) → `oidc-revdeck`, an oauth2-proxy gateway doing
+Keycloak SSO and requiring the `revdeck:access` role (`vps/docker-compose.yml`)
+→ the swarm service `edge-revdeck_socat` (stack `swarm/stacks/edge-revdeck`,
+#3595) → `10.8.0.2:19500` over WireGuard, which is why `HP_BIND` had to be
+the WireGuard address. Nothing automated used it: the worker always talked to
+the container directly, on the host.
+
+**Why it stays closed.** The UI drives an autonomous tool-calling loop against
+the Ghidra service holding captured malware and sends sample-derived text to
+the model; nothing about the automation needs it, an SSO gateway does not
+change that it is a remote surface onto the analysis host, and the same
+operator work is available in the dashboard (the payload page's RevDeck tab,
+the workbench's Rev·Deck analyzer, which queue the same jobs). With
+`HP_BIND=127.0.0.1` the route has no upstream: the socat target refuses.
+If an operator UI ever has to be reached remotely, it binds to the
+WireGuard address only (never `0.0.0.0`) and is reached over WireGuard, not
+through a public hostname.
+
+**Leftover.** The route's three pieces on the VPS (`honeypot-revdeck` router,
+`oidc-revdeck`, `edge-revdeck_socat`) and the `rev` DNS record are now dead
+configuration; their removal is tracked separately from this change (see the
+issue linked from #4078).
 
 ## Automated Triage (#78)
 

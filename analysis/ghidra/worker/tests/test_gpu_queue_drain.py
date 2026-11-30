@@ -237,6 +237,169 @@ def test_unknown_job_type_is_failed_not_left_blocking_the_queue():
           "a job type the drainer cannot run is failed with an honest error")
 
 
+class Card:
+    """A GPU whose free VRAM the test controls, and an Ollama that frees it
+    when asked to unload (#4078)."""
+
+    def __init__(self, free, resident):
+        self.free, self.resident, self.posts = free, resident, []
+
+    def install(self, fake):
+        fake.nvidia_free_mib = lambda: self.free
+        fake.has_headroom = lambda needed, margin=1024: self.free >= needed + margin
+        drain._ollama_get = lambda base, path, timeout=10: {"models": [
+            {"name": name, "size_vram": mib * 1024 * 1024} for name, mib in self.resident]}
+
+        def post(base, path, body, timeout):
+            self.posts.append((path, body))
+            if body.get("keep_alive") == 0:
+                self.free += sum(mib for name, mib in self.resident if name == body["model"])
+                self.resident = [(n, m) for n, m in self.resident if n != body["model"]]
+            return {}
+        drain._ollama_post = post
+
+
+def test_make_headroom_unloads_the_resident_model_only_when_that_helps():
+    # #4078: a job that lacks VRAM unloads the shared model first instead of
+    # being refused while a resident instance idles on the card.
+    drain.UNLOAD_WAIT_SECONDS = 0
+    fake = FakeQueue([])
+    card = Card(free=20000, resident=[("qwen3:14b", 14000)])
+    card.install(fake)
+    drain.gpu_queue = fake
+    check(drain.make_headroom(14500, "http://ollama") is True and card.posts == [],
+          "enough free VRAM starts the job at once and unloads nothing")
+
+    card = Card(free=3000, resident=[("qwen3:14b", 14000)])
+    card.install(fake)
+    check(drain.make_headroom(14500, "http://ollama") is True,
+          "too little free, but the resident model holds enough: unloaded, then the job starts")
+    check(card.posts == [("/api/generate", {"model": "qwen3:14b", "keep_alive": 0})],
+          "the unload is a keep_alive 0 generate call for each resident model, nothing deleted or pulled")
+
+    card = Card(free=3000, resident=[("nomic-embed-text", 500)])
+    card.install(fake)
+    check(drain.make_headroom(14500, "http://ollama") is False and card.posts == [],
+          "unloading would not free enough (the card is held by something else): the model is left alone")
+
+    card = Card(free=3000, resident=[])
+    card.install(fake)
+    check(drain.make_headroom(14500, "http://ollama") is False and card.posts == [],
+          "nothing resident to unload: the job stays queued")
+
+    card = Card(free=3000, resident=[("qwen3:14b", 14000)])
+    card.install(fake)
+    drain._ollama_post = lambda base, path, body, timeout: card.posts.append((path, body)) or {}
+    check(drain.make_headroom(14500, "http://ollama") is False,
+          "an unload that the card never shows leaves the job queued instead of starting it")
+
+
+def revdeck_job(mode, ref="a" * 64):
+    return {"_id": "rd1", "job_id": "rd1", "job_type": "revdeck", "ref": ref, "model": "qwen3:14b",
+            "estimated_vram_mib": 14500, "status": "queued", "abort_requested": False, "attempts": 0,
+            "payload": {"mode": mode, "requested_at": "2026-11-30T22:00:00+00:00"}}
+
+
+class RevDeckWorker:
+    """What drain.run_revdeck() needs from ghidra-worker.py."""
+    TRIAGE_API_BASE = "http://127.0.0.1:11434/v1"
+    TRIAGE_RUNTIME_BASE = "http://127.0.0.1:11434"
+    TRIAGE_MODEL = "m"
+    REVDECK_API_BASE = "http://127.0.0.1:19500"
+    REVDECK_REQUEST_DIR = "/rd/req"
+    REVDECK_RESULTS_DIR = "/rd/res"
+    SampleError = type("SampleError", (Exception,), {})
+    TriageAborted = type("TriageAborted", (Exception,), {})
+    endpoint_is_local = staticmethod(lambda base: True)
+    answer = None
+    resolved = ("a" * 64, Path("/store/" + "a" * 64))
+    patched = []
+    completed = []
+
+    @classmethod
+    def reset(cls, answer=True, resolved=True):
+        cls.answer = ({"workflow": "program_triage", "status": "complete", "tool_calls": 4,
+                       "chat_threads": {"t": 1}, "recovery": {"r": 1}} if answer else None)
+        cls.resolved = ("a" * 64, Path("/store/" + "a" * 64)) if resolved else None
+        cls.patched, cls.completed = [], []
+
+    @classmethod
+    def resolve_key(cls, key):
+        return cls.resolved
+
+    @staticmethod
+    def now():
+        return "2026-11-30T22:01:00+00:00"
+
+    @classmethod
+    def revdeck_triage(cls, sample):
+        return dict(cls.answer) if cls.answer else None
+
+    @staticmethod
+    def split_revdeck(info):
+        if not info:
+            return None, None, None
+        return info, info.pop("chat_threads", None), info.pop("recovery", None)
+
+    @classmethod
+    def patch_result_revdeck(cls, sha, info, threads, recovery):
+        cls.patched.append((sha, info, threads, recovery))
+        return True
+
+    @classmethod
+    def complete_standalone_revdeck(cls, sha, requested_at, started, info, reason):
+        cls.completed.append((sha, requested_at, info))
+        return info is not None
+
+
+def drain_revdeck_job(mode, **reset):
+    RevDeckWorker.reset(**reset)
+    job = revdeck_job(mode)
+    fake = FakeQueue([job])
+    fake.writes = {}
+    fake.attempts = []
+    fake.has_headroom = lambda needed, margin=1024: True
+    fake.increment_attempts = lambda es_host, job_id: fake.attempts.append(job_id)
+    fake.is_abort_requested = lambda es_host, job_id: False
+    fake.update_status = lambda es_host, job_id, status, error=None, result=None: fake.writes.__setitem__(job_id, (status, error))
+    drain.gpu_queue = fake
+    drain._load_ghidra_worker = lambda: RevDeckWorker
+    return drain.main(), fake
+
+
+def test_revdeck_jobs_run_through_the_drainer():
+    # #4078: Rev·Deck is a queue job type. Embedded patches the Ghidra result,
+    # standalone writes its own result and settles the claim.
+    check("revdeck" in drain.STALE_BOUNDS and drain.STALE_BOUNDS["revdeck"] > 1800 + 900,
+          "revdeck is a known job type with a bound longer than its upload, wait and chat together")
+    rc, fake = drain_revdeck_job("embedded")
+    check(rc == 0 and fake.writes["rd1"] == ("completed", None), "an embedded revdeck job completes")
+    sha, info, threads, recovery = RevDeckWorker.patched[0]
+    check(sha == "a" * 64 and threads == {"t": 1} and recovery == {"r": 1} and "chat_threads" not in info,
+          "its answer is patched into the Ghidra result, thread and recovery split out like the worker does")
+
+    rc, fake = drain_revdeck_job("standalone")
+    check(rc == 0 and fake.writes["rd1"] == ("completed", None) and RevDeckWorker.completed
+          and RevDeckWorker.completed[0][1] == "2026-11-30T22:00:00+00:00",
+          "a standalone revdeck job completes and settles the request claim with its original request time")
+
+    rc, fake = drain_revdeck_job("embedded", answer=False)
+    check(rc == 1 and fake.writes["rd1"][0] == "failed" and "no usable answer" in fake.writes["rd1"][1],
+          "no usable answer fails the job with that reason, never a silent completed")
+    rc, fake = drain_revdeck_job("standalone", resolved=False)
+    check(rc == 1 and fake.writes["rd1"][0] == "failed" and "no longer resolves" in fake.writes["rd1"][1],
+          "a sample that no store or the bytes index can produce fails the job honestly")
+
+    RevDeckWorker.reset()
+    RevDeckWorker.REVDECK_API_BASE = "https://openrouter.ai/api/v1"
+    RevDeckWorker.endpoint_is_local = staticmethod(lambda base: not base.startswith("https://openrouter"))
+    rc, fake = drain_revdeck_job("embedded")
+    RevDeckWorker.REVDECK_API_BASE = "http://127.0.0.1:19500"
+    RevDeckWorker.endpoint_is_local = staticmethod(lambda base: True)
+    check(rc == 1 and "Rev·Deck endpoint no longer configured/local" in fake.writes["rd1"][1],
+          "a Rev·Deck endpoint that is not local is refused before the sample is sent anywhere (#103)")
+
+
 if __name__ == "__main__":
     test_zombie_past_bound_is_requeued_once()
     test_repeat_zombie_is_failed_not_looped_forever()
@@ -247,6 +410,8 @@ if __name__ == "__main__":
     test_es_outage_does_not_fail_the_tick()
     test_vault_rag_job_is_drained_and_its_answer_lands_on_the_queue_doc()
     test_unknown_job_type_is_failed_not_left_blocking_the_queue()
+    test_make_headroom_unloads_the_resident_model_only_when_that_helps()
+    test_revdeck_jobs_run_through_the_drainer()
     if fails:
         print(f"\n{len(fails)} failure(s)")
         sys.exit(1)

@@ -118,6 +118,7 @@ sequenceDiagram
   participant Ghidra as ghidra (headless REST)
   participant Static as statictools
   participant Ollama as ollama
+  participant Queue as gpu-job-queue + drainer
   participant RevDeck as revdeck (optional)
 
   Dashboard->>Spool: write {sha256}.request marker
@@ -134,13 +135,19 @@ sequenceDiagram
     Worker->>Ollama: POST /v1/chat/completions (program_triage, suspicious_behavior)
     Ollama-->>Worker: answer, or discarded if the prompt was truncated
   end
-  opt REVDECK_API_BASE configured and local
-    Worker->>RevDeck: POST /upload, GET /status/{job}, POST /chat (SSE)
-    RevDeck-->>Worker: answer, citations, warnings
-  end
   Worker->>Spool: write {sha256}_ghidra.json + HTML/PDF report
+  opt REVDECK_API_BASE configured and local
+    Worker->>Queue: enqueue a revdeck job (GPU queue)
+    Queue->>RevDeck: the drainer runs it alone: POST /upload, GET /status/{job}, POST /chat (SSE)
+    RevDeck-->>Spool: the drainer patches the revdeck fields and re-renders the report
+  end
   Dashboard->>Spool: GET /api/v1/ghidra/{sha} reads the result
 ```
+
+With the GPU queue on (the default) Rev·Deck is never called from inside the
+worker: its work is a queued `revdeck` job the drain timer runs one at a time,
+and Ghidra triage yields to a busy queue, so the two never fight over the card
+(#4078, [the queue](../gpu-queue/README.md)).
 
 Every sidecar call in that diagram is independently fail-soft: a down or
 disabled statictools, model, or Rev·Deck leaves its own field null and never
@@ -247,6 +254,35 @@ services it just started — a real binary through `/analyze`, plus a report on
 whether the model endpoint is reachable, local, and serving the configured
 model.
 
+### Where a sample is analysed from
+
+A request is a marker named by the sample's hash, a SHA-256 or a Dionaea MD5
+(#4078). `resolve_key()` finds the bytes in `GHIDRA_SAMPLES_DIR`, then the
+capture roots (Cowrie downloads, the Dionaea volume's `binaries`, the
+dashboard's `script-payloads`), then, when no file is left anywhere, the
+dashboard's Elasticsearch bytes mirror (`dashboard-payload-bytes-v1`). The
+SHA-256 of whatever it finds must equal the key (or the MD5, for an MD5 key);
+anything else is refused. The result, the claim and every record are keyed by
+the SHA-256 of the bytes, whatever the request was named.
+
+**Every analysed sample is analysed from a store the payload inventory
+indexes.** A file already under a capture root is that store. Anything else
+(a file in the samples directory, bytes restored from the mirror) is first
+placed, SHA-256 verified, in `script-payloads/submitted/<sha256>` of the
+dashboard-state volume (`GHIDRA_SAMPLE_STORE_DIR` overrides it); the inventory
+worker walks that root recursively, so the sample is listed and its payload
+page exists. A request for a sample that cannot be placed is refused
+(`.request.missing-sample`), not analysed from somewhere nothing indexes
+(`GHIDRA_SAMPLE_STORE_REQUIRED=false` is the escape for hosts with no store).
+
+Why: a sample once reached Ghidra from a hand-staged directory the inventory
+does not read, was removed afterwards, and left an analysis with no payload
+record, so its page answered "no captured payload has this hash". The backend
+now serves such a payload as an analysis-only view too (`sample_in_store:
+false`, the file's own facts absent), but the rule above is what keeps a new
+one from appearing. `GHIDRA_SAMPLES_DIR` is a sandbox inbox, not an inventory
+root, and is never an analysis source by itself.
+
 ### GPU
 
 Auto-detected from `docker info` and opted into with a compose overlay:
@@ -290,6 +326,8 @@ which documents each setting inline. The ones worth knowing:
 | `GHIDRA_TRIAGE_MAX_STRINGS` / `_IMPORTS` / `_FUNCTIONS` | `200` / `150` / `100` | How much of the binary the model is shown. Around 8000 tokens together — see [the context window](AI_TRIAGE.md#the-context-window-is-part-of-the-configuration) before raising them |
 | `STATICTOOLS_API_BASE` | `http://127.0.0.1:9091` | ssdeep/tlsh/lief/capa/floss sidecar, see [its contract above](#the-statictools-sidecar-contract). Empty switches it off |
 | `REVDECK_API_BASE` | `http://127.0.0.1:19500` | Empty switches Rev·Deck automation off. Same `endpoint_is_local()` rule as `GHIDRA_TRIAGE_API_BASE`. Gates both the embedded call inside a Ghidra analysis and the standalone spool below |
+| `GHIDRA_SAMPLE_STORE_DIR` / `GHIDRA_SAMPLE_STORE_REQUIRED` | *(dashboard-state `script-payloads/submitted`)* / `true` | Where a sample from outside the capture roots is placed before analysis, and whether a request that cannot be placed is refused. See [Where a sample is analysed from](#where-a-sample-is-analysed-from) |
+| `GHIDRA_REVDECK_ESTIMATED_VRAM_MIB` / `GPU_QUEUE_UNLOAD_WAIT` | `14500` / `90` | A queued Rev·Deck job's VRAM claim, and how long the drainer waits for the card to show the room after unloading the resident model |
 | `REVDECK_WORKFLOW` | `program_triage` | Which Rev·Deck workflow the worker drives; `suspicious_behavior` is swappable, not run alongside it |
 | `REVDECK_REQUEST_DIR` / `REVDECK_RESULTS_DIR` | *(unset)* | A second, independent spool (#78) so a dashboard operator can ask for just Rev·Deck's opinion without paying for a full Ghidra analysis alongside it — see [Rev·Deck](#revdeck) below. `REVDECK_API_BASE` above still gates whether a request here can succeed |
 
@@ -446,10 +484,14 @@ worker's own `ai_triage`, a second and independent AI aid rather than a
 replacement for it. Set `REVDECK_API_BASE` empty to turn it off. See
 [`revdeck/README.md`](revdeck/README.md).
 
-Two ways to get that automation, both gated by `REVDECK_API_BASE`:
+Two ways to get that automation, both gated by `REVDECK_API_BASE` and, with the
+GPU queue on (the default), both **queued** (#4078): the worker enqueues a
+`revdeck` job and `gpu-queue-drain.py` runs it, one at a time, writing the
+answer where the worker used to.
 
-- **Embedded** — every Ghidra analysis runs it automatically as one more
-  enrichment, the `revdeck` field on `{sha256}_ghidra.json`.
+- **Embedded** — every Ghidra analysis queues it after its own result is
+  written, and the drainer fills the `revdeck` field on `{sha256}_ghidra.json`
+  (and re-renders the report) when it has run.
 - **Standalone** (#78) — set `REVDECK_REQUEST_DIR`/`REVDECK_RESULTS_DIR` and
   select "Rev·Deck / GhidrAssist" on its own in the dashboard's analysis
   workbench, without also running a full Ghidra analysis. `drain_revdeck()`
@@ -460,7 +502,16 @@ Two ways to get that automation, both gated by `REVDECK_API_BASE`:
   point of a standalone request, a null answer here is written as this
   result's own `exit_status: "error"` (with a reason — endpoint not
   configured, refused, unreachable, or an empty answer) rather than the quiet
-  `"revdeck": null` the embedded path leaves among many other fields.
+  `"revdeck": null` the embedded path leaves among many other fields. The
+  request's `.request.running` claim stays in the spool while its job is
+  queued, and the drainer settles it.
+
+**Access: loopback only.** The container publishes on `127.0.0.1:19500` and
+nothing else; the worker, the drainer and an operator on the host reach it
+there. It is not published on the WireGuard address and it is not routed
+publicly. See [`revdeck/README.md`](revdeck/README.md#access-loopback-only)
+for what the VPS `rev.<domain>` route was and why it no longer has an
+upstream.
 
 ---
 

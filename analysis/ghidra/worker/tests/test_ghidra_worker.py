@@ -15,6 +15,10 @@ from pathlib import Path
 
 WORKER = str(Path(__file__).resolve().parent.parent / "ghidra-worker.py")
 
+# Every sample is placed in an inventory-indexed store before analysis (#4078);
+# a hermetic one for the whole suite, in this process and in the subprocesses.
+os.environ["GHIDRA_SAMPLE_STORE_DIR"] = tempfile.mkdtemp(prefix="sample-store-")
+
 # Real field names, captured from the live service. Functions use "addr" (not
 # "address"); strings are objects with the text under "s"; imports are objects
 # the worker joins into "library!name".
@@ -418,7 +422,8 @@ def spool(tmp, name, data=b"MZ\x90\x00fake pe"):
     req, res, smp = base / "req", base / "res", base / "smp"
     for d in (req, res, smp):
         d.mkdir(parents=True)
-    sha = "a" * 64
+    # Named by the hash of its bytes: the worker verifies that (#4078).
+    sha = hashlib.sha256(data).hexdigest()
     (smp / sha).write_bytes(data)
     (req / f"{sha}.request").write_text("")
     return req, res, smp, sha
@@ -515,12 +520,12 @@ def test_resolve_sample():
     })
     w = load_worker()
 
-    sha_direct = "a" * 64
+    sha_direct = hashlib.sha256(b"already in SAMPLES_DIR").hexdigest()
     (samples / sha_direct).write_bytes(b"already in SAMPLES_DIR")
     check(w.resolve_sample(sha_direct) == samples / sha_direct,
           "sample already in SAMPLES_DIR resolves directly")
 
-    sha_named = "b" * 64
+    sha_named = hashlib.sha256(b"cowrie download named by its own hash").hexdigest()
     (cowrie / sha_named).write_bytes(b"cowrie download named by its own hash")
     check(w.resolve_sample(sha_named) == cowrie / sha_named,
           "capture root file named exactly by its hash resolves (exact-match pass)")
@@ -547,7 +552,7 @@ def test_spool(ghidra):
     for d in (req, res, smp):
         d.mkdir()
 
-    good, bad, missing = "a" * 64, "NOTAHASH", "b" * 64
+    good, bad, missing = hashlib.sha256(b"MZ\x90\x00fake pe").hexdigest(), "NOTAHASH", "b" * 64
     (smp / good).write_bytes(b"MZ\x90\x00fake pe")
     for h in (good, bad, missing):
         (req / f"{h}.request").write_text("")
@@ -818,6 +823,15 @@ class QueueESStub(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):  # _search: the queue is empty, and no bytes are mirrored (#4078)
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = b'{"hits": {"hits": []}}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
 
 def test_triage_gpu_queue_defers_when_headroom_exhausted(model):
     """The enqueue-success half of the deferral branch, without a process
@@ -917,6 +931,8 @@ def test_triage_gpu_queue_defers_end_to_end(ghidra, model):
         "GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB": "999999999",
         "GPU_QUEUE_ES_HOST": es,
         "GPU_QUEUE_TRANSPORT": "direct",
+        # This test is about triage's own deferral; Rev·Deck's queueing has its own.
+        "REVDECK_API_BASE": "",
         "PATH": f"{fake_smi_bin}{os.pathsep}{os.environ.get('PATH', '')}",
     })
     check(r.returncode == 0, "exit 0 when triage defers to the GPU queue")
@@ -1209,7 +1225,7 @@ def revdeck_standalone_run(tmp, name, extra, data=b"MZ\x90\x00fake pe"):
     rd_req, rd_res = base / "rdreq", base / "rdres"
     for d in (ghidra_req, ghidra_res, smp, rd_req, rd_res):
         d.mkdir(parents=True)
-    sha = "a" * 64
+    sha = hashlib.sha256(data).hexdigest()
     (smp / sha).write_bytes(data)
     (rd_req / f"{sha}.request").write_text("")
     env = {"GHIDRA_REQUEST_DIR": str(ghidra_req), "GHIDRA_RESULTS_DIR": str(ghidra_res),
@@ -1476,6 +1492,201 @@ def test_on_stranded_spares_completed_results():
         w.RESULTS_DIR, w.REVDECK_RESULTS_DIR = real_ghidra_results, real_revdeck_results
 
 
+
+def test_resolve_key():
+    """#4078: a request keyed by a Dionaea MD5 or a SHA-256 resolves to the
+    SHA-256 of the bytes; whatever is found is verified; a stray sample is
+    placed in the inventory-indexed store before analysis; a file that left the
+    disk is restored from the Elasticsearch bytes mirror, verified."""
+    tmp = Path(tempfile.mkdtemp())
+    samples, dionaea, store = tmp / "samples", tmp / "dionaea", tmp / "store"
+    for d in (samples, dionaea):
+        d.mkdir()
+    w = load_worker()
+    w.SAMPLES_DIR = samples
+    w.SAMPLE_STORE_DIR = str(store)
+    w.SAMPLE_STORE_REQUIRED = True
+    w._payload_roots = lambda: [dionaea]
+    original_queue = w.gpu_queue
+
+    print("--- resolve_key (#4078) ---")
+    capture = b"MZ dionaea capture stored under its md5 and re-keyed by hardlink"
+    sha, md5 = hashlib.sha256(capture).hexdigest(), hashlib.md5(capture).hexdigest()
+    (dionaea / md5).write_bytes(capture)
+    os.link(dionaea / md5, dionaea / sha)
+    check(w.resolve_key(sha) == (sha, dionaea / sha), "a SHA-256 key resolves to its file under a capture root")
+    check(w.resolve_key(md5) == (sha, dionaea / md5), "an MD5 key resolves to the capture and reports the SHA-256")
+    check(w.resolve_key(md5.upper()) == (sha, dionaea / md5), "keys are case-insensitive")
+    check(not store.exists(), "a capture already under a root is not copied into the store")
+
+    stray = b"\x7fELF a sample somebody put in the samples directory"
+    stray_sha = hashlib.sha256(stray).hexdigest()
+    (samples / stray_sha).write_bytes(stray)
+    resolved = w.resolve_key(stray_sha)
+    check(resolved == (stray_sha, store / stray_sha),
+          f"a stray sample is analysed from the store, not from where it was found (got {resolved})")
+    check(resolved is not None and resolved[1].read_bytes() == stray, "the placed copy has the sample's bytes")
+    check((store / stray_sha).stat().st_mode & 0o007 == 0, "the placed copy gives other users no access (the backend gets an ACL grant)")
+    check(not list(store.glob(".*.tmp")), "no temporary file is left behind")
+
+    liar = tmp / "samples" / ("c" * 64)
+    liar.write_bytes(b"named by a hash it does not have")
+    check(w.resolve_key("c" * 64) is None, "a file whose content does not hash to its name is refused")
+    check(w.resolve_key("not-a-key") is None, "a key that is neither 32 nor 64 hex characters resolves to nothing")
+
+    # The bytes mirror: no file anywhere, a document in the index.
+    import base64
+    gone = b"\x7fELF a capture whose file left the disk"
+    gone_sha, gone_md5 = hashlib.sha256(gone).hexdigest(), hashlib.md5(gone).hexdigest()
+
+    class MirrorQueue:
+        docs = {}
+        searched = []
+
+        @staticmethod
+        def _request(es_host, method, path, body=None):
+            MirrorQueue.searched.append((path, body))
+            doc = MirrorQueue.docs.get(body["query"]["term"]["hash"])
+            return {"hits": {"hits": [{"_source": doc}] if doc else []}}
+
+    w.gpu_queue = MirrorQueue
+    MirrorQueue.docs = {gone_sha: {"hash": gone_sha, "data_base64": base64.b64encode(gone).decode()},
+                        gone_md5: {"hash": gone_md5, "data_base64": base64.b64encode(gone).decode()}}
+    resolved = w.resolve_key(gone_sha)
+    check(resolved == (gone_sha, store / gone_sha) and (store / gone_sha).read_bytes() == gone,
+          "a file that left the disk is restored from the bytes index into the store")
+    check(MirrorQueue.searched and MirrorQueue.searched[0][0] == f"/{w.BYTES_INDEX}/_search",
+          "the fallback reads dashboard-payload-bytes-v1")
+    (store / gone_sha).unlink()
+    check(w.resolve_key(gone_md5) == (gone_sha, store / gone_sha), "an MD5 key is restored from the bytes index too")
+
+    forged = b"\x7fELF not what the document claims"
+    MirrorQueue.docs = {"d" * 64: {"hash": "d" * 64, "data_base64": base64.b64encode(forged).decode()}}
+    check(w.resolve_key("d" * 64) is None and not (store / ("d" * 64)).exists(),
+          "bytes whose SHA-256 is not the key are refused and not stored")
+    MirrorQueue.docs = {"e" * 64: {"hash": "e" * 64, "too_large": True}}
+    check(w.resolve_key("e" * 64) is None, "a document with no mirrored bytes (too large) resolves to nothing")
+
+    w.gpu_queue = original_queue
+    w.SAMPLE_STORE_DIR = ""
+    w._docker_volume_mountpoint = lambda volume: None
+    (samples / stray_sha).write_bytes(stray)
+    try:
+        w.stage_sample(stray_sha, samples / stray_sha)
+        check(False, "with no store and the store required, a stray sample is refused")
+    except w.SampleError:
+        check(True, "with no store and the store required, a stray sample is refused")
+    w.SAMPLE_STORE_REQUIRED = False
+    check(w.stage_sample(stray_sha, samples / stray_sha) == samples / stray_sha,
+          "GHIDRA_SAMPLE_STORE_REQUIRED=false analyses it where it is")
+
+
+def revdeck_queue_env(tmp, name, **extra):
+    base = tmp / name
+    ghidra_req, ghidra_res, smp = base / "greq", base / "gres", base / "smp"
+    rd_req, rd_res = base / "rdreq", base / "rdres"
+    for d in (ghidra_req, ghidra_res, smp, rd_req, rd_res):
+        d.mkdir(parents=True)
+    env = {"GHIDRA_REQUEST_DIR": str(ghidra_req), "GHIDRA_RESULTS_DIR": str(ghidra_res),
+           "GHIDRA_SAMPLES_DIR": str(smp), "GHIDRA_API_BASE": "http://127.0.0.1:1",
+           "GHIDRA_LOCK": str(tmp / f"lock-{name}"),
+           "GHIDRA_TRIAGE_API_BASE": "", "STATICTOOLS_API_BASE": "",
+           "REVDECK_REQUEST_DIR": str(rd_req), "REVDECK_RESULTS_DIR": str(rd_res),
+           "REVDECK_API_BASE": "http://127.0.0.1:1", "REVDECK_POLL_INTERVAL": "0",
+           "GPU_QUEUE_ENABLED": "true", "GPU_QUEUE_TRANSPORT": "direct"}
+    env.update(extra)
+    return env, ghidra_req, ghidra_res, smp, rd_req, rd_res
+
+
+def test_revdeck_goes_through_the_queue():
+    """#4078: with the GPU queue on, a standalone Rev·Deck request becomes a
+    queued `revdeck` job and the worker does not call Rev·Deck itself; the
+    claim stays until the drainer settles it. A request keyed by a Dionaea MD5
+    is accepted and claimed under the SHA-256."""
+    print("--- Rev·Deck through the GPU queue (#4078) ---")
+    QueueESStub.docs.clear()
+    es = serve(QueueESStub)
+    tmp = Path(tempfile.mkdtemp())
+    env, _, _, smp, rd_req, rd_res = revdeck_queue_env(tmp, "rdq", GPU_QUEUE_ES_HOST=es)
+    data = b"\x7fELF standalone rev-deck sample"
+    sha, md5 = hashlib.sha256(data).hexdigest(), hashlib.md5(data).hexdigest()
+    (smp / sha).write_bytes(data)
+    (rd_req / f"{md5}.request").write_text("")
+    r = run(env)
+    check(r.returncode == 0, "the worker exits 0")
+    check(len(QueueESStub.docs) == 1, f"exactly one job was queued (got {len(QueueESStub.docs)})")
+    if QueueESStub.docs:
+        job = QueueESStub.docs[0]
+        check(job["job_type"] == "revdeck" and job["ref"] == sha and job["payload"]["mode"] == "standalone",
+              "a standalone revdeck job keyed by the SHA-256, even for an MD5 request")
+        check(job["estimated_vram_mib"] > 0 and job["status"] == "queued", "it carries a VRAM estimate and is queued")
+    check((rd_req / f"{sha}.request.running").exists() and not (rd_req / f"{md5}.request").exists(),
+          "the claim is kept under the SHA-256 for the drainer to settle")
+    check(not list(rd_res.glob("*_revdeck.json")), "no result is written by the worker: the drainer writes it")
+
+    # Queue unreachable: the work still happens, inline, as before the queue.
+    env2, _, _, smp2, rd_req2, rd_res2 = revdeck_queue_env(tmp, "rdq-down", GPU_QUEUE_ES_HOST="http://127.0.0.1:1")
+    (smp2 / sha).write_bytes(data)
+    (rd_req2 / f"{sha}.request").write_text("")
+    r2 = run(env2)
+    check("running it inline" in r2.stderr, "an unreachable queue falls back to running Rev·Deck inline")
+    check((rd_res2 / f"{sha}_revdeck.json").is_file(), "and the inline run still records its result (an error here: nothing listens)")
+
+    # Embedded: the Ghidra result is written first, then the job is queued.
+    QueueESStub.docs.clear()
+    ghidra_stub = serve(Stub)
+    env3, g_req, g_res, smp3, _, _ = revdeck_queue_env(tmp, "rdq-embedded", GPU_QUEUE_ES_HOST=es)
+    env3["GHIDRA_API_BASE"] = ghidra_stub
+    (smp3 / sha).write_bytes(data)
+    (g_req / f"{sha}.request").write_text("")
+    r3 = run(env3)
+    result = g_res / f"{sha}_ghidra.json"
+    check(result.is_file(), "the Ghidra result is written")
+    if result.is_file():
+        d = json.loads(result.read_text())
+        check(d["revdeck"] is None and "revdeck_deferred" not in d,
+              "revdeck is null in the written result and the internal flag is not persisted")
+    check(len(QueueESStub.docs) == 1 and QueueESStub.docs[0]["payload"]["mode"] == "embedded"
+          and QueueESStub.docs[0]["ref"] == sha, "one embedded revdeck job was queued for it")
+    check(r3.returncode == 0, "the worker exits 0")
+
+
+def test_triage_yields_to_a_busy_queue(model):
+    """#4078: with headroom to spare but a job running or waiting on the queue,
+    triage joins the queue behind it instead of calling the model."""
+    print("--- triage yields to a busy queue (#4078) ---")
+    w = load_worker()
+    jobs, listed = [], []
+
+    class BusyQueue:
+        busy = True
+
+        @staticmethod
+        def has_headroom(needed_mib, safety_margin_mib=1024):
+            return True
+
+        @staticmethod
+        def list_queue(es_host, status=None, job_type=None, size=100):
+            listed.append(status)
+            return [{"_id": "j"}] if BusyQueue.busy and status == "running" else []
+
+        @staticmethod
+        def enqueue(es_host, job_type, ref, mdl, estimated_vram_mib, payload=None):
+            jobs.append((job_type, ref))
+            return "yielded-job-id"
+
+    parts = {"strings": ["hello"], "imports": ["kernel32.dll!CreateProcessA"],
+             "functions": [{"address": "0x401000", "name": "sub_401000", "signature": "int f()", "size": 1}]}
+    w.TRIAGE_API_BASE, w.TRIAGE_MODEL, w.gpu_queue = f"{model}/v1", "stub-model", BusyQueue
+    check(w.triage(parts, "b" * 64) is None and jobs == [("ghidra-triage", "b" * 64)],
+          "a running job on the queue makes triage queue itself, headroom or not")
+    BusyQueue.busy = False
+    ModelStub.prompts.clear()
+    check(w.triage(parts, "b" * 64) is not None and len(jobs) == 1 and ModelStub.prompts,
+          "an idle queue with headroom lets triage call the model directly")
+    check(w.gpu_queue_busy() is False, "an idle queue is not busy")
+
+
 def main():
     ghidra = serve(Stub)
     model = serve(ModelStub)
@@ -1487,6 +1698,7 @@ def main():
     test_sweep_stranded_claims()
     test_on_stranded_spares_completed_results()
     test_resolve_sample()
+    test_resolve_key()
     test_spool(ghidra)
     test_triage(ghidra, model, truncating)
     test_triage_gpu_queue_falls_back_when_enqueue_fails(ghidra, model)
@@ -1496,6 +1708,8 @@ def main():
     test_statictools(ghidra, statictools)
     test_revdeck(ghidra, revdeck)
     test_revdeck_standalone(revdeck)
+    test_revdeck_goes_through_the_queue()
+    test_triage_yields_to_a_busy_queue(model)
     test_approved_contract()
     test_gpu_queue_vendored_copy_matches_canonical()
     print(f"\n{len(fails)} failure(s)")
