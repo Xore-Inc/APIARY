@@ -98,6 +98,45 @@ governs whether *future* commits on the tracked branch trigger another sync
 automatically — it does not make the first one a dry run. Plan a cutover
 accordingly: creating the sync *is* the cutover for that stack.
 
+## A sync redeploys a running project, whatever redeployAfterSync says (#3891)
+
+Observed on Arcane v2 (#3891, 2026-11-20) and again on v3.2.0 (2026-11-30).
+With `redeployAfterSync: false` and `autoSync: false`, a sync on a project
+whose containers are running still runs `compose up` on that project. Compose
+then recreates every service whose config changed, and Arcane may restart the
+others. The 2026-11-30 `honeypot-tanner` sync changed one service (`snare`,
+removed) and restarted `tanner`, `tanner_api`, `tanner_web`, `tanner_phpox` and
+`tanner_docker` (uptime 5 to 27 s right after the sync).
+
+Treat every sync of a running project as a deploy:
+
+1. **Dry run first, by config hash.** Put the commit's `compose.yml` next to the
+   live one on the host and compare per-service hashes. `--project-directory`
+   keeps the live `.env` interpolation:
+
+   ```bash
+   cd /var/dockge/stacks/<project>
+   sudo docker compose --project-directory "$PWD" -f compose.yml config --hash="*" | sort > live.hash
+   sudo docker compose --project-directory "$PWD" -f /path/to/compose.main.yml config --hash="*" | sort > main.hash
+   diff live.hash main.hash
+   ```
+
+   Sync only if the diff names exactly the services the change is meant to
+   touch. A service whose hash is equal should not be recreated by Compose, but
+   a sync still restarts containers (above), so also accept a restart of the
+   whole project in the window.
+2. **Take the restart window.** Keep the stack's sync `autoSync: false` and
+   `redeployAfterSync: false` (the flags do not stop this), and sync only in a
+   window. Rollback copies of swarm-replaced services are `legacy`-profiled and
+   not started by `up`, but check the list before a sync.
+3. **Verify after the sync.** Confirm the containers that should have
+   restarted are healthy, the one that should be gone is gone, and the
+   container that should stay stopped is still stopped (`hp-tanner-redis`
+   stayed `Exited` in the 2026-11-30 run).
+
+The upstream bug report draft is on #3891. Until it is fixed upstream, this
+dry-run check is the workaround in use.
+
 ## Directory-collision behavior is fail-closed
 
 Confirmed by a live test during #1502's migration: pointing a sync at a
