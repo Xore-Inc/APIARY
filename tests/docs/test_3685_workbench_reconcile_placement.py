@@ -75,11 +75,20 @@ def test_loop_wired_exactly_once_in_compose():
     assert count == 1
 
 
+# The sandbox request spool is the one writable mount: the retention sweep
+# writes <job>.purge markers into it (#4102, run_purge.rs). Every other spool
+# stays read-only, which is what #3685 guards.
+WRITABLE_SPOOL_TARGETS = {"/sandbox-requests"}
+
+
 def test_worker_spool_mounts_are_read_only():
     block = _service_block("backend-worker")
     for target in SPOOL_TARGETS:
         mounts = [l for l in block.splitlines() if l.strip().startswith("- /") and f":{target}" in l]
         assert mounts, f"backend-worker does not mount {target}"
+        if target in WRITABLE_SPOOL_TARGETS:
+            assert all(l.rstrip().endswith(":ro") is False for l in mounts), f"{target} is expected rw for purge markers"
+            continue
         assert all(l.rstrip().endswith(":ro") for l in mounts), f"{target} must be :ro"
 
 
