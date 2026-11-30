@@ -4,7 +4,7 @@
 # the rollback (see README.md next to this file).
 #
 # Port remap (decided 2026-11-30, Xore approved): the LAN resolver (Technitium)
-# holds 192.168.42.250:53, so a wildcard host-mode bind on 53 cannot be used. The
+# holds port 53 on the homeserver LAN address, so a wildcard host-mode bind on 53 cannot be used. The
 # container keeps listening on 53 (the sensor's own port and healthcheck), and
 # the host publishes udp 19053. The VPS portbridge maps public udp 53 to
 # 10.8.0.2:19053 without PROXY (DNS has none). The backend join maps the logged

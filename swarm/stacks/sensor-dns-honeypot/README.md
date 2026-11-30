@@ -8,7 +8,7 @@ That file stays as the rollback copy on the `legacy` profile.
 
 ## Port remap (decided 2026-11-30, Xore approved)
 
-The LAN resolver (Technitium) holds `192.168.42.250:53`, which blocks a host-mode
+The LAN resolver (Technitium) holds port 53 on the homeserver LAN address, which blocks a host-mode
 bind on 53. The stack publishes udp `19053` and the container keeps listening on 53,
 so the sensor's own port and healthcheck are unchanged.
 
