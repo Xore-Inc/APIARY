@@ -154,14 +154,15 @@ async fn inventory_has_ids(state: &AppState, hashes: &[String]) -> HashSet<Strin
     found
 }
 
-/// The subset of `md5s` present in the inventory's `md5` alias field.
+/// The subset of `md5s` present in the inventory's `md5` alias field (a text
+/// field with a keyword subfield, so the match is on `md5.keyword`).
 async fn inventory_has_md5(state: &AppState, md5s: &[String]) -> HashSet<String> {
     let mut found = HashSet::new();
     for chunk in md5s.chunks(1000) {
         let body = json!({
             "size": 0,
-            "query": {"terms": {"md5": chunk}},
-            "aggs": {"m": {"terms": {"field": "md5", "size": chunk.len()}}}
+            "query": {"terms": {"md5.keyword": chunk}},
+            "aggs": {"m": {"terms": {"field": "md5.keyword", "size": chunk.len()}}}
         });
         if let Ok(response) = state.es.search_index(&[INVENTORY_INDEX], body).await {
             for bucket in response["aggregations"]["m"]["buckets"].as_array().into_iter().flatten() {
