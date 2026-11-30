@@ -38,7 +38,7 @@ rand = "0.10"
 # see report_pdf.rs), so every optional feature (html/text_layout/images/
 # svg/...) is disabled to skip printpdf's azul-layout+taffy+hyphenation
 # dependency chain entirely.
-printpdf = { version = "0.12.6", default-features = false }
+printpdf = { version = "0.13.0", default-features = false }
 # agent-intrusion-worker port (#1610): bounded_decode needs real gzip/zlib
 # decompression (no equivalent in std) to verify a decoded payload actually
 # unpacks, not just that it base64-decodes.

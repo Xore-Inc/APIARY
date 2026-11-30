@@ -1726,6 +1726,57 @@ mod tests {
     }
 
     #[test]
+    fn report_pdf_reopens_with_its_pages_and_text() {
+        // printpdf 0.13 (#4059): the saved report must still be a PDF that
+        // parses back, keeps the pages the layout planned, and carries the
+        // title, a finding and the appendix text.
+        let mut top_sources = Vec::new();
+        let mut events = Vec::new();
+        for i in 0..120 {
+            top_sources.push(Kv {
+                key: format!("10.0.0.{i}"),
+                count: 120 - i,
+                title: format!("10.0.0.{i}"),
+                ..Default::default()
+            });
+            events.push(ReportEventRow {
+                time: format!("2026-01-01T00:00:{:02}Z", i % 60),
+                sensor: "cowrie".into(),
+                src_ip: format!("10.0.0.{i}"),
+                port: "22".into(),
+                detail: "login attempt with a moderately long detail string to force wrapping".into(),
+                ..Default::default()
+            });
+        }
+        let data = ReportData {
+            generated: chrono::Utc::now(),
+            title: "Printpdf Round Trip".into(),
+            scope: "test".into(),
+            summary: ReportSummary { events: 120, risk_score: 70, risk_level: "high".into(), ..Default::default() },
+            top_sources,
+            events,
+            findings: vec!["finding alpha".into()],
+            ..Default::default()
+        };
+        let elements = vec![
+            ELEMENT_COVER.to_string(),
+            ELEMENT_METRICS.to_string(),
+            ELEMENT_FINDINGS.to_string(),
+            ELEMENT_TOP_SOURCES.to_string(),
+            ELEMENT_EVENT_APPENDIX.to_string(),
+        ];
+        let bytes = render_report_pdf(&data, pdf_theme_light(), PdfBranding::default(), &elements, 120);
+        let mut warnings = Vec::new();
+        let doc = printpdf::PdfDocument::parse(&bytes, &printpdf::PdfParseOptions::default(), &mut warnings)
+            .expect("the report PDF reopens");
+        assert!(doc.page_count() >= 3, "cover, findings and the appendix span pages, got {}", doc.page_count());
+        let text = doc.extract_text().into_iter().flatten().collect::<Vec<_>>().join(" ");
+        assert!(text.contains("Printpdf Round Trip"), "title missing from extracted text");
+        assert!(text.contains("finding alpha"), "finding missing from extracted text");
+        assert!(text.contains("10.0.0.0"), "source address missing from extracted text");
+    }
+
+    #[test]
     fn wraps_text_without_splitting_words() {
         let lines = wrap_pdf_text("the quick brown fox jumps over the lazy dog", 10);
         assert!(lines.iter().all(|l| l.len() <= 10 || !l.contains(' ')));
