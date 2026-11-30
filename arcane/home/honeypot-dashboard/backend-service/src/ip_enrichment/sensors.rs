@@ -195,10 +195,17 @@ fn set_if_changed(e: &mut Value, key: &str, value: impl Into<String>) -> bool {
 /// `fleet_peer` keeps the tunnel address the sensor actually observed once
 /// `src_ip` has been replaced with the client, the same field #3560's ingest
 /// promotion writes when it passes over a fleet address.
+///
+/// #4114: a portbridge join can resolve to loopback. That is a connection the
+/// VPS made to itself through the port remap (its health checks), not a
+/// client. The probe mark is written here because the probe check in
+/// `enrich_line` ran before the join rewrote `src_ip`, so it never saw
+/// loopback.
 fn mark_join(e: &mut Value, join: &Join) -> bool {
     let mut changed = set_if_changed(e, "tunnel_attribution", join.label());
-    if matches!(join, Join::Attributed(_)) {
+    if let Join::Attributed(real) = join {
         changed |= set_if_changed(e, "fleet_peer", crate::fleet::tunnel_peer_ip());
+        changed |= mark_probe_from(e, real);
     }
     changed
 }
@@ -1438,6 +1445,39 @@ mod tests {
         let out: Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(out["src_ip"], "203.0.113.11");
         assert_eq!(out["canonical_user"], "root");
+    }
+
+    #[test]
+    fn beelzebub_join_to_loopback_is_an_internal_probe() {
+        // #4114: the VPS's own check reached beelzebub through the remap.
+        // portbridge recorded loopback, so the joined source is a probe.
+        let line = json!({"event": {"Protocol": "tcp", "SourceIp": TUNNEL_PEER_IP, "SourcePort": "19800"}}).to_string();
+        let vm = vm_with(19800, "127.0.0.1");
+        let (out, _) = enrich_beelzebub_line(line.as_bytes(), &vm, &ViaMap::new(), "beelzebub");
+        let out: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(out["src_ip"], "127.0.0.1");
+        assert_eq!(out["tunnel_attribution"], "portbridge");
+        assert_eq!(out["internal_probe"], json!(true));
+    }
+
+    #[test]
+    fn generic_join_to_loopback_is_an_internal_probe() {
+        let line = json!({"src_ip": TUNNEL_PEER_IP, "src_port": 19800, "sensor": "cowrie"}).to_string();
+        let vm = vm_with(19800, "127.0.0.1");
+        let (out, _) = enrich_line(line.as_bytes(), &vm, &ViaMap::new(), "cowrie");
+        let out: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(out["src_ip"], "127.0.0.1");
+        assert_eq!(out["internal_probe"], json!(true));
+    }
+
+    #[test]
+    fn a_real_attacker_joined_through_portbridge_is_not_a_probe() {
+        let line = json!({"event": {"Protocol": "ssh", "SourceIp": TUNNEL_PEER_IP, "SourcePort": "4000"}}).to_string();
+        let vm = vm_with(4000, "203.0.113.11");
+        let (out, _) = enrich_beelzebub_line(line.as_bytes(), &vm, &ViaMap::new(), "beelzebub");
+        let out: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(out["src_ip"], "203.0.113.11");
+        assert!(out.get("internal_probe").is_none());
     }
 
     #[test]
