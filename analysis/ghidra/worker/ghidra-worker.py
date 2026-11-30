@@ -615,7 +615,8 @@ def _place_in_store(sha: str, write) -> Path:
 
     `write(tmp)` produces the bytes. The copy is hashed again before the
     rename, so a short write or a wrong source cannot become a file whose name
-    claims a hash it does not have. 0644: the backend (uid 65534) mirrors it."""
+    claims a hash it does not have. Owner-only like every other spool here, with
+    the backend's (uid 65534) read grant, which is what mirrors it."""
     store = sample_store_dir()
     if store is None:
         raise SampleError(
@@ -624,7 +625,8 @@ def _place_in_store(sha: str, write) -> Path:
     dest = store / sha
     try:
         store.mkdir(parents=True, exist_ok=True)
-        os.chmod(store, 0o755)
+        os.chmod(store, 0o700)
+        _grant_backend_read(store)
         if dest.is_file() and _digests(dest)[0] == sha:
             return dest
         tmp = store / f".{sha}.tmp"
@@ -632,8 +634,9 @@ def _place_in_store(sha: str, write) -> Path:
         if _digests(tmp)[0] != sha:
             tmp.unlink(missing_ok=True)
             raise SampleError(f"sha256 of the copy placed in {store} does not match {sha}")
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, dest)
+        _grant_backend_read(dest)
     except OSError as e:
         raise SampleError(f"cannot place {sha} in {store}: {e}") from e
     log(f"  [i] sample {sha} placed in the inventory store {store}")

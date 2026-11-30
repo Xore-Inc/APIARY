@@ -1526,7 +1526,7 @@ def test_resolve_key():
     check(resolved == (stray_sha, store / stray_sha),
           f"a stray sample is analysed from the store, not from where it was found (got {resolved})")
     check(resolved is not None and resolved[1].read_bytes() == stray, "the placed copy has the sample's bytes")
-    check((store / stray_sha).stat().st_mode & 0o777 == 0o644, "the placed copy is readable by the backend (0644)")
+    check((store / stray_sha).stat().st_mode & 0o007 == 0, "the placed copy gives other users no access (the backend gets an ACL grant)")
     check(not list(store.glob(".*.tmp")), "no temporary file is left behind")
 
     liar = tmp / "samples" / ("c" * 64)
