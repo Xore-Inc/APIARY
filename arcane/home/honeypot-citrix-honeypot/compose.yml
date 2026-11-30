@@ -18,6 +18,9 @@ services:
     <<: *runtime-defaults
     build: ./citrix-honeypot
     container_name: hp-citrix-honeypot
+    # #3956: Compose rollback copy of the swarm stack sensor-citrix; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=:443
