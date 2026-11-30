@@ -142,6 +142,7 @@ pub async fn events_csv(
     State(state): State<AppState>,
     Query(q): Query<EventsQuery>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
+    crate::events::check_time_window(&q).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     let filters = build_filters(&q);
     let body = json!({
         "size": EXPORT_MAX_ROWS,
