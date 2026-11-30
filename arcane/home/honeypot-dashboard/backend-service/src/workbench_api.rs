@@ -94,9 +94,9 @@ pub async fn analyzers(
     }
     let payload = crate::payload_paths::resolve_payload(&hash)
         .map_err(|_| error(StatusCode::NOT_FOUND, "captured payload not found"))?;
-    let head = crate::payload_paths::read_payload_head(&payload)
+    let (head, total_size) = crate::payload_paths::read_payload_head_with_size(&payload)
         .map_err(|_| error(StatusCode::NOT_FOUND, "captured payload is unreadable"))?;
-    let classification = crate::payload_kind::classify_payload(&head);
+    let classification = crate::payload_kind::classify_payload_sized(&head, total_size);
     let registry = workbench_domain::registry(&classification);
     Ok(Json(
         json!({"classification": classification, "analyzers": registry}),

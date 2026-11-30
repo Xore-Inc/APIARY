@@ -73,8 +73,8 @@ scripts/deploy-profile-sizing.py
 | profile | stacks | declared cpus | declared memory |
 |---|---|---|---|
 | `full` | 27 | 125.8 | 76.5 GiB |
-| `minimal-web` | 8 | 87 | 59.2 GiB |
-| `ics-focused` | 8 | 79.5 | 54.4 GiB |
+| `minimal-web` | 8 | 87.1 | 59.2 GiB |
+| `ics-focused` | 8 | 79.6 | 54.4 GiB |
 
 **These are ceilings, not measurements.** A `mem_limit` is the most a container
 may claim, so the column is an upper bound on what the profile could ask the

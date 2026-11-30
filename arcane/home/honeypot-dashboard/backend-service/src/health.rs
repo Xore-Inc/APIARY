@@ -144,6 +144,9 @@ pub struct SourceHealth {
     /// totals beside them; without this the discrepancy reads as a bug in
     /// the dashboard rather than a property of tunnel-delivered traffic.
     pub unattributed_24h: u64,
+    /// #4126 follow-up: per sensor, the last 24 h of payloads seen vs captured,
+    /// truncated, and seen-not-captured (the gap that alerts).
+    pub payload_capture: Vec<crate::payload_seen::PayloadCaptureHealth>,
     /// #3573: events in the last 24h that carry no source address because the
     /// fleet itself produced them (our VPS and homeserver, health checks,
     /// operator UIs, link-local and loopback). Not attacker traffic, so not in
@@ -802,8 +805,10 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
 
     let workbench = workbench_health(&state).await;
     let gpu_queue = gpu_queue_health(&state).await;
+    let payload_capture = crate::payload_seen::capture_health(&state).await;
     Ok(Json(SourceHealth {
         cluster_status,
+        payload_capture,
         total_documents,
         sensors,
         yara,

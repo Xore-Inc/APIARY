@@ -83,6 +83,7 @@ pub mod payload_bytes;
 pub mod payload_detail;
 pub mod payload_inventory;
 pub mod payload_kind;
+pub mod payload_seen;
 pub mod payload_paths;
 pub mod payload_static_analysis;
 pub mod run_options;

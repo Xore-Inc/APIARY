@@ -19,6 +19,20 @@ pub struct PayloadClassification {
     pub category: String,
     pub analysis_path: String,
     pub dynamic: bool,
+    /// #4043: an ELF cut short of its own segments or section table. Never dynamic.
+    pub truncated: bool,
+}
+
+/// `classify_payload` for a capture whose total length is known. A truncated
+/// ELF is not dynamic: the loader faults on the missing bytes, so no
+/// detonation route applies (the same gate sandbox submission uses).
+pub fn classify_payload_sized(head: &[u8], total_size: u64) -> PayloadClassification {
+    let mut classification = classify_payload(head);
+    if classification.code.starts_with("elf") && elf_truncated(head, total_size) {
+        classification.dynamic = false;
+        classification.truncated = true;
+    }
+    classification
 }
 
 fn kind(
@@ -36,6 +50,7 @@ fn kind(
         category: category.into(),
         analysis_path: analysis_path.into(),
         dynamic,
+        truncated: false,
     }
 }
 
@@ -556,6 +571,16 @@ mod truncation_tests {
         let head = elf64(10, 1000, 3);
         assert!(elf_truncated(&head, 500));
         assert!(!elf_truncated(&head, 1200));
+    }
+
+    #[test]
+    fn truncated_elf_is_never_dynamic() {
+        let head = elf64(200, 0, 0);
+        let cut = classify_payload_sized(&head, 150);
+        assert!(cut.truncated);
+        assert!(!cut.dynamic);
+        let whole = classify_payload_sized(&head, 200);
+        assert!(!whole.truncated);
     }
 
     #[test]
