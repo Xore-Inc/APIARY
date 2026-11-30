@@ -1,0 +1,3 @@
+# Golden EML fixtures are compared byte for byte (CRLF lines and a
+# NUL-bearing file included), so git must not normalize them.
+* -text
