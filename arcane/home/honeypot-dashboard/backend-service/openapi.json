@@ -8108,6 +8108,51 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Window of a store sorted by a date: `all`, or a duration such as `24h` or `7d`. from/to replace it. Unset, the store is unbounded.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window start, RFC 3339, inclusive. Replaces since.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window end, RFC 3339, inclusive. Replaces since.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`cursor` pages by search_after on one point-in-time snapshot, newest first, past the 10,000-row offset window; the answer carries `next`.",
+            "in": "query",
+            "name": "paging",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next` cursor of the page before (with paging=cursor). A cursor older than two minutes is answered 410.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8138,6 +8183,16 @@
               }
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "410": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The cursor's snapshot has expired; start the list again."
           },
           "502": {
             "content": {
@@ -11936,6 +11991,51 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Window of a store sorted by a date: `all`, or a duration such as `24h` or `7d`. from/to replace it. Unset, the store is unbounded.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window start, RFC 3339, inclusive. Replaces since.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window end, RFC 3339, inclusive. Replaces since.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`cursor` pages by search_after on one point-in-time snapshot, newest first, past the 10,000-row offset window; the answer carries `next`.",
+            "in": "query",
+            "name": "paging",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next` cursor of the page before (with paging=cursor). A cursor older than two minutes is answered 410.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11976,6 +12076,16 @@
               }
             },
             "description": "No such record, store, or route for the values given."
+          },
+          "410": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The cursor's snapshot has expired; start the list again."
           },
           "502": {
             "content": {
@@ -12520,13 +12630,40 @@
             }
           },
           {
-            "description": "How many runs to return.",
+            "description": "How many runs to return, newest first.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "minimum": 1,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Window of the runs' created_at: `all`, or a duration such as `24h` or `7d`. from/to replace it.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window start, RFC 3339, inclusive. Replaces since.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window end, RFC 3339, inclusive. Replaces since.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {

@@ -11,7 +11,7 @@ use elasticsearch::{
     params::{OpType, Refresh},
     BulkOperation, BulkParts, Elasticsearch, SearchParts,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -190,6 +190,16 @@ pub fn logins_filter() -> Value {
 /// them to a separate index.
 pub fn internal_probe_exclusion() -> Value {
     serde_json::json!({"term": {"honeypot.internal_probe": true}})
+}
+
+/// One page of a cursor walk (see [`Es::search_cursor`]).
+#[derive(Debug)]
+pub struct CursorPage {
+    pub hits: Vec<Value>,
+    /// The store's full match count, under the same query.
+    pub total: u64,
+    /// The cursor of the next page; None once the walk has ended.
+    pub next: Option<String>,
 }
 
 pub struct Es {
@@ -691,6 +701,71 @@ impl Es {
         // through here, so the one place that notices says which search it was.
         warn_on_failed_shards(&format!("search over {} (aggs: {aggregations})", indices.join(",")), &json);
         Ok(json)
+    }
+
+    /// One page of a cursor walk (`paging=cursor`, see store_window.rs): the
+    /// first page opens a point-in-time snapshot, every later page reads the
+    /// snapshot its cursor names, and `next` is the cursor of the page after
+    /// this one, or None once the walk has ended (the snapshot is then closed).
+    /// `body` carries the query and the sort; this adds the snapshot, the size
+    /// and the search_after position.
+    pub async fn search_cursor(&self, indices: &[&str], mut body: Value, size: u64, after: Option<&str>) -> anyhow::Result<CursorPage> {
+        let (pit, search_after) = match after {
+            Some(text) => {
+                let (pit, sort) = crate::store_window::decode_cursor(text).map_err(anyhow::Error::msg)?;
+                (pit, Some(sort))
+            }
+            None => {
+                // A store whose index does not exist yet has no documents; the
+                // open would answer 404, so the walk is empty instead.
+                let exists = self.client.indices().exists(elasticsearch::indices::IndicesExistsParts::Index(indices)).send().await?;
+                if exists.status_code().as_u16() == 404 {
+                    return Ok(CursorPage { hits: Vec::new(), total: 0, next: None });
+                }
+                let open = self
+                    .client
+                    .open_point_in_time(elasticsearch::OpenPointInTimeParts::Index(indices))
+                    .keep_alive(crate::store_window::CURSOR_KEEP_ALIVE)
+                    .send()
+                    .await?;
+                let open_json = open.json::<Value>().await?;
+                let id = open_json["id"].as_str().ok_or_else(|| anyhow::anyhow!("open_point_in_time: no id in response: {open_json}"))?;
+                (id.to_string(), None)
+            }
+        };
+        body["size"] = Value::from(size);
+        body["pit"] = json!({"id": pit, "keep_alive": crate::store_window::CURSOR_KEEP_ALIVE});
+        if let Some(sort) = search_after {
+            body["search_after"] = sort;
+        }
+        if let Some(object) = body.as_object_mut() {
+            object.remove("from");
+        }
+        let response = self.client.search(SearchParts::None).body(body).send().await?;
+        let status = response.status_code();
+        let json = response.json::<Value>().await?;
+        if !status.is_success() {
+            if json.to_string().contains("search_context_missing") {
+                anyhow::bail!(crate::store_window::CURSOR_EXPIRED);
+            }
+            anyhow::bail!("elasticsearch pit search {status}: {json}");
+        }
+        let pit = json["pit_id"].as_str().map(str::to_string).unwrap_or(pit);
+        let hits = match json["hits"]["hits"].clone() {
+            Value::Array(hits) => hits,
+            _ => Vec::new(),
+        };
+        let total = json["hits"]["total"]["value"].as_u64().unwrap_or(0);
+        let next = if size > 0 && hits.len() as u64 == size {
+            hits.last().and_then(|hit| hit.get("sort")).and_then(|sort| crate::store_window::encode_cursor(&pit, sort))
+        } else {
+            None
+        };
+        if next.is_none() {
+            // The walk has ended: release the snapshot now rather than at its keep-alive.
+            let _ = self.client.close_point_in_time().body(json!({"id": pit})).send().await;
+        }
+        Ok(CursorPage { hits, total, next })
     }
 
     /// Bulk `index` (plain upsert, not `create`) a batch of documents, each

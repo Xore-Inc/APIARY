@@ -107,6 +107,7 @@ pub mod search;
 pub mod secrets_boundary;
 pub mod services_control;
 pub mod session;
+pub mod store_window;
 pub mod stores;
 pub mod ics_severity;
 pub mod ioc_correlation;

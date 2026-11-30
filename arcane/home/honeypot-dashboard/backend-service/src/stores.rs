@@ -48,6 +48,24 @@ pub struct StoreQuery {
     /// matching how `q`/`ip` grew here before it.
     #[serde(default)]
     pub aggs: Option<String>,
+    /// The window of a store sorted by a date (store_window.rs): `all`, or a
+    /// duration such as `24h` or `7d`. `from`/`to` replace it. Unset, the
+    /// store is unbounded, as it always was.
+    #[serde(default)]
+    pub since: Option<String>,
+    /// RFC 3339 window start, inclusive (replaces `since`).
+    #[serde(default)]
+    pub from: Option<String>,
+    /// RFC 3339 window end, inclusive (replaces `since`).
+    #[serde(default)]
+    pub to: Option<String>,
+    /// `cursor` pages by search_after on one point-in-time snapshot, newest
+    /// first, past the 10,000-row offset window; the answer carries `next`.
+    #[serde(default)]
+    pub paging: Option<String>,
+    /// The `next` cursor of the page before, with `paging=cursor`.
+    #[serde(default)]
+    pub after: Option<String>,
 }
 
 /// Terms-agg bucket count for payloads' source census. Larger than any
@@ -61,6 +79,28 @@ fn default_size() -> u64 {
 
 fn bad_gateway(error: anyhow::Error) -> (StatusCode, String) {
     (StatusCode::BAD_GATEWAY, error.to_string())
+}
+
+fn bad_request(message: String) -> (StatusCode, String) {
+    (StatusCode::BAD_REQUEST, message)
+}
+
+/// A store read's failure: an expired cursor is the caller's to restart (410),
+/// anything else is Elasticsearch's (502).
+fn store_error(error: anyhow::Error) -> (StatusCode, String) {
+    if error.to_string() == crate::store_window::CURSOR_EXPIRED {
+        return (StatusCode::GONE, error.to_string());
+    }
+    bad_gateway(error)
+}
+
+/// Refuses a window or a cursor the store cannot read, before any search runs.
+fn check_store_query(q: &StoreQuery, sort_field: &str) -> Result<(), (StatusCode, String)> {
+    crate::store_window::window_clause(sort_field, q.since.as_deref(), q.from.as_deref(), q.to.as_deref()).map_err(bad_request)?;
+    if let Some(after) = q.after.as_deref().filter(|text| !text.is_empty()) {
+        crate::store_window::decode_cursor(after).map_err(bad_request)?;
+    }
+    Ok(())
 }
 
 /// The sort every store list is paged by: the store's own field, then a
@@ -145,24 +185,36 @@ async fn store_page_excluding(
     extra_filter: Option<Value>,
     excludes: &[&str],
 ) -> anyhow::Result<Value> {
-    let body = store_search_body(sort_field, unmapped_type, q, extra_filter, excludes);
+    // A store sorted by a date is a time-bound list: its window bounds the
+    // query (the handlers validate it first, so a refusal here is not expected).
+    let window = if unmapped_type == "date" {
+        crate::store_window::window_clause(sort_field, q.since.as_deref(), q.from.as_deref(), q.to.as_deref()).map_err(anyhow::Error::msg)?
+    } else {
+        None
+    };
+    let mut body = store_search_body(sort_field, unmapped_type, q, extra_filter, excludes);
+    if let Some(clause) = window {
+        body["query"] = json!({"bool": {"filter": [clause, body["query"].clone()]}});
+    }
+    if q.paging.as_deref() == Some("cursor") {
+        let size = q.size.clamp(1, 100);
+        let page = state.es.search_cursor(indices, body, size, q.after.as_deref()).await?;
+        let rows: Vec<Value> = page.hits.iter().map(store_row).collect();
+        return Ok(json!({"total": page.total, "rows": rows, "next": page.next}));
+    }
     let result = state.es.search_index(indices, body).await?;
     let total = result["hits"]["total"]["value"].as_u64().unwrap_or(0);
-    let rows: Vec<Value> = result["hits"]["hits"]
-        .as_array()
-        .map(|hits| {
-            hits.iter()
-                .map(|hit| {
-                    // _doc_id rides along for row-level actions (e.g. the
-                    // ML anomaly ack keys on the anomalies page).
-                    let mut row = hit["_source"].clone();
-                    row["_doc_id"] = hit["_id"].clone();
-                    row
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let rows: Vec<Value> = result["hits"]["hits"].as_array().map(|hits| hits.iter().map(store_row).collect()).unwrap_or_default();
     Ok(json!({"total": total, "rows": rows}))
+}
+
+/// One store row: the hit's document, with its id riding along.
+fn store_row(hit: &Value) -> Value {
+    // _doc_id rides along for row-level actions (e.g. the ML anomaly ack
+    // keys on the anomalies page).
+    let mut row = hit["_source"].clone();
+    row["_doc_id"] = hit["_id"].clone();
+    row
 }
 
 #[utoipa::path(
@@ -427,11 +479,17 @@ pub(crate) fn payload_search_filter(text: &str) -> Option<Value> {
         ("q" = inline(Option<String>), Query, description = "Free text, matched case-insensitively against the hash prefix, kind, kind code, platform, MIME type, source and analysis path. Not a Lucene query on this route."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
         ("aggs" = inline(Option<String>), Query, description = "`sources` adds the payload-inventory source buckets; anything else is ignored."),
+        ("since" = inline(Option<String>), Query, description = "Window of a store sorted by a date: `all`, or a duration such as `24h` or `7d`. from/to replace it. Unset, the store is unbounded."),
+        ("from" = inline(Option<String>), Query, description = "Window start, RFC 3339, inclusive. Replaces since."),
+        ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, inclusive. Replaces since."),
+        ("paging" = inline(Option<String>), Query, description = "`cursor` pages by search_after on one point-in-time snapshot, newest first, past the 10,000-row offset window; the answer carries `next`."),
+        ("after" = inline(Option<String>), Query, description = "The `next` cursor of the page before (with paging=cursor). A cursor older than two minutes is answered 410."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 410, description = "The cursor's snapshot has expired; start the list again.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -444,9 +502,10 @@ pub async fn payloads(
     // Lucene string every other store takes (see payload_search_filter).
     // Blank input is the unfiltered inventory, not the raw text as Lucene.
     let filter = q.q.as_deref().and_then(payload_search_filter).unwrap_or_else(|| json!({"match_all": {}}));
+    check_store_query(&q, "MtimeUTC")?;
     let mut page = store_page(&state, &["dashboard-payload-inventory-v1"], "MtimeUTC", "date", &q, Some(filter))
         .await
-        .map_err(bad_gateway)?;
+        .map_err(store_error)?;
     // #2179: opt-in whole-store source census (`?aggs=sources`) behind one
     // terms aggregation. The filter chips used to discover sources from the
     // first loaded page only -- a source that appeared nowhere in page 1 got
@@ -456,12 +515,15 @@ pub async fn payloads(
     // sum_other_doc_count so the UI can still say "+N more" if the terms
     // size itself ever becomes the bound.
     if q.aggs.as_deref() == Some("sources") {
+        // The census counts the same window the list shows.
+        let window = crate::store_window::window_clause("MtimeUTC", q.since.as_deref(), q.from.as_deref(), q.to.as_deref()).map_err(bad_request)?;
         let result = state
             .es
             .search_index(
                 &["dashboard-payload-inventory-v1"],
                 json!({
                     "size": 0,
+                    "query": window.unwrap_or_else(|| json!({"match_all": {}})),
                     "aggs": {"sources": {"terms": {"field": "Sources", "size": SOURCES_AGG_TERMS}}}
                 }),
             )
@@ -582,12 +644,18 @@ pub(crate) fn store_config(name: &str) -> Option<StoreConfig> {
         ("q" = inline(Option<String>), Query, description = "Free-text Lucene query string."),
         ("ip" = inline(Option<String>), Query, description = "Narrow to one source address."),
         ("aggs" = inline(Option<String>), Query, description = "`sources` adds the payload-inventory source buckets; anything else is ignored."),
+        ("since" = inline(Option<String>), Query, description = "Window of a store sorted by a date: `all`, or a duration such as `24h` or `7d`. from/to replace it. Unset, the store is unbounded."),
+        ("from" = inline(Option<String>), Query, description = "Window start, RFC 3339, inclusive. Replaces since."),
+        ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, inclusive. Replaces since."),
+        ("paging" = inline(Option<String>), Query, description = "`cursor` pages by search_after on one point-in-time snapshot, newest first, past the 10,000-row offset window; the answer carries `next`."),
+        ("after" = inline(Option<String>), Query, description = "The `next` cursor of the page before (with paging=cursor). A cursor older than two minutes is answered 410."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 410, description = "The cursor's snapshot has expired; start the list again.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -602,9 +670,10 @@ pub async fn generic(
     let Some((index, sort, sort_type, excludes)) = store_config(&name) else {
         return Err((StatusCode::NOT_FOUND, format!("unknown store {name}")));
     };
+    check_store_query(&q, sort)?;
     let mut page = store_page_excluding(&state, &[index], sort, sort_type, &q, None, excludes)
         .await
-        .map_err(bad_gateway)?;
+        .map_err(store_error)?;
     if name == "dead-letters" {
         if let Some(rows) = page["rows"].as_array_mut() {
             for row in rows.iter_mut() {
@@ -816,7 +885,7 @@ mod store_config_tests {
         // wiring fails here first.
         let (_, sort_field, sort_type, excludes) =
             store_config("canarytokens").expect("canarytokens is a known store");
-        let q = StoreQuery { offset: 0, size: 25, q: None, ip: None, aggs: None };
+        let q = StoreQuery { offset: 0, size: 25, q: None, ip: None, aggs: None, since: None, from: None, to: None, paging: None, after: None };
         let body = store_search_body(sort_field, sort_type, &q, None, excludes);
         assert_eq!(body["_source"]["excludes"], json!(["auth_token"]));
 
