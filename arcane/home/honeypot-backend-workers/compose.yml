@@ -479,12 +479,15 @@ services:
       # fails CI if any WORKER_LOOPS consumer drops either half again.
       - APIARY_ALLOW_UNAUTH_DEV=${APIARY_ALLOW_UNAUTH_DEV:-}
       - WORKER_LOOPS=payload-inventory
-      - PAYLOAD_DIRS=/dionaea-lib/binaries,/cowrie-downloads
+      # #4126: Zeek's HTTP file extractions. Their names are Zeek ids, not
+      # hashes, so the scanner keys them by content (non-text only).
+      - PAYLOAD_DIRS=/dionaea-lib/binaries,/cowrie-downloads,/zeek-proxy-extract
       - SCAN_INTERVAL=${PAYLOAD_INVENTORY_SCAN_INTERVAL:-5m}
       - TZ=Europe/Berlin
     volumes:
       - dionaea-lib:/dionaea-lib:ro
       - /opt/stacks/apiary/logs/cowrie/downloads:/cowrie-downloads:ro
+      - /opt/stacks/apiary/logs/zeek-proxy-extract:/zeek-proxy-extract:ro
     networks:
       - honeynet
     security_opt:

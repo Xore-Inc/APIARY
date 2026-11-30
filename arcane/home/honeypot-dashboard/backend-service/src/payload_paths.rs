@@ -178,6 +178,12 @@ pub fn read_payload_head(payload: &PayloadRef) -> std::io::Result<Vec<u8>> {
     crate::host_fs::host().read_payload(payload, HEAD_BYTES as u64).map(|(head, _)| head)
 }
 
+/// The head plus the file's full length (#4043: a truncated ELF is detected
+/// from the header tables against the whole file, not the head).
+pub fn read_payload_head_with_size(payload: &PayloadRef) -> std::io::Result<(Vec<u8>, u64)> {
+    crate::host_fs::host().read_payload(payload, HEAD_BYTES as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

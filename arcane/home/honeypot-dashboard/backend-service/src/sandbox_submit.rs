@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use crate::host_fs::{host, ListFilter, Root};
 use crate::payload_kind::classify_payload;
-use crate::payload_paths::{read_payload_head, resolve_payload};
+use crate::payload_paths::resolve_payload;
 use crate::AppState;
 
 fn env_dir(name: &str) -> String {
@@ -94,7 +94,12 @@ pub async fn submit(State(_state): State<AppState>, Json(body): Json<SubmitBody>
         return Err(err(StatusCode::BAD_REQUEST, "invalid payload hash"));
     }
     let payload = resolve_payload(&hash).map_err(|_| err(StatusCode::NOT_FOUND, "captured payload not found"))?;
-    let head = read_payload_head(&payload).map_err(|_| err(StatusCode::NOT_FOUND, "captured payload is unreadable"))?;
+    let (head, total_size) = crate::payload_paths::read_payload_head_with_size(&payload)
+        .map_err(|_| err(StatusCode::NOT_FOUND, "captured payload is unreadable"))?;
+    // #4043: a truncated ELF maps a segment past EOF and dies at once in the guest.
+    if crate::payload_kind::elf_truncated(&head, total_size) {
+        return Err(err(StatusCode::BAD_REQUEST, "captured payload is a truncated ELF: the Linux sandbox is not applicable"));
+    }
     let target = determine_sandbox_target(&head).ok_or_else(|| {
         err(
             StatusCode::BAD_REQUEST,
