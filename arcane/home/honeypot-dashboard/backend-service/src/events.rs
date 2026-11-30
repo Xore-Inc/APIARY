@@ -56,8 +56,13 @@ pub struct EventsQuery {
     /// semantics as the Go tier's ES q= passthrough.
     pub q: Option<String>,
     /// Go-style duration ("24h", "7d") relative to now; defaults to the
-    /// explorer's rolling window.
+    /// explorer's rolling window. `all` keeps every event on record, with no
+    /// lower bound. `from`/`to` take precedence over it.
     pub since: Option<String>,
+    /// Absolute window start, RFC 3339, inclusive. Replaces `since`.
+    pub from: Option<String>,
+    /// Absolute window end, RFC 3339, inclusive. Replaces `since`.
+    pub to: Option<String>,
     // ── Pivot filters (#1653): the everow detail-pane links the Go
     // explorer rendered (events.html:23-26) all filter here. honeypot.*
     // is flattened — exact terms work; each pivot accepts the value its
@@ -480,6 +485,50 @@ fn attacker_ip(src: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// The time window of an events read. `from`/`to` bound it absolutely and
+/// replace `since`; `since=all` has no bound at all; anything else is the
+/// Go-style relative window, 10 days by default. Callers validate `from`/`to`
+/// with `check_time_window` first, so a value that reaches here parses.
+pub fn time_filters(q: &EventsQuery) -> Vec<Value> {
+    let from = q.from.as_deref().filter(|v| !v.is_empty());
+    let to = q.to.as_deref().filter(|v| !v.is_empty());
+    if from.is_some() || to.is_some() {
+        let mut bounds = serde_json::Map::new();
+        if let Some(from) = from {
+            bounds.insert("gte".to_string(), json!(from));
+        }
+        if let Some(to) = to {
+            bounds.insert("lte".to_string(), json!(to));
+        }
+        return vec![json!({"range": {"@timestamp": bounds}})];
+    }
+    if q.since.as_deref() == Some("all") {
+        return Vec::new();
+    }
+    vec![json!({"range": {"@timestamp": {"gte": since_to_range(&q.since)}}})]
+}
+
+/// Refuses a `from` or `to` that is not an RFC 3339 instant, and a window
+/// that ends before it starts. Silently dropping either would widen the read.
+pub fn check_time_window(q: &EventsQuery) -> Result<(), String> {
+    let parse = |name: &str, value: &Option<String>| -> Result<Option<chrono::DateTime<chrono::FixedOffset>>, String> {
+        match value.as_deref().filter(|v| !v.is_empty()) {
+            None => Ok(None),
+            Some(text) => chrono::DateTime::parse_from_rfc3339(text)
+                .map(Some)
+                .map_err(|_| format!("{name} must be an RFC 3339 time, for example 2026-11-01T00:00:00Z")),
+        }
+    };
+    let from = parse("from", &q.from)?;
+    let to = parse("to", &q.to)?;
+    if let (Some(start), Some(end)) = (from, to) {
+        if end < start {
+            return Err("to is before from".to_string());
+        }
+    }
+    Ok(())
+}
+
 fn since_to_range(since: &Option<String>) -> String {
     match since.as_deref() {
         Some(s) if !s.is_empty() && s.len() <= 8 && s.chars().all(|c| c.is_ascii_alphanumeric()) => {
@@ -684,7 +733,7 @@ pub const SESSION_FIELDS: &[&str] = &["honeypot.session", "honeypot.session_id",
 /// matches exactly what the equivalent list view is currently showing
 /// (#513's own "never a silently different scope than the page" rule).
 pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
-    let mut filters = vec![json!({"range": {"@timestamp": {"gte": since_to_range(&q.since)}}})];
+    let mut filters = time_filters(q);
     if let Some(ip) = q.ip.as_deref().filter(|v| !v.is_empty()) {
         filters.push(json!({"term": {"source.ip": ip}}));
     }
@@ -820,7 +869,9 @@ pub fn build_filters(q: &EventsQuery) -> Vec<Value> {
         ("shasum" = inline(Option<String>), Query, description = "Captured-payload hash."),
         ("community_id" = inline(Option<String>), Query, description = "One flow across every sensor that saw it."),
         ("q" = inline(Option<String>), Query, description = "Free-text query_string, passed to Elasticsearch as-is."),
-        ("since" = inline(Option<String>), Query, description = "Go-style relative window (24h, 7d)."),
+        ("since" = inline(Option<String>), Query, description = "Go-style relative window (24h, 7d), or `all` for every event on record."),
+        ("from" = inline(Option<String>), Query, description = "Absolute window start, RFC 3339. Replaces since."),
+        ("to" = inline(Option<String>), Query, description = "Absolute window end, RFC 3339. Replaces since."),
         ("persona" = inline(Option<String>), Query, description = "Decoy persona id."),
         ("site" = inline(Option<String>), Query, description = "Decoy site id."),
         ("asset" = inline(Option<String>), Query, description = "Decoy asset id."),
@@ -846,6 +897,7 @@ pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<EventsQuery>,
 ) -> Result<Json<EventsPage>, (StatusCode, String)> {
+    check_time_window(&q).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
     let size = q.size.min(100);
     let offset = q.offset.min(10_000 - size); // ES from+size window guard
     let filters = build_filters(&q);
@@ -1499,3 +1551,47 @@ mod row_field_tests {
         assert_eq!(from_hit.src_port, from_source.src_port);
     }
 }
+
+#[cfg(test)]
+mod time_window_tests {
+    use super::*;
+
+    fn query(value: Value) -> EventsQuery {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn since_all_has_no_time_bound() {
+        assert!(time_filters(&query(json!({"since": "all"}))).is_empty());
+    }
+
+    #[test]
+    fn absolute_window_bounds_the_read_and_replaces_since() {
+        let q = query(json!({"since": "all", "from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z"}));
+        assert_eq!(time_filters(&q), vec![json!({"range": {"@timestamp": {"gte": "2026-11-01T00:00:00Z", "lte": "2026-11-02T00:00:00Z"}}})]);
+    }
+
+    #[test]
+    fn a_one_sided_window_bounds_only_that_side() {
+        let from_only = time_filters(&query(json!({"from": "2026-11-01T00:00:00Z"})));
+        assert_eq!(from_only, vec![json!({"range": {"@timestamp": {"gte": "2026-11-01T00:00:00Z"}}})]);
+        let to_only = time_filters(&query(json!({"to": "2026-11-02T00:00:00Z"})));
+        assert_eq!(to_only, vec![json!({"range": {"@timestamp": {"lte": "2026-11-02T00:00:00Z"}}})]);
+    }
+
+    #[test]
+    fn relative_windows_are_unchanged() {
+        assert_eq!(time_filters(&query(json!({"since": "7d"}))), vec![json!({"range": {"@timestamp": {"gte": "now-7d"}}})]);
+        assert_eq!(time_filters(&query(json!({}))), vec![json!({"range": {"@timestamp": {"gte": "now-10d"}}})]);
+    }
+
+    #[test]
+    fn check_refuses_a_malformed_or_inverted_window() {
+        assert!(check_time_window(&query(json!({"from": "yesterday"}))).is_err());
+        assert!(check_time_window(&query(json!({"to": "2026-11-01"}))).is_err());
+        assert!(check_time_window(&query(json!({"from": "2026-11-02T00:00:00Z", "to": "2026-11-01T00:00:00Z"}))).is_err());
+        assert!(check_time_window(&query(json!({"from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00+01:00"}))).is_ok());
+        assert!(check_time_window(&query(json!({"since": "all"}))).is_ok());
+    }
+}
+

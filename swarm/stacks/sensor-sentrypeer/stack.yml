@@ -1,0 +1,111 @@
+# #3593 (phase 6): the SIP honeypot hp-sentrypeer as a sensor stack, pinned to
+# the homeserver. Same image and environment as the sentrypeer service in
+# arcane/home/honeypot-sentrypeer/compose.yml, which stays defined as the
+# rollback (see README.md next to this file).
+#
+# Differences a stack forces, and what covers them:
+# - Both ports publish in `mode: host` on every node address (Compose bound
+#   10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to 5070 (tcp and
+#   udp) unless they come from the VPS hub on wg0; both are listed in
+#   ops/firewall/hosts/homeserver-swarm-host-ports.txt. 5070 is unique on the
+#   homeserver (dionaea keeps 5060), so the guard's port match cannot hit
+#   unrelated traffic (#3769).
+# - The database volume is the existing Compose volume
+#   honeypot-sentrypeer_sentrypeer-db (external), so the SIP bad-actor history
+#   carries over and the rollback copy still sees the same data.
+# - The tmpfs at /opt/sentrypeer is mode 1777, not 0700 uid 2000 as in
+#   Compose: a swarm tmpfs cannot set an owner. The only process in the
+#   container is the sentrypeer user (uid 2000), and the mount is read-only
+#   everywhere else; the tmpfs only holds the self-signed cert it generates.
+# - `security_opt` is not supported. The image has no setuid or setgid regular
+#   file (checked on this digest 2026-11-30) and runs as sentrypeer:sentrypeer
+#   with cap_drop ALL, read_only.
+# - The healthcheck is restated from the Compose service (SIP OPTIONS probe),
+#   because the lint requires it in the stack.
+# - autoheal does not act on swarm tasks; the restart policy and the
+#   healthcheck replace it.
+#
+# Reached from the VPS on public 5070 tcp and udp (portbridge, plain relay: SIP
+# has no PROXY header, same as in Compose).
+services:
+  sentrypeer:
+    image: ghcr.io/xore-inc/honeypot-sentrypeer@sha256:0ba9fb3c57b46d94157f2def2332b7a3e5ef3708879f71d672fbf483fd059f01
+    ports:
+      - target: 5060
+        published: 5070
+        protocol: tcp
+        mode: host
+      - target: 5060
+        published: 5070
+        protocol: udp
+        mode: host
+    volumes:
+      - type: bind
+        source: /opt/stacks/apiary/logs/sentrypeer
+        target: /var/log/sentrypeer
+      - type: volume
+        source: sentrypeer-db
+        target: /var/lib/sentrypeer
+      - type: bind
+        source: /opt/stacks/apiary/state/init-markers
+        target: /markers
+        read_only: true
+      - type: tmpfs
+        target: /opt/sentrypeer
+        tmpfs:
+          mode: 1777
+    environment:
+      TZ: Europe/Berlin
+    read_only: true
+    cap_drop: [ALL]
+    networks: [decoy]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck-probe"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.labels.sensor == true
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+      restart_policy:
+        condition: any
+        delay: 5s
+        window: 60s
+      update_config:
+        parallelism: 1
+        delay: 5s
+        monitor: 100s
+        failure_action: rollback
+        max_failure_ratio: 0
+        # Host-mode ports: two tasks must never contend for 5070.
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 0s
+        monitor: 100s
+        failure_action: pause
+        order: stop-first
+      labels:
+        apiary.pause: safe
+        apiary.pause.reason: "standalone SIP decoy, no dependents (scripts/honeypot-pause.sh)"
+volumes:
+  sentrypeer-db:
+    external: true
+    name: honeypot-sentrypeer_sentrypeer-db
+networks:
+  decoy:
+    driver: overlay
+    # Pinned inside the fleet pool (#3763); unique across stacks.
+    ipam:
+      config:
+        - subnet: 10.200.38.0/24
+    driver_opts:
+      com.docker.network.driver.mtu: "1310"

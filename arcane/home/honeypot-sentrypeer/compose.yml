@@ -63,6 +63,9 @@ services:
     <<: *runtime-defaults
     build: ./sentrypeer
     container_name: hp-sentrypeer
+    # #3956: Compose rollback copy of the swarm stack sensor-sentrypeer; it is not started by a
+    # plain `up`. Only `docker compose --profile legacy up` recreates it.
+    profiles: ["legacy"]
     restart: unless-stopped
     environment:
       - TZ=Europe/Berlin
