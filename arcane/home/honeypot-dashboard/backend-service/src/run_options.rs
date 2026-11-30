@@ -319,6 +319,11 @@ pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<Ru
             None => return Err(format!("unknown start location {}", options.start_location)),
         }
     }
+    // CAPE's exe package reads the appdata option; its DLL package does not, so
+    // AppData on a DLL would be accepted and then ignored. Refuse it instead.
+    if route == CAPE_ROUTE && options.start_location == "appdata" && !pe_executable {
+        return Err("start location AppData applies to PE executables only on cape".into());
+    }
     // Locations that only root can write need elevate (the guest copies the
     // sample there as root only when elevate is on).
     if matches!(options.start_location.as_str(), "system" | "root") && !options.elevate {
@@ -497,6 +502,13 @@ mod tests {
         let ok = normalize_privacy(RunPrivacy { visibility: "team".into(), auto_delete_days: 7 }).unwrap();
         assert_eq!(ok.visibility, "team");
         assert!(normalize_privacy(RunPrivacy { visibility: String::new(), auto_delete_days: 400 }).is_err());
+    }
+
+    #[test]
+    fn cape_appdata_is_refused_for_a_dll() {
+        let appdata = RunOptions { start_location: "appdata".into(), ..Default::default() };
+        assert!(normalize(CAPE_ROUTE, false, appdata.clone()).is_err(), "a DLL is not an exe");
+        assert!(normalize(CAPE_ROUTE, true, appdata).is_ok());
     }
 
     #[test]
