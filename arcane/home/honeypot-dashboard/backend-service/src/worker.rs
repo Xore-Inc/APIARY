@@ -653,6 +653,20 @@ impl Notifier {
         }
     }
 
+    /// A sensor reported downloads in the last 24 hours that never became
+    /// payloads: failed-download URLs (never fetched) or missing hashes.
+    async fn payload_capture_alerts(&mut self, mark_only: bool) {
+        for row in crate::payload_seen::capture_health(&self.state).await {
+            if row.seen_not_captured > 0 {
+                let message = format!(
+                    "{} downloads seen but not captured on {} in the last 24h (failed URLs or missing payloads)",
+                    row.seen_not_captured, row.sensor
+                );
+                self.observe(&format!("payload-capture:{}", row.sensor), message, "", mark_only).await;
+            }
+        }
+    }
+
     /// Ghidra spool + worker-status health + flagged findings. Ports
     /// ghidra.go's loadGhidraStatus/ghidraAlerts.
     async fn ghidra_alerts(&mut self, mark_only: bool) {
@@ -1286,6 +1300,8 @@ impl Notifier {
         crate::isolate::item("alert-notifier", "log-stream-size", self.log_stream_alerts(mark_only)).await;
         // 9. Sandbox spool + worker-status health.
         crate::isolate::item("alert-notifier", "sandbox-spool", self.sandbox_alerts(mark_only)).await;
+        // 9b. Payloads seen but not captured, per sensor (#4126 follow-up).
+        crate::isolate::item("alert-notifier", "payload-capture", self.payload_capture_alerts(mark_only)).await;
         // 10. Ghidra spool + worker-status health + flagged findings.
         crate::isolate::item("alert-notifier", "ghidra-spool", self.ghidra_alerts(mark_only)).await;
         // 11. CAPE spool + worker-status health.

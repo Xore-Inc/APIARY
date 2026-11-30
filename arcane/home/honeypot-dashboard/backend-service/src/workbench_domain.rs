@@ -444,7 +444,13 @@ fn registry_base(
             availability: availability_name(linux_configured, linux.0).into(),
             available: linux.0,
             applicable: linux_applicable,
-            reason: if linux_applicable { linux.1.clone() } else { "payload is not compatible with the Linux detonation route".into() },
+            reason: if linux_applicable {
+                linux.1.clone()
+            } else if classification.truncated {
+                "truncated ELF (#4043): the capture is cut short of its own segments and would fault at load, so no Linux detonation route applies".into()
+            } else {
+                "payload is not compatible with the Linux detonation route".into()
+            },
             result_link_shape: "/payloads/{sha256}/sandbox".into(),
             required_role: "admin".into(),
             confirmation: "detonation".into(),

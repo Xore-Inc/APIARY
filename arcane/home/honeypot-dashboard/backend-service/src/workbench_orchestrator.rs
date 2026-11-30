@@ -37,8 +37,8 @@
 use serde_json::{json, Value};
 
 use crate::host_fs::{host, ListFilter, Root};
-use crate::payload_kind::{classify_payload, PayloadClassification};
-use crate::payload_paths::{read_payload_head, resolve_payload};
+use crate::payload_kind::{classify_payload_sized, PayloadClassification};
+use crate::payload_paths::resolve_payload;
 use crate::sandbox_submit::{create_request_marker_with, sandbox_request_root};
 use crate::workbench_domain::{self, WorkbenchChild, WorkbenchRun, WorkbenchSelection};
 use crate::AppState;
@@ -395,9 +395,9 @@ pub async fn create_run(
         return Err(CreateRunError::Validation("invalid payload hash".into()));
     }
     let payload = resolve_payload(&hash).map_err(|_| CreateRunError::NotFound)?;
-    let head = read_payload_head(&payload)
+    let (head, total_size) = crate::payload_paths::read_payload_head_with_size(&payload)
         .map_err(|_| CreateRunError::Validation("captured payload is unreadable".into()))?;
-    let classification = classify_payload(&head);
+    let classification = classify_payload_sized(&head, total_size);
 
     let (mut selections, recipe_id, recipe_revision, recipe_name) = if !request.recipe_id.is_empty()
     {
@@ -963,8 +963,9 @@ pub async fn child_action(
                 }
                 let payload = resolve_payload(&run.payload_sha256)
                     .map_err(|_| "captured payload not found".to_string())?;
-                let head = read_payload_head(&payload).map_err(|e| e.to_string())?;
-                let classification = classify_payload(&head);
+                let (head, total_size) =
+                    crate::payload_paths::read_payload_head_with_size(&payload).map_err(|e| e.to_string())?;
+                let classification = classify_payload_sized(&head, total_size);
                 let now = chrono::Utc::now();
                 {
                     let child = &mut run.children[index];
@@ -1194,6 +1195,7 @@ async fn sweep_once(state: &AppState) {
 
 #[cfg(test)]
 mod tests {
+    use crate::payload_kind::classify_payload;
     use super::*;
     use crate::workbench_domain::WorkbenchChild;
     use std::sync::Mutex;

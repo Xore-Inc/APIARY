@@ -504,6 +504,34 @@ services:
           cpus: "1.0"
           memory: 512M
 
+
+  # #4137: cowrie writes every download to a NamedTemporaryFile (mode 0600,
+  # owned by the sensor uid 2000) and renames it to its SHA-256 only on close.
+  # A download that never closes stays tmp*, unreadable to the inventory
+  # worker (nobody), so it never reaches the inventory. This sidecar runs as
+  # the sensor's own uid with no capabilities and only sets the mode of those
+  # temp files to 0644. It never touches content, and the sensor stack is not
+  # redeployed.
+  cowrie-download-readable:
+    <<: *runtime-defaults
+    image: ghcr.io/xore-inc/honeypot-backend-service:${APIARY_BACKEND_VERSION:?set APIARY_BACKEND_VERSION}@${APIARY_BACKEND_DIGEST:?set APIARY_BACKEND_DIGEST}
+    container_name: hp-apiary-cowrie-download-readable
+    restart: unless-stopped
+    user: "2000:2000"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "while true; do find /cowrie-downloads -maxdepth 1 -type f -name 'tmp*' ! -perm -004 -exec chmod 0644 {} +; sleep 30; done"
+    volumes:
+      - /opt/stacks/apiary/logs/cowrie/downloads:/cowrie-downloads
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 32M
+
   services-adapter:
     <<: *runtime-defaults
     image: ghcr.io/xore-inc/honeypot-services-adapter:${SERVICES_ADAPTER_VERSION:?set SERVICES_ADAPTER_VERSION}@${SERVICES_ADAPTER_DIGEST:?set SERVICES_ADAPTER_DIGEST}

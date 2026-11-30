@@ -222,9 +222,24 @@ fn sha_aliases(listed: &[(String, Vec<PathBuf>)]) -> (HashMap<String, String>, H
 /// verdict is cached per (path, size, mtime), so the five-minute scan does not
 /// rehash the store on every cycle.
 fn unnamed_capture_key(path: &Path) -> Option<String> {
-    use std::io::Read;
+    unnamed_capture_key_at(path, std::time::Instant::now())
+}
+
+/// Retry window for an unreadable capture (#4137): 30 s, doubled per failed
+/// attempt, capped at one hour.
+const UNREADABLE_RETRY_BASE: Duration = Duration::from_secs(30);
+const UNREADABLE_RETRY_MAX: Duration = Duration::from_secs(3600);
+
+/// `unnamed_capture_key` at a given instant (the clock is a parameter so the
+/// backoff is testable). Verdicts are cached per (path, size, mtime). A failed
+/// read is never cached: it is retried after an exponential backoff, so a
+/// file that becomes readable (a chmod by the sensor stack) is picked up on a
+/// later cycle instead of being skipped for the life of the process.
+fn unnamed_capture_key_at(path: &Path, now: std::time::Instant) -> Option<String> {
     type Key = (PathBuf, u64, u128);
+    type Failed = HashMap<PathBuf, (u32, std::time::Instant)>;
     static CACHE: OnceLock<Mutex<HashMap<Key, Option<String>>>> = OnceLock::new();
+    static FAILED: OnceLock<Mutex<Failed>> = OnceLock::new();
     let meta = path.metadata().ok()?;
     if !meta.is_file() || meta.len() == 0 {
         return None;
@@ -237,33 +252,68 @@ fn unnamed_capture_key(path: &Path) -> Option<String> {
         .unwrap_or(0);
     let key: Key = (path.to_path_buf(), meta.len(), mtime);
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let failed = FAILED.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(verdict) = cache.lock().ok()?.get(&key) {
         return verdict.clone();
     }
-    let verdict = (|| -> Option<String> {
-        let mut file = std::fs::File::open(path).ok()?;
-        let mut head = vec![0u8; HEAD_BYTES];
-        let n = file.read(&mut head).ok()?;
-        head.truncate(n);
-        if classify_payload(&head).category == "text" {
+    if let Some((_, next_try)) = failed.lock().ok()?.get(path) {
+        if now < *next_try {
             return None;
         }
-        let mut hasher = Sha256::new();
-        hasher.update(&head);
-        let mut buf = vec![0u8; 1 << 20];
-        loop {
-            let n = file.read(&mut buf).ok()?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
-        Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
-    })();
-    if let Ok(mut guard) = cache.lock() {
-        guard.insert(key, verdict.clone());
     }
-    verdict
+    match read_unnamed_verdict(path) {
+        Ok(verdict) => {
+            if let Ok(mut guard) = failed.lock() {
+                guard.remove(path);
+            }
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(key, verdict.clone());
+            }
+            verdict
+        }
+        Err(error) => {
+            let mut guard = failed.lock().ok()?;
+            let attempts = guard.get(path).map(|(n, _)| *n).unwrap_or(0).saturating_add(1);
+            let wait = UNREADABLE_RETRY_BASE
+                .saturating_mul(2u32.saturating_pow(attempts.min(12) - 1))
+                .min(UNREADABLE_RETRY_MAX);
+            guard.insert(path.to_path_buf(), (attempts, now + wait));
+            if attempts == 1 || attempts % 10 == 0 {
+                tracing::warn!(
+                    file = %path.display(),
+                    attempts,
+                    retry_in_s = wait.as_secs(),
+                    %error,
+                    "payload-inventory: unreadable capture, retrying with backoff"
+                );
+            }
+            None
+        }
+    }
+}
+
+/// The category check and the SHA-256 of one capture. An I/O error is returned
+/// (not swallowed) so the caller can back off and retry.
+fn read_unnamed_verdict(path: &Path) -> std::io::Result<Option<String>> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut head = vec![0u8; HEAD_BYTES];
+    let n = file.read(&mut head)?;
+    head.truncate(n);
+    if classify_payload(&head).category == "text" {
+        return Ok(None);
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(&head);
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()))
 }
 
 fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u64)>) {
@@ -552,6 +602,10 @@ async fn run_scan(state: &AppState) {
         return;
     }
     let failures = index_inventory(state, &files).await;
+    let seen_failures = crate::payload_seen::refresh_seen(state).await;
+    if seen_failures > 0 {
+        tracing::warn!(failures = seen_failures, "payload-seen: seen-not-captured refresh incomplete");
+    }
     let mut bytes_failures = 0u32;
     for file in &files {
         if let Some((path, size)) = paths.get(&file.hash) {
@@ -743,5 +797,35 @@ mod unnamed_capture_tests {
         let second = unnamed_capture_key(&path);
         assert_eq!(first, Some(hex_sha(&data)));
         assert_eq!(first, second);
+    }
+}
+
+#[cfg(test)]
+mod unreadable_retry_tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_capture_is_retried_after_backoff_not_cached() {
+        let dir = std::env::temp_dir().join(format!("pi-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tmpretry");
+        let data = b"\x7fELF-retry-body".repeat(32);
+        std::fs::write(&path, &data).unwrap();
+        // Simulate the sensor's 0600 temp file: the read fails until the mode changes.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&path).is_ok() {
+            // Running as root: permission bits do not block reads, nothing to test.
+            return;
+        }
+        let t0 = std::time::Instant::now();
+        assert_eq!(unnamed_capture_key_at(&path, t0), None);
+        // Still inside the backoff window: skipped without a read.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(unnamed_capture_key_at(&path, t0 + Duration::from_secs(1)), None);
+        // After the window the retry succeeds: the failure was never cached.
+        let hex: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(unnamed_capture_key_at(&path, t0 + Duration::from_secs(31)), Some(hex));
     }
 }
