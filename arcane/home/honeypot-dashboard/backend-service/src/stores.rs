@@ -148,10 +148,15 @@ fn bad_request(message: String) -> (StatusCode, String) {
 }
 
 /// A store read's failure: an expired cursor is the caller's to restart (410),
-/// anything else is Elasticsearch's (502).
+/// a cursor from another list is the caller's mistake (400), anything else is
+/// Elasticsearch's (502).
 fn store_error(error: anyhow::Error) -> (StatusCode, String) {
-    if error.to_string() == crate::store_window::CURSOR_EXPIRED {
-        return (StatusCode::GONE, error.to_string());
+    let text = error.to_string();
+    if text == crate::store_window::CURSOR_EXPIRED {
+        return (StatusCode::GONE, text);
+    }
+    if text == crate::store_window::CURSOR_FOREIGN {
+        return (StatusCode::BAD_REQUEST, text);
     }
     bad_gateway(error)
 }
@@ -160,7 +165,7 @@ fn store_error(error: anyhow::Error) -> (StatusCode, String) {
 fn check_store_query(q: &StoreQuery, sort_field: &str) -> Result<(), (StatusCode, String)> {
     crate::store_window::window_clause(sort_field, q.since.as_deref(), q.from.as_deref(), q.to.as_deref()).map_err(bad_request)?;
     if let Some(after) = q.after.as_deref().filter(|text| !text.is_empty()) {
-        crate::store_window::decode_cursor(after).map_err(bad_request)?;
+        crate::store_window::check_cursor_shape(after).map_err(bad_request)?;
     }
     Ok(())
 }
