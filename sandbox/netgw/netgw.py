@@ -1206,14 +1206,20 @@ def start_collectors(profile: Profile, plan: GwPlan, out: Path, cfg: dict[str, s
     units: dict[str, str] = {}
     if not plan.real_net:
         return units
+    # tcpdump and conntrack run in their own SELinux domains, which may write /tmp but not the
+    # run's directory (container_var_lib_t): a file created there by the shell stayed at 0 bytes.
+    # They write here; down copies the files into the run's directory.
+    capdir = capture_dir(profile)
+    shutil.rmtree(capdir, ignore_errors=True)
+    capdir.mkdir(mode=0o700, parents=True)
     packets = cfg["SBX_COLLECT_PCAP_PACKETS"]
     specs = {
         # -w - and the shell's redirect: tcpdump chowns a savefile it opens itself, which SELinux
         # refuses to a transient unit (initrc_t).
-        "tcpdump": ["tcpdump", "-Z", "root", "-i", EGRESS_BRIDGE, "-n", "-s", "0", "-U", "-c", packets, "-w", "-"],
+        "tcpdump": ["tcpdump", "-Z", "root", "--immediate-mode", "-i", EGRESS_BRIDGE, "-n", "-s", "0", "-U", "-c", packets, "-w", "-"],
         "conntrack": ["conntrack", "-E", "-o", "timestamp", "-e", "NEW,DESTROY", "--orig-src", EGRESS_GW_IP],
     }
-    redirect = {"tcpdump": f'>"{out / "egress-bridge.pcap"}" 2>"{out / "tcpdump-egress.log"}"', "conntrack": f'>"{out / "conntrack-events.log"}" 2>"{out / "conntrack-events.err"}"'}
+    redirect = {"tcpdump": f'>"{capdir / "egress-bridge.pcap"}" 2>"{capdir / "tcpdump-egress.log"}"', "conntrack": f'>"{capdir / "conntrack-events.log"}" 2>"{capdir / "conntrack-events.err"}"'}
     for name, argv in specs.items():
         unit = f"sbx-collect-{profile.name}-{name}"
         run(["systemctl", "stop", f"{unit}.service"], check=False)
@@ -1223,6 +1229,19 @@ def start_collectors(profile: Profile, plan: GwPlan, out: Path, cfg: dict[str, s
              f"exec {' '.join(shlex.quote(a) for a in argv)} {redirect[name]}"])
         units[name] = f"{unit}.service"
     return units
+
+
+def capture_dir(profile: Profile) -> Path:
+    return Path("/tmp") / f"sbx-capture-{profile.name}"
+
+
+def bring_back_captures(profile: Profile, out: Path | None) -> None:
+    """Copies what the collector units wrote into the run's directory, then removes the scratch."""
+    capdir = capture_dir(profile)
+    if out is not None and out.exists() and capdir.is_dir():
+        for item in capdir.iterdir():
+            shutil.copyfile(item, out / item.name)
+    shutil.rmtree(capdir, ignore_errors=True)
 
 
 def stop_unit(unit: str) -> None:
@@ -1422,6 +1441,8 @@ def down(profile_name: str, *, quiet: bool = False, result_dir: str | None = Non
     disarm_needed = state.get("mode") in REAL_NET_MODES or not state
     for unit in state.get("collectors", {}).values():
         stop_unit(str(unit))
+    if state.get("collectors"):
+        bring_back_captures(profile, out)
     if state and out and out.exists():
         try:
             summary = collect(profile, state, out, cfg)
