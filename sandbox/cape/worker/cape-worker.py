@@ -486,6 +486,39 @@ def fresh_inetsim() -> None:
     log(f"  [+] fresh {INETSIM_UNIT} for this analysis")
 
 
+# A CAPE report's API call trace grows with the run: one WannaCry detonation produced an
+# 87 MB result, and reading it while reconciling the run OOM-killed the dashboard backend
+# (1 GiB) in a loop until the run timed out (APIARY #4196). The stored copy is bounded; the
+# complete report stays in CAPE's own storage for the task.
+MAX_REPORT_BYTES = int(os.environ.get("CAPE_MAX_REPORT_BYTES", str(16 * 1024 * 1024)))
+CALLS_KEPT_PER_PROCESS = 300
+
+
+def bound_report(report: dict, limit: int = MAX_REPORT_BYTES) -> dict:
+    """Returns the report with each process's call list cut when the report is over the limit,
+    and says so in `report_truncated`. Process lists, counts, summaries and signatures stay."""
+    size = len(json.dumps(report, separators=(",", ":")))
+    if size <= limit:
+        return report
+    processes = (report.get("behavior") or {}).get("processes") or []
+    for keep in (CALLS_KEPT_PER_PROCESS, 0):
+        for process in processes:
+            calls = process.get("calls")
+            if isinstance(calls, list) and len(calls) > keep:
+                process.setdefault("calls_total", len(calls))
+                process["calls"] = calls[:keep]
+                process["calls_truncated"] = True
+        if len(json.dumps(report, separators=(",", ":"))) <= limit:
+            break
+    report["report_truncated"] = {
+        "reason": f"the report was {size} bytes, over the {limit}-byte limit for the stored copy",
+        "original_bytes": size,
+        "calls_kept_per_process": keep,
+        "complete_report": "CAPE's own storage for the task",
+    }
+    return report
+
+
 def netgw_call(args: list[str], job: str, timeout: int = 600) -> subprocess.CompletedProcess:
     """Runs netgw.py as a transient root unit, outside this worker's read-only sandbox.
 
@@ -654,7 +687,7 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         # normalises three different upstream envelope shapes into one only
         # where the dashboard actually reads specific fields out of it.
         # dashboard/cape.go picks out what it needs from this.
-        "report": report if isinstance(report, dict) else {},
+        "report": bound_report(report) if isinstance(report, dict) else {},
     }
     if plan is not None:
         # #4102: what was asked and what CAPE was actually sent, so the run
