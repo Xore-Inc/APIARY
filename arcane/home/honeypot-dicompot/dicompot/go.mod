@@ -1,6 +1,6 @@
 module dicompot-honeypot
 
-go 1.27
+go 1.27.4
 
 require (
 	github.com/grailbio/go-dicom v0.0.0-20211105193521-b0e216a1c5cd
