@@ -438,7 +438,7 @@ impl Trust {
         let signature = b64url(signature).map_err(|e| format!("signature: {e}"))?;
         let signed = &token.as_bytes()[..head.len() + 1 + body.len()];
         let verified = keys.live(now).any(|key| {
-            ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+            aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ED25519, key)
                 .verify(signed, &signature)
                 .is_ok()
         });
@@ -1143,13 +1143,13 @@ impl<T> Rotating<T> {
 pub(crate) mod testkit {
     //! Assertion minting for tests: the BFF's half of the contract, in Rust.
     use super::*;
-    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 
     pub struct Signer(Ed25519KeyPair);
 
     impl Signer {
         pub fn generate() -> Self {
-            let rng = ring::rand::SystemRandom::new();
+            let rng = aws_lc_rs::rand::SystemRandom::new();
             let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("keygen");
             Signer(Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("pkcs8"))
         }

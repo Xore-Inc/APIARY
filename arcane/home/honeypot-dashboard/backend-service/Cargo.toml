@@ -15,9 +15,8 @@ tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.7", features = ["trace", "compression-gzip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-elasticsearch = { version = "8.19.0-alpha.1", default-features = false, features = ["rustls-tls"] }
 regex = "1"
-reqwest = { version = "0.12", features = ["json", "multipart", "rustls-tls"], default-features = false }
+reqwest = { version = "0.13", features = ["json", "multipart", "query", "rustls"], default-features = false }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
@@ -62,11 +61,15 @@ mail-parser = "1.0.2"
 # shapes they name.
 utoipa = { version = "6", features = ["macros"] }
 utoipa-axum = "0.3"
-# #3577: Ed25519 verification of the BFF's actor assertions. Not a new
-# crate: rustls already compiles ring 0.17 into this binary, so this names
-# it directly instead of adding a second crypto library. The backend only
-# verifies; the private key lives with the BFF.
-ring = "0.17"
+# #3577: Ed25519 verification of the BFF's actor assertions, plus the
+# AES-GCM (canarytokens) and HMAC (store_window cursors) primitives. Not a
+# new crate: rustls already compiles aws-lc-rs into this binary as its
+# crypto provider (reqwest 0.13's default), so this names it directly
+# instead of adding a second crypto library. Until #3941 B4 this was ring,
+# which rustls used under reqwest 0.12; aws-lc-rs keeps ring's API, so the
+# call sites only changed their crate path. The backend only verifies; the
+# private key lives with the BFF.
+aws-lc-rs = "1"
 
 [dev-dependencies]
 # #3577: drive the real router with `oneshot` in the trust-boundary tests.
