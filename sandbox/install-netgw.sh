@@ -26,6 +26,8 @@ for file in netgw.py verify-netgw.py egress-verdict.py; do
 done
 install -m 0755 -o root -g root "$src/honeypot-sandbox-netctl" /usr/local/sbin/honeypot-sandbox-netctl
 install -m 0755 -o root -g root "$script_dir/install-guest-ca.sh" "$target/install-guest-ca.sh"
+# verify-netgw.py reuses the CAPE agent helpers of the CAPE gate for its in-guest probe.
+install -m 0755 -o root -g root "$script_dir/cape/verify-cape-isolation.py" "$target/verify-cape-isolation.py"
 # The INetSim image the fake modes use is built by install-worker.sh; the
 # gateway image carries Tor, the resolver and mitmproxy.
 if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then

@@ -629,9 +629,11 @@ def part_b_linux(profile, mode, evidence, tls, tor_country):
 def part_b_cape(profile, mode, evidence, tls, tor_country):
     note("")
     note(f"## Part B: benign PowerShell probe inside win11-cape through the CAPE agent, mode {mode}")
-    cape = importlib.util.spec_from_file_location("vci", HERE / "verify-cape-isolation.py")
-    if not (HERE / "verify-cape-isolation.py").exists():
-        cape = importlib.util.spec_from_file_location("vci", HERE.parent / "cape" / "verify-cape-isolation.py")
+    source = next((c for c in (HERE / "verify-cape-isolation.py", HERE.parent / "cape" / "verify-cape-isolation.py") if c.exists()), None)
+    if source is None:
+        check("cape-gate-helpers", False, "verify-cape-isolation.py is not installed next to this gate")
+        return None
+    cape = importlib.util.spec_from_file_location("vci", source)
     vci = importlib.util.module_from_spec(cape)
     cape.loader.exec_module(vci)
     domain, golden, overlay = vci.DOMAIN, vci.GOLDEN, vci.OVERLAY
