@@ -6,7 +6,7 @@ name: honeypot-keycloak
 
 services:
   postgres:
-    image: postgres:18.7-bookworm@sha256:ece55f7868da684e400f82f1030a050718adbdd65c23aa500c486f6e2950dc0f
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
     container_name: hp-keycloak-postgres
     # #3596 (swarm phase 9 leg B): Postgres runs as keycloak_postgres in
     # swarm/stacks/keycloak on the same volume. This container is the rollback
@@ -60,7 +60,7 @@ services:
     # measures the new digest against this one on the PR that moves it.
     #
     # 26.8.2 = 26.8 = latest on quay.io as of 2026-11-05.
-    image: quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
     # With a digest pin there is nothing newer to fetch; `missing` keeps a
     # redeploy working while quay.io is unreachable.
     pull_policy: missing
