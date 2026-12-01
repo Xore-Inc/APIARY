@@ -4,7 +4,9 @@ StartLimitIntervalSec=0
 Description=Watch for dashboard sandbox-analysis requests
 
 [Path]
-DirectoryNotEmpty=/var/lib/honeypot-sandbox/requests/pending
+# Shared spool (see honeypot-sandbox-purge.path): match only analysis
+# requests, so a purge marker does not keep this unit re-running.
+PathExistsGlob=/var/lib/honeypot-sandbox/requests/pending/*.request
 Unit=honeypot-sandbox-web-requests.service
 
 [Install]

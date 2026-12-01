@@ -3,7 +3,13 @@ Description=Watch for backend retention purge requests
 StartLimitIntervalSec=0
 
 [Path]
-DirectoryNotEmpty=/var/lib/honeypot-sandbox/requests/pending
+# The spool is shared with the analysis requests (*.request). Watching the
+# directory made this unit fire for every request too, and while one sat in
+# the spool the purge service, which only drains *.purge, re-ran in a tight
+# loop (about 10 starts a second). Match only purge markers. The backend
+# writes them through a dot-prefixed temp file and a hard link, so the glob
+# never sees a half-written marker.
+PathExistsGlob=/var/lib/honeypot-sandbox/requests/pending/*.purge
 Unit=honeypot-sandbox-purge.service
 
 [Install]
