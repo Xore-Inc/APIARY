@@ -34,6 +34,12 @@ variable "qemu_binary" { default = "qemu-system-x86_64" }
 variable "efi_firmware_code" { default = "/usr/share/OVMF/OVMF_CODE_4M.fd" }
 variable "efi_firmware_vars" { default = "/usr/share/OVMF/OVMF_VARS_4M.fd" }
 variable "vm_name" { default = "win11-sandbox" }
+variable "pxe_dir" { default = "/var/lib/apiary-winsbx-build/pxe" }
+variable "net_prefix" { default = "10.0.6" }
+variable "net2_prefix" { default = "10.0.7" }
+variable "vnc_port" { default = 5997 }
+variable "keys_dir" { default = "/var/lib/apiary-winsbx-build/keys-win11" }
+variable "install_office" { default = "1" }
 variable "memory" { default = "12288" }
 variable "cpus" { default = "8" }
 variable "disk_size" { default = "120000" } // 120 GB, thin: malware checks the disk size
@@ -51,7 +57,7 @@ variable "guest_password" {
 source "qemu" "win11sandbox" {
   iso_url          = var.iso_path
   iso_checksum     = var.iso_checksum
-  output_directory = "${var.build_root}/out"
+  output_directory = "${var.build_root}/out-${var.vm_name}"
   vm_name          = "${var.vm_name}.qcow2"
   disk_image       = false
   format           = "qcow2"
@@ -71,7 +77,8 @@ source "qemu" "win11sandbox" {
   cd_content = {
     "autounattend.xml" = templatefile("${path.root}/autounattend-sandbox.xml", {
       guest_password = var.guest_password, guest_user = var.guest_user, display_name = var.display_name,
-      organisation = var.organisation, hostname = var.hostname, timezone = var.timezone, title = var.title
+      organisation = var.organisation, hostname = var.hostname, timezone = var.timezone, title = var.title,
+      image_name = var.image_name
     })
   }
   // One CD for the build (a -drive in qemuargs would replace Packer's own disk and
@@ -92,14 +99,14 @@ source "qemu" "win11sandbox" {
   shutdown_timeout = "30m"
   accelerator  = "kvm"
   headless     = true
-  vnc_port_min = 5997
-  vnc_port_max = 5997
+  vnc_port_min = var.vnc_port
+  vnc_port_max = var.vnc_port
   qemuargs = [
-    ["-qmp", "unix:/tmp/win11-sandbox-qmp.sock,server,nowait"],
+    ["-qmp", "unix:/tmp/${var.vm_name}-qmp.sock,server,nowait"],
     ["-device", "e1000e,netdev=pxenet0,bootindex=1,id=pxenet0dev"],
-    ["-netdev", "user,id=pxenet0,net=10.0.6.0/24,dhcpstart=10.0.6.15,restrict=on,tftp=${var.build_root}/pxe,bootfile=ipxe.efi"],
+    ["-netdev", "user,id=pxenet0,net=${var.net_prefix}.0/24,dhcpstart=${var.net_prefix}.15,restrict=on,tftp=${var.pxe_dir},bootfile=ipxe.efi"],
     ["-device", "e1000e,netdev=user.0"],
-    ["-netdev", "user,id=user.0,net=10.0.7.0/24,dhcpstart=10.0.7.15,restrict=on,hostfwd=tcp:127.0.0.1:{{ .SSHHostPort }}-:5985"],
+    ["-netdev", "user,id=user.0,net=${var.net2_prefix}.0/24,dhcpstart=${var.net2_prefix}.15,restrict=on,hostfwd=tcp:127.0.0.1:{{ .SSHHostPort }}-:5985"],
   ]
 }
 
@@ -116,13 +123,14 @@ build {
   provisioner "windows-restart" { restart_timeout = "30m" }
 
   provisioner "file" {
-    source      = "${var.build_root}/keys/"
+    source      = "${var.keys_dir}/"
     destination = "C:/Windows/Temp/apiary-keys"
   }
   provisioner "powershell" {
     script            = "scripts/05-offline-software.ps1"
     elevated_user     = var.guest_user
     elevated_password = var.guest_password
+    environment_vars  = ["APIARY_INSTALL_OFFICE=${var.install_office}"]
     timeout           = "120m"
   }
   provisioner "windows-restart" { restart_timeout = "30m" }

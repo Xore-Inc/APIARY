@@ -84,8 +84,13 @@ Msi ($files.Keys | Where-Object { $_ -like 'LibreOffice_*.msi' } | ForEach-Objec
 Msi ($files.Keys | Where-Object { $_ -like '7z*-x64.msi' } | ForEach-Object { $files[$_] } | Select-Object -First 1)
 Run ($files.Keys | Where-Object { $_ -like 'AcroRdrDCx64*.exe' } | ForEach-Object { $files[$_] } | Select-Object -First 1) '/sAll /rs /msi EULA_ACCEPT=YES SUPPRESS_APP_LAUNCH=YES'
 
-# Office Home & Business 2019 (retail, Xore's key)
+# Office Home & Business 2019 (retail, Xore's key). Not on Windows Server: a
+# retail Office licence does not cover a server OS (APIARY_INSTALL_OFFICE=0).
 $keyFile = 'C:\Windows\Temp\apiary-keys\office2019.txt'
+if ($env:APIARY_INSTALL_OFFICE -eq '0') {
+    Remove-Item 'C:\Windows\Temp\apiary-keys' -Recurse -Force -ErrorAction SilentlyContinue
+    L 'Office skipped (server image)'
+} else {
 $officeCd = (Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path "$($_.DriveLetter):\Office\Data") } | Select-Object -First 1).DriveLetter
 if (-not $officeCd) { throw 'Office image (Office\Data) not attached' }
 if (-not (Test-Path $keyFile)) { throw 'office key file missing' }
@@ -122,6 +127,7 @@ New-Item 'HKCU:\Software\Microsoft\Office\16.0\Common\General' -Force | Out-Null
 Set-ItemProperty 'HKCU:\Software\Microsoft\Office\16.0\Common\General' ShownFirstRunOptin 1 -Type DWord
 New-Item 'HKCU:\Software\Microsoft\Office\16.0\Registration' -Force | Out-Null
 Set-ItemProperty 'HKCU:\Software\Microsoft\Office\16.0\Registration' AcceptAllEulas 1 -Type DWord
+}
 
 # First-run noise off (corporate machines carry such policies)
 $edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
