@@ -153,36 +153,14 @@ services:
     image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
     container_name: hp-elasticsearch-shim
     restart: unless-stopped
-    # #3981 (Elasticsearch security, staged):
-    # - 9200, plain HTTP for consumers that have not moved yet. With
-    #   ES_SHIM_UPSTREAM_TLS=1 (set in the live .env when ES turns TLS on)
-    #   the shim opens TLS to ES itself, verified against the APIARY CA,
-    #   with SNI/commonname `elasticsearch` (Java refuses the underscore in
-    #   `elasticsearch_es` as an SNI name). Unset/0 = the old passthrough,
-    #   so a sync before the ES switch changes nothing. -d -d logs every
-    #   accepted connection, which is how the stragglers are found.
-    # - 9243, TLS end to end: plain TCP passthrough to ES's own TLS, the
-    #   address consumers move to (https://elasticsearch:9243 + the CA).
-    # Stage 3 removes the 9200 listener.
-    entrypoint: ['/bin/sh', '-ec']
-    command:
-      - |
-        if [ "$${ES_UPSTREAM_TLS:-0}" = 1 ]; then
-          up=OPENSSL:elasticsearch_es:9200,cafile=/etc/apiary/es-ca/ca.crt,snihost=elasticsearch,commonname=elasticsearch,connect-timeout=5
-        else
-          up=TCP4:elasticsearch_es:9200,connect-timeout=5
-        fi
-        socat -d -d TCP4-LISTEN:9200,fork,reuseaddr "$$up" &
-        exec socat TCP4-LISTEN:9243,fork,reuseaddr TCP4:elasticsearch_es:9200,connect-timeout=5
-    environment:
-      - ES_UPSTREAM_TLS=${ES_SHIM_UPSTREAM_TLS:-0}
-    volumes:
-      # The APIARY CA certificate (public), /etc/apiary/es-security on the
-      # homeserver; docs/elasticsearch-security.md.
-      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
+    # #3981: TLS end to end. The shim only passes TCP through to ES's own
+    # TLS port (consumers use https://elasticsearch:9243 with the APIARY CA
+    # and their own user); it holds no key and sees no plaintext. The plain
+    # port 9200 is gone (stage 3), so a client without TLS fails at once.
+    command: ['TCP4-LISTEN:9243,fork,reuseaddr', 'TCP4:elasticsearch_es:9200,connect-timeout=5']
     networks:
-      honeynet:
-        aliases: [elasticsearch]
+      # #3981 stage 4: not on honeynet any more. Only the consumers' own
+      # internal bridge, the llm-worker's internal bridge and the overlay.
       llm-data:
         aliases: [elasticsearch]
       # #3981: the consumers' own internal bridge. Stage 4 drops honeynet.
@@ -196,7 +174,7 @@ services:
       - ALL
     healthcheck:
       # busybox nc in this image has no -z; socat probes its own listener.
-      test: ['CMD-SHELL', 'socat -u /dev/null TCP4:127.0.0.1:9200,connect-timeout=2 && socat -u /dev/null TCP4:127.0.0.1:9243,connect-timeout=2']
+      test: ['CMD', 'socat', '-u', '/dev/null', 'TCP4:127.0.0.1:9243,connect-timeout=2']
       interval: 30s
       timeout: 5s
       retries: 3
@@ -264,7 +242,7 @@ services:
     # .env, never here); filebeat.yml reads them. Defaults keep the
     # pre-security behaviour.
     environment:
-      - ES_HOSTS=${FILEBEAT_ES_URL:-http://elasticsearch:9200}
+      - ES_HOSTS=${FILEBEAT_ES_URL:-https://elasticsearch:9243}
       - ES_USERNAME=${FILEBEAT_ES_USERNAME:-}
       - ES_PASSWORD=${FILEBEAT_ES_PASSWORD:-}
     volumes:
@@ -351,7 +329,7 @@ services:
       - --database
       - elasticsearch
       - --elasticsearch
-      - ${EVEBOX_ES_URL:-http://elasticsearch:9200}
+      - ${EVEBOX_ES_URL:-https://elasticsearch:9243}
       - --index
       - suricata-v2
       # Filebeat nests each EVE record under suricata.eve.* and the
@@ -695,8 +673,8 @@ services:
       - -c
       - >
         until [ -f /markers/arkime-init.done ] && [ -f /markers/log-init.done ]; do sleep 3; done;
-        exec /opt/arkime/bin/docker.sh capture --wait-for-db ${ARKIME_ES_URL:-http://elasticsearch:9200}
-        --db '${ARKIME_ES_URL:-http://elasticsearch:9200} upgradenoprompt --ifneeded'
+        exec /opt/arkime/bin/docker.sh capture --wait-for-db ${ARKIME_ES_URL:-https://elasticsearch:9243}
+        --db '${ARKIME_ES_URL:-https://elasticsearch:9243} upgradenoprompt --ifneeded'
         -- -R file:///opt/arkime/raw --monitor --skip --host honeypot-vps --nolockpcap
     volumes:
       - ./arkime/config.ini:/opt/arkime/etc/config.ini:ro
@@ -734,7 +712,7 @@ services:
     user: "nobody:daemon"
     environment:
       - TZ=Europe/Berlin
-      - ARKIME__elasticsearch=${ARKIME_ES_URL:-http://elasticsearch:9200}
+      - ARKIME__elasticsearch=${ARKIME_ES_URL:-https://elasticsearch:9243}
       # #3981: Arkime's own ES user (values only in the 0600 .env) and the
       # APIARY CA. db.pl, docker.sh and capture/viewer all read
       # ARKIME__elasticsearchBasicAuth themselves; curl (docker.sh's wait),
@@ -840,7 +818,7 @@ services:
       - -c
       - >
         until [ -f /markers/arkime-init.done ]; do sleep 3; done;
-        exec /opt/arkime/bin/docker.sh viewer --wait-for-db ${ARKIME_ES_URL:-http://elasticsearch:9200}
+        exec /opt/arkime/bin/docker.sh viewer --wait-for-db ${ARKIME_ES_URL:-https://elasticsearch:9243}
         --host honeypot-vps
     ports:
       - ${HP_BIND:-10.8.0.2}:19080:8005
@@ -854,7 +832,7 @@ services:
       - /opt/stacks/apiary/state/init-markers:/markers:ro
     environment:
       - TZ=Europe/Berlin
-      - ARKIME__elasticsearch=${ARKIME_ES_URL:-http://elasticsearch:9200}
+      - ARKIME__elasticsearch=${ARKIME_ES_URL:-https://elasticsearch:9243}
       # #3981: Arkime's own ES user (values only in the 0600 .env) and the
       # APIARY CA. db.pl, docker.sh and capture/viewer all read
       # ARKIME__elasticsearchBasicAuth themselves; curl (docker.sh's wait),
@@ -922,11 +900,11 @@ services:
     command: ["python3", "/app/extracted-file-importer.py"]
     environment:
       - TZ=Europe/Berlin
-      - ES_URL=${EXTRACTED_FILES_ES_URL:-http://elasticsearch:9200}
+      - ES_URL=${EXTRACTED_FILES_ES_URL:-https://elasticsearch:9243}
       # #3981: own ES user apiary-extracted-files (0600 .env) and the CA.
       - ES_USERNAME=${EXTRACTED_FILES_ES_USERNAME:-}
       - ES_PASSWORD=${EXTRACTED_FILES_ES_PASSWORD:-}
-      - ES_CA_CERT=${APIARY_ES_CA_CERT:-}
+      - ES_CA_CERT=${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
       # #1738: extraction runs on the decoy-side sensor, not the VPS, so the
       # importer pairs zeek-proxy's files.log with zeek-proxy's carved bytes.
       # Pointing it at the VPS log dir instead would pair records with files

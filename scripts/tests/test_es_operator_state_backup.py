@@ -592,7 +592,7 @@ class TransportTest(unittest.TestCase):
     def test_no_credential_file_means_no_mount_and_plain_http_needs_no_ca(self):
         self.env(ES_CURL_CONFIG="", ES_CA_CERT=str(self.tmp / "ca.crt"))
         argv = self.mod.default_transport("http://elasticsearch:9200")
-        self.assertEqual(argv, ["docker", "run", "--rm", "-i", "--network", "honeynet",
+        self.assertEqual(argv, ["docker", "run", "--rm", "-i", "--network", "apiary-es-clients",
                                 self.mod.CURL_IMAGE])
 
     def test_request_never_hands_curl_a_host_output_path(self):

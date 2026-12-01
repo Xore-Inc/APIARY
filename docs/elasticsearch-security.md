@@ -55,13 +55,12 @@ switch.
 ## How consumers connect
 
 - **Swarm** (Kibana): `https://elasticsearch:9200` on `apiary-es`, CA verified.
-- **Compose and host tools:** through `hp-elasticsearch-shim`.
-  - `9243`: TLS end to end (passthrough to ES). Consumers use
-    `https://elasticsearch:9243`, the CA (`/etc/apiary/es-ca/ca.crt`) and their
-    own user.
-  - `9200`: plain HTTP, transitional only. With `ES_SHIM_UPSTREAM_TLS=1` in
-    the honeypot-elk `.env` the shim opens TLS to ES itself. Removed in
-    stage 3.
+- **Compose and host tools:** `https://elasticsearch:9243` through
+  `hp-elasticsearch-shim`, a TCP passthrough to ES's own TLS (it holds no key
+  and sees no plaintext), with the CA (`/etc/apiary/es-ca/ca.crt`) and their
+  own user. The shim is only on the internal bridges `apiary-es-clients`
+  (every consumer) and `honeypot-llm-data` (llm-worker) and the overlay;
+  honeynet, the sensor/decoy overlays and the host network have no ES port.
 - Credentials sit in the stack's `.env` (root 0600) or a root 0600 file,
   never in a compose `environment:` value in git and never on a command line.
 
@@ -84,24 +83,27 @@ tools read `/etc/apiary/es-clients/<user>.curlrc`: the GPU queue
 payload store sync (`PAYLOAD_STORE_ES_CURLRC`) and the operator-state export
 (`ES_CURL_CONFIG`).
 
-## Stages and rollback
+## Stages (done 2026-12-01) and rollback
 
-1. Snapshot, then security + TLS on with `xpack.security.authc.anonymous.roles:
-   superuser`: requests without credentials still work, and the credentials
-   that are sent are checked. Users and roles provisioned (`--bootstrap`),
-   Kibana on https + its token, `ES_SHIM_UPSTREAM_TLS=1`.
-2. Each consumer gets its user, the CA and `https://elasticsearch:9243`.
-3. The anonymous lines are removed (ES restart): no credentials = 401. The
-   shim's 9200 listener goes.
-4. The shim leaves `honeynet`; consumers reach it on the internal bridge
-   `apiary-es-clients`.
+1. Snapshot, then security + TLS with a temporary anonymous superuser, so
+   nothing broke while consumers moved; users/roles provisioned
+   (`--bootstrap`), Kibana on https + its token.
+2. Each consumer got its user, the CA and `https://elasticsearch:9243`.
+3. Anonymous access removed (ES restart): no credentials = 401.
+4. The shim's plain port 9200 removed and the shim taken off honeynet.
 
 Rollback: set `xpack.security.enabled: "false"` (drop the other
-`xpack.security.*` lines) and `stackctl deploy elasticsearch`; set
-`ES_SHIM_UPSTREAM_TLS=0` and recreate the shim; revert the kibana stack and
-`stackctl deploy kibana`. Data is unaffected (the `.security` index stays and
-is ignored). Consumers that send credentials keep working against an
-unsecured cluster.
+`xpack.security.*` lines) and `stackctl deploy elasticsearch`; give the shim
+back a plain `9200` listener on honeynet (revert the honeypot-elk compose)
+and point consumers at `http://elasticsearch:9200`; revert the kibana stack
+and `stackctl deploy kibana`. A softer step back is re-adding
+`xpack.security.authc.anonymous.roles: superuser` (stage 1). Data is
+unaffected (the `.security` index stays and is ignored when security is
+off).
+
+Manual operator tools (the `scripts/backfill-*` family, check scripts,
+`es-operator-state-backup.py --restore`) need a credential too: run them
+with `/etc/apiary/es-clients/apiary-admin.curlrc` (`curl -K`), and the CA.
 
 ## Rotation
 

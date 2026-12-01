@@ -304,7 +304,7 @@ TRIAGE_RUNTIME_TIMEOUT = int(os.environ.get("GHIDRA_TRIAGE_RUNTIME_TIMEOUT", "10
 # go back to calling Ollama unconditionally (Ollama still queues internally
 # in that case, just invisibly).
 GPU_QUEUE_ENABLED = os.environ.get("GPU_QUEUE_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
-GPU_QUEUE_ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "http://elasticsearch:9200")
+GPU_QUEUE_ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
 # Measured live for qwen3:14b at the ghidra slot's context (32768): ~14.1 GiB
 # (see docs/local-llm-model-evaluation.md's #568 section). Rounded up for
 # safety margin; a wrong estimate only ever affects queueing decisions, never

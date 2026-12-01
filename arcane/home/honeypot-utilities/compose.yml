@@ -232,12 +232,12 @@ services:
       - CHECK_INTERVAL=300
       - START_DELAY=120
       - DISK_WARN_PERCENT_FREE=15
-      - ELASTICSEARCH_URL=${DISK_MONITOR_ES_URL:-http://elasticsearch:9200}
+      - ELASTICSEARCH_URL=${DISK_MONITOR_ES_URL:-https://elasticsearch:9243}
       # #3981: own ES user apiary-disk-monitor (cluster monitor only; values
       # only in the 0600 .env) and the APIARY CA.
       - ES_USERNAME=${DISK_MONITOR_ES_USERNAME:-}
       - ES_PASSWORD=${DISK_MONITOR_ES_PASSWORD:-}
-      - ES_CA_CERT=${APIARY_ES_CA_CERT:-}
+      - ES_CA_CERT=${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
       - DISK_CHECK_PATHS=honeypot-logs=/logs:honeypot-state=/state:dionaea-payloads=/dionaea-lib
     volumes:
       - ./analysis/disk-space-check.sh:/usr/local/bin/disk-space-check.sh:ro

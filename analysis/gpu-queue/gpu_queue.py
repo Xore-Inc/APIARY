@@ -136,7 +136,7 @@ def _raw_request(es_host: str, method: str, path: str, data: bytes | None) -> tu
     # with `-w` hangs waiting for a body a HEAD response never sends --
     # curl's actual HEAD flag (`-I`) doesn't have that problem, confirmed
     # live; every other verb goes through `-X` as normal.
-    cmd = ["docker", "run", "--rm", "--network", os.environ.get("GPU_QUEUE_ES_NETWORK", "honeynet")]
+    cmd = ["docker", "run", "--rm", "--network", os.environ.get("GPU_QUEUE_ES_NETWORK", "apiary-es-clients")]
     # #3981: the host tool's own ES user as a root 0600 curl config (-K,
     # bind-mounted, never in argv) and the CA for an https ES_HOST.
     config = _existing(os.environ.get("GPU_QUEUE_ES_CURL_CONFIG", "/etc/apiary/es-clients/apiary-gpu-queue.curlrc"))

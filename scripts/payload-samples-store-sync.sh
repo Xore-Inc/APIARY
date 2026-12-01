@@ -14,7 +14,7 @@ DEST=${PAYLOAD_STORE_DEST:-$MOUNT/apiary-payload-samples}
 PASS=${PAYLOAD_STORE_PASSFILE:-/etc/apiary-payload-store-v2.pass}
 EVIDENCE=${PAYLOAD_STORE_EVIDENCE:-/var/lib/apiary-payload-store/evidence}
 WORKER=${PAYLOAD_STORE_WORKER:-hp-apiary-worker-payload-inventory}
-ES=${PAYLOAD_STORE_ES:-http://elasticsearch:9200}
+ES=${PAYLOAD_STORE_ES:-https://elasticsearch:9243}
 # #3981: this timer's own ES user (root 0600 curl config, fed to curl on
 # stdin with -K -, never on a command line) and, for an https ES, the CA as
 # mounted inside the worker container.

@@ -68,12 +68,12 @@ services:
       - LISTEN_ADDR=0.0.0.0:8082
       # The mounted HTTP API can move separately from sensor-bound workers.
       # Override only after #3577 provides a private authenticated ES path.
-      - ELASTICSEARCH_URL=${BACKEND_MOUNTED_ELASTICSEARCH_URL:-http://elasticsearch:9200}
+      - ELASTICSEARCH_URL=${BACKEND_MOUNTED_ELASTICSEARCH_URL:-https://elasticsearch:9243}
       # #3981: this consumer's own ES user (values only in the 0600 .env) and
       # the APIARY CA; empty = anonymous, the pre-security behaviour.
       - ELASTICSEARCH_USERNAME=${BACKEND_MOUNTED_ES_USERNAME:-}
       - ELASTICSEARCH_PASSWORD=${BACKEND_MOUNTED_ES_PASSWORD:-}
-      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-}
+      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
       - HONEYPOT_TUNNEL_PEER_IP=${HONEYPOT_TUNNEL_PEER_IP:-10.8.0.1}
       - HONEYPOT_TUNNEL_SENSOR_IP=${HONEYPOT_TUNNEL_SENSOR_IP:-10.8.0.2}
       # #3685: the #1801 workbench-reconcile sweep no longer runs here -- it
