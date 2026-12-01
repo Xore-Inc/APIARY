@@ -510,6 +510,8 @@ echo DONE
 
 WINDOWS_PROBE = r'''
 $ErrorActionPreference = "SilentlyContinue"
+# Windows PowerShell 5.1 offers old TLS versions by default; the interception and Tor checks are about trust and routing, not about a legacy client.
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 function P($name, $expect, $observed, $detail) { Write-Output ("PROBE {0} {1} {2} {3}" -f $name, $expect, $observed, ($detail -replace "\s+", "_")) }
 $mode = "__MODE__"
 $gw = "__GW__"
@@ -646,6 +648,19 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
     tlist = targets(profile)
     icmp = "answers" if mode == "guarded" else "blocked" if mode == "tor" else "contained"
     script = WINDOWS_PROBE.replace("__MODE__", mode).replace("__GW__", profile.gw_ip).replace("__ICMP__", icmp).replace("__TLS__", "1" if tls else "0")
+    # The mode's gateway runs around the guest exactly as the CAPE worker will run it.
+    guest_run = evidence / "guest-run"
+    guest_run.mkdir(exist_ok=True)
+    up_args = [sys.executable, "-I", str(NETGW_PY), "up", profile.name, "--mode", mode, "--job", "probe-guest", "--result-dir", str(guest_run), "--cap-seconds", "900", "--allow-unproven"]
+    if tls:
+        up_args.append("--tls-intercept")
+    if mode == "tor":
+        up_args += ["--tor-country", tor_country]
+    gw = run(up_args, timeout=400)
+    (evidence / "gateway-up-guest.txt").write_text(gw.stdout + gw.stderr)
+    check("guest-gateway-up", gw.returncode == 0, (gw.stderr or gw.stdout).strip().splitlines()[-1][:160] if gw.returncode else "")
+    if gw.returncode != 0:
+        return None
     links_boot = evidence / "interfaces-at-boot.txt"
     capture = subprocess.Popen(["tcpdump", "-i", "any", "-U", "-n", "-s", "256", "-c", "300000", "-w", str(evidence / "egress-any-guest.pcap"),
                                 f"net {profile.subnet} or net {netgw.EGRESS_SUBNET}"], stdout=subprocess.DEVNULL, stderr=open(evidence / "tcpdump-egress-guest.log", "w"))
@@ -689,6 +704,23 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
             capture.kill()
         (evidence / "interfaces-at-end.txt").write_text(run(["ip", "-o", "link", "show"]).stdout)
         vci.fresh_overlay()
+        down = run([sys.executable, "-I", str(NETGW_PY), "down", profile.name, "--result-dir", str(guest_run)], timeout=300)
+        (evidence / "gateway-down-guest.txt").write_text(down.stdout + down.stderr)
+    nd = guest_run / "netgw"
+    verdict_file = nd / "egress-verdict.json"
+    if verdict_file.exists():
+        data = json.loads(verdict_file.read_text())
+        check("guest-egress-matches-mode", data.get("match") is True, f"{data.get('packets')} packets; {data.get('reasons') or 'as expected'}")
+    counters_file = nd / "guard-counters.json"
+    if counters_file.exists() and mode in ("tor", "guarded", "proxy"):
+        data = json.loads(counters_file.read_text())
+        check("guest-host-guard-leaks-zero", data.get("host_guard_leaks", 1) == 0, json.dumps(data.get("host_guard_drops")))
+    if mode == "mitm" or (mode == "guarded" and tls):
+        flows = nd / "mitm" / "flows.jsonl"
+        got = [json.loads(x) for x in flows.read_text().splitlines()] if flows.exists() else []
+        check("guest-mitm-flows", any(f.get("host") for f in got), f"{len(got)} decoded flows from the guest")
+        keys = nd / "mitm" / "sslkeys.log"
+        check("guest-ssl-key-log", keys.exists() and keys.stat().st_size > 0, f"{keys.stat().st_size if keys.exists() else 0} bytes")
     allowed = [profile.bridge, tap, "lo"]
     if mode in ("tor", "guarded", "proxy"):
         allowed += [netgw.EGRESS_BRIDGE] + re.findall(r"^\d+: (veth\w+)@[^:]*:.*master " + netgw.EGRESS_BRIDGE, links_boot.read_text(), re.M)
