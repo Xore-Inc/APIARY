@@ -10,7 +10,7 @@
 #
 # Pinned to a specific commit (this repo's usual convention) instead of
 # upstream's own Dockerfile, which defaults to floating `master`.
-# CANARYTOKENS_REF is HEAD as of the #1415 epic's integration pass.
+# CANARY_PLATFORM_REF is HEAD as of the #1415 epic's integration pass.
 #
 # Two build-time patches (vendor + extend, matching dionaea/log_rotation_patch.py
 # and hellpot/router_patch.py):
@@ -24,7 +24,7 @@
 ARG ARCH=amd64
 # the build pins its target platform on purpose (ARCH above)
 # hadolint ignore=DL3029
-FROM --platform=linux/${ARCH} python:3.15-slim@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51 AS builder
+FROM --platform=linux/${ARCH} python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS builder
 COPY --from=ghcr.io/astral-sh/uv:0.11.24 /uv /uvx /usr/local/bin/
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV UV_LINK_MODE=copy
@@ -35,17 +35,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libz-dev locales lsof net-tools unzip wget zlib1g && \
     rm -rf /var/lib/apt/lists/*
 
-# DL3064 false positive: the ARG name contains "TOKENS" (the upstream project name).
-# The value is a public git commit SHA, not a secret.
-# hadolint ignore=DL3064
-ARG CANARYTOKENS_REF=dd92bf29bd0f6d1b446fb41e3b8114c6fc7a6205
-RUN wget -O archive.zip "https://github.com/thinkst/canarytokens/archive/${CANARYTOKENS_REF}.zip" && \
+# The upstream commit (thinkst/canarytokens), a public SHA. Named
+# CANARY_PLATFORM_REF since #3941 B6: as CANARYTOKENS_REF the "TOKENS" in the
+# name made secret scanners read the SHA as an API key.
+ARG CANARY_PLATFORM_REF=61f3e0c7790f08f1be09a947cb0d68e6152cde6a
+RUN wget -O archive.zip "https://github.com/thinkst/canarytokens/archive/${CANARY_PLATFORM_REF}.zip" && \
     unzip -q archive.zip && \
     mv /canarytokens-*/* /srv && \
     rm -rf /canarytokens-* archive.zip && \
-    echo "${CANARYTOKENS_REF}" > /COMMIT_SHA
+    echo "${CANARY_PLATFORM_REF}" > /COMMIT_SHA
 
-FROM node:26@sha256:a98e6fda54fdbb22d4238054cca9a2a113bcd1191c09193a535aae22f400aa8e AS frontend-builder
+FROM node:26@sha256:6d0ae40489ede3f88e546051a5cfb39e4f84390909f8966590da1956b37ad65c AS frontend-builder
 WORKDIR /build
 COPY --from=builder /srv/frontend_vue /build/frontend
 WORKDIR /build/frontend

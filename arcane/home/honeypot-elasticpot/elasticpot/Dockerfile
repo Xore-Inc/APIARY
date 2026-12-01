@@ -28,7 +28,7 @@
 # sharing) -- honeypot.cfg below only turns on output_jsonlog, matching
 # this repo's declined-third-party-sharing stance
 # (docs/community-threat-intel-sharing.md).
-FROM python:3.15-slim@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51 AS build
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 ARG ELASTICPOT_REF=619df91b96881cea5bb3c7923784910f6ee19e6d
@@ -48,7 +48,7 @@ RUN python3 -m venv /elasticpot-env \
       "configparser>=3.5.0" "service_identity>=18.1.0" "setuptools<45.0.0" \
       "Twisted>=18.9.0" "geoip2>=2.7.0" "maxminddb>=1.3.0"
 
-FROM python:3.15-slim@sha256:533b0b2f9b5d46fd097091cf826f27902f1d6c3bca714b6dc74551356aa97a51
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 RUN apt-get update && apt-get install -y --no-install-recommends netcat-openbsd \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /elasticpot-env /elasticpot-env

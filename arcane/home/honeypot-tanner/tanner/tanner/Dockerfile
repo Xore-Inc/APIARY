@@ -2,18 +2,14 @@
 # Supports three run-modes: tanner | tannerapi | tannerweb
 # Set `command:` in docker-compose.yml to the desired mode.
 #
-# IMPORTANT: python:3.10-slim is required.
-# pylibinjection ships a pre-generated Cython .c file compiled against
-# Python <= 3.10's PyCode_New API (14-arg form). Python 3.11 changed
-# PyCode_New to 16 args (added co_qualname + co_exceptiontable), so
-# gcc rejects the old generated C code at build time.
-#
-# This comment already said so, but the FROM line below had drifted to
-# python:3.14-slim anyway -- found live during #787's actual homeserver
-# reinstall (2026-08-09), a genuinely fresh build with no Docker layer
-# cache to hide the contradiction behind. Re-pinned to match this file's
-# own documented requirement, verified with a real build.
-FROM python:3.10-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d
+# Python 3.15 since #3941 B6. It was held on 3.10 because pylibinjection's
+# 2014 sdist ships Cython C generated for Python <= 3.10 (PyCode_New's old
+# 14-argument form). The .pyx is in the same sdist, so the build below
+# regenerates the C with current Cython and compiles that instead; the sdist
+# is pinned by hash. aioredis (dead, does not import on 3.11+) is replaced by
+# redis.asyncio in compatibility_patch.py, which also carries the event-loop
+# change Python 3.14 needs.
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 LABEL maintainer="honeypot-stack"
 
@@ -33,16 +29,35 @@ RUN git clone https://github.com/mushorg/tanner /opt/tanner \
 
 WORKDIR /opt/tanner
 
-RUN python -m venv /opt/tanner/tanner-env \
- && /opt/tanner/tanner-env/bin/pip install --no-cache-dir --upgrade pip \
- && /opt/tanner/tanner-env/bin/pip install --no-cache-dir -r requirements.txt \
- && /opt/tanner/tanner-env/bin/pip install --no-cache-dir \
-      'aioredis==2.0.1'
-
+# The patch also rewrites requirements.txt, so it runs before the install.
 COPY compatibility_patch.py /tmp/compatibility_patch.py
-RUN /opt/tanner/tanner-env/bin/python /tmp/compatibility_patch.py \
- && /opt/tanner/tanner-env/bin/pip install --no-cache-dir . \
+RUN python /tmp/compatibility_patch.py \
  && rm /tmp/compatibility_patch.py
+
+RUN python -m venv /opt/tanner/tanner-env \
+ && /opt/tanner/tanner-env/bin/pip install --no-cache-dir --upgrade pip setuptools \
+ && /opt/tanner/tanner-env/bin/pip install --no-cache-dir -r requirements.txt
+
+# pylibinjection 0.2.4 (the latest release) from its hash-pinned sdist, with
+# the shipped Python<=3.10 C replaced by a fresh Cython translation of the
+# same .pyx. Cython is a build-only tool and is removed afterwards.
+ARG PYLIBINJECTION_SDIST=https://files.pythonhosted.org/packages/15/ab/cb9def9573641030c30d1738b3eff3aca80ccfbfcc3080d3f40f54f43d19/pylibinjection-0.2.4.tar.gz
+ARG PYLIBINJECTION_SHA256=7ec090b437c2024886af3e3185c2cae6166628ce2198c8a92c23307e35e50f42
+ARG CYTHON_VERSION=3.3.2
+RUN cd /tmp \
+ && python -c "import urllib.request; urllib.request.urlretrieve('${PYLIBINJECTION_SDIST}', 'pylibinjection.tar.gz')" \
+ && echo "${PYLIBINJECTION_SHA256}  pylibinjection.tar.gz" | sha256sum -c - \
+ && tar xzf pylibinjection.tar.gz \
+ && /opt/tanner/tanner-env/bin/pip install --no-cache-dir "cython==${CYTHON_VERSION}" \
+ && rm pylibinjection-0.2.4/src/pylibinjection.c \
+ && /opt/tanner/tanner-env/bin/cython -3 pylibinjection-0.2.4/src/pylibinjection.pyx -o pylibinjection-0.2.4/src/pylibinjection.c \
+ && /opt/tanner/tanner-env/bin/pip install --no-cache-dir --no-build-isolation ./pylibinjection-0.2.4 \
+ && /opt/tanner/tanner-env/bin/pip uninstall -y cython \
+ && rm -rf /tmp/pylibinjection.tar.gz /tmp/pylibinjection-0.2.4 \
+ && /opt/tanner/tanner-env/bin/python -c "import pylibinjection; assert pylibinjection.detect_sqli(b'1 UNION SELECT password FROM users--')['sqli']"
+
+RUN /opt/tanner/tanner-env/bin/pip install --no-cache-dir --no-deps . \
+ && /opt/tanner/tanner-env/bin/python -c "import redis.asyncio, mimesis, aiohttp; mimesis.Person('en').username()"
 
 ENV PATH="/opt/tanner/tanner-env/bin:$PATH"
 

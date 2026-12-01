@@ -99,7 +99,7 @@ var canarytokenRE = regexp.MustCompile(`^[0-9a-z]{25}$`)
 // createable type (ms_word, ms_excel, web_image, qr_code) has its own
 // handler and fires through switchboard's own native path once this
 // router's rewrite makes the drop findable at all; re-check this list
-// against tokens.py if CANARYTOKENS_REF is ever bumped.
+// against tokens.py if CANARY_PLATFORM_REF is ever bumped.
 var unsupportedHTTPTypes = map[string]bool{
 	"adobe_pdf":   true,
 	"windows_dir": true,

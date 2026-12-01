@@ -8,8 +8,8 @@
 #
 # Pinned the same way beelzebub/Dockerfile pins BEELZEBUB_REF: building an
 # unpinned master would change behavior whenever this image happens to
-# rebuild. SENTRYPEER_REF is the commit checked out during #1424 integration
-# (no tagged release newer than this exists at the time of writing).
+# rebuild. SENTRYPEER_REF is the commit tagged v5.0.0 (#3941 B6). Until then
+# it was the commit checked out during #1424 integration (v4.0.5-3).
 #
 # Adapted from upstream's own Dockerfile (SentryPeer/SentryPeer:Dockerfile),
 # not written from scratch -- same build recipe, pinned instead of `git
@@ -22,7 +22,7 @@
 # threat-intel sharing for the same reason T-Pot's own ewsposter/hpfeeds
 # were declined; SENTRYPEER_PEER_TO_PEER/SENTRYPEER_API/SENTRYPEER_WEBHOOK
 # are simply never set.
-FROM alpine:edge@sha256:020dfcbaaf4cc1078bf2d9c7ba31a8466e334061dcd2f248001d68f79e52c000 AS builder
+FROM alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83 AS builder
 RUN apk add --no-cache autoconf automake autoconf-archive \
 	git sqlite-dev cmocka-dev util-linux-dev curl-dev \
 	pcre2-dev jansson-dev libmicrohttpd-dev build-base \
@@ -31,7 +31,7 @@ RUN apk add --no-cache -X https://dl-cdn.alpinelinux.org/alpine/edge/testing \
     libosip2-dev
 RUN apk add --no-cache -X https://dl-cdn.alpinelinux.org/alpine/edge/testing \
     opendht-dev
-ARG SENTRYPEER_REF=008be5ebb451467ca9c76763717bc75916e3fcac
+ARG SENTRYPEER_REF=96fde68ff916587830e9ff6886c1627a1c29b4a0
 RUN git clone https://github.com/SentryPeer/SentryPeer.git /SentryPeer \
  && cd /SentryPeer && git checkout "$SENTRYPEER_REF"
 WORKDIR /SentryPeer
@@ -48,7 +48,7 @@ RUN make
 RUN make check
 RUN make install
 
-FROM alpine:edge@sha256:020dfcbaaf4cc1078bf2d9c7ba31a8466e334061dcd2f248001d68f79e52c000
+FROM alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83
 RUN apk -U add --no-cache \
     libcurl \
     jansson \

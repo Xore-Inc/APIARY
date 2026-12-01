@@ -34,6 +34,9 @@ instead of adding a dependency.
 """
 import sys
 
+# Anchored on SentryPeer v5.0.0's json_log_bad_actor_rs (#3941 B6): v5
+# replaced the unwrap()s with checked returns, so the patch now only inserts
+# the rotate call before the file is opened; the function is otherwise v5's.
 PATH = "sentrypeer_rust/src/json_logger.rs"
 MARKER = "// #2892 json_log_rotation_patch: added self-rotation"
 
@@ -56,14 +59,35 @@ pub(crate) unsafe extern "C" fn json_log_bad_actor_rs(
     sentrypeer_c_config: *const sentrypeer_config,
     bad_actor_event: *const bad_actor,
 ) -> i32 {
-    let log_file_name = unsafe {
-        CStr::from_ptr((*sentrypeer_c_config).json_log_file)
-            .to_str()
-            .unwrap()
+    if sentrypeer_c_config.is_null() || bad_actor_event.is_null() {
+        return libc::EXIT_FAILURE;
+    }
+
+    let log_file_ptr = (unsafe { *sentrypeer_c_config }).json_log_file;
+    if log_file_ptr.is_null() {
+        return libc::EXIT_FAILURE;
+    }
+
+    let log_file_name = match unsafe { CStr::from_ptr(log_file_ptr) }.to_str() {
+        Ok(name) => name,
+        Err(e) => {
+            eprintln!("Invalid UTF-8 in JSON log file name: {e}");
+            return libc::EXIT_FAILURE;
+        }
     };
 
     let json = unsafe { bad_actor_to_json_rs(sentrypeer_c_config, bad_actor_event) };
-    let json_str = unsafe { CStr::from_ptr(json).to_str().unwrap() };
+    if json.is_null() {
+        return libc::EXIT_FAILURE;
+    }
+    let json_str = match unsafe { CStr::from_ptr(json) }.to_str() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Invalid UTF-8 in generated JSON: {e}");
+            unsafe { free_json_rs(json) };
+            return libc::EXIT_FAILURE;
+        }
+    };
 
     let json_log_file = match OpenOptions::new()
         .append(true)
@@ -73,6 +97,7 @@ pub(crate) unsafe extern "C" fn json_log_bad_actor_rs(
         Ok(f) => f,
         Err(e) => {
             eprintln!("Could not open JSON log file: {e}");
+            unsafe { free_json_rs(json) };
             return libc::EXIT_FAILURE;
         }
     };
@@ -80,15 +105,16 @@ pub(crate) unsafe extern "C" fn json_log_bad_actor_rs(
     let mut buf = BufWriter::new(json_log_file);
     let json_str = format!("{json_str}\\n");
 
-    match buf.write_all(json_str.as_bytes()) {
-        Ok(_) => (),
+    let write_result = match buf.write_all(json_str.as_bytes()) {
+        Ok(()) => libc::EXIT_SUCCESS,
         Err(e) => {
             eprintln!("Error writing to JSON log file: {e}");
-            return libc::EXIT_FAILURE;
+            libc::EXIT_FAILURE
         }
-    }
+    };
 
-    libc::EXIT_SUCCESS
+    unsafe { free_json_rs(json) };
+    write_result
 }"""
 
 NEW_FUNC = """fn json_log_max_bytes() -> u64 {
@@ -137,14 +163,35 @@ pub(crate) unsafe extern "C" fn json_log_bad_actor_rs(
     sentrypeer_c_config: *const sentrypeer_config,
     bad_actor_event: *const bad_actor,
 ) -> i32 {
-    let log_file_name = unsafe {
-        CStr::from_ptr((*sentrypeer_c_config).json_log_file)
-            .to_str()
-            .unwrap()
+    if sentrypeer_c_config.is_null() || bad_actor_event.is_null() {
+        return libc::EXIT_FAILURE;
+    }
+
+    let log_file_ptr = (unsafe { *sentrypeer_c_config }).json_log_file;
+    if log_file_ptr.is_null() {
+        return libc::EXIT_FAILURE;
+    }
+
+    let log_file_name = match unsafe { CStr::from_ptr(log_file_ptr) }.to_str() {
+        Ok(name) => name,
+        Err(e) => {
+            eprintln!("Invalid UTF-8 in JSON log file name: {e}");
+            return libc::EXIT_FAILURE;
+        }
     };
 
     let json = unsafe { bad_actor_to_json_rs(sentrypeer_c_config, bad_actor_event) };
-    let json_str = unsafe { CStr::from_ptr(json).to_str().unwrap() };
+    if json.is_null() {
+        return libc::EXIT_FAILURE;
+    }
+    let json_str = match unsafe { CStr::from_ptr(json) }.to_str() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Invalid UTF-8 in generated JSON: {e}");
+            unsafe { free_json_rs(json) };
+            return libc::EXIT_FAILURE;
+        }
+    };
 
     rotate_json_log_if_needed(log_file_name);
 
@@ -156,6 +203,7 @@ pub(crate) unsafe extern "C" fn json_log_bad_actor_rs(
         Ok(f) => f,
         Err(e) => {
             eprintln!("Could not open JSON log file: {e}");
+            unsafe { free_json_rs(json) };
             return libc::EXIT_FAILURE;
         }
     };
@@ -163,15 +211,16 @@ pub(crate) unsafe extern "C" fn json_log_bad_actor_rs(
     let mut buf = BufWriter::new(json_log_file);
     let json_str = format!("{json_str}\\n");
 
-    match buf.write_all(json_str.as_bytes()) {
-        Ok(_) => (),
+    let write_result = match buf.write_all(json_str.as_bytes()) {
+        Ok(()) => libc::EXIT_SUCCESS,
         Err(e) => {
             eprintln!("Error writing to JSON log file: {e}");
-            return libc::EXIT_FAILURE;
+            libc::EXIT_FAILURE
         }
-    }
+    };
 
-    libc::EXIT_SUCCESS
+    unsafe { free_json_rs(json) };
+    write_result
 }"""
 
 

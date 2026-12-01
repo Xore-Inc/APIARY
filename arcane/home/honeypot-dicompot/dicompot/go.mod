@@ -1,15 +1,15 @@
 module dicompot-honeypot
 
-go 1.26.2
+go 1.27
 
 require (
-	github.com/grailbio/go-dicom v0.0.0-20190117035129-c30d9eaca591
+	github.com/grailbio/go-dicom v0.0.0-20211105193521-b0e216a1c5cd
 	github.com/nsmfoo/dicompot v0.0.0-20260511142612-7351dbec0d3a
 )
 
 require (
-	github.com/gobwas/glob v0.0.0-20170212200151-51eb1ee00b6d // indirect
-	github.com/sirupsen/logrus v1.8.3 // indirect
-	golang.org/x/sys v0.47.0 // indirect
-	golang.org/x/text v0.41.0 // indirect
+	github.com/gobwas/glob v1.1.0 // indirect
+	github.com/sirupsen/logrus v1.10.2 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )
