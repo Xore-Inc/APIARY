@@ -777,6 +777,13 @@ jobs:
             exit 1
           fi
           mkdir -p "$SBOM_DIR"
+          # #4171: --publish-dir only when there is one. The script rejects an
+          # empty value, so passing it unconditionally failed every
+          # GitHub-hosted fallback run at this step.
+          publish=()
+          if [ -n "$PUBLISH_DIR" ]; then
+            publish=(--publish-dir "$PUBLISH_DIR")
+          fi
           # Three attempts, because the failure this absorbs is real and
           # narrow: the image was pushed moments ago and ghcr's read path
           # occasionally trails its write path by a few seconds, which shows
@@ -787,7 +794,7 @@ jobs:
                 --image "$tag@$IMAGE_DIGEST" \
                 --out "$SBOM_DIR/$IMAGE.sbom.json" \
                 --name "$IMAGE" \
-                --publish-dir "$PUBLISH_DIR"; then
+                "${publish[@]}"; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
