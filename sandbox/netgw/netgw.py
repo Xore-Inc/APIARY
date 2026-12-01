@@ -1196,21 +1196,56 @@ def start_role(holder: str, role: str, plan: GwPlan, dirs: dict[str, Path], imag
     return name
 
 
-def start_collectors(profile: Profile, plan: GwPlan, out: Path, cfg: dict[str, str]) -> dict[str, int]:
-    pids: dict[str, int] = {}
-    if plan.real_net:
-        packets = cfg["SBX_COLLECT_PCAP_PACKETS"]
-        pcap = subprocess.Popen(
-            ["tcpdump", "-i", EGRESS_BRIDGE, "-n", "-s", "0", "-U", "-c", packets, "-w", str(out / "egress-bridge.pcap")],
-            stdout=subprocess.DEVNULL, stderr=open(out / "tcpdump-egress.log", "w"), start_new_session=True,
-        )
-        pids["tcpdump"] = pcap.pid
-        ct = subprocess.Popen(
-            ["conntrack", "-E", "-o", "timestamp", "-e", "NEW,DESTROY", "--orig-src", EGRESS_GW_IP],
-            stdout=open(out / "conntrack-events.log", "w"), stderr=open(out / "conntrack-events.err", "w"), start_new_session=True,
-        )
-        pids["conntrack"] = ct.pid
-    return pids
+def start_collectors(profile: Profile, plan: GwPlan, out: Path, cfg: dict[str, str]) -> dict[str, str]:
+    """The run's capture of the egress bridge and its conntrack events, as transient units.
+
+    A unit of their own, not child processes: when `up` itself runs as a transient unit (the CAPE
+    worker does that) its cgroup is cleaned up the moment it exits, and a child tcpdump would die
+    with it a few seconds after the gateway came up. `down` stops the units, which lets tcpdump
+    flush its file."""
+    units: dict[str, str] = {}
+    if not plan.real_net:
+        return units
+    # tcpdump and conntrack run in their own SELinux domains, which may write /tmp but not the
+    # run's directory (container_var_lib_t): a file created there by the shell stayed at 0 bytes.
+    # They write here; down copies the files into the run's directory.
+    capdir = capture_dir(profile)
+    shutil.rmtree(capdir, ignore_errors=True)
+    capdir.mkdir(mode=0o700, parents=True)
+    packets = cfg["SBX_COLLECT_PCAP_PACKETS"]
+    specs = {
+        # -w - and the shell's redirect: tcpdump chowns a savefile it opens itself, which SELinux
+        # refuses to a transient unit (initrc_t).
+        "tcpdump": ["tcpdump", "-Z", "root", "--immediate-mode", "-i", EGRESS_BRIDGE, "-n", "-s", "0", "-U", "-c", packets, "-w", "-"],
+        "conntrack": ["conntrack", "-E", "-o", "timestamp", "-e", "NEW,DESTROY", "--orig-src", EGRESS_GW_IP],
+    }
+    redirect = {"tcpdump": f'>"{capdir / "egress-bridge.pcap"}" 2>"{capdir / "tcpdump-egress.log"}"', "conntrack": f'>"{capdir / "conntrack-events.log"}" 2>"{capdir / "conntrack-events.err"}"'}
+    for name, argv in specs.items():
+        unit = f"sbx-collect-{profile.name}-{name}"
+        run(["systemctl", "stop", f"{unit}.service"], check=False)
+        run(["systemctl", "reset-failed", f"{unit}.service"], check=False)
+        # The redirect is the shell's: systemd's own file: output could not open files in the run's directory.
+        run(["systemd-run", "--quiet", "--collect", f"--unit={unit}", "--property=KillSignal=SIGINT", "/bin/sh", "-c",
+             f"exec {' '.join(shlex.quote(a) for a in argv)} {redirect[name]}"])
+        units[name] = f"{unit}.service"
+    return units
+
+
+def capture_dir(profile: Profile) -> Path:
+    return Path("/tmp") / f"sbx-capture-{profile.name}"
+
+
+def bring_back_captures(profile: Profile, out: Path | None) -> None:
+    """Copies what the collector units wrote into the run's directory, then removes the scratch."""
+    capdir = capture_dir(profile)
+    if out is not None and out.exists() and capdir.is_dir():
+        for item in capdir.iterdir():
+            shutil.copyfile(item, out / item.name)
+    shutil.rmtree(capdir, ignore_errors=True)
+
+
+def stop_unit(unit: str) -> None:
+    run(["systemctl", "stop", unit], check=False, timeout=60)
 
 
 def stop_pid(pid: int) -> None:
@@ -1404,8 +1439,10 @@ def down(profile_name: str, *, quiet: bool = False, result_dir: str | None = Non
     result_dir = result_dir or state.get("result_dir")
     out = Path(result_dir) / "netgw" if result_dir else None
     disarm_needed = state.get("mode") in REAL_NET_MODES or not state
-    for pid in state.get("collectors", {}).values():
-        stop_pid(int(pid))
+    for unit in state.get("collectors", {}).values():
+        stop_unit(str(unit))
+    if state.get("collectors"):
+        bring_back_captures(profile, out)
     if state and out and out.exists():
         try:
             summary = collect(profile, state, out, cfg)
