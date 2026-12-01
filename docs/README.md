@@ -88,6 +88,7 @@ Analysis and sandbox components:
 [coordination roadmap](ml-gpu-coordinated-roadmap.md) ·
 [LLM backend comparison](llm-inference-backend-comparison.md) /
 [model evaluation](local-llm-model-evaluation.md) /
+[use-case LLM benchmark](llm-benchmark.md) /
 [production canary record](llm-production-canary-record.md) /
 [synthetic canary record](llm-synthetic-canary-record.md) ·
 [prompt-injection suite record](llm-injection-suite-record.md) ·

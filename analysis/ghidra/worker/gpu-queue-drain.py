@@ -89,6 +89,11 @@ STALE_BOUNDS = {
     "revdeck": REVDECK_RUN_TIMEOUT + 600,
 }
 
+# A GPU lease (#4245, gpu_queue.create_lease) heartbeats every minute or so
+# while its holder runs; three missed beats and a bit means the holder died.
+LEASE_STALE_SECONDS = int(os.environ.get("GPU_QUEUE_LEASE_STALE", "300"))
+LEASE_JOB_TYPE = gpu_queue.LEASE_JOB_TYPE
+
 # How long to wait for the card to show the freed VRAM after unloading the
 # resident model (#4078): Ollama releases it asynchronously, once the runner
 # has no request in flight.
@@ -142,6 +147,20 @@ def sweep_stale_running() -> int:
     cleaned = 0
     for job in running:
         job_id = job["_id"]
+        if job.get("job_type") == LEASE_JOB_TYPE:
+            # A GPU lease (#4245) is held by a process outside this drainer,
+            # so it is never requeued: it is either still heartbeating or its
+            # holder is gone, and a lease nobody holds must not keep
+            # llm-worker paused.
+            beat = _parse_ts(job.get("heartbeat_at")) or _parse_ts(job.get("started_at"))
+            if beat is not None and now - beat <= LEASE_STALE_SECONDS:
+                continue
+            gpu_queue.update_status(ES_HOST, job_id, "failed",
+                                    error="GPU lease holder stopped heartbeating (released by stale-running sweep)")
+            print(f"[gpu-queue-drain] {job_id} ({job['ref']}): GPU lease without a heartbeat for "
+                  f"{LEASE_STALE_SECONDS}s, released")
+            cleaned += 1
+            continue
         started = _parse_ts(job.get("started_at"))
         if started is None:
             # update_status("running") always stamps started_at, so a
@@ -235,6 +254,25 @@ def make_headroom(needed_mib: int, base: str) -> bool:
         time.sleep(UNLOAD_POLL_SECONDS)
     print(f"[gpu-queue-drain] the card still shows no headroom {UNLOAD_WAIT_SECONDS}s after the unload, leaving the job queued")
     return False
+
+
+def yield_leases(job_id: str, ref: str) -> bool:
+    """A live job outranks a GPU lease (#4245): ask every running lease to
+    give the card back and leave this job queued for the next tick. The
+    holder sees abort_requested between two of its requests, unloads its
+    model and marks the lease finished; by then the card is free and
+    make_headroom() succeeds. True while a lease still holds the card."""
+    try:
+        leases = gpu_queue.running_leases(ES_HOST)
+    except Exception as e:  # noqa: BLE001 - an unreadable queue is no reason to stall
+        print(f"[gpu-queue-drain] cannot list GPU leases ({e!r}); continuing")
+        return False
+    for lease in leases:
+        if not lease.get("abort_requested"):
+            gpu_queue.request_abort(ES_HOST, lease["_id"])
+        print(f"[gpu-queue-drain] {job_id} ({ref}): GPU lease {lease['_id']} ({lease.get('ref')}) "
+              f"asked to yield; leaving the job queued until it has")
+    return bool(leases)
 
 
 def resolve_revdeck_sample(worker, job: dict) -> tuple[tuple | None, str | None]:
@@ -380,6 +418,9 @@ def main() -> int:
             gpu_queue.update_status(ES_HOST, job_id, "failed", error=problem)
             print(f"[gpu-queue-drain] {job_id} ({ref}): revdeck failed before using the card: {problem}")
             return 1
+
+    if yield_leases(job_id, ref):
+        return 0
 
     if not make_headroom(job["estimated_vram_mib"], worker.TRIAGE_RUNTIME_BASE):
         print(f"[gpu-queue-drain] {job_id} ({ref}): still not enough free VRAM, leaving queued")

@@ -1159,6 +1159,11 @@ jobs:
               # touch a legitimately-running job, and run before the queued
               # early return that used to hide the problem.
               python analysis/ghidra/worker/tests/test_gpu_queue_drain.py
+              # Use-case LLM benchmark (#4245): GPU-lease yielding, suite
+              # labelling and scoring, the Rev·Deck agent loop and the rule
+              # checks, all stubbed (no Ollama, ES, GPU or Rev·Deck); checks
+              # that need pydantic, pySigma or yara skip themselves here.
+              python analysis/llm-bench/tests/test_llmbench.py
               # Rev·Deck transcript and automatic next steps (#4173): the
               # next_steps block, the read-only guardrail, the follow-up budget
               # and the transcript artifact, against a stateful Rev·Deck stub.

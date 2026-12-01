@@ -1,0 +1,63 @@
+# LLM benchmark serving stack (#4245). Its own Ollama, its own model store,
+# and no route out: the benchmark never shares the live llm_ollama's model
+# library or loaded slot, and never pulls anything at run time (models are
+# imported from verified GGUF files, see docs/llm-benchmark.md).
+#
+# Same image and the same runtime knobs as the live llm_ollama service
+# (swarm/stacks/llm/stack.yml), so throughput and VRAM measured here carry
+# over to production unchanged.
+#
+#   docker compose -p llm-bench -f analysis/llm-bench/compose.yml up -d
+#
+# The harness reaches it on the container's address on the internal network
+# (`python -m llmbench url` prints it); nothing is published on a host port.
+# It holds no VRAM until a run loads a model, and a run only does that while
+# it holds a GPU-queue lease (llmbench/lease.py).
+name: llm-bench
+
+services:
+  bench-ollama:
+    image: ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
+    container_name: llm-bench-ollama
+    restart: unless-stopped
+    labels:
+      # restarted by the host's autoheal when its healthcheck fails, like
+      # every other service; a run cut off by that re-runs the case.
+      autoheal: "true"
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_KV_CACHE_TYPE: q8_0
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      # The harness unloads explicitly after every model; nothing may stay
+      # resident once a lease is released.
+      OLLAMA_KEEP_ALIVE: "0"
+      OLLAMA_NOPRUNE: "1"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - ${LLM_BENCH_ROOT:-/var/lib/llm-bench}/ollama:/root/.ollama
+      - ${LLM_BENCH_ROOT:-/var/lib/llm-bench}/gguf:/gguf:ro
+    networks:
+      - bench
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+networks:
+  bench:
+    # internal: no default route, so the benchmark Ollama cannot reach the
+    # internet (no pulls, no telemetry) even though it runs captured data.
+    internal: true

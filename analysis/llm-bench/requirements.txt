@@ -1,0 +1,9 @@
+# Host-side benchmark harness (#4245), installed into its own venv on the
+# homeserver (/var/lib/llm-bench/venv). The harness itself is stdlib only;
+# these serve the suites that reuse a production contract or a rule checker.
+
+# llm-worker's SessionAnalysis contract (same pin as llm-worker/requirements.txt).
+pydantic==2.14.4
+
+# Sigma parsing and validation for the rules suite.
+pysigma==2.0.3

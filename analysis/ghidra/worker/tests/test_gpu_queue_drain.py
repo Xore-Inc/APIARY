@@ -44,7 +44,18 @@ class FakeQueue:
 
     def list_queue(self, es_host, status=None, job_type=None, size=100):
         self.list_calls.append(status)
-        return [j for j in self.jobs if j.get("status") == status]
+        return [j for j in self.jobs if j.get("status") == status
+                and (job_type is None or j.get("job_type") == job_type)]
+
+    def running_leases(self, es_host):
+        return [j for j in self.jobs if j.get("status") == "running"
+                and j.get("job_type") == drain.LEASE_JOB_TYPE]
+
+    def request_abort(self, es_host, job_id):
+        self.aborts = getattr(self, "aborts", []) + [job_id]
+        for j in self.jobs:
+            if j["_id"] == job_id:
+                j["abort_requested"] = True
 
     def requeue(self, es_host, job_id):
         self.requeued.append(job_id)
@@ -462,6 +473,46 @@ def test_revdeck_followup_jobs_take_one_turn_and_queue_the_next():
     check(drain.main() == 1 and fake2.writes["rd1"][0] == "failed", "a follow-up whose ref is not a SHA-256 fails")
 
 
+def lease(job_id, beat_epoch, abort=False):
+    fmt = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(beat_epoch))
+    return {"_id": job_id, "ref": f"llm-bench:{job_id}", "status": "running", "job_type": drain.LEASE_JOB_TYPE,
+            "started_at": fmt, "heartbeat_at": fmt, "attempts": 1, "abort_requested": abort}
+
+
+def test_heartbeating_lease_is_left_alone_and_never_requeued():
+    # started long ago, but still beating: the holder is alive.
+    job = lease("l1", time.time() - 30)
+    job["started_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 86400))
+    fake, cleaned = run_sweep([job])
+    check(cleaned == 0 and fake.requeued == [] and fake.failed == {},
+          "a GPU lease that still heartbeats is not the sweep's business, however old")
+
+
+def test_lease_without_heartbeat_is_released_not_requeued():
+    fake, cleaned = run_sweep([lease("l2", time.time() - drain.LEASE_STALE_SECONDS - 60)])
+    check(cleaned == 1 and fake.requeued == [] and fake.failed.get("l2", ("",))[0] == "failed",
+          "a GPU lease whose holder stopped heartbeating is failed (released), never requeued")
+
+
+def test_queued_job_asks_the_lease_to_yield_and_waits():
+    queued = {"_id": "q1", "job_type": "vault-rag", "ref": "vr", "status": "queued", "attempts": 0,
+              "estimated_vram_mib": 10000, "payload": {"query": "x"}}
+    held = lease("l3", time.time())
+    fake = FakeQueue([queued, held])
+    fake.updates = []
+    fake.update_status = lambda es_host, job_id, status, error=None, result=None: fake.updates.append((job_id, status))
+    drain.gpu_queue = fake
+    drain._load_ghidra_worker = lambda: type("W", (), {
+        "TRIAGE_API_BASE": "http://127.0.0.1:11434/v1", "TRIAGE_RUNTIME_BASE": "http://127.0.0.1:11434",
+        "endpoint_is_local": staticmethod(lambda url: True)})
+    rc = drain.main()
+    check(rc == 0 and getattr(fake, "aborts", []) == ["l3"] and fake.updates == [],
+          "a queued job asks the running lease to yield and stays queued (not started, not failed)")
+    # Next tick: the holder has released the lease, so nothing is held any more.
+    held["status"] = "completed"
+    check(drain.yield_leases("q1", "vr") is False, "with no lease left the job is free to start")
+
+
 if __name__ == "__main__":
     test_zombie_past_bound_is_requeued_once()
     test_repeat_zombie_is_failed_not_looped_forever()
@@ -475,6 +526,9 @@ if __name__ == "__main__":
     test_make_headroom_unloads_the_resident_model_only_when_that_helps()
     test_revdeck_jobs_run_through_the_drainer()
     test_revdeck_followup_jobs_take_one_turn_and_queue_the_next()
+    test_heartbeating_lease_is_left_alone_and_never_requeued()
+    test_lease_without_heartbeat_is_released_not_requeued()
+    test_queued_job_asks_the_lease_to_yield_and_waits()
     if fails:
         print(f"\n{len(fails)} failure(s)")
         sys.exit(1)
