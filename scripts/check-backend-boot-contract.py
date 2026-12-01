@@ -14,6 +14,13 @@ one var over, would reintroduce silently stale charts with no error
 anywhere either side of the split -- this check is the mechanical version
 of reviewing every WORKER_LOOPS consumer against the boot gate's inputs.
 
+#4235 split the image into two roles. `BACKEND_ROLE=worker` (loop-only)
+serves no /api/v1, so it needs no token and refuses to boot with one: such
+a service must carry none of WORKER_FORBIDDEN below, which keeps the
+dashboard's credential from being copied back onto a worker the way #2299
+did. Every other WORKER_LOOPS consumer serves the API and keeps both
+AUTH_VARS.
+
 If a future backend change adds a third variable to the gate, it belongs
 in AUTH_VARS below; this inventory is deliberately explicit so that edit
 is reviewable next to the gate itself.
@@ -38,18 +45,35 @@ HOME = ROOT / "arcane" / "home"
 # keys on any role of the image.
 AUTH_VARS = ("SERVICE_TOKEN", "APIARY_ALLOW_UNAUTH_DEV")
 
+# #4235: what a BACKEND_ROLE=worker service must not carry (lib.rs's
+# WORKER_FORBIDDEN_CREDENTIALS, each also as _FILE). APIARY_ALLOW_UNAUTH_DEV
+# means nothing there and is dropped with the token.
+WORKER_FORBIDDEN = tuple(
+    name + suffix
+    for name in (
+        "SERVICE_TOKEN",
+        "SERVICE_TOKEN_PREVIOUS",
+        "EXPORT_TOKEN",
+        "EXPORT_TOKEN_PREVIOUS",
+        "DEV_SERVICE_TOKEN",
+        "DIAGNOSTICS_TOKEN",
+        "DIAGNOSTICS_TOKEN_PREVIOUS",
+    )
+    for suffix in ("", "_FILE")
+) + ("APIARY_ALLOW_UNAUTH_DEV",)
+
 SERVICE_HEADER = re.compile(r"^([A-Za-z0-9_-]+):\s*$")
-ENV_ITEM = re.compile(r"^\s*-\s+([A-Za-z_][A-Za-z0-9_]*)=")
+ENV_ITEM = re.compile(r"^\s*-\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 
 
-def services_with_env(compose_text: str) -> dict[str, set[str]]:
-    """service name -> keys of its environment: block items.
+def services_with_env(compose_text: str) -> dict[str, dict[str, str]]:
+    """service name -> {key: raw value} of its environment: block items.
 
     Comments skipped throughout; a service header is a two-space-indented
     plain key once the top-level `services:` mapping starts, and any line
     dedenting back out ends both that service and any open env block.
     """
-    services: dict[str, set[str]] = {}
+    services: dict[str, dict[str, str]] = {}
     current: str | None = None
     in_services = False
     env_indent: int | None = None
@@ -75,7 +99,7 @@ def services_with_env(compose_text: str) -> dict[str, set[str]]:
             header = SERVICE_HEADER.match(stripped)
             if header:
                 current = header.group(1)
-                services.setdefault(current, set())
+                services.setdefault(current, {})
                 env_indent = None
                 continue
 
@@ -90,7 +114,7 @@ def services_with_env(compose_text: str) -> dict[str, set[str]]:
         elif env_indent is not None:
             item = ENV_ITEM.match(raw)
             if item:
-                services[current].add(item.group(1))
+                services[current][item.group(1)] = item.group(2).strip()
     return services
 
 
@@ -109,6 +133,16 @@ def main() -> int:
             if "WORKER_LOOPS" not in keys:
                 continue
             checked.append(f"{rel_compose}:{name}")
+            if keys.get("BACKEND_ROLE") == "worker":
+                held = [var for var in WORKER_FORBIDDEN if var in keys]
+                if held:
+                    failures.append(
+                        f"{rel_compose}: '{name}' is BACKEND_ROLE=worker but "
+                        f"forwards {', '.join(held)} -- a loop-only role holds "
+                        f"no API credential and refuses to boot with one "
+                        f"([E-WORKER-ROLE], #4235)"
+                    )
+                continue
             missing = [var for var in AUTH_VARS if var not in keys]
             if missing:
                 failures.append(

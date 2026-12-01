@@ -28,6 +28,8 @@ what a connection may do.
 | `EXPORT_TOKEN` | `x-export-token` | `GET /api/v1/ip-block-export` only; 403 everywhere else | the VPS blocklist pull |
 | actor assertion key | `x-actor-assertion` | proves the operator behind a BFF request | private half: the BFF; public half: the backend |
 | `DEV_SERVICE_TOKEN` + `DEV_ACTOR_ASSERTION_PUBLIC_KEY` (optional, #3866) | `x-service-token` + `x-actor-assertion` | what a BFF reaches, bound to its own key and marked `dev` | a local dev dashboard on a workstation |
+| `DIAGNOSTICS_TOKEN` (#4235) | `x-service-token` | `GET /api/v1/source-health` only, no actor, answer redacted as a viewer's; 403 everywhere else | the diagnostics workflow's root helper (`dashboard-source-health.sh`) |
+| none (#4235) | none | nothing: `BACKEND_ROLE=worker` serves no `/api/v1` | the loop-only workers (`hp-apiary-worker`, `-importer`, `-enrichment`, `-payload-inventory`) |
 | `HOST_GATEWAY_TOKEN` | `x-host-gateway-token` | the host gateway's `/host/v1` only, never `/api/v1` (#3582) | the gateway and the two HTTP services, once they run off the sensor host |
 
 - No accepted credential is a 401, as before #3577.
@@ -74,6 +76,52 @@ A job that pulled the backend directly over the overlay would send the same
 header to `/api/v1/ip-block-export` with the backend's export token. Use a
 separate value for each so either can be revoked alone. The VPS never holds
 `DASHBOARD_SERVICE_TOKEN`.
+
+## Machine callers and the worker role (#4235)
+
+Until #4235 the four loop-only worker containers carried the dashboard's
+`SERVICE_TOKEN`, only because the #2183 boot gate refused any role without
+it (#2299). None of their loops calls the API: the token was the credential
+their own, unused `/api/v1` listener accepted, and in their environment a
+compromised worker could present it to the real backend and make anonymous
+reads that are not redacted. Xore's decision on #3577 (2026-11-27): workers
+do not hold the BFF token.
+
+- **Worker role.** `BACKEND_ROLE=worker` runs the `WORKER_LOOPS` it names and
+  serves only `/livez`, `/healthz`, `/readyz` and `/metrics` (the image
+  healthcheck probes `/livez`). No `/api/v1` route exists on its listener, so
+  it needs no credential, and it refuses to boot with `[E-WORKER-ROLE]` if
+  any API credential is set (`SERVICE_TOKEN`, `EXPORT_TOKEN`,
+  `DEV_SERVICE_TOKEN`, `DIAGNOSTICS_TOKEN`, their `_PREVIOUS` and `_FILE`
+  forms) or `WORKER_LOOPS` is empty. `BACKEND_ROLE` unset or `api` is the
+  serving role, unchanged. `scripts/check-backend-boot-contract.py` fails CI
+  if a `BACKEND_ROLE=worker` service forwards any of them.
+- **Scoped machine callers.** A machine that does need the API gets its own
+  token, never the BFF's. The callers, their env var and their routes are a
+  table in code (`trust::Caller`), so configuration can issue or revoke a
+  caller token but never widen it. A caller token:
+  - reaches only its routes, as GET or HEAD; every other route and every
+    mutation is a 403 before a handler runs;
+  - carries no actor: an `x-actor-assertion` or `x-actor-*` header with it
+    is a 403, and a handler that binds an actor from its input refuses it;
+  - is never an admin read: admin-only reads and secret pivots are refused
+    even if listed, and its answers are redacted as a viewer's
+    (`credential_view`);
+  - must be at least 32 characters and differ from every other credential
+    (BFF, export, dev, other callers, and their `_PREVIOUS`); the backend
+    refuses to boot otherwise, and refuses a caller token on an instance
+    without `SERVICE_TOKEN`;
+  - rotates on its own `_PREVIOUS`/`_PREVIOUS_UNTIL` slot.
+
+| Caller | Token (`.env` of `honeypot-dashboard-backend`) | Reaches |
+|---|---|---|
+| dashboard BFF | `DASHBOARD_SERVICE_TOKEN` (+ actor assertion key) | every route, as the asserted operator |
+| diagnostics workflow | `BACKEND_DIAGNOSTICS_TOKEN` | `GET /api/v1/source-health` |
+| VPS blocklist pull | `BACKEND_EXPORT_TOKEN` (header `x-export-token`) | `GET /api/v1/ip-block-export` |
+| loop-only workers | none | nothing |
+
+A new caller is a new `trust::Caller` variant with its routes, reviewed next
+to that table, plus a unit test of what it may and may not reach.
 
 ## Dev credential pair
 
@@ -423,7 +471,7 @@ listener, in every mode. Decision:
 On the host that owns the secret, never in git or a ticket:
 
 ```bash
-# bearer credentials (SERVICE_TOKEN, EXPORT_TOKEN, DEV_SERVICE_TOKEN): 256 bits, URL-safe
+# bearer credentials (SERVICE_TOKEN, EXPORT_TOKEN, DEV_SERVICE_TOKEN, DIAGNOSTICS_TOKEN): 256 bits, URL-safe
 openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' > token-value
 
 # actor assertion key pair
@@ -442,7 +490,8 @@ Rotation has an overlap window: the predecessor value is set as
 `<NAME>_PREVIOUS` with `<NAME>_PREVIOUS_UNTIL` (RFC 3339). It is accepted
 strictly before that instant and refused from then on, even if nobody
 removes it. `_PREVIOUS` without `_UNTIL` refuses to boot. This applies to
-`SERVICE_TOKEN`, `EXPORT_TOKEN` and `ACTOR_ASSERTION_PUBLIC_KEY`.
+`SERVICE_TOKEN`, `EXPORT_TOKEN`, `DIAGNOSTICS_TOKEN` and
+`ACTOR_ASSERTION_PUBLIC_KEY`.
 
 Where the values go:
 
@@ -489,6 +538,20 @@ Where the values go:
 - **Revoke:** unset `BACKEND_EXPORT_TOKEN` (and `_PREVIOUS`) and redeploy.
   The VPS job then fails closed and keeps its last good list
   (`portbridge-manual-blackhole-refresh.sh`, #3403).
+
+### Diagnostics token (#4235)
+
+- **Install:** generate (`openssl rand -hex 32`, written straight into the
+  file, never printed), set `BACKEND_DIAGNOSTICS_TOKEN` in
+  `honeypot-dashboard-backend`'s `.env` only, redeploy that backend, then
+  reinstall the helper (`install-deploy-runner.sh --helpers-only`). Check:
+  `sudo -n /opt/github-ci-runner-helpers/dashboard-source-health.sh` prints
+  the JSON, and the same token on any other route is 403.
+- **Rotate:** as the service token, with `BACKEND_DIAGNOSTICS_TOKEN_PREVIOUS`
+  and `_UNTIL`. The helper reads the current value on every run, so it
+  switches as soon as the `.env` line changes.
+- **Revoke:** unset it and redeploy; the diagnostics lane then reports the
+  401 as a fault, nothing else is affected.
 
 ### Dev credential pair
 

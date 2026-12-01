@@ -45,6 +45,7 @@ fn trust(signer: &Signer, mode: AssertionMode) -> Trust {
         mode,
         keys: Some(Rotating::new(signer.public())),
         dev: None,
+        callers: Vec::new(),
     }
 }
 
@@ -941,5 +942,141 @@ async fn a_viewer_reads_accounts_and_an_admin_reads_passwords() {
         let viewer = signer.mint("viewer", "GET", uri, now());
         let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "viewer pivot {uri}: {body}");
+    }
+}
+
+// ---- scoped machine callers and the worker role (#4235) ------------------
+//
+// Each caller in `trust::Caller` holds its own token and reaches exactly its
+// routes; nothing it presents makes it an operator. The worker role serves no
+// /api/v1 at all, so no token reaches anything there.
+
+const DIAGNOSTICS: &str = "diagnostics-token-for-tests-0123456789abcdef";
+
+fn with_callers(signer: &Signer, mode: AssertionMode) -> Trust {
+    Trust {
+        callers: vec![(crate::trust::Caller::Diagnostics, Rotating::new(DIAGNOSTICS.into()))],
+        ..trust(signer, mode)
+    }
+}
+
+#[tokio::test]
+async fn the_diagnostics_caller_reads_source_health_and_nothing_else() {
+    let signer = Signer::generate();
+    for mode in [AssertionMode::Off, AssertionMode::Log, AssertionMode::Enforce] {
+        let app = crate::router(state(with_callers(&signer, mode), audit_path("caller-diag")));
+        let diag = [("x-service-token", DIAGNOSTICS)];
+        // Allowed: its one read (502/503 from the closed test ES, past the gate).
+        let (status, body) = call(app.clone(), "GET", "/api/v1/source-health", &diag).await;
+        assert!(let_in(status), "{mode:?}: source-health refused with {status}: {body}");
+
+        // Refused: every other read, the admin-only ones and the secret
+        // pivots included, and every mutation.
+        for (method, uri) in [
+            ("GET", "/api/v1/events"),
+            ("GET", "/api/v1/workbench/runs"),
+            ("GET", "/api/v1/credentials"),
+            ("GET", "/api/v1/cred-reuse"),
+            ("GET", "/api/v1/overview/credential-pairs"),
+            ("GET", "/api/v1/config/history"),
+            ("GET", "/api/v1/store/dead-letters"),
+            ("GET", "/api/v1/store/problem-reports"),
+            ("GET", "/api/v1/ioc/password/toor"),
+            ("GET", "/api/v1/ip-block-export"),
+            ("POST", "/api/v1/source-health"),
+            ("POST", SERVICES),
+            ("PUT", "/api/v1/preferences"),
+            ("POST", "/api/v1/ip-block"),
+            ("PUT", "/api/v1/config/behavior"),
+        ] {
+            let (status, body) = call(app.clone(), method, uri, &diag).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{mode:?}: diagnostics reached {method} {uri}: {body}");
+        }
+
+        // It never carries an operator: an admin assertion minted by the
+        // real key, or plain actor headers, riding along is a 403, on its
+        // own route as well.
+        for (method, uri) in [("GET", "/api/v1/source-health"), ("POST", SERVICES), ("GET", "/api/v1/credentials")] {
+            let admin = signer.mint("admin", method, uri, now());
+            let (status, _) = call(app.clone(), method, uri, &[("x-service-token", DIAGNOSTICS), ("x-actor-assertion", &admin)]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{mode:?}: assertion on {method} {uri}");
+            let (status, _) = call(app.clone(), method, uri,
+                &[("x-service-token", DIAGNOSTICS), ("x-actor-username", "root"), ("x-actor-role", "admin")]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{mode:?}: actor headers on {method} {uri}");
+        }
+
+        // Not an export credential either, and the BFF token is unaffected.
+        let (status, _) = call(app.clone(), "GET", "/api/v1/ip-block-export", &[("x-export-token", DIAGNOSTICS)]).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{mode:?}");
+        let (status, _) = call(app.clone(), "GET", "/api/v1/events", &[("x-service-token", BFF)]).await;
+        assert!(let_in(status), "{mode:?}: BFF read refused with {status}");
+    }
+}
+
+#[tokio::test]
+async fn a_caller_answer_is_redacted_like_a_viewers() {
+    // A stand-in for the caller's route that answers a password: the
+    // caller gate must strip it on the way out, as it would for a viewer.
+    async fn leaky() -> axum::Json<serde_json::Value> {
+        axum::Json(serde_json::json!({"sensors": [{"sensor": "cowrie", "password": "toor", "username": "root"}]}))
+    }
+    let signer = Signer::generate();
+    let state = state(with_callers(&signer, AssertionMode::Enforce), audit_path("caller-redact"));
+    let app = Router::new()
+        .route("/api/v1/source-health", axum::routing::get(leaky))
+        .layer(middleware::from_fn_with_state(state.clone(), crate::require_service_token))
+        .with_state(state);
+    let (status, body) = call(app.clone(), "GET", "/api/v1/source-health", &[("x-service-token", DIAGNOSTICS)]).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("toor"), "caller answer not redacted: {body}");
+    assert!(body.contains("root"), "the account half stays: {body}");
+    // The BFF's machine read on the same stand-in is unchanged (the
+    // dashboard's own reads are not this credential's business).
+    let (_, body) = call(app, "GET", "/api/v1/source-health", &[("x-service-token", BFF)]).await;
+    assert!(body.contains("toor"), "{body}");
+}
+
+#[tokio::test]
+async fn a_rotated_out_caller_token_fails_after_its_window() {
+    let signer = Signer::generate();
+    let rotated = |until: DateTime<Utc>| Trust {
+        callers: vec![(
+            crate::trust::Caller::Diagnostics,
+            Rotating { current: "diagnostics-new-token-0123456789abcdef".into(), previous: Some((DIAGNOSTICS.into(), until)) },
+        )],
+        ..trust(&signer, AssertionMode::Enforce)
+    };
+    let open = crate::router(state(rotated(Utc::now() + chrono::Duration::minutes(5)), audit_path("caller-rot1")));
+    let closed = crate::router(state(rotated(Utc::now() - chrono::Duration::seconds(1)), audit_path("caller-rot2")));
+    let (status, _) = call(open, "GET", "/api/v1/source-health", &[("x-service-token", DIAGNOSTICS)]).await;
+    assert!(let_in(status), "inside the window: {status}");
+    let (status, _) = call(closed.clone(), "GET", "/api/v1/source-health", &[("x-service-token", DIAGNOSTICS)]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = call(closed, "GET", "/api/v1/source-health", &[("x-service-token", "diagnostics-new-token-0123456789abcdef")]).await;
+    assert!(let_in(status), "new token: {status}");
+}
+
+#[tokio::test]
+async fn the_worker_role_serves_probes_and_no_api_route() {
+    let app = crate::worker_router(state(Trust::closed(), audit_path("worker-role")));
+    for uri in ["/healthz", "/livez", "/metrics"] {
+        let (status, _) = call(app.clone(), "GET", uri, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+    }
+    // No /api/v1 route exists there, whatever is presented.
+    for token in [BFF, DIAGNOSTICS, ""] {
+        for (method, uri) in [("GET", "/api/v1/events"), ("GET", "/api/v1/credentials"), ("GET", "/api/v1/source-health"), ("POST", SERVICES)] {
+            let (status, _) = call(app.clone(), method, uri, &[("x-service-token", token)]).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "worker role answered {method} {uri} with {status}");
+        }
+    }
+    // And its trust, were a route ever mounted on it, lets nothing in.
+    let closed = Trust::closed();
+    for token in [BFF, "", " "] {
+        let mut headers = axum::http::HeaderMap::new();
+        if let Ok(value) = axum::http::HeaderValue::from_str(token) {
+            headers.insert("x-service-token", value);
+        }
+        assert_eq!(closed.principal(&headers, Utc::now()), None, "{token:?}");
     }
 }

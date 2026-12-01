@@ -2043,8 +2043,10 @@ read the Actions log.
 
 Two checks depend on host provisioning rather than on the workflow (#3312):
 
-- **Pipeline metrics** need the dashboard service token, which lives in
-  `/var/dockge/stacks/honeypot-dashboard/.env` (root-only). The home runner
+- **Pipeline metrics** need the diagnostics token (`BACKEND_DIAGNOSTICS_TOKEN`,
+  #4235: `GET /api/v1/source-health` only, not the dashboard's service token),
+  which lives in `/var/dockge/stacks/honeypot-dashboard-backend/.env`
+  (root-only). The home runner
   never reads it: `scripts/github-ci-runner/install-deploy-runner.sh` installs
   the root-owned, argument-less helper
   `/opt/github-ci-runner-helpers/dashboard-source-health.sh` and a NOPASSWD

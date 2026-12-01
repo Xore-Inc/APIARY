@@ -9,8 +9,8 @@
 //! says otherwise — see the library's `resolve_service_token`.
 
 use apiary_backend::{
-    allow_unauth_dev_from_env, audit, build_stamp, config_history, dashboard, es, fleet, git_revision, host_fs,
-    host_gateway, obs, resolve_service_token, trust, worker, AppState,
+    allow_unauth_dev_from_env, audit, backend_role_from_env, build_stamp, config_history, dashboard, es, fleet, git_revision, host_fs,
+    host_gateway, obs, resolve_service_token, trust, worker, worker_router, AppState, BackendRole,
 };
 use std::{net::SocketAddr, sync::Arc};
 
@@ -39,34 +39,17 @@ async fn main() -> anyhow::Result<()> {
         let state = host_gateway::from_env(&env, &read)?;
         return host_gateway::serve(&listen, state).await;
     }
-    let raw_service_token = trust::secret(&env, &read, "SERVICE_TOKEN")?;
-    let allow_unauth_dev =
-        allow_unauth_dev_from_env(std::env::var("APIARY_ALLOW_UNAUTH_DEV").ok().as_deref());
-    let service_token = match resolve_service_token(raw_service_token.as_deref(), allow_unauth_dev)
-    {
-        Ok(Some(token)) => Some(token.to_string()),
-        Ok(None) => {
-            // Loud even in the sanctioned case: an operator who set the
-            // override should still see exactly what it bought them, and a
-            // grep of any container log for E-SERVICE-TOKEN finds both
-            // flavors — refusal and opted-in dev — with no green case that
-            // merely looks like one (#2183).
-            tracing::warn!(
-                "[E-SERVICE-TOKEN] SERVICE_TOKEN is unset and APIARY_ALLOW_UNAUTH_DEV=1 is set: \
-                 every /api/v1 route accepts unauthenticated requests. Local development only."
-            );
-            None
+    // #4235: a loop-only worker serves no /api/v1 and calls none, so it holds
+    // no API credential (and refuses to boot with one); only the API role
+    // goes through the #2183 gate and the #3577 trust configuration.
+    let role = backend_role_from_env(&env)?;
+    let (trust, others) = match role {
+        BackendRole::Worker => {
+            tracing::info!("credentials: none (BACKEND_ROLE=worker serves no /api/v1, #4235)");
+            (trust::Trust::closed(), Vec::new())
         }
-        Err(refusal) => return Err(refusal.into()),
+        BackendRole::Api => api_trust(&env, &read)?,
     };
-    // #3577: the export-only credential, rotation windows, and the actor
-    // assertion key and mode. Refuses to boot on anything ambiguous, same
-    // posture as the service token above. Names only, never values.
-    // #3866: the dev token is one of them, so the host gateway token cannot
-    // be reused as it either.
-    let others = trust::bearer_values(&env, &read, service_token.as_deref())?;
-    let trust = trust::from_env(&env, &read, service_token)?;
-    tracing::info!(trust = %trust.describe(), "credentials");
     // #3582 (D1): host files and the services adapter, locally or through
     // the host gateway (HOST_GATEWAY_URL / SERVICES_ADAPTER_URL). Unset is
     // exactly the old behaviour.
@@ -102,7 +85,10 @@ async fn main() -> anyhow::Result<()> {
     // The route table itself is the library's, so that the #3325
     // contract is generated from the same `Router` this process serves
     // rather than from a second hand-kept copy of it.
-    let app = apiary_backend::router(state);
+    let app = match role {
+        BackendRole::Api => apiary_backend::router(state),
+        BackendRole::Worker => worker_router(state),
+    };
 
     let addr: SocketAddr = listen.parse()?;
     // `built` is the one thing that makes a deploy verifiable from outside.
@@ -120,4 +106,43 @@ async fn main() -> anyhow::Result<()> {
     );
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
-    Ok(())}
+    Ok(())
+}
+
+/// The API role's credentials: the #2183 service token gate, then the #3577
+/// trust configuration and the bearer values the host gateway token must not
+/// equal.
+fn api_trust(
+    env: &dyn Fn(&str) -> Option<String>,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
+) -> anyhow::Result<(trust::Trust, Vec<String>)> {
+    let raw_service_token = trust::secret(env, read, "SERVICE_TOKEN")?;
+    let allow_unauth_dev =
+        allow_unauth_dev_from_env(std::env::var("APIARY_ALLOW_UNAUTH_DEV").ok().as_deref());
+    let service_token = match resolve_service_token(raw_service_token.as_deref(), allow_unauth_dev)
+    {
+        Ok(Some(token)) => Some(token.to_string()),
+        Ok(None) => {
+            // Loud even in the sanctioned case: an operator who set the
+            // override should still see exactly what it bought them, and a
+            // grep of any container log for E-SERVICE-TOKEN finds both
+            // flavors — refusal and opted-in dev — with no green case that
+            // merely looks like one (#2183).
+            tracing::warn!(
+                "[E-SERVICE-TOKEN] SERVICE_TOKEN is unset and APIARY_ALLOW_UNAUTH_DEV=1 is set: \
+                 every /api/v1 route accepts unauthenticated requests. Local development only."
+            );
+            None
+        }
+        Err(refusal) => return Err(refusal.into()),
+    };
+    // #3577: the export-only credential, rotation windows, and the actor
+    // assertion key and mode. Refuses to boot on anything ambiguous, same
+    // posture as the service token above. Names only, never values.
+    // #3866: the dev token is one of them, so the host gateway token cannot
+    // be reused as it either.
+    let others = trust::bearer_values(env, read, service_token.as_deref())?;
+    let trust = trust::from_env(env, read, service_token)?;
+    tracing::info!(trust = %trust.describe(), "credentials");
+    Ok((trust, others))
+}

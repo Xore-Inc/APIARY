@@ -190,6 +190,13 @@ services:
       # is no dev access. Never a rotation slot of the production values.
       - DEV_SERVICE_TOKEN=${DEV_SERVICE_TOKEN:-}
       - DEV_ACTOR_ASSERTION_PUBLIC_KEY=${DEV_ACTOR_ASSERTION_PUBLIC_KEY:-}
+      # #4235: the diagnostics workflow's own scoped token (x-service-token):
+      # GET /api/v1/source-health and nothing else, no actor, redacted as a
+      # viewer. Only this instance answers the diagnostics helper. Unset: the
+      # helper gets a 401, nothing else changes.
+      - DIAGNOSTICS_TOKEN=${BACKEND_DIAGNOSTICS_TOKEN:-}
+      - DIAGNOSTICS_TOKEN_PREVIOUS=${BACKEND_DIAGNOSTICS_TOKEN_PREVIOUS:-}
+      - DIAGNOSTICS_TOKEN_PREVIOUS_UNTIL=${BACKEND_DIAGNOSTICS_TOKEN_PREVIOUS_UNTIL:-}
       - CANARYTOKENS_API_URL=${CANARYTOKENS_API_URL:-}
       # #3979: key that seals canary management credentials at rest (32 random
       # bytes, base64). Unset refuses canary token creation with a 503; it does

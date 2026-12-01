@@ -2,13 +2,15 @@
 # Installed root:root 0755 at /opt/github-ci-runner-helpers/ by
 # install-deploy-runner.sh and run via its NOPASSWD sudoers grant (#3312).
 #
-# Diagnostics' pipeline section needs backend-service's source-health, which
-# requires the dashboard's service token. That token lives in the dashboard
-# stack's .env (root:root 0600 inside a 0700 dir), which github-deploy-runner
-# cannot read -- and should not: the token authenticates as the service tier.
-# This helper reads it as root and returns only the source-health JSON; the
-# token never reaches the runner's environment, argv or logs. It takes no
-# arguments on purpose, so the grant cannot aim the token at another host.
+# Diagnostics' pipeline section needs backend-service's source-health. Since
+# #4235 it asks with its own scoped token, BACKEND_DIAGNOSTICS_TOKEN, which
+# the backend accepts for GET /api/v1/source-health and nothing else (no
+# other route, no mutation, no actor, answer redacted as a viewer's) -- not
+# the dashboard's BFF credential, which reaches every route. The token lives
+# in the backend stack's .env (0600, not readable by github-deploy-runner);
+# this helper reads it as root and returns only the source-health JSON, so
+# the token never reaches the runner's environment, argv or logs. It takes
+# no arguments on purpose, so the grant cannot aim the token at another host.
 set -euo pipefail
 
 # #3749: this used to go through dashboard-next's /bff passthrough on 19090.
@@ -17,9 +19,11 @@ set -euo pipefail
 # container (it publishes no port), with the header on curl's stdin.
 env_file=/var/dockge/stacks/honeypot-dashboard-backend/.env
 container=hp-apiary-backend
-token=$(sed -n 's/^DASHBOARD_SERVICE_TOKEN=//p' "$env_file" 2>/dev/null | head -1)
+# No fallback to DASHBOARD_SERVICE_TOKEN (#4235): a missing scoped token is a
+# provisioning gap to fix, not a reason to borrow the BFF's credential.
+token=$(sed -n 's/^BACKEND_DIAGNOSTICS_TOKEN=//p' "$env_file" 2>/dev/null | head -1)
 if [ -z "$token" ]; then
-  echo "no DASHBOARD_SERVICE_TOKEN in $env_file" >&2
+  echo "no BACKEND_DIAGNOSTICS_TOKEN in $env_file (see docs/BACKEND-TRUST-BOUNDARY.md, #4235)" >&2
   exit 2
 fi
 
