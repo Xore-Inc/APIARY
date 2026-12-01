@@ -52,6 +52,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -138,7 +139,9 @@ class _ExportHandler(BaseHTTPRequestHandler):
                 307,
                 b"",
                 "text/plain; charset=utf-8",
-                extra=[("Location", "/auth/login?return_to=" + self.path)],
+                # The request path goes into a header value: quote it, so a CR or LF in
+                # it can never split the response (CodeQL py/http-response-splitting).
+                extra=[("Location", "/auth/login?return_to=" + urllib.parse.quote(self.path, safe=""))],
             )
         elif mode == "html-200":
             # A login page delivered as a plain 200 -- what a redirect-following

@@ -336,6 +336,22 @@ func getenvInt64(k string, def int64) int64 {
 	return def
 }
 
+// clampInt narrows an env-supplied int64 to int. A value outside the int range
+// (possible only on a 32-bit build) is clamped to the nearest end instead of
+// wrapping, so an oversized env value can never turn into a small or negative
+// bound. Callers still apply their own minimums.
+func clampInt(v int64) int {
+	const maxInt = int(^uint(0) >> 1)
+	const minInt = -maxInt - 1
+	if v > int64(maxInt) {
+		return maxInt
+	}
+	if v < int64(minInt) {
+		return minInt
+	}
+	return int(v)
+}
+
 // waitForMarker blocks until path exists, polling every 3s. See #128.
 func waitForMarker(path string) {
 	for {
@@ -1217,8 +1233,8 @@ func main() {
 				return nil
 			}
 			return newLaunderingState(
-				int(getenvInt64("LAUNDER_MAX_ENTRIES", launderMaxEntries)),
-				int(getenvInt64("LAUNDER_PER_FINGERPRINT", launderPerFingerprint)),
+				clampInt(getenvInt64("LAUNDER_MAX_ENTRIES", launderMaxEntries)),
+				clampInt(getenvInt64("LAUNDER_PER_FINGERPRINT", launderPerFingerprint)),
 				time.Duration(getenvInt64("LAUNDER_TTL_SECONDS", int64(launderTTL/time.Second)))*time.Second,
 			)
 		}(),
