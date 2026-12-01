@@ -148,6 +148,37 @@ pub async fn save_recipe(
     }
 }
 
+/// Whether another run still has a live child on the same host-side request
+/// (#3984, 947900711). Requests are keyed by payload hash and analyzer, so two
+/// runs over one payload share one `<hash>.request` marker. Removing it for
+/// one run's cancel would strand the other run's queued child.
+///
+/// Conservative by design: the match is per field, so it can name a run that
+/// is not really sharing the request, and that only refuses a cancel. A
+/// failed query is an error, and the caller refuses the cancel too.
+pub async fn request_shared_with_other_run(
+    es: &Es,
+    run_id: &str,
+    target_hash: &str,
+    analyzer_id: &str,
+) -> anyhow::Result<bool> {
+    let body = serde_json::json!({
+        "size": 1,
+        "track_total_hits": false,
+        "_source": false,
+        "query": {"bool": {
+            "filter": [
+                {"term": {"children.analyzer_id": analyzer_id}},
+                {"term": {"children.target_hash": target_hash}},
+                {"terms": {"children.state": ["queued", "claimed", "running"]}}
+            ],
+            "must_not": [{"ids": {"values": [run_id]}}]
+        }}
+    });
+    let result = es.search_index(&[RUNS_INDEX], body).await?;
+    Ok(result["hits"]["hits"].as_array().is_some_and(|hits| !hits.is_empty()))
+}
+
 pub async fn find_run(es: &Es, id: &str, owner: &str) -> Option<WorkbenchRun> {
     if !crate::workbench_domain::valid_run_id(id) {
         return None;
@@ -309,6 +340,16 @@ mod scope_tests {
             assert!(filter.contains(&window));
         }
     }
+}
+
+pub async fn count_runs_for_owner(es: &Es, owner: &str) -> anyhow::Result<usize> {
+    let result = es
+        .search_index(
+            &[RUNS_INDEX],
+            serde_json::json!({"size": 10000, "query": {"term": {"owner": owner}}}),
+        )
+        .await?;
+    Ok(result["hits"]["hits"].as_array().map(|hits| hits.len()).unwrap_or(0))
 }
 
 pub async fn count_runs(es: &Es) -> anyhow::Result<usize> {

@@ -235,8 +235,37 @@ pub async fn put_presentation(
     if !presentation.is_object() {
         return Err((StatusCode::BAD_REQUEST, "presentation object required".into()));
     }
+    // #3978: the help link is rendered as an anchor's href, so it is
+    // refused on save, not only by the advisory /config/validate route.
+    if let Some(problem) = help_link_problem(&presentation) {
+        return Err((StatusCode::BAD_REQUEST, problem));
+    }
     let expected = expected_revision(&headers)?;
     put_config_field(&state, &binding, actor, expected, "presentation", presentation).await
+}
+
+/// Why a presentation's help link cannot be saved, or `None` when it can.
+///
+/// Empty is allowed (no link). Anything else must parse as an absolute
+/// `https://` URL with a host and without userinfo. The save path and the
+/// validate route share this rule, so a value the advisory route would reject
+/// can no longer be stored and then rendered (#3978, stored XSS).
+pub fn help_link_problem(presentation: &Value) -> Option<String> {
+    let value = presentation.get("help_link_url")?;
+    let Some(text) = value.as_str() else {
+        return Some("presentation.help_link_url must be a string".into());
+    };
+    if text.trim().is_empty() {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(text.trim());
+    let ok = parsed.is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str().is_some_and(|h| !h.is_empty())
+            && url.username().is_empty()
+            && url.password().is_none()
+    });
+    (!ok).then(|| "presentation.help_link_url must be empty or an https:// URL without credentials".to_string())
 }
 
 /// URL section name -> `payload.*` key. Only these three are exposed here;
@@ -852,5 +881,29 @@ mod tests {
         assert_eq!(parse_go_duration_seconds(""), None);
         assert_eq!(parse_go_duration_seconds("5"), None);
         assert_eq!(parse_go_duration_seconds("m5"), None);
+    }
+
+    #[test]
+    fn help_link_accepts_empty_and_https_only() {
+        for ok in ["", "   ", "https://docs.example.test/help", "HTTPS://docs.example.test/help", " https://docs.example.test/help "] {
+            assert!(help_link_problem(&json!({"help_link_url": ok})).is_none(), "refused {ok:?}");
+        }
+        assert!(help_link_problem(&json!({"app_name": "APIARY"})).is_none(), "an absent link is not a problem");
+    }
+
+    #[test]
+    fn help_link_refuses_script_and_plain_schemes_and_credentials() {
+        for bad in [
+            "javascript:alert(document.cookie)",
+            "JaVaScRiPt:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "http://docs.example.test/help",
+            "https://user:pass@docs.example.test/",
+            "https://",
+            "not a url",
+        ] {
+            assert!(help_link_problem(&json!({"help_link_url": bad})).is_some(), "accepted {bad:?}");
+        }
+        assert!(help_link_problem(&json!({"help_link_url": 7})).is_some(), "a non-string is refused");
     }
 }

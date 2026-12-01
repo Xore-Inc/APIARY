@@ -32,10 +32,26 @@ const USERS_INDEX: &str = "dashboard-users-v1";
 const USERS_ID: &str = "users";
 const SCHEMA_VERSION: u64 = 4;
 
-async fn load_users_doc(state: &AppState) -> anyhow::Result<Value> {
-    if let Some(doc) = state.es.get_doc(USERS_INDEX, USERS_ID).await? {
-        return Ok(doc);
+/// The users document with the version it was read at (#3984, 947900762).
+///
+/// Every preference write rewrites the one document that holds every user's
+/// settings, so two writers that read the same version used to lose one
+/// another's change. A write now succeeds only at the version it read
+/// (`index_doc_cas`), and a lost race is retried by `mutate_users`.
+struct UsersVersion {
+    doc: Value,
+    /// `None` when the document does not exist yet and is created instead.
+    seq_no: Option<i64>,
+    primary_term: i64,
+}
+
+async fn load_users_doc(state: &AppState) -> anyhow::Result<UsersVersion> {
+    if let Some((doc, seq_no, primary_term)) = state.es.get_doc_meta(USERS_INDEX, USERS_ID).await? {
+        return Ok(UsersVersion { doc, seq_no: Some(seq_no), primary_term });
     }
+    // No id-addressed document yet: fall back to the newest document in the
+    // index, as before. It is written back by id, so it is created on first
+    // save rather than updated.
     let result = state
         .es
         .search_index(
@@ -43,21 +59,57 @@ async fn load_users_doc(state: &AppState) -> anyhow::Result<Value> {
             json!({"size": 1, "sort": [{"revision": {"order": "desc", "unmapped_type": "long"}}]}),
         )
         .await?;
-    Ok(result["hits"]["hits"]
+    let doc = result["hits"]["hits"]
         .as_array()
         .and_then(|hits| hits.first())
         .map(|hit| hit["_source"].clone())
-        .unwrap_or_else(|| json!({"schema_version": SCHEMA_VERSION, "revision": 0, "payload": {"users": []}})))
+        .unwrap_or_else(|| json!({"schema_version": SCHEMA_VERSION, "revision": 0, "payload": {"users": []}}));
+    Ok(UsersVersion { doc, seq_no: None, primary_term: 0 })
 }
 
-async fn save_users_doc(state: &AppState, mut doc: Value) -> anyhow::Result<Value> {
+async fn save_users_doc(state: &AppState, version: UsersVersion) -> Result<Value, crate::es::WriteError> {
+    let UsersVersion { mut doc, seq_no, primary_term } = version;
     doc["revision"] = json!(doc["revision"].as_u64().unwrap_or(0) + 1);
     doc["updated"] = json!(chrono::Utc::now().to_rfc3339());
     if doc["schema_version"].is_null() {
         doc["schema_version"] = json!(SCHEMA_VERSION);
     }
-    state.es.index_doc(USERS_INDEX, USERS_ID, doc.clone()).await?;
+    match seq_no {
+        Some(seq_no) => state.es.index_doc_cas(USERS_INDEX, USERS_ID, doc.clone(), seq_no, primary_term).await?,
+        None => state.es.index_doc_create(USERS_INDEX, USERS_ID, doc.clone()).await?,
+    }
     Ok(doc)
+}
+
+/// Runs one read-modify-write of the users document. `change` returns its
+/// answer and whether it changed anything; an unchanged read is not written.
+/// A lost race re-reads and re-applies `change`, up to a small bound, so
+/// concurrent writers each land their own change instead of the last one
+/// overwriting the rest.
+async fn mutate_users<T>(
+    state: &AppState,
+    mut change: impl FnMut(&mut Value) -> Result<(T, bool), (StatusCode, String)>,
+) -> Result<T, (StatusCode, String)> {
+    for _ in 0..5 {
+        let mut version = load_users_doc(state).await.map_err(bad_gateway)?;
+        let (answer, changed) = change(&mut version.doc)?;
+        if !changed {
+            return Ok(answer);
+        }
+        match save_users_doc(state, version).await {
+            Ok(_) => return Ok(answer),
+            Err(crate::es::WriteError::Conflict) => continue,
+            Err(crate::es::WriteError::Other(error)) => return Err(bad_gateway(error)),
+        }
+    }
+    Err((StatusCode::CONFLICT, "the preference record changed while saving; retry".into()))
+}
+
+fn bad_gateway(error: anyhow::Error) -> (StatusCode, String) {
+    // #3984 (947900813): the store's own error text stays in the log. The
+    // caller gets a generic message, not index names or a store payload.
+    tracing::error!(error = %error, "preferences store failed");
+    (StatusCode::BAD_GATEWAY, "preference store unavailable".into())
 }
 
 fn users_array(doc: &mut Value) -> &mut Vec<Value> {
@@ -160,23 +212,27 @@ pub async fn get(
     if query.subject.trim().is_empty() {
         return Err((StatusCode::BAD_REQUEST, "subject is required".into()));
     }
-    let mut doc = load_users_doc(&state).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
-    if let Some(user) = find_user(&mut doc, &query.subject) {
-        let preferences = user["preferences"].clone();
-        let revision = user["preferences_revision"].as_i64().unwrap_or(0);
-        return Ok(Json(json!({"preferences": preferences, "revision": revision})));
-    }
-    let projection = new_projection(&query.subject, &query.username, &query.role, &query.timezone);
-    let preferences = projection["preferences"].clone();
-    users_array(&mut doc).push(projection);
-    save_users_doc(&state, doc).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
-    Ok(Json(json!({"preferences": preferences, "revision": 0})))
+    let answer = mutate_users(&state, |doc| {
+        if let Some(user) = find_user(doc, &query.subject) {
+            let answer = json!({
+                "preferences": user["preferences"].clone(),
+                "revision": user["preferences_revision"].as_i64().unwrap_or(0),
+            });
+            return Ok((answer, false));
+        }
+        let projection = new_projection(&query.subject, &query.username, &query.role, &query.timezone);
+        let answer = json!({"preferences": projection["preferences"].clone(), "revision": 0});
+        users_array(doc).push(projection);
+        Ok((answer, true))
+    })
+    .await?;
+    Ok(Json(answer))
 }
 
 /// The fields settings_api.go's preferencesPatch allows. `palette` rides
 /// along since Go commit 31286e1 (#1621) added it there — before that,
 /// every appearance save carrying it 400'd on the strict decoder.
-#[derive(Deserialize, Default, PartialEq)]
+#[derive(Deserialize, Default, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 struct PreferencesPatch {
     theme: Option<String>,
@@ -447,15 +503,16 @@ pub async fn put(
     if !problems.is_empty() {
         return Err((StatusCode::BAD_REQUEST, problems.join("; ")));
     }
-    let mut doc = load_users_doc(&state).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
-    let Some(user) = find_user(&mut doc, &body.subject) else {
-        return Err((StatusCode::NOT_FOUND, "no settings record yet; GET /api/v1/preferences first".into()));
-    };
-    let fields = body.patch.apply(&mut user["preferences"]);
-    let revision = user["preferences_revision"].as_i64().unwrap_or(0) + 1;
-    user["preferences_revision"] = json!(revision);
-    let preferences = user["preferences"].clone();
-    save_users_doc(&state, doc).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let (fields, preferences, revision) = mutate_users(&state, |doc| {
+        let Some(user) = find_user(doc, &body.subject) else {
+            return Err((StatusCode::NOT_FOUND, "no settings record yet; GET /api/v1/preferences first".into()));
+        };
+        let fields = body.patch.clone().apply(&mut user["preferences"]);
+        let revision = user["preferences_revision"].as_i64().unwrap_or(0) + 1;
+        user["preferences_revision"] = json!(revision);
+        Ok(((fields, user["preferences"].clone(), revision), true))
+    })
+    .await?;
     state.audit.log(AuditEvent {
         actor_subject: body.subject,
         actor_username: body.username,
@@ -505,15 +562,16 @@ pub async fn reset(
     if body.subject.trim().is_empty() {
         return Err((StatusCode::BAD_REQUEST, "subject is required".into()));
     }
-    let mut doc = load_users_doc(&state).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
-    let Some(user) = find_user(&mut doc, &body.subject) else {
-        return Err((StatusCode::NOT_FOUND, "no settings record yet; GET /api/v1/preferences first".into()));
-    };
-    user["preferences"] = default_preferences(&body.timezone);
-    let revision = user["preferences_revision"].as_i64().unwrap_or(0) + 1;
-    user["preferences_revision"] = json!(revision);
-    let preferences = user["preferences"].clone();
-    save_users_doc(&state, doc).await.map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let (preferences, revision) = mutate_users(&state, |doc| {
+        let Some(user) = find_user(doc, &body.subject) else {
+            return Err((StatusCode::NOT_FOUND, "no settings record yet; GET /api/v1/preferences first".into()));
+        };
+        user["preferences"] = default_preferences(&body.timezone);
+        let revision = user["preferences_revision"].as_i64().unwrap_or(0) + 1;
+        user["preferences_revision"] = json!(revision);
+        Ok(((user["preferences"].clone(), revision), true))
+    })
+    .await?;
     state.audit.log(AuditEvent {
         actor_subject: body.subject,
         actor_username: body.username,

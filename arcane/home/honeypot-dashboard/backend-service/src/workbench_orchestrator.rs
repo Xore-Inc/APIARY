@@ -456,6 +456,14 @@ pub async fn create_run(
             "analysis run retention limit reached; archive old dashboard state before creating more runs".into(),
         ));
     }
+    let owned = crate::workbench_es::count_runs_for_owner(&state.es, &request.owner)
+        .await
+        .map_err(CreateRunError::Storage)?;
+    if owned >= workbench_domain::MAX_RUNS_PER_OWNER {
+        return Err(CreateRunError::Validation(
+            "this account has reached its analysis run limit; archive old runs before creating more".into(),
+        ));
+    }
 
     let now = chrono::Utc::now().to_rfc3339();
     let registry = workbench_domain::registry(&classification);
@@ -891,6 +899,28 @@ pub async fn child_action(
     action: &str,
     owner: &str,
 ) -> Result<WorkbenchRun, crate::workbench_es::UpdateRunError> {
+    // #3984: a cancel removes the shared host-side request, so it is refused
+    // while another run still depends on that request.
+    if action == "cancel" {
+        if let Some(run) = crate::workbench_es::find_run(&state.es, run_id, owner).await {
+            if let Some(child) = run.children.iter().find(|c| c.analyzer_id == analyzer_id) {
+                let hash = if child.target_hash.is_empty() {
+                    run.payload_sha256.clone()
+                } else {
+                    child.target_hash.clone()
+                };
+                match crate::workbench_es::request_shared_with_other_run(&state.es, run_id, &hash, analyzer_id).await {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        return Err(crate::workbench_es::UpdateRunError::Mutate(
+                            "this request is shared with another run and cannot be cancelled here".to_string(),
+                        ))
+                    }
+                    Err(error) => return Err(crate::workbench_es::UpdateRunError::Storage(error)),
+                }
+            }
+        }
+    }
     crate::workbench_es::update_run(&state.es, run_id, owner, |run| {
         let (reconciled, _) = reconcile_run(std::mem::take(run));
         *run = reconciled;

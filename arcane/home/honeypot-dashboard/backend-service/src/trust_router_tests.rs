@@ -619,7 +619,9 @@ async fn attribution_on_routes_with_external_dependencies() {
         let b = bound(mode, "external").await;
         std::env::set_var("HONEYFS_IMPLANT_URL", &b.upstream.url);
         std::env::set_var("CANARYTOKENS_API_URL", &b.upstream.url);
-        std::env::set_var("CANARYTOKENS_ADAPTER_WEBHOOK_URL", "http://adapter.apiary.test/hook");
+        std::env::set_var("CANARYTOKENS_ADAPTER_WEBHOOK_URL", "https://adapter.apiary.test/hook");
+        // #3979: token creation refuses without a key to seal the management credential.
+        std::env::set_var("CANARY_SECRET_KEY", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7u8; 32]));
         let (subject, username) = expected(mode);
         let bob = |mut body: serde_json::Value| {
             body["actor_subject"] = json!("sub-bob");

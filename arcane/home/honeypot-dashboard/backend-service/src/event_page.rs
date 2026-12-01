@@ -125,7 +125,7 @@ fn related_row(hit: &Value) -> RelatedEvent {
         time: text(&source["@timestamp"]),
         detail: crate::event_detail::detail_for(&sensor, source),
         sensor,
-        src_ip: first(source, &[&["honeypot", "src_ip"], &["source", "ip"]]),
+        src_ip: crate::events::attacker_ip(source),
     }
 }
 
@@ -151,7 +151,12 @@ async fn relation(state: &AppState, key: &str, filter: Value, exclude_id: &str) 
         total: result["hits"]["total"]["value"].as_u64().unwrap_or(0),
         rows: result["hits"]["hits"]
             .as_array()
-            .map(|hits| hits.iter().map(related_row).collect())
+            .map(|hits| {
+                hits.iter()
+                    .filter(|hit| !crate::events::fleet_sourced(&hit["_source"]))
+                    .map(related_row)
+                    .collect()
+            })
             .unwrap_or_default(),
     }
 }
@@ -225,8 +230,11 @@ pub async fn get(
         ],
     );
     let community_id = first(&source, &[&["network", "community_id"]]);
+    // #3975 (947900814): the hashes are read from the scrubbed document. A
+    // redacted password that happens to be hash-shaped used to be listed here.
+    let scrubbed = secrets_boundary::scrub_source(&sensor, &source);
     let mut hashes = Vec::new();
-    collect_hashes(&source, &mut hashes);
+    collect_hashes(scrubbed.as_ref().unwrap_or(&source), &mut hashes);
 
     // The materialized link is a point lookup, so it rides the same join
     // as the three live relations instead of serializing behind them.
@@ -279,7 +287,7 @@ pub async fn get(
     // anything else reading this endpoint skips. Sensors outside #3213's
     // scope keep the original document, un-cloned.
     let time = text(&source["@timestamp"]);
-    let record = secrets_boundary::scrub_source(&sensor, &source).unwrap_or(source);
+    let record = scrubbed.unwrap_or(source);
 
     Ok(Json(EventPage {
         id,

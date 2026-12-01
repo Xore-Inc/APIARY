@@ -143,6 +143,12 @@ pub async fn download(
         ));
     }
 
+    // #3977: one reassembly holds up to MAX_ARTIFACT_DOWNLOAD_BYTES in memory,
+    // so only one runs at a time. A second caller is told to retry rather than
+    // queueing behind it and stacking buffers.
+    let _slot = ARTIFACT_REASSEMBLY
+        .try_acquire()
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "another artifact download is being assembled; retry shortly".to_string()))?;
     let mut bytes: Vec<u8> = Vec::with_capacity(declared_size.unwrap_or(0).min(MAX_ARTIFACT_DOWNLOAD_BYTES) as usize);
     let mut content_type = "application/octet-stream".to_string();
     for hit in &hits {
@@ -179,6 +185,9 @@ pub async fn download(
 /// MAX_CHUNKED_ARTIFACT_BYTES in es_importer.rs (kept a literal here so the
 /// serving tier's contract doesn't move silently with the import tier's).
 const MAX_ARTIFACT_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The single reassembly slot. See the note where it is taken.
+static ARTIFACT_REASSEMBLY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 /// Chunk-set validation for download (#2111). Every chunk carries
 /// chunk_index/total_chunks (and the manifest's size_bytes rides along on

@@ -1615,7 +1615,15 @@ async fn alert_notifier_loop(state: AppState) {
     let mut notifier = Notifier {
         state,
         cooldown: parse_duration(&env_or("ALERT_COOLDOWN", "6h")),
-        webhook: env_or("ALERT_WEBHOOK_URL", ""),
+        webhook: match crate::webhook_url::from_env("ALERT_WEBHOOK_URL") {
+            Ok(url) => url.unwrap_or_default(),
+            // #3992: a refused target disables delivery rather than posting
+            // to it. The log names the variable, never the value.
+            Err(error) => {
+                tracing::error!(%error, "alert webhook disabled: configuration refused");
+                String::new()
+            }
+        },
         client: reqwest::Client::builder()
             .timeout(Duration::from_secs(8))
             .build()

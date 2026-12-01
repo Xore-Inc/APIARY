@@ -123,6 +123,7 @@ pub mod trust;
 #[cfg(test)]
 mod trust_router_tests;
 pub mod webhook_delivery;
+pub mod webhook_url;
 pub mod zeek_proxy_attribution;
 pub mod worker;
 pub mod vault_rag;

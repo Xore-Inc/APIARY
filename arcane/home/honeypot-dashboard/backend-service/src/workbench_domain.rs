@@ -11,6 +11,9 @@ use crate::run_options::RunOptions;
 
 pub const SCHEMA_VERSION: i64 = 1;
 pub const MAX_RUNS: usize = 500;
+/// Most retained runs one account may hold, so one operator cannot take the
+/// whole of `MAX_RUNS` (#3977).
+pub const MAX_RUNS_PER_OWNER: usize = 100;
 pub const MAX_RECIPES: usize = 100;
 pub const MAX_QUEUE_DEPTH: usize = 200;
 
