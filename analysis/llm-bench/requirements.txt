@@ -6,4 +6,4 @@
 pydantic==2.14.4
 
 # Sigma parsing and validation for the rules suite.
-pysigma==2.0.3
+pysigma==2.1.2
