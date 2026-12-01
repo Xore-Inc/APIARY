@@ -63,6 +63,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import shutil
 import mimetypes
 import os
 import re
@@ -145,6 +146,18 @@ STALE_RUNNING_SECS = int(os.environ.get(
 # none) and the host table plus INetSim do the containment, so "none".
 ROUTE = os.environ.get("CAPE_ROUTE", "none")
 
+# #4102 phase 3: per-run network modes. The gateway tool starts the mode's
+# gateway on virbr-cape (in place of the always-on INetSim) and tears it down
+# after the analysis; it runs as a transient root unit because this worker's
+# own unit is read-only (ProtectSystem=strict).
+NETGW = os.environ.get("CAPE_NETGW", "/usr/local/libexec/honeypot-sandbox/netgw.py")
+NETGW_RUNS = Path(os.environ.get("CAPE_NETGW_RUNS", "/var/lib/honeypot-cape/netgw-runs"))
+CAPE_ANALYSES = Path(os.environ.get("CAPE_ANALYSES_DIR", "/opt/CAPEv2/storage/analyses"))
+NETWORK_MODES = ("isolated", "fakenet", "mitm", "tor", "guarded", "proxy")
+TOR_COUNTRY_RE = re.compile(r"^(any|[a-z]{2})$")
+MAX_MITM_FLOWS = 300
+MAX_PREVIEW_B64 = 2732
+
 # #4057: CAPE's INetSim forks a DNS child per query and never reaps it; the
 # zombies fill the container's pids_limit and DNS dies ("cannot fork") after
 # a few hundred queries, i.e. within a run or two. A fresh INetSim before
@@ -216,6 +229,17 @@ class RunPlan:
         if requested.get("interactivity") == "off":
             parts.append("nohuman=1")
         self.options = ",".join(parts)
+        # #4102 phase 3: the network mode is checked again here; a value this
+        # worker does not know is refused, never defaulted to something open.
+        self.network_mode = str(requested.get("network_mode") or "isolated")
+        if self.network_mode not in NETWORK_MODES:
+            raise CapeError(f"unknown network mode {self.network_mode!r}")
+        self.tls_intercept = bool(requested.get("tls_intercept", False))
+        self.tor_exit_country = str(requested.get("tor_exit_country") or "any").lower()
+        if not TOR_COUNTRY_RE.match(self.tor_exit_country):
+            raise CapeError(f"bad Tor exit country {self.tor_exit_country!r}")
+        if self.tls_intercept and self.network_mode != "guarded":
+            raise CapeError("tls_intercept applies to guarded mode only")
 
     @classmethod
     def from_request(cls, request: Path, sample: Path) -> "RunPlan | None":
@@ -251,6 +275,9 @@ class RunPlan:
                 "arguments_applied": self.arguments_applied,
                 "appdata_applied": self.appdata_applied,
                 "human_module": self.requested.get("interactivity") != "off",
+                "network_mode": self.network_mode,
+                "tls_intercept": self.tls_intercept,
+                "tor_exit_country": self.tor_exit_country,
             },
         }
 
@@ -459,18 +486,126 @@ def fresh_inetsim() -> None:
     log(f"  [+] fresh {INETSIM_UNIT} for this analysis")
 
 
+def netgw_call(args: list[str], timeout: int = 600) -> subprocess.CompletedProcess:
+    """Runs netgw.py as a transient root unit, outside this worker's read-only sandbox."""
+    return subprocess.run(
+        ["systemd-run", "--quiet", "--wait", "--collect", "--pipe", "--property=TimeoutStartSec=900",
+         "/usr/bin/python3", "-I", NETGW, *args],
+        capture_output=True, text=True, timeout=timeout, check=False)
+
+
+def netgw_up(plan: "RunPlan", sha: str, job: str, run_dir: Path) -> None:
+    """Starts the mode's gateway for one analysis. Fails closed: when the gate or the
+    gateway does not come up the analysis does not start."""
+    cap = int(plan.timeout) + 300
+    args = ["up", "cape", "--mode", plan.network_mode, "--job", job, "--result-dir", str(run_dir), "--cap-seconds", str(cap)]
+    if plan.tls_intercept:
+        args.append("--tls-intercept")
+    if plan.network_mode == "tor":
+        args += ["--tor-country", plan.tor_exit_country]
+    done = netgw_call(args, timeout=900)
+    if done.returncode != 0:
+        tail = "; ".join((done.stdout + done.stderr).strip().splitlines()[-3:])
+        raise CapeError(f"the {plan.network_mode} network gateway did not start: {tail[:300]}")
+    log(f"  [+] {plan.network_mode} gateway up for {job}")
+
+
+def netgw_down(job: str, run_dir: Path) -> None:
+    done = netgw_call(["down", "cape", "--result-dir", str(run_dir)], timeout=300)
+    if done.returncode != 0:
+        log(f"  [!] gateway teardown for {job} returned {done.returncode}: {(done.stderr or done.stdout).strip()[:200]}")
+    else:
+        log(f"  [+] gateway for {job} removed; the always-on INetSim is back")
+
+
+def read_json(path: Path) -> dict:
+    try:
+        value = json.loads(path.read_text())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def collect_netgw(sha: str, plan: "RunPlan", run_dir: Path, task_id: int) -> dict:
+    """What the network mode produced, in the shape the run report reads (the same
+    object the Linux sandbox export carries), plus the TLS key log and the
+    capture as downloads next to the result."""
+    base = run_dir / "netgw"
+    verdict = read_json(base / "egress-verdict.json")
+    counters = read_json(base / "guard-counters.json")
+    out: dict = {
+        "mode": plan.network_mode, "tls_intercept": plan.tls_intercept, "tor_exit_country": plan.tor_exit_country,
+        "egress": {"verdict": "", "summary": {}}, "guard": {}, "mitm": None,
+    }
+    if verdict:
+        out["egress"]["summary"] = {k: verdict.get(k) for k in ("packets", "expectation", "destinations", "top_destinations", "tcp_dst_ports", "unmatched", "tor_relays_contacted") if k in verdict}
+        out["egress"]["verdict"] = (
+            f"matches the {plan.network_mode} mode: {verdict.get('packets', 0)} packets, {verdict.get('destinations', 0)} destinations"
+            if verdict.get("match") else "VIOLATION: " + "; ".join(verdict.get("reasons", [])[:4])
+        )
+    elif plan.network_mode == "isolated":
+        out["egress"]["verdict"] = "no egress: the isolated mode has no route out"
+    if counters:
+        out["guard"] = {"gateway_drops": counters.get("gateway_drops", {}), "host_guard_drops": counters.get("host_guard_drops", {}), "killed": bool(counters.get("killed"))}
+    flows_file = base / "mitm" / "flows.jsonl"
+    keys = base / "mitm" / "sslkeys.log"
+    if flows_file.exists():
+        flows: list = []
+        total = 0
+        for line in flows_file.read_bytes()[:8_000_000].decode("utf-8", "replace").splitlines():
+            try:
+                flow = json.loads(line)
+            except ValueError:
+                continue
+            total += 1
+            if len(flows) >= MAX_MITM_FLOWS:
+                continue
+            for key in ("request_body", "response_body"):
+                body = flow.get(key)
+                if isinstance(body, dict) and len(body.get("preview_b64", "")) > MAX_PREVIEW_B64:
+                    body["preview_b64"] = body["preview_b64"][:MAX_PREVIEW_B64]
+                    body["truncated"] = True
+            flows.append(flow)
+        have_keys = keys.exists() and keys.stat().st_size > 0
+        out["mitm"] = {"flow_count": total, "flows": flows, "ssl_keys": {"file": f"{sha}.sslkeys.log", "bytes": keys.stat().st_size} if have_keys else None}
+        if have_keys and keys.stat().st_size <= 16 * 1024 * 1024:
+            target = RESULTS_DIR / f"{sha}.sslkeys.log"
+            shutil.copyfile(keys, target)
+            target.chmod(0o600)
+            grant_backend(target, f"u:{BACKEND_UID}:r,mask::r")
+            # The key log is only useful next to the capture it decrypts.
+            pcap = CAPE_ANALYSES / str(task_id) / "dump.pcap"
+            if pcap.is_file() and pcap.stat().st_size <= 64 * 1024 * 1024:
+                host_pcap = RESULTS_DIR / f"{sha}.host.pcap"
+                shutil.copyfile(pcap, host_pcap)
+                host_pcap.chmod(0o600)
+                grant_backend(host_pcap, f"u:{BACKEND_UID}:r,mask::r")
+    return out
+
+
 def analyse_one(client: CapeClient, sha: str, sample: Path,
                  requested_at: str, plan: "RunPlan | None" = None) -> dict:
     started_at = now()
     kvm_lock = acquire_kvm_lock()
+    net_mode = plan.network_mode if plan is not None else "isolated"
+    job = f"cape-{sha[:12]}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    run_dir = NETGW_RUNS / job
+    gateway_up = False
     try:
-        fresh_inetsim()
+        if net_mode == "isolated":
+            fresh_inetsim()
+        else:
+            # #4102 phase 3: the mode's own gateway replaces the always-on INetSim.
+            gateway_up = True
+            netgw_up(plan, sha, job, run_dir)
         # Without a plan the call is the one it always was (no run options).
         task_id = client.submit(sample, plan) if plan is not None else client.submit(sample)
-        log(f"  [+] {sha}: submitted as CAPE task {task_id} (route={ROUTE})")
+        log(f"  [+] {sha}: submitted as CAPE task {task_id} (route={ROUTE}, network={net_mode})")
         state = client.wait(task_id)
         report = client.report(task_id)
     finally:
+        if gateway_up:
+            netgw_down(job, run_dir)
         if kvm_lock is not None:
             kvm_lock.close()  # releases the flock
 
@@ -511,6 +646,9 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         # #4102: what was asked and what CAPE was actually sent, so the run
         # record shows the options took effect (or did not).
         result["run_options"] = plan.describe()
+        # #4102 phase 3: the network mode, its egress verdict, the guard counters
+        # and (when TLS was intercepted) the decoded HTTP flows.
+        result["netgw"] = collect_netgw(sha, plan, run_dir, task_id)
     return result
 
 
@@ -810,7 +948,17 @@ def drain() -> int:
         # already out of the spool, so the path unit will not hand the same
         # sample back on the next boot.
         claimed = request.with_suffix(".request.running")
-        plan = RunPlan.from_request(request, sample)
+        try:
+            plan = RunPlan.from_request(request, sample)
+        except CapeError as error:
+            # A run option this worker refuses (an unknown network mode, say) is a
+            # failed run with the reason, never a run with the options dropped.
+            request.rename(claimed)
+            log(f"  [!] {sha} refused: {error}")
+            write_result(sha, failure_result(sha, requested_at, str(error)))
+            claimed.rename(claimed.with_suffix(".failed"))
+            write_status()
+            continue
         request.rename(claimed)
         write_status()
 

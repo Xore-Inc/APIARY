@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# honeypot-sandbox-netctl: the operator's switch for the sandbox network modes.
+#
+#   sudo honeypot-sandbox-netctl kill [--stop-guests] [--reason TEXT]   cut every real-network egress NOW
+#   sudo honeypot-sandbox-netctl reset-kill                              allow real-network modes again
+#   sudo honeypot-sandbox-netctl status                                  gateway state, armed time left, guard drops
+#   sudo honeypot-sandbox-netctl readiness                               per-mode readiness as the dashboard sees it
+#
+# See docs/sandbox/network-modes.md (kill-switch runbook).
+set -euo pipefail
+[[ ${EUID} -eq 0 ]] || { echo "Run as root: sudo $0 $*" >&2; exit 1; }
+case ${1:-} in
+  kill|reset-kill|status|readiness) exec python3 -I /usr/local/libexec/honeypot-sandbox/netgw.py "$@" ;;
+  *) echo "Usage: $0 kill [--stop-guests] [--reason TEXT] | reset-kill | status | readiness" >&2; exit 2 ;;
+esac

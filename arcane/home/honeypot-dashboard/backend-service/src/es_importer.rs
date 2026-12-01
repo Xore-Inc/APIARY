@@ -204,11 +204,14 @@ fn sources() -> Vec<Source> {
         },
     ];
 
-    const SANDBOX_ENVS: &[&str] = &["SANDBOX_RESULTS_DIR", "WINDOWS_SANDBOX_RESULTS_DIR", "GHOSTS_SANDBOX_RESULTS_DIR"];
+    // #4102 phase 3: CAPE's results directory also carries run artifacts now (the
+    // run's capture and TLS key log, named by the sample's sha256).
+    const SANDBOX_ENVS: &[&str] = &["SANDBOX_RESULTS_DIR", "WINDOWS_SANDBOX_RESULTS_DIR", "GHOSTS_SANDBOX_RESULTS_DIR", "CAPE_RESULTS_DIR"];
     const EXPORT_KINDS: &[(&str, &str, &str)] = &[
         (".host.pcap", "host_pcap", "application/vnd.tcpdump.pcap"),
         (".guest.pcap", "guest_pcap", "application/vnd.tcpdump.pcap"),
         (".diagnostics.zip", "diagnostics", "application/zip"),
+        (".sslkeys.log", "ssl_keys", "text/plain"),
     ];
     for env in SANDBOX_ENVS {
         for (suffix, kind, content_type) in EXPORT_KINDS {

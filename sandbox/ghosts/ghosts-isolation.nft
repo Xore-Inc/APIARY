@@ -1,0 +1,55 @@
+# Host isolation for the GHOSTS bridge virbr-ghosts (#4048, #4102 phase 3).
+#
+# virbr-ghosts used to be an open libvirt NAT (every port, out ens9f0) with an
+# iptables RFC1918 block as its only containment. Xore decided on 2026-11-30 to
+# keep GHOSTS with internet, so the bridge now takes the guarded-internet path
+# like every other detonation bridge: no NAT, no host DHCP or DNS, and the
+# guest's router, resolver and DHCP are containers on an internal macvlan over
+# this bridge (ghosts-gateway.compose.yml, netgw.py profile `ghosts`). Its
+# internet goes through the gateway's guardrails and the host egress guard.
+#
+# What the host still accepts from the guest, and nothing else:
+#
+#   guest -> GHOSTS API   tcp 10.20.30.50 -> 10.90.0.2:5000
+#       The API is published on this bridge's address 10.20.30.1:5000; Docker
+#       DNATs that in nat PREROUTING, before this forward chain runs, so the
+#       packet arrives here already addressed to the container (network-filter.sh
+#       documents the trace). Docker's own raw rule stops a guest that addresses
+#       10.90.0.2 directly without the publish.
+#   host  -> guest        tcp 10.20.30.1 -> 10.20.30.50:5985/5986   WinRM (run_sample.py)
+#
+# Priority -300 (output -150: conntrack runs at -200 for local output, so the
+# replies the host owes the guest need it later) runs ahead of firewalld, Docker
+# and libvirt; a drop here is final. Loaded by bridge-isolation.sh
+# (honeypot-sandbox-isolation.service).
+
+table inet honeypot_ghosts_sandbox {
+  chain input {
+    type filter hook input priority -300; policy accept;
+    iifname "virbr-ghosts" ct state established,related return
+    iifname "virbr-ghosts" counter drop
+  }
+
+  chain forward {
+    type filter hook forward priority -300; policy accept;
+    oifname "virbr-ghosts" ct state established,related return
+    iifname "virbr-ghosts" ip saddr 10.20.30.50 ip daddr 10.90.0.2 tcp dport 5000 return
+    iifname "virbr-ghosts" counter drop
+    oifname "virbr-ghosts" counter drop
+  }
+
+  chain output {
+    type filter hook output priority -150; policy accept;
+    oifname "virbr-ghosts" ct state established,related return
+    oifname "virbr-ghosts" ip saddr 10.20.30.1 ip daddr 10.20.30.50 tcp dport { 5985, 5986 } return
+    oifname "virbr-ghosts" counter drop
+  }
+}
+
+table arp honeypot_ghosts_sandbox {
+  chain input {
+    type filter hook input priority -300; policy accept;
+    iifname "virbr-ghosts" arp daddr ip 10.20.30.1 return
+    iifname "virbr-ghosts" counter drop
+  }
+}

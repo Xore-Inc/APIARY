@@ -354,6 +354,50 @@ def test_fresh_inetsim_restarts_the_unit_and_fails_closed():
         worker.subprocess.run = sp.run
 
 
+def test_network_mode_options_are_validated_and_start_the_gateway():
+    """#4102 phase 3: an unknown mode is refused, never defaulted; a real
+    mode starts its gateway through netgw.py and tears it down."""
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        worker = load_worker(td, td)
+        sample = td / "s.bin"
+        sample.write_bytes(b"MZ" + b"\0" * 100)
+        plan = worker.RunPlan({"network_mode": "tor", "tor_exit_country": "DE"}, sample)
+        check(plan.network_mode == "tor" and plan.tor_exit_country == "de", "tor mode and country are read")
+        check(plan.describe()["applied"]["network_mode"] == "tor", "the record shows the applied mode")
+        check(worker.RunPlan({}, sample).network_mode == "isolated", "no mode means isolated")
+        for bad in ({"network_mode": "open"}, {"network_mode": "tor", "tor_exit_country": "de}\nX"}, {"network_mode": "tor", "tls_intercept": True}):
+            try:
+                worker.RunPlan(bad, sample)
+                check(False, f"refused {bad}")
+            except worker.CapeError:
+                check(True, f"refused {bad}")
+        calls = []
+
+        class Done:
+            returncode, stdout, stderr = 0, "", ""
+
+        worker.NETGW_RUNS = td / "runs"
+        worker.subprocess.run = lambda argv, **kw: calls.append(argv) or Done()
+        worker.netgw_up(plan, "ab" * 32, "cape-job", td / "runs" / "cape-job")
+        up = calls[-1]
+        check("up" in up and "cape" in up and "--mode" in up and "tor" in up and "--tor-country" in up and "de" in up, f"up call: {up[-12:]}")
+        cap = int(up[up.index("--cap-seconds") + 1])
+        check(cap == plan.timeout + 300, f"cap is the task timeout plus 300 s: {cap}")
+        worker.netgw_down("cape-job", td / "runs" / "cape-job")
+        check("down" in calls[-1], "down call issued")
+
+        class Failed:
+            returncode, stdout, stderr = 1, "", "gate failed"
+
+        worker.subprocess.run = lambda argv, **kw: Failed()
+        try:
+            worker.netgw_up(plan, "ab" * 32, "cape-job", td / "runs" / "x")
+            check(False, "a gateway that does not start stops the analysis")
+        except worker.CapeError as error:
+            check("did not start" in str(error), f"a gateway that does not start stops the analysis: {error}")
+
+
 def main():
     test_drain_refuses_to_submit_when_isolation_fails()
     test_missing_gate_is_a_problem_not_a_pass()
@@ -366,6 +410,7 @@ def main():
     test_unexpected_exception_records_failure_and_continues()
     test_resolve_sample_from_capture_roots_verifies_content()
     test_fresh_inetsim_restarts_the_unit_and_fails_closed()
+    test_network_mode_options_are_validated_and_start_the_gateway()
     if fails:
         print(f"\n{len(fails)} FAILURE(S):")
         for f in fails:

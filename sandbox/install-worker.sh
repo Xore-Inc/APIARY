@@ -15,6 +15,7 @@ install -m 0644 -o root -g root "$script_dir/honeypot-sandbox-base.mount" "$targ
 # #4048: the Windows bridges' tables sit next to bridge-isolation.sh.
 install -m 0644 -o root -g root "$script_dir/cape/cape-isolation.nft" "$target/cape-isolation.nft"
 install -m 0644 -o root -g root "$script_dir/windows/setup/windows-isolation.nft" "$target/windows-isolation.nft"
+install -m 0644 -o root -g root "$script_dir/ghosts/ghosts-isolation.nft" "$target/ghosts-isolation.nft"
 # run-linux-sample.sh sources this helper relative to its own directory, so it
 # has to sit next to the installed copy too (#4041).
 install -d -m 0755 -o root -g root "$target/windows/setup"
@@ -85,6 +86,8 @@ systemctl reset-failed honeypot-sandbox-worker.service honeypot-sandbox-web-requ
 systemctl enable --now honeypot-sandbox-worker.path honeypot-sandbox-web-requests.path honeypot-sandbox-purge.path honeypot-sandbox-cleanup.timer
 /usr/local/libexec/honeypot-sandbox/status-export.py --worker-state idle
 systemctl start --no-block honeypot-sandbox-web-requests.service honeypot-sandbox-worker.service
+# #4102 phase 3: the per-run network modes (gateway tool, gate, image, CA, egress guard).
+bash "$script_dir/install-netgw.sh"
 echo "Sandbox queues installed. Dashboard requests and direct hash submissions are enabled."
 echo "Submit from the CLI only by hash: sudo honeypot-sandbox-submit <hash>"
 systemctl --no-pager --plain is-active honeypot-sandbox-worker.path honeypot-sandbox-web-requests.path honeypot-sandbox-cleanup.timer

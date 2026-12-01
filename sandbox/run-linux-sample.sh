@@ -17,6 +17,10 @@ if [[ ${3:-} == --run-options ]]; then
   run_options_file=${4:-}
   [[ $run_options_file == /* && -f $run_options_file && ! -L $run_options_file ]] || usage
 fi
+# #4102 phase 3: only verify-netgw.py passes this, to run its benign probe
+# before a mode has a proof. Nothing the queue handles ever does.
+netgw_probe=false
+[[ ${5:-} == --netgw-probe ]] && netgw_probe=true
 
 root_dir=/var/lib/honeypot-sandbox
 if [[ -r /etc/default/honeypot-sandbox ]]; then
@@ -52,6 +56,9 @@ virsh net-info honeypot-sandbox >/dev/null
 # #4102: the run options, bounded here as well as by the dashboard. The guest
 # window must end before the 240 s host deadline below, so 200 s is the ceiling.
 has_run_config=false
+run_net=isolated
+run_tls=false
+run_tor_country=any
 guest_run_config=
 if [[ -n $run_options_file ]]; then
   jq -e '.options | type == "object"' "$run_options_file" >/dev/null || {
@@ -74,6 +81,18 @@ if [[ -n $run_options_file ]]; then
     exit 1
   fi
   hide_source=$(jq -r '.options.hide_source // false' "$run_options_file")
+  # #4102 phase 3: the network mode. The host reads it through jq and validates
+  # it against fixed lists here and again in netgw.py.
+  run_net=$(jq -r '.options.network_mode // "isolated"' "$run_options_file")
+  [[ -n $run_net ]] || run_net=isolated
+  case $run_net in
+    isolated|fakenet|mitm|tor|guarded|proxy) ;;
+    *) echo "unknown network mode $run_net" >&2; exit 1 ;;
+  esac
+  run_tls=$(jq -r '.options.tls_intercept // false' "$run_options_file")
+  [[ $run_tls == true || $run_tls == false ]] || { echo "tls_intercept must be true or false" >&2; exit 1; }
+  run_tor_country=$(jq -r '.options.tor_exit_country // "any"' "$run_options_file")
+  [[ $run_tor_country =~ ^(any|[a-z]{2})$ ]] || { echo "tor_exit_country must be any or a two-letter code" >&2; exit 1; }
   # The guest sees the capture name only when the source is not hidden.
   guest_run_config=$(jq -c --arg hide "$hide_source" '{
       version: 1,
@@ -104,6 +123,21 @@ fake_internet=${SANDBOX_FAKE_INTERNET:-inetsim}
 # its own (verify-controlled), which checks every isolated-mode layer plus
 # the egress table, the one host address and the two allowlisted listeners.
 bash "$script_dir/linux-isolation.sh" pin-sysctl >/dev/null 2>&1 || true
+# #4102 phase 3: a per-run network mode other than isolated runs behind the
+# netgw gateway (INetSim, mitmproxy, Tor or the guarded egress), never together
+# with the legacy controlled mode, which owns 198.18.0.1 on the host itself.
+netgw_py="$script_dir/netgw.py"
+[[ -f $netgw_py ]] || netgw_py="$script_dir/netgw/netgw.py"
+egress_filter="net 198.18.0.0/24"
+if [[ $run_net != isolated ]]; then
+  [[ $network_mode == isolated ]] || {
+    echo "network mode $run_net needs SANDBOX_NETWORK_MODE=isolated (host policy is $network_mode)" >&2
+    exit 1
+  }
+  [[ -f $netgw_py ]] || { echo "netgw.py is not installed; refusing network mode $run_net" >&2; exit 1; }
+  fake_internet=none
+  case $run_net in tor|guarded|proxy) egress_filter="net 198.18.0.0/24 or net 198.19.0.0/24" ;; esac
+fi
 if [[ $network_mode == isolated ]]; then
   gate=verify
 else
@@ -176,10 +210,21 @@ stop_capture() {
 # while the guest ran (egress-summary.py says why tcpdump -r cannot).
 summarize_egress() {
   ip -o link show >"$result/interfaces-at-end.txt" 2>/dev/null || true
+  # The real-network modes' own egress path (the egress bridge and the
+  # gateway's veth) is the one place besides the sandbox bridge the sandbox
+  # subnets may appear; everything else is still egress.
+  local allowed="virbr-hpsbx${guest_tap:+,$guest_tap}"
+  if [[ $run_net == tor || $run_net == guarded || $run_net == proxy ]]; then
+    allowed+=",br-sbxegr"
+    local veth
+    for veth in $(awk '/master br-sbxegr/ {sub(/@.*/, "", $2); print $2}' "$result/interfaces-at-boot.txt" 2>/dev/null); do
+      allowed+=",$veth"
+    done
+  fi
   python3 -I "$script_dir/egress-summary.py" "$result/egress-any.pcap" \
-    --allowed "virbr-hpsbx${guest_tap:+,$guest_tap}" \
+    --allowed "$allowed" \
     --links "$result/interfaces-at-boot.txt" --links "$result/interfaces-at-end.txt" \
-    --cap "$egress_cap" --filter "net 198.18.0.0/24" >"$result/egress-summary.json" ||
+    --cap "$egress_cap" --filter "$egress_filter" >"$result/egress-summary.json" ||
     printf '{"packets":0,"off_bridge_packets":-1,"error":"egress-summary.py failed"}\n' >"$result/egress-summary.json"
 }
 
@@ -195,8 +240,17 @@ stop_inetsim() {
   fi
 }
 
+gateway_up=false
+stop_gateway() {
+  if $gateway_up; then
+    python3 -I "$netgw_py" down linux --result-dir "$result" >>"$result/netgw-down.log" 2>&1 || true
+    gateway_up=false
+  fi
+}
+
 cleanup() {
   stop_capture
+  stop_gateway
   stop_inetsim
   virsh destroy "$vm" >/dev/null 2>&1 || true
   virsh undefine "$vm" --nvram >/dev/null 2>&1 || virsh undefine "$vm" >/dev/null 2>&1 || true
@@ -257,7 +311,7 @@ pcap_pid=$!
 # and 200,000 packets (about 60 MiB) per run. The full frames are already in
 # network.pcap above.
 egress_cap=200000
-tcpdump -i any -U -n -s 256 -c "$egress_cap" -w "$result/egress-any.pcap" "net 198.18.0.0/24" \
+tcpdump -i any -U -n -s 256 -c "$egress_cap" -w "$result/egress-any.pcap" "$egress_filter" \
   >"$result/tcpdump-egress.log" 2>&1 &
 egress_pid=$!
 sleep 1
@@ -284,6 +338,20 @@ if [[ $fake_internet == inetsim ]]; then
     echo "INetSim did not start; see $result/inetsim-compose.log" >&2
     exit 1
   }
+fi
+
+if [[ $run_net != isolated ]]; then
+  printf 'starting-gateway\n' >"$result/host-phase.txt"
+  gateway_args=(up linux --mode "$run_net" --job "$job" --result-dir "$result" --cap-seconds 330)
+  [[ $run_tls == true ]] && gateway_args+=(--tls-intercept)
+  $netgw_probe && gateway_args+=(--allow-unproven)
+  [[ $run_net == tor ]] && gateway_args+=(--tor-country "$run_tor_country")
+  python3 -I "$netgw_py" "${gateway_args[@]}" >"$result/netgw-up.log" 2>&1 || {
+    cat "$result/netgw-up.log" >&2
+    echo "the $run_net gateway did not come up (see $result/netgw-up.log); refusing to boot a guest" >&2
+    exit 1
+  }
+  gateway_up=true
 fi
 
 printf 'starting-guest\n' >"$result/host-phase.txt"
@@ -325,6 +393,7 @@ if virsh domstate "$vm" >/dev/null 2>&1; then
   virsh destroy "$vm" >/dev/null
 fi
 stop_capture
+stop_gateway
 stop_inetsim
 summarize_egress
 
@@ -361,9 +430,9 @@ jq -n \
   --arg job "$job" --arg sha256 "$hash" --arg sample "$(basename "$sample")" \
   --arg completed_at "$(date -u +%FT%TZ)" \
   --arg exit_status "$(if [[ -f $result/host-timeout.txt ]]; then printf host-timeout; else cat "$result/exit-status.txt" 2>/dev/null || printf guest-no-result; fi)" \
-  --arg network "$network_mode" --arg fake_internet "$fake_internet" \
+  --arg network "$network_mode" --arg fake_internet "$fake_internet" --arg run_net "$run_net" \
   --slurpfile egress "$result/egress-summary.json" \
-  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,fake_internet:$fake_internet,overlay_destroyed:true,egress:$egress[0]}' \
+  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,network_mode:$run_net,fake_internet:$fake_internet,overlay_destroyed:true,egress:$egress[0]}' \
   >"$result/report.json"
 setfacl -b "$result" "$result/console.log" 2>/dev/null || true
 chmod -R go-rwx "$result"

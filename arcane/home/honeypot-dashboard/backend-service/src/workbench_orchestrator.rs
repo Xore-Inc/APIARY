@@ -431,6 +431,13 @@ pub async fn create_run(
         )
         .map_err(CreateRunError::Validation)?;
     }
+    // #4102 phase 3: a network mode is accepted only while the host's probe
+    // says its gate and first-use isolation probe have passed.
+    let readiness = crate::analyzer_readiness::load();
+    for selection in &selections {
+        crate::run_options::check_network_live(&selection.analyzer_id, &selection.run, readiness.as_ref(), chrono::Utc::now())
+            .map_err(CreateRunError::Validation)?;
+    }
     let privacy = crate::run_options::normalize_privacy(request.privacy.clone())
         .map_err(CreateRunError::Validation)?;
 

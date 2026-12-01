@@ -1,5 +1,5 @@
 [Unit]
-Description=Host egress-deny for the detonation bridges virbr-hpsbx, virbr-cape, virbr-sandbox (#4041, #4047, #4048)
+Description=Host egress-deny for the detonation bridges virbr-hpsbx, virbr-cape, virbr-sandbox, virbr-ghosts (#4041, #4047, #4048, #4102)
 # Loaded before any guest can boot and before the queues are armed. The tables
 # match by interface name, so they do not need the bridges to exist yet; the
 # bridge sysctls are applied by udev when libvirt creates each bridge
@@ -13,6 +13,8 @@ RemainAfterExit=yes
 ExecStart=/usr/local/libexec/honeypot-sandbox/linux-isolation.sh apply
 ExecStart=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh apply cape
 ExecStart=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh apply windows
+ExecStart=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh apply ghosts
+ExecStop=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh teardown ghosts
 ExecStop=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh teardown windows
 ExecStop=/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh teardown cape
 ExecStop=/usr/local/libexec/honeypot-sandbox/linux-isolation.sh teardown
