@@ -524,6 +524,9 @@ pub struct PresetBody {
     name: String,
     #[serde(default)]
     route_options: BTreeMap<String, RunOptions>,
+    /// The analyzers the preset picks (#4102 addendum 6); absent on older clients.
+    #[serde(default)]
+    analyzers: Vec<String>,
     #[serde(default)]
     privacy: RunPrivacy,
 }
@@ -568,7 +571,7 @@ pub async fn create_preset(
     Json(body): Json<PresetBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
-    match run_presets::create(&state.es, &actor, &body.name, body.route_options, body.privacy).await {
+    match run_presets::create(&state.es, &actor, &body.name, body.route_options, body.analyzers, body.privacy).await {
         Ok(preset) => Ok(Json(json!({"preset": preset}))),
         Err(message) => Err(error(StatusCode::BAD_REQUEST, message)),
     }
@@ -593,7 +596,7 @@ pub async fn update_preset(
     Json(body): Json<PresetBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
-    match run_presets::update(&state.es, &actor, &id, &body.name, body.route_options, body.privacy).await {
+    match run_presets::update(&state.es, &actor, &id, &body.name, body.route_options, body.analyzers, body.privacy).await {
         Ok(preset) => Ok(Json(json!({"preset": preset}))),
         Err(message) => Err(error(StatusCode::BAD_REQUEST, message)),
     }
