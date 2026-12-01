@@ -44,6 +44,11 @@ flock -n 9 || exit 0
 
 mkdir -p "$request_dir" "$results_dir"
 chmod 0700 "$request_dir" "$results_dir"
+# The backend (uid 65534) writes the markers and the importer reads the
+# results: chmod above resets the ACL mask, so the grants are set again
+# (#4227; the CAPE worker had the same reset, #4062).
+setfacl -m u:65534:rwx,mask::rwx "$request_dir" 2>/dev/null || true
+setfacl -m u:65534:rx,mask::rx,d:u:65534:r,d:mask::r "$results_dir" 2>/dev/null || true
 
 shopt -s nullglob
 
