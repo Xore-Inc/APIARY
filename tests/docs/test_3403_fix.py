@@ -114,6 +114,10 @@ class _ExportHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         for key, value in extra:
+            # A header value never carries a line break: strip CR and LF so a
+            # value that reached this far cannot start a new header or response
+            # (CodeQL py/http-response-splitting, alert 107).
+            value = str(value).replace("\r", "").replace("\n", "")
             self.send_header(key, value)
         self.end_headers()
         if body:
