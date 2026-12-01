@@ -16,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "build-sample-archive.py"
-PASSPHRASE = os.urandom(24).hex()  # random throwaway value, never a real key
+FIXTURE = os.urandom(24).hex()  # random throwaway value, never a real key
 os.environ["PAYLOAD_ARCHIVE_PASSWORD"] = "unit-test-archive-password"
 
 
@@ -40,7 +40,7 @@ class BuildSampleArchiveTest(unittest.TestCase):
         self.store = self.tmp / "store"
         self.out = self.tmp / "out"
         self.pass_file = self.tmp / "store.pass"
-        self.pass_file.write_text(PASSPHRASE + "\n")
+        self.pass_file.write_text(FIXTURE + "\n")
         os.chmod(self.pass_file, 0o600)
         self.sample = b"MZ" + bytes(range(256)) * 64  # synthetic, not a real sample
         self.sha = hashlib.sha256(self.sample).hexdigest()
@@ -103,8 +103,14 @@ class BuildSampleArchiveTest(unittest.TestCase):
         with self.assertRaises(self.mod.ArchiveError):
             self.mod.build(self.store, other, self.out, self.pass_file, self.sevenz)
 
-    def test_refuses_world_readable_passphrase(self):
-        os.chmod(self.pass_file, 0o640)  # group-readable: refused like world-readable
+    def test_refuses_readable_passphrase(self):
+        # Written under a 022 umask, so the file is world-readable and must be refused.
+        self.pass_file.unlink()
+        old = os.umask(0o022)
+        try:
+            self.pass_file.write_text(FIXTURE + "\n")
+        finally:
+            os.umask(old)
         with self.assertRaises(self.mod.ArchiveError):
             self.mod.passphrase_file(str(self.pass_file))
 
