@@ -183,6 +183,36 @@ local-disk fallback for the run/recipe documents themselves: Elasticsearch
 unreachable means workbench submission/reconciliation is unavailable, not
 degraded to a stale local copy (#405 follow-up).
 
+### Windows sandbox run options (#4227)
+
+`windows-sandbox` takes run options like `linux-sandbox` and `cape`
+(`backend-service/src/run_options.rs` is the source of truth; the registry
+serves the spec to the run dialog, and `create_run` refuses anything the route
+cannot honour, with the reason). The marker it writes to the Windows request
+spool carries the normalized options (`{"version":1,"route":"windows-sandbox",
+"sha256":...,"options":{...}}`); an empty marker means all defaults.
+
+- **Duration:** default 120 s, maximum 600 s, set with
+  `RUN_DURATION_WINDOWS_DEFAULT_SECONDS` / `RUN_DURATION_WINDOWS_MAX_SECONDS`
+  on the backend (hard maximum 900 s, minimum 30 s).
+- **Start location:** Downloads (default), Desktop, User home, AppData,
+  Temp, Windows dir and Root drive; the last two need elevate.
+- **Supported:** change extension, hide source, command line (PE
+  executables only), auto-confirm UAC, elevate, interactivity (automated or
+  off). **Refused:** browser (URL mode), software set (one per guest image)
+  and locale (the images are en-US).
+- **Guest image** (`guest_image`): `win11` (default), `win10`, `server2025`.
+  Every other route has one image and accepts only a blank or `default`
+  value. An image is offered, and accepted by `create_run`, only while a
+  fresh readiness report says `guest_images["windows-sandbox"][<id>].ready`;
+  a missing or stale report refuses it with the reason, as for network modes
+  (`network_modes["windows-sandbox"]`, gated the same way as Linux and CAPE).
+- **Screenshots:** the runner writes `<job>.screenshots.png` (a contact
+  sheet) and `<job>.screenshots.zip` (the frames) next to its result JSON.
+  The importer stores them in `sandbox-export-artifacts-v1` as kinds
+  `screenshots` (`image/png`) and `screenshots_zip` (`application/zip`),
+  served by `GET /api/v1/artifacts/sandbox/{job}/{filename}`.
+
 ## Share links
 
 A run's owner can share its report as a read-only link (#4102): each link has its own expiry (1 to 30 days), an optional label ("for vendor X") and its own access code, and a run carries up to 20 live links. The link opens for any signed-in user, or for a visitor who enters the link's access code. The code is generated with the link and shown once to its creator; `dashboard-run-share-access-v1` keeps only its salted SHA-256, together with the link's counts, lock state and access log (time, signed-in user or code holder, the client's network as the BFF truncates it, user agent; newest 500 entries). Five wrong codes lock the link for code holders (signed-in users still open it); the BFF also limits code attempts per client address. The view is the redacted report only: run state and analyzer summaries, no owner, no samples, no links. Endpoints: `POST .../runs/{id}/shares` (answers the code once), `DELETE .../shares/{share_id}`, `POST .../shares/{share_id}/open` (BFF only), `GET .../shares/{share_id}/access` (owner or administrator).

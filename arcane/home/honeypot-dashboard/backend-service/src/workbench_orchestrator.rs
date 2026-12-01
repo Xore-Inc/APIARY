@@ -443,7 +443,7 @@ fn submit_child(
             if classification.platform != "Windows" || !classification.dynamic {
                 return Err("payload is not compatible with the Windows sandbox".into());
             }
-            create_marker(sandbox_request_root("windows"), hash)
+            create_marker_with_body(sandbox_request_root("windows"), hash, &run_body("windows-sandbox"))
                 .map_err(|e| format!("Windows sandbox request spool unavailable: {e}"))?;
             child.state = "queued".into();
             child.reason = "waiting for the Windows sandbox handoff".into();
@@ -572,10 +572,14 @@ pub async fn create_run(
         .map_err(CreateRunError::Validation)?;
     }
     // #4102 phase 3: a network mode is accepted only while the host's probe
-    // says its gate and first-use isolation probe have passed.
+    // says its gate and first-use isolation probe have passed (and, #4227, a
+    // guest image only while its golden image is verified).
     let readiness = crate::analyzer_readiness::load();
     for selection in &selections {
         crate::run_options::check_network_live(&selection.analyzer_id, &selection.run, readiness.as_ref(), chrono::Utc::now())
+            .map_err(CreateRunError::Validation)?;
+        // #4227: the same for the guest image of a route with several.
+        crate::run_options::check_guest_image_live(&selection.analyzer_id, &selection.run, readiness.as_ref(), chrono::Utc::now())
             .map_err(CreateRunError::Validation)?;
     }
     let privacy = crate::run_options::normalize_privacy(request.privacy.clone())

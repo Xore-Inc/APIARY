@@ -106,6 +106,20 @@ const GROUPS: &[GroupSpec] = &[
     GroupSpec { title: "Personas", agg: "personas", field: "honeypot.persona_id", url: |v| format!("/events?persona={}", crate::services_control::urlencode(v)) },
 ];
 
+/// An address or a CIDR block (`addr/len`, len within the family's width):
+/// what the `source.ip` term below accepts. Any other text with a `/` in it
+/// (an HTTP path such as `/.env`) used to be sent as that term too, and
+/// Elasticsearch refused the whole search ("is not an IP string literal"),
+/// so the omnibox found nothing for a path typed with its leading slash.
+fn is_ip_or_cidr(needle: &str) -> bool {
+    if needle.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let Some((addr, len)) = needle.split_once('/') else { return false };
+    let (Ok(addr), Ok(len)) = (addr.parse::<IpAddr>(), len.parse::<u8>()) else { return false };
+    len <= if addr.is_ipv4() { 32 } else { 128 }
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/search",
@@ -162,7 +176,7 @@ pub async fn search(
         }),
     );
     // Exact IP (or CIDR) → source group with count.
-    let ip_query: Option<Value> = if needle.parse::<IpAddr>().is_ok() || needle.contains('/') {
+    let ip_query: Option<Value> = if is_ip_or_cidr(&needle) {
         Some(json!({"term": {"source.ip": needle.clone()}}))
     } else {
         None
@@ -314,3 +328,17 @@ mod palette_link_tests {
     }
 }
 
+#[cfg(test)]
+mod ip_needle_tests {
+    use super::is_ip_or_cidr;
+
+    #[test]
+    fn only_addresses_and_cidr_blocks_become_a_source_ip_term() {
+        for needle in ["192.0.2.1", "2001:db8::1", "192.0.2.0/24", "2001:db8::/48", "0.0.0.0/0"] {
+            assert!(is_ip_or_cidr(needle), "{needle}");
+        }
+        for needle in ["/.env", "/cgi-bin/", "/wp-login.php", "192.0.2.0/33", "2001:db8::/129", "a/24", "192.0.2.1/", "/24", "root"] {
+            assert!(!is_ip_or_cidr(needle), "{needle}");
+        }
+    }
+}
