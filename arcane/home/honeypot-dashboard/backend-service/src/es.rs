@@ -710,9 +710,12 @@ impl Es {
     /// `body` carries the query and the sort; this adds the snapshot, the size
     /// and the search_after position.
     pub async fn search_cursor(&self, indices: &[&str], mut body: Value, size: u64, after: Option<&str>) -> anyhow::Result<CursorPage> {
+        // A cursor is signed for these indices and this list's sort and
+        // `_source` filter, so one opened elsewhere is refused (store_window.rs).
+        let scope = crate::store_window::cursor_scope(indices, &body);
         let (pit, search_after) = match after {
             Some(text) => {
-                let (pit, sort) = crate::store_window::decode_cursor(text).map_err(anyhow::Error::msg)?;
+                let (pit, sort) = crate::store_window::decode_cursor(text, &scope).map_err(anyhow::Error::msg)?;
                 (pit, Some(sort))
             }
             None => {
@@ -757,7 +760,7 @@ impl Es {
         };
         let total = json["hits"]["total"]["value"].as_u64().unwrap_or(0);
         let next = if size > 0 && hits.len() as u64 == size {
-            hits.last().and_then(|hit| hit.get("sort")).and_then(|sort| crate::store_window::encode_cursor(&pit, sort))
+            hits.last().and_then(|hit| hit.get("sort")).and_then(|sort| crate::store_window::encode_cursor(&pit, sort, &scope))
         } else {
             None
         };
