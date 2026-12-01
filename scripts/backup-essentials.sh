@@ -268,6 +268,18 @@ if [ -d /etc/wireguard ]; then
   echo "  wireguard: $(find "$stage/wireguard" -type f | wc -l) files"
 fi
 
+# The payload sample store's passphrase (#4202). The encrypted store on the
+# store USB is unreadable without it, and the one-time handover copy is gone,
+# so it must travel with every archive. Copied as-is, 0600, never printed; the
+# archive itself is GPG-encrypted with the backup-set passphrase.
+if [ -s /etc/apiary-payload-store-v2.pass ]; then
+  mkdir -p "$stage/payload-store"
+  install -m 0600 /etc/apiary-payload-store-v2.pass "$stage/payload-store/apiary-payload-store-v2.pass"
+  echo "  payload-store: passphrase file (0600)"
+else
+  echo "  payload-store: NO /etc/apiary-payload-store-v2.pass -- REQUIRED item missing, the encrypted sample store cannot be decrypted" >&2
+fi
+
 # The installer's answers file. install-homeserver.sh refuses to run without
 # one, and it holds the real hostnames, key paths and git remote that
 # install-homeserver.conf.example only placeholds. It lives on the root
@@ -551,6 +563,7 @@ Layout:
   homeserver/secrets/         out-of-band secret files kept beside a stack
   homeserver/wireguard/       wg0.conf including the private key
   homeserver/installer/       install-homeserver.conf, the installer's answers file
+  homeserver/payload-store/   the encrypted payload sample store's passphrase (0600)
   homeserver/technitium/      hand-maintained Technitium DNS config only
   homeserver/keycloak/        keycloak.sql.gz — pg_dump of the identity DB
   homeserver/es-operator-state/
