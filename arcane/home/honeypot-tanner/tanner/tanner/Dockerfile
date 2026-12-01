@@ -44,6 +44,8 @@ RUN python -m venv /opt/tanner/tanner-env \
 ARG PYLIBINJECTION_SDIST=https://files.pythonhosted.org/packages/15/ab/cb9def9573641030c30d1738b3eff3aca80ccfbfcc3080d3f40f54f43d19/pylibinjection-0.2.4.tar.gz
 ARG PYLIBINJECTION_SHA256=7ec090b437c2024886af3e3185c2cae6166628ce2198c8a92c23307e35e50f42
 ARG CYTHON_VERSION=3.3.2
+# pipefail: the hash check below is a pipe, and a failed checksum must fail the build.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN cd /tmp \
  && python -c "import urllib.request; urllib.request.urlretrieve('${PYLIBINJECTION_SDIST}', 'pylibinjection.tar.gz')" \
  && echo "${PYLIBINJECTION_SHA256}  pylibinjection.tar.gz" | sha256sum -c - \
