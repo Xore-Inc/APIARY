@@ -1,5 +1,5 @@
 {
-  "_comment": "#3981: Elasticsearch roles and users. Passwords are never here: scripts/es-security-provision.py generates them into /etc/apiary/es-security/users/<user>.pass (root, 0600) on the homeserver. Kibana's own system user is the elastic/kibana service account (token in the kibana_es_token_vN swarm secret).",
+  "_comment": "#3981: Elasticsearch roles and users. Passwords are never here: scripts/es-security-provision.py generates them into /etc/apiary/es-security/users/<user>.pass (root, 0600) on the homeserver. Kibana's own system user is the elastic/kibana service account (token in the kibana_es_token_vN swarm secret). The .ds-honeypot-v2-* backing indices are named explicitly as well: hits carry the backing index in _index and updates by _id address it directly.",
   "roles": {
     "apiary_filebeat": {
       "cluster": [
@@ -40,6 +40,7 @@
         {
           "names": [
             "honeypot-v2-*",
+            ".ds-honeypot-v2-*",
             "suricata-v2-*",
             "zeek-v1-*",
             "zeek-proxy-v1-*",
@@ -102,6 +103,7 @@
         {
           "names": [
             "honeypot-v2-*",
+            ".ds-honeypot-v2-*",
             "suricata-v2-*",
             "zeek-v1-*",
             "zeek-proxy-v1-*",
@@ -361,6 +363,7 @@
         {
           "names": [
             "honeypot-v2-*",
+            ".ds-honeypot-v2-*",
             "suricata-v2-*",
             "zeek-v1-*",
             "zeek-proxy-v1-*",
