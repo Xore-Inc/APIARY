@@ -69,7 +69,7 @@
 # the golang:1.23 build stage, zero compatibility risk) plus
 # netcat-openbsd for the same `nc -z` HEALTHCHECK convention alpine gives
 # every other sensor here via busybox-extras.
-FROM golang:1.27-trixie@sha256:fbb7ae40b62ff8afe31662df570d39b4f5052ac32b90dae8e60d7657a20a74f4 AS build
+FROM golang:1.27-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends python3 git \
  && rm -rf /var/lib/apt/lists/*
 ARG GALAH_REF=8f77b85e892731cf1402963d8121c79fef0e59c7
@@ -85,7 +85,7 @@ RUN CGO_ENABLED=1 GOOS=linux go build -trimpath \
     -ldflags "-s -w -X main.version=$GALAH_REF" \
     -o /galah ./cmd/galah
 
-FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # #3964: upgrade the packages this layer inherits from the trixie-slim digest to
 # the Debian security fixes it predates (zlib1g CVE-2026-85091 and libzstd1
 # CVE-2026-124851 are fixable in the pinned digest). A fix we can apply

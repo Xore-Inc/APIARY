@@ -17,22 +17,27 @@ embedded NUL byte to a visible "\\x00" before constructing the CString,
 instead of dropping or crashing on it -- preserves full packet content
 for evidence/artifact purposes (this repo's own #1415 epic requirement),
 just makes it representable as a C string.
+
+SentryPeer v5.0.0 (#3941 B6) fixed the crash upstream (#419): its new
+packet_to_cstring() replaces each NUL with "." and logs the packet. That
+keeps the sensor up, but a "." cannot be told apart from a real dot in the
+captured payload, so the patch now re-targets that one replacement to the
+visible "\\x00" escape this sensor has always logged.
 """
 import sys
 
 PATH = "sentrypeer_rust/src/sip.rs"
 MARKER = "// #1424 nul_byte_crash_patch: sanitized before CString::new"
 
-ORIGINAL = """    let packet_ptr = CString::new(String::from_utf8_lossy(&buf[..bytes_read]).to_string())
-        .unwrap()
-        .into_raw();"""
+ORIGINAL = """    CString::new(String::from_utf8_lossy(buf).replace('\\0', ".")).ok()"""
 
 PATCHED = """    // #1424 nul_byte_crash_patch: sanitized before CString::new
-    let sanitized_packet =
-        String::from_utf8_lossy(&buf[..bytes_read]).replace('\\0', "\\\\x00");
-    let packet_ptr = CString::new(sanitized_packet)
-        .expect("sanitized_packet must not contain an embedded NUL after replacement")
-        .into_raw();"""
+    CString::new(String::from_utf8_lossy(buf).replace('\\0', "\\\\x00")).ok()"""
+
+# Upstream's own unit test pins the "." form; it is updated to the escape so
+# `make check` keeps testing what this image actually ships.
+ORIGINAL_TEST = """            Some(c"INVITE sip:test.SIP/2.0\\r\\n.")"""
+PATCHED_TEST = """            Some(c"INVITE sip:test\\\\x00SIP/2.0\\r\\n\\\\x00")"""
 
 with open(PATH) as f:
     text = f.read()
@@ -41,12 +46,13 @@ if MARKER in text:
     print(f"{PATH}: already patched, skipping")
     sys.exit(0)
 
-count = text.count(ORIGINAL)
-if count != 1:
-    print(f"{PATH}: expected exactly 1 match for the target block, found {count}", file=sys.stderr)
-    sys.exit(1)
+for block, name in ((ORIGINAL, "target block"), (ORIGINAL_TEST, "upstream NUL test")):
+    count = text.count(block)
+    if count != 1:
+        print(f"{PATH}: expected exactly 1 match for the {name}, found {count}", file=sys.stderr)
+        sys.exit(1)
 
 with open(PATH, "w") as f:
-    f.write(text.replace(ORIGINAL, PATCHED))
+    f.write(text.replace(ORIGINAL, PATCHED).replace(ORIGINAL_TEST, PATCHED_TEST))
 
 print(f"{PATH}: patched (nul-byte CString crash)")

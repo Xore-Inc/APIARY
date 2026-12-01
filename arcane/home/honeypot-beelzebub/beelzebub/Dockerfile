@@ -8,7 +8,7 @@
 #
 # Pinned the same way tanner/tanner/Dockerfile pins TANNER_REF: building an
 # unpinned master would change behavior whenever this image happens to
-# rebuild. BEELZEBUB_REF is the commit tagged v3.9.0 (latest at integration
+# rebuild. BEELZEBUB_REF is the commit tagged v3.10.0 (#3941 B6; was v3.9.0 at integration
 # time, confirmed via `git ls-remote --tags`).
 #
 # No plugins (configurations/plugins.yaml ships empty in upstream and stays
@@ -24,11 +24,11 @@
 # close/rename/reopen io.Writer wrapper inserted at build time, keeping
 # Builder.logsFile (which Builder.Close() closes) pointed at the live
 # generation. See that patch's own docstring.
-FROM golang:1.27-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c AS build
+FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 # python3 only runs json_log_rotation_patch.py (#2892) below; the runtime
 # stage never sees it.
 RUN apk add --no-cache git python3
-ARG BEELZEBUB_REF=39242822af79a59a6b8d0139adc4a8ccf2edec0c
+ARG BEELZEBUB_REF=a02d0354e19a01e97eeccaf1874419dcb05b94ca
 WORKDIR /build
 RUN git clone https://github.com/mariocandela/beelzebub /build \
  && git checkout "$BEELZEBUB_REF"
@@ -39,7 +39,7 @@ RUN go mod download
 # compiling declared plugins in -- skipped here, plugins.yaml is empty.
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /beelzebub .
 
-FROM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 RUN apk add --no-cache ca-certificates busybox-extras
 COPY --from=build /beelzebub /usr/local/bin/beelzebub
 COPY configurations /etc/beelzebub/configurations

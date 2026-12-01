@@ -1,25 +1,14 @@
 # Build mushorg/snare from source with a deterministic fictional portal.
 #
-# python:3.11-slim, NOT 3.14 -- found live during #787's actual homeserver
-# reinstall (2026-08-09), on a genuinely fresh build with no Docker layer
-# cache to hide it behind: aiohttp==3.8.6 (below) is pinned deliberately, a
-# considered bump past upstream mushorg/snare's own requirements.txt
-# (aiohttp==3.7.4), not accidental drift -- so the fix is making that exact
-# pin installable again, not jumping to a modern aiohttp untested against
-# this file's compatibility_patch.py. aiohttp 3.8.6 has no prebuilt wheel
-# past cp311 (confirmed against the real PyPI file list), and its Cython-
-# generated _websocket.c directly reads CPython-internal PyLongObject
-# struct fields (ob_digit) that later CPython versions restructured --
-# this is a genuine C-ABI incompatibility, not a missing build dependency;
-# confirmed live that even installing every header package still fails
-# identically against 3.12, let alone 3.14. 3.11 is the newest version
-# with a real prebuilt wheel -- verified live: installs cleanly from a
-# wheel against this exact digest, no compilation at all (3.12 was tried
-# first, since ml-worker/Dockerfile and auth-events-worker/Dockerfile
-# already pin that version elsewhere in this repo; it fails identically to
-# 3.14, no cp312 wheel exists either -- 3.11 is the newest that actually
-# has one).
-FROM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c
+# Python 3.15 since #3941 B6. Until then this was python:3.11-slim, because
+# aiohttp 3.8.6 (a deliberate bump past upstream's 3.7.4) has no wheel past
+# cp311 and its Cython C reads CPython internals that 3.12+ restructured.
+# The fix is the dependency, not the interpreter: requirements.snare.txt pins
+# every runtime package at its newest release (aiohttp 3.14), all of which
+# have cp315 wheels or are pure Python, and compatibility_patch.py carries the
+# few source changes 3.14+/aiohttp 3.14 need (an explicit event loop, ssl=False
+# instead of the removed-in-4 verify_ssl).
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git wget libxml2-dev libxslt-dev gcc \
@@ -36,10 +25,11 @@ COPY compatibility_patch.py /tmp/snare-compatibility-patch.py
 RUN python /tmp/snare-compatibility-patch.py \
  && rm /tmp/snare-compatibility-patch.py
 
+COPY requirements.snare.txt /tmp/requirements.snare.txt
 RUN pip install --no-cache-dir -U pip setuptools wheel \
- && pip install --no-cache-dir -r requirements.txt \
- && pip install --no-cache-dir 'aiohttp==3.8.6' \
- && python setup.py install
+ && pip install --no-cache-dir -r /tmp/requirements.snare.txt \
+ && pip install --no-cache-dir --no-deps . \
+ && rm /tmp/requirements.snare.txt
 
 ARG PAGE_URL=portal.meridian.example
 ARG TANNER=tanner

@@ -17,7 +17,7 @@ browser, a phone camera, Explorer) doing the thing an attacker would do. Nothing
 here is automatable in CI, which is precisely why it needs writing down.
 
 **Run it:** after any change to the vendored canarytokens source
-(`CANARYTOKENS_REF` in `arcane/home/honeypot-canarytokens/canarytokens/`), after
+(`CANARY_PLATFORM_REF` in `arcane/home/honeypot-canarytokens/canarytokens/`), after
 any change to `backend-service/src/canarytokens.rs` or
 `canarytokens-adapter/main.go`, and once after the #1609 reinstall.
 
@@ -156,7 +156,7 @@ Copy this block per run; keep previous runs.
 
 ```
 run date:            YYYY-MM-DD
-CANARYTOKENS_REF:    <commit from /COMMIT_SHA>
+CANARY_PLATFORM_REF:    <commit from /COMMIT_SHA>
 run by:              <who>
 reason:              <vendored bump / reinstall / adapter change / routine>
 
@@ -172,7 +172,7 @@ reason:              <vendored bump / reinstall / adapter change / routine>
 
 ```
 run date:            2026-09-03
-CANARYTOKENS_REF:    dd92bf29bd0f6d1b446fb41e3b8114c6fc7a6205
+CANARY_PLATFORM_REF:    dd92bf29bd0f6d1b446fb41e3b8114c6fc7a6205
 run by:              Xore (via #2136)
 reason:              #2136 -- resolve adobe_pdf's fired-status once and for all
 

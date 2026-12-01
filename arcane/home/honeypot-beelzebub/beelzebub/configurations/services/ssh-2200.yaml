@@ -31,7 +31,10 @@ commands:
 # example, "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.13") -- a Debian flavor
 # one generation newer keeps this a genuinely distinct fingerprint rather
 # than a second listener indistinguishable from Cowrie's.
-serverVersion: "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3"
+# Without the "SSH-2.0-" prefix: beelzebub adds it itself, so writing it here
+# made the wire banner "SSH-2.0-SSH-2.0-OpenSSH_..." (#3941 B6 found it live),
+# which no real sshd sends.
+serverVersion: "OpenSSH_9.2p1 Debian-2+deb12u3"
 serverName: "bastion02"
 passwordRegex: "^(root|admin|changeme|Password1|nexusai2025|svc-admin)$"
 deadlineTimeoutSeconds: 60

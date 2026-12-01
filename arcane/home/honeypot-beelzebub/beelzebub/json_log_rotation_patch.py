@@ -48,6 +48,7 @@ OLD_IMPORTS = '''import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 
@@ -60,6 +61,7 @@ NEW_IMPORTS = '''import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strconv" // --- __MARKER__ ---
