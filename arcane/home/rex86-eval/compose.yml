@@ -25,7 +25,7 @@
 # guard in rex86_common.sh -- do not run two of them at once.
 services:
   rex86-eval:
-    image: nvidia/cuda:13.4.3-devel-ubuntu24.04@sha256:5626a7d0ecafe3e7c115a452f6b05f20f214f8509346196a7835b205dc5b7fd9
+    image: nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2
     container_name: rex86-eval
     working_dir: /work
     shm_size: "16gb"

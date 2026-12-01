@@ -599,7 +599,7 @@ step_gpu_container_toolkit() {
 
 # One pin, used by both step_gpu_verify and step_arcane_install's #2950 check
 # for whether the nvidia runtime actually works on this host.
-GPU_SMOKE_IMAGE="nvidia/cuda:12.4.0-base-ubuntu22.04"
+GPU_SMOKE_IMAGE="nvidia/cuda:13.5.0-base-ubuntu24.04"
 
 step_gpu_verify() {
   nvidia-smi -L || return 1

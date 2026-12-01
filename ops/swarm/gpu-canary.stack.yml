@@ -5,7 +5,7 @@
 # It takes the whole GPU: only when nothing else owns the card.
 services:
   probe:
-    image: nvidia/cuda:12.4.0-base-ubuntu22.04@sha256:80d4d9ac041242f6ae5d05f9be262b3374e0e0b8bb5a49c6c3e94e192cde4a44
+    image: nvidia/cuda:13.5.0-base-ubuntu24.04@sha256:8c30b31b13a97ee353c21e666b227dea44f4331d38a221f257de70fc04b437d0
     command: ["sh", "-c", "env | grep -E '^(DOCKER_RESOURCE|NVIDIA_VISIBLE)' ; nvidia-smi -L ; exec sleep infinity"]
     read_only: true
     cap_drop: [ALL]
