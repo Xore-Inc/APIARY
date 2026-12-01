@@ -57,9 +57,10 @@ class Es:
         self.addr, self.auth = addr, auth
         # Hostname check + CA verification (PROTOCOL_TLS_CLIENT defaults);
         # ES 9 speaks TLS 1.2/1.3 only, so refuse anything older outright.
-        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        self.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        self.ctx.load_verify_locations(cafile=CA)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_verify_locations(cafile=CA)
+        self.ctx = ctx
 
     def call(self, method: str, path: str, body: dict | None = None,
              auth: str | None = None) -> tuple[int, dict]:
