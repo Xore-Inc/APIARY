@@ -66,7 +66,8 @@ def load_rdf():
     path = Path(os.environ.get("LLMBENCH_GHIDRA_WORKER", HERE.parents[2] / "ghidra" / "worker" / "ghidra-worker.py")).parent / "revdeck_followup.py"
     spec = importlib.util.spec_from_file_location("revdeck_followup", path)
     mod = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
     sys.modules.setdefault("revdeck_followup", mod)
     spec.loader.exec_module(mod)
     return sys.modules["revdeck_followup"]
@@ -83,7 +84,8 @@ class ToolBridge:
 
     def call(self, name: str, arguments: Any, job_id: str) -> dict:
         args = arguments if isinstance(arguments, str) else json.dumps(arguments or {})
-        assert self.proc.stdin and self.proc.stdout
+        if not (self.proc.stdin and self.proc.stdout):
+            raise RuntimeError("Rev·Deck tool bridge has no pipes")
         self.proc.stdin.write(json.dumps({"name": name, "arguments": args, "job_id": job_id}) + "\n")
         self.proc.stdin.flush()
         line = self.proc.stdout.readline()

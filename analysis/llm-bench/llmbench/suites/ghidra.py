@@ -42,7 +42,8 @@ def load_worker():
         sys.path.insert(0, str(path.parent))
     spec = importlib.util.spec_from_file_location("ghidra_worker", path)
     mod = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
     sys.modules.setdefault("ghidra_worker", mod)
     spec.loader.exec_module(mod)
     return sys.modules["ghidra_worker"]

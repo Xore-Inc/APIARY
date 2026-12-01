@@ -40,7 +40,8 @@ def load_contracts():
     path = Path(os.environ.get("LLMBENCH_LLM_WORKER", HERE.parents[3] / "llm-worker")) / "contracts.py"
     spec = importlib.util.spec_from_file_location("llm_worker_contracts", path)
     mod = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
     sys.modules.setdefault("llm_worker_contracts", mod)
     spec.loader.exec_module(mod)
     return sys.modules["llm_worker_contracts"]
