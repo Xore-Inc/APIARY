@@ -89,11 +89,6 @@ def run(argv, **kw):
     return subprocess.run(argv, capture_output=True, text=True, check=True, **kw).stdout
 
 
-def guestfish(disk, *commands):
-    script = "\n".join(commands) + "\n"
-    return subprocess.run(["guestfish", "--rw", "-a", str(disk), "-i"], input=script, capture_output=True, text=True, timeout=600)
-
-
 def build_argv(domain, work, overlay, nvram, tpm_sock, qmp_sock):
     """The domain's own QEMU command line with only guest-invisible backends
     replaced (activate-golden.py's build_argv, for any sandbox domain)."""
@@ -215,7 +210,11 @@ def main():
                 sys.exit("Office activation failed (see activation-proxy.log); nothing written")
         expires = datetime.now(timezone.utc) + timedelta(minutes=int(fields["grace_minutes"]))
         # Remove every trace of the job from the image.
-        done = guestfish(overlay, "rm-f /Analysis/job.json", "rm-f /Analysis/Inbox/probe.ps1", "glob rm-rf /Analysis/Logs/*")
+        # virt-customize mounts the Windows volume the way virt-copy-in does
+        # (guestfish's plain mount refuses this NTFS volume on EL's appliance).
+        done = subprocess.run(["virt-customize", "-q", "-a", str(overlay), "--no-network", "--delete", "/Analysis/job.json",
+                               "--delete", "/Analysis/Inbox/probe.ps1", "--delete", "/Analysis/Logs/*"],
+                              capture_output=True, text=True, timeout=900)
         if done.returncode != 0:
             sys.exit(f"could not clean the job from the overlay: {done.stderr.strip()[:300]}")
         left = subprocess.run(["virt-ls", "-a", str(overlay), "/Analysis/Logs"], capture_output=True, text=True, timeout=300).stdout.split()
