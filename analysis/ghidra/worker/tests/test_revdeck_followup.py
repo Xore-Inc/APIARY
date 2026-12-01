@@ -179,6 +179,7 @@ class Stub(BaseHTTPRequestHandler):
     threads: dict = {}
     chats: list = []
     created = 0
+    first_without_block = False
 
     def log_message(self, *a):
         pass
@@ -232,7 +233,8 @@ class Stub(BaseHTTPRequestHandler):
         history.append({"role": "user", "content": f"[Job ID: {data['job_id']}] {data['message']}"})
         events = [{"type": "activity_start"}]
         synthesis = "final" in data["message"] and "Do not call any tool" in data["message"]
-        if not synthesis:
+        steps_only = "Reply with only one fenced code block" in data["message"]
+        if not synthesis and not steps_only:
             tool, args = ("decompile_function", {"addr": data["target"]}) if data.get("target") \
                 else ("get_security_summary", {})
             if data.get("target") == "0x20000":
@@ -243,6 +245,19 @@ class Stub(BaseHTTPRequestHandler):
             history.append({"role": "tool", "tool_call_id": f"c{n}", "name": tool, "content": result})
             events += [{"type": "tool_call", "tool": tool, "step": 1, "arguments": json.dumps(args)},
                        {"type": "tool_result", "tool": tool, "step": 1, "status": "done", "duration_ms": 12}]
+        if Stub.first_without_block and n == 1:
+            answer = "Answer 1 cites [function:0x10a4c].\n\n**Next Steps**:"
+            history.append({"role": "assistant", "content": answer})
+            events += [{"type": "token", "content": answer}, {"type": "done", "status": "complete", "steps": 1}]
+            body = "".join(f"data: {json.dumps(e)}\n\n" for e in events).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if "Reply with only one fenced code block" in data["message"]:
+            n = 1  # answer the steps request with the first run's block
         if n == 1:
             nxt = [{"tool": "get_security_summary", "why": "rank"},
                    {"tool": "decompile_function", "function": "0x10a4c", "why": "iptables"},
@@ -335,6 +350,32 @@ def test_followups_run_and_stop_at_the_budget():
     srv.shutdown()
 
 
+def test_missing_block_is_requested_once():
+    # Seen live (#4173): the answer ended with an empty "Next Steps:" heading.
+    # One tool-less turn asks for the block alone; its steps then run.
+    Stub.threads.clear()
+    Stub.chats.clear()
+    Stub.first_without_block = True
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    tmp = Path(tempfile.mkdtemp(prefix="rdfu2-"))
+    sample = tmp / ("c" * 64)
+    sample.write_bytes(b"\x7fELF fake")
+    w = load_worker({"REVDECK_API_BASE": f"http://127.0.0.1:{srv.server_port}", "GPU_QUEUE_ENABLED": "false"})
+    try:
+        info = w.revdeck_triage(sample)
+    finally:
+        Stub.first_without_block = False
+        srv.shutdown()
+    check(info is not None and info["next_steps_source"] == "block-requested" and len(info["next_steps"]) == 3,
+          f"a missing block is asked for once and its steps are kept (got {info and info.get('next_steps_source')})")
+    check(info["answer"].startswith("Answer 1") and "Next Steps" in info["answer"],
+          "the first answer stays the answer; the block request is its own message")
+    requested = [m for m in info["transcript"]["messages"] if m.get("steps_request")]
+    check(len(requested) == 1 and len(Stub.chats) == 2 and Stub.chats[1]["mode"] == "copilot"
+          and Stub.chats[1].get("step_budget") == 1, "one tool-less copilot turn, recorded in the transcript")
+
+
 if __name__ == "__main__":
     test_parse_block()
     test_parse_bare_label_block()
@@ -343,6 +384,7 @@ if __name__ == "__main__":
     test_shim_carries_the_same_protocol()
     test_shrink_and_citations()
     test_followups_run_and_stop_at_the_budget()
+    test_missing_block_is_requested_once()
     if fails:
         print(f"\n{len(fails)} failure(s)")
         sys.exit(1)
