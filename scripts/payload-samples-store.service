@@ -3,7 +3,7 @@ Description=APIARY encrypted payload sample store (incremental)
 Documentation=file:///usr/local/libexec/apiary-payload-store/PAYLOAD-EXPORT.md
 RequiresMountsFor=/mnt/usb-recovery
 ConditionPathIsMountPoint=/mnt/usb-recovery
-ConditionFileNotEmpty=/etc/apiary-payload-store.pass
+ConditionFileNotEmpty=/etc/apiary-payload-store-v2.pass
 
 [Service]
 Type=oneshot

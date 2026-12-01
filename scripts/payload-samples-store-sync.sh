@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT=${PAYLOAD_STORE_ROOT:-/usr/local/libexec/apiary-payload-store}
 MOUNT=${PAYLOAD_STORE_MOUNT:-/mnt/usb-recovery}
 DEST=${PAYLOAD_STORE_DEST:-$MOUNT/apiary-payload-samples}
-PASS=${PAYLOAD_STORE_PASSFILE:-/etc/apiary-payload-store.pass}
+PASS=${PAYLOAD_STORE_PASSFILE:-/etc/apiary-payload-store-v2.pass}
 EVIDENCE=${PAYLOAD_STORE_EVIDENCE:-/var/lib/apiary-payload-store/evidence}
 WORKER=${PAYLOAD_STORE_WORKER:-hp-apiary-worker-payload-inventory}
 ES=${PAYLOAD_STORE_ES:-http://elasticsearch:9200}

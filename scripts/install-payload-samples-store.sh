@@ -2,12 +2,12 @@
 # install-payload-samples-store.sh: install the encrypted sample store job on the store host.
 # Idempotent. Copies the scripts to /usr/local/libexec (systemd cannot exec from /home on SELinux
 # hosts) and enables the timer. Does not create the passphrase: it must already exist, root-only,
-# mode 0600 (the same passphrase as the backup set).
+# mode 0600 (its own passphrase, separate from the backup set; see docs/PAYLOAD-EXPORT.md).
 set -euo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd)
 DEST=/usr/local/libexec/apiary-payload-store
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
-[[ -s /etc/apiary-payload-store.pass ]] || { echo "/etc/apiary-payload-store.pass missing" >&2; exit 1; }
+[[ -s /etc/apiary-payload-store-v2.pass ]] || { echo "/etc/apiary-payload-store-v2.pass missing" >&2; exit 1; }
 install -d -m 0755 "$DEST"
 install -m 0755 "$SRC/payload-samples-store-sync.sh" "$DEST/"
 install -m 0644 "$SRC/payload-samples-store.py" "$SRC/export-payload-samples.py" "$DEST/"
