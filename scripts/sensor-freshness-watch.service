@@ -1,0 +1,11 @@
+[Unit]
+Description=Check that steady honeypot sensors keep writing events to Elasticsearch (#4183)
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# Runs the check in a throwaway container on the honeynet network, where the
+# Elasticsearch alias resolves. Exit status 1 (a silent sensor, or ES unreadable)
+# fails the unit: it shows in `systemctl --failed` and in the journal.
+ExecStart=/usr/bin/docker run --rm --network honeynet -v /usr/local/libexec/apiary-sensor-freshness-watch.py:/w/watch.py:ro -e ELASTICSEARCH_URL=http://elasticsearch:9200 alpine:3.24 sh -c "apk add -q --no-cache python3 >/dev/null 2>&1; python3 -I /w/watch.py"
