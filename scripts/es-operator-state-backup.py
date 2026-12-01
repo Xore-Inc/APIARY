@@ -71,6 +71,12 @@ Env:
   ES_NETWORK           Docker network to join       (default honeynet)
   ES_CURL_BIN          command used to reach ES instead of the pinned
                        container (shlex-split; e.g. `curl`)
+  ES_CURL_CONFIG       curl config file holding this tool's credential,
+                       `user = "apiary-operator-backup:..."` (root, 0600;
+                       default /etc/apiary/es-clients/apiary-operator-backup.curlrc
+                       when it exists). Read by curl, never on a command line.
+  ES_CA_CERT           CA bundle for an https ES_URL (default
+                       /etc/apiary/es-ca.crt when it exists, #3981)
   ES_CURL_TIMEOUT      seconds per request          (default 120)
   ES_PAGE_SIZE         documents per scroll page    (default 500)
   ES_MAX_INDEX_BYTES   per-index cap; a page that
@@ -84,7 +90,6 @@ import os
 import shlex
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Any
 from dataclasses import dataclass
@@ -169,13 +174,20 @@ class Response:
             and self.document["error"].get("type") == "index_not_found_exception"
 
 
+STATUS_MARK = b"\n@@apiary-es-status@@"
+
+
 class Es:
     """Minimal Elasticsearch client over an external command.
 
     Every request writes its body to the command's stdin and reads the
-    response out of a temp file, so a document larger than any pipe buffer
-    (a 200 KB problem-report DOM snapshot is routine here) cannot deadlock
-    a `subprocess.run(input=...)` that is also waiting for the response.
+    response from its stdout, followed by a marker and the HTTP status.
+    `subprocess.run` drains both pipes concurrently (communicate), so a
+    document larger than any pipe buffer (a 200 KB problem-report DOM
+    snapshot is routine here) cannot deadlock. #4212: no host path is ever
+    handed to curl -- the default transport is curl INSIDE a container, which
+    cannot write the host's temp file (`curl: (23)`) nor read a host
+    `@file` body, and that is why every essentials run exported nothing.
     """
 
     def __init__(self, base: str, command: list[str], timeout: int) -> None:
@@ -186,40 +198,35 @@ class Es:
     def request(self, method: str, path: str, *, body: bytes | None = None,
                 content_type: str = JSON_CT,
                 body_file: Path | None = None) -> Response:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            target = Path(tmpdir) / "response"
-            argv = list(self.command) + [
-                "-sS", "-X", method, "--max-time", str(self.timeout),
-                "-o", str(target), "-w", "%{http_code}",
-            ]
-            if body is not None or body_file is not None:
-                argv += ["-H", f"Content-Type: {content_type}"]
-                argv += ["--data-binary", f"@{body_file}" if body_file else "@-"]
-            argv.append(self.base + path)
-            try:
-                proc = subprocess.run(
-                    argv,
-                    input=b"" if body_file is not None else (body or b""),
-                    capture_output=True,
-                    check=False,
-                )
-            except FileNotFoundError as exc:
-                raise TransportError(f"{argv[0]}: {exc.strerror}") from exc
-            if proc.returncode != 0:
-                detail = proc.stderr.decode("utf-8", "replace").strip()
-                raise TransportError(
-                    f"{method} {path}: {' '.join(argv[:2])} failed "
-                    f"(exit {proc.returncode})" + (f": {detail}" if detail else "")
-                )
-            raw = proc.stdout.decode("ascii", "replace").strip()
-            payload = target.read_bytes() if target.is_file() else b""
-            try:
-                status = int(raw or 0)
-            except ValueError as exc:
-                raise TransportError(
-                    f"{method} {path}: no HTTP status from the client "
-                    f"(stdout {raw!r})") from exc
-            return Response(status, _decode(method, path, status, payload))
+        if body_file is not None:
+            body = body_file.read_bytes()
+        argv = list(self.command) + [
+            "-sS", "-X", method, "--max-time", str(self.timeout),
+            "-o", "-", "-w", STATUS_MARK.decode() + "%{http_code}",
+        ]
+        if body is not None:
+            argv += ["-H", f"Content-Type: {content_type}", "--data-binary", "@-"]
+        argv.append(self.base + path)
+        try:
+            proc = subprocess.run(argv, input=body or b"", capture_output=True, check=False)
+        except FileNotFoundError as exc:
+            raise TransportError(f"{argv[0]}: {exc.strerror}") from exc
+        if proc.returncode != 0:
+            detail = proc.stderr.decode("utf-8", "replace").strip()
+            raise TransportError(
+                f"{method} {path}: {' '.join(argv[:2])} failed "
+                f"(exit {proc.returncode})" + (f": {detail}" if detail else "")
+            )
+        payload, mark, raw = proc.stdout.rpartition(STATUS_MARK)
+        try:
+            if not mark:
+                raise ValueError("no status marker")
+            status = int(raw.decode("ascii", "replace").strip() or 0)
+        except ValueError as exc:
+            raise TransportError(
+                f"{method} {path}: no HTTP status from the client "
+                f"(stdout tail {proc.stdout[-80:]!r})") from exc
+        return Response(status, _decode(method, path, status, payload))
 
     def json_request(self, method: str, path: str, body: dict | None = None) -> Response:
         return self.request(method, path,
@@ -548,12 +555,45 @@ def run_restore(es: Es, source: Path, template: str, only: tuple[str, ...]) -> i
 # --- cli --------------------------------------------------------------------
 
 
-def default_transport() -> list[str]:
+DEFAULT_CURL_CONFIG = "/etc/apiary/es-clients/apiary-operator-backup.curlrc"
+DEFAULT_CA_CERT = "/etc/apiary/es-ca.crt"
+
+
+def _optional_file(name: str, default: str) -> str:
+    """The env value, else the default when that file exists, else ''."""
+    value = os.environ.get(name)
+    if value is not None:
+        return value.strip()
+    return default if os.path.isfile(default) else ""
+
+
+def default_transport(base: str = "") -> list[str]:
+    """curl with this tool's credential and the CA, never a secret in argv.
+
+    #3981: the credential is a curl config file (`-K`), the CA a file; with
+    the pinned container both are bind-mounted read-only and the container
+    runs as root only so it can read the 0600 root-owned config.
+    """
+    config = _optional_file("ES_CURL_CONFIG", DEFAULT_CURL_CONFIG)
+    ca = _optional_file("ES_CA_CERT", DEFAULT_CA_CERT) if base.startswith("https:") else ""
     override = os.environ.get("ES_CURL_BIN", "").strip()
     if override:
-        return shlex.split(override)
-    return ["docker", "run", "--rm", "--network",
-            os.environ.get("ES_NETWORK", "honeynet"), CURL_IMAGE]
+        argv = shlex.split(override)
+        if config:
+            argv += ["-K", config]
+        if ca:
+            argv += ["--cacert", ca]
+        return argv
+    argv = ["docker", "run", "--rm", "-i", "--network",
+            os.environ.get("ES_NETWORK", "honeynet")]
+    tail: list[str] = []
+    if config:
+        argv += ["--user", "0:0", "-v", f"{config}:/run/apiary-es.curlrc:ro"]
+        tail += ["-K", "/run/apiary-es.curlrc"]
+    if ca:
+        argv += ["-v", f"{ca}:/run/apiary-es-ca.crt:ro"]
+        tail += ["--cacert", "/run/apiary-es-ca.crt"]
+    return argv + [CURL_IMAGE] + tail
 
 
 def positive_int(name: str, default: int) -> int:
@@ -598,8 +638,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {name:<34} {why}")
         return 0
 
-    es = Es(os.environ.get("ES_URL", "http://elasticsearch:9200"),
-            default_transport(), positive_int("ES_CURL_TIMEOUT", 120))
+    base = os.environ.get("ES_URL", "http://elasticsearch:9200")
+    es = Es(base, default_transport(base), positive_int("ES_CURL_TIMEOUT", 120))
 
     if args.restore is not None:
         return run_restore(es, args.restore, args.into, tuple(args.index))

@@ -121,11 +121,34 @@ snapshot there dies with the disk. It would also have re-created the coupling
 *History* below describes, where a broken snapshot took the config backup
 down with it.
 
-Run the export by hand, or rehearse a restore, with:
+**How it reaches Elasticsearch (#4212).** The essentials run ships the
+exporter to the homeserver with its remote script (the installer puts it
+beside the libexec copy as `apiary-es-operator-state-backup.py`); it does not
+use the homeserver's `/opt/stacks/apiary` checkout, which nothing updates. On
+the homeserver it runs as root and talks to ES through a throwaway pinned
+`curlimages/curl` container on the shim's network (`ES_NETWORK`, default
+`honeynet`), reading the response from the container's stdout. Its own
+credential, user `apiary-operator-backup` (read + view_index_metadata on the
+ledger indices, cluster `monitor`), is the curl config file
+`/etc/apiary/es-clients/apiary-operator-backup.curlrc` (root, 0600, a single
+`user = "apiary-operator-backup:<password>"` line). It is bind-mounted into the
+container and read by curl (`-K`), so the password never appears in a command
+line; for an `https` `ES_URL` the CA `/etc/apiary/es-ca.crt` is mounted too
+(#3981).
+
+**Staleness.** The run compares the installed copy's stamp with
+`scripts/backup-essentials.sh` on `origin/main` of `REPO_DIR` (fetched best
+effort), not with that checkout's working tree: the backup host's checkout is
+`~/Github/APIARY-grit`, which sits on `grit-base` behind main. Re-run
+`sudo scripts/install-backup-essentials.sh` from an up-to-date checkout after
+a change lands.
+
+Run the export by hand, or rehearse a restore, on the homeserver with a copy
+of the script from main:
 
 ```bash
-sudo /opt/stacks/apiary/scripts/es-operator-state-backup.py --list
-sudo /opt/stacks/apiary/scripts/es-operator-state-backup.py --dest /tmp/es-state
+sudo python3 -I es-operator-state-backup.py --list
+sudo python3 -I es-operator-state-backup.py --dest /tmp/es-state
 ```
 
 ## Where it goes
