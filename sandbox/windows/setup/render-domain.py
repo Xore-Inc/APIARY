@@ -26,6 +26,10 @@ import sys
 from xml.sax.saxutils import escape as x
 
 MAC = "00:1a:a0:3c:4d:5e"
+# The guest's RTC runs in the persona's own time zone (Windows reads the RTC as
+# local time); host-local time would put the guest hours off.
+IANA = {"Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
+        "Mountain Standard Time": "America/Denver", "Pacific Standard Time": "America/Los_Angeles"}
 
 
 def render(persona: dict, name: str, plain: bool, disk_path: str) -> str:
@@ -97,7 +101,7 @@ def render(persona: dict, name: str, plain: bool, disk_path: str) -> str:
     <smm state='on'/>
   </features>
   {cpu}
-  <clock offset='localtime'>
+  <clock offset='timezone' timezone='{IANA.get(persona.get("timezone", ""), "America/New_York")}'>
     <timer name='rtc' tickpolicy='catchup'/>
     <timer name='pit' tickpolicy='delay'/>
     <timer name='hpet' present='no'/>

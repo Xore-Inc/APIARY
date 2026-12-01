@@ -42,6 +42,23 @@ Set-ItemProperty $sys PromptOnSecureDesktop 1 -Type DWord
 # Windows firewall back on (win11-sandbox.pkr.hcl shutdown_command).
 Get-NetFirewallRule -DisplayName 'WinRM*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
 
+# Default apps: Edge for web links and pages, Acrobat Reader for PDF, so a link
+# opened at logon or by a sample does not stop at "Select an app".
+$assoc = 'C:\ProgramData\Microsoft\DefaultAssociations.xml'
+@'
+<?xml version="1.0" encoding="UTF-8"?>
+<DefaultAssociations>
+  <Association Identifier=".htm" ProgId="MSEdgeHTM" ApplicationName="Microsoft Edge" />
+  <Association Identifier=".html" ProgId="MSEdgeHTM" ApplicationName="Microsoft Edge" />
+  <Association Identifier="http" ProgId="MSEdgeHTM" ApplicationName="Microsoft Edge" />
+  <Association Identifier="https" ProgId="MSEdgeHTM" ApplicationName="Microsoft Edge" />
+  <Association Identifier=".pdf" ProgId="Acrobat.Document.DC" ApplicationName="Adobe Acrobat Reader" />
+</DefaultAssociations>
+'@ | Set-Content $assoc -Encoding UTF8
+$pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System'
+New-Item $pol -Force | Out-Null
+Set-ItemProperty $pol DefaultAssociationsConfiguration $assoc
+
 # No hibernation / Fast Startup: the runner writes jobs into the disk offline
 # and a hibernated NTFS volume refuses that.
 powercfg /h off

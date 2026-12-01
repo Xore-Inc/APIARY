@@ -137,6 +137,15 @@ Step "sample_placed $target"
 $before = @{}
 Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $before[$_.Name] = $true }
 
+# A downloaded file keeps its Mark of the Web (samples read it), but the
+# attachment manager does not stop the run with its "publisher could not be
+# verified" prompt for these types (a user would click Run).
+TryStep "attachment_policy" {
+    $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Associations"
+    New-Item -Path $k -Force | Out-Null
+    Set-ItemProperty $k LowRiskFileTypes ".exe;.dll;.msi;.bat;.cmd;.ps1;.js;.jse;.vbs;.vbe;.wsf;.hta;.scr;.com;.lnk"
+}
+
 if ($job.auto_confirm_uac) {
     TryStep "uac_auto_confirm" {
         $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
@@ -156,6 +165,8 @@ $human = $null
 if ($job.interactivity -ne "off") {
     $humanScript = {
         param($deadline, $logFile)
+        trap { Add-Content $logFile "$(Get-Date -Format o) interaction error: $($_.Exception.Message)"; continue }
+        Add-Content $logFile "$(Get-Date -Format o) interaction running"
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
         Add-Type -Namespace Apiary -Name Mouse -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -220,12 +231,12 @@ try {
         if ($file) { $p = Start-Process -FilePath $file -ArgumentList $argLine -WorkingDirectory $dir -PassThru }
         else { $p = Start-Process -FilePath $target -WorkingDirectory $dir -PassThru }
         if ($p) { $launchedPid = $p.Id }
-    } elseif (-not $file -or ($file -eq $target -and -not $argLine)) {
-        # Like a double-click: the running (Medium IL) Explorer starts it.
-        Start-Process -FilePath "$env:WINDIR\explorer.exe" -ArgumentList (Quote $target)
     } else {
-        # Medium IL with arguments: a one-shot task for the logged-on user, limited token.
-        $action = New-ScheduledTaskAction -Execute $file -Argument $argLine -WorkingDirectory $dir
+        # Medium IL: a one-shot task for the logged-on user with a limited token
+        # (an Explorer started from this elevated task would run it elevated).
+        # Documents and other non-executables open through their association.
+        if (-not $file) { $file = "$env:WINDIR\System32\cmd.exe"; $argLine = "/c start `"`" " + (Quote $target) }
+        $action = if ($argLine) { New-ScheduledTaskAction -Execute $file -Argument $argLine -WorkingDirectory $dir } else { New-ScheduledTaskAction -Execute $file -WorkingDirectory $dir }
         $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
         Register-ScheduledTask -TaskName "OneDrive Standalone Update Task-S-1-5-21" -Action $action -Principal $principal -Force | Out-Null
         Start-ScheduledTask -TaskName "OneDrive Standalone Update Task-S-1-5-21"
