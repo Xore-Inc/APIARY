@@ -190,7 +190,7 @@ services:
     # llm_ollama. Same loopback-only rule as the legacy ollama above.
     # Stop it while anything else owns 127.0.0.1:11434 (the #3706 benchmark
     # container, or the legacy ollama).
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:1.8.1.3@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     command: ['TCP4-LISTEN:11434,fork,reuseaddr', 'TCP4:ollama:11434']
     restart: unless-stopped
     ports:
