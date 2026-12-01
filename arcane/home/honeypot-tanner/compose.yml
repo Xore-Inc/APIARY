@@ -115,7 +115,7 @@ services:
   # tanner_redis_relay`, never an Arcane sync of this project (#3878).
   tanner_redis_relay:
     <<: *runtime-defaults
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: hp-tanner-redis-relay
     restart: unless-stopped
     command: ['TCP4-LISTEN:6379,fork,reuseaddr', 'TCP4:tanner-redis_redis:6379,connect-timeout=5']

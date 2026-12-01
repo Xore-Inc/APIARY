@@ -356,7 +356,7 @@ services:
   # connection, so a new task is found on the next reconnect.
   canarytokens-redis-relay:
     <<: *runtime-defaults
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: hp-canarytokens-redis-relay
     restart: unless-stopped
     command: ['TCP4-LISTEN:6379,fork,reuseaddr', 'TCP4:canarytokens-redis_redis:6379,connect-timeout=5']

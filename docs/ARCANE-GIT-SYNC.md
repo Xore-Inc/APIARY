@@ -236,11 +236,11 @@ alone. Re-verify against whatever Arcane version is pinned in
 happened and the re-verification has not:** every item below was confirmed
 against `v2.8.0`–`v2.9.0` (including the no-`profiles:`-support finding,
 which cites the upstream issue as still open at `v2.8.1`), while
-`docker-compose.arcane.yml` now pins `ghcr.io/getarcaneapp/manager:v3.2.0`
-by digest (2026-11-28, B11 / #3875; `v2.17.3` from the 2026-11-17 maintenance
+`docker-compose.arcane.yml` now pins `ghcr.io/getarcaneapp/manager:v3.2.1`
+by digest (2026-12-01, #3941 B7; v3.2.0 from 2026-11-28, B11 / #3875; `v2.17.3` from the 2026-11-17 maintenance
 window, `v2.17.0` from 2026-10-24, #3720; previously `v2.16.1` from #3697,
 `v2.15.1`, before that `v2.11.1`). The agents on precision and the VPS run the
-matching `ghcr.io/getarcaneapp/agent:v3.2.0` (v3 dropped the
+matching `ghcr.io/getarcaneapp/agent:v3.2.1` (v3 dropped the
 `arcane-headless` alias), digest-pinned in their host-local compose files;
 the template is `ops/arcane-agent/compose.yml`. v3 is a major: the API moved
 (see "Arcane v3 API" below) and the sync/redeploy behaviour in this section

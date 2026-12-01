@@ -12,7 +12,7 @@
 # amd64 and arm64 alike, so lab and prod land on identical base bits however
 # each host pulls; moving it is a deliberate edit to this line, and that is
 # the point -- patch-level drift inside 8.0.x was invisible before the pin.
-FROM docker.io/zeek/zeek:8.0@sha256:73e80e9cd23ff71fd28d158e9a9af5c7b2b0ef5d4036af61521827531347c0e3
+FROM docker.io/zeek/zeek:9.0.1@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0
 
 # The official image installs under /usr/local/zeek, not the /opt/zeek that
 # source builds use. Naming it explicitly rather than relying on the base
@@ -43,7 +43,7 @@ RUN zkg autoconfig --force
 # of the running sensor's zkg state -- the v1.0.0 tag commit (2026-08-14).
 # main has moved past it since; refreshing is a deliberate
 # docs/CONTAINER-UPDATES.md bump, not something a rebuild absorbs silently.
-RUN zkg install --force --skiptests --version 4ce66bbc50d52e47825133e99fd8869d0b8a941a \
+RUN zkg install --force --skiptests --version aaf2113031b76e98642355b69bf83799c3e6b9af \
         zeek/foxio/ja4
 
 # By git URL, not index name: HASSH is indexed under corelight rather than its
@@ -96,19 +96,19 @@ RUN python3 /tmp/hassh_optional_patch.py
 #
 # dev/sensing-lab/Containerfile mirrors this table line for line;
 # scripts/check-zeek-pin-parity.py fails CI when the two files disagree.
-RUN zkg install --force --skiptests --version 27f22b41fd9839c0bad1b98df9c6289e578fd02a \
+RUN zkg install --force --skiptests --version 6dd3dab173169e454a73925d0426d3c019104852 \
         https://github.com/cisagov/icsnpp-modbus && \
     zkg install --force --skiptests --version b31dbadeceb1cbcda16aef89c650559cd177dd7e \
         https://github.com/cisagov/icsnpp-dnp3 && \
-    zkg install --force --skiptests --version 9ad78fbe11127f152a1c5c5f97ba4c8e48cc8fea \
+    zkg install --force --skiptests --version 49b00f91617ed1e800b8b107d0f9f1593bf35b05 \
         https://github.com/cisagov/icsnpp-enip && \
-    zkg install --force --skiptests --version b34b92eb2a82848e55748fc57036a624368b1d4f \
+    zkg install --force --skiptests --version 72d1572ec170e16e0676de7f07d903f63b87ba31 \
         https://github.com/cisagov/icsnpp-bacnet
-RUN zkg install --force --skiptests --version 7ebeb03a0f954541369361651d1c27d09a64b5a3 \
+RUN zkg install --force --skiptests --version 102a35c8f967f20640bd2427bb28a7c609b37493 \
         https://github.com/cisagov/icsnpp-s7comm && \
-    zkg install --force --skiptests --version efca88a3f65c58ad496588aba8e9dfe79d9f92a1 \
+    zkg install --force --skiptests --version 867f4e539c4704f205377e9bbb173c1dc8d8b953 \
         https://github.com/cisagov/icsnpp-opcua-binary && \
-    zkg install --force --skiptests --version 833a78c04c2f623f6afcda6d3dc72cc288cb11d8 \
+    zkg install --force --skiptests --version 4fa4d446efff2f01d8921c7455fb6e1298856041 \
         https://github.com/cisagov/icsnpp-profinet-io-cm
 
 # #1764: IEC-104. ICSNPP has no parser for it, so port 2404 -- the one ICS

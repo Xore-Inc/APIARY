@@ -147,7 +147,7 @@ LEDGER_INDEXES = tuple(name for name, _ in LEDGER)
 
 # Same pin reset-logs.sh and the fleet's compose images use (#2348/#1955): a
 # bare tag would make the backup's HTTP client an unowned mutable input.
-CURL_IMAGE = "curlimages/curl:8.23.0@sha256:11e64e28c5f58c8d93ee95fcf22ac055f48b0bc440e0ce7d8013bbb5ad6aa8ac"
+CURL_IMAGE = "curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93"
 
 SCROLL_KEEPALIVE = "5m"
 NDJSON = "application/x-ndjson"
