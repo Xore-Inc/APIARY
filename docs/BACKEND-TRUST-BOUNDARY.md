@@ -202,7 +202,7 @@ Under `enforce`, for requests on the BFF credential:
 
 - An assertion that does not verify (signature, key, `alg`, `aud`, expiry,
   lifetime, `htm`/`htu`, role) is a 401.
-- A mutation (anything but GET/HEAD/OPTIONS) without an assertion is a 401.
+- A mutation (anything but GET/HEAD/OPTIONS) without an assertion is a 401. One exception: `POST /api/v1/workbench/runs/{id}/shares/{share_id}/open` (opening a share link, #4102) passes on the service token alone. It is a POST only because it records the attempt on the link; it takes no actor from headers and decides access itself (the signed-in viewer the BFF names, or the link's access code, five wrong codes lock the link).
   So is any request that claims an actor through plain `x-actor-username`
   or `x-actor-role` without one.
 - A plain read with no actor claim passes on the bearer token alone
