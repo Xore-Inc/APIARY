@@ -230,7 +230,34 @@ pub async fn store_detail(State(state): State<AppState>, Path((name, id)): Path<
     let Some(index) = store_detail_index(&name) else {
         return Ok((StatusCode::NOT_FOUND, Json(Value::Null)));
     };
+    if name == "llm-analysis" {
+        // #4257: the list links an analysis by its `analysis_id`, but the
+        // llm-worker writes the document as `session-<analysis_id>` (or
+        // `error-<analysis_id>` for a failed one), so a get by `_id` was
+        // always a 404.
+        let id = validate_id(id)?;
+        let result = state.es.search_index(&[index], llm_analysis_detail_body(&id)).await.map_err(bad_gateway)?;
+        return match result["hits"]["hits"].as_array().and_then(|hits| hits.first()) {
+            Some(hit) => Ok((StatusCode::OK, Json(hit["_source"].clone()))),
+            None => Ok((StatusCode::NOT_FOUND, Json(Value::Null))),
+        };
+    }
     doc(&state, index, id).await
+}
+
+/// One llm-analysis document by the address the list links: its
+/// `analysis_id`, or the document id itself (a row written without an
+/// `analysis_id`, or a caller that already has the `_id`). The newest wins
+/// when a failed attempt and a later success share an `analysis_id`.
+fn llm_analysis_detail_body(id: &str) -> Value {
+    json!({
+        "size": 1,
+        "sort": [{"@timestamp": {"order": "desc", "unmapped_type": "date"}}],
+        "query": {"bool": {"minimum_should_match": 1, "should": [
+            {"term": {"analysis_id": id}},
+            {"ids": {"values": [id, format!("session-{id}"), format!("error-{id}")]}}
+        ]}}
+    })
 }
 
 /// The index behind each store that serves single documents.
@@ -2744,5 +2771,20 @@ mod store_detail_tests {
         assert_eq!(store_detail_index("agent-campaigns"), Some("agent-intrusion-campaigns"));
         assert_eq!(store_detail_index("dead-letters"), Some("dead-letter-honeypot"));
         assert_eq!(store_detail_index("nope"), None);
+    }
+
+    /// #4257: the worker writes `session-<analysis_id>` / `error-<analysis_id>`
+    /// documents and the list links the bare `analysis_id`.
+    #[test]
+    fn an_llm_analysis_is_found_by_its_analysis_id_or_its_document_id() {
+        let id = "43acb70cc4ff6109b4010f0a7b485346f0a5f29d7287be145b13c9679aa52bba";
+        let body = super::llm_analysis_detail_body(id);
+        let should = body["query"]["bool"]["should"].as_array().expect("should clauses");
+        assert_eq!(should[0], serde_json::json!({"term": {"analysis_id": id}}));
+        let ids: Vec<&str> = should[1]["ids"]["values"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert_eq!(ids, vec![id.to_string(), format!("session-{id}"), format!("error-{id}")]);
+        assert_eq!(body["query"]["bool"]["minimum_should_match"], 1);
+        assert_eq!(body["size"], 1);
+        assert_eq!(body["sort"][0]["@timestamp"]["order"], "desc");
     }
 }
