@@ -108,7 +108,7 @@ class ElasticsearchStackTest(unittest.TestCase):
         # and the end-to-end passthrough on 9243.
         self.assertIn("ES_UPSTREAM_TLS=${ES_SHIM_UPSTREAM_TLS:-0}", shim["environment"])
         self.assertIn("up=TCP4:elasticsearch_es:9200,connect-timeout=5", script)
-        self.assertIn("OPENSSL:elasticsearch_es:9200,cafile=/etc/apiary/es-ca.crt,snihost=elasticsearch,commonname=elasticsearch", script)
+        self.assertIn("OPENSSL:elasticsearch_es:9200,cafile=/etc/apiary/es-ca/ca.crt,snihost=elasticsearch,commonname=elasticsearch", script)
         self.assertIn("TCP4-LISTEN:9243,fork,reuseaddr TCP4:elasticsearch_es:9200", script)
         self.assertEqual(shim["networks"]["honeynet"]["aliases"], ["elasticsearch"])
         self.assertEqual(shim["networks"]["llm-data"]["aliases"], ["elasticsearch"])

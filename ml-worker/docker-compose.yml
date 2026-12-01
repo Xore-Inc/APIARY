@@ -40,8 +40,14 @@ services:
     restart: unless-stopped
     networks:
       - honeynet
+      - apiary-es-clients
     environment:
-      ES_HOST: http://elasticsearch:9200
+      ES_HOST: ${ML_ES_URL:-http://elasticsearch:9200}
+      # #3981: own ES user apiary-ml-worker (values only in the 0600 .env)
+      # and the APIARY CA; empty = anonymous, the pre-security behaviour.
+      ES_USERNAME: ${ML_ES_USERNAME:-}
+      ES_PASSWORD: ${ML_ES_PASSWORD:-}
+      ES_CA_CERT: ${APIARY_ES_CA_CERT:-}
       POLL_INTERVAL: "30"
       ML_ALERT_THRESHOLD: "0.75"
       # #172: worker.py reads RETRAIN_SLOTS_UTC (fixed daily HH:MM slots),
@@ -78,6 +84,7 @@ services:
       LOG_LEVEL: INFO
     volumes:
       - ml-models:/models
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -97,6 +104,11 @@ networks:
   honeynet:
     name: honeynet
     external: true
+  # #3981: Elasticsearch consumers + elasticsearch-shim only, internal.
+  apiary-es-clients:
+    name: apiary-es-clients
+    driver: bridge
+    internal: true
 
 volumes:
   ml-models:

@@ -219,7 +219,13 @@ services:
         sh /usr/local/bin/elasticsearch-setup.sh &&
         mkdir -p /markers && touch /markers/elasticsearch-setup.done
     environment:
-      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - ELASTICSEARCH_URL=${ES_SETUP_ES_URL:-http://elasticsearch:9200}
+      # #3981: own ES user apiary-es-setup (values only in the 0600 .env) and
+      # the APIARY CA. ILM/SLM policies run with the headers of the user who
+      # PUT them, so this user owns them after the switch.
+      - ES_USERNAME=${ES_SETUP_ES_USERNAME:-}
+      - ES_PASSWORD=${ES_SETUP_ES_PASSWORD:-}
+      - ES_CA_CERT=${APIARY_ES_CA_CERT:-}
       # #261: single knob every ILM min_age below scales from.
       - HONEYPOT_RETENTION_DAYS=${HONEYPOT_RETENTION_DAYS:-30}
       # #827: see elasticsearch-setup.sh's own comment above the
@@ -246,9 +252,11 @@ services:
       - PUBLIC_IP=${PUBLIC_IP:-}
     volumes:
       - ./analysis/elasticsearch-setup.sh:/usr/local/bin/elasticsearch-setup.sh:ro
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
       - /opt/stacks/apiary/state/init-markers:/markers
     networks:
       - honeynet
+      - apiary-es-clients
     # #3045 (#2825 repointed here on closure): measured, not assumed. The
     # only host-owned path this touches is /markers (world-writable
     # 777); everything else is either a read-only mount or this
@@ -276,6 +284,9 @@ services:
       # local bridges reach 10.8.0.2). Works for the Compose rollback too,
       # which publishes the same 10.8.0.2:19601.
       - KIBANA_URL=http://10.8.0.2:19601
+      # #3981: Kibana user apiary-kibana-setup (values only in the 0600 .env).
+      - KIBANA_USERNAME=${KIBANA_SETUP_USERNAME:-}
+      - KIBANA_PASSWORD=${KIBANA_SETUP_PASSWORD:-}
     volumes:
       - ./analysis/honeypot-kibana-setup.sh:/usr/local/bin/honeypot-kibana-setup.sh:ro
     networks: [honeynet]
@@ -309,7 +320,9 @@ services:
 
         # Wait for Elasticsearch to be ready
 
-        until curl -sf http://elasticsearch:9200/_cluster/health > /dev/null; do
+        es_curl() { if [ -n "$${ARKIME__elasticsearchBasicAuth:-}" ]; then printf 'user = "%s"\n' "$$ARKIME__elasticsearchBasicAuth" | curl -K - "$$@"; else curl "$$@"; fi; }
+
+        until es_curl -sf "$$ARKIME__elasticsearch/_cluster/health" > /dev/null; do
           echo "Waiting for Elasticsearch..."; sleep 5
         done
 
@@ -359,11 +372,11 @@ services:
         # again rather than wedge the deploy permanently.
 
         arkime_db_run() {
-          if /opt/arkime/db/db.pl --insecure http://elasticsearch:9200 info 2>/dev/null \
+          if /opt/arkime/db/db.pl "$$ARKIME__elasticsearch" info 2>/dev/null \
                | grep 'DB Version' | grep -vq -- '-1'; then
-            echo RED | /opt/arkime/db/db.pl --insecure http://elasticsearch:9200 upgradenoprompt
+            echo RED | /opt/arkime/db/db.pl "$$ARKIME__elasticsearch" upgradenoprompt
           else
-            echo INIT | /opt/arkime/db/db.pl --insecure http://elasticsearch:9200 init
+            echo INIT | /opt/arkime/db/db.pl "$$ARKIME__elasticsearch" init
           fi
         }
 
@@ -453,7 +466,7 @@ services:
 
         # ever fires once per installation, not on every run.
 
-        if curl -sf "http://elasticsearch:9200/arkime_users/_doc/admin" 2>/dev/null \
+        if es_curl -sf "$$ARKIME__elasticsearch/arkime_users/_doc/admin" 2>/dev/null \
              | grep -q '"headerAuthEnabled":true'; then
           echo "admin user still has #1021's pre-fix headerAuthEnabled=true -- repairing with a real password"
           /opt/arkime/bin/arkime_add_user.sh admin "Admin" \
@@ -466,12 +479,20 @@ services:
       - ./arkime/config.ini:/opt/arkime/etc/config.ini:ro
       - ./arkime/composable-templates.js:/opt/arkime/composable-templates.js:ro
       - /opt/stacks/apiary/state/init-markers:/markers
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
     environment:
       - TZ=Europe/Berlin
       # #1021: the Arkime admin account's real login password -- set this
       # to something real in .env, not the change-me-arkime default.
       - ARKIME_ADMIN_PASSWORD=${ARKIME_ADMIN_PASSWORD:-change-me-arkime}
-      - ARKIME__elasticsearch=http://elasticsearch:9200
+      - ARKIME__elasticsearch=${ARKIME_ES_URL:-http://elasticsearch:9200}
+      # #3981: arkime-init's own ES user (values only in the 0600 .env) and
+      # the APIARY CA. db.pl and the Node scripts read the basic-auth
+      # variable themselves; curl gets it on stdin (-K -), never in argv.
+      - ARKIME__elasticsearchBasicAuth=${ARKIME_INIT_ES_BASIC_AUTH:-}
+      - CURL_CA_BUNDLE=/etc/apiary/es-ca/ca.crt
+      - PERL_LWP_SSL_CA_FILE=/etc/apiary/es-ca/ca.crt
+      - NODE_EXTRA_CA_CERTS=/etc/apiary/es-ca/ca.crt
       - ARKIME__passwordSecret=${ARKIME_PASSWORD_SECRET:-change-me-in-env}
       # #3283: the retention knob, for the delete-only policy
       # composable-templates.js installs over arkime_sessions3-*. Passed
@@ -483,6 +504,7 @@ services:
       - HONEYPOT_RETENTION_DAYS=${HONEYPOT_RETENTION_DAYS:-30}
     networks:
       - honeynet
+      - apiary-es-clients
     # #3045 (#2825 repointed here on closure): measured, not assumed.
     # Only bind mounts are a read-only config and /markers (world-writable
     # 777); db.pl's init/upgradenoprompt paths (both real code paths this
@@ -640,6 +662,11 @@ networks:
   honeynet:
     name: honeynet
     external: true
+  # #3981: Elasticsearch consumers + elasticsearch-shim only, internal.
+  apiary-es-clients:
+    name: apiary-es-clients
+    driver: bridge
+    internal: true
 
 volumes:
   # Created by APIARY (name: overrides there too); referenced here

@@ -21,8 +21,10 @@ Usage: ELASTICSEARCH_URL=http://elasticsearch:9200 python3 -I scripts/sensor-fre
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
+import ssl
 import sys
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -46,6 +48,42 @@ STEADY_SENSORS = [
 ]
 
 
+
+def _es_auth_header() -> str:
+    """#3981: ES_USERNAME with ES_PASSWORD or ES_PASSWORD_FILE, or a curl
+    config file (ES_CURL_CONFIG, `user = "name:password"`). Empty = anonymous."""
+    user = os.environ.get("ES_USERNAME", "").strip()
+    password = os.environ.get("ES_PASSWORD", "").strip()
+    password_file = os.environ.get("ES_PASSWORD_FILE", "").strip()
+    config = os.environ.get("ES_CURL_CONFIG", "").strip()
+    if not password and password_file:
+        with open(password_file, encoding="utf-8") as fh:
+            password = fh.read().strip()
+    if not user and config and os.path.isfile(config):
+        with open(config, encoding="utf-8") as fh:
+            for line in fh:
+                key, _, value = line.partition("=")
+                if key.strip() == "user":
+                    user, _, password = value.strip().strip('"').partition(":")
+    if not (user and password):
+        return ""
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+def _es_ssl_context(url: str):
+    """The APIARY CA (ES_CA_CERT) for an https ES URL, TLS 1.2 minimum."""
+    if not url.startswith("https:"):
+        return None
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ca = os.environ.get("ES_CA_CERT", "").strip()
+    if ca:
+        ctx.load_verify_locations(cafile=ca)
+    else:
+        ctx.load_default_certs()
+    return ctx
+
+
 def newest_per_sensor() -> dict[str, str]:
     body = {
         "size": 0,
@@ -63,7 +101,10 @@ def newest_per_sensor() -> dict[str, str]:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    auth = _es_auth_header()
+    if auth:
+        req.add_header("Authorization", auth)
+    with urllib.request.urlopen(req, timeout=60, context=_es_ssl_context(ES_URL)) as resp:
         data = json.load(resp)
     out: dict[str, str] = {}
     for bucket in data["aggregations"]["s"]["buckets"]:

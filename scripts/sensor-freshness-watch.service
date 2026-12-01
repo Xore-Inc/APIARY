@@ -5,7 +5,16 @@ After=docker.service
 
 [Service]
 Type=oneshot
-# Runs the check in a throwaway container on the honeynet network, where the
-# Elasticsearch alias resolves. Exit status 1 (a silent sensor, or ES unreadable)
-# fails the unit: it shows in `systemctl --failed` and in the journal.
-ExecStart=/usr/bin/docker run --rm --network honeynet -v /usr/local/libexec/apiary-sensor-freshness-watch.py:/w/watch.py:ro -e ELASTICSEARCH_URL=http://elasticsearch:9200 alpine:3.24 sh -c "apk add -q --no-cache python3 >/dev/null 2>&1; python3 -I /w/watch.py"
+# Runs the check in a throwaway container on the network of
+# hp-elasticsearch-shim, where the Elasticsearch alias resolves. Exit status 1
+# (a silent sensor, or ES unreadable) fails the unit: it shows in
+# `systemctl --failed` and in the journal.
+# #3981: its own ES user `apiary-freshness` (read on honeypot-v2-*) is the
+# root 0600 curl config written by scripts/es-security-provision.py, mounted
+# read-only (--mount fails loudly if it is missing, -v would create a
+# directory there); the CA for https. ES_URL/ES_NETWORK can be overridden in
+# /etc/default/apiary-sensor-freshness-watch.
+Environment=ES_URL=https://elasticsearch:9243
+Environment=ES_NETWORK=honeynet
+EnvironmentFile=-/etc/default/apiary-sensor-freshness-watch
+ExecStart=/usr/bin/docker run --rm --network ${ES_NETWORK} -v /usr/local/libexec/apiary-sensor-freshness-watch.py:/w/watch.py:ro --mount type=bind,source=/etc/apiary/es-clients/apiary-freshness.curlrc,target=/run/es.curlrc,readonly --mount type=bind,source=/etc/apiary/es-ca.crt,target=/run/es-ca.crt,readonly -e ELASTICSEARCH_URL=${ES_URL} -e ES_CURL_CONFIG=/run/es.curlrc -e ES_CA_CERT=/run/es-ca.crt alpine:3.24 sh -c "apk add -q --no-cache python3 >/dev/null 2>&1; python3 -I /w/watch.py"

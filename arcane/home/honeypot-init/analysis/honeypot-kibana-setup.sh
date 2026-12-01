@@ -4,6 +4,14 @@ set -eu
 kibana="${KIBANA_URL:-http://10.8.0.2:19601}"
 header='kbn-xsrf: honeypot-setup'
 
+# #3981: once Elasticsearch security is on, Kibana's API needs a user
+# (apiary-kibana-setup). Written to a curl config file, never a command line.
+if [ -n "${KIBANA_USERNAME:-}" ]; then
+  CURL_HOME=$(mktemp -d)
+  export CURL_HOME
+  ( umask 077; printf 'user = "%s:%s"\n' "$KIBANA_USERNAME" "${KIBANA_PASSWORD:?KIBANA_PASSWORD is required with KIBANA_USERNAME}" ) > "$CURL_HOME/.curlrc"
+fi
+
 until curl -fsS "$kibana/api/status" | grep -q '"level":"available"'; do sleep 5; done
 
 data_view() {

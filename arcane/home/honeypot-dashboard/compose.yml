@@ -69,6 +69,11 @@ services:
       # The mounted HTTP API can move separately from sensor-bound workers.
       # Override only after #3577 provides a private authenticated ES path.
       - ELASTICSEARCH_URL=${BACKEND_MOUNTED_ELASTICSEARCH_URL:-http://elasticsearch:9200}
+      # #3981: this consumer's own ES user (values only in the 0600 .env) and
+      # the APIARY CA; empty = anonymous, the pre-security behaviour.
+      - ELASTICSEARCH_USERNAME=${BACKEND_MOUNTED_ES_USERNAME:-}
+      - ELASTICSEARCH_PASSWORD=${BACKEND_MOUNTED_ES_PASSWORD:-}
+      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-}
       - HONEYPOT_TUNNEL_PEER_IP=${HONEYPOT_TUNNEL_PEER_IP:-10.8.0.1}
       - HONEYPOT_TUNNEL_SENSOR_IP=${HONEYPOT_TUNNEL_SENSOR_IP:-10.8.0.2}
       # #3685: the #1801 workbench-reconcile sweep no longer runs here -- it
@@ -172,6 +177,7 @@ services:
       - /var/lib/honeypot-sandbox/export:/sandbox-results:ro
     networks:
       - honeynet
+      - apiary-es-clients
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     deploy:
@@ -184,6 +190,12 @@ networks:
   honeynet:
     name: honeynet
     driver: bridge
+  # #3981: Elasticsearch consumers + elasticsearch-shim only, internal.
+  # Same fixed-name, non-external mechanism as honeynet.
+  apiary-es-clients:
+    name: apiary-es-clients
+    driver: bridge
+    internal: true
 
 volumes:
   # Shared with the main stack (dionaea/yara-scanner write, this stack only

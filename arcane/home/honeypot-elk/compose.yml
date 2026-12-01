@@ -168,7 +168,7 @@ services:
     command:
       - |
         if [ "$${ES_UPSTREAM_TLS:-0}" = 1 ]; then
-          up=OPENSSL:elasticsearch_es:9200,cafile=/etc/apiary/es-ca.crt,snihost=elasticsearch,commonname=elasticsearch,connect-timeout=5
+          up=OPENSSL:elasticsearch_es:9200,cafile=/etc/apiary/es-ca/ca.crt,snihost=elasticsearch,commonname=elasticsearch,connect-timeout=5
         else
           up=TCP4:elasticsearch_es:9200,connect-timeout=5
         fi
@@ -179,11 +179,14 @@ services:
     volumes:
       # The APIARY CA certificate (public), /etc/apiary/es-security on the
       # homeserver; docs/elasticsearch-security.md.
-      - /etc/apiary/es-ca.crt:/etc/apiary/es-ca.crt:ro
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
     networks:
       honeynet:
         aliases: [elasticsearch]
       llm-data:
+        aliases: [elasticsearch]
+      # #3981: the consumers' own internal bridge. Stage 4 drops honeynet.
+      es-clients:
         aliases: [elasticsearch]
       es: {}
     read_only: true
@@ -257,8 +260,16 @@ services:
       - >
         until [ -f /markers/elasticsearch-setup.done ]; do sleep 3; done;
         exec filebeat -e --strict.perms=false
+    # #3981: its own ES user apiary-filebeat (values in the stack's 0600
+    # .env, never here); filebeat.yml reads them. Defaults keep the
+    # pre-security behaviour.
+    environment:
+      - ES_HOSTS=${FILEBEAT_ES_URL:-http://elasticsearch:9200}
+      - ES_USERNAME=${FILEBEAT_ES_USERNAME:-}
+      - ES_PASSWORD=${FILEBEAT_ES_PASSWORD:-}
     volumes:
       - ./analysis/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
       # Persist the filestream registry so recreating Filebeat does not ingest
       # the complete historical log corpus a second time.
       - /opt/stacks/apiary/state/filebeat:/usr/share/filebeat/data
@@ -267,6 +278,7 @@ services:
       - /opt/stacks/apiary/state/init-markers:/markers:ro
     networks:
       - honeynet
+      - es-clients
     # #118: measured (2026-08-02). This one runs as root (user: root above,
     # needed to read across every sensor UID under /logs) rather than a
     # fixed non-root UID like the other four -- so unlike them, cap_drop:
@@ -339,7 +351,7 @@ services:
       - --database
       - elasticsearch
       - --elasticsearch
-      - http://elasticsearch:9200
+      - ${EVEBOX_ES_URL:-http://elasticsearch:9200}
       - --index
       - suricata-v2
       # Filebeat nests each EVE record under suricata.eve.* and the
@@ -352,6 +364,13 @@ services:
       - "5636"
       - --no-tls
       - --no-auth
+    # #3981: EveBox's own ES user apiary-evebox (read + tag suricata-v2-*;
+    # values only in the 0600 .env) and the APIARY CA. EveBox reads these
+    # variables itself, so nothing secret is on its command line.
+    environment:
+      - EVEBOX_ELASTICSEARCH_USERNAME=${EVEBOX_ES_USERNAME:-}
+      - EVEBOX_ELASTICSEARCH_PASSWORD=${EVEBOX_ES_PASSWORD:-}
+      - EVEBOX_ELASTICSEARCH_CACERT=${APIARY_ES_CA_CERT:-}
     ports:
       - ${HP_BIND:-10.8.0.2}:19636:5636
     volumes:
@@ -361,6 +380,7 @@ services:
       # a few hundred kilobytes. The event store that used to live beside it
       # is gone: events are read from Elasticsearch.
       - evebox-config:/var/lib/evebox
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
     depends_on:
       # #3596: the Compose elasticsearch is the legacy rollback; EveBox reaches
       # the swarm ES through elasticsearch-shim under the same name.
@@ -369,6 +389,7 @@ services:
         required: false
     networks:
       - honeynet
+      - es-clients
     # #118: measured (2026-08-02). Publishes only the unprivileged 5636 and
     # owns nothing but its own config.sqlite volume. cap_drop: ALL with no
     # cap_add stayed up and served the UI.
@@ -673,8 +694,8 @@ services:
       - -c
       - >
         until [ -f /markers/arkime-init.done ] && [ -f /markers/log-init.done ]; do sleep 3; done;
-        exec /opt/arkime/bin/docker.sh capture --wait-for-db http://elasticsearch:9200
-        --db 'http://elasticsearch:9200 upgradenoprompt --ifneeded'
+        exec /opt/arkime/bin/docker.sh capture --wait-for-db ${ARKIME_ES_URL:-http://elasticsearch:9200}
+        --db '${ARKIME_ES_URL:-http://elasticsearch:9200} upgradenoprompt --ifneeded'
         -- -R file:///opt/arkime/raw --monitor --skip --host honeypot-vps --nolockpcap
     volumes:
       - ./arkime/config.ini:/opt/arkime/etc/config.ini:ro
@@ -710,10 +731,20 @@ services:
     user: "nobody:daemon"
     environment:
       - TZ=Europe/Berlin
-      - ARKIME__elasticsearch=http://elasticsearch:9200
+      - ARKIME__elasticsearch=${ARKIME_ES_URL:-http://elasticsearch:9200}
+      # #3981: Arkime's own ES user (values only in the 0600 .env) and the
+      # APIARY CA. db.pl, docker.sh and capture/viewer all read
+      # ARKIME__elasticsearchBasicAuth themselves; curl (docker.sh's wait),
+      # Perl (db.pl) and Node take the CA from the variables below.
+      - ARKIME__elasticsearchBasicAuth=${ARKIME_CAPTURE_ES_BASIC_AUTH:-}
+      - ARKIME__caTrustFile=/etc/apiary/es-ca/ca.crt
+      - CURL_CA_BUNDLE=/etc/apiary/es-ca/ca.crt
+      - PERL_LWP_SSL_CA_FILE=/etc/apiary/es-ca/ca.crt
+      - NODE_EXTRA_CA_CERTS=/etc/apiary/es-ca/ca.crt
       - ARKIME__passwordSecret=${ARKIME_PASSWORD_SECRET:-change-me-in-env}
     networks:
       - honeynet
+      - es-clients
     # #3170: the #1497 stateful check above compared arkime_sessions3-*'s
     # doc count, but that index is shared across every node/sensor writing
     # to this ES cluster -- an hour with zero NEW sessions from ANYWHERE
@@ -746,7 +777,7 @@ services:
           # #3170: ES trouble must not restart capture -- a bystander
           # already covered by this healthcheck once. Any failure to reach
           # or parse ES falls through to exit 0, not a false "stuck".
-          resp=$$(curl -s --max-time 5 -H 'Content-Type: application/json' -d '{"size":1,"sort":[{"num":"desc"}],"query":{"term":{"node":"honeypot-vps"}},"_source":["name"]}' 'http://elasticsearch:9200/arkime_files_v30/_search') || exit 0;
+          resp=$$(printf 'user = "%s"\n' "$$ARKIME__elasticsearchBasicAuth" | curl -s --max-time 5 $${ARKIME__elasticsearchBasicAuth:+-K -} -H 'Content-Type: application/json' -d '{"size":1,"sort":[{"num":"desc"}],"query":{"term":{"node":"honeypot-vps"}},"_source":["name"]}' "$$ARKIME__elasticsearch/arkime_files_v30/_search") || exit 0;
           newest_idx=$$(printf '%s' "$$resp" | grep -o 'log\.pcap\.[0-9]*' | head -1 | grep -o '[0-9]*$$');
           [ -n "$$newest_idx" ] || exit 0;
           [ $$((newest_raw - newest_idx)) -lt 60 ] && exit 0;
@@ -806,7 +837,7 @@ services:
       - -c
       - >
         until [ -f /markers/arkime-init.done ]; do sleep 3; done;
-        exec /opt/arkime/bin/docker.sh viewer --wait-for-db http://elasticsearch:9200
+        exec /opt/arkime/bin/docker.sh viewer --wait-for-db ${ARKIME_ES_URL:-http://elasticsearch:9200}
         --host honeypot-vps
     ports:
       - ${HP_BIND:-10.8.0.2}:19080:8005
@@ -818,7 +849,16 @@ services:
       - /opt/stacks/apiary/state/init-markers:/markers:ro
     environment:
       - TZ=Europe/Berlin
-      - ARKIME__elasticsearch=http://elasticsearch:9200
+      - ARKIME__elasticsearch=${ARKIME_ES_URL:-http://elasticsearch:9200}
+      # #3981: Arkime's own ES user (values only in the 0600 .env) and the
+      # APIARY CA. db.pl, docker.sh and capture/viewer all read
+      # ARKIME__elasticsearchBasicAuth themselves; curl (docker.sh's wait),
+      # Perl (db.pl) and Node take the CA from the variables below.
+      - ARKIME__elasticsearchBasicAuth=${ARKIME_VIEWER_ES_BASIC_AUTH:-}
+      - ARKIME__caTrustFile=/etc/apiary/es-ca/ca.crt
+      - CURL_CA_BUNDLE=/etc/apiary/es-ca/ca.crt
+      - PERL_LWP_SSL_CA_FILE=/etc/apiary/es-ca/ca.crt
+      - NODE_EXTRA_CA_CERTS=/etc/apiary/es-ca/ca.crt
       - ARKIME__pcapDir=/opt/arkime/raw
       - ARKIME__passwordSecret=${ARKIME_PASSWORD_SECRET:-change-me-in-env}
     networks:
@@ -839,6 +879,7 @@ services:
         # arkime-pcap volume arkime-capture writes to, so it's the correct
         # target for that alias.
         aliases: [honeypot-vps]
+      es-clients: {}
     # #3045 (#2825 class A repointed here on closure): measured, not
     # assumed. Same shape as arkime-capture above -- uid 0 over the same
     # world-readable arkime-raw and root-owned arkime-pcap trees, no
@@ -876,7 +917,11 @@ services:
     command: ["python3", "/app/extracted-file-importer.py"]
     environment:
       - TZ=Europe/Berlin
-      - ES_URL=http://elasticsearch:9200
+      - ES_URL=${EXTRACTED_FILES_ES_URL:-http://elasticsearch:9200}
+      # #3981: own ES user apiary-extracted-files (0600 .env) and the CA.
+      - ES_USERNAME=${EXTRACTED_FILES_ES_USERNAME:-}
+      - ES_PASSWORD=${EXTRACTED_FILES_ES_PASSWORD:-}
+      - ES_CA_CERT=${APIARY_ES_CA_CERT:-}
       # #1738: extraction runs on the decoy-side sensor, not the VPS, so the
       # importer pairs zeek-proxy's files.log with zeek-proxy's carved bytes.
       # Pointing it at the VPS log dir instead would pair records with files
@@ -894,8 +939,10 @@ services:
       - /opt/stacks/apiary/logs/zeek-proxy:/logs/zeek-proxy:ro
       - /opt/stacks/apiary/logs/zeek-proxy-extract:/logs/zeek-proxy-extract:ro
       - /opt/stacks/apiary/state/extracted-files:/state
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
     networks:
       - honeynet
+      - es-clients
     deploy:
       resources:
         limits: { cpus: "1.0", memory: 512M }
@@ -1000,6 +1047,13 @@ networks:
   # Internet. Explicit shared name, same as honeynet above.
   llm-data:
     name: honeypot-llm-data
+    driver: bridge
+    internal: true
+  # #3981: Elasticsearch consumers and elasticsearch-shim only, internal (no
+  # route out). Owned here like honeynet; other stacks reference it as
+  # external, so honeypot-elk deploys first.
+  es-clients:
+    name: apiary-es-clients
     driver: bridge
     internal: true
   # #3596: the D2 overlay (10.200.101.0/24) the swarm Elasticsearch is on;

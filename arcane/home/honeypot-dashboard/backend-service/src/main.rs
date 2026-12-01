@@ -84,8 +84,11 @@ async fn main() -> anyhow::Result<()> {
     // same posture as audit logging, enabled by compose's volume mount).
     let log_file = std::env::var("DASHBOARD_LOG_FILE").unwrap_or_default();
 
+    // #3981: this consumer's own Elasticsearch user and the CA (names only).
+    let es_access = es::EsAccess::from_env(&env, &read)?;
+    tracing::info!(es_access = %es_access.describe(), "elasticsearch access");
     let state = AppState {
-        es: Arc::new(es::Es::connect(&es_url)?),
+        es: Arc::new(es::Es::connect_with(&es_url, &es_access)?),
         trust: Arc::new(trust),
         audit: Arc::new(audit::AuditLogger::new(audit_path)),
         config_history: Arc::new(config_history::ConfigHistory::new(config_history_path)),

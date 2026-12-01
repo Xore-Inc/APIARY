@@ -27,8 +27,10 @@ with the caller.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -69,6 +71,38 @@ _RUNNING_IN_CONTAINER = os.path.exists("/.dockerenv")
 # no-op, which is why nothing here refuses based on status.
 
 
+def _existing(path: str) -> str:
+    path = (path or "").strip()
+    return path if path and os.path.isfile(path) else ""
+
+
+def _basic_auth_header() -> str:
+    """#3981: ES_USERNAME with ES_PASSWORD or ES_PASSWORD_FILE (in-container
+    callers, e.g. llm-worker). Empty when unset (an unsecured cluster)."""
+    user = os.environ.get("ES_USERNAME", "").strip()
+    password = os.environ.get("ES_PASSWORD", "").strip()
+    password_file = os.environ.get("ES_PASSWORD_FILE", "").strip()
+    if not password and password_file:
+        with open(password_file, encoding="utf-8") as fh:
+            password = fh.read().strip()
+    if not (user and password):
+        return ""
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+def _ssl_context(url: str) -> ssl.SSLContext | None:
+    if not url.startswith("https:"):
+        return None
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ca = _existing(os.environ.get("ES_CA_CERT", ""))
+    if ca:
+        ctx.load_verify_locations(cafile=ca)
+    else:
+        ctx.load_default_certs()
+    return ctx
+
+
 def _raw_request(es_host: str, method: str, path: str, data: bytes | None) -> tuple[int, bytes]:
     """Returns (http_status, body). Never raises on a non-2xx status -- the
     two call sites that care about a specific status (ensure_index's
@@ -88,8 +122,11 @@ def _raw_request(es_host: str, method: str, path: str, data: bytes | None) -> tu
         req = urllib.request.Request(url, data=data, method=method)
         if data is not None:
             req.add_header("Content-Type", "application/json")
+        auth = _basic_auth_header()
+        if auth:
+            req.add_header("Authorization", auth)
         try:
-            with urllib.request.urlopen(req, timeout=10) as response:
+            with urllib.request.urlopen(req, timeout=10, context=_ssl_context(url)) as response:
                 return response.status, response.read()
         except urllib.error.HTTPError as exc:
             return exc.code, exc.read()
@@ -99,7 +136,19 @@ def _raw_request(es_host: str, method: str, path: str, data: bytes | None) -> tu
     # with `-w` hangs waiting for a body a HEAD response never sends --
     # curl's actual HEAD flag (`-I`) doesn't have that problem, confirmed
     # live; every other verb goes through `-X` as normal.
-    cmd = ["docker", "run", "--rm", "--network", "honeynet", "curlimages/curl:8.23.0@sha256:11e64e28c5f58c8d93ee95fcf22ac055f48b0bc440e0ce7d8013bbb5ad6aa8ac", "-s"]
+    cmd = ["docker", "run", "--rm", "--network", os.environ.get("GPU_QUEUE_ES_NETWORK", "honeynet")]
+    # #3981: the host tool's own ES user as a root 0600 curl config (-K,
+    # bind-mounted, never in argv) and the CA for an https ES_HOST.
+    config = _existing(os.environ.get("GPU_QUEUE_ES_CURL_CONFIG", "/etc/apiary/es-clients/apiary-gpu-queue.curlrc"))
+    ca = _existing(os.environ.get("ES_CA_CERT", "/etc/apiary/es-ca.crt")) if url.startswith("https:") else ""
+    tail = []
+    if config:
+        cmd += ["--user", "0:0", "-v", f"{config}:/run/apiary-es.curlrc:ro"]
+        tail += ["-K", "/run/apiary-es.curlrc"]
+    if ca:
+        cmd += ["-v", f"{ca}:/run/apiary-es-ca.crt:ro"]
+        tail += ["--cacert", "/run/apiary-es-ca.crt"]
+    cmd += ["curlimages/curl:8.23.0@sha256:11e64e28c5f58c8d93ee95fcf22ac055f48b0bc440e0ce7d8013bbb5ad6aa8ac", "-s"] + tail
     if method == "HEAD":
         cmd += ["-I", "-o", "/dev/null", "-w", "%{http_code}"]
     else:
