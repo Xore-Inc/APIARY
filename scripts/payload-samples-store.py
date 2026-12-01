@@ -143,7 +143,8 @@ def main(argv=None):
             continue
         rec = on_disk.get(sha)
         if rec is None:
-            missing.append(sha)
+            missing.append({"sha256": sha, "truncated": bool(src.get("Truncated")),
+                            "sources": src.get("Sources") or []})
             continue
         if rec["size"] != int(src["Size"]):
             raise SystemExit(f"size mismatch for {sha}")
@@ -200,18 +201,30 @@ def main(argv=None):
         "stored_new": stored,
         "failed": len(failed),
         "missing_on_disk": len(missing),
+        # A truncated capture (cowrie's temp download of an aborted transfer)
+        # can be cleaned up by the sensor after the inventory saw it. That is
+        # expected and does not fail the run; a complete capture that is gone
+        # does. The hashes are in store-missing.json either way.
+        "missing_truncated": sum(1 for m in missing if m["truncated"]),
         "index_rows_total": len(rows),
         "truncated_rows_total": sum(1 for r in rows.values() if r.get("truncated") == "true"),
         "run_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     with open(os.path.join(args.evidence, "store-summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
-    if failed:
-        with open(os.path.join(args.evidence, "store-failures.json"), "w", encoding="utf-8") as f:
-            json.dump(failed, f, indent=2)
+    for name, items in (("store-failures.json", failed), ("store-missing.json", missing)):
+        path = os.path.join(args.evidence, name)
+        if items:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(items, f, indent=2)
+        elif os.path.exists(path):
+            os.remove(path)  # a stale list from an earlier run would mislead
     json.dump(summary, sys.stdout, indent=2)
     sys.stdout.write("\n")
-    return 1 if (failed or missing) else 0
+    for m in missing:
+        kind = "truncated capture, expected" if m["truncated"] else "MISSING"
+        print(f"missing on disk ({kind}): {m['sha256']} from {','.join(m['sources']) or '?'}", file=sys.stderr)
+    return 1 if (failed or any(not m["truncated"] for m in missing)) else 0
 
 
 def restore_test(dest, sha, passphrase_file, evidence):

@@ -83,9 +83,28 @@ def pe_is_dll(path):
     return bool(characteristics & 0x2000)
 
 
-def load_inventory(path):
+def _search_hits(path, what):
+    """hits.hits of an ES _search dump, refusing a truncated one.
+
+    The dumps are single pages (size 10000). Once an index outgrows that, the
+    page silently drops documents, so a reported total above the page size
+    (or ES's lower-bound "gte" total) is an error, not a partial run.
+    """
     with open(path, encoding="utf-8") as f:
-        hits = json.load(f)["hits"]["hits"]
+        body = json.load(f)["hits"]
+    hits = body["hits"]
+    total = body.get("total")
+    if isinstance(total, dict):
+        value, relation = int(total.get("value", 0)), total.get("relation", "eq")
+        if relation != "eq" or value > len(hits):
+            raise SystemExit(
+                f"{what} dump is truncated: {len(hits)} hits of {value}"
+                f"{'+' if relation != 'eq' else ''}; page through the index instead")
+    return hits
+
+
+def load_inventory(path):
+    hits = _search_hits(path, "inventory")
     items = {}
     for hit in hits:
         src = hit["_source"]
@@ -97,8 +116,7 @@ def load_inventory(path):
 def load_yara(path):
     if not path:
         return {}
-    with open(path, encoding="utf-8") as f:
-        hits = json.load(f)["hits"]["hits"]
+    hits = _search_hits(path, "yara")
     out = {}
     for hit in hits:
         src = hit["_source"]

@@ -97,6 +97,38 @@ class PayloadSamplesStoreTest(unittest.TestCase):
         leftovers = [p for p in self.dest.rglob("*") if p.is_file() and not p.name.endswith(".gpg") and p.name != "INDEX.csv"]
         self.assertEqual(leftovers, [])
 
+    def test_missing_truncated_capture_is_reported_not_fatal(self):
+        os.remove(self.store / self.hashes["t"])  # truncated ELF cleaned up by the sensor
+        rc, summary = self.run_store()
+        self.assertEqual(rc, 0)
+        self.assertEqual(summary["missing_on_disk"], 1)
+        self.assertEqual(summary["missing_truncated"], 1)
+        listed = json.loads((self.evidence / "store-missing.json").read_text())
+        self.assertEqual([m["sha256"] for m in listed], [self.hashes["t"]])
+        # The next clean run removes the stale list.
+        (self.store / self.hashes["t"]).write_bytes(self.payloads["t"])
+        rc, summary = self.run_store()
+        self.assertEqual((rc, summary["missing_on_disk"]), (0, 0))
+        self.assertFalse((self.evidence / "store-missing.json").exists())
+
+    def test_missing_complete_capture_fails_the_run(self):
+        os.remove(self.store / self.hashes["a"])
+        rc, summary = self.run_store()
+        self.assertEqual(rc, 1)
+        self.assertEqual((summary["missing_on_disk"], summary["missing_truncated"]), (1, 0))
+
+    def test_truncated_inventory_dump_is_refused(self):
+        inv = json.loads(self.inventory.read_text())
+        inv["hits"]["total"] = {"value": 10000, "relation": "gte"}
+        self.inventory.write_text(json.dumps(inv))
+        with self.assertRaises(SystemExit) as ctx:
+            self.run_store()
+        self.assertIn("truncated", str(ctx.exception))
+        inv["hits"]["total"] = {"value": 3, "relation": "eq"}
+        self.inventory.write_text(json.dumps(inv))
+        rc, _ = self.run_store()
+        self.assertEqual(rc, 0)
+
     def test_rerun_is_incremental(self):
         self.run_store()
         rc, summary = self.run_store()

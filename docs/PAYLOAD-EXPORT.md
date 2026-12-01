@@ -92,6 +92,12 @@ GPG symmetric file (AES-256), named by its SHA-256 and kept in the same sorted l
   `verified_utc`. It holds no attacker addresses, hostnames or internal paths.
 - Truncated captures are stored too, flagged `truncated=true`, because a backup should be complete.
 - Incremental: a sample already in the index with its file present is skipped.
+- An inventory sample that is no longer on disk is listed in `store-missing.json` and on stderr.
+  A truncated capture (for example cowrie's temp file of an aborted download, which the sensor can
+  clean up after the inventory saw it) is counted as `missing_truncated` and does not fail the run;
+  a complete capture that is gone does. The list is removed again after a run with nothing missing.
+- The inventory and YARA dumps are single `_search` pages (size 10000, `track_total_hits`). A dump
+  whose total is larger than the page is refused instead of silently storing a partial set.
 
 The store has its own passphrase, separate from the backup set (`/etc/apiary-backup.pass`). It lives
 in the password manager and in `/etc/apiary-payload-store-v2.pass` on the store host (root, 0600). The
