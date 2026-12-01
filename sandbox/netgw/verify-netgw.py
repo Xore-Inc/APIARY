@@ -389,7 +389,7 @@ def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
         rate_test(profile)
         time.sleep(1)
         log = Path(run_dir) / "netgw" / "dns" / "dnsmasq.log"
-        check("guarded-resolver-logged", log.exists() and "example.com" in log.read_text(errors="replace"), f"{log} holds the queries")
+        check("guarded-resolver-logged", log.exists() and re.search(r"query\[A\] example\.com from ", log.read_text(errors="replace")) is not None, f"{log} holds the queries")
     elif mode == "proxy":
         result("proxy-provider", "answers", "blocked", "no provider runtime is exercised by this gate")
 
