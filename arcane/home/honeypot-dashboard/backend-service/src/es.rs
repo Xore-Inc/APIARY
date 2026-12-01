@@ -4,13 +4,7 @@
 //! query, #1136), so both tiers agree on the data until the Go tier
 //! retires at cutover.
 
-use elasticsearch::{
-    cluster::ClusterHealthParts,
-    http::transport::{SingleNodeConnectionPool, TransportBuilder},
-    indices::IndicesGetSettingsParts,
-    params::{OpType, Refresh},
-    BulkOperation, BulkParts, Elasticsearch, SearchParts,
-};
+use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::Duration;
@@ -202,8 +196,18 @@ pub struct CursorPage {
     pub next: Option<String>,
 }
 
+/// The Elasticsearch REST API spoken as plain JSON over reqwest (#3941 B4).
+///
+/// This used to wrap the `elasticsearch` crate, whose only release that
+/// targets Elasticsearch 9 is an alpha. Every call this tier makes is a
+/// single REST endpoint with a JSON body, so the crate's typed builders
+/// added a second HTTP stack and nothing the request shapes below don't
+/// already say. Paths and query parameters are exactly the ones the crate
+/// sent for the same calls.
 pub struct Es {
-    client: Elasticsearch,
+    http: reqwest::Client,
+    base: reqwest::Url,
+    basic: Option<(String, String)>,
 }
 
 /// A document write that can lose an optimistic-concurrency race. Distinct
@@ -295,20 +299,90 @@ impl Es {
     /// #3981: the same client with this consumer's own Elasticsearch user
     /// and, for an `https` URL, the APIARY CA. Both optional, so an
     /// unsecured cluster (and every test) keeps using `connect`.
+    ///
+    /// With a CA configured, that CA is the only trust root: the cluster's
+    /// node certificate is issued by it and nothing else, so the public
+    /// roots would only widen what this client accepts.
     pub fn connect_with(url: &str, access: &EsAccess) -> anyhow::Result<Self> {
-        let conn_pool = SingleNodeConnectionPool::new(url.parse()?);
-        let mut builder = TransportBuilder::new(conn_pool).timeout(Duration::from_secs(30));
-        if let Some((user, password)) = &access.basic {
-            builder = builder.auth(elasticsearch::auth::Credentials::Basic(user.clone(), password.clone()));
+        let base = reqwest::Url::parse(url)?;
+        if base.cannot_be_a_base() || !matches!(base.scheme(), "http" | "https") {
+            anyhow::bail!("ELASTICSEARCH_URL must be an http(s) URL");
         }
+        let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(30));
         if let Some(pem) = &access.ca_pem {
-            let cert = elasticsearch::cert::Certificate::from_pem(pem)
+            // from_pem_bundle, not from_pem: with rustls, from_pem defers
+            // parsing, so a file that is not a certificate at all would
+            // only surface as a TLS failure on the first query instead of
+            // refusing to start (which is what the old crate did).
+            let certs = reqwest::Certificate::from_pem_bundle(pem)
                 .map_err(|e| anyhow::anyhow!("ELASTICSEARCH_CA_CERT is not a PEM certificate: {e}"))?;
-            builder = builder.cert_validation(elasticsearch::cert::CertificateValidation::Full(cert));
+            if certs.is_empty() {
+                anyhow::bail!("ELASTICSEARCH_CA_CERT holds no PEM certificate");
+            }
+            builder = builder.tls_certs_only(certs);
         }
         Ok(Self {
-            client: Elasticsearch::new(builder.build()?),
+            http: builder.build()?,
+            base,
+            basic: access.basic.clone(),
         })
+    }
+
+    /// `base` + one path segment per part, each percent-encoded as a
+    /// segment (so a document id can never add a path level), + the query.
+    /// A multi-index part is the comma-joined list, as the REST API takes it.
+    fn endpoint(&self, parts: &[&str], query: &[(&str, &str)]) -> reqwest::Url {
+        let mut url = self.base.clone();
+        if let Ok(mut segments) = url.path_segments_mut() {
+            segments.pop_if_empty();
+            for part in parts {
+                segments.push(part);
+            }
+        }
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+        url
+    }
+
+    fn request(&self, method: Method, parts: &[&str], query: &[(&str, &str)]) -> reqwest::RequestBuilder {
+        let request = self.http.request(method, self.endpoint(parts, query));
+        match &self.basic {
+            Some((user, password)) => request.basic_auth(user, Some(password)),
+            None => request,
+        }
+    }
+
+    /// Send with an optional JSON body. Transport failures are the `Err`;
+    /// any HTTP status is a response the caller inspects.
+    async fn send(
+        &self,
+        method: Method,
+        parts: &[&str],
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+    ) -> reqwest::Result<reqwest::Response> {
+        let request = self.request(method, parts, query);
+        match body {
+            Some(body) => request.json(body).send().await,
+            None => request.send().await,
+        }
+    }
+
+    /// `_bulk` with an NDJSON body built by [`ndjson_line`]: one action line
+    /// and one source line per operation.
+    async fn send_bulk(&self, body: String) -> reqwest::Result<reqwest::Response> {
+        self.request(Method::POST, &["_bulk"], &[])
+            .header(reqwest::header::CONTENT_TYPE, "application/x-ndjson")
+            .body(body)
+            .send()
+            .await
+    }
+
+    /// `HEAD /<indices>`: false only on 404, as the crate's `exists` was read.
+    async fn indices_exist(&self, indices: &[&str]) -> reqwest::Result<bool> {
+        let response = self.send(Method::HEAD, &[&indices.join(",")], &[], None).await?;
+        Ok(response.status() != StatusCode::NOT_FOUND)
     }
 
     /// Cluster color (green/yellow/red), "unreachable" on transport error.
@@ -325,13 +399,8 @@ impl Es {
     /// why it could not be asked. The fallible half of `cluster_status`,
     /// for callers that have to say which of the two happened (#3317).
     pub async fn cluster_health_status(&self) -> anyhow::Result<String> {
-        let response = self
-            .client
-            .cluster()
-            .health(ClusterHealthParts::None)
-            .send()
-            .await?;
-        let status = response.status_code();
+        let response = self.send(Method::GET, &["_cluster", "health"], &[], None).await?;
+        let status = response.status();
         let json = response.json::<Value>().await?;
         if !status.is_success() {
             anyhow::bail!("elasticsearch cluster health {}: {}", status, json);
@@ -365,22 +434,25 @@ impl Es {
             return Ok(Vec::new());
         }
         let response = self
-            .client
-            .indices()
-            .get_settings(IndicesGetSettingsParts::IndexName(indexes, &["index.blocks.write"]))
-            // flat_settings is what puts the block at the literal
-            // "index.blocks.write" key; without it the response nests it as
-            // settings.index.blocks.write and the lookup below silently
-            // matches nothing, i.e. always ready.
-            .flat_settings(true)
-            // A family that matches nothing (a worker loop this deployment
-            // never enabled writes into an index that was never created) is
-            // normal, not an error.
-            .allow_no_indices(true)
-            .ignore_unavailable(true)
-            .send()
+            .send(
+                Method::GET,
+                &[&indexes.join(","), "_settings", "index.blocks.write"],
+                &[
+                    // flat_settings is what puts the block at the literal
+                    // "index.blocks.write" key; without it the response nests it as
+                    // settings.index.blocks.write and the lookup below silently
+                    // matches nothing, i.e. always ready.
+                    ("flat_settings", "true"),
+                    // A family that matches nothing (a worker loop this deployment
+                    // never enabled writes into an index that was never created) is
+                    // normal, not an error.
+                    ("allow_no_indices", "true"),
+                    ("ignore_unavailable", "true"),
+                ],
+                None,
+            )
             .await?;
-        let status = response.status_code();
+        let status = response.status();
         let json = response.json::<Value>().await?;
         if !status.is_success() {
             anyhow::bail!("elasticsearch get_settings {}: {}", status, json);
@@ -405,12 +477,7 @@ impl Es {
 
     /// Cluster-wide index stats summary: (index_count, doc_count, bytes).
     pub async fn storage_summary(&self) -> anyhow::Result<(u64, u64, u64)> {
-        let response = self
-            .client
-            .indices()
-            .stats(elasticsearch::indices::IndicesStatsParts::None)
-            .send()
-            .await?;
+        let response = self.send(Method::GET, &["_stats"], &[], None).await?;
         let json = response.json::<Value>().await?;
         let indices = json["indices"]
             .as_object()
@@ -427,13 +494,9 @@ impl Es {
     /// equivalent of the Go tier's optimistic seq_no/primary_term loop.
     pub async fn update_doc(&self, index: &str, id: &str, doc: Value) -> anyhow::Result<()> {
         let response = self
-            .client
-            .update(elasticsearch::UpdateParts::IndexId(index, id))
-            .retry_on_conflict(3)
-            .body(serde_json::json!({"doc": doc}))
-            .send()
+            .send(Method::POST, &[index, "_update", id], &[("retry_on_conflict", "3")], Some(&json!({"doc": doc})))
             .await?;
-        let status = response.status_code();
+        let status = response.status();
         if !status.is_success() {
             let body = response.json::<Value>().await.unwrap_or_default();
             anyhow::bail!("elasticsearch update {}: {}", status, body);
@@ -461,15 +524,11 @@ impl Es {
         index: &str,
         id: &str,
     ) -> anyhow::Result<Option<(Value, i64, i64)>> {
-        let response = self
-            .client
-            .get(elasticsearch::GetParts::IndexId(index, id))
-            .send()
-            .await?;
-        if response.status_code().as_u16() == 404 {
+        let response = self.send(Method::GET, &[index, "_doc", id], &[], None).await?;
+        if response.status().as_u16() == 404 {
             return Ok(None);
         }
-        let status = response.status_code();
+        let status = response.status();
         let json = response.json::<Value>().await?;
         if !status.is_success() {
             anyhow::bail!("elasticsearch get {}: {}", status, json);
@@ -497,15 +556,10 @@ impl Es {
         doc: Value,
     ) -> Result<(), WriteError> {
         let response = self
-            .client
-            .index(elasticsearch::IndexParts::IndexId(index, id))
-            .op_type(OpType::Create)
-            .refresh(Refresh::WaitFor)
-            .body(doc)
-            .send()
+            .send(Method::POST, &[index, "_doc", id], &[("op_type", "create"), ("refresh", "wait_for")], Some(&doc))
             .await
             .map_err(|error| WriteError::Other(error.into()))?;
-        let status = response.status_code();
+        let status = response.status();
         if status.as_u16() == 409 {
             return Err(WriteError::Conflict);
         }
@@ -535,16 +589,17 @@ impl Es {
         seq_no: i64,
         primary_term: i64,
     ) -> Result<(), WriteError> {
+        let (seq_no, primary_term) = (seq_no.to_string(), primary_term.to_string());
         let response = self
-            .client
-            .index(elasticsearch::IndexParts::IndexId(index, id))
-            .if_seq_no(seq_no)
-            .if_primary_term(primary_term)
-            .body(doc)
-            .send()
+            .send(
+                Method::POST,
+                &[index, "_doc", id],
+                &[("if_seq_no", &seq_no), ("if_primary_term", &primary_term)],
+                Some(&doc),
+            )
             .await
             .map_err(|error| WriteError::Other(error.into()))?;
-        let status = response.status_code();
+        let status = response.status();
         if status.as_u16() == 409 {
             return Err(WriteError::Conflict);
         }
@@ -561,13 +616,8 @@ impl Es {
 
     /// Index (upsert) one document by id.
     pub async fn index_doc(&self, index: &str, id: &str, doc: Value) -> anyhow::Result<()> {
-        let response = self
-            .client
-            .index(elasticsearch::IndexParts::IndexId(index, id))
-            .body(doc)
-            .send()
-            .await?;
-        let status = response.status_code();
+        let response = self.send(Method::POST, &[index, "_doc", id], &[], Some(&doc)).await?;
+        let status = response.status();
         if !status.is_success() {
             let body = response.json::<Value>().await.unwrap_or_default();
             anyhow::bail!("elasticsearch index {}: {}", status, body);
@@ -579,12 +629,8 @@ impl Es {
     /// (404) — the same idempotent-delete posture Go's docDelete callers
     /// (pruneGenerated's best-effort retention sweep) rely on.
     pub async fn delete_doc(&self, index: &str, id: &str) -> anyhow::Result<()> {
-        let response = self
-            .client
-            .delete(elasticsearch::DeleteParts::IndexId(index, id))
-            .send()
-            .await?;
-        let status = response.status_code();
+        let response = self.send(Method::DELETE, &[index, "_doc", id], &[], None).await?;
+        let status = response.status();
         if !status.is_success() && status.as_u16() != 404 {
             let body = response.json::<Value>().await.unwrap_or_default();
             anyhow::bail!("elasticsearch delete {}: {}", status, body);
@@ -646,13 +692,9 @@ impl Es {
     pub async fn delete_by_query_except(&self, index: &str, keep: &[String]) -> anyhow::Result<()> {
         let body = Self::except_query(keep);
         let response = self
-            .client
-            .delete_by_query(elasticsearch::DeleteByQueryParts::Index(&[index]))
-            .conflicts(elasticsearch::params::Conflicts::Proceed)
-            .body(body)
-            .send()
+            .send(Method::POST, &[index, "_delete_by_query"], &[("conflicts", "proceed")], Some(&body))
             .await?;
-        let status = response.status_code();
+        let status = response.status();
         if !status.is_success() && status.as_u16() != 404 {
             let body = response.json::<Value>().await.unwrap_or_default();
             anyhow::bail!("elasticsearch delete_by_query {}: {}", status, body);
@@ -667,13 +709,9 @@ impl Es {
     /// as above (a version conflict mid-sweep isn't worth aborting over).
     pub async fn delete_by_query(&self, index: &str, query: Value) -> anyhow::Result<u64> {
         let response = self
-            .client
-            .delete_by_query(elasticsearch::DeleteByQueryParts::Index(&[index]))
-            .conflicts(elasticsearch::params::Conflicts::Proceed)
-            .body(serde_json::json!({"query": query}))
-            .send()
+            .send(Method::POST, &[index, "_delete_by_query"], &[("conflicts", "proceed")], Some(&json!({"query": query})))
             .await?;
-        let status = response.status_code();
+        let status = response.status();
         let body = response.json::<Value>().await.unwrap_or_default();
         if !status.is_success() {
             anyhow::bail!("elasticsearch delete_by_query {}: {}", status, body);
@@ -699,13 +737,9 @@ impl Es {
             "script": {"source": script_source, "lang": "painless", "params": script_params},
         });
         let response = self
-            .client
-            .update_by_query(elasticsearch::UpdateByQueryParts::Index(indices))
-            .conflicts(elasticsearch::params::Conflicts::Proceed)
-            .body(body)
-            .send()
+            .send(Method::POST, &[&indices.join(","), "_update_by_query"], &[("conflicts", "proceed")], Some(&body))
             .await?;
-        let status = response.status_code();
+        let status = response.status();
         let body = response.json::<Value>().await.unwrap_or_default();
         if !status.is_success() {
             anyhow::bail!("elasticsearch update_by_query {}: {}", status, body);
@@ -743,15 +777,16 @@ impl Es {
         absolute_time(&mut body, chrono::Utc::now());
         let aggregation_only = body.get("size").and_then(Value::as_u64) == Some(0);
         let aggregations = aggregation_names(&body);
+        let request_cache = if aggregation_only { "true" } else { "false" };
         let response = self
-            .client
-            .search(SearchParts::Index(indices))
-            .ignore_unavailable(true)
-            .request_cache(aggregation_only)
-            .body(body)
-            .send()
+            .send(
+                Method::POST,
+                &[&indices.join(","), "_search"],
+                &[("ignore_unavailable", "true"), ("request_cache", request_cache)],
+                Some(&body),
+            )
             .await?;
-        let status = response.status_code();
+        let status = response.status();
         let json = response.json::<Value>().await?;
         if !status.is_success() {
             anyhow::bail!("elasticsearch {}: {}", status, json);
@@ -780,15 +815,16 @@ impl Es {
             None => {
                 // A store whose index does not exist yet has no documents; the
                 // open would answer 404, so the walk is empty instead.
-                let exists = self.client.indices().exists(elasticsearch::indices::IndicesExistsParts::Index(indices)).send().await?;
-                if exists.status_code().as_u16() == 404 {
+                if !self.indices_exist(indices).await? {
                     return Ok(CursorPage { hits: Vec::new(), total: 0, next: None });
                 }
                 let open = self
-                    .client
-                    .open_point_in_time(elasticsearch::OpenPointInTimeParts::Index(indices))
-                    .keep_alive(crate::store_window::CURSOR_KEEP_ALIVE)
-                    .send()
+                    .send(
+                        Method::POST,
+                        &[&indices.join(","), "_pit"],
+                        &[("keep_alive", crate::store_window::CURSOR_KEEP_ALIVE)],
+                        None,
+                    )
                     .await?;
                 let open_json = open.json::<Value>().await?;
                 let id = open_json["id"].as_str().ok_or_else(|| anyhow::anyhow!("open_point_in_time: no id in response: {open_json}"))?;
@@ -803,8 +839,8 @@ impl Es {
         if let Some(object) = body.as_object_mut() {
             object.remove("from");
         }
-        let response = self.client.search(SearchParts::None).body(body).send().await?;
-        let status = response.status_code();
+        let response = self.send(Method::POST, &["_search"], &[], Some(&body)).await?;
+        let status = response.status();
         let json = response.json::<Value>().await?;
         if !status.is_success() {
             if json.to_string().contains("search_context_missing") {
@@ -825,7 +861,7 @@ impl Es {
         };
         if next.is_none() {
             // The walk has ended: release the snapshot now rather than at its keep-alive.
-            let _ = self.client.close_point_in_time().body(json!({"id": pit})).send().await;
+            let _ = self.send(Method::DELETE, &["_pit"], &[], Some(&json!({"id": pit}))).await;
         }
         Ok(CursorPage { hits, total, next })
     }
@@ -852,16 +888,17 @@ impl Es {
             return Ok(HashSet::new());
         }
         let all_ids: HashSet<String> = operations.iter().map(|(_, id, _)| id.to_string()).collect();
-        let ops: Vec<BulkOperation<&Value>> = operations
-            .into_iter()
-            .map(|(index, id, doc)| BulkOperation::index(doc).index(index).id(id).into())
-            .collect();
-        let response = self.client.bulk(BulkParts::None).body(ops).send().await;
+        let mut body = String::new();
+        for (index, id, doc) in operations {
+            ndjson_line(&mut body, &json!({"index": {"_index": index, "_id": id}}));
+            ndjson_line(&mut body, doc);
+        }
+        let response = self.send_bulk(body).await;
         let response = match response {
             Ok(r) => r,
             Err(_) => return Ok(all_ids), // transport failure: every op unconfirmed, retry next pass
         };
-        let status = response.status_code();
+        let status = response.status();
         let json = response.json::<Value>().await?;
         if !status.is_success() {
             // A bulk-level rejection (e.g. auth, malformed request) fails
@@ -870,7 +907,7 @@ impl Es {
         }
         let mut failed = HashSet::new();
         for item in json["items"].as_array().into_iter().flatten() {
-            // Every op here is "index" (see BulkOperation::index above), so
+            // Every op here is "index" (see the action lines above), so
             // the per-item result always nests under "index".
             let result = &item["index"];
             let ok = result["status"].as_u64().map(|s| (200..300).contains(&s)).unwrap_or(false);
@@ -899,20 +936,16 @@ impl Es {
             return Ok(Vec::new());
         }
         let all: Vec<(String, String)> = operations.iter().map(|(i, d, _)| (i.clone(), d.clone())).collect();
-        let ops: Vec<BulkOperation<Value>> = operations
-            .into_iter()
-            .map(|(index, id, doc)| {
-                BulkOperation::update(id, serde_json::json!({"doc": doc}))
-                    .index(index)
-                    .retry_on_conflict(3)
-                    .into()
-            })
-            .collect();
-        let response = match self.client.bulk(BulkParts::None).body(ops).send().await {
+        let mut body = String::new();
+        for (index, id, doc) in operations {
+            ndjson_line(&mut body, &json!({"update": {"_index": index, "_id": id, "retry_on_conflict": 3}}));
+            ndjson_line(&mut body, &json!({"doc": doc}));
+        }
+        let response = match self.send_bulk(body).await {
             Ok(response) => response,
             Err(_) => return Ok(all),
         };
-        let status = response.status_code();
+        let status = response.status();
         let json = response.json::<Value>().await?;
         if !status.is_success() {
             return Ok(all);
@@ -989,17 +1022,11 @@ impl Es {
         // than an error is what lets a caller like attacker_identity.rs's
         // load_existing_entities bootstrap past its first cycle instead of
         // looping forever on a load failure.
-        let exists = self.client.indices().exists(elasticsearch::indices::IndicesExistsParts::Index(&[index_pattern])).send().await?;
-        if exists.status_code().as_u16() == 404 {
+        if !self.indices_exist(&[index_pattern]).await? {
             return Ok(0);
         }
 
-        let open = self
-            .client
-            .open_point_in_time(elasticsearch::OpenPointInTimeParts::Index(&[index_pattern]))
-            .keep_alive("2m")
-            .send()
-            .await?;
+        let open = self.send(Method::POST, &[index_pattern, "_pit"], &[("keep_alive", "2m")], None).await?;
         let open_json = open.json::<Value>().await?;
         let pit_id = open_json["id"]
             .as_str()
@@ -1013,8 +1040,8 @@ impl Es {
                 let mut body = body_fn(search_after.as_ref());
                 body["size"] = Value::from(page_size);
                 body["pit"] = serde_json::json!({"id": pit_id, "keep_alive": "2m"});
-                let response = self.client.search(SearchParts::None).body(body).send().await?;
-                let status = response.status_code();
+                let response = self.send(Method::POST, &["_search"], &[], Some(&body)).await?;
+                let status = response.status();
                 let mut json = response.json::<Value>().await?;
                 if !status.is_success() {
                     anyhow::bail!("elasticsearch pit search {status}: {json}");
@@ -1045,12 +1072,7 @@ impl Es {
         // Best-effort close regardless of the loop's outcome above — a PIT
         // left open only holds a small amount of cluster state until its
         // own keep_alive lapses, not worth masking the real error above.
-        let _ = self
-            .client
-            .close_point_in_time()
-            .body(serde_json::json!({"id": pit_id}))
-            .send()
-            .await;
+        let _ = self.send(Method::DELETE, &["_pit"], &[], Some(&json!({"id": pit_id}))).await;
         result?;
         Ok(delivered)
     }
@@ -1058,6 +1080,13 @@ impl Es {
 
 /// The names of a search body's aggregations, for log lines that have to say
 /// which search was partial.
+/// One line of a `_bulk` body. Compact JSON never contains a raw newline
+/// (string newlines are escaped), so each value is exactly one line.
+fn ndjson_line(body: &mut String, value: &Value) {
+    body.push_str(&value.to_string());
+    body.push('\n');
+}
+
 fn aggregation_names(body: &Value) -> String {
     match body.get("aggs").or_else(|| body.get("aggregations")).and_then(Value::as_object) {
         Some(aggs) => aggs.keys().cloned().collect::<Vec<_>>().join(","),
@@ -1556,5 +1585,212 @@ mod tests {
         let pin = |s| { let mut b = serde_json::json!({"range": {"t": {"gte": "now-7d"}}}); absolute_time(&mut b, at(s)); b };
         assert_eq!(pin("2026-11-21T19:43:01Z"), pin("2026-11-21T19:43:59Z"));
         assert_ne!(pin("2026-11-21T19:43:59Z"), pin("2026-11-21T19:44:00Z"));
+    }
+
+    /// What reached the wire for one request: method, path with query,
+    /// the Authorization and Content-Type headers, and the raw body.
+    #[derive(Clone, Debug)]
+    struct Seen {
+        method: String,
+        target: String,
+        authorization: Option<String>,
+        content_type: Option<String>,
+        body: String,
+    }
+
+    /// Loopback Elasticsearch stand-in that records every request and
+    /// answers each one with `answer(method, path)`.
+    async fn recording_stub(
+        answer: fn(&str, &str) -> (u16, Value),
+    ) -> (String, Arc<Mutex<Vec<Seen>>>) {
+        use axum::http::{HeaderMap, Method as AxumMethod, Uri};
+        let seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let app = axum::Router::new().fallback(move |method: AxumMethod, uri: Uri, headers: HeaderMap, body: String| {
+            let log = log.clone();
+            async move {
+                let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+                log.lock().unwrap().push(Seen {
+                    method: method.to_string(),
+                    target: uri.path_and_query().map(|pq| pq.to_string()).unwrap_or_default(),
+                    authorization: header("authorization"),
+                    content_type: header("content-type"),
+                    body,
+                });
+                let (status, json) = answer(method.as_str(), uri.path());
+                (
+                    axum::http::StatusCode::from_u16(status).unwrap(),
+                    [("content-type", "application/json")],
+                    json.to_string(),
+                )
+            }
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind stub");
+        let url = format!("http://{}", listener.local_addr().expect("stub addr"));
+        tokio::spawn(async move { axum::serve(listener, app).await.expect("stub serves") });
+        (url, seen)
+    }
+
+    fn ok_answer(_: &str, _: &str) -> (u16, Value) {
+        (200, serde_json::json!({"items": [], "hits": {"hits": []}, "_source": {"a": 1}, "_seq_no": 3, "_primary_term": 2}))
+    }
+
+    /// #3941 B4: the crate is gone, so the request shapes it used to own
+    /// are pinned here: basic auth on every call, and a document id that
+    /// is one path segment however it is spelled.
+    #[tokio::test]
+    async fn requests_carry_the_consumer_credential_and_encode_ids_as_one_segment() {
+        let (url, seen) = recording_stub(ok_answer).await;
+        let access = EsAccess { basic: Some(("apiary-backend".into(), "s3cret".into())), ca_pem: None };
+        let es = Es::connect_with(&url, &access).expect("client");
+        let doc = es.get_doc_meta("dashboard-users-v1", "a/b c?d").await.expect("get").expect("found");
+        assert_eq!(doc, (serde_json::json!({"a": 1}), 3, 2));
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0].method, "GET");
+        assert_eq!(seen[0].target, "/dashboard-users-v1/_doc/a%2Fb%20c%3Fd");
+        use base64::Engine;
+        let expected = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode("apiary-backend:s3cret"));
+        assert_eq!(seen[0].authorization.as_deref(), Some(expected.as_str()));
+    }
+
+    #[tokio::test]
+    async fn anonymous_access_sends_no_authorization_header() {
+        let (url, seen) = recording_stub(ok_answer).await;
+        let es = Es::connect(&url).expect("client");
+        es.index_doc("idx", "1", serde_json::json!({"x": 1})).await.expect("index");
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0].authorization, None);
+        assert_eq!(seen[0].method, "POST");
+        assert_eq!(seen[0].target, "/idx/_doc/1");
+        assert_eq!(seen[0].content_type.as_deref(), Some("application/json"));
+        assert_eq!(serde_json::from_str::<Value>(&seen[0].body).unwrap(), serde_json::json!({"x": 1}));
+    }
+
+    #[tokio::test]
+    async fn search_names_every_index_in_one_segment_with_the_crates_query() {
+        let (url, seen) = recording_stub(ok_answer).await;
+        let es = Es::connect(&format!("{url}/")).expect("client");
+        es.search_index(&["honeypot-v2-*", "-.ds-x*"], serde_json::json!({"size": 0})).await.expect("search");
+        es.search_index(&["a"], serde_json::json!({"size": 5})).await.expect("search");
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0].target, "/honeypot-v2-*,-.ds-x*/_search?ignore_unavailable=true&request_cache=true");
+        assert_eq!(seen[1].target, "/a/_search?ignore_unavailable=true&request_cache=false");
+    }
+
+    #[tokio::test]
+    async fn a_base_url_with_a_path_prefix_keeps_it() {
+        let (url, seen) = recording_stub(ok_answer).await;
+        let es = Es::connect(&format!("{url}/proxy/es")).expect("client");
+        es.delete_doc("idx", "9").await.expect("delete");
+        assert_eq!(seen.lock().unwrap()[0].target, "/proxy/es/idx/_doc/9");
+    }
+
+    #[tokio::test]
+    async fn bulk_bodies_are_ndjson_action_and_source_pairs() {
+        let (url, seen) = recording_stub(ok_answer).await;
+        let es = Es::connect(&url).expect("client");
+        let doc = serde_json::json!({"msg": "line one\nline two"});
+        let failed = es.bulk_index(vec![("i1", "a", &doc), ("i2", "b", &doc)]).await.expect("bulk");
+        assert!(failed.is_empty());
+        es.bulk_update(vec![("i3".into(), "c".into(), serde_json::json!({"k": 1}))]).await.expect("bulk");
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0].target, "/_bulk");
+        assert_eq!(seen[0].content_type.as_deref(), Some("application/x-ndjson"));
+        assert!(seen[0].body.ends_with('\n'), "the API needs a trailing newline");
+        let lines: Vec<Value> = seen[0].body.lines().map(|l| serde_json::from_str(l).expect("one JSON value per line")).collect();
+        assert_eq!(lines.len(), 4, "an embedded newline stays escaped: {:?}", seen[0].body);
+        assert_eq!(lines[0], serde_json::json!({"index": {"_index": "i1", "_id": "a"}}));
+        assert_eq!(lines[1], doc);
+        assert_eq!(lines[2], serde_json::json!({"index": {"_index": "i2", "_id": "b"}}));
+        let update: Vec<Value> = seen[1].body.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(update[0], serde_json::json!({"update": {"_index": "i3", "_id": "c", "retry_on_conflict": 3}}));
+        assert_eq!(update[1], serde_json::json!({"doc": {"k": 1}}));
+    }
+
+    #[tokio::test]
+    async fn bulk_reports_the_items_the_cluster_did_not_confirm() {
+        fn answer(_: &str, _: &str) -> (u16, Value) {
+            (200, serde_json::json!({"errors": true, "items": [
+                {"index": {"_index": "i", "_id": "ok", "status": 201}},
+                {"index": {"_index": "i", "_id": "bad", "status": 429}},
+            ]}))
+        }
+        let (url, _) = recording_stub(answer).await;
+        let es = Es::connect(&url).expect("client");
+        let doc = serde_json::json!({});
+        let failed = es.bulk_index(vec![("i", "ok", &doc), ("i", "bad", &doc)]).await.expect("bulk");
+        assert_eq!(failed, HashSet::from(["bad".to_string()]));
+        // A transport failure leaves every operation unconfirmed.
+        let gone = Es::connect("http://127.0.0.1:9").expect("client");
+        let failed = gone.bulk_index(vec![("i", "x", &doc)]).await.expect("bulk");
+        assert_eq!(failed, HashSet::from(["x".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn create_and_compare_and_swap_send_their_conditions_and_map_409() {
+        fn answer(_: &str, path: &str) -> (u16, Value) {
+            if path.ends_with("/taken") { (409, serde_json::json!({"error": "version_conflict"})) } else { (201, serde_json::json!({})) }
+        }
+        let (url, seen) = recording_stub(answer).await;
+        let es = Es::connect(&url).expect("client");
+        es.index_doc_create("runs", "new", serde_json::json!({})).await.expect("created");
+        assert!(matches!(es.index_doc_create("runs", "taken", serde_json::json!({})).await, Err(WriteError::Conflict)));
+        es.index_doc_cas("runs", "new", serde_json::json!({}), 7, 2).await.expect("cas");
+        assert!(matches!(es.index_doc_cas("runs", "taken", serde_json::json!({}), 7, 2).await, Err(WriteError::Conflict)));
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0].target, "/runs/_doc/new?op_type=create&refresh=wait_for");
+        assert_eq!(seen[2].target, "/runs/_doc/new?if_seq_no=7&if_primary_term=2");
+    }
+
+    #[tokio::test]
+    async fn readiness_calls_use_the_crates_paths() {
+        fn answer(_: &str, path: &str) -> (u16, Value) {
+            if path == "/_cluster/health" {
+                (200, serde_json::json!({"status": "yellow"}))
+            } else {
+                (200, serde_json::json!({"a-1": {"settings": {"index.blocks.write": "true"}}, "b-1": {"settings": {}}}))
+            }
+        }
+        let (url, seen) = recording_stub(answer).await;
+        let es = Es::connect(&url).expect("client");
+        assert_eq!(es.cluster_health_status().await.expect("health"), "yellow");
+        assert_eq!(es.write_blocked(&["a-*", "b-*"]).await.expect("settings"), vec!["a-1".to_string()]);
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen[0].target, "/_cluster/health");
+        assert_eq!(
+            seen[1].target,
+            "/a-*,b-*/_settings/index.blocks.write?flat_settings=true&allow_no_indices=true&ignore_unavailable=true"
+        );
+        assert_eq!(Es::connect("http://127.0.0.1:9").expect("client").cluster_status().await, "unreachable");
+    }
+
+    #[test]
+    fn connect_refuses_what_it_cannot_speak_to() {
+        assert!(Es::connect("elasticsearch:9200").is_err(), "no scheme");
+        assert!(Es::connect("ftp://elasticsearch").is_err());
+        assert!(Es::connect("mailto:ops@example.invalid").is_err());
+        let bad_ca = EsAccess { basic: None, ca_pem: Some(b"not a certificate".to_vec()) };
+        assert!(Es::connect_with("https://elasticsearch:9243", &bad_ca).is_err());
+        // A throwaway self-signed certificate (no key kept anywhere) stands
+        // in for /etc/apiary/es-ca/ca.crt.
+        let ca = EsAccess { basic: None, ca_pem: Some(TEST_CA_PEM.as_bytes().to_vec()) };
+        assert!(Es::connect_with("https://elasticsearch:9243", &ca).is_ok());
+    }
+
+    const TEST_CA_PEM: &str = "-----BEGIN CERTIFICATE-----\n\
+MIIBnjCCAUOgAwIBAgIUb6h5LDNaYLZZReH0VdTECPu2F8gwCgYIKoZIzj0EAwIw\n\
+IzEhMB8GA1UEAwwYYXBpYXJ5LWVzLWNsaWVudC10ZXN0LWNhMCAXDTI2MTIwMTE5\n\
+MTAzOFoYDzIxMjYxMTA3MTkxMDM4WjAjMSEwHwYDVQQDDBhhcGlhcnktZXMtY2xp\n\
+ZW50LXRlc3QtY2EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATn3tQVlpFPehyc\n\
+H1j5iOciUt+ulp0xsSjyRvXuS6OxhsqCLpIppEhHREA5X8+wA7o0wxNtvOjY+s2o\n\
+FdyMg1ZPo1MwUTAdBgNVHQ4EFgQUH+a7U3AO44Ssm5laHqzLMwjgURswHwYDVR0j\n\
+BBgwFoAUH+a7U3AO44Ssm5laHqzLMwjgURswDwYDVR0TAQH/BAUwAwEB/zAKBggq\n\
+hkjOPQQDAgNJADBGAiEA3J9zzSBf2+HpN4BhH3FbRIAYYLFgwh/+BvwjKBC1ohwC\n\
+IQCPws04xc1KL8RkEZ9ln/VWFo7huxND8MeFLN9R5prkzw==\n\
+-----END CERTIFICATE-----\n";
+
+    #[test]
+    fn the_test_ca_is_one_certificate() {
+        assert_eq!(reqwest::Certificate::from_pem_bundle(TEST_CA_PEM.as_bytes()).expect("pem").len(), 1);
     }
 }
