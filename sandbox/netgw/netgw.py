@@ -179,7 +179,7 @@ PROFILES = {
     ),
     "ghosts": Profile(
         name="ghosts", bridge="virbr-ghosts", subnet="10.20.30.0/24", gw_ip="10.20.30.2", guest_ip="10.20.30.50",
-        docker_net="sbx-net-ghosts", net_managed=True, ipam_gateway="10.20.30.254",
+        docker_net="honeypot-ghosts-dhcp_ghosts-sandbox", net_managed=False, ipam_gateway="10.20.30.254",
         gate=(str(LIBEXEC / "bridge-isolation.sh"), "verify", "ghosts"), gw_container="sbx-gw-ghosts",
     ),
 }

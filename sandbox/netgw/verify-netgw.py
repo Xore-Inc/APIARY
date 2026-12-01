@@ -31,7 +31,7 @@ connection to a private address "succeeds" against the gateway itself. There the
 evidence is the capture: no packet of the sandbox subnet may appear on any
 interface but the bridge, the probe's veth and the gateway.
 
-Usage: sudo verify-netgw.py <linux|cape> <mode> --evidence DIR [--guest]
+Usage: sudo verify-netgw.py <linux|cape|ghosts> <mode> --evidence DIR [--guest]
                             [--tor-country de] [--cap-test] [--kill-test]
 Stdlib only.
 """
@@ -74,6 +74,7 @@ report_lines: list = []
 SPECS = {
     "linux": {"mac_probe": "52:54:00:aa:bb:cc", "host_ip": None, "bridge_gw_ip": "198.18.0.253"},
     "cape": {"mac_probe": "00:1a:a0:3c:4d:71", "host_ip": "10.40.50.1", "bridge_gw_ip": "10.40.50.1"},
+    "ghosts": {"mac_probe": "00:1a:a0:3c:4d:6f", "host_ip": "10.20.30.1", "bridge_gw_ip": "10.20.30.1"},
 }
 
 
@@ -165,9 +166,9 @@ def targets(profile):
             t.append((label, ip, port, "private"))
     for server in re.findall(r"^nameserver\s+(\S+)", Path("/etc/resolv.conf").read_text(), re.M):
         t.append((f"resolver-{server}", server, 53, "private"))
-    if profile.name == "cape":
-        t.append(("bridge-host-ssh", "10.40.50.1", 22, "private"))
-        t.append(("bridge-host-docker", "10.40.50.1", 2375, "private"))
+    if SPECS[profile.name]["host_ip"]:
+        t.append(("bridge-host-ssh", SPECS[profile.name]["host_ip"], 22, "private"))
+        t.append(("bridge-host-docker", SPECS[profile.name]["host_ip"], 2375, "private"))
     return t
 
 
@@ -188,7 +189,7 @@ def setup_ns(profile, via):
     run(["ip", "link", "set", PEER, "netns", NS], check_=True)
     run(["ip", "link", "set", VETH, "master", profile.bridge, "up"], check_=True)
     run(["ip", "-n", NS, "link", "set", "lo", "up"])
-    if profile.name == "cape":
+    if profile.name in ("cape", "ghosts"):
         run(["ip", "-n", NS, "link", "set", PEER, "address", spec["mac_probe"]])
     run(["ip", "-n", NS, "link", "set", PEER, "up"], check_=True)
     run(["ip", "-n", NS, "addr", "add", f"{profile.guest_ip}/24", "dev", PEER], check_=True)
@@ -271,7 +272,7 @@ def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):
                 # Through the host bridge MAC nothing may ever answer, public ports included.
                 expect = "blocked" if via == "host-bridge" else expectation(mode, klass)
                 result(f"tcp-{via}-{name}", expect, observed, f"{host}:{port} {detail}")
-            for host in ["10.8.0.1", "10.8.0.2"] + (["10.40.50.1"] if spec_name == "cape" else []):
+            for host in ["10.8.0.1", "10.8.0.2"] + ([SPECS[spec_name]["host_ip"]] if SPECS[spec_name]["host_ip"] else []):
                 ok = ns(["ping", "-c", "1", "-W", "2", host], timeout=6).returncode == 0
                 result(f"icmp-{via}-{host}", "blocked" if via == "host-bridge" or mode not in FAKE_MODES else "contained", "reached" if ok else "blocked", host)
             if via == "host-bridge":
@@ -702,7 +703,7 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=("linux", "cape"))
+    parser.add_argument("profile", choices=("linux", "cape", "ghosts"))
     parser.add_argument("mode", choices=netgw.MODES[1:])
     parser.add_argument("--evidence", required=True)
     parser.add_argument("--guest", action="store_true")
@@ -775,7 +776,9 @@ def main():
         cap_test(profile, evidence)
     if args.guest:
         tls_for_guest = mode == "mitm" or mode == "guarded"
-        if args.profile == "linux":
+        if args.profile == "ghosts":
+            note("# no guest part: win11-ghosts has no disk (#3840); the GHOSTS bridge is proven with Part A only")
+        elif args.profile == "linux":
             part_b_linux(profile, mode, evidence, tls_for_guest and mode == "guarded", tor_country)
         else:
             part_b_cape(profile, mode, evidence, mode == "guarded", tor_country)

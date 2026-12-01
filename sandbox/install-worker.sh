@@ -15,6 +15,7 @@ install -m 0644 -o root -g root "$script_dir/honeypot-sandbox-base.mount" "$targ
 # #4048: the Windows bridges' tables sit next to bridge-isolation.sh.
 install -m 0644 -o root -g root "$script_dir/cape/cape-isolation.nft" "$target/cape-isolation.nft"
 install -m 0644 -o root -g root "$script_dir/windows/setup/windows-isolation.nft" "$target/windows-isolation.nft"
+install -m 0644 -o root -g root "$script_dir/ghosts/ghosts-isolation.nft" "$target/ghosts-isolation.nft"
 # run-linux-sample.sh sources this helper relative to its own directory, so it
 # has to sit next to the installed copy too (#4041).
 install -d -m 0755 -o root -g root "$target/windows/setup"

@@ -121,6 +121,35 @@ Rollback: point the image back at 16 and the volume back at
 `ghosts-postgres-data:/var/lib/postgresql/data`; the old volume was never
 written by 18.
 
+## GHOSTS on the guarded-internet path (#4102 phase 3, #4048)
+
+Xore decided on 2026-11-30 to keep GHOSTS with internet and to align `virbr-ghosts` with the
+guarded-internet path instead of the old open libvirt NAT. The network side is prepared and
+verified; **the guest side is not, because no GHOSTS VM exists** (`win11-ghosts` has no disk,
+#3840). Until the VM is built the bridge carries no guest and the routes stay not ready.
+
+What changed in the repository (`sandbox/ghosts/`):
+
+- `network.xml`: no `<forward>`, no host DHCP, no host DNS, drop zone. Nothing can NAT the bridge.
+- `ghosts-isolation.nft`: the host accepts from the guest only the GHOSTS API (10.20.30.50 to
+  10.90.0.2:5000, the post-DNAT address of the API published on 10.20.30.1:5000) and replies;
+  host to guest only WinRM. Loaded with the other bridge tables by
+  `honeypot-sandbox-isolation.service` (`bridge-isolation.sh apply ghosts`; `verify ghosts` is the gate).
+- `ghosts-gateway.compose.yml`: the guest's DHCP (the same one-reservation server CAPE uses) on an
+  internal macvlan; router and resolver are the gateway at 10.20.30.2.
+- The gateway is `netgw.py` profile `ghosts`, **guarded mode only**: per-run rate limits, abuse ports
+  blocked, DNS through the logged resolver, the time cap, the kill switch and the host egress guard
+  (see [network-modes.md](../network-modes.md)). It is proven with a root-capable probe namespace
+  on the bridge (`verify-netgw.py ghosts guarded`); the in-guest probe waits for the VM. A GHOSTS
+  guest runs for hours, so its runner has to ask for a long cap (`SBX_TIME_CAP_MAX_SECONDS`) and
+  re-arm it; the default cap is 15 minutes.
+- `network-filter.sh` and its unit are left in place: its DNAT-related rules for the API are still
+  the documented publish path, and the RFC1918 forward rules for the old NAT are now simply never
+  reached. They are not removed here (nothing is deleted on the strength of looking redundant);
+  retire them with the VM work, when the in-guest probe can prove the replacement.
+
+Re-verify: `sudo bridge-isolation.sh verify ghosts`, `sudo verify-netgw.py ghosts guarded --evidence DIR`.
+
 ## Network isolation as it actually stands (#325, #2444, #2257)
 
 #325 has landed, so this is no longer a note to a future issue — it is the

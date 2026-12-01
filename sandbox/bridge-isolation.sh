@@ -16,7 +16,7 @@
 #     for the subnet.
 #
 # Usage:
-#   sudo bridge-isolation.sh apply  <cape|windows>
+#   sudo bridge-isolation.sh apply  <cape|windows|ghosts>
 #   sudo bridge-isolation.sh verify <cape|windows>     # PASS/FAIL per check, exit 1 on any FAIL
 #   sudo bridge-isolation.sh pin-sysctl <cape|windows>
 #   sudo bridge-isolation.sh counters <cape|windows>   # "<family> <chain> <packets>" per drop rule
@@ -86,8 +86,23 @@ case $profile in
       'rule family="ipv4" source address="10.10.10.0/24" destination address="255.255.255.255" port port="67" protocol="udp" accept'
     )
     ;;
+  ghosts)
+    # #4102 phase 3: GHOSTS keeps its internet, through the guarded gateway
+    # (netgw.py profile ghosts) instead of the old open NAT.
+    bridge=virbr-ghosts
+    network=ghosts
+    subnet=10.20.30.0/24
+    host_cidr=10.20.30.1/24
+    host_ip=10.20.30.1
+    table=honeypot_ghosts_sandbox
+    rules=$(rules_file ghosts-isolation.nft ghosts)
+    # The GHOSTS API is published on the bridge address (docker-proxy binds it).
+    allowed_listeners='tcp:5000'
+    rich_rules=()
+    stale_rules=()
+    ;;
   *)
-    echo "Usage: $0 <apply|verify|pin-sysctl|counters|reset-counters|teardown> <cape|windows>" >&2
+    echo "Usage: $0 <apply|verify|pin-sysctl|counters|reset-counters|teardown> <cape|windows|ghosts>" >&2
     exit 2
     ;;
 esac
@@ -173,12 +188,12 @@ verify() {
   check_libvirt_network "$network" || ok=1
   local xml
   xml=$(virsh net-dumpxml "$network" 2>/dev/null || true)
-  if [[ $profile == cape ]]; then
+  if [[ $profile == cape || $profile == ghosts ]]; then
     if grep -q "<dhcp" <<<"$xml"; then
-      echo "FAIL: $network runs no DHCP on the host (the guest's DHCP is sbx-cape-dhcp)"
+      echo "FAIL: $network runs no DHCP on the host (the guest's DHCP is a container on the bridge)"
       ok=1
     else
-      echo "PASS: $network runs no DHCP on the host (the guest's DHCP is sbx-cape-dhcp)"
+      echo "PASS: $network runs no DHCP on the host (the guest's DHCP is a container on the bridge)"
     fi
   fi
   if grep -q "<dns enable='no'" <<<"$xml"; then
@@ -222,5 +237,5 @@ case $action in
     echo "reset: inet/arp $table counters"
     ;;
   teardown) teardown ;;
-  *) echo "Usage: $0 <apply|verify|pin-sysctl|counters|reset-counters|teardown> <cape|windows>" >&2; exit 2 ;;
+  *) echo "Usage: $0 <apply|verify|pin-sysctl|counters|reset-counters|teardown> <cape|windows|ghosts>" >&2; exit 2 ;;
 esac

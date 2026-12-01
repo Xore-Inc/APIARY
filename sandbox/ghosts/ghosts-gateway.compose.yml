@@ -1,0 +1,67 @@
+# ghosts-gateway.compose.yml: the guest's DHCP on virbr-ghosts (#4102 phase 3).
+#
+# The host runs no DHCP or DNS on this bridge any more. DHCP is the same
+# one-reservation server CAPE uses (cape/cape-dhcp.pl), on an internal macvlan over
+# the bridge; it offers the guest the gateway (10.20.30.2) as router and resolver.
+# The gateway itself is started by netgw.py (profile `ghosts`, guarded mode only)
+# onto this network, so its network is created here and only attached there.
+#
+#   docker compose -p honeypot-ghosts-dhcp -f ghosts-gateway.compose.yml up -d
+#
+# Address plan on 10.20.30.0/24:
+#   10.20.30.1    host: the GHOSTS API (published, docker DNAT) and nothing else
+#   10.20.30.2    the guarded gateway (netgw.py)
+#   10.20.30.3    this DHCP server
+#   10.20.30.50   win11-ghosts (MAC-pinned reservation)
+#   10.20.30.254  unused: docker needs a gateway in the IPAM block; `internal: true`
+#                 installs no route to it
+name: honeypot-ghosts-dhcp
+
+services:
+  dhcp:
+    image: honeypot-sandbox-inetsim:local
+    pull_policy: never
+    container_name: sbx-ghosts-dhcp
+    restart: "no"
+    init: true
+    entrypoint: ["perl", "/opt/cape-dhcp.pl"]
+    networks:
+      ghosts-sandbox:
+        ipv4_address: 10.20.30.3
+    environment:
+      DHCP_MAC: "00:1a:a0:3c:4d:6f"
+      DHCP_IP: 10.20.30.50
+      DHCP_MASK: 255.255.255.0
+      DHCP_ROUTER: 10.20.30.2
+      DHCP_DNS: 10.20.30.2
+      DHCP_SERVER: 10.20.30.3
+      DHCP_LEASE: "86400"
+    volumes:
+      - ../cape/cape-dhcp.pl:/opt/cape-dhcp.pl:ro
+    user: "0:0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    pids_limit: 16
+    mem_limit: 64m
+    cpus: 0.25
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  ghosts-sandbox:
+    driver: macvlan
+    internal: true
+    driver_opts:
+      parent: virbr-ghosts
+    ipam:
+      config:
+        - subnet: 10.20.30.0/24
+          gateway: 10.20.30.254
