@@ -153,7 +153,33 @@ services:
     image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
     container_name: hp-elasticsearch-shim
     restart: unless-stopped
-    command: ['TCP4-LISTEN:9200,fork,reuseaddr', 'TCP4:elasticsearch_es:9200,connect-timeout=5']
+    # #3981 (Elasticsearch security, staged):
+    # - 9200, plain HTTP for consumers that have not moved yet. With
+    #   ES_SHIM_UPSTREAM_TLS=1 (set in the live .env when ES turns TLS on)
+    #   the shim opens TLS to ES itself, verified against the APIARY CA,
+    #   with SNI/commonname `elasticsearch` (Java refuses the underscore in
+    #   `elasticsearch_es` as an SNI name). Unset/0 = the old passthrough,
+    #   so a sync before the ES switch changes nothing. -d -d logs every
+    #   accepted connection, which is how the stragglers are found.
+    # - 9243, TLS end to end: plain TCP passthrough to ES's own TLS, the
+    #   address consumers move to (https://elasticsearch:9243 + the CA).
+    # Stage 3 removes the 9200 listener.
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        if [ "$${ES_UPSTREAM_TLS:-0}" = 1 ]; then
+          up=OPENSSL:elasticsearch_es:9200,cafile=/etc/apiary/es-ca.crt,snihost=elasticsearch,commonname=elasticsearch,connect-timeout=5
+        else
+          up=TCP4:elasticsearch_es:9200,connect-timeout=5
+        fi
+        socat -d -d TCP4-LISTEN:9200,fork,reuseaddr "$$up" &
+        exec socat TCP4-LISTEN:9243,fork,reuseaddr TCP4:elasticsearch_es:9200,connect-timeout=5
+    environment:
+      - ES_UPSTREAM_TLS=${ES_SHIM_UPSTREAM_TLS:-0}
+    volumes:
+      # The APIARY CA certificate (public), /etc/apiary/es-security on the
+      # homeserver; docs/elasticsearch-security.md.
+      - /etc/apiary/es-ca.crt:/etc/apiary/es-ca.crt:ro
     networks:
       honeynet:
         aliases: [elasticsearch]
@@ -167,7 +193,7 @@ services:
       - ALL
     healthcheck:
       # busybox nc in this image has no -z; socat probes its own listener.
-      test: ['CMD', 'socat', '-u', '/dev/null', 'TCP4:127.0.0.1:9200,connect-timeout=2']
+      test: ['CMD-SHELL', 'socat -u /dev/null TCP4:127.0.0.1:9200,connect-timeout=2 && socat -u /dev/null TCP4:127.0.0.1:9243,connect-timeout=2']
       interval: 30s
       timeout: 5s
       retries: 3

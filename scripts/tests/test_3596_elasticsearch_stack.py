@@ -37,7 +37,29 @@ class ElasticsearchStackTest(unittest.TestCase):
     def test_same_image_and_environment_as_the_compose_rollback(self) -> None:
         self.assertEqual(self.svc["image"], self.legacy["image"])
         legacy_env = dict(e.split("=", 1) for e in self.legacy["environment"])
-        self.assertEqual({k: str(v) for k, v in self.svc["environment"].items()}, legacy_env)
+        # #3981: the swarm node runs with security; the stopped Compose copy
+        # is the rollback and keeps security off. Everything else is equal.
+        swarm_env = {k: str(v) for k, v in self.svc["environment"].items()
+                     if not k.startswith("xpack.security.")}
+        legacy_env.pop("xpack.security.enabled")
+        self.assertEqual(swarm_env, legacy_env)
+
+    def test_security_and_tls_on_http_and_transport(self) -> None:
+        env = self.svc["environment"]
+        self.assertEqual(env["xpack.security.enabled"], "true")
+        for layer in ("http", "transport"):
+            self.assertEqual(env[f"xpack.security.{layer}.ssl.enabled"], "true")
+            self.assertEqual(env[f"xpack.security.{layer}.ssl.key"], "certs/node.key")
+            self.assertEqual(env[f"xpack.security.{layer}.ssl.certificate_authorities"], "certs/ca.crt")
+        targets = {s["source"]: s["target"] for s in self.svc["secrets"]}
+        self.assertEqual(targets["node_key"], "/usr/share/elasticsearch/config/certs/node.key")
+        for name, secret in self.stack["secrets"].items():
+            self.assertTrue(secret["external"], name)
+            self.assertRegex(secret["name"], r"_v\d+$")
+        # Never a credential in the probe; 200 (stage 1) or 401 both pass.
+        probe = self.svc["healthcheck"]["test"][1]
+        self.assertIn("https://localhost:9200", probe)
+        self.assertNotIn("-u ", probe)
 
     def test_pinned_single_stop_first_replica(self) -> None:
         d = self.deploy
@@ -80,7 +102,14 @@ class ElasticsearchStackTest(unittest.TestCase):
         self.assertNotIn("ports", shim)
         self.assertTrue(shim["read_only"])
         self.assertEqual(shim["cap_drop"], ["ALL"])
-        self.assertEqual(shim["command"][1], "TCP4:elasticsearch_es:9200,connect-timeout=5")
+        script = shim["command"][0]
+        # Off by default (a sync before the ES switch must change nothing),
+        # TLS to the service name with SNI elasticsearch when switched on,
+        # and the end-to-end passthrough on 9243.
+        self.assertIn("ES_UPSTREAM_TLS=${ES_SHIM_UPSTREAM_TLS:-0}", shim["environment"])
+        self.assertIn("up=TCP4:elasticsearch_es:9200,connect-timeout=5", script)
+        self.assertIn("OPENSSL:elasticsearch_es:9200,cafile=/etc/apiary/es-ca.crt,snihost=elasticsearch,commonname=elasticsearch", script)
+        self.assertIn("TCP4-LISTEN:9243,fork,reuseaddr TCP4:elasticsearch_es:9200", script)
         self.assertEqual(shim["networks"]["honeynet"]["aliases"], ["elasticsearch"])
         self.assertEqual(shim["networks"]["llm-data"]["aliases"], ["elasticsearch"])
         self.assertIn("es", shim["networks"])
