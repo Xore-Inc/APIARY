@@ -87,7 +87,9 @@ import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
 
-import winsbx
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # winsbx.py sits next to this file, also when imported by path
+import winsbx  # noqa: E402
 
 # libguestfs's libvirt backend runs its appliance as qemu and cannot open the
 # golden image's backing chain from every directory on EL (#4227); the runner

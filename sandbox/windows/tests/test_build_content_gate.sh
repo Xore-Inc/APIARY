@@ -52,10 +52,8 @@ write_stubs() {
 for d in $tool_dirs; do
   if [ "\${!#}" = "\$d" ]; then
     case "\$d" in
-      /Tools/Regshot)          echo 'Regshot-x64-Unicode.exe' ;;
-      /Tools/FakeNet)          echo 'fakenet.exe'; echo 'configs' ;;
-      /Tools/FakeNet/configs)  echo 'honeypot_fakenet.ini' ;;
-      /Tools/SysinternalsSuite) echo 'Procmon64.exe' ;;
+      /Tools/SysinternalsSuite) echo 'Procmon64.exe'; echo 'Sysmon64.exe'; echo 'autorunsc64.exe' ;;
+      /Analysis)                echo 'orchestrator.ps1'; echo 'Inbox'; echo 'Logs' ;;
     esac
     exit 0
   fi
@@ -86,7 +84,8 @@ print(",".join(f"{b:02x}" for b in blob))
 ' "$1"
 }
 
-ALL_DIRS="/Tools/Regshot /Tools/FakeNet /Tools/FakeNet/configs /Tools/SysinternalsSuite"
+# #4227: the tools the job-v2 orchestrator runs, and the orchestrator itself.
+ALL_DIRS="/Tools/SysinternalsSuite /Analysis"
 
 # run_gate: drive the gate with the stubs pointed at explicitly, through the
 # same VIRT_LS_PATH / VIRT_WIN_REG_PATH env vars run_sample.py itself reads.
@@ -125,17 +124,15 @@ pass "image with 'Samples' and no 'Inbox' is rejected and named"
 
 # --- case 3: a missing tool file is rejected ----------------------------
 # A real directory listing carries more entries than the one file the check
-# looks for; the stub returning only 'some-other-file.exe' for Regshot is the
-# original #100 regression shape.
+# looks for; a listing without Sysmon64.exe is the original #100 regression
+# shape with today's tool set.
 cat >"$stubs/virt-ls" <<'EOF'
 #!/usr/bin/env bash
-for d in /Tools/Regshot /Tools/FakeNet /Tools/FakeNet/configs /Tools/SysinternalsSuite; do
+for d in /Tools/SysinternalsSuite /Analysis; do
   if [ "${!#}" = "$d" ]; then
-    if [ "$d" = /Tools/Regshot ]; then echo 'some-other-file.exe'; exit 0; fi
     case "$d" in
-      /Tools/FakeNet)          echo 'fakenet.exe' ;;
-      /Tools/FakeNet/configs)  echo 'honeypot_fakenet.ini' ;;
-      /Tools/SysinternalsSuite) echo 'Procmon64.exe' ;;
+      /Tools/SysinternalsSuite) echo 'some-other-file.exe'; echo 'Procmon64.exe'; echo 'autorunsc64.exe' ;;
+      /Analysis)                echo 'orchestrator.ps1' ;;
     esac
     exit 0
   fi
@@ -144,9 +141,9 @@ exit 0
 EOF
 chmod +x "$stubs/virt-ls"
 if out="$(run_gate)"; then
-  fail "gate accepted an image missing Regshot"
+  fail "gate accepted an image missing Sysmon"
 fi
-grep -q 'Regshot' <<<"$out" || fail "gate failure did not name Regshot: $out"
+grep -q 'Sysmon' <<<"$out" || fail "gate failure did not name Sysmon: $out"
 pass "missing tool file is rejected and named"
 
 # --- case 4: a share read that FAILS is never a pass ---------------------

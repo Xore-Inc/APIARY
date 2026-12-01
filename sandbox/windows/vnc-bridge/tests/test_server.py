@@ -295,12 +295,12 @@ class AccessControlTests(unittest.TestCase):
             a.close()
             b.close()
 
-    def test_a_short_or_world_readable_token_file_is_refused(self):
+    def test_a_short_token_file_is_refused(self):
         import tempfile, os
         with tempfile.NamedTemporaryFile("w", delete=False) as handle:
             handle.write("short\n")
         try:
-            os.chmod(handle.name, 0o644)
+            os.chmod(handle.name, 0o600)  # short token (and not root-owned under test): refused
             with self.assertRaises(server.BridgeError):
                 server.load_token(handle.name)
         finally:
