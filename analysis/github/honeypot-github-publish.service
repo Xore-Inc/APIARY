@@ -19,7 +19,10 @@ PrivateTmp=true
 # narrower filesystem allowlist than the Ghidra/sandbox workers use is not a
 # clean fit here. `full` still protects /usr, /boot, /efi.
 ProtectSystem=full
-ReadWritePaths=/var/lib/honeypot-github /run/lock /run/docker.sock
+# /run/docker.sock is deliberately not listed: systemd cannot bind-mount the socket file
+# (exit 226/NAMESPACE, seen on the store host). /run stays writable under ProtectSystem=full,
+# so the docker CLI still reaches the socket through the group the process runs with.
+ReadWritePaths=/var/lib/honeypot-github /run/lock
 
 [Install]
 WantedBy=multi-user.target
