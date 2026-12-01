@@ -222,6 +222,21 @@ Under `enforce`, for requests on the BFF credential:
   `dead-letters` and `problem-reports` stores. The list is `ADMIN_READ_ROUTES`
   and `ADMIN_READ_STORES` in `trust.rs`. A machine read with no assertion is
   not an operator and is not affected.
+- Every other read a viewer keeps carries **accounts, never passwords**
+  (`credential_view.rs`). Indicator reads that name a password in their path
+  or query are a 403 too: `/api/v1/ioc/{credential|password}/{value}`, an
+  entity `ioc:`/`cluster:` id of those kinds, and
+  `/api/v1/investigate/cluster?kind=credential|password`. The rest are
+  redacted in two layers: the request runs in `credential_view::scope`, so
+  `secrets_boundary::scrub_event`/`scrub_source` strip every sensor's
+  password (event rows and summaries, session tallies, the events CSV, the
+  live feed's viewer rows); and the JSON (and Server-Sent Event) response is
+  walked on the way out, dropping password-named fields at any depth
+  (`password`, `canonical_pass`, ECS `user.password`, ...), credential and
+  password indicator entries, the password half of `user / pass` pairs
+  (`user / [redacted]`) and of cowrie's `login attempt [user/pass]`. A
+  viewer's 5xx text no longer quotes Elasticsearch. A share-link open gets
+  the same treatment. Usernames stay: they are the analytics.
 - The client's `x-actor-username`/`x-actor-role` are dropped and rewritten
   from the verified assertion, and the verified actor is attached to the
   request, so handlers never see a client-supplied identity. Service

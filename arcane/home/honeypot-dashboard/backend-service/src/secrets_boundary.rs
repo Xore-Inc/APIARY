@@ -184,11 +184,21 @@ fn names_boundary_sensor(src: &Value) -> bool {
 /// `let hp = scrub_event(sensor, hp).as_ref().unwrap_or(hp);` and get the
 /// borrow checker to do the rest.
 pub fn scrub_event(sensor: &str, doc: &Value) -> Option<Value> {
+    let viewer = crate::credential_view::accounts_only();
     if !is_credential_bearing(sensor, doc) {
-        return None;
+        if !viewer {
+            return None;
+        }
+        // #3976: a viewer gets no sensor's passwords, only the account.
+        let mut out = doc.clone();
+        crate::credential_view::strip_secrets(&mut out);
+        return Some(out);
     }
     let mut out = doc.clone();
     scrub_in_place(&mut out);
+    if viewer {
+        crate::credential_view::strip_secrets(&mut out);
+    }
     Some(out)
 }
 
@@ -443,12 +453,20 @@ pub fn redact_values(raw: &str) -> String {
 /// cover. Callers write `.unwrap_or(src)` and the borrow checker holds the
 /// rest.
 pub fn scrub_source(sensor: &str, src: &Value) -> Option<Value> {
-    if !is_credential_bearing(sensor, &src["honeypot"]) && !names_boundary_sensor(src) {
+    let viewer = crate::credential_view::accounts_only();
+    let boundary = is_credential_bearing(sensor, &src["honeypot"]) || names_boundary_sensor(src);
+    if !boundary && !viewer {
         return None;
     }
     let mut out = src.clone();
-    if let Some(hp) = out.get_mut("honeypot") {
-        scrub_in_place(hp);
+    if boundary {
+        if let Some(hp) = out.get_mut("honeypot") {
+            scrub_in_place(hp);
+        }
+    }
+    if viewer {
+        // #3976: the whole document, ECS `user.password` included.
+        crate::credential_view::strip_secrets(&mut out);
     }
     Some(out)
 }
