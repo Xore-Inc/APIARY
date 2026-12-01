@@ -41,7 +41,7 @@ RESULTS_DIR = Path(os.environ.get("GITHUB_ANALYSIS_RESULTS_DIR", "/var/lib/honey
 PENDING_DIR = Path(os.environ.get("GITHUB_ANALYSIS_PENDING_DIR", "/var/lib/honeypot-github/pending"))
 API_BASE = f"https://api.github.com/repos/{REPO}"
 
-ARCHIVE_PASSWORD = "infected"
+# The archive password is read from PAYLOAD_ARCHIVE_PASSWORD (build-sample-archive.py).
 AUTHOR_NAME = "Xore"
 AUTHOR_EMAIL = "Xore@users.noreply.github.com"
 RESULT_VERSION = 2

@@ -16,7 +16,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "build-sample-archive.py"
-PASSPHRASE = "unit-test-passphrase-not-real"
+PASSPHRASE = os.urandom(24).hex()  # random throwaway value, never a real key
+os.environ["PAYLOAD_ARCHIVE_PASSWORD"] = "unit-test-archive-password"
 
 
 def load_module():
@@ -74,7 +75,7 @@ class BuildSampleArchiveTest(unittest.TestCase):
         self.assertEqual(result["member"], f"{self.sha}.bin")
         self.assertEqual(result["sample_bytes"], len(self.sample))
         # extracts to the exact sample bytes with the documented password
-        extracted = subprocess.run([self.sevenz, "x", "-so", "-pinfected", str(archive)],
+        extracted = subprocess.run([self.sevenz, "x", "-so", "-p" + os.environ["PAYLOAD_ARCHIVE_PASSWORD"], str(archive)],
                                    stdout=subprocess.PIPE, check=True).stdout
         self.assertEqual(hashlib.sha256(extracted).hexdigest(), self.sha)
         # headers are encrypted: the member name is not visible without the password
@@ -103,7 +104,7 @@ class BuildSampleArchiveTest(unittest.TestCase):
             self.mod.build(self.store, other, self.out, self.pass_file, self.sevenz)
 
     def test_refuses_world_readable_passphrase(self):
-        os.chmod(self.pass_file, 0o644)
+        os.chmod(self.pass_file, 0o640)  # group-readable: refused like world-readable
         with self.assertRaises(self.mod.ArchiveError):
             self.mod.passphrase_file(str(self.pass_file))
 

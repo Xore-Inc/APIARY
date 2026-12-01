@@ -69,7 +69,7 @@ def publish(sha: str) -> int:
             built = _load_builder().build(lib.STORE, sha, work, lib.store_passphrase_file(), "7za")
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(built["archive"], dest)
-            os.chmod(dest, 0o644)
+            os.chmod(dest, 0o600)  # git records the mode as 100644 regardless
 
         new = {k: "" for k in fields}
         new.update({

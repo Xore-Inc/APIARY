@@ -33,6 +33,7 @@ os.environ.update({
     "GH_ANALYSIS_WORK_ROOT": str(TMP / "work"),
     "GH_ANALYSIS_REPO_LOCK": str(TMP / "lock"),
     "GH_PAT": "test-token-not-real",
+    "PAYLOAD_ARCHIVE_PASSWORD": "unit-test-archive-password",
 })
 
 import gh_analysis_lib as lib  # noqa: E402

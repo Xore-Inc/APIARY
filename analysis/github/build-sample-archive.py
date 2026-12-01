@@ -33,7 +33,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-ARCHIVE_PASSWORD = "infected"
+# The research convention every public sample archive uses (payloads/README.md). It is not a
+# secret, but it is read from the environment like the Honeypot workflow's own
+# PAYLOAD_ARCHIVE_PASSWORD, so no literal password lives in code.
+ARCHIVE_PASSWORD_ENV = "PAYLOAD_ARCHIVE_PASSWORD"
 DEFAULT_STORE = "/mnt/usb-recovery/apiary-payload-samples"
 DEFAULT_PASSFILE = "/etc/apiary-payload-store.pass"
 CHUNK = 1 << 20
@@ -41,6 +44,13 @@ CHUNK = 1 << 20
 
 class ArchiveError(RuntimeError):
     """A check failed; the archive for this sample must not be used."""
+
+
+def archive_password() -> str:
+    value = os.environ.get(ARCHIVE_PASSWORD_ENV, "")
+    if not value:
+        raise ArchiveError(f"{ARCHIVE_PASSWORD_ENV} is not set (see github.env.example)")
+    return value
 
 
 def sha256_file(path: Path) -> str:
@@ -72,6 +82,7 @@ def passphrase_file(arg: str | None) -> Path:
 
 
 def build(store: Path, sha256: str, out_dir: Path, pass_path: Path, sevenz: str) -> dict:
+    password = archive_password()
     row = find_row(store, sha256)
     enc = store / row["store_path"]
     if not enc.is_file():
@@ -95,7 +106,7 @@ def build(store: Path, sha256: str, out_dir: Path, pass_path: Path, sevenz: str)
          "--passphrase-file", str(pass_path), str(enc)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     zip_cmd = [sevenz, "a", "-t7z", "-mhe=on", "-mhc=on", "-mx=5",
-               f"-p{ARCHIVE_PASSWORD}", f"-si{member}", str(tmp)]
+               f"-p{password}", f"-si{member}", str(tmp)]
     zproc = subprocess.Popen(zip_cmd, stdin=subprocess.PIPE,
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     h = hashlib.sha256()
@@ -131,15 +142,15 @@ def build(store: Path, sha256: str, out_dir: Path, pass_path: Path, sevenz: str)
     if z_rc != 0:
         raise fail(f"7z failed ({z_rc}): {z_err[-200:]}")
     os.replace(tmp, out)
-    os.chmod(out, 0o644)
+    os.chmod(out, 0o600)
 
-    verify_archive(sevenz, out, member, sha256, fail)
+    verify_archive(sevenz, out, member, sha256, fail, password)
     return {"sha256": sha256, "member": member, "archive": str(out),
             "archive_bytes": out.stat().st_size, "sample_bytes": size}
 
 
-def verify_archive(sevenz: str, archive: Path, member: str, sha256: str, fail) -> None:
-    ok = subprocess.run([sevenz, "t", f"-p{ARCHIVE_PASSWORD}", str(archive)],
+def verify_archive(sevenz: str, archive: Path, member: str, sha256: str, fail, password: str) -> None:
+    ok = subprocess.run([sevenz, "t", f"-p{password}", str(archive)],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if ok.returncode != 0:
         raise fail("archive integrity test failed")
@@ -147,7 +158,7 @@ def verify_archive(sevenz: str, archive: Path, member: str, sha256: str, fail) -
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if wrong.returncode == 0 and member.encode() in wrong.stdout:
         raise fail("archive headers are not encrypted (member name visible without the password)")
-    extracted = subprocess.Popen([sevenz, "x", "-so", f"-p{ARCHIVE_PASSWORD}", str(archive)],
+    extracted = subprocess.Popen([sevenz, "x", "-so", f"-p{password}", str(archive)],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     h = hashlib.sha256()
     for block in iter(lambda: extracted.stdout.read(CHUNK), b""):
