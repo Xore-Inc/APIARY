@@ -183,6 +183,10 @@ local-disk fallback for the run/recipe documents themselves: Elasticsearch
 unreachable means workbench submission/reconciliation is unavailable, not
 degraded to a stale local copy (#405 follow-up).
 
+## Share links
+
+A run's owner can share its report as a read-only link (#4102): each link has its own expiry (1 to 30 days), an optional label ("for vendor X") and its own access code, and a run carries up to 20 live links. The link opens for any signed-in user, or for a visitor who enters the link's access code. The code is generated with the link and shown once to its creator; `dashboard-run-share-access-v1` keeps only its salted SHA-256, together with the link's counts, lock state and access log (time, signed-in user or code holder, the client's network as the BFF truncates it, user agent; newest 500 entries). Five wrong codes lock the link for code holders (signed-in users still open it); the BFF also limits code attempts per client address. The view is the redacted report only: run state and analyzer summaries, no owner, no samples, no links. Endpoints: `POST .../runs/{id}/shares` (answers the code once), `DELETE .../shares/{share_id}`, `POST .../shares/{share_id}/open` (BFF only), `GET .../shares/{share_id}/access` (owner or administrator).
+
 ## HTTP contracts
 
 All APIs require a live administrator identity. Every mutation additionally requires a same-origin request, `application/json`, and the closed request schema. (A 64 KiB body cap and unknown-field rejection were part of the original Go contract; neither is present in the Rust tier, so do not rely on them.) Create, read/list, reconcile, cancel, and retry are further scoped server-side to the caller's verified owner identity (see Trust boundary) — a request's `owner` field is ignored entirely, never an access decision (#3110).

@@ -14,13 +14,23 @@ use crate::workbench_domain::{WorkbenchRun, RunShare};
 
 pub const MIN_EXPIRY_DAYS: u32 = 1;
 pub const MAX_EXPIRY_DAYS: u32 = 30;
+pub const MAX_LABEL_CHARS: usize = 80;
+/// Live links one run may carry at a time; revoked and expired ones do not count.
+pub const MAX_LIVE_SHARES: usize = 20;
 
-/// A new share, expiring `days` from `now`. The creator picks the expiry.
-pub fn new_share(created_by: &str, days: u32, now: DateTime<Utc>) -> Result<RunShare, String> {
+/// A new share, expiring `days` from `now`, with the creator's optional label.
+/// A run carries as many links as its owner makes (each with its own expiry and
+/// access code), up to `MAX_LIVE_SHARES` live at once.
+pub fn new_share(created_by: &str, days: u32, label: &str, now: DateTime<Utc>) -> Result<RunShare, String> {
     if !(MIN_EXPIRY_DAYS..=MAX_EXPIRY_DAYS).contains(&days) {
         return Err(format!("expires_in_days must be between {MIN_EXPIRY_DAYS} and {MAX_EXPIRY_DAYS}"));
     }
+    let label: String = label.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string();
+    if label.chars().count() > MAX_LABEL_CHARS {
+        return Err(format!("label must be at most {MAX_LABEL_CHARS} characters"));
+    }
     Ok(RunShare {
+        label,
         id: crate::workbench_domain::random_id("share"),
         created_at: now.to_rfc3339(),
         expires_at: (now + chrono::Duration::days(i64::from(days))).to_rfc3339(),
@@ -77,17 +87,24 @@ mod tests {
 
     #[test]
     fn the_creator_picks_an_expiry_within_bounds() {
-        assert!(new_share("alice", 0, now()).is_err());
-        assert!(new_share("alice", 31, now()).is_err());
-        let share = new_share("alice", 7, now()).unwrap();
+        assert!(new_share("alice", 0, "", now()).is_err());
+        assert!(new_share("alice", 31, "", now()).is_err());
+        let share = new_share("alice", 7, "", now()).unwrap();
         assert!(share.id.starts_with("share_"));
         assert_eq!(share.created_by, "alice");
         assert!(share.revoked_at.is_empty());
     }
 
     #[test]
+    fn a_label_is_kept_trimmed_and_bounded() {
+        assert_eq!(new_share("alice", 7, "  for vendor X \u{7}", now()).unwrap().label, "for vendor X");
+        assert!(new_share("alice", 7, &"x".repeat(MAX_LABEL_CHARS + 1), now()).is_err());
+        assert!(new_share("alice", 7, "", now()).unwrap().label.is_empty());
+    }
+
+    #[test]
     fn a_share_is_live_until_its_expiry() {
-        let share = new_share("alice", 2, now()).unwrap();
+        let share = new_share("alice", 2, "", now()).unwrap();
         assert!(share_is_live(&share, now()));
         assert!(share_is_live(&share, now() + Duration::days(1)));
         assert!(!share_is_live(&share, now() + Duration::days(2)), "expired at the expiry instant");
@@ -96,14 +113,14 @@ mod tests {
 
     #[test]
     fn a_revoked_share_grants_nothing_even_before_expiry() {
-        let mut share = new_share("alice", 30, now()).unwrap();
+        let mut share = new_share("alice", 30, "", now()).unwrap();
         share.revoked_at = now().to_rfc3339();
         assert!(!share_is_live(&share, now()));
     }
 
     #[test]
     fn an_unparseable_expiry_grants_nothing() {
-        let mut share = new_share("alice", 2, now()).unwrap();
+        let mut share = new_share("alice", 2, "", now()).unwrap();
         share.expires_at = "not a date".into();
         assert!(!share_is_live(&share, now()));
     }
@@ -119,7 +136,7 @@ mod tests {
             result_url: "/payloads/abc/sandbox".into(),
             ..Default::default()
         });
-        let share = new_share("alice", 1, now()).unwrap();
+        let share = new_share("alice", 1, "", now()).unwrap();
         let view = redacted_view(&run, &share).to_string();
         assert!(!view.contains("alice"), "owner leaked: {view}");
         assert!(!view.contains("result_url") && !view.contains("/payloads/"), "link leaked: {view}");
