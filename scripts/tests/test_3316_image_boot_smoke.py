@@ -653,9 +653,10 @@ class StubElasticsearch(SmokeHarness):
         return f"http://127.0.0.1:{port_file.read_text().strip()}"
 
     def test_the_stub_serves_the_product_document_the_8x_client_demands(self) -> None:
-        """Without this header the elasticsearch-rs transport refuses to
-        issue any API call, so /readyz would report 'unreachable' against a
-        perfectly good stub and every readiness assertion would be a lie."""
+        """A real cluster answers with this header and the official clients
+        refuse to issue API calls without it. The Rust backend no longer
+        checks it (plain JSON over reqwest since #3941 B4), but the stub has
+        to stay indistinguishable from a cluster for any client it serves."""
         status, headers, body = self.get(self.standalone_stub() + "/")
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("X-Elastic-Product"), "Elasticsearch")

@@ -270,6 +270,30 @@ def _from_bare_label(answer: str) -> tuple[list, str] | None:
     return None
 
 
+# A line that only names the next steps: a Markdown heading, a bold label, a
+# numbered one or a bare "Next steps:" line (#4247).
+_NEXT_STEPS_LABEL_LINE = re.compile(
+    r"^[ \t>]*(?:#{1,6}[ \t]*)?(?:\d+[.)][ \t]*)?(?:\*\*|__)?[ \t]*(?:\d+[.)][ \t]*)?(?:(?:recommended|suggested)[ \t]+)?"
+    r"next[ \t_-]*steps?[ \t]*:?[ \t]*(?:\*\*|__)?[ \t]*:?[ \t]*#*[ \t]*$",
+    re.I,
+)
+
+
+def drop_dangling_next_steps_heading(text: str) -> str:
+    """Remove a trailing line that only names the next steps. The model writes
+    that heading right above the machine-readable block; once the block is cut
+    the verdict would end with an empty heading. A heading with anything under
+    it is not touched, and text with no such line comes back exactly as it was."""
+    kept = text.rstrip()
+    dropped = False
+    while True:
+        line_start = kept.rfind("\n") + 1
+        if not _NEXT_STEPS_LABEL_LINE.match(kept[line_start:]):
+            return kept if dropped else text
+        kept = kept[:line_start].rstrip()
+        dropped = True
+
+
 def parse_next_steps(answer: str) -> tuple[str, list[dict], list[dict], str]:
     """Split an answer into (answer without the block, steps, rejected, source).
 
@@ -320,6 +344,10 @@ def parse_next_steps(answer: str) -> tuple[str, list[dict], list[dict], str]:
             break
     if source != "none" and not steps and not rejected:
         source = "block" if source == "block" else "none"
+    if source == "block":
+        # The model writes a Next Steps heading right above the block (#4247):
+        # with the block cut it would end the verdict as an empty heading.
+        cleaned = drop_dangling_next_steps_heading(cleaned)
     return cleaned, steps, rejected, source
 
 

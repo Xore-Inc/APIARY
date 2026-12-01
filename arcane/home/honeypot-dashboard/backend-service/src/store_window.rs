@@ -13,8 +13,8 @@
 use base64::Engine as _;
 use chrono::{DateTime, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
-use ring::hmac;
-use ring::rand::SystemRandom;
+use aws_lc_rs::hmac;
+use aws_lc_rs::rand::SystemRandom;
 use serde_json::{json, Map, Value};
 use std::sync::LazyLock;
 

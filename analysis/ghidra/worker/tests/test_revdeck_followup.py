@@ -113,6 +113,26 @@ def test_parse_bare_label_block():
           "a next_steps word inside prose is not taken for the label")
 
 
+def test_dangling_next_steps_heading_is_dropped():
+    # Seen on the #4173 proof run (12013662): the answer ends with a Next
+    # Steps heading right above the block, and the cut leaves it empty (#4247).
+    block = "```next_steps\n[{\"tool\": \"get_security_summary\", \"function\": \"\", \"args\": {}, \"why\": \"bands\"}]\n```"
+    for label in ("### Next Steps", "## Next steps", "**Next steps**", "**Next Steps:**", "Next steps:", "6. **Next steps**", "__Next steps__"):
+        cleaned, steps, _rejected, source = rdf.parse_next_steps(f"Verdict: a router implant [function:0x10a4c].\n\n{label}\n\n{block}\n")
+        check(source == "block" and len(steps) == 1, f"{label!r}: the block still parses")
+        check(cleaned == "Verdict: a router implant [function:0x10a4c].", f"{label!r}: no empty heading is left (got {cleaned!r})")
+    # The bare-label shape (no fences) gets the same treatment.
+    bare = "Verdict.\n\n### Next Steps\n\nnext_steps\n[{\"tool\": \"get_xrefs\", \"function\": \"0x8194\", \"why\": \"entry\"}]\n"
+    cleaned, steps, _rejected, source = rdf.parse_next_steps(bare)
+    check(source == "block" and cleaned == "Verdict." and len(steps) == 1, f"bare label shape (got {cleaned!r})")
+    # A heading with content under it, or a sentence that mentions the words, stays.
+    kept = "Verdict.\n\n### Next Steps\n\nRead the strings first."
+    check(rdf.parse_next_steps(kept)[0] == kept, "a Next Steps section with text under it is not touched")
+    sentence = "The next steps are unclear"
+    check(rdf.parse_next_steps(sentence)[0] == sentence, "a sentence naming the steps is not a label")
+    check(rdf.drop_dangling_next_steps_heading("A\n\n## Next steps\n### Next Steps") == "A", "stacked empty headings all go")
+
+
 def test_parse_prose_fallback():
     cleaned, steps, rejected, source = rdf.parse_next_steps(ANSWER_PROSE)
     check(source == "prose" and cleaned == ANSWER_PROSE, "without a block the Next Steps list is read, the answer left as is")
@@ -351,7 +371,7 @@ def test_followups_run_and_stop_at_the_budget():
 
 
 def test_missing_block_is_requested_once():
-    # Seen live (#4173): the answer ended with an empty "Next Steps:" heading.
+    # Seen live (#4173): the answer ended with an empty "Next Steps:" heading (#4247 drops it once the steps arrive).
     # One tool-less turn asks for the block alone; its steps then run.
     Stub.threads.clear()
     Stub.chats.clear()
@@ -369,8 +389,8 @@ def test_missing_block_is_requested_once():
         srv.shutdown()
     check(info is not None and info["next_steps_source"] == "block-requested" and len(info["next_steps"]) == 3,
           f"a missing block is asked for once and its steps are kept (got {info and info.get('next_steps_source')})")
-    check(info["answer"].startswith("Answer 1") and "Next Steps" in info["answer"],
-          "the first answer stays the answer; the block request is its own message")
+    check(info["answer"].startswith("Answer 1") and "Next Steps" not in info["answer"],
+          "the first answer stays the answer without its empty heading (#4247); the block request is its own message")
     requested = [m for m in info["transcript"]["messages"] if m.get("steps_request")]
     check(len(requested) == 1 and len(Stub.chats) == 2 and Stub.chats[1]["mode"] == "copilot"
           and Stub.chats[1].get("step_budget") == 1, "one tool-less copilot turn, recorded in the transcript")
@@ -379,6 +399,7 @@ def test_missing_block_is_requested_once():
 if __name__ == "__main__":
     test_parse_block()
     test_parse_bare_label_block()
+    test_dangling_next_steps_heading_is_dropped()
     test_parse_prose_fallback()
     test_budget_env()
     test_shim_carries_the_same_protocol()
