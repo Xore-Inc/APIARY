@@ -5,7 +5,7 @@
 #
 # Runs on the build host as root, from a copy of sandbox/windows/packer (and
 # sandbox/cape/packer/scripts for 01-hardening.ps1) under the build root. Needs:
-#   $BUILD_ROOT/offline.iso    fetch-offline-cache.sh
+#   $BUILD_ROOT/offline/       fetch-offline-cache.sh (verified cache)
 #   $BUILD_ROOT/pxe/           the PXE chain for this ISO (prepare-pxe.sh, as for CAPE)
 #   /etc/apiary/winsbx-guest-password   root 0600, 24 letters/digits (sandbox-only)
 #   /etc/apiary/windows-licenses        root 0600, `office2019 = <key>` line
@@ -54,8 +54,17 @@ for pair in /usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd 
   code=${pair%%:*} vars=${pair#*:}
   if [[ -f $code && -f $vars ]]; then export PKR_VAR_efi_firmware_code="$code" PKR_VAR_efi_firmware_vars="$vars"; break; fi
 done
-for need in "$build_root/offline.iso" "$build_root/pxe/ipxe.efi" "$build_root/pxe/wimboot" "$build_root/pxe/boot.wim"; do
-  [[ -f $need ]] || { echo "missing $need" >&2; exit 1; }
+# The build CD: the offline cache under \offline and the Office image's contents
+# at the root (05-offline-software.ps1 looks for both).
+office_img="${OFFICE_IMG:-/var/dockge/sandbox/isos/HomeBusiness2019Retail.img}"
+if [[ ! -d $build_root/cdroot/Office/Data || ! -f $build_root/cdroot/offline/provenance.tsv ]]; then
+  rm -rf "$build_root/cdroot"; install -d -m 0700 "$build_root/cdroot/offline"
+  cp -a "$build_root/offline/." "$build_root/cdroot/offline/"
+  mnt=$(mktemp -d); mount -o loop,ro "$office_img" "$mnt"; cp -a "$mnt/." "$build_root/cdroot/"; umount "$mnt"; rmdir "$mnt"
+fi
+export TMPDIR="$build_root/tmp"; install -d -m 0700 "$TMPDIR"
+for need in "$build_root/cdroot/offline/provenance.tsv" "$build_root/cdroot/Office/Data" "$build_root/pxe/ipxe.efi" "$build_root/pxe/wimboot" "$build_root/pxe/boot.wim"; do
+  [[ -e $need ]] || { echo "missing $need" >&2; exit 1; }
 done
 
 cd "$dir"

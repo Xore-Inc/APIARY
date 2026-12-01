@@ -2,14 +2,14 @@
 # 05-offline-software.ps1 - Packer provisioner for win11-sandbox (#3018, #4182).
 #
 # Installs the analysis tooling and the "real workstation" applications from
-# the offline CD the build attaches (volume label APIARYOFF, made by
-# fetch-offline-cache.sh on the host; the build VM has no internet). Every
+# the build's CD (\offline, the cache fetch-offline-cache.sh made and verified
+# on the host; the build VM has no internet). Every
 # installer's Authenticode signature is checked first: status Valid and the
 # expected signer, or the build stops (the host recorded hashes and OpenPGP
 # results in provenance.tsv; this is the second, independent check).
 #
-# Office Home & Business 2019 comes from the HomeBusiness2019Retail.img the
-# build attaches as a second CD (official image from officecdn.microsoft.com,
+# Office Home & Business 2019 comes from the HomeBusiness2019Retail.img contents
+# at the root of the same CD (official image from officecdn.microsoft.com,
 # hash-checked on the host), installed with the Office Deployment Tool and the
 # product key from C:\Windows\Temp\apiary-keys\office2019.txt (uploaded by the
 # build, deleted here; never printed). Activation happens later, online through
@@ -22,9 +22,9 @@ $ErrorActionPreference = 'Stop'
 $log = 'C:\Windows\Temp\offline-software.log'
 function L($m) { Add-Content -Path $log -Value "$(Get-Date -Format o) $m"; Write-Host $m }
 
-$cd = (Get-Volume | Where-Object { $_.FileSystemLabel -eq 'APIARYOFF' } | Select-Object -First 1).DriveLetter
-if (-not $cd) { throw 'offline CD (APIARYOFF) not attached' }
-$off = "${cd}:\"
+$cd = (Get-Volume | Where-Object { $_.DriveLetter -and (Test-Path "$($_.DriveLetter):\offline\SysinternalsSuite.zip") } | Select-Object -First 1).DriveLetter
+if (-not $cd) { throw 'build CD with \offline not attached' }
+$off = "${cd}:\offline"
 L "offline cache at $off"
 
 $signers = @{

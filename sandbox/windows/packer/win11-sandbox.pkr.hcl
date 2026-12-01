@@ -4,9 +4,9 @@
 //   * both QEMU user networks run with restrict=on: the guest gets QEMU's
 //     DHCP/TFTP (the PXE chain) and nothing else; Packer reaches WinRM through
 //     a host forward on 127.0.0.1;
-//   * everything installed comes from the offline CD (fetch-offline-cache.sh,
-//     hash/OpenPGP-checked on the host, Authenticode-checked in the guest) and
-//     the Office image (second CD);
+//   * everything installed comes from the build's CD (fetch-offline-cache.sh's
+//     cache, hash/OpenPGP-checked on the host, Authenticode-checked in the
+//     guest, plus the official Office image's contents);
 //   * the identity is the generated persona (sandbox/realism/generate_persona.py):
 //     the build account IS the persona user, so HKCU writes land in its hive;
 //   * the guest password comes from a root-only file (build-sandbox.sh), the
@@ -28,7 +28,6 @@ variable "iso_path" { default = "/var/dockge/sandbox/isos/Win11_26H2_Enterprise_
 variable "iso_checksum" { default = "none" }
 variable "image_name" { default = "Windows 11 Enterprise Evaluation" }
 variable "build_root" { default = "/var/lib/apiary-winsbx-build" }
-variable "office_img" { default = "/var/dockge/sandbox/isos/HomeBusiness2019Retail.img" }
 variable "persona_dir" { default = "/var/lib/apiary-winsbx-build/persona" }
 variable "interception_ca" { default = "/etc/honeypot-sandbox/ca/ca.pem" }
 variable "qemu_binary" { default = "qemu-system-x86_64" }
@@ -75,6 +74,11 @@ source "qemu" "win11sandbox" {
       organisation = var.organisation, hostname = var.hostname, timezone = var.timezone, title = var.title
     })
   }
+  // One CD for the build (a -drive in qemuargs would replace Packer's own disk and
+  // firmware drives): the answer file, the Office image's contents at the root
+  // (Office\Data, Setup.exe) and the verified offline cache under \offline.
+  // build-sandbox.sh stages it in $BUILD_ROOT/cdroot.
+  cd_files       = ["${var.build_root}/cdroot/*"]
   cd_label       = "cidata"
   communicator   = "winrm"
   winrm_username = var.guest_user
@@ -96,10 +100,6 @@ source "qemu" "win11sandbox" {
     ["-netdev", "user,id=pxenet0,net=10.0.6.0/24,dhcpstart=10.0.6.15,restrict=on,tftp=${var.build_root}/pxe,bootfile=ipxe.efi"],
     ["-device", "e1000e,netdev=user.0"],
     ["-netdev", "user,id=user.0,net=10.0.7.0/24,dhcpstart=10.0.7.15,restrict=on,hostfwd=tcp:127.0.0.1:{{ .SSHHostPort }}-:5985"],
-    ["-drive", "file=${var.build_root}/offline.iso,media=cdrom,readonly=on,if=none,id=offcd"],
-    ["-device", "ide-cd,drive=offcd,bus=ide.3"],
-    ["-drive", "file=${var.office_img},media=cdrom,readonly=on,if=none,id=officecd,format=raw"],
-    ["-device", "ide-cd,drive=officecd,bus=ide.4"],
   ]
 }
 
