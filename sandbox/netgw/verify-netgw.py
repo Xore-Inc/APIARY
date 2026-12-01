@@ -545,8 +545,8 @@ Write-Output "DONE"
 '''
 
 
-def target_arg(tlist, mode):
-    return " ".join(f"{n}|{h}:{p}|{expectation(mode, k)}" for n, h, p, k in tlist)
+def target_arg(tlist, mode, sep=" "):
+    return sep.join(f"{n}|{h}:{p}|{expectation(mode, k)}" for n, h, p, k in tlist)
 
 
 def parse_probe_lines(stdout):
@@ -672,7 +672,7 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
             check("guest-agent", False, "agent did not answer within 10 min")
         else:
             check("guest-agent", True, json.dumps(hello)[:100])
-            full = f"$env:APIARY_TARGETS = '{target_arg(tlist, mode)}'\n" + script
+            full = f"$env:APIARY_TARGETS = '{target_arg(tlist, mode, ';')}'\n" + script
             vci.agent("/store", fields={"filepath": "C:/apiary-probe/probe.ps1"}, files={"file": ("probe.ps1", full.encode("utf-8-sig"))}, timeout=30)
             reply = vci.agent("/execute", fields={"command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/apiary-probe/probe.ps1", "encoding": "base64"}, timeout=900)
             stdout = base64.b64decode(reply.get("stdout") or "").decode("utf-8", "replace")
