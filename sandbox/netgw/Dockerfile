@@ -32,5 +32,8 @@ RUN apt-get update \
 
 COPY mitm-addon.py /opt/netgw/mitm-addon.py
 
-# No ENTRYPOINT: netgw.py gives every container its own command and user.
+# No ENTRYPOINT: netgw.py gives every container its own command and user
+# (Tor, mitmproxy and the resolver each run as their own unprivileged account);
+# an unconfigured start is nobody.
+USER 65534:65534
 CMD ["sh", "-c", "echo honeypot-sandbox-netgw: run a role command (tor, dnsmasq or mitmdump)"]
