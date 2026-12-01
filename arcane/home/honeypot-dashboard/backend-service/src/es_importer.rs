@@ -229,6 +229,9 @@ fn sources() -> Vec<Source> {
         (".guest.pcap", "guest_pcap", "application/vnd.tcpdump.pcap"),
         (".diagnostics.zip", "diagnostics", "application/zip"),
         (".sslkeys.log", "ssl_keys", "text/plain"),
+        // #4227: the Windows runner's screenshot contact sheet and the frames.
+        (".screenshots.png", "screenshots", "image/png"),
+        (".screenshots.zip", "screenshots_zip", "application/zip"),
     ];
     for env in SANDBOX_ENVS {
         for (suffix, kind, content_type) in EXPORT_KINDS {
@@ -1073,6 +1076,36 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(b"small pcap bytes"),
             "#1978: the streamed read must encode the same bytes the buffered read did"
         );
+    }
+
+    #[test]
+    fn windows_screenshots_are_sandbox_export_artifacts_keyed_by_job() {
+        // #4227: the contact sheet and the frame bundle land in the sandbox
+        // artifact store with their content types, and the result glob does
+        // not read either of them as a result document.
+        let list = sources();
+        for (name, kind, content_type) in [
+            ("windows-job1.screenshots.png", "screenshots", "image/png"),
+            ("windows-job1.screenshots.zip", "screenshots_zip", "application/zip"),
+        ] {
+            let src = list
+                .iter()
+                .find(|s| s.env == "WINDOWS_SANDBOX_RESULTS_DIR" && s.artifact_kind == Some(kind))
+                .unwrap_or_else(|| panic!("source for {kind}"));
+            assert_eq!(src.index, "sandbox-export-artifacts-v1");
+            let dir = TmpDir::new(kind);
+            dir.write(name, b"\x89PNG frame bytes");
+            let pending = scan_source(src, &dir.0, &no_state(), 1, 0, u64::MAX);
+            assert_eq!(pending.len(), 1, "{kind}");
+            assert_eq!(pending[0].id, format!("windows-job1:{kind}:0"));
+            assert_eq!(pending[0].doc["job"], "windows-job1");
+            assert_eq!(pending[0].doc["kind"], kind);
+            assert_eq!(pending[0].doc["content_type"], content_type);
+            assert_eq!(pending[0].doc["filename"], name);
+            for result in list.iter().filter(|s| s.index == "sandbox-analysis-v1") {
+                assert!(!glob_matches(result.glob, name), "{name} must not be read as a result");
+            }
+        }
     }
 
     #[test]
