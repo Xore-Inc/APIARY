@@ -228,6 +228,12 @@ pub struct DevCredential {
     pub key: Rotating<[u8; 32]>,
 }
 
+/// `/api/v1/workbench/runs/{id}/shares/{share_id}/open`, and nothing else.
+fn is_share_open(path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    matches!(parts.as_slice(), ["", "api", "v1", "workbench", "runs", run, "shares", share, "open"] if !run.is_empty() && !share.is_empty())
+}
+
 impl Trust {
     /// The pre-#3577 posture: one token, nothing else. What tests and the
     /// default configuration amount to.
@@ -284,6 +290,13 @@ impl Trust {
         let Some(raw) = headers.get(ASSERTION_HEADER) else {
             let claims_actor = headers.contains_key(ACTOR_USERNAME_HEADER)
                 || headers.contains_key(ACTOR_ROLE_HEADER);
+            // Opening a share link (#4102) is a POST only because it records the
+            // attempt on the link; it takes no actor from headers and decides
+            // access itself (a signed-in viewer the BFF names, or the link's
+            // access code). It passes on the service token alone, like a read.
+            if !claims_actor && *method == Method::POST && is_share_open(path) {
+                return Verdict::Anonymous;
+            }
             if mutation || claims_actor {
                 return Verdict::Deny(
                     StatusCode::UNAUTHORIZED,
@@ -1103,6 +1116,20 @@ mod tests {
 
     fn verdict(trust: &Trust, method: Method, path: &str, pairs: &[(&'static str, &str)]) -> Verdict {
         trust.evaluate(Principal::Bff, &method, path, &headers(pairs), at(NOW))
+    }
+
+    #[test]
+    fn opening_a_share_link_passes_on_the_token_alone_and_nothing_else_does() {
+        let trust = Trust { mode: AssertionMode::Enforce, ..Trust::bff_only(Some("t".into())) };
+        let open = "/api/v1/workbench/runs/run_1/shares/share_1/open";
+        assert_eq!(verdict(&trust, Method::POST, open, &[]), Verdict::Anonymous);
+        // Claiming an actor through the plain headers still needs an assertion.
+        assert!(matches!(verdict(&trust, Method::POST, open, &[("x-actor-username", "alice")]), Verdict::Deny(StatusCode::UNAUTHORIZED, _)));
+        // Every other mutation, the share create and revoke included, still does.
+        for path in ["/api/v1/workbench/runs/run_1/shares", "/api/v1/workbench/runs/run_1/shares/share_1", "/api/v1/workbench/runs/run_1/shares/share_1/open/x", "/api/v1/workbench/runs//shares/share_1/open"] {
+            assert!(matches!(verdict(&trust, Method::POST, path, &[]), Verdict::Deny(StatusCode::UNAUTHORIZED, _)), "{path}");
+        }
+        assert!(matches!(verdict(&trust, Method::DELETE, open, &[]), Verdict::Deny(StatusCode::UNAUTHORIZED, _)));
     }
 
     #[test]
