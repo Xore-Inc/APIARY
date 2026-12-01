@@ -165,6 +165,23 @@ fn sources() -> Vec<Source> {
             ..source("GITHUB_ANALYSIS_RESULTS_DIR", "github_analysis", "github-analysis-v1", "*.json")
         },
         Source { id_fields: &["sha256"], ..source("REVDECK_RESULTS_DIR", "revdeck", "revdeck-analysis-v1", "*_revdeck.json") },
+        // #4173: the Rev·Deck transcript keeps long tool outputs whole in a
+        // sidecar beside the result (standalone and embedded), referenced from
+        // the transcript by id; served by /api/v1/artifacts/ghidra/{sha}/{file}.
+        Source {
+            binary: true,
+            id_suffix: Some("_revdeck_transcript.json"),
+            artifact_kind: Some("revdeck_transcript"),
+            content_type: Some("application/json"),
+            ..source("REVDECK_RESULTS_DIR", "revdeck_transcript", "ghidra-report-artifacts-v1", "*_revdeck_transcript.json")
+        },
+        Source {
+            binary: true,
+            id_suffix: Some("_ghidra_revdeck_transcript.json"),
+            artifact_kind: Some("ghidra_revdeck_transcript"),
+            content_type: Some("application/json"),
+            ..source("GHIDRA_RESULTS_DIR", "ghidra_revdeck_transcript", "ghidra-report-artifacts-v1", "*_ghidra_revdeck_transcript.json")
+        },
         Source {
             id_fields: &["sha256"],
             skip: &["status.json"],
@@ -928,6 +945,35 @@ mod tests {
         assert_eq!(pending[0].doc["sha256"], "abc123");
         assert_eq!(pending[0].doc["kind"], "report");
         assert_eq!(pending[0].doc["content_type"], "text/html");
+    }
+
+    #[test]
+    fn revdeck_transcript_sidecars_are_artifacts_and_never_rows_of_the_result_indices() {
+        // #4173: the transcript sidecar must land in the artifact store under
+        // the result's sha256, and the result globs must not pick it up as a
+        // second (malformed) Rev·Deck or Ghidra result.
+        let sha = "a".repeat(64);
+        let list = sources();
+        let standalone = list.iter().find(|s| s.label == "revdeck_transcript").expect("standalone source");
+        let embedded = list.iter().find(|s| s.label == "ghidra_revdeck_transcript").expect("embedded source");
+        for (src, name, kind) in [
+            (standalone, format!("{sha}_revdeck_transcript.json"), "revdeck_transcript"),
+            (embedded, format!("{sha}_ghidra_revdeck_transcript.json"), "ghidra_revdeck_transcript"),
+        ] {
+            let dir = TmpDir::new(kind);
+            dir.write(&name, br#"{"outputs":{"o1":"long"}}"#);
+            let pending = scan_source(src, &dir.0, &no_state(), 1, 0, u64::MAX);
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].index, "ghidra-report-artifacts-v1");
+            assert_eq!(pending[0].id, format!("{sha}:{kind}"));
+            assert_eq!(pending[0].doc["sha256"], sha.as_str());
+            assert_eq!(pending[0].doc["filename"], name.as_str());
+            assert_eq!(pending[0].doc["content_type"], "application/json");
+        }
+        for result in list.iter().filter(|s| s.label == "revdeck" || s.label == "ghidra") {
+            assert!(!glob_matches(result.glob, &format!("{sha}_revdeck_transcript.json")));
+            assert!(!glob_matches(result.glob, &format!("{sha}_ghidra_revdeck_transcript.json")));
+        }
     }
 
     #[test]

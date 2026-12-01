@@ -26,7 +26,9 @@ ghidra-worker.py used to run synchronously, while holding the card, now queued
 here so this drainer is the one place that decides who has the GPU. Its payload
 says where the answer goes: mode "embedded" patches the revdeck fields of the
 sample's Ghidra result, mode "standalone" writes {sha256}_revdeck.json and
-settles the spool claim. The job's ref is the sample's key, resolved by
+settles the spool claim, mode "followup" (#4173) runs one automatic follow-up
+turn of a finished run (a recommended next step or the closing verdict) and
+queues the next, so the yield rules apply to every turn. The job's ref is the sample's key, resolved by
 ghidra-worker.py's resolve_key() (a SHA-256 or a Dionaea MD5, with the
 Elasticsearch bytes mirror as a fallback when the file is gone). When a job
 needs more VRAM than is free, the shared Ollama model is unloaded first
@@ -249,10 +251,23 @@ def resolve_revdeck_sample(worker, job: dict) -> tuple[tuple | None, str | None]
 
 
 def run_revdeck(worker, job: dict, resolved: tuple) -> tuple[bool, str]:
-    """One queued Rev·Deck job (#4078). (completed, message)."""
+    """One queued Rev·Deck job (#4078). (completed, message).
+
+    mode "followup" (#4173) is one automatic follow-up turn of a finished run:
+    a recommended next step, or the closing verdict. It needs no sample (the
+    Rev·Deck job already holds the analysis) and queues its own successor, so
+    each turn waits its place in this queue like any other GPU job."""
     payload = job.get("payload") or {}
     mode = payload.get("mode", "standalone")
     sha, sample = resolved
+    if mode == "followup":
+        target = payload.get("target", "standalone")
+        if target == "standalone" and (not worker.REVDECK_REQUEST_DIR or not worker.REVDECK_RESULTS_DIR):
+            return False, "the standalone Rev·Deck spool is not configured on this host"
+        completed, message, more = worker.run_revdeck_followup(sha, target)
+        if more:
+            worker.schedule_revdeck_followups(sha, target, payload.get("requested_at") or worker.now())
+        return completed, message
     started = worker.now()
     info = worker.revdeck_triage(sample)
     if mode == "embedded":
@@ -352,7 +367,14 @@ def main() -> int:
         return 1
 
     resolved = None
-    if job_type == "revdeck":
+    if job_type == "revdeck" and (job.get("payload") or {}).get("mode") == "followup":
+        # A follow-up continues a Rev·Deck job that already holds the analysis;
+        # its ref is the result's SHA-256 and the sample itself is not needed.
+        if not worker.SHA256_RE.match(ref):
+            gpu_queue.update_status(ES_HOST, job_id, "failed", error="follow-up ref is not a SHA-256")
+            return 1
+        resolved = (ref, None)
+    elif job_type == "revdeck":
         resolved, problem = resolve_revdeck_sample(worker, job)
         if problem:
             gpu_queue.update_status(ES_HOST, job_id, "failed", error=problem)

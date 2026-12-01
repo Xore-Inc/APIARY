@@ -332,6 +332,8 @@ install -m 0755 -o root -g root "$here/worker/ghidra-worker.py" "$target/worker/
 # target here and llm-worker's container image separately.
 install -m 0755 -o root -g root "$here/worker/gpu_queue.py" "$target/worker/gpu_queue.py"
 install -m 0755 -o root -g root "$here/worker/gpu-queue-drain.py" "$target/worker/gpu-queue-drain.py"
+# #4173: Rev·Deck transcript and automatic next steps; ghidra-worker.py imports it as a sibling.
+install -m 0644 -o root -g root "$here/worker/revdeck_followup.py" "$target/worker/revdeck_followup.py"
 # ghidra-worker.py's generate_report() imports this as a local sibling
 # (report_dir = .../worker/../report), never a pip dependency -- found
 # missing entirely on a live host (#498): every analysis completed with

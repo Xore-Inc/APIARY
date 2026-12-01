@@ -30,9 +30,35 @@
 # practice today -- kept for correctness if that ever stops being true.
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+import ghidra_assistant
 from wsgi import app
 
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+
+
+# Machine-readable next steps (#4173): APIARY's worker runs the steps Rev·Deck
+# recommends as automatic follow-up turns, and reads them from a fenced
+# ```next_steps JSON block at the end of each answer. Same "never patch webui/"
+# reasoning as above: the instruction is appended to the vendored system prompt
+# here, at import time. chat_completion_stream() reads the module-level
+# SYSTEM_PROMPT when it starts a thread, so every new thread carries it. The
+# worker repeats the instruction in its own request, so a container without
+# this shim still produces the block most of the time. Must equal
+# analysis/ghidra/worker/revdeck_followup.py NEXT_STEPS_PROTOCOL
+# (test_revdeck_followup.py checks it).
+NEXT_STEPS_PROTOCOL = (
+    'Machine-readable next steps: end every final answer with one fenced code'
+    ' block whose info string is next_steps and whose body is a JSON array of'
+    ' at most 5 read-only follow-up steps you recommend, most useful first. '
+    'Each step is an object: {"tool": "<exact name of one of your tools>", '
+    '"function": "<function entry address like 0x401000 or exact function '
+    'name, only when the step is about one specific function>", "args": '
+    '{<optional tool arguments>}, "why": "<one sentence>"}. Name a function '
+    'only if a tool result in this conversation showed it. Write [] when no '
+    'further step is worth running. Do not mention the block in your prose.'
+)
+if NEXT_STEPS_PROTOCOL not in ghidra_assistant.SYSTEM_PROMPT:
+    ghidra_assistant.SYSTEM_PROMPT = ghidra_assistant.SYSTEM_PROMPT + "\n\n" + NEXT_STEPS_PROTOCOL
 
 
 # Preset-prompts composer button: same "never patch webui/ itself" reasoning

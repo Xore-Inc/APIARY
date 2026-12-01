@@ -207,6 +207,62 @@ critical-severity gate across all three slots, which disqualifies the 7b
 baseline on its own gate column. Override with `REVDECK_MODEL` if a deployment
 wants to re-pin the older per-slot choice.
 
+## Transcript and automatic next steps (#4173)
+
+Every run records its whole conversation, and the steps Rev·Deck recommends at
+the end of its answer run automatically as follow-up turns.
+
+**Machine-readable next steps.** The worker asks for, and
+`revdeck-proxyfix/wsgi_proxyfix.py` appends to Rev·Deck's system prompt, one
+instruction (`NEXT_STEPS_PROTOCOL` in `worker/revdeck_followup.py`; a test keeps
+the two copies equal): end the final answer with a fenced ```` ```next_steps ````
+block holding a JSON array of at most five steps,
+`{"tool", "function"?, "args"?, "why"}`. The block is parsed, cut from the answer
+the dashboard shows, and stored as `revdeck.next_steps`. Only when a model
+ignores it is its Markdown "Next steps" list read instead
+(`next_steps_source: "prose"`). A step may only name one of Rev·Deck's read-only
+analysis tools (`READ_ONLY_TOOLS`); anything else is rejected and recorded in
+`next_steps_rejected`. Rev·Deck's registry has no tool that starts, re-runs or
+changes an analysis, and nothing in this path executes the sample.
+
+**Follow-up turns.** Each run has its own Rev·Deck chat thread (before #4173 a
+second run of the same sample continued the first one's history). Each step is
+one turn in that thread, as one queued `revdeck` job with `mode: "followup"`:
+the drainer runs it in FIFO order with the usual VRAM rules, and the job queues
+its successor, so a Ghidra job queued meanwhile runs between two follow-ups. A
+step that names a function runs Rev·Deck's `selected_function` workflow on
+exactly that function, after the worker resolved it through Rev·Deck's
+read-only function search; if the model then did not decompile that address,
+the worker decompiles it itself and records the call. Other steps run as a
+bounded copilot turn. A closing synthesis turn (no tools) writes the
+consolidated verdict into `revdeck.answer`; the first answer stays in
+`revdeck.initial_answer`. Citations in the verdict count as valid when an
+earlier turn of the run validated them or a recorded tool result holds what they
+cite (Rev·Deck itself only checks against the same turn).
+
+**Budget.** `REVDECK_FOLLOWUP_MAX_TURNS` (4, the verdict turn included),
+`REVDECK_FOLLOWUP_MAX_TOKENS` (40000, estimated as characters / 4),
+`REVDECK_FOLLOWUP_MAX_SECONDS` (1500, run time only, queue wait not counted) and
+`REVDECK_FOLLOWUP_STEP_BUDGET` (4 tool calls per turn); `REVDECK_FOLLOWUP_ENABLED=0`
+switches follow-ups off. New steps a follow-up recommends join the list, so a
+model that keeps recommending more is stopped at the budget, and
+`revdeck.followups.stop_reason` says which limit stopped it and which steps
+were not run (`followups.not_run`). Without the GPU queue the turns run inline,
+one after the other, under the same budget.
+
+**Transcript.** `revdeck.transcript.messages` holds the prompt, each model turn
+with its tool calls (arguments, result, status, duration), the follow-ups
+(`followup` on their request message) and the verdict, `final: true` with its
+parsed `next_steps`. Tool output longer than `REVDECK_TRANSCRIPT_INLINE_CHARS`
+(2000) is cut to a preview there and kept whole in
+`{sha256}_revdeck_transcript.json` (standalone, beside the result) or
+`{sha256}_ghidra_revdeck_transcript.json` (embedded), referenced by
+`result_ref`; `transcript.artifact` names the file. The importer indexes it into
+`ghidra-report-artifacts-v1`, served by `/api/v1/artifacts/ghidra/{sha256}/{file}`.
+The transcript itself stays under `REVDECK_TRANSCRIPT_MAX_BYTES` (4 MiB), far
+under the 32 MiB result cap (#4209). Results written before #4173 have no
+transcript and still render.
+
 ## Evidence Grounding
 
 Rev·Deck citations use `[function:0xADDR]`, `[string:0xADDR]`, `[import:name]`

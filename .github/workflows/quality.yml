@@ -1159,6 +1159,10 @@ jobs:
               # touch a legitimately-running job, and run before the queued
               # early return that used to hide the problem.
               python analysis/ghidra/worker/tests/test_gpu_queue_drain.py
+              # Rev·Deck transcript and automatic next steps (#4173): the
+              # next_steps block, the read-only guardrail, the follow-up budget
+              # and the transcript artifact, against a stateful Rev·Deck stub.
+              python analysis/ghidra/worker/tests/test_revdeck_followup.py
               # Replacement Ghidra REST service (#245): fake analyzeHeadless, no
               # real Ghidra/JVM in CI -- verifies server.py's HTTP/queue layer
               # only, same "stub both sides" reasoning as the worker test above.

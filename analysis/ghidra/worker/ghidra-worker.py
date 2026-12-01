@@ -315,6 +315,7 @@ GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_TRIAGE_ESTIMATED_V
 # (#4078) reads Elasticsearch through the same transport.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gpu_queue  # noqa: E402
+import revdeck_followup as rdf  # noqa: E402
 
 # #4078: Rev·Deck's own VRAM claim for the queue's admission check. It serves the
 # same qwen3:14b as triage (REVDECK_MODEL in the compose file), at its own
@@ -1282,25 +1283,42 @@ def _revdeck_wait(job_id: str) -> bool:
     return False
 
 
-def _revdeck_chat(job_id: str) -> dict | None:
+def _revdeck_chat(job_id: str, message: str | None = None, *, mode: str = "autonomous",
+                  workflow: str | None = None, target: str | None = None,
+                  thread_id: str | None = None, step_budget: int | None = None,
+                  timeout: int | None = None) -> dict | None:
     """POST /chat and consume the SSE stream. Returns a summary dict or None.
 
     Each event is one "data: {json}\\n\\n" line (webui/app.py's generate()).
     token events are concatenated into the answer; tool_call is counted;
     warning/citations are kept; error or an empty/non-terminal-with-no-answer
     stream is treated as failure, same as every other enrichment here.
+
+    #4173: the same call drives the automatic follow-up turns, so the message,
+    mode, workflow, target function, thread and step budget are parameters
+    (defaults: the configured triage workflow). The summary also carries the
+    raw answer and the tool events, each stamped with the time it arrived, for
+    the transcript; both are internal ("_" keys) and never stored as is.
     """
-    body = json.dumps({
-        "message": REVDECK_MESSAGE,
+    payload = {
+        "message": message or REVDECK_MESSAGE,
         "job_id": job_id,
-        "mode": "autonomous",
-        "workflow": REVDECK_WORKFLOW,
-    }).encode()
+        "mode": mode,
+    }
+    if mode == "autonomous":
+        payload["workflow"] = workflow or REVDECK_WORKFLOW
+    if target:
+        payload["target"] = target
+    if thread_id:
+        payload["thread_id"] = thread_id
+    if step_budget:
+        payload["step_budget"] = int(step_budget)
+    body = json.dumps(payload).encode()
     req = urllib.request.Request(f"{REVDECK_API_BASE}/chat", data=body, method="POST")
     req.add_header("Content-Type", "application/json")
     req.add_header("Accept", "text/event-stream")
     try:
-        response = urllib.request.urlopen(req, timeout=REVDECK_CHAT_TIMEOUT)
+        response = urllib.request.urlopen(req, timeout=timeout or REVDECK_CHAT_TIMEOUT)
     except urllib.error.HTTPError as e:
         log(f"  [!] revdeck chat: HTTP {e.code}: {e.read()[:200]!r}")
         return None
@@ -1315,6 +1333,7 @@ def _revdeck_chat(job_id: str) -> dict | None:
     status = None
     steps = None
     error_content = None
+    events: list[dict] = []
     try:
         with response as r:
             for raw_line in r:
@@ -1337,6 +1356,9 @@ def _revdeck_chat(job_id: str) -> dict | None:
                         tokens.append(content)
                 elif etype == "tool_call":
                     tool_calls += 1
+                    events.append({**event, "_at": now()})
+                elif etype == "tool_result":
+                    events.append({**event, "_at": now()})
                 elif etype == "warning":
                     content = event.get("content")
                     if isinstance(content, str):
@@ -1370,24 +1392,32 @@ def _revdeck_chat(job_id: str) -> dict | None:
         return None
 
     return {
-        "workflow": REVDECK_WORKFLOW,
+        "workflow": (workflow or REVDECK_WORKFLOW) if mode == "autonomous" else mode,
         "status": status,
         "answer": _clean(answer, REVDECK_ANSWER_CHARS, keep_newlines=True),
         "steps": steps,
         "tool_calls": tool_calls,
         "citations": citations,
         "warnings": [w for w in (_clean(x, 300) for x in warnings) if w][:10],
+        "_raw_answer": _clean(answer, 10 * REVDECK_ANSWER_CHARS, keep_newlines=True),
+        "_events": events,
     }
 
 
-def _revdeck_get(path: str) -> dict | list | None:
+def _revdeck_get(path: str, post: dict | None = None) -> dict | list | None:
     """GET a REVDECK_API_BASE JSON route. None on any failure -- same
     best-effort convention as GhidraClient._v1_bulk, for the same reason:
     an older RevDeck webui without a route (or one this job's own session
     never populated, e.g. a job with no chat activity yet) must not fail
     the whole triage the way an unreachable/refused endpoint does.
     """
-    req = urllib.request.Request(f"{REVDECK_API_BASE}{path}")
+    # #4173: `post` sends a JSON body (creating the run's chat thread); same
+    # endpoint, same fail-soft contract.
+    req = urllib.request.Request(f"{REVDECK_API_BASE}{path}",
+                                 data=json.dumps(post).encode() if post is not None else None,
+                                 method="POST" if post is not None else "GET")
+    if post is not None:
+        req.add_header("Content-Type", "application/json")
     try:
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
             return json.loads(r.read())
@@ -1402,7 +1432,7 @@ def _revdeck_get(path: str) -> dict | list | None:
 REVDECK_CHAT_MESSAGE_CHARS = int(os.environ.get("REVDECK_CHAT_MESSAGE_CHARS", "4000"))
 
 
-def _revdeck_chat_threads(job_id: str) -> dict | None:
+def _revdeck_chat_threads(job_id: str, thread_id: str | None = None) -> dict | None:
     """Thread metadata plus the currently-active thread's own message
     history (#1193) -- the analyst's actual back-and-forth Q&A, distinct
     from the one-shot triage answer _revdeck_chat above already captures.
@@ -1415,7 +1445,8 @@ def _revdeck_chat_threads(job_id: str) -> dict | None:
     threads = _revdeck_get(f"/chat/threads/{job_id}")
     if not isinstance(threads, dict):
         return None
-    history = _revdeck_get(f"/chat/history/{job_id}")
+    # #4173: each run has its own thread; mirror that one, not "main".
+    history = _revdeck_history(job_id, thread_id)
     messages = []
     if isinstance(history, list):
         for m in history:
@@ -1479,9 +1510,41 @@ def _revdeck_triage(sample: Path) -> dict | None:
         return None
     if not _revdeck_wait(job_id):
         return None
-    chat = _revdeck_chat(job_id)
+    # #4173: a thread of its own per run. Rev·Deck keys jobs by the sample, so
+    # a second run of the same sample used to continue the first run's "main"
+    # history (and answer from it); a fresh thread keeps every run and its
+    # follow-ups self-contained. Falls back to "main" when the thread limit is
+    # reached, and the transcript then takes only what this run added.
+    thread_id = _revdeck_new_thread(job_id)
+    store = rdf.ArtifactStore()
+    started_at = now()
+    before = len(_revdeck_history(job_id, thread_id) or [])
+    t0 = time.monotonic()
+    chat = _revdeck_chat(job_id, f"{REVDECK_MESSAGE}\n\n{rdf.NEXT_STEPS_PROTOCOL}", thread_id=thread_id)
     if chat is None:
         return None
+    history = _revdeck_history(job_id, thread_id) or []
+    messages = rdf.turn_messages(history[before:], chat.pop("_events", []), store, turn=0,
+                                 started_at=started_at, finished_at=now())
+    raw_answer = chat.pop("_raw_answer", chat["answer"])
+    cleaned, steps, rejected, source = rdf.parse_next_steps(raw_answer)
+    chat["answer"] = _clean(cleaned, REVDECK_ANSWER_CHARS, keep_newlines=True)
+    _mark_final(messages, cleaned, steps, store)
+    system = next((m.get("content") for m in history if isinstance(m, dict) and m.get("role") == "system"), "")
+    chat["transcript"] = {
+        "version": rdf.TRANSCRIPT_VERSION,
+        "workflow": REVDECK_WORKFLOW,
+        "system_prompt": _clean(system or "", 12000, keep_newlines=True),
+        "messages": messages,
+        "artifact": None,
+    }
+    chat["next_steps"] = steps
+    chat["next_steps_source"] = source
+    if rejected:
+        chat["next_steps_rejected"] = rejected
+    chat["session"] = {"job_id": job_id, "thread_id": thread_id or "main"}
+    chat["followups"] = _initial_followups(steps, int(time.monotonic() - t0))
+    chat["_artifact_outputs"] = store.outputs
     # #1193: chat_threads/recovery are additive keys on the same dict, not a
     # nested wrapper -- every existing reader of this function's return
     # value (the workflow/status/answer/etc. fields _revdeck_chat already
@@ -1491,9 +1554,411 @@ def _revdeck_triage(sample: Path) -> dict | None:
     # outright is the rarer case and this worker's existing "the whole
     # thing is best-effort, together" contract already treats it as
     # nothing-to-report rather than a partial result.
-    chat["chat_threads"] = _revdeck_chat_threads(job_id)
+    chat["chat_threads"] = _revdeck_chat_threads(job_id, thread_id)
     chat["recovery"] = _revdeck_recovery(job_id)
     return chat
+
+
+# ── Rev·Deck transcript + automatic next steps (#4173) ─────────────────────
+#
+# The first answer ends with a machine-readable ```next_steps block
+# (revdeck_followup.NEXT_STEPS_PROTOCOL, asked for in the request above and in
+# Rev·Deck's system prompt via revdeck-proxyfix). Each recommended step runs as
+# its own follow-up turn in the same Rev·Deck thread, with the same read-only
+# tools, one turn per queued `revdeck` job (mode "followup"): the drainer's
+# FIFO order and VRAM rules decide when, so a Ghidra job queued meanwhile runs
+# between two follow-ups instead of waiting for all of them. A last synthesis
+# turn writes the consolidated verdict. Everything is bounded by
+# revdeck_followup.Budget (REVDECK_FOLLOWUP_* env); a model that keeps
+# recommending more is stopped there with the reason recorded in
+# revdeck.followups.stop_reason.
+
+def _revdeck_new_thread(job_id: str) -> str | None:
+    thread = _revdeck_get(f"/chat/threads/{job_id}", {"title": f"APIARY run {now()}"[:80]})
+    thread_id = thread.get("thread_id") if isinstance(thread, dict) else None
+    return thread_id if isinstance(thread_id, str) and re.fullmatch(r"[0-9a-f]{32}", thread_id) else None
+
+
+def _revdeck_history(job_id: str, thread_id: str | None) -> list | None:
+    query = f"?thread_id={urllib.parse.quote(thread_id)}" if thread_id and thread_id != "main" else ""
+    history = _revdeck_get(f"/chat/history/{job_id}{query}")
+    return history if isinstance(history, list) else None
+
+
+def _mark_final(messages: list, answer: str, steps: list, store) -> None:
+    """The turn's final assistant message shows the answer without the
+    next_steps block and carries the parsed steps instead."""
+    for message in reversed(messages):
+        if message.get("role") == "assistant" and not message.get("tool_calls"):
+            body = rdf._bounded(answer, rdf.INLINE_TEXT_CHARS, store)
+            message.update({"text": body["text"], "text_chars": body["chars"], "text_ref": body["ref"],
+                            "final": True, "next_steps": steps})
+            return
+    if answer:
+        body = rdf._bounded(answer, rdf.INLINE_TEXT_CHARS, store)
+        messages.append({"role": "assistant", "turn": messages[0]["turn"] if messages else 0, "at": now(),
+                         "text": body["text"], "text_chars": body["chars"], "text_ref": body["ref"],
+                         "tool_calls": [], "final": True, "next_steps": steps})
+
+
+def _initial_followups(steps: list, first_turn_seconds: int) -> dict:
+    budget = rdf.Budget.from_env()
+    if not budget.enabled or budget.turns < 1:
+        status, reason = "disabled", "automatic follow-ups are switched off (REVDECK_FOLLOWUP_ENABLED/MAX_TURNS)"
+    elif not steps:
+        status, reason = "none", "the answer recommended no runnable next step"
+    else:
+        status, reason = "pending", None
+    return {
+        "status": status,
+        "budget": budget.as_dict(),
+        "used": {"turns": 0, "tokens_estimated": 0, "seconds": 0},
+        "first_turn_seconds": first_turn_seconds,
+        "pending": steps if status == "pending" else [],
+        "done": [],
+        "not_run": steps if status == "disabled" else [],
+        "stop_reason": reason,
+    }
+
+
+def _transcript_artifact_path(target: str, sha: str) -> Path:
+    if target == "embedded":
+        return RESULTS_DIR / f"{sha}_ghidra_revdeck_transcript.json"
+    return Path(REVDECK_RESULTS_DIR) / f"{sha}_revdeck_transcript.json"
+
+
+def _load_transcript_outputs(target: str, sha: str) -> dict:
+    try:
+        data = json.loads(_transcript_artifact_path(target, sha).read_text())
+    except (OSError, ValueError):
+        return {}
+    outputs = data.get("outputs") if isinstance(data, dict) else None
+    return outputs if isinstance(outputs, dict) else {}
+
+
+def stash_revdeck_transcript(target: str, sha: str, info: dict | None) -> None:
+    """Move the full-length outputs a run collected (info["_artifact_outputs"])
+    into the transcript artifact beside the result, and point the transcript at
+    it. The importer indexes that file into ghidra-report-artifacts-v1, so the
+    dashboard can load a long tool output whole on demand (#4173, #4209)."""
+    if not info:
+        return
+    outputs = info.pop("_artifact_outputs", None)
+    transcript = info.get("transcript")
+    if not isinstance(transcript, dict):
+        return
+    store = rdf.ArtifactStore(outputs or {})
+    rdf.shrink_to_fit(transcript, store)
+    if store.overflow:
+        transcript["artifact_overflow"] = store.overflow
+    if not store.outputs or not SHA256_RE.match(sha):
+        return
+    path = _transcript_artifact_path(target, sha)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps({"version": rdf.TRANSCRIPT_VERSION, "sha256": sha, "outputs": store.outputs},
+                              ensure_ascii=False))
+    os.replace(tmp, path)
+    path.chmod(0o600)
+    _grant_backend_read(path)
+    transcript["artifact"] = {"store": "ghidra", "key": sha, "filename": path.name}
+
+
+def _load_revdeck_doc(target: str, sha: str) -> tuple[Path, dict] | None:
+    path = (RESULTS_DIR / f"{sha}_ghidra.json") if target == "embedded" \
+        else Path(REVDECK_RESULTS_DIR) / f"{sha}_revdeck.json"
+    try:
+        payload = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return (path, payload) if isinstance(payload, dict) and isinstance(payload.get("revdeck"), dict) else None
+
+
+def _save_revdeck_doc(target: str, sha: str, path: Path, payload: dict, *, report: bool) -> None:
+    stash_revdeck_transcript(target, sha, payload.get("revdeck"))
+    if target == "embedded":
+        if report:
+            payload["report_pdf"] = generate_report(payload) or payload.get("report_pdf")
+        write_result(sha, payload)
+    else:
+        write_revdeck_result(path.parent, sha, payload)
+
+
+def enqueue_revdeck_followup(sha: str, target: str, requested_at: str) -> str | None:
+    """Queue the next follow-up turn. Only a follow-up that is still waiting
+    counts as a duplicate: the running one is the caller itself."""
+    try:
+        for job in gpu_queue.list_queue(GPU_QUEUE_ES_HOST, status="queued", job_type=REVDECK_JOB_TYPE):
+            payload = job.get("payload") or {}
+            if job.get("ref") == sha and payload.get("mode") == "followup" and payload.get("target") == target:
+                return job["_id"]
+        job_id = gpu_queue.enqueue(
+            GPU_QUEUE_ES_HOST, REVDECK_JOB_TYPE, sha, REVDECK_MODEL, GHIDRA_REVDECK_ESTIMATED_VRAM_MIB,
+            payload={"mode": "followup", "target": target, "requested_at": requested_at})
+    except Exception as e:  # noqa: BLE001
+        log(f"  [!] revdeck follow-up for {sha}: GPU queue enqueue failed ({e!r})")
+        return None
+    log(f"  [i] revdeck follow-up for {sha} ({target}) queued as {job_id}")
+    return job_id
+
+
+def schedule_revdeck_followups(sha: str, target: str, requested_at: str) -> None:
+    """After a run (or a follow-up) is saved: queue the next follow-up turn, or,
+    with the GPU queue off, run the remaining ones here in turn. Never lets a
+    follow-up problem touch the result already written."""
+    try:
+        loaded = _load_revdeck_doc(target, sha)
+        if not loaded or (loaded[1]["revdeck"].get("followups") or {}).get("status") not in ("pending", "queued"):
+            return
+        if revdeck_via_queue():
+            path, payload = loaded
+            if enqueue_revdeck_followup(sha, target, requested_at):
+                payload["revdeck"]["followups"]["status"] = "queued"
+                _save_revdeck_doc(target, sha, path, payload, report=False)
+                return
+            log(f"  [!] revdeck follow-ups for {sha}: queue refused; running them inline")
+        for _ in range(64):  # bounded by the budget long before this
+            ok, message, more = run_revdeck_followup(sha, target)
+            log(f"  [i] revdeck follow-up for {sha}: {message}")
+            if not more:
+                return
+    except Exception as e:  # noqa: BLE001
+        log(f"  [!] revdeck follow-ups for {sha} failed unexpectedly: {e!r}")
+
+
+def _resolve_function(job_id: str, function: str, store) -> tuple[str | None, dict]:
+    """Find the exact function a step named, through Rev·Deck's read-only
+    function search. (entry address or None, the recorded worker call)."""
+    t0 = time.monotonic()
+    query = function[2:] if function.lower().startswith("0x") else function
+    listing = _revdeck_get(f"/api/jobs/{job_id}/functions?q={urllib.parse.quote(query)}&limit=20")
+    rows = []
+    if isinstance(listing, dict):
+        rows = listing.get("functions") or listing.get("items") or listing.get("results") or []
+    elif isinstance(listing, list):
+        rows = listing
+    rows = [r for r in rows if isinstance(r, dict)]
+
+    def norm(addr):
+        try:
+            return int(str(addr), 16)
+        except (TypeError, ValueError):
+            return None
+
+    entry = None
+    wanted = norm(function) if function.lower().startswith("0x") else None
+    for row in rows:
+        address = row.get("address") or row.get("entry") or row.get("addr")
+        names = {str(row.get(k) or "") for k in ("name", "display_name", "original_name")}
+        if (wanted is not None and norm(address) == wanted) or function in names:
+            entry = address
+            break
+    if entry is None and len(rows) == 1:
+        entry = rows[0].get("address") or rows[0].get("entry") or rows[0].get("addr")
+    entry = f"0x{norm(entry):x}" if norm(entry) is not None else None
+    call = rdf.worker_call("list_functions", {"query": function}, listing if listing is not None
+                           else {"error": "function search unavailable"}, store, at=now(),
+                           ok=entry is not None, duration_ms=int((time.monotonic() - t0) * 1000))
+    return entry, call
+
+
+def _decompiled(messages: list, entry: str) -> bool:
+    target = int(entry, 16)
+    for message in messages:
+        for call in message.get("tool_calls") or []:
+            if call.get("tool") != "decompile_function" or call.get("status") != "done":
+                continue
+            try:
+                args = json.loads(call.get("arguments") or "{}")
+                if int(str(args.get("addr") or args.get("address")), 16) == target:
+                    return True
+            except (ValueError, TypeError, AttributeError):
+                continue
+    return False
+
+
+def _fallback_verdict(info: dict) -> str:
+    """The verdict when no synthesis turn could run: the first answer plus each
+    follow-up's finding, in order. Built from recorded text only."""
+    parts = [info.get("initial_answer") or info.get("answer") or ""]
+    done = [d for d in (info.get("followups") or {}).get("done", []) if d.get("answer")]
+    if done:
+        parts.append("\n\n## Follow-up findings\n")
+        for d in done:
+            parts.append(f"\n### Follow-up {d['index']}: {rdf.describe_step(d['step'])}\n\n{d['answer']}\n")
+    return "".join(parts)
+
+
+def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
+    """Run the next follow-up turn of one Rev·Deck run: a recommended step, or
+    the closing synthesis. (completed, message, more turns to come).
+
+    Reads and writes the run's own result document (standalone
+    {sha}_revdeck.json or the revdeck field of {sha}_ghidra.json), so every
+    turn survives the process that ran it and the dashboard sees progress."""
+    loaded = _load_revdeck_doc(target, sha)
+    if not loaded:
+        return False, "the Rev·Deck result to continue no longer exists", False
+    path, payload = loaded
+    info = payload["revdeck"]
+    fu = info.get("followups") or {}
+    if fu.get("status") not in ("pending", "queued", "running"):
+        return True, f"nothing to follow up (status {fu.get('status')!r})", False
+    session = info.get("session") or {}
+    job_id, thread_id = session.get("job_id"), session.get("thread_id")
+    if not job_id or not REVDECK_API_BASE or not endpoint_is_local(REVDECK_API_BASE):
+        fu.update(status="stopped", stop_reason="no Rev·Deck session or local endpoint to continue with")
+        _save_revdeck_doc(target, sha, path, payload, report=True)
+        return False, fu["stop_reason"], False
+    budget = fu.get("budget") or rdf.Budget.from_env().as_dict()
+    used = fu.setdefault("used", {"turns": 0, "tokens_estimated": 0, "seconds": 0})
+    pending = fu.setdefault("pending", [])
+    done = fu.setdefault("done", [])
+    transcript = info.setdefault("transcript", {"version": rdf.TRANSCRIPT_VERSION, "messages": []})
+    store = rdf.ArtifactStore(_load_transcript_outputs(target, sha))
+    seconds_left = budget["seconds"] - used["seconds"]
+
+    can_step = (pending and used["turns"] < budget["turns"] - 1
+                and used["tokens_estimated"] < budget["tokens_estimated"] and seconds_left > 0)
+    can_synthesize = done and any(d.get("status") == "done" for d in done) \
+        and used["turns"] < budget["turns"] and seconds_left > 0
+    if not can_step and pending:
+        limits = []
+        if used["turns"] >= budget["turns"] - 1:
+            limits.append(f"turn budget ({used['turns']} of {budget['turns']} follow-up turns used, the last one kept for the verdict)")
+        if used["tokens_estimated"] >= budget["tokens_estimated"]:
+            limits.append(f"token budget (~{used['tokens_estimated']} of {budget['tokens_estimated']} estimated tokens)")
+        if seconds_left <= 0:
+            limits.append(f"time budget ({used['seconds']} of {budget['seconds']} s)")
+        fu["stop_reason"] = (f"stopped at the {' and '.join(limits)}; {len(pending)} recommended step(s) not run: "
+                             + ", ".join(rdf.describe_step(p) for p in pending))
+        fu["not_run"] = list(pending)
+        pending.clear()
+
+    index = len(done) + 1
+    turn = used["turns"] + 1
+    fu["status"] = "running"
+    started_at = now()
+    t0 = time.monotonic()
+    timeout = max(60, min(REVDECK_CHAT_TIMEOUT, seconds_left))
+
+    if can_step:
+        step = pending.pop(0)
+        entry, worker_calls = None, []
+        if step.get("function"):
+            entry, call = _resolve_function(job_id, step["function"], store)
+            worker_calls.append(call)
+        before = len(_revdeck_history(job_id, thread_id) or [])
+        message = rdf.followup_message(step, index, entry)
+        if step.get("function") and not entry:
+            chat, new = None, []
+            reason = f"function {step['function']!r} was not found in this job"
+        else:
+            kwargs = ({"mode": "autonomous", "workflow": "selected_function", "target": entry,
+                       "step_budget": max(budget["step_budget"], 4)} if entry
+                      else {"mode": "copilot", "step_budget": budget["step_budget"]})
+            chat = _revdeck_chat(job_id, message, thread_id=thread_id, timeout=timeout, **kwargs)
+            history = _revdeck_history(job_id, thread_id) or []
+            new = rdf.turn_messages(history[before:], (chat or {}).pop("_events", []), store, turn=turn,
+                                    started_at=started_at, finished_at=now())
+            reason = None if chat else "Rev·Deck produced no usable answer for this step"
+        if not new or new[0].get("role") != "user":
+            new.insert(0, {"role": "user", "turn": turn, "at": started_at, "text": message,
+                           "text_chars": len(message), "text_ref": None})
+        new[0]["followup"] = {"index": index, "kind": "step", "step": step, "resolved_function": entry}
+        if worker_calls:
+            new.insert(1, {"role": "assistant", "turn": turn, "at": started_at, "actor": "worker",
+                           "text": "", "text_chars": 0, "text_ref": None, "tool_calls": worker_calls})
+        answer, new_steps = "", []
+        if chat:
+            cleaned, new_steps, _rejected, _source = rdf.parse_next_steps(chat.pop("_raw_answer", chat["answer"]))
+            answer = cleaned
+            _mark_final(new, cleaned, new_steps, store)
+        if entry and chat and not _decompiled(new, entry):
+            # The step named this function: decompile exactly it, whatever the
+            # model chose to call.
+            d0 = time.monotonic()
+            decompiled = _revdeck_get(f"/api/jobs/{job_id}/decompile?addr={urllib.parse.quote(entry)}")
+            new.append({"role": "assistant", "turn": turn, "at": now(), "actor": "worker",
+                        "text": "", "text_chars": 0, "text_ref": None, "tool_calls": [rdf.worker_call(
+                            "decompile_function", {"addr": entry},
+                            decompiled if decompiled is not None else {"error": "decompile unavailable"}, store,
+                            at=now(), ok=decompiled is not None, duration_ms=int((time.monotonic() - d0) * 1000))]})
+        known = {rdf.step_key(s) for s in pending} | {rdf.step_key(d["step"]) for d in done} | {rdf.step_key(step)}
+        added = [s for s in new_steps if rdf.step_key(s) not in known]
+        pending.extend(added)
+        elapsed = int(time.monotonic() - t0)
+        tokens = rdf.estimate_tokens(message) + rdf.messages_chars(new) // 4
+        used.update(turns=used["turns"] + 1, seconds=used["seconds"] + elapsed,
+                    tokens_estimated=used["tokens_estimated"] + tokens)
+        done.append({
+            "index": index, "kind": "step", "step": step, "resolved_function": entry,
+            "status": "done" if chat else "failed", "error": reason,
+            "answer": _clean(answer, 4000, keep_newlines=True),
+            "tool_calls": sum(len(m.get("tool_calls") or []) for m in new),
+            "seconds": elapsed, "tokens_estimated": tokens, "new_steps": added,
+            "started_at": started_at, "finished_at": now(),
+        })
+        transcript.setdefault("messages", []).extend(new)
+        info["tool_calls"] = (info.get("tool_calls") or 0) + done[-1]["tool_calls"]
+        info["_artifact_outputs"] = store.outputs
+        fu["status"] = "pending"
+        _save_revdeck_doc(target, sha, path, payload, report=False)
+        return bool(chat), f"follow-up {index} ({rdf.describe_step(step)}): {done[-1]['status']}", True
+
+    if can_synthesize:
+        before = len(_revdeck_history(job_id, thread_id) or [])
+        chat = _revdeck_chat(job_id, rdf.SYNTHESIS_MESSAGE, mode="copilot", thread_id=thread_id,
+                             step_budget=1, timeout=timeout)
+        history = _revdeck_history(job_id, thread_id) or []
+        new = rdf.turn_messages(history[before:], (chat or {}).pop("_events", []), store, turn=turn,
+                                started_at=started_at, finished_at=now())
+        if not new or new[0].get("role") != "user":
+            new.insert(0, {"role": "user", "turn": turn, "at": started_at, "text": rdf.SYNTHESIS_MESSAGE,
+                           "text_chars": len(rdf.SYNTHESIS_MESSAGE), "text_ref": None})
+        new[0]["followup"] = {"index": index, "kind": "synthesis"}
+        elapsed = int(time.monotonic() - t0)
+        info.setdefault("initial_answer", info.get("answer"))
+        if chat:
+            cleaned, rest, _rejected, _source = rdf.parse_next_steps(chat.pop("_raw_answer", chat["answer"]))
+            _mark_final(new, cleaned, rest, store)
+            transcript.setdefault("messages", []).extend(new)
+            earlier = rdf.citation_raws(info.get("citations"))
+            info["answer"] = _clean(cleaned, REVDECK_ANSWER_CHARS, keep_newlines=True)
+            info["citations"] = rdf.revalidate_citations(chat.get("citations"), earlier,
+                                                         rdf.evidence_text(transcript["messages"], store))
+            info["verdict_source"] = "synthesis"
+            if rest:
+                fu["recommended_after_verdict"] = rest
+            fu["stop_reason"] = fu.get("stop_reason") or (
+                "verdict written; the model recommends further steps, but they are left for an analyst"
+                if rest else "verdict written; no further step recommended")
+        else:
+            transcript.setdefault("messages", []).extend(new)
+            info["answer"] = _clean(_fallback_verdict(info), 4 * REVDECK_ANSWER_CHARS, keep_newlines=True)
+            info["verdict_source"] = "followups"
+            fu["stop_reason"] = (fu.get("stop_reason") or "") + "; the synthesis turn produced no answer, so the verdict is the first answer plus the follow-up findings"
+        tokens = rdf.estimate_tokens(rdf.SYNTHESIS_MESSAGE) + rdf.messages_chars(new) // 4
+        used.update(turns=used["turns"] + 1, seconds=used["seconds"] + elapsed,
+                    tokens_estimated=used["tokens_estimated"] + tokens)
+        done.append({"index": index, "kind": "synthesis", "step": {"tool": "synthesis", "why": "consolidated verdict"},
+                     "status": "done" if chat else "failed", "answer": "", "tool_calls": 0, "seconds": elapsed,
+                     "tokens_estimated": tokens, "started_at": started_at, "finished_at": now()})
+        fu["status"] = "done"
+        info["_artifact_outputs"] = store.outputs
+        _save_revdeck_doc(target, sha, path, payload, report=True)
+        return bool(chat), f"verdict written ({fu['stop_reason']})", False
+
+    # Nothing runnable is left and no synthesis can run.
+    if any(d.get("status") == "done" for d in done):
+        info.setdefault("initial_answer", info.get("answer"))
+        info["answer"] = _clean(_fallback_verdict(info), 4 * REVDECK_ANSWER_CHARS, keep_newlines=True)
+        info["verdict_source"] = "followups"
+    fu["status"] = "done" if done else "stopped"
+    fu["stop_reason"] = fu.get("stop_reason") or "no follow-up could run within the budget"
+    info["_artifact_outputs"] = store.outputs
+    _save_revdeck_doc(target, sha, path, payload, report=True)
+    return True, fu["stop_reason"], False
 
 
 def build_call_graph(client: "GhidraClient", job: str, functions: list,
@@ -2470,6 +2935,7 @@ def patch_result_revdeck(sha: str, info: dict | None, threads: dict | None, reco
     if not final.is_file():
         return False
     payload = json.loads(final.read_text())
+    stash_revdeck_transcript("embedded", sha, info)
     payload["revdeck"] = info
     payload["revdeck_chat_threads"] = threads
     payload["revdeck_recovery"] = recovery
@@ -2479,6 +2945,8 @@ def patch_result_revdeck(sha: str, info: dict | None, threads: dict | None, reco
     os.replace(tmp, final)
     final.chmod(0o600)
     _grant_backend_read(final)
+    if info:
+        schedule_revdeck_followups(sha, "embedded", payload.get("requested_at") or now())
     return True
 
 
@@ -2494,6 +2962,7 @@ def complete_standalone_revdeck(sha: str, requested_at: str, started: str,
     if info:
         log(f"  [+] revdeck {sha} ({info['workflow']}, status={info['status']}): "
             f"{info['tool_calls']} tool call(s)")
+        stash_revdeck_transcript("standalone", sha, info)
         write_revdeck_result(results_dir, sha, {
             "version": REVDECK_STANDALONE_RESULT_VERSION,
             "sha256": sha,
@@ -2506,6 +2975,7 @@ def complete_standalone_revdeck(sha: str, requested_at: str, started: str,
             "revdeck_recovery": recovery,
         })
         claimed.unlink(missing_ok=True)
+        schedule_revdeck_followups(sha, "standalone", requested_at)
         return True
     reason = reason or ("Rev·Deck produced no usable answer - see worker logs for the "
                         "specific reason (unreachable, refused, or an empty/discarded answer)")
@@ -2646,11 +3116,14 @@ def drain_ghidra_one(client: GhidraClient, sha: str, sample: Path,
     try:
         result = analyse_one(client, sha, sample, requested_at)
         deferred = result.pop("revdeck_deferred", False)
+        stash_revdeck_transcript("embedded", sha, result.get("revdeck"))
         write_result(sha, result)
         claimed.unlink()
         log(f"  [+] {sha} done")
         if deferred:
             defer_embedded_revdeck(sha, sample, requested_at)
+        elif result.get("revdeck"):
+            schedule_revdeck_followups(sha, "embedded", requested_at)
         return True
     except GhidraError as e:
         # Record the failure as a result too. A dashboard that shows

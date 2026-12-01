@@ -119,6 +119,29 @@ REVDECK_WORKFLOW=program_triage
 # Seconds the drainer waits for the card to show the freed VRAM after that unload.
 #GPU_QUEUE_UNLOAD_WAIT=90
 
+# Automatic next steps (#4173). Rev·Deck ends each answer with a machine-readable
+# next_steps block; the worker runs those steps as follow-up turns in the same
+# Rev·Deck thread, read-only tools only, one queued `revdeck` job per turn (so
+# Ghidra jobs queued meanwhile run in between), then a closing turn writes the
+# consolidated verdict. A model that keeps recommending more is stopped at this
+# budget, and the reason is recorded in the result (revdeck.followups.stop_reason).
+#REVDECK_FOLLOWUP_ENABLED=1
+# Follow-up turns after the first answer, the closing verdict turn included.
+#REVDECK_FOLLOWUP_MAX_TURNS=4
+# Estimated tokens (characters / 4) the follow-ups may add: model text, tool
+# arguments and tool results. Rev·Deck reports no token usage, hence estimated.
+#REVDECK_FOLLOWUP_MAX_TOKENS=40000
+# Summed run time of the follow-up turns in seconds (queue wait not counted).
+#REVDECK_FOLLOWUP_MAX_SECONDS=1500
+# Tool calls Rev·Deck may make inside one follow-up turn (capped at 12).
+#REVDECK_FOLLOWUP_STEP_BUDGET=4
+# Transcript bounds: tool output kept inline per call, model text per message,
+# and the whole transcript. Anything longer is kept whole in the
+# {sha}_revdeck_transcript.json artifact beside the result, never dropped.
+#REVDECK_TRANSCRIPT_INLINE_CHARS=2000
+#REVDECK_TRANSCRIPT_TEXT_CHARS=16000
+#REVDECK_TRANSCRIPT_MAX_BYTES=4194304
+
 # Standalone Rev·Deck spool: a second, independent request/results pair so a
 # dashboard operator can ask for just Rev·Deck's opinion, without paying for
 # a full Ghidra REST analysis alongside it (see ghidra-worker.py's
