@@ -815,9 +815,26 @@ fn ioc_value_clause(def: &IocKindDef, value: &str) -> Result<Value, (StatusCode,
                     }
                 })
                 .collect();
+            let mut should = should;
+            if def.name == "command" {
+                should.extend(raw_command_fallback(value));
+            }
             Ok(json!({"bool": {"should": should, "minimum_should_match": 1}}))
         }
     }
+}
+
+/// An event's command pivot is `canonical_command`, else the raw `command`,
+/// else `input` (events.rs `pivots.command`), and the event page links that
+/// value to its indicator page. A value only a raw field carries (cowrie's
+/// telnet negotiation, `DONT`: about two million events) was a 404 there.
+/// The fallbacks match only events without the field before them, so an
+/// event is never counted for a value its canonical form does not have.
+fn raw_command_fallback(value: &str) -> Vec<Value> {
+    vec![
+        json!({"bool": {"filter": [{"term": {"honeypot.command": value}}], "must_not": [{"exists": {"field": "honeypot.canonical_command"}}]}}),
+        json!({"bool": {"filter": [{"term": {"honeypot.input": value}}], "must_not": [{"exists": {"field": "honeypot.canonical_command"}}, {"exists": {"field": "honeypot.command"}}]}}),
+    ]
 }
 
 fn ioc_extra_must_not(def: &IocKindDef) -> Vec<Value> {
@@ -2786,5 +2803,25 @@ mod store_detail_tests {
         assert_eq!(body["query"]["bool"]["minimum_should_match"], 1);
         assert_eq!(body["size"], 1);
         assert_eq!(body["sort"][0]["@timestamp"]["order"], "desc");
+    }
+}
+
+#[cfg(test)]
+mod ioc_command_fallback_tests {
+    /// #4274: a command only the raw fields carry is found, as events.rs
+    /// picks the pivot (canonical_command, then command, then input).
+    #[test]
+    fn a_command_matches_its_canonical_form_or_the_raw_fields_of_events_without_one() {
+        let def = super::ioc_kind("command").expect("the command kind");
+        let clause = super::ioc_value_clause(def, "DONT").expect("a clause");
+        let text = clause.to_string();
+        assert!(text.contains("{\"term\":{\"honeypot.canonical_command\":\"DONT\"}}"), "{text}");
+        assert!(text.contains("{\"term\":{\"honeypot.command\":\"DONT\"}}"), "{text}");
+        assert!(text.contains("{\"term\":{\"honeypot.input\":\"DONT\"}}"), "{text}");
+        assert_eq!(clause["bool"]["should"].as_array().map(Vec::len), Some(3));
+        assert_eq!(clause["bool"]["should"][1]["bool"]["must_not"][0]["exists"]["field"], "honeypot.canonical_command");
+        // Other kinds are unchanged.
+        let url = super::ioc_value_clause(super::ioc_kind("url").unwrap(), "/x").unwrap();
+        assert_eq!(url["bool"]["should"].as_array().map(Vec::len), Some(1));
     }
 }
