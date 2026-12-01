@@ -571,7 +571,10 @@ def part_b_linux(profile, mode, evidence, tls, tor_country):
     note("")
     note(f"## Part B: benign probe guest through run-linux-sample.sh (uid 1500, no_new_privs, KVM), mode {mode}")
     tlist = targets(profile)
-    icmp = "answers" if mode == "guarded" else "blocked" if mode == "tor" else "contained"
+    # The guest user (uid 1500, no capabilities, no ping group) cannot open an ICMP
+    # socket at all, so a failed ping there says nothing about the network; Part A
+    # proves ICMP as root.
+    icmp = "blocked" if mode == "tor" else "contained"
     script = LINUX_PROBE.replace("__MODE__", mode).replace("__ICMP__", icmp).replace("__TLS__", "1" if tls else "0")
     probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-probe-{uuid.uuid4().hex[:8]}"
     probe_dir.mkdir(mode=0o755)
