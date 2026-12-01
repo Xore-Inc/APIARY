@@ -1281,6 +1281,16 @@ def stop_pid(pid: int) -> None:
         pass
 
 
+def egress_holder(own: str) -> str:
+    """The other profile whose gateway is attached to the egress network, or ""."""
+    done = docker("network", "inspect", EGRESS_NET, "--format", "{{range .Containers}}{{.Name}} {{end}}", check=False)
+    for name in done.stdout.split():
+        for pname, prof in PROFILES.items():
+            if pname != own and name == prof.gw_container:
+                return pname
+    return ""
+
+
 def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept: bool = False, tor_country: str = "any",
        cap_seconds: int = 300, allow_unproven: bool = False) -> dict:
     profile = PROFILES[profile_name]
@@ -1297,6 +1307,12 @@ def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept
     checks = verify_static(profile, mode, cfg, allow_unproven=allow_unproven)
     if checks.failures:
         raise NetgwError("gate failed, refusing to start the gateway: " + "; ".join(checks.failures))
+    if mode in REAL_NET_MODES:
+        # One egress path for every bridge (EGRESS_GW_IP on sbx-egress): a second
+        # real-network run on another bridge would collide on the address.
+        busy = egress_holder(profile_name)
+        if busy:
+            raise NetgwError(f"the egress gateway is in use by the {busy} sandbox (one real-network run at a time); try again when it ends")
     down(profile_name, quiet=True)
     out = Path(result_dir) / "netgw"
     ours = refresh_ours(cfg) if mode in REAL_NET_MODES else []
