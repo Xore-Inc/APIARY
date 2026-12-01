@@ -37,7 +37,7 @@ for marker in "$pending"/*.purge; do
   fi
 
   removed=0
-  for suffix in .json .diagnostics.zip .host.pcap .guest.pcap; do
+  for suffix in .json .diagnostics.zip .host.pcap .guest.pcap .sslkeys.log; do
     file="$export_dir/$job$suffix"
     [[ -e $file || -L $file ]] || continue
     if [[ -L $file ]]; then

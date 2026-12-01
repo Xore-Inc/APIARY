@@ -1,0 +1,17 @@
+[Unit]
+Description=Host egress guard for the sandbox network modes (#4102 phase 3)
+# The guard table matches by interface name, so it does not need the egress
+# bridge to exist yet. It is loaded before the sandbox queues are armed; with
+# the armed set empty it lets nothing out of the egress bridge, so a gateway
+# that starts first still has no egress. There is deliberately no ExecStop:
+# stopping this unit must never lift the guard.
+After=nftables.service firewalld.service honeypot-sandbox-isolation.service
+Before=honeypot-sandbox-worker.service honeypot-sandbox-worker.path honeypot-cape-worker.path
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/honeypot-sandbox/netgw.py guard apply
+
+[Install]
+WantedBy=multi-user.target

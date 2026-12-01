@@ -187,5 +187,26 @@ class CapeAndWindowsRouteTests(unittest.TestCase):
         self.assertEqual(probe.VMS["windows-sandbox"], "win11-sandbox")
 
 
+class NetworkModeReadiness(unittest.TestCase):
+    """#4102 phase 3: per-mode readiness comes from netgw.py and fails closed."""
+
+    def test_missing_netgw_reports_no_modes(self):
+        with mock.patch.object(probe, "NETGW", "/nonexistent/netgw.py"):
+            self.assertEqual(probe.network_mode_readiness(), {})
+
+    def test_a_broken_readiness_run_refuses_every_mode(self):
+        with mock.patch.object(probe, "netgw_installed", return_value=True), mock.patch.object(probe, "_run", return_value=(1, "boom")):
+            out = probe.network_mode_readiness()
+        for route in ("linux-sandbox", "cape"):
+            for mode in ("fakenet", "mitm", "tor", "guarded", "proxy"):
+                self.assertFalse(out[route][mode]["ready"])
+                self.assertIn("failed to run", out[route][mode]["reason"])
+
+    def test_the_netgw_answer_is_passed_through(self):
+        body = '{"routes": {"cape": {"tor": {"ready": true, "reason": ""}}}}'
+        with mock.patch.object(probe, "netgw_installed", return_value=True), mock.patch.object(probe, "_run", return_value=(0, body)):
+            self.assertEqual(probe.network_mode_readiness(), {"cape": {"tor": {"ready": True, "reason": ""}}})
+
+
 if __name__ == "__main__":
     unittest.main()

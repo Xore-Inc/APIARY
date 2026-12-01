@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# install-netgw.sh: the per-run network modes of the Linux sandbox and CAPE
+# (#4102 phase 3). Idempotent. Installs the gateway tool, the gate and the egress
+# verdict, builds the gateway image (on this host, which has internet; the
+# containers it starts have none or only the guarded egress), creates the
+# interception CA and the egress network, and loads the host egress guard.
+#
+#   sudo SBX_UPLINK=ens9f0 sandbox/install-netgw.sh
+#
+# Nothing here enables a mode: a mode is offered only after verify-netgw.py has
+# passed for it on this exact configuration (netgw.py proof).
+set -euo pipefail
+
+[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+src=$script_dir/netgw
+target=/usr/local/libexec/honeypot-sandbox
+command -v nft >/dev/null && command -v docker >/dev/null && command -v conntrack >/dev/null && command -v nsenter >/dev/null || {
+  echo "nft, docker, conntrack and nsenter are required" >&2
+  exit 1
+}
+install -d -m 0755 -o root -g root "$target"
+for file in netgw.py verify-netgw.py egress-verdict.py; do
+  [[ -f $target/$file ]] && cp -p -- "$target/$file" "$target/$file.bak-$(date -u +%Y%m%dT%H%M%SZ)" || true
+  install -m 0755 -o root -g root "$src/$file" "$target/$file"
+done
+install -m 0755 -o root -g root "$src/honeypot-sandbox-netctl" /usr/local/sbin/honeypot-sandbox-netctl
+install -m 0755 -o root -g root "$script_dir/install-guest-ca.sh" "$target/install-guest-ca.sh"
+# The INetSim image the fake modes use is built by install-worker.sh; the
+# gateway image carries Tor, the resolver and mitmproxy.
+if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
+  docker build -t honeypot-sandbox-inetsim:local "$script_dir/windows/gateway/inetsim"
+fi
+docker build -t honeypot-sandbox-netgw:local "$src"
+uplink_args=()
+[[ -z ${SBX_UPLINK:-} ]] || uplink_args=(--uplink "$SBX_UPLINK")
+python3 -I "$target/netgw.py" install "${uplink_args[@]}"
+install -m 0644 -o root -g root "$src/honeypot-sandbox-netgw-guard.service" /etc/systemd/system/honeypot-sandbox-netgw-guard.service
+systemctl daemon-reload
+systemctl enable honeypot-sandbox-netgw-guard.service
+python3 -I "$target/netgw.py" guard verify
+echo "Network modes installed. Run verify-netgw.py <linux|cape> <mode> --guest --evidence DIR for each mode before its first detonation."

@@ -343,6 +343,71 @@ def build_iocs(result: Path, dns_queries):
     }
 
 
+MAX_MITM_FLOWS = 300
+MAX_PREVIEW_B64 = 2732  # 2 KiB of body, base64
+
+
+def netgw_summary(result: Path, report: dict, run_options):
+    """The network mode this run used and what came of it (#4102 phase 3): the
+    mode, the egress verdict, the guard counters and, when TLS was intercepted,
+    the decoded HTTP flows with every header. Flows are capped and their body
+    previews cut so the document stays small; the full capture and key log are
+    separate downloads."""
+    mode = str(report.get("network_mode", "isolated"))[:16]
+    options = run_options if isinstance(run_options, dict) else {}
+    out = {
+        "mode": mode,
+        "tls_intercept": bool(options.get("tls_intercept", False)),
+        "tor_exit_country": str(options.get("tor_exit_country", "any"))[:3],
+        "egress": {"verdict": "", "summary": {}},
+        "guard": {},
+        "mitm": None,
+    }
+    egress = report.get("egress") if isinstance(report.get("egress"), dict) else {}
+    out["egress"]["summary"] = {k: egress.get(k) for k in ("packets", "off_bridge_packets", "filter") if k in egress}
+    netgw = result / "netgw"
+    verdict = json_object(netgw / "egress-verdict.json") if netgw.is_dir() else {}
+    if verdict:
+        out["egress"]["summary"].update({k: verdict.get(k) for k in ("expectation", "destinations", "top_destinations", "tcp_dst_ports", "unmatched", "tor_relays_contacted") if k in verdict})
+        if verdict.get("match"):
+            out["egress"]["verdict"] = f"matches the {mode} mode: {verdict.get('packets', 0)} packets, {verdict.get('destinations', 0)} destinations"
+        else:
+            out["egress"]["verdict"] = "VIOLATION: " + "; ".join(verdict.get("reasons", [])[:4])
+    elif egress.get("off_bridge_packets") == 0:
+        out["egress"]["verdict"] = f"no egress: 0 packets left the sandbox bridge ({mode} mode)"
+    elif egress:
+        out["egress"]["verdict"] = f"{egress.get('off_bridge_packets')} packets seen off the bridge"
+    counters = json_object(netgw / "guard-counters.json") if netgw.is_dir() else {}
+    if counters:
+        out["guard"] = {"gateway_drops": counters.get("gateway_drops", {}), "host_guard_drops": counters.get("host_guard_drops", {}), "killed": bool(counters.get("killed"))}
+    flows_file = netgw / "mitm" / "flows.jsonl"
+    if flows_file.exists():
+        flows = []
+        total = 0
+        for line in flows_file.read_bytes()[:8_000_000].decode("utf-8", "replace").splitlines():
+            try:
+                flow = json.loads(line)
+            except ValueError:
+                continue
+            total += 1
+            if len(flows) >= MAX_MITM_FLOWS:
+                continue
+            for key in ("request_body", "response_body"):
+                body = flow.get(key)
+                if isinstance(body, dict) and len(body.get("preview_b64", "")) > MAX_PREVIEW_B64:
+                    body["preview_b64"] = body["preview_b64"][:MAX_PREVIEW_B64]
+                    body["truncated"] = True
+            flows.append(flow)
+        keys = netgw / "mitm" / "sslkeys.log"
+        job = report.get("job", result.name)
+        out["mitm"] = {
+            "flow_count": total,
+            "flows": flows,
+            "ssl_keys": {"file": f"{job}.sslkeys.log", "bytes": keys.stat().st_size} if keys.exists() and keys.stat().st_size else None,
+        }
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--request", required=True)
@@ -491,7 +556,8 @@ def main():
         "sample_window_reached": sample_window_reached,
         "risk_score": risk_score,
         "risk_level": risk_level,
-        "network": "isolated",
+        "network": str(report.get("network_mode", "isolated"))[:16],
+        "netgw": netgw_summary(result, report, run_options),
         "fake_internet": str(report.get("fake_internet", "none"))[:32],
         "file_type": text(result / "file-type.txt", 2048).strip(),
         "platform": text(result / "platform.txt", 128).strip(),

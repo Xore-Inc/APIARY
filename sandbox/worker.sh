@@ -100,6 +100,15 @@ while true; do
             # ACL never reaches the copy; grant the backend (uid 65534) again.
             setfacl -m u:65534:r "$root/export/$job.$suffix.pcap" 2>/dev/null || true
           done
+          # #4102 phase 3: the TLS key log of a run that intercepted HTTPS (mitm
+          # mode, or guarded with interception). Only this run's own keys; the
+          # downloads endpoint serves it next to the PCAPs so the capture can be
+          # decrypted offline.
+          keys="$result/netgw/mitm/sslkeys.log"
+          if [[ -s $keys && ! -L $keys ]] && (( $(stat -c %s "$keys") <= 16777216 )); then
+            install -m 0640 -o root -g xore "$keys" "$root/export/$job.sslkeys.log"
+            setfacl -m u:65534:r "$root/export/$job.sslkeys.log" 2>/dev/null || true
+          fi
           # #87: index the host-side capture into Arkime, tagged with the
           # sample's own hash so a result page and an Arkime session view
           # can be reached from each other. Not guest-network.pcap -- it's

@@ -103,6 +103,13 @@ variable "offline_dir" {
   default = "/var/lib/apiary-cape-build/offline"
 }
 
+variable "interception_ca" {
+  # The HTTPS MITM mode's CA certificate (#4102 phase 3). Public part only: the
+  # key stays on the host (netgw.py ca init). The golden image trusts it from
+  # the first boot, so an intercepted analysis needs nothing injected at run time.
+  default = "/etc/honeypot-sandbox/ca/ca.pem"
+}
+
 variable "qemu_binary" {
   # EL ships QEMU as /usr/libexec/qemu-kvm.
   default = "qemu-system-x86_64"
@@ -291,6 +298,22 @@ build {
     # Only for the permanent Winlogon autologon at the end of the script.
     environment_vars = ["APIARY_ANALYST_PASSWORD=${var.winrm_pass}"]
     timeout          = "30m"
+  }
+
+  # Step 3b (#4102 phase 3): trust the sandbox's interception CA. Same effect
+  # as install-ca-golden.py, which does it on an existing golden image.
+  provisioner "file" {
+    source      = var.interception_ca
+    destination = "C:/Windows/Temp/apiary-interception-ca.pem"
+  }
+  provisioner "powershell" {
+    inline = [
+      "certutil -addstore -f Root C:\\Windows\\Temp\\apiary-interception-ca.pem | Out-Null",
+      "$c = Get-ChildItem Cert:\\LocalMachine\\Root | Where-Object { $_.Subject -like '*APIARY Sandbox Interception CA*' }",
+      "if (-not $c) { throw 'the interception CA is not in the machine Root store' }",
+      "Write-Output ('interception CA trusted: ' + $c.Thumbprint)",
+      "exit 0"
+    ]
   }
 
   # Step 4: final cleanup -- same structure win11-analysis.pkr.hcl's own

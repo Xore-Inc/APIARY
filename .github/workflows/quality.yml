@@ -1435,6 +1435,10 @@ jobs:
             home: true
             run: python3 sandbox/test_guest_clean_strings.py -v
 
+          - name: Sandbox network modes, egress verdict and readiness (#4102 phase 3)
+            home: true
+            run: python3 -m unittest discover -s sandbox/netgw -p 'test_*.py' -v
+
           # #2878: these two rows used to name test_extract_iocs.py (#482) and
           # test_run_sample_golden_check.py (#100, #2023) individually, so the
           # two delivery-check suites #2252 added next to them (Windows and

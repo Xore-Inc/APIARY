@@ -175,6 +175,9 @@ virt-customize -a "$base.new" \
   --run-command 'chown sandbox:sandbox /opt/honeypot/input' \
   --selinux-relabel
 
+# #4102 phase 3: the HTTPS MITM mode's interception CA is part of the image.
+bash "$script_dir/install-guest-ca.sh" "$base.new"
+
 mv -f -- "$base.new" "$base"
 bash "$script_dir/extract-linux-boot.sh" "$base"
 # #4047: root-owned 0444 on a read-only bind mount from here on.

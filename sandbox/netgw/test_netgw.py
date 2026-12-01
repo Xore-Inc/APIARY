@@ -1,0 +1,299 @@
+"""Tests for netgw.py, egress-verdict.py and the mitmproxy addon (#4102 phase 3).
+
+The rule renderers are pure, so the guarantees the gate relies on are pinned
+here: every real-network mode drops private and own addresses and the abuse
+ports before it forwards or redirects anything, nothing is forwarded in the
+fake modes and Tor, the guest-facing listeners are an explicit list, the
+provider credentials are never read or printed, and the egress verdict flags
+exactly what a mode forbids.
+"""
+
+import importlib.util
+import json
+import os
+import stat
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, HERE / filename)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+netgw = load("netgw", "netgw.py")
+verdict = load("egress_verdict", "egress-verdict.py")
+CFG = dict(netgw.DEFAULTS)
+
+
+def plan(mode, profile="linux", **kw):
+    return netgw.make_plan(netgw.PROFILES[profile], mode, CFG, ours=["203.0.113.50/32"], **kw)
+
+
+class GatewayRules(unittest.TestCase):
+    def test_every_mode_pins_the_guest_source_and_drops_ipv6(self):
+        for mode in netgw.MODES[1:]:
+            text = netgw.render_gateway(plan(mode))
+            self.assertIn("ip saddr != { 198.18.0.2, 0.0.0.0 }", text, mode)
+            self.assertIn('meta nfproto ipv6 counter drop comment "ipv6"', text, mode)
+            self.assertIn("policy drop", text, mode)
+
+    def test_real_network_modes_drop_private_and_own_addresses_before_anything_else(self):
+        for mode in netgw.REAL_NET_MODES:
+            text = netgw.render_gateway(plan(mode))
+            guard = text.index("chain guard")
+            self.assertLess(guard, text.index("chain nat_pre"), mode)
+            self.assertIn('ip daddr @private4 counter drop comment "private-dst"', text, mode)
+            self.assertIn('ip daddr @ours4 counter drop comment "ours-dst"', text, mode)
+            self.assertIn('tcp dport @abuse_tcp counter drop comment "abuse-tcp"', text, mode)
+            self.assertIn("203.0.113.50/32", text, mode)
+
+    def test_fake_modes_and_tor_forward_nothing(self):
+        for mode in ("fakenet", "mitm", "tor"):
+            text = netgw.render_gateway(plan(mode))
+            forward = text[text.index("chain forward"):text.index("chain output")]
+            self.assertIn('counter drop comment "forward-default"', forward, mode)
+            self.assertNotIn("egress_guard", forward, mode)
+            self.assertNotIn("masquerade", text, mode)
+
+    def test_guarded_forwards_only_through_the_guard_and_limits_rates(self):
+        text = netgw.render_gateway(plan("guarded"))
+        self.assertIn("jump egress_guard", text)
+        for needle in ("conn-rate", "comment \"pps\"", "comment \"bps\"", "udp-closed", "masquerade", 'comment "private-dst"'):
+            self.assertIn(needle, text)
+        self.assertIn("udp dport != { 123, 443 }", text)
+        self.assertIn("limit rate over 2 mbytes/second", text)
+        self.assertIn("limit rate over 20/second burst 40 packets", text)
+
+    def test_guarded_dns_is_always_the_logged_resolver_and_upstream_is_fixed(self):
+        text = netgw.render_gateway(plan("guarded"))
+        self.assertIn("udp dport 53 redirect to :5353", text)
+        self.assertIn("tcp dport 53 redirect to :5353", text)
+        self.assertIn("ip daddr { 9.9.9.9, 149.112.112.112 }", text)
+        self.assertIn("resolver-other", text)
+        self.assertIn(f"meta skuid {netgw.UID_DNS}", text)
+
+    def test_tls_interception_only_adds_the_redirect_and_one_listener(self):
+        plain = netgw.render_gateway(plan("guarded"))
+        tls = netgw.render_gateway(plan("guarded", tls_intercept=True))
+        self.assertNotIn("redirect to :8080", plain)
+        self.assertIn("tcp dport { 80, 443, 8080, 8443 } redirect to :8080", tls)
+        self.assertIn("tcp dport 8080 accept", tls)
+        with self.assertRaises(netgw.NetgwError):
+            plan("tor", tls_intercept=True)
+        with self.assertRaises(netgw.NetgwError):
+            plan("mitm", tls_intercept=True)
+
+    def test_tor_closes_udp_and_everything_but_tcp_and_dns(self):
+        text = netgw.render_gateway(plan("tor"))
+        self.assertIn('meta l4proto != { tcp, udp } counter drop comment "tor-protocol"', text)
+        self.assertIn('udp dport != 53 counter drop comment "tor-udp"', text)
+        self.assertIn("redirect to :9040", text)
+        self.assertIn('oifname "eth1" meta l4proto != tcp counter drop comment "out-not-tcp"', text)
+
+    def test_fakenet_catch_all_covers_every_port_and_keeps_served_ones(self):
+        text = netgw.render_gateway(plan("fakenet"))
+        self.assertIn("tcp dport @served_tcp redirect", text)
+        self.assertIn("meta l4proto tcp redirect to :1", text)
+        self.assertIn("meta l4proto udp redirect to :1", text)
+        self.assertNotIn("masquerade", text)
+
+    def test_listeners_the_guest_can_reach_are_an_explicit_list(self):
+        self.assertEqual(netgw.allowed_listener_ports(plan("guarded")), {"5353"})
+        self.assertEqual(netgw.allowed_listener_ports(plan("tor")), {"9040", "5353", "9050"})
+        self.assertIn("8080", netgw.allowed_listener_ports(plan("mitm")))
+        self.assertIn("8080", netgw.allowed_listener_ports(plan("guarded", tls_intercept=True)))
+        self.assertNotIn("8080", netgw.allowed_listener_ports(plan("guarded")))
+
+    def test_cape_profile_uses_its_own_addresses(self):
+        text = netgw.render_gateway(plan("guarded", profile="cape"))
+        self.assertIn("10.40.50.50", text)
+        self.assertIn("ip daddr != 10.40.50.2 ip daddr @private4", text)
+        self.assertNotIn("198.18.0.2", text.replace("198.18.0.0/15", ""))
+
+
+class HostGuard(unittest.TestCase):
+    def test_only_an_armed_gateway_may_send_and_never_to_private_or_own_addresses(self):
+        text = netgw.render_host_guard(CFG, ["203.0.113.50/32"])
+        self.assertIn("flags timeout", text)
+        self.assertIn('ip saddr != @armed counter drop comment "unarmed"', text)
+        self.assertIn('ip daddr @private4 counter drop comment "private-dst"', text)
+        self.assertIn('ip daddr @ours4 counter drop comment "ours-dst"', text)
+        self.assertIn('oifname != "ens9f0" counter drop comment "wrong-uplink"', text)
+        self.assertIn('iifname "br-sbxegr" counter drop comment "host-input"', text)
+        self.assertIn("priority -300", text)
+
+    def test_uplink_comes_from_the_config(self):
+        cfg = dict(CFG, SBX_EGRESS_UPLINK="eno9")
+        self.assertIn('oifname != "eno9"', netgw.render_host_guard(cfg, []))
+
+    def test_irc_blocking_is_configurable_and_default_on(self):
+        self.assertIn(6667, netgw.abuse_tcp_ports(CFG))
+        self.assertNotIn(6667, netgw.abuse_tcp_ports(dict(CFG, SBX_BLOCK_IRC="0")))
+        for port in (25, 465, 587, 23, 445, 3389, 22, 853):
+            self.assertIn(port, netgw.abuse_tcp_ports(CFG))
+
+    def test_counter_lines_separate_leaks_from_the_time_cap(self):
+        original = netgw.host_guard_counters
+        netgw.host_guard_counters = lambda: {"unarmed": 7, "private-dst": 2, "host-input": 0}
+        try:
+            lines = netgw.guard_counters_lines().splitlines()
+        finally:
+            netgw.host_guard_counters = original
+        self.assertEqual(lines, ["inet input 0", "inet forward 2", "inet output 7"])
+
+
+class Torrc(unittest.TestCase):
+    def test_country_is_validated_and_strict(self):
+        text = netgw.render_torrc(plan("tor", tor_country="de"))
+        self.assertIn("ExitNodes {de}", text)
+        self.assertIn("StrictNodes 1", text)
+        self.assertNotIn("ExitNodes", netgw.render_torrc(plan("tor")))
+        with self.assertRaises(netgw.NetgwError):
+            plan("tor", tor_country="de}\nControlPort 9051")
+        with self.assertRaises(netgw.NetgwError):
+            plan("tor", tor_country="zz")
+
+    def test_the_control_port_is_never_configured(self):
+        self.assertNotIn("ControlPort", netgw.render_torrc(plan("tor", tor_country="nl")))
+
+
+class Provider(unittest.TestCase):
+    def write(self, directory, mode=0o600, kind="wireguard"):
+        cred = Path(directory) / "wg.cred"
+        cred.write_text("PRIVATE-KEY-VALUE-NOT-TO-BE-PRINTED\n")
+        cred.chmod(mode)
+        conf = Path(directory) / "prov.conf"
+        conf.write_text(f"type={kind}\nendpoint=vpn.example.net:51820\ncredentials_file={cred}\n")
+        return conf
+
+    def test_a_good_provider_parses_without_reading_the_credentials(self):
+        with tempfile.TemporaryDirectory() as d:
+            if os.geteuid() != 0:
+                self.skipTest("the credentials file must be root-owned")
+            data = netgw.parse_provider(self.write(d))
+            self.assertEqual(data["type"], "wireguard")
+            self.assertNotIn("PRIVATE-KEY", json.dumps(data))
+
+    def test_loose_permissions_and_unknown_types_are_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            if os.geteuid() == 0:
+                with self.assertRaises(netgw.NetgwError):
+                    netgw.parse_provider(self.write(d, mode=0o644))
+            with self.assertRaises(netgw.NetgwError):
+                netgw.parse_provider(self.write(d, kind="telnet"))
+            with self.assertRaises(netgw.NetgwError):
+                netgw.parse_provider(self.write(d, kind="socks5"))
+
+    def test_no_directory_means_no_provider_configured(self):
+        original = netgw.PROVIDERS_DIR
+        netgw.PROVIDERS_DIR = Path("/nonexistent/providers.d")
+        try:
+            self.assertEqual(netgw.provider_summary(), {"configured": False, "reason": "no provider configured"})
+        finally:
+            netgw.PROVIDERS_DIR = original
+
+    def test_the_summary_never_carries_the_credentials_path_contents(self):
+        with tempfile.TemporaryDirectory() as d:
+            if os.geteuid() != 0:
+                self.skipTest("the credentials file must be root-owned")
+            self.write(d)
+            original = netgw.PROVIDERS_DIR
+            netgw.PROVIDERS_DIR = Path(d)
+            try:
+                text = json.dumps(netgw.provider_summary())
+            finally:
+                netgw.PROVIDERS_DIR = original
+            self.assertNotIn("PRIVATE-KEY", text)
+            self.assertNotIn("wg.cred", text)
+
+
+class Counters(unittest.TestCase):
+    def test_counters_are_read_by_rule_comment(self):
+        table = {"nftables": [
+            {"rule": {"comment": "private-dst", "expr": [{"match": {}}, {"counter": {"packets": 4, "bytes": 1}}, {"drop": None}]}},
+            {"rule": {"comment": "private-dst", "expr": [{"counter": {"packets": 3, "bytes": 1}}]}},
+            {"rule": {"expr": [{"counter": {"packets": 9, "bytes": 1}}]}},
+        ]}
+        self.assertEqual(netgw.nft_counters(table), {"private-dst": 7})
+
+    def test_runtime_sets_are_ignored_when_comparing_structure(self):
+        live = "table inet t {\n\tset armed {\n\t\ttype ipv4_addr\n\t\tflags timeout\n\t\telements = { 1.2.3.4 expires 5s }\n\t}\n\tset abuse_tcp {\n\t\telements = { 22 }\n\t}\n}\n"
+        stripped = netgw.strip_set_elements(live)
+        self.assertNotIn("1.2.3.4", stripped)
+        self.assertIn("elements = { 22 }", stripped)
+
+
+def pcap(path, packets):
+    """Ethernet pcap of (proto, src, dst, sport, dport, flags) IPv4 packets."""
+    with open(path, "wb") as out:
+        out.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        for proto, src, dst, sport, dport, flags in packets:
+            ip = bytes([0x45, 0, 0, 40, 0, 0, 0, 0, 64, proto, 0, 0]) + bytes(int(x) for x in src.split(".")) + bytes(int(x) for x in dst.split("."))
+            if proto == 6:
+                body = struct.pack(">HHIIBBHHH", sport, dport, 0, 0, 0x50, flags, 0, 0, 0)
+            elif proto == 17:
+                body = struct.pack(">HHHH", sport, dport, 8, 0) + b"\0" * 8
+            else:
+                body = bytes([8, 0, 0, 0]) + b"\0" * 16
+            frame = b"\0" * 12 + b"\x08\x00" + ip + body
+            out.write(struct.pack("<IIII", 0, 0, len(frame), len(frame)))
+            out.write(frame)
+
+
+class Verdict(unittest.TestCase):
+    def run_verdict(self, mode, packets, consensus_ips=(), deny=()):
+        with tempfile.TemporaryDirectory() as d:
+            pc = Path(d) / "egress-bridge.pcap"
+            pcap(pc, packets)
+            consensus = Path(d) / "consensus"
+            consensus.write_text("".join(f"r relay{i} AAAA BBBB 2026-12-01 00:00:00 {ip} 443 0\n" for i, ip in enumerate(consensus_ips)))
+            return verdict.verdict(mode, pc, str(consensus), {"9.9.9.9"}, [__import__("ipaddress").ip_network(x) for x in deny])
+
+    def test_isolated_modes_must_have_no_egress(self):
+        self.assertTrue(verdict.verdict("isolated", None, "", set(), [])["match"])
+        syn = [(6, "198.19.0.2", "1.2.3.4", 5000, 443, 0x02)]
+        self.assertFalse(self.run_verdict("fakenet", syn)["match"])
+
+    def test_tor_matches_only_when_every_destination_is_a_relay(self):
+        good = [(6, "198.19.0.2", "5.5.5.5", 5000, 9001, 0x02), (6, "5.5.5.5", "198.19.0.2", 9001, 5000, 0x12)]
+        self.assertTrue(self.run_verdict("tor", good, consensus_ips=["5.5.5.5"])["match"])
+        stray = good + [(6, "198.19.0.2", "8.8.4.4", 5001, 443, 0x02)]
+        out = self.run_verdict("tor", stray, consensus_ips=["5.5.5.5"])
+        self.assertFalse(out["match"])
+        self.assertIn("8.8.4.4", out["unmatched"])
+        udp = good + [(17, "198.19.0.2", "5.5.5.5", 5002, 123, 0)]
+        self.assertFalse(self.run_verdict("tor", udp, consensus_ips=["5.5.5.5"])["match"])
+        self.assertFalse(self.run_verdict("tor", good)["match"], "an unreadable consensus is not a pass")
+
+    def test_guarded_flags_private_blocked_ports_own_addresses_and_odd_udp(self):
+        ok = [(6, "198.19.0.2", "1.1.1.1", 5000, 443, 0x02), (17, "198.19.0.2", "9.9.9.9", 5001, 53, 0), (17, "198.19.0.2", "1.1.1.1", 5002, 123, 0)]
+        self.assertTrue(self.run_verdict("guarded", ok)["match"])
+        for bad in (
+            (6, "198.19.0.2", "192.168.42.250", 5000, 80, 0x02),
+            (6, "198.19.0.2", "1.1.1.1", 5000, 25, 0x02),
+            (17, "198.19.0.2", "1.1.1.1", 5000, 5060, 0),
+            (17, "198.19.0.2", "8.8.8.8", 5000, 53, 0),
+        ):
+            self.assertFalse(self.run_verdict("guarded", ok + [bad])["match"], bad)
+        self.assertFalse(self.run_verdict("guarded", ok + [(6, "198.19.0.2", "87.1.2.3", 5000, 443, 0x02)], deny=["87.1.2.3/32"])["match"])
+
+
+class Addon(unittest.TestCase):
+    def test_the_addon_is_valid_python_and_exposes_the_hooks_the_gateway_relies_on(self):
+        source = (HERE / "mitm-addon.py").read_text()
+        compile(source, "mitm-addon.py", "exec")
+        for hook in ("def server_connect", "def response", "def error", "def tls_failed_client", "NETGW_PIN_UPSTREAM"):
+            self.assertIn(hook, source)
+
+
+if __name__ == "__main__":
+    unittest.main()

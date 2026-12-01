@@ -85,6 +85,8 @@ systemctl reset-failed honeypot-sandbox-worker.service honeypot-sandbox-web-requ
 systemctl enable --now honeypot-sandbox-worker.path honeypot-sandbox-web-requests.path honeypot-sandbox-purge.path honeypot-sandbox-cleanup.timer
 /usr/local/libexec/honeypot-sandbox/status-export.py --worker-state idle
 systemctl start --no-block honeypot-sandbox-web-requests.service honeypot-sandbox-worker.service
+# #4102 phase 3: the per-run network modes (gateway tool, gate, image, CA, egress guard).
+bash "$script_dir/install-netgw.sh"
 echo "Sandbox queues installed. Dashboard requests and direct hash submissions are enabled."
 echo "Submit from the CLI only by hash: sudo honeypot-sandbox-submit <hash>"
 systemctl --no-pager --plain is-active honeypot-sandbox-worker.path honeypot-sandbox-web-requests.path honeypot-sandbox-cleanup.timer

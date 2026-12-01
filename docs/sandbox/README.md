@@ -407,6 +407,15 @@ the live one rule by rule, so any drift fails the gate.
 `virbr-ghosts` is deliberately not on this list: it is a NAT network by
 design (`sandbox/ghosts/network.xml`). See #4048 for the open decision.
 
+### Per-run network modes (#4102 phase 3)
+
+A run chooses its network mode: isolated (default), fake net, HTTPS MITM, Tor with an exit
+country, guarded internet, or a provider you configure (shipped disabled). Each real-network
+mode runs behind a per-run gateway and a host egress guard, has its own fail-closed isolation
+gate that must pass before its first detonation, and is cut by one kill-switch command. The
+per-mode guarantees, how to re-verify them and the runbook are in
+[network-modes.md](network-modes.md).
+
 ### Re-verify the isolation
 
 Run this after any change to the host firewall, firewalld, Docker, libvirt or

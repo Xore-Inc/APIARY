@@ -161,6 +161,35 @@ BRIDGES = {
 
 SEAL_STATUS = [f"{LIBEXEC}/seal-linux-base.sh", "status"]
 
+# #4102 phase 3: the per-run network modes (sandbox/netgw/netgw.py). The egress
+# bridge's host guard is one more "bridge" for the isolation report: a drop in
+# its input or forward chains means the gateway let something through that the
+# guard had to stop. Packets dropped because a run's time cap ran out count
+# under `output` and are not an alert.
+NETGW = f"{LIBEXEC}/netgw.py"
+EGRESS_BRIDGE = "br-sbxegr"
+
+
+def netgw_installed():
+    return os.path.exists(NETGW)
+
+
+def network_mode_readiness():
+    """{route: {mode: {"ready": bool, "reason": str}}} from `netgw.py readiness`.
+    Fails closed: with netgw missing or broken every non-isolated mode is not ready."""
+    if not netgw_installed():
+        return {}
+    code, out = _run(["python3", "-I", NETGW, "readiness"], timeout=120)
+    try:
+        data = json.loads(out)
+        routes = data.get("routes", {})
+        if code != 0 or not isinstance(routes, dict):
+            raise ValueError("readiness failed")
+        return routes
+    except ValueError:
+        reason = "the network-mode readiness check failed to run"
+        return {route: {mode: {"ready": False, "reason": reason} for mode in ("fakenet", "mitm", "tor", "guarded", "proxy")} for route in ("linux-sandbox", "cape")}
+
 
 def _run(argv, timeout=15):
     """Run a read-only command and return (exit_code, stdout). Never raises."""
@@ -241,7 +270,17 @@ def bridge_isolation(bridge):
 
 
 def isolation_report():
-    return {bridge: bridge_isolation(bridge) for bridge in BRIDGES}
+    report = {bridge: bridge_isolation(bridge) for bridge in BRIDGES}
+    if netgw_installed():
+        BRIDGES[EGRESS_BRIDGE] = {
+            "route": "network-modes",
+            "verify": ["python3", "-I", NETGW, "guard", "verify"],
+            "counters": ["python3", "-I", NETGW, "guard", "counters-lines"],
+            "reset": "netgw.py guard reset-counters",
+            "alert_chains": ("input", "forward"),
+        }
+        report[EGRESS_BRIDGE] = bridge_isolation(EGRESS_BRIDGE)
+    return report
 
 
 def revdeck_api_base_set(defaults_path):
@@ -356,6 +395,7 @@ def build_report(defaults_path):
         "probed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "routes": {route: route_probe(route, defaults_path, isolation) for route in ROUTES},
         "isolation": isolation,
+        "network_modes": network_mode_readiness(),
         "golden_images": {route: golden_eval(path) for route, path in GOLDEN_EVAL.items()},
     }
 

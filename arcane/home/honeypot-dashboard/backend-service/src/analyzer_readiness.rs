@@ -75,6 +75,10 @@ pub struct ReadinessReport {
     /// Keyed by bridge name. Absent from a probe older than #4047.
     #[serde(default)]
     pub isolation: HashMap<String, BridgeIsolation>,
+    /// Per route, per network mode (#4102 phase 3): whether the host's gate and
+    /// first-use probe have passed. Absent from a probe older than phase 3.
+    #[serde(default)]
+    pub network_modes: HashMap<String, HashMap<String, RouteProbe>>,
 }
 
 /// True when the report is younger than `MAX_PROBE_AGE` and not from the
@@ -152,6 +156,7 @@ mod tests {
     fn report_at(probed_at: &str, routes: &[(&str, bool, &str)]) -> ReadinessReport {
         ReadinessReport {
             isolation: HashMap::new(),
+            network_modes: HashMap::new(),
             probed_at: probed_at.into(),
             routes: routes
                 .iter()

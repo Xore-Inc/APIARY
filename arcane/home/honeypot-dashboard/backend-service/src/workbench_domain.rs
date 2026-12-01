@@ -337,8 +337,10 @@ pub fn registry(
     classification: &crate::payload_kind::PayloadClassification,
 ) -> Vec<WorkbenchAnalyzer> {
     let mut analyzers = registry_base(classification);
+    let readiness = crate::analyzer_readiness::load();
+    let now = chrono::Utc::now();
     for analyzer in &mut analyzers {
-        analyzer.run_options = crate::run_options::spec_json(&analyzer.id);
+        analyzer.run_options = crate::run_options::spec_json_live(&analyzer.id, readiness.as_ref(), now);
     }
     analyzers
 }
