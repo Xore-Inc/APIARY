@@ -154,3 +154,9 @@ hostile-adjacent. Protect your LAN:
 > Prefer to keep attackers off your LAN entirely? Run this whole stack **on the
 > VPS** instead: set `HP_BIND=0.0.0.0`, skip the `vps/` tunnel stack, and expose
 > the ports directly. You lose nothing but the tunnel.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE). Vendored and build-time
+third-party code keeps its own licence; [NOTICE](NOTICE) lists each part and
+where its licence text lives. Security reports: [SECURITY.md](SECURITY.md).

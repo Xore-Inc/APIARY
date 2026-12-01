@@ -1,0 +1,44 @@
+APIARY
+Copyright 2026 The APIARY authors
+
+This product is licensed under the Apache License, Version 2.0 (see
+LICENSE). The Apache License covers the code written for this repository.
+The third-party code listed below is NOT relicensed: each part keeps its own
+licence, whose text is kept next to it and must stay intact.
+
+Third-party source vendored in this repository
+----------------------------------------------
+
+sandbox/ghosts/vendor/ghosts-src/
+  GHOSTS NPC Automation Platform v9.0.0 (cmu-sei/GHOSTS), trimmed copy.
+  Copyright 2017-2026 Carnegie Mellon University. MIT-style licence with
+  Carnegie Mellon notices: sandbox/ghosts/vendor/ghosts-src/LICENSE.md, which
+  also lists GHOSTS' own third-party components (Npgsql, AutoMapper,
+  Newtonsoft.Json, NLog). Font Awesome Free under
+  Ghosts.Api/wwwroot/lib/fontawesome/LICENSE.txt (icons CC BY 4.0, fonts
+  SIL OFL 1.1, code MIT). Vendoring notes: VENDORED.md in the same directory.
+
+vps/p0f/
+  p0f v3 as packaged by telekom-security/tpotce (docker/p0f).
+  Copyright (C) 2012 Michal Zalewski. GNU Lesser General Public License
+  v2.1: vps/p0f/docs/COPYING. Built and run as its own program in its own
+  container; APIARY talks to it only over p0f's query socket.
+
+Third-party code fetched at build time (not stored in this repository)
+--------------------------------------------------------------------
+
+These are built into separate sensor images from their public upstream
+sources at the commit or digest pinned in the named file, with the patches
+kept next to that file. Their licences apply to those images; they are
+separate programs and do not change the licence of this repository.
+
+  SentryPeer           GPL-2.0-only OR GPL-3.0-only
+                       arcane/home/honeypot-sentrypeer/sentrypeer/Dockerfile
+  Dionaea              GPL-2.0-or-later (dinotools/dionaea base image)
+                       arcane/home/honeypot-dionaea/dionaea/Dockerfile
+  nsmfoo/dicompot      Apache-2.0 (Go module, pinned in go.mod)
+                       arcane/home/honeypot-dicompot/dicompot/go.mod
+
+Other dependencies (Go modules, Cargo crates, Python and npm packages,
+container base images) are used under their own licences as published by
+their authors.
