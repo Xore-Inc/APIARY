@@ -336,18 +336,19 @@ func getenvInt64(k string, def int64) int64 {
 	return def
 }
 
-// clampInt narrows an env-supplied int64 to int. A value outside the int range
-// (possible only on a 32-bit build) is clamped to the nearest end instead of
-// wrapping, so an oversized env value can never turn into a small or negative
-// bound. Callers still apply their own minimums.
+// clampInt narrows an env-supplied int64 to int without wrapping. Values past
+// the 32-bit range are clamped to it: no bound this process uses (entry caps,
+// per-client caps) needs more, and the literal bounds keep the conversion
+// inside a range the static analysis can see. Callers still apply their own
+// minimums.
 func clampInt(v int64) int {
-	const maxInt = int(^uint(0) >> 1)
-	const minInt = -maxInt - 1
-	if v > int64(maxInt) {
-		return maxInt
+	const maxClamp = 1<<31 - 1
+	const minClamp = -1 << 31
+	if v > maxClamp {
+		return maxClamp
 	}
-	if v < int64(minInt) {
-		return minInt
+	if v < minClamp {
+		return minClamp
 	}
 	return int(v)
 }
