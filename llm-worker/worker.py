@@ -1758,7 +1758,7 @@ def es_preflight(config: Config) -> None:
     """
     if config.dry_run:
         return
-    es = Elasticsearch(config.es_host, request_timeout=5)
+    es = Elasticsearch(config.es_host, request_timeout=5, **es_auth_kwargs())
     try:
         reachable = bool(es.ping())
     finally:
