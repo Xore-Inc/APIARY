@@ -41,4 +41,10 @@ install -m 0644 -o root -g root "$src/honeypot-sandbox-netgw-guard.service" /etc
 systemctl daemon-reload
 systemctl enable honeypot-sandbox-netgw-guard.service
 python3 -I "$target/netgw.py" guard verify
+# The GHOSTS bridge's DHCP (the gateway itself is started per run by netgw.py).
+install -d -m 0755 -o root -g root /usr/local/libexec/honeypot-ghosts
+install -m 0644 -o root -g root "$script_dir/ghosts/ghosts-gateway.compose.yml" /usr/local/libexec/honeypot-ghosts/ghosts-gateway.compose.yml
+install -m 0644 -o root -g root "$script_dir/cape/cape-dhcp.pl" /usr/local/libexec/honeypot-ghosts/cape-dhcp.pl
+install -m 0644 -o root -g root "$script_dir/ghosts/honeypot-ghosts-dhcp.service" /etc/systemd/system/honeypot-ghosts-dhcp.service
+systemctl daemon-reload
 echo "Network modes installed. Run verify-netgw.py <linux|cape> <mode> --guest --evidence DIR for each mode before its first detonation."

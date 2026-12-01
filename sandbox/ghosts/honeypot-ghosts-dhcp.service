@@ -1,0 +1,17 @@
+[Unit]
+Description=DHCP for the GHOSTS guest on virbr-ghosts (#4102 phase 3)
+Documentation=file:/usr/local/libexec/honeypot-ghosts/ghosts-gateway.compose.yml
+Requires=docker.service
+After=docker.service libvirtd.service honeypot-sandbox-isolation.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/usr/local/libexec/honeypot-ghosts
+# The macvlan needs its parent; libvirt creates virbr-ghosts when it autostarts the network.
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do [ -d /sys/class/net/virbr-ghosts ] && exit 0; sleep 1; done; echo "virbr-ghosts does not exist" >&2; exit 1'
+ExecStart=/usr/bin/docker compose -p honeypot-ghosts-dhcp -f ghosts-gateway.compose.yml up -d
+ExecStop=/usr/bin/docker compose -p honeypot-ghosts-dhcp -f ghosts-gateway.compose.yml down --timeout 5
+
+[Install]
+WantedBy=multi-user.target
