@@ -1610,7 +1610,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(json.dumps(host_guard_counters(), indent=1))
                 if args.action == "reset-counters":
-                    run(["nft", "reset", "counters", "table", "inet", GUARD_TABLE], check=False)
+                    run(["nft", "reset", "rules", "table", "inet", GUARD_TABLE], check=False)
         elif args.cmd == "up":
             up(args.profile, args.mode, job=args.job, result_dir=args.result_dir, tls_intercept=args.tls_intercept,
                tor_country=args.tor_country, cap_seconds=args.cap_seconds, allow_unproven=args.allow_unproven)
