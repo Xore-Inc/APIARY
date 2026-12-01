@@ -47,7 +47,7 @@ flowchart TB
         quota["daily quota check"]
         gate{"GITHUB_PUBLISH_ENABLED<br/>(host .env, default 0) --<br/>independent of the dashboard's<br/>own confirm=publish click"}
         dryrun(["dry_run exit_status --<br/>the default posture:<br/>everything up to here runs,<br/>nothing is pushed"])
-        collect["collect-results.py<br/>(timer-driven)"]
+        collect["collect-artifacts.py<br/>(timer-driven, #4141)"]
         process --> denylist --> quota --> gate
         gate -->|"0 (default)"| dryrun
     end

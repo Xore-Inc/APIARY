@@ -118,3 +118,53 @@ with `nice` and `ionice -c3`. `scripts/payload-samples-store-sync.sh` fetches th
 YARA verdicts through the worker container's Docker network alias, then runs the store. Install with
 `sudo scripts/install-payload-samples-store.sh` on the store host. Install and enable only after the
 first full run and the restore test have passed.
+
+## On-demand GitHub analysis (#4141)
+
+An operator asks for the GitHub analysis of one stored payload from the workbench. The
+analysis is static only: nothing is executed and no unpacked file is uploaded.
+
+Flow, all on the store host (homeserver) except the scan itself:
+
+1. `process-github-requests.sh` takes the request through the dry-run gate, the denylist
+   (on a decrypted copy in a 0700 tmpfs dir, removed at once) and the daily cap.
+2. `publish-sample.sh` (a thin wrapper) runs `publish-archive.py`. It builds
+   `<sha256>.7z` from the encrypted store with `build-sample-archive.py` (AES-256,
+   encrypted headers, password `infected`, plaintext streamed into 7-Zip, never on disk),
+   copies it to `payloads/<platform>/<kind>/<family>/<YYYY-MM>/` in `Xore/Honeypot`, sets
+   the index status to `analysis requested`, and pushes. The push starts
+   `payload-static-scan.yml`.
+3. `collect-artifacts.py` (timer, `honeypot-github-collect.service`) waits for that run,
+   downloads only the sample's `<sha256>.json` report from the `payload-scan-*` shard
+   artifacts, and maps it into the dashboard result (`GITHUB_ANALYSIS_RESULTS_DIR`).
+4. Rules, on a clean scan. `gh_rules.py` builds two rules: a strings rule (sample strings
+   that no file in a benign reference set contains) and an exact-hash rule. Both must
+   compile with yara-python, both must match the sample, and the strings rule must have
+   zero hits in the benign set. The rule file is committed as
+   `rules/yara/<family>/<sha256>.yar`. Sigma is not generated: a stored ELF, PE or text
+   sample has no process or log telemetry. The result records that as not applicable.
+   No LLM is used.
+5. Removal, after the rules commit. The archive is deleted in a normal commit (no history
+   rewrite, no force-push), and the index status becomes
+   `analysed, rules generated, archive removed`.
+6. Any failure keeps the archive, sets `failed: <step>` (for example `failed: scan`,
+   `failed: rules: sample match`, `failed: archive removal`), and records the reason in the
+   result so the dashboard shows it.
+
+Identities and secrets:
+
+- Pushes to `Xore/Honeypot` use the `xore-agent` GitHub identity, which has Write on the
+  repo. Its token is `GH_PAT` in `/etc/honeypot-github.env` (root, mode 0600), written
+  from `gh auth token` on the store host. It is passed to git and the API through an
+  askpass helper and never appears in argv or logs.
+- Commits use the project identity `Xore <Xore@users.noreply.github.com>` and carry no AI
+  attribution.
+- The store passphrase path comes from the store sync script's `PAYLOAD_STORE_PASSFILE`
+  default, read at runtime.
+
+Build box tooling: `/opt/apiary-rules-tools` (a venv with yara-python and sigma-cli). The
+collect unit runs under it. `install-github-publisher.sh` refuses to install without it.
+
+Tests: `analysis/github/tests/test_gh_analysis.py` (rules, report mapping, and a publish run
+against a local bare repo) and `test_build_sample_archive.py`. Both run in the quality
+workflow next to the bash gates.

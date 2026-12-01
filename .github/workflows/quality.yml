@@ -1727,6 +1727,14 @@ jobs:
                 bash "$t"
                 echo "::endgroup::"
               done
+              # #4141: the on-demand analysis suite (archive, rules, publish, report mapping).
+              # Rule tests skip without yara-python; the publish test needs gpg and 7za.
+              echo "::group::analysis/github/tests/test_gh_analysis.py"
+              python3 -I analysis/github/tests/test_gh_analysis.py
+              echo "::endgroup::"
+              echo "::group::analysis/github/tests/test_build_sample_archive.py"
+              python3 -I analysis/github/tests/test_build_sample_archive.py
+              echo "::endgroup::"
 
           - name: Threat-intel CIDR refresh script (#244)
             home: true

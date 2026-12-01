@@ -24,13 +24,17 @@ for cmd in git jq zip file setfacl; do
     exit 1
   fi
 done
+# #4141: rule validation runs under the build-box venv with yara-python (see the collect unit).
+[[ -x /opt/apiary-rules-tools/bin/python ]] || { echo "/opt/apiary-rules-tools/bin/python is required" \
+  "(yara-python, sigma-cli; see docs/PAYLOAD-EXPORT.md)" >&2; exit 1; }
 [[ -x /usr/bin/python3 ]] || { echo "/usr/bin/python3 is required" \
   "(honeypot-github-collect.service hardcodes that path)" >&2; exit 1; }
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 target=/usr/local/libexec/honeypot-github
 install -d -m 0755 -o root -g root "$target"
-for file in process-github-requests.sh publish-sample.sh resolve-sample.sh check-denylist.sh collect-results.py; do
+for file in process-github-requests.sh publish-sample.sh resolve-sample.sh check-denylist.sh \
+            publish-archive.py build-sample-archive.py gh_analysis_lib.py gh_rules.py collect-artifacts.py; do
   install -m 0755 -o root -g root "$script_dir/$file" "$target/$file"
 done
 

@@ -126,3 +126,6 @@ scripts/test-dashboard-oidc-chaos.sh # removed in #3749 (port is #3750); cited b
 
 # --- vendored Xore/theme gate, removed in #3834 (2026-11-16); era records that cite it ---
 scripts/sync-theme.sh # removed in #3834 with the vendored theme gate; docs/research/2891-gitspawn.md is a dated audit
+
+# --- on-demand GitHub analysis (#4141) retired the analyze.yml collector; dated audit cites it ---
+analysis/github/collect-results.py # removed in #4141 (collect-artifacts.py replaces it); docs/research/2891-gitspawn.md is a dated audit
