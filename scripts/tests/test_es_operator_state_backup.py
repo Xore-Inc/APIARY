@@ -548,5 +548,75 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn("MANIFEST.txt", text)
 
 
+class TransportTest(unittest.TestCase):
+    """#4212/#3981: the default transport never puts a host path where the
+    containerised curl would have to write it, and never a secret in argv."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("esob_transport", SCRIPT)
+        self.mod = importlib.util.module_from_spec(spec)
+        sys.modules["esob_transport"] = self.mod
+        spec.loader.exec_module(self.mod)
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def env(self, **values):
+        keys = ("ES_CURL_BIN", "ES_CURL_CONFIG", "ES_CA_CERT", "ES_NETWORK")
+        saved = {k: os.environ.get(k) for k in keys}
+        for k in keys:
+            os.environ.pop(k, None)
+        os.environ.update(values)
+        def restore():
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.addCleanup(restore)
+
+    def test_container_transport_mounts_the_credential_file_and_the_ca(self):
+        config = self.tmp / "op.curlrc"
+        config.write_text('user = "apiary-operator-backup:not-a-real-secret"\n')
+        ca = self.tmp / "ca.crt"
+        ca.write_text("ca")
+        self.env(ES_CURL_CONFIG=str(config), ES_CA_CERT=str(ca), ES_NETWORK="apiary-es-clients")
+        argv = self.mod.default_transport("https://elasticsearch:9243")
+        self.assertEqual(argv[:6], ["docker", "run", "--rm", "-i", "--network", "apiary-es-clients"])
+        self.assertIn(f"{config}:/run/apiary-es.curlrc:ro", argv)
+        self.assertIn(f"{ca}:/run/apiary-es-ca.crt:ro", argv)
+        image = argv.index(self.mod.CURL_IMAGE)
+        self.assertEqual(argv[image + 1:], ["-K", "/run/apiary-es.curlrc",
+                                            "--cacert", "/run/apiary-es-ca.crt"])
+        self.assertNotIn("not-a-real-secret", " ".join(argv))
+
+    def test_no_credential_file_means_no_mount_and_plain_http_needs_no_ca(self):
+        self.env(ES_CURL_CONFIG="", ES_CA_CERT=str(self.tmp / "ca.crt"))
+        argv = self.mod.default_transport("http://elasticsearch:9200")
+        self.assertEqual(argv, ["docker", "run", "--rm", "-i", "--network", "honeynet",
+                                self.mod.CURL_IMAGE])
+
+    def test_request_never_hands_curl_a_host_output_path(self):
+        self.env(ES_CURL_CONFIG="")
+        captured = {}
+
+        def fake_run(argv, **kwargs):
+            captured["argv"], captured["input"] = argv, kwargs.get("input")
+            return subprocess.CompletedProcess(argv, 0, b'{"ok":true}' + self.mod.STATUS_MARK + b"200", b"")
+
+        es = self.mod.Es("http://es:9200", ["docker", "run", "img"], 5)
+        original = self.mod.subprocess.run
+        self.mod.subprocess.run = fake_run
+        self.addCleanup(setattr, self.mod.subprocess, "run", original)
+        body = self.tmp / "bulk.ndjson"
+        body.write_bytes(b'{"index":{}}\n{"a":1}\n')
+        response = es.file_request("POST", "/x/_bulk", body)
+        self.assertEqual(response.status, 200)
+        argv = captured["argv"]
+        self.assertEqual(argv[argv.index("-o") + 1], "-")
+        self.assertIn("@-", argv)
+        self.assertNotIn(str(body), " ".join(argv))
+        self.assertEqual(captured["input"], body.read_bytes())
+
+
 if __name__ == "__main__":
     unittest.main()

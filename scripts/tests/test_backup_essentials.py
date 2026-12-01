@@ -227,8 +227,35 @@ class BackupEssentialsTest(unittest.TestCase):
 
     def test_stale_stamp_warns(self) -> None:
         r = self._run(script=self._installed_copy("0" * 64))
-        self.assertIn("is older than the checkout", r.stderr)
+        self.assertIn("differs from origin/main", r.stderr)
         self.assertIn("install-backup-essentials.sh", r.stderr)
+
+    def _git(self, repo: pathlib.Path, *args: str) -> None:
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                       env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+
+    def test_stamp_is_compared_with_origin_main_not_the_working_tree(self) -> None:
+        # #4212: REPO_DIR is a checkout that lags main (APIARY-grit on
+        # grit-base). A copy installed from main must not warn because the
+        # checkout's working tree is older, and a copy that differs from main
+        # must warn even when the working tree happens to match it.
+        inst = self._installed_copy(None)
+        checkout = self.tmp / "no-checkout"
+        self._git(checkout, "init", "-q")
+        self._git(checkout, "add", "-A")
+        self._git(checkout, "commit", "-q", "-m", "main")
+        self._git(checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+        main_sha = hashlib.sha256(SCRIPT.read_bytes()).hexdigest()
+        (checkout / "scripts" / "backup-essentials.sh").write_text("# older grit-base copy\n")
+        pathlib.Path(str(inst) + ".src-sha256").write_text(main_sha + "\n")
+        r = self._run(script=inst)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("installed copy", r.stderr)
+        pathlib.Path(str(inst) + ".src-sha256").write_text(
+            hashlib.sha256(b"# older grit-base copy\n").hexdigest() + "\n")
+        r = self._run(script=inst)
+        self.assertIn("differs from origin/main", r.stderr)
 
     def test_missing_stamp_warns(self) -> None:
         r = self._run(script=self._installed_copy(None))

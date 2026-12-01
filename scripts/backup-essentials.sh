@@ -98,6 +98,16 @@ if [ -z "$TASK_CONTAINER_LIB" ]; then
     [ -f "$candidate" ] && { TASK_CONTAINER_LIB=$candidate; break; }
   done
 fi
+# The operator-state exporter (#4212): shipped to the homeserver with the
+# remote script instead of run from its /opt/stacks/apiary checkout, which
+# nothing updates (it was still the 2026-10-18 tree). Next to the checkout
+# copy, or installed beside the libexec copy by install-backup-essentials.sh.
+ES_STATE_PY=${ES_STATE_PY:-}
+if [ -z "$ES_STATE_PY" ]; then
+  for candidate in "$(dirname -- "$SELF")/es-operator-state-backup.py" "$(dirname -- "$SELF")/apiary-es-operator-state-backup.py"; do
+    [ -f "$candidate" ] && { ES_STATE_PY=$candidate; break; }
+  done
+fi
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15)
 
 dry_run=0
@@ -127,18 +137,33 @@ fail() { printf '[backup-essentials] ERROR: %s\n' "$*" >&2; exit 1; }
 # checkout's current one. Sets installed_stale=1 and says so loudly. Silent
 # only when running the checkout copy in place or when there is no checkout.
 installed_stale=0
+# Compared with origin/main, not with the checkout's working tree: REPO_DIR is
+# ~/Github/APIARY-grit, which sits on grit-base and lags main, so comparing
+# with its files warned on every run. The fetch is best effort (offline or
+# no credentials: the last fetched origin/main is used); with no origin/main
+# ref at all it falls back to the working-tree file.
+main_blob_sha256() {
+  local rel=$1
+  if [ -e "$REPO_DIR/.git" ] && git -C "$REPO_DIR" rev-parse --verify -q origin/main >/dev/null 2>&1; then
+    git -C "$REPO_DIR" show "origin/main:$rel" 2>/dev/null | sha256sum | cut -d' ' -f1
+  elif [ -f "$REPO_DIR/$rel" ]; then
+    sha256sum -- "$REPO_DIR/$rel" | cut -d' ' -f1
+  fi
+}
 check_installed_copy() {
   local src=$REPO_DIR/scripts/backup-essentials.sh have want
-  [ -f "$src" ] || return 0
+  [ -d "$REPO_DIR" ] || return 0
   [ "$SELF" = "$(readlink -f -- "$src")" ] && return 0
-  want=$(sha256sum -- "$src" | cut -d' ' -f1)
+  [ ! -e "$REPO_DIR/.git" ] || timeout 30 git -C "$REPO_DIR" fetch -q origin main 2>/dev/null || true
+  want=$(main_blob_sha256 scripts/backup-essentials.sh)
+  [ -n "$want" ] || return 0
   have=$(cut -d' ' -f1 "$INSTALL_STAMP" 2>/dev/null || true)
   if [ -z "$have" ]; then
     installed_stale=1
-    log "WARNING: installed copy $SELF has no install stamp ($INSTALL_STAMP) -- it predates stamping and is probably stale; re-run: sudo $REPO_DIR/scripts/install-backup-essentials.sh"
+    log "WARNING: installed copy $SELF has no install stamp ($INSTALL_STAMP) -- it predates stamping and is probably stale; re-run the installer from an up-to-date checkout: sudo scripts/install-backup-essentials.sh"
   elif [ "$have" != "$want" ]; then
     installed_stale=1
-    log "WARNING: installed copy $SELF is older than the checkout $src -- re-run: sudo $REPO_DIR/scripts/install-backup-essentials.sh"
+    log "WARNING: installed copy $SELF differs from origin/main scripts/backup-essentials.sh -- re-run the installer from an up-to-date checkout: sudo scripts/install-backup-essentials.sh"
   fi
 }
 
@@ -227,7 +252,9 @@ log "collecting homeserver state"
 mkdir -p "$staging/homeserver"
 # task_container (scripts/lib/task-container.sh, #3596) is prepended to the
 # remote script: the far side has no checkout to source it from.
-{ cat -- "$TASK_CONTAINER_LIB"; cat; } <<'REMOTE' \
+{ cat -- "$TASK_CONTAINER_LIB"
+  printf 'ES_STATE_PY_B64=%s\n' "$( [ -n "$ES_STATE_PY" ] && base64 -w0 -- "$ES_STATE_PY" )"
+  cat; } <<'REMOTE' \
   | ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" 'sudo bash -s' \
   | tar -C "$staging/homeserver" -xf -
 set -euo pipefail
@@ -266,18 +293,6 @@ if [ -d /etc/wireguard ]; then
   mkdir -p "$stage/wireguard"
   cp -a /etc/wireguard/. "$stage/wireguard/"
   echo "  wireguard: $(find "$stage/wireguard" -type f | wc -l) files"
-fi
-
-# The payload sample store's passphrase (#4202). The encrypted store on the
-# store USB is unreadable without it, and the one-time handover copy is gone,
-# so it must travel with every archive. Copied as-is, 0600, never printed; the
-# archive itself is GPG-encrypted with the backup-set passphrase.
-if [ -s /etc/apiary-payload-store-v2.pass ]; then
-  mkdir -p "$stage/payload-store"
-  install -m 0600 /etc/apiary-payload-store-v2.pass "$stage/payload-store/apiary-payload-store-v2.pass"
-  echo "  payload-store: passphrase file (0600)"
-else
-  echo "  payload-store: NO /etc/apiary-payload-store-v2.pass -- REQUIRED item missing, the encrypted sample store cannot be decrypted" >&2
 fi
 
 # The installer's answers file. install-homeserver.sh refuses to run without
@@ -382,13 +397,15 @@ fi
 # best effort in the same way the Keycloak dump is: its failure is a loud
 # warning, not a reason to abandon an archive that has already collected
 # the secrets.
-es_state_script=/opt/stacks/apiary/scripts/es-operator-state-backup.py
-if [ -f "$es_state_script" ] && command -v python3 >/dev/null 2>&1; then
-  python3 "$es_state_script" --dest "$stage/es-operator-state" \
+es_state_script=$stage/.es-operator-state-backup.py
+[ -z "$ES_STATE_PY_B64" ] || printf %s "$ES_STATE_PY_B64" | base64 -d > "$es_state_script"
+if [ -s "$es_state_script" ] && command -v python3 >/dev/null 2>&1; then
+  python3 -I "$es_state_script" --dest "$stage/es-operator-state" \
     || echo "  es-operator-state: export FAILED -- this archive does NOT carry dashboard config/users/alert state" >&2
 else
-  echo "  es-operator-state: $es_state_script missing, or no python3 -- operator state NOT in this archive" >&2
+  echo "  es-operator-state: exporter not shipped (es-operator-state-backup.py not found next to the backup script), or no python3 -- operator state NOT in this archive" >&2
 fi
+rm -f "$es_state_script"
 
 # Small config-bearing volumes. Anything holding capture data or a rebuildable
 # cache is left out; see this script's header for the full excluded list and
@@ -563,7 +580,6 @@ Layout:
   homeserver/secrets/         out-of-band secret files kept beside a stack
   homeserver/wireguard/       wg0.conf including the private key
   homeserver/installer/       install-homeserver.conf, the installer's answers file
-  homeserver/payload-store/   the encrypted payload sample store's passphrase (0600)
   homeserver/technitium/      hand-maintained Technitium DNS config only
   homeserver/keycloak/        keycloak.sql.gz — pg_dump of the identity DB
   homeserver/es-operator-state/
