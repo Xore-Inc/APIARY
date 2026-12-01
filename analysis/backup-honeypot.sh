@@ -44,10 +44,65 @@ umask 077
 stack_dir=${STACK_DIR:-/opt/stacks/apiary}
 backup_root=${BACKUP_ROOT:-/opt/backups/honeypot}
 retention_days=${RETENTION_DAYS:-14}
-# The container resolver (#3596), from the same tree as this script
-# (/opt/stacks/apiary/analysis -> /opt/stacks/apiary/scripts/lib).
+# This script and its two helpers run from a maintained copy (#4250):
+# analysis/install-backup-timer.sh puts them in /usr/local/libexec, beside each
+# other, because the checkout under $stack_dir is the 2026-10-18 tree and
+# nothing updates it. The helpers are looked for beside this script first, then
+# in the checkout layout (analysis/ -> ../scripts) a repo run uses.
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-task_container_lib=${TASK_CONTAINER_LIB:-$script_dir/../scripts/lib/task-container.sh}
+# The container resolver (#3596).
+if [ -n "${TASK_CONTAINER_LIB:-}" ]; then
+  task_container_lib=$TASK_CONTAINER_LIB
+elif [ -r "$script_dir/apiary-task-container.sh" ]; then
+  task_container_lib=$script_dir/apiary-task-container.sh
+else
+  task_container_lib=$script_dir/../scripts/lib/task-container.sh
+fi
+# The operator-state exporter (#3323, #4212, #3981).
+if [ -n "${ES_OPERATOR_STATE_SCRIPT:-}" ]; then
+  es_state_script=$ES_OPERATOR_STATE_SCRIPT
+elif [ -f "$script_dir/apiary-es-operator-state-backup.py" ]; then
+  es_state_script=$script_dir/apiary-es-operator-state-backup.py
+else
+  es_state_script=$stack_dir/scripts/es-operator-state-backup.py
+fi
+
+# Staleness guard (#4250). The installer stamps the sha256 of each file it
+# copied. When REPO_DIR names a maintained checkout (set it in
+# /etc/default/honeypot-backup) a copy that differs from it is reported on
+# stderr; with no checkout on the host, a copy older than STALE_AFTER_DAYS is.
+# A warning, never a failure: a stale backup still beats none, and the run's
+# exit status stays about the backup itself. `--check` reports and exits 0
+# (current) or 3 (stale).
+stale=0
+check_staleness() {
+  repo_dir=${REPO_DIR:-}
+  stale_after=${STALE_AFTER_DAYS:-45}
+  for pair in "$script_dir/apiary-backup-honeypot.sh:analysis/backup-honeypot.sh" \
+              "$script_dir/apiary-es-operator-state-backup.py:scripts/es-operator-state-backup.py" \
+              "$script_dir/apiary-task-container.sh:scripts/lib/task-container.sh"; do
+    installed=${pair%%:*}
+    source_rel=${pair#*:}
+    [ -f "$installed" ] || continue
+    stamp="$installed.src-sha256"
+    if [ -n "$repo_dir" ] && [ -f "$repo_dir/$source_rel" ] && [ -f "$stamp" ]; then
+      want=$(sha256sum "$repo_dir/$source_rel" | cut -d' ' -f1)
+      if [ "$want" != "$(cat "$stamp")" ]; then
+        echo "backup-honeypot: WARNING: $installed differs from $repo_dir/$source_rel -- re-run analysis/install-backup-timer.sh" >&2
+        stale=1
+      fi
+    elif [ -f "$stamp" ] && [ -n "$(find "$stamp" -mtime "+$stale_after" 2>/dev/null)" ]; then
+      echo "backup-honeypot: WARNING: $installed was installed more than $stale_after days ago and no REPO_DIR checkout is set to compare against -- re-run analysis/install-backup-timer.sh from a current checkout" >&2
+      stale=1
+    fi
+  done
+}
+check_staleness
+if [ "${1:-}" = "--check" ]; then
+  [ "$stale" -eq 0 ] && echo "backup-honeypot: installed copies are current"
+  [ "$stale" -eq 0 ] && exit 0
+  exit 3
+fi
 
 # Retention runs FIRST, before anything else this script does (#2025). The
 # most plausible persistent failure mode for a backup job is a full disk,
@@ -210,7 +265,6 @@ fi
 # Elasticsearch must not take the rest of the backup down with it. The tool
 # exits non-zero when it captured nothing at all, and this script then says
 # so on stderr, but the volume archives below are unaffected either way.
-es_state_script="$stack_dir/scripts/es-operator-state-backup.py"
 if [ -f "$es_state_script" ] && command -v python3 >/dev/null 2>&1; then
   python3 "$es_state_script" --dest "$destination/es-operator-state" ||
     echo "backup-honeypot: operator-state export FAILED (above) -- this backup does NOT carry dashboard config/users/alert state" >&2

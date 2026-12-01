@@ -37,6 +37,13 @@ REPO = Path(__file__).resolve().parents[2]
 # checkout maps back to a repo-relative file whose git mode we control.
 DEPLOYED_CHECKOUT_PREFIXES = ("/opt/stacks/apiary/", "/var/dockge/stacks/apiary/")
 
+# #4250: units whose script is installed into /usr/local/libexec by an installer
+# under a different name. The installer copies the git file, so its mode in git
+# is still the source of the installed mode (and of a by-hand run).
+INSTALLED_COPIES = {
+    "/usr/local/libexec/apiary-backup-honeypot.sh": "analysis/backup-honeypot.sh",
+}
+
 EXECSTART_RE = re.compile(r"^\s*ExecStart=-?(?P<rest>/\S+.*)$", re.MULTILINE)
 
 # A unit may exec the script directly, or exec an interpreter and pass the
@@ -80,6 +87,8 @@ def _execstart_scripts() -> list[tuple[str, str, bool]]:
             else:
                 candidates, needs_exec = parts[:1], True
             for path in candidates:
+                if path in INSTALLED_COPIES:
+                    found.append((str(unit.relative_to(REPO)), INSTALLED_COPIES[path], needs_exec))
                 for prefix in DEPLOYED_CHECKOUT_PREFIXES:
                     if path.startswith(prefix):
                         rel = path[len(prefix):]
@@ -111,10 +120,10 @@ def test_the_backup_script_specifically_is_executable():
     """The #1609 regression itself, named explicitly so it cannot be lost in a refactor."""
     rel = "analysis/backup-honeypot.sh"
     assert (REPO / rel).exists(), f"{rel} is gone; if it moved, update this test and #1609's history"
-    # Its unit now invokes it via /bin/sh (SELinux cannot exec a var_t file), so
-    # the bit is no longer strictly load-bearing for THAT unit. Kept asserted
-    # anyway: it is still the documented posture, it costs nothing, and anyone
-    # running the script by hand or from cron would hit the original failure.
+    # Its unit now execs the installed copy in /usr/local/libexec (#4250), which
+    # install-backup-timer.sh copies from this file with mode 0755. The bit in
+    # git is still asserted: it is the documented posture, it costs nothing, and
+    # anyone running the script by hand or from cron would hit the original failure.
     assert _git_mode(rel) == "100755", (
         f"{rel} is not executable in git. This is the exact regression that made "
         f"backup-honeypot.service fail 203/EXEC nightly and is the mechanism behind "
