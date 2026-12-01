@@ -287,10 +287,13 @@ scheduled run — a checkout sitting on a feature branch should not break the
 backup — but it is repeated at the end of the run's output so it is the last
 thing in the journal.
 
-That is the opposite of `analysis/install-backup-timer.sh`, which deliberately
-runs `backup-honeypot.sh` in place — but that script tars up the very checkout
-it lives in, so a copied-out version would drift from what it backs up.
-`backup-essentials.sh` has no such coupling; it only talks to remote hosts.
+`analysis/install-backup-timer.sh` (the on-host copy) did the opposite until
+#4250: it ran `backup-honeypot.sh` in place from `/opt/stacks/apiary`, on the
+argument that a copy would drift from the checkout it backs up. That checkout
+is the 2026-10-18 tree and nothing updates it, so the script and its
+operator-state exporter went stale instead (the export failed every night). It
+now installs the script and both helpers into `/usr/local/libexec` the same way
+and carries the same staleness guard (see "The on-host copy").
 
 It is also forced here. The backup host runs Rocky with SELinux enforcing,
 where a systemd unit cannot exec a file labelled `user_home_t`:
@@ -457,6 +460,17 @@ exits nonzero when anything is wrong.
 itself, into `/opt/backups/honeypot/<stamp>/`, on the `backup-honeypot.timer`
 schedule. Same scope, same exclusions. It is faster to reach and useless if the
 box dies; the two are complements, not alternatives.
+
+It runs from a maintained copy (#4250): `sudo analysis/install-backup-timer.sh`,
+run from a current checkout layout, installs `apiary-backup-honeypot.sh`,
+`apiary-es-operator-state-backup.py` and `apiary-task-container.sh` into
+`/usr/local/libexec` with a `.src-sha256` stamp each. Re-run it after a pull.
+The script warns on stderr when a copy differs from the checkout named by
+`REPO_DIR` in `/etc/default/honeypot-backup`, or, with no such checkout, when
+the install is older than `STALE_AFTER_DAYS` (default 45);
+`/usr/local/libexec/apiary-backup-honeypot.sh --check` reports it and exits 3
+when stale. The exporter reads the operator-backup credential at
+`/etc/apiary/es-clients/apiary-operator-backup.curlrc` (#3981).
 
 Validate one with `analysis/verify-backup.sh <directory>`.
 
