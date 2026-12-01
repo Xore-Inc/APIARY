@@ -179,6 +179,8 @@ services:
       - FILEBEAT_URL=${FILEBEAT_URL:-http://filebeat:5066}
       - TZ=Europe/Berlin
     volumes:
+      # #3981: the APIARY CA that ELASTICSEARCH_CA_CERT names.
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
       - type: bind
         source: /opt/stacks/apiary/logs
         target: /logs
@@ -328,6 +330,8 @@ services:
       - YARA_RESULTS_DIR=/yara-results
       - TZ=Europe/Berlin
     volumes:
+      # #3981: the APIARY CA that ELASTICSEARCH_CA_CERT names.
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
       - /var/lib/honeypot-ghidra/results:/ghidra-results:ro
       - /var/lib/honeypot-sandbox/export:/sandbox-results:ro
       - /var/lib/honeypot-windows-sandbox/export:/windows-sandbox-results:ro
@@ -490,6 +494,8 @@ services:
       - SCAN_INTERVAL=${PAYLOAD_INVENTORY_SCAN_INTERVAL:-5m}
       - TZ=Europe/Berlin
     volumes:
+      # #3981: the APIARY CA that ELASTICSEARCH_CA_CERT names.
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
       - dionaea-lib:/dionaea-lib:ro
       - /opt/stacks/apiary/logs/cowrie/downloads:/cowrie-downloads:ro
       - /opt/stacks/apiary/logs/zeek-proxy-extract:/zeek-proxy-extract:ro
