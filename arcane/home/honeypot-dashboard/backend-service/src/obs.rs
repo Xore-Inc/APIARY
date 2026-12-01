@@ -325,7 +325,15 @@ pub async fn observe(
         "request", request_id = %request_id, method = %method, path = %uri_path,
         credential = tracing::field::Empty
     );
-    let response = next.run(request).instrument(span).await;
+    // #4192: a server error's body never leaves this tier with internal
+    // detail; the caller gets this request id as the correlation id and the
+    // original text goes to the log under it.
+    let response = async {
+        let response = next.run(request).await;
+        crate::error_scrub::scrub_response(response, &uri_path, &request_id).await
+    }
+    .instrument(span)
+    .await;
 
     let status = response.status().as_u16();
     let dev = response.extensions().get::<crate::trust::DevRequest>().is_some();
