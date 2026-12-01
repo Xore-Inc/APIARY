@@ -152,6 +152,33 @@ STATE_INDEX    = "ml-worker-state"
 METRICS_INDEX  = "ml-worker-metrics"
 REDIS_CHANNEL  = "ml-anomaly-events"
 
+
+def es_auth_kwargs(env=None) -> dict:
+    """#3981: this worker's own Elasticsearch user and the APIARY CA.
+
+    ES_USERNAME with ES_PASSWORD or ES_PASSWORD_FILE, and ES_CA_CERT (a PEM
+    path) for an https ES_HOST. All optional: nothing set = anonymous, as on
+    an unsecured cluster. Half a credential refuses to start.
+    """
+    env = os.environ if env is None else env
+    user = env.get("ES_USERNAME", "").strip()
+    password = env.get("ES_PASSWORD", "").strip()
+    password_file = env.get("ES_PASSWORD_FILE", "").strip()
+    if password and password_file:
+        raise SystemExit("set ES_PASSWORD or ES_PASSWORD_FILE, not both")
+    if password_file:
+        with open(password_file, encoding="utf-8") as fh:
+            password = fh.read().strip()
+    if bool(user) != bool(password):
+        raise SystemExit("ES_USERNAME and ES_PASSWORD(_FILE) must be set together")
+    kwargs: dict = {}
+    if user:
+        kwargs["basic_auth"] = (user, password)
+    ca = env.get("ES_CA_CERT", "").strip()
+    if ca:
+        kwargs["ca_certs"] = ca
+    return kwargs
+
 def _severity_bands(alert_threshold: float) -> list:
     """Derive the severity bands from ML_ALERT_THRESHOLD (#1969).
 
@@ -979,7 +1006,7 @@ def run_worker() -> None:
 
     logger.info("ML Worker starting...")
 
-    es  = Elasticsearch(ES_HOST, request_timeout=30)
+    es  = Elasticsearch(ES_HOST, request_timeout=30, **es_auth_kwargs())
     rdb = redis.from_url(REDIS_URL) if REDIS_URL else None
     if rdb is None:
         logger.info("REDIS_URL not set -- anomaly notifications are ES-only (this is the default, see #62)")

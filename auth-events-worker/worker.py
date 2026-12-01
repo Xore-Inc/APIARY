@@ -76,6 +76,33 @@ DETAILS_ALLOWLIST = {
 }
 
 
+
+def es_auth_kwargs(env=None) -> dict:
+    """#3981: this worker's own Elasticsearch user and the APIARY CA.
+
+    ES_USERNAME with ES_PASSWORD or ES_PASSWORD_FILE, and ES_CA_CERT (a PEM
+    path) for an https ES_HOST. All optional: nothing set = anonymous, as on
+    an unsecured cluster. Half a credential refuses to start.
+    """
+    env = os.environ if env is None else env
+    user = env.get("ES_USERNAME", "").strip()
+    password = env.get("ES_PASSWORD", "").strip()
+    password_file = env.get("ES_PASSWORD_FILE", "").strip()
+    if password and password_file:
+        raise SystemExit("set ES_PASSWORD or ES_PASSWORD_FILE, not both")
+    if password_file:
+        with open(password_file, encoding="utf-8") as fh:
+            password = fh.read().strip()
+    if bool(user) != bool(password):
+        raise SystemExit("ES_USERNAME and ES_PASSWORD(_FILE) must be set together")
+    kwargs: dict = {}
+    if user:
+        kwargs["basic_auth"] = (user, password)
+    ca = env.get("ES_CA_CERT", "").strip()
+    if ca:
+        kwargs["ca_certs"] = ca
+    return kwargs
+
 def read_client_secret() -> str:
     with open(KEYCLOAK_CLIENT_SECRET_FILE, "r") as f:
         return f.read().strip()
@@ -264,7 +291,7 @@ def run_worker() -> None:
     if not KEYCLOAK_ISSUER_URL:
         raise SystemExit("KEYCLOAK_ISSUER_URL is required")
 
-    es = Elasticsearch(ES_HOST, request_timeout=30)
+    es = Elasticsearch(ES_HOST, request_timeout=30, **es_auth_kwargs())
     for _ in range(30):
         try:
             if es.ping():

@@ -15,7 +15,7 @@ Everything lives on the homeserver under `/etc/apiary/es-security` (root,
 | Path | What |
 |---|---|
 | `ca/ca.key` | the APIARY Elasticsearch CA key (RSA 4096, root 0400). Never copied anywhere. |
-| `ca/ca.crt` | the CA certificate (10 years). Public; also at `/etc/apiary/es-ca.crt` (0644) for bind mounts. |
+| `ca/ca.crt` | the CA certificate (10 years). Public; also at `/etc/apiary/es-ca/ca.crt` (directory 0755, file 0644), the directory every consumer bind-mounts read-only (a missing directory is created empty instead of a file path turning into a directory), and `/etc/apiary/es-ca.crt`. |
 | `node/node.key`, `node/node.crt` | the node key and certificate (825 days), SANs `elasticsearch`, `elasticsearch_es`, `tasks.elasticsearch_es`, `es`, `localhost`, `127.0.0.1` |
 | `users/<user>.pass` | one generated password per ES user (0600), written by `scripts/es-security-provision.py` |
 
@@ -57,13 +57,32 @@ switch.
 - **Swarm** (Kibana): `https://elasticsearch:9200` on `apiary-es`, CA verified.
 - **Compose and host tools:** through `hp-elasticsearch-shim`.
   - `9243`: TLS end to end (passthrough to ES). Consumers use
-    `https://elasticsearch:9243`, the CA (`/etc/apiary/es-ca.crt`) and their
+    `https://elasticsearch:9243`, the CA (`/etc/apiary/es-ca/ca.crt`) and their
     own user.
   - `9200`: plain HTTP, transitional only. With `ES_SHIM_UPSTREAM_TLS=1` in
     the honeypot-elk `.env` the shim opens TLS to ES itself. Removed in
     stage 3.
 - Credentials sit in the stack's `.env` (root 0600) or a root 0600 file,
   never in a compose `environment:` value in git and never on a command line.
+
+### Variables per stack (values only in the stack's 0600 `.env`)
+
+| Stack | Consumer | Variables |
+|---|---|---|
+| honeypot-elk | Filebeat / extracted-file importer / EveBox | `FILEBEAT_ES_*`, `EXTRACTED_FILES_ES_*`, `EVEBOX_ES_*` (`_URL`, `_USERNAME`, `_PASSWORD`) |
+| honeypot-elk | Arkime capture / viewer | `ARKIME_ES_URL`, `ARKIME_CAPTURE_ES_BASIC_AUTH`, `ARKIME_VIEWER_ES_BASIC_AUTH` (`user:password`) |
+| honeypot-backend-workers | worker / importer / payload inventory | `WORKER_ES_*`, `IMPORTER_ES_*`, `PAYLOAD_INVENTORY_ES_*` |
+| honeypot-dashboard | backend-mounted | `BACKEND_MOUNTED_ELASTICSEARCH_URL`, `BACKEND_MOUNTED_ES_USERNAME`, `BACKEND_MOUNTED_ES_PASSWORD` |
+| honeypot-dashboard-backend | backend | `ELASTICSEARCH_URL`, `BACKEND_ES_USERNAME`, `BACKEND_ES_PASSWORD` |
+| honeypot-utilities | disk-space-monitor | `DISK_MONITOR_ES_*` |
+| honeypot-init | elasticsearch-setup / arkime-init / kibana-setup | `ES_SETUP_ES_*`, `ARKIME_ES_URL` + `ARKIME_INIT_ES_BASIC_AUTH`, `KIBANA_SETUP_USERNAME`/`_PASSWORD` |
+| ml-worker / auth-events-worker / llm-worker | the worker | `ML_ES_*`, `AUTH_EVENTS_ES_*`, `LLM_ES_*` |
+
+Every stack also takes `APIARY_ES_CA_CERT=/etc/apiary/es-ca/ca.crt`. Host
+tools read `/etc/apiary/es-clients/<user>.curlrc`: the GPU queue
+(`GPU_QUEUE_ES_CURL_CONFIG`), the freshness watch (its unit mounts it), the
+payload store sync (`PAYLOAD_STORE_ES_CURLRC`) and the operator-state export
+(`ES_CURL_CONFIG`).
 
 ## Stages and rollback
 

@@ -692,7 +692,14 @@ processors:
       ignore_missing: true
 
 output.elasticsearch:
-  hosts: ["http://elasticsearch:9200"]
+  # #3981: compose passes the URL and this Filebeat's own ES user
+  # (apiary-filebeat, create/index on its output indices only); empty
+  # username = no auth. The CA verifies https://elasticsearch:9243.
+  hosts: ["${ES_HOSTS:http://elasticsearch:9200}"]
+  username: "${ES_USERNAME:}"
+  password: "${ES_PASSWORD:}"
+  ssl.certificate_authorities: ["/etc/apiary/es-ca/ca.crt"]
+  ssl.verification_mode: full
   # #3921: one document per Zeek record (see the zeek-record-key script above).
   document_id: "%{[@metadata._id]}"
   # Suricata events are split per event type (suricata-alert-*, suricata-dns-*,

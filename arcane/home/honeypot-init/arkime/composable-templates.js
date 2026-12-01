@@ -227,10 +227,15 @@ function coversStem(patterns, stem) {
 const coversArkime = (template) =>
   (template.index_patterns || []).some((pattern) => STEMS.some((stem) => coversStem([pattern], stem)));
 
+// #3981: arkime-init's own ES user, the same variable db.pl reads.
+const AUTH = process.env.ARKIME__elasticsearchBasicAuth
+  ? { authorization: 'Basic ' + Buffer.from(process.env.ARKIME__elasticsearchBasicAuth).toString('base64') }
+  : {};
+
 async function es(method, path_, body) {
   const res = await fetch(ES + path_, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : {},
+    headers: { ...AUTH, ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();

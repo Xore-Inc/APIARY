@@ -53,7 +53,12 @@ services:
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=127.0.0.1:8099
-      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - ELASTICSEARCH_URL=${WORKER_ES_URL:-http://elasticsearch:9200}
+      # #3981: this consumer's own ES user (values only in the 0600 .env) and
+      # the APIARY CA; empty = anonymous, the pre-security behaviour.
+      - ELASTICSEARCH_USERNAME=${WORKER_ES_USERNAME:-}
+      - ELASTICSEARCH_PASSWORD=${WORKER_ES_PASSWORD:-}
+      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-}
       - HONEYPOT_TUNNEL_PEER_IP=${HONEYPOT_TUNNEL_PEER_IP:-10.8.0.1}
       - HONEYPOT_TUNNEL_SENSOR_IP=${HONEYPOT_TUNNEL_SENSOR_IP:-10.8.0.2}
       # #1677: addresses belonging to this fleet, excluded from the
@@ -209,6 +214,7 @@ services:
       - /opt/stacks/apiary/analysis/threat-intel:/geoip:ro
     networks:
       - honeynet
+      - apiary-es-clients
     # Every *-results dir above is root:root 0700 (same "old Go dashboard
     # ran as root and bypassed file permissions entirely" gap as backend-
     # worker-importer's identical comment below describes) -- root +
@@ -284,7 +290,12 @@ services:
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=127.0.0.1:8098
-      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - ELASTICSEARCH_URL=${IMPORTER_ES_URL:-http://elasticsearch:9200}
+      # #3981: this consumer's own ES user (values only in the 0600 .env) and
+      # the APIARY CA; empty = anonymous, the pre-security behaviour.
+      - ELASTICSEARCH_USERNAME=${IMPORTER_ES_USERNAME:-}
+      - ELASTICSEARCH_PASSWORD=${IMPORTER_ES_PASSWORD:-}
+      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-}
       - HONEYPOT_TUNNEL_PEER_IP=${HONEYPOT_TUNNEL_PEER_IP:-10.8.0.1}
       - HONEYPOT_TUNNEL_SENSOR_IP=${HONEYPOT_TUNNEL_SENSOR_IP:-10.8.0.2}
       # #1677: addresses belonging to this fleet, excluded from the
@@ -341,6 +352,7 @@ services:
       - yara-results:/yara-results:ro
     networks:
       - honeynet
+      - apiary-es-clients
     user: "0:0"
     cap_drop:
       - ALL
@@ -460,7 +472,12 @@ services:
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=127.0.0.1:8097
-      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - ELASTICSEARCH_URL=${PAYLOAD_INVENTORY_ES_URL:-http://elasticsearch:9200}
+      # #3981: this consumer's own ES user (values only in the 0600 .env) and
+      # the APIARY CA; empty = anonymous, the pre-security behaviour.
+      - ELASTICSEARCH_USERNAME=${PAYLOAD_INVENTORY_ES_USERNAME:-}
+      - ELASTICSEARCH_PASSWORD=${PAYLOAD_INVENTORY_ES_PASSWORD:-}
+      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-}
       - HONEYPOT_TUNNEL_PEER_IP=${HONEYPOT_TUNNEL_PEER_IP:-10.8.0.1}
       - HONEYPOT_TUNNEL_SENSOR_IP=${HONEYPOT_TUNNEL_SENSOR_IP:-10.8.0.2}
       # #1677: addresses belonging to this fleet, excluded from the
@@ -495,6 +512,7 @@ services:
       - /opt/stacks/apiary/logs/zeek-proxy-extract:/zeek-proxy-extract:ro
     networks:
       - honeynet
+      - apiary-es-clients
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -570,6 +588,12 @@ networks:
   honeynet:
     name: honeynet
     driver: bridge
+  # #3981: Elasticsearch consumers + elasticsearch-shim only, internal.
+  # Same fixed-name, non-external mechanism as honeynet.
+  apiary-es-clients:
+    name: apiary-es-clients
+    driver: bridge
+    internal: true
 
 volumes:
   # Fixed names shared with the sensor, utilities and backend stacks; the

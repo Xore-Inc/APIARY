@@ -15,6 +15,11 @@ PASS=${PAYLOAD_STORE_PASSFILE:-/etc/apiary-payload-store-v2.pass}
 EVIDENCE=${PAYLOAD_STORE_EVIDENCE:-/var/lib/apiary-payload-store/evidence}
 WORKER=${PAYLOAD_STORE_WORKER:-hp-apiary-worker-payload-inventory}
 ES=${PAYLOAD_STORE_ES:-http://elasticsearch:9200}
+# #3981: this timer's own ES user (root 0600 curl config, fed to curl on
+# stdin with -K -, never on a command line) and, for an https ES, the CA as
+# mounted inside the worker container.
+CURLRC=${PAYLOAD_STORE_ES_CURLRC:-/etc/apiary/es-clients/apiary-payload-store.curlrc}
+ES_CA=${PAYLOAD_STORE_ES_CA:-/etc/apiary/es-ca.crt}
 
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 mountpoint -q "$MOUNT" || { echo "$MOUNT is not mounted; refusing to write" >&2; exit 1; }
@@ -25,12 +30,22 @@ trap 'rm -rf "$WORK"' EXIT
 chmod 0700 "$WORK"
 install -d -m 0700 "$EVIDENCE"
 
-docker exec "$WORKER" curl -sf -m 300 -H 'Content-Type: application/json' \
+es_curl() {
+  local tls=()
+  [[ $ES != https:* ]] || tls=(--cacert "$ES_CA")
+  if [[ -s $CURLRC ]]; then
+    docker exec -i "$WORKER" curl -K - "${tls[@]}" "$@" < "$CURLRC"
+  else
+    docker exec "$WORKER" curl "${tls[@]}" "$@"
+  fi
+}
+
+es_curl -sf -m 300 -H 'Content-Type: application/json' \
   "$ES/dashboard-payload-inventory-v1/_search?size=10000" \
   -d '{"size":10000,"track_total_hits":true,"query":{"match_all":{}},"_source":{"excludes":["Preview","AnalysisPath"]}}' \
   > "$WORK/inventory.json"
 
-docker exec "$WORKER" curl -sf -m 300 -H 'Content-Type: application/json' \
+es_curl -sf -m 300 -H 'Content-Type: application/json' \
   "$ES/yara-analysis-v1/_search?size=10000" \
   -d '{"size":10000,"track_total_hits":true,"query":{"match_all":{}},"_source":["file.hash.sha256","yara.matches"]}' \
   > "$WORK/yara.json"
@@ -43,4 +58,4 @@ exec nice -n 10 ionice -c3 /usr/bin/python3 -I "$ROOT/payload-samples-store.py" 
   --store "zeek-proxy-extract=/opt/stacks/apiary/logs/zeek-proxy-extract" \
   --dest "$DEST" --mount "$MOUNT" --passphrase-file "$PASS" \
   --evidence "$EVIDENCE" --min-free-gb 20 \
-  --work "$WORK" --es-worker "$WORKER" --es "$ES"
+  --work "$WORK" --es-worker "$WORKER" --es "$ES" --es-curlrc "$CURLRC" --es-ca "$ES_CA"

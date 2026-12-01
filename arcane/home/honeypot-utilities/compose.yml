@@ -232,15 +232,22 @@ services:
       - CHECK_INTERVAL=300
       - START_DELAY=120
       - DISK_WARN_PERCENT_FREE=15
-      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - ELASTICSEARCH_URL=${DISK_MONITOR_ES_URL:-http://elasticsearch:9200}
+      # #3981: own ES user apiary-disk-monitor (cluster monitor only; values
+      # only in the 0600 .env) and the APIARY CA.
+      - ES_USERNAME=${DISK_MONITOR_ES_USERNAME:-}
+      - ES_PASSWORD=${DISK_MONITOR_ES_PASSWORD:-}
+      - ES_CA_CERT=${APIARY_ES_CA_CERT:-}
       - DISK_CHECK_PATHS=honeypot-logs=/logs:honeypot-state=/state:dionaea-payloads=/dionaea-lib
     volumes:
       - ./analysis/disk-space-check.sh:/usr/local/bin/disk-space-check.sh:ro
       - /opt/stacks/apiary/logs:/logs
       - /opt/stacks/apiary/state:/state:ro
       - dionaea-lib:/dionaea-lib:ro
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
     networks:
       - honeynet
+      - apiary-es-clients
     # #2825 class A: writes /logs/diagnostics, owned by a different UID
     # (2775, no "other" write bit) than this container's uid 0. Measured,
     # not assumed: cap_drop: ALL with no cap_add failed a plain write
@@ -416,6 +423,11 @@ networks:
   honeynet:
     name: honeynet
     driver: bridge
+  # #3981: Elasticsearch consumers + elasticsearch-shim only, internal.
+  apiary-es-clients:
+    name: apiary-es-clients
+    driver: bridge
+    internal: true
   # Private to the docker-socket-proxy/autoheal pair only -- nothing else in
   # this stack has any reason to reach either of them.
   docker-socket-proxy_net:

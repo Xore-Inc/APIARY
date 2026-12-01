@@ -218,6 +218,52 @@ pub enum WriteError {
     Other(#[from] anyhow::Error),
 }
 
+/// #3981: how this process authenticates to Elasticsearch. Never logged:
+/// `describe` names what is configured, not the values.
+#[derive(Default)]
+pub struct EsAccess {
+    pub basic: Option<(String, String)>,
+    pub ca_pem: Option<Vec<u8>>,
+}
+
+impl EsAccess {
+    /// `ELASTICSEARCH_USERNAME` with `ELASTICSEARCH_PASSWORD` or
+    /// `ELASTICSEARCH_PASSWORD_FILE` (the swarm-secret form), and
+    /// `ELASTICSEARCH_CA_CERT` (a PEM path). A username without a password,
+    /// or the reverse, refuses to start rather than silently running
+    /// anonymously.
+    pub fn from_env(
+        env: &dyn Fn(&str) -> Option<String>,
+        read: &dyn Fn(&str) -> std::io::Result<String>,
+    ) -> anyhow::Result<Self> {
+        let user = env("ELASTICSEARCH_USERNAME").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        let password = crate::trust::secret(env, read, "ELASTICSEARCH_PASSWORD").map_err(|e| anyhow::anyhow!("{}", e.0))?;
+        let basic = match (user, password) {
+            (Some(u), Some(p)) => Some((u, p)),
+            (None, None) => None,
+            (Some(_), None) => anyhow::bail!("ELASTICSEARCH_USERNAME is set without ELASTICSEARCH_PASSWORD(_FILE)"),
+            (None, Some(_)) => anyhow::bail!("ELASTICSEARCH_PASSWORD(_FILE) is set without ELASTICSEARCH_USERNAME"),
+        };
+        let ca_pem = match env("ELASTICSEARCH_CA_CERT").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+            Some(path) => Some(
+                read(&path)
+                    .map_err(|e| anyhow::anyhow!("ELASTICSEARCH_CA_CERT names {path:?}, which cannot be read: {e}"))?
+                    .into_bytes(),
+            ),
+            None => None,
+        };
+        Ok(Self { basic, ca_pem })
+    }
+
+    pub fn describe(&self) -> String {
+        format!(
+            "user={} ca={}",
+            self.basic.as_ref().map(|(u, _)| u.as_str()).unwrap_or("anonymous"),
+            if self.ca_pem.is_some() { "custom" } else { "system" }
+        )
+    }
+}
+
 impl Es {
     pub fn connect(url: &str) -> anyhow::Result<Self> {
         // Transport::single_node's own default carries no request timeout at
@@ -243,12 +289,25 @@ impl Es {
         // worker loops are still the callers that can saturate the search
         // queue, and deleting the only bound they have would reintroduce the
         // hang for them.
+        Self::connect_with(url, &EsAccess::default())
+    }
+
+    /// #3981: the same client with this consumer's own Elasticsearch user
+    /// and, for an `https` URL, the APIARY CA. Both optional, so an
+    /// unsecured cluster (and every test) keeps using `connect`.
+    pub fn connect_with(url: &str, access: &EsAccess) -> anyhow::Result<Self> {
         let conn_pool = SingleNodeConnectionPool::new(url.parse()?);
-        let transport = TransportBuilder::new(conn_pool)
-            .timeout(Duration::from_secs(30))
-            .build()?;
+        let mut builder = TransportBuilder::new(conn_pool).timeout(Duration::from_secs(30));
+        if let Some((user, password)) = &access.basic {
+            builder = builder.auth(elasticsearch::auth::Credentials::Basic(user.clone(), password.clone()));
+        }
+        if let Some(pem) = &access.ca_pem {
+            let cert = elasticsearch::cert::Certificate::from_pem(pem)
+                .map_err(|e| anyhow::anyhow!("ELASTICSEARCH_CA_CERT is not a PEM certificate: {e}"))?;
+            builder = builder.cert_validation(elasticsearch::cert::CertificateValidation::Full(cert));
+        }
         Ok(Self {
-            client: Elasticsearch::new(transport),
+            client: Elasticsearch::new(builder.build()?),
         })
     }
 
@@ -1143,6 +1202,43 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    fn access(vars: &[(&str, &str)], files: &[(&str, &str)]) -> anyhow::Result<EsAccess> {
+        let vars: std::collections::HashMap<String, String> =
+            vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let files: std::collections::HashMap<String, String> =
+            files.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        EsAccess::from_env(&|k| vars.get(k).cloned(), &|p| {
+            files.get(p).cloned().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+        })
+    }
+
+    #[test]
+    fn es_access_is_anonymous_when_nothing_is_set() {
+        let a = access(&[], &[]).expect("ok");
+        assert!(a.basic.is_none() && a.ca_pem.is_none());
+        assert_eq!(a.describe(), "user=anonymous ca=system");
+    }
+
+    #[test]
+    fn es_access_reads_the_password_file_and_never_describes_it() {
+        let a = access(
+            &[("ELASTICSEARCH_USERNAME", "apiary-backend"), ("ELASTICSEARCH_PASSWORD_FILE", "/run/secrets/p"),
+              ("ELASTICSEARCH_CA_CERT", "/ca.crt")],
+            &[("/run/secrets/p", "s3cret\n"), ("/ca.crt", "PEM")],
+        )
+        .expect("ok");
+        assert_eq!(a.basic, Some(("apiary-backend".into(), "s3cret".into())));
+        assert_eq!(a.ca_pem.as_deref(), Some(&b"PEM"[..]));
+        assert!(!a.describe().contains("s3cret"));
+    }
+
+    #[test]
+    fn es_access_refuses_half_a_credential() {
+        assert!(access(&[("ELASTICSEARCH_USERNAME", "u")], &[]).is_err());
+        assert!(access(&[("ELASTICSEARCH_PASSWORD", "p")], &[]).is_err());
+        assert!(access(&[("ELASTICSEARCH_CA_CERT", "/missing")], &[]).is_err());
+    }
 
     /// Loopback stand-in for the four Elasticsearch calls a PIT walk makes
     /// (index exists, open PIT, search, close PIT). Search answers come from
