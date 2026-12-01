@@ -874,3 +874,72 @@ async fn enforce_keeps_the_admin_only_reads_from_a_viewer() {
         assert!(let_in(status), "viewer refused analytics read {uri}: {status} {body}");
     }
 }
+
+// ---- #3976: viewers get accounts, never passwords --------------------------
+
+const PASSWORD: &str = "Sentinel-Pa55-3976";
+
+/// One body for every Elasticsearch call: search hits carrying a cowrie login
+/// with its password in every place the ingest writes one, and a `_source`
+/// (a document read) shaped like an attacker identity with a pair list.
+async fn credential_es() -> String {
+    use serde_json::json;
+    let event = json!({
+        "@timestamp": "2026-12-01T10:00:00.000Z",
+        "event": {"sensor": "cowrie", "kind": "event"},
+        "source": {"ip": "192.0.2.10"},
+        "user": {"name": "admin", "password": PASSWORD},
+        "honeypot": {
+            "eventid": "cowrie.login.failed", "session": "s3976", "src_ip": "192.0.2.10",
+            "username": "admin", "password": PASSWORD, "canonical_user": "admin", "canonical_pass": PASSWORD,
+            "message": format!("login attempt [admin/{PASSWORD}] failed")
+        }
+    });
+    let body = json!({
+        "took": 1, "timed_out": false,
+        "_shards": {"total": 1, "successful": 1, "failed": 0},
+        "hits": {"total": {"value": 1, "relation": "eq"}, "hits": [{"_index": "honeypot-v2", "_id": "e3976", "_source": event, "sort": [1]}]},
+        "aggregations": {},
+        "found": true, "_index": "attackers-v1", "_id": "id-3976", "id": "pit-3976", "pit_id": "pit-3976",
+        "_source": {"id": "id-3976", "ips": ["192.0.2.10"], "credentials": [format!("admin / {PASSWORD}")], "fingerprints": [], "payloads": [], "sensors": ["cowrie"]}
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind stub");
+    let url = format!("http://{}", listener.local_addr().expect("stub addr"));
+    let app = Router::new().fallback(move || {
+        let body = body.clone();
+        async move { axum::Json(body) }
+    });
+    tokio::spawn(async move { axum::serve(listener, app).await.ok() });
+    url
+}
+
+#[tokio::test]
+async fn a_viewer_reads_accounts_and_an_admin_reads_passwords() {
+    let signer = Signer::generate();
+    let url = credential_es().await;
+    let mut app_state = state(trust(&signer, AssertionMode::Enforce), audit_path("credential-view"));
+    app_state.es = Arc::new(es::Es::connect(&url).expect("client"));
+    let app = crate::router(app_state);
+    let bff = ("x-service-token", BFF);
+    for uri in ["/api/v1/events", "/api/v1/investigate/identity/id-3976", "/api/v1/export/events.csv", "/api/v1/sessions/s3976"] {
+        let viewer = signer.mint("viewer", "GET", uri, now());
+        let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
+        assert!(let_in(status), "viewer refused {uri}: {status} {body}");
+        assert!(!body.contains(PASSWORD), "a viewer read a password through {uri}: {body}");
+        let admin = signer.mint("admin", "GET", uri, now());
+        let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &admin)]).await;
+        assert_eq!(status, StatusCode::OK, "admin {uri}: {body}");
+        assert!(body.contains(PASSWORD), "an admin should read the captured password through {uri}: {body}");
+    }
+    // The account half stays for the viewer.
+    let uri = "/api/v1/investigate/identity/id-3976";
+    let viewer = signer.mint("viewer", "GET", uri, now());
+    let (_, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
+    assert!(body.contains("admin / [redacted]"), "{body}");
+    // A pivot that names a password is refused outright.
+    for uri in ["/api/v1/ioc/password/toor", "/api/v1/ioc/credential/root%3Atoor", "/api/v1/entities/ioc%3Acredential%3Aroot%3Atoor/related"] {
+        let viewer = signer.mint("viewer", "GET", uri, now());
+        let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "viewer pivot {uri}: {body}");
+    }
+}

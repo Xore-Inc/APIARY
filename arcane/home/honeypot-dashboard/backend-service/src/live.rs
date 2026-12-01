@@ -35,9 +35,19 @@ const BATCH: u64 = 50;
 /// /api/v1/events.
 const BROADCAST_CAPACITY: usize = 64;
 
-static LIVE_FEED: OnceCell<broadcast::Sender<Vec<String>>> = OnceCell::const_new();
+/// One poll's rows, rendered twice (#3976): as an administrator reads them,
+/// and as a viewer does (no password, no pair: built inside
+/// `credential_view::scope`, so the scrub choke point strips them). The poller
+/// runs outside any request, so the viewer's form cannot be derived later.
+#[derive(Clone)]
+struct LiveBatch {
+    full: Vec<String>,
+    accounts: Vec<String>,
+}
 
-async fn shared_feed_sender(state: &AppState) -> broadcast::Sender<Vec<String>> {
+static LIVE_FEED: OnceCell<broadcast::Sender<std::sync::Arc<LiveBatch>>> = OnceCell::const_new();
+
+async fn shared_feed_sender(state: &AppState) -> broadcast::Sender<std::sync::Arc<LiveBatch>> {
     LIVE_FEED
         .get_or_init(|| async {
             let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
@@ -48,7 +58,7 @@ async fn shared_feed_sender(state: &AppState) -> broadcast::Sender<Vec<String>> 
         .clone()
 }
 
-async fn poll_loop(state: AppState, tx: broadcast::Sender<Vec<String>>) {
+async fn poll_loop(state: AppState, tx: broadcast::Sender<std::sync::Arc<LiveBatch>>) {
     // Start at "now": pages already rendered the backlog via
     // /api/v1/events; a stream's subscription point is its start
     // position — the same semantics each per-connection poller had.
@@ -106,22 +116,29 @@ async fn poll_loop(state: AppState, tx: broadcast::Sender<Vec<String>>) {
         }
         // One message per tick keeps BROADCAST_CAPACITY counting batches,
         // not rows.
-        let mut rows = Vec::with_capacity(hits.len());
-        for hit in &hits {
-            // row_from_hit rather than row_from_source (#1962): the
-            // stream's rows carry the document id, same as search-hit
-            // rows, so the events page can key selection by identity
-            // instead of a position-embedding composite.
-            match serde_json::to_string(&events::row_from_hit(hit)) {
-                Ok(data) => rows.push(data),
-                Err(error) => tracing::warn!(%error, "live feed: dropping unserializable row"),
-            }
-        }
-        if !rows.is_empty() {
+        let full = render_rows(&hits);
+        let accounts = crate::credential_view::scope(true, async { render_rows(&hits) }).await;
+        if !full.is_empty() {
             // Err only means no stream is currently subscribed.
-            let _ = tx.send(rows);
+            let _ = tx.send(std::sync::Arc::new(LiveBatch { full, accounts }));
         }
     }
+}
+
+/// One batch of hits as stream rows.
+fn render_rows(hits: &[serde_json::Value]) -> Vec<String> {
+    let mut rows = Vec::with_capacity(hits.len());
+    for hit in hits {
+        // row_from_hit rather than row_from_source (#1962): the
+        // stream's rows carry the document id, same as search-hit
+        // rows, so the events page can key selection by identity
+        // instead of a position-embedding composite.
+        match serde_json::to_string(&events::row_from_hit(hit)) {
+            Ok(data) => rows.push(data),
+            Err(error) => tracing::warn!(%error, "live feed: dropping unserializable row"),
+        }
+    }
+    rows
 }
 
 #[utoipa::path(
@@ -138,12 +155,16 @@ pub async fn stream(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let mut rx = shared_feed_sender(&state).await.subscribe();
+    // Read here, inside the request: the stream body is polled after the
+    // handler returns, outside the request's scope (#3976).
+    let accounts_only = crate::credential_view::accounts_only();
     let stream = async_stream::stream! {
         loop {
             match rx.recv().await {
-                Ok(rows) => {
+                Ok(batch) => {
+                    let rows = if accounts_only { &batch.accounts } else { &batch.full };
                     for data in rows {
-                        yield Ok(Event::default().event("event").data(data));
+                        yield Ok(Event::default().event("event").data(data.clone()));
                     }
                 }
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
@@ -155,4 +176,23 @@ pub async fn stream(
         }
     };
     Sse::new(stream).keep_alive(KeepAlive::default().interval(Duration::from_secs(15)))
+}
+
+#[cfg(test)]
+mod credential_view_tests {
+    use super::render_rows;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn the_viewer_rows_carry_no_password_and_the_admin_rows_do() {
+        let hits = vec![json!({"_id": "e1", "_index": "honeypot-v2", "_source": {
+            "@timestamp": "2026-12-01T10:00:00Z", "event": {"sensor": "cowrie"},
+            "honeypot": {"eventid": "cowrie.login.failed", "username": "root", "password": "Live-Pa55", "canonical_pass": "Live-Pa55"}
+        }})];
+        let full = render_rows(&hits).join("\n");
+        let accounts = crate::credential_view::scope(true, async { render_rows(&hits) }).await.join("\n");
+        assert!(full.contains("Live-Pa55"));
+        assert!(!accounts.contains("Live-Pa55"), "{accounts}");
+        assert!(accounts.contains("root"));
+    }
 }

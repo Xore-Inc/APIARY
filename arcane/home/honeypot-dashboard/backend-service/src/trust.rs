@@ -229,7 +229,7 @@ pub struct DevCredential {
 }
 
 /// `/api/v1/workbench/runs/{id}/shares/{share_id}/open`, and nothing else.
-fn is_share_open(path: &str) -> bool {
+pub(crate) fn is_share_open(path: &str) -> bool {
     let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
     matches!(parts.as_slice(), ["", "api", "v1", "workbench", "runs", run, "shares", share, "open"] if !run.is_empty() && !share.is_empty())
 }
@@ -615,13 +615,58 @@ pub fn admin_only_read(method: &Method, matched: Option<&str>, path: &str) -> bo
     false
 }
 
+/// Indicator kinds whose value is a secret (#3976): a credential is
+/// `user:password`, a password is the password.
+const SECRET_INDICATOR_KINDS: &[&str] = &["credential", "password"];
+
+/// Whether a read pivots on a secret indicator, so that its path or query
+/// itself names a password: `/api/v1/ioc/{credential|password}/{value}`, an
+/// entity `ioc:`/`cluster:` id of those kinds, or an indicator cluster of
+/// those kinds. Refused to a viewer like the admin-only reads (#3976).
+pub fn secret_pivot_read(method: &Method, matched: Option<&str>, path: &str, query: &str) -> bool {
+    if !matches!(*method, Method::GET | Method::HEAD) {
+        return false;
+    }
+    let secret = |kind: &str| SECRET_INDICATOR_KINDS.contains(&kind.trim().to_ascii_lowercase().as_str());
+    let segment = |prefix: &str| percent_decode(path.strip_prefix(prefix).unwrap_or("").split('/').next().unwrap_or(""));
+    match matched {
+        Some("/api/v1/ioc/{kind}/{value}") => secret(&segment("/api/v1/ioc/")),
+        Some("/api/v1/entities/{id}/related") | Some("/api/v1/entities/{id}/timeline") => {
+            let id = segment("/api/v1/entities/");
+            let id = id.trim();
+            let rest = id.strip_prefix("ioc:").or_else(|| id.strip_prefix("cluster:"));
+            rest.and_then(|rest| rest.split_once(':')).is_some_and(|(kind, _)| secret(kind))
+        }
+        Some("/api/v1/investigate/cluster") => query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .any(|(key, value)| percent_decode(key) == "kind" && secret(&percent_decode(&value.replace('+', " ")))),
+        _ => false,
+    }
+}
+
 /// The refusal for a verified non-administrator on an admin-only read, under
 /// `enforce`. A request with no assertion (a machine read the BFF makes with
 /// no caller) is not an operator and is left alone, as every other read is.
 pub fn admin_read_refusal(method: &Method, matched: Option<&str>, path: &str, verdict: &Verdict) -> Option<(StatusCode, String)> {
+    admin_read_refusal_with_query(method, matched, path, "", verdict)
+}
+
+/// [`admin_read_refusal`] with the request's query string, which the secret
+/// indicator pivots (`secret_pivot_read`) read.
+pub fn admin_read_refusal_with_query(
+    method: &Method,
+    matched: Option<&str>,
+    path: &str,
+    query: &str,
+    verdict: &Verdict,
+) -> Option<(StatusCode, String)> {
     match verdict {
         Verdict::Actor(actor) if actor.role != Role::Admin && admin_only_read(method, matched, path) => {
             Some((StatusCode::FORBIDDEN, "administrator role required for this read".into()))
+        }
+        Verdict::Actor(actor) if actor.role != Role::Admin && secret_pivot_read(method, matched, path, query) => {
+            Some((StatusCode::FORBIDDEN, "administrator role required: credential and password indicators are admin-only".into()))
         }
         _ => None,
     }
@@ -998,6 +1043,31 @@ mod tests {
 
     /// #3976: the admin-only reads by route template, the store names among
     /// them, and nothing for a mutation (already admin-only) or another read.
+    #[test]
+    fn secret_indicator_pivots_are_refused_to_a_viewer() {
+        let get = Method::GET;
+        let ioc = Some("/api/v1/ioc/{kind}/{value}");
+        assert!(secret_pivot_read(&get, ioc, "/api/v1/ioc/credential/root%3Atoor", ""));
+        assert!(secret_pivot_read(&get, ioc, "/api/v1/ioc/password/toor", ""));
+        assert!(secret_pivot_read(&get, ioc, "/api/v1/ioc/%70assword/toor", ""), "percent-encoded kind");
+        assert!(!secret_pivot_read(&get, ioc, "/api/v1/ioc/username/root", ""));
+        let related = Some("/api/v1/entities/{id}/related");
+        assert!(secret_pivot_read(&get, related, "/api/v1/entities/ioc%3Acredential%3Aroot%3Atoor/related", ""));
+        assert!(secret_pivot_read(&get, Some("/api/v1/entities/{id}/timeline"), "/api/v1/entities/cluster:password:toor/timeline", ""));
+        assert!(!secret_pivot_read(&get, related, "/api/v1/entities/ip%3A192.0.2.1/related", ""));
+        assert!(!secret_pivot_read(&get, related, "/api/v1/entities/ioc:username:root/related", ""));
+        let cluster = Some("/api/v1/investigate/cluster");
+        assert!(secret_pivot_read(&get, cluster, "/api/v1/investigate/cluster", "kind=credential&value=root%3Atoor"));
+        assert!(!secret_pivot_read(&get, cluster, "/api/v1/investigate/cluster", "kind=asn&value=13335"));
+        assert!(!secret_pivot_read(&Method::POST, ioc, "/api/v1/ioc/password/toor", ""));
+
+        let viewer = Verdict::Actor(VerifiedActor { subject: "v".into(), username: "v".into(), role: Role::Viewer });
+        let admin = Verdict::Actor(VerifiedActor { subject: "a".into(), username: "a".into(), role: Role::Admin });
+        assert!(admin_read_refusal_with_query(&get, ioc, "/api/v1/ioc/password/toor", "", &viewer).is_some());
+        assert!(admin_read_refusal_with_query(&get, ioc, "/api/v1/ioc/password/toor", "", &admin).is_none());
+        assert!(admin_read_refusal_with_query(&get, ioc, "/api/v1/ioc/password/toor", "", &Verdict::Anonymous).is_none());
+    }
+
     #[test]
     fn admin_only_reads_follow_the_viewer_decision() {
         let get = Method::GET;

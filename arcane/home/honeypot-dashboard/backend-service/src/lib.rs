@@ -46,6 +46,7 @@ pub mod campaign_correlator;
 pub mod correlator;
 pub mod correlations;
 pub mod credentials;
+pub mod credential_view;
 pub mod criticality_rules;
 pub mod dashboard;
 pub mod decode_correlate;
@@ -561,9 +562,18 @@ async fn gate(
         return next.run(request).await;
     }
     // #3976: the admin-only reads, refused to a verified viewer.
-    if let Some((status, reason)) = trust::admin_read_refusal(&method, matched.as_deref(), &path, &verdict) {
+    let query = request.uri().query().unwrap_or("").to_string();
+    if let Some((status, reason)) = trust::admin_read_refusal_with_query(&method, matched.as_deref(), &path, &query, &verdict) {
         return (status, reason).into_response();
     }
+    // #3976: a verified viewer (and a share-link open, which has no operator
+    // behind it) sees accounts only: no password and no username/password
+    // pair, at the source and on the way out (`credential_view`).
+    let accounts_only = match &verdict {
+        trust::Verdict::Actor(actor) => actor.role != trust::Role::Admin,
+        trust::Verdict::Anonymous => method == axum::http::Method::POST && trust::is_share_open(&path),
+        trust::Verdict::Deny(..) => false,
+    };
     let headers = request.headers_mut();
     headers.remove(trust::ACTOR_USERNAME_HEADER);
     headers.remove(trust::ACTOR_ROLE_HEADER);
@@ -589,7 +599,11 @@ async fn gate(
             request.extensions_mut().insert(actor);
         }
     }
-    next.run(request).await
+    if !accounts_only {
+        return next.run(request).await;
+    }
+    let response = credential_view::scope(true, next.run(request)).await;
+    credential_view::redact_response(response).await
 }
 
 

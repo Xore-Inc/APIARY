@@ -1,0 +1,395 @@
+//! Viewers get usernames, never passwords (#3976).
+//!
+//! Xore's decision of 2026-11-27: a viewer gets analytics only. Credentials
+//! and bait, credential pairs, raw EML, artifacts, config history, dead
+//! letters and problem reports are admin-only. The whole admin-only routes
+//! are refused in `trust::admin_read_refusal`; this module covers the rest,
+//! the reads a viewer keeps (events, sessions, identities, IOCs, campaigns,
+//! search, exports, the live feed) that carry a captured password or a
+//! username/password pair somewhere inside them.
+//!
+//! Two layers, both applied only to a verified non-administrator under
+//! `ACTOR_ASSERTION_MODE=enforce` (and to a share-link open, which has no
+//! operator behind it):
+//!
+//! 1. **At the source.** The request runs inside [`scope`], and
+//!    `secrets_boundary::scrub_event`/`scrub_source` -- the one choke point
+//!    every event read already goes through -- then strip the secret half of
+//!    every sensor's document, not just the two decoys #3213 covers. That is
+//!    what keeps derived text right: event summaries ("ssh login: root / "),
+//!    session tallies, the CSV export's password column.
+//! 2. **On the way out.** [`redact_response`] walks every JSON response (and
+//!    every Server-Sent Event of the live feed) and removes what is left:
+//!    password-named fields at any depth, credential/password indicator
+//!    entries, the password half of `user / pass` pairs in credential lists,
+//!    and cowrie's `login attempt [user/pass]` message. A read added later
+//!    that forgets layer 1 still cannot hand a viewer a password field.
+//!
+//! What stays: usernames (`username`, `canonical_user`, username indicators,
+//! the account half of a pair). What is not covered: a password typed as a
+//! shell command inside a session transcript or recording, which is the
+//! attacker's command line, not a captured credential.
+
+use std::future::Future;
+
+use axum::{
+    body::{Body, Bytes},
+    http::{header, HeaderValue},
+    response::{IntoResponse, Response},
+};
+use futures::StreamExt;
+use serde_json::{Map, Value};
+
+use crate::secrets_boundary::REDACT_MARKER;
+
+tokio::task_local! {
+    static ACCOUNTS_ONLY: bool;
+}
+
+/// Whether the current request may see usernames only (a viewer).
+/// Outside a request scope (worker loops, background tasks) this is false:
+/// they compute and store data, they do not show it to anyone.
+pub fn accounts_only() -> bool {
+    ACCOUNTS_ONLY.try_with(|on| *on).unwrap_or(false)
+}
+
+/// Runs `future` (a request's handler) with [`accounts_only`] set to `on`.
+pub async fn scope<F: Future>(on: bool, future: F) -> F::Output {
+    ACCOUNTS_ONLY.scope(on, future).await
+}
+
+/// The most response bytes redacted in one piece. A JSON response above it is
+/// refused to a viewer rather than passed through unredacted.
+const MAX_REDACT_BYTES: usize = 64 << 20;
+
+/// What a viewer reads instead of a server error's own text.
+const UPSTREAM_ERROR: &str = "the backend could not answer this read; the details are in its log";
+
+/// Keys whose value is a credential pair list: their `user / pass` strings
+/// keep the account and lose the secret.
+const PAIR_LIST_KEYS: &[&str] = &["credentials", "creds", "cred_pairs", "credential_pairs"];
+
+/// Indicator kinds that are a secret, the same two `entity_details` marks
+/// `secret: true`.
+const SECRET_KINDS: &[&str] = &["credential", "password"];
+
+/// Whether a field name holds a password: `password`, `passwd`, `pass`,
+/// `pwd`, and any name ending in `password(s)`, `_pass` or `_pwd`
+/// (`canonical_pass`, beelzebub's `Password`, ECS `user.password`). Not
+/// `bypass` or `compass`: a bare `pass` suffix needs the underscore.
+pub fn is_secret_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    matches!(key.as_str(), "pass" | "passwd" | "pwd")
+        || key.ends_with("password")
+        || key.ends_with("passwords")
+        || key.ends_with("_pass")
+        || key.ends_with("_pwd")
+        || key.ends_with("_passwd")
+}
+
+/// Strips every password from a JSON value, in place (layer 2 above).
+pub fn strip_secrets(value: &mut Value) {
+    match value {
+        Value::Object(map) => strip_object(map),
+        Value::Array(items) => {
+            items.retain(|item| !is_secret_indicator(item));
+            for item in items.iter_mut() {
+                strip_secrets(item);
+            }
+        }
+        Value::String(text) => {
+            if let Some(clean) = redact_login_message(text) {
+                *text = clean;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn strip_object(map: &mut Map<String, Value>) {
+    map.retain(|key, value| {
+        if is_secret_key(key) {
+            // A password field goes; a blank string would still read as "this
+            // event had an empty password", which is a claim about the data.
+            return false;
+        }
+        // `kinds: {credential: [...], password: [...]}` (the IOC catalog).
+        if SECRET_KINDS.contains(&key.to_ascii_lowercase().as_str()) && (value.is_array() || value.is_object()) {
+            return false;
+        }
+        true
+    });
+    for (key, value) in map.iter_mut() {
+        if PAIR_LIST_KEYS.contains(&key.to_ascii_lowercase().as_str()) {
+            redact_pair_list(value);
+        }
+        strip_secrets(value);
+    }
+}
+
+/// An indicator object for a secret kind (`{kind: "credential", value:
+/// "root:toor"}`, a related-group `{kind: "password", items: [...]}`).
+fn is_secret_indicator(item: &Value) -> bool {
+    let Some(map) = item.as_object() else {
+        return false;
+    };
+    ["kind", "type"].iter().any(|field| {
+        map.get(*field)
+            .and_then(Value::as_str)
+            .is_some_and(|kind| SECRET_KINDS.contains(&kind.to_ascii_lowercase().as_str()))
+    })
+}
+
+/// `["root / toor", "root / 1234", "admin"]` -> `["root / [redacted]", "admin"]`:
+/// the account half stays, duplicates left by the cut are dropped. A count
+/// (`creds: 12` on a campaign) is left alone.
+fn redact_pair_list(value: &mut Value) {
+    match value {
+        Value::String(text) => {
+            if let Some(clean) = redact_pair(text) {
+                *text = clean;
+            }
+        }
+        Value::Array(items) => {
+            let mut seen = std::collections::HashSet::new();
+            items.retain_mut(|item| {
+                if let Value::String(text) = item {
+                    if let Some(clean) = redact_pair(text) {
+                        *text = clean;
+                    }
+                    return seen.insert(text.clone());
+                }
+                true
+            });
+        }
+        _ => {}
+    }
+}
+
+fn redact_pair(text: &str) -> Option<String> {
+    let (user, pass) = text.split_once(" / ")?;
+    (pass != REDACT_MARKER).then(|| format!("{user} / {REDACT_MARKER}"))
+}
+
+/// cowrie's own `message`: `login attempt [root/toor] failed` keeps the
+/// account. cowrie writes `[%s/%s]`, so everything after the first `/` up to
+/// the closing `] ` is the password (an account with a `/` in it over-redacts,
+/// never leaks).
+pub fn redact_login_message(text: &str) -> Option<String> {
+    const OPEN: &str = "login attempt [";
+    let start = text.find(OPEN)? + OPEN.len();
+    let rest = &text[start..];
+    let close = rest.rfind("] ")?;
+    let inner = &rest[..close];
+    let (user, pass) = inner.split_once('/')?;
+    if pass == REDACT_MARKER {
+        return None;
+    }
+    Some(format!("{}{user}/{REDACT_MARKER}{}", &text[..start], &rest[close..]))
+}
+
+/// Layer 2 for a whole response: JSON bodies are parsed, stripped and
+/// re-serialized; a Server-Sent Events stream is redacted event by event as
+/// it is sent. Anything else (CSV, PDF, binary) is returned as it is: those
+/// are built from layer-1 data.
+pub async fn redact_response(response: Response) -> Response {
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if content_type.starts_with("text/event-stream") {
+        let (parts, body) = response.into_parts();
+        let stream = body.into_data_stream().map(|chunk| chunk.map(|bytes| redact_sse_chunk(&bytes)));
+        return Response::from_parts(parts, Body::from_stream(stream));
+    }
+    if response.status().is_server_error() && !content_type.starts_with("application/json") {
+        // A 502's text can quote what Elasticsearch answered (#4192), and an
+        // answer is documents. A viewer gets the status without the quote.
+        let (mut parts, _) = response.into_parts();
+        parts.headers.remove(header::CONTENT_LENGTH);
+        parts.headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+        return Response::from_parts(parts, Body::from(UPSTREAM_ERROR));
+    }
+    if !content_type.starts_with("application/json") {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, MAX_REDACT_BYTES).await else {
+        tracing::warn!("credential view: response too large to redact; refused to a viewer");
+        return (axum::http::StatusCode::BAD_GATEWAY, "response too large to redact for this role").into_response();
+    };
+    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
+        // Labelled JSON but not JSON (an error text): nothing structured to
+        // strip, and a plain string cannot carry a password field.
+        return Response::from_parts(parts, Body::from(bytes));
+    };
+    strip_secrets(&mut value);
+    let body = serde_json::to_vec(&value).unwrap_or_default();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    if let Ok(length) = HeaderValue::from_str(&body.len().to_string()) {
+        parts.headers.insert(header::CONTENT_LENGTH, length);
+    }
+    Response::from_parts(parts, Body::from(body))
+}
+
+/// One SSE frame: each `data:` line that holds JSON is stripped; other lines
+/// (event names, ids, keep-alive comments) pass through.
+fn redact_sse_chunk(bytes: &Bytes) -> Bytes {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return bytes.clone();
+    };
+    if !text.contains("data:") {
+        return bytes.clone();
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let (content, newline) = match line.strip_suffix('\n') {
+            Some(content) => (content, "\n"),
+            None => (line, ""),
+        };
+        if let Some(data) = content.strip_prefix("data:") {
+            let data = data.strip_prefix(' ').unwrap_or(data);
+            if let Ok(mut value) = serde_json::from_str::<Value>(data) {
+                strip_secrets(&mut value);
+                out.push_str("data: ");
+                out.push_str(&value.to_string());
+                out.push_str(newline);
+                continue;
+            }
+        }
+        out.push_str(content);
+        out.push_str(newline);
+    }
+    Bytes::from(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const SECRET: &str = "Sentinel-Pa55";
+
+    fn cowrie_event() -> Value {
+        json!({
+            "@timestamp": "2026-12-01T10:00:00Z",
+            "event": {"sensor": "cowrie"},
+            "user": {"name": "admin", "password": SECRET},
+            "honeypot": {
+                "eventid": "cowrie.login.failed", "session": "a1b2c3", "username": "admin",
+                "password": SECRET, "canonical_user": "admin", "canonical_pass": SECRET,
+                "message": format!("login attempt [admin/{SECRET}] failed"),
+                "event": {"Password": SECRET, "User": "admin"}
+            }
+        })
+    }
+
+    #[test]
+    fn a_raw_event_keeps_its_account_and_loses_every_password() {
+        let mut doc = cowrie_event();
+        strip_secrets(&mut doc);
+        let text = doc.to_string();
+        assert!(!text.contains(SECRET), "{text}");
+        assert_eq!(doc["honeypot"]["username"], "admin");
+        assert_eq!(doc["honeypot"]["canonical_user"], "admin");
+        assert_eq!(doc["user"]["name"], "admin");
+        assert_eq!(doc["honeypot"]["session"], "a1b2c3", "a session id is not a secret");
+        assert_eq!(doc["honeypot"]["message"], "login attempt [admin/[redacted]] failed");
+    }
+
+    #[test]
+    fn credential_pair_lists_keep_the_account_half() {
+        let mut doc = json!({
+            "credentials": ["root / toor", "root / 1234", "admin / admin", "guest"],
+            "signals": {"creds": ["ubnt / ubnt"]},
+            "creds": 12
+        });
+        strip_secrets(&mut doc);
+        assert_eq!(doc["credentials"], json!(["root / [redacted]", "admin / [redacted]", "guest"]));
+        assert_eq!(doc["signals"]["creds"], json!(["ubnt / [redacted]"]));
+        assert_eq!(doc["creds"], 12, "a count is not a pair");
+    }
+
+    #[test]
+    fn secret_indicators_are_dropped_and_username_indicators_kept() {
+        let mut doc = json!({
+            "kinds": {
+                "credential": [{"kind": "credential", "value": "root:toor"}],
+                "password": [{"kind": "password", "value": "toor"}],
+                "username": [{"kind": "username", "value": "root"}]
+            },
+            "groups": [
+                {"kind": "credential", "label": "Credentials", "items": [{"id": "ioc:credential:root:toor"}]},
+                {"kind": "source", "label": "Sources", "items": [{"id": "ip:192.0.2.1"}]}
+            ],
+            "results": [{"type": "password", "value": "toor"}, {"type": "ip", "value": "192.0.2.1"}]
+        });
+        strip_secrets(&mut doc);
+        let text = doc.to_string();
+        assert!(!text.contains("toor"), "{text}");
+        assert_eq!(doc["kinds"]["username"][0]["value"], "root");
+        assert_eq!(doc["groups"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["results"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn names_that_merely_contain_pass_are_kept() {
+        let mut doc = json!({"bypass": 1, "compass": "n", "passive_dns": ["x"], "passed": true, "pass_rate": 0.5});
+        let before = doc.clone();
+        strip_secrets(&mut doc);
+        assert_eq!(doc, before);
+        assert!(is_secret_key("canonical_pass") && is_secret_key("Password") && is_secret_key("bait_passwords") && is_secret_key("pwd"));
+    }
+
+    #[test]
+    fn the_login_message_redaction_leaves_other_text_alone() {
+        assert_eq!(redact_login_message("login attempt [root/a/b] succeeded").as_deref(), Some("login attempt [root/[redacted]] succeeded"));
+        assert_eq!(redact_login_message("CMD: ls -la"), None);
+        assert_eq!(redact_login_message("login attempt [root/[redacted]] failed"), None);
+    }
+
+    #[test]
+    fn live_feed_frames_are_redacted_line_by_line() {
+        let frame = format!("event: events\ndata: {}\n\n: keep-alive\n", json!([cowrie_event()]));
+        let out = redact_sse_chunk(&Bytes::from(frame));
+        let text = std::str::from_utf8(&out).unwrap();
+        assert!(!text.contains(SECRET), "{text}");
+        assert!(text.starts_with("event: events\ndata: [") && text.ends_with("\n\n: keep-alive\n"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_json_response_is_redacted_and_its_length_rewritten() {
+        let response = axum::Json(json!({"rows": [cowrie_event()]})).into_response();
+        let response = redact_response(response).await;
+        let length: usize = response.headers()[header::CONTENT_LENGTH].to_str().unwrap().parse().unwrap();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(body.len(), length);
+        assert!(!String::from_utf8_lossy(&body).contains(SECRET));
+    }
+
+    #[tokio::test]
+    async fn a_server_error_text_does_not_quote_elasticsearch_to_a_viewer() {
+        let response = (axum::http::StatusCode::BAD_GATEWAY, format!("no id in response: {{\"password\":\"{SECRET}\"}}")).into_response();
+        let response = redact_response(response).await;
+        assert_eq!(response.status(), axum::http::StatusCode::BAD_GATEWAY);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&body[..], UPSTREAM_ERROR.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn a_csv_or_text_response_is_left_to_layer_one() {
+        let response = ([(header::CONTENT_TYPE, "text/csv")], "a,b\n1,2\n").into_response();
+        let body = axum::body::to_bytes(redact_response(response).await.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&body[..], b"a,b\n1,2\n");
+    }
+
+    #[tokio::test]
+    async fn the_scope_is_visible_inside_and_not_outside() {
+        assert!(!accounts_only());
+        assert!(scope(true, async { accounts_only() }).await);
+        assert!(!scope(false, async { accounts_only() }).await);
+        assert!(!accounts_only());
+    }
+}
