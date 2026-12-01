@@ -102,6 +102,15 @@ def test_parse_bare_label_block():
     check([(s["tool"], s["function"]) for s in steps] == [("decompile_function", "0x8194"), ("query_artifacts", None)]
           and steps[1]["args"] == {"query": "iptables", "regex": True}, f"steps parsed (got {steps})")
     check(rdf.parse_next_steps("Next steps\nsee above")[3] == "none", "a label without an array is not a block")
+    # Second shape seen live: a ```json fence holding `next_steps: [...]`.
+    fenced_key = ("Verdict text.\n\n---\n\n```json\nnext_steps: [\n  {\"tool\": \"get_security_summary\", \"function\": \"\", "
+                  "\"args\": {}, \"why\": \"bands\"},\n  {\"tool\": \"get_xrefs\", \"function\": \"0x8194\", \"why\": \"entry\"}\n]\n```")
+    cleaned, steps, _rejected, source = rdf.parse_next_steps(fenced_key)
+    check(source == "block" and [s["tool"] for s in steps] == ["get_security_summary", "get_xrefs"]
+          and cleaned == "Verdict text.\n\n---", f"`next_steps: [...]` in a json fence is the block, fence and all cut (got {cleaned!r})")
+    prose_mention = "Use the next_steps below.\n\nnext_steps\n[]"
+    check(rdf.parse_next_steps(prose_mention)[3] == "block" and rdf.parse_next_steps(prose_mention)[0] == "Use the next_steps below.",
+          "a next_steps word inside prose is not taken for the label")
 
 
 def test_parse_prose_fallback():
