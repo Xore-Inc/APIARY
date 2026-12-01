@@ -132,6 +132,19 @@ for where those fit.
 
 Work is tracked in [GitHub issues](https://github.com/Xore/APIARY/issues).
 
+## Local Aikido scans (pre-commit / pre-push)
+
+Commits and pushes are scanned locally with Aikido (SAST, secrets, IaC, and changed dependency manifests); new high or
+critical findings block. No GitHub secret or CI job is involved. Install once per clone:
+
+```bash
+scripts/install-aikido-hooks.sh
+```
+
+`git worktree` checkouts share the setting. Findings are triaged, never suppressed; `git commit --no-verify` is for
+emergencies only and is logged. If a scanner is unavailable the hook warns loudly and lets the commit through (fail-open).
+Details, tooling, credentials and the PR-body line: [docs/aikido-local-scans.md](docs/aikido-local-scans.md).
+
 ## Containment & safety — read this
 
 The honeypot now runs **on your home network**. Higher-interaction sensors
