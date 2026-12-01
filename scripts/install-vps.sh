@@ -529,6 +529,14 @@ step_firewall_honeypot_ports() {
   sh "${REPO_DIR}/vps/check-firewall-portbridge-sync.sh" "${REPO_DIR}/vps/docker-compose.yml"
 }
 
+# #4189: Traefik's 80/443 are Docker-published, so the firewall rules above
+# (443 from Cloudflare only) never see them; Docker filters published ports in
+# FORWARD. vps/cloudflare-origin-guard.sh puts the same restriction in
+# DOCKER-USER and refreshes Cloudflare's ranges weekly.
+step_cf_origin_guard() {
+  sh "${REPO_DIR}/vps/install-cloudflare-origin-guard.sh"
+}
+
 # ---------------------------------------------------------------------------
 # Phase 5 -- NIC offload fix (#342 -- see vps/disable-nic-hw-gro.sh's own
 # header for the full Suricata-truncated-packet story this works around)
@@ -787,6 +795,7 @@ run_step restore-certs           "Restore Traefik origin certs from LAN backup" 
 run_step render-traefik-dynamic  "Substitute real domain into dynamic.yml" step_render_traefik_dynamic
 run_step prepare-log-dirs        "Create host-side log/pcap directories"   step_prepare_log_dirs
 run_step compose-up              "docker compose up -d --build --remove-orphans" step_compose_up
+run_step cf-origin-guard         "Only Cloudflare may open published 80/443 (#4189)" step_cf_origin_guard
 run_step wireguard-verify        "Verify wg0 interface is up"              step_wireguard_verify
 run_step verify-containers       "Verify no unhealthy/restarting containers" step_verify_containers_healthy
 

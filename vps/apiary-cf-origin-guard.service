@@ -1,0 +1,15 @@
+[Unit]
+Description=Only Cloudflare may open the Docker-published web origin ports (#4189)
+Documentation=file:///usr/local/libexec/apiary-cf-origin-guard
+Requires=docker.service
+PartOf=docker.service
+After=docker.service firewalld.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/apiary-cf-origin-guard apply
+ExecStop=/usr/local/libexec/apiary-cf-origin-guard rollback
+
+[Install]
+WantedBy=docker.service
