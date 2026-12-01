@@ -55,9 +55,11 @@ def shim_address() -> tuple[str, int]:
 class Es:
     def __init__(self, addr: tuple[str, int], auth: str | None) -> None:
         self.addr, self.auth = addr, auth
-        self.ctx = ssl.create_default_context(cafile=CA)
-        # ES 9 speaks TLS 1.2/1.3 only; refuse anything older outright.
+        # Hostname check + CA verification (PROTOCOL_TLS_CLIENT defaults);
+        # ES 9 speaks TLS 1.2/1.3 only, so refuse anything older outright.
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         self.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.ctx.load_verify_locations(cafile=CA)
 
     def call(self, method: str, path: str, body: dict | None = None,
              auth: str | None = None) -> tuple[int, dict]:

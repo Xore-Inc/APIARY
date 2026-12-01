@@ -329,6 +329,7 @@
         {
           "names": [
             "dashboard-payload-inventory-v1*",
+            "dashboard-payload-bytes-v1*",
             "yara-analysis-v1*"
           ],
           "privileges": [
