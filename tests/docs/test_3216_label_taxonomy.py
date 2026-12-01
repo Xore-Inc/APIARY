@@ -69,7 +69,7 @@ LIVE_PAGE = int(
 
 # The labels the real dependabot.yml applies, and the labels the real watchers
 # own. A synthetic tree carrying exactly these is the "in sync" baseline every
-# negative test perturbs -- and it must carry BOTH halves, or the five
+# negative test perturbs -- and it must carry BOTH halves, or the six
 # watcher-owned ledger entries read as stale and their failure lines mask the
 # rule the test is actually about.
 APPLIES = ["dependencies", "github-actions", "go", "containers", "python"]
@@ -79,6 +79,7 @@ WATCHES = {
     "backup-staleness-watch.py": "backup-staleness-alarm",
     "compose-drift-watch.py": "compose-drift-alarm",
     "main-health-watch.py": "main-red-alarm",
+    "container-memory-watch.py": "container-memory-alarm",
 }
 
 
@@ -132,7 +133,7 @@ def full_catalogue(overrides: dict[str, str | None] | None = None) -> dict[str, 
     names = [
         "dependencies", "python", "go", "github-actions", "containers",
         "ci-queue-stall", "disk-usage-alarm", "backup-staleness-alarm",
-        "compose-drift-alarm", "main-red-alarm",
+        "compose-drift-alarm", "main-red-alarm", "container-memory-alarm",
     ]
     catalogue = {n: f"{n} description" for n in names}
     for name, description in (overrides or {}).items():
