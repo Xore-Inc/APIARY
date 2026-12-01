@@ -78,6 +78,32 @@ def test_parse_block():
     check(len(rejected) == 1 and "read-only" in rejected[0]["reason"], "a tool outside the read-only set is rejected with the reason")
 
 
+ANSWER_BARE_LABEL = """5. **Potential Attack Surface**: HTTP handling [string:0x3d0d8].
+
+```mermaid
+graph TD
+    A[entry] --> B[FUN_000080d4]
+```
+
+next_steps
+[
+  {"tool": "decompile_function", "function": "0x8194", "args": {"addr": "0x8194"}, "why": "entry point"},
+  {"tool": "query_artifacts", "function": "", "args": {"query": "iptables", "regex": true}, "why": "iptables code"}
+]
+"""
+
+
+def test_parse_bare_label_block():
+    # Captured live from qwen3:14b on 12013662 (#4173): the label as a bare
+    # line, the array under it, no fences.
+    cleaned, steps, rejected, source = rdf.parse_next_steps(ANSWER_BARE_LABEL)
+    check(source == "block", "a bare next_steps label line with a JSON array is the machine-readable block")
+    check(cleaned.rstrip().endswith("```") and "next_steps" not in cleaned, "the label and array are cut, the mermaid block stays")
+    check([(s["tool"], s["function"]) for s in steps] == [("decompile_function", "0x8194"), ("query_artifacts", None)]
+          and steps[1]["args"] == {"query": "iptables", "regex": True}, f"steps parsed (got {steps})")
+    check(rdf.parse_next_steps("Next steps\nsee above")[3] == "none", "a label without an array is not a block")
+
+
 def test_parse_prose_fallback():
     cleaned, steps, rejected, source = rdf.parse_next_steps(ANSWER_PROSE)
     check(source == "prose" and cleaned == ANSWER_PROSE, "without a block the Next Steps list is read, the answer left as is")
@@ -302,6 +328,7 @@ def test_followups_run_and_stop_at_the_budget():
 
 if __name__ == "__main__":
     test_parse_block()
+    test_parse_bare_label_block()
     test_parse_prose_fallback()
     test_budget_env()
     test_shim_carries_the_same_protocol()
