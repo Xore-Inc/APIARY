@@ -28,7 +28,7 @@ use crate::AppState;
 const RELOAD_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const RUN_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const LOOKBACK: chrono::Duration = chrono::Duration::hours(24);
-const IP_TERMS_SIZE: u32 = 5_000;
+const IP_TERMS_SIZE: u32 = 1_000;
 
 #[derive(Clone)]
 struct IntelPrefix {

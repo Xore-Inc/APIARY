@@ -13,6 +13,8 @@ use axum::{
     Json,
 };
 use base64::Engine;
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -78,17 +80,17 @@ fn base_url() -> Option<String> {
     Some(format!("{}{}", api.trim_end_matches('/'), root))
 }
 
+/// The adapter webhook the minted token calls when it fires, validated by
+/// the same rule as `ALERT_WEBHOOK_URL` (#3992). A refused value is logged
+/// by variable name only.
 fn adapter_webhook_url(raw: &str) -> Option<String> {
-    let url = reqwest::Url::parse(raw.trim()).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
-        return None;
+    match crate::webhook_url::validate("CANARYTOKENS_ADAPTER_WEBHOOK_URL", raw) {
+        Ok(url) => Some(url),
+        Err(error) => {
+            tracing::error!(%error, "canarytoken adapter webhook refused");
+            None
+        }
     }
-    Some(url.to_string())
 }
 
 fn type_info(token_type: &str) -> Option<&'static TokenType> {
@@ -147,6 +149,103 @@ pub struct CreatedToken {
     pub created_at: String,
 }
 
+/// Marks a stored credential as sealed. Documents from before #3979 carry the
+/// plain value, which `open_secret` passes through until the migration runs.
+const SEALED_PREFIX: &str = "v1:";
+/// Binds a sealed value to its use, so a ciphertext cannot be moved into
+/// another field and still open.
+const SEAL_AAD: &[u8] = b"apiary-canary-auth-v1";
+const CANARY_INDEX: &str = "dashboard-canarytokens-v1";
+
+/// The at-rest key for canary management credentials, from `CANARY_SECRET_KEY`
+/// (32 random bytes, base64). Unset or malformed is `None`, and then nothing
+/// is stored or read.
+fn secret_key() -> Option<LessSafeKey> {
+    let raw = std::env::var("CANARY_SECRET_KEY").ok()?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(raw.trim()).ok()?;
+    UnboundKey::new(&AES_256_GCM, &bytes).ok().map(LessSafeKey::new)
+}
+
+fn seal_with(key: &LessSafeKey, plain: &str) -> Option<String> {
+    let mut nonce = [0u8; NONCE_LEN];
+    SystemRandom::new().fill(&mut nonce).ok()?;
+    let mut buffer = plain.as_bytes().to_vec();
+    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(SEAL_AAD), &mut buffer)
+        .ok()?;
+    let mut sealed = nonce.to_vec();
+    sealed.extend_from_slice(&buffer);
+    Some(format!("{SEALED_PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(sealed)))
+}
+
+fn open_with(key: &LessSafeKey, stored: &str) -> Option<String> {
+    let Some(body) = stored.strip_prefix(SEALED_PREFIX) else {
+        return Some(stored.to_string());
+    };
+    let raw = base64::engine::general_purpose::STANDARD.decode(body).ok()?;
+    if raw.len() < NONCE_LEN {
+        return None;
+    }
+    let (nonce_bytes, cipher) = raw.split_at(NONCE_LEN);
+    let mut nonce = [0u8; NONCE_LEN];
+    nonce.copy_from_slice(nonce_bytes);
+    let mut buffer = cipher.to_vec();
+    let plain = key.open_in_place(Nonce::assume_unique_for_key(nonce), Aad::from(SEAL_AAD), &mut buffer).ok()?;
+    String::from_utf8(plain.to_vec()).ok()
+}
+
+/// Seals a management credential for storage. `None` when no key is set.
+pub fn seal_secret(plain: &str) -> Option<String> {
+    seal_with(&secret_key()?, plain)
+}
+
+/// Reads a stored management credential. A value without the sealed prefix is
+/// a pre-migration plain value and is returned as it is.
+pub fn open_secret(stored: &str) -> Option<String> {
+    if !stored.starts_with(SEALED_PREFIX) {
+        return Some(stored.to_string());
+    }
+    open_with(&secret_key()?, stored)
+}
+
+/// Seals every canary credential that is still stored plain (#3979). Runs once
+/// at API start. Each document is updated by id (`_update`, no ingest
+/// pipeline), and a document already sealed is skipped, so it is safe to run
+/// again. Without a key it does nothing and says so.
+pub fn spawn_secret_migration(state: crate::AppState) {
+    tokio::spawn(async move {
+        match migrate_plain_secrets(&state).await {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "canary credentials sealed at rest"),
+            Err(error) => tracing::error!(%error, "canary credential migration failed"),
+        }
+    });
+}
+
+async fn migrate_plain_secrets(state: &crate::AppState) -> anyhow::Result<usize> {
+    let Some(key) = secret_key() else {
+        tracing::warn!("CANARY_SECRET_KEY is not set; canary credentials are left as stored");
+        return Ok(0);
+    };
+    let result = state
+        .es
+        .search_index(&[CANARY_INDEX], json!({"size": 10000, "_source": ["auth_token"]}))
+        .await?;
+    let mut sealed_count = 0;
+    for hit in result["hits"]["hits"].as_array().cloned().unwrap_or_default() {
+        let stored = hit["_source"]["auth_token"].as_str().unwrap_or("");
+        if stored.is_empty() || stored.starts_with(SEALED_PREFIX) {
+            continue;
+        }
+        let Some(sealed) = seal_with(&key, stored) else {
+            anyhow::bail!("sealing a canary credential failed");
+        };
+        let id = hit["_id"].as_str().unwrap_or_default();
+        state.es.update_doc(CANARY_INDEX, id, json!({"auth_token": sealed})).await?;
+        sealed_count += 1;
+    }
+    Ok(sealed_count)
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/canarytokens",
@@ -173,6 +272,14 @@ pub async fn create(
         StatusCode::SERVICE_UNAVAILABLE,
         "canarytoken creation is not configured on this host".to_string(),
     ))?;
+    // #3979: refuse before the upstream mint, so a token is never created
+    // whose management credential could not be stored.
+    if secret_key().is_none() {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "canary credential storage is not configured on this host".to_string(),
+        ));
+    }
     let webhook = std::env::var("CANARYTOKENS_ADAPTER_WEBHOOK_URL")
         .ok()
         .and_then(|raw| adapter_webhook_url(&raw))
@@ -258,6 +365,10 @@ pub async fn create(
     }
 
     let created_at = chrono::Utc::now().to_rfc3339();
+    let sealed_auth = seal_secret(auth).ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "canary credential storage is not configured on this host".to_string(),
+    ))?;
     let record = json!({
         "id": token,
         "token_type": body.token_type,
@@ -265,7 +376,7 @@ pub async fn create(
         "token_url": result["token_url"].as_str().unwrap_or(""),
         "hostname": result["hostname"].as_str().unwrap_or(""),
         "filename_hint": body.file_name,
-        "auth_token": auth,
+        "auth_token": sealed_auth,
         "created_by": body.created_by,
         "created_at": created_at,
     });
@@ -388,14 +499,17 @@ pub async fn download(
     if info.download_fmt.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "this token type has no downloadable artifact".into()));
     }
-    let auth = source["auth_token"].as_str().unwrap_or("");
+    let auth = open_secret(source["auth_token"].as_str().unwrap_or("")).ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "canary credential could not be read on this host".to_string(),
+    ))?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let upstream = client
         .get(format!("{base}/download"))
-        .query(&[("token", id.as_str()), ("auth", auth), ("fmt", info.download_fmt)])
+        .query(&[("token", id.as_str()), ("auth", auth.as_str()), ("fmt", info.download_fmt)])
         .send()
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, format!("canarytokens: {error}")))?;
@@ -421,10 +535,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn adapter_webhook_accepts_host_specific_http_endpoints() {
+    fn adapter_webhook_accepts_private_http_and_public_https_endpoints() {
         assert_eq!(
-            adapter_webhook_url("http://canarytokens-adapter.internal:8090/"),
-            Some("http://canarytokens-adapter.internal:8090/".into())
+            adapter_webhook_url("http://canarytokens-adapter:8090/"),
+            Some("http://canarytokens-adapter:8090/".into())
         );
         assert_eq!(
             adapter_webhook_url("https://adapter.example.test/hooks/canary"),
@@ -440,6 +554,7 @@ mod tests {
             "file:///tmp/hook",
             "http://user:pass@adapter.example.test/",
             "https://adapter.internal/#fragment",
+            "http://canarytokens-adapter.internal:8090/",
         ] {
             assert!(adapter_webhook_url(value).is_none(), "accepted {value}");
         }
@@ -604,5 +719,33 @@ mod tests {
         }
         assert_eq!(tokens[0]["id"], "old");
         assert_eq!(tokens[1]["id"], "new");
+    }
+
+    /// #3979: the management credential is sealed at rest, opens back to the
+    /// same value, and cannot be opened with another key or moved between
+    /// documents.
+    #[test]
+    fn stored_management_credential_is_sealed_and_opens_back() {
+        let key = |byte: u8| {
+            let raw = base64::engine::general_purpose::STANDARD.encode([byte; 32]);
+            let bytes = base64::engine::general_purpose::STANDARD.decode(raw).unwrap();
+            LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &bytes).unwrap())
+        };
+        let sealed = seal_with(&key(7), "FAKE-MGMT-CREDENTIAL-0001").unwrap();
+        assert!(sealed.starts_with(SEALED_PREFIX));
+        assert!(!sealed.contains("FAKE-MGMT"), "the plain value is still visible: {sealed}");
+        assert_eq!(open_with(&key(7), &sealed).as_deref(), Some("FAKE-MGMT-CREDENTIAL-0001"));
+        assert!(open_with(&key(8), &sealed).is_none(), "another key opened the credential");
+        let mut tampered = sealed.clone();
+        tampered.pop();
+        tampered.push('A');
+        assert!(open_with(&key(7), &tampered).is_none(), "a modified ciphertext opened");
+        // Two seals of the same value differ, so equal values are not visible.
+        assert_ne!(seal_with(&key(7), "same").unwrap(), seal_with(&key(7), "same").unwrap());
+    }
+
+    #[test]
+    fn a_plain_value_from_before_the_migration_still_opens() {
+        assert_eq!(open_with(&LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &[1u8; 32]).unwrap()), "legacy-plain").as_deref(), Some("legacy-plain"));
     }
 }

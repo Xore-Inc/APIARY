@@ -137,7 +137,10 @@ fn default_size() -> u64 {
 }
 
 fn bad_gateway(error: anyhow::Error) -> (StatusCode, String) {
-    (StatusCode::BAD_GATEWAY, error.to_string())
+    // #3984 (947900813): the store's error text (index names, shard detail,
+    // payloads) stays in the server log; the caller gets a generic answer.
+    tracing::error!(error = %error, "store read failed");
+    (StatusCode::BAD_GATEWAY, "store unavailable".into())
 }
 
 fn bad_request(message: String) -> (StatusCode, String) {

@@ -14,6 +14,9 @@ use crate::host_fs::{host, Root};
 use crate::payload_paths::resolve_payload;
 use crate::sandbox_submit::create_request_marker;
 
+/// Pending Ghidra requests the queue accepts before it refuses more (#3977).
+const GHIDRA_MAX_PENDING: usize = 50;
+
 #[derive(Deserialize)]
 pub struct SubmitBody {
     hash: String,
@@ -49,6 +52,17 @@ pub async fn submit(Json(body): Json<SubmitBody>) -> (StatusCode, Json<Value>) {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"error": "Ghidra analysis is not configured on this host"})),
+        );
+    }
+    // #3977: one authenticated caller must not fill the serial analysis queue.
+    let pending = host()
+        .list(Root::GhidraRequests, &crate::host_fs::ListFilter::files_with_suffix(".request"))
+        .map(|entries| entries.len())
+        .unwrap_or(0);
+    if pending >= GHIDRA_MAX_PENDING {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "Ghidra analysis queue is full; retry later"})),
         );
     }
     match create_request_marker(Root::GhidraRequests, &hash) {

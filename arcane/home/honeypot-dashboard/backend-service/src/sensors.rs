@@ -257,17 +257,13 @@ fn tanner_requests(hits: &[Value]) -> Vec<TannerRequest> {
             }
             let headers = header_map(&event["headers"]);
             let header = |key: &str| headers.get(key).cloned().unwrap_or_default();
-            // Real client IP from CF/proxy headers when fronted by Cloudflare,
-            // same preference order as classify.go.
-            let ip = [
-                header("cf-connecting-ip"),
-                header("x-real-ip"),
-                header("x-forwarded-for").split(',').next().unwrap_or("").trim().to_string(),
-                s(&event["src_ip"]),
-            ]
-            .into_iter()
-            .find(|candidate| !candidate.is_empty())
-            .unwrap_or_default();
+            // The source is the address the sensor recorded for the
+            // connection. The request's own CF-Connecting-IP, X-Real-IP and
+            // X-Forwarded-For are written by the client, so projecting one
+            // of them as the source let any visitor pick the address shown
+            // (#3975, 947900720). They stay visible under `headers`, labelled
+            // as headers. An empty source reads as unattributed.
+            let ip = s(&event["src_ip"]);
             let detection = &event["response_msg"]["response"]["message"]["detection"];
             let mut payload = s(&detection["payload"]["value"]);
             if payload.len() > 1000 {
@@ -1024,5 +1020,37 @@ mod tests {
         }});
         let rows = tanner_requests(&[hit]);
         assert_eq!(rows[0].password, "toor", "tanner is out of scope and must not change behaviour here");
+    }
+
+    /// #3975 / 947900720: a visitor's own X-Forwarded-For, CF-Connecting-IP
+    /// or X-Real-IP was projected as the source. The recorded peer wins, and
+    /// the headers stay where they are, under `headers`.
+    #[test]
+    fn tanner_source_is_the_recorded_peer_not_a_client_header() {
+        let hit = json!({"_id": "t-1", "_source": {
+            "@timestamp": "2026-12-01T00:00:00Z",
+            "honeypot": {
+                "method": "GET",
+                "path": "/",
+                "src_ip": "198.51.100.7",
+                "headers": {
+                    "X-Forwarded-For": "203.0.113.99",
+                    "CF-Connecting-IP": "203.0.113.98",
+                    "X-Real-IP": "203.0.113.97"
+                }
+            }
+        }});
+        let rows = tanner_requests(&[hit]);
+        assert_eq!(rows[0].ip, "198.51.100.7");
+        assert_eq!(rows[0].headers["x-forwarded-for"], "203.0.113.99", "the header is still shown as a header");
+    }
+
+    #[test]
+    fn tanner_source_with_no_recorded_peer_is_unattributed_not_a_header() {
+        let hit = json!({"_id": "t-2", "_source": {
+            "honeypot": {"method": "GET", "path": "/", "headers": {"X-Forwarded-For": "203.0.113.99"}}
+        }});
+        let rows = tanner_requests(&[hit]);
+        assert_eq!(rows[0].ip, "");
     }
 }

@@ -512,7 +512,8 @@ pub async fn history_json(
         "sort": [{"@timestamp": {"order": "desc"}}],
         "query": {"bool": {"filter": filters, "must_not": suricata_noise_exclusion()}}
     });
-    let result = state.es.search(body).await.map_err(bad_gateway)?;
+    let mut result = state.es.search(body).await.map_err(bad_gateway)?;
+    scrub_history_hits(&mut result);
     Ok((
         [
             (header::CONTENT_TYPE, "application/json".to_string()),
@@ -520,6 +521,22 @@ pub async fn history_json(
         ],
         result.to_string(),
     ))
+}
+
+/// Runs every hit's `_source` through the credential boundary before the
+/// JSON leaves the server (#3975, 947900803). The CSV export has always been
+/// scrubbed; this download returned the raw search result, so a stored
+/// password reached the file. Out-of-scope sensors are left as they are.
+fn scrub_history_hits(result: &mut Value) {
+    let Some(hits) = result["hits"]["hits"].as_array_mut() else {
+        return;
+    };
+    for hit in hits {
+        let sensor = hit["_source"]["event"]["sensor"].as_str().unwrap_or_default().to_string();
+        if let Some(clean) = crate::secrets_boundary::scrub_source(&sensor, &hit["_source"]) {
+            hit["_source"] = clean;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -538,6 +555,18 @@ mod tests {
     // the reverse, produces a file that opens and is silently wrong.
 
     const SECRET: &str = "correct-horse-battery-staple-9f2c";
+
+    #[test]
+    fn history_download_hits_are_scrubbed_before_they_leave() {
+        let mut result = json!({"hits": {"hits": [
+            {"_source": {"event": {"sensor": "http-honeypot"}, "honeypot": {"password": "SECRETVALUE", "body": "password=SECRETVALUE"}}},
+            {"_source": {"event": {"sensor": "cowrie"}, "honeypot": {"password": "toor"}}}
+        ]}});
+        scrub_history_hits(&mut result);
+        let text = result.to_string();
+        assert!(!text.contains("SECRETVALUE"), "{text}");
+        assert_eq!(result["hits"]["hits"][1]["_source"]["honeypot"]["password"], json!("toor"));
+    }
 
     fn stored_login() -> Value {
         json!({

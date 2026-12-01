@@ -71,7 +71,7 @@ pub const CREDENTIAL_SENSORS: &[&str] = &["http-honeypot", "cisco-asa-honeypot"]
 /// HTTP decoy's; `query` and `post_data` are the other two channels either
 /// sensor can be reached on. They are all strings of attacker-controlled
 /// bytes that may hold a credential, so they all get the same pass.
-const BODY_FIELDS: &[&str] = &["body", "data", "query", "post_data"];
+const BODY_FIELDS: &[&str] = &["body", "body_b64", "data", "query", "post_data"];
 
 /// Header names whose entire value is a credential or a session token.
 /// Matched case-insensitively as substrings, so X-Api-Key and
@@ -159,7 +159,19 @@ const REDACT_KEYS: &[&str] = &[
 /// before the field existed, which is the entire reason this module is not
 /// redundant with the sensors' own redaction.
 pub fn is_credential_bearing(sensor: &str, doc: &Value) -> bool {
-    doc.get("credential_status").is_some() || CREDENTIAL_SENSORS.contains(&sensor)
+    doc.get("credential_status").is_some()
+        || CREDENTIAL_SENSORS.contains(&sensor)
+        || doc["sensor"].as_str().is_some_and(|name| CREDENTIAL_SENSORS.contains(&name))
+}
+
+/// Whether a full document names a covered sensor in either of its sensor
+/// fields (#3975, 947900809). The caller's sensor argument is read from
+/// `event.sensor`; a document that only carries `honeypot.sensor` used to
+/// fall through unscrubbed.
+fn names_boundary_sensor(src: &Value) -> bool {
+    [&src["event"]["sensor"], &src["honeypot"]["sensor"]]
+        .into_iter()
+        .any(|name| name.as_str().is_some_and(|n| CREDENTIAL_SENSORS.contains(&n)))
 }
 
 /// Returns a scrubbed copy of one `honeypot.*` document, or `None` when
@@ -195,12 +207,6 @@ fn scrub_in_place(doc: &mut Value) {
     };
     map.remove("password");
 
-    for field in BODY_FIELDS {
-        if let Some(Value::String(raw)) = map.get_mut(*field) {
-            *raw = redact_values(raw);
-        }
-    }
-
     if let Some(Value::Object(headers)) = map.get_mut("headers") {
         for (name, value) in headers.iter_mut() {
             // Only the headers that ARE a credential, and only by value.
@@ -216,11 +222,35 @@ fn scrub_in_place(doc: &mut Value) {
             }
         }
     }
-    // The ASA's posted form and the HTTP decoy's body are also reachable
-    // through a nested object in some historical documents, so the same
-    // pass runs over anything nested under one of the body fields rather
-    // than assuming a flat string. Depth 0 is the envelope.
+    // Body-bearing fields are handled by the walk, at any depth: the ASA's
+    // posted form and the HTTP decoy's body are also reachable through a
+    // nested object in some historical documents, so the same pass runs
+    // over anything nested under one of them rather than assuming a flat
+    // string. Depth 0 is the envelope.
     scrub_nested(map, 0);
+}
+
+/// Scrubs one free-text body value: plain text through `redact_values`, and
+/// the base64 evidence head (`body_b64`, #3975) by decoding, redacting and
+/// re-encoding. A value that does not decode is replaced whole, because a
+/// head that cannot be read cannot be shown to be clean.
+fn scrub_body_text(key: &str, text: &str) -> String {
+    if !key.eq_ignore_ascii_case("body_b64") {
+        return redact_values(text);
+    }
+    use base64::Engine as _;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let Ok(decoded) = engine.decode(text) else {
+        return REDACT_MARKER.to_string();
+    };
+    let plain = String::from_utf8_lossy(&decoded);
+    let redacted = redact_values(&plain);
+    if redacted == plain {
+        // Nothing to remove: keep the stored encoding byte-for-byte, so the
+        // evidence hash and the head stay what the sensor wrote.
+        return text.to_string();
+    }
+    engine.encode(redacted.as_bytes())
 }
 
 /// Whether a header's entire value is a credential or a session token.
@@ -231,34 +261,47 @@ fn is_secret_header(name: &str) -> bool {
     SECRET_HEADERS.iter().any(|s| lower.contains(s))
 }
 
-/// Recurses into nested objects and arrays replacing credential-shaped
-/// values, for documents whose body is not a flat string.
+/// Recurses through a document replacing credential-shaped values and
+/// scrubbing body-bearing fields, for documents whose body is not a flat
+/// string.
 ///
 /// `depth` is 0 on the event envelope and grows with the recursion, and it
 /// is the only thing standing between `ENVELOPE_FIELDS` and being a bypass --
 /// see that constant's note.
+///
+/// A sensitive key replaces its whole value, whatever the value's type
+/// (#3975: an object or a number under `credentials` or `pin` was returned
+/// as it was). Null is left alone: it carries no value to remove.
 fn scrub_nested(node: &mut Map<String, Value>, depth: usize) {
     for (key, child) in node.iter_mut() {
         if depth == 0 && ENVELOPE_FIELDS.contains(&key.as_str()) {
             continue;
         }
         if REDACT_KEYS.iter().any(|k| key.to_lowercase().contains(k)) {
-            if child.is_string() {
+            if !child.is_null() {
                 *child = Value::String(REDACT_MARKER.to_string());
             }
             continue;
         }
-        match child {
-            Value::Object(obj) => scrub_nested(obj, depth + 1),
-            Value::Array(items) => {
-                for item in items.iter_mut() {
-                    if let Value::Object(obj) = item {
-                        scrub_nested(obj, depth + 1);
-                    }
-                }
+        if let Value::String(text) = child {
+            if BODY_FIELDS.iter().any(|f| key.eq_ignore_ascii_case(f)) {
+                *text = scrub_body_text(key, text);
             }
-            _ => {}
+            continue;
         }
+        scrub_children(child, depth + 1);
+    }
+}
+
+fn scrub_children(value: &mut Value, depth: usize) {
+    match value {
+        Value::Object(obj) => scrub_nested(obj, depth),
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                scrub_children(item, depth);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -274,167 +317,115 @@ fn scrub_nested(node: &mut Map<String, Value>, depth: usize) {
 ///
 /// It over-redacts on purpose. A field called "monkey" loses its value; a
 /// prose body that mentions "password" may lose the rest of its line.
+///
+/// Offset rule (#3975): every index in this function is a byte offset into
+/// `raw` itself. Nothing is measured on a lowercased copy, because a case
+/// fold can change byte length (U+0130 lowercases to two chars) and the
+/// shifted offsets then slice in the middle of a character. Each cursor move
+/// lands on a char boundary, either past an ASCII byte or by a whole char.
 pub fn redact_values(raw: &str) -> String {
-    if raw.is_empty() {
-        return String::new();
-    }
-    let lower = raw.to_lowercase();
     let bytes = raw.as_bytes();
+    let len = bytes.len();
     let mut out = String::with_capacity(raw.len());
     let mut i = 0usize;
 
-    while i < bytes.len() {
-        let Some(name_len) = match_field_name(&lower, bytes, i) else {
-            out.push(bytes[i] as char);
-            i += 1;
+    while i < len {
+        let Some(name_len) = match_field_name(raw, i) else {
+            let Some(ch) = raw.get(i..).and_then(|s| s.chars().next()) else {
+                break;
+            };
+            out.push(ch);
+            i += ch.len_utf8();
             continue;
         };
-        out.push_str(&raw[i..i + name_len]);
-        i += name_len;
-        // Step over the rest of the name and WRITE it. "password=" matched
-        // the key "pass" with the cursor on "word=", so the matched prefix
-        // alone is not the field name -- emitting only that would turn
-        // "password=x" into "pass[redacted]" and lose the very field whose
-        // value was being redacted.
-        let name_end = i + bytes[i..].iter().take_while(|b| is_name_byte(**b)).count();
-        out.push_str(&raw[i..name_end]);
+        // The field name, through the end of its token. "password" matched
+        // the key "pass" with the cursor on "word", so the matched prefix
+        // alone is not the name: the whole token is written out.
+        let name_end = name_token_end(raw, i + name_len);
+        push_raw(&mut out, raw, i, name_end);
         i = name_end;
-        // A QUOTED field name closes before its separator: JSON puts a
-        // quote there, and a quote is also one of the value separators, so
-        // without this the scrubber would read the key's own closing quote
-        // as "a quoted value starts here" and redact through the colon.
-        if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
-            out.push(bytes[i] as char);
-            i += 1;
+
+        // A quoted field name closes before its separator (a JSON key, or
+        // the escaped form `\"key\"` inside a JSON string held in a field).
+        // Consumed only when a separator follows, so `password"x"` is still
+        // read as a name followed by its own value.
+        if let Some(qlen) = quote_token_at(bytes, i) {
+            let after = skip_blanks(bytes, i + qlen);
+            if separator_len(bytes, after).is_some() || blank_line_end(bytes, after).is_some() {
+                push_raw(&mut out, raw, i, i + qlen);
+                i += qlen;
+            }
         }
-        while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
-            out.push(bytes[i] as char);
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        if !is_value_separator(bytes[i]) {
+        i = copy_blanks(raw, i, &mut out);
+
+        // Multipart form-data: the value is the first line after the blank
+        // line that ends the part's headers.
+        if let Some(body_start) = blank_line_end(bytes, i) {
+            push_raw(&mut out, raw, i, body_start);
+            let end = scan_to(bytes, body_start, b"\r\n");
+            if end > body_start {
+                out.push_str(REDACT_MARKER);
+            }
+            i = end;
             continue;
         }
-        // The separator is part of the field's shape, not part of its
-        // value, so it is written back around the marker. Without that
-        // "password=x" would come out as "password[redacted]" -- which
-        // both loses the field name an analyst is reading and stops
-        // being re-parseable, so the next read of the same body would
-        // not recognise the field at all.
-        out.push(bytes[i] as char);
 
-        // A quoted value ends at its own closing quote, whichever
-        // separator introduced it. This is the JSON case: the value after
-        // ':' is a quoted string, and the ':' rule (scan to , } ]) would
-        // run straight past the closing quote and write the secret back
-        // into the response.
-        if i + 1 < bytes.len() && (bytes[i + 1] == b'"' || bytes[i + 1] == b'\'') {
-            let quote = bytes[i + 1] as char;
-            out.push(quote);
+        let Some(sep_len) = separator_len(bytes, i) else {
+            continue;
+        };
+        let sep = decoded_byte(bytes, i);
+        if quote_token_at(bytes, i).is_some() {
+            // A quote right after the name is the value's opening quote
+            // (`password"x"`); the value stage below handles it.
+        } else {
+            push_raw(&mut out, raw, i, i + sep_len);
+            i += sep_len;
+        }
+        i = copy_blanks(raw, i, &mut out);
+
+        // A quoted value ends at its own closing quote, whichever separator
+        // introduced it. The ':' rule below would otherwise run past the
+        // closing quote and write the secret back into the response.
+        if let Some(qlen) = quote_token_at(bytes, i) {
+            if qlen == 1 && quoted_end(bytes, i, 1).is_some_and(|end| bytes.get(skip_blanks(bytes, end)) == Some(&b':')) {
+                // A quoted run followed by ':' is a key, not a value:
+                // `token "password":"x"` must still read `password` as the
+                // name it is. Leave it to the main loop.
+                push_raw(&mut out, raw, i, i + 1);
+                i += 1;
+                continue;
+            }
+            push_raw(&mut out, raw, i, i + qlen);
             out.push_str(REDACT_MARKER);
-            out.push(quote);
-            i = scan_quoted(bytes, i + 1);
+            if qlen == 2 {
+                // An escaped quote opens a string nested inside another
+                // string, and `\"` cannot tell the nested closing quote
+                // from the outer one. Rather than guess, the value runs to
+                // the end of its line: over-redaction, never a leak.
+                i = scan_value(raw, i + qlen, b"\n");
+                continue;
+            }
+            match quoted_end(bytes, i, qlen) {
+                Some(end) => {
+                    push_raw(&mut out, raw, end - qlen, end);
+                    i = end;
+                }
+                None => i = len,
+            }
+            continue;
+        }
+        // A JSON object or array as the value: the whole balanced structure
+        // is the secret, including its commas, not just up to the first one.
+        if matches!(bytes.get(i), Some(b'{') | Some(b'[')) {
+            let end = balanced_end(bytes, i);
+            out.push_str(REDACT_MARKER);
+            i = end;
             continue;
         }
         out.push_str(REDACT_MARKER);
-        let end = value_end(bytes, i + 1);
-        if end > i + 1 {
-            i = end;
-        }
+        i = value_end(raw, i, sep);
     }
     out
-}
-
-/// Whether a byte can introduce a value after a field name. The shapes
-/// `redact_values` knows how to bound.
-fn is_value_separator(b: u8) -> bool {
-    matches!(b, b'=' | b':' | b'>' | b'"' | b'\'')
-}
-
-/// The index just past the closing quote of the quoted run starting at `i`,
-/// or `bytes.len()` when the run is unterminated.
-fn scan_quoted(bytes: &[u8], i: usize) -> usize {
-    let quote = bytes[i];
-    for (j, b) in bytes.iter().enumerate().skip(i + 1) {
-        if *b == quote {
-            return j + 1;
-        }
-    }
-    bytes.len()
-}
-
-/// The end of an unquoted value that starts at `from`, by the separator
-/// that introduced it: `bytes[from-1]` is the `=`, `:` or `>` that started
-/// it, and the rules differ per separator. Returns `from` when there is
-/// nothing to replace, so a bare mention of a field name costs nothing.
-///
-/// The separator is passed in rather than found here because `redact_values`
-/// has already written it back around the marker by the time this runs;
-/// finding it again would mean walking back over bytes already emitted.
-fn value_end(bytes: &[u8], from: usize) -> usize {
-    if from == 0 || from > bytes.len() {
-        return from;
-    }
-    match bytes[from - 1] {
-        b'=' => scan_to(bytes, from, b"&\n"),
-        b':' => scan_to(bytes, from, b",}]\n"),
-        b'>' => scan_to(bytes, from, b"<\n"),
-        b'"' | b'\'' => scan_quoted(bytes, from - 1),
-        _ => from,
-    }
-}
-
-fn scan_to(bytes: &[u8], from: usize, stops: &[u8]) -> usize {
-    for (j, b) in bytes.iter().enumerate().skip(from) {
-        if stops.contains(b) {
-            return j;
-        }
-    }
-    bytes.len()
-}
-
-/// The longest credential field name starting at `i`, if one starts there.
-///
-/// A name only counts at the start of a token, or at a camelCase boundary.
-/// "compass=1" must not lose its value to the "pass" inside it, so a match
-/// mid-word needs an uppercase letter to start it -- which is exactly what a
-/// camelCase field name has and a lowercase word does not. Both strings are
-/// needed for that test: the lowercased form cannot tell `loginPassword`
-/// from `loginpassword`, and only the first is a field name anyone writes.
-fn match_field_name(lower: &str, bytes: &[u8], i: usize) -> Option<usize> {
-    if i > 0 && !is_name_start(bytes, i) {
-        return None;
-    }
-    let rest = &lower[i..];
-    REDACT_KEYS
-        .iter()
-        .filter(|k| rest.starts_with(**k))
-        .map(|k| k.len())
-        .max()
-}
-
-/// Whether position `i` begins a field name rather than sitting in the
-/// middle of one.
-fn is_name_start(bytes: &[u8], i: usize) -> bool {
-    if matches!(
-        bytes[i - 1],
-        b' ' | b'\t' | b'\n' | b'\r' | b'"' | b'\'' | b'=' | b':' | b'<' | b'[' | b'{' | b',' | b';' | b'&' | b'?'
-    ) {
-        return true;
-    }
-    // A camelCase boundary: the character here is a letter and it is
-    // capitalised. A lowercase match inside a word is still a word.
-    bytes[i].is_ascii_uppercase()
-}
-
-/// Whether a byte can continue a field name. Narrower than the set that may
-/// START one, and narrower than alphanumeric: a value that ran on without a
-/// separator is not a name, and treating it as one would swallow the rest
-/// of the payload looking for an `=` that never comes.
-fn is_name_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.'
 }
 
 /// Scrubs a full `_source` document -- the shape `event_page.rs` returns as
@@ -452,7 +443,7 @@ fn is_name_byte(b: u8) -> bool {
 /// cover. Callers write `.unwrap_or(src)` and the borrow checker holds the
 /// rest.
 pub fn scrub_source(sensor: &str, src: &Value) -> Option<Value> {
-    if !is_credential_bearing(sensor, &src["honeypot"]) {
+    if !is_credential_bearing(sensor, &src["honeypot"]) && !names_boundary_sensor(src) {
         return None;
     }
     let mut out = src.clone();
@@ -460,6 +451,315 @@ pub fn scrub_source(sensor: &str, src: &Value) -> Option<Value> {
         scrub_in_place(hp);
     }
     Some(out)
+}
+
+/// Appends `raw[from..to]`. Both bounds are char boundaries by construction
+/// (see `redact_values`); a bad bound writes nothing rather than panicking,
+/// which can drop text but never prints a secret that was already removed.
+fn push_raw(out: &mut String, raw: &str, from: usize, to: usize) {
+    if let Some(part) = raw.get(from..to) {
+        out.push_str(part);
+    }
+}
+
+/// Appends the run of spaces and tabs at `i` and returns the index after it.
+fn copy_blanks(raw: &str, i: usize, out: &mut String) -> usize {
+    let end = skip_blanks(raw.as_bytes(), i);
+    push_raw(out, raw, i, end);
+    end
+}
+
+/// The index past the run of spaces and tabs starting at `i`.
+fn skip_blanks(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+        i += 1;
+    }
+    i
+}
+
+/// The length of a quote token at `i`: one ASCII quote, or the two-byte
+/// escaped form `\"` used when a JSON document is held inside a string.
+fn quote_token_at(bytes: &[u8], i: usize) -> Option<usize> {
+    match bytes.get(i)? {
+        b'"' | b'\'' => Some(1),
+        b'\\' if bytes.get(i + 1) == Some(&b'"') => Some(2),
+        _ => None,
+    }
+}
+
+/// The index just past the closing quote of the quoted run that opens at
+/// `start` with a token of `qlen` bytes, or `None` when it never closes.
+///
+/// Backslash escapes are honoured (#3975: `"a\"b"` is one value). The skip
+/// steps over an escaped ASCII byte only, so the scan never stops inside a
+/// multi-byte character.
+fn quoted_end(bytes: &[u8], start: usize, qlen: usize) -> Option<usize> {
+    let closing = &bytes[start..start + qlen];
+    let mut j = start + qlen;
+    while j < bytes.len() {
+        if bytes[j..].starts_with(closing) {
+            return Some(j + qlen);
+        }
+        if bytes[j] == b'\\' {
+            j += if bytes.get(j + 1).is_some_and(|b| b.is_ascii()) { 2 } else { 1 };
+            continue;
+        }
+        j += 1;
+    }
+    None
+}
+
+/// The index just past the JSON object or array that opens at `from`,
+/// honouring nested brackets and quoted strings. The end of the input when
+/// it never closes, so an unterminated structure is redacted whole.
+fn balanced_end(bytes: &[u8], from: usize) -> usize {
+    let mut depth = 0usize;
+    let mut j = from;
+    while j < bytes.len() {
+        match bytes[j] {
+            b'"' | b'\'' => match quoted_end(bytes, j, 1) {
+                Some(end) => {
+                    j = end;
+                    continue;
+                }
+                None => return bytes.len(),
+            },
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return j + 1;
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    bytes.len()
+}
+
+/// The byte a separator stands for: the byte itself, or the decoded value
+/// of a percent escape (`%3D` is `=`).
+fn decoded_byte(bytes: &[u8], i: usize) -> u8 {
+    if bytes[i] == b'%' {
+        decode_percent(bytes, i).unwrap_or(b'%')
+    } else {
+        bytes[i]
+    }
+}
+
+/// The length of the separator at `i`, if one starts there: a raw
+/// `= : > " '`, or a percent escape that decodes to one of them.
+fn separator_len(bytes: &[u8], i: usize) -> Option<usize> {
+    if let Some(qlen) = quote_token_at(bytes, i) {
+        return Some(qlen);
+    }
+    let b = *bytes.get(i)?;
+    if b != b'%' {
+        return matches!(b, b'=' | b':' | b'>').then_some(1);
+    }
+    let decoded = decode_percent(bytes, i)?;
+    matches!(decoded, b'=' | b':' | b'>' | b'"' | b'\'').then_some(3)
+}
+
+/// The blank line that ends a multipart part's headers, as the index where
+/// its body starts.
+fn blank_line_end(bytes: &[u8], i: usize) -> Option<usize> {
+    if bytes.get(i..)?.starts_with(b"\r\n\r\n") {
+        Some(i + 4)
+    } else if bytes.get(i..)?.starts_with(b"\n\n") {
+        Some(i + 2)
+    } else {
+        None
+    }
+}
+
+/// The index where the value introduced by `sep` ends, for the unquoted,
+/// unbracketed case. `from` is the first byte of the value.
+fn value_end(raw: &str, from: usize, sep: u8) -> usize {
+    let bytes = raw.as_bytes();
+    match sep {
+        // A form value runs to the next field separator, the line end, or
+        // the encoded separator `%26`. An encoded quote (`%22`) takes the
+        // same rule: the value is bounded by the field, not by a quote the
+        // scanner would have to decode first.
+        b'=' | b'"' | b'\'' => {
+            let mut j = from;
+            while j < bytes.len() {
+                match bytes[j] {
+                    b'&' | b'\n' => return j,
+                    b'%' if decode_percent(bytes, j) == Some(b'&') => return j,
+                    // A field that starts inside the value (a multipart
+                    // header, say) is its own field, so it is not swallowed.
+                    _ if j > from && key_followed_by_separator(raw, j) => return j,
+                    _ => {}
+                }
+                j += 1;
+            }
+            bytes.len()
+        }
+        b':' => scan_value(raw, from, b",}]\n"),
+        b'>' => scan_value(raw, from, b"<\n"),
+        _ => from,
+    }
+}
+
+/// The end of an unquoted value that starts at `from`: the first byte in
+/// `stops`, or the start of a key that is followed by its separator. The key
+/// stop keeps a field that sits inside a value (a nested or multipart header)
+/// from being swallowed with it.
+fn scan_value(raw: &str, from: usize, stops: &[u8]) -> usize {
+    let bytes = raw.as_bytes();
+    let mut j = from;
+    while j < bytes.len() {
+        if stops.contains(&bytes[j]) {
+            return j;
+        }
+        if j > from && key_followed_by_separator(raw, j) {
+            return j;
+        }
+        j += 1;
+    }
+    bytes.len()
+}
+
+fn scan_to(bytes: &[u8], from: usize, stops: &[u8]) -> usize {
+    for (j, b) in bytes.iter().enumerate().skip(from) {
+        if stops.contains(b) {
+            return j;
+        }
+    }
+    bytes.len()
+}
+
+/// Whether a credential key starts at `j` and is then followed by its
+/// separator, a closing quote and separator, or a multipart blank line. A key
+/// followed only by words is not a field, so prose does not end a value.
+fn key_followed_by_separator(raw: &str, j: usize) -> bool {
+    let bytes = raw.as_bytes();
+    if !starts_field_name(bytes, j) {
+        return false;
+    }
+    let Some(key_len) = match_field_name(raw, j) else {
+        return false;
+    };
+    let end = name_token_end(raw, j + key_len);
+    let after = match quote_token_at(bytes, end) {
+        Some(qlen) => end + qlen,
+        None => end,
+    };
+    let after = skip_blanks(bytes, after);
+    separator_len(bytes, after).is_some() || blank_line_end(bytes, after).is_some()
+}
+
+/// Decodes the percent escape at `i` (`%HH`) to its byte, if one is there.
+fn decode_percent(bytes: &[u8], i: usize) -> Option<u8> {
+    if bytes.get(i) != Some(&b'%') {
+        return None;
+    }
+    let hi = hex_value(*bytes.get(i + 1)?)?;
+    let lo = hex_value(*bytes.get(i + 2)?)?;
+    Some(hi * 16 + lo)
+}
+
+fn hex_value(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// The longest credential field name starting at `i`, as the number of raw
+/// bytes its matched prefix covers. A name only counts at the start of a
+/// token, or at a camelCase boundary (see `starts_field_name`).
+fn match_field_name(raw: &str, i: usize) -> Option<usize> {
+    if !starts_field_name(raw.as_bytes(), i) {
+        return None;
+    }
+    REDACT_KEYS.iter().filter_map(|key| folded_prefix_len(raw, i, key)).max()
+}
+
+/// Whether a key may begin at `i`. A key starts a token when the byte before
+/// it is not a letter or digit (space, punctuation, `.`, `-`, `_`, or the
+/// start of a non-ASCII run), when it is an uppercase camelCase boundary, or
+/// when it follows a percent escape that decodes to a separator (`a%20pass`).
+/// "compass" and "bypassed" stay unmatched because their `pass` sits inside
+/// a lowercase word.
+fn starts_field_name(bytes: &[u8], i: usize) -> bool {
+    if i == 0 {
+        return true;
+    }
+    let cur = bytes[i];
+    if !bytes[i - 1].is_ascii_alphanumeric() {
+        return true;
+    }
+    if cur.is_ascii_uppercase() || cur == b'%' {
+        return true;
+    }
+    i >= 3
+        && decode_percent(bytes, i - 3).is_some_and(|d| d.is_ascii() && !d.is_ascii_alphanumeric())
+}
+
+/// Matches `key` (ASCII, lowercase) against the name starting at `i`, folding
+/// case and percent escapes unit by unit. Returns the raw bytes it covered.
+///
+/// Folding is per character: a non-ASCII character counts only when its
+/// lowercase form is one ASCII name byte (KELVIN SIGN folds to `k`). A
+/// character whose fold is longer, like U+0130, never matches, and nothing
+/// here indexes a folded copy of the input.
+fn folded_prefix_len(raw: &str, i: usize, key: &str) -> Option<usize> {
+    let mut want = key.bytes().peekable();
+    let mut j = i;
+    while want.peek().is_some() {
+        let (unit, unit_len) = name_unit_at(raw, j)?;
+        if want.next() != Some(unit) {
+            return None;
+        }
+        j += unit_len;
+    }
+    Some(j - i)
+}
+
+/// The index just past the field name token that continues at `i`.
+fn name_token_end(raw: &str, mut i: usize) -> usize {
+    while let Some((_, unit_len)) = name_unit_at(raw, i) {
+        i += unit_len;
+    }
+    i
+}
+
+/// One unit of a field name at `i`: its lowercase ASCII byte and the raw
+/// bytes it occupies. A unit is an ASCII name byte, a percent escape that
+/// decodes to one, or a non-ASCII character that folds to one. `None` ends
+/// the name. `i` must be a char boundary; `raw.get` makes a bad one a
+/// `None` rather than a panic.
+fn name_unit_at(raw: &str, i: usize) -> Option<(u8, usize)> {
+    let bytes = raw.as_bytes();
+    let b = *bytes.get(i)?;
+    if b == b'%' {
+        let decoded = decode_percent(bytes, i)?;
+        return is_name_byte(decoded).then(|| (decoded.to_ascii_lowercase(), 3));
+    }
+    if b.is_ascii() {
+        return is_name_byte(b).then(|| (b.to_ascii_lowercase(), 1));
+    }
+    let ch = raw.get(i..)?.chars().next()?;
+    let mut folded = ch.to_lowercase();
+    let first = folded.next()?;
+    if folded.next().is_some() || !first.is_ascii() || !is_name_byte(first as u8) {
+        return None;
+    }
+    Some((first as u8, ch.len_utf8()))
+}
+
+/// Whether a byte can continue a field name. Narrower than the set that may
+/// START one, and narrower than alphanumeric: a value that ran on without a
+/// separator is not a name, and treating it as one would swallow the rest
+/// of the payload looking for an `=` that never comes.
+fn is_name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.'
 }
 
 #[cfg(test)]
@@ -630,6 +930,17 @@ mod tests {
     }
 
     #[test]
+    fn a_document_naming_the_sensor_only_in_honeypot_is_scrubbed() {
+        // #3975, 947900809: the caller's sensor came from event.sensor alone,
+        // so a row carrying only honeypot.sensor skipped the boundary.
+        let src = json!({"event": {}, "honeypot": {"sensor": "http-honeypot", "password": SECRET}});
+        let out = scrub_source("", &src).expect("the document names a boundary sensor");
+        assert!(out["honeypot"].get("password").is_none());
+        let by_event = json!({"event": {"sensor": "http-honeypot"}, "honeypot": {"password": SECRET}});
+        assert!(scrub_source("", &by_event).is_some());
+    }
+
+    #[test]
     fn scrub_source_leaves_an_out_of_scope_sensor_alone() {
         let src = json!({"honeypot": {"sensor": "cowrie", "password": "toor"}});
         // None, and therefore the original borrow at every call site -- the
@@ -696,5 +1007,194 @@ mod tests {
     #[test]
     fn the_marker_is_recognisable_rather_than_guessed_at() {
         assert_eq!(redact_values("password=x"), format!("password={REDACT_MARKER}"));
+    }
+
+
+    /// #3975: the offset bypass. U+0130 lowercases to two characters, so a
+    /// scrubber that matched on a lowercased copy and sliced the original
+    /// by those offsets drifted and let the secret through.
+    #[test]
+    fn a_case_fold_that_changes_length_does_not_shift_the_redaction() {
+        let out = redact_values("x\u{130}=y;password=zzzz");
+        assert!(!out.contains("zzzz"), "the offset shift let the secret through: {out:?}");
+        assert!(out.contains("password=[redacted]"), "{out:?}");
+    }
+
+    /// #3975 / 947900778: the panic. Slicing the original text at an offset
+    /// taken from the lowered copy landed inside a multi-byte character.
+    #[test]
+    fn a_crafted_dotted_i_cannot_panic_the_renderer() {
+        let out = redact_values("\u{130}\u{130}\u{130}\u{130}\u{130}\u{130}\u{130} pass=x");
+        assert!(out.ends_with("pass=[redacted]"), "{out:?}");
+        let out = redact_values("\u{130}pass=x\u{130}");
+        assert!(!out.contains('x') || out.contains(REDACT_MARKER), "{out:?}");
+    }
+
+    #[test]
+    fn multi_byte_text_survives_redaction_intact() {
+        // The old scanner pushed raw bytes one at a time as `char`s, which
+        // turned "é" into two Latin-1 characters.
+        let out = redact_values("café 日本 password=hunter2\nünïcödé ✓");
+        assert_eq!(out, format!("café 日本 password={REDACT_MARKER}\nünïcödé ✓"));
+    }
+
+    #[test]
+    fn kelvin_sign_folds_to_k_in_a_field_name() {
+        let out = redact_values("api\u{212a}ey=SECRETVALUE&next=/");
+        assert!(!out.contains("SECRETVALUE"), "{out:?}");
+        assert!(out.contains("next=/"));
+    }
+
+    #[test]
+    fn an_escaped_quote_does_not_end_a_quoted_value() {
+        let out = redact_values(r#"{"password":"a\"b c","next":"/"}"#);
+        assert!(!out.contains("b c"), "the tail after an escaped quote leaked: {out}");
+        assert!(out.contains(r#""next":"/""#), "{out}");
+    }
+
+    #[test]
+    fn an_escaped_json_string_inside_a_field_is_redacted() {
+        let out = redact_values(r#"data={\"password\":\"SECRETVALUE\"}"#);
+        assert!(!out.contains("SECRETVALUE"), "{out}");
+    }
+
+    #[test]
+    fn an_object_valued_sensitive_field_loses_all_of_its_members() {
+        let out = scrubbed(
+            "http-honeypot",
+            &json!({"credentials": {"user": "admin", "pass": "SECRETVALUE", "realm": "x"}, "username": "admin"}),
+        );
+        let text = out.to_string();
+        assert!(!text.contains("SECRETVALUE"), "{text}");
+        assert_eq!(out["credentials"], json!(REDACT_MARKER));
+        assert_eq!(out["username"], json!("admin"));
+    }
+
+    #[test]
+    fn a_numeric_sensitive_field_is_redacted_too() {
+        let out = scrubbed("http-honeypot", &json!({"otp": 482913, "pin": 1234, "session": null}));
+        assert_eq!(out["otp"], json!(REDACT_MARKER));
+        assert_eq!(out["pin"], json!(REDACT_MARKER));
+        assert!(out["session"].is_null(), "a null carries no value to remove");
+    }
+
+    #[test]
+    fn a_key_after_a_dot_dash_or_underscore_is_a_name() {
+        for body in ["user.password=SECRETVALUE", "x-password=SECRETVALUE", "x_pass=SECRETVALUE"] {
+            let out = redact_values(body);
+            assert!(!out.contains("SECRETVALUE"), "{body:?} leaked: {out:?}");
+        }
+    }
+
+    #[test]
+    fn a_percent_encoded_name_or_separator_is_still_a_name() {
+        for body in [
+            "pass%77ord=SECRETVALUE",
+            "p%61ssword=SECRETVALUE",
+            "a%20password=SECRETVALUE",
+            "username%3Dadmin%26password%3DSECRETVALUE%26next%3D%2F",
+            "password%3ASECRETVALUE",
+        ] {
+            let out = redact_values(body);
+            assert!(!out.contains("SECRETVALUE"), "{body:?} leaked: {out:?}");
+        }
+        let out = redact_values("username%3Dadmin%26password%3DSECRETVALUE%26next%3D%2F");
+        assert!(out.contains("next%3D%2F"), "the field after the secret was eaten: {out}");
+    }
+
+    #[test]
+    fn a_multipart_part_value_is_redacted() {
+        let body = "--b\r\nContent-Disposition: form-data; name=\"password\"\r\n\r\nSECRETVALUE\r\n--b--";
+        let out = redact_values(body);
+        assert!(!out.contains("SECRETVALUE"), "{out:?}");
+        assert!(out.contains("--b--"), "the multipart boundary was eaten: {out:?}");
+    }
+
+    #[test]
+    fn body_b64_is_scrubbed_through_its_decoding() {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::STANDARD;
+        let legacy = engine.encode("username=admin&password=SECRETVALUE&next=%2F");
+        let out = scrubbed("http-honeypot", &json!({"body_b64": legacy}));
+        let head = engine.decode(out["body_b64"].as_str().unwrap()).unwrap();
+        let head = String::from_utf8(head).unwrap();
+        assert!(!head.contains("SECRETVALUE"), "{head}");
+        assert!(head.contains("next=%2F"), "{head}");
+
+        let clean = engine.encode(format!("username=admin&password={REDACT_MARKER}&next=%2F"));
+        let out = scrubbed("http-honeypot", &json!({"body_b64": clean.clone()}));
+        assert_eq!(out["body_b64"], json!(clean), "an already-clean head must keep its bytes");
+
+        let out = scrubbed("http-honeypot", &json!({"body_b64": "%%%not base64"}));
+        assert_eq!(out["body_b64"], json!(REDACT_MARKER), "an unreadable head fails closed");
+    }
+
+    #[test]
+    fn a_body_field_is_scrubbed_at_any_depth() {
+        let out = scrubbed(
+            "http-honeypot",
+            &json!({"post_data": {"form": {"body": "password=SECRETVALUE&x=1"}}}),
+        );
+        assert!(!out.to_string().contains("SECRETVALUE"), "{out}");
+    }
+
+    /// Deterministic xorshift, so a failure names a reproducible input.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+            &items[(self.next() % items.len() as u64) as usize]
+        }
+    }
+
+    /// Fuzz-style: random noise around every key form must never panic and
+    /// must never let the secret through. The noise ends in a space, so the
+    /// key always begins a token; it may contain anything else, including
+    /// multi-byte text, lone quotes, escapes, unbalanced brackets and
+    /// percent sequences.
+    #[test]
+    fn random_noise_around_a_secret_never_panics_or_leaks() {
+        const NOISE: &[&str] = &[
+            "a", "p", "s", "w", "o", "r", "d", "K", "k", "%", "%2", "%3D", "%22", "%7B", "=", ":", ">", "\"", "'",
+            "\\", "\\\"", "&", "\n", "\r\n", "{", "}", "[", "]", ",", " ", "\t", ".", "-", "_", "<", "\u{130}",
+            "\u{212a}", "é", "😀", "日", "\u{0}", "%70", "%61", "password", "pass", "token", "{\"", "\":\"",
+        ];
+        const KEYS: &[&str] = &[
+            "password=", "PASSWORD:", "pass%3D", "p%61ssword%3D", "\"password\":\"", "'pwd': '",
+            "\\\"password\\\":\\\"", "name=\"password\"\r\n\r\n", "api\u{212a}ey=", "token>", "authToken=",
+        ];
+        let secret = "SECRETVALUE9f2c";
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for _ in 0..4000 {
+            let mut noise = String::new();
+            for _ in 0..(rng.next() % 12) {
+                noise.push_str(rng.pick(NOISE));
+            }
+            noise.push(' ');
+            let key = rng.pick(KEYS);
+            let input = format!("{noise}{key}{secret} tail");
+            let out = redact_values(&input);
+            assert!(!out.contains(secret), "leaked from {input:?}: {out:?}");
+        }
+    }
+
+    /// The same property over whole documents, through the event walker.
+    #[test]
+    fn random_documents_never_panic_the_scrubber() {
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let atoms = ["\u{130}", "%", "\\", "\"", "{", "}", "password", "=", ":", "é", "\u{212a}", " ", "x"];
+        for _ in 0..2000 {
+            let mut text = String::new();
+            for _ in 0..(rng.next() % 16) {
+                text.push_str(rng.pick(&atoms));
+            }
+            let doc = json!({"body": text, "data": {"k": text}, "headers": {"Cookie": text}, "password": text});
+            let _ = scrub_event("http-honeypot", &doc);
+        }
     }
 }

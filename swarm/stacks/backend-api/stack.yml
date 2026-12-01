@@ -70,7 +70,7 @@ services:
       HONEYPOT_SELF_IPS_FILE: /run/secrets/honeypot_self_ips
       # Fleet addresses on the homeserver, reachable over WireGuard (#3576).
       CANARYTOKENS_API_URL: http://10.8.0.2:19426
-      CANARYTOKENS_ADAPTER_WEBHOOK_URL: http://canarytokens-adapter.internal:8090/
+      CANARYTOKENS_ADAPTER_WEBHOOK_URL: http://canarytokens-adapter:8090/
       HONEYFS_IMPLANT_URL: http://10.8.0.2:19428
       WORKER_LOOPS: user-retention-sweep,reports-scheduler
       PAYLOAD_DIRS: /dionaea-lib/binaries,/cowrie-downloads

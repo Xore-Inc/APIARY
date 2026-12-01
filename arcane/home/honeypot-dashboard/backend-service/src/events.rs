@@ -470,7 +470,7 @@ pub fn is_fleet_address(ip: &str) -> bool {
 /// A fleet address is never returned. The tunnel peer is what the sensor
 /// genuinely saw, and saying so would be honest if the field were labelled
 /// "peer"; in a column headed "source ip" it reads as an accusation.
-fn attacker_ip(src: &Value) -> String {
+pub fn attacker_ip(src: &Value) -> String {
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
     let candidates = [
         text(&src["source"]["ip"]),
@@ -483,6 +483,26 @@ fn attacker_ip(src: &Value) -> String {
         .into_iter()
         .find(|candidate| !candidate.is_empty() && !is_fleet_address(candidate))
         .unwrap_or_default()
+}
+
+/// Whether a document names only fleet addresses as its source (#3975,
+/// 947900669). Such a row is the fleet talking to itself, so related-event
+/// reads drop it. A row with no address at all is not dropped: it is the
+/// unattributed case the explorer already shows, and it is not ours.
+pub fn fleet_sourced(src: &Value) -> bool {
+    fn text_of(v: &Value) -> &str {
+        v.as_str().unwrap_or("")
+    }
+    let any_named = [
+        text_of(&src["source"]["ip"]),
+        text_of(&src["honeypot"]["src_ip"]),
+        text_of(&src["honeypot"]["data"]["connection"]["remote_ip"]),
+        text_of(&src["honeypot"]["data"]["parent"]["remote_ip"]),
+        text_of(&src["honeypot"]["data"]["child"]["remote_ip"]),
+    ]
+    .into_iter()
+    .any(|candidate| !candidate.is_empty());
+    any_named && attacker_ip(src).is_empty()
 }
 
 /// The time window of an events read. `from`/`to` bound it absolutely and
@@ -923,6 +943,27 @@ pub async fn list(
 
     let fingerprint_ips = fingerprint_ip_correlation(&state, &q).await;
     Ok(Json(EventsPage { total, offset, rows, fingerprint_ips }))
+}
+
+#[cfg(test)]
+mod fleet_sourced_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_row_whose_only_source_is_a_fleet_address_is_fleet_sourced() {
+        assert!(fleet_sourced(&json!({"honeypot": {"src_ip": "10.8.0.2"}})));
+        assert!(fleet_sourced(&json!({"source": {"ip": "127.0.0.1"}})));
+        // A fallback field carrying our address is the same row (#3975, 947900669).
+        assert!(fleet_sourced(&json!({"source": {"ip": ""}, "honeypot": {"data": {"connection": {"remote_ip": "10.8.0.1"}}}})));
+    }
+
+    #[test]
+    fn a_row_with_an_attacker_or_no_address_is_not_fleet_sourced() {
+        assert!(!fleet_sourced(&json!({"honeypot": {"src_ip": "203.0.113.9"}})));
+        assert!(!fleet_sourced(&json!({"source": {"ip": "10.8.0.2"}, "honeypot": {"src_ip": "203.0.113.9"}})));
+        assert!(!fleet_sourced(&json!({"honeypot": {"sensor": "cowrie"}})), "no address at all is unattributed, not ours");
+    }
 }
 
 #[cfg(test)]

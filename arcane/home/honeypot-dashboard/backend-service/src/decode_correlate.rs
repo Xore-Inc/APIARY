@@ -277,7 +277,25 @@ static BARE_B64_RE: LazyLock<Regex> =
 /// Best-effort extraction of the one substring in a raw sensor string most
 /// likely to be an encoded payload — known protocol shapes first (most
 /// specific), falling back to the longest bare base64-alphabet run.
+/// The most sensor text one candidate scan reads (#3977). A sensor field can
+/// be attacker-sized; the scan is linear, but a multi-megabyte field on every
+/// event would still hold the worker. A blob that matters is in the first
+/// part of the field, so the rest is not scanned.
+pub const MAX_SCAN_INPUT_BYTES: usize = 256 * 1024;
+
+fn scan_input(text: &str) -> &str {
+    if text.len() <= MAX_SCAN_INPUT_BYTES {
+        return text;
+    }
+    let mut cut = MAX_SCAN_INPUT_BYTES;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    &text[..cut]
+}
+
 pub fn extract_candidate_blob(raw_text: &str) -> Option<String> {
+    let raw_text = scan_input(raw_text);
     if let Some(caps) = DATA_FIELD_RE.captures(raw_text) {
         return Some(caps[1].to_string());
     }
@@ -310,6 +328,7 @@ static CHK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"chk=([A-Za-z0-9]+
 /// sensor string. None for anything that isn't shaped like a chunked
 /// message at all (most events aren't).
 pub fn parse_chunk_message(raw_text: &str) -> Option<ChunkMessage> {
+    let raw_text = scan_input(raw_text);
     if !raw_text.contains("channel=") || !raw_text.contains("seq=") {
         return None;
     }
