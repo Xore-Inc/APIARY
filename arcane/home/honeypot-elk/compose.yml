@@ -370,7 +370,8 @@ services:
     environment:
       - EVEBOX_ELASTICSEARCH_USERNAME=${EVEBOX_ES_USERNAME:-}
       - EVEBOX_ELASTICSEARCH_PASSWORD=${EVEBOX_ES_PASSWORD:-}
-      - EVEBOX_ELASTICSEARCH_CACERT=${APIARY_ES_CA_CERT:-}
+      # Never empty: EveBox refuses to start on an empty CA path.
+      - EVEBOX_ELASTICSEARCH_CACERT=${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
     ports:
       - ${HP_BIND:-10.8.0.2}:19636:5636
     volumes:
@@ -699,6 +700,8 @@ services:
         -- -R file:///opt/arkime/raw --monitor --skip --host honeypot-vps --nolockpcap
     volumes:
       - ./arkime/config.ini:/opt/arkime/etc/config.ini:ro
+      # #3981: the APIARY CA that ARKIME__caTrustFile and the CA variables name.
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
       - /opt/stacks/apiary/analysis/geoip:/opt/arkime/geo:ro
       - /opt/stacks/apiary/logs/arkime-raw:/opt/arkime/raw:ro
       - arkime-pcap:/opt/arkime/pcap
@@ -843,6 +846,8 @@ services:
       - ${HP_BIND:-10.8.0.2}:19080:8005
     volumes:
       - ./arkime/config.ini:/opt/arkime/etc/config.ini:ro
+      # #3981: the APIARY CA that ARKIME__caTrustFile and the CA variables name.
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
       - /opt/stacks/apiary/analysis/geoip:/opt/arkime/geo:ro
       - /opt/stacks/apiary/logs/arkime-raw:/opt/arkime/raw:ro
       - arkime-pcap:/opt/arkime/pcap
