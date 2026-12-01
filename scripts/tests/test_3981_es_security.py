@@ -57,3 +57,34 @@ class EsSecurityMatrixTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkerClientsCarryCredentialsTest(unittest.TestCase):
+    """Every Elasticsearch client a Python worker builds sends its own
+    credential: the llm-worker's startup probe once did not, and with the
+    worker on https it failed certificate verification and looped."""
+
+    def test_every_client_construction_passes_es_auth_kwargs(self) -> None:
+        for rel in ("llm-worker/worker.py", "ml-worker/worker.py", "auth-events-worker/worker.py"):
+            text = (ROOT / rel).read_text()
+            calls = re.findall(r"Elasticsearch\([^\n]*", text)
+            self.assertTrue(calls, rel)
+            for call in calls:
+                self.assertIn("**es_auth_kwargs()", call, f"{rel}: {call}")
+
+
+class CaMountedWhereItIsNamedTest(unittest.TestCase):
+    """A consumer that names the CA must mount it: Arkime once had
+    caTrustFile without the mount and its viewer could not start."""
+
+    def test_every_service_naming_the_ca_mounts_the_ca_directory(self) -> None:
+        import yaml
+        for path in sorted((ROOT / "arcane/home").glob("*/compose.yml")):
+            doc = yaml.safe_load(path.read_text())
+            for name, svc in (doc.get("services") or {}).items():
+                env = svc.get("environment") or []
+                env_text = " ".join(env) if isinstance(env, list) else " ".join(f"{k}={v}" for k, v in env.items())
+                if "es-ca" not in env_text and "APIARY_ES_CA_CERT" not in env_text:
+                    continue
+                mounts = " ".join(v if isinstance(v, str) else str(v.get("source")) for v in svc.get("volumes") or [])
+                self.assertIn("/etc/apiary/es-ca", mounts, f"{path.parent.name}/{name}")

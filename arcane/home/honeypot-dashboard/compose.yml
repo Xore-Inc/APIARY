@@ -144,6 +144,8 @@ services:
       - DASHBOARD_LOG_FILE=${DASHBOARD_LOG_FILE:-/logs/dashboard-backend-mounted/app.jsonl}
       - TZ=Europe/Berlin
     volumes:
+      # #3981: the APIARY CA that ELASTICSEARCH_CA_CERT names.
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
       - dashboard-state:/state
       - dionaea-lib:/dionaea-lib:ro
       - /opt/stacks/apiary/logs/cowrie/downloads:/cowrie-downloads:ro
