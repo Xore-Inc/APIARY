@@ -42,6 +42,8 @@ class ElasticsearchStackTest(unittest.TestCase):
         swarm_env = {k: str(v) for k, v in self.svc["environment"].items()
                      if not k.startswith("xpack.security.")}
         legacy_env.pop("xpack.security.enabled")
+        # #3887: the break-glass value of the start guard is the copy's own.
+        legacy_env.pop("APIARY_LEGACY_ALLOW_INSECURE")
         self.assertEqual(swarm_env, legacy_env)
 
     def test_security_and_tls_on_http_and_transport(self) -> None:

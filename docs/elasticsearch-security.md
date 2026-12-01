@@ -105,6 +105,42 @@ Manual operator tools (the `scripts/backfill-*` family, check scripts,
 `es-operator-state-backup.py --restore`) need a credential too: run them
 with `/etc/apiary/es-clients/apiary-admin.curlrc` (`curl -K`), and the CA.
 
+## Compose rollback copies (#3887)
+
+`arcane/home/honeypot-elk/compose.yml` still carries `hp-elasticsearch` and
+`hp-kibana` under `profiles: [legacy]`: the stopped rollback from before the
+Swarm stacks (#3596). **They have no security and must never start without the
+guard below.** The Elasticsearch copy mounts the same `es-data` volume as the
+secured cluster, so started as it stands it would answer every index to
+anyone on `honeynet` or `honeypot-llm-data` with no credential; the Kibana copy
+has no token for the secured cluster and used to default its saved-objects
+encryption key to a value that is public in this repo.
+
+- Both copies run behind an entrypoint wrapper that exits 78 with the reason
+  instead of starting:
+  - `hp-elasticsearch` unless `xpack.security.enabled=true` is in its
+    environment;
+  - `hp-kibana` unless it has a real saved-objects key (`KIBANA_ENCRYPTION_KEY`,
+    32+ characters, never the old placeholder; generate with
+    `openssl rand -hex 32`) and a service-account token
+    (`LEGACY_KIBANA_ES_TOKEN`) for the secured cluster. The key is never
+    waived.
+- Break-glass: `LEGACY_ROLLBACK_ALLOW_INSECURE=expose-without-security` in the
+  project `.env` waives the security and token checks, and only after the
+  container is recreated (`docker start` of an existing container cannot pass
+  it). The cluster's data is then open to honeynet: use it only with the Swarm
+  service scaled to 0 and the segment isolated, and remove it again.
+- Making a copy secure for real means the node key/certificate/CA from
+  `/etc/apiary/es-security` in a bind mount the container's user can read and
+  the `xpack.security.*` settings of `swarm/stacks/elasticsearch/stack.yml`;
+  that has not been done, because the Swarm stack is the supported path.
+- An object encrypted under the Swarm Kibana's key cannot be read by the
+  Compose copy; rotate with `xpack.encryptedSavedObjects.keyRotation.decryptionOnlyKeys`
+  if that ever matters.
+
+The guard is pinned by `scripts/tests/test_3887_rollback_guard.py`, which runs
+the real wrapper.
+
 ## Rotation
 
 - A user's password: delete `users/<user>.pass`, re-run the provisioner,
