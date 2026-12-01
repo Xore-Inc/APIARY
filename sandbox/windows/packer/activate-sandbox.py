@@ -52,6 +52,9 @@ PROXY = CAPE.parent / "activation-proxy.py"
 
 ACTIVATE_PS1 = r'''
 $ErrorActionPreference = "Continue"
+# No hibernation / Fast Startup: a hibernated NTFS volume cannot be written
+# offline, and the runner stages every job offline.
+powercfg /h off
 netsh winhttp set proxy proxy-server="__PROXY__" bypass-list="<local>" | Out-Null
 try {
   for ($i = 1; $i -le 10; $i++) {

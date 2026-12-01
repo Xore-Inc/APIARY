@@ -42,6 +42,10 @@ Set-ItemProperty $sys PromptOnSecureDesktop 1 -Type DWord
 # Windows firewall back on (win11-sandbox.pkr.hcl shutdown_command).
 Get-NetFirewallRule -DisplayName 'WinRM*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
 
+# No hibernation / Fast Startup: the runner writes jobs into the disk offline
+# and a hibernated NTFS volume refuses that.
+powercfg /h off
+
 # DNS back to DHCP (the build pinned nothing, but be sure).
 Get-NetAdapter | ForEach-Object { Set-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ResetServerAddresses -ErrorAction SilentlyContinue }
 Write-Host "cleanup done; autologon for $user"
