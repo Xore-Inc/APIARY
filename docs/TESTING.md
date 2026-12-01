@@ -59,6 +59,21 @@ is still there for tailing (`docker compose logs -f backend-service`), but
 it is the rotating ring buffer — Elasticsearch is where an incident is
 reconstructed from after the fact.
 
+**Server-error bodies (#4192):** a `500`, `502` or `504` from the Rust tier
+never carries the cause. `error_scrub::scrub_response` (inside the
+observability wrapper, so it covers every route and the worker role's probes)
+replaces the body with the status reason and the request id, as
+`bad gateway; correlation id: <id>` (JSON for a route that answered JSON), and
+logs the original text server-side under that id with the `x-request-id`
+already echoed on the response. To find a failure someone quoted:
+`docker logs hp-apiary-backend-mounted 2>&1 | grep <id>` (the `detail` field
+is the Elasticsearch error with its URL and index list). A `503` keeps its
+message unless it names a URL, address, index family, path or stack frame.
+`/readyz` and the other public probes keep their structured body, minus the
+cluster address (`reason` says "elasticsearch is unreachable", the error goes to
+the log). `error_scrub_router_tests.rs` sweeps every route in the OpenAPI
+document with Elasticsearch on a closed port and fails on any leak.
+
 ### Tier 3 — Full clean-install end-to-end test (pre-release gate)
 
 Everything in Tiers 1-2 verifies a change in isolation, often against a host

@@ -49,6 +49,7 @@ pub mod credentials;
 pub mod credential_view;
 pub mod criticality_rules;
 pub mod dashboard;
+pub mod error_scrub;
 pub mod decode_correlate;
 pub mod detail;
 pub mod entity_details;
@@ -123,6 +124,8 @@ pub mod ioc_correlation;
 pub mod threat_intel;
 pub mod topology;
 pub mod trust;
+#[cfg(test)]
+mod error_scrub_router_tests;
 #[cfg(test)]
 mod trust_router_tests;
 pub mod webhook_delivery;
@@ -256,9 +259,12 @@ fn readiness_verdict(
     let cluster = match cluster {
         Ok(status) => status,
         Err(error) => {
+            // #4192: the client error's text is the cluster URL; it goes to
+            // the log, and the public probe answers with the fact only.
+            tracing::warn!(error = %error, "readiness: elasticsearch unreachable");
             return Readiness {
                 ready: false,
-                reason: Some(format!("elasticsearch is unreachable: {error}")),
+                reason: Some("elasticsearch is unreachable".to_string()),
                 cluster: "unreachable".to_string(),
                 write_blocked: Vec::new(),
             }
@@ -267,9 +273,10 @@ fn readiness_verdict(
     let blocked = match write_blocked {
         Ok(blocked) => blocked,
         Err(error) => {
+            tracing::warn!(error = %error, "readiness: elasticsearch refused the probe");
             return Readiness {
                 ready: false,
-                reason: Some(format!("elasticsearch refused the readiness probe: {error}")),
+                reason: Some("elasticsearch refused the readiness probe".to_string()),
                 cluster,
                 write_blocked: Vec::new(),
             }
@@ -1239,7 +1246,9 @@ mod readiness_tests {
         assert_eq!(readiness.cluster, "unreachable");
         let reason = readiness.reason.expect("not-ready must carry a reason");
         assert!(reason.contains("unreachable"), "{reason}");
-        assert!(reason.contains("connection refused"), "{reason}");
+        // #4192: this probe is public, and the client error text carries the
+        // cluster URL; it goes to the log, the answer keeps only the fact.
+        assert!(!reason.contains("connection refused"), "{reason}");
     }
 
     #[test]
@@ -1296,7 +1305,9 @@ mod readiness_tests {
         let readiness =
             readiness_verdict(Ok("green".into()), Err(anyhow::anyhow!("403 forbidden")));
         assert!(!readiness.ready);
-        assert!(readiness.reason.unwrap().contains("refused the readiness probe"));
+        let reason = readiness.reason.unwrap();
+        assert!(reason.contains("refused the readiness probe"), "{reason}");
+        assert!(!reason.contains("403 forbidden"), "{reason}"); // #4192: the error text stays in the log
     }
 
     #[test]
