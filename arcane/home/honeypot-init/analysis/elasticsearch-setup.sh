@@ -160,6 +160,30 @@ if [ -n "${ES_HOME_NET:-}" ]; then
   es_home_net_json="[$es_home_net_json]"
 fi
 
+# Never downgrade a configured pipeline. Run by hand (outside the Compose
+# service, which passes ES_HOME_NET and PUBLIC_IP from honeypot-init's .env),
+# this script used to install geoip-honeypot with home_net=[] and
+# public_ip="": from 2026-11-30 23:51Z to 2026-12-01 10:07Z the deployment's
+# own public addresses were not treated as fleet, the Suricata/HG direction
+# swap was off, and Traefik records lost their wire_* tuple. If a value is
+# empty here but set in the live pipeline, stop before anything below is
+# written. ES_SETUP_ALLOW_EMPTY_HOME_NET=1 overrides, for a deliberate removal.
+if [ "${ES_SETUP_ALLOW_EMPTY_HOME_NET:-0}" != 1 ]; then
+  live_geoip=$(curl -fsS "$es_url/_ingest/pipeline/geoip-honeypot" 2>/dev/null || true)
+  if [ -z "${ES_HOME_NET:-}" ] && printf '%s' "$live_geoip" | grep -q '"home_net":\["'; then
+    echo "elasticsearch-setup: ES_HOME_NET is empty but the live geoip-honeypot pipeline has home_net set;" \
+         "refusing to clear it. Run through the honeypot-init Compose service (its .env carries the value)," \
+         "export ES_HOME_NET, or set ES_SETUP_ALLOW_EMPTY_HOME_NET=1." >&2
+    exit 1
+  fi
+  if [ -z "$es_public_ip" ] && printf '%s' "$live_geoip" | grep -q '"public_ip":"[^"]'; then
+    echo "elasticsearch-setup: PUBLIC_IP is empty but the live geoip-honeypot pipeline has public_ip set;" \
+         "refusing to clear it. Run through the honeypot-init Compose service, export PUBLIC_IP," \
+         "or set ES_SETUP_ALLOW_EMPTY_HOME_NET=1." >&2
+    exit 1
+  fi
+fi
+
 # Geo enrichment is best-effort. Listener/startup events legitimately contain
 # an empty source IP and must still be indexed rather than rejected.
 #
