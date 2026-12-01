@@ -118,7 +118,10 @@ class Session:
 
     def chat(self, **kwargs) -> ChatResult:
         """chat() that survives yields: on a yield, give the card back, wait
-        for the next window, reload, and ask again from scratch."""
+        for the next window, reload, and ask again from scratch. Every
+        request uses the session's num_ctx: a different value would make
+        Ollama reload the model at that size behind our back."""
+        kwargs["options"] = {**(kwargs.get("options") or {}), "num_ctx": self.num_ctx}
         while True:
             if self.stop_requested():
                 reason = self.watcher.reason if self.watcher else "stop"

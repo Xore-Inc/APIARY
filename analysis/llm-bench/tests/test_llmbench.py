@@ -269,6 +269,13 @@ def test_session_reruns_a_case_when_the_live_ollama_was_busy():
     lease.held = True
     res = sess.chat(messages=[])
     check(res.content == "clean" and sess.tainted == 1, "session: a case that shared the card is repeated")
+    seen = []
+    client2 = FakeClient(["x"])
+    orig = client2.chat
+    client2.chat = lambda model, messages, should_stop=None, **kw: (seen.append(kw.get("options")), orig(model, messages))[1]
+    s2 = Session(client2, None, "m", 65536, log=lambda m: None)
+    s2.chat(messages=[], options={"num_ctx": 32768, "temperature": 0})
+    check(seen[0] == {"num_ctx": 65536, "temperature": 0}, "session: every request carries the session's num_ctx (no silent reload)")
 
 
 class FakeContracts:

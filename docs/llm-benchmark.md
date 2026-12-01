@@ -163,4 +163,132 @@ python -m llmbench report /var/lib/llm-bench/runs/<run>
 Until the drainer change is deployed on the host, keep `--window` under the
 old drainer's 1,200 s stale bound (the first run used 1,100 s).
 
-<!-- results -->
+## 5. First results (2026-12-01)
+
+Benchmark Ollama 0.40.16, q8_0 KV cache, every run inside GPU-queue lease
+windows (llm-worker yielded during them; the live Ollama was empty; one
+case during which galah loaded `qwen2.5:7b` was detected and repeated).
+Full numbers: `evidence/llm-bench-*/` on the workstation; per-case rows on
+the homeserver under `/var/lib/llm-bench/runs/`.
+
+### Event/session analysis (`event-v1`, 48 cases) — the full first run
+
+| model | quality | schema | intent | severity | IOC F1 | ATT&CK recall | ungrounded IDs | TTFT p50 | e2e p50 / p95 | decode tok/s | peak VRAM | GPU |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| OrcaCyber-Nano mix-13g | **97.1** | 1.00 | 0.94 | 0.98 | 1.00 | 1.00 | 2 | 1.24 s | 4.83 / 5.65 s | 45.0 | 13,752 MiB | full |
+| OrcaSAQ-2 27B | 91.6 | 1.00 | 0.88 | 0.88 | 0.91 | 1.00 | 3 | 1.12 s | 5.67 / 6.50 s | 45.5 | 15,522 MiB | full |
+| Gemma-4-12B-OBLITERATED Q4_K_M | 86.3 | 1.00 | 0.71 | 0.77 | 1.00 | 0.98 | 1 | 0.75 s | 6.02 / 6.47 s | 36.5 | 7,932 MiB | full |
+| Qwen3.6-35B-A3B HauhauCS IQ3_M | 85.7 | 1.00 | 0.77 | 0.88 | 0.79 | 1.00 | 2 | 0.41 s | **2.38 / 2.96 s** | **100.6** | 15,000 MiB | full |
+| gemma-4-26B-A4B heretic i1-Q4_K_S | 82.9 | 1.00 | 0.71 | 0.81 | 0.81 | 1.00 | 0 | 0.53 s | 2.95 / 3.42 s | 77.5 | 15,374 MiB | full |
+| Ministral-3-8B-Instruct | 79.3 | 1.00 | 0.73 | 0.81 | 0.88 | 0.81 | 8 | 0.33 s | 5.73 / 7.33 s | 51.7 | 6,600 MiB | full |
+| Ministral-3-14B-Instruct | 77.1 | 1.00 | 0.73 | 0.81 | 0.48 | 1.00 | 0 | 0.50 s | 7.87 / 11.65 s | 35.2 | 9,588 MiB | full |
+| **qwen3:14b (production)** | 74.5 | 1.00 | 0.79 | 0.96 | 0.79 | 0.88 | **67** | 0.40 s | 5.28 / 5.87 s | 33.7 | 9,642 MiB | full |
+| Ornith-1.5-9B | 73.8 | 1.00 | 0.77 | 0.81 | 0.44 | 0.85 | 8 | 0.40 s | 6.13 / 8.22 s | 54.5 | 5,452 MiB | full |
+| gemma-4-E4B heretic | 62.6 | 1.00 | 0.77 | 0.92 | 0.29 | 0.29 | 0 | 0.29 s | 2.87 / 3.26 s | 63.2 | 4,640 MiB | full |
+| VulnLLM-R-7B | 62.6 | 1.00 | 0.75 | 0.83 | 0.52 | 0.29 | 39 | 0.20 s | 3.81 / 5.38 s | 64.5 | 4,924 MiB | full |
+| phi4:14b | – | – | – | – | – | – | – | – | – | – | – | crashes on load in Ollama 0.40.16 (ggml fatal error) |
+
+OrcaCyber-Nano decodes at 45 tok/s because Ollama runs its built-in MTP head
+(`draft_num_predict 4`); a plain Qwen3.8-27B Q4 does 15–17 tok/s on this card
+(#3706). That makes the 27 B model as fast per session as today's 14 B one.
+
+### Ghidra triage (`ghidra-v1`, 15 cases: 12 readable samples, 3 packed)
+
+| model | quality | schema | fact recall | risk | family | e2e p50 / p95 (per workflow) | decode tok/s | peak VRAM |
+|---|---|---|---|---|---|---|---|---|
+| OrcaCyber-Nano mix-13g | **91.1** | 1.00 | 0.90 | 1.00 | 0.73 | 6.46 / 15.9 s | 45.5 | 14,464 MiB |
+| qwen3:14b (production) | 87.1 | 1.00 | 0.76 | 1.00 | 1.00 | 3.76 / 9.95 s | 33.2 | 11,742 MiB |
+| OrcaSAQ-2 27B | 80.4 | 0.93 | 0.76 | 0.93 | 0.73 | 6.04 / 13.6 s | 47.6 | 16,544 MiB |
+| Qwen3.6-35B-A3B IQ3_M | 77.4 | 1.00 | 0.74 | 1.00 | 0.40 | 2.08 / 4.88 s | 100.7 | 15,290 MiB |
+
+Nano lists more behaviours than the schema's 10 (production keeps the first
+10, so does the scorer) and names a family on packed samples where the
+evidence shows none; qwen3:14b leaves family empty there, as it should.
+
+### Rev·Deck (`revdeck-v1`, 3 samples) and rules (`rules-v1`, 14 cases)
+
+| model | context | Rev·Deck quality | tool-call validity | own steps run | verdict (facts + citations) | est. context used | 
+|---|---|---|---|---|---|---|
+| qwen3:14b (production) | 32k | 81.3 | 0.89 (5–9 calls, 11 % rejected by Rev·Deck) | 1.00 | 0.55 | ~15k |
+| OrcaCyber-Nano mix-13g | 32k | 64.7 | 1.00 | – | 0.28 | **overflows 32k** |
+| Qwen3.6-35B-A3B IQ3_M | 32k | 70.1 | 1.00 | – | 0.29 | **overflows 32k** |
+| OrcaCyber-Nano mix-13g | **64k** | 93.5 | 1.00 (17–24 calls) | 0.89 (4 turns, stopped at the turn budget) | 0.90 (79/79 citations valid) | 27–36k |
+| Qwen3.6-35B-A3B IQ3_M | **64k** | 95.4 | 1.00 (12–22 calls) | writes no next steps | 0.87 (74/74 valid) | 31–38k |
+
+Both Qwen 3.x candidates investigate far more thoroughly than qwen3:14b
+(every call valid, 12–24 per run, every citation pointing at retrieved
+evidence), so at Rev·Deck's current 32k context their first turn overflows:
+Ollama then drops the oldest messages, including the task itself, which is
+what the `qwen3.8` renderer's "no user query found in messages" error on
+Nano was. At 64k all of that disappears. Nano is the one that also follows
+the #4173 protocol (writes `next_steps`, runs them, stops at the turn
+budget); Qwen3.6-35B-A3B answers in one long turn and never writes the block,
+so the follow-up feature would sit idle with it (its 1.0 "steps run" is
+vacuous). 3 samples is a smoke-sized run; widen it before switching.
+
+| model | rules quality | compile | matches sample/run | no false positive |
+|---|---|---|---|---|
+| qwen3:14b | 46.4 | 0.71 | 0.36 | 0.36 |
+| OrcaCyber-Nano mix-13g | 14.3 | 0.29 | 0.14 | 0.00 |
+
+Rules: Nano wrote 80+ YARA strings until the 2,048-token cap (the rule never
+closes, so it does not compile) and put unquoted colons into Sigma
+descriptions; qwen3:14b compiles more often but its rule matches its own
+sample in only 36 % of cases. No model is usable for rule generation with
+this first prompt.
+
+## 6. Hardware fit (RTX 4000 Ada, 20 GB)
+
+Measured with the benchmark Ollama (q8_0 KV, flash attention, one slot) on
+an otherwise empty card. "deep" = a prompt filling 75 % of the context; its
+decode speed is inflated for the MTP models because the filler text is
+repetitive (MTP drafts are accepted more often), so use "short" for them.
+
+| model | ctx 8k | ctx 32k | ctx 48k | ctx 64k | KV per 1k tokens | decode short | prefill deep @64k | beyond |
+|---|---|---|---|---|---|---|---|---|
+| OrcaCyber-Nano mix-13g | 13.4 GiB | 14.1 GiB | 14.8 GiB | 15.4 GiB | ~37 MiB (16 of 64 layers hold KV) | 37 tok/s | 846 tok/s | – |
+| OrcaCyber-Nano mix-15.7g | 15.4 GiB | 16.4 GiB | 17.1 GiB | 17.8 GiB | ~42 MiB | 37 tok/s | 875 tok/s | 96k: 91 % on GPU, 24 tok/s (−35 %); 128k: 81 %, 14 tok/s (−63 %) |
+| OrcaSAQ-2 27B | 15.1 GiB | 16.1 GiB | 16.8 GiB | 17.5 GiB | ~42 MiB | 34 tok/s | 895 tok/s | – |
+| Qwen3.6-35B-A3B IQ3_M | 14.6 GiB | 14.9 GiB | 15.1 GiB | 15.3 GiB | ~13 MiB | 100 tok/s | 2,961 tok/s | – |
+| Qwen3.6-35B-A3B IQ4_XS | 17.6 GiB | 17.9 GiB | 18.1 GiB | 18.3 GiB | ~13 MiB | 99 tok/s | 3,294 tok/s | 96k: 98 % on GPU, 94 tok/s; 128k: 98.5 %, 79 tok/s |
+| gemma-4-26B-A4B i1-Q4_K_S | 15.0 GiB | 15.3 GiB | 15.5 GiB | 15.8 GiB | ~14 MiB | 84 tok/s | 3,018 tok/s | – |
+| qwen3:14b (production) | 9.4 GiB | 11.4 GiB | 12.0 GiB | (capped at its native 40,960) | ~47 MiB | 34 tok/s | 1,004 tok/s | cannot go past 40k |
+
+**Target context for long Rev·Deck runs: 64k.** A production run used 13.7k
+estimated tokens over the follow-ups alone, the first turn may take 12 tool
+results of up to 20k characters each, and both Qwen 3.x candidates filled
+32k completely in their first turn. Every candidate fits 64k fully on the
+GPU; only Nano mix-15.7g past ~90k and Qwen3.6-35B-A3B IQ4_XS past ~96k start
+to offload.
+
+**Always-on headroom.** With one model resident, Nano mix-13g at 8k leaves
+~6 GiB, enough for nothing else that matters (Ghidra/Rev·Deck jobs need
+~14 GiB), so the always-on model must keep being unloaded by the queue rules
+(llm-worker yields while a job waits; the drainer unloads resident models
+before a job). That already works today and is unchanged by any candidate.
+The queue's per-job `estimated_vram_mib` (14,500 for triage and Rev·Deck)
+must be raised to the chosen model's 32k/64k figure above plus margin.
+
+## 7. Recommendations (for phase 3, nothing switched)
+
+| Use case | Recommendation | Why |
+|---|---|---|
+| Event/session analysis (always on) | **OrcaCyber-Nano mix-13g**, ctx 8k, think off; keep qwen3:14b as fallback | best quality by a wide margin (97.1 vs 74.5), almost no hallucinated ATT&CK IDs, same per-session latency; costs 4 GiB more VRAM while resident. Ship #4252 (dedupe) with it and the GPU cost of the always-on path drops ~99 %. If speed matters more than quality: Qwen3.6-35B-A3B IQ3_M (85.7, 2.4 s). |
+| Ghidra triage | **OrcaCyber-Nano mix-13g** at 32k | 91.1 vs 87.1, recalls more evidence facts; slower per workflow (6.5 s vs 3.8 s) but far inside the 300 s budget. Prompt should tell it to leave family empty on thin evidence. |
+| Rev·Deck | **OrcaCyber-Nano mix-13g at 64k context** (raise Rev·Deck's context from 32k; 15.4 GiB fully on GPU) | 93.5 vs qwen3:14b's 81.3, perfect tool calls and citations, and the only candidate that drives the #4173 follow-ups. Qwen3.6-35B-A3B IQ3_M scores 95.4 and is 2× faster but ignores the next-steps protocol. Widen the suite past 3 samples first. Same model as triage = no swap between Ghidra and Rev·Deck jobs. |
+| Rules (YARA/Sigma, #4146) | **undecided**, prompt work first | no model is good yet; the prompt must cap the number of YARA strings and require quoted YAML scalars. qwen3:14b is the least bad today. |
+| Daily report, vault RAG | follow the session/triage model (same model avoids a swap) | not benchmarked separately: low volume |
+| galah | keep `qwen2.5:7b` | separate sensor contract, out of scope here |
+
+Phase-3 follow-ups: set Rev·Deck's context to 65,536 (the server default
+`OLLAMA_CONTEXT_LENGTH` or a per-request `num_ctx`), widen the Rev·Deck suite,
+raise
+`GHIDRA_*_ESTIMATED_VRAM_MIB`, deploy the drainer lease change to the host
+(`install-analysis-host.sh --host-files-only`), pin the chosen GGUF digests.
+
+## 8. Issues filed from this work
+
+#4252 (llm-worker re-analyses identical transcripts), #4253 (ungrounded
+T1098/T1098.004 stored), #4254 (`extract_iocs` keeps shell syntax in URLs),
+#4255 (Ghidra analyses UPX-packed samples without unpacking). Template note
+on #3706.
