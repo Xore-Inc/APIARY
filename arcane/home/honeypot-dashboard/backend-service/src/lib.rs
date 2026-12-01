@@ -519,6 +519,9 @@ async fn gate(
         }
         return next.run(request).await;
     }
+    if let trust::Principal::Caller(caller) = principal {
+        return caller_gate(caller, matched.as_deref(), request, next).await;
+    }
     if trust.mode == trust::AssertionMode::Off {
         request.extensions_mut().insert(trust::ActorBinding::off());
         return next.run(request).await;
@@ -606,6 +609,122 @@ async fn gate(
     credential_view::redact_response(response).await
 }
 
+
+/// #4235: a scoped machine caller, in every assertion mode. It carries no
+/// actor, so an assertion or an `x-actor-*` header is a 403 and never read;
+/// outside its route set (`trust::caller_may`) it is a 403 before any
+/// handler runs; a handler that binds an actor from its input sees an
+/// `enforce` binding with no actor, so a named one is a 401; and its answer
+/// is redacted exactly as a viewer's (`credential_view`). It is never an
+/// operator and never an admin read.
+async fn caller_gate(
+    caller: trust::Caller,
+    matched: Option<&str>,
+    mut request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    let query = request.uri().query().unwrap_or("").to_string();
+    let headers = request.headers();
+    if [trust::ASSERTION_HEADER, trust::ACTOR_USERNAME_HEADER, trust::ACTOR_ROLE_HEADER]
+        .iter()
+        .any(|name| headers.contains_key(*name))
+    {
+        return (StatusCode::FORBIDDEN, format!("the {} credential carries no actor", caller.name())).into_response();
+    }
+    if !trust::caller_may(caller, &method, matched, &path, &query) {
+        return (
+            StatusCode::FORBIDDEN,
+            format!("the {} credential only reads {}", caller.name(), caller.routes().join(", ")),
+        )
+            .into_response();
+    }
+    tracing::Span::current().record("credential", caller.name());
+    let route = format!("{method} {}", matched.unwrap_or(path.as_str()));
+    request
+        .extensions_mut()
+        .insert(trust::ActorBinding::new(trust::AssertionMode::Enforce, None, false, route));
+    let response = credential_view::scope(true, next.run(request)).await;
+    credential_view::redact_response(response).await
+}
+
+/// Which part of this binary a process runs (#4235). `api` (the default)
+/// serves `/api/v1` behind the credential gate and runs whatever
+/// `WORKER_LOOPS` names. `worker` runs its loops and serves only the public
+/// probes and metrics: no `/api/v1` route exists on its listener, so it needs
+/// no service token, and it refuses to boot if it is handed one, so the BFF
+/// credential cannot drift back into a loop-only container (#4235: four
+/// workers carried it only to pass the #2183 gate).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackendRole {
+    Api,
+    Worker,
+}
+
+/// The credentials a worker-role process must not hold (#4235): every bearer
+/// the API gate accepts, in both the plain and the `_FILE` form.
+pub const WORKER_FORBIDDEN_CREDENTIALS: &[&str] = &[
+    "SERVICE_TOKEN",
+    "SERVICE_TOKEN_PREVIOUS",
+    "EXPORT_TOKEN",
+    "EXPORT_TOKEN_PREVIOUS",
+    "DEV_SERVICE_TOKEN",
+    "DIAGNOSTICS_TOKEN",
+    "DIAGNOSTICS_TOKEN_PREVIOUS",
+];
+
+/// A worker-role boot refusal. Names, never values.
+#[derive(Debug)]
+pub struct WorkerRoleRefusal(pub String);
+
+impl std::fmt::Display for WorkerRoleRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "[E-WORKER-ROLE] refusing to start: {} (#4235, see docs/BACKEND-TRUST-BOUNDARY.md)", self.0)
+    }
+}
+
+impl std::error::Error for WorkerRoleRefusal {}
+
+/// `BACKEND_ROLE`, and for `worker` the checks above: at least one loop, and
+/// no API credential in the environment (an empty value counts as unset, the
+/// same as everywhere else). Pure over an env lookup, so its truth table is
+/// tested without touching the process environment.
+pub fn backend_role_from_env(env: &dyn Fn(&str) -> Option<String>) -> Result<BackendRole, WorkerRoleRefusal> {
+    let set = |name: &str| env(name).is_some_and(|value| !value.trim().is_empty());
+    match env("BACKEND_ROLE").as_deref().map(str::trim) {
+        None | Some("") | Some("api") => Ok(BackendRole::Api),
+        Some("worker") => {
+            if !set("WORKER_LOOPS") {
+                return Err(WorkerRoleRefusal("BACKEND_ROLE=worker needs WORKER_LOOPS".into()));
+            }
+            let held: Vec<String> = WORKER_FORBIDDEN_CREDENTIALS
+                .iter()
+                .flat_map(|name| [name.to_string(), format!("{name}_FILE")])
+                .filter(|name| set(name))
+                .collect();
+            if !held.is_empty() {
+                return Err(WorkerRoleRefusal(format!(
+                    "BACKEND_ROLE=worker serves no /api/v1 and calls none, so it holds no API credential; remove {}",
+                    held.join(", ")
+                )));
+            }
+            Ok(BackendRole::Worker)
+        }
+        Some(other) => Err(WorkerRoleRefusal(format!("BACKEND_ROLE={other:?}; use api or worker"))),
+    }
+}
+
+/// The worker role's whole surface (#4235): the public probes and the
+/// metrics scrape, with the same observability wrapper as [`router`], and no
+/// `/api/v1` route at all, so no credential is needed and none is accepted.
+pub fn worker_router(state: AppState) -> Router {
+    let app: ContractRouter = ContractRouter::default()
+        .merge(public_router())
+        .layer(middleware::from_fn_with_state(state.clone(), obs::observe))
+        .layer(tower_http::trace::TraceLayer::new_for_http());
+    app.with_state(state).into()
+}
 
 /// When this binary was compiled, as RFC 3339, or "unknown".
 ///
@@ -1189,5 +1308,41 @@ mod readiness_tests {
         let readiness = readiness_verdict(Ok("unknown".into()), Ok(vec![]));
         assert!(readiness.ready);
         assert_eq!(readiness.cluster, "unknown");
+    }
+}
+
+#[cfg(test)]
+mod worker_role_tests {
+    use super::{backend_role_from_env, BackendRole, WorkerRoleRefusal, WORKER_FORBIDDEN_CREDENTIALS};
+
+    // ---- #4235: the worker role holds no API credential ----------------------
+
+    fn role(pairs: &[(&str, &str)]) -> Result<BackendRole, WorkerRoleRefusal> {
+        let env: std::collections::HashMap<String, String> =
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        backend_role_from_env(&|key| env.get(key).cloned())
+    }
+
+    #[test]
+    fn the_api_role_is_the_default_and_unchanged() {
+        assert_eq!(role(&[]).unwrap(), BackendRole::Api);
+        assert_eq!(role(&[("BACKEND_ROLE", "api"), ("SERVICE_TOKEN", "bff")]).unwrap(), BackendRole::Api);
+        assert_eq!(role(&[("BACKEND_ROLE", ""), ("WORKER_LOOPS", "correlator")]).unwrap(), BackendRole::Api);
+        assert!(role(&[("BACKEND_ROLE", "Worker")]).unwrap_err().to_string().contains("use api or worker"));
+    }
+
+    #[test]
+    fn the_worker_role_boots_without_and_refuses_any_api_credential() {
+        let loops = ("WORKER_LOOPS", "correlator,dashboard-rollups");
+        assert_eq!(role(&[("BACKEND_ROLE", "worker"), loops]).unwrap(), BackendRole::Worker);
+        // Compose forwards `${X:-}`: an empty value is unset, as for every secret.
+        assert_eq!(role(&[("BACKEND_ROLE", "worker"), loops, ("SERVICE_TOKEN", ""), ("APIARY_ALLOW_UNAUTH_DEV", "")]).unwrap(), BackendRole::Worker);
+        for name in WORKER_FORBIDDEN_CREDENTIALS.iter().flat_map(|n| [n.to_string(), format!("{n}_FILE")]) {
+            let message = role(&[("BACKEND_ROLE", "worker"), loops, (name.as_str(), "the-secret-value")]).unwrap_err().to_string();
+            assert!(message.contains("E-WORKER-ROLE") && message.contains(&name), "{name}: {message}");
+            assert!(!message.contains("the-secret-value"), "a value leaked: {message}");
+        }
+        assert!(role(&[("BACKEND_ROLE", "worker")]).unwrap_err().to_string().contains("needs WORKER_LOOPS"));
+        assert!(role(&[("BACKEND_ROLE", "worker"), ("WORKER_LOOPS", " ")]).is_err());
     }
 }

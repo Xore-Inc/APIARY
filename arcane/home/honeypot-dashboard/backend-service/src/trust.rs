@@ -52,6 +52,17 @@
 //!    that carries the marker is not what records are attributed to, so the
 //!    boot is refused.
 //!
+//! 7. **Scoped machine callers** (#4235). A machine that reads the API
+//!    without an operator behind it gets its own token, never the BFF's:
+//!    [`Caller`] names each one, its env var and the fixed set of reads it
+//!    may make, in code, so configuration can grant a token but never widen
+//!    it. A caller token sends no actor (an assertion or `x-actor-*` header
+//!    is a 403), is refused every mutation, every admin-only read and every
+//!    route outside its set, and its answers are redacted as a viewer's
+//!    (`credential_view`). It rotates on its own `_PREVIOUS` slot. The
+//!    worker containers hold no credential at all: they serve no `/api/v1`
+//!    (`BACKEND_ROLE=worker`, `lib.rs`) and call none.
+//!
 //! Every secret can be given as `NAME` or as `NAME_FILE` (the swarm secret
 //! convention from #3590), never both.
 //!
@@ -169,7 +180,55 @@ pub enum Principal {
     /// The dev credential pair (#3866): a BFF request from a local dev
     /// dashboard, verified against the dev key only.
     Dev,
+    /// A scoped machine caller (#4235): its own token, its own reads, no
+    /// actor.
+    Caller(Caller),
 }
+
+/// The machine callers that hold a scoped token (#4235), each with the env
+/// var its token is read from and the only reads it may make. The route set
+/// lives here rather than in configuration on purpose: an operator can issue
+/// or revoke a caller's token, never widen what it reaches. A new caller is
+/// a new variant, with its routes reviewed next to this table.
+///
+/// The worker roles are not here: their loops call no backend route, so they
+/// hold no token at all (`BACKEND_ROLE=worker` in `lib.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caller {
+    /// The diagnostics workflow's root helper
+    /// (`scripts/github-ci-runner/dashboard-source-health.sh`): the pipeline
+    /// summary on the source-health card, and nothing else.
+    Diagnostics,
+}
+
+impl Caller {
+    pub const ALL: &'static [Caller] = &[Caller::Diagnostics];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Caller::Diagnostics => "diagnostics",
+        }
+    }
+
+    /// The env var (or `_FILE`) its token is read from.
+    pub fn env(self) -> &'static str {
+        match self {
+            Caller::Diagnostics => "DIAGNOSTICS_TOKEN",
+        }
+    }
+
+    /// The route templates it may GET (or HEAD). Reads only, never an
+    /// admin-only one (a unit test holds every entry to that).
+    pub fn routes(self) -> &'static [&'static str] {
+        match self {
+            Caller::Diagnostics => &["/api/v1/source-health"],
+        }
+    }
+}
+
+/// The shortest scoped caller token accepted (#4235), the same floor as the
+/// dev token: a placeholder cannot be registered as a credential.
+pub const CALLER_TOKEN_MIN_LEN: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -217,6 +276,8 @@ pub struct Trust {
     pub keys: Option<Rotating<[u8; 32]>>,
     /// The optional dev pair (#3866). Never a rotation slot of `bff`/`keys`.
     pub dev: Option<DevCredential>,
+    /// Scoped machine callers (#4235), each with its own rotating token.
+    pub callers: Vec<(Caller, Rotating<String>)>,
 }
 
 /// A dev service token and the one public key its assertions must verify
@@ -238,7 +299,16 @@ impl Trust {
     /// The pre-#3577 posture: one token, nothing else. What tests and the
     /// default configuration amount to.
     pub fn bff_only(token: Option<String>) -> Self {
-        Self { bff: token.map(Rotating::new), export: None, mode: AssertionMode::Off, keys: None, dev: None }
+        Self { bff: token.map(Rotating::new), export: None, mode: AssertionMode::Off, keys: None, dev: None, callers: Vec::new() }
+    }
+
+    /// A worker role's trust (#4235): no credential at all, and nothing a
+    /// caller presents matches (the one expected value is empty, which
+    /// `matches_any` never accepts), so even a route registered by mistake
+    /// would answer 401 rather than fall open the way `bff: None` does. The
+    /// worker router mounts no `/api/v1` route, so nothing consults it.
+    pub fn closed() -> Self {
+        Self { bff: Some(Rotating::new(String::new())), ..Self::bff_only(None) }
     }
 
     /// Which credential the request presents, or None (401).
@@ -253,6 +323,11 @@ impl Trust {
         if let Some(dev) = &self.dev {
             if matches_any(&dev.token, presented, now) {
                 return Some(Principal::Dev);
+            }
+        }
+        for (caller, token) in &self.callers {
+            if matches_any(token, presented, now) {
+                return Some(Principal::Caller(*caller));
             }
         }
         if let Some(export) = &self.export {
@@ -342,6 +417,9 @@ impl Trust {
             // The export credential carries no actor; fail closed rather
             // than verify against some other credential's key.
             Principal::Export => return Err("the export credential carries no actor assertion".into()),
+            Principal::Caller(caller) => {
+                return Err(format!("the {} credential carries no actor assertion", caller.name()))
+            }
         }
         .ok_or("no verification key is configured")?;
         if token.len() > MAX_ASSERTION_LEN {
@@ -414,12 +492,20 @@ impl Trust {
                 }
             }
         }
+        let callers: Vec<String> = Caller::ALL
+            .iter()
+            .map(|caller| {
+                let token = self.callers.iter().find(|(c, _)| c == caller).map(|(_, t)| t.clone());
+                rotation(&format!("{}_token", caller.name()), &token)
+            })
+            .collect();
         format!(
-            "{} {} {} dev_credential={} actor_assertion_mode={}",
+            "{} {} {} dev_credential={} {} actor_assertion_mode={}",
             rotation("service_token", &self.bff),
             rotation("export_token", &self.export),
             rotation("assertion_key", &self.keys),
             if self.dev.is_some() { "set" } else { "unset" },
+            callers.join(" "),
             self.mode.as_str(),
         )
     }
@@ -691,6 +777,16 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// A scoped caller's whole surface (#4235): a GET or HEAD of one of its
+/// routes, and never an admin-only or secret-pivot read even if a route were
+/// listed by mistake. Anything else is a 403 before a handler runs.
+pub fn caller_may(caller: Caller, method: &Method, matched: Option<&str>, path: &str, query: &str) -> bool {
+    matches!(*method, Method::GET | Method::HEAD)
+        && matched.is_some_and(|matched| caller.routes().contains(&matched))
+        && !admin_only_read(method, matched, path)
+        && !secret_pivot_read(method, matched, path, query)
+}
+
 /// The export credential's whole surface.
 pub fn export_may(method: &Method, matched: Option<&str>) -> bool {
     *method == Method::GET && matched == Some(EXPORT_ROUTE)
@@ -896,7 +992,8 @@ pub fn from_env(
         )));
     }
     let dev = dev_credential(env, read, mode, bff.as_ref(), export.as_ref(), keys.as_ref())?;
-    Ok(Trust { bff, export, mode, keys, dev })
+    let callers = callers(env, read, bff.as_ref(), export.as_ref(), dev.as_ref())?;
+    Ok(Trust { bff, export, mode, keys, dev, callers })
 }
 
 /// The optional dev pair (#3866): `DEV_SERVICE_TOKEN` and
@@ -961,24 +1058,78 @@ fn dev_credential(
     Ok(Some(DevCredential { token: Rotating::new(token), key: Rotating::new(key) }))
 }
 
+/// The scoped caller tokens (#4235), each `NAME` or `NAME_FILE` with its own
+/// `_PREVIOUS` rotation slot. Each must be its own secret: equal to the BFF,
+/// export or dev token (or a `_PREVIOUS` of one), or to another caller's, it
+/// would carry that credential's reach or blur whose request it was. A caller
+/// token on an instance without `SERVICE_TOKEN` is refused too: there every
+/// request is let in as the BFF, and the scope would mean nothing.
+fn callers(
+    env: &dyn Fn(&str) -> Option<String>,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
+    bff: Option<&Rotating<String>>,
+    export: Option<&Rotating<String>>,
+    dev: Option<&DevCredential>,
+) -> Result<Vec<(Caller, Rotating<String>)>, TrustRefusal> {
+    let mut taken: Vec<String> = bff
+        .into_iter()
+        .chain(export)
+        .chain(dev.map(|dev| &dev.token))
+        .flat_map(Rotating::current_and_previous)
+        .cloned()
+        .collect();
+    let mut out = Vec::new();
+    for &caller in Caller::ALL {
+        let name = caller.env();
+        let Some(token) = rotating(env, read, name, secret(env, read, name)?)? else {
+            continue;
+        };
+        if bff.is_none() {
+            return Err(TrustRefusal(format!(
+                "{name} is set but SERVICE_TOKEN is not; without it every request is let in as the BFF and the {} scope would mean nothing",
+                caller.name()
+            )));
+        }
+        for value in token.current_and_previous() {
+            if value.chars().count() < CALLER_TOKEN_MIN_LEN {
+                return Err(TrustRefusal(format!(
+                    "{name} (or its _PREVIOUS) is shorter than {CALLER_TOKEN_MIN_LEN} characters; generate it with openssl rand -hex 32"
+                )));
+            }
+            if taken.contains(value) {
+                return Err(TrustRefusal(format!(
+                    "{name} (or its _PREVIOUS) equals another credential's value (SERVICE_TOKEN, EXPORT_TOKEN, DEV_SERVICE_TOKEN or another caller's); each caller token must be its own secret"
+                )));
+            }
+        }
+        taken.extend(token.current_and_previous().cloned());
+        out.push((caller, token));
+    }
+    Ok(out)
+}
+
 /// The shortest `DEV_SERVICE_TOKEN` accepted: 32 characters (the generator
 /// writes 43, 256 bits of base64url).
 pub const DEV_TOKEN_MIN_LEN: usize = 32;
 
 /// The bearer values this process holds, which `HOST_GATEWAY_TOKEN` must not
-/// equal: `SERVICE_TOKEN` (already resolved by `main`), `EXPORT_TOKEN` and
-/// `DEV_SERVICE_TOKEN`.
+/// equal: `SERVICE_TOKEN` (already resolved by `main`), `EXPORT_TOKEN`,
+/// `DEV_SERVICE_TOKEN` and every scoped caller token (#4235).
 pub fn bearer_values(
     env: &dyn Fn(&str) -> Option<String>,
     read: &dyn Fn(&str) -> std::io::Result<String>,
     service_token: Option<&str>,
 ) -> Result<Vec<String>, TrustRefusal> {
-    Ok(service_token
+    let mut values: Vec<String> = service_token
         .map(str::to_string)
         .into_iter()
         .chain(secret(env, read, "EXPORT_TOKEN")?)
         .chain(secret(env, read, "DEV_SERVICE_TOKEN")?)
-        .collect())
+        .collect();
+    for caller in Caller::ALL {
+        values.extend(secret(env, read, caller.env())?);
+    }
+    Ok(values)
 }
 
 impl<T> Rotating<T> {
@@ -1116,6 +1267,7 @@ mod tests {
             mode,
             keys: Some(Rotating::new(signer.public())),
             dev: None,
+            callers: Vec::new(),
         }
     }
 
@@ -1125,6 +1277,7 @@ mod tests {
     fn trust_with_dev(signer: &Signer, dev: &Signer, mode: AssertionMode) -> Trust {
         Trust {
             dev: Some(DevCredential { token: Rotating::new(DEV_TOKEN.into()), key: Rotating::new(dev.public()) }),
+            callers: Vec::new(),
             ..trust_with(signer, mode)
         }
     }
@@ -1487,6 +1640,7 @@ mod tests {
             ("/run/secrets/export", "export-from-file\n"),
             ("/run/secrets/empty", "\n"),
             ("/run/secrets/dev", "dev-token-from-a-file-0123456789abcdef\n"),
+            ("/run/secrets/diagnostics", "diagnostics-token-from-a-file-0123456789\n"),
         ].into();
         let service = env.get("SERVICE_TOKEN").cloned();
         from_env(
@@ -1947,5 +2101,109 @@ mod tests {
         let trust = trust_with_dev(&prod, &dev, AssertionMode::Enforce);
         let token = prod.mint("admin", "GET", "/api/v1/events", NOW);
         assert!(trust.verify(Principal::Export, &token, &Method::GET, "/api/v1/events", at(NOW)).is_err());
+    }
+
+    // ---- scoped machine callers (#4235) -------------------------------------
+
+    const DIAG: &str = "diagnostics-token-0123456789abcdef0123";
+
+    #[test]
+    fn a_caller_token_is_its_own_secret() {
+        let trust = config(&[("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN", DIAG)]).unwrap();
+        assert_eq!(trust.callers, vec![(Caller::Diagnostics, Rotating::new(DIAG.into()))]);
+        let trust = config(&[("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN_FILE", "/run/secrets/diagnostics")]).unwrap();
+        assert_eq!(trust.callers[0].1.current, "diagnostics-token-from-a-file-0123456789");
+        assert!(config(&[("SERVICE_TOKEN", "bff")]).unwrap().callers.is_empty(), "unset is no caller");
+
+        let long_bff = "bff-token-long-enough-0123456789abcdef";
+        let long_export = "export-token-long-enough-0123456789abcd";
+        for (pairs, needle) in [
+            (vec![("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN", "short")], "shorter than"),
+            (vec![("SERVICE_TOKEN", long_bff), ("DIAGNOSTICS_TOKEN", long_bff)], "own secret"),
+            (vec![("SERVICE_TOKEN", "bff"), ("EXPORT_TOKEN", long_export), ("DIAGNOSTICS_TOKEN", long_export)], "own secret"),
+            (vec![
+                ("SERVICE_TOKEN", "bff"), ("SERVICE_TOKEN_PREVIOUS", DIAG),
+                ("SERVICE_TOKEN_PREVIOUS_UNTIL", "2030-01-01T00:00:00Z"), ("DIAGNOSTICS_TOKEN", DIAG),
+            ], "own secret"),
+            (vec![("DIAGNOSTICS_TOKEN", DIAG)], "SERVICE_TOKEN is not"),
+            (vec![("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN", DIAG), ("DIAGNOSTICS_TOKEN_PREVIOUS", "old-diagnostics-token-0123456789abcdef")], "DIAGNOSTICS_TOKEN_PREVIOUS_UNTIL"),
+            (vec![("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN", DIAG), ("DIAGNOSTICS_TOKEN_PREVIOUS", "short"), ("DIAGNOSTICS_TOKEN_PREVIOUS_UNTIL", "2030-01-01T00:00:00Z")], "shorter than"),
+            (vec![("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN", DIAG), ("DIAGNOSTICS_TOKEN_FILE", "/run/secrets/diagnostics")], "both"),
+        ] {
+            let message = refusal(&pairs);
+            assert!(message.contains(needle), "{pairs:?}: {message}");
+            assert!(!message.contains(DIAG) && !message.contains(long_bff) && !message.contains(long_export), "a value leaked: {message}");
+        }
+        // The dev token may not double as one either.
+        let signer = Signer::generate();
+        let pem = signer.public_pem();
+        let dev = Signer::generate().public_pem();
+        let message = refusal(&[
+            ("SERVICE_TOKEN", "bff"), ("ACTOR_ASSERTION_MODE", "enforce"), ("ACTOR_ASSERTION_PUBLIC_KEY", &pem),
+            ("DEV_SERVICE_TOKEN", DIAG), ("DEV_ACTOR_ASSERTION_PUBLIC_KEY", &dev), ("DIAGNOSTICS_TOKEN", DIAG),
+        ]);
+        assert!(message.contains("own secret"), "{message}");
+    }
+
+    #[test]
+    fn a_caller_token_names_its_caller_and_rotates_on_its_own() {
+        let trust = Trust {
+            callers: vec![(Caller::Diagnostics, Rotating { current: "diag-new".into(), previous: Some(("diag-old".into(), at(NOW))) })],
+            ..Trust::bff_only(Some("bff".into()))
+        };
+        let caller = Some(Principal::Caller(Caller::Diagnostics));
+        assert_eq!(trust.principal(&headers(&[("x-service-token", "diag-new")]), at(NOW)), caller);
+        assert_eq!(trust.principal(&headers(&[("x-service-token", "diag-old")]), at(NOW - 1)), caller);
+        assert_eq!(trust.principal(&headers(&[("x-service-token", "diag-old")]), at(NOW)), None);
+        assert_eq!(trust.principal(&headers(&[("x-service-token", "bff")]), at(NOW)), Some(Principal::Bff));
+        assert_eq!(trust.principal(&headers(&[("x-export-token", "diag-new")]), at(NOW)), None);
+        let line = trust.describe();
+        assert!(line.contains("diagnostics_token=set+previous-until-"), "{line}");
+        assert!(!line.contains("diag-new") && !line.contains("diag-old"), "{line}");
+        assert!(Trust::bff_only(Some("bff".into())).describe().contains("diagnostics_token=unset"));
+    }
+
+    #[test]
+    fn a_caller_reaches_its_reads_only_and_never_an_admin_one() {
+        let get = Method::GET;
+        let health = Some("/api/v1/source-health");
+        assert!(caller_may(Caller::Diagnostics, &get, health, "/api/v1/source-health", ""));
+        assert!(caller_may(Caller::Diagnostics, &Method::HEAD, health, "/api/v1/source-health", ""));
+        for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+            assert!(!caller_may(Caller::Diagnostics, &method, health, "/api/v1/source-health", ""), "{method}");
+        }
+        assert!(!caller_may(Caller::Diagnostics, &get, Some("/api/v1/events"), "/api/v1/events", ""));
+        assert!(!caller_may(Caller::Diagnostics, &get, None, "/api/v1/source-health", ""), "an unrouted path is no route");
+        for route in ADMIN_READ_ROUTES {
+            assert!(!caller_may(Caller::Diagnostics, &get, Some(route), route, ""), "{route}");
+        }
+        // No caller's table may list an admin-only read, a secret pivot or
+        // anything outside /api/v1.
+        for &caller in Caller::ALL {
+            assert!(!caller.routes().is_empty(), "{caller:?} has no routes; drop the variant instead");
+            for route in caller.routes() {
+                assert!(route.starts_with("/api/v1/"), "{caller:?}: {route}");
+                assert!(!admin_only_read(&get, Some(route), route), "{caller:?} lists the admin-only read {route}");
+                assert!(!route.contains("/store/") && !route.contains("/ioc/") && !route.contains("/entities/"),
+                    "{caller:?}: {route} can reach admin-only or secret data by parameter");
+            }
+            assert!(caller.env().ends_with("_TOKEN"), "{caller:?}");
+        }
+    }
+
+    #[test]
+    fn a_caller_verifies_no_assertion() {
+        let signer = Signer::generate();
+        let trust = trust_with(&signer, AssertionMode::Enforce);
+        let token = signer.mint("admin", "GET", "/api/v1/source-health", NOW);
+        let outcome = trust.verify(Principal::Caller(Caller::Diagnostics), &token, &Method::GET, "/api/v1/source-health", at(NOW));
+        assert!(outcome.unwrap_err().contains("diagnostics"));
+    }
+
+    #[test]
+    fn caller_tokens_are_bearer_values_the_gateway_token_must_avoid() {
+        let env: HashMap<&str, &str> = [("EXPORT_TOKEN", "e"), ("DIAGNOSTICS_TOKEN", DIAG)].into();
+        let values = bearer_values(&|key| env.get(key).map(|v| v.to_string()), &|_| Err(std::io::Error::other("none")), Some("bff")).unwrap();
+        assert_eq!(values, vec!["bff".to_string(), "e".to_string(), DIAG.to_string()]);
     }
 }

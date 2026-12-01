@@ -189,7 +189,12 @@ fn render(document: &mut Value) {
                          actorAssertion that goes with it must be signed by \
                          that key, and without one it is treated exactly as \
                          the production token without one. What it does is \
-                         recorded with a dev marker."
+                         recorded with a dev marker. A scoped machine caller \
+                         (#4235: DIAGNOSTICS_TOKEN, the diagnostics workflow) \
+                         presents its own token in this header too; it \
+                         reaches only its own reads (GET /api/v1/source-health), \
+                         carries no actor, and its answers are redacted as a \
+                         viewer's. Anything else is a 403."
                 },
                 "exportToken": {
                     "type": "apiKey",

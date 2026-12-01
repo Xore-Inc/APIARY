@@ -95,19 +95,12 @@ services:
       # dial must precede the flow it claims to explain. Where no candidate
       # survives that test, the tunnel address is left in place -- an
       # unattributed flow is honest, a wrong attacker is not.
-      # #2299: the #2183 boot gate refuses any apiary-backend role that
-      # boots without SERVICE_TOKEN, serving or not -- without this line
-      # every loop below was restart-looping since its deploy. Same
-      # credential the serving siblings already carry (line ~191), just
-      # copied onto the loop-only replicas.
-      - SERVICE_TOKEN=${DASHBOARD_SERVICE_TOKEN:-}
-      # #2320: the other half of the same gate. Env forwarding is
-      # per-service, so an empty-token deployment opts each role out
-      # individually -- leaving this off loop-only roles made them
-      # crash-loop on [E-SERVICE-TOKEN] while serving roles above booted
-      # on APIARY_ALLOW_UNAUTH_DEV=1. check-backend-boot-contract.py
-      # fails CI if any WORKER_LOOPS consumer drops either half again.
-      - APIARY_ALLOW_UNAUTH_DEV=${APIARY_ALLOW_UNAUTH_DEV:-}
+      # #4235: loop-only role. BACKEND_ROLE=worker serves no /api/v1 (only
+      # /livez, /healthz, /readyz, /metrics for the healthcheck) and its loops
+      # call no backend route, so it holds no API credential and refuses to
+      # boot if handed one. This replaces the dashboard's SERVICE_TOKEN that
+      # #2299/#2320 copied in only to pass the #2183 boot gate.
+      - BACKEND_ROLE=worker
       # dashboard-rollups (#2046): same pure-ES shape — writes the three
       # derived rollup indices the overview/map/kill-chain endpoints read;
       # nothing mounted, nothing local, fully disposable/rebuildable.
@@ -298,15 +291,12 @@ services:
       # #3573: tunnel-side ports only the fleet's own services use; traffic to
       # them is counted as fleet-internal on source health. Unset = built-in list.
       - HONEYPOT_FLEET_SERVICE_PORTS=${HONEYPOT_FLEET_SERVICE_PORTS:-}
-      # #2299: loop-only role, still subject to the #2183 boot gate.
-      - SERVICE_TOKEN=${DASHBOARD_SERVICE_TOKEN:-}
-      # #2320: the other half of the same gate. Env forwarding is
-      # per-service, so an empty-token deployment opts each role out
-      # individually -- leaving this off loop-only roles made them
-      # crash-loop on [E-SERVICE-TOKEN] while serving roles above booted
-      # on APIARY_ALLOW_UNAUTH_DEV=1. check-backend-boot-contract.py
-      # fails CI if any WORKER_LOOPS consumer drops either half again.
-      - APIARY_ALLOW_UNAUTH_DEV=${APIARY_ALLOW_UNAUTH_DEV:-}
+      # #4235: loop-only role. BACKEND_ROLE=worker serves no /api/v1 (only
+      # /livez, /healthz, /readyz, /metrics for the healthcheck) and its loops
+      # call no backend route, so it holds no API credential and refuses to
+      # boot if handed one. This replaces the dashboard's SERVICE_TOKEN that
+      # #2299/#2320 copied in only to pass the #2183 boot gate.
+      - BACKEND_ROLE=worker
       - WORKER_LOOPS=es-results-importer
       - IMPORT_INTERVAL=${ES_IMPORTER_INTERVAL:-300}
       - IMPORTER_STATE=/state-importer/es-results-importer.json
@@ -377,16 +367,12 @@ services:
     restart: unless-stopped
     network_mode: none
     environment:
-      # #2299: loop-only role (offline, network_mode: none), still subject
-      # to the #2183 boot gate.
-      - SERVICE_TOKEN=${DASHBOARD_SERVICE_TOKEN:-}
-      # #2320: the other half of the same gate. Env forwarding is
-      # per-service, so an empty-token deployment opts each role out
-      # individually -- leaving this off loop-only roles made them
-      # crash-loop on [E-SERVICE-TOKEN] while serving roles above booted
-      # on APIARY_ALLOW_UNAUTH_DEV=1. check-backend-boot-contract.py
-      # fails CI if any WORKER_LOOPS consumer drops either half again.
-      - APIARY_ALLOW_UNAUTH_DEV=${APIARY_ALLOW_UNAUTH_DEV:-}
+      # #4235: loop-only role. BACKEND_ROLE=worker serves no /api/v1 (only
+      # /livez, /healthz, /readyz, /metrics for the healthcheck) and its loops
+      # call no backend route, so it holds no API credential and refuses to
+      # boot if handed one. This replaces the dashboard's SERVICE_TOKEN that
+      # #2299/#2320 copied in only to pass the #2183 boot gate.
+      - BACKEND_ROLE=worker
       - WORKER_LOOPS=ip-enrichment
       - LOGS_DIR=/logs
       - OUT_DIR=/logs/enriched
@@ -474,15 +460,12 @@ services:
       # #3573: tunnel-side ports only the fleet's own services use; traffic to
       # them is counted as fleet-internal on source health. Unset = built-in list.
       - HONEYPOT_FLEET_SERVICE_PORTS=${HONEYPOT_FLEET_SERVICE_PORTS:-}
-      # #2299: loop-only role, still subject to the #2183 boot gate.
-      - SERVICE_TOKEN=${DASHBOARD_SERVICE_TOKEN:-}
-      # #2320: the other half of the same gate. Env forwarding is
-      # per-service, so an empty-token deployment opts each role out
-      # individually -- leaving this off loop-only roles made them
-      # crash-loop on [E-SERVICE-TOKEN] while serving roles above booted
-      # on APIARY_ALLOW_UNAUTH_DEV=1. check-backend-boot-contract.py
-      # fails CI if any WORKER_LOOPS consumer drops either half again.
-      - APIARY_ALLOW_UNAUTH_DEV=${APIARY_ALLOW_UNAUTH_DEV:-}
+      # #4235: loop-only role. BACKEND_ROLE=worker serves no /api/v1 (only
+      # /livez, /healthz, /readyz, /metrics for the healthcheck) and its loops
+      # call no backend route, so it holds no API credential and refuses to
+      # boot if handed one. This replaces the dashboard's SERVICE_TOKEN that
+      # #2299/#2320 copied in only to pass the #2183 boot gate.
+      - BACKEND_ROLE=worker
       - WORKER_LOOPS=payload-inventory
       # #4126: Zeek's HTTP file extractions. Their names are Zeek ids, not
       # hashes, so the scanner keys them by content (non-text only).
