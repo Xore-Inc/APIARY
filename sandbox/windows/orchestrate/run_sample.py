@@ -236,7 +236,11 @@ def verify_golden_checksum():
         return
     stat = GOLDEN_IMAGE.stat()
     current = f'{int(stat.st_mtime)}-{stat.st_size}'
-    stamp = sums.with_suffix(sums.suffix + '.verified')
+    # #4227: the golden image sits on a read-only mount; the stamp lives in the
+    # runner's state directory.
+    stamp_dir = Path(os.environ.get('WINDOWS_SANDBOX_STATE_DIR', '/var/lib/honeypot-windows-sandbox')) / 'golden-verified'
+    stamp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    stamp = stamp_dir / (GOLDEN_IMAGE.name + '.sha256.verified')
     if stamp.exists() and stamp.read_text().strip() == current:
         return
     log.info('Verifying golden image checksum (first use since last rebuild)...')
