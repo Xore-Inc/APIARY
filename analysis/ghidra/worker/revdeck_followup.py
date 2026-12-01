@@ -350,6 +350,16 @@ def followup_message(step: dict, index: int, resolved_function: str | None = Non
             f"that are still worth running, or [].")
 
 
+STEPS_ONLY_MESSAGE = (
+    "Your answer above ended without the machine-readable next steps. Reply with "
+    "only one fenced code block whose info string is next_steps and whose body is "
+    f"a JSON array of at most {MAX_STEPS_PER_ANSWER} read-only follow-up steps, "
+    "most useful first, each {\"tool\": \"<exact tool name>\", \"function\": "
+    "\"<entry address or exact name, only for one specific function>\", \"args\": "
+    "{}, \"why\": \"<one sentence>\"}, or [] if nothing is worth running. Do not "
+    "call any tool and write nothing else."
+)
+
 SYNTHESIS_MESSAGE = (
     "Automatic follow-up, final: write the consolidated verdict for this binary, "
     "taking in your first answer and every follow-up finding above. Do not call any "

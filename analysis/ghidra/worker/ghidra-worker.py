@@ -1530,6 +1530,24 @@ def _revdeck_triage(sample: Path) -> dict | None:
     cleaned, steps, rejected, source = rdf.parse_next_steps(raw_answer)
     chat["answer"] = _clean(cleaned, REVDECK_ANSWER_CHARS, keep_newlines=True)
     _mark_final(messages, cleaned, steps, store)
+    if source != "block" and rdf.Budget.from_env().enabled:
+        # #4173: the model wrote no machine-readable block (seen live: an empty
+        # "Next Steps:" heading). One short tool-less turn asks for the block
+        # alone; it is part of the first run, not of the follow-up budget.
+        before_retry = len(history)
+        retry = _revdeck_chat(job_id, rdf.STEPS_ONLY_MESSAGE, mode="copilot", thread_id=thread_id,
+                              step_budget=1, timeout=min(REVDECK_CHAT_TIMEOUT, 300))
+        if retry is not None:
+            r_clean, r_steps, r_rejected, r_source = rdf.parse_next_steps(retry.pop("_raw_answer", retry["answer"]))
+            history = _revdeck_history(job_id, thread_id) or history
+            extra = rdf.turn_messages(history[before_retry:], retry.pop("_events", []), store, turn=0,
+                                      started_at=now(), finished_at=now())
+            if extra:
+                extra[0]["steps_request"] = True
+                _mark_final(extra, r_clean, r_steps, store)
+                messages.extend(extra)
+            if r_source == "block":
+                steps, rejected, source = r_steps, r_rejected, "block-requested"
     system = next((m.get("content") for m in history if isinstance(m, dict) and m.get("role") == "system"), "")
     chat["transcript"] = {
         "version": rdf.TRANSCRIPT_VERSION,

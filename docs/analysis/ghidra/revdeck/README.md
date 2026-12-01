@@ -218,8 +218,12 @@ instruction (`NEXT_STEPS_PROTOCOL` in `worker/revdeck_followup.py`; a test keeps
 the two copies equal): end the final answer with a fenced ```` ```next_steps ````
 block holding a JSON array of at most five steps,
 `{"tool", "function"?, "args"?, "why"}`. The block is parsed, cut from the answer
-the dashboard shows, and stored as `revdeck.next_steps`. Only when a model
-ignores it is its Markdown "Next steps" list read instead
+the dashboard shows, and stored as `revdeck.next_steps`. The parser also takes
+the shapes qwen3:14b writes instead of the fence (a bare `next_steps` line over
+the array, or `next_steps: [...]` inside a ```` ```json ```` fence). When the
+answer has no block at all, one short tool-less turn asks for the block alone
+(`next_steps_source: "block-requested"`, recorded in the transcript with
+`steps_request`); only if that fails too is the Markdown "Next steps" list read
 (`next_steps_source: "prose"`). A step may only name one of Rev·Deck's read-only
 analysis tools (`READ_ONLY_TOOLS`); anything else is rejected and recorded in
 `next_steps_rejected`. Rev·Deck's registry has no tool that starts, re-runs or
