@@ -1548,6 +1548,9 @@ def _revdeck_triage(sample: Path) -> dict | None:
                 messages.extend(extra)
             if r_source == "block":
                 steps, rejected, source = r_steps, r_rejected, "block-requested"
+                # The first answer ended in an empty heading (#4173); the steps
+                # are shown separately now, so the heading goes too (#4247).
+                chat["answer"] = _clean(rdf.drop_dangling_next_steps_heading(cleaned), REVDECK_ANSWER_CHARS, keep_newlines=True)
     system = next((m.get("content") for m in history if isinstance(m, dict) and m.get("role") == "system"), "")
     chat["transcript"] = {
         "version": rdf.TRANSCRIPT_VERSION,

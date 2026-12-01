@@ -54,7 +54,31 @@ services:
     # and wait until the task is gone before `docker start hp-elasticsearch`.
     profiles: [legacy]
     restart: unless-stopped
+    # #3887: this copy has NO security and the data volume it would mount is
+    # the secured cluster's (#3981). Started as it is, it would serve every
+    # index to anyone on honeynet or llm-data with no credential. The wrapper
+    # refuses to start it unless security is on in its environment or the
+    # break-glass value below is set on purpose (recreate the container with
+    # LEGACY_ROLLBACK_ALLOW_INSECURE in the project .env; `docker start` alone
+    # cannot pass it). Making this copy secure means the node key, certificate
+    # and CA of docs/elasticsearch-security.md in a readable bind mount and the
+    # xpack.security.* settings of swarm/stacks/elasticsearch/stack.yml; until
+    # that is done it must never start without the guard.
+    # Read docs/elasticsearch-security.md, "Compose rollback copies".
+    entrypoint:
+      # bash, not sh: a dash sh drops environment variables whose names contain a dot
+      # (xpack.security.enabled), so the check would never see them.
+      - /bin/bash
+      - -c
+      - |
+        if ! env | grep -qx 'xpack.security.enabled=true' && [ "$${APIARY_LEGACY_ALLOW_INSECURE:-}" != "expose-without-security" ]; then
+          echo "hp-elasticsearch: REFUSING TO START without xpack.security (#3887, docs/elasticsearch-security.md)." >&2
+          echo "hp-elasticsearch: its data volume belongs to the secured cluster; enable security here, or set LEGACY_ROLLBACK_ALLOW_INSECURE=expose-without-security and recreate the container for a break-glass start." >&2
+          exit 78
+        fi
+        exec /bin/tini -- /usr/local/bin/docker-entrypoint.sh eswrapper
     environment:
+      - APIARY_LEGACY_ALLOW_INSECURE=${LEGACY_ROLLBACK_ALLOW_INSECURE:-}
       - discovery.type=single-node
       - xpack.security.enabled=false
       # 6g heap: the per-event-type index layout multiplies shard count, and
@@ -196,12 +220,42 @@ services:
     # deploy (`docker start hp-kibana` after scaling kibana_kibana to 0).
     profiles: [legacy]
     restart: unless-stopped
+    # #3887: no placeholder key any more. The saved-objects encryption key
+    # used to default to a value that is public in this repo, so the first
+    # connector or rule created under it would have been protected by nothing.
+    # KIBANA_ENCRYPTION_KEY is now unset by default and this wrapper refuses to
+    # start without a real one (32+ characters, not the old placeholder); the
+    # project interpolates an empty value, so deploying the other services is
+    # unaffected. It also refuses to talk to an Elasticsearch it has no
+    # credential for (the cluster is secured since #3981) unless the
+    # break-glass value is set, like hp-elasticsearch above. An object
+    # encrypted under the swarm Kibana's key cannot be read here; rotate with
+    # xpack.encryptedSavedObjects.keyRotation.decryptionOnlyKeys if that matters.
+    entrypoint:
+      # bash, not sh: a dash sh drops environment variables whose names contain a dot
+      # (xpack.security.enabled), so the check would never see them.
+      - /bin/bash
+      - -c
+      - |
+        key="$${XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY:-}"
+        case "$$key" in *CHANGE_ME*) key="" ;; esac
+        if [ "$${#key}" -lt 32 ]; then
+          echo "hp-kibana: REFUSING TO START: KIBANA_ENCRYPTION_KEY is unset, a placeholder or shorter than 32 characters (#3887). Generate one with openssl rand -hex 32 and recreate the container." >&2
+          exit 78
+        fi
+        if [ -z "$${ELASTICSEARCH_SERVICEACCOUNTTOKEN:-}" ] && [ "$${APIARY_LEGACY_ALLOW_INSECURE:-}" != "expose-without-security" ]; then
+          echo "hp-kibana: REFUSING TO START without a service-account token for the secured Elasticsearch (#3887, docs/elasticsearch-security.md)." >&2
+          exit 78
+        fi
+        exec /bin/tini -- /usr/local/bin/kibana-docker
     environment:
+      - APIARY_LEGACY_ALLOW_INSECURE=${LEGACY_ROLLBACK_ALLOW_INSECURE:-}
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
       - XPACK_SECURITY_ENABLED=false
       - XPACK_FLEET_ENABLED=false
       - TELEMETRY_ENABLED=false
-      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY:-CHANGE_ME_32_CHAR_MINIMUM_KEY_1234}
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY:-}
+      - ELASTICSEARCH_SERVICEACCOUNTTOKEN=${LEGACY_KIBANA_ES_TOKEN:-}
     ports:
       - ${HP_BIND:-10.8.0.2}:19601:5601
     networks:

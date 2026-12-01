@@ -1,0 +1,11 @@
+[Unit]
+Description=Live compose file drift check (VPS and homeserver stacks vs origin/main)
+
+[Timer]
+OnCalendar=*-*-* 00/6:25:00
+# A workstation: run a missed check at the next boot instead of skipping it.
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

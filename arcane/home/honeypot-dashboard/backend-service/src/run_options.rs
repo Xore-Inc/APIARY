@@ -24,6 +24,9 @@ pub const MAX_AUTO_DELETE_DAYS: u32 = 365;
 const LINUX_HARD_MAX_SECONDS: u32 = 200;
 /// CAPE's own worker budget (cape-worker.py ANALYSIS_TIMEOUT) is 1200 s.
 const CAPE_HARD_MAX_SECONDS: u32 = 600;
+/// The Windows runner's detonation window, bounded below the child's
+/// 1800 s workbench timeout with room for boot, collection and export.
+const WINDOWS_HARD_MAX_SECONDS: u32 = 900;
 const MIN_SECONDS: u32 = 30;
 
 /// Per-analyzer options. Blank strings and zero mean "the route default"; the
@@ -49,6 +52,9 @@ pub struct RunOptions {
     pub tls_intercept: bool,
     /// Exit country for the tor mode, a two-letter code or "any".
     pub tor_exit_country: String,
+    /// #4227: which guest OS image runs the sample. Blank means the route's
+    /// default image; routes with one image accept only blank or "default".
+    pub guest_image: String,
 }
 
 /// Run-level privacy and retention, from the dialog's privacy section.
@@ -88,6 +94,9 @@ pub struct RouteSpec {
     pub command_line_pe_only: bool,
     pub network_modes: Vec<Choice>,
     pub tor_countries: Vec<Choice>,
+    /// #4227: the guest OS images, default first. A route with one image
+    /// lists a single `default` choice.
+    pub guest_images: Vec<Choice>,
 }
 
 /// Network modes in the order the dialog lists them.
@@ -99,6 +108,26 @@ pub const NETWORK_MODES: &[(&str, &str)] = &[
     ("guarded", "Guarded internet (rate limits, abuse ports blocked)"),
     ("proxy", "Residential proxy / VPN (provider you configure)"),
 ];
+
+/// Guest images of the Windows sandbox, default first (#4227). The host keeps
+/// one golden image per id (`<id>-sandbox.qcow2`) and its probe reports each
+/// one's readiness under `guest_images["windows-sandbox"]`.
+pub const WINDOWS_GUEST_IMAGES: &[(&str, &str)] = &[
+    ("win11", "Windows 11 Enterprise 26H2 (evaluation)"),
+    ("win10", "Windows 10 22H2"),
+    ("server2025", "Windows Server 2025 (evaluation)"),
+];
+
+/// The single image of a route that has only one.
+fn single_image() -> Vec<Choice> {
+    vec![choice("default", "Route image", true, "")]
+}
+
+/// True when the route has more than its single default image, so each
+/// image's readiness comes from the host probe.
+fn has_guest_images(route: &str) -> bool {
+    route == WINDOWS_ROUTE
+}
 
 /// Exit countries the tor mode accepts. The host (netgw.py TOR_COUNTRIES) keeps
 /// the same list and checks it again.
@@ -125,6 +154,7 @@ fn tor_country_choices() -> Vec<Choice> {
 pub fn duration_bounds(route: &str) -> (u32, u32) {
     let (default_key, max_key, default_value, max_value, hard) = match route {
         LINUX_ROUTE => ("RUN_DURATION_LINUX_DEFAULT_SECONDS", "RUN_DURATION_LINUX_MAX_SECONDS", 120, 200, LINUX_HARD_MAX_SECONDS),
+        WINDOWS_ROUTE => ("RUN_DURATION_WINDOWS_DEFAULT_SECONDS", "RUN_DURATION_WINDOWS_MAX_SECONDS", 120, 600, WINDOWS_HARD_MAX_SECONDS),
         _ => ("RUN_DURATION_CAPE_DEFAULT_SECONDS", "RUN_DURATION_CAPE_MAX_SECONDS", 120, 300, CAPE_HARD_MAX_SECONDS),
     };
     let read = |key: &str, fallback: u32| {
@@ -180,6 +210,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             command_line_pe_only: false,
             network_modes: network_choices(true, ""),
             tor_countries: tor_country_choices(),
+            guest_images: single_image(),
         }),
         CAPE_ROUTE => Some(RouteSpec {
             route: CAPE_ROUTE,
@@ -217,9 +248,49 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             command_line_pe_only: true,
             network_modes: network_choices(true, ""),
             tor_countries: tor_country_choices(),
+            guest_images: single_image(),
         }),
-        WINDOWS_ROUTE | GHOSTS_ROUTE => Some(RouteSpec {
-            route: if route == GHOSTS_ROUTE { GHOSTS_ROUTE } else { WINDOWS_ROUTE },
+        WINDOWS_ROUTE => Some(RouteSpec {
+            route: WINDOWS_ROUTE,
+            duration_default_seconds: default,
+            duration_max_seconds: max,
+            duration_min_seconds: MIN_SECONDS,
+            capabilities: vec![
+                cap("duration", true, ""),
+                cap("start_location", true, ""),
+                cap("change_extension", true, ""),
+                cap("hide_source", true, ""),
+                cap("command_line", true, ""),
+                cap("browser", false, "Browser runs for URLs arrive with URL mode (phase 6)."),
+                cap("auto_confirm_uac", true, ""),
+                cap("elevate", true, ""),
+                cap("software_set", false, "One software set per guest image; pick the guest OS instead."),
+                cap("locale", false, "The Windows images are en-US; other locales need an image rebuild."),
+                cap("interactivity", true, ""),
+            ],
+            start_locations: vec![
+                choice("downloads", "Downloads", true, ""),
+                choice("desktop", "Desktop", true, ""),
+                choice("user_home", "User home", true, ""),
+                choice("appdata", "AppData (Roaming)", true, ""),
+                choice("temp", "Temp (%TEMP%)", true, ""),
+                choice("windows", "Windows dir (C:\\Windows, needs elevate)", true, ""),
+                choice("root", "Root drive (C:\\, needs elevate)", true, ""),
+            ],
+            interactivity: vec![
+                choice("automated", "Automated interaction (mouse, keyboard, dialog clicks)", true, ""),
+                choice("off", "No interaction", true, ""),
+            ],
+            locales: vec![choice("default", "Image locale (en-US)", true, "")],
+            command_line_pe_only: true,
+            network_modes: network_choices(true, ""),
+            tor_countries: tor_country_choices(),
+            guest_images: WINDOWS_GUEST_IMAGES.iter().map(|(id, label)| choice(id, label, true, "")).collect(),
+        }),
+        // #4227 wires the Windows sandbox only; the WAN-permitted GHOSTS route
+        // stays without run options until its own phase.
+        GHOSTS_ROUTE => Some(RouteSpec {
+            route: GHOSTS_ROUTE,
             duration_default_seconds: default,
             duration_max_seconds: max,
             duration_min_seconds: MIN_SECONDS,
@@ -236,6 +307,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             command_line_pe_only: false,
             network_modes: network_choices(false, "This route is not wired to run options yet."),
             tor_countries: tor_country_choices(),
+            guest_images: single_image(),
         }),
         _ => None,
     }
@@ -272,7 +344,33 @@ pub fn network_mode_status(
     }
 }
 
-/// `spec_json` with each network mode's live status filled in.
+/// What the host says about one guest image right now. Routes with a single
+/// image always pass; for the others a missing, stale or silent probe is a
+/// refusal, as for network modes.
+pub fn guest_image_status(
+    route: &str,
+    image: &str,
+    report: Option<&crate::analyzer_readiness::ReadinessReport>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), String> {
+    if !has_guest_images(route) {
+        return Ok(());
+    }
+    let Some(report) = report else {
+        return Err("readiness probe has not reported on this host".into());
+    };
+    if !crate::analyzer_readiness::is_fresh(report, now) {
+        return Err("readiness probe is stale".into());
+    }
+    match report.guest_images.get(route).and_then(|images| images.get(image)) {
+        None => Err("the host reports nothing for this guest image".into()),
+        Some(probe) if probe.ready => Ok(()),
+        Some(probe) if probe.reason.trim().is_empty() => Err("not ready".into()),
+        Some(probe) => Err(probe.reason.clone()),
+    }
+}
+
+/// `spec_json` with each network mode's and guest image's live status filled in.
 pub fn spec_json_live(
     route: &str,
     report: Option<&crate::analyzer_readiness::ReadinessReport>,
@@ -286,6 +384,15 @@ pub fn spec_json_live(
             continue;
         }
         if let Err(reason) = network_mode_status(route, entry.id, report, now) {
+            entry.supported = false;
+            entry.reason = reason;
+        }
+    }
+    for entry in &mut spec.guest_images {
+        if !entry.supported {
+            continue;
+        }
+        if let Err(reason) = guest_image_status(route, entry.id, report, now) {
             entry.supported = false;
             entry.reason = reason;
         }
@@ -306,6 +413,21 @@ pub fn check_network_live(
     }
     let mode = if options.network_mode.is_empty() { "isolated" } else { options.network_mode.as_str() };
     network_mode_status(route, mode, report, now).map_err(|reason| format!("network mode {mode} is not available on {route}: {reason}"))
+}
+
+/// Refuses a run whose guest image the host has not reported ready right now.
+/// Called at run creation, after `normalize`, with the live probe report.
+pub fn check_guest_image_live(
+    route: &str,
+    options: &RunOptions,
+    report: Option<&crate::analyzer_readiness::ReadinessReport>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), String> {
+    let Some(spec) = route_spec(route) else {
+        return Ok(());
+    };
+    let image = if options.guest_image.is_empty() { spec.guest_images[0].id } else { options.guest_image.as_str() };
+    guest_image_status(route, image, report, now).map_err(|reason| format!("guest image {image} is not available on {route}: {reason}"))
 }
 
 fn capability<'a>(spec: &'a RouteSpec, option: &str) -> Option<&'a Capability> {
@@ -403,6 +525,10 @@ pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<Ru
     if options.tor_exit_country.is_empty() {
         options.tor_exit_country = "any".into();
     }
+    options.guest_image = options.guest_image.trim().to_string();
+    if options.guest_image.is_empty() {
+        options.guest_image = spec.guest_images[0].id.to_string();
+    }
     options.command_line = options.command_line.trim().to_string();
     options.start_location = options.start_location.trim().to_string();
     options.interactivity = options.interactivity.trim().to_string();
@@ -439,9 +565,13 @@ pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<Ru
     if route == CAPE_ROUTE && options.start_location == "appdata" && !pe_executable {
         return Err("start location AppData applies to PE executables only on cape".into());
     }
-    // Locations that only root can write need elevate (the guest copies the
-    // sample there as root only when elevate is on).
-    if matches!(options.start_location.as_str(), "system" | "root") && !options.elevate {
+    // Locations that only root (Linux) or an administrator (Windows) can write
+    // need elevate: the guest copies the sample there only when elevate is on.
+    let needs_elevate = match route {
+        WINDOWS_ROUTE => matches!(options.start_location.as_str(), "windows" | "root"),
+        _ => matches!(options.start_location.as_str(), "system" | "root"),
+    };
+    if needs_elevate && !options.elevate {
         return Err(format!("start location {} needs elevate on {route}", options.start_location));
     }
     if options.change_extension && !supported("change_extension") {
@@ -499,6 +629,14 @@ pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<Ru
         }
     } else if !spec.interactivity.iter().any(|c| c.id == options.interactivity && c.supported) {
         return Err(format!("unknown interactivity {}", options.interactivity));
+    }
+    match spec.guest_images.iter().find(|c| c.id == options.guest_image) {
+        Some(c) if c.supported => {}
+        Some(c) => return Err(format!("guest image {} is not available on {route}: {}", c.label, c.reason)),
+        None if spec.guest_images.len() == 1 => {
+            return Err(format!("{route} has one guest image; leave guest_image blank or \"default\" (got {})", options.guest_image))
+        }
+        None => return Err(format!("unknown guest image {} on {route}", options.guest_image)),
     }
     Ok(options)
 }
@@ -675,7 +813,18 @@ mod tests {
             routes: Default::default(),
             isolation: Default::default(),
             network_modes: by_route,
+            guest_images: Default::default(),
         }
+    }
+
+    fn report_with_images(images: &[(&str, bool, &str)]) -> crate::analyzer_readiness::ReadinessReport {
+        let mut report = report_with(WINDOWS_ROUTE, "fakenet", true, "");
+        let probes = images
+            .iter()
+            .map(|(id, ready, reason)| ((*id).to_string(), crate::analyzer_readiness::RouteProbe { ready: *ready, reason: (*reason).into() }))
+            .collect();
+        report.guest_images.insert(WINDOWS_ROUTE.to_string(), probes);
+        report
     }
 
     fn at(secs: i64) -> chrono::DateTime<chrono::Utc> {
@@ -713,8 +862,189 @@ mod tests {
     }
 
     #[test]
-    fn windows_routes_are_not_wired_yet() {
-        let spec = route_spec(WINDOWS_ROUTE).unwrap();
+    fn ghosts_route_is_not_wired_yet() {
+        let spec = route_spec(GHOSTS_ROUTE).unwrap();
         assert!(spec.capabilities.iter().all(|c| !c.supported));
+        assert!(spec.network_modes.iter().all(|c| !c.supported));
+        assert_eq!(spec.guest_images.len(), 1);
+        let raw = RunOptions { elevate: true, ..Default::default() };
+        assert!(normalize(GHOSTS_ROUTE, true, raw).is_err());
+    }
+
+    #[test]
+    fn windows_sandbox_capabilities_follow_the_contract() {
+        let spec = route_spec(WINDOWS_ROUTE).unwrap();
+        let supported: Vec<&str> = spec.capabilities.iter().filter(|c| c.supported).map(|c| c.option).collect();
+        assert_eq!(
+            supported,
+            ["duration", "start_location", "change_extension", "hide_source", "command_line", "auto_confirm_uac", "elevate", "interactivity"]
+        );
+        for refused in ["browser", "software_set", "locale"] {
+            let c = capability(&spec, refused).unwrap();
+            assert!(!c.supported && !c.reason.is_empty(), "{refused}");
+        }
+        assert!(spec.command_line_pe_only);
+        let locations: Vec<&str> = spec.start_locations.iter().map(|c| c.id).collect();
+        assert_eq!(locations, ["downloads", "desktop", "user_home", "appdata", "temp", "windows", "root"]);
+        let interactivity: Vec<&str> = spec.interactivity.iter().map(|c| c.id).collect();
+        assert_eq!(interactivity, ["automated", "off"]);
+        let images: Vec<&str> = spec.guest_images.iter().map(|c| c.id).collect();
+        assert_eq!(images, ["win11", "win10", "server2025"]);
+        assert!(spec.network_modes.iter().all(|c| c.supported), "statically every mode is offered; the live probe gates them");
+    }
+
+    #[test]
+    fn windows_defaults_fill_blanks() {
+        let out = normalize(WINDOWS_ROUTE, true, RunOptions::default()).unwrap();
+        assert_eq!(out.duration_seconds, duration_bounds(WINDOWS_ROUTE).0);
+        assert_eq!(out.start_location, "downloads");
+        assert_eq!(out.interactivity, "automated");
+        assert_eq!(out.guest_image, "win11");
+        assert_eq!(out.network_mode, "isolated");
+    }
+
+    #[test]
+    fn windows_duration_bounds_default_to_120_and_600() {
+        // The env vars are unset in tests; the built-in defaults apply.
+        if std::env::var("RUN_DURATION_WINDOWS_MAX_SECONDS").is_err() && std::env::var("RUN_DURATION_WINDOWS_DEFAULT_SECONDS").is_err() {
+            assert_eq!(duration_bounds(WINDOWS_ROUTE), (120, 600));
+        }
+        let spec = route_spec(WINDOWS_ROUTE).unwrap();
+        assert!(spec.duration_max_seconds <= WINDOWS_HARD_MAX_SECONDS);
+        let mut raw = RunOptions { duration_seconds: spec.duration_max_seconds, ..Default::default() };
+        assert!(normalize(WINDOWS_ROUTE, true, raw.clone()).is_ok());
+        raw.duration_seconds = spec.duration_max_seconds + 1;
+        assert!(normalize(WINDOWS_ROUTE, true, raw.clone()).is_err());
+        raw.duration_seconds = MIN_SECONDS - 1;
+        assert!(normalize(WINDOWS_ROUTE, true, raw).is_err());
+    }
+
+    #[test]
+    fn windows_dir_and_root_need_elevate() {
+        for location in ["windows", "root"] {
+            let raw = RunOptions { start_location: location.into(), ..Default::default() };
+            let err = normalize(WINDOWS_ROUTE, true, raw.clone()).unwrap_err();
+            assert!(err.contains("needs elevate"), "{err}");
+            let elevated = RunOptions { elevate: true, ..raw };
+            assert!(normalize(WINDOWS_ROUTE, true, elevated).is_ok(), "{location}");
+        }
+        // The Linux id is not a Windows location.
+        let raw = RunOptions { start_location: "system".into(), elevate: true, ..Default::default() };
+        assert!(normalize(WINDOWS_ROUTE, true, raw).unwrap_err().contains("unknown start location"));
+        for location in ["downloads", "desktop", "user_home", "appdata", "temp"] {
+            let raw = RunOptions { start_location: location.into(), ..Default::default() };
+            assert!(normalize(WINDOWS_ROUTE, true, raw).is_ok(), "{location}");
+        }
+    }
+
+    #[test]
+    fn windows_supported_options_are_accepted() {
+        let raw = RunOptions {
+            change_extension: true,
+            hide_source: true,
+            auto_confirm_uac: true,
+            elevate: true,
+            interactivity: "off".into(),
+            command_line: "--quiet /x".into(),
+            guest_image: "server2025".into(),
+            network_mode: "fakenet".into(),
+            ..Default::default()
+        };
+        let out = normalize(WINDOWS_ROUTE, true, raw).unwrap();
+        assert_eq!(out.guest_image, "server2025");
+        assert_eq!(out.interactivity, "off");
+    }
+
+    #[test]
+    fn windows_refuses_what_it_cannot_honour_with_the_reason() {
+        let cases: [(RunOptions, &str); 6] = [
+            (RunOptions { software_set: "office".into(), ..Default::default() }, "pick the guest OS"),
+            (RunOptions { locale: "de-DE".into(), ..Default::default() }, "en-US"),
+            (RunOptions { browser: "edge".into(), ..Default::default() }, "URL mode"),
+            (RunOptions { interactivity: "frantic".into(), ..Default::default() }, "unknown interactivity"),
+            (RunOptions { guest_image: "win7".into(), ..Default::default() }, "unknown guest image"),
+            (RunOptions { command_line: "C:\\x".into(), ..Default::default() }, "backslashes"),
+        ];
+        for (raw, needle) in cases {
+            let err = normalize(WINDOWS_ROUTE, true, raw).unwrap_err();
+            assert!(err.contains(needle), "{err} should mention {needle}");
+        }
+        // Command lines are for PE executables only on this route.
+        let raw = RunOptions { command_line: "--flag".into(), ..Default::default() };
+        assert!(normalize(WINDOWS_ROUTE, false, raw).unwrap_err().contains("PE executables only"));
+    }
+
+    #[test]
+    fn single_image_routes_accept_only_the_default_image() {
+        for route in [LINUX_ROUTE, CAPE_ROUTE] {
+            let out = normalize(route, true, RunOptions::default()).unwrap();
+            assert_eq!(out.guest_image, "default", "{route}");
+            let explicit = RunOptions { guest_image: "default".into(), ..Default::default() };
+            assert!(normalize(route, true, explicit).is_ok(), "{route}");
+            let windows = RunOptions { guest_image: "win11".into(), ..Default::default() };
+            let err = normalize(route, true, windows).unwrap_err();
+            assert!(err.contains("one guest image"), "{route}: {err}");
+        }
+        // A route without run options still refuses any image value.
+        let raw = RunOptions { guest_image: "win11".into(), ..Default::default() };
+        assert!(normalize("deterministic", false, raw).is_err());
+    }
+
+    #[test]
+    fn a_guest_image_is_offered_only_when_the_host_says_ready() {
+        let report = report_with_images(&[("win11", true, ""), ("win10", false, "golden image win10-sandbox.qcow2 is not built")]);
+        assert!(guest_image_status(WINDOWS_ROUTE, "win11", Some(&report), at(30)).is_ok());
+        assert_eq!(
+            guest_image_status(WINDOWS_ROUTE, "win10", Some(&report), at(30)),
+            Err("golden image win10-sandbox.qcow2 is not built".into())
+        );
+        // silent, stale and missing probes are refusals
+        assert!(guest_image_status(WINDOWS_ROUTE, "server2025", Some(&report), at(30)).is_err());
+        assert!(guest_image_status(WINDOWS_ROUTE, "win11", Some(&report), at(3600)).is_err());
+        assert!(guest_image_status(WINDOWS_ROUTE, "win11", None, at(30)).is_err());
+        // single-image routes need nothing from the probe
+        assert!(guest_image_status(LINUX_ROUTE, "default", None, at(30)).is_ok());
+        assert!(check_guest_image_live(CAPE_ROUTE, &RunOptions::default(), None, at(30)).is_ok());
+        assert!(check_guest_image_live("deterministic", &RunOptions::default(), None, at(30)).is_ok());
+    }
+
+    #[test]
+    fn the_live_windows_spec_marks_images_and_modes_from_the_probe() {
+        let report = report_with_images(&[("win11", true, ""), ("win10", false, "golden image win10-sandbox.qcow2 is not built")]);
+        let spec = spec_json_live(WINDOWS_ROUTE, Some(&report), at(30));
+        let images = spec["guest_images"].as_array().unwrap();
+        let by_id = |id: &str| images.iter().find(|m| m["id"] == id).unwrap().clone();
+        assert_eq!(by_id("win11")["supported"], true);
+        assert_eq!(by_id("win10")["supported"], false);
+        assert_eq!(by_id("win10")["reason"], "golden image win10-sandbox.qcow2 is not built");
+        assert_eq!(by_id("server2025")["supported"], false);
+        let modes = spec["network_modes"].as_array().unwrap();
+        let mode = |id: &str| modes.iter().find(|m| m["id"] == id).unwrap().clone();
+        assert_eq!(mode("fakenet")["supported"], true);
+        assert_eq!(mode("isolated")["supported"], true);
+        assert_eq!(mode("tor")["supported"], false);
+        // run creation applies the same refusal
+        let win10 = RunOptions { guest_image: "win10".into(), ..Default::default() };
+        let normalized = normalize(WINDOWS_ROUTE, true, win10).unwrap();
+        assert!(check_guest_image_live(WINDOWS_ROUTE, &normalized, Some(&report), at(30)).unwrap_err().contains("not built"));
+        let default = normalize(WINDOWS_ROUTE, true, RunOptions::default()).unwrap();
+        assert!(check_guest_image_live(WINDOWS_ROUTE, &default, Some(&report), at(30)).is_ok());
+        assert!(check_guest_image_live(WINDOWS_ROUTE, &default, None, at(30)).is_err());
+        let tor = RunOptions { network_mode: "tor".into(), ..default };
+        assert!(check_network_live(WINDOWS_ROUTE, &tor, Some(&report), at(30)).is_err());
+        // a live spec without a probe report refuses every image
+        let none = spec_json_live(WINDOWS_ROUTE, None, at(30));
+        assert!(none["guest_images"].as_array().unwrap().iter().all(|c| c["supported"] == false));
+    }
+
+    #[test]
+    fn the_marker_carries_the_guest_image() {
+        let options = normalize(WINDOWS_ROUTE, true, RunOptions { guest_image: "win10".into(), ..Default::default() }).unwrap();
+        let body: Value = serde_json::from_str(&marker_body(WINDOWS_ROUTE, "abc", &options)).unwrap();
+        assert_eq!(body["route"], WINDOWS_ROUTE);
+        assert_eq!(body["options"]["guest_image"], "win10");
+        // an old client without guest_image still deserializes
+        let old: RunOptions = serde_json::from_str(r#"{"duration_seconds":60}"#).unwrap();
+        assert_eq!(old.guest_image, "");
     }
 }

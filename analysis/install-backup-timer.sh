@@ -5,13 +5,21 @@
 # Modelled on sandbox/install-worker.sh and
 # analysis/github/install-github-publisher.sh's own unit-install shape.
 #
-# Unlike those two, backup-honeypot.sh itself is not copied out to
-# /usr/local/libexec -- it's tightly coupled to the live checkout it backs
-# up (STACK_DIR defaults to /opt/stacks/apiary, and it tars up that
-# checkout's own analysis/dashboard/personas/state directories relative to
-# itself), so a stale copied-out version would silently drift from what it's
-# actually backing up. The systemd unit runs it in place instead, same
-# posture docs/RECOVERY.md already documents for factory-reset.sh.
+# backup-honeypot.sh and its two helpers (the operator-state exporter and the
+# container resolver) are copied to /usr/local/libexec (#4250), like
+# scripts/install-backup-essentials.sh does. This used to run the script in
+# place from the checkout it backs up, on the argument that a copy would drift.
+# The opposite happened: /opt/stacks/apiary is the 2026-10-18 tree and nothing
+# updates it, so the in-place script and exporter were stale and the export
+# failed every night. What the script backs up (STACK_DIR's config directories)
+# is data and stays where it is; the code it runs is now installed from a
+# current checkout, stamped with its sha256, and the script warns when the
+# copy differs from REPO_DIR's (see /etc/default/honeypot-backup) or is older
+# than STALE_AFTER_DAYS (default 45). Re-run this installer after a pull.
+#
+# Needs the checkout layout beside it: analysis/, scripts/es-operator-state-backup.py
+# and scripts/lib/task-container.sh. SELinux: /usr/local/libexec files are bin_t,
+# which the unit can exec.
 #
 # Failure posture, kept deliberately (#2348): both units are Type=oneshot
 # with no Restart= and no OnFailure= hook -- a failed run waits until the
@@ -28,6 +36,26 @@ set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
+repo_dir=$(cd -- "$script_dir/.." && pwd)
+libexec=/usr/local/libexec
+install -d -m 0755 -o root -g root "$libexec"
+# source file : installed name
+for pair in "$script_dir/backup-honeypot.sh:apiary-backup-honeypot.sh" \
+            "$repo_dir/scripts/es-operator-state-backup.py:apiary-es-operator-state-backup.py" \
+            "$repo_dir/scripts/lib/task-container.sh:apiary-task-container.sh"; do
+  src=${pair%%:*}
+  dst="$libexec/${pair#*:}"
+  [[ -f $src ]] || { echo "missing $src (run from a full checkout layout)" >&2; exit 1; }
+  mode=0755; [[ $dst == *task-container.sh ]] && mode=0644
+  install -m "$mode" -o root -g root "$src" "$dst"
+  sha256sum "$src" | cut -d' ' -f1 | install -m 0644 -o root -g root /dev/stdin "$dst.src-sha256"
+  command -v restorecon >/dev/null && restorecon "$dst" 2>/dev/null || true
+done
+# The old in-place run is gone; say so if something still points at it.
+if [[ -f /etc/default/honeypot-backup ]] && ! grep -q '^REPO_DIR=' /etc/default/honeypot-backup; then
+  echo "note: set REPO_DIR in /etc/default/honeypot-backup to a maintained checkout to enable the sha256 staleness check" >&2
+fi
+
 for unit in backup-honeypot.service backup-honeypot.timer; do
   install -m 0644 -o root -g root "$script_dir/$unit" "/etc/systemd/system/$unit"
 done
@@ -39,3 +67,5 @@ systemctl reset-failed backup-honeypot.service 2>/dev/null || true
 systemctl enable --now backup-honeypot.timer
 
 echo "backup-honeypot.timer installed and enabled -- daily, +/-30m random delay."
+echo "  runs:  $libexec/apiary-backup-honeypot.sh (copied from $repo_dir; re-run after a git pull)"
+echo "  check: $libexec/apiary-backup-honeypot.sh --check"

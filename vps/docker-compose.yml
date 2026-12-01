@@ -124,7 +124,7 @@ services:
 
   # ===== TRAEFIK =====
   traefik:
-    image: traefik:v3.7.19@sha256:aa942a00bce033c909bf1f7e861d93761be4b31a035f10d2410d33e38a8f41cf
+    image: traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
     container_name: traefik
     restart: unless-stopped
     ports:
@@ -344,84 +344,84 @@ services:
           memory: 32M
 
   socat-python-api:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-python-api
     restart: unless-stopped
     command: TCP4-LISTEN:5000,fork,reuseaddr TCP4:10.8.0.2:5000
     networks: [proxy]
 
   socat-redis-api:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-redis-api
     restart: unless-stopped
     command: TCP4-LISTEN:5001,fork,reuseaddr TCP4:10.8.0.2:5001
     networks: [proxy]
 
   socat-node-api:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-node-api
     restart: unless-stopped
     command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
     networks: [proxy]
 
   socat-uptime-kuma:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-uptime-kuma
     restart: unless-stopped
     command: TCP4-LISTEN:3001,fork,reuseaddr TCP4:10.8.0.2:3001
     networks: [proxy]
 
   socat-filebrowser:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-filebrowser
     restart: unless-stopped
     command: TCP4-LISTEN:8070,fork,reuseaddr TCP4:10.8.0.2:8070
     networks: [proxy]
 
   socat-vui-blog:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-vui-blog
     restart: unless-stopped
     command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
     networks: [proxy]
 
   socat-vui-blog-auth:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-vui-blog-auth
     restart: unless-stopped
     command: TCP4-LISTEN:3000,fork,reuseaddr TCP4:10.8.0.2:3000
     networks: [proxy]
 
   socat-svelte-blog:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-svelte-blog
     restart: unless-stopped
     command: TCP4-LISTEN:4174,fork,reuseaddr TCP4:10.8.0.2:4174
     networks: [proxy]
 
   socat-csharp-api:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-csharp-api
     restart: unless-stopped
     command: TCP4-LISTEN:5002,fork,reuseaddr TCP4:10.8.0.2:5002
     networks: [proxy]
 
   socat-go-api:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-go-api
     restart: unless-stopped
     command: TCP4-LISTEN:5003,fork,reuseaddr TCP4:10.8.0.2:5003
     networks: [proxy]
 
   socat-rust-api:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-rust-api
     restart: unless-stopped
     command: TCP4-LISTEN:5004,fork,reuseaddr TCP4:10.8.0.2:5004
     networks: [proxy]
 
   socat-upstream:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-upstream
     restart: unless-stopped
     command: TCP4-LISTEN:8123,fork,reuseaddr TCP4:10.8.0.2:8123
@@ -663,14 +663,14 @@ services:
   # join window spans a rotation instead of restarting from empty.
 
   socat-hp-http:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-http
     restart: unless-stopped
     command: TCP4-LISTEN:8081,fork,reuseaddr TCP4:10.8.0.2:19081
     networks: [proxy]
 
   socat-hp-snare:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-snare
     restart: unless-stopped
     command: TCP4-LISTEN:8082,fork,reuseaddr TCP4:10.8.0.2:19082
@@ -684,7 +684,7 @@ services:
   # (not the oidc-* gateway pattern below) -- a token's trigger request comes
   # from whoever opened the planted artifact, not an operator.
   socat-hp-canarytokens:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-canarytokens
     restart: unless-stopped
     command: TCP4-LISTEN:8083,fork,reuseaddr TCP4:10.8.0.2:19427
@@ -703,7 +703,7 @@ services:
   # gives it -- this is just a second, HTTP-hostname-routed path to the same
   # intentional destination, not a new capability.
   socat-hp-hellpot:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-hellpot
     restart: unless-stopped
     # #1908: 8090 (hellpot's Traefik-only listener), not the raw 8080 --
@@ -733,7 +733,7 @@ services:
   # edge addresses. The enrichment worker decides now, off the listen port
   # below.
   socat-hp-galah:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-galah
     restart: unless-stopped
     # #1891: 8890, not 8888. Both this and portbridge used to land on
@@ -757,7 +757,7 @@ services:
   # since 2026-10-30. The legacy socat-hp-dashboard bridge to dashboard-next
   # (19090) left with it. The container keeps its historical name.
   socat-hp-dashboard-next:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-dashboard-next
     restart: unless-stopped
     command: TCP4-LISTEN:8092,fork,reuseaddr TCP4:${DASHBOARD_CANDIDATE_HOST:-10.8.0.2}:${DASHBOARD_CANDIDATE_PORT:-19092}
@@ -768,7 +768,7 @@ services:
   # vps/traefik/dynamic.yml), which is the live issuer/admin path -- no
   # legacy auth-backend service exists any more.
   socat-hp-keycloak:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-keycloak
     restart: unless-stopped
     command: TCP4-LISTEN:8080,fork,reuseaddr TCP4:10.8.0.2:18080
@@ -778,7 +778,7 @@ services:
     # #3595: replaced by the swarm stack swarm/stacks/edge-kibana. Kept for
     # rollback behind the legacy profile: a plain `up` no longer starts it.
     profiles: [legacy]
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-kibana
     restart: unless-stopped
     command: TCP4-LISTEN:5601,fork,reuseaddr TCP4:10.8.0.2:19601
@@ -810,7 +810,7 @@ services:
     # #3595: replaced by the swarm stack swarm/stacks/edge-tanner. Kept for
     # rollback behind the legacy profile: a plain `up` no longer starts it.
     profiles: [legacy]
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-tanner
     restart: unless-stopped
     command: TCP4-LISTEN:8091,fork,reuseaddr TCP4:10.8.0.2:19091
@@ -842,7 +842,7 @@ services:
     # #3595: replaced by the swarm stack swarm/stacks/edge-evebox. Kept for
     # rollback behind the legacy profile: a plain `up` no longer starts it.
     profiles: [legacy]
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-evebox
     restart: unless-stopped
     command: TCP4-LISTEN:5636,fork,reuseaddr TCP4:10.8.0.2:19636
@@ -874,7 +874,7 @@ services:
     # #3595: replaced by the swarm stack swarm/stacks/edge-arkime. Kept for
     # rollback behind the legacy profile: a plain `up` no longer starts it.
     profiles: [legacy]
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-arkime
     restart: unless-stopped
     command: TCP4-LISTEN:8005,fork,reuseaddr TCP4:10.8.0.2:19080
@@ -909,7 +909,7 @@ services:
     # #3595: replaced by the swarm stack swarm/stacks/edge-revdeck. Kept for
     # rollback behind the legacy profile: a plain `up` no longer starts it.
     profiles: [legacy]
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-revdeck
     restart: unless-stopped
     command: TCP4-LISTEN:5000,fork,reuseaddr TCP4:10.8.0.2:19500
@@ -947,7 +947,7 @@ services:
     # #3595: replaced by the swarm stack swarm/stacks/edge-unsloth. Kept for
     # rollback behind the legacy profile: a plain `up` no longer starts it.
     profiles: [legacy]
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-unsloth
     restart: unless-stopped
     command: TCP4-LISTEN:8899,fork,reuseaddr TCP4:10.8.0.2:8899
@@ -985,7 +985,7 @@ services:
   # same as every other non-gated app (svelte-blog etc.), instead of an
   # isolated oidc-<app> network.
   socat-hp-arcane:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
+    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
     container_name: socat-hp-arcane
     restart: unless-stopped
     command: TCP4-LISTEN:3552,fork,reuseaddr TCP4:10.8.0.2:3552
@@ -1275,7 +1275,7 @@ services:
   # still 403 through it -- same check honeypot-utilities' own comment
   # documents having done for that instance.
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:v0.5.0@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    image: tecnativa/docker-socket-proxy:3.4@sha256:027f9fa5ee70be5836eeaa10ce889d7a83f34a8db16a7f412818b92997e0beab
     container_name: docker-socket-proxy
     restart: unless-stopped
     environment:
@@ -1296,7 +1296,7 @@ services:
           memory: 64M
 
   autoheal:
-    image: willfarrell/autoheal@sha256:3ed6515664bc09f636d0f107dcf9db914705ff086330351656c42a1c7bcff56c
+    image: willfarrell/autoheal@sha256:a3a8d26e8605146ce9c8a16dbd82efe2a6353c0dfa7d43549424c310ad2f9a56
     container_name: autoheal
     restart: unless-stopped
     environment:
