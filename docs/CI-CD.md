@@ -1068,7 +1068,7 @@ Quality/Containers/CodeQL job goes to whichever instance on either box is
 idle. The router's trust gate is unchanged: the same code that may run on
 the homeserver may run there, and nothing else.
 
-Three scheduled watches measure **the homeserver itself** rather than the
+Four scheduled watches measure **the homeserver itself** rather than the
 checked-out code, and must never land elsewhere:
 
 | Workflow | What it reads on the executing host |
@@ -1076,6 +1076,7 @@ checked-out code, and must never land elsewhere:
 | `compose-drift-watch.yml` | `/var/dockge/stacks` via the `compose-drift-ro` sudo helper |
 | `backup-staleness-watch.yml` | `/mnt/usb-recovery` via the `backup-staleness-ro` sudo helper |
 | `disk-usage-watch.yml` | `df` on its own `/var` |
+| `container-memory-watch.yml` | `docker inspect`/`docker stats` of the `hp-apiary-*` containers: an OOM kill, an in-place restart or 90% of the memory limit opens one `container-memory-alarm` issue (#4196) |
 
 They therefore require an extra label, `honeypot-homeserver`, which only
 the homeserver's own `honeypot-ci` instances carry:

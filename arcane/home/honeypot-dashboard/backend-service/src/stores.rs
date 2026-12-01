@@ -726,7 +726,12 @@ pub(crate) fn store_config(name: &str) -> Option<StoreConfig> {
         // Result families that may not exist yet on a given deployment
         // (ignore_unavailable keeps them safe): revdeck, CAPE, GitHub.
         "revdeck" => ("revdeck-analysis-v1", "@timestamp", "date", &[]),
-        "cape" => ("cape-analysis-v1", "@timestamp", "date", &[]),
+        // #4196: `cape.report` is CAPE's raw report, whose behavior call
+        // trace ran to 48 MB in one 87 MB result; every list read of 100 rows
+        // parsed all of it, and two at once OOM-killed the backend. A list
+        // row needs the envelope (status, score, signatures); the report
+        // comes with /api/v1/cape/{sha} (summarized) and .../raw.
+        "cape" => ("cape-analysis-v1", "@timestamp", "date", &["cape.report"]),
         "github-analysis" => ("github-analysis-v1", "@timestamp", "date", &[]),
         "workbench-runs" => ("dashboard-workbench-runs-v1", "created_at", "date", &[]),
         "generated-reports" => ("dashboard-generated-reports-v1", "created_at", "date", &["pdf_base64"]),
@@ -956,6 +961,12 @@ mod sort_tests {
 mod store_config_tests {
     use super::{store_config, store_search_body, StoreQuery};
     use serde_json::json;
+
+    #[test]
+    fn cape_list_rows_leave_the_raw_report_out() {
+        let (_, _, _, excludes) = store_config("cape").expect("cape is a known store");
+        assert!(excludes.contains(&"cape.report"), "the cape list must not carry CAPE's raw report (#4196)");
+    }
 
     #[test]
     fn canarytokens_passthrough_excludes_the_management_auth_token() {

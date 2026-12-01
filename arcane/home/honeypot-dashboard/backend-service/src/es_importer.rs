@@ -340,6 +340,14 @@ struct Pending {
 }
 
 const MAX_TTYLOG_BYTES: u64 = 20 * 1024 * 1024;
+/// Largest analyzer result (sandbox, Ghidra, GitHub analysis, Rev·Deck, CAPE,
+/// any plain JSON source) the importer indexes, #4196. A JSON tree costs five
+/// to twenty times its file size here, and Elasticsearch then serves the
+/// document whole to every list read: the 87 MB CAPE result that was indexed
+/// OOM-killed the backend's store list. The analyzers bound their own output
+/// (the CAPE worker at 16 MB, #4197); a file above this is skipped with a
+/// warning, the same way the workbench reconcile refuses it.
+pub(crate) const MAX_RESULT_DOC_BYTES: u64 = 32 * 1024 * 1024;
 const CHUNK_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CHUNKED_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -632,6 +640,16 @@ fn scan_source(
             continue;
         }
 
+        if oversized_result(metadata.len()) {
+            tracing::warn!(
+                source = source.label,
+                path = %path.display(),
+                size = metadata.len(),
+                cap = MAX_RESULT_DOC_BYTES,
+                "skipping a result file above the import cap (#4196); the analyzer must bound its output"
+            );
+            continue;
+        }
         let Ok(text) = fs::read_to_string(&path) else {
             tracing::warn!(source = source.label, path = %path.display(), "skipping unreadable file");
             continue;
@@ -645,6 +663,11 @@ fn scan_source(
         pending.push(Pending { key, mtime, index: source.index, id, doc });
     }
     pending
+}
+
+/// Whether a plain JSON result is too large to import (#4196).
+fn oversized_result(size: u64) -> bool {
+    size > MAX_RESULT_DOC_BYTES
 }
 
 /// Only advance state[key] for keys whose every pending action succeeded —
@@ -816,6 +839,21 @@ mod tests {
         assert_eq!(pending[0].id, "ghidra:abc");
         assert_eq!(pending[0].doc["@timestamp"], "2026-01-01T00:00:00Z");
         assert_eq!(pending[0].doc["ghidra"]["sha256"], "abc");
+    }
+
+    #[test]
+    fn scan_source_skips_a_result_above_the_import_cap() {
+        // #4196: an 87 MB CAPE result. The file is sparse (set_len), so the
+        // fixture costs no disk; were it read, it would not parse either.
+        let dir = TmpDir::new("oversized_result");
+        let big = dir.write("abc_cape.json", b"{");
+        fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(87_208_255).unwrap();
+        dir.write("def_cape.json", br#"{"sha256": "def", "completed_at": "2026-12-01T00:00:00Z"}"#);
+        let src = Source { id_fields: &["sha256"], ..source("X", "cape", "cape-analysis-v1", "*_cape.json") };
+        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let ids: Vec<&str> = pending.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["cape:def"], "only the result within the cap is imported");
+        assert!(oversized_result(MAX_RESULT_DOC_BYTES + 1) && !oversized_result(MAX_RESULT_DOC_BYTES));
     }
 
     #[test]
