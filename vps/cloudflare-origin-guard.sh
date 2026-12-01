@@ -21,7 +21,8 @@
 # - WireGuard (wg0), the Docker bridges, loopback and the VPS itself are not on
 #   the public interface and pass. portbridge runs with network_mode: host, so
 #   its decoy ports are INPUT traffic and never reach DOCKER-USER. The game
-#   ports Traefik also publishes (25565/tcp, 27015/udp) are not in GUARD_PORTS.
+#   ports 25565/tcp and 27015/udp were retired in #4219 and are no longer
+#   published, so they are not in GUARD_PORTS.
 # - IPv4 only: Docker publishes these ports on 0.0.0.0 only (no IPv6 bridge),
 #   so there is no IPv6 path to guard.
 #

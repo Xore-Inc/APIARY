@@ -51,7 +51,7 @@ def test_only_public_interface_and_dnat_flows_to_80_443_are_dropped(tmp_path):
     first_drop = out.index(drops[0])
     returns = [i for i, l in enumerate(out) if l.endswith("-j RETURN") and "comment" not in l]
     assert max(returns) < first_drop
-    # The game ports Traefik also publishes stay untouched.
+    # The game ports were retired in #4219; the guard never renders them.
     assert not any("25565" in l or "27015" in l for l in out)
 
 

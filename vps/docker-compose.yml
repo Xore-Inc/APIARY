@@ -130,8 +130,6 @@ services:
     ports:
       - "443:443"
       - "80:80"
-      - "25565:25565"
-      - "27015:27015/udp"
     environment:
       - TZ=Europe/Berlin
     volumes:
@@ -427,20 +425,6 @@ services:
     container_name: socat-upstream
     restart: unless-stopped
     command: TCP4-LISTEN:8123,fork,reuseaddr TCP4:10.8.0.2:8123
-    networks: [proxy]
-
-  socat-minecraft:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
-    container_name: socat-minecraft
-    restart: unless-stopped
-    command: TCP4-LISTEN:25565,fork,reuseaddr TCP4:10.8.0.2:25565
-    networks: [proxy]
-
-  socat-game-udp:
-    image: alpine/socat:latest@sha256:71131702f671a88b3808a70b7330f9679cd9b9933adcafadc191508edfe55bba
-    container_name: socat-game-udp
-    restart: unless-stopped
-    command: UDP4-LISTEN:27015,fork,reuseaddr UDP4:10.8.0.2:27015
     networks: [proxy]
 
   # =====================================================================

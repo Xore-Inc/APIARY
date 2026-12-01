@@ -55,6 +55,16 @@ tcp_check() {
   fi
 }
 
+# tcp_closed LABEL PORT — pass when nothing accepts the connection (retired ports)
+tcp_closed() {
+  local label="$1" port="$2"
+  if tcp_open "$HOST" "$port" 3; then
+    fail "$label — TCP:$port open"
+  else
+    pass "$label — TCP:$port closed"
+  fi
+}
+
 # banner_check LABEL PORT EXPECTED_SUBSTR
 banner_check() {
   local label="$1" port="$2" expect="$3"
@@ -107,10 +117,10 @@ curl_check "Go key/value API"     "http://$HOST:5003/"
 curl_check "Rust Axum API"        "http://$HOST:5004/"
 curl_check "Upstream (HA/LAN)"   "http://$HOST:8123/"
 
-# ── Game ports ────────────────────────────────────────────────────────────────
-info "[Game ports]"
-tcp_check  "Minecraft"            25565
-udp_check  "CS2/Valheim UDP"      27015
+# ── Game ports (retired #4219: no listener, expect closed) ─────────────────
+info "[Game ports — retired]"
+tcp_closed "Minecraft 25565/tcp (retired)" 25565
+skip      "Source UDP 27015 (retired; closure checked with ss on the host)"
 
 # ── Honeypot — portbridge TCP services ───────────────────────────────────────
 info "[Honeypot — TCP]"

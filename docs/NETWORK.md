@@ -84,6 +84,12 @@ Port-selection rules worth keeping: public ports avoid the VPS's own
 sshd (2022≠2222) and Cloudflare's non-standard-port allowlist drives which
 sensors get a hostname versus a raw port (#1509/#1511/#1512).
 
+Game ports are retired (#4219). The VPS used to publish 25565/tcp (Minecraft)
+and 27015/udp (Source) through Traefik and socat, forwarding to homeserver
+ports where nothing listened. No maintained, OSI-licensed honeypot met the
+#4112 criteria for either protocol, so neither port is published. Do not
+re-add them to Traefik or the compose file without a sensor behind them.
+
 **p0f must run on the VPS.** portbridge terminates every TCP connection
 and re-establishes its own toward the sensor, so a home-side p0f would
 only ever fingerprint portbridge itself. Only the OS-guess string survives
