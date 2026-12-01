@@ -186,6 +186,10 @@ services:
       - DEV_SERVICE_TOKEN=${DEV_SERVICE_TOKEN:-}
       - DEV_ACTOR_ASSERTION_PUBLIC_KEY=${DEV_ACTOR_ASSERTION_PUBLIC_KEY:-}
       - CANARYTOKENS_API_URL=${CANARYTOKENS_API_URL:-}
+      # #3979: key that seals canary management credentials at rest (32 random
+      # bytes, base64). Unset refuses canary token creation with a 503; it does
+      # not store the credential in clear. Generate with: openssl rand -base64 32
+      - CANARY_SECRET_KEY=${CANARY_SECRET_KEY:-}
       # The minted token calls this adapter when fired. Override per host
       # when the backend API moves to precision (#3576).
       - CANARYTOKENS_ADAPTER_WEBHOOK_URL=${CANARYTOKENS_ADAPTER_WEBHOOK_URL:-http://canarytokens-adapter:8090/}
