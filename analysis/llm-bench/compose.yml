@@ -20,6 +20,10 @@ services:
     image: ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592
     container_name: llm-bench-ollama
     restart: unless-stopped
+    labels:
+      # restarted by the host's autoheal when its healthcheck fails, like
+      # every other service; a run cut off by that re-runs the case.
+      autoheal: "true"
     environment:
       OLLAMA_HOST: 0.0.0.0:11434
       OLLAMA_KV_CACHE_TYPE: q8_0
