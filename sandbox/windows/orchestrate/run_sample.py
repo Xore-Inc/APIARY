@@ -89,6 +89,11 @@ from datetime import datetime, timezone
 
 import winsbx
 
+# libguestfs's libvirt backend runs its appliance as qemu and cannot open the
+# golden image's backing chain from every directory on EL (#4227); the runner
+# is root, so the direct backend is used unless the environment says otherwise.
+os.environ.setdefault('LIBGUESTFS_BACKEND', 'direct')
+
 try:
     import winrm
 except ImportError:

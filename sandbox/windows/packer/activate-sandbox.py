@@ -40,6 +40,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# libguestfs through libvirt cannot open a backing file under a root-only build
+# area (the appliance runs as qemu); the direct backend runs as root.
+os.environ.setdefault("LIBGUESTFS_BACKEND", "direct")
 CAPE = next(p for p in (HERE / "activate-golden.py", HERE.parent.parent / "cape" / "packer" / "activate-golden.py") if p.exists())
 spec = importlib.util.spec_from_file_location("cape_activate", CAPE)
 cape = importlib.util.module_from_spec(spec)
