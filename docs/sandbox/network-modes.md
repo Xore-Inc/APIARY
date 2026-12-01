@@ -73,7 +73,7 @@ HIGH findings the Base-image scan gate refuses.
   abused either): SMTP and submission 25/465/587/2525 (spam); telnet 23/2323 (Mirai and Mozi
   scanning); SMB, RPC and NetBIOS 135/137-139/445 (worms such as WannaCry); SSH 22 (brute
   force); RDP 3389 and VNC 5900/5901; SQL 1433/3306/5432; Redis, Elasticsearch, Memcached,
-  MongoDB 6379/9200/11211/27017; Docker API 2375/2376; ADB 5555; TR-069 7547; DNS over TLS 853
+  MongoDB 6379/9200/11211/27017; Docker API 2375/2376; ADB 5555; TR-069 7547; IoT exploit and UPnP ports 37215, 52869, 49152, 49153, 60001 and 81 (Huawei HG532, Realtek SDK, UPnP SOAP, camera panels: the first guarded detonation, a Mozi sample, scanned exactly these on 733 public hosts before they were added); DNS over TLS 853
   (DNS must go through the logged resolver). **IRC 6660-6669, 6697, 7000** are blocked by
   default (`SBX_BLOCK_IRC=0` opens them): IRC is a botnet's command channel, and a bot that
   joins one receives attack commands it then executes. The INetSim modes still answer IRC, so
