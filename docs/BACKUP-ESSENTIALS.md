@@ -134,7 +134,7 @@ ledger indices, cluster `monitor`), is the curl config file
 `user = "apiary-operator-backup:<password>"` line). It is bind-mounted into the
 container and read by curl (`-K`), so the password never appears in a command
 line; for an `https` `ES_URL` the CA `/etc/apiary/es-ca.crt` is mounted too
-(#3981, [elasticsearch-security](elasticsearch-security.md)).
+(#3981).
 
 **Staleness.** The run compares the installed copy's stamp with
 `scripts/backup-essentials.sh` on `origin/main` of `REPO_DIR` (fetched best
