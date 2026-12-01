@@ -399,6 +399,21 @@ def test_network_mode_options_are_validated_and_start_the_gateway():
             check("did not start" in str(error), f"a gateway that does not start stops the analysis: {error}")
 
 
+def test_a_huge_report_is_bounded_before_it_is_stored():
+    """#4196: a long call trace made one stored result 87 MB and OOM-killed the backend reading it."""
+    with tempfile.TemporaryDirectory() as td:
+        worker = load_worker(Path(td), Path(td))
+        small = {"signatures": [1], "behavior": {"processes": [{"pid": 1, "calls": [{"api": "x"}] * 5}]}}
+        check(worker.bound_report(small) is small and "report_truncated" not in small, "a small report is stored as it is")
+        big = {"signatures": [1], "info": {"id": 7}, "behavior": {"processes": [
+            {"pid": n, "process_name": f"p{n}.exe", "calls": [{"api": "NtWriteFile", "arguments": ["x" * 200]} for _ in range(4000)]} for n in range(4)]}}
+        out = worker.bound_report(big, limit=200_000)
+        check(len(json.dumps(out)) <= 200_000, f"the bounded report fits the limit ({len(json.dumps(out))} bytes)")
+        procs = out["behavior"]["processes"]
+        check(all(p["pid"] == n and p["calls_truncated"] and p["calls_total"] == 4000 for n, p in enumerate(procs)), "every process is kept and says how many calls it had")
+        check(out["report_truncated"]["original_bytes"] > 200_000 and out["signatures"] == [1] and out["info"] == {"id": 7}, "the rest of the report is untouched and the cut is recorded")
+
+
 def main():
     test_drain_refuses_to_submit_when_isolation_fails()
     test_missing_gate_is_a_problem_not_a_pass()
@@ -412,6 +427,7 @@ def main():
     test_resolve_sample_from_capture_roots_verifies_content()
     test_fresh_inetsim_restarts_the_unit_and_fails_closed()
     test_network_mode_options_are_validated_and_start_the_gateway()
+    test_a_huge_report_is_bounded_before_it_is_stored()
     if fails:
         print(f"\n{len(fails)} FAILURE(S):")
         for f in fails:

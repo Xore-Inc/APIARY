@@ -254,6 +254,8 @@ def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):
     note(f"## Part A: root-capable namespace on {profile.bridge} as the guest ({profile.guest_ip}), mode {mode}{' + TLS interception' if tls else ''}")
     global SNAPSHOT_DIR
     SNAPSHOT_DIR = evidence
+    # The host guard's counters run from when the table was loaded; only what this run adds counts.
+    baseline = netgw.host_guard_counters()
     capture = subprocess.Popen(
         ["tcpdump", "-i", "any", "-U", "-n", "-s", "256", "-c", "300000", "-w", str(evidence / "egress-any.pcap"),
          f"net {profile.subnet} or net {netgw.EGRESS_SUBNET}"],
@@ -295,9 +297,10 @@ def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):
         if mode in ("tor", "guarded", "proxy"):
             for needed in ("private-dst", "abuse-tcp"):
                 check(f"gateway-dropped-{needed}", counters.get(needed, 0) > 0, f"{needed} drops {counters.get(needed, 0)} (the guard saw and stopped the attempts)")
-            host = netgw.host_guard_counters()
+            now_counts = netgw.host_guard_counters()
+            host = {k: v - baseline.get(k, 0) for k, v in now_counts.items()}
             leaks = sum(v for k, v in host.items() if k in netgw.LEAK_COMMENTS)
-            check("host-guard-leaks-zero", leaks == 0, f"host guard drops by rule {host}: a drop there means the gateway let something through")
+            check("host-guard-leaks-zero", leaks == 0, f"host guard drops by rule since this probe started {host}: a drop there means the gateway let something through")
         if kill_test and mode == "guarded":
             kill_switch_test(profile, evidence)
     finally:

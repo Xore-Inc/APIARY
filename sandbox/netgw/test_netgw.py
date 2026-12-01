@@ -70,6 +70,10 @@ class GatewayRules(unittest.TestCase):
         for needle in ("conn-rate", "comment \"pps\"", "comment \"bps\"", "udp-closed", "masquerade", 'comment "private-dst"'):
             self.assertIn(needle, text)
         self.assertIn("udp dport != { 123, 443 }", text)
+        # intercepted traffic leaves from a local process, so the limits apply to the output chain too
+        output = text[text.index("chain output"):text.index("chain masq")]
+        self.assertIn('comment "out-pps"', output)
+        self.assertIn('comment "out-bps"', output)
         self.assertIn("limit rate over 2 mbytes/second", text)
         self.assertIn("limit rate over 20/second burst 40 packets", text)
 
