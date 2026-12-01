@@ -379,9 +379,47 @@ def revdeck_section(result: dict) -> str:
     ]
     body = kv_table(rows)
 
-    body += "<h3>Answer</h3>"
+    followups = rd.get("followups") or {}
+    done = [d for d in (followups.get("done") or []) if d.get("kind") == "step"]
+    body += "<h3>Verdict</h3>" if done else "<h3>Answer</h3>"
     answer = rd.get("answer") or ""
-    body += f"<p>{esc(answer, 8000)}</p>" if answer else empty("not observed")
+    body += f'<p class="prose">{esc(answer, 32000)}</p>' if answer else empty("not observed")
+
+    # #4173: the steps the first answer recommended, run automatically as
+    # follow-up turns; their findings feed the verdict above.
+    if done or followups.get("stop_reason") or followups.get("not_run"):
+        used = followups.get("used") or {}
+        budget = followups.get("budget") or {}
+        body += "<h3>Automatic follow-up steps</h3>"
+        body += kv_table([
+            ("Status", followups.get("status")),
+            ("Turns", f"{used.get('turns', 0)} of {budget.get('turns', '?')}"),
+            ("Estimated tokens", f"{used.get('tokens_estimated', 0)} of {budget.get('tokens_estimated', '?')}"),
+            ("Run time", f"{used.get('seconds', 0)} s of {budget.get('seconds', '?')} s"),
+            ("Stopped because", followups.get("stop_reason") or "all recommended steps ran"),
+        ])
+        rows = []
+        for d in done:
+            step = d.get("step") or {}
+            what = step.get("tool", "")
+            if step.get("function"):
+                what += f" {step['function']}"
+                if d.get("resolved_function") and d["resolved_function"] != step["function"]:
+                    what += f" ({d['resolved_function']})"
+            rows.append((d.get("index"), what, d.get("status"), d.get("tool_calls"), step.get("why", "")))
+        if rows:
+            body += table(["#", "step", "status", "tool calls", "why"], rows)
+        for d in done:
+            finding = d.get("answer") or d.get("error") or ""
+            if finding:
+                body += (f'<h4>Follow-up {esc(d.get("index"))} finding</h4>'
+                         f'<p class="prose">{esc(finding, 8000)}</p>')
+        not_run = [(s.get("tool", "") + (f" {s['function']}" if s.get("function") else ""), s.get("why", ""))
+                   for s in (followups.get("not_run") or [])]
+        if not_run:
+            body += "<h3>Recommended but not run</h3>" + table(["step", "why"], not_run)
+        if rd.get("initial_answer"):
+            body += f'<h3>First answer</h3><p class="prose">{esc(rd["initial_answer"], 16000)}</p>'
 
     citations = rd.get("citations") or {}
     valid_rows = [(c,) for c in (citations.get("valid") or [])]
@@ -423,6 +461,7 @@ th { background: rgba(128,128,128,.14); font-weight: 600; }
 table.kv { display: table; }
 table.kv th { width: 14rem; }
 .note { font-size: .8rem; opacity: .75; margin: .3rem 0; }
+.prose { white-space: pre-wrap; }
 .empty { font-size: .85rem; opacity: .6; font-style: italic; margin: .3rem 0; }
 .banner { border: 1px solid rgba(128,128,128,.45); padding: .6rem .8rem;
           font-size: .82rem; margin: 1rem 0 0; }

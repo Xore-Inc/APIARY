@@ -322,6 +322,7 @@ class RevDeckWorker:
                        "chat_threads": {"t": 1}, "recovery": {"r": 1}} if answer else None)
         cls.resolved = ("a" * 64, Path("/store/" + "a" * 64)) if resolved else None
         cls.patched, cls.completed = [], []
+        cls.followups, cls.scheduled, cls.more = [], [], True
 
     @classmethod
     def resolve_key(cls, key):
@@ -351,10 +352,27 @@ class RevDeckWorker:
         cls.completed.append((sha, requested_at, info))
         return info is not None
 
+    import re as _re
+    SHA256_RE = _re.compile(r"^[0-9a-f]{64}$")
+    followups = []
+    scheduled = []
+    more = True
+
+    @classmethod
+    def run_revdeck_followup(cls, sha, target):
+        cls.followups.append((sha, target))
+        return True, "follow-up 1: done", cls.more
+
+    @classmethod
+    def schedule_revdeck_followups(cls, sha, target, requested_at):
+        cls.scheduled.append((sha, target))
+
 
 def drain_revdeck_job(mode, **reset):
     RevDeckWorker.reset(**reset)
     job = revdeck_job(mode)
+    if mode == "followup":
+        job["payload"]["target"] = "embedded"
     fake = FakeQueue([job])
     fake.writes = {}
     fake.attempts = []
@@ -415,6 +433,35 @@ def test_revdeck_jobs_run_through_the_drainer():
           "a Rev·Deck endpoint that is not local is refused before the sample is sent anywhere (#103)")
 
 
+def test_revdeck_followup_jobs_take_one_turn_and_queue_the_next():
+    # #4173: each automatic follow-up is its own queued revdeck job. The drainer
+    # runs one turn, needs no sample (resolve_key is never consulted), and queues
+    # the next turn behind whatever else is waiting, so Ghidra jobs interleave.
+    rc, fake = drain_revdeck_job("followup", resolved=False)
+    check(rc == 0 and fake.writes["rd1"] == ("completed", None), "a follow-up job completes without resolving the sample")
+    check(RevDeckWorker.followups == [("a" * 64, "embedded")], "it runs one follow-up turn for its result and target")
+    check(RevDeckWorker.scheduled == [("a" * 64, "embedded")], "and queues the next turn when more remain")
+    RevDeckWorker.reset()
+    RevDeckWorker.more = False
+    job = revdeck_job("followup")
+    job["payload"]["target"] = "embedded"
+    fake = FakeQueue([job])
+    fake.writes = {}
+    fake.has_headroom = lambda needed, margin=1024: True
+    fake.increment_attempts = lambda es_host, job_id: None
+    fake.update_status = lambda es_host, job_id, status, error=None, result=None: fake.writes.__setitem__(job_id, (status, error))
+    drain.gpu_queue = fake
+    drain._load_ghidra_worker = lambda: RevDeckWorker
+    check(drain.main() == 0 and RevDeckWorker.scheduled == [], "the last turn queues nothing more")
+    rc, fake = drain_revdeck_job("followup")
+    fake_job = revdeck_job("followup", ref="not-a-sha")
+    fake2 = FakeQueue([fake_job])
+    fake2.writes = {}
+    fake2.update_status = lambda es_host, job_id, status, error=None, result=None: fake2.writes.__setitem__(job_id, (status, error))
+    drain.gpu_queue = fake2
+    check(drain.main() == 1 and fake2.writes["rd1"][0] == "failed", "a follow-up whose ref is not a SHA-256 fails")
+
+
 if __name__ == "__main__":
     test_zombie_past_bound_is_requeued_once()
     test_repeat_zombie_is_failed_not_looped_forever()
@@ -427,6 +474,7 @@ if __name__ == "__main__":
     test_unknown_job_type_is_failed_not_left_blocking_the_queue()
     test_make_headroom_unloads_the_resident_model_only_when_that_helps()
     test_revdeck_jobs_run_through_the_drainer()
+    test_revdeck_followup_jobs_take_one_turn_and_queue_the_next()
     if fails:
         print(f"\n{len(fails)} failure(s)")
         sys.exit(1)
