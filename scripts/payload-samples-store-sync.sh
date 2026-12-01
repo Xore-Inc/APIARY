@@ -19,7 +19,7 @@ ES=${PAYLOAD_STORE_ES:-https://elasticsearch:9243}
 # stdin with -K -, never on a command line) and, for an https ES, the CA as
 # mounted inside the worker container.
 CURLRC=${PAYLOAD_STORE_ES_CURLRC:-/etc/apiary/es-clients/apiary-payload-store.curlrc}
-ES_CA=${PAYLOAD_STORE_ES_CA:-/etc/apiary/es-ca.crt}
+ES_CA=${PAYLOAD_STORE_ES_CA:-/etc/apiary/es-ca/ca.crt}
 
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 mountpoint -q "$MOUNT" || { echo "$MOUNT is not mounted; refusing to write" >&2; exit 1; }
