@@ -66,7 +66,7 @@ def main():
         sys.exit(f"{ag.DOMAIN} must be shut off")
     dom_uuid = ag.run(["virsh", "domuuid", ag.DOMAIN]).strip()
     logs.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="cape-ca-", dir=str(image.parent)))
+    work = Path(tempfile.mkdtemp(prefix="cape-ca-", dir=str(out.parent)))
     overlay, nvram = work / "overlay.qcow2", work / "VARS.fd"
     tpm_dir, tpm_sock, qmp_sock = work / "tpm2", work / "swtpm.sock", work / "qmp.sock"
     procs = []
