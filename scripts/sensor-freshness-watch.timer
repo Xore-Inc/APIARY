@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the steady-sensor freshness check every 10 minutes (#4183)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
