@@ -39,6 +39,29 @@ fn audit(state: &AppState, body: &SubmitBody, hash: &str, result: &str) {
     });
 }
 
+/// Whether the payload store has a record of `hash` although no sensor
+/// directory holds the file (#4141). The publisher reads the sample from the
+/// encrypted per-sample store first and only falls back to the sensor
+/// directories, so a sample that left them is still publishable; the host
+/// refuses the request itself when neither copy resolves. A record is an
+/// inventory row or a mirrored-bytes document under that id. A lookup that
+/// fails counts as no record, so the answer stays the 404 it was.
+async fn on_record(state: &AppState, hash: &str) -> bool {
+    let (inventory, bytes) = tokio::join!(
+        state.es.get_doc(INVENTORY_INDEX, hash),
+        state.es.get_doc(BYTES_INDEX, hash),
+    );
+    known_to_store(inventory.ok().flatten().is_some(), bytes.ok().flatten().is_some())
+}
+
+/// The decision `on_record` makes from its two lookups.
+fn known_to_store(inventory_row: bool, bytes_doc: bool) -> bool {
+    inventory_row || bytes_doc
+}
+
+const INVENTORY_INDEX: &str = "dashboard-payload-inventory-v1";
+const BYTES_INDEX: &str = "dashboard-payload-bytes-v1";
+
 #[utoipa::path(
     post,
     path = "/api/v1/github-analysis/submit",
@@ -77,7 +100,7 @@ pub async fn submit(
             Json(json!({"error": "confirmation required: this publishes the sample externally"})),
         );
     }
-    if resolve_payload(&hash).is_err() {
+    if resolve_payload(&hash).is_err() && !on_record(&state, &hash).await {
         audit(&state, &body, &hash, "not_found");
         return (
             StatusCode::NOT_FOUND,
@@ -100,5 +123,19 @@ pub async fn submit(
             audit(&state, &body, &hash, "spool_unavailable");
             (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": reason})))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #4141: a sample that left the sensor directories but is still known to
+    /// the payload store is accepted; one known nowhere is not.
+    #[test]
+    fn a_sample_known_to_the_store_is_publishable_without_a_sensor_file() {
+        assert!(known_to_store(true, false), "inventory row");
+        assert!(known_to_store(false, true), "mirrored bytes");
+        assert!(!known_to_store(false, false), "no record at all");
     }
 }
