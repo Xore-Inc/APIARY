@@ -27,12 +27,12 @@ install -d -m 0700 "$EVIDENCE"
 
 docker exec "$WORKER" curl -sf -m 300 -H 'Content-Type: application/json' \
   "$ES/dashboard-payload-inventory-v1/_search?size=10000" \
-  -d '{"size":10000,"query":{"match_all":{}},"_source":{"excludes":["Preview","AnalysisPath"]}}' \
+  -d '{"size":10000,"track_total_hits":true,"query":{"match_all":{}},"_source":{"excludes":["Preview","AnalysisPath"]}}' \
   > "$WORK/inventory.json"
 
 docker exec "$WORKER" curl -sf -m 300 -H 'Content-Type: application/json' \
   "$ES/yara-analysis-v1/_search?size=10000" \
-  -d '{"size":10000,"query":{"match_all":{}},"_source":["file.hash.sha256","yara.matches"]}' \
+  -d '{"size":10000,"track_total_hits":true,"query":{"match_all":{}},"_source":["file.hash.sha256","yara.matches"]}' \
   > "$WORK/yara.json"
 
 exec nice -n 10 ionice -c3 /usr/bin/python3 -I "$ROOT/payload-samples-store.py" \
@@ -42,4 +42,5 @@ exec nice -n 10 ionice -c3 /usr/bin/python3 -I "$ROOT/payload-samples-store.py" 
   --store "cowrie=/opt/stacks/apiary/logs/cowrie/downloads" \
   --store "zeek-proxy-extract=/opt/stacks/apiary/logs/zeek-proxy-extract" \
   --dest "$DEST" --mount "$MOUNT" --passphrase-file "$PASS" \
-  --evidence "$EVIDENCE" --min-free-gb 20
+  --evidence "$EVIDENCE" --min-free-gb 20 \
+  --work "$WORK" --es-worker "$WORKER" --es "$ES"

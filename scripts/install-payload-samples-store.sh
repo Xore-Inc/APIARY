@@ -15,4 +15,5 @@ install -m 0644 "$SRC/../docs/PAYLOAD-EXPORT.md" "$DEST/"
 install -m 0644 "$SRC/payload-samples-store.service" "$SRC/payload-samples-store.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now payload-samples-store.timer
+systemctl restart payload-samples-store.timer  # pick up a changed schedule on re-install
 systemctl list-timers payload-samples-store.timer --no-pager | head -3
