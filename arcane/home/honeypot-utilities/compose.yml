@@ -282,7 +282,7 @@ services:
     # a real docker-socket-proxy and a real unhealthy container locally
     # (see the proxy service's own comment above) -- it detects and
     # restarts correctly.
-    image: willfarrell/autoheal:1.2.0@sha256:31f580ef0279eaced5b38d631b08c474d70d8403c1c2fdd6ddcf2e879d5f3f7c
+    image: willfarrell/autoheal@sha256:a3a8d26e8605146ce9c8a16dbd82efe2a6353c0dfa7d43549424c310ad2f9a56
     container_name: hp-autoheal
     restart: unless-stopped
     environment:
