@@ -183,6 +183,14 @@ if ($job.interactivity -ne "off") {
                 $x += [int](($tx - $x) / (12 - $i)) + $rand.Next(-3, 4); $y += [int](($ty - $y) / (12 - $i)) + $rand.Next(-3, 4)
                 [Apiary.Mouse]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds $rand.Next(15, 60)
             }
+            # Now and then a click or a double click where nothing is (the
+            # desktop's empty middle band), like a person refocusing a window.
+            $n = $rand.Next(0, 10)
+            if ($n -lt 3) {
+                [Apiary.Mouse]::SetCursorPos([int]($screen.Width * 0.55), [int]($screen.Height * 0.45)) | Out-Null
+                $clicks = if ($n -eq 0) { 2 } else { 1 }
+                for ($c = 0; $c -lt $clicks; $c++) { [Apiary.Mouse]::mouse_event(0x0002, 0, 0, 0, 0); Start-Sleep -Milliseconds $rand.Next(40, 90); [Apiary.Mouse]::mouse_event(0x0004, 0, 0, 0, 0); Start-Sleep -Milliseconds $rand.Next(60, 140) }
+            }
             # Buttons in dialogs the sample opened: click the affirmative one.
             try {
                 $root = [System.Windows.Automation.AutomationElement]::RootElement
