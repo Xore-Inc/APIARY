@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh the Cloudflare ranges of the web origin guard (#4189)
+Requires=apiary-cf-origin-guard.service
+After=apiary-cf-origin-guard.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# A failed fetch or a rejected list exits non-zero and leaves the last good
+# list applied.
+ExecStart=/usr/local/libexec/apiary-cf-origin-guard refresh
+TimeoutStartSec=5min

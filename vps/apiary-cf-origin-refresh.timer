@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly refresh of the Cloudflare ranges of the web origin guard (#4189)
+
+[Timer]
+OnCalendar=Mon *-*-* 04:20:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

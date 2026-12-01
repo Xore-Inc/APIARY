@@ -256,6 +256,26 @@ intervention.
    has no plain-HTTP listener here. Both of these are outside
    `honeypot-firewall.sh`'s scope (below), so do them by hand too if not
    using the script above.
+
+   The input rule alone does not protect Traefik: its 80 and 443 are
+   Docker-published, Docker filters published ports in `FORWARD`, and the
+   input zone never sees them (#4189). After the containers are up, run
+   `sudo sh vps/install-cloudflare-origin-guard.sh`. It installs
+   `vps/cloudflare-origin-guard.sh` as `apiary-cf-origin-guard.service`,
+   which puts a chain `APIARY-CF-ORIGIN` into `DOCKER-USER`: a new flow
+   that arrives on the public interface for published 80 or 443 is dropped
+   (and logged with the prefix `apiary-cf-origin:`) unless its source is in
+   `/etc/apiary/cloudflare-ips-v4.txt`. WireGuard, the Docker bridges,
+   loopback, portbridge (host network) and the game ports are not affected.
+   `apiary-cf-origin-refresh.timer` fetches Cloudflare's list every Monday,
+   rejects a malformed or implausible list (fewer than 10 or more than 64
+   ranges, a prefix shorter than /8), keeps the previous list as `.prev`,
+   and swaps the chain in one `iptables-restore` transaction. A failed
+   fetch leaves the last good list applied. Check it with
+   `sudo /usr/local/libexec/apiary-cf-origin-guard status`; remove it with
+   `... rollback`. Verify from a non-Cloudflare address that
+   `curl --resolve <host>:443:<vps-ip> https://<host>/healthz` times out,
+   while the same URL through Cloudflare answers.
 3. Copy `vps/.env.example` to `/root/vps/.env`.
 4. Replace all example domains, the Suricata `HOME_NET`, authentication
    credentials, cookie secrets, and TOTP values.
