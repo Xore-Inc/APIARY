@@ -19,6 +19,7 @@ Inputs are the same as scripts/export-payload-samples.py (inventory JSON, --stor
 --dest, --mount, --passphrase-file and --evidence.
 """
 import argparse
+import base64
 import csv
 import datetime as dt
 import hashlib
@@ -93,6 +94,26 @@ def check_destination(dest, mount, passphrase_file, min_free_bytes):
     return free
 
 
+def fetch_es_bytes(worker, es, shas):
+    """Yield the bytes-mirror docs (dashboard-payload-bytes-v1) for the given hashes.
+
+    Read through the worker container (no published port). Each doc is returned as
+    stored; the caller decodes it, checks it against its hash and writes it only to the
+    root-only work directory.
+    """
+    for i in range(0, len(shas), 20):
+        chunk = shas[i:i + 20]
+        body = {"size": 100, "_source": ["hash", "size_bytes", "data_base64"],
+                "query": {"terms": {"hash": chunk}}}
+        out = subprocess.run(
+            ["docker", "exec", worker, "curl", "-sf", "-m", "300",
+             "-H", "Content-Type: application/json",
+             f"{es}/dashboard-payload-bytes-v1/_search", "-d", json.dumps(body)],
+            check=True, capture_output=True, text=True).stdout
+        for hit in json.loads(out)["hits"]["hits"]:
+            yield hit["_source"]
+
+
 def load_existing(index_path):
     if not os.path.exists(index_path):
         return {}
@@ -121,7 +142,12 @@ def main(argv=None):
     ap.add_argument("--evidence", required=True)
     ap.add_argument("--min-free-gb", type=float, default=20.0)
     ap.add_argument("--limit", type=int, default=0, help="store at most N new samples (testing)")
+    ap.add_argument("--work", default="", help="root-only scratch dir (tmpfs) for bytes recovered from ES")
+    ap.add_argument("--es-worker", default="", help="container to read the bytes mirror through")
+    ap.add_argument("--es", default="http://elasticsearch:9200")
     args = ap.parse_args(argv)
+    if args.es_worker and not args.work:
+        ap.error("--es-worker needs --work (a root-only scratch dir)")
 
     stores = []
     for spec in args.store:
@@ -137,12 +163,43 @@ def main(argv=None):
     on_disk, raw_files = export.scan_stores(stores, set(inventory))
     stored, skipped, failed, missing = 0, 0, [], []
     new_rows = {}
+    # Samples no store directory holds any more, but the bytes mirror in ES still does.
+    # Each one is decoded, checked against its hash and size, and written to the
+    # root-only work dir (tmpfs) as if it had been found on disk.
+    recovered = []
+    needed = [sha for sha in sorted(inventory)
+              if sha not in on_disk and not (sha in rows and os.path.exists(os.path.join(args.dest, rows[sha]["store_path"])))]
+    if args.es_worker and needed:
+        wanted = set(needed)
+        for doc in fetch_es_bytes(args.es_worker, args.es, needed):
+            sha = doc.get("hash", "")
+            if sha not in wanted or sha in on_disk:
+                continue
+            data = base64.b64decode(doc.get("data_base64") or "")
+            if len(data) != int(inventory[sha]["Size"]) or len(data) != int(doc.get("size_bytes") or -1):
+                print(f"bytes mirror size mismatch, not used: {sha}", file=sys.stderr)
+                continue
+            if hashlib.sha256(data).hexdigest() != sha:
+                print(f"bytes mirror sha256 mismatch, not used: {sha}", file=sys.stderr)
+                continue
+            path = os.path.join(args.work, sha + ".es")
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            on_disk[sha] = {"path": path, "md5": hashlib.md5(data).hexdigest(), "size": len(data),
+                            "source": "es-bytes", "copies": 1}
+            recovered.append(sha)
+            del data
     for sha, src in sorted(inventory.items()):
         if sha in rows and os.path.exists(os.path.join(args.dest, rows[sha]["store_path"])):
             skipped += 1
             continue
         rec = on_disk.get(sha)
-        if rec is None:
+        if rec is None or not os.path.isfile(rec["path"]):
+            # Gone from every store and the bytes mirror, or removed since the scan.
+            # Logged and listed; it never fails the run.
+            if rec is not None:
+                print(f"vanished before storing, skipped: {rec['path']}", file=sys.stderr)
             missing.append({"sha256": sha, "truncated": bool(src.get("Truncated")),
                             "sources": src.get("Sources") or []})
             continue
@@ -172,8 +229,18 @@ def main(argv=None):
         except Exception as exc:  # keep going, report, and never keep a bad file
             if os.path.exists(part):
                 os.remove(part)
+            if rec["source"] != "es-bytes" and not os.path.exists(rec["path"]):
+                # The sensor removed the source while gpg was reading it: a missing
+                # sample, not a store failure.
+                print(f"vanished while storing, skipped: {rec['path']}", file=sys.stderr)
+                missing.append({"sha256": sha, "truncated": bool(src.get("Truncated")),
+                                "sources": src.get("Sources") or []})
+                continue
             failed.append({"sha256": sha, "error": str(exc)[:300]})
             continue
+        finally:
+            if rec["source"] == "es-bytes" and os.path.exists(rec["path"]):
+                os.remove(rec["path"])  # scratch copy, never kept
         new_rows[sha] = {
             "sha256": sha, "md5": src.get("md5") or rec["md5"], "size_bytes": rec["size"],
             "kind": kind_dir, "platform": platform_dir, "family": "unknown",
@@ -206,6 +273,8 @@ def main(argv=None):
         # expected and does not fail the run; a complete capture that is gone
         # does. The hashes are in store-missing.json either way.
         "missing_truncated": sum(1 for m in missing if m["truncated"]),
+        "missing_complete": sum(1 for m in missing if not m["truncated"]),
+        "recovered_from_es_bytes": recovered,
         "index_rows_total": len(rows),
         "truncated_rows_total": sum(1 for r in rows.values() if r.get("truncated") == "true"),
         "run_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -224,7 +293,8 @@ def main(argv=None):
     for m in missing:
         kind = "truncated capture, expected" if m["truncated"] else "MISSING"
         print(f"missing on disk ({kind}): {m['sha256']} from {','.join(m['sources']) or '?'}", file=sys.stderr)
-    return 1 if (failed or any(not m["truncated"] for m in missing)) else 0
+    # Only a failed encrypt/verify fails the run. A sample that is gone is logged and listed.
+    return 1 if failed else 0
 
 
 def restore_test(dest, sha, passphrase_file, evidence):

@@ -2,8 +2,8 @@
 Description=Daily incremental run of the encrypted payload sample store
 
 [Timer]
-OnCalendar=*-*-* 03:30:00
-RandomizedDelaySec=900
+OnCalendar=*-*-* 00/2:20:00
+RandomizedDelaySec=600
 Persistent=true
 Unit=payload-samples-store.service
 

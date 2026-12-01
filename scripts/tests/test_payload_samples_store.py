@@ -1,4 +1,5 @@
 """Tests for scripts/payload-samples-store.py using synthetic files only (no real samples)."""
+import base64
 import csv
 import hashlib
 import importlib.util
@@ -111,11 +112,58 @@ class PayloadSamplesStoreTest(unittest.TestCase):
         self.assertEqual((rc, summary["missing_on_disk"]), (0, 0))
         self.assertFalse((self.evidence / "store-missing.json").exists())
 
-    def test_missing_complete_capture_fails_the_run(self):
+    def test_missing_complete_capture_is_logged_not_fatal(self):
         os.remove(self.store / self.hashes["a"])
         rc, summary = self.run_store()
-        self.assertEqual(rc, 1)
-        self.assertEqual((summary["missing_on_disk"], summary["missing_truncated"]), (1, 0))
+        self.assertEqual(rc, 0)
+        self.assertEqual((summary["missing_on_disk"], summary["missing_complete"], summary["missing_truncated"]), (1, 1, 0))
+        listed = json.loads((self.evidence / "store-missing.json").read_text())
+        self.assertEqual([m["sha256"] for m in listed], [self.hashes["a"]])
+
+    def test_file_vanishing_during_scan_is_skipped(self):
+        gone = self.store / self.hashes["a"]
+        real = self.mod.export.hash_file
+
+        def racing(path):
+            if path == str(gone):
+                os.remove(path)  # removed between the listing and the hash
+                raise FileNotFoundError(path)
+            return real(path)
+
+        self.mod.export.hash_file = racing
+        try:
+            rc, summary = self.run_store()
+        finally:
+            self.mod.export.hash_file = real
+        self.assertEqual(rc, 0)
+        self.assertEqual((summary["stored_new"], summary["missing_complete"]), (2, 1))
+
+    def test_bytes_mirror_recovers_gone_samples_and_checks_the_hash(self):
+        os.remove(self.store / self.hashes["b"])
+        os.remove(self.store / self.hashes["t"])
+        docs = [
+            {"hash": self.hashes["b"], "size_bytes": len(self.payloads["b"]),
+             "data_base64": base64.b64encode(self.payloads["b"]).decode()},
+            # Decoy: right hash and size, wrong bytes. Must not be stored.
+            {"hash": self.hashes["t"], "size_bytes": len(self.payloads["t"]),
+             "data_base64": base64.b64encode(bytes(len(self.payloads["t"]))).decode()},
+        ]
+        work = self.tmp / "work"
+        work.mkdir(mode=0o700)
+        real = self.mod.fetch_es_bytes
+        self.mod.fetch_es_bytes = lambda worker, es, shas: iter(docs)
+        try:
+            rc, summary = self.run_store(["--work", str(work), "--es-worker", "test-worker"])
+        finally:
+            self.mod.fetch_es_bytes = real
+        self.assertEqual(rc, 0)
+        self.assertEqual(summary["recovered_from_es_bytes"], [self.hashes["b"]])
+        self.assertEqual((summary["stored_new"], summary["missing_truncated"]), (2, 1))
+        with open(self.dest / "INDEX.csv", newline="", encoding="utf-8") as f:
+            rows = {r["sha256"] for r in csv.DictReader(f)}
+        self.assertIn(self.hashes["b"], rows)
+        self.assertNotIn(self.hashes["t"], rows)
+        self.assertEqual(list(work.iterdir()), [])  # scratch copies are removed
 
     def test_truncated_inventory_dump_is_refused(self):
         inv = json.loads(self.inventory.read_text())

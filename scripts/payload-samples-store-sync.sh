@@ -42,4 +42,5 @@ exec nice -n 10 ionice -c3 /usr/bin/python3 -I "$ROOT/payload-samples-store.py" 
   --store "cowrie=/opt/stacks/apiary/logs/cowrie/downloads" \
   --store "zeek-proxy-extract=/opt/stacks/apiary/logs/zeek-proxy-extract" \
   --dest "$DEST" --mount "$MOUNT" --passphrase-file "$PASS" \
-  --evidence "$EVIDENCE" --min-free-gb 20
+  --evidence "$EVIDENCE" --min-free-gb 20 \
+  --work "$WORK" --es-worker "$WORKER" --es "$ES"

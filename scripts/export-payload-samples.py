@@ -144,7 +144,13 @@ def scan_stores(stores, wanted):
             if not entry.is_file(follow_symlinks=False):
                 continue
             raw_files[name] += 1
-            sha, md5, size = hash_file(entry.path)
+            try:
+                sha, md5, size = hash_file(entry.path)
+            except FileNotFoundError:
+                # A sensor removed it between the listing and the hash (cowrie temp
+                # downloads). Log and skip: one vanished file must not fail the run.
+                print(f"vanished while scanning, skipped: {entry.path}", file=sys.stderr)
+                continue
             if sha not in wanted:
                 continue
             if sha not in on_disk:

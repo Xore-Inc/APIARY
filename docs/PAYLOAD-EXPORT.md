@@ -92,10 +92,15 @@ GPG symmetric file (AES-256), named by its SHA-256 and kept in the same sorted l
   `verified_utc`. It holds no attacker addresses, hostnames or internal paths.
 - Truncated captures are stored too, flagged `truncated=true`, because a backup should be complete.
 - Incremental: a sample already in the index with its file present is skipped.
-- An inventory sample that is no longer on disk is listed in `store-missing.json` and on stderr.
-  A truncated capture (for example cowrie's temp file of an aborted download, which the sensor can
-  clean up after the inventory saw it) is counted as `missing_truncated` and does not fail the run;
-  a complete capture that is gone does. The list is removed again after a run with nothing missing.
+- A file that vanishes while the store runs (cowrie deletes its temp download after an aborted
+  transfer) is logged on stderr and skipped; it never fails the run.
+- An inventory sample that is no longer on disk is listed in `store-missing.json` and on stderr, and
+  counted as `missing_truncated` (a cowrie partial) or `missing_complete`. Neither fails the run. Only
+  a failed encrypt or verify does. The list is removed again after a run with nothing missing.
+- Before a sample is reported missing, the store checks the ES bytes mirror
+  (`dashboard-payload-bytes-v1`, read through the worker container). A mirror copy is decoded into the
+  root-only work dir (tmpfs), must match the inventory size and the SHA-256 of its name, and is stored
+  like a file from disk. Those hashes are listed as `recovered_from_es_bytes` in the run summary.
 - The inventory and YARA dumps are single `_search` pages (size 10000, `track_total_hits`). A dump
   whose total is larger than the page is refused instead of silently storing a partial set.
 
@@ -122,8 +127,11 @@ python3 -I scripts/payload-samples-store.py restore-test --dest <store root> \
 
 ### Timer
 
-`payload-samples-store.timer` runs the job daily at 03:30 (randomised by up to 15 minutes), as root,
-with `nice` and `ionice -c3`. `scripts/payload-samples-store-sync.sh` fetches the inventory and the
+`payload-samples-store.timer` runs the job every two hours (at :20 past the even hour, randomised by up
+to 10 minutes), as root, with `nice` and `ionice -c3`. The schedule is a run-more-often choice, not a
+path unit: every run re-hashes all stored and capture files (about 3 CPU-minutes), and the inventory
+worker sees a new capture only on its own 5-minute scan, so a path trigger on the capture roots would
+mostly fire before the inventory knows the file. `scripts/payload-samples-store-sync.sh` fetches the inventory and the
 YARA verdicts through the worker container's Docker network alias, then runs the store. Install with
 `sudo scripts/install-payload-samples-store.sh` on the store host. Install and enable only after the
 first full run and the restore test have passed.
