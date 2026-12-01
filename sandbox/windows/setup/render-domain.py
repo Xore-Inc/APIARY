@@ -65,7 +65,7 @@ def render(persona: dict, name: str, plain: bool, disk_path: str) -> str:
       <entry name='serial'>{x(s['serial'])}</entry>
     </chassis>
   </sysinfo>"""
-    uuid = f"\n  <uuid>{x(s['uuid'])}</uuid>" if not plain else ""
+    uuid = f"\n  <uuid>{x(s['uuid'])}</uuid>"  # one domain identity; --plain swaps only what the guest reads as VM tells
     smbios = "" if plain else "\n    <smbios mode='sysinfo'/>"
     kvm = "" if plain else "\n    <kvm>\n      <hidden state='on'/>\n    </kvm>"
     cpu = ("<cpu mode='host-passthrough' check='none' migratable='off'/>" if plain else
