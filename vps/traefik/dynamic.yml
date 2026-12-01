@@ -813,31 +813,6 @@ http:
         sourceCriterion:
           requestHeaderName: CF-Connecting-IP
 
-tcp:
-  routers:
-    minecraft:
-      rule: "HostSNI(`*`)"
-      entryPoints: [minecraft]
-      service: minecraft
-
-  services:
-    minecraft:
-      loadBalancer:
-        servers:
-          - address: "socat-minecraft:25565"
-
-udp:
-  routers:
-    game-udp:
-      entryPoints: [game-udp]
-      service: game-udp
-
-  services:
-    game-udp:
-      loadBalancer:
-        servers:
-          - address: "socat-game-udp:27015"
-
 tls:
   options:
     modern:
