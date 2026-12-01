@@ -110,6 +110,13 @@ public push: the dashboard's own confirmation, and the host publisher's own
 `/etc/honeypot-github.env`). `collect.sh` predates this design and should not
 be installed on a cron.
 
+The route accepts a hash when a sensor directory holds the file, or when the
+payload store still has a record of it (an inventory row or mirrored bytes in
+`dashboard-payload-inventory-v1` / `dashboard-payload-bytes-v1`). The
+publisher reads the encrypted per-sample store first, so a sample that left
+the sensor directories is still publishable; it rejects the request itself
+when neither copy resolves (#4141).
+
 ---
 
 ## Upstream pipeline
