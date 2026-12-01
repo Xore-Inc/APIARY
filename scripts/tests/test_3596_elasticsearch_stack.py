@@ -46,6 +46,8 @@ class ElasticsearchStackTest(unittest.TestCase):
 
     def test_security_and_tls_on_http_and_transport(self) -> None:
         env = self.svc["environment"]
+        # #3981 stage 3: no anonymous access.
+        self.assertFalse([k for k in env if k.startswith("xpack.security.authc.anonymous")])
         self.assertEqual(env["xpack.security.enabled"], "true")
         for layer in ("http", "transport"):
             self.assertEqual(env[f"xpack.security.{layer}.ssl.enabled"], "true")
@@ -102,15 +104,12 @@ class ElasticsearchStackTest(unittest.TestCase):
         self.assertNotIn("ports", shim)
         self.assertTrue(shim["read_only"])
         self.assertEqual(shim["cap_drop"], ["ALL"])
-        script = shim["command"][0]
-        # Off by default (a sync before the ES switch must change nothing),
-        # TLS to the service name with SNI elasticsearch when switched on,
-        # and the end-to-end passthrough on 9243.
-        self.assertIn("ES_UPSTREAM_TLS=${ES_SHIM_UPSTREAM_TLS:-0}", shim["environment"])
-        self.assertIn("up=TCP4:elasticsearch_es:9200,connect-timeout=5", script)
-        self.assertIn("OPENSSL:elasticsearch_es:9200,cafile=/etc/apiary/es-ca/ca.crt,snihost=elasticsearch,commonname=elasticsearch", script)
-        self.assertIn("TCP4-LISTEN:9243,fork,reuseaddr TCP4:elasticsearch_es:9200", script)
-        self.assertEqual(shim["networks"]["honeynet"]["aliases"], ["elasticsearch"])
+        # #3981 stage 3/4: TLS passthrough on 9243 only, no plain port, not on
+        # honeynet (only the consumers' internal bridges and the overlay).
+        self.assertEqual(shim["command"], ["TCP4-LISTEN:9243,fork,reuseaddr", "TCP4:elasticsearch_es:9200,connect-timeout=5"])
+        self.assertNotIn("honeynet", shim["networks"])
+        self.assertEqual(shim["networks"]["es-clients"]["aliases"], ["elasticsearch"])
+        self.assertTrue(self.compose["networks"]["es-clients"]["internal"])
         self.assertEqual(shim["networks"]["llm-data"]["aliases"], ["elasticsearch"])
         self.assertIn("es", shim["networks"])
         # Nothing in the project may hard-depend on the disabled legacy ES.

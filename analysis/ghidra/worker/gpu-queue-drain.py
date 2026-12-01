@@ -60,7 +60,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gpu_queue  # noqa: E402
 
-ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "http://elasticsearch:9200")
+ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
 
 # Staleness bound for the crash-recovery sweep below (#2075): well past the
 # longest legitimate run. run_triage_workflows() makes one TRIAGE_TIMEOUT-

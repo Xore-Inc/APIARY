@@ -33,18 +33,17 @@ not): CA, users, roles and the staged rollout are in
 - **Swarm** (the kibana stack, later backend-api): `https://elasticsearch:9200`
   on `apiary-es`, verified against the APIARY CA (#3981).
 - **Compose** (Filebeat, Arkime, EveBox, the extracted-file importer,
-  disk-space-monitor, ml-worker, auth-events-worker, the backend and its
-  workers, the honeypot-init one-shots): unchanged `http://elasticsearch:9200`.
-  `elasticsearch-shim` (`hp-elasticsearch-shim`, honeypot-elk) is a read-only
-  socat with `cap_drop: ALL`. It answers as `elasticsearch` on `honeynet` and
-  `honeypot-llm-data` and forwards to `elasticsearch_es:9200`, the service
-  name and not the alias, so it can't resolve itself. #3981: its port 9243
-  passes TLS through end to end (the address consumers move to,
-  `https://elasticsearch:9243`); its port 9200 stays plain for consumers not
-  yet moved and, with `ES_SHIM_UPSTREAM_TLS=1`, opens TLS to ES itself. Only the shim joins the
-  overlay, so no consumer depends on the swarm at boot (#3837), and
-  `apiary-overlay-attach` starts it after a dockerd restart
-  (`start hp-elasticsearch-shim apiary-es`).
+  disk-space-monitor, ml-worker, auth-events-worker, llm-worker, the backend
+  and its workers, the honeypot-init one-shots) and host tools:
+  `https://elasticsearch:9243`, each with its own user and the APIARY CA
+  (#3981). `elasticsearch-shim` (`hp-elasticsearch-shim`, honeypot-elk) is a
+  read-only socat with `cap_drop: ALL` that passes TCP through to ES's TLS
+  port. It answers as `elasticsearch` on the internal bridges
+  `apiary-es-clients` and `honeypot-llm-data` only (not honeynet) and
+  forwards to `elasticsearch_es:9200`, the service name and not the alias,
+  so it can't resolve itself. Only the shim joins the overlay, so no consumer
+  depends on the swarm at boot (#3837), and `apiary-overlay-attach` starts it
+  after a dockerd restart (`start hp-elasticsearch-shim apiary-es`).
 
 On a host without this stack (a fresh install), `install-homeserver.sh`
 brings honeypot-elk up with `--profile legacy`, without the shim, so the

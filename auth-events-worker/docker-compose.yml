@@ -30,12 +30,12 @@ services:
       - honeynet
       - apiary-es-clients
     environment:
-      ES_HOST: ${AUTH_EVENTS_ES_URL:-http://elasticsearch:9200}
+      ES_HOST: ${AUTH_EVENTS_ES_URL:-https://elasticsearch:9243}
       # #3981: own ES user apiary-auth-events (values only in the 0600 .env)
       # and the APIARY CA; empty = anonymous, the pre-security behaviour.
       ES_USERNAME: ${AUTH_EVENTS_ES_USERNAME:-}
       ES_PASSWORD: ${AUTH_EVENTS_ES_PASSWORD:-}
-      ES_CA_CERT: ${APIARY_ES_CA_CERT:-}
+      ES_CA_CERT: ${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
       POLL_INTERVAL: "60"
       KEYCLOAK_ISSUER_URL: "http://${HP_BIND:-10.8.0.2}:${KEYCLOAK_PORT:-18080}/realms/${KEYCLOAK_REALM:-apiary}"
       KEYCLOAK_REALM: "${KEYCLOAK_REALM:-apiary}"

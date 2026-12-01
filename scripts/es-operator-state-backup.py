@@ -67,8 +67,8 @@ Usage:
                                                        # ...into scratch indices
 
 Env:
-  ES_URL               base URL                     (default http://elasticsearch:9200)
-  ES_NETWORK           Docker network to join       (default honeynet)
+  ES_URL               base URL                     (default https://elasticsearch:9243)
+  ES_NETWORK           Docker network to join       (default apiary-es-clients)
   ES_CURL_BIN          command used to reach ES instead of the pinned
                        container (shlex-split; e.g. `curl`)
   ES_CURL_CONFIG       curl config file holding this tool's credential,
@@ -585,7 +585,7 @@ def default_transport(base: str = "") -> list[str]:
             argv += ["--cacert", ca]
         return argv
     argv = ["docker", "run", "--rm", "-i", "--network",
-            os.environ.get("ES_NETWORK", "honeynet")]
+            os.environ.get("ES_NETWORK", "apiary-es-clients")]
     tail: list[str] = []
     if config:
         argv += ["--user", "0:0", "-v", f"{config}:/run/apiary-es.curlrc:ro"]
@@ -638,7 +638,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {name:<34} {why}")
         return 0
 
-    base = os.environ.get("ES_URL", "http://elasticsearch:9200")
+    base = os.environ.get("ES_URL", "https://elasticsearch:9243")
     es = Es(base, default_transport(base), positive_int("ES_CURL_TIMEOUT", 120))
 
     if args.restore is not None:

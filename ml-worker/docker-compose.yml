@@ -42,12 +42,12 @@ services:
       - honeynet
       - apiary-es-clients
     environment:
-      ES_HOST: ${ML_ES_URL:-http://elasticsearch:9200}
+      ES_HOST: ${ML_ES_URL:-https://elasticsearch:9243}
       # #3981: own ES user apiary-ml-worker (values only in the 0600 .env)
       # and the APIARY CA; empty = anonymous, the pre-security behaviour.
       ES_USERNAME: ${ML_ES_USERNAME:-}
       ES_PASSWORD: ${ML_ES_PASSWORD:-}
-      ES_CA_CERT: ${APIARY_ES_CA_CERT:-}
+      ES_CA_CERT: ${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
       POLL_INTERVAL: "30"
       ML_ALERT_THRESHOLD: "0.75"
       # #172: worker.py reads RETRAIN_SLOTS_UTC (fixed daily HH:MM slots),

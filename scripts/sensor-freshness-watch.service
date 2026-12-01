@@ -17,6 +17,6 @@ Type=oneshot
 # Python (pinned, same as the extracted-file importer): the internal
 # apiary-es-clients network has no route to fetch packages at run time.
 Environment=ES_URL=https://elasticsearch:9243
-Environment=ES_NETWORK=honeynet
+Environment=ES_NETWORK=apiary-es-clients
 EnvironmentFile=-/etc/default/apiary-sensor-freshness-watch
 ExecStart=/usr/bin/docker run --rm --network ${ES_NETWORK} -v /usr/local/libexec/apiary-sensor-freshness-watch.py:/w/watch.py:ro --mount type=bind,source=/etc/apiary/es-clients/apiary-freshness.curlrc,target=/run/es.curlrc,readonly --mount type=bind,source=/etc/apiary/es-ca.crt,target=/run/es-ca.crt,readonly -e ELASTICSEARCH_URL=${ES_URL} -e ES_CURL_CONFIG=/run/es.curlrc -e ES_CA_CERT=/run/es-ca.crt docker.io/library/python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd python3 -I /w/watch.py

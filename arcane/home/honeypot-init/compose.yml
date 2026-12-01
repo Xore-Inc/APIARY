@@ -219,13 +219,13 @@ services:
         sh /usr/local/bin/elasticsearch-setup.sh &&
         mkdir -p /markers && touch /markers/elasticsearch-setup.done
     environment:
-      - ELASTICSEARCH_URL=${ES_SETUP_ES_URL:-http://elasticsearch:9200}
+      - ELASTICSEARCH_URL=${ES_SETUP_ES_URL:-https://elasticsearch:9243}
       # #3981: own ES user apiary-es-setup (values only in the 0600 .env) and
       # the APIARY CA. ILM/SLM policies run with the headers of the user who
       # PUT them, so this user owns them after the switch.
       - ES_USERNAME=${ES_SETUP_ES_USERNAME:-}
       - ES_PASSWORD=${ES_SETUP_ES_PASSWORD:-}
-      - ES_CA_CERT=${APIARY_ES_CA_CERT:-}
+      - ES_CA_CERT=${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
       # #261: single knob every ILM min_age below scales from.
       - HONEYPOT_RETENTION_DAYS=${HONEYPOT_RETENTION_DAYS:-30}
       # #827: see elasticsearch-setup.sh's own comment above the
@@ -485,7 +485,7 @@ services:
       # #1021: the Arkime admin account's real login password -- set this
       # to something real in .env, not the change-me-arkime default.
       - ARKIME_ADMIN_PASSWORD=${ARKIME_ADMIN_PASSWORD:-change-me-arkime}
-      - ARKIME__elasticsearch=${ARKIME_ES_URL:-http://elasticsearch:9200}
+      - ARKIME__elasticsearch=${ARKIME_ES_URL:-https://elasticsearch:9243}
       # #3981: arkime-init's own ES user (values only in the 0600 .env) and
       # the APIARY CA. db.pl and the Node scripts read the basic-auth
       # variable themselves; curl gets it on stdin (-K -), never in argv.

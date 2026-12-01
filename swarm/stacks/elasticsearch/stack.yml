@@ -48,13 +48,9 @@ services:
       xpack.security.transport.ssl.certificate: certs/node.crt
       xpack.security.transport.ssl.certificate_authorities: certs/ca.crt
       xpack.security.transport.ssl.verification_mode: certificate
-      # #3981 stage 1 only: a request WITHOUT credentials is still served
-      # (as superuser, exactly as before security), while credentials that
-      # are sent are validated (wrong ones get 401). That lets every consumer
-      # move to its own user one at a time against real authentication.
-      # Stage 3 deletes these two lines; from then on no credentials = 401.
-      xpack.security.authc.anonymous.username: _anonymous_compat
-      xpack.security.authc.anonymous.roles: superuser
+      # #3981 stage 3: no anonymous access. A request without valid
+      # credentials gets 401; every consumer has its own user
+      # (ops/elasticsearch/security.json).
       ES_JAVA_OPTS: -Xms6g -Xmx6g
       ingest.geoip.downloader.enabled: "false"
       path.repo: /snapshots
@@ -98,9 +94,9 @@ services:
       # credential on the runner host.
       - {source: monitor_password, target: es_monitor_password, uid: "1000", gid: "0", mode: 0400}
     healthcheck:
-      # #3981: HTTPS, and no credential in the probe: 200 (anonymous, stage 1)
-      # or 401 (stage 3) both prove the HTTP layer is up, which is all the old
-      # `curl -sf .../_cluster/health` proved (it is 200 even when red).
+      # #3981: HTTPS, and no credential in the probe: 401 (or 200) proves the
+      # HTTP layer is up, which is all the old `curl -sf .../_cluster/health`
+      # proved (it is 200 even when red).
       test: ["CMD-SHELL", "code=$$(curl -s --cacert /usr/share/elasticsearch/config/certs/ca.crt -o /dev/null -w '%{http_code}' https://localhost:9200/_cluster/health); [ \"$$code\" = 200 ] || [ \"$$code\" = 401 ]"]
       interval: 15s
       timeout: 10s

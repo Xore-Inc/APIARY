@@ -118,12 +118,12 @@ services:
       - LISTEN_ADDR=172.16.6.200:8081
       # A remote API host needs the private authenticated ES transport from
       # #3577; keep the same-host bridge address as this Compose default.
-      - ELASTICSEARCH_URL=${ELASTICSEARCH_URL:-http://elasticsearch:9200}
+      - ELASTICSEARCH_URL=${ELASTICSEARCH_URL:-https://elasticsearch:9243}
       # #3981: this consumer's own ES user (values only in the 0600 .env) and
       # the APIARY CA; empty = anonymous, the pre-security behaviour.
       - ELASTICSEARCH_USERNAME=${BACKEND_ES_USERNAME:-}
       - ELASTICSEARCH_PASSWORD=${BACKEND_ES_PASSWORD:-}
-      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-}
+      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
       - HONEYPOT_TUNNEL_PEER_IP=${HONEYPOT_TUNNEL_PEER_IP:-10.8.0.1}
       - HONEYPOT_TUNNEL_SENSOR_IP=${HONEYPOT_TUNNEL_SENSOR_IP:-10.8.0.2}
       # #2329: backs /api/v1/llm-search (llm_search.rs), which embeds the

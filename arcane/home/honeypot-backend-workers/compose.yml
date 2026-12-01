@@ -53,12 +53,12 @@ services:
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=127.0.0.1:8099
-      - ELASTICSEARCH_URL=${WORKER_ES_URL:-http://elasticsearch:9200}
+      - ELASTICSEARCH_URL=${WORKER_ES_URL:-https://elasticsearch:9243}
       # #3981: this consumer's own ES user (values only in the 0600 .env) and
       # the APIARY CA; empty = anonymous, the pre-security behaviour.
       - ELASTICSEARCH_USERNAME=${WORKER_ES_USERNAME:-}
       - ELASTICSEARCH_PASSWORD=${WORKER_ES_PASSWORD:-}
-      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-}
+      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
       - HONEYPOT_TUNNEL_PEER_IP=${HONEYPOT_TUNNEL_PEER_IP:-10.8.0.1}
       - HONEYPOT_TUNNEL_SENSOR_IP=${HONEYPOT_TUNNEL_SENSOR_IP:-10.8.0.2}
       # #1677: addresses belonging to this fleet, excluded from the
@@ -285,12 +285,12 @@ services:
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=127.0.0.1:8098
-      - ELASTICSEARCH_URL=${IMPORTER_ES_URL:-http://elasticsearch:9200}
+      - ELASTICSEARCH_URL=${IMPORTER_ES_URL:-https://elasticsearch:9243}
       # #3981: this consumer's own ES user (values only in the 0600 .env) and
       # the APIARY CA; empty = anonymous, the pre-security behaviour.
       - ELASTICSEARCH_USERNAME=${IMPORTER_ES_USERNAME:-}
       - ELASTICSEARCH_PASSWORD=${IMPORTER_ES_PASSWORD:-}
-      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-}
+      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
       - HONEYPOT_TUNNEL_PEER_IP=${HONEYPOT_TUNNEL_PEER_IP:-10.8.0.1}
       - HONEYPOT_TUNNEL_SENSOR_IP=${HONEYPOT_TUNNEL_SENSOR_IP:-10.8.0.2}
       # #1677: addresses belonging to this fleet, excluded from the
@@ -462,12 +462,12 @@ services:
     restart: unless-stopped
     environment:
       - LISTEN_ADDR=127.0.0.1:8097
-      - ELASTICSEARCH_URL=${PAYLOAD_INVENTORY_ES_URL:-http://elasticsearch:9200}
+      - ELASTICSEARCH_URL=${PAYLOAD_INVENTORY_ES_URL:-https://elasticsearch:9243}
       # #3981: this consumer's own ES user (values only in the 0600 .env) and
       # the APIARY CA; empty = anonymous, the pre-security behaviour.
       - ELASTICSEARCH_USERNAME=${PAYLOAD_INVENTORY_ES_USERNAME:-}
       - ELASTICSEARCH_PASSWORD=${PAYLOAD_INVENTORY_ES_PASSWORD:-}
-      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-}
+      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}
       - HONEYPOT_TUNNEL_PEER_IP=${HONEYPOT_TUNNEL_PEER_IP:-10.8.0.1}
       - HONEYPOT_TUNNEL_SENSOR_IP=${HONEYPOT_TUNNEL_SENSOR_IP:-10.8.0.2}
       # #1677: addresses belonging to this fleet, excluded from the
