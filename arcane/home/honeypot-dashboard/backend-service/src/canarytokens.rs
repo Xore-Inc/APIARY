@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 
 use crate::AppState;
 
-/// frontend/app.py's ROOT_API_ENDPOINT at the pinned CANARY_PLATFORM_REF —
+/// frontend/app.py's ROOT_API_ENDPOINT at the pinned CANARYTOKENS_REF —
 /// deliberately non-guessable (upstream anti-scraping), not "/api".
 const DEFAULT_API_ROOT: &str = "/d3aece8093b71007b5ccfedad91ebb11";
 const MAX_UPLOAD_BYTES: usize = 8 << 20;
