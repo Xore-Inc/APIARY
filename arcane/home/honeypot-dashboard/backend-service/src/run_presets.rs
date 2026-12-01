@@ -26,6 +26,10 @@ pub struct RunPreset {
     pub owner: String,
     pub name: String,
     pub route_options: BTreeMap<String, RunOptions>,
+    /// The analyzers the preset picks (workbench ids, plus `github`), in the
+    /// order the operator chose them. Empty on a preset saved before analyzers
+    /// were stored; applying such a preset leaves the analyzer pick alone.
+    pub analyzers: Vec<String>,
     pub privacy: RunPrivacy,
     pub created_at: String,
     pub updated_at: String,
@@ -65,6 +69,25 @@ pub fn normalize_name(name: &str) -> Result<String, String> {
         return Err("preset name may not contain control characters".into());
     }
     Ok(name.to_string())
+}
+
+/// The analyzers a preset may name: the workbench's own ids and `github`,
+/// which the workbench does not run but the analysis dialog offers.
+pub const PRESET_ANALYZERS: &[&str] = &["deterministic", "ghidra", "linux-sandbox", "windows-sandbox", "revdeck", "cape", "github"];
+
+/// Checks a preset's analyzer list: only known ids, each once, in order.
+pub fn normalize_analyzers(raw: Vec<String>) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in raw {
+        let id = id.trim().to_string();
+        if !PRESET_ANALYZERS.contains(&id.as_str()) {
+            return Err(format!("unknown analyzer \"{id}\" in preset"));
+        }
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
 }
 
 /// Checks each route's options against its capabilities. The sample is not
@@ -124,10 +147,12 @@ pub async fn create(
     owner: &str,
     name: &str,
     route_options: BTreeMap<String, RunOptions>,
+    analyzers: Vec<String>,
     privacy: RunPrivacy,
 ) -> Result<RunPreset, String> {
     let name = normalize_name(name)?;
     let (route_options, privacy) = normalize_options(route_options, privacy)?;
+    let analyzers = normalize_analyzers(analyzers)?;
     let existing = list(es, owner).await.map_err(|e| e.to_string())?;
     if existing.len() >= MAX_PRESETS_PER_OPERATOR {
         return Err(format!("an operator keeps at most {MAX_PRESETS_PER_OPERATOR} presets; delete one first"));
@@ -139,6 +164,7 @@ pub async fn create(
         owner: owner.to_string(),
         name,
         route_options,
+        analyzers,
         privacy,
         created_at: now.clone(),
         updated_at: now,
@@ -155,13 +181,16 @@ pub async fn update(
     id: &str,
     name: &str,
     route_options: BTreeMap<String, RunOptions>,
+    analyzers: Vec<String>,
     privacy: RunPrivacy,
 ) -> Result<RunPreset, String> {
     let name = normalize_name(name)?;
     let (route_options, privacy) = normalize_options(route_options, privacy)?;
+    let analyzers = normalize_analyzers(analyzers)?;
     let mut preset = get(es, owner, id).await.ok_or_else(|| "preset not found".to_string())?;
     preset.name = name;
     preset.route_options = route_options;
+    preset.analyzers = analyzers;
     preset.privacy = privacy;
     preset.updated_at = chrono::Utc::now().to_rfc3339();
     es.index_doc(PRESETS_INDEX, &preset.id, json!(preset))
@@ -238,6 +267,22 @@ mod tests {
         assert_eq!(prefs_id("alice"), prefs_id("alice"));
         assert_ne!(prefs_id("alice"), prefs_id("bob"));
         assert!(prefs_id("alice").starts_with("prefs_"));
+    }
+
+    #[test]
+    fn analyzers_are_known_ids_each_once_in_order() {
+        let picked = normalize_analyzers(vec![" cape ".into(), "deterministic".into(), "cape".into(), "github".into()]).unwrap();
+        assert_eq!(picked, ["cape", "deterministic", "github"]);
+        assert!(normalize_analyzers(vec![]).unwrap().is_empty());
+        assert!(normalize_analyzers(vec!["statictools".into()]).is_err());
+        assert!(normalize_analyzers(vec!["windows-ghosts".into()]).is_err());
+    }
+
+    #[test]
+    fn a_preset_saved_before_analyzers_were_stored_still_reads() {
+        let old = json!({"id": "preset_x", "owner": "a", "name": "n", "route_options": {}, "privacy": {"visibility": "only_me", "auto_delete_days": 0}});
+        let preset: RunPreset = serde_json::from_value(old).unwrap();
+        assert!(preset.analyzers.is_empty());
     }
 
     #[test]
