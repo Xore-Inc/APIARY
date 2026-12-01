@@ -381,6 +381,11 @@ fn registry_base(
 
     let cape_configured = pair(Root::CapeRequests, Root::CapeResults);
 
+    // The GitHub analysis is not a workbench route (the dialog queues it through
+    // /api/v1/github-analysis/submit), but the dialog's analyzer picker reads
+    // its readiness here, with the rest. Its request spool is all it needs.
+    let github_configured = directory_usable(Root::GithubAnalysisRequests, true);
+
     let linux_applicable = classification.dynamic && classification.platform != "Windows";
     let windows_applicable = classification.dynamic && classification.platform == "Windows";
 
@@ -546,6 +551,26 @@ fn registry_base(
             option_schema,
             ..Default::default()
         },
+        WorkbenchAnalyzer {
+            id: "github".into(),
+            display_name: "GitHub analysis (public)".into(),
+            description: "Uploads the sample, password-protected, to the public repository Xore/Honeypot for third-party scanning. The scan results and the generated rules become public there; the archive is removed after success.".into(),
+            accepted_kinds: vec!["all".into()],
+            availability: availability_name(github_configured, github_configured).into(),
+            available: github_configured,
+            applicable: true,
+            reason: if github_configured { "ready".into() } else { "GitHub analysis publishing is not configured on this host".into() },
+            result_link_shape: "/github-analysis/{sha256}".into(),
+            required_role: "admin".into(),
+            confirmation: "publish".into(),
+            concurrency: "github".into(),
+            local_only: false,
+            externally_sends: true,
+            requires_opt_in: true,
+            default_options: default_options("github"),
+            option_schema: local_schema,
+            ..Default::default()
+        },
     ]
 }
 
@@ -633,4 +658,29 @@ pub fn update_run_state(run: &mut WorkbenchRun) {
     }
     .to_string();
     run.updated_at = chrono::Utc::now().to_rfc3339();
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    fn classify(bytes: &[u8]) -> crate::payload_kind::PayloadClassification {
+        crate::payload_kind::classify_payload(bytes)
+    }
+
+    /// #4102 addendum 6: the dialog's analyzer picker reads the GitHub analysis's
+    /// readiness from the catalog. It is listed for every payload, says it
+    /// publishes, and is never one of the workbench's own routes.
+    #[test]
+    fn the_catalog_lists_the_github_analysis_as_an_opt_in_publisher() {
+        for head in [&b"MZ\x90\x00"[..], &b"\x7fELF\x02\x01\x01\x00"[..], &b"#!/bin/sh\n"[..]] {
+            let registry = registry_base(&classify(head));
+            let github = analyzer_by_id(&registry, "github").expect("github row");
+            assert!(github.applicable, "any captured payload can be published");
+            assert!(github.externally_sends && !github.local_only);
+            assert!(github.requires_opt_in, "never picked by default");
+            assert_eq!(github.confirmation, "publish");
+            assert!(!ALLOWED_ANALYZERS.contains(&"github"), "a workbench run cannot carry it");
+        }
+    }
 }

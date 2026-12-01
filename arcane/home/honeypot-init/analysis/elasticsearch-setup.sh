@@ -3,6 +3,19 @@ set -eu
 
 es_url="${ELASTICSEARCH_URL:-http://elasticsearch:9200}"
 
+# #3981: this one-shot's own ES user (apiary-es-setup) and the APIARY CA, as
+# a curl config file that every curl below reads ($CURL_HOME/.curlrc), so no
+# password is ever in a command line. Unset = anonymous (pre-security).
+if [ -n "${ES_USERNAME:-}" ] || [ -n "${ES_CA_CERT:-}" ]; then
+  CURL_HOME=$(mktemp -d)
+  export CURL_HOME
+  (
+    umask 077
+    [ -z "${ES_USERNAME:-}" ] || printf 'user = "%s:%s"\n' "$ES_USERNAME" "${ES_PASSWORD:?ES_PASSWORD is required with ES_USERNAME}"
+    [ -z "${ES_CA_CERT:-}" ] || printf 'cacert = "%s"\n' "$ES_CA_CERT"
+  ) > "$CURL_HOME/.curlrc"
+fi
+
 until curl -fsS "$es_url/_cluster/health" >/dev/null; do
   sleep 2
 done

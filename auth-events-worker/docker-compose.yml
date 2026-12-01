@@ -28,8 +28,14 @@ services:
     restart: unless-stopped
     networks:
       - honeynet
+      - apiary-es-clients
     environment:
-      ES_HOST: http://elasticsearch:9200
+      ES_HOST: ${AUTH_EVENTS_ES_URL:-http://elasticsearch:9200}
+      # #3981: own ES user apiary-auth-events (values only in the 0600 .env)
+      # and the APIARY CA; empty = anonymous, the pre-security behaviour.
+      ES_USERNAME: ${AUTH_EVENTS_ES_USERNAME:-}
+      ES_PASSWORD: ${AUTH_EVENTS_ES_PASSWORD:-}
+      ES_CA_CERT: ${APIARY_ES_CA_CERT:-}
       POLL_INTERVAL: "60"
       KEYCLOAK_ISSUER_URL: "http://${HP_BIND:-10.8.0.2}:${KEYCLOAK_PORT:-18080}/realms/${KEYCLOAK_REALM:-apiary}"
       KEYCLOAK_REALM: "${KEYCLOAK_REALM:-apiary}"
@@ -50,6 +56,7 @@ services:
       # live (wrong permissions from a fresh `git clone`, wiped on the next
       # `git pull`, real risk of an accidental commit).
       - ${EVENTS_POLLER_SECRETS_DIR:-/var/dockge/stacks/auth-events-worker-secrets}:/run/secrets:ro
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -81,3 +88,8 @@ networks:
   honeynet:
     name: honeynet
     external: true
+  # #3981: Elasticsearch consumers + elasticsearch-shim only, internal.
+  apiary-es-clients:
+    name: apiary-es-clients
+    driver: bridge
+    internal: true

@@ -233,6 +233,32 @@ def _from_prose(answer: str) -> list[dict]:
     return steps
 
 
+_BARE_LABEL = re.compile(r"^[ \t>#*_`]*next[_ -]steps[ \t*_`:]*$", re.I | re.M)
+
+
+def _from_bare_label(answer: str) -> tuple[list, str] | None:
+    """A last "next_steps" label line followed by a JSON array (or an object
+    with a next_steps key) and nothing but whitespace after it."""
+    labels = list(_BARE_LABEL.finditer(answer))
+    if not labels:
+        return None
+    label = labels[-1]
+    rest = answer[label.end():].lstrip()
+    if not rest[:1] in ("[", "{"):
+        return None
+    try:
+        data, end = json.JSONDecoder().raw_decode(rest)
+    except ValueError:
+        return None
+    if rest[end:].strip().strip("`"):
+        return None
+    if isinstance(data, dict):
+        data = data.get("next_steps")
+    if not isinstance(data, list):
+        return None
+    return data, answer[:label.start()].rstrip()
+
+
 def parse_next_steps(answer: str) -> tuple[str, list[dict], list[dict], str]:
     """Split an answer into (answer without the block, steps, rejected, source).
 
@@ -255,6 +281,14 @@ def parse_next_steps(answer: str) -> tuple[str, list[dict], list[dict], str]:
                 source = "block"
                 cleaned = (answer[:match.start()] + answer[match.end():]).rstrip()
                 break
+    if raw_steps is None:
+        # Seen live on qwen3:14b (#4173): the block's label written as a bare
+        # line ("next_steps", sometimes as a heading or bold) with the JSON
+        # array under it and no fences. Still the machine-readable block.
+        bare = _from_bare_label(answer)
+        if bare is not None:
+            raw_steps, cleaned = bare
+            source = "block"
     if raw_steps is None:
         raw_steps = _from_prose(answer)
         source = "prose" if raw_steps else "none"

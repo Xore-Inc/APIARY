@@ -6,7 +6,12 @@
 services:
   llm-worker:
     environment:
-      ES_HOST: 'http://elasticsearch:9200'
+      ES_HOST: '${LLM_ES_URL:-http://elasticsearch:9200}'
+      # #3981: own ES user apiary-llm-worker (values only in the 0600 .env)
+      # and the APIARY CA; empty = anonymous, the pre-security behaviour.
+      ES_USERNAME: '${LLM_ES_USERNAME:-}'
+      ES_PASSWORD: '${LLM_ES_PASSWORD:-}'
+      ES_CA_CERT: '${APIARY_ES_CA_CERT:-}'
       OLLAMA_URL: 'http://ollama:11434'
       LLM_EXPECTED_MODEL_DIGEST: 'bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8'
       LLM_PAYLOAD_ROOTS: '/payloads/cowrie:/payloads/scripts/script-payloads'
@@ -26,6 +31,7 @@ services:
       # the unprivileged worker can read the intended files without widening
       # the volume's permissions globally.
       - dashboard-state:/payloads/scripts:ro
+      - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
 
 networks:
   llm-data:

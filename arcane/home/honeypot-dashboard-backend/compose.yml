@@ -119,6 +119,11 @@ services:
       # A remote API host needs the private authenticated ES transport from
       # #3577; keep the same-host bridge address as this Compose default.
       - ELASTICSEARCH_URL=${ELASTICSEARCH_URL:-http://elasticsearch:9200}
+      # #3981: this consumer's own ES user (values only in the 0600 .env) and
+      # the APIARY CA; empty = anonymous, the pre-security behaviour.
+      - ELASTICSEARCH_USERNAME=${BACKEND_ES_USERNAME:-}
+      - ELASTICSEARCH_PASSWORD=${BACKEND_ES_PASSWORD:-}
+      - ELASTICSEARCH_CA_CERT=${APIARY_ES_CA_CERT:-}
       - HONEYPOT_TUNNEL_PEER_IP=${HONEYPOT_TUNNEL_PEER_IP:-10.8.0.1}
       - HONEYPOT_TUNNEL_SENSOR_IP=${HONEYPOT_TUNNEL_SENSOR_IP:-10.8.0.2}
       # #2329: backs /api/v1/llm-search (llm_search.rs), which embeds the
@@ -293,6 +298,8 @@ services:
       # `connect`. A recreate of this container (every Arcane redeploy) then
       # attaches it again on its own. Ollama is reached as `ollama`.
       llm_ollama:
+      # #3981: Elasticsearch through elasticsearch-shim on its own bridge.
+      apiary-es-clients:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     # #2051: the image HEALTHCHECK (backend-service/Dockerfile) probes
@@ -358,6 +365,12 @@ networks:
   llm_ollama:
     name: llm_ollama
     external: true
+  # #3981: Elasticsearch consumers + elasticsearch-shim only, internal.
+  # Same fixed-name, non-external mechanism as honeynet.
+  apiary-es-clients:
+    name: apiary-es-clients
+    driver: bridge
+    internal: true
 
 volumes:
   # Shared with honeypot-dashboard and the main APIARY stack (dionaea

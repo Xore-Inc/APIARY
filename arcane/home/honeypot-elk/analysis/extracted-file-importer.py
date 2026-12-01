@@ -22,9 +22,11 @@ What this does NOT do, on purpose:
 """
 
 import base64
+import base64
 import hashlib
 import json
 import os
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -41,6 +43,41 @@ INTERVAL = int(os.environ.get("IMPORT_INTERVAL", "60"))
 # a policy change upward is visible as a skip rather than silent truncation.
 MAX_BYTES = int(os.environ.get("MAX_FILE_BYTES", str(16 * 1024 * 1024)))
 
+
+
+def _es_auth_header() -> str:
+    """#3981: ES_USERNAME with ES_PASSWORD or ES_PASSWORD_FILE, or a curl
+    config file (ES_CURL_CONFIG, `user = "name:password"`). Empty = anonymous."""
+    user = os.environ.get("ES_USERNAME", "").strip()
+    password = os.environ.get("ES_PASSWORD", "").strip()
+    password_file = os.environ.get("ES_PASSWORD_FILE", "").strip()
+    config = os.environ.get("ES_CURL_CONFIG", "").strip()
+    if not password and password_file:
+        with open(password_file, encoding="utf-8") as fh:
+            password = fh.read().strip()
+    if not user and config and os.path.isfile(config):
+        with open(config, encoding="utf-8") as fh:
+            for line in fh:
+                key, _, value = line.partition("=")
+                if key.strip() == "user":
+                    user, _, password = value.strip().strip('"').partition(":")
+    if not (user and password):
+        return ""
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+def _es_ssl_context(url: str):
+    """The APIARY CA (ES_CA_CERT) for an https ES URL, TLS 1.2 minimum."""
+    if not url.startswith("https:"):
+        return None
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ca = os.environ.get("ES_CA_CERT", "").strip()
+    if ca:
+        ctx.load_verify_locations(cafile=ca)
+    else:
+        ctx.load_default_certs()
+    return ctx
 
 def log(message: str) -> None:
     print(f"extracted-file-importer: {message}", file=sys.stderr, flush=True)
@@ -75,7 +112,10 @@ def save_state(state: dict) -> None:
 def es_post(path: str, body: bytes, content_type: str = "application/json"):
     req = request.Request(f"{ES_URL}{path}", data=body, method="POST")
     req.add_header("Content-Type", content_type)
-    with request.urlopen(req, timeout=30) as response:
+    auth = _es_auth_header()
+    if auth:
+        req.add_header("Authorization", auth)
+    with request.urlopen(req, timeout=30, context=_es_ssl_context(ES_URL)) as response:
         return json.loads(response.read())
 
 

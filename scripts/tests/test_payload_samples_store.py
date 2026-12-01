@@ -151,7 +151,7 @@ class PayloadSamplesStoreTest(unittest.TestCase):
         work = self.tmp / "work"
         work.mkdir(mode=0o700)
         real = self.mod.fetch_es_bytes
-        self.mod.fetch_es_bytes = lambda worker, es, shas: iter(docs)
+        self.mod.fetch_es_bytes = lambda worker, es, shas, *_access: iter(docs)
         try:
             rc, summary = self.run_store(["--work", str(work), "--es-worker", "test-worker"])
         finally:

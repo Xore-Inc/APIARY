@@ -90,8 +90,20 @@ EOF
 # sidecar outside that stack has of the filesystem backing it, and it is
 # already the pattern elasticsearch-setup.sh uses to talk to Elasticsearch
 # (plain HTTP over honeynet, no direct volume access).
+# #3981: this monitor's own ES user. curl imports the two variables from
+# the environment itself (--variable), so the password never appears in a
+# command line; the CA verifies an https ES URL.
+es_get() {
+  if [ -n "${ES_USERNAME:-}" ]; then
+    curl -fsS ${ES_CA_CERT:+--cacert "$ES_CA_CERT"} --variable %ES_USERNAME --variable %ES_PASSWORD \
+      --expand-user '{{ES_USERNAME}}:{{ES_PASSWORD}}' "$1"
+  else
+    curl -fsS ${ES_CA_CERT:+--cacert "$ES_CA_CERT"} "$1"
+  fi
+}
+
 check_elasticsearch() {
-  line="$(curl -fsS "$es_url/_cat/allocation?h=disk.avail,disk.total,disk.percent&bytes=kb" 2>/dev/null | head -n 1)" || {
+  line="$(es_get "$es_url/_cat/allocation?h=disk.avail,disk.total,disk.percent&bytes=kb" 2>/dev/null | head -n 1)" || {
     echo "disk-space-check: elasticsearch unreachable, skipping" >&2
     return 0
   }

@@ -94,7 +94,7 @@ def check_destination(dest, mount, passphrase_file, min_free_bytes):
     return free
 
 
-def fetch_es_bytes(worker, es, shas):
+def fetch_es_bytes(worker, es, shas, curlrc="", ca=""):
     """Yield the bytes-mirror docs (dashboard-payload-bytes-v1) for the given hashes.
 
     Read through the worker container (no published port). Each doc is returned as
@@ -105,11 +105,17 @@ def fetch_es_bytes(worker, es, shas):
         chunk = shas[i:i + 20]
         body = {"size": 100, "_source": ["hash", "size_bytes", "data_base64"],
                 "query": {"terms": {"hash": chunk}}}
-        out = subprocess.run(
-            ["docker", "exec", worker, "curl", "-sf", "-m", "300",
-             "-H", "Content-Type: application/json",
-             f"{es}/dashboard-payload-bytes-v1/_search", "-d", json.dumps(body)],
-            check=True, capture_output=True, text=True).stdout
+        # #3981: the credential goes to curl on stdin (-K -), never in argv.
+        config = ""
+        if curlrc and os.path.isfile(curlrc) and os.path.getsize(curlrc):
+            with open(curlrc, encoding="utf-8") as fh:
+                config = fh.read()
+        argv = ["docker", "exec", "-i", worker, "curl"] + (["-K", "-"] if config else [])
+        if es.startswith("https:") and ca:
+            argv += ["--cacert", ca]
+        argv += ["-sf", "-m", "300", "-H", "Content-Type: application/json",
+                 f"{es}/dashboard-payload-bytes-v1/_search", "-d", json.dumps(body)]
+        out = subprocess.run(argv, input=config, check=True, capture_output=True, text=True).stdout
         for hit in json.loads(out)["hits"]["hits"]:
             yield hit["_source"]
 
@@ -144,6 +150,8 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=0, help="store at most N new samples (testing)")
     ap.add_argument("--work", default="", help="root-only scratch dir (tmpfs) for bytes recovered from ES")
     ap.add_argument("--es-worker", default="", help="container to read the bytes mirror through")
+    ap.add_argument("--es-curlrc", default="", help="root 0600 curl config with the ES user (#3981)")
+    ap.add_argument("--es-ca", default="", help="CA path inside the worker for an https --es (#3981)")
     ap.add_argument("--es", default="http://elasticsearch:9200")
     args = ap.parse_args(argv)
     if args.es_worker and not args.work:
@@ -171,7 +179,7 @@ def main(argv=None):
               if sha not in on_disk and not (sha in rows and os.path.exists(os.path.join(args.dest, rows[sha]["store_path"])))]
     if args.es_worker and needed:
         wanted = set(needed)
-        for doc in fetch_es_bytes(args.es_worker, args.es, needed):
+        for doc in fetch_es_bytes(args.es_worker, args.es, needed, args.es_curlrc, args.es_ca):
             sha = doc.get("hash", "")
             if sha not in wanted or sha in on_disk:
                 continue
