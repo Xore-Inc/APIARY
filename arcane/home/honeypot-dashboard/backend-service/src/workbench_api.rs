@@ -654,16 +654,19 @@ pub async fn set_preset_prefs(
     }
 }
 
-/// Body for a new share link: how many days until it expires (#4102).
+/// Body for a new share link: how many days until it expires, and an optional
+/// label for whom it is (#4102).
 #[derive(Deserialize)]
 pub struct CreateShareBody {
     expires_in_days: u32,
+    #[serde(default)]
+    label: String,
 }
 
 #[utoipa::path(
     post,
     path = "/api/v1/workbench/runs/{id}/shares",
-    summary = "Create a read-only share record for one of the caller's runs (#4102).",
+    summary = "Create a read-only share link for one of the caller's runs (#4102). The answer carries the link's access code once; only its hash is kept.",
     params(("id" = inline(String), Path, description = "Run id.")),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -680,19 +683,37 @@ pub async fn create_run_share(
     Json(body): Json<CreateShareBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
-    let share = crate::run_shares::new_share(&actor, body.expires_in_days, chrono::Utc::now())
+    let now = chrono::Utc::now();
+    let share = crate::run_shares::new_share(&actor, body.expires_in_days, &body.label, now)
         .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
     let stored = share.clone();
     match workbench_es::update_run(&state.es, &id, &actor, |run| {
+        let live = run.shares.iter().filter(|s| crate::run_shares::share_is_live(s, now)).count();
+        if live >= crate::run_shares::MAX_LIVE_SHARES {
+            return Err(format!("this run already has {live} live share links; revoke one first"));
+        }
         run.shares.push(stored.clone());
         Ok(true)
     })
     .await
     {
-        Ok(_) => Ok(Json(json!({"share": share}))),
-        Err(UpdateRunError::NotFound) => Err(error(StatusCode::NOT_FOUND, "workbench record not found")),
-        Err(UpdateRunError::Mutate(message)) => Err(error(StatusCode::BAD_REQUEST, message)),
-        Err(UpdateRunError::Storage(err)) => Err(error(StatusCode::BAD_GATEWAY, err.to_string())),
+        Ok(_) => {}
+        Err(UpdateRunError::NotFound) => return Err(error(StatusCode::NOT_FOUND, "workbench record not found")),
+        Err(UpdateRunError::Mutate(message)) => return Err(error(StatusCode::BAD_REQUEST, message)),
+        Err(UpdateRunError::Storage(err)) => return Err(error(StatusCode::BAD_GATEWAY, err.to_string())),
+    }
+    // The access record holds the code's hash, the lockout and the log. If it
+    // cannot be written the link still opens for signed-in users, and the
+    // creator is told no code was issued.
+    let code = crate::run_share_access::new_code();
+    let access = crate::run_share_access::new_access(&id, &share.id, &code);
+    let doc = serde_json::to_value(&access).map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
+    match state.es.index_doc_create(crate::run_share_access::ACCESS_INDEX, &share.id, doc).await {
+        Ok(()) => Ok(Json(json!({"share": share, "code": code}))),
+        Err(err) => {
+            tracing::warn!(share = %share.id, "share access record not written: {err:?}");
+            Ok(Json(json!({"share": share, "code": Value::Null})))
+        }
     }
 }
 
@@ -774,4 +795,143 @@ pub async fn view_run_share(
         return Err(not_found());
     }
     Ok(Json(crate::run_shares::redacted_view(&run, share)))
+}
+
+/// Body of an attempt to open a share link: the signed-in user, or the access
+/// code a code holder typed, and the client the BFF saw (its network, never the
+/// full address) for the link's log.
+#[derive(Deserialize)]
+pub struct OpenShareBody {
+    #[serde(default)]
+    viewer: String,
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    client: String,
+    #[serde(default)]
+    user_agent: String,
+}
+
+const OPEN_RETRIES: usize = 5;
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/workbench/runs/{id}/shares/{share_id}/open",
+    summary = "Open a share link (#4102): a signed-in viewer, or a code holder with the link's access code. Logs the attempt; wrong codes lock the link for code holders after five tries. Answers the redacted report.",
+    params(
+        ("id" = inline(String), Path, description = "Run id."),
+        ("share_id" = inline(String), Path, description = "Share id."),
+    ),
+    responses(
+        (status = 200, description = "Success: the redacted report.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 403, description = "A wrong or missing access code; `attempts_left` says how many remain.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No live share with that id on that run.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 423, description = "The link is locked for code holders after repeated wrong codes.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the query.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn open_run_share(
+    State(state): State<AppState>,
+    Path((id, share_id)): Path<(String, String)>,
+    Json(body): Json<OpenShareBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    use crate::run_share_access::{self as access_mod, Opened, ShareAccess};
+    use crate::es::WriteError;
+    let not_found = || error(StatusCode::NOT_FOUND, "shared report not found");
+    if !workbench_domain::valid_run_id(&id) {
+        return Err(not_found());
+    }
+    let doc = state
+        .es
+        .get_doc(workbench_es::RUNS_INDEX, &id)
+        .await
+        .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
+        .ok_or_else(not_found)?;
+    let run: WorkbenchRun = serde_json::from_value(doc).map_err(|_| not_found())?;
+    let share = crate::run_shares::find_share(&run, &share_id).ok_or_else(not_found)?;
+    let now = chrono::Utc::now();
+    if !crate::run_shares::share_is_live(share, now) {
+        return Err(not_found());
+    }
+    let viewer = Some(body.viewer.as_str()).filter(|v| !v.trim().is_empty());
+    let code = Some(body.code.as_str()).filter(|c| !c.trim().is_empty());
+    let stamp = now.to_rfc3339();
+    for _ in 0..OPEN_RETRIES {
+        let meta = state
+            .es
+            .get_doc_meta(access_mod::ACCESS_INDEX, &share_id)
+            .await
+            .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?;
+        let (mut access, cas) = match meta {
+            Some((doc, seq, term)) => (serde_json::from_value::<ShareAccess>(doc).unwrap_or_default(), Some((seq, term))),
+            None => (ShareAccess { run_id: id.clone(), share_id: share_id.clone(), ..ShareAccess::default() }, None),
+        };
+        let outcome = access_mod::open(&mut access, viewer, code, &body.client, &body.user_agent, &stamp);
+        let doc = serde_json::to_value(&access).map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
+        let written = match cas {
+            Some((seq, term)) => state.es.index_doc_cas(access_mod::ACCESS_INDEX, &share_id, doc, seq, term).await,
+            None => state.es.index_doc_create(access_mod::ACCESS_INDEX, &share_id, doc).await,
+        };
+        match written {
+            Ok(()) => {}
+            Err(WriteError::Conflict) => continue,
+            Err(WriteError::Other(err)) => return Err(error(StatusCode::BAD_GATEWAY, err.to_string())),
+        }
+        return match outcome {
+            Opened::Granted => Ok(Json(crate::run_shares::redacted_view(&run, share))),
+            Opened::BadCode { locked: true, .. } | Opened::Locked => Err((
+                StatusCode::LOCKED,
+                Json(json!({"error": "this link is locked after repeated wrong access codes", "locked": true, "attempts_left": 0})),
+            )),
+            Opened::BadCode { attempts_left, .. } => Err((
+                StatusCode::FORBIDDEN,
+                Json(json!({"error": "wrong access code", "locked": false, "attempts_left": attempts_left})),
+            )),
+        };
+    }
+    Err(error(StatusCode::BAD_GATEWAY, "share access record kept changing; try again"))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/workbench/runs/{id}/shares/{share_id}/access",
+    summary = "A share link's access log and counts (#4102), for the run's owner or a verified administrator. Never the code or its hash.",
+    params(
+        ("id" = inline(String), Path, description = "Run id."),
+        ("share_id" = inline(String), Path, description = "Share id."),
+        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
+    ),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run in the caller's scope, or no such share on it.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the query.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn run_share_access(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
+    Path((id, share_id)): Path<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    let scope = run_list_scope(verified.as_ref().map(|Extension(v)| v), &actor);
+    let not_found = || error(StatusCode::NOT_FOUND, "share not found");
+    let run = workbench_es::view_run_in_scope(&state.es, &id, scope)
+        .await
+        .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
+        .ok_or_else(not_found)?;
+    crate::run_shares::find_share(&run, &share_id).ok_or_else(not_found)?;
+    let access = state
+        .es
+        .get_doc(crate::run_share_access::ACCESS_INDEX, &share_id)
+        .await
+        .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
+        .and_then(|doc| serde_json::from_value::<crate::run_share_access::ShareAccess>(doc).ok())
+        .unwrap_or_default();
+    let mut summary = crate::run_share_access::summary(&access);
+    summary["share_id"] = json!(share_id);
+    Ok(Json(summary))
 }

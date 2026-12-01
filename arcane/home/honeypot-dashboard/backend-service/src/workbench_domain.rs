@@ -104,6 +104,9 @@ pub struct RunShare {
     pub created_at: String,
     pub expires_at: String,
     pub revoked_at: String,
+    /// The creator's note for whom the link is (e.g. "for vendor X"); may be empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
