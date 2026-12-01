@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover - CI installs PyYAML
 def wrapper(service: str) -> str:
     spec = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"][service]
     entrypoint = spec["entrypoint"]
-    assert entrypoint[:2] == ["/bin/sh", "-c"], entrypoint
+    assert entrypoint[:2] == ["/bin/bash", "-c"], entrypoint
     # Compose turns `$$` into `$` before the shell sees the script.
     return entrypoint[2].replace("$$", "$")
 
@@ -42,7 +42,7 @@ def run(service: str, env: dict[str, str]) -> subprocess.CompletedProcess:
     # The wrapper ends in `exec <real server>`; show what it would have run.
     script = re.sub(r"^exec (.*)$", r'echo "WOULD EXEC: \1"', script, flags=re.M)
     base = {"PATH": os.environ["PATH"]}
-    return subprocess.run(["/bin/sh", "-c", script], env={**base, **env}, capture_output=True, text=True)
+    return subprocess.run(["/bin/bash", "-c", script], env={**base, **env}, capture_output=True, text=True)
 
 
 class NoPlaceholderTest(unittest.TestCase):

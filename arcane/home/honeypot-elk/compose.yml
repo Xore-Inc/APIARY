@@ -66,7 +66,9 @@ services:
     # that is done it must never start without the guard.
     # Read docs/elasticsearch-security.md, "Compose rollback copies".
     entrypoint:
-      - /bin/sh
+      # bash, not sh: a dash sh drops environment variables whose names contain a dot
+      # (xpack.security.enabled), so the check would never see them.
+      - /bin/bash
       - -c
       - |
         if ! env | grep -qx 'xpack.security.enabled=true' && [ "$${APIARY_LEGACY_ALLOW_INSECURE:-}" != "expose-without-security" ]; then
@@ -230,7 +232,9 @@ services:
     # encrypted under the swarm Kibana's key cannot be read here; rotate with
     # xpack.encryptedSavedObjects.keyRotation.decryptionOnlyKeys if that matters.
     entrypoint:
-      - /bin/sh
+      # bash, not sh: a dash sh drops environment variables whose names contain a dot
+      # (xpack.security.enabled), so the check would never see them.
+      - /bin/bash
       - -c
       - |
         key="$${XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY:-}"
