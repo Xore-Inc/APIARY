@@ -831,3 +831,46 @@ async fn a_dev_viewer_is_refused_a_write_and_a_dev_admin_gets_through() {
     let (status, _) = d.send("role-read", "GET", "/api/v1/events", &[("x-service-token", DEV), ("x-actor-assertion", &viewer)]).await;
     assert!(let_in(status), "{status}");
 }
+
+// ---- #3976: viewers get analytics only -----------------------------------
+
+/// Every admin-only read, through the served router: a verified viewer is
+/// refused, a verified admin and a machine read with no caller get in, and an
+/// ordinary analytics read stays open to the viewer. The store name is read
+/// the way axum hands it to the handler, so a percent-encoded name is no way
+/// round the list.
+#[tokio::test]
+async fn enforce_keeps_the_admin_only_reads_from_a_viewer() {
+    let signer = Signer::generate();
+    let app = crate::router(state(trust(&signer, AssertionMode::Enforce), audit_path("admin-reads")));
+    let bff = ("x-service-token", BFF);
+    for uri in [
+        "/api/v1/overview/credential-pairs",
+        "/api/v1/sandbox/vnc",
+        "/api/v1/credentials",
+        "/api/v1/cred-reuse",
+        "/api/v1/mail/session-1",
+        "/api/v1/artifacts/malware/run-1",
+        "/api/v1/artifacts/malware/run-1/report.html",
+        "/api/v1/config/history",
+        "/api/v1/store/dead-letters",
+        "/api/v1/store/dead-letters/doc-1",
+        "/api/v1/store/problem-reports",
+        "/api/v1/store/dead%2Dletters",
+        "/api/v1/store/problem%2dreports",
+    ] {
+        let viewer = signer.mint("viewer", "GET", uri, now());
+        let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "viewer read {uri}: {body}");
+        let admin = signer.mint("admin", "GET", uri, now());
+        let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &admin)]).await;
+        assert!(let_in(status), "admin refused {uri}: {status} {body}");
+        let (status, body) = call(app.clone(), "GET", uri, &[bff]).await;
+        assert!(let_in(status), "machine read refused {uri}: {status} {body}");
+    }
+    for uri in ["/api/v1/events", "/api/v1/store/ml-anomalies", "/api/v1/overview/kpis", "/api/v1/store/agent-campaigns/doc-1"] {
+        let viewer = signer.mint("viewer", "GET", uri, now());
+        let (status, body) = call(app.clone(), "GET", uri, &[bff, ("x-actor-assertion", &viewer)]).await;
+        assert!(let_in(status), "viewer refused analytics read {uri}: {status} {body}");
+    }
+}

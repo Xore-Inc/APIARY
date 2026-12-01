@@ -103,6 +103,10 @@ pub const EXPORT_ROUTE: &str = "/api/v1/ip-block-export";
 // allow-list for viewers; a new mutation is admin-only by default. The
 // dashboard's own policy (apiary-dashboard `src/server/authorize.ts`)
 // refuses the same requests before they get here.
+//
+// Reads are open to a viewer except the admin-only ones (#3976, Xore
+// 2026-11-27: viewers get analytics only), listed in `ADMIN_READ_ROUTES` and
+// `ADMIN_READ_STORES` below and refused to a verified viewer with 403.
 
 /// DER prefix of an Ed25519 SubjectPublicKeyInfo (RFC 8410): SEQUENCE {
 /// SEQUENCE { OID 1.3.101.112 }, BIT STRING (0 unused bits) } followed by
@@ -554,6 +558,81 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for ActorBinding {
     }
 }
 
+/// Reads only an administrator may make (#3976, Xore 2026-11-27: viewers get
+/// analytics only). Matched by route template, so a path that does not route
+/// cannot slip past by spelling. Mutations are already admin-only (#3857).
+const ADMIN_READ_ROUTES: &[&str] = &[
+    // The VNC bridge to a live detonation (dash#305) and the captured
+    // username/password pairs on the overview (#4036).
+    "/api/v1/sandbox/vnc",
+    "/api/v1/overview/credential-pairs",
+    // Credentials and bait: HoneyFS implants with their bait passwords, and
+    // the credential pairs reused across addresses.
+    "/api/v1/credentials",
+    "/api/v1/cred-reuse",
+    // Raw EML, run artifacts (captures, reports) and configuration history.
+    "/api/v1/mail/{session_id}",
+    "/api/v1/artifacts/{kind}/{key}",
+    "/api/v1/artifacts/{kind}/{key}/{filename}",
+    "/api/v1/config/history",
+];
+
+/// Stores behind `/api/v1/store/{name}` (and `/{name}/{id}`) only an
+/// administrator may read (#3976): dead letters and problem reports.
+const ADMIN_READ_STORES: &[&str] = &["dead-letters", "problem-reports"];
+
+/// Whether a read is admin-only (#3976). `matched` is the route template,
+/// `path` the request path, read only for the store name, which axum hands
+/// the handler percent-decoded and is therefore decoded here too.
+pub fn admin_only_read(method: &Method, matched: Option<&str>, path: &str) -> bool {
+    if !matches!(*method, Method::GET | Method::HEAD) {
+        return false;
+    }
+    let Some(matched) = matched else {
+        return false;
+    };
+    if ADMIN_READ_ROUTES.contains(&matched) {
+        return true;
+    }
+    if matched == "/api/v1/store/{name}" || matched == "/api/v1/store/{name}/{id}" {
+        let raw = path.strip_prefix("/api/v1/store/").unwrap_or("");
+        let name = percent_decode(raw.split('/').next().unwrap_or(""));
+        return ADMIN_READ_STORES.contains(&name.as_str());
+    }
+    false
+}
+
+/// The refusal for a verified non-administrator on an admin-only read, under
+/// `enforce`. A request with no assertion (a machine read the BFF makes with
+/// no caller) is not an operator and is left alone, as every other read is.
+pub fn admin_read_refusal(method: &Method, matched: Option<&str>, path: &str, verdict: &Verdict) -> Option<(StatusCode, String)> {
+    match verdict {
+        Verdict::Actor(actor) if actor.role != Role::Admin && admin_only_read(method, matched, path) => {
+            Some((StatusCode::FORBIDDEN, "administrator role required for this read".into()))
+        }
+        _ => None,
+    }
+}
+
+fn percent_decode(text: &str) -> String {
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if let (Some(hi), Some(lo)) = (bytes.get(i + 1).and_then(|&b| hex(b)), bytes.get(i + 2).and_then(|&b| hex(b))) {
+                out.push(hi * 16 + lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// The export credential's whole surface.
 pub fn export_may(method: &Method, matched: Option<&str>) -> bool {
     *method == Method::GET && matched == Some(EXPORT_ROUTE)
@@ -903,6 +982,41 @@ pub(crate) mod testkit {
 mod tests {
     use super::testkit::Signer;
     use super::*;
+
+    /// #3976: the admin-only reads by route template, the store names among
+    /// them, and nothing for a mutation (already admin-only) or another read.
+    #[test]
+    fn admin_only_reads_follow_the_viewer_decision() {
+        let get = Method::GET;
+        for route in ADMIN_READ_ROUTES {
+            assert!(admin_only_read(&get, Some(route), route), "{route}");
+            assert!(admin_only_read(&Method::HEAD, Some(route), route), "{route}");
+        }
+        assert!(!admin_only_read(&Method::POST, Some("/api/v1/credentials"), "/api/v1/credentials"));
+        assert!(!admin_only_read(&get, Some("/api/v1/events"), "/api/v1/events"));
+        assert!(!admin_only_read(&get, None, "/api/v1/credentials"));
+        let store = Some("/api/v1/store/{name}");
+        assert!(admin_only_read(&get, store, "/api/v1/store/dead-letters"));
+        assert!(admin_only_read(&get, store, "/api/v1/store/problem-reports"));
+        assert!(admin_only_read(&get, store, "/api/v1/store/dead%2Dletters"));
+        assert!(admin_only_read(&get, Some("/api/v1/store/{name}/{id}"), "/api/v1/store/dead-letters/x"));
+        assert!(!admin_only_read(&get, store, "/api/v1/store/ml-anomalies"));
+        assert!(!admin_only_read(&get, store, "/api/v1/store/%"));
+        assert!(!admin_only_read(&get, store, "/api/v1/store/%e2%82"));
+    }
+
+    #[test]
+    fn only_a_verified_non_admin_is_refused_an_admin_read() {
+        let actor = |role| Verdict::Actor(VerifiedActor { subject: "s".into(), username: "u".into(), role });
+        let route = Some("/api/v1/mail/{session_id}");
+        let path = "/api/v1/mail/x";
+        let refused = admin_read_refusal(&Method::GET, route, path, &actor(Role::Viewer));
+        assert_eq!(refused.map(|(status, _)| status), Some(StatusCode::FORBIDDEN));
+        assert!(admin_read_refusal(&Method::GET, route, path, &actor(Role::Admin)).is_none());
+        assert!(admin_read_refusal(&Method::GET, route, path, &Verdict::Anonymous).is_none());
+        assert!(admin_read_refusal(&Method::GET, Some("/api/v1/events"), "/api/v1/events", &actor(Role::Viewer)).is_none());
+    }
+
     use axum::http::HeaderValue;
     use std::collections::HashMap;
 

@@ -214,6 +214,14 @@ Under `enforce`, for requests on the BFF credential:
   preferences save and reset, problem-report submit and report preview,
   which viewers could make until #3857, are no exception. The dashboard's
   own policy (`src/server/authorize.ts`) refuses the same requests first.
+- A verified `viewer` gets analytics only (#3976, decided 2026-11-27). These
+  reads are admin-only and a 403 to a viewer: the sandbox VNC bridge, the
+  overview credential pairs, `/api/v1/credentials` (implants and bait
+  passwords), `/api/v1/cred-reuse`, raw EML (`/api/v1/mail/{id}`), run
+  artifacts (`/api/v1/artifacts/...`), `/api/v1/config/history`, and the
+  `dead-letters` and `problem-reports` stores. The list is `ADMIN_READ_ROUTES`
+  and `ADMIN_READ_STORES` in `trust.rs`. A machine read with no assertion is
+  not an operator and is not affected.
 - The client's `x-actor-username`/`x-actor-role` are dropped and rewritten
   from the verified assertion, and the verified actor is attached to the
   request, so handlers never see a client-supplied identity. Service
