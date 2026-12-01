@@ -87,8 +87,10 @@ done
 # publisher that works in every CI test and dies on first submission.
 pending_spool=/var/lib/honeypot-github/requests/pending
 probe_name=".acl-probe.$$.tmp"
-if command -v runuser >/dev/null; then
-  runuser -u '#65534' -- touch "$pending_spool/$probe_name" \
+# setpriv, not runuser: runuser -u '#65534' fails on hosts where the uid has a passwd entry
+# but runuser rejects the numeric form (seen on the store host, #4141). setpriv needs no lookup.
+if command -v setpriv >/dev/null; then
+  setpriv --reuid=65534 --regid=65534 --clear-groups touch "$pending_spool/$probe_name" \
     || { echo "Drop-privilege write probe FAILED: uid 65534 could not create" \
               "a file in $pending_spool even after the setfacl grant above" \
               "(ACL on an unsupported mount is one suspect). Dashboard" \
