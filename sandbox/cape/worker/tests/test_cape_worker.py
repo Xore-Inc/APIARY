@@ -382,6 +382,7 @@ def test_network_mode_options_are_validated_and_start_the_gateway():
         worker.netgw_up(plan, "ab" * 32, "cape-job", td / "runs" / "cape-job")
         up = calls[-1]
         check("up" in up and "cape" in up and "--mode" in up and "tor" in up and "--tor-country" in up and "de" in up, f"up call: {up[-12:]}")
+        check("--pipe" not in up and "--wait" in up, "systemd-run is called without --pipe (it fails inside the worker's sandbox)")
         cap = int(up[up.index("--cap-seconds") + 1])
         check(cap == plan.timeout + 300, f"cap is the task timeout plus 300 s: {cap}")
         worker.netgw_down("cape-job", td / "runs" / "cape-job")

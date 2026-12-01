@@ -486,12 +486,26 @@ def fresh_inetsim() -> None:
     log(f"  [+] fresh {INETSIM_UNIT} for this analysis")
 
 
-def netgw_call(args: list[str], timeout: int = 600) -> subprocess.CompletedProcess:
-    """Runs netgw.py as a transient root unit, outside this worker's read-only sandbox."""
+def netgw_call(args: list[str], job: str, timeout: int = 600) -> subprocess.CompletedProcess:
+    """Runs netgw.py as a transient root unit, outside this worker's read-only sandbox.
+
+    systemd-run's --pipe cannot hand this unit's stdio to PID 1 ("Remote peer
+    disconnected", reproduced under the same ProtectSystem/PrivateTmp settings), so
+    the unit writes its output to a log next to the run's artifacts and the
+    caller reads the tail from there."""
+    script = 'mkdir -p "$NETGW_LOGDIR" && exec /usr/bin/python3 -I "$0" "$@" >"$NETGW_LOGDIR/$NETGW_JOB.log" 2>&1'
     return subprocess.run(
-        ["systemd-run", "--quiet", "--wait", "--collect", "--pipe", "--property=TimeoutStartSec=900",
-         "/usr/bin/python3", "-I", NETGW, *args],
+        ["systemd-run", "--quiet", "--wait", "--collect", "--property=TimeoutStartSec=900",
+         f"--setenv=NETGW_LOGDIR={NETGW_RUNS}", f"--setenv=NETGW_JOB={job}", "/bin/sh", "-c", script, NETGW, *args],
         capture_output=True, text=True, timeout=timeout, check=False)
+
+
+def netgw_log_tail(job: str, lines: int = 3) -> str:
+    try:
+        text = (NETGW_RUNS / f"{job}.log").read_text(errors="replace")
+    except OSError:
+        return ""
+    return "; ".join(text.strip().splitlines()[-lines:])
 
 
 def netgw_up(plan: "RunPlan", sha: str, job: str, run_dir: Path) -> None:
@@ -503,17 +517,17 @@ def netgw_up(plan: "RunPlan", sha: str, job: str, run_dir: Path) -> None:
         args.append("--tls-intercept")
     if plan.network_mode == "tor":
         args += ["--tor-country", plan.tor_exit_country]
-    done = netgw_call(args, timeout=900)
+    done = netgw_call(args, job, timeout=900)
     if done.returncode != 0:
-        tail = "; ".join((done.stdout + done.stderr).strip().splitlines()[-3:])
+        tail = netgw_log_tail(job) or "; ".join((done.stdout + done.stderr).strip().splitlines()[-3:])
         raise CapeError(f"the {plan.network_mode} network gateway did not start: {tail[:300]}")
     log(f"  [+] {plan.network_mode} gateway up for {job}")
 
 
 def netgw_down(job: str, run_dir: Path) -> None:
-    done = netgw_call(["down", "cape", "--result-dir", str(run_dir)], timeout=300)
+    done = netgw_call(["down", "cape", "--result-dir", str(run_dir)], f"{job}-down", timeout=300)
     if done.returncode != 0:
-        log(f"  [!] gateway teardown for {job} returned {done.returncode}: {(done.stderr or done.stdout).strip()[:200]}")
+        log(f"  [!] gateway teardown for {job} returned {done.returncode}: {(netgw_log_tail(f'{job}-down') or done.stderr or done.stdout).strip()[:200]}")
     else:
         log(f"  [+] gateway for {job} removed; the always-on INetSim is back")
 

@@ -111,6 +111,8 @@ ABUSE_TCP_BASE = (
     5900, 5901,               # VNC
     6379, 9200, 11211, 27017,  # Redis, Elasticsearch, Memcached, MongoDB
     7547,                     # TR-069 (router hijacking)
+    37215, 52869, 49152, 49153, 60001, 81,  # IoT exploit and UPnP ports (Huawei HG532, Realtek SDK, UPnP SOAP,
+                              # camera web panels): what a Mozi sample scanned in the first guarded detonation
     853,                      # DNS over TLS: DNS must go through the logged resolver
 )
 ABUSE_TCP_IRC = (6660, 6661, 6662, 6663, 6664, 6665, 6666, 6667, 6668, 6669, 6697, 7000)
@@ -287,12 +289,12 @@ def ours_addresses(cfg: dict[str, str]) -> list[str]:
     return sorted(set(items))
 
 
-def render_host_guard(cfg: dict[str, str], ours: list[str]) -> str:
+def render_host_guard(cfg: dict[str, str], ours: list[str], abuse_ports: list[int] | None = None) -> str:
     """The host egress guard. Priority -300 runs ahead of Docker and firewalld;
     a drop here is final. Only the gateway's egress address may send, and only
     while it is in `armed` (entries carry a timeout: the per-run time cap)."""
     uplink = cfg["SBX_EGRESS_UPLINK"]
-    abuse = nft_set(abuse_tcp_ports(cfg))
+    abuse = nft_set(abuse_ports if abuse_ports is not None else abuse_tcp_ports(cfg))
     elements = f"\n    elements = {{ {nft_set(ours)} }}" if ours else ""
     return f"""table inet {GUARD_TABLE} {{
   set armed {{
@@ -716,6 +718,14 @@ def parse_provider(path: Path) -> dict:
     return {"type": data["type"], "endpoint": endpoint, "credentials_file": cred, "address": data.get("address", ""), "peer_public_key": data.get("peer_public_key", "")}
 
 
+# The abuse list as it stood when the modes that cannot egress (fakenet, mitm) were proven.
+# Those modes' rules never use the list, so their proof must not depend on it: the list is
+# frozen here for their fingerprint, and growing it re-proves only the modes that use it.
+FINGERPRINT_ABUSE_NO_EGRESS = sorted(set(
+    (22, 23, 2323, 25, 465, 587, 2525, 135, 137, 138, 139, 445, 1433, 3306, 5432, 2375, 2376, 3389, 5555, 5900, 5901,
+     6379, 9200, 11211, 27017, 7547, 853) + ABUSE_TCP_IRC))
+
+
 def config_fingerprint(profile: Profile, mode: str, cfg: dict[str, str]) -> str:
     """What a proof covers. Any change to the rules, the images, the CA, the
     guard settings or the provider invalidates the proof, so the benign probe
@@ -725,7 +735,7 @@ def config_fingerprint(profile: Profile, mode: str, cfg: dict[str, str]) -> str:
     texts = []
     for intercept in variants:
         plan = GwPlan(
-            profile=profile, mode=mode, abuse=abuse_tcp_ports(cfg), pps=int(cfg["SBX_GUARD_PPS"]), mbps=int(cfg["SBX_GUARD_MBPS"]),
+            profile=profile, mode=mode, abuse=abuse_tcp_ports(cfg) if mode in REAL_NET_MODES else list(FINGERPRINT_ABUSE_NO_EGRESS), pps=int(cfg["SBX_GUARD_PPS"]), mbps=int(cfg["SBX_GUARD_MBPS"]),
             conn_rate=int(cfg["SBX_GUARD_NEW_CONN_PER_SEC"]), conn_burst=int(cfg["SBX_GUARD_NEW_CONN_BURST"]),
             dns_upstreams=cfg["SBX_DNS_UPSTREAM" + "S"].split(), tls_intercept=intercept,
         )
@@ -734,8 +744,9 @@ def config_fingerprint(profile: Profile, mode: str, cfg: dict[str, str]) -> str:
     if (CA_DIR / "ca.pem").exists():
         ca = hashlib.sha256((CA_DIR / "ca.pem").read_bytes()).hexdigest()
     provider = json.dumps({k: v for k, v in provider_summary().items() if k != "reason"}, sort_keys=True)
+    # The host guard only matters to the modes that can reach it.
     return sha256_text(
-        str(VERSION), *texts, render_host_guard(cfg, []), image_id(NETGW_IMAGE), image_id(INETSIM_IMAGE), ca,
+        str(VERSION), *texts, render_host_guard(cfg, [], None if mode in REAL_NET_MODES else list(FINGERPRINT_ABUSE_NO_EGRESS)), image_id(NETGW_IMAGE), image_id(INETSIM_IMAGE), ca,
         provider if mode == "proxy" else "",
     )
 

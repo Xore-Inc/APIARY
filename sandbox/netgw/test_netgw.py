@@ -138,7 +138,7 @@ class HostGuard(unittest.TestCase):
     def test_irc_blocking_is_configurable_and_default_on(self):
         self.assertIn(6667, netgw.abuse_tcp_ports(CFG))
         self.assertNotIn(6667, netgw.abuse_tcp_ports(dict(CFG, SBX_BLOCK_IRC="0")))
-        for port in (25, 465, 587, 23, 445, 3389, 22, 853):
+        for port in (25, 465, 587, 23, 445, 3389, 22, 853, 37215, 52869, 49152, 49153, 60001, 81):
             self.assertIn(port, netgw.abuse_tcp_ports(CFG))
 
     def test_counter_lines_separate_leaks_from_the_time_cap(self):
