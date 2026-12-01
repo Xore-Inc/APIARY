@@ -544,6 +544,12 @@ async fn gate(
             }
             trust::Verdict::Anonymous => {}
         }
+        if trust::admin_read_refusal(&method, matched.as_deref(), &path, &verdict).is_some() {
+            tracing::warn!(
+                %method, route = matched.as_deref().unwrap_or(path.as_str()),
+                "[E-ACTOR-ASSERTION] log mode: enforce would refuse this admin-only read to a viewer"
+            );
+        }
         let (actor, refused) = match verdict {
             trust::Verdict::Actor(actor) => (Some(actor), false),
             trust::Verdict::Deny(..) => (None, true),
@@ -551,6 +557,10 @@ async fn gate(
         };
         request.extensions_mut().insert(trust::ActorBinding::new(trust.mode, actor, refused, route));
         return next.run(request).await;
+    }
+    // #3976: the admin-only reads, refused to a verified viewer.
+    if let Some((status, reason)) = trust::admin_read_refusal(&method, matched.as_deref(), &path, &verdict) {
+        return (status, reason).into_response();
     }
     let headers = request.headers_mut();
     headers.remove(trust::ACTOR_USERNAME_HEADER);
