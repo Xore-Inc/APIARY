@@ -1730,14 +1730,14 @@ def _resolve_function(job_id: str, function: str, store) -> tuple[str | None, di
     """Find the exact function a step named, through Rev·Deck's read-only
     function search. (entry address or None, the recorded worker call)."""
     t0 = time.monotonic()
-    query = function[2:] if function.lower().startswith("0x") else function
-    listing = _revdeck_get(f"/api/jobs/{job_id}/functions?q={urllib.parse.quote(query)}&limit=20")
-    rows = []
-    if isinstance(listing, dict):
-        rows = listing.get("functions") or listing.get("items") or listing.get("results") or []
-    elif isinstance(listing, list):
-        rows = listing
-    rows = [r for r in rows if isinstance(r, dict)]
+
+    def rows_of(listing):
+        rows = []
+        if isinstance(listing, dict):
+            rows = listing.get("functions") or listing.get("items") or listing.get("results") or []
+        elif isinstance(listing, list):
+            rows = listing
+        return [r for r in rows if isinstance(r, dict)]
 
     def norm(addr):
         try:
@@ -1745,19 +1745,36 @@ def _resolve_function(job_id: str, function: str, store) -> tuple[str | None, di
         except (TypeError, ValueError):
             return None
 
-    entry = None
+    def addr_of(row):
+        return row.get("address") or row.get("entry") or row.get("addr")
+
     wanted = norm(function) if function.lower().startswith("0x") else None
-    for row in rows:
-        address = row.get("address") or row.get("entry") or row.get("addr")
-        names = {str(row.get(k) or "") for k in ("name", "display_name", "original_name")}
-        if (wanted is not None and norm(address) == wanted) or function in names:
-            entry = address
-            break
-    if entry is None and len(rows) == 1:
-        entry = rows[0].get("address") or rows[0].get("entry") or rows[0].get("addr")
-    entry = f"0x{norm(entry):x}" if norm(entry) is not None else None
-    call = rdf.worker_call("list_functions", {"query": function}, listing if listing is not None
-                           else {"error": "function search unavailable"}, store, at=now(),
+    entry, matched, scanned = None, None, 0
+    if wanted is None:
+        listing = _revdeck_get(f"/api/jobs/{job_id}/functions?q={urllib.parse.quote(function)}&limit=20")
+        rows = rows_of(listing)
+        scanned = len(rows)
+        for row in rows:
+            names = {str(row.get(k) or "") for k in ("name", "canonical_name", "display_name", "original_name")}
+            if function in names:
+                matched = row
+                break
+        if matched is None and len(rows) == 1:
+            matched = rows[0]
+    else:
+        # Rev·Deck's search matches names, not addresses (seen live, #4173):
+        # page through the function list, read-only, until the entry turns up.
+        for offset in range(0, 20000, 500):
+            rows = rows_of(_revdeck_get(f"/api/jobs/{job_id}/functions?offset={offset}&limit=500"))
+            scanned += len(rows)
+            matched = next((r for r in rows if norm(addr_of(r)) == wanted), None)
+            if matched is not None or len(rows) < 500:
+                break
+    if matched is not None and norm(addr_of(matched)) is not None:
+        entry = f"0x{norm(addr_of(matched)):x}"
+    call = rdf.worker_call("list_functions", {"query": function},
+                           {"match": matched, "functions_scanned": scanned} if matched is not None
+                           else {"error": f"no function {function} among {scanned} listed"}, store, at=now(),
                            ok=entry is not None, duration_ms=int((time.monotonic() - t0) * 1000))
     return entry, call
 
@@ -1850,18 +1867,18 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
             worker_calls.append(call)
         before = len(_revdeck_history(job_id, thread_id) or [])
         message = rdf.followup_message(step, index, entry)
+        # An unresolved function still gets its turn: the model is asked
+        # to find it with its own read-only tools (copilot mode).
+        kwargs = ({"mode": "autonomous", "workflow": "selected_function", "target": entry,
+                   "step_budget": max(budget["step_budget"], 4)} if entry
+                  else {"mode": "copilot", "step_budget": budget["step_budget"]})
+        chat = _revdeck_chat(job_id, message, thread_id=thread_id, timeout=timeout, **kwargs)
+        history = _revdeck_history(job_id, thread_id) or []
+        new = rdf.turn_messages(history[before:], (chat or {}).pop("_events", []), store, turn=turn,
+                                started_at=started_at, finished_at=now())
+        reason = None if chat else "Rev·Deck produced no usable answer for this step"
         if step.get("function") and not entry:
-            chat, new = None, []
-            reason = f"function {step['function']!r} was not found in this job"
-        else:
-            kwargs = ({"mode": "autonomous", "workflow": "selected_function", "target": entry,
-                       "step_budget": max(budget["step_budget"], 4)} if entry
-                      else {"mode": "copilot", "step_budget": budget["step_budget"]})
-            chat = _revdeck_chat(job_id, message, thread_id=thread_id, timeout=timeout, **kwargs)
-            history = _revdeck_history(job_id, thread_id) or []
-            new = rdf.turn_messages(history[before:], (chat or {}).pop("_events", []), store, turn=turn,
-                                    started_at=started_at, finished_at=now())
-            reason = None if chat else "Rev·Deck produced no usable answer for this step"
+            reason = (reason + "; " if reason else "") + f"the worker could not resolve {step['function']} itself"
         if not new or new[0].get("role") != "user":
             new.insert(0, {"role": "user", "turn": turn, "at": started_at, "text": message,
                            "text_chars": len(message), "text_ref": None})

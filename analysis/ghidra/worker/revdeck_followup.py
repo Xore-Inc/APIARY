@@ -233,30 +233,41 @@ def _from_prose(answer: str) -> list[dict]:
     return steps
 
 
-_BARE_LABEL = re.compile(r"^[ \t>#*_`]*next[_ -]steps[ \t*_`:]*$", re.I | re.M)
+_LABEL = re.compile(r"[\"']?next[_ -]steps[\"']?[ \t*_`]*[:=]?[ \t]*", re.I)
 
 
 def _from_bare_label(answer: str) -> tuple[list, str] | None:
-    """A last "next_steps" label line followed by a JSON array (or an object
-    with a next_steps key) and nothing but whitespace after it."""
-    labels = list(_BARE_LABEL.finditer(answer))
-    if not labels:
-        return None
-    label = labels[-1]
-    rest = answer[label.end():].lstrip()
-    if not rest[:1] in ("[", "{"):
-        return None
-    try:
-        data, end = json.JSONDecoder().raw_decode(rest)
-    except ValueError:
-        return None
-    if rest[end:].strip().strip("`"):
-        return None
-    if isinstance(data, dict):
-        data = data.get("next_steps")
-    if not isinstance(data, list):
-        return None
-    return data, answer[:label.start()].rstrip()
+    """The block in the shapes qwen3:14b wrote live (#4173) instead of the
+    ```next_steps fence: a bare "next_steps" label line with the JSON array
+    under it, or `next_steps: [...]` inside a ```json fence. The last
+    "next_steps" label that is directly followed by a JSON array (or an object
+    with a next_steps key) with nothing but closing fences or braces after it.
+    The cut starts at the fence that opened it, else at the label's line."""
+    for label in reversed(list(_LABEL.finditer(answer))):
+        rest = answer[label.end():].lstrip()
+        if rest[:1] not in ("[", "{"):
+            continue
+        try:
+            data, end = json.JSONDecoder().raw_decode(rest)
+        except ValueError:
+            continue
+        if rest[end:].strip().strip("`}").strip():
+            continue
+        if isinstance(data, dict):
+            data = data.get("next_steps")
+        if not isinstance(data, list):
+            continue
+        line_start = answer.rfind("\n", 0, label.start()) + 1
+        if answer[line_start:label.start()].strip(" \t>#*_`{\"'"):
+            continue  # the label sits inside prose, not on its own line
+        cut = line_start
+        # Cut from the fence that opens the block: the line right above the
+        # label, and an opener (an even number of fences before it).
+        fence = re.search(r"(?:^|\n)([ \t]*```[ \t]*[A-Za-z_-]*[ \t]*)\n$", answer[:line_start])
+        if fence and answer[:fence.start(1)].count("```") % 2 == 0:
+            cut = fence.start(1)
+        return data, answer[:cut].rstrip()
+    return None
 
 
 def parse_next_steps(answer: str) -> tuple[str, list[dict], list[dict], str]:
@@ -318,7 +329,11 @@ def followup_message(step: dict, index: int, resolved_function: str | None = Non
     """The request a follow-up turn sends: which recommended step this is, the
     exact tool, and the arguments, plus the protocol reminder."""
     why = f" Reason given: {step['why']}" if step.get("why") else ""
-    if resolved_function:
+    if step.get("function") and not resolved_function:
+        body = (f"Automatic follow-up {index}: the step `{step['tool']}` on {step['function']}. Resolve "
+                f"{step['function']} with list_functions or query_artifacts, then run `{step['tool']}` on "
+                f"exactly that function and report what it shows.{why}")
+    elif resolved_function:
         body = (f"Automatic follow-up {index}: explain the function at {resolved_function} "
                 f"(the step `{step['tool']}` on {step.get('function')}). Decompile exactly this "
                 f"function, check its immediate callers and callees, and report what it does.{why}")
