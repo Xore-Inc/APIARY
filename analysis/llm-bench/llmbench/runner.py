@@ -195,7 +195,7 @@ def run_single_turn_suite(mod, suite: dict, client: Client, lease, model: str, o
             m = res.metrics()
             sc = mod.score(case, res.content, ctx) if not res.error else {"score": 0.0, "json_valid": False,
                                                                          "schema_valid": False}
-            row = {"case": case["id"], "metrics": m, "score": sc, "output": res.content[:4000],
+            row = {"case": case["id"], "metrics": m, "score": sc, "output": res.content[:12000],
                    "thinking_chars": len(res.thinking)}
             rows.write(json.dumps(row) + "\n")
             rows.flush()

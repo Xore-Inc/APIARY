@@ -103,7 +103,7 @@ class ToolBridge:
 # -- build ----------------------------------------------------------------
 def build(es, out_path: Path, *, max_cases: int = 8, overrides_path: Path | None = None,
           sources: list[str] | None = None, log=print) -> dict:
-    """sources: [revdeck results dir, ghidra suite file]. Cases are the Rev·Deck
+    """sources: [revdeck results dir, ghidra suite file, sample dir]. Cases are the Rev·Deck
     jobs of samples that are also in the Ghidra suite (so facts are labelled);
     the system prompt and tool schemas are snapshotted from production."""
     srcs = sources or ["/var/lib/honeypot-revdeck/results", str(out_path.parent / "ghidra-v1.json")]
@@ -125,6 +125,28 @@ def build(es, out_path: Path, *, max_cases: int = 8, overrides_path: Path | None
         cases.append({"id": sha[:16], "sha256": sha, "job_id": job, "label": label,
                       "production": {"steps": rd.get("steps"), "tool_calls": rd.get("tool_calls"),
                                      "followups": (rd.get("followups") or {}).get("stop_reason")}})
+    # Samples of the Ghidra suite that Rev·Deck has not analysed yet: upload
+    # them (analysis only, no chat) with ghidra-worker's own client calls.
+    if len(srcs) > 2 and len(cases) < max_cases:
+        import hashlib
+        from .ghidra import load_worker
+        worker = load_worker()
+        have = {c["sha256"] for c in cases}
+        samples = {}
+        for f in Path(srcs[2]).iterdir():
+            if f.is_file() and f.stat().st_size > 1024 and f.read_bytes()[:4] == b"\x7fELF":
+                samples.setdefault(hashlib.sha256(f.read_bytes()).hexdigest(), f)
+        for sha, g in ghidra_cases.items():
+            if len(cases) >= max_cases:
+                break
+            if sha in have or sha not in samples or not g["label"].get("facts"):
+                continue
+            job = worker._revdeck_upload(samples[sha])
+            if job and worker._revdeck_wait(job):
+                cases.append({"id": sha[:16], "sha256": sha, "job_id": job, "label": g["label"], "production": None})
+                log(f"[revdeck] {sha[:12]}: analysed by Rev·Deck as job {job}")
+            else:
+                log(f"[revdeck] {sha[:12]}: Rev·Deck upload/analysis failed")
     tools = json.loads(subprocess.run(
         ["docker", "exec", "-w", "/app/webui", CONTAINER, "python3", "-c",
          "import json, tools; print(json.dumps([s.openai_schema() for s in tools.REGISTRY.values()]))"],
@@ -178,9 +200,13 @@ def agent_turn(sess, messages: list[dict], tools: list[dict], bridge, job_id: st
             if out.get("ok"):
                 record["evidence"].append(out.get("text", ""))
             messages.append({"role": "tool", "tool_name": c["name"], "content": out.get("text", "")})
-    messages.append({"role": "assistant", "content": ""})
+    # Tool-round budget used up: like Rev·Deck, ask once more without tools
+    # so the turn still ends in an answer (and its next_steps block).
     record["round_cap_hit"] = record.get("round_cap_hit", 0) + 1
-    return ""
+    res = sess.chat(messages=messages, options=dict(PRODUCTION_OPTIONS))
+    record["metrics"].append(res.metrics())
+    messages.append({"role": "assistant", "content": res.content})
+    return res.content
 
 
 _CITE = re.compile(r"\[(function|string):(0x[0-9a-fA-F]+)\]|\[import:([^\]\s]+)\]")
@@ -273,7 +299,8 @@ def score_case(case: dict, rec: dict) -> dict:
             "turns_used": rec.get("turns_used"), "tokens_estimated": rec.get("tokens_estimated"),
             "stop": rec.get("stop"), "facts_hit": hit, "fact_recall": round(fact_recall, 3),
             "citations": total, "citations_valid": ok, "verdict_score": round(verdict_score, 3),
-            "context_est_tokens": rec.get("context_est_tokens"), "schema_valid": tool_valid_rate}
+            "context_est_tokens": rec.get("context_est_tokens"), "round_cap_hit": rec.get("round_cap_hit", 0),
+            "schema_valid": tool_valid_rate}
 
 
 def run_model(mod, suite: dict, client, lease, model: str, out_dir: Path, ctx: dict, num_ctx: int,

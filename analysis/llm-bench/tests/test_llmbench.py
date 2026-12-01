@@ -411,6 +411,10 @@ def test_ghidra_labels_and_scoring():
     inv = ghidra.score_pair(thin, json.dumps({"family_guess": "Mirai", "risk_level": "critical"}), json.dumps({"behaviors": []}))
     check(not inv["family_ok"], "ghidra: naming a family from a packed sample's empty evidence is wrong")
     check(ghidra.score_pair(case, "not json", b)["score"] < sc["score"], "ghidra: a broken workflow answer costs score")
+    many = json.dumps({"behaviors": ["Disables the /dev/watchdog device"] * 12})
+    over = ghidra.score_pair(case, t, many)
+    check(over["schema_valid"] and over["behaviors_over_limit"] and over["behaviors_n"] == 10,
+          "ghidra: more than 10 behaviours is kept to 10 like production, not failed")
 
 
 # -------------------------------------------------------------- revdeck ---
@@ -467,6 +471,8 @@ def test_revdeck_agent_loop_follows_its_own_steps():
 def test_rules_extract_and_events():
     t = "Here:\n```yara\nrule a { condition: true }\n```\nbye"
     check(rules.extract_block(t, ("yara",)) == "rule a { condition: true }", "rules: the fenced rule is extracted")
+    check(rules.extract_block("```yara\nrule b { condition: true }\n", ("yara",)) == "rule b { condition: true }",
+          "rules: an unclosed fence does not end up inside the rule")
     rep = {"behavior": {"processes": [
         {"process_id": 1, "parent_id": 0, "module_path": "C:\\a.exe", "environ": {"CommandLine": "a.exe /x"}},
         {"process_id": 2, "parent_id": 1, "module_path": "C:\\b.exe", "environ": {"CommandLine": "b.exe"}}],

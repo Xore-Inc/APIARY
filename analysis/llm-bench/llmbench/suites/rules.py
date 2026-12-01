@@ -159,6 +159,10 @@ def extract_block(text: str, langs: tuple[str, ...]) -> str:
     for m in re.finditer(r"```[ \t]*([A-Za-z]*)[ \t]*\n(.*?)```", text, re.S):
         if (m.group(1) or "").lower() in langs or not m.group(1):
             return m.group(2).strip()
+    # an opening fence that is never closed: the rule is everything after it
+    m = re.search(r"```[ \t]*([A-Za-z]*)[ \t]*\n(.*)$", text, re.S)
+    if m:
+        return m.group(2).strip()
     return text.strip()
 
 

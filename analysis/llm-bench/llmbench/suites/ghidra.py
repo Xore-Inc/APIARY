@@ -212,14 +212,17 @@ def score_pair(case: dict, triage_text: str, behavior_text: str) -> dict:
     t, b = _json(triage_text), _json(behavior_text)
     out: dict[str, Any] = {"json_valid": t is not None and b is not None, "schema_valid": False, "score": 0.0}
     t_ok = isinstance(t, dict) and isinstance(t.get("family_guess"), str) and t.get("risk_level") in RISKS
+    # Production keeps the first 10 behaviours (run_triage_workflows); more is
+    # recorded, not failed.
     b_ok = isinstance(b, dict) and isinstance(b.get("behaviors"), list) and \
-        all(isinstance(x, str) for x in b["behaviors"]) and len(b["behaviors"]) <= 10
+        all(isinstance(x, str) for x in b["behaviors"])
     out["schema_valid"] = bool(t_ok and b_ok)
     if not (t_ok or b_ok):
         return out
     family = (t or {}).get("family_guess", "") if t_ok else ""
     risk = (t or {}).get("risk_level", "") if t_ok else ""
-    behaviors = (b or {}).get("behaviors", []) if b_ok else []
+    behaviors = [x for x in ((b or {}).get("behaviors", []) if b_ok else []) if x.strip()][:10]
+    out["behaviors_over_limit"] = bool(b_ok and len(b["behaviors"]) > 10)
     lo, hi = RISKS.index(label["risk_min"]), RISKS.index(label["risk_max"])
     risk_ok = t_ok and lo <= RISKS.index(risk) <= hi
     fam_label = label.get("family") or ""
@@ -253,7 +256,7 @@ def run_model(mod, suite: dict, client, lease, model: str, out_dir: Path, worker
                 answers[wf] = res.content
                 metrics.append(res.metrics())
             sc = score_pair(case, answers["program_triage"], answers["suspicious_behavior"])
-            row = {"case": case["id"], "score": sc, "outputs": {k: v[:3000] for k, v in answers.items()},
+            row = {"case": case["id"], "score": sc, "outputs": {k: v[:12000] for k, v in answers.items()},
                    "metrics": metrics[-2:]}
             rows.write(json.dumps(row) + "\n")
             results.append(row)
