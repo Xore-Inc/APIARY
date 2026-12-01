@@ -482,6 +482,11 @@ def render_gateway(plan: GwPlan) -> str:
         add(f'    oifname "{e}" ip daddr @ours4 counter drop comment "out-ours"')
         add(f'    oifname "{e}" tcp dport @abuse_tcp counter drop comment "out-abuse"')
         if plan.mode in ("guarded", "proxy"):
+            # Intercepted traffic leaves from mitmproxy (this chain), not through forward, so the
+            # rate limits have to apply here too. Without them a large download through the
+            # interceptor ran past the guard (the host guard's pps backstop counted it).
+            add(f'    oifname "{e}" limit rate over {plan.pps}/second burst 100 packets counter drop comment "out-pps"')
+            add(f'    oifname "{e}" limit rate over {plan.mbps} mbytes/second counter drop comment "out-bps"')
             ups = nft_set(plan.dns_upstreams) if plan.dns_upstreams else "0.0.0.0"
             add(f'    oifname "{out_if}" meta skuid {UID_DNS} ip daddr {{ {ups} }} meta l4proto {{ tcp, udp }} th dport 53 accept')
             add(f'    oifname "{out_if}" meta skuid {UID_DNS} counter drop comment "resolver-other"')
