@@ -37,6 +37,7 @@
 use serde_json::{json, Value};
 
 use crate::host_fs::{host, ListFilter, Root};
+use crate::result_envelope;
 use crate::payload_kind::{classify_payload_sized, PayloadClassification};
 use crate::payload_paths::resolve_payload;
 use crate::sandbox_submit::{create_request_marker_with, sandbox_request_root};
@@ -86,29 +87,162 @@ fn marker_root(analyzer_id: &str) -> Option<Root> {
 }
 
 const MAX_SPOOL_READ_BYTES: u64 = 1024 * 1024;
-/// Largest single Ghidra or Rev·Deck result read; the host's own read ceiling.
+/// Largest single Ghidra, Rev·Deck or CAPE result read; the host's own read
+/// ceiling. A bigger result is never read at all (#4196): its child fails
+/// with the size in the reason instead.
 const MAX_RESULT_READ_BYTES: u64 = 32 << 20;
+
+/// The top-level result fields the reconcile reads, for every analyzer. The
+/// rest of a result (CAPE's call trace, Ghidra's function list) is skipped by
+/// the parser, never built (`result_envelope`, #4196).
+const RESULT_FIELDS: &[(&str, result_envelope::Field)] = &[
+    ("exit_status", result_envelope::Field::Keep),
+    ("error", result_envelope::Field::Keep),
+    ("completed_at", result_envelope::Field::Keep),
+    ("requested_at", result_envelope::Field::Keep),
+    ("score", result_envelope::Field::Keep),
+    ("category", result_envelope::Field::Keep),
+    ("functions", result_envelope::Field::Count),
+    ("imports", result_envelope::Field::Count),
+    ("findcrypt", result_envelope::Field::Count),
+    ("signatures", result_envelope::Field::Count),
+    ("revdeck", result_envelope::Field::Pick(&["workflow", "status", "tool_calls"])),
+];
+
+/// The sandbox result fields the reconcile reads (Linux, Windows, ghosts).
+const SANDBOX_FIELDS: &[(&str, result_envelope::Field)] = &[
+    ("sha256", result_envelope::Field::Keep),
+    ("job", result_envelope::Field::Keep),
+    ("run_status", result_envelope::Field::Keep),
+    ("timeout_reason", result_envelope::Field::Keep),
+    ("exit_status", result_envelope::Field::Keep),
+    ("failure_reason", result_envelope::Field::Keep),
+    ("requested_at", result_envelope::Field::Keep),
+    ("completed_at", result_envelope::Field::Keep),
+    ("risk_score", result_envelope::Field::Keep),
+    ("risk_level", result_envelope::Field::Keep),
+    ("techniques", result_envelope::Field::Count),
+];
+
+/// One result read at a time in this process (#4196). The reconcile runs in
+/// the sweep and in every request that opens or acts on a run, each on its
+/// own runtime thread; without this, N concurrent reads hold N bodies of up
+/// to MAX_RESULT_READ_BYTES at once.
+static RESULT_READ_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// What the reconcile learned from one `{sha256}{suffix}` result file.
+#[derive(Debug, PartialEq)]
+enum NamedResult {
+    /// No result (absent, unreadable, or not a JSON object).
+    Absent,
+    /// A result above MAX_RESULT_READ_BYTES, left unread. `modified` is the
+    /// file's mtime (RFC 3339), so an old oversized result does not fail a
+    /// child created after it.
+    TooLarge { size: u64, modified: String },
+    /// The result's envelope (RESULT_FIELDS only), with `sha256` from the name.
+    Found(Value),
+}
 
 /// One `{sha256}{suffix}` result from `root`, read by name, with `sha256`
 /// taken from the name. Only the result of a child the reconcile is still
 /// waiting on is read: a sweep over the whole spool re-read every result each
 /// pass and skipped any file above the per-file cap, so a Ghidra result over
 /// MAX_SPOOL_READ_BYTES never reconciled and its run stayed queued.
-fn read_named_result(root: Root, suffix: &str, sha: &str) -> Option<Value> {
+///
+/// #4196: the size is checked before the body is read, and only the envelope
+/// is parsed. A result over the cap used to be read as its first 32 MiB,
+/// parsed into a full tree that could never complete, and read again on the
+/// next pass, so its child never left `running`.
+fn read_named_result(root: Root, suffix: &str, sha: &str) -> NamedResult {
     if !crate::payload_paths::is_valid_hash(sha) {
-        return None;
+        return NamedResult::Absent;
     }
-    let (body, _) = host().read(root, &format!("{sha}{suffix}"), MAX_RESULT_READ_BYTES).ok()?;
-    named_result_from_body(&body, sha)
+    let name = format!("{sha}{suffix}");
+    let Ok(entry) = host().stat(root, &name) else {
+        return NamedResult::Absent;
+    };
+    if entry.is_dir {
+        return NamedResult::Absent;
+    }
+    named_result_from(entry.size, entry.modified_ms, sha, || host().read(root, &name, MAX_RESULT_READ_BYTES))
+}
+
+/// The decision half of read_named_result, separate so it is testable
+/// without a spool: `read` is called only for a result within the cap, and
+/// only under RESULT_READ_GATE.
+fn named_result_from(
+    size: u64,
+    modified_ms: Option<i64>,
+    sha: &str,
+    read: impl FnOnce() -> std::io::Result<(Vec<u8>, u64)>,
+) -> NamedResult {
+    if size > MAX_RESULT_READ_BYTES {
+        return too_large(size, modified_ms);
+    }
+    let _gate = RESULT_READ_GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Ok((body, size)) = read() else {
+        return NamedResult::Absent;
+    };
+    if size > MAX_RESULT_READ_BYTES {
+        // Grew between the stat and the read.
+        return too_large(size, modified_ms);
+    }
+    named_result_from_body(&body, sha).map_or(NamedResult::Absent, NamedResult::Found)
+}
+
+impl NamedResult {
+    fn found(self) -> Option<Value> {
+        match self {
+            NamedResult::Found(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+/// An envelope count (`result_envelope::Field::Count`), or an array's length.
+fn count(value: &Value) -> u64 {
+    value.as_u64().or_else(|| value.as_array().map(|a| a.len() as u64)).unwrap_or(0)
+}
+
+fn too_large(size: u64, modified_ms: Option<i64>) -> NamedResult {
+    let modified = modified_ms
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|at| at.to_rfc3339())
+        .unwrap_or_default();
+    NamedResult::TooLarge { size, modified }
 }
 
 /// The parse half of read_named_result, separate so it is testable without a spool.
 fn named_result_from_body(body: &[u8], sha: &str) -> Option<Value> {
-    let mut value: Value = serde_json::from_slice(body).ok()?;
-    if let Value::Object(ref mut map) = value {
-        map.insert("sha256".into(), json!(sha));
+    let mut map = result_envelope::parse(body, RESULT_FIELDS)?;
+    map.insert("sha256".into(), json!(sha));
+    Some(Value::Object(map))
+}
+
+/// The failure a child gets for a result too large to read (#4196).
+fn too_large_reason(size: u64) -> String {
+    format!(
+        "result file is {} MiB, above the {} MiB the workbench reads; the analyzer must bound its result",
+        size.div_ceil(1 << 20),
+        MAX_RESULT_READ_BYTES >> 20
+    )
+}
+
+/// Applies an oversized result to `child` when it belongs to this child
+/// (written no earlier than the child was created). Returns whether it did.
+fn fail_on_oversized(child: &mut WorkbenchChild, result: &NamedResult, now: &str) -> bool {
+    let NamedResult::TooLarge { size, modified } = result else {
+        return false;
+    };
+    if !result_after(modified, &child.created_at) {
+        return false;
     }
-    Some(value)
+    child.updated_at = now.to_string();
+    child.cancelable = false;
+    child.state = "failed".into();
+    child.reason = too_large_reason(*size);
+    child.retryable = child.attempts <= child.options.retry_limit;
+    true
 }
 
 fn sandbox_results_roots() -> Vec<Root> {
@@ -140,7 +274,13 @@ fn local_sandbox_results() -> Vec<Value> {
             if !(entry.name.starts_with("linux-") || entry.name.starts_with("windows-")) {
                 continue;
             }
-            let Some(mut value) = entry.content.as_deref().and_then(|body| serde_json::from_slice::<Value>(body).ok()) else {
+            // Envelope only (#4196): the timeline and event lists are never built.
+            let Some(mut value) = entry
+                .content
+                .as_deref()
+                .and_then(|body| result_envelope::parse(body, SANDBOX_FIELDS))
+                .map(Value::Object)
+            else {
                 continue;
             };
             let sha = value["sha256"].as_str().unwrap_or("").to_string();
@@ -589,7 +729,12 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                 } else {
                     child.target_hash.clone()
                 };
-                if let Some(result) = read_named_result(Root::GhidraResults, "_ghidra.json", &target)
+                let read = read_named_result(Root::GhidraResults, "_ghidra.json", &target);
+                if fail_on_oversized(child, &read, &now_str) {
+                    continue;
+                }
+                if let Some(result) = read
+                    .found()
                     .filter(|r| result_after(r["completed_at"].as_str().unwrap_or(""), &child.created_at))
                 {
                     child.updated_at = now_str.clone();
@@ -606,11 +751,9 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     } else {
                         child.state = "completed".into();
                         child.reason.clear();
-                        let functions =
-                            result["functions"].as_array().map(|a| a.len()).unwrap_or(0);
-                        let imports = result["imports"].as_array().map(|a| a.len()).unwrap_or(0);
-                        let findcrypt =
-                            result["findcrypt"].as_array().map(|a| a.len()).unwrap_or(0);
+                        let functions = count(&result["functions"]);
+                        let imports = count(&result["imports"]);
+                        let findcrypt = count(&result["findcrypt"]);
                         child.summary = format!(
                             "{functions} functions; {imports} imports; {findcrypt} crypto hit(s)"
                         );
@@ -634,7 +777,12 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                 } else {
                     child.target_hash.clone()
                 };
-                if let Some(result) = read_named_result(Root::RevdeckResults, "_revdeck.json", &target)
+                let read = read_named_result(Root::RevdeckResults, "_revdeck.json", &target);
+                if fail_on_oversized(child, &read, &now_str) {
+                    continue;
+                }
+                if let Some(result) = read
+                    .found()
                     .filter(|r| result_after(r["completed_at"].as_str().unwrap_or(""), &child.created_at))
                 {
                     child.updated_at = now_str.clone();
@@ -676,7 +824,12 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                 } else {
                     child.target_hash.clone()
                 };
-                if let Some(result) = read_named_result(Root::CapeResults, "_cape.json", &target)
+                let read = read_named_result(Root::CapeResults, "_cape.json", &target);
+                if fail_on_oversized(child, &read, &now_str) {
+                    continue;
+                }
+                if let Some(result) = read
+                    .found()
                     .filter(|r| result_after(r["completed_at"].as_str().unwrap_or(""), &child.created_at))
                 {
                     let (state, reason, summary) = cape_outcome(&result);
@@ -741,10 +894,7 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     } else {
                         child.state = "completed".into();
                         child.reason.clear();
-                        let techniques = result["techniques"]
-                            .as_array()
-                            .map(|a| a.len())
-                            .unwrap_or(0);
+                        let techniques = count(&result["techniques"]);
                         child.summary = format!(
                             "risk {}/100 ({}); {} ATT&CK technique(s)",
                             result["risk_score"].as_i64().unwrap_or(0),
@@ -824,7 +974,7 @@ fn cape_outcome(result: &Value) -> (String, String, String) {
             .to_string();
         return ("failed".into(), reason, String::new());
     }
-    let signatures = result["signatures"].as_array().map(|a| a.len()).unwrap_or(0);
+    let signatures = count(&result["signatures"]);
     let score = result["score"]
         .as_f64()
         .map(|s| format!("{s:.1}"))
@@ -1413,6 +1563,69 @@ mod named_result_tests {
         assert!(body.len() > 1024 * 1024);
         let value = named_result_from_body(body.as_bytes(), &"c".repeat(64)).expect("parses");
         assert_eq!(value["exit_status"], "ok");
+    }
+
+    #[test]
+    fn an_oversized_result_is_never_read() {
+        // #4196: the live CAPE result was 87 MB. Its size alone decides; the
+        // body is not read (the closure would panic) and nothing is parsed.
+        let size = 87_208_255;
+        let result = named_result_from(size, Some(1_796_094_467_000), &"c".repeat(64), || {
+            panic!("an oversized result must not be read")
+        });
+        let NamedResult::TooLarge { size: seen, modified } = result else {
+            panic!("expected TooLarge, got {result:?}");
+        };
+        assert_eq!(seen, size);
+        assert!(modified.starts_with("2026-12-01T03:07:47"), "{modified}");
+    }
+
+    #[test]
+    fn a_result_that_grew_past_the_cap_after_the_stat_is_too_large() {
+        let result = named_result_from(10, None, &"c".repeat(64), || Ok((b"{".to_vec(), MAX_RESULT_READ_BYTES + 1)));
+        assert!(matches!(result, NamedResult::TooLarge { .. }), "{result:?}");
+    }
+
+    #[test]
+    fn a_call_trace_is_skipped_not_built() {
+        // A CAPE-shaped result whose bulk is a behavior call trace: only the
+        // envelope comes back, with the signature count.
+        let call = r#"{"timestamp":"2026-12-01 03:01:02,123","api":"NtClose","status":true,"return":"0x00000000","arguments":[{"name":"Handle","value":"0x0000012c"}]}"#;
+        let calls = vec![call; 20_000].join(",");
+        let body = format!(
+            r#"{{"exit_status":"ok","completed_at":"2026-12-01T03:07:47+00:00","score":10.0,"category":"file","signatures":[{{"name":"a"}},{{"name":"b"}}],"report":{{"behavior":{{"processes":[{{"calls":[{calls}]}}]}}}}}}"#
+        );
+        assert!(body.len() > 2 << 20);
+        let NamedResult::Found(value) = named_result_from(body.len() as u64, None, &"d".repeat(64), || Ok((body.clone().into_bytes(), body.len() as u64))) else {
+            panic!("a result within the cap is found");
+        };
+        let keys: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
+        assert!(!keys.contains(&"report"), "{keys:?}");
+        assert_eq!(value["signatures"], 2);
+        let (state, _, summary) = cape_outcome(&value);
+        assert_eq!(state, "completed");
+        assert_eq!(summary, "malscore 10.0; 2 signature(s); file");
+    }
+
+    #[test]
+    fn an_oversized_result_fails_its_child_instead_of_looping() {
+        let mut child = WorkbenchChild {
+            analyzer_id: "cape".into(),
+            state: "running".into(),
+            created_at: "2026-12-01T03:07:00+00:00".into(),
+            attempts: 1,
+            ..Default::default()
+        };
+        let result = NamedResult::TooLarge { size: 87_208_255, modified: "2026-12-01T03:07:47+00:00".into() };
+        assert!(fail_on_oversized(&mut child, &result, "2026-12-01T03:08:00+00:00"));
+        assert_eq!(child.state, "failed");
+        assert!(child.reason.contains("84 MiB") && child.reason.contains("32 MiB"), "{}", child.reason);
+        assert!(!child.cancelable);
+
+        // An oversized result older than the child belongs to an earlier run.
+        let mut newer = WorkbenchChild { state: "running".into(), created_at: "2026-12-01T04:00:00+00:00".into(), ..Default::default() };
+        assert!(!fail_on_oversized(&mut newer, &result, "2026-12-01T04:01:00+00:00"));
+        assert_eq!(newer.state, "running");
     }
 
     #[test]

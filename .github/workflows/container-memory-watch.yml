@@ -1,0 +1,46 @@
+name: Container memory watch
+
+# Scheduled sentinel for #4196: hp-apiary-backend was OOM-killed 28 times in
+# 40 minutes on 2026-12-01 with nothing reporting it, and afterwards sat at
+# 97% of its 1 GiB limit with a restart count of 0. scripts/container-memory-watch.py
+# opens (or appends to) one `container-memory-alarm` issue while any
+# hp-apiary-* container is OOM-killed, restarted in place, or at 90% of its
+# memory limit, and closes it on recovery.
+#
+# Runs ON the homeserver runner: it reads that host's docker daemon directly,
+# the same reasoning disk-usage-watch.yml gives.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      warn_percent:
+        description: Override the memory alarm threshold (percent of the container limit)
+        required: false
+        default: "90"
+
+permissions: {}
+
+concurrency:
+  group: container-memory-watch
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: [self-hosted, linux, x64, honeypot-ci, honeypot-homeserver]
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sweep hp-apiary-* containers on this host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WARN_PERCENT: ${{ inputs.warn_percent || '90' }}
+        run: |
+          python3 scripts/container-memory-watch.py \
+            --prefix hp-apiary- \
+            --warn-percent "$WARN_PERCENT"

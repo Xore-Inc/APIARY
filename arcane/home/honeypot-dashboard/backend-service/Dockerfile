@@ -64,6 +64,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/apiary-backend /usr/local/bin/apiary-backend
 ENV LISTEN_ADDR=0.0.0.0:8081
+# #4196: glibc gives each of tokio's worker threads (one per core, 48 on the
+# homeserver) its own malloc arena and keeps freed memory in it. Measured with
+# 16 parallel parses of a 12 MB result: 356 MB still resident after they
+# finished, 23 MB with two arenas. The container limit is 1 GiB.
+ENV MALLOC_ARENA_MAX=2
 EXPOSE 8081
 # Liveness, deliberately NOT /readyz (#3317). /livez is the bare question
 # "is this process up" and never touches Elasticsearch; /readyz answers 503
