@@ -16,8 +16,10 @@ a VM, or a runner, and it never prints a config value.
                    and honeypot-sandbox-web-requests.path active, the guest base
                    image and direct-boot kernel present (#4041) and sealed
                    read-only, and `linux-isolation.sh verify` passing (#4047)
-  windows-sandbox  VM win11-sandbox running, a Windows runner unit installed, and
-                   `bridge-isolation.sh verify windows` passing (#4048)
+  windows-sandbox  the Windows runner units (worker path, INetSim/DHCP gateway)
+                   active, at least one guest image ready (`guest_images`: golden
+                   + .sha256, domain defined, evaluation not expired), and
+                   `bridge-isolation.sh verify windows` passing (#4048, #4227)
   windows-ghosts   VM win11-ghosts running, and a GHOSTS runner unit installed
   revdeck          REVDECK_API_BASE non-empty in the Ghidra worker defaults file
   cape             CAPE's four services, its INetSim and honeypot-cape-worker.path
@@ -83,7 +85,11 @@ RUNNER_UNITS = {
         "honeypot-sandbox-worker.path",
         "honeypot-sandbox-web-requests.path",
     ],
-    "windows-sandbox": [],
+    # #4227: the request path unit and the guest's INetSim + DHCP on virbr-sandbox.
+    "windows-sandbox": [
+        "honeypot-windows-sandbox-worker.path",
+        "honeypot-windows-gateway.service",
+    ],
     "windows-ghosts": [],
     "cape": [
         "cape.service",
@@ -113,7 +119,6 @@ REQUIRED_FILES = {
 # win11-sandbox (orchestrate/run_sample.py VM_DOMAIN); #4031 listed win11-cape
 # here by mistake.
 VMS = {
-    "windows-sandbox": "win11-sandbox",
     "windows-ghosts": "win11-ghosts",
 }
 
@@ -124,14 +129,46 @@ VMS_DEFINED = {
     "cape": "win11-cape",
 }
 
+# #4227: the Windows sandbox runs one of several guest images; each is its own
+# libvirt domain (booted per run from a fresh overlay, "shut off" when idle)
+# and golden image. The route is ready when at least one image is.
+WINDOWS_IMAGES = {
+    "win11": ("win11-sandbox", "/var/dockge/sandbox/golden-images/win11-sandbox.qcow2"),
+    "win10": ("win10-sandbox", "/var/dockge/sandbox/golden-images/win10-sandbox.qcow2"),
+    "server2025": ("server2025-sandbox", "/var/dockge/sandbox/golden-images/server2025-sandbox.qcow2"),
+}
+WINDOWS_RUNBOOK = "docs/sandbox/windows/golden-image-rebuild.md"
+
+
+def guest_image_probe(image, now=None):
+    domain, golden = WINDOWS_IMAGES[image]
+    problems = []
+    if not os.path.isfile(golden):
+        problems.append(f"golden image {os.path.basename(golden)} is not built")
+    elif not os.path.isfile(golden + ".sha256"):
+        problems.append(f"golden image {os.path.basename(golden)} has no .sha256")
+    state = vm_state(domain)
+    if state not in ("shut off", "running"):
+        problems.append(f"VM {domain} is {state}")
+    evaluation = golden_eval(golden + ".eval", now)
+    if evaluation and evaluation["days_left"] < 0:
+        problems.append(f"the Windows evaluation expired on {evaluation['expires_utc']}; rebuild it ({WINDOWS_RUNBOOK})")
+    return {"ready": not problems, "reason": "; ".join(problems)}
+
+
+def guest_images_report(now=None):
+    return {"windows-sandbox": {image: guest_image_probe(image, now) for image in WINDOWS_IMAGES}}
+
 LIBEXEC = "/usr/local/libexec/honeypot-sandbox"
 
 # Windows evaluation expiry of each route's golden image (#4049).
 GOLDEN_EVAL = {
     "cape": "/var/dockge/sandbox/golden-images/win11-cape.qcow2.eval",
+    "windows-sandbox": "/var/dockge/sandbox/golden-images/win11-sandbox.qcow2.eval",
 }
 EVAL_WARN_DAYS = 14
 RUNBOOK = "docs/sandbox/cape/golden-image-rebuild.md"
+RUNBOOKS = {"cape": RUNBOOK, "windows-sandbox": "docs/sandbox/windows/golden-image-rebuild.md"}
 
 # Detonation bridges, their gate, their counters and which counted inet chains
 # raise an alert when non-zero (see the module docstring).
@@ -188,7 +225,7 @@ def network_mode_readiness():
         return routes
     except ValueError:
         reason = "the network-mode readiness check failed to run"
-        return {route: {mode: {"ready": False, "reason": reason} for mode in ("fakenet", "mitm", "tor", "guarded", "proxy")} for route in ("linux-sandbox", "cape")}
+        return {route: {mode: {"ready": False, "reason": reason} for mode in ("fakenet", "mitm", "tor", "guarded", "proxy")} for route in ("linux-sandbox", "cape", "windows-sandbox")}
 
 
 def _run(argv, timeout=15):
@@ -332,6 +369,11 @@ def route_probe(route, defaults_path, isolation=None, now=None):
     if route in ("windows-sandbox", "windows-ghosts") and not RUNNER_UNITS[route]:
         problems.append("no runner unit is installed for this route on this host")
 
+    if route == "windows-sandbox":
+        images = guest_images_report(now)["windows-sandbox"]
+        if not any(state["ready"] for state in images.values()):
+            problems.append("no guest image is ready (" + "; ".join(f"{k}: {v['reason']}" for k, v in images.items()) + ")")
+
     for path in REQUIRED_FILES.get(route, []):
         if not os.path.isfile(path):
             problems.append(f"{path} is missing")
@@ -371,12 +413,12 @@ def route_probe(route, defaults_path, isolation=None, now=None):
         if evaluation and evaluation["days_left"] < 0:
             problems.append(
                 f"the golden image's Windows evaluation expired on {evaluation['expires_utc']} "
-                f"(Windows shuts down every hour); rebuild it ({RUNBOOK})"
+                f"(Windows shuts down every hour); rebuild it ({RUNBOOKS.get(route, RUNBOOK)})"
             )
         elif evaluation and evaluation["days_left"] <= EVAL_WARN_DAYS:
             warning = (
                 f"the golden image's Windows evaluation expires on {evaluation['expires_utc']} "
-                f"({evaluation['days_left']} days); rebuild it before then ({RUNBOOK})"
+                f"({evaluation['days_left']} days); rebuild it before then ({RUNBOOKS.get(route, RUNBOOK)})"
             )
 
     if problems:
@@ -396,6 +438,7 @@ def build_report(defaults_path):
         "routes": {route: route_probe(route, defaults_path, isolation) for route in ROUTES},
         "isolation": isolation,
         "network_modes": network_mode_readiness(),
+        "guest_images": guest_images_report(),
         "golden_images": {route: golden_eval(path) for route, path in GOLDEN_EVAL.items()},
     }
 

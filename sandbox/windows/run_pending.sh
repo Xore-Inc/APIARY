@@ -96,7 +96,9 @@ for request in "$request_dir"/*.request; do
   claimed="$request.running"
   mv -f "$request" "$claimed"
 
-  echo "detonating $sha in ${VM_DOMAIN:-win11-sandbox}"
+  # #4227: the claimed marker carries the run options (backend marker_body);
+  # run_sample.py validates them again and picks the guest image from them.
+  echo "detonating $sha (options from $(basename "$claimed"))"
   # #320's shared lock: block here, not skip -- a queued sample should
   # detonate once CAPE's current job finishes, not bail out and leave the
   # request stuck the way this worker's own non-blocking lock_file does.
@@ -105,10 +107,10 @@ for request in "$request_dir"/*.request; do
     mkdir -p "$(dirname "$kvm_lock_file")"
     exec 8>"$kvm_lock_file"
     flock 8
-    python3 "$orchestrator" --sample "$sample" --results-dir "$results_dir" || detonation_ok=0
+    python3 "$orchestrator" --sample "$sample" --results-dir "$results_dir" --run-options "$claimed" || detonation_ok=0
     exec 8>&-
   else
-    python3 "$orchestrator" --sample "$sample" --results-dir "$results_dir" || detonation_ok=0
+    python3 "$orchestrator" --sample "$sample" --results-dir "$results_dir" --run-options "$claimed" || detonation_ok=0
   fi
   if [[ $detonation_ok -eq 1 ]]; then
     rm -f "$claimed"

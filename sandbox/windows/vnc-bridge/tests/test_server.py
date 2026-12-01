@@ -13,6 +13,7 @@ either.
 
 Usage: sandbox/windows/vnc-bridge/tests/test_server.py
 """
+import unittest
 import os
 import socket
 import sys
@@ -264,3 +265,43 @@ if __name__ == "__main__":
         print(f"\n{len(fails)} check(s) failed: {fails}")
         sys.exit(1)
     print("\nall checks passed")
+
+
+class AccessControlTests(unittest.TestCase):
+    """#3980: token, loopback bind, frame and connection bounds."""
+
+    def test_token_is_required_and_compared_exactly(self):
+        token = "t" * 40
+        self.assertTrue(server.token_ok(f"/vnc?token={token}", token))
+        self.assertFalse(server.token_ok("/vnc", token))
+        self.assertFalse(server.token_ok(f"/vnc?token={token[:-1]}", token))
+        self.assertFalse(server.token_ok("/vnc?token=", ""))
+
+    def test_only_loopback_binds_without_the_opt_in(self):
+        server.check_bind("127.0.0.1", False)
+        with self.assertRaises(server.BridgeError):
+            server.check_bind("0.0.0.0", False)
+        server.check_bind("0.0.0.0", True)
+
+    def test_an_oversized_client_frame_is_refused(self):
+        import socket as _socket
+        a, b = _socket.socketpair()
+        try:
+            length = server.MAX_CLIENT_FRAME + 1
+            a.sendall(bytes([0x82, 0x80 | 127]) + length.to_bytes(8, "big"))
+            with self.assertRaises(server.BridgeError):
+                server.ws_recv_frame(b)
+        finally:
+            a.close()
+            b.close()
+
+    def test_a_short_or_world_readable_token_file_is_refused(self):
+        import tempfile, os
+        with tempfile.NamedTemporaryFile("w", delete=False) as handle:
+            handle.write("short\n")
+        try:
+            os.chmod(handle.name, 0o644)
+            with self.assertRaises(server.BridgeError):
+                server.load_token(handle.name)
+        finally:
+            os.unlink(handle.name)

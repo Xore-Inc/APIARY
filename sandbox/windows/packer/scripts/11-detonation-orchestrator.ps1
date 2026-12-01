@@ -262,6 +262,18 @@ TryStep "startdir_files" {
         Select-Object -First 20 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$logs\startdir\" -Force }
 }
 TryStep "sysmon_evtx_export" { wevtutil epl Microsoft-Windows-Sysmon/Operational "$logs\sysmon.evtx" }
+# The same events as JSON lines (event id, UTC time, EventData), so the host
+# needs no EVTX parser; capped at 20000 events.
+TryStep "sysmon_jsonl_export" {
+    $out = New-Object System.Collections.Generic.List[string]
+    Get-WinEvent -LogName Microsoft-Windows-Sysmon/Operational -MaxEvents 20000 -Oldest -ErrorAction Stop | ForEach-Object {
+        $x = [xml]$_.ToXml()
+        $data = @{}
+        foreach ($d in $x.Event.EventData.Data) { $data[$d.Name] = [string]$d.'#text' }
+        $out.Add((@{ id = $_.Id; time = $_.TimeCreated.ToUniversalTime().ToString("o"); data = $data } | ConvertTo-Json -Compress -Depth 3))
+    }
+    [IO.File]::WriteAllLines("$logs\sysmon-events.jsonl", $out)
+}
 TryStep "powershell_evtx_export" { wevtutil epl Microsoft-Windows-PowerShell/Operational "$logs\powershell_scriptblock.evtx" }
 TryStep "security_evtx_export" { wevtutil epl Security "$logs\security.evtx" "/q:*[System[TimeCreated[timediff(@SystemTime) <= $([int](((Get-Date) - $started).TotalMilliseconds) + 60000)]]]" }
 Step "DONE"

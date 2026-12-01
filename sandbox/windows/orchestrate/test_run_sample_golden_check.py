@@ -33,9 +33,9 @@ class EvaluateGoldenToolsCheckTest(unittest.TestCase):
         # The exact regression #100 was: one provisioner path silently
         # never created, everything else fine.
         present = self._all_present()
-        present["Regshot"] = False
+        present["Sysmon"] = False
         missing = MODULE.evaluate_golden_tools_check(present, {"Inbox", "Logs"})
-        self.assertEqual(missing, ["Regshot"])
+        self.assertEqual(missing, ["Sysmon"])
 
     def test_fails_on_every_missing_tool_file_independently(self):
         # Each of the four file checks must be able to fail on its own --
@@ -57,10 +57,10 @@ class EvaluateGoldenToolsCheckTest(unittest.TestCase):
     def test_reports_every_class_of_failure_at_once(self):
         present = self._all_present()
         present["Procmon"] = False
-        present["FakeNet exe"] = False
+        present["autorunsc"] = False
         missing = MODULE.evaluate_golden_tools_check(present, {"Inbox"})
         self.assertEqual(
-            set(missing), {"Procmon", "FakeNet exe", "SMB share 'Logs'"}
+            set(missing), {"Procmon", "autorunsc", "SMB share 'Logs'"}
         )
 
 
@@ -117,15 +117,15 @@ class DecodeSmbShareNamesTest(unittest.TestCase):
 # than per file; a real listing carries other entries too, which is what the
 # case-insensitive membership test in verify_golden_image_contents handles.
 _ALL_TOOL_ENTRIES = {
-    guest_path.rpartition("/")[0]: guest_path.rpartition("/")[2]
-    for guest_path in MODULE.GOLDEN_TOOL_FILES.values()
+    d: [p.rpartition("/")[2] for p in MODULE.GOLDEN_TOOL_FILES.values() if p.rpartition("/")[0] == d]
+    for d in {p.rpartition("/")[0] for p in MODULE.GOLDEN_TOOL_FILES.values()}
 }
 
 
 def _present_everywhere(guest_dir, disk_path, timeout=60):
     """Every tool file present, plus unrelated entries and mixed case -- a
-    real /Tools/FakeNet has more in it than fakenet.exe."""
-    return ["README.txt", _ALL_TOOL_ENTRIES[guest_dir].upper()]
+    real /Tools/SysinternalsSuite has more in it than the tools checked."""
+    return ["README.txt"] + [n.upper() for n in _ALL_TOOL_ENTRIES[guest_dir]]
 
 
 class VerifyGoldenImageContentsTest(unittest.TestCase):
@@ -140,16 +140,16 @@ class VerifyGoldenImageContentsTest(unittest.TestCase):
 
     def test_raises_and_names_the_missing_tool_when_a_file_is_absent(self):
         def fake_virt_ls_ro(guest_dir, disk_path, timeout=60):
-            if guest_dir == "/Tools/Regshot":
-                return ["some-other-file.exe"]
-            return [_ALL_TOOL_ENTRIES[guest_dir]]
+            if guest_dir == "/Tools/SysinternalsSuite":
+                return [n for n in _ALL_TOOL_ENTRIES[guest_dir] if n != "Sysmon64.exe"]
+            return list(_ALL_TOOL_ENTRIES[guest_dir])
 
         with patch.object(MODULE, "_virt_ls_ro", side_effect=fake_virt_ls_ro), \
                 patch.object(MODULE, "read_smb_share_names",
                              return_value={"Inbox", "Logs"}):
             with self.assertRaises(RuntimeError) as ctx:
                 MODULE.verify_golden_image_contents(Path("/fake/disk.qcow2"))
-        self.assertIn("Regshot", str(ctx.exception))
+        self.assertIn("Sysmon", str(ctx.exception))
         self.assertIn("#100", str(ctx.exception))
 
     def test_does_not_raise_when_everything_is_present(self):
@@ -172,9 +172,9 @@ class VerifyGoldenImageContentsTest(unittest.TestCase):
 
     def test_a_failed_share_read_does_not_mask_a_missing_tool(self):
         def fake_virt_ls_ro(guest_dir, disk_path, timeout=60):
-            if guest_dir == "/Tools/FakeNet":
-                return ["configs"]
-            return [_ALL_TOOL_ENTRIES[guest_dir]]
+            if guest_dir == "/Analysis":
+                return ["Logs", "Inbox"]
+            return list(_ALL_TOOL_ENTRIES[guest_dir])
 
         with patch.object(MODULE, "_virt_ls_ro", side_effect=fake_virt_ls_ro), \
                 patch.object(MODULE, "read_smb_share_names",

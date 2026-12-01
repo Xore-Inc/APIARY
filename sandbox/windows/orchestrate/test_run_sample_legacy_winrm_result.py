@@ -73,6 +73,7 @@ class LegacyWinrmResultTests(unittest.TestCase):
             patch.object(MODULE, "LEGACY_WINRM_MODE", True),
             # post_process() writes into ARTIFACT_DIR, not results_dir.
             patch.object(MODULE, "ARTIFACT_DIR", self.results),
+            patch.object(MODULE, "WORK_DIR", self.results.parent / "runs"),
             patch.object(MODULE, "copy_sample_to_vm", return_value="C:\\Inbox\\x.exe"),
             patch.object(MODULE, "observe_with_early_stop", return_value=MODULE.OBS_SECS),
         ]
@@ -150,6 +151,7 @@ class LegacyWinrmResultTests(unittest.TestCase):
         # try/except must not consume the exception that gets it there.
         with patch.object(MODULE, "LEGACY_WINRM_MODE", True), \
              patch.object(MODULE, "ARTIFACT_DIR", self.results), \
+             patch.object(MODULE, "WORK_DIR", self.results.parent / "runs"), \
              patch.object(MODULE, "copy_sample_to_vm", return_value="C:\\Inbox\\x.exe"), \
              patch.object(MODULE, "observe_with_early_stop", return_value=MODULE.OBS_SECS), \
              patch.object(MODULE, "revert_to_golden") as revert, \

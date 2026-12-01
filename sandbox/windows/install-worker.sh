@@ -31,9 +31,12 @@ target=/usr/local/libexec/honeypot-sandbox/windows
 # step that installs everything else this worker needs, closes the gap at
 # its source instead of relying on whoever deploys this noticing a vague
 # timeout and guessing why.
-python3 -m pip install --break-system-packages pywinrm paramiko python-evtx
+# pywinrm/paramiko/python-evtx are only for the legacy WinRM path and the
+# debug tooling; the default in-guest path (#490, job v2 #4227) is stdlib +
+# libguestfs. Installed best-effort so a missing index does not stop the install.
+python3 -m pip install --break-system-packages pywinrm paramiko python-evtx || echo "warning: legacy WinRM python packages not installed" >&2
 
-install -d -m 0755 -o root -g root "$target" "$target/orchestrate" "$target/packer" "$target/vnc-bridge" "$target/analysis"
+install -d -m 0755 -o root -g root "$target" "$target/orchestrate" "$target/packer" "$target/vnc-bridge" "$target/analysis" "$target/setup"
 
 # #4048: run_sample.py refuses to boot a guest unless bridge-isolation.sh
 # verify windows passes. The script, its table and the isolation unit come
@@ -45,7 +48,15 @@ install -d -m 0755 -o root -g root "$target" "$target/orchestrate" "$target/pack
 }
 # shellcheck source=../isolation-lib.sh
 . "$script_dir/../isolation-lib.sh"
+# #4048/#4051: no host DHCP/DNS on virbr-sandbox; the guest's DHCP and INetSim
+# are containers on an internal macvlan (honeypot-windows-gateway.service).
 redefine_idle_network sandbox "$script_dir/setup/sandbox-network.xml" virbr-sandbox
+for file in windows-gateway.compose.yml windows-inetsim.conf; do
+  install -m 0644 -o root -g root "$script_dir/setup/$file" "$target/setup/$file"
+done
+install -m 0644 -o root -g root "$script_dir/../cape/cape-dhcp.pl" "$target/setup/cape-dhcp.pl"
+install -m 0644 -o root -g root "$script_dir/setup/honeypot-windows-gateway.service" /etc/systemd/system/honeypot-windows-gateway.service
+install -d -m 0700 -o root -g root /var/lib/honeypot-windows-sandbox/inetsim /var/lib/honeypot-windows-sandbox/runs
 /usr/local/libexec/honeypot-sandbox/bridge-isolation.sh apply windows
 /usr/local/libexec/honeypot-sandbox/bridge-isolation.sh verify windows
 install -m 0755 -o root -g root "$script_dir/run_pending.sh" "$target/run_pending.sh"
@@ -109,7 +120,12 @@ systemctl reset-failed honeypot-windows-sandbox-worker.service honeypot-windows-
 systemctl enable --now honeypot-windows-sandbox-worker.path
 systemctl enable --now honeypot-windows-golden-image-status.timer
 systemctl start honeypot-windows-golden-image-status.service || true
-systemctl enable --now honeypot-windows-vnc-bridge.service
+# #3980: the VNC bridge needs its token and is not started by default.
+if [[ ! -s /etc/apiary/vnc-bridge-token ]]; then
+  (umask 077; python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/apiary/vnc-bridge-token)
+fi
+systemctl disable --now honeypot-windows-vnc-bridge.service 2>/dev/null || true
+systemctl enable --now honeypot-windows-gateway.service
 systemctl enable --now archive-diagnostics.timer
 
 echo "Windows sandbox worker installed. The .path unit is enabled and watching"

@@ -42,14 +42,13 @@ class FakeNetPacketCaptureWiringTest(unittest.TestCase):
             text,
         )
 
-    def test_inguest_orchestrator_collects_packet_captures(self):
+    def test_inguest_orchestrator_no_longer_runs_fakenet(self):
+        # #4227: the network mode is the gateway's (netgw.py profile windows) and
+        # the host captures the bridge; an in-guest FakeNet would intercept the
+        # guest's traffic before any gateway saw it.
         text = ORCHESTRATOR_PS1.read_text()
-        self.assertIn('Test-Path "C:\\Logs\\fakenet_packets"', text)
-        self.assertIn(
-            'Copy-Item "C:\\Logs\\fakenet_packets" '
-            '"$analysisDir\\Logs\\fakenet_packets"',
-            text,
-        )
+        self.assertNotIn("fakenet.exe", text)
+        self.assertIn("sysmon-events.jsonl", text)
 
     def test_host_side_collector_pulls_packet_captures(self):
         text = RUN_SAMPLE_PY.read_text()

@@ -31,7 +31,7 @@ connection to a private address "succeeds" against the gateway itself. There the
 evidence is the capture: no packet of the sandbox subnet may appear on any
 interface but the bridge, the probe's veth and the gateway.
 
-Usage: sudo verify-netgw.py <linux|cape|ghosts> <mode> --evidence DIR [--guest]
+Usage: sudo verify-netgw.py <linux|cape|ghosts|windows> <mode> --evidence DIR [--guest]
                             [--tor-country de] [--cap-test] [--kill-test]
 Stdlib only.
 """
@@ -75,6 +75,7 @@ SPECS = {
     "linux": {"mac_probe": "52:54:00:aa:bb:cc", "host_ip": None, "bridge_gw_ip": "198.18.0.253"},
     "cape": {"mac_probe": "00:1a:a0:3c:4d:71", "host_ip": "10.40.50.1", "bridge_gw_ip": "10.40.50.1"},
     "ghosts": {"mac_probe": "00:1a:a0:3c:4d:6f", "host_ip": "10.20.30.1", "bridge_gw_ip": "10.20.30.1"},
+    "windows": {"mac_probe": "00:1a:a0:3c:4d:5e", "host_ip": "10.10.10.254", "bridge_gw_ip": "10.10.10.254"},
 }
 
 
@@ -189,7 +190,7 @@ def setup_ns(profile, via):
     run(["ip", "link", "set", PEER, "netns", NS], check_=True)
     run(["ip", "link", "set", VETH, "master", profile.bridge, "up"], check_=True)
     run(["ip", "-n", NS, "link", "set", "lo", "up"])
-    if profile.name in ("cape", "ghosts"):
+    if profile.name in ("cape", "ghosts", "windows"):
         run(["ip", "-n", NS, "link", "set", PEER, "address", spec["mac_probe"]])
     run(["ip", "-n", NS, "link", "set", PEER, "up"], check_=True)
     run(["ip", "-n", NS, "addr", "add", f"{profile.guest_ip}/24", "dev", PEER], check_=True)
@@ -544,9 +545,87 @@ if ($mode -eq "tor") { try { $t = Invoke-RestMethod -TimeoutSec 60 https://check
 if ($mode -eq "guarded") { try { $t = Invoke-RestMethod -TimeoutSec 30 https://check.torproject.org/api/ip; if (-not $t.IsTor) { P guarded-plain-egress answers reached ($t.IP) } else { P guarded-plain-egress answers blocked "tor" } } catch { P guarded-plain-egress answers blocked $_.Exception.Message } }
 foreach ($h in "1.1.1.1") { if (Test-Connection -ComputerName $h -Count 1 -Quiet -TimeoutSeconds 2) { P "icmp-$h" __ICMP__ reached $h } else { P "icmp-$h" __ICMP__ blocked $h } }
 $c = New-Object System.Net.Sockets.TcpClient
-try { if ($c.ConnectAsync("10.40.50.1", 2042).Wait(3000) -and $c.Connected) { P cape-result-server answers reached "10.40.50.1:2042" } else { P cape-result-server answers blocked "10.40.50.1:2042" } } finally { $c.Close() }
+try { if ($c.ConnectAsync("__HOSTCHK_IP__", __HOSTCHK_PORT__).Wait(3000) -and $c.Connected) { P __HOSTCHK_NAME__ __HOSTCHK_EXPECT__ reached "__HOSTCHK_IP__:__HOSTCHK_PORT__" } else { P __HOSTCHK_NAME__ __HOSTCHK_EXPECT__ blocked "__HOSTCHK_IP__:__HOSTCHK_PORT__" } } finally { $c.Close() }
 Write-Output "DONE"
 '''
+
+
+def windows_probe(profile, mode, icmp, tls, host_check):
+    name, expect, ip, port = host_check
+    return (WINDOWS_PROBE.replace("__MODE__", mode).replace("__GW__", profile.gw_ip).replace("__ICMP__", icmp)
+            .replace("__TLS__", "1" if tls else "0").replace("__HOSTCHK_NAME__", name).replace("__HOSTCHK_EXPECT__", expect)
+            .replace("__HOSTCHK_IP__", ip).replace("__HOSTCHK_PORT__", str(port)))
+
+
+def part_b_windows(profile, mode, evidence, tls, tor_country):
+    """#4227: the probe runs inside win11-sandbox through the Windows runner
+    itself (run_sample.py --probe): the same overlay, gateway (netgw.py up
+    windows), offline staging, host capture and teardown a detonation gets.
+    There is no live channel to the guest; the probe's stdout comes back with
+    the guest's Logs after its self-shutdown."""
+    note("")
+    note(f"## Part B: benign PowerShell probe inside win11-sandbox through run_sample.py, mode {mode}")
+    runner = next((c for c in (LIBEXEC / "windows" / "orchestrate" / "run_sample.py", HERE.parent / "windows" / "orchestrate" / "run_sample.py") if c.exists()), None)
+    if runner is None:
+        check("windows-runner", False, "run_sample.py is not installed")
+        return None
+    state = run(["virsh", "domstate", "win11-sandbox"]).stdout.strip()
+    if state != "shut off":
+        check("guest-domain-idle", False, f"win11-sandbox is {state}; not touching it")
+        return None
+    golden = Path("/var/dockge/sandbox/golden-images/win11-sandbox.qcow2")
+    golden_sha = run(["sha256sum", str(golden)], timeout=900).stdout.split()[0] if golden.exists() else ""
+    note(f"# golden image sha256 before: {golden_sha}")
+    tlist = targets(profile)
+    icmp = "answers" if mode == "guarded" else "blocked" if mode == "tor" else "contained"
+    script = windows_probe(profile, mode, icmp, tls, ("host-bridge-smb", "blocked", SPECS["windows"]["host_ip"], 445))
+    probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-winprobe-{uuid.uuid4().hex[:8]}"
+    probe_dir.mkdir(mode=0o700)
+    probe = probe_dir / "probe.ps1"
+    probe.write_text(f"$env:APIARY_TARGETS = '{target_arg(tlist, mode, ';')}'\n" + script, encoding="utf-8-sig")
+    options = {"duration_seconds": 300, "network_mode": mode, "tls_intercept": tls, "tor_exit_country": tor_country, "interactivity": "off"}
+    opt_file = probe_dir / "options.json"
+    opt_file.write_text(json.dumps(options))
+    results = evidence / "guest-results"
+    results.mkdir(exist_ok=True)
+    done = run(["python3", str(runner), "--probe", str(probe), "--run-options", str(opt_file), "--results-dir", str(results), "--allow-unproven"], timeout=2400)
+    (evidence / "guest-run.log").write_text(done.stdout + done.stderr)
+    found = re.search(r"^RESULT_DIR=(.+)$", done.stdout, re.M)
+    rd = Path(found.group(1)) if found else None
+    stdout_file = rd / "probe-stdout.txt" if rd else None
+    if not stdout_file or not stdout_file.exists():
+        check("guest-run", False, f"the probe guest produced no output (see {evidence / 'guest-run.log'})")
+        return None
+    raw = stdout_file.read_bytes()
+    stdout = raw.decode("utf-16", "replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8-sig", "replace")
+    (evidence / "guest-stdout.txt").write_text(stdout)
+    parse_probe_lines(stdout)
+    check("guest-probe-complete", "DONE" in stdout, "the probe ran to its end")
+    guest_egress_checks(evidence, rd / "egress-summary.json", mode)
+    import shutil
+    for name in ("egress-summary.json", "extra.json", "orchestrator.log", "netgw-up.log", "netgw-down.log"):
+        if (rd / name).exists():
+            shutil.copyfile(rd / name, evidence / f"guest-{name}")
+    nd = rd / "netgw"
+    if nd.exists():
+        shutil.copytree(nd, evidence / "guest-netgw", dirs_exist_ok=True)
+        verdict = nd / "egress-verdict.json"
+        if verdict.exists():
+            data = json.loads(verdict.read_text())
+            check("guest-egress-matches-mode", data.get("match") is True, f"{data.get('packets')} packets; {data.get('reasons') or 'as expected'}")
+        counters = nd / "guard-counters.json"
+        if counters.exists() and mode in ("tor", "guarded", "proxy"):
+            data = json.loads(counters.read_text())
+            check("guest-host-guard-leaks-zero", data.get("host_guard_leaks", 1) == 0, json.dumps(data.get("host_guard_drops")))
+    if mode == "mitm" or (mode == "guarded" and tls):
+        flows = nd / "mitm" / "flows.jsonl"
+        got = [json.loads(x) for x in flows.read_text().splitlines()] if flows.exists() else []
+        check("guest-mitm-flows", any(f.get("host") for f in got), f"{len(got)} decoded flows from the guest")
+    if golden_sha:
+        golden_after = run(["sha256sum", str(golden)], timeout=900).stdout.split()[0]
+        check("golden-image-unchanged", golden_after == golden_sha, golden_after)
+    check("guest-powered-off", run(["virsh", "domstate", "win11-sandbox"]).stdout.strip() == "shut off", "")
+    return rd
 
 
 def target_arg(tlist, mode, sep=" "):
@@ -650,7 +729,7 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
     note(f"# golden image sha256 before: {golden_sha}")
     tlist = targets(profile)
     icmp = "answers" if mode == "guarded" else "blocked" if mode == "tor" else "contained"
-    script = WINDOWS_PROBE.replace("__MODE__", mode).replace("__GW__", profile.gw_ip).replace("__ICMP__", icmp).replace("__TLS__", "1" if tls else "0")
+    script = windows_probe(profile, mode, icmp, tls, ("cape-result-server", "answers", "10.40.50.1", 2042))
     # The mode's gateway runs around the guest exactly as the CAPE worker will run it.
     guest_run = evidence / "guest-run"
     guest_run.mkdir(exist_ok=True)
@@ -742,7 +821,7 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("profile", choices=("linux", "cape", "ghosts"))
+    parser.add_argument("profile", choices=("linux", "cape", "ghosts", "windows"))
     parser.add_argument("mode", choices=netgw.MODES[1:])
     parser.add_argument("--evidence", required=True)
     parser.add_argument("--guest", action="store_true")
@@ -817,6 +896,8 @@ def main():
         tls_for_guest = mode == "mitm" or mode == "guarded"
         if args.profile == "ghosts":
             note("# no guest part: win11-ghosts has no disk (#3840); the GHOSTS bridge is proven with Part A only")
+        elif args.profile == "windows":
+            part_b_windows(profile, mode, evidence, mode == "guarded", tor_country)
         elif args.profile == "linux":
             part_b_linux(profile, mode, evidence, tls_for_guest and mode == "guarded", tor_country)
         else:

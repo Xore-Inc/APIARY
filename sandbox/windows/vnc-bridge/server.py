@@ -43,10 +43,27 @@ Env:
   VIRSH_PATH            default /usr/bin/virsh
   LIBVIRT_URI           default qemu:///system
   VM_DOMAIN             default win11-sandbox
+  VNC_BRIDGE_TOKEN_FILE default /etc/apiary/vnc-bridge-token: a root 0600 file
+                        holding the viewer token (>= 32 characters). Required:
+                        without it the bridge refuses to start (#3980).
+                        Clients pass it as `/vnc?token=<token>` (a browser
+                        WebSocket cannot set headers); compared in constant time.
+  VNC_BRIDGE_MAX_CONNECTIONS  default 2 concurrent viewers
+  VNC_BRIDGE_ALLOW_REMOTE     must be 1 to bind anything but loopback
+
+#3980: the bridge used to accept anyone who could reach the port and had no
+bound on connections or frames. It now needs the token, binds loopback only
+unless explicitly allowed, caps concurrent viewers, the size of one client
+frame (MAX_CLIENT_FRAME) and the client frame rate (MAX_CLIENT_FRAMES_PER_SEC),
+and drops a viewer idle for IDLE_TIMEOUT seconds. It is not enabled by the
+installer; start it only while someone watches a run.
 """
 import base64
 import hashlib
+import hmac
 import http.server
+import time
+import urllib.parse
 import os
 import re
 import socket
@@ -60,6 +77,36 @@ PORT = int(os.environ.get("VNC_BRIDGE_PORT", "6090"))
 VIRSH_PATH = os.environ.get("VIRSH_PATH", "/usr/bin/virsh")
 LIBVIRT_URI = os.environ.get("LIBVIRT_URI", "qemu:///system")
 VM_DOMAIN = os.environ.get("VM_DOMAIN", "win11-sandbox")
+TOKEN_FILE = os.environ.get("VNC_BRIDGE_TOKEN_FILE", "/etc/apiary/vnc-bridge-token")
+MAX_CONNECTIONS = int(os.environ.get("VNC_BRIDGE_MAX_CONNECTIONS", "2"))
+ALLOW_REMOTE = os.environ.get("VNC_BRIDGE_ALLOW_REMOTE", "") == "1"
+MAX_CLIENT_FRAME = 64 * 1024
+MAX_CLIENT_FRAMES_PER_SEC = 200
+IDLE_TIMEOUT = 300
+_SLOTS = threading.BoundedSemaphore(max(1, MAX_CONNECTIONS))
+
+
+def load_token(path: str = TOKEN_FILE) -> str:
+    """The viewer token: a root-owned 0600 file, at least 32 characters."""
+    st = os.stat(path)
+    if st.st_uid != 0 or (st.st_mode & 0o077):
+        raise BridgeError(f"{path} must be root-owned and mode 0600")
+    with open(path, encoding="utf-8") as handle:
+        token = handle.readline().strip()
+    if len(token) < 32:
+        raise BridgeError(f"{path} holds a token shorter than 32 characters")
+    return token
+
+
+def token_ok(path: str, expected: str) -> bool:
+    query = urllib.parse.urlsplit(path).query
+    given = urllib.parse.parse_qs(query).get("token", [""])[0]
+    return bool(expected) and hmac.compare_digest(given.encode(), expected.encode())
+
+
+def check_bind(bind: str, allow_remote: bool) -> None:
+    if bind not in ("127.0.0.1", "::1", "localhost") and not allow_remote:
+        raise BridgeError(f"refusing to bind {bind}: loopback only unless VNC_BRIDGE_ALLOW_REMOTE=1")
 
 WS_MAGIC = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -154,6 +201,8 @@ def ws_recv_frame(sock: socket.socket):
         length = int.from_bytes(_recv_exact(sock, 2), "big")
     elif length == 127:
         length = int.from_bytes(_recv_exact(sock, 8), "big")
+    if length > MAX_CLIENT_FRAME:
+        raise BridgeError(f"client frame of {length} bytes is over the {MAX_CLIENT_FRAME}-byte limit")
     mask_key = _recv_exact(sock, 4)
     payload = bytearray(_recv_exact(sock, length))
     for i in range(len(payload)):
@@ -174,10 +223,22 @@ class ClientByteStream:
     def __init__(self, sock: socket.socket):
         self._sock = sock
         self._buf = bytearray()
+        self._window = (time.monotonic(), 0)
+
+    def _count_frame(self) -> None:
+        start, count = self._window
+        now = time.monotonic()
+        if now - start >= 1.0:
+            self._window = (now, 1)
+            return
+        if count + 1 > MAX_CLIENT_FRAMES_PER_SEC:
+            raise BridgeError("client frame rate over the limit")
+        self._window = (start, count + 1)
 
     def take(self, n: int) -> bytes:
         while len(self._buf) < n:
             opcode, payload = ws_recv_frame(self._sock)
+            self._count_frame()
             if opcode == 0x8:  # close
                 raise ConnectionError("client closed")
             if opcode == 0x9:  # ping -- pong the same payload back
@@ -314,10 +375,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sys.stderr.write("vnc-bridge: " + (fmt % args) + "\n")
 
     def do_GET(self) -> None:  # noqa: N802
-        if self.path != "/vnc":
+        if urllib.parse.urlsplit(self.path).path != "/vnc":
             self.send_response(404)
             self.end_headers()
             return
+        if not token_ok(self.path, getattr(self.server, "token", "")):
+            self.send_response(401)
+            self.end_headers()
+            return
+        if not _SLOTS.acquire(blocking=False):
+            self.send_response(503)
+            self.end_headers()
+            return
+        try:
+            self._serve_ws()
+        finally:
+            _SLOTS.release()
+
+    def _serve_ws(self) -> None:
         key = self.headers.get("Sec-WebSocket-Key")
         if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
             self.send_response(400)
@@ -340,6 +415,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
         ws = self.connection
+        ws.settimeout(IDLE_TIMEOUT)
+        vm.settimeout(IDLE_TIMEOUT)
         self.log_message("viewer connected -> %s (port %d)", VM_DOMAIN, port)
         try:
             server_version = vm.recv(12)
@@ -365,7 +442,10 @@ class ThreadingServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def main() -> None:
+    check_bind(BIND, ALLOW_REMOTE)
+    token = load_token()
     server = ThreadingServer((BIND, PORT), Handler)
+    server.token = token
     server.serve_forever()
 
 

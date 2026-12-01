@@ -184,7 +184,22 @@ PROFILES = {
         docker_net="honeypot-ghosts-dhcp_ghosts-sandbox", net_managed=False, ipam_gateway="10.20.30.254",
         gate=(str(LIBEXEC / "bridge-isolation.sh"), "verify", "ghosts"), gw_container="sbx-gw-ghosts",
     ),
+    # #4227: the Windows sandbox (win11-sandbox and the other images on virbr-sandbox).
+    # Isolated mode is the long-running INetSim of honeypot-windows-gateway.service at
+    # the same address; a run's gateway replaces it and the service is restarted after.
+    "windows": Profile(
+        name="windows", bridge="virbr-sandbox", subnet="10.10.10.0/24", gw_ip="10.10.10.1", guest_ip="10.10.10.2",
+        docker_net="honeypot-windows-gateway_windows-sandbox", net_managed=False, ipam_gateway="10.10.10.253",
+        gate=(str(LIBEXEC / "bridge-isolation.sh"), "verify", "windows"), gw_container="sbx-gw-windows",
+        legacy_container="sbx-windows-inetsim",
+        restore=("systemctl", "restart", "honeypot-windows-gateway.service"),
+    ),
 }
+
+ROUTE_OF_PROFILE = {"linux": "linux-sandbox", "cape": "cape", "windows": "windows-sandbox"}
+
+# Libvirt domains a run on each bridge can be: the kill switch destroys them.
+SANDBOX_DOMAINS = ("win11-cape", "win11-ghosts", "win11-sandbox", "win10-sandbox", "server2025-sandbox")
 
 # --- config -----------------------------------------------------------------------------
 
@@ -1144,7 +1159,7 @@ def create_network(profile: Profile) -> None:
             "--gateway", profile.ipam_gateway, "--label", "org.apiary.sandbox=gateway", profile.docker_net,
         )
     elif docker("network", "inspect", profile.docker_net, check=False).returncode != 0:
-        raise NetgwError(f"docker network {profile.docker_net} does not exist (is {PROFILES['cape'].legacy_container} up?)")
+        raise NetgwError(f"docker network {profile.docker_net} does not exist (is {profile.legacy_container or 'the bridge DHCP service'} up?)")
 
 
 def stop_legacy(profile: Profile) -> None:
@@ -1502,7 +1517,7 @@ def kill(stop_guests: bool = False, reason: str = "") -> None:
     if stop_guests:
         listing = run(["virsh", "list", "--name"], check=False).stdout.split()
         for dom in listing:
-            if dom.startswith("hpsbx-") or dom in ("win11-cape", "win11-ghosts"):
+            if dom.startswith("hpsbx-") or dom in SANDBOX_DOMAINS:
                 run(["virsh", "destroy", dom], check=False)
     log("KILLED: egress set emptied, egress bridge blocked at priority -310, conntrack flushed, gateway containers killed"
         + (", running sandbox guests destroyed" if stop_guests else ""))
@@ -1541,7 +1556,7 @@ def readiness() -> dict:
 def _readiness() -> dict:
     cfg = load_config()
     out: dict = {"killed": killed(), "provider": provider_summary(), "routes": {}}
-    for pname in ("linux", "cape"):
+    for pname in ("linux", "cape", "windows"):
         profile = PROFILES[pname]
         modes = {}
         gate_ok = run(list(profile.gate), check=False, timeout=60).returncode == 0
@@ -1554,7 +1569,7 @@ def _readiness() -> dict:
                 modes[mode] = {"ready": not checks.failures, "reason": reason}
             except Exception as error:  # a probe error is "not ready", never "ready"
                 modes[mode] = {"ready": False, "reason": f"gate error: {str(error)[:160]}"}
-        out["routes"]["linux-sandbox" if pname == "linux" else "cape"] = modes
+        out["routes"][ROUTE_OF_PROFILE[pname]] = modes
     return out
 
 
