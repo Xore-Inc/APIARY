@@ -90,7 +90,7 @@ mod tests {
             "http://[::1]:9000/hook",
             "http://10.8.0.1/hook",
             "http://172.16.36.5:8090/",
-            "http://192.168.42.250/hook",
+            "http://192.168.10.20/hook",
             "http://169.254.10.1/hook",
             "http://[fd00::5]/hook",
             "http://[fe80::1]/hook",
