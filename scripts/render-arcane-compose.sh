@@ -29,7 +29,7 @@ out=$2
 gpu=${3:-auto}
 base="$repo/docker-compose.arcane.yml"
 overlay="$repo/docker-compose.arcane.gpu.yml"
-smoke_image=${GPU_SMOKE_IMAGE:-nvidia/cuda:12.4.0-base-ubuntu22.04}
+smoke_image=${GPU_SMOKE_IMAGE:-nvidia/cuda:13.5.0-base-ubuntu24.04}
 
 case "$gpu" in
   auto|off) ;;

@@ -105,7 +105,7 @@ services:
   mitmproxy:
     <<: *gateway-defaults
     profiles: ["mitm"]
-    image: mitmproxy/mitmproxy:latest@sha256:c8a3753de11fd8266afeb103e163f7b7ac6a4a568a707fa2e15b23d20acf4eba
+    image: mitmproxy/mitmproxy:12.3.1@sha256:2711066c855659b5af8b1dbb84494ed3eff69b42ece439c60b4fe09a2db829d4
     container_name: sbx-mitmproxy
     networks:
       sandbox:
@@ -133,7 +133,7 @@ services:
   # ALL capabilities dropped.
   zeek:
     <<: *gateway-defaults
-    image: zeek/zeek:latest@sha256:70733f4e540ba1608e37e00c6a93d009f79734262c9ec2ba09d90aa9abc16de5
+    image: zeek/zeek:9.0.1@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0
     container_name: sbx-zeek
     network_mode: host
     cap_drop:
@@ -155,7 +155,7 @@ services:
   # identically to everything else in this repository.
   suricata:
     <<: *gateway-defaults
-    image: jasonish/suricata:8.0.7@sha256:bf4bea5b45d9c10265a3ee6628e2ec8930b9d1fb7caf9d1afb63af413b9cbb26
+    image: jasonish/suricata:8.0.8@sha256:d5a3a1785299ab40918d465e54fedf8e3afeeedba76bb64b0cc74dbc20bda2c3
     container_name: sbx-suricata
     network_mode: host
     cap_drop:
@@ -212,7 +212,7 @@ services:
   # been wrong about a protocol.
   tcpdump:
     <<: *gateway-defaults
-    image: nicolaka/netshoot:latest@sha256:b09d9b21381f47a79b3cbcb30da25266dc17186ea00ae65e99fdc51396f48e70
+    image: nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
     container_name: sbx-tcpdump
     network_mode: host
     cap_drop:

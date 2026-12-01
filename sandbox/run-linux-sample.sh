@@ -416,7 +416,7 @@ fi
 # artifact -- report.json below has nothing that depends on this.
 mkdir -p "$result/zeek_logs"
 if command -v docker >/dev/null 2>&1 && [[ -s $result/network.pcap ]]; then
-  docker run --rm -v "$result:/data" zeek/zeek:latest \
+  docker run --rm -v "$result:/data" zeek/zeek:9.0.1@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0 \
     zeek -r /data/network.pcap \
     -e 'redef Log::default_logdir = "/data/zeek_logs"; redef LogAscii::use_json = T;' \
     local >"$result/zeek.log" 2>&1 || echo "zeek offline processing failed" >&2
