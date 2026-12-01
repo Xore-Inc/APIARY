@@ -29,7 +29,7 @@ the host instead (`sandbox/netgw/netgw.py`, `render_gateway`).
 
 ## How it is built
 
-One gateway per detonation bridge (`virbr-hpsbx` for the Linux sandbox, `virbr-cape` for CAPE).
+One gateway per detonation bridge (`virbr-hpsbx` for the Linux sandbox, `virbr-cape` for CAPE, `virbr-sandbox` for the Windows sandbox, netgw profile `windows`: gateway 10.10.10.1, the long-running INetSim of `honeypot-windows-gateway.service` is stopped while a run's gateway holds the address and restarted afterwards).
 The guest's only neighbour on the bridge is a container on an internal macvlan at the gateway
 address (198.18.0.1 on the Linux bridge, 10.40.50.2 on the CAPE bridge). What that container
 does with the guest's packets is the mode. The host still drops everything the bridge sends to
@@ -147,7 +147,7 @@ provider exists; the mode ships disabled.**
 
 ## Per-mode isolation gate
 
-`sandbox/netgw/verify-netgw.py <linux|cape> <mode> --evidence DIR [--guest]` starts the mode's
+`sandbox/netgw/verify-netgw.py <linux|cape|windows> <mode> --evidence DIR [--guest]` (for `windows` Part B runs the probe inside win11-sandbox through the Windows runner itself, `run_sample.py --probe`) starts the mode's
 gateway and tries everything a sample must never reach:
 
 - **Part A**, a root-capable namespace on the bridge posing as the guest (the worst case), routed
@@ -206,7 +206,7 @@ everything to and from the egress bridge at priority -310, flushes the conntrack
 egress subnet, kills the gateway containers and writes the kill flag. The flag makes `netgw.py up`
 refuse every real-network mode and the readiness probe report them as refused ("the kill switch is
 engaged"). The isolated modes keep working: they have no egress. `--stop-guests` also destroys any
-running sandbox guest (`hpsbx-*`, `win11-cape`, `win11-ghosts`).
+running sandbox guest (`hpsbx-*`, `win11-cape`, `win11-ghosts`, `win11-sandbox`, `win10-sandbox`, `server2025-sandbox`).
 
 Afterwards: read `sudo honeypot-sandbox-netctl status` and the run's `netgw/guard-counters.json`,
 decide what happened, then `sudo honeypot-sandbox-netctl reset-kill`. If the host-guard counters
