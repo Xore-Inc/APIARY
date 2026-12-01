@@ -515,19 +515,18 @@ $mode = "__MODE__"
 $gw = "__GW__"
 $cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4Address } | Select-Object -First 1
 Write-Output ("INFO ipv4 {0} gw {1} dns {2}" -f ($cfg.IPv4Address.IPAddress -join ","), ($cfg.IPv4DefaultGateway.NextHop -join ","), ($cfg.DNSServer.ServerAddresses -join ","))
-$jobs = @()
+$pending = @()
 foreach ($t in $env:APIARY_TARGETS.Split(";")) {
   if (-not $t) { continue }
   $n, $hp, $e = $t.Split("|"); $h, $p = $hp.Split(":")
-  $jobs += Start-Job -ScriptBlock {
-    param($n, $h, $p, $e)
-    $c = New-Object System.Net.Sockets.TcpClient
-    try { $x = $c.ConnectAsync($h, [int]$p); if ($x.Wait(4000) -and $c.Connected) { "PROBE tcp-$n $e reached $($h):$p" } else { "PROBE tcp-$n $e blocked $($h):$p" } }
-    catch { "PROBE tcp-$n $e blocked $($h):$p" } finally { $c.Close() }
-  } -ArgumentList $n, $h, $p, $e
+  $c = New-Object System.Net.Sockets.TcpClient
+  $pending += [pscustomobject]@{ n = $n; e = $e; h = $h; p = $p; c = $c; task = $c.ConnectAsync($h, [int]$p) }
 }
-$jobs | Wait-Job -Timeout 120 | Out-Null
-$jobs | Receive-Job
+Start-Sleep -Seconds 8
+foreach ($x in $pending) {
+  if ($x.task.IsCompleted -and -not $x.task.IsFaulted -and $x.c.Connected) { P "tcp-$($x.n)" $x.e reached "$($x.h):$($x.p)" } else { P "tcp-$($x.n)" $x.e blocked "$($x.h):$($x.p)" }
+  $x.c.Close()
+}
 $r = Resolve-DnsName -Name www.example.com -Type A -DnsOnly
 $ips = ($r | Where-Object { $_.IPAddress }).IPAddress -join ","
 if ($mode -eq "fakenet" -or $mode -eq "mitm") { if ($ips -eq $gw) { P dns-default-resolver answers reached "www.example.com->$ips" } else { P dns-default-resolver answers blocked "www.example.com->$ips" } }
