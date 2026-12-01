@@ -363,8 +363,8 @@ def requeue(es_host: str, job_id: str) -> None:
 
 def request_abort(es_host: str, job_id: str) -> None:
     """Only has an effect while the job is still 'queued' -- see module
-    docstring. Setting this on a running/finished job is harmless (the
-    drainer only checks it before starting), just a no-op.
+    docstring -- or on a running GPU lease, whose holder polls it and gives
+    the card back. Setting this on a finished job is harmless, just a no-op.
     """
     _request(es_host, "POST", f"/{QUEUE_INDEX}/_update/{job_id}?refresh=true", {
         "doc": {"abort_requested": True},
@@ -374,3 +374,52 @@ def request_abort(es_host: str, job_id: str) -> None:
 def is_abort_requested(es_host: str, job_id: str) -> bool:
     job = get_job(es_host, job_id)
     return bool(job and job.get("abort_requested"))
+
+
+# GPU leases (#4245). A lease is a queue document that is never queued: it is
+# written straight into "running" by a caller that wants the card for a
+# bounded window without being one of the job types the drainer runs -- the
+# LLM benchmark (analysis/llm-bench) is the one user. Being "running" in this
+# index is what makes every existing consumer step aside without knowing
+# about leases: llm-worker skips its cycles while anything runs, and the
+# drainer finds no headroom while the holder's model is resident. The holder
+# gives the card back as soon as anything is queued behind it, or when the
+# drainer or an operator sets abort_requested on the lease; heartbeat_at is
+# what lets the drainer's stale sweep tell a live holder from a dead one.
+LEASE_JOB_TYPE = "llm-bench"
+
+
+def create_lease(es_host: str, ref: str, estimated_vram_mib: int, ttl_seconds: int,
+                 model: str = "", payload: dict[str, Any] | None = None) -> str:
+    job_id = str(uuid.uuid4())
+    now = _now()
+    doc = {
+        "job_id": job_id,
+        "job_type": LEASE_JOB_TYPE,
+        "ref": ref,
+        "model": model,
+        "estimated_vram_mib": estimated_vram_mib,
+        "status": "running",
+        "requested_at": now,
+        "started_at": now,
+        "heartbeat_at": now,
+        "lease_ttl_seconds": int(ttl_seconds),
+        "finished_at": None,
+        "abort_requested": False,
+        "error": None,
+        "attempts": 1,
+        "payload": payload or {},
+    }
+    _request(es_host, "PUT", f"/{QUEUE_INDEX}/_doc/{job_id}?refresh=true", doc)
+    return job_id
+
+
+def heartbeat_lease(es_host: str, job_id: str, model: str | None = None) -> None:
+    doc: dict[str, Any] = {"heartbeat_at": _now()}
+    if model is not None:
+        doc["model"] = model
+    _request(es_host, "POST", f"/{QUEUE_INDEX}/_update/{job_id}?refresh=true&retry_on_conflict=3", {"doc": doc})
+
+
+def running_leases(es_host: str) -> list[dict]:
+    return list_queue(es_host, status="running", job_type=LEASE_JOB_TYPE)
