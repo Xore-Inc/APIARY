@@ -307,8 +307,13 @@ jobs:
           report '```'
           # #3906: the swarm task of elasticsearch_es, not the stopped Compose rollback copy.
           es_c=$(docker ps -q --filter label=com.docker.swarm.service.name=elasticsearch_es --filter status=running | head -1)
-          docker exec "$es_c" \
-            curl -fsS --max-time 10 'http://localhost:9200/_cluster/health?pretty' \
+          # #3981: HTTPS with the APIARY CA, as apiary-monitor (cluster monitor
+          # only). The password is a swarm secret inside the ES task; nothing
+          # on this runner holds a credential.
+          docker exec "$es_c" sh -c \
+            'curl -fsS --max-time 10 --cacert /usr/share/elasticsearch/config/certs/ca.crt -K- "https://localhost:9200/_cluster/health?pretty" <<EOF
+          user = "apiary-monitor:$(cat /run/secrets/es_monitor_password)"
+          EOF' \
             2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || report "Elasticsearch is not answering inside its container"
           report '```'
 

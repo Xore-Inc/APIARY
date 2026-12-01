@@ -1,0 +1,568 @@
+{
+  "_comment": "#3981: Elasticsearch roles and users. Passwords are never here: scripts/es-security-provision.py generates them into /etc/apiary/es-security/users/<user>.pass (root, 0600) on the homeserver. Kibana's own system user is the elastic/kibana service account (token in the kibana_es_token_vN swarm secret).",
+  "roles": {
+    "apiary_filebeat": {
+      "cluster": [
+        "monitor",
+        "read_ilm",
+        "read_pipeline"
+      ],
+      "indices": [
+        {
+          "names": [
+            "honeypot-v2-*",
+            "suricata-v2-*",
+            "zeek-v1-*",
+            "zeek-proxy-v1-*",
+            "portbridge-v2-*",
+            "traefik-v1-*",
+            "dionaea-incidents-v1-*",
+            "huginn-v1-*",
+            "dashboard-backend-v1-*",
+            "dashboard-bff-v1-*",
+            "dead-letter-honeypot"
+          ],
+          "privileges": [
+            "create_doc",
+            "index",
+            "create_index",
+            "auto_configure",
+            "view_index_metadata"
+          ]
+        }
+      ]
+    },
+    "apiary_backend": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "honeypot-v2-*",
+            "suricata-v2-*",
+            "zeek-v1-*",
+            "zeek-proxy-v1-*",
+            "portbridge-v2-*",
+            "traefik-v1-*",
+            "dionaea-incidents-v1-*",
+            "huginn-v1-*",
+            "dashboard-backend-v1-*",
+            "dashboard-bff-v1-*",
+            "dead-letter-honeypot",
+            "arkime_sessions3-*",
+            "extracted-files-v1-*",
+            "llm-analysis*",
+            "llm-worker-state*",
+            "ml-anomalies*",
+            "ml-worker-*",
+            "auth-failure-events*",
+            "auth-events-worker-state*"
+          ],
+          "privileges": [
+            "read",
+            "view_index_metadata"
+          ]
+        },
+        {
+          "names": [
+            "dashboard-*",
+            "attackers-v1*",
+            "attacker-clusters-v1*",
+            "attack-rollup-v1*",
+            "campaigns-v1*",
+            "cred-reuse-v1*",
+            "flow-links-v1*",
+            "geo-rollup-v1*",
+            "overview-rollup-v1*",
+            "page-rollup-v1*",
+            "ioc-verdicts-v1*",
+            "agent-intrusion-campaigns*",
+            "reporter-metrics-v1*",
+            "gpu-job-queue*",
+            "knowledge-vault-search-v1*",
+            "ghidra-*",
+            "github-analysis-v1*",
+            "sandbox-*",
+            "cape-analysis-v1*",
+            "revdeck-analysis-v1*",
+            "yara-analysis-v1*",
+            "mailoney-mail-v1*",
+            "cowrie-ttylog-v1*"
+          ],
+          "privileges": [
+            "all"
+          ]
+        }
+      ]
+    },
+    "apiary_telemetry_update": {
+      "cluster": [],
+      "indices": [
+        {
+          "names": [
+            "honeypot-v2-*",
+            "suricata-v2-*",
+            "zeek-v1-*",
+            "zeek-proxy-v1-*",
+            "portbridge-v2-*",
+            "traefik-v1-*",
+            "dionaea-incidents-v1-*",
+            "huginn-v1-*",
+            "dashboard-backend-v1-*",
+            "dashboard-bff-v1-*",
+            "dead-letter-honeypot",
+            "arkime_sessions3-*",
+            "extracted-files-v1-*"
+          ],
+          "privileges": [
+            "read",
+            "index",
+            "view_index_metadata"
+          ]
+        }
+      ]
+    },
+    "apiary_llm_worker": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "honeypot-v2-*",
+            "ml-anomalies*"
+          ],
+          "privileges": [
+            "read",
+            "view_index_metadata"
+          ]
+        },
+        {
+          "names": [
+            "llm-analysis*",
+            "llm-worker-state*",
+            "gpu-job-queue*"
+          ],
+          "privileges": [
+            "all"
+          ]
+        }
+      ]
+    },
+    "apiary_ml_worker": {
+      "cluster": [
+        "monitor",
+        "manage_ilm"
+      ],
+      "indices": [
+        {
+          "names": [
+            "honeypot-v2-*",
+            "suricata-v2-*",
+            "zeek-v1-conn-*"
+          ],
+          "privileges": [
+            "read",
+            "view_index_metadata"
+          ]
+        },
+        {
+          "names": [
+            "ml-anomalies*",
+            "ml-worker-*"
+          ],
+          "privileges": [
+            "all"
+          ]
+        }
+      ]
+    },
+    "apiary_auth_events": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "auth-failure-events*",
+            "auth-events-worker-state*"
+          ],
+          "privileges": [
+            "all"
+          ]
+        }
+      ]
+    },
+    "apiary_arkime": {
+      "cluster": [
+        "monitor",
+        "manage_index_templates",
+        "manage_ilm"
+      ],
+      "indices": [
+        {
+          "names": [
+            "arkime_*"
+          ],
+          "privileges": [
+            "all"
+          ]
+        }
+      ]
+    },
+    "apiary_evebox": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "suricata-v2-*"
+          ],
+          "privileges": [
+            "read",
+            "index",
+            "view_index_metadata"
+          ]
+        }
+      ]
+    },
+    "apiary_extracted_files": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "extracted-files-v1-*"
+          ],
+          "privileges": [
+            "read",
+            "create_doc",
+            "index",
+            "create_index",
+            "auto_configure",
+            "view_index_metadata"
+          ]
+        }
+      ]
+    },
+    "apiary_monitor": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": []
+    },
+    "apiary_es_setup": {
+      "cluster": [
+        "manage",
+        "manage_ilm",
+        "manage_slm",
+        "manage_index_templates",
+        "manage_pipeline",
+        "create_snapshot",
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "*"
+          ],
+          "privileges": [
+            "manage",
+            "create_index",
+            "delete_index",
+            "view_index_metadata",
+            "read"
+          ]
+        }
+      ]
+    },
+    "apiary_gpu_queue": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "gpu-job-queue*",
+            "ghidra-triage-v1*"
+          ],
+          "privileges": [
+            "all"
+          ]
+        },
+        {
+          "names": [
+            "dashboard-payload-bytes-v1*",
+            "knowledge-vault-search-v1*"
+          ],
+          "privileges": [
+            "read",
+            "view_index_metadata"
+          ]
+        }
+      ]
+    },
+    "apiary_freshness": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "honeypot-v2-*"
+          ],
+          "privileges": [
+            "read",
+            "view_index_metadata"
+          ]
+        }
+      ]
+    },
+    "apiary_payload_store": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "dashboard-payload-inventory-v1*",
+            "dashboard-payload-bytes-v1*",
+            "yara-analysis-v1*"
+          ],
+          "privileges": [
+            "read",
+            "view_index_metadata"
+          ]
+        }
+      ]
+    },
+    "apiary_operator_backup": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "dashboard-*"
+          ],
+          "privileges": [
+            "read",
+            "view_index_metadata"
+          ]
+        }
+      ]
+    },
+    "apiary_kibana_reader": {
+      "cluster": [],
+      "indices": [
+        {
+          "names": [
+            "honeypot-v2-*",
+            "suricata-v2-*",
+            "zeek-v1-*",
+            "zeek-proxy-v1-*",
+            "portbridge-v2-*",
+            "traefik-v1-*",
+            "dionaea-incidents-v1-*",
+            "huginn-v1-*",
+            "dashboard-backend-v1-*",
+            "dashboard-bff-v1-*",
+            "dead-letter-honeypot",
+            "arkime_sessions3-*",
+            "extracted-files-v1-*",
+            "dashboard-*",
+            "attackers-v1*",
+            "attacker-clusters-v1*",
+            "attack-rollup-v1*",
+            "campaigns-v1*",
+            "cred-reuse-v1*",
+            "flow-links-v1*",
+            "geo-rollup-v1*",
+            "overview-rollup-v1*",
+            "page-rollup-v1*",
+            "ioc-verdicts-v1*",
+            "agent-intrusion-campaigns*",
+            "reporter-metrics-v1*",
+            "gpu-job-queue*",
+            "knowledge-vault-search-v1*",
+            "ghidra-*",
+            "github-analysis-v1*",
+            "sandbox-*",
+            "cape-analysis-v1*",
+            "revdeck-analysis-v1*",
+            "yara-analysis-v1*",
+            "mailoney-mail-v1*",
+            "cowrie-ttylog-v1*",
+            "llm-analysis*",
+            "llm-worker-state*",
+            "ml-anomalies*",
+            "ml-worker-*",
+            "auth-failure-events*",
+            "auth-events-worker-state*",
+            "arkime_*"
+          ],
+          "privileges": [
+            "read",
+            "view_index_metadata"
+          ]
+        }
+      ]
+    }
+  },
+  "users": {
+    "apiary-filebeat": {
+      "roles": [
+        "apiary_filebeat"
+      ],
+      "consumer": "hp-filebeat"
+    },
+    "apiary-backend": {
+      "roles": [
+        "apiary_backend"
+      ],
+      "consumer": "hp-apiary-backend"
+    },
+    "apiary-backend-mounted": {
+      "roles": [
+        "apiary_backend"
+      ],
+      "consumer": "hp-apiary-backend-mounted"
+    },
+    "apiary-worker": {
+      "roles": [
+        "apiary_backend",
+        "apiary_telemetry_update"
+      ],
+      "consumer": "hp-apiary-worker (rollups, attribution, threat-intel, correlator, ...)"
+    },
+    "apiary-worker-importer": {
+      "roles": [
+        "apiary_backend"
+      ],
+      "consumer": "hp-apiary-worker-importer (es-results-importer, github-analysis-v1)"
+    },
+    "apiary-payload-inventory": {
+      "roles": [
+        "apiary_backend"
+      ],
+      "consumer": "hp-apiary-worker-payload-inventory"
+    },
+    "apiary-llm-worker": {
+      "roles": [
+        "apiary_llm_worker"
+      ],
+      "consumer": "hp-llm-worker"
+    },
+    "apiary-ml-worker": {
+      "roles": [
+        "apiary_ml_worker"
+      ],
+      "consumer": "hp-ml-worker"
+    },
+    "apiary-auth-events": {
+      "roles": [
+        "apiary_auth_events"
+      ],
+      "consumer": "hp-auth-events-worker"
+    },
+    "apiary-arkime-capture": {
+      "roles": [
+        "apiary_arkime"
+      ],
+      "consumer": "hp-arkime-capture"
+    },
+    "apiary-arkime-viewer": {
+      "roles": [
+        "apiary_arkime"
+      ],
+      "consumer": "hp-arkime-viewer"
+    },
+    "apiary-arkime-init": {
+      "roles": [
+        "apiary_arkime"
+      ],
+      "consumer": "hp-arkime-init (honeypot-init one-shot)"
+    },
+    "apiary-evebox": {
+      "roles": [
+        "apiary_evebox"
+      ],
+      "consumer": "hp-evebox"
+    },
+    "apiary-extracted-files": {
+      "roles": [
+        "apiary_extracted_files"
+      ],
+      "consumer": "hp-extracted-file-importer"
+    },
+    "apiary-disk-monitor": {
+      "roles": [
+        "apiary_monitor"
+      ],
+      "consumer": "hp-disk-space-monitor"
+    },
+    "apiary-monitor": {
+      "roles": [
+        "apiary_monitor"
+      ],
+      "consumer": "diagnostics workflow (password only inside the ES task)"
+    },
+    "apiary-es-setup": {
+      "roles": [
+        "apiary_es_setup"
+      ],
+      "consumer": "hp-elasticsearch-setup (templates, pipelines, ILM, SLM; ILM/SLM run with its stored headers)"
+    },
+    "apiary-gpu-queue": {
+      "roles": [
+        "apiary_gpu_queue"
+      ],
+      "consumer": "ghidra-worker + gpu-queue-drain (host units)",
+      "host_curlrc": true
+    },
+    "apiary-freshness": {
+      "roles": [
+        "apiary_freshness"
+      ],
+      "consumer": "sensor-freshness-watch (host timer, #4184)",
+      "host_curlrc": true
+    },
+    "apiary-payload-store": {
+      "roles": [
+        "apiary_payload_store"
+      ],
+      "consumer": "payload-samples-store sync (host timer)",
+      "host_curlrc": true
+    },
+    "apiary-operator-backup": {
+      "roles": [
+        "apiary_operator_backup"
+      ],
+      "consumer": "es-operator-state export (backup-essentials, backup-honeypot)",
+      "host_curlrc": true
+    },
+    "apiary-kibana-viewer": {
+      "roles": [
+        "kibana_admin",
+        "apiary_kibana_reader"
+      ],
+      "consumer": "Kibana anonymous provider (behind the VPS OIDC gateway)"
+    },
+    "apiary-kibana-setup": {
+      "roles": [
+        "kibana_admin"
+      ],
+      "consumer": "hp-honeypot-kibana-setup (Kibana API)"
+    },
+    "apiary-admin": {
+      "roles": [
+        "superuser"
+      ],
+      "consumer": "operators / break-glass, manual snapshots and restores",
+      "host_curlrc": true
+    }
+  }
+}

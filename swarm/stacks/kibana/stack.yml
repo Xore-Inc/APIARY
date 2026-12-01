@@ -2,7 +2,7 @@
 # homeserver, the first stateful-tier move. It holds no data of its own: its
 # state is the .kibana* indices in Elasticsearch.
 #
-# Elasticsearch is `elasticsearch:9200` on the D2 overlay apiary-es (#3582):
+# Elasticsearch is `https://elasticsearch:9200` on the D2 overlay apiary-es (#3582):
 # the elasticsearch stack's alias since phase 9 leg D (before that, the
 # Compose hp-elasticsearch attached there by apiary-overlay-attach).
 #
@@ -22,21 +22,22 @@ services:
     image: docker.elastic.co/kibana/kibana:9.5.7@sha256:e34ecf8da9b5d858cbdff21a9049b4f21ee99e1039933b20c4fbdf8b500eabf5
     labels:
       apiary.swarm.migration: kibana
-    # The saved-objects encryption key comes from the swarm secret, not the
-    # environment (no .env interpolation in stacks, #3790). Kibana has no
-    # _FILE form for it, so the wrapper exports it and execs the image's own
-    # entrypoint (tini -> kibana-docker).
+    # #3981: settings in the kibana_yml config. The wrapper exports the
+    # secrets under APIARY_* names that kibana-docker does NOT turn into
+    # `--setting=value` flags (an XPACK_* variable would show up in the
+    # host's `ps`), and kibana.yml reads them as ${APIARY_*}. Then it execs
+    # the image's own entrypoint (tini -> kibana-docker).
     entrypoint:
       - /bin/bash
       - -ec
-      - 'export XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY="$$(< /run/secrets/kibana_encryption_key)"; exec /bin/tini -- /usr/local/bin/kibana-docker'
-    environment:
-      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
-      XPACK_SECURITY_ENABLED: "false"
-      XPACK_FLEET_ENABLED: "false"
-      TELEMETRY_ENABLED: "false"
+      - 'export APIARY_KIBANA_ENCRYPTION_KEY="$$(< /run/secrets/kibana_encryption_key)" APIARY_KIBANA_ES_TOKEN="$$(< /run/secrets/kibana_es_token)" APIARY_KIBANA_ANONYMOUS_PASSWORD="$$(< /run/secrets/kibana_anonymous_password)"; exec /bin/tini -- /usr/local/bin/kibana-docker'
+    configs:
+      - {source: kibana_yml, target: /usr/share/kibana/config/kibana.yml, uid: "1000", gid: "0", mode: 0444}
     secrets:
       - {source: kibana_encryption_key, target: kibana_encryption_key, uid: "1000", gid: "0", mode: 0400}
+      - {source: kibana_es_token, target: kibana_es_token, uid: "1000", gid: "0", mode: 0400}
+      - {source: kibana_anonymous_password, target: kibana_anonymous_password, uid: "1000", gid: "0", mode: 0400}
+      - {source: es_ca_crt, target: es_ca_crt, uid: "1000", gid: "0", mode: 0444}
     networks:
       - es
       # Not internal: a task whose only networks are internal overlays does
@@ -103,9 +104,26 @@ networks:
     driver_opts:
       com.docker.network.driver.overlay.encrypt: "true"
       com.docker.network.driver.mtu: "1310"
+configs:
+  kibana_yml:
+    external: true
+    name: kibana_yml_v1
+    x-apiary-file: ./configs/kibana.yml
 secrets:
   # Created out of band on a manager (ops/swarm/stackctl.py secret create),
   # never in git. A fresh random value, not the Compose placeholder (#3887).
   kibana_encryption_key:
     external: true
     name: kibana_encryption_key_v1
+  # #3981: the elastic/kibana service-account token, the anonymous
+  # provider's password (user apiary-kibana-viewer) and the APIARY CA
+  # (docs/elasticsearch-security.md).
+  kibana_es_token:
+    external: true
+    name: kibana_es_token_v1
+  kibana_anonymous_password:
+    external: true
+    name: kibana_anonymous_password_v1
+  es_ca_crt:
+    external: true
+    name: es_ca_crt_v1

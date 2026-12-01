@@ -59,17 +59,29 @@ class KibanaStackTest(unittest.TestCase):
         self.assertFalse(nets["front"].get("internal", False), "a host-mode port needs a non-internal network")
         self.assertEqual(nets["es"], {"external": True, "name": "apiary-es"})
 
-    def test_encryption_key_from_the_swarm_secret(self) -> None:
-        env = self.svc["environment"]
-        self.assertNotIn("XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY", env)
-        self.assertEqual(env["ELASTICSEARCH_HOSTS"], "http://elasticsearch:9200")
+    def test_secrets_from_swarm_never_as_setting_variables(self) -> None:
+        # #3887/#3981: no XPACK_*/ELASTICSEARCH_* variable carries a secret
+        # (kibana-docker would turn it into a --flag visible in the host's
+        # ps); the wrapper exports APIARY_* names that kibana.yml reads.
+        env = self.svc.get("environment") or {}
+        self.assertFalse([k for k in env if k.startswith(("XPACK_", "ELASTICSEARCH_"))], env)
         wrapper = " ".join(self.svc["entrypoint"])
-        self.assertIn('$$(< /run/secrets/kibana_encryption_key)', wrapper)
+        for name, var in (("kibana_encryption_key", "APIARY_KIBANA_ENCRYPTION_KEY"),
+                          ("kibana_es_token", "APIARY_KIBANA_ES_TOKEN"),
+                          ("kibana_anonymous_password", "APIARY_KIBANA_ANONYMOUS_PASSWORD")):
+            self.assertIn(f'{var}="$$(< /run/secrets/{name})"', wrapper)
         self.assertIn("exec /bin/tini -- /usr/local/bin/kibana-docker", wrapper)
         self.assertEqual(self.stack["secrets"]["kibana_encryption_key"],
                          {"external": True, "name": "kibana_encryption_key_v1"})
-        (sec,) = self.svc["secrets"]
-        self.assertEqual((sec["target"], sec["uid"], sec["mode"]), ("kibana_encryption_key", "1000", 0o400))
+        by_target = {s["target"]: s for s in self.svc["secrets"]}
+        self.assertEqual((by_target["kibana_encryption_key"]["uid"], by_target["kibana_encryption_key"]["mode"]),
+                         ("1000", 0o400))
+        config = (ROOT / "swarm/stacks/kibana/configs/kibana.yml").read_text()
+        self.assertIn('elasticsearch.hosts: ["https://elasticsearch:9200"]', config)
+        self.assertIn('elasticsearch.serviceAccountToken: "${APIARY_KIBANA_ES_TOKEN}"', config)
+        self.assertIn('xpack.encryptedSavedObjects.encryptionKey: "${APIARY_KIBANA_ENCRYPTION_KEY}"', config)
+        self.assertIn("elasticsearch.ssl.verificationMode: full", config)
+        self.assertEqual(self.stack["configs"]["kibana_yml"]["x-apiary-file"], "./configs/kibana.yml")
 
     def test_healthcheck_on_api_status(self) -> None:
         test = self.svc["healthcheck"]["test"]

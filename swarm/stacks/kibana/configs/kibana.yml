@@ -1,0 +1,35 @@
+# #3981: Kibana's settings as a swarm config (kibana_yml_vN), replacing the
+# image's default kibana.yml. Secrets are NOT in here: the stack's wrapper
+# entrypoint exports them from swarm secrets under names the image does not
+# turn into command-line flags, and Kibana substitutes ${VAR} when it reads
+# this file. (An XPACK_* / ELASTICSEARCH_* variable would become a
+# `--setting=value` argument, readable by any host user in `ps`.)
+server.host: "0.0.0.0"
+server.shutdownTimeout: "5s"
+
+# Elasticsearch over TLS on the D2 overlay, verified against the APIARY CA.
+# Kibana's own system user is the elastic/kibana service account.
+elasticsearch.hosts: ["https://elasticsearch:9200"]
+elasticsearch.ssl.certificateAuthorities: ["/run/secrets/es_ca_crt"]
+elasticsearch.ssl.verificationMode: full
+elasticsearch.serviceAccountToken: "${APIARY_KIBANA_ES_TOKEN}"
+
+# #3887: the saved-objects key from kibana_encryption_key_vN.
+xpack.encryptedSavedObjects.encryptionKey: "${APIARY_KIBANA_ENCRYPTION_KEY}"
+
+# Access control stays where it was: the VPS oidc-kibana gateway (Keycloak)
+# in front of 10.8.0.2:19601. Behind it, every browser session is the
+# anonymous provider's user apiary-kibana-viewer (Kibana features + read on
+# the telemetry indices, no write to them). API calls authenticate with a
+# Basic/ApiKey header (honeypot-kibana-setup uses apiary-kibana-setup).
+xpack.security.authc.selector.enabled: false
+xpack.security.authc.providers:
+  anonymous.anonymous1:
+    order: 0
+    credentials:
+      username: "apiary-kibana-viewer"
+      password: "${APIARY_KIBANA_ANONYMOUS_PASSWORD}"
+
+xpack.fleet.enabled: false
+telemetry.enabled: false
+monitoring.ui.container.elasticsearch.enabled: true

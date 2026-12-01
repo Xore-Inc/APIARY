@@ -27,6 +27,7 @@ kind of truth it holds.
 | [HOMESERVER-VAR-RECOVERY.md](HOMESERVER-VAR-RECOVERY.md) | the homeserver's `/var` is lost: rebuild the disk, restore, bring the stacks, runners and Swarm back (worked from #3708) |
 | [CONTAINER-UPDATES.md](CONTAINER-UPDATES.md) | updating images without breaking pinned contracts |
 | [KEYCLOAK-OPERATIONS.md](KEYCLOAK-OPERATIONS.md) | identity-tier administration |
+| [elasticsearch-security.md](elasticsearch-security.md) | Elasticsearch security and TLS: the CA, per-consumer users and roles, how consumers connect, rollback and rotation (#3981) |
 | [BACKEND-TRUST-BOUNDARY.md](BACKEND-TRUST-BOUNDARY.md) | backend credentials, actor assertions, enforcement modes; install/rotate/revoke/rollback |
 | [vps/SSH-ACCESS.md](vps/SSH-ACCESS.md) | VPS admin SSH key inventory; the direct alias vs. the homeserver-hop route |
 | [CI-CD.md](CI-CD.md) | how CI validates and ships changes |

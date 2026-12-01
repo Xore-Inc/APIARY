@@ -3,8 +3,11 @@
 The single Elasticsearch node as a Swarm stack (swarm phase 9 leg D), pinned
 to the homeserver. Same image digest, environment and limits as the Compose
 service it replaces (`arcane/home/honeypot-elk`, `hp-elasticsearch`):
-single-node, security off, 6g heap locked in RAM, 16 CPU / 20G (#3913,
-raised from 8 CPU / 12G; the heap stays 6g, the extra memory is page cache).
+single-node, 6g heap locked in RAM, 16 CPU / 20G (#3913, raised from 8 CPU /
+12G; the heap stays 6g, the extra memory is page cache). Since #3981 it runs
+with security and TLS on HTTP and transport (the Compose rollback copy does
+not): CA, users, roles and the staged rollout are in
+[docs/elasticsearch-security.md](../../../docs/elasticsearch-security.md).
 
 - **Data:** the Compose volume `honeypot-elk_es-data` (~138 GB), reused in
   place as an external volume, never copied. It is external in the Compose
@@ -27,15 +30,18 @@ raised from 8 CPU / 12G; the heap stays 6g, the extra memory is page cache).
 
 ## How consumers reach it
 
-- **Swarm** (the kibana stack, later backend-api): `http://elasticsearch:9200`
-  on `apiary-es`.
+- **Swarm** (the kibana stack, later backend-api): `https://elasticsearch:9200`
+  on `apiary-es`, verified against the APIARY CA (#3981).
 - **Compose** (Filebeat, Arkime, EveBox, the extracted-file importer,
   disk-space-monitor, ml-worker, auth-events-worker, the backend and its
   workers, the honeypot-init one-shots): unchanged `http://elasticsearch:9200`.
   `elasticsearch-shim` (`hp-elasticsearch-shim`, honeypot-elk) is a read-only
   socat with `cap_drop: ALL`. It answers as `elasticsearch` on `honeynet` and
   `honeypot-llm-data` and forwards to `elasticsearch_es:9200`, the service
-  name and not the alias, so it can't resolve itself. Only the shim joins the
+  name and not the alias, so it can't resolve itself. #3981: its port 9243
+  passes TLS through end to end (the address consumers move to,
+  `https://elasticsearch:9243`); its port 9200 stays plain for consumers not
+  yet moved and, with `ES_SHIM_UPSTREAM_TLS=1`, opens TLS to ES itself. Only the shim joins the
   overlay, so no consumer depends on the swarm at boot (#3837), and
   `apiary-overlay-attach` starts it after a dockerd restart
   (`start hp-elasticsearch-shim apiary-es`).
