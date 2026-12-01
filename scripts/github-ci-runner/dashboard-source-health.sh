@@ -29,6 +29,9 @@ fi
 
 # Header via curl's stdin config, not -H, so the token is not visible in
 # the process list (host or container) while the request runs.
+# The address is the container's own LISTEN_ADDR: since #4129 the backend
+# binds only its honeynet address (172.16.6.200:8081), so 127.0.0.1 is
+# refused (curl exit 7, #4235). A wildcard bind is asked on loopback.
 printf 'header = "X-Service-Token: %s"\n' "$token" \
   | docker exec -i "$container" sh -c \
-      'curl -fsS --max-time 15 -K - "http://127.0.0.1:${LISTEN_ADDR##*:}/api/v1/source-health"'
+      'host=${LISTEN_ADDR%:*}; case "$host" in ""|0.0.0.0|"[::]") host=127.0.0.1 ;; esac; curl -fsS --max-time 15 -K - "http://$host:${LISTEN_ADDR##*:}/api/v1/source-health"'
