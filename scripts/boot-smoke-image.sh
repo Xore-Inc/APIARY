@@ -219,12 +219,14 @@ STUB_ES_PY="$work/stub-es.py"
 write_stub_es() {
   cat >"$STUB_ES_PY" <<'PY'
 #!/usr/bin/env python3
-"""The smallest thing an elasticsearch-rs 8.x client will talk to.
+"""The smallest thing an Elasticsearch client will talk to.
 
 Answers three requests and logs nothing:
-  GET /                     the product document (and the header the 8.x
-                             client's transport requires before it will
-                             issue any API call at all)
+  GET /                     the product document and the X-Elastic-Product
+                             header (the official clients check it; the Rust
+                             backend speaks plain JSON over reqwest since
+                             #3941 B4 and no longer does, but the stub keeps
+                             answering like a real cluster)
   GET /_cluster/health      -> green
   GET */_settings           -> {} (a fresh cluster: every dashboard-owned
                              index is created on its first write, so an

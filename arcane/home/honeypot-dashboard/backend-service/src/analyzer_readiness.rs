@@ -79,6 +79,11 @@ pub struct ReadinessReport {
     /// first-use probe have passed. Absent from a probe older than phase 3.
     #[serde(default)]
     pub network_modes: HashMap<String, HashMap<String, RouteProbe>>,
+    /// Per route, per guest image (#4227): whether the host has a verified
+    /// golden image for it. Absent from a probe older than #4227, and only
+    /// routes with more than one image (the Windows sandbox) are listed.
+    #[serde(default)]
+    pub guest_images: HashMap<String, HashMap<String, RouteProbe>>,
 }
 
 /// True when the report is younger than `MAX_PROBE_AGE` and not from the
@@ -157,6 +162,7 @@ mod tests {
         ReadinessReport {
             isolation: HashMap::new(),
             network_modes: HashMap::new(),
+            guest_images: HashMap::new(),
             probed_at: probed_at.into(),
             routes: routes
                 .iter()
@@ -248,5 +254,19 @@ mod tests {
             verdict(true, "spool missing", result),
             (false, "Linux runner is not installed".to_string())
         );
+        assert!(report.guest_images.is_empty(), "a probe older than #4227 has no guest images");
+    }
+
+    #[test]
+    fn guest_images_and_windows_network_modes_parse_from_the_probe_shape() {
+        let body = br#"{"probed_at":"2026-11-29T06:59:00Z","routes":{"windows-sandbox":{"ready":true}},
+            "network_modes":{"windows-sandbox":{"fakenet":{"ready":true,"reason":""}}},
+            "guest_images":{"windows-sandbox":{"win11":{"ready":true,"reason":""},
+                "win10":{"ready":false,"reason":"golden image win10-sandbox.qcow2 is not built"}}}}"#;
+        let report: ReadinessReport = serde_json::from_slice(body).expect("probe shape parses");
+        let images = &report.guest_images["windows-sandbox"];
+        assert!(images["win11"].ready);
+        assert_eq!(images["win10"].reason, "golden image win10-sandbox.qcow2 is not built");
+        assert!(report.network_modes["windows-sandbox"]["fakenet"].ready);
     }
 }

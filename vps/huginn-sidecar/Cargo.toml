@@ -11,14 +11,14 @@ license = "MIT OR Apache-2.0"
 # HTTP/2 fingerprint -- none of which Zeek or Suricata can give us.
 # "json" derives Serialize on every output type, which is what lets this
 # forward the observations verbatim instead of restating them.
-huginn-net = { version = "2.0", features = ["full", "json"] }
+huginn-net = { version = "2.2", features = ["full", "json"] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # For Community ID (see src/community_id.rs).
-sha1 = "0.10"
-base64 = "0.22"
+sha1 = "0.11"
+base64 = "0.23"
 
 [profile.release]
 opt-level = 3
