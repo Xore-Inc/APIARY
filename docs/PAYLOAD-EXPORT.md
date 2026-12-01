@@ -93,8 +93,11 @@ GPG symmetric file (AES-256), named by its SHA-256 and kept in the same sorted l
 - Truncated captures are stored too, flagged `truncated=true`, because a backup should be complete.
 - Incremental: a sample already in the index with its file present is skipped.
 
-The passphrase is the backup-set passphrase (`/etc/apiary-backup.pass` on the backup host, in the
-password manager). The store host has the same value in `/etc/apiary-payload-store.pass` (root, 0600).
+The store has its own passphrase, separate from the backup set (`/etc/apiary-backup.pass`). It lives
+in the password manager and in `/etc/apiary-payload-store-v2.pass` on the store host (root, 0600). The
+value is never written to the repository, a log or a report. Until 2026-12-01 the store reused the
+backup-set passphrase, copied to `/etc/apiary-payload-store.pass`; every stored file was re-encrypted
+with the new passphrase and that old copy was then removed.
 
 ### Restore
 
