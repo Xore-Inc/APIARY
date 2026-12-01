@@ -29,6 +29,7 @@ Never prints a product key (ospp /dstatus shows only the last five characters).
 import argparse
 import importlib.util
 import json
+import re
 import os
 import shlex
 import shutil
@@ -207,7 +208,7 @@ def main():
             sys.exit("Windows activation failed (see activation-proxy.log); nothing written")
         if args.office:
             office = next((x for x in stdout.splitlines() if x.startswith("OFFICE ")), "")
-            if "status=LICENSED" not in office:
+            if not re.search(r"status=_*LICENSED_*(\s|$)", office):
                 sys.exit("Office activation failed (see activation-proxy.log); nothing written")
         expires = datetime.now(timezone.utc) + timedelta(minutes=int(fields["grace_minutes"]))
         # Remove every trace of the job from the image.
