@@ -21,7 +21,7 @@
 #   replace it.
 services:
   dns-honeypot:
-    image: ghcr.io/xore-inc/honeypot-dns-honeypot@sha256:e0a464f6ef3fce4a1e3e4c6ea946777ee6b579558d3732032cb51cc3424f4cf8
+    image: ghcr.io/xore-inc/honeypot-dns-honeypot@sha256:af58744cefea04c4041fbb35fb618df850b921e93c92a5c1bc8fc03457c03839
     ports:
       - target: 53
         published: 19053

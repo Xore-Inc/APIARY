@@ -3,7 +3,7 @@
 # The legacy Compose Ollama (rollback) joins `back`.
 services:
   broker:
-    image: ghcr.io/xore-inc/honeypot-galah-llm-broker@sha256:895ab2a72a45a168ebf677e97af6b0e4abdcded74df66f4b4ceb837b1410d9ec
+    image: ghcr.io/xore-inc/honeypot-galah-llm-broker@sha256:cd229d88c5921deac2135a4bc7c3ab14dcfb39a388cd5b346b7834eeecff470b
     labels:
       apiary.swarm.migration: galah-broker
     environment:
