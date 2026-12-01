@@ -327,6 +327,42 @@ measure against, so the section degrades to "is the running revision the
 current tip of `main`" and says so in the report. Its exit 2 is still
 reported as **could not tell**, not as a pass.
 
+## Live compose drift check (#4264)
+
+`scripts/live-file-drift-check.py` compares the compose files that are live on
+the VPS (`/root/vps/docker-compose.yml`) and on the homeserver (every Arcane
+project/compose sync, `/var/dockge/stacks/<project>/...`) with the same path on
+the sync's branch of `Xore-Inc/APIARY` (read from GitHub, not from a local
+checkout), byte for byte as sha256. It never prints or uploads a file's content;
+the report has names, short hashes, sizes and counts of differing lines.
+
+A difference is **drift** only when the repo file has been on the branch for
+longer than the grace (24 h, `LIVE_DRIFT_GRACE_HOURS`): merging does not deploy,
+so a file that changed hours ago is listed as `pending deploy`, not alarmed. A
+required file (the VPS compose) that cannot be read is an alarm too: a check
+that cannot read is not a healthy one. A stack whose directory has no compose
+file at all (retired stacks keep only an `.env`) is listed, not alarmed. Swarm
+stacks have no file on disk and are not compared.
+
+Drift opens one issue labelled `live-file-drift-alarm` (and `ops`), appends a
+comment only when the set of drifted files changes, and closes it when nothing
+drifts. `apiary-live-file-drift-check.timer` runs it every six hours on the
+backup host (ssh to both hosts, the Arcane key at
+`~/.config/apiary/arcane-api-key`, a logged-in `gh`):
+
+```bash
+sudo scripts/install-live-file-drift-check.sh        # re-run after a git pull
+scripts/live-file-drift-check.py --dry-run           # report only, no issue
+scripts/live-file-drift-check.py --vps-only          # no Arcane key needed
+```
+
+Clearing drift: decide per file which side is right. Repo behind live: port the
+live change through a PR. Live behind repo: VPS, back the file up with a
+timestamp and copy it in, then `docker compose up -d` (it recreates only what
+changed); homeserver, sync the project in Arcane and redeploy it. Known,
+accepted differences go in `LIVE_DRIFT_IGNORE` in
+`/etc/default/apiary-live-file-drift-check`.
+
 ## Disk space monitoring
 
 `hp-disk-space-monitor` (`arcane/home/honeypot-utilities/analysis/disk-space-check.sh`)

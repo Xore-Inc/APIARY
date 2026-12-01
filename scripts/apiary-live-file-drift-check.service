@@ -1,0 +1,19 @@
+[Unit]
+Description=Compare the live VPS and homeserver compose files with origin/main and open an issue on drift (#4264)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The backup host's own user: it holds the ssh aliases (vps, homeserver), the
+# Arcane key at ~/.config/apiary/arcane-api-key and a logged-in gh. A system
+# unit with User= needs no lingering, same as apiary-backup-essentials.service.
+User=xore
+Group=xore
+EnvironmentFile=-/etc/default/apiary-live-file-drift-check
+ExecStart=/usr/local/libexec/apiary-live-file-drift-check.py
+# Exit 1 is "drift found" (the issue is the alert); the unit should still show
+# failed so `systemctl --failed` and the journal say it too.
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=900
