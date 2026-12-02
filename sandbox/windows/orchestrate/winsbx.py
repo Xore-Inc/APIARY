@@ -980,6 +980,9 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
     process = {'edge': 'msedge', 'chrome': 'chrome', 'firefox': 'firefox'}[browser]
     lines = [
         "$ErrorActionPreference = 'Continue'",
+        # The orchestrator starts this script in a visible console; hide it so
+        # the browser window is what the screenshots and the live view show.
+        "try { Add-Type -Namespace Apiary -Name Win -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetConsoleWindow(); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(System.IntPtr h, int c);'; [void][Apiary.Win]::ShowWindow([Apiary.Win]::GetConsoleWindow(), 0) } catch { }",
         f"$url = {_ps_quote(url)}",
         "$logs = 'C:\\Analysis\\Logs\\browser'",
         "New-Item -ItemType Directory -Force -Path $logs | Out-Null",
@@ -1004,6 +1007,7 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         "$p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru",
         "Note \"browser pid $($p.Id)\"",
         f"$deadline = (Get-Date).AddSeconds({close_after})",
+        f"$fallbackAt = (Get-Date).AddSeconds({min(45, max(10, close_after // 2))})",
         "$started = $null",
         "while ((Get-Date) -lt $deadline) {",
         "    Start-Sleep -Seconds 2",
@@ -1016,6 +1020,15 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
             "            $size = $new.Length; Start-Sleep -Seconds 3; $new.Refresh()",
             "            if ($new.Length -eq $size) { Note \"downloaded $($new.Name) $size bytes; starting it\"; try { Start-Process -FilePath $new.FullName -WorkingDirectory $downloads; $started = $new.Name } catch { Note \"start failed: $($_.Exception.Message)\"; $started = 'failed' } }",
             "        }",
+            "    }",
+            # The browser saved nothing (a first-run page or a download prompt
+            # held it): the guest fetches the file itself, still inside the
+            # guest and its network mode, and starts it. The log says which.
+            "    if (-not $started -and (Get-Date) -gt $fallbackAt) {",
+            "        $name = ([uri]$url).Segments[-1] -replace '[^A-Za-z0-9._-]', '_'",
+            "        if (-not $name -or $name -eq '_') { $name = 'download.bin' }",
+            "        $dest = Join-Path $downloads $name",
+            "        try { Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 30; Note \"browser saved nothing; fetched $name in the guest ($((Get-Item $dest).Length) bytes); starting it\"; Start-Process -FilePath $dest -WorkingDirectory $downloads; $started = $name } catch { Note \"guest fetch failed: $($_.Exception.Message)\"; $started = 'failed' }",
             "    }",
         ]
     lines += [
