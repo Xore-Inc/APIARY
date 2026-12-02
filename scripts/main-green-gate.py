@@ -7,7 +7,7 @@ is differential on a PR but absolute on main. Red landed on main on
 2026-12-02 and a PR that was green on its own still merged on top of it.
 
 Two modes, both reading main the way scripts/main-health-watch.py does (the
-newest completed run of each workflow that runs on main decides):
+newest completed run of each gated workflow on main decides):
 
   check  --pr N      The required "Main is green" check. Exit 1 while any of
                      those workflows is red on main, unless the PR carries the
@@ -33,6 +33,13 @@ import sys
 from pathlib import Path
 
 LABEL = "fixes-main"
+# The workflows whose red on main stops a merge. The base-image scan is
+# watched by the alarm (main-health-watch.py) but not gated yet: its full scan
+# has been red since 2026-11-09 on upstream drift (#3923, 48 references, most
+# of them third-party images with no fixed release), so gating on it would stop
+# every merge, including the ones that repair other lanes, for as long as that
+# takes. It joins this tuple when #3923 is closed -- the test pins that.
+GATE_WORKFLOWS = ("quality.yml", "containers.yml", "security.yml")
 GATE_WORKFLOW = "main-green.yml"
 
 _spec = importlib.util.spec_from_file_location("main_health_watch", Path(__file__).resolve().parent / "main-health-watch.py")
@@ -41,7 +48,7 @@ _spec.loader.exec_module(mhw)
 
 
 def red_workflows(repo: str) -> dict[str, dict]:
-    return {wf: e for wf, e in mhw.assess(repo).items() if e["red"]}
+    return {wf: e for wf, e in mhw.assess(repo, workflows=GATE_WORKFLOWS).items() if e["red"]}
 
 
 def pr_labels(repo: str, pr: int) -> set[str]:

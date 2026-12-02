@@ -52,6 +52,13 @@ def all_green():
     return {wf: [run(GREEN, "success", i + 1)] for i, wf in enumerate(mhw.WORKFLOWS)}
 
 
+def quality_red():
+    runs = all_green()
+    runs["quality.yml"] = [run(RED, "failure", 50, created="2026-12-02T11:00:00Z"),
+                           run(GREEN, "success", 49, created="2026-12-02T09:00:00Z")]
+    return runs
+
+
 def scan_red():
     runs = all_green()
     runs["image-security-scan.yml"] = [run(RED, "failure", 50, event="schedule", created="2026-12-02T11:00:00Z"),
@@ -68,31 +75,37 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.go(FakeGh(all_green()), "check", "--pr", "7"), 0)
 
     def test_red_main_blocks_an_ordinary_pr(self):
-        self.assertEqual(self.go(FakeGh(scan_red()), "check", "--pr", "7"), 1)
+        self.assertEqual(self.go(FakeGh(quality_red()), "check", "--pr", "7"), 1)
 
     def test_a_scheduled_red_run_counts(self):
-        # the weekly base-image scan is the only run that sees upstream drift
         runs = all_green()
-        runs["image-security-scan.yml"] = [run(RED, "failure", 50, event="schedule")]
+        runs["security.yml"] = [run(RED, "failure", 50, event="schedule")]
         self.assertEqual(self.go(FakeGh(runs), "check", "--pr", "7"), 1)
 
     def test_cancelled_run_does_not_decide(self):
-        runs = scan_red()
-        runs["image-security-scan.yml"].insert(0, run("c" * 40, "cancelled", 51))
-        runs["image-security-scan.yml"].insert(0, run("d" * 40, "success", 52, created="2026-12-02T12:00:00Z"))
+        runs = quality_red()
+        runs["quality.yml"].insert(0, run("c" * 40, "cancelled", 51))
+        runs["quality.yml"].insert(0, run("d" * 40, "success", 52, created="2026-12-02T12:00:00Z"))
         self.assertEqual(self.go(FakeGh(runs), "check", "--pr", "7"), 0)
 
-    def test_every_watched_workflow_can_block(self):
-        for wf in mhw.WORKFLOWS:
+    def test_every_gated_workflow_can_block(self):
+        for wf in gate.GATE_WORKFLOWS:
             runs = all_green()
             runs[wf] = [run(RED, "failure", 99)]
             self.assertEqual(self.go(FakeGh(runs), "check", "--pr", "7"), 1, wf)
 
+    def test_the_base_image_scan_is_alarmed_but_not_gated_until_3923_closes(self):
+        # Pinned on purpose: widen GATE_WORKFLOWS when #3923 is closed (and
+        # make this test assert it), not before -- see GATE_WORKFLOWS.
+        self.assertNotIn("image-security-scan.yml", gate.GATE_WORKFLOWS)
+        self.assertIn("image-security-scan.yml", mhw.WORKFLOWS)
+        self.assertEqual(self.go(FakeGh(scan_red()), "check", "--pr", "7"), 0)
+
     def test_fixes_main_label_lets_the_repair_merge(self):
-        self.assertEqual(self.go(FakeGh(scan_red(), labels=["fixes-main"]), "check", "--pr", "7"), 0)
+        self.assertEqual(self.go(FakeGh(quality_red(), labels=["fixes-main"]), "check", "--pr", "7"), 0)
 
     def test_other_labels_do_not(self):
-        self.assertEqual(self.go(FakeGh(scan_red(), labels=["ops", "bug"]), "check", "--pr", "7"), 1)
+        self.assertEqual(self.go(FakeGh(quality_red(), labels=["ops", "bug"]), "check", "--pr", "7"), 1)
 
 
 class RerunTests(unittest.TestCase):
@@ -109,7 +122,7 @@ class RerunTests(unittest.TestCase):
         gate_runs = {"1" * 40: [{"databaseId": 11, "conclusion": "success", "status": "completed"}],
                      "2" * 40: [{"databaseId": 12, "conclusion": "success", "status": "completed"}],
                      "3" * 40: [{"databaseId": 13, "conclusion": "failure", "status": "completed"}]}
-        fake = FakeGh(scan_red(), self.prs(), gate_runs=gate_runs)
+        fake = FakeGh(quality_red(), self.prs(), gate_runs=gate_runs)
         self.assertEqual(self.go(fake), 0)
         self.assertEqual([c[2] for c in fake.calls if c[:2] == ["run", "rerun"]], ["11"])
 
@@ -122,7 +135,7 @@ class RerunTests(unittest.TestCase):
 
     def test_running_and_missing_gates_are_left_alone(self):
         gate_runs = {"1" * 40: [{"databaseId": 11, "conclusion": None, "status": "in_progress"}]}
-        fake = FakeGh(scan_red(), self.prs(), gate_runs=gate_runs)
+        fake = FakeGh(quality_red(), self.prs(), gate_runs=gate_runs)
         self.go(fake)
         self.assertEqual([c for c in fake.calls if c[:2] == ["run", "rerun"]], [])
 

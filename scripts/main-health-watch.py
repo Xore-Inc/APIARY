@@ -83,10 +83,10 @@ def failed_jobs(repo: str, run_id: int) -> list[str]:
     return [j["name"] for j in jobs if j["conclusion"] in ("failure", "timed_out")]
 
 
-def assess(repo: str, before: str | None = None) -> dict:
+def assess(repo: str, before: str | None = None, workflows: tuple[str, ...] = WORKFLOWS) -> dict:
     """Per workflow: latest conclusion, and for a red one, the red streak."""
     state = {}
-    for wf in WORKFLOWS:
+    for wf in workflows:
         runs = push_runs(repo, wf, before)
         if not runs:
             continue

@@ -9,8 +9,9 @@ name: Main green gate
 # required check on every PR:
 #
 #   gate    ("Main is green", required by the ruleset) fails while the newest
-#           run of any workflow that runs on main is red, unless the PR carries
-#           the `fixes-main` label. See scripts/main-green-gate.py.
+#           run of Quality, Containers or CodeQL on main is red, unless the PR
+#           carries the `fixes-main` label. The base-image scan is alarmed but
+#           not gated until #3923 closes. See scripts/main-green-gate.py.
 #
 # Keeping the verdict current: main-health-watch.yml (it already reacts to every
 # main workflow completing, and hourly) runs `main-green-gate.py rerun` after

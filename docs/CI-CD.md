@@ -237,7 +237,7 @@ enabled for this workflow.
 | `Go formatting and tests` | `quality.yml` | Go fmt + tests, either executor |
 | `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix |
 | `Base-image scan gate` | `image-security-scan.yml` | the router and the base-image scan (PR-scoped, see the base-image gate section) |
-| `Main is green` | `main-green.yml` | the newest main run of Quality, Containers, the base-image scan and CodeQL (see the merge rule below) |
+| `Main is green` | `main-green.yml` | the newest main run of Quality, Containers and CodeQL (see the merge rule below) |
 
 Individual jobs are never required directly: their names change with the
 executor (`… (GitHub-hosted)` on fallback days), and a required context that
@@ -276,13 +276,19 @@ three structural reasons that put red on `main` behind green PRs on 2026-12-02:
    `main` is red.
 
 `main-green.yml` closes the third gap. Its job **Main is green** is a required
-check on every PR: it fails while the newest run of Quality, Containers, the
-base-image scan or CodeQL on `main` is red (`scripts/main-green-gate.py`, the
+check on every PR: it fails while the newest run of Quality, Containers or CodeQL
+on `main` is red (`scripts/main-green-gate.py`, the
 same reading `main-health-watch.py` uses), and `main-health-watch.yml` re-runs
 the check of every open PR whenever one of those workflows completes on `main`
 (and hourly), so a green PR flips red when `main` breaks and goes green on its own when `main`
 recovers. A PR that repairs `main` carries the label `fixes-main`, which lets
 only that PR through; use it only when the diff touches the failing lane.
+
+The base-image scan is watched (the alarm opens an issue) but not part of this
+check yet: its full scan has been red since 2026-11-09 on upstream drift of 48
+references (#3923), and gating on it would stop every merge, including the ones
+that repair other lanes. It joins `GATE_WORKFLOWS` in `main-green-gate.py` when
+#3923 is closed.
 
 Procedure before every merge, for people and agents alike:
 
