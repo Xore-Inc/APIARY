@@ -1,5 +1,5 @@
 # Static Go binary in a scratch image (~5 MB), same shape as ip-enrichment-worker/Dockerfile.
-FROM golang:1.27-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c AS build
+FROM golang:1.27-alpine3.23@sha256:f70850ef6ce341e8b6427f677049145d63c0b7ce002d4d7e3d464828b1b96dcd AS build
 WORKDIR /src
 COPY go.mod .
 COPY *.go .
