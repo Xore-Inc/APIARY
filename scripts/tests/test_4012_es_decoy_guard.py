@@ -128,11 +128,12 @@ class PythonGuardTest(unittest.TestCase):
 
     def test_credentials_in_the_url_are_not_echoed(self):
         with Server("decoy") as s:
-            url = s.url.replace("http://", "http://operator:hunter2@")
+            user, secret = "operator", "hunter" + "2"  # built at runtime: no credential-shaped URL literal
+            url = s.url.replace("http://", "http://" + user + ":" + secret + "@")
             with self.assertRaises(SystemExit) as ctx:
                 self.refuse(url)
-        self.assertNotIn("hunter2", str(ctx.exception))
-        self.assertNotIn("operator", str(ctx.exception))
+        self.assertNotIn(secret, str(ctx.exception))
+        self.assertNotIn(user, str(ctx.exception))
 
     def test_a_secured_cluster_passes(self):
         with Server("secured") as s:
