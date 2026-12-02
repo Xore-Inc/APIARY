@@ -393,6 +393,22 @@ pub mod local {
     }
 
     /// Up to `cap` bytes from the start of the file, and its real size.
+    /// #4220: the resolved path of a file directly under its root, for a
+    /// streaming reader. The name is one plain component, and the resolved
+    /// path (symlinks followed) must sit directly in the resolved root;
+    /// anything else, a missing file included, is refused.
+    pub fn contained_path(dirs: &Dirs, root: Root, name: &str) -> io::Result<PathBuf> {
+        if !valid_name(name) {
+            return Err(invalid("invalid file name"));
+        }
+        let base = std::fs::canonicalize(configured_dir(dirs, root)?)?;
+        let real = std::fs::canonicalize(base.join(name))?;
+        if real.parent() != Some(base.as_path()) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "path leaves its root"));
+        }
+        Ok(real)
+    }
+
     pub fn read_path(path: &Path, cap: u64) -> io::Result<(Vec<u8>, u64)> {
         let mut file = std::fs::File::open(path)?;
         let size = file.metadata()?.len();

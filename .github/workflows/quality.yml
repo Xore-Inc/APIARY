@@ -1905,6 +1905,10 @@ jobs:
             home: true
             run: python3 sandbox/windows/vnc-bridge/tests/test_server.py
 
+          - name: Sandbox live view bridge, recorder and purge (#4220)
+            home: true
+            run: python3 -m unittest discover -s sandbox/live/tests -v
+
           - name: Vendored YARA corpus is intact and loadable
             home: true
             run: |

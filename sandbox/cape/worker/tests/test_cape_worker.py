@@ -414,6 +414,34 @@ def test_a_huge_report_is_bounded_before_it_is_stored():
         check(out["report_truncated"]["original_bytes"] > 200_000 and out["signatures"] == [1] and out["info"] == {"id": 7}, "the rest of the report is untouched and the cut is recorded")
 
 
+def test_live_video_options_and_marker_meta():
+    """#4220: live interactivity needs live video and turns the human module off;
+    the run id and recording expiry come from the marker, validated."""
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        worker = load_worker(td, td)
+        sample = td / "s.bin"
+        sample.write_bytes(b"MZ" + b"\0" * 100)
+        plan = worker.RunPlan({"live_video": True, "interactivity": "live"}, sample)
+        check(plan.live_video and plan.live_interactive and "nohuman=1" in plan.options, "live control: live video on, human module off")
+        check(plan.describe()["applied"]["analyst_control"] is True, "the record shows analyst control")
+        check(not worker.RunPlan({}, sample).live_video, "live video is off by default")
+        try:
+            worker.RunPlan({"interactivity": "live"}, sample)
+            check(False, "live interactivity without live video is refused")
+        except worker.CapeError:
+            check(True, "live interactivity without live video is refused")
+        request = td / "x.request"
+        request.write_text(json.dumps({"version": 1, "options": {"live_video": True}, "run_id": "run_0123abcd",
+                                       "recording_expires_at": "2027-01-01T00:00:00Z"}))
+        plan = worker.RunPlan.from_request(request, sample)
+        check(plan.run_id == "run_0123abcd" and plan.recording_expires_at == "2027-01-01T00:00:00Z", "marker meta is read")
+        request.write_text(json.dumps({"version": 1, "options": {}, "run_id": "../x", "recording_expires_at": "soon"}))
+        plan = worker.RunPlan.from_request(request, sample)
+        check(plan.run_id == "" and plan.recording_expires_at == "", "bad marker meta is dropped")
+        check(worker.live_unit_name("cape-abc/../x y") == "apiary-live-cape-abc----x-y", "unit name is sanitised")
+
+
 def main():
     test_drain_refuses_to_submit_when_isolation_fails()
     test_missing_gate_is_a_problem_not_a_pass()
@@ -428,6 +456,7 @@ def main():
     test_fresh_inetsim_restarts_the_unit_and_fails_closed()
     test_network_mode_options_are_validated_and_start_the_gateway()
     test_a_huge_report_is_bounded_before_it_is_stored()
+    test_live_video_options_and_marker_meta()
     if fails:
         print(f"\n{len(fails)} FAILURE(S):")
         for f in fails:

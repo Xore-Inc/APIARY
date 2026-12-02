@@ -91,6 +91,7 @@ pub mod payload_static_analysis;
 pub mod run_options;
 pub mod run_presets;
 pub mod run_purge;
+pub mod live_view;
 pub mod run_share_access;
 pub mod run_shares;
 pub mod preferences;
@@ -1019,6 +1020,9 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(workbench_api::revoke_run_share, workbench_api::view_run_share))
         .routes(utoipa_axum::routes!(workbench_api::open_run_share))
         .routes(utoipa_axum::routes!(workbench_api::run_share_access))
+        // #4220: live view tokens and screen recordings of sandbox children.
+        .routes(utoipa_axum::routes!(live_view::create_live_session))
+        .routes(utoipa_axum::routes!(live_view::recording))
 }
 
 /// The unauthenticated routes: the two liveness names, readiness, and the
