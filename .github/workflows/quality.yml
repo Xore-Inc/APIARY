@@ -1151,6 +1151,14 @@ jobs:
               # stay identical, every script that takes an ES URL has one, and it
               # refuses a decoy banner while passing a secured or non-decoy cluster.
               python scripts/tests/test_4012_es_decoy_guard.py
+          - name: "Dionaea libemu SIGFPE patch (#4013)"
+            home: true
+            run: |
+              # The build-stage patch to libemu's hash table (size 0 for a
+              # one-byte 0xe8 chunk) and guest IDIV overflow. The crashing
+              # inputs themselves are replayed by the image build, against
+              # the packaged and the patched library.
+              python arcane/home/honeypot-dionaea/dionaea/tests/test_libemu_patch.py
           - name: Ghidra worker, spool discipline and AI triage
             home: true
             run: |

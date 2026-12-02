@@ -40,6 +40,15 @@ Dionaea enables `log_json`, `log_incident`, and `store` at startup. Connection
 summaries go to `logs/dionaea/dionaea.json`, complete incident records go to
 `logs/dionaea/dionaea_incident.json`, and captured payloads are stored by hash
 in the persistent `dionaea-lib` volume for the dashboard's `/payloads` page.
+
+The dionaea image carries a rebuilt `libemu` (#4013). Every inbound stream, TCP and UDP, goes
+through dionaea's `filter_emu`, and the packaged libemu divided by zero (SIGFPE, task exit 136)
+on a chunk of a single `0xe8` byte: its hash table gets `size / 2` buckets, which is 0. The same
+library also crashed on a guest `idiv` of INT_MIN by -1. `dionaea/libemu_patch.py` clamps the table
+to one bucket and fails the emulated instruction instead; the Dockerfile builds libemu from the
+package source the base image installed, replays `dionaea/tests/libemu_sigfpe_repro.c` against the
+packaged library (it must crash) and the rebuilt one (it must not), and fails the build otherwise.
+Check a deployed sensor with a one-byte `\xe8` sent to its FTP port: the task keeps running.
 Cowrie's hash-addressed upload/download directory is persisted under
 `logs/cowrie/downloads`, so script payloads (shell, PowerShell, VBS, Python,
 JavaScript, PHP, Perl, and arbitrary binaries) survive container recreation.
