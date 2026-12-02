@@ -1,146 +1,133 @@
 #!/usr/bin/env python3
-"""Append a HAProxy PROXY-protocol v1 shim to the installed Conpot package.
+"""Append a PROXY-protocol v1 shim to Conpot's asyncio TCP accept loop.
 
-Conpot has no PROXY-protocol support, so behind portbridge (VPS -> WireGuard)
-every session would be logged from the tunnel peer 10.8.0.1. This patch wraps
-gevent's StreamServer.do_handle: when CONPOT_PROXY_PROTOCOL=1 is set, each TCP
-connection is peeked -- inside its own per-connection greenlet, before the
-protocol handler runs -- for a "PROXY TCP4/TCP6 <src> <dst> <sport> <dport>"
-header (emitted by portbridge ":pp" rules); if present it is consumed and the
-parsed (ip, port) replaces the address handed to Conpot's protocol handlers.
-Connections without the header pass through untouched (bounded by
-CONPOT_PROXY_PEEK_TIMEOUT, default 1.0s), so local probes and healthchecks
-keep working. UDP listeners (SNMP/BACnet/IPMI) are unaffected.
+Ported for conpot v1.0.0: mushorg/conpot#645 ("migrate from gevent to
+asyncio") replaced the gevent `StreamServer` this shim used to patch with
+`conpot/utils/asyncio_serve.py`'s `serve_tcp_sync_handler` -- confirmed by
+grep: conpot/__init__.py is now just `__version__ = "0.6.0"`, no gevent
+import anywhere a TCP listener touches. There is no gevent reactor left to
+wedge, so the shim's job is now only to inject the address override before
+each protocol's `handle(sock, address)` runs.
 
-#2883: this used to patch do_read (accept time, gevent's Hub context) instead
-of do_handle (per-connection greenlet context, spawned by do_handle before the
-protocol handler runs). do_read cannot block to wait for a header that hasn't
-arrived yet -- a blocking call from Hub context raises BlockingSwitchOutError
-immediately (#2321 already established and refuted the theory that this
-parks the listener) -- so a header portbridge writes as a separate write
-across the WireGuard tunnel and that simply hasn't landed yet by accept time
-was silently treated as absent, misattributing the session to the tunnel peer
-10.8.0.1. How much of the traffic that hits is load-dependent, not a constant:
-a 30-day daily breakdown of conpot NEW_CONNECTION events puts the tunnel-peer
-share at ~25-53% on scanning-burst days (the ~35% the issue headlines comes
-from such a window) and ~0% on quiet days -- which is itself the signature of
-a race, and means any before/after comparison has to be taken under
-comparable load to mean anything. Moving the peek
-into do_handle's spawned greenlet is not a timeout bolted onto the same
-Hub-context peek (that would treat a slow-but-genuine header as absent, which
-is worse, per #2321's own conclusion) -- it runs somewhere blocking is
-actually legal, so it can wait out real network jitter without blocking
-accept for any other connection.
+`serve_tcp_sync_handler`'s `_run_handler` accepts a connection, flips it to
+blocking, and hands it to `loop.run_in_executor(None, handler_obj.handle,
+conn, peer)` -- a plain blocking call in a thread-pool thread, so the PROXY
+header peek can simply block with a bounded socket timeout, no greenlet
+trickery required. This patches that one call site so every TCP protocol
+(s7comm, modbus, enip, ftp, http) gets the rewritten peer address with no
+change to the individual protocol servers; UDP listeners (snmp/bacnet/ipmi)
+use a different code path (`serve_udp_datagram`) and are unaffected, as
+before.
+
+Conpot has no PROXY-protocol support, so behind portbridge (VPS ->
+WireGuard) every session would be logged from the tunnel peer 10.8.0.1
+without this shim. Active only with CONPOT_PROXY_PROTOCOL=1 in the
+container environment (unchanged contract from the gevent-era shim).
 """
 from pathlib import Path
 
-MARKER = "CONPOT_PROXY_PROTOCOL"
-INIT = Path("/usr/lib/python3.12/site-packages/conpot/__init__.py")
+MARKER = "honeypot-stack: PROXY protocol v1 shim (asyncio, conpot/proxy_patch.py)"
+TARGET = Path(
+    "/usr/local/lib/python3.15/site-packages/conpot/utils/asyncio_serve.py"
+)
 
-SNIPPET = '''
+HELPER = '''
 
-# --- honeypot-stack: PROXY protocol v1 shim (conpot/proxy_patch.py) ---
+# --- {marker} ---
 # Active only with CONPOT_PROXY_PROTOCOL=1 in the container environment.
 import os as _proxy_os
 
-if _proxy_os.environ.get("CONPOT_PROXY_PROTOCOL", "0") == "1":
+_PROXY_ENABLED = _proxy_os.environ.get("CONPOT_PROXY_PROTOCOL", "0") == "1"
+_PROXY_PEEK_TIMEOUT = float(_proxy_os.environ.get("CONPOT_PROXY_PEEK_TIMEOUT", "1.0"))
+
+
+def _conpot_proxy_peer(sock, address):
+    """Peek for a "PROXY TCP4/TCP6 <src> <dst> <sport> <dport>" header
+    (emitted by portbridge's ":pp" rules) and return the parsed (ip, port)
+    if present, else the original address unchanged. Bounded by
+    _PROXY_PEEK_TIMEOUT so a connection with no header (local probes,
+    healthchecks) is not held up."""
     import socket as _proxy_socket
-    import gevent as _proxy_gevent
-    from gevent.server import StreamServer as _ProxyStreamServer
 
+    original_timeout = sock.gettimeout()
     try:
-        # Private gevent symbol, imported at conpot startup: if a base-image
-        # bump renames or drops it, an unguarded import fails the whole
-        # process, not just this shim. The fallback is gevent's own body for
-        # it (25.9.1) minus the SystemError/KeyboardInterrupt bookkeeping the
-        # real one does for the server's error handler.
-        from gevent.baseserver import (
-            _handle_and_close_when_done as _proxy_handle_and_close_when_done,
-        )
-    except ImportError:
-        def _proxy_handle_and_close_when_done(handle, close, args):
+        sock.settimeout(_PROXY_PEEK_TIMEOUT)
+        peek = sock.recv(5, _proxy_socket.MSG_PEEK)
+        if peek != b"PROXY":
+            return address
+        data = b""
+        while not data.endswith(b"\\r\\n") and len(data) < 108:
+            chunk = sock.recv(1)
+            if not chunk:
+                return address
+            data += chunk
+        f = data.split()
+        # PROXY TCP4/TCP6 <src> <dst> <sport> <dport>
+        if len(f) >= 6 and f[1] in (b"TCP4", b"TCP6"):
             try:
-                return handle(*args)
-            finally:
-                close(*args)
-
-    # #2883: bounded wait for the header to arrive over the tunnel -- 1.0s is
-    # comfortably past the ~0.3s delay measured live between portbridge's
-    # dial and its (separate) header write landing on conpot's side.
-    _PROXY_PEEK_TIMEOUT = float(_proxy_os.environ.get("CONPOT_PROXY_PEEK_TIMEOUT", "1.0"))
-
-    def _conpot_proxy_peer(sock, address):
+                return (f[2].decode("ascii"), int(f[4]))
+            except ValueError:
+                pass
+    except Exception:
+        pass
+    finally:
         try:
-            with _proxy_gevent.Timeout(_PROXY_PEEK_TIMEOUT, False):
-                peek = sock.recv(5, _proxy_socket.MSG_PEEK)
-                if peek != b"PROXY":
-                    return address
-                data = b""
-                while not data.endswith(b"\\r\\n") and len(data) < 108:
-                    chunk = sock.recv(1)
-                    if not chunk:
-                        return address
-                    data += chunk
-                f = data.split()
-                # PROXY TCP4/TCP6 <src> <dst> <sport> <dport>
-                if len(f) >= 6 and f[1] in (b"TCP4", b"TCP6"):
-                    try:
-                        return (f[2].decode("ascii"), int(f[4]))
-                    except ValueError:
-                        pass
+            sock.settimeout(original_timeout)
         except Exception:
             pass
-        return address
+    return address
 
-    # Patch do_handle rather than do_read (see module docstring, #2883):
-    # do_handle still runs in the Hub's accept-loop context, but all it does
-    # is decide how to spawn the greenlet that will run the protocol
-    # handler -- wrapping the function that gets spawned is what actually
-    # moves the peek into greenlet context, where blocking briefly is legal.
-    # Reimplements gevent.baseserver.BaseServer.do_handle's own body
-    # (confirmed against the pinned gevent 25.9.1 source) rather than
-    # delegating to it, because there is no seam in the original to inject a
-    # wrapped handle function without doing so. Safe against double-import:
-    # a second pass simply peeks again and finds no header the second time.
-    def _conpot_proxy_do_handle(self, *args):
-        spawn = self._spawn
-        orig_handle = self._handle
-        close = self.do_close
 
-        def _proxy_wrapped_handle(sock, address):
-            try:
-                address = _conpot_proxy_peer(sock, address)
-            except Exception:
-                pass
-            return orig_handle(sock, address)
-
+def _conpot_proxy_dispatch(handler_obj, conn, peer):
+    """Runs in the executor thread in place of handler_obj.handle: peeks the
+    PROXY header (blocking is fine here, this thread owns the connection),
+    then calls the real handler with the rewritten peer address."""
+    if _PROXY_ENABLED:
         try:
-            if spawn is None:
-                _proxy_handle_and_close_when_done(_proxy_wrapped_handle, close, args)
-            else:
-                spawn(_proxy_handle_and_close_when_done, _proxy_wrapped_handle, close, args)
-        except:  # noqa: E722 -- bare, exactly as gevent's own do_handle: a
-            # BaseException out of spawn() (GreenletExit at shutdown, or a
-            # gevent.Timeout, which is not an Exception) must still close the
-            # socket rather than leak it.
-            close(*args)
-            raise
+            peer = _conpot_proxy_peer(conn, peer)
+        except Exception:
+            pass
+    return handler_obj.handle(conn, peer)
+# --- end {marker} ---
+'''.format(marker=MARKER)
 
-    _ProxyStreamServer.do_handle = _conpot_proxy_do_handle
-# --- end honeypot-stack PROXY shim ---
-'''
+OLD_CALL = """    async def _run_handler(conn: socket.socket, peer) -> None:
+        # Blocking recv/send/timeouts belong in the worker thread.
+        conn.setblocking(True)
+        try:
+            await loop.run_in_executor(None, handler_obj.handle, conn, peer)"""
+
+NEW_CALL = """    async def _run_handler(conn: socket.socket, peer) -> None:
+        # Blocking recv/send/timeouts belong in the worker thread.
+        conn.setblocking(True)
+        try:
+            await loop.run_in_executor(
+                None, _conpot_proxy_dispatch, handler_obj, conn, peer
+            )"""
 
 def apply_patch(target: Path) -> str:
-    """Idempotently append the shim to target; returns a one-line status
-    message. Factored out (and now importable without side effects, unlike
-    before #2883) so tests/test_proxy_patch.py can exercise this module
-    without touching a real conpot install."""
+    """Idempotently patch target; returns a one-line status message.
+    Factored out (as json_log_rotation_patch.py does) so
+    tests/test_proxy_patch.py can exercise it against a fixture instead of
+    only against a live container's real file."""
     text = target.read_text()
     if MARKER in text:
         return f"proxy_patch: {target} already patched, skipping"
-    target.write_text(text + SNIPPET)
-    return f"proxy_patch: appended PROXY v1 shim to {target}"
+
+    if text.count(OLD_CALL) != 1:
+        raise SystemExit(
+            "proxy_patch: expected exactly one occurrence of the _run_handler executor call, refusing to patch blind"
+        )
+    text = text.replace(OLD_CALL, NEW_CALL, 1)
+
+    import_anchor = "from types import SimpleNamespace\n"
+    if text.count(import_anchor) != 1:
+        raise SystemExit("proxy_patch: import anchor not found, refusing to patch blind")
+    text = text.replace(import_anchor, import_anchor + HELPER, 1)
+
+    target.write_text(text)
+    return f"proxy_patch: appended asyncio PROXY v1 shim to {target}"
 
 
 if __name__ == "__main__":
-    print(apply_patch(INIT))
+    print(apply_patch(TARGET))

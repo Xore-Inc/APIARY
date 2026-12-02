@@ -7,8 +7,9 @@ attempted user authentication, and honours an `exec` on the resulting channel.
 A probe for it rekeys, then asks for the connection protocol directly.
 
 Cowrie cannot be exploited that way today, and that is not because Cowrie
-checks. In the pinned stack (cowrie v3.0.12 / twisted 26.4.0, both pinned in
-this repository's Dockerfile):
+checks. In the pinned stack (cowrie v3.1.10 / twisted 26.10.0, both pinned in
+this repository's Dockerfile -- re-verified for #4277, both versions bumped
+since this patch was written):
 
   * `CowrieSSHFactory.services` DOES contain
     `b"ssh-connection": CowrieSSHConnection` -- the connection service is in
@@ -71,21 +72,24 @@ opens a channel is inside its rights and is not refused.
 
 `cowrie.client.service_request`'s `authenticated` field is corrected here too,
 because the field cannot be left next to new auth-state work while meaning
-nothing. It was read off `self.service.name == b"ssh-connection"`, but
-`twisted.conch.ssh.service.SSHService.name` is `None` and
-`twisted.conch.ssh.connection.SSHConnection` does not override it in 26.4.0
--- only `SSHUserAuthServer` sets a name, to `b"ssh-userauth"`. So the field
-could only ever read False, authenticated or not, and the pre-auth/post-auth
-distinction the advisory's Signal A is defined on could not be made from the
-event at all. It is now read off the decoy's own fact: a service is installed
-and it is not the userauth service. `factory.getService` can only ever return
-one of the two keys in `factory.services`, so that is exact rather than a
-heuristic. `None` (nothing installed) still reads False, and a service named
-`ssh-connection` still reads True, so every existing assertion holds.
+nothing. It was read off `self.service.name == b"ssh-connection"`, which at
+the time this patch was first written (twisted 26.4.0) could only ever read
+False: `SSHService.name` was `None` and `SSHConnection` did not override it,
+so the pre-auth/post-auth distinction the advisory's Signal A is defined on
+could not be made from the event at all. #4277 re-check: twisted 26.10.0 (now
+pinned) sets `SSHConnection.name = b"ssh-connection"` directly on the base
+class, so the original expression would now actually work -- but the fact
+this patch computes is still the better one: `factory.getService` can only
+ever return one of the two keys in `factory.services`, so "a service is
+installed and it is not the userauth service" is exact rather than a
+heuristic riding on a twisted internal that already drifted once. `None`
+(nothing installed) still reads False, and a service named `ssh-connection`
+still reads True, so every existing assertion holds either way.
 
-(The same drift makes cowrie's own `setService` override inert -- its
-`if service.name == b"ssh-connection"` is never true, so the interactive
-timeout and the zlib compression setup never run. That is a separate
+(The same drift used to make cowrie's own `setService` override inert -- its
+`if service.name == b"ssh-connection"` was never true in 26.4.0, so the
+interactive timeout and the zlib compression setup never ran. Twisted
+26.10.0's fix above means that override is live again as of this bump; that is a separate
 upstream-version bug with a real effect on session behaviour, and is left
 alone here on purpose.)
 
@@ -106,10 +110,19 @@ from pathlib import Path
 TARGET = Path("/cowrie/cowrie-git/src/cowrie/ssh/transport.py")
 MARKER = "# APIARY #3307: auth-phase bypass"
 
-# Verbatim from cowrie v3.0.12 (ced855a), src/cowrie/ssh/transport.py.
-CLASS_ANCHOR = """class HoneyPotSSHTransport(transport.SSHServerTransport, TimeoutMixin):
+# v3.1.10, src/cowrie/ssh/transport.py. Re-anchored for #4277: upstream
+# split the hassh/KEXINIT bookkeeping this file already patches into a new
+# mixin, cowrie.ssh.kex.KexMessageTransport(transport.SSHServerTransport),
+# and HoneyPotSSHTransport now extends that mixin instead of
+# transport.SSHServerTransport directly -- only the class header changed;
+# dispatchMessage, ssh_KEXINIT and the insertion point before
+# timeoutConnection are all still byte-identical to the v3.0.12 text below,
+# confirmed against this checkout. `transport.SSHServerTransport` stays the
+# right target for the base-class calls further down (ssh_KEXINIT,
+# ssh_SERVICE_REQUEST): KexMessageTransport adds no override of either.
+CLASS_ANCHOR = """class HoneyPotSSHTransport(KexMessageTransport, TimeoutMixin):
 """
-CLASS_NEW = """class HoneyPotSSHTransport(transport.SSHServerTransport, TimeoutMixin):
+CLASS_NEW = """class HoneyPotSSHTransport(KexMessageTransport, TimeoutMixin):
     # APIARY #3307: RFC 4253 section 6 MSG_CHANNEL_OPEN. Spelled as a class
     # constant rather than imported from twisted.conch.ssh.connection so the
     # patch adds no module-level import: the test execs this class against

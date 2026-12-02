@@ -2,7 +2,9 @@
 """Test cowrie/service_request_log_patch.py (#3307).
 
 The fixture is upstream's real ssh_KEXINIT, dispatchMessage and the start of
-timeoutConnection at the pinned commit (ced855a). The behavioural tests exec
+timeoutConnection, first pinned at v3.0.12 (ced855a) and re-verified at
+v3.1.10 (ce7cbcb4, #4277 -- the currently pinned commit; only the class
+header changed, see UPSTREAM_FIXTURE's own comment). The behavioural tests exec
 the *patched* methods in a stub transport, because what matters is what gets
 dispatched and what the decoy answers: nothing for the normal ssh-userauth
 request, one event for any other service, a rekey before authentication
@@ -23,9 +25,12 @@ _spec = importlib.util.spec_from_file_location("service_request_log_patch", PATC
 patch = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(patch)
 
-# Verbatim from cowrie v3.0.12 (ced855a), src/cowrie/ssh/transport.py, :242-268
-# for ssh_KEXINIT, :166-192 for dispatchMessage.
-UPSTREAM_FIXTURE = '''class HoneyPotSSHTransport(transport.SSHServerTransport, TimeoutMixin):
+# Verbatim from cowrie v3.1.10 (ce7cbcb4), src/cowrie/ssh/transport.py
+# (#4277 re-anchor: only the class header changed since v3.0.12 --
+# HoneyPotSSHTransport now extends the new KexMessageTransport mixin instead
+# of transport.SSHServerTransport directly; ssh_KEXINIT and dispatchMessage
+# below are byte-identical to the v3.0.12 text this fixture always had).
+UPSTREAM_FIXTURE = '''class HoneyPotSSHTransport(KexMessageTransport, TimeoutMixin):
     def ssh_KEXINIT(self, packet: bytes) -> Any:
         k = getNS(packet[16:], 10)
         strings, _ = k[:-1], k[-1]
@@ -111,6 +116,12 @@ class _Base:
 class transport:
     SSHServerTransport = _Base
     DISCONNECT_PROTOCOL_ERROR = 2
+
+# v3.1.10: HoneyPotSSHTransport's class header now names this mixin instead
+# of transport.SSHServerTransport directly (see UPSTREAM_FIXTURE's own
+# comment) -- the patched source references the name bare, so the harness
+# must provide it too.
+KexMessageTransport = _Base
 '''
 
 
