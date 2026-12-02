@@ -81,7 +81,9 @@ when the run is queued. Each link has its own label, expiry (1 to 30 days) and
 access code. The code is shown once and only its salted hash is kept. Codes are
 rate-limited per address and a link locks after five wrong codes. Each link has
 an access log and can be revoked. Up to 5 links can be added at queue time,
-and more on the report (20 live per run). Anonymous visitors get the redacted
+and more on the report (20 live per run). Queuing a run identical to one the same
+user already has (same sample, analyzers and options) reuses that run, and the
+links asked for are added to it, each with a new code. Anonymous visitors get the redacted
 report through a link and its code, nothing else. `public` stays refused because
 it would give unauthenticated access without a code.
 
