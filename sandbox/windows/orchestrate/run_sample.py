@@ -87,6 +87,15 @@ import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # winsbx.py sits next to this file, also when imported by path
+import winsbx  # noqa: E402
+
+# libguestfs's libvirt backend runs its appliance as qemu and cannot open the
+# golden image's backing chain from every directory on EL (#4227); the runner
+# is root, so the direct backend is used unless the environment says otherwise.
+os.environ.setdefault('LIBGUESTFS_BACKEND', 'direct')
+
 try:
     import winrm
 except ImportError:
@@ -113,8 +122,13 @@ GOLDEN_IMAGE    = Path(os.environ.get('GOLDEN_IMAGE',
 VM_DISK         = Path(os.environ.get('VM_DISK',
                         f'/var/dockge/sandbox/vms/{VM_DOMAIN}.qcow2'))
 OBS_SECS        = int(os.environ.get('OBSERVATION_SECS', '1800'))  # #297
-WATCHDOG_BUFFER_SECS = int(os.environ.get('WATCHDOG_BUFFER_SECS', '2700'))  # #490
+# #4227: job v2 no longer exports the full registry twice; boot, autoruns
+# (2 x 120 s cap), the Sysmon export and shutdown fit in 15 min.
+WATCHDOG_BUFFER_SECS = int(os.environ.get('WATCHDOG_BUFFER_SECS', '900'))  # #490
 LEGACY_WINRM_MODE = os.environ.get('WINDOWS_SANDBOX_LEGACY_WINRM', '') == '1'
+# #296's live memory dump is a full-RAM file per run; opt-in only.
+MEMORY_DUMP = os.environ.get('WINDOWS_SANDBOX_MEMORY_DUMP', '') == '1'
+WORK_DIR = Path(os.environ.get('WINDOWS_SANDBOX_WORK_DIR', '/var/lib/honeypot-windows-sandbox/runs'))
 # Touch this file during a run's observation window to cut it short without
 # failing the job -- see observe_with_early_stop(). Fixed path rather than
 # per-job: only one detonation runs at a time (single VM, single worker), so
@@ -150,7 +164,9 @@ LOGS_SHARE      = f'\\\\{VM_HOST}\\Logs'
 GATEWAY_COMPOSE  = Path(os.environ.get('SANDBOX_GATEWAY_COMPOSE',
                         '/var/dockge/stacks/honeypot-stack/docker-compose.sandbox.yml'))
 GATEWAY_SERVICES = ['zeek', 'suricata', 'tcpdump']
-GATEWAY_ENABLED  = os.environ.get('SANDBOX_GATEWAY_DISABLED', '') != '1'
+# #4227: off by default; the runner captures the bridge itself (winsbx.Capture)
+# and the network mode's gateway is netgw.py's.
+GATEWAY_ENABLED  = os.environ.get('SANDBOX_GATEWAY_ENABLED', '') == '1'
 
 
 def sha256_of(path: Path) -> str:
@@ -222,7 +238,11 @@ def verify_golden_checksum():
         return
     stat = GOLDEN_IMAGE.stat()
     current = f'{int(stat.st_mtime)}-{stat.st_size}'
-    stamp = sums.with_suffix(sums.suffix + '.verified')
+    # #4227: the golden image sits on a read-only mount; the stamp lives in the
+    # runner's state directory.
+    stamp_dir = Path(os.environ.get('WINDOWS_SANDBOX_STATE_DIR', '/var/lib/honeypot-windows-sandbox')) / 'golden-verified'
+    stamp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    stamp = stamp_dir / (GOLDEN_IMAGE.name + '.sha256.verified')
     if stamp.exists() and stamp.read_text().strip() == current:
         return
     log.info('Verifying golden image checksum (first use since last rebuild)...')
@@ -311,11 +331,15 @@ def revert_to_golden(start: bool = True):
 #     packer/scripts/11-detonation-orchestrator.ps1)
 #   - the 'Inbox' and 'Logs' SMB shares (04-tools.ps1 ~L413-414), which
 #     run_sample.py's own SAMPLE_SHARE/LOGS_SHARE constants above depend on
+# #4227: the network is the gateway's job now (netgw.py profile windows), so
+# FakeNet-NG and Regshot left the image; the tools the in-guest orchestrator
+# (11-detonation-orchestrator.ps1 job v2) runs are what the check requires. The
+# Inbox/Logs share check is unchanged (#956: never relax it).
 GOLDEN_TOOL_FILES = {
-    'Regshot': '/Tools/Regshot/Regshot-x64-Unicode.exe',
-    'FakeNet exe': '/Tools/FakeNet/fakenet.exe',
-    'FakeNet config': '/Tools/FakeNet/configs/honeypot_fakenet.ini',
+    'Sysmon': '/Tools/SysinternalsSuite/Sysmon64.exe',
     'Procmon': '/Tools/SysinternalsSuite/Procmon64.exe',
+    'autorunsc': '/Tools/SysinternalsSuite/autorunsc64.exe',
+    'orchestrator': '/Analysis/orchestrator.ps1',
 }
 REQUIRED_SMB_SHARES = ('Inbox', 'Logs')
 
@@ -541,7 +565,7 @@ def verify_golden_image_contents(disk_path: Path):
             '-- see #100/#2023. Refusing to detonate against an incomplete '
             'golden image; rebuild it before retrying.'
         )
-    log.info('Golden image content check passed (Regshot, FakeNet, Procmon, SMB shares present)')
+    log.info('Golden image content check passed (Sysmon, Procmon, autorunsc, orchestrator, Inbox/Logs shares present)')
 
 
 def ntfsfix_disk(disk_path: Path):
@@ -741,6 +765,9 @@ def diff_registry_against_baseline(out_dir: Path):
     """
     import difflib
     if registry_baseline_stale():
+        if os.environ.get('WINDOWS_SANDBOX_REGISTRY_BASELINE', '') != '1':
+            log.info('no registry baseline for this golden image; registry changes come from Sysmon (#4227)')
+            return
         regenerate_registry_baseline()
 
     lines_out = []
@@ -1332,7 +1359,7 @@ def observe_with_early_stop(requested_secs: int) -> float:
     return elapsed
 
 
-def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filename: str):
+def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filename: str, extra: dict = None):
     """virt-copy-in the sample plus a job.json describing it into VM_DISK,
     while the domain is stopped and nothing else has the disk open.
 
@@ -1344,7 +1371,9 @@ def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filenam
     packer/scripts/11-detonation-orchestrator.ps1), so every fresh CoW
     clone inherits them -- no mkdir step needed here.
     """
-    job = {'sha256': sha, 'sample_filename': sample_filename, 'observation_secs': obs_secs}
+    job = {'version': 2, 'kind': 'sample', 'sha256': sha, 'sample_filename': sample_filename,
+           'observation_secs': obs_secs}
+    job.update(extra or {})
     with tempfile.TemporaryDirectory() as tmp:
         job_path = Path(tmp) / 'job.json'
         job_path.write_text(json.dumps(job))
@@ -1390,7 +1419,7 @@ def wait_for_domain_shutoff(obs_secs: int, buffer_secs: int) -> bool:
         if 'shut off' in state:
             log.info('Domain self-shutdown -- run completed')
             return True
-        if not dumped and time.time() >= dump_at:
+        if MEMORY_DUMP and not dumped and time.time() >= dump_at:
             dumped = True
             capture_memory_dump(_CURRENT_OUT_DIR[0])
         time.sleep(poll_interval)
@@ -1422,13 +1451,10 @@ def collect_artifacts_offline(out_dir: Path):
             check=True, capture_output=True, text=True, timeout=300,
         )
         copied = Path(tmp) / 'Logs'
-        if copied.exists():
-            for item in copied.iterdir():
-                dest = out_dir / item.name
-                if item.is_dir():
-                    shutil.copytree(item, dest, dirs_exist_ok=True)
-                else:
-                    shutil.copyfile(item, dest)
+        if copied.is_dir() and not copied.is_symlink():
+            # #3980: the tree is the guest's; never follow a link out of it.
+            stats = winsbx.safe_copy_tree(copied, out_dir)
+            log.info(f'guest logs copied without following links: {stats}')
     log.info(f'Artifacts collected (offline) to {out_dir}')
 
 
@@ -1486,47 +1512,143 @@ def stop_gateway_services(out_dir: Path):
 _CURRENT_OUT_DIR = [None]
 
 
-def detonate_inguest(sample_path: Path, sha: str, out: Path):
-    """#490's default detonation path: stage offline, boot, watch libvirt
-    for self-shutdown, collect offline. The only WinRM use anywhere in
-    this path is indirect and rare: diff_registry_against_baseline() below
-    regenerates the #480 registry baseline against a throwaway maintenance
-    boot when the cache is stale, never against VM_DOMAIN itself and never
-    while a sample is actually running."""
+def select_image(image: str):
+    """#4227: point the module at one guest image's domain, golden and overlay."""
+    global VM_DOMAIN, GOLDEN_IMAGE, VM_DISK, REGISTRY_BASELINE_DIR
+    domain, golden = winsbx.IMAGES[image]
+    VM_DOMAIN = domain
+    GOLDEN_IMAGE = winsbx.GOLDEN_DIR / golden
+    VM_DISK = winsbx.VMS_DIR / f'{domain}.qcow2'
+    REGISTRY_BASELINE_DIR = GOLDEN_IMAGE.with_suffix(GOLDEN_IMAGE.suffix + '.registry-baseline')
+
+
+def reset_overlay():
+    """Destroy the domain and replace its overlay with a fresh, empty one."""
+    subprocess.run([VIRSH_PATH, '--connect', LIBVIRT_URI, 'destroy', VM_DOMAIN], capture_output=True, text=True)
+    if VM_DISK.exists():
+        VM_DISK.unlink()
+    if GOLDEN_IMAGE.exists():
+        subprocess.run(['qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2', '-b', str(GOLDEN_IMAGE), str(VM_DISK)],
+                       check=True, capture_output=True, text=True)
+
+
+def _write_json(path: Path, data) -> None:
+    path.write_text(json.dumps(data, indent=2) + '\n')
+
+
+def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = None, job: str = '',
+                     capture_name: str = '', probe: bool = False, allow_unproven: bool = False):
+    """#490's default path: stage offline, boot, watch libvirt for the
+    self-shutdown, collect offline. #4227 adds the run options, the network
+    mode (netgw.py profile windows), the host capture, screenshots and the
+    Sysmon-derived behaviour. No WinRM anywhere in this path."""
+    options = options or winsbx.normalize_options({})
+    if not GOLDEN_IMAGE.exists():
+        raise RuntimeError(f'guest image {options["guest_image"]}: golden image {GOLDEN_IMAGE} is not built')
     _CURRENT_OUT_DIR[0] = out
-    sample_filename = f'{sha[:16]}.exe'
+    obs = int(options['duration_seconds'])
+    kind = 'powershell' if probe else winsbx.detect_kind(sample_path)
+    run_name = 'probe.ps1' if probe else winsbx.run_name_for(options, sha, kind, capture_name)
+    argv = options.get('command_line_argv') or []
+    extra = {
+        'kind': 'probe' if probe else 'sample', 'run_name': run_name, 'start_location': options['start_location'],
+        'command_line_args': argv if kind == 'pe-exe' else [], 'elevate': options['elevate'],
+        'auto_confirm_uac': options['auto_confirm_uac'], 'interactivity': options['interactivity'],
+        'network_mode': options['network_mode'],
+    }
+    applied = {'run_name': run_name, 'detected_kind': kind, 'command_line_applied': bool(argv) and kind == 'pe-exe',
+               'guest_image': options['guest_image'], 'domain': VM_DOMAIN, 'network_mode': options['network_mode']}
+    mode = options['network_mode']
+    real = mode in winsbx.REAL_NET_MODES
+    if real and winsbx.netgw_killed():
+        raise RuntimeError('the sandbox kill switch is engaged; real-network runs are refused (netgw.py reset-kill)')
 
     revert_to_golden(start=False)
-    stage_job_offline(sample_path, sha, OBS_SECS, sample_filename)
-    start_gateway_services(out)
+    stage_job_offline(sample_path, sha, obs, 'probe.ps1' if probe else f'{sha[:16]}.bin', extra)
+    gateway = False
+    capture = shots = None
+    tap = ''
+    completed = False
     try:
+        if mode == 'isolated':
+            winsbx.ensure_isolated_gateway()
+        else:
+            winsbx.netgw_up(options, job or f'windows-{sha[:12]}', out, cap_seconds=min(900, obs + 300),
+                            allow_unproven=allow_unproven)
+            gateway = True
+        capture = winsbx.Capture(out, real)
+        shots = winsbx.Screenshots(VM_DOMAIN, out)
         virsh(['start', VM_DOMAIN])
-        log.info(f'Domain booted with job staged; observing for up to {OBS_SECS + WATCHDOG_BUFFER_SECS}s')
-
-        completed = wait_for_domain_shutoff(OBS_SECS, WATCHDOG_BUFFER_SECS)
+        tap = winsbx.guest_tap(VM_DOMAIN)
+        capture.snapshot('running')
+        shots.start()
+        log.info(f'{VM_DOMAIN} booted with job staged ({mode}); observing for up to {obs + WATCHDOG_BUFFER_SECS}s')
+        completed = wait_for_domain_shutoff(obs, WATCHDOG_BUFFER_SECS)
     finally:
-        # Stop before collecting artifacts: the pcap/zeek/suricata files
-        # written straight into `out` must be flushed and complete before
-        # post_process() (via generate_report.py) reads them.
-        stop_gateway_services(out)
+        subprocess.run([VIRSH_PATH, '--connect', LIBVIRT_URI, 'destroy', VM_DOMAIN], capture_output=True, text=True)
+        if shots:
+            shots.stop()
+        if capture:
+            capture.stop()
+        if gateway:
+            winsbx.netgw_down(out)
+
     meta = json.loads((out / 'metadata.json').read_text())
     meta['run_status'] = 'completed' if completed else 'watchdog_timeout'
     (out / 'metadata.json').write_text(json.dumps(meta, indent=2))
 
-    # ntfsfix before reading is never required (read-only ntfs-3g mounts
-    # don't care about the dirty bit -- confirmed live), so no fix-up call
-    # here, only before the next run's staging writes.
     collect_artifacts_offline(out)
-    try:
-        diff_registry_against_baseline(out)
-    except Exception:
-        log.error('Registry baseline diff failed; continuing without it', exc_info=True)
-    post_process(out, sample_path)
+    egress = capture.summary(tap, real) if capture else {}
+    _write_json(out / 'egress-summary.json', egress)
+    flows = winsbx.pcap_flows(capture.pcap) if capture else {}
+    events = winsbx.read_sysmon(out / 'sysmon-events.jsonl')
+    behaviour = winsbx.behaviour_from_sysmon(events, run_name)
+    screenshots = winsbx.export_screenshots(shots, ARTIFACT_DIR, job) if (shots and job and not probe) else {'count': 0, 'file': '', 'frames': []}
+    if capture and not probe and capture.pcap.exists() and 0 < capture.pcap.stat().st_size <= 256 * 1024 * 1024:
+        dest = ARTIFACT_DIR / f'{job}.host.pcap'
+        shutil.copyfile(capture.pcap, dest)
+        dest.chmod(0o640)
+    netgw_summary = None
+    verdict = out / 'netgw' / 'egress-verdict.json'
+    if verdict.exists():
+        try:
+            netgw_summary = {'mode': mode, 'tls_intercept': options['tls_intercept'], 'tor_exit_country': options['tor_exit_country'],
+                             'egress': json.loads(verdict.read_text()[:1_000_000])}
+            counters = out / 'netgw' / 'guard-counters.json'
+            if counters.exists():
+                netgw_summary['guard'] = json.loads(counters.read_text()[:1_000_000])
+        except ValueError:
+            pass
+    _write_json(out / 'extra.json', {
+        'job': job, 'guest_image': options['guest_image'], 'network': mode,
+        'run_options': {'requested': {k: v for k, v in options.items() if k != 'command_line_argv'}, 'applied': {'applied': applied}},
+        'process_tree': behaviour['process_tree'], 'files_written': behaviour['files_written'],
+        'registry_changes': behaviour['registry_changes'], 'sample_process_found': behaviour['sample_process_found'],
+        'network_summary': {
+            'packets': flows.get('packets', 0), 'bytes': flows.get('bytes', 0), 'protocols': flows.get('protocols', {}),
+            'connections': flows.get('connections', []), 'remote_ips': flows.get('remote_ips', []),
+            'dns_queries': list(dict.fromkeys(flows.get('dns_queries', []) + behaviour['sysmon_dns']))[:winsbx.MAX_LIST],
+            'events': behaviour['sysmon_connections'], 'off_bridge_packets': egress.get('off_bridge_packets', -1),
+            'by_interface': egress.get('by_interface', {}),
+        },
+        'netgw': netgw_summary, 'screenshots': screenshots,
+        'processes_before': winsbx.csv_lines(out / 'processes_before.csv'),
+        'processes_after': winsbx.csv_lines(out / 'processes_after.csv'),
+        'sockets_before': winsbx.csv_lines(out / 'sockets_before.txt'),
+        'sockets_after': winsbx.csv_lines(out / 'sockets_after.txt'),
+        'orchestrator_log': '\n'.join(winsbx.csv_lines(out / 'orchestrator.log', 400)),
+    })
+    if not probe:
+        try:
+            diff_registry_against_baseline(out)
+        except Exception:
+            log.error('Registry baseline diff failed; continuing without it', exc_info=True)
+        post_process(out, sample_path)
 
     if not completed:
         raise RuntimeError(
             f'Watchdog timeout: domain did not self-shutdown within '
-            f'{OBS_SECS + WATCHDOG_BUFFER_SECS}s. Partial artifacts (if any) '
+            f'{obs + WATCHDOG_BUFFER_SECS}s. Partial artifacts (if any) '
             f'were still collected from {out}.'
         )
 
@@ -1618,50 +1740,72 @@ def detonate_legacy_winrm(sample_path: Path, sha: str, out: Path):
         post_process(out, sample_path)
 
 
-def detonate(sample_path: Path, results_dir: Path = None):
+def detonate(sample_path: Path, results_dir: Path = None, options: dict = None, capture_name: str = '',
+             probe: bool = False, allow_unproven: bool = False) -> Path:
+    global ARTIFACT_DIR
     if not sample_path.exists() or sample_path.name == '.gitkeep':
-        return
-    sha   = sha256_of(sample_path)
-    out   = (results_dir or ARTIFACT_DIR) / sha
-
+        return None
+    options = options or winsbx.normalize_options({})
+    select_image(options['guest_image'])
+    sha = sha256_of(sample_path)
+    if results_dir is not None:
+        ARTIFACT_DIR = results_dir
+    ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc)
+    job = f'windows-{now.strftime("%Y%m%dT%H%M%S")}-{sha[:12]}' if not probe else f'windows-probe-{now.strftime("%Y%m%dT%H%M%S")}'
+    # #4227: per-run artifacts live outside the results directory the importer
+    # globs (*.json): only the result, its diagnostics and its exports go there.
+    out = WORK_DIR / job
     mode = 'legacy WinRM' if LEGACY_WINRM_MODE else 'in-guest (#490)'
-    log.info(f'=== Detonating: {sample_path} ({sha[:16]}...) [{mode}] ===')
+    log.info(f'=== Detonating: {sample_path} ({sha[:16]}...) [{mode}] image={options["guest_image"]} network={options["network_mode"]} job={job} ===')
 
-    # Write metadata
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True, mode=0o700)
     (out / 'metadata.json').write_text(json.dumps({
+        'job': job,
         'sha256':      sha,
-        'filename':    sample_path.name,
-        'detonated_at': datetime.now(timezone.utc).isoformat(),
-        'observation_secs': OBS_SECS,
+        'filename':    capture_name or sample_path.name,
+        'detonated_at': now.isoformat(),
+        'observation_secs': options['duration_seconds'],
+        'guest_image': options['guest_image'],
     }, indent=2))
+    print(f'RESULT_DIR={out}', flush=True)
 
     failed = None
     try:
         if LEGACY_WINRM_MODE:
             detonate_legacy_winrm(sample_path, sha, out)
         else:
-            detonate_inguest(sample_path, sha, out)
-
+            detonate_inguest(sample_path, sha, out, options, job, capture_name, probe, allow_unproven)
     except Exception as e:
-        # Recorded, then re-raised once the guest is safely back at the golden
-        # snapshot. Swallowing this would let the worker retire the spool entry
-        # as though a report had been produced.
+        # Recorded, then re-raised once the guest is back at the golden image.
         log.error('Detonation failed', exc_info=True)
         failed = e
+        try:
+            meta = json.loads((out / 'metadata.json').read_text())
+            if meta.get('run_status') not in ('completed', 'watchdog_timeout', 'legacy_winrm_failed'):
+                meta['run_status'] = 'failed'
+                meta['run_status_detail'] = str(e)[:500]
+                (out / 'metadata.json').write_text(json.dumps(meta, indent=2))
+                if not probe:
+                    post_process(out, sample_path)
+        except Exception:
+            log.error('could not record the failure', exc_info=True)
     finally:
-        # Always revert, including after a failed detonation: the guest has run
-        # untrusted code and must never survive into the next sample.
+        # The guest ran untrusted code: always throw the overlay away. The
+        # domain stays off (#4227: no idle boot between runs).
         log.info('Resetting VM to golden image (cleanup)...')
         try:
-            revert_to_golden()
+            if LEGACY_WINRM_MODE:
+                revert_to_golden(start=False)
+            else:
+                reset_overlay()
         except Exception as e:
             log.error(f'VM revert failed: {e}')
 
     if failed is not None:
         raise failed
-
     log.info(f'Run complete. Artifacts: {out}')
+    return out
 
 
 def main():
@@ -1670,10 +1814,35 @@ def main():
     parser.add_argument('--sample',      help='Single sample path')
     parser.add_argument('--filter-type', help='Only process files in this subfolder (PE, ELF...)')
     parser.add_argument('--results-dir',
-                        help='Where to write per-sample artifact directories '
+                        help='Where the flat result JSON and its exports go '
                              '(default: $WINDOWS_SANDBOX_RESULTS_DIR)')
+    parser.add_argument('--run-options', help='request marker (JSON body) or options JSON; empty = defaults (#4227)')
+    parser.add_argument('--capture-name', default='', help='original file name of the capture, if known')
+    parser.add_argument('--probe', help='benign PowerShell probe to run instead of a sample (verify-netgw.py Part B)')
+    parser.add_argument('--allow-unproven', action='store_true', help='probe only: start a gateway whose proof is not written yet')
     args = parser.parse_args()
     results_dir = Path(args.results_dir) if args.results_dir else ARTIFACT_DIR
+
+    raw = {}
+    if args.run_options:
+        text = Path(args.run_options).read_text()[:65536]
+        try:
+            body = json.loads(text) if text.strip() else {}
+        except ValueError:
+            body = None
+        if isinstance(body, dict) and 'options' not in body and 'version' not in body:
+            raw = body
+        else:
+            raw = winsbx.parse_marker(text)
+    default_s = int(os.environ.get('RUN_DURATION_WINDOWS_DEFAULT_SECONDS', '120'))
+    max_s = int(os.environ.get('RUN_DURATION_WINDOWS_MAX_SECONDS', '600'))
+    options = winsbx.normalize_options(raw, default_s, max_s)
+    if args.allow_unproven and not args.probe:
+        parser.error('--allow-unproven is for --probe runs only')
+
+    if args.probe:
+        detonate(Path(args.probe), results_dir, options, probe=True, allow_unproven=args.allow_unproven)
+        return 0
 
     paths = []
     if args.file_list:
@@ -1682,8 +1851,7 @@ def main():
     elif args.sample:
         paths = [Path(args.sample)]
     else:
-        paths = [p for p in Path('samples').rglob('*')
-                 if p.is_file() and p.name != '.gitkeep']
+        parser.error('--sample, --file-list or --probe is required')
 
     if args.filter_type:
         paths = [p for p in paths if args.filter_type.upper() in p.parts]
@@ -1691,11 +1859,10 @@ def main():
     failures = 0
     for p in paths:
         try:
-            detonate(p, results_dir)
+            detonate(p, results_dir, options, capture_name=args.capture_name)
         except Exception as e:
             log.error(f'Error: {p}: {e}', exc_info=True)
             failures += 1
-        time.sleep(5)
 
     # The spool worker keys off this exit code: a non-zero status keeps the
     # request on disk for inspection rather than retiring it as complete.

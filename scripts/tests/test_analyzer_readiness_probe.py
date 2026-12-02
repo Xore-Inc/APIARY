@@ -183,8 +183,21 @@ class CapeAndWindowsRouteTests(unittest.TestCase):
         result = self._cape_with_eval("expires_utc=soon\n", datetime(2026, 11, 30, tzinfo=timezone.utc))
         self.assertEqual(result, {"ready": True, "reason": ""})
 
-    def test_windows_sandbox_waits_for_its_own_domain(self):
-        self.assertEqual(probe.VMS["windows-sandbox"], "win11-sandbox")
+    def test_windows_sandbox_images_use_their_own_domains(self):
+        # #4227: the domains are booted per run, so they are only required to exist.
+        self.assertNotIn("windows-sandbox", probe.VMS)
+        self.assertEqual(probe.WINDOWS_IMAGES["win11"][0], "win11-sandbox")
+
+    def test_a_missing_golden_image_is_named_and_keeps_the_route_down(self):
+        with mock.patch.object(probe, "vm_state", return_value="shut off"), mock.patch.object(probe.os.path, "isfile", return_value=False):
+            images = probe.guest_images_report()["windows-sandbox"]
+        self.assertFalse(images["win10"]["ready"])
+        self.assertIn("win10-sandbox.qcow2 is not built", images["win10"]["reason"])
+
+    def test_a_built_image_with_a_defined_domain_is_ready(self):
+        with mock.patch.object(probe, "vm_state", return_value="shut off"), mock.patch.object(probe.os.path, "isfile", return_value=True), \
+                mock.patch.object(probe, "golden_eval", return_value=None):
+            self.assertEqual(probe.guest_image_probe("win11"), {"ready": True, "reason": ""})
 
 
 class NetworkModeReadiness(unittest.TestCase):

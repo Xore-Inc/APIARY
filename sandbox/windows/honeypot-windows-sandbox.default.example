@@ -20,20 +20,21 @@ WINDOWS_SANDBOX_RESULTS_DIR=/var/lib/honeypot-windows-sandbox/export
 # SHA-256; the worker resolves it here and refuses a request it cannot match.
 WINDOWS_SANDBOX_SAMPLES_DIR=/var/lib/honeypot-sandbox/inbox/samples
 
-# ── libvirt domain ───────────────────────────────────────────────────────
+# ── libvirt domains (#4227) ──────────────────────────────────────────────
 LIBVIRT_URI=qemu:///system
-VM_DOMAIN=win11-sandbox
-# Every detonation starts by resetting the domain to a fresh CoW clone of
-# this golden image, so the guest is disposable and successive runs are
-# comparable (Phase 2). Not a virsh snapshot -- see #358 for why.
-GOLDEN_IMAGE=/var/dockge/sandbox/golden-images/win11-analysis.qcow2
-VM_DISK=/var/dockge/sandbox/vms/win11-sandbox.qcow2
-
-# #510: Zeek/Suricata/tcpdump gateway sniffers, started/stopped per
-# detonation. Not derived from this script's own installed location
-# (/usr/local/libexec/...) -- only the repo checkout below actually has
-# docker-compose.sandbox.yml. Override if your checkout lives elsewhere.
-SANDBOX_GATEWAY_COMPOSE=/var/dockge/stacks/apiary/docker-compose.sandbox.yml
+# The run's guest_image option picks the domain and golden image
+# (orchestrate/winsbx.py IMAGES): win11 -> win11-sandbox + win11-sandbox.qcow2,
+# win10 -> win10-sandbox, server2025 -> server2025-sandbox. Every run boots a
+# fresh CoW overlay of the golden image under WINDOWS_VMS_DIR (not a virsh
+# snapshot -- see #358) and throws it away afterwards.
+WINDOWS_GOLDEN_DIR=/var/dockge/sandbox/golden-images
+WINDOWS_VMS_DIR=/var/dockge/sandbox/vms
+# Per-run work directories (guest logs, capture, netgw evidence); only the
+# result JSON and its exports go to WINDOWS_SANDBOX_RESULTS_DIR.
+WINDOWS_SANDBOX_WORK_DIR=/var/lib/honeypot-windows-sandbox/runs
+# Duration bounds the host enforces again (the backend has the same pair).
+RUN_DURATION_WINDOWS_DEFAULT_SECONDS=120
+RUN_DURATION_WINDOWS_MAX_SECONDS=600
 
 # ── Guest access (WinRM over the isolated sandbox bridge) ────────────────
 # 10.10.10.0/24 has no route to the WAN; the host firewall drops forwarding.
@@ -50,6 +51,9 @@ VM_PASS=changeme
 # Set to this host's WireGuard address (matching REVDECK_API_BASE's own
 # "reaching it remotely" pattern -- see docs/analysis/ghidra/revdeck/
 # README.md) to let the dashboard's own live-view page reach it.
+# #3980: needs the viewer token in /etc/apiary/vnc-bridge-token (root 0600,
+# written by install-worker.sh) and binds loopback only unless
+# VNC_BRIDGE_ALLOW_REMOTE=1. The installer does not start it.
 VNC_BRIDGE_BIND=127.0.0.1
 VNC_BRIDGE_PORT=6090
 
@@ -78,4 +82,6 @@ VNC_BRIDGE_PORT=6090
 # Raise toward 3600 if long-sleep/date-gated logic bombs are a bigger
 # concern than queue depth for your deployment; lower toward 900 if the
 # reverse.
+# #4227: the run's duration_seconds (run options) sets the window; this is
+# only the fallback for the legacy WinRM path.
 OBSERVATION_SECS=1800

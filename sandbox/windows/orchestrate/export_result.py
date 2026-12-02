@@ -203,6 +203,8 @@ def build_result(out_dir: Path) -> dict:
     stamp = detonated_at.replace('-', '').replace(':', '').split('.')[0].replace('T', 'T') if detonated_at else \
         datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')
     job = f'windows-{stamp}-{sha256[:12]}'
+    # #4227: the runner names the job before the run (netgw, exports use it).
+    job = meta.get('job') or job
 
     # #490: the in-guest orchestration path calls post_process() (and
     # therefore this) even on a watchdog force-kill -- deliberately, to
@@ -232,7 +234,7 @@ def build_result(out_dir: Path) -> dict:
     # was a two-way branch; it is a three-way one now, and any *other*
     # legacy failure that isn't the watchdog case must still map to
     # Incomplete rather than fall through to the 'completed' default.
-    legacy_winrm_failed = meta.get('run_status') == 'legacy_winrm_failed'
+    legacy_winrm_failed = meta.get('run_status') in ('legacy_winrm_failed', 'failed')
     run_status = 'failed' if (watchdog_timeout or legacy_winrm_failed) else 'completed'
     timeout_reason = (
         'watchdog timeout: guest did not self-shutdown within the deadline (#490)'
@@ -245,7 +247,7 @@ def build_result(out_dir: Path) -> dict:
     failure_reason = (meta.get('run_status_detail', '')[:MAX_FAILURE_REASON]
                       if legacy_winrm_failed else '')
 
-    return {
+    result = {
         'version': 2,
         'job': job,
         'sha256': sha256,
@@ -331,6 +333,49 @@ def build_result(out_dir: Path) -> dict:
         'techniques': techniques,
         'truncated': True,
     }
+    return merge_extra(result, out_dir)
+
+
+# #4227: what run_sample.py derived from the run (process tree from Sysmon,
+# files, registry, the host capture, screenshots, run options, netgw).
+EXTRA_KEYS = ('guest_image', 'network', 'run_options', 'process_tree', 'files_written', 'registry_changes',
+              'netgw', 'screenshots', 'sample_process_found')
+
+
+def merge_extra(result: dict, out_dir: Path) -> dict:
+    try:
+        extra = json.loads((out_dir / 'extra.json').read_text()[:16 * 1024 * 1024])
+    except (OSError, ValueError):
+        return result
+    if not isinstance(extra, dict):
+        return result
+    for key in EXTRA_KEYS:
+        if extra.get(key) is not None:
+            result[key] = extra[key]
+    net = extra.get('network_summary')
+    if isinstance(net, dict):
+        summary = result.setdefault('network_summary', {})
+        for key in ('packets', 'bytes', 'protocols', 'connections', 'remote_ips', 'off_bridge_packets', 'by_interface'):
+            if key in net:
+                summary[key] = net[key]
+        summary['dns_queries'] = list(dict.fromkeys(list(net.get('dns_queries') or []) + list(summary.get('dns_queries') or [])))[:500]
+        summary['events'] = list(net.get('events') or [])[:500]
+    if extra.get('registry_changes') and not result.get('changed_files'):
+        result['changed_files'] = list(extra['registry_changes'])[:200]
+    files = extra.get('files_written') or []
+    if files:
+        result['changed_files'] = [f"{f.get('op', '')} {f.get('path', '')}" for f in files][:200]
+    arts = result.setdefault('artifacts', {})
+    for key in ('processes_before', 'processes_after'):
+        if extra.get(key):
+            arts[key] = extra[key]
+    for key in ('sockets_before', 'sockets_after'):
+        if extra.get(key):
+            result[key] = extra[key]
+    if extra.get('orchestrator_log'):
+        result['runner_log'] = extra['orchestrator_log'][:32768]
+    # A run is "dynamic behaviour seen" only when the sample's process showed up.
+    return result
 
 
 def write_result(out_dir: Path, results_dir: Path) -> Path:

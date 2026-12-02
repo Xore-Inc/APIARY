@@ -1,0 +1,756 @@
+#!/usr/bin/env python3
+"""winsbx.py: the run-option, network-mode and evidence layer of the Windows
+sandbox runner (#4227, #4048, #4051, #3980, #4182).
+
+run_sample.py keeps the detonation sequence (#490: offline staging, boot,
+self-shutdown, offline collection). This module adds what a run needs on top:
+
+  * the request's run options, re-validated on the host (the backend already
+    normalized them; the host never trusts the spool);
+  * the guest image (win11 / win10 / server2025) -> libvirt domain + golden;
+  * the network mode through netgw.py (profile `windows`): isolated is the
+    long-running INetSim of honeypot-windows-gateway.service, every other mode
+    is a per-run gateway with the same fail-closed gate and host egress guard
+    as the Linux sandbox and CAPE;
+  * the host-side capture of the sandbox subnet on every interface and its
+    egress summary (an off-bridge packet is egress);
+  * screenshots taken by the host (`virsh screenshot`), a contact sheet PNG and
+    a zip of the frames;
+  * the process tree, files and registry changes from the guest's Sysmon log
+    (exported by the in-guest orchestrator as JSON lines);
+  * a copy of the guest's Logs directory that never follows a symlink and
+    never copies anything but regular files (#3980).
+
+Stdlib only. Everything read from the guest is untrusted: sizes are capped,
+only JSON is parsed, names are sanitised.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import stat
+import struct
+import subprocess
+import threading
+import time
+import zipfile
+import zlib
+from datetime import datetime, timezone
+from pathlib import Path
+
+LIBEXEC = Path(os.environ.get('SANDBOX_LIBEXEC', '/usr/local/libexec/honeypot-sandbox'))
+NETGW_PY = Path(os.environ.get('NETGW_PY', str(LIBEXEC / 'netgw.py')))
+EGRESS_SUMMARY = Path(os.environ.get('EGRESS_SUMMARY', str(LIBEXEC / 'egress-summary.py')))
+GOLDEN_DIR = Path(os.environ.get('WINDOWS_GOLDEN_DIR', '/var/dockge/sandbox/golden-images'))
+VMS_DIR = Path(os.environ.get('WINDOWS_VMS_DIR', '/var/dockge/sandbox/vms'))
+GATEWAY_SERVICE = 'honeypot-windows-gateway.service'
+BRIDGE = 'virbr-sandbox'
+SUBNET = '10.10.10.0/24'
+NETGW_PROFILE = 'windows'
+
+# guest_image -> (libvirt domain, golden image file). One MAC, one guest at a time.
+IMAGES = {
+    'win11': ('win11-sandbox', 'win11-sandbox.qcow2'),
+    'win10': ('win10-sandbox', 'win10-sandbox.qcow2'),
+    'server2025': ('server2025-sandbox', 'server2025-sandbox.qcow2'),
+}
+DEFAULT_IMAGE = 'win11'
+
+START_LOCATIONS = ('downloads', 'desktop', 'user_home', 'appdata', 'temp', 'windows', 'root')
+NETWORK_MODES = ('isolated', 'fakenet', 'mitm', 'tor', 'guarded', 'proxy')
+REAL_NET_MODES = ('tor', 'guarded', 'proxy')
+TOR_COUNTRIES = ("any", "at", "ca", "ch", "cz", "de", "es", "fi", "fr", "gb", "ie", "is", "it", "nl", "no", "pl", "ro", "se", "us")
+MIN_SECONDS, HARD_MAX_SECONDS = 30, 900
+MAX_COMMAND_LINE = 512
+
+MAX_LOG_FILE = 64 * 1024 * 1024      # one guest log file
+MAX_LOG_TOTAL = 512 * 1024 * 1024    # the whole Logs directory
+MAX_LOG_FILES = 2000
+MAX_SYSMON_LINE = 64 * 1024
+MAX_LIST = 500
+
+# Extensions by detected type, for change_extension / hide_source.
+EXT_BY_KIND = {'pe-exe': '.exe', 'pe-dll': '.dll', 'msi': '.msi', 'powershell': '.ps1', 'javascript': '.js',
+               'vbscript': '.vbs', 'batch': '.bat', 'hta': '.hta', 'lnk': '.lnk', 'doc': '.doc', 'docx': '.docx',
+               'xls': '.xls', 'xlsx': '.xlsx', 'pdf': '.pdf', 'rtf': '.rtf', 'zip': '.zip'}
+
+
+class RunOptionError(ValueError):
+    pass
+
+
+def log(msg: str) -> None:
+    print(f'{datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")} winsbx {msg}', flush=True)
+
+
+# --- run options -----------------------------------------------------------------------------
+
+def split_command_line(line: str) -> list[str]:
+    """The backend's split (run_options.rs split_command_line): whitespace
+    separates, single or double quotes group, backslashes refused."""
+    if len(line) > MAX_COMMAND_LINE:
+        raise RunOptionError(f'command line is longer than {MAX_COMMAND_LINE} characters')
+    if any(ord(c) < 32 or ord(c) == 127 for c in line):
+        raise RunOptionError('command line may not contain control characters')
+    if '\\' in line:
+        raise RunOptionError('command line may not contain backslashes')
+    args, cur, in_arg, quote = [], [], False, None
+    for ch in line:
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                cur.append(ch)
+        elif ch in ('"', "'"):
+            quote, in_arg = ch, True
+        elif ch.isspace():
+            if in_arg:
+                args.append(''.join(cur))
+                cur, in_arg = [], False
+        else:
+            cur.append(ch)
+            in_arg = True
+    if quote:
+        raise RunOptionError('command line has an unclosed quote')
+    if in_arg:
+        args.append(''.join(cur))
+    return args
+
+
+def parse_marker(text: str) -> dict:
+    """The request marker body (backend marker_body): {} for an empty marker."""
+    text = (text or '').strip()
+    if not text:
+        return {}
+    try:
+        body = json.loads(text)
+    except ValueError as error:
+        raise RunOptionError(f'request marker is not JSON: {error}') from error
+    if not isinstance(body, dict):
+        raise RunOptionError('request marker is not a JSON object')
+    if body.get('version', 1) != 1:
+        raise RunOptionError(f'request marker version {body.get("version")} is not supported')
+    if body.get('route') not in (None, 'windows-sandbox'):
+        raise RunOptionError(f'request marker is for route {body.get("route")}, not windows-sandbox')
+    options = body.get('options') or {}
+    if not isinstance(options, dict):
+        raise RunOptionError('request marker options are not an object')
+    return options
+
+
+def normalize_options(raw: dict, default_seconds: int = 120, max_seconds: int = 600) -> dict:
+    """Host-side re-validation; returns the options the run applies."""
+    raw = dict(raw or {})
+    max_seconds = max(MIN_SECONDS, min(int(max_seconds), HARD_MAX_SECONDS))
+    duration = int(raw.get('duration_seconds') or default_seconds)
+    if not MIN_SECONDS <= duration <= max_seconds:
+        raise RunOptionError(f'duration_seconds must be between {MIN_SECONDS} and {max_seconds}')
+    location = str(raw.get('start_location') or 'downloads').strip()
+    if location == 'default':
+        location = 'downloads'
+    if location not in START_LOCATIONS:
+        raise RunOptionError(f'unknown start location {location}')
+    elevate = bool(raw.get('elevate'))
+    if location in ('windows', 'root') and not elevate:
+        raise RunOptionError(f'start location {location} needs elevate')
+    image = str(raw.get('guest_image') or DEFAULT_IMAGE).strip()
+    if image == 'default':
+        image = DEFAULT_IMAGE
+    if image not in IMAGES:
+        raise RunOptionError(f'unknown guest image {image}')
+    mode = str(raw.get('network_mode') or 'isolated').strip()
+    if mode not in NETWORK_MODES:
+        raise RunOptionError(f'unknown network mode {mode}')
+    tls = bool(raw.get('tls_intercept'))
+    if tls and mode != 'guarded':
+        raise RunOptionError('tls_intercept applies to the guarded mode only')
+    country = str(raw.get('tor_exit_country') or 'any').strip().lower()
+    if country not in TOR_COUNTRIES:
+        raise RunOptionError(f'unknown Tor exit country {country}')
+    if mode != 'tor' and country != 'any':
+        raise RunOptionError('tor_exit_country applies to the tor mode only')
+    interactivity = str(raw.get('interactivity') or 'automated').strip()
+    if interactivity == 'default':
+        interactivity = 'automated'
+    if interactivity not in ('automated', 'off'):
+        raise RunOptionError(f'unknown interactivity {interactivity}')
+    if str(raw.get('browser') or 'none') != 'none':
+        raise RunOptionError('browser runs are not supported on windows-sandbox')
+    for key in ('software_set', 'locale'):
+        if str(raw.get(key) or 'default') != 'default':
+            raise RunOptionError(f'{key} is not supported on windows-sandbox')
+    command_line = str(raw.get('command_line') or '').strip()
+    argv = split_command_line(command_line) if command_line else []
+    return {
+        'duration_seconds': duration, 'start_location': location, 'change_extension': bool(raw.get('change_extension')),
+        'hide_source': bool(raw.get('hide_source')), 'command_line': command_line, 'command_line_argv': argv,
+        'browser': 'none', 'auto_confirm_uac': bool(raw.get('auto_confirm_uac')), 'elevate': elevate,
+        'software_set': 'default', 'locale': 'default', 'interactivity': interactivity, 'network_mode': mode,
+        'tls_intercept': tls, 'tor_exit_country': country, 'guest_image': image,
+    }
+
+
+def detect_kind(sample: Path) -> str:
+    """A coarse type from the first bytes (the extension the guest needs to run it)."""
+    try:
+        with sample.open('rb') as handle:
+            head = handle.read(4096)
+    except OSError:
+        return ''
+    if head[:2] == b'MZ':
+        try:
+            pe = struct.unpack_from('<I', head, 0x3C)[0]
+            if head[pe:pe + 4] == b'PE\0\0':
+                characteristics = struct.unpack_from('<H', head, pe + 22)[0]
+                return 'pe-dll' if characteristics & 0x2000 else 'pe-exe'
+        except struct.error:
+            pass
+        return 'pe-exe'
+    if head[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
+        return 'msi' if b'M\x00S\x00I' in head or b'Installer' in head else 'doc'
+    if head[:4] == b'%PDF':
+        return 'pdf'
+    if head[:5] == b'{\\rtf':
+        return 'rtf'
+    if head[:4] == b'L\0\0\0':
+        return 'lnk'
+    if head[:2] == b'PK':
+        return 'docx' if b'word/' in head else 'xlsx' if b'xl/' in head else 'zip'
+    text = head.decode('latin-1').lower()
+    if '<hta:application' in text or ('<script' in text and '<html' in text):
+        return 'hta'
+    if re.search(r'(invoke-|new-object|\$env:|iex\b|-encodedcommand|write-host)', text):
+        return 'powershell'
+    if re.search(r'(wscript\.|createobject\(|\bdim\b)', text):
+        return 'vbscript'
+    if re.search(r'(activexobject|var\s+\w+\s*=|function\s*\()', text):
+        return 'javascript'
+    if re.search(r'(^@echo off|\bset\s+\w+=|\bgoto\b)', text, re.M):
+        return 'batch'
+    return ''
+
+
+def run_name_for(options: dict, sha: str, kind: str, capture_name: str = '') -> str:
+    """The name the sample runs under in the guest (guest-runner.sh's rules)."""
+    ext = EXT_BY_KIND.get(kind, '.exe' if kind.startswith('pe') or not kind else '')
+    capture = re.sub(r'[^A-Za-z0-9._-]', '', capture_name or '')[:96]
+    stem = capture.rsplit('.', 1)[0] if '.' in capture.strip('.') else capture
+    if options.get('hide_source'):
+        name = f'Setup{ext}'
+    elif options.get('change_extension') or not capture or '.' not in capture.strip('.'):
+        name = f'{stem or sha[:16]}{ext}'
+    else:
+        name = capture
+    name = name.lstrip('.') or f'{sha[:16]}{ext}'
+    return name[:128]
+
+
+# --- network mode ------------------------------------------------------------------------------
+
+def _run(argv: list[str], timeout: int = 120, check: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=check)
+
+
+def ensure_isolated_gateway() -> None:
+    """Isolated mode: the long-running INetSim + DHCP must be up (fail closed)."""
+    probe = _run(['docker', 'inspect', '-f', '{{.State.Running}}', 'sbx-windows-inetsim', 'sbx-windows-dhcp'])
+    if probe.returncode != 0 or probe.stdout.split() != ['true', 'true']:
+        _run(['systemctl', 'restart', GATEWAY_SERVICE], timeout=120)
+        probe = _run(['docker', 'inspect', '-f', '{{.State.Running}}', 'sbx-windows-inetsim', 'sbx-windows-dhcp'])
+        if probe.returncode != 0 or probe.stdout.split() != ['true', 'true']:
+            raise RuntimeError(f'{GATEWAY_SERVICE} is not running (INetSim/DHCP on {BRIDGE}); refusing to boot a guest')
+
+
+def ensure_dhcp() -> None:
+    probe = _run(['docker', 'inspect', '-f', '{{.State.Running}}', 'sbx-windows-dhcp'])
+    if probe.returncode != 0 or probe.stdout.strip() != 'true':
+        raise RuntimeError('sbx-windows-dhcp is not running; refusing to boot a guest')
+
+
+def netgw_up(options: dict, job: str, result_dir: Path, cap_seconds: int, allow_unproven: bool = False) -> None:
+    mode = options['network_mode']
+    argv = ['python3', '-I', str(NETGW_PY), 'up', NETGW_PROFILE, '--mode', mode, '--job', job,
+            '--result-dir', str(result_dir), '--cap-seconds', str(cap_seconds)]
+    if options.get('tls_intercept'):
+        argv.append('--tls-intercept')
+    if mode == 'tor':
+        argv += ['--tor-country', options.get('tor_exit_country', 'any')]
+    if allow_unproven:
+        argv.append('--allow-unproven')
+    done = _run(argv, timeout=400)
+    (result_dir / 'netgw-up.log').write_text(done.stdout + done.stderr)
+    if done.returncode != 0:
+        last = (done.stderr or done.stdout).strip().splitlines()[-1:] or ['netgw up failed']
+        raise RuntimeError(f'the {mode} gateway did not come up ({last[0][:300]}); refusing to boot a guest')
+    ensure_dhcp()
+
+
+def netgw_down(result_dir: Path) -> None:
+    done = _run(['python3', '-I', str(NETGW_PY), 'down', NETGW_PROFILE, '--result-dir', str(result_dir)], timeout=300)
+    (result_dir / 'netgw-down.log').write_text(done.stdout + done.stderr)
+
+
+def netgw_killed() -> bool:
+    flag = Path(os.environ.get('NETGW_STATE_DIR', '/var/lib/honeypot-sandbox/netgw')) / 'killed'
+    return flag.exists()
+
+
+# --- capture -------------------------------------------------------------------------------------
+
+class Capture:
+    """tcpdump -i any of the sandbox subnet (and the egress subnet in real modes)."""
+
+    def __init__(self, work: Path, real_net: bool):
+        self.work = work
+        self.pcap = work / 'host.pcap'
+        self.links: list[Path] = []
+        flt = f'net {SUBNET}' + (' or net 198.19.0.0/24' if real_net else '')
+        self.proc = subprocess.Popen(['tcpdump', '-i', 'any', '-U', '-n', '-s', '256', '-c', '500000', '-w', str(self.pcap), flt],
+                                     stdout=subprocess.DEVNULL, stderr=open(work / 'tcpdump.log', 'w'))
+        time.sleep(1)
+        self.snapshot('start')
+
+    def snapshot(self, tag: str) -> None:
+        path = self.work / f'interfaces-{tag}.txt'
+        path.write_text(_run(['ip', '-o', 'link', 'show']).stdout)
+        self.links.append(path)
+
+    def stop(self) -> None:
+        self.snapshot('end')
+        self.proc.terminate()
+        try:
+            self.proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+
+    def summary(self, tap: str, real_net: bool) -> dict:
+        allowed = [BRIDGE, tap, 'lo']
+        if real_net:
+            allowed.append('br-sbxegr')
+            for path in self.links:
+                allowed += re.findall(r'^\d+: (veth\w+)@[^:]*:.*master br-sbxegr', path.read_text(), re.M)
+        argv = ['python3', '-I', str(EGRESS_SUMMARY), str(self.pcap), '--allowed', ','.join(a for a in allowed if a),
+                '--cap', '500000', '--filter', f'net {SUBNET}']
+        for path in self.links:
+            argv += ['--links', str(path)]
+        done = _run(argv, timeout=300)
+        try:
+            return json.loads(done.stdout or '{}')
+        except ValueError:
+            return {'error': (done.stderr or 'egress-summary failed')[:300], 'off_bridge_packets': -1}
+
+
+def guest_tap(domain: str) -> str:
+    for line in _run(['virsh', 'domiflist', domain]).stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[2] == 'sandbox':
+            return parts[0]
+    return ''
+
+
+# Minimal pcap reading for the report's connection and DNS lists (headers only).
+def pcap_flows(path: Path, guest_ip: str = '10.10.10.2', limit: int = 500000) -> dict:
+    out = {'packets': 0, 'bytes': 0, 'protocols': {}, 'connections': {}, 'dns_queries': [], 'remote_ips': set()}
+    try:
+        handle = path.open('rb')
+    except OSError:
+        return {'packets': 0, 'bytes': 0, 'protocols': {}, 'connections': [], 'dns_queries': [], 'remote_ips': []}
+    seen_dns = set()
+    gip = bytes(int(x) for x in guest_ip.split('.'))
+    with handle:
+        header = handle.read(24)
+        if len(header) < 24:
+            return {'packets': 0, 'bytes': 0, 'protocols': {}, 'connections': [], 'dns_queries': [], 'remote_ips': []}
+        endian = '<' if header[:4] in (b'\xd4\xc3\xb2\xa1', b'\x4d\x3c\xb2\xa1') else '>'
+        linktype = struct.unpack(endian + 'I', header[20:24])[0]
+        count = 0
+        while count < limit:
+            rec = handle.read(16)
+            if len(rec) < 16:
+                break
+            _, _, incl, orig = struct.unpack(endian + 'IIII', rec)
+            data = handle.read(incl)
+            count += 1
+            if linktype == 276 and len(data) >= 20:      # SLL2
+                proto, offset = struct.unpack('>H', data[0:2])[0], 20
+            elif linktype == 113 and len(data) >= 16:    # SLL
+                proto, offset = struct.unpack('>H', data[14:16])[0], 16
+            elif linktype == 1 and len(data) >= 14:      # Ethernet
+                proto, offset = struct.unpack('>H', data[12:14])[0], 14
+            else:
+                continue
+            if proto != 0x0800 or len(data) < offset + 20:
+                continue
+            ip = data[offset:]
+            ihl = (ip[0] & 0x0F) * 4
+            l4, src, dst = ip[9], ip[12:16], ip[16:20]
+            if src != gip:
+                continue  # count what the guest sent, once per packet (the tap and the bridge see it twice; fine for flows)
+            out['packets'] += 1
+            out['bytes'] += orig
+            name = {6: 'tcp', 17: 'udp', 1: 'icmp'}.get(l4, str(l4))
+            out['protocols'][name] = out['protocols'].get(name, 0) + 1
+            dst_s = '.'.join(str(b) for b in dst)
+            out['remote_ips'].add(dst_s)
+            if l4 in (6, 17) and len(ip) >= ihl + 4:
+                dport = struct.unpack('>H', ip[ihl + 2:ihl + 4])[0]
+                key = f'{name} {dst_s}:{dport}'
+                out['connections'][key] = out['connections'].get(key, 0) + 1
+                if l4 == 17 and dport == 53 and len(ip) >= ihl + 8 + 12:
+                    qname = _dns_qname(ip[ihl + 8 + 12:])
+                    if qname and qname not in seen_dns and len(seen_dns) < MAX_LIST:
+                        seen_dns.add(qname)
+                        out['dns_queries'].append(qname)
+    conns = sorted(out['connections'].items(), key=lambda kv: -kv[1])[:MAX_LIST]
+    return {'packets': out['packets'], 'bytes': out['bytes'], 'protocols': out['protocols'],
+            'connections': [{'proto': k.split(' ')[0], 'dst': k.split(' ')[1], 'packets': v} for k, v in conns],
+            'dns_queries': out['dns_queries'], 'remote_ips': sorted(out['remote_ips'])[:MAX_LIST]}
+
+
+def _dns_qname(buf: bytes) -> str:
+    labels, i = [], 0
+    while i < len(buf) and len(labels) < 64:
+        n = buf[i]
+        if n == 0 or n & 0xC0:
+            break
+        part = buf[i + 1:i + 1 + n]
+        if len(part) < n:
+            return ''
+        labels.append(re.sub(r'[^A-Za-z0-9_-]', '?', part.decode('latin-1')))
+        i += 1 + n
+    return '.'.join(labels)[:253]
+
+
+# --- screenshots ------------------------------------------------------------------------------------
+
+def _read_ppm(data: bytes):
+    if not data.startswith(b'P6'):
+        return None
+    fields, pos = [], 2
+    while len(fields) < 3:
+        while pos < len(data) and data[pos:pos + 1].isspace():
+            pos += 1
+        if data[pos:pos + 1] == b'#':
+            pos = data.index(b'\n', pos) + 1
+            continue
+        start = pos
+        while pos < len(data) and not data[pos:pos + 1].isspace():
+            pos += 1
+        fields.append(int(data[start:pos]))
+    width, height, maxval = fields
+    pos += 1
+    if maxval != 255 or width * height * 3 > len(data) - pos or width * height > 64_000_000:
+        return None
+    return width, height, data[pos:pos + width * height * 3]
+
+
+def _read_png(data: bytes):
+    if not data.startswith(b'\x89PNG\r\n\x1a\n'):
+        return None
+    pos, idat, width = 8, [], 0
+    while pos + 8 <= len(data):
+        length, kind = struct.unpack('>I4s', data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + length]
+        if kind == b'IHDR':
+            width, height, depth, ctype, _, _, interlace = struct.unpack('>IIBBBBB', body)
+            if depth != 8 or ctype not in (2, 6) or interlace or width * height > 64_000_000:
+                return None
+            bpp = 3 if ctype == 2 else 4
+        elif kind == b'IDAT':
+            idat.append(body)
+        elif kind == b'IEND':
+            break
+        pos += 12 + length
+    if not width:
+        return None
+    raw = zlib.decompressobj().decompress(b''.join(idat), width * height * bpp + height + 1)
+    stride = width * bpp
+    rows, prev = [], bytearray(stride)
+    for y in range(height):
+        f = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b = prev[x]
+            c = prev[x - bpp] if x >= bpp else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + ((a + b) >> 1)) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(bytes(line))
+        prev = line
+    pixels = b''.join(rows)
+    if bpp == 4:
+        pixels = b''.join(pixels[i:i + 3] for i in range(0, len(pixels), 4))
+    return width, height, pixels
+
+
+def read_image(path: Path):
+    data = path.read_bytes()[:256 * 1024 * 1024]
+    return _read_ppm(data) or _read_png(data)
+
+
+def _scale(img, width: int):
+    w, h, px = img
+    height = max(1, h * width // w)
+    out = bytearray(width * height * 3)
+    for y in range(height):
+        sy = y * h // height
+        row = px[sy * w * 3:(sy + 1) * w * 3]
+        for x in range(width):
+            sx = x * w // width * 3
+            out[(y * width + x) * 3:(y * width + x) * 3 + 3] = row[sx:sx + 3]
+    return width, height, bytes(out)
+
+
+def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
+    raw = b''.join(b'\x00' + rgb[y * width * 3:(y + 1) * width * 3] for y in range(height))
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body) & 0xFFFFFFFF)
+    path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+                     + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
+
+
+def contact_sheet(frames: list[Path], out: Path, columns: int = 4, tile: int = 480) -> int:
+    tiles = []
+    for frame in frames:
+        try:
+            img = read_image(frame)
+        except (OSError, ValueError, zlib.error, struct.error):
+            img = None
+        if img:
+            tiles.append(_scale(img, tile))
+    if not tiles:
+        return 0
+    rows = (len(tiles) + columns - 1) // columns
+    th = max(t[1] for t in tiles)
+    gap = 4
+    width = columns * tile + (columns + 1) * gap
+    height = rows * th + (rows + 1) * gap
+    canvas = bytearray(b'\x20' * (width * height * 3))
+    for i, (w, h, px) in enumerate(tiles):
+        ox = gap + (i % columns) * (tile + gap)
+        oy = gap + (i // columns) * (th + gap)
+        for y in range(h):
+            start = ((oy + y) * width + ox) * 3
+            canvas[start:start + w * 3] = px[y * w * 3:(y + 1) * w * 3]
+    write_png(out, width, height, bytes(canvas))
+    return len(tiles)
+
+
+class Screenshots:
+    """`virsh screenshot` every `interval` seconds while the domain runs."""
+
+    def __init__(self, domain: str, work: Path, interval: int = 10, max_frames: int = 48):
+        self.domain, self.dir, self.interval, self.max = domain, work / 'screenshots', interval, max_frames
+        self.dir.mkdir(exist_ok=True)
+        self.frames: list[tuple[Path, str]] = []
+        self.stop_event = threading.Event()
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def _loop(self):
+        while not self.stop_event.is_set() and len(self.frames) < self.max:
+            self.take()
+            self.stop_event.wait(self.interval)
+
+    def take(self):
+        at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        path = self.dir / f'frame-{len(self.frames):03d}'
+        done = _run(['virsh', 'screenshot', self.domain, '--file', str(path)], timeout=30)
+        if done.returncode == 0 and path.exists() and path.stat().st_size > 0:
+            self.frames.append((path, at))
+
+    def stop(self):
+        self.stop_event.set()
+        self.thread.join(timeout=40)
+
+    def keep_frames(self, limit: int = 16) -> list[tuple[Path, str]]:
+        """At most `limit` frames, evenly spread, always the first and the last."""
+        if len(self.frames) <= limit:
+            return list(self.frames)
+        step = (len(self.frames) - 1) / (limit - 1)
+        return [self.frames[round(i * step)] for i in range(limit)]
+
+
+def export_screenshots(shots: Screenshots, results_dir: Path, job: str) -> dict:
+    kept = shots.keep_frames()
+    if not kept:
+        return {'count': 0, 'file': '', 'frames': []}
+    sheet = results_dir / f'{job}.screenshots.png'
+    count = contact_sheet([p for p, _ in kept], sheet)
+    with zipfile.ZipFile(results_dir / f'{job}.screenshots.zip', 'w', zipfile.ZIP_DEFLATED) as bundle:
+        for i, (path, _) in enumerate(kept):
+            img = None
+            try:
+                img = read_image(path)
+            except (OSError, ValueError, zlib.error, struct.error):
+                pass
+            if img:
+                tmp = path.with_suffix('.png')
+                write_png(tmp, *img)
+                bundle.write(tmp, f'frame-{i:02d}.png')
+    for path in (sheet, results_dir / f'{job}.screenshots.zip'):
+        if path.exists():
+            path.chmod(0o640)
+    return {'count': count, 'file': sheet.name if count else '', 'frames': [{'index': i, 'at': at} for i, (_, at) in enumerate(kept)]}
+
+
+# --- guest logs -------------------------------------------------------------------------------------
+
+def safe_copy_tree(src: Path, dest: Path) -> dict:
+    """Copy the guest's Logs directory without following anything (#3980).
+
+    The tree came out of an untrusted guest: a symlink (or an NTFS reparse
+    point libguestfs presents as one), a device node or a FIFO is skipped and
+    counted, never opened. Regular files are opened with O_NOFOLLOW and
+    re-checked with fstat, sizes are capped per file and in total, and names
+    are sanitised so nothing lands outside `dest`."""
+    stats = {'copied': 0, 'skipped_links': 0, 'skipped_special': 0, 'skipped_size': 0}
+    total = 0
+    dest.mkdir(parents=True, exist_ok=True)
+    for root, dirs, files in os.walk(src, followlinks=False):
+        root_path = Path(root)
+        rel = root_path.relative_to(src)
+        for d in list(dirs):
+            if os.path.islink(root_path / d):
+                stats['skipped_links'] += 1
+                dirs.remove(d)
+        for name in files:
+            path = root_path / name
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode):
+                stats['skipped_links'] += 1
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                stats['skipped_special'] += 1
+                continue
+            if st.st_size > MAX_LOG_FILE or total + st.st_size > MAX_LOG_TOTAL or stats['copied'] >= MAX_LOG_FILES:
+                stats['skipped_size'] += 1
+                continue
+            safe_rel = Path(*[re.sub(r'[^A-Za-z0-9._ -]', '_', p).lstrip('.') or '_' for p in rel.parts])
+            target_dir = dest / safe_rel
+            target_dir.mkdir(parents=True, exist_ok=True)
+            target = target_dir / (re.sub(r'[^A-Za-z0-9._ -]', '_', name).lstrip('.') or '_')
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    stats['skipped_special'] += 1
+                    continue
+                with os.fdopen(fd, 'rb') as reader, open(target, 'wb') as writer:
+                    fd = -1
+                    copied = shutil.copyfileobj(reader, writer, 1 << 20)
+                total += target.stat().st_size
+                stats['copied'] += 1
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+    return stats
+
+
+# --- sysmon -> process tree, files, registry -----------------------------------------------------
+
+def read_sysmon(path: Path, limit: int = 20000) -> list[dict]:
+    events = []
+    try:
+        with path.open('rb') as handle:
+            raw = handle.read(MAX_LOG_FILE)
+    except OSError:
+        return events
+    text = raw.decode('utf-8-sig', 'replace') if raw[:2] not in (b'\xff\xfe', b'\xfe\xff') else raw.decode('utf-16', 'replace')
+    for line in text.splitlines():
+        if len(events) >= limit:
+            break
+        line = line.strip()
+        if not line or len(line) > MAX_SYSMON_LINE:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and isinstance(event.get('data'), dict):
+            events.append(event)
+    return events
+
+
+ORCHESTRATION_IMAGES = ('\\analysis\\', 'autorunsc', 'wevtutil.exe', 'sysmon64.exe')
+
+
+def behaviour_from_sysmon(events: list[dict], run_name: str) -> dict:
+    procs, files, registry, dns, net = {}, [], [], [], []
+    for event in events:
+        eid, data, at = event.get('id'), event['data'], str(event.get('time', ''))
+        if eid == 1:
+            pid = _int(data.get('ProcessId'))
+            procs[pid] = {
+                'pid': pid, 'ppid': _int(data.get('ParentProcessId')), 'image': str(data.get('Image', ''))[:512],
+                'command_line': str(data.get('CommandLine', ''))[:2048], 'user': str(data.get('User', ''))[:128],
+                'integrity': str(data.get('IntegrityLevel', ''))[:32], 'started_at': at,
+                'parent_image': str(data.get('ParentImage', ''))[:512],
+            }
+        elif eid in (11, 23, 26) and len(files) < MAX_LIST:
+            files.append({'path': str(data.get('TargetFilename', ''))[:1024], 'process': str(data.get('Image', ''))[:512],
+                          'at': at, 'op': 'create' if eid == 11 else 'delete'})
+        elif eid in (12, 13, 14) and len(registry) < MAX_LIST:
+            detail = f" = {str(data.get('Details', ''))[:256]}" if eid == 13 else ''
+            registry.append(f"{data.get('EventType', '')} {str(data.get('TargetObject', ''))[:512]}{detail} ({str(data.get('Image', '')).rsplit(chr(92), 1)[-1]})")
+        elif eid == 22 and len(dns) < MAX_LIST:
+            dns.append(str(data.get('QueryName', ''))[:253])
+        elif eid == 3 and len(net) < MAX_LIST:
+            net.append(f"{str(data.get('Image', '')).rsplit(chr(92), 1)[-1]} {data.get('Protocol', '')} {data.get('DestinationIp', '')}:{data.get('DestinationPort', '')}")
+    # The tree that matters: the sample and everything below it, then the rest
+    # of what started during the window, without the orchestration itself.
+    lname = run_name.lower()
+    roots = [p for p in procs.values() if p['image'].lower().endswith('\\' + lname) or lname in p['command_line'].lower()]
+    keep, order = set(), []
+
+    def walk(pid):
+        if pid in keep:
+            return
+        keep.add(pid)
+        order.append(procs[pid])
+        for child in sorted((c for c in procs.values() if c['ppid'] == pid), key=lambda c: c['started_at']):
+            walk(child['pid'])
+    for root in sorted(roots, key=lambda p: p['started_at']):
+        walk(root['pid'])
+    rest = [p for p in sorted(procs.values(), key=lambda p: p['started_at'])
+            if p['pid'] not in keep and not any(m in (p['image'] + ' ' + p['command_line']).lower() for m in ORCHESTRATION_IMAGES)]
+    return {'process_tree': (order + rest)[:MAX_LIST], 'files_written': files, 'registry_changes': registry,
+            'sysmon_dns': list(dict.fromkeys(dns)), 'sysmon_connections': net, 'sample_process_found': bool(roots)}
+
+
+def _int(value) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return 0
+
+
+def csv_lines(path: Path, limit: int = 400) -> list[str]:
+    try:
+        raw = path.read_bytes()[:4 * 1024 * 1024]
+    except OSError:
+        return []
+    text = raw.decode('utf-16', 'replace') if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else raw.decode('utf-8-sig', 'replace')
+    return [ln.rstrip() for ln in text.splitlines() if ln.strip()][:limit]
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def shell_join(argv: list[str]) -> str:
+    return ' '.join(shlex.quote(a) for a in argv)

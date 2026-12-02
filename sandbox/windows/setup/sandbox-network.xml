@@ -1,83 +1,32 @@
 <!--
-  sandbox-network.xml — the isolated libvirt network the detonation guest
-  lives on. Defined by `kvm_manage.sh net-setup`.
+  sandbox-network.xml: the libvirt network the Windows detonation guests
+  (win11-sandbox, win10-sandbox, server2025-sandbox) live on. Defined by
+  `kvm_manage.sh net-setup` / install-worker.sh.
 
-  ┌─ WHY THERE IS NO <forward> ELEMENT ───────────────────────────────────┐
-  │ Its absence is the isolation. With no <forward>, libvirt creates the  │
-  │ bridge and runs dnsmasq on it, but installs no NAT and no forwarding  │
-  │ rule — the guest can reach the host bridge address and nothing else.  │
-  │ Adding <forward mode='nat'/> here would give live malware a route to  │
-  │ the internet from inside your network. Do not add it "temporarily".   │
-  └───────────────────────────────────────────────────────────────────────┘
+  No <forward>, no host DHCP, no host DNS (#4048, #4051). The bridge keeps the
+  host address 10.10.10.254 only so the host can capture on it; the host
+  accepts nothing from the guest (windows-isolation.nft drops every frame from
+  and to the bridge in the host stack, firewalld's DROP zone underneath).
 
-  Verify before the first detonation, and after any libvirt or host
-  firewall change:
+  Why no host DHCP (#4051): Docker turns br_netfilter on host-wide, so a
+  broadcast DHCP request crossing a libvirt bridge to a host socket reaches
+  firewalld's filter_INPUT without a conntrack entry and is dropped as
+  `ct state invalid` before any zone rule (seen on virbr-cape, #4049). The
+  guest's DHCP, resolver and router are containers on an internal macvlan over
+  this bridge instead (windows-gateway.compose.yml, honeypot-windows-gateway.service):
 
-    virsh net-dumpxml sandbox | grep -c forward   # must print 0
-    iptables -S FORWARD | grep virbr-sandbox      # must show the DROP pair
+    10.10.10.1    gateway: INetSim (isolated) or the netgw gateway of the run's
+                  network mode (netgw.py profile windows); DHCP options 3 and 6
+    10.10.10.2    the guest (MAC-pinned 00:1a:a0:3c:4d:5e, one guest at a time)
+    10.10.10.3    sbx-windows-dhcp (cape-dhcp.pl), one reservation
+    10.10.10.253  unused IPAM gateway docker requires; internal, never routed
+    10.10.10.254  host bridge address, capture only
 
-  And from inside the guest, which is the check that actually counts:
-
-    ping -n 1 1.1.1.1     # must fail
-    nslookup example.com  # must resolve to the INetSim address, not the truth
-
-  IMPLEMENTATION_PLAN.md §Phase 0 pairs this with belt-and-braces rules
-  that do not depend on libvirt getting it right:
-
-    iptables -I FORWARD -i virbr-sandbox -o <wan-if> -j DROP
-    iptables -I FORWARD -i <wan-if> -o virbr-sandbox -j DROP
+  Verify: sudo bridge-isolation.sh verify windows
 -->
-<network xmlns:dnsmasq='http://libvirt.org/schemas/network/dnsmasq/1.0'>
+<network>
   <name>sandbox</name>
-  <!-- #4048: firewalld's DROP zone instead of `libvirt`, and no host DNS
-       (the guest's resolver is INetSim, dhcp-option=6 below). The primary
-       barrier is the raw nft table windows-isolation.nft. -->
   <bridge name='virbr-sandbox' stp='on' delay='0' zone='drop'/>
   <dns enable='no'/>
-
-  <!-- Zeek and Suricata sniff this bridge from the host (Phase 4), so it
-       has to be a normal Linux bridge with a host-side address — not an
-       <forward mode='none'/> isolated port group. -->
-  <ip address='10.10.10.254' netmask='255.255.255.0'>
-    <dhcp>
-      <!-- A one-address pool. The guest's MAC is fixed in win11-kvm.xml and
-           pinned here, so VM_HOST=10.10.10.2 in the worker environment is
-           always right and the orchestrator never has to discover a lease.
-           A second guest on this network would fail to get an address,
-           which is the correct outcome: two samples detonating on one
-           bridge would contaminate each other's network evidence. -->
-      <range start='10.10.10.2' end='10.10.10.2'/>
-      <host mac='00:1a:a0:3c:4d:5e' name='win11-sandbox' ip='10.10.10.2'/>
-    </dhcp>
-  </ip>
-
-  <!-- DNS goes straight from the guest to INetSim. Every lookup is answered
-       with INetSim's own address, which is what keeps a sample talking: a
-       lookup that fails ends the conversation and the report says nothing.
-
-       ┌─ WHY NOT <dns><forwarder addr='10.10.10.1'/></dns> ────────────────┐
-       │ That was the earlier shape, and it cannot work here. It hands the  │
-       │ guest 10.10.10.254 as its resolver and asks libvirt's dnsmasq to   │
-       │ forward to INetSim. dnsmasq runs on the *host*, and INetSim is a   │
-       │ macvlan container — a host cannot talk to a macvlan child of its   │
-       │ own parent interface. docker-compose.sandbox.yml says so outright: │
-       │ "the host itself cannot talk to these containers." So every query  │
-       │ would SERVFAIL and every sample would go quiet.                    │
-       │                                                                    │
-       │ dhcp-option=6 replaces the resolver rather than chaining to it, so │
-       │ the guest queries 10.10.10.1 directly and the host is not in the   │
-       │ path at all. One less hop and one less thing to be running.        │
-       └────────────────────────────────────────────────────────────────────┘
-
-       There is still no upstream resolver anywhere, so no path by which a
-       real name could resolve even if the FORWARD rules were removed. If
-       INetSim is down the guest gets no answer — the correct failure, and a
-       visible one.
-
-       Verify from inside the guest, which is the check that counts:
-         nslookup example.com    # must answer 10.10.10.1, not the truth -->
-  <domain name='sandbox.local'/>
-  <dnsmasq:options>
-    <dnsmasq:option value='dhcp-option=6,10.10.10.1'/>
-  </dnsmasq:options>
+  <ip address='10.10.10.254' netmask='255.255.255.0'/>
 </network>

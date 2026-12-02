@@ -1,0 +1,106 @@
+# windows-gateway.compose.yml: the guest's neighbours on virbr-sandbox (#4048, #4051).
+# Same image and isolation pattern as sandbox/cape/cape-inetsim.compose.yml.
+#
+# NOT PART OF APIARY. Run by honeypot-windows-gateway.service:
+#   INETSIM_LOG_DIR=/var/lib/honeypot-windows-sandbox/inetsim/<UTC start> \
+#     docker compose -p honeypot-windows-gateway -f windows-gateway.compose.yml up -d
+#
+# Address plan on 10.10.10.0/24 (sandbox-network.xml):
+#   10.10.10.1    sbx-windows-inetsim: the guest's resolver and default router
+#                 (isolated mode). netgw.py stops it while a run's own gateway
+#                 (fakenet, mitm, tor, guarded) holds 10.10.10.1, and restarts
+#                 this service afterwards.
+#   10.10.10.2    the guest (MAC-pinned)
+#   10.10.10.3    sbx-windows-dhcp (cape-dhcp.pl): one reservation, router and
+#                 DNS = 10.10.10.1
+#   10.10.10.253  docker's required IPAM gateway; `internal: true`, never routed
+#   10.10.10.254  host bridge address (capture only; the host accepts nothing)
+#
+# Barriers, each independent of the others:
+#   1. the libvirt network has no <forward>, no DHCP, no DNS, and
+#      windows-isolation.nft drops every frame from and to the bridge in the
+#      host stack;
+#   2. this macvlan is `internal: true`: no default route, and macvlan cannot
+#      reach its parent's host stack at all;
+#   3. firewalld's DROP zone on the bridge.
+# Never add a second network to these services.
+
+name: honeypot-windows-gateway
+
+services:
+  inetsim:
+    image: honeypot-sandbox-inetsim:local
+    pull_policy: never
+    container_name: sbx-windows-inetsim
+    restart: "no"
+    init: true
+    networks:
+      windows-sandbox:
+        ipv4_address: 10.10.10.1
+    volumes:
+      - ./windows-inetsim.conf:/etc/inetsim/inetsim.conf:ro
+      - ${INETSIM_LOG_DIR:?set INETSIM_LOG_DIR to a fresh directory under /var/lib/honeypot-windows-sandbox/inetsim}:/var/log/inetsim
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  dhcp:
+    image: honeypot-sandbox-inetsim:local
+    pull_policy: never
+    container_name: sbx-windows-dhcp
+    restart: "no"
+    init: true
+    entrypoint: ["perl", "/opt/cape-dhcp.pl"]
+    networks:
+      windows-sandbox:
+        ipv4_address: 10.10.10.3
+    environment:
+      DHCP_MAC: "00:1a:a0:3c:4d:5e"
+      DHCP_IP: 10.10.10.2
+      DHCP_MASK: 255.255.255.0
+      DHCP_ROUTER: 10.10.10.1
+      DHCP_DNS: 10.10.10.1
+      DHCP_SERVER: 10.10.10.3
+      DHCP_LEASE: "86400"
+    volumes:
+      - ./cape-dhcp.pl:/opt/cape-dhcp.pl:ro
+    user: "0:0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    pids_limit: 16
+    mem_limit: 64m
+    cpus: 0.25
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  windows-sandbox:
+    driver: macvlan
+    internal: true
+    driver_opts:
+      parent: virbr-sandbox
+    ipam:
+      config:
+        - subnet: 10.10.10.0/24
+          gateway: 10.10.10.253

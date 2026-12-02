@@ -17,7 +17,7 @@
 #
 # Usage:
 #   sudo bridge-isolation.sh apply  <cape|windows|ghosts>
-#   sudo bridge-isolation.sh verify <cape|windows>     # PASS/FAIL per check, exit 1 on any FAIL
+#   sudo bridge-isolation.sh verify <cape|windows|ghosts> # PASS/FAIL per check, exit 1 on any FAIL
 #   sudo bridge-isolation.sh pin-sysctl <cape|windows>
 #   sudo bridge-isolation.sh counters <cape|windows>   # "<family> <chain> <packets>" per drop rule
 #   sudo bridge-isolation.sh reset-counters <cape|windows>
@@ -79,8 +79,10 @@ case $profile in
     table=honeypot_windows_sandbox
     rules=$(rules_file windows-isolation.nft windows/setup)
     allowed_listeners=''
-    stale_rules=()
-    rich_rules=(
+    # #4051: the guest's DHCP is a container on the bridge (windows-gateway.compose.yml);
+    # the host accepts nothing from virbr-sandbox, so no rich rule is needed.
+    rich_rules=()
+    stale_rules=(
       'rule family="ipv4" source address="0.0.0.0" port port="67" protocol="udp" accept'
       'rule family="ipv4" source address="10.10.10.0/24" destination address="10.10.10.254" port port="67" protocol="udp" accept'
       'rule family="ipv4" source address="10.10.10.0/24" destination address="255.255.255.255" port port="67" protocol="udp" accept'
@@ -185,10 +187,16 @@ verify() {
       ok=1
     fi
   done
+  for rule in "${stale_rules[@]}"; do
+    if firewall-cmd -q --zone="$SANDBOX_FIREWALLD_ZONE" --query-rich-rule="$rule" 2>/dev/null; then
+      echo "FAIL: zone $SANDBOX_FIREWALLD_ZONE no longer allows: $rule"
+      ok=1
+    fi
+  done
   check_libvirt_network "$network" || ok=1
   local xml
   xml=$(virsh net-dumpxml "$network" 2>/dev/null || true)
-  if [[ $profile == cape || $profile == ghosts ]]; then
+  if [[ $profile == cape || $profile == ghosts || $profile == windows ]]; then
     if grep -q "<dhcp" <<<"$xml"; then
       echo "FAIL: $network runs no DHCP on the host (the guest's DHCP is a container on the bridge)"
       ok=1

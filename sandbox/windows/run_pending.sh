@@ -44,6 +44,11 @@ flock -n 9 || exit 0
 
 mkdir -p "$request_dir" "$results_dir"
 chmod 0700 "$request_dir" "$results_dir"
+# The backend (uid 65534) writes the markers and the importer reads the
+# results: chmod above resets the ACL mask, so the grants are set again
+# (#4227; the CAPE worker had the same reset, #4062).
+setfacl -m u:65534:rwx,mask::rwx "$request_dir" 2>/dev/null || true
+setfacl -m u:65534:rx,mask::rx,d:u:65534:r,d:mask::r "$results_dir" 2>/dev/null || true
 
 shopt -s nullglob
 
@@ -96,7 +101,9 @@ for request in "$request_dir"/*.request; do
   claimed="$request.running"
   mv -f "$request" "$claimed"
 
-  echo "detonating $sha in ${VM_DOMAIN:-win11-sandbox}"
+  # #4227: the claimed marker carries the run options (backend marker_body);
+  # run_sample.py validates them again and picks the guest image from them.
+  echo "detonating $sha (options from $(basename "$claimed"))"
   # #320's shared lock: block here, not skip -- a queued sample should
   # detonate once CAPE's current job finishes, not bail out and leave the
   # request stuck the way this worker's own non-blocking lock_file does.
@@ -105,10 +112,10 @@ for request in "$request_dir"/*.request; do
     mkdir -p "$(dirname "$kvm_lock_file")"
     exec 8>"$kvm_lock_file"
     flock 8
-    python3 "$orchestrator" --sample "$sample" --results-dir "$results_dir" || detonation_ok=0
+    python3 "$orchestrator" --sample "$sample" --results-dir "$results_dir" --run-options "$claimed" || detonation_ok=0
     exec 8>&-
   else
-    python3 "$orchestrator" --sample "$sample" --results-dir "$results_dir" || detonation_ok=0
+    python3 "$orchestrator" --sample "$sample" --results-dir "$results_dir" --run-options "$claimed" || detonation_ok=0
   fi
   if [[ $detonation_ok -eq 1 ]]; then
     rm -f "$claimed"

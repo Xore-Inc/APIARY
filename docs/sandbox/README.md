@@ -373,19 +373,27 @@ offline build, guest password file, expiry and renewal, rollback). Current
 expiry: 2027-02-27 23:56 UTC (rebuild by 2027-02-13); the readiness probe
 warns 14 days ahead.
 
+The Windows sandbox's images (`win11-sandbox.qcow2`, `server2025-sandbox.qcow2`)
+are built offline the same way and carry the decoy-realism layer:
+[windows/golden-image-rebuild.md](windows/golden-image-rebuild.md) (media and
+licences, build, activation, expiry and rebuild dates) and
+[windows/decoy-realism.md](windows/decoy-realism.md) (what is faked, the
+anti-VM test).
+
 `virbr-cape` and `virbr-sandbox` get the same model as `virbr-hpsbx`, with
-the few host exceptions their designs need. Both keep a host address, because
-the host talks to the guest (CAPE's agent; the orchestrator's WinRM/SMB).
+the few host exceptions their designs need. Both keep a host address: CAPE's
+host talks to its agent; on `virbr-sandbox` the address is only for capture
+(the Windows runner has no live channel to the guest, #490).
 
 | | `virbr-cape` (10.40.50.0/24) | `virbr-sandbox` (10.10.10.0/24) |
 |---|---|---|
 | Host table | `cape/cape-isolation.nft` | `windows/setup/windows-isolation.nft` |
-| Guest -> host accepted | tcp `10.40.50.50 -> 10.40.50.1:2042` (CAPE result server), nothing else | DHCP |
-| Host -> guest accepted | tcp `:8000` (CAPE agent) and replies | tcp `:445`, `:5985`, `:5986` and replies |
+| Guest -> host accepted | tcp `10.40.50.50 -> 10.40.50.1:2042` (CAPE result server), nothing else | nothing |
+| Host -> guest accepted | tcp `:8000` (CAPE agent) and replies | nothing (sample in and logs out offline with libguestfs) |
 | Forward | dropped both ways | dropped both ways |
-| Resolver and router | INetSim `10.40.50.2` (`cape-inetsim.compose.yml`, internal macvlan) | INetSim/FakeNet `10.10.10.1` (`docker-compose.sandbox.yml`) |
-| DHCP | `sbx-cape-dhcp` `10.40.50.3` on the same macvlan (`cape-dhcp.pl`, one MAC-pinned reservation); no dnsmasq on the host | host dnsmasq, DHCP only (`<dns enable='no'/>`), one address (see below) |
-| firewalld | `drop` zone, one rich rule for 2042 | `drop` zone, rich rules for DHCP only |
+| Resolver and router | INetSim `10.40.50.2` (`cape-inetsim.compose.yml`, internal macvlan) | INetSim `10.10.10.1` (`windows/setup/windows-gateway.compose.yml`, internal macvlan) or the run's netgw gateway |
+| DHCP | `sbx-cape-dhcp` `10.40.50.3` on the same macvlan (`cape-dhcp.pl`, one MAC-pinned reservation); no dnsmasq on the host | `sbx-windows-dhcp` `10.10.10.3` on the same macvlan (`cape-dhcp.pl`, reservation `00:1a:a0:3c:4d:5e` -> `10.10.10.2`); no dnsmasq on the host (#4051) |
+| firewalld | `drop` zone, one rich rule for 2042 | `drop` zone, no rich rule (the gate fails if the old DHCP rules are still there) |
 | Runner gate | `capekvm.py` before every boot (via a two-command sudoers rule for `cape`), and `cape-worker.py` before every submission | `orchestrate/run_sample.py` before every boot |
 | Drop alert | forward drops (a guest tried to leave its segment through the host) | forward drops |
 
@@ -397,8 +405,8 @@ drops as `ct state invalid` before any zone rule (seen 2026-11-29; `notrack`
 does not help). CAPE therefore gets its DHCP from a container on its internal
 macvlan (`cape-dhcp.pl`, run from the INetSim image, which already has Perl),
 and the host offers that guest nothing but the result server. The Windows
-sandbox still uses host dnsmasq and needs the same change before its route
-goes live (#4051). Neither network has a NAT
+sandbox does the same since #4051 (`honeypot-windows-gateway.service`), and
+its host offers the guest nothing at all. Neither network has a NAT
 `<forward>`, and the gate checks that no masquerade or SNAT rule anywhere
 matches the bridge or its subnet. `bridge-isolation.sh verify <cape|windows>`
 renders the repo table in a throwaway network namespace and compares it with

@@ -1,0 +1,18 @@
+[Unit]
+Description=INetSim + DHCP for the Windows sandbox guest on virbr-sandbox (#4048, #4051)
+Documentation=file:/usr/local/libexec/honeypot-sandbox/windows/setup/windows-gateway.compose.yml
+Requires=docker.service
+After=docker.service libvirtd.service honeypot-sandbox-isolation.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/usr/local/libexec/honeypot-sandbox/windows/setup
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do [ -d /sys/class/net/virbr-sandbox ] && exit 0; sleep 1; done; echo "virbr-sandbox does not exist" >&2; exit 1'
+# A fresh log directory per start; earlier ones stay as evidence.
+ExecStart=/bin/sh -c 'd=/var/lib/honeypot-windows-sandbox/inetsim/$(date -u +%%Y%%m%%dT%%H%%M%%SZ); install -d -m 0700 "$d" && INETSIM_LOG_DIR="$d" exec /usr/bin/docker compose -p honeypot-windows-gateway -f windows-gateway.compose.yml up -d'
+ExecStartPost=/bin/sh -c 'sleep 3; [ "$(docker inspect -f {{.State.Running}} sbx-windows-inetsim)" = true ] && [ "$(docker inspect -f {{.State.Running}} sbx-windows-dhcp)" = true ]'
+ExecStop=/usr/bin/env INETSIM_LOG_DIR=/nonexistent /usr/bin/docker compose -p honeypot-windows-gateway -f windows-gateway.compose.yml down --timeout 5
+
+[Install]
+WantedBy=multi-user.target
