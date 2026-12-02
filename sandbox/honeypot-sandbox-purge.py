@@ -267,7 +267,8 @@ def write_receipt(run_id: str, receipt: dict) -> None:
     final = RECEIPTS / f"purge-{run_id}.receipt"
     tmp = RECEIPTS / f".purge-{run_id}.receipt.tmp"
     tmp.write_text(json.dumps(receipt, indent=1, sort_keys=True))
-    os.chmod(tmp, 0o640)
+    # Owner-only mode; the backend (uid 65534) reads it through a named ACL entry.
+    os.chmod(tmp, 0o600)
     subprocess.run(["setfacl", "-m", "u:65534:r", str(tmp)], check=False)
     os.replace(tmp, final)
 

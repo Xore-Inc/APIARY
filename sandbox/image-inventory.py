@@ -182,12 +182,12 @@ def build(route: str, image: str, disk: Path) -> dict:
 
 def write(inventory: dict, out: Path) -> Path:
     dest_dir = out / inventory["route"]
-    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o755)
+    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     dest = dest_dir / f"{inventory['image']}.json"
     fd, tmp = tempfile.mkstemp(dir=dest_dir, prefix=".inv-")
     with os.fdopen(fd, "w") as fh:
         json.dump(inventory, fh, indent=1, sort_keys=True)
-    os.chmod(tmp, 0o644)
+    os.chmod(tmp, 0o600)  # read by the readiness probe, which runs as root
     os.replace(tmp, dest)
     return dest
 

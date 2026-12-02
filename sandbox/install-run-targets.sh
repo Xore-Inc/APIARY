@@ -71,7 +71,7 @@ if command -v semanage >/dev/null 2>&1; then
 elif command -v chcon >/dev/null 2>&1; then
   chcon -R -t container_file_t /var/lib/apiary-uploads 2>/dev/null || true
 fi
-install -d -m 0755 -o root -g root /var/lib/apiary-image-inventory
+install -d -m 0700 -o root -g root /var/lib/apiary-image-inventory
 
 for pair in "${pairs[@]}"; do
   src=${pair%%:*}; dst=${pair#*:}
