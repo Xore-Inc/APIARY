@@ -45,6 +45,7 @@ HARD_MAX_BYTES = 256 * 1024 * 1024
 DEFAULT_RETENTION_DAYS = 30
 WORK_ROOT = Path(os.environ.get("SANDBOX_RECORDING_WORK", "/var/lib/honeypot-sandbox/recordings-work"))
 MAX_FPS = 4
+OUT_W, OUT_H = 1280, 720
 
 
 def clamp_bytes(value: int) -> int:
@@ -65,7 +66,13 @@ def ffmpeg_argv(out_dir: Path, name: str, fps: float, max_bytes: int, image: str
         image,
         "-hide_banner", "-loglevel", "error", "-y",
         "-f", "image2pipe", "-framerate", f"{fps:g}", "-i", "-",
-        "-vf", "scale=-2:'min(720,ih)':flags=bilinear,format=yuv420p",
+        # One fixed output size, letterboxed, and pinned colour properties: the
+        # guest's display changes size (firmware 640x480, then the desktop),
+        # and without setparams ffmpeg 9.1 failed to rebuild its scaler after
+        # that change and dropped every later frame (a 300-frame run kept 20).
+        "-vf", f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease:flags=bilinear,"
+               f"pad={OUT_W}:{OUT_H}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,"
+               "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709",
         "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
         "-b:v", "0", "-crf", "40", "-g", str(max(1, int(fps * 10))),
         "-fs", str(max_bytes), "-an", f"/out/{name}",
@@ -193,7 +200,10 @@ class Recorder:
             except OSError:
                 pass
             try:
-                self._proc.wait(timeout=180)
+                code = self._proc.wait(timeout=180)
+                if code != 0:
+                    tail = (self._work / "ffmpeg.log").read_text(errors="replace")[-300:] if (self._work / "ffmpeg.log").exists() else ""
+                    self.error = self.error or f"ffmpeg exited {code}: {tail}".strip()
             except subprocess.TimeoutExpired:
                 self._proc.kill()
                 self.error = self.error or "ffmpeg did not finish in time"

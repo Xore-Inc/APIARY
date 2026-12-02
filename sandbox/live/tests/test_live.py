@@ -333,7 +333,7 @@ class RecorderTests(unittest.TestCase):
     def test_ffmpeg_container_is_boxed(self):
         argv = recorder.ffmpeg_argv(Path("/w"), "screen.webm", 1, 1 << 20)
         joined = " ".join(argv)
-        for want in ("--network none", "--read-only", "--cap-drop ALL", "--user 65534:65534", "no-new-privileges", "-fs 1048576"):
+        for want in ("--network none", "--read-only", "--cap-drop ALL", "--user 65534:65534", "no-new-privileges", "-fs 1048576", "pad=1280:720", "setparams=range=tv"):
             self.assertIn(want, joined)
         self.assertIn("@sha256:", recorder.FFMPEG_IMAGE)
 
