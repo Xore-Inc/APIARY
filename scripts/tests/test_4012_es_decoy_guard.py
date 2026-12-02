@@ -145,6 +145,12 @@ class PythonGuardTest(unittest.TestCase):
     def test_an_unreachable_endpoint_is_left_to_the_tool(self):
         self.refuse("http://127.0.0.1:1")
 
+    def test_https_is_never_probed(self):
+        # The decoy is plain HTTP; an https URL (the shim) is not probed, so no
+        # certificate verification is bypassed to look at it.
+        with Server("decoy") as s:
+            self.refuse(s.url.replace("http://", "https://"))
+
 
 class ShellGuardTest(unittest.TestCase):
     def run_guard(self, mode):

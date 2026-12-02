@@ -279,21 +279,20 @@ def refuse_es_decoy(url):
     and agents just as well. The real cluster only answers behind the shim,
     https://elasticsearch:9243, and wants credentials. The probe sends none, so a
     secured cluster answers 401 and passes; only an open endpoint that
-    announces the decoy's banner is refused. Copy kept identical in every
+    announces the decoy's banner is refused. The decoy is plain HTTP, so an https
+    URL is never probed (no certificate checks to bypass). Copy kept identical in every
     script that takes an ES URL (scripts/tests/test_4012_es_decoy_guard.py).
     """
     import json as _json
-    import ssl as _ssl
     import urllib.parse as _up
     import urllib.request as _rq
 
-    ctx = _ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = _ssl.CERT_NONE
     parts = _up.urlsplit(url)
+    if parts.scheme != "http":
+        return  # the decoy is plain HTTP; the real cluster and its shim are https
     host = parts.netloc.rsplit("@", 1)[-1]  # urllib cannot carry userinfo; never log or send it
     try:
-        with _rq.urlopen(f"{parts.scheme}://{host}/", timeout=5, context=ctx) as resp:
+        with _rq.urlopen(f"http://{host}/", timeout=5) as resp:
             doc = _json.load(resp)
     except Exception:  # noqa: BLE001 -- unreachable, 401, not JSON: not the decoy
         return
