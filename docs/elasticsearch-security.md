@@ -55,7 +55,8 @@ Everything lives on the homeserver under `/etc/apiary/es-security` (root,
 `/etc/apiary/es-clients/<user>.curlrc` (root 0600) holds the credential of the
 host tools that call curl with `-K` (the operator-state export, the GPU queue,
 the freshness watch, the payload store sync, the LLM benchmark's suite
-builders (`apiary-llm-bench`, read-only), `apiary-admin`).
+builders (`apiary-llm-bench`, read-only), the doc-count watch's root helper
+(`apiary-doc-count-watch`: counts and ILM state only, #4321), `apiary-admin`).
 
 Swarm secrets (created on the homeserver, `docker secret create NAME -`):
 `es_node_key_v1`, `es_node_crt_v1`, `es_ca_crt_v1`, `es_monitor_password_v1`

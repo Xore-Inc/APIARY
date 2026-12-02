@@ -1,0 +1,51 @@
+name: Doc-count watch
+
+# Scheduled sentinel for #4321: on 2026-12-02 the live check's fixed Suricata
+# event disappeared, and only an investigation showed that ILM had removed it
+# on schedule (suricata-7d deletes at 4 days). Nothing recorded the per-index
+# document counts, so a planned retention delete and a real loss looked the
+# same. scripts/es-doc-count-watch.py keeps the counts of the raw telemetry
+# indices and opens (or appends to) one `doc-count-alarm` issue when an index
+# loses documents or disappears before its ILM delete phase was due.
+#
+# Runs on the deploy runner (honeypot-home): the collect step reads the watch's
+# own ES credential through the root helper
+# /opt/github-ci-runner-helpers/es-doc-count-watch.sh (install-deploy-runner.sh
+# --helpers-only), so neither the credential nor Elasticsearch reaches this job.
+
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: es-doc-count-watch
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: [self-hosted, linux, x64, honeypot-home]
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare telemetry document counts with the last run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          helper=/opt/github-ci-runner-helpers/es-doc-count-watch.sh
+          report="$RUNNER_TEMP/doc-count-report.json"
+          if ! sudo -n -l "$helper" >/dev/null 2>&1; then
+            echo "::error::$helper is not installed or not granted. Apply it with: sudo scripts/github-ci-runner/install-deploy-runner.sh --helpers-only (no runner restart)"
+            exit 1
+          fi
+          # Exit 2 = Elasticsearch unreadable; the report step turns the
+          # error JSON into a red run instead of a clean one.
+          json=$(sudo -n "$helper" || true)
+          printf '%s\n' "$json" > "$report"
+          python3 scripts/es-doc-count-watch.py report --input "$report"

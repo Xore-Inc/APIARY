@@ -80,6 +80,7 @@ WATCHES = {
     "compose-drift-watch.py": "compose-drift-alarm",
     "main-health-watch.py": "main-red-alarm",
     "container-memory-watch.py": "container-memory-alarm",
+    "es-doc-count-watch.py": "doc-count-alarm",
 }
 
 
@@ -134,6 +135,7 @@ def full_catalogue(overrides: dict[str, str | None] | None = None) -> dict[str, 
         "dependencies", "python", "go", "github-actions", "containers",
         "ci-queue-stall", "disk-usage-alarm", "backup-staleness-alarm",
         "compose-drift-alarm", "main-red-alarm", "container-memory-alarm",
+        "doc-count-alarm",
     ]
     catalogue = {n: f"{n} description" for n in names}
     for name, description in (overrides or {}).items():

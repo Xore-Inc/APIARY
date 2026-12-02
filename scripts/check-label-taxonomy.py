@@ -69,6 +69,7 @@ LEDGER: dict[str, dict[str, str]] = {
     "compose-drift-alarm": {"kind": "creates", "why": "scripts/compose-drift-watch.py"},
     "main-red-alarm": {"kind": "creates", "why": "scripts/main-health-watch.py"},
 "container-memory-alarm": {"kind": "creates", "why": "scripts/container-memory-watch.py"},
+    "doc-count-alarm": {"kind": "creates", "why": "scripts/es-doc-count-watch.py"},
 }
 
 DEPENDABOT = Path(".github") / "dependabot.yml"

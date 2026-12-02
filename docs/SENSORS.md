@@ -105,6 +105,13 @@ at 1) and dead-letter is `retention*2`. Only the ILM *policy names*
 (`suricata-7d`, `honeypot-30d`, `dead-letter-60d`) stay fixed; they are
 identifiers referenced by the index templates, not claims about duration.
 
+So a Suricata event (alert, packet, flow) older than 4 days is gone from the
+cluster, while the honeypot events of the same attack stay for 21 days. A live
+check or a link that pins a fixed Suricata document breaks after 4 days by
+design (#4321). The doc-count watch (docs/CI-CD.md) counts that as retention,
+not as a loss. The daily SLM snapshots (`honeypot-daily-*`, 14 days) still hold
+the deleted days.
+
 ## Runtime resource budgets
 
 Every service has a CPU, memory, and Docker `json-file` log budget. The
