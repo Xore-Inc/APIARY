@@ -5,7 +5,8 @@
 # The backend writes <job>.purge into the sandbox request spool, and only for a
 # job it has recorded. This watcher checks the marker again and deletes nothing
 # else: the job's export files (<job>.json, .diagnostics.zip, .host.pcap,
-# .guest.pcap) and its own results directory. Each path must resolve inside its
+# .guest.pcap, .sslkeys.log, the screen recording .screen.webm and .screen.meta)
+# and its own results directory. Each path must resolve inside its
 # root, and symlinks are refused. Every decision is logged to the journal.
 set -euo pipefail
 
@@ -37,7 +38,7 @@ for marker in "$pending"/*.purge; do
   fi
 
   removed=0
-  for suffix in .json .diagnostics.zip .host.pcap .guest.pcap .sslkeys.log; do
+  for suffix in .json .diagnostics.zip .host.pcap .guest.pcap .sslkeys.log .screen.webm .screen.meta; do
     file="$export_dir/$job$suffix"
     [[ -e $file || -L $file ]] || continue
     if [[ -L $file ]]; then

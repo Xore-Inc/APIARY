@@ -142,6 +142,11 @@ services:
       # into the shared dashboard-backend-v1-* index family. Workbench/sandbox
       # submissions are exactly the requests you'll want a line for.
       - DASHBOARD_LOG_FILE=${DASHBOARD_LOG_FILE:-/logs/dashboard-backend-mounted/app.jsonl}
+      # #4220: the HMAC key of the sandbox live view's per-run tokens; the
+      # sandbox host's /etc/apiary/live-view-key holds the same value
+      # (sandbox/live/install-live.sh). Empty: POST /workbench/runs/{id}/live
+      # answers 503; recordings still stream.
+      - LIVE_VIEW_KEY=${LIVE_VIEW_KEY:-}
       - TZ=Europe/Berlin
     volumes:
       # #3981: the APIARY CA that ELASTICSEARCH_CA_CERT names.

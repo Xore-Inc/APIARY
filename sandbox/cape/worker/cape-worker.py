@@ -152,6 +152,12 @@ ROUTE = os.environ.get("CAPE_ROUTE", "none")
 # own unit is read-only (ProtectSystem=strict).
 NETGW = os.environ.get("CAPE_NETGW", "/usr/local/libexec/honeypot-sandbox/netgw.py")
 NETGW_RUNS = Path(os.environ.get("CAPE_NETGW_RUNS", "/var/lib/honeypot-cape/netgw-runs"))
+# #4220: the live view and screen recording of one CAPE task run in a transient
+# root unit (live_session.py), outside this worker's read-only sandbox.
+LIVE_SESSION = os.environ.get("CAPE_LIVE_SESSION", "/usr/local/libexec/honeypot-sandbox/live/live_session.py")
+CAPE_DOMAIN = os.environ.get("CAPE_VM_DOMAIN", "win11-cape")
+RUN_ID_RE = re.compile(r"^run_[0-9a-f]{8,64}$")
+EXPIRY_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$")
 CAPE_ANALYSES = Path(os.environ.get("CAPE_ANALYSES_DIR", "/opt/CAPEv2/storage/analyses"))
 NETWORK_MODES = ("isolated", "fakenet", "mitm", "tor", "guarded", "proxy")
 TOR_COUNTRY_RE = re.compile(r"^(any|[a-z]{2})$")
@@ -226,8 +232,19 @@ class RunPlan:
         self.appdata_applied = requested.get("start_location") == "appdata" and not self.is_dll
         if self.appdata_applied:
             parts.append("appdata=1")
-        if requested.get("interactivity") == "off":
+        # #4220: "live" hands mouse and keyboard to the analyst in the live view,
+        # so CAPE's own human module stays off.
+        interactivity = str(requested.get("interactivity") or "automated")
+        if interactivity not in ("automated", "off", "live", "default"):
+            raise CapeError(f"unknown interactivity {interactivity!r}")
+        self.live_video = bool(requested.get("live_video", False))
+        if interactivity == "live" and not self.live_video:
+            raise CapeError("interactivity live needs live_video")
+        self.live_interactive = interactivity == "live"
+        if interactivity in ("off", "live"):
             parts.append("nohuman=1")
+        self.run_id = ""
+        self.recording_expires_at = ""
         self.options = ",".join(parts)
         # #4102 phase 3: the network mode is checked again here; a value this
         # worker does not know is refused, never defaulted to something open.
@@ -261,7 +278,12 @@ class RunPlan:
         options = value.get("options")
         if not isinstance(options, dict):
             return None
-        return cls(options, sample)
+        plan = cls(options, sample)
+        run_id = str(value.get("run_id") or "")
+        plan.run_id = run_id if RUN_ID_RE.match(run_id) else ""
+        expires = str(value.get("recording_expires_at") or "")
+        plan.recording_expires_at = expires if EXPIRY_RE.match(expires) else ""
+        return plan
 
     def describe(self) -> dict:
         return {
@@ -274,7 +296,9 @@ class RunPlan:
                 "pe_kind": "dll" if self.is_dll else "exe",
                 "arguments_applied": self.arguments_applied,
                 "appdata_applied": self.appdata_applied,
-                "human_module": self.requested.get("interactivity") != "off",
+                "human_module": self.requested.get("interactivity") not in ("off", "live"),
+                "live_video": self.live_video,
+                "analyst_control": self.live_interactive,
                 "network_mode": self.network_mode,
                 "tls_intercept": self.tls_intercept,
                 "tor_exit_country": self.tor_exit_country,
@@ -533,6 +557,53 @@ def netgw_call(args: list[str], job: str, timeout: int = 600) -> subprocess.Comp
         capture_output=True, text=True, timeout=timeout, check=False)
 
 
+def live_unit_name(job: str) -> str:
+    return "apiary-live-" + re.sub(r"[^A-Za-z0-9_-]", "-", job)[:80]
+
+
+def live_start(plan: "RunPlan", sha: str, job: str) -> str:
+    """Starts the task's live view + recording unit; returns its name, or "" when
+    it could not start (the analysis goes on without it)."""
+    unit = live_unit_name(job)
+    args = ["--route", "cape", "--domain", CAPE_DOMAIN, "--job", job, "--out", str(RESULTS_DIR / f"{sha}.screen.webm"),
+            "--max-seconds", str(int(plan.timeout) + 300), "--interactive", "1" if plan.live_interactive else "0"]
+    if plan.run_id:
+        args += ["--run-id", plan.run_id]
+    if plan.recording_expires_at:
+        args += ["--expires-at", plan.recording_expires_at]
+    script = 'mkdir -p "$NETGW_LOGDIR" && exec /usr/bin/python3 -I "$0" "$@" >"$NETGW_LOGDIR/$LIVE_JOB.live.log" 2>&1'
+    done = subprocess.run(
+        ["systemd-run", "--quiet", "--collect", f"--unit={unit}", "--property=TimeoutStopSec=240",
+         f"--setenv=NETGW_LOGDIR={NETGW_RUNS}", f"--setenv=LIVE_JOB={job}", "/bin/sh", "-c", script, LIVE_SESSION, *args],
+        capture_output=True, text=True, timeout=60, check=False)
+    if done.returncode != 0:
+        log(f"  [!] live view unit did not start: {(done.stderr or done.stdout).strip()[:200]}")
+        return ""
+    log(f"  [+] live view + recording unit {unit} started (run {plan.run_id or 'none'}, control {plan.live_interactive})")
+    return unit
+
+
+def live_stop(unit: str, sha: str) -> dict | None:
+    """Stops the unit (the recording is finished on SIGTERM) and returns the
+    recording's facts for the result, or None."""
+    subprocess.run(["systemctl", "stop", unit], capture_output=True, text=True, timeout=300, check=False)
+    meta = RESULTS_DIR / f"{sha}.screen.meta"
+    video = RESULTS_DIR / f"{sha}.screen.webm"
+    try:
+        facts = json.loads(meta.read_text()[:65536])
+    except (OSError, ValueError):
+        return None
+    if not isinstance(facts, dict) or not video.is_file():
+        return None
+    for path in (video, meta):
+        path.chmod(0o600)
+        grant_backend(path, f"u:{BACKEND_UID}:r,mask::r")
+    keep = ("bytes", "frames", "fps", "seconds", "max_bytes", "truncated", "stopped_by", "content_type", "expires_at", "started_at", "run_id")
+    out = {key: facts.get(key) for key in keep}
+    out["file"] = video.name
+    return out
+
+
 def netgw_log_tail(job: str, lines: int = 3) -> str:
     try:
         text = (NETGW_RUNS / f"{job}.log").read_text(errors="replace")
@@ -638,6 +709,8 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
     job = f"cape-{sha[:12]}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
     run_dir = NETGW_RUNS / job
     gateway_up = False
+    live_unit = ""
+    recording = None
     try:
         if net_mode == "isolated":
             fresh_inetsim()
@@ -648,9 +721,16 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         # Without a plan the call is the one it always was (no run options).
         task_id = client.submit(sample, plan) if plan is not None else client.submit(sample)
         log(f"  [+] {sha}: submitted as CAPE task {task_id} (route={ROUTE}, network={net_mode})")
+        if plan is not None and plan.live_video:
+            live_unit = live_start(plan, sha, job)
         state = client.wait(task_id)
+        if live_unit:
+            recording = live_stop(live_unit, sha)
+            live_unit = ""
         report = client.report(task_id)
     finally:
+        if live_unit:
+            recording = live_stop(live_unit, sha)
         if gateway_up:
             netgw_down(job, run_dir)
         if kvm_lock is not None:
@@ -696,6 +776,8 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         # #4102 phase 3: the network mode, its egress verdict, the guard counters
         # and (when TLS was intercepted) the decoded HTTP flows.
         result["netgw"] = collect_netgw(sha, plan, run_dir, task_id)
+        if recording:
+            result["recording"] = recording
     return result
 
 

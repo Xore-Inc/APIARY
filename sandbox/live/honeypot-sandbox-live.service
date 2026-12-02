@@ -1,0 +1,28 @@
+[Unit]
+Description=APIARY sandbox live view bridge (#4220): token-checked VNC relay on a unix socket
+Documentation=file:/usr/local/libexec/honeypot-sandbox/live/live_bridge.py
+After=libvirtd.service systemd-tmpfiles-setup.service
+Wants=libvirtd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/honeypot-sandbox/live/live_bridge.py
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/run/apiary-live /var/log/apiary-live
+# virsh talks to libvirtd over its unix socket; the guest displays are on
+# 127.0.0.1. Nothing else: no listener on any network, no route anywhere else.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+LockPersonality=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -56,6 +56,11 @@ virsh net-info honeypot-sandbox >/dev/null
 # #4102: the run options, bounded here as well as by the dashboard. The guest
 # window must end before the 240 s host deadline below, so 200 s is the ceiling.
 has_run_config=false
+# #4220: live video (stream + recording) and analyst control through the live view.
+live_video=false
+live_interactive=0
+run_id=
+recording_expires_at=
 run_net=isolated
 run_tls=false
 run_tor_country=any
@@ -93,6 +98,18 @@ if [[ -n $run_options_file ]]; then
   [[ $run_tls == true || $run_tls == false ]] || { echo "tls_intercept must be true or false" >&2; exit 1; }
   run_tor_country=$(jq -r '.options.tor_exit_country // "any"' "$run_options_file")
   [[ $run_tor_country =~ ^(any|[a-z]{2})$ ]] || { echo "tor_exit_country must be any or a two-letter code" >&2; exit 1; }
+  live_video=$(jq -r '.options.live_video // false' "$run_options_file")
+  [[ $live_video == true || $live_video == false ]] || { echo "live_video must be true or false" >&2; exit 1; }
+  interactivity=$(jq -r '.options.interactivity // "default"' "$run_options_file")
+  case $interactivity in
+    default|off) ;;
+    live) [[ $live_video == true ]] || { echo "interactivity live needs live_video" >&2; exit 1; }; live_interactive=1 ;;
+    *) echo "unknown interactivity $interactivity on the Linux sandbox" >&2; exit 1 ;;
+  esac
+  run_id=$(jq -r '.options.run_id // ""' "$run_options_file")
+  [[ -z $run_id || $run_id =~ ^run_[0-9a-f]{8,64}$ ]] || { echo "bad run id" >&2; exit 1; }
+  recording_expires_at=$(jq -r '.options.recording_expires_at // ""' "$run_options_file")
+  [[ -z $recording_expires_at || $recording_expires_at =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || { echo "bad recording expiry" >&2; exit 1; }
   # The guest sees the capture name only when the source is not hidden.
   guest_run_config=$(jq -c --arg hide "$hide_source" '{
       version: 1,
@@ -240,6 +257,22 @@ stop_inetsim() {
   fi
 }
 
+# #4220: the live view's state for this run and its screen recording.
+live_dir="$script_dir/live"
+recorder_pid=
+live_published=false
+stop_live() {
+  if $live_published; then
+    python3 -I "$live_dir/live_common.py" clear --route linux-sandbox --run-id "$run_id" >/dev/null 2>&1 || true
+    live_published=false
+  fi
+  if [[ -n $recorder_pid ]]; then
+    kill -TERM "$recorder_pid" >/dev/null 2>&1 || true
+    wait "$recorder_pid" 2>/dev/null || true
+    recorder_pid=
+  fi
+}
+
 gateway_up=false
 stop_gateway() {
   if $gateway_up; then
@@ -249,6 +282,7 @@ stop_gateway() {
 }
 
 cleanup() {
+  stop_live
   stop_capture
   stop_gateway
   stop_inetsim
@@ -354,13 +388,17 @@ if [[ $run_net != isolated ]]; then
   gateway_up=true
 fi
 
+# #4220: a display only when the run asked for live video: VNC on loopback
+# (the live bridge is the only client), a plain VGA head for the console.
+graphics_args=(--graphics none --video none)
+$live_video && graphics_args=(--graphics "vnc,listen=127.0.0.1" --video vga)
 printf 'starting-guest\n' >"$result/host-phase.txt"
 virt-install --name "$vm" --import --transient --noautoconsole \
   --memory "$memory_mb" --vcpus 2 --cpu host-model,disable=vmx --osinfo ubuntu24.04 \
   --boot "kernel=$kernel,initrd=$initrd,kernel_args=root=LABEL=cloudimg-rootfs ro console=tty1 console=ttyS0" \
   --disk "path=$overlay,format=qcow2,bus=sata,cache=none" \
   --network "network=honeypot-sandbox,model=virtio,mac=$mac,filterref.filter=honeypot-sandbox-strict" \
-  --graphics none --video none --sound none \
+  "${graphics_args[@]}" --sound none \
   --channel none --controller usb,model=none --memballoon none --rng none \
   --features vmport.state=off \
   --watchdog itco,action=poweroff --events on_reboot=destroy,on_crash=destroy \
@@ -378,6 +416,19 @@ iflist=$(virsh domiflist "$vm" 2>/dev/null || true)
 guest_tap=$(awk '$3 == "honeypot-sandbox" {print $1; exit}' <<<"$iflist")
 ip -o link show >"$result/interfaces-at-boot.txt" 2>/dev/null || true
 
+if $live_video && [[ -f $live_dir/recorder.py ]]; then
+  python3 -I "$live_dir/recorder.py" run --domain "$vm" --out "$result/screen.webm" \
+    --max-seconds $((duration + 120)) --job "$job" --run-id "$run_id" \
+    ${recording_expires_at:+--expires-at "$recording_expires_at"} >"$result/recording-run.json" 2>"$result/recording.log" &
+  recorder_pid=$!
+  if [[ -n $run_id ]]; then
+    python3 -I "$live_dir/live_common.py" publish --route linux-sandbox --run-id "$run_id" --job "$job" \
+      --domain "$vm" --interactive "$live_interactive" --ends-by $(( $(date +%s) + 260 )) && live_published=true
+  fi
+elif $live_video; then
+  echo "live video requested but the live view is not installed ($live_dir)" >"$result/recording.log"
+fi
+
 printf 'waiting-for-guest\n' >"$result/host-phase.txt"
 deadline=$((SECONDS + 240))
 while virsh domstate "$vm" >/dev/null 2>&1 && (( SECONDS < deadline )); do
@@ -392,6 +443,7 @@ if virsh domstate "$vm" >/dev/null 2>&1; then
   printf 'host-timeout\n' >"$result/host-phase.txt"
   virsh destroy "$vm" >/dev/null
 fi
+stop_live
 stop_capture
 stop_gateway
 stop_inetsim

@@ -109,6 +109,15 @@ while true; do
             install -m 0640 -o root -g xore "$keys" "$root/export/$job.sslkeys.log"
             setfacl -m u:65534:r "$root/export/$job.sslkeys.log" 2>/dev/null || true
           fi
+          # #4220: the run's screen recording (live video) and its sidecar, which
+          # carries the expiry the recordings purge timer acts on.
+          if [[ -f $result/screen.webm && ! -L $result/screen.webm ]] && (( $(stat -c %s "$result/screen.webm") <= 268435456 )); then
+            install -m 0640 -o root -g xore "$result/screen.webm" "$root/export/$job.screen.webm"
+            setfacl -m u:65534:r "$root/export/$job.screen.webm" 2>/dev/null || true
+            if [[ -f $result/screen.meta && ! -L $result/screen.meta ]]; then
+              install -m 0640 -o root -g xore "$result/screen.meta" "$root/export/$job.screen.meta"
+            fi
+          fi
           # #87: index the host-side capture into Arkime, tagged with the
           # sample's own hash so a result page and an Arkime session view
           # can be reached from each other. Not guest-network.pcap -- it's

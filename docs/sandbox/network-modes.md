@@ -116,6 +116,9 @@ repository or an image) and its public certificate is part of both golden images
 - Linux base: `sandbox/install-guest-ca.sh`, called by `prepare-linux-base.sh` on every build;
   `install-guest-ca.sh --rebase` does the same to the installed image (rollback copy kept in
   `/var/lib/honeypot-sandbox/rollback-base/`).
+- Windows sandbox images (win11-sandbox, server2025-sandbox): `win11-sandbox.pkr.hcl` adds the
+  certificate to the machine Root store during the offline build (proven by the `mitm` guest
+  probe: `Invoke-WebRequest https://www.example.com/` answers 200 through the interceptor).
 - Windows golden image: `win11-cape.pkr.hcl` step 3b for every build;
   `sandbox/cape/packer/install-ca-golden.py` does it on the existing image, on the domain's own
   hardware with no route, keeping the activation, then `install-host.sh --golden-only
@@ -163,6 +166,15 @@ gateway and tries everything a sample must never reach:
 - **Part B** (`--guest`), the same expectations from inside a real guest (Linux sandbox through
   `run-linux-sample.sh`, CAPE through its agent), so the exact runtime a capture gets is what is
   proven.
+
+Run the gate from a root login shell (`sudo -i` or `sudo bash -c`). On 2026-12-01 the first
+Windows fakenet/mitm/tor attempts were started from another context: every probe connection
+failed with `Permission denied`, `ip netns exec` could not bind the namespace's resolv.conf, and
+tcpdump and `virsh screenshot` wrote nothing, so all three failed closed. Rerun from a root
+shell on 2026-12-02 they pass (`windows fakenet` 770/0, `mitm` 771/0, `tor` 775/0, each with
+`--guest`, APIARY#4227). The Windows probe retries its resolver check: in fakenet every probe
+connection succeeds against the catch-all and Sysmon resolves each address, and one query sent
+into that burst of PTR lookups can time out although the resolver answers.
 
 A passing run with `--guest` writes the proof (`netgw.py proof write`), which is a hash of the
 rendered rules, the host guard, the INetSim/Tor/resolver configuration, the image IDs, the CA and
