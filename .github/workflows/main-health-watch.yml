@@ -1,12 +1,13 @@
 name: Main health watch
 
-# #3324: keep one main-red-alarm issue open while main's own Quality/Containers
+# #3324: keep one main-red-alarm issue open while main's own Quality, Containers,
+# base-image scan and CodeQL
 # runs are red, close it when they are green, and start CI on a main head that
 # never got any (merges made by github-actions start no push runs). See
 # scripts/main-health-watch.py for the lifecycle.
 on:
   workflow_run:
-    workflows: [Quality, Containers]
+    workflows: [Quality, Containers, Container base image security scan, CodeQL]
     types: [completed]
     branches: [main]
   # Hourly as well: an untested head produces no completed run to react to,
@@ -29,13 +30,23 @@ jobs:
       contents: read
       issues: write
       actions: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/main-health-watch.py
+          sparse-checkout: |
+            scripts/main-health-watch.py
+            scripts/main-green-gate.py
           sparse-checkout-cone-mode: false
       - name: Sweep main
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/main-health-watch.py
+      # #4308: keep every open PR's "Main is green" verdict in step with main
+      # (see main-green.yml). Runs even when the sweep above found red.
+      - name: Re-evaluate open PRs' main-green gate
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/main-green-gate.py rerun

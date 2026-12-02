@@ -1548,7 +1548,7 @@ jobs:
               #   pull_request_target, so the called workflow is always the
               #   default branch's own file.
               #
-              #   dangerous-triggers: main-health-watch.yml's `workflow_run`. It
+              #   dangerous-triggers: main-health-watch.yml's and main-green.yml's `workflow_run`. It
               #   runs the default branch's copy of the script and never reads
               #   the triggering event: every value it reports comes from a
               #   main-scoped `gh api`/`gh run list` read, and the only

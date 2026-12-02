@@ -34,7 +34,14 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 LABEL = "main-red-alarm"
-WORKFLOWS = ("quality.yml", "containers.yml")
+# Every workflow that runs on main. The base-image scan and CodeQL were not
+# watched until #4308: the scan sat red on main for three weeks (#3923) with
+# no alarm, and each PR's own scan (differential, see
+# scripts/check-base-image-gate.py) stayed green throughout.
+WORKFLOWS = ("quality.yml", "containers.yml", "image-security-scan.yml", "security.yml")
+# The subset that runs on every push to main, so "no run for this head" means
+# "never started" (the scan is path-filtered on push: no run is normal).
+UNTESTED_WORKFLOWS = ("quality.yml", "containers.yml")
 MARKER = "<!-- main-red-head: {sha} -->"
 MARKER_RE = re.compile(r"<!-- main-red-head: ([0-9a-f]{40}) -->")
 HISTORY = 30  # push runs to look back through for the last green one
@@ -59,11 +66,12 @@ def push_runs(repo: str, workflow: str, before: str | None = None) -> list[dict]
         "--status", "completed", "--limit", str(HISTORY * (4 if before else 2)),
         "--json", "databaseId,headSha,conclusion,url,createdAt,event",
     )
-    # push runs, plus the workflow_dispatch runs this watch starts for heads
-    # no push run ever tested (see untested_head).
+    # push runs, the workflow_dispatch runs this watch starts for heads no
+    # push run ever tested (see untested_head), and the scheduled runs (the
+    # weekly base-image scan is the only thing that notices upstream drift).
     runs = [
         r for r in runs
-        if r["event"] in ("push", "workflow_dispatch") and r["conclusion"] not in ("cancelled", "skipped")
+        if r["event"] in ("push", "workflow_dispatch", "schedule") and r["conclusion"] not in ("cancelled", "skipped")
     ]
     if before:  # replay: judge main as it stood at that moment
         runs = [r for r in runs if r["createdAt"] < before]
@@ -107,7 +115,7 @@ def untested_head(repo: str, before: str | None = None) -> dict | None:
     if now - committed < UNTESTED_AFTER:
         return None
     missing = [
-        wf for wf in WORKFLOWS
+        wf for wf in UNTESTED_WORKFLOWS
         if not gh_json("run", "list", "-R", repo, "--workflow", wf, "--commit", head["sha"], "--json", "databaseId")
     ]
     if not missing:
@@ -201,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     head = marker.group(1)
     subprocess.run(
-        ["gh", "label", "create", LABEL, "-R", repo, "-d", "main's own Quality/Containers gates are red (scripts/main-health-watch.py)", "--color", "B60205"],
+        ["gh", "label", "create", LABEL, "-R", repo, "-d", "main's own gates are red (scripts/main-health-watch.py)", "--color", "B60205"],
         capture_output=True, text=True,
     )
     if issue:
@@ -212,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"updated #{issue['number']}")
     else:
         gh("issue", "create", "-R", repo, "--label", LABEL, "--label", "ops", "--label", "bug",
-           "--title", "ci: main is red -- Quality/Containers failing on main (#3324 watch)", "--body", body)
+           "--title", "ci: main is red -- a main gate is failing (#3324 watch)", "--body", body)
         print("opened main-red-alarm issue")
     return 0
 
