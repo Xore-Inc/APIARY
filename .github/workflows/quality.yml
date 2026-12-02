@@ -1143,6 +1143,14 @@ jobs:
               # header declaring Length 1 or 2 used to spin the main thread
               # forever, which stopped every dionaea protocol, SMB included.
               python arcane/home/honeypot-dionaea/dionaea/tests/test_mssql_patch.py
+          - name: "ES decoy guard in operator scripts (#4012)"
+            home: true
+            run: |
+              # The multipot ES decoy (7.17.9, nexusai-logging-prod) must never be
+              # mistaken for the real cluster by a script: the copies of the guard
+              # stay identical, every script that takes an ES URL has one, and it
+              # refuses a decoy banner while passing a secured or non-decoy cluster.
+              python scripts/tests/test_4012_es_decoy_guard.py
           - name: "Dionaea libemu SIGFPE patch (#4013)"
             home: true
             run: |

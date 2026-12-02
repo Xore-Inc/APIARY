@@ -7,6 +7,39 @@ unauthenticated:** the multipot decoy (public 9200, homeserver 19200, banner
 7.17.9) and elasticpot (9201) are separate Swarm services on their own decoy
 overlays with no route to the real cluster.
 
+## The decoy on :9200 is not the real cluster (#4012)
+
+Anything that answers as **Elasticsearch 7.17.9, cluster `nexusai-logging-prod`**
+(node `es-logs-01`) is the multipot decoy. It is built to be taken for a
+production logging cluster, so it fools operators, scripts and agents exactly as
+it fools attackers, and it stays that way: its banner, responses and open access
+never change. Where it listens:
+
+| Where | Address |
+|---|---|
+| public (VPS portbridge, PROXY protocol) | `<vps>:9200` |
+| homeserver, WireGuard side | `10.8.0.2:19200` (container port 9200, Swarm stack `sensor-multipot`) |
+
+The **real cluster** has no host port and no unauthenticated endpoint. It is reached
+only through the shim, `https://elasticsearch:9243`, from a container on
+`apiary-es-clients`, with the CA and a user from the matrix below. Rules for people
+and agents:
+
+- Never point a tool at `:9200` or `:19200` on a WireGuard or public address, and never
+  read what it returns as fleet data. A cluster that answers without credentials is
+  not the real one.
+- `curl` against the cluster means `curl -K /etc/apiary/es-clients/<user>.curlrc
+  --cacert /etc/apiary/es-ca/ca.crt https://elasticsearch:9243/...` from a container
+  on `apiary-es-clients` (see "How consumers connect").
+- Every script in `scripts/` that takes an ES URL refuses an endpoint that answers as
+  the decoy (`scripts/lib/es_decoy_guard.py`, `scripts/lib/es-decoy-guard.sh`; copied
+  into each script and kept identical by `scripts/tests/test_4012_es_decoy_guard.py`,
+  which also fails for a new script that takes an ES URL without it). The probe sends no
+  credentials, so a secured cluster answers 401 and passes. The decoy's own events are
+  data (`honeypot.sensor: multipot`, `honeypot.proto: elasticsearch`), not a cluster.
+- `vps/test-services.sh` checks public 9200 for the decoy banner instead of accepting
+  any listener, so a different service on that port shows up as a failure.
+
 ## CA and certificates
 
 Everything lives on the homeserver under `/etc/apiary/es-security` (root,
