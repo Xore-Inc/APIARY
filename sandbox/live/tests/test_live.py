@@ -3,6 +3,7 @@ RFB input filter, a whole session over real sockets, recorder bounds and the
 recordings purge. Real socket pairs and a fake VNC server on a unix socket; no
 mocks of either protocol."""
 
+import grp
 import importlib.util
 import json
 import os
@@ -32,6 +33,13 @@ recorder = load("recorder")
 purge = load("recordings_purge")
 
 KEY = b"k" * 64
+
+
+def own_group():
+    """A group the test user belongs to, so chown to it works unprivileged and
+    the result does not depend on which groups the host defines (the CI runner
+    that hosts the live view has apiary-live, a GitHub-hosted one does not)."""
+    return grp.getgrgid(os.getgid()).gr_name
 
 
 def payload(**over):
@@ -228,7 +236,7 @@ class SessionTests(unittest.TestCase):
         for module, name, value in self.patches:
             setattr(module, name, value)
         bridge._nonces = live_common.NonceBook()
-        self.server = bridge.bind_socket(root / "sock" / "bridge.sock")
+        self.server = bridge.bind_socket(root / "sock" / "bridge.sock", group=own_group())
         self.server.key = KEY
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.sock_path = root / "sock" / "bridge.sock"
@@ -326,7 +334,36 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(line.startswith("ERR killed"), line)
 
     def test_socket_mode(self):
-        self.assertIn(oct(self.sock_path.stat().st_mode & 0o777), ("0o660", "0o600"))
+        self.assertEqual(oct(self.sock_path.stat().st_mode & 0o777), "0o660")
+        self.assertEqual(self.sock_path.stat().st_gid, os.getgid())
+
+
+class BindSocketTests(unittest.TestCase):
+    """The socket's group handling, independent of the host's group database."""
+
+    def bind(self, group):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "sock" / "bridge.sock"
+        server = bridge.bind_socket(path, group=group)
+        self.addCleanup(server.server_close)
+        return path
+
+    def test_existing_group_gets_a_group_writable_socket(self):
+        path = self.bind(own_group())
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o660")
+        self.assertEqual(path.stat().st_gid, os.getgid())
+
+    def test_missing_group_leaves_an_owner_only_socket(self):
+        path = self.bind("apiary-no-such-group-4220")
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+
+    @unittest.skipIf(os.geteuid() == 0, "root may give a socket to any group")
+    def test_group_the_user_is_not_in_leaves_an_owner_only_socket(self):
+        # gid 0 exists everywhere and an unprivileged user is not a member.
+        self.assertNotIn(0, os.getgroups())
+        path = self.bind(grp.getgrgid(0).gr_name)
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
 
 
 class RecorderTests(unittest.TestCase):

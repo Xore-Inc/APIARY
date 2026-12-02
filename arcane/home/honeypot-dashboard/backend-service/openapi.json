@@ -14229,6 +14229,14 @@
               }
             },
             "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "A worker loop in this process cannot do its job (see /livez)."
           }
         },
         "summary": "Liveness plus an Elasticsearch reachability flag. Public on purpose: the container healthcheck is the caller.",
@@ -14249,6 +14257,14 @@
               }
             },
             "description": "Success."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "A worker loop in this process cannot do its job (e.g. cannot open or write its output); `unhealthy` lists why."
           }
         },
         "summary": "Liveness. The same handler as /healthz under a second name (main.rs); public like it.",

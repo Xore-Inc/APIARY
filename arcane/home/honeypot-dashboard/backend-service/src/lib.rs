@@ -76,6 +76,7 @@ pub mod ip_block;
 pub mod ip_enrichment;
 pub mod kill_chain;
 pub mod live;
+pub mod loop_health;
 pub mod llm_search;
 pub mod mail;
 pub mod ml_health;
@@ -206,6 +207,13 @@ struct Liveness {
     /// `built`. Both are here because both have a consumer, and neither is
     /// derivable from the other after the fact.
     revision: String,
+    /// #3719: what the worker loops registered in `loop_health` cannot do,
+    /// one line per problem. Present exactly when the status is 503: a loop
+    /// that is up but cannot write its output is not live, whatever the HTTP
+    /// stack says. Local state only, so this probe still never asks
+    /// Elasticsearch (or the disk).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unhealthy: Vec<String>,
 }
 
 /// /readyz — Elasticsearch is reachable and this tier's own write targets
@@ -323,12 +331,58 @@ fn readiness_verdict(
     summary = "Liveness. The same handler as /healthz under a second name (main.rs); public like it.",
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 503, description = "A worker loop in this process cannot do its job (e.g. cannot open or write its output); `unhealthy` lists why.", body = inline(serde_json::Value), content_type = "application/json"),
     ),
 )]
 /// GET /livez, and GET /healthz — the same handler under two names. See
 /// `Liveness` for why the response carries no Elasticsearch signal.
-async fn livez() -> Json<Liveness> {
-    Json(Liveness { live: true, api_version: API_VERSION, built: build_stamp(), revision: git_revision() })
+///
+/// #3719: 503 when a registered worker loop reports it cannot write. The
+/// container HEALTHCHECK curls this, so `docker ps` shows the container
+/// `(unhealthy)` instead of `(healthy)` while it silently loses output.
+async fn livez() -> (StatusCode, Json<Liveness>) {
+    livez_with(loop_health::unhealthy_reasons())
+}
+
+fn livez_with(unhealthy: Vec<String>) -> (StatusCode, Json<Liveness>) {
+    let status = if unhealthy.is_empty() { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    (
+        status,
+        Json(Liveness {
+            live: unhealthy.is_empty(),
+            api_version: API_VERSION,
+            built: build_stamp(),
+            revision: git_revision(),
+            unhealthy,
+        }),
+    )
+}
+
+#[cfg(test)]
+mod livez_tests {
+    use super::*;
+
+    #[test]
+    fn livez_is_200_when_no_loop_reports_a_problem() {
+        let (status, Json(body)) = livez_with(Vec::new());
+        assert_eq!(status, StatusCode::OK);
+        let v = serde_json::to_value(&body).unwrap();
+        assert_eq!(v["live"], serde_json::json!(true));
+        assert!(v.get("unhealthy").is_none(), "no reasons field when healthy: {v}");
+    }
+
+    #[test]
+    fn livez_is_503_with_the_reasons_when_a_loop_cannot_write() {
+        // #3719: this is the answer the container HEALTHCHECK turns into
+        // `(unhealthy)`, where it used to read `(healthy)` for days.
+        let reasons = vec!["ip-enrichment: cowrie: output file is not open".to_string()];
+        let (status, Json(body)) = livez_with(reasons.clone());
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let v = serde_json::to_value(&body).unwrap();
+        assert_eq!(v["live"], serde_json::json!(false));
+        assert_eq!(v["unhealthy"], serde_json::json!(reasons));
+        assert_eq!(v["api_version"], serde_json::json!(API_VERSION), "the contract fields stay");
+    }
 }
 
 #[utoipa::path(
@@ -338,6 +392,7 @@ async fn livez() -> Json<Liveness> {
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A worker loop in this process cannot do its job (see /livez).", body = inline(serde_json::Value), content_type = "application/json"),
     ),
 )]
 /// `/healthz` is the name the image's HEALTHCHECK, the port-test harness
@@ -347,7 +402,7 @@ async fn livez() -> Json<Liveness> {
 /// used to answer `{"ok": true, "es": <bool>}` where `ok` was the constant
 /// #3317 is about; the `es` half of that answer now lives on /readyz, which
 /// can say no.
-async fn healthz() -> Json<Liveness> {
+async fn healthz() -> (StatusCode, Json<Liveness>) {
     livez().await
 }
 

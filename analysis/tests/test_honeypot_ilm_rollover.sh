@@ -33,7 +33,6 @@ fi
 
 src_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 container="es-ilm-rollover-test-$$"
-port=$((19000 + (RANDOM % 900)))
 
 cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
@@ -43,8 +42,8 @@ trap cleanup EXIT
 # memory pressure exactly when this leg runs -- a cancelled CI job escalating
 # past SIGTERM, or a hard timeout). The container then survives, *running*,
 # for the life of the runner. Unlike the Keycloak fixtures in scripts/, the
-# port above is a fixed random draw rather than an ephemeral bind, so a
-# survivor can also collide with a later run outright. Verified live on the
+# port is published ephemerally (the daemon picks it), but a survivor keeps
+# its memory for the life of the runner. Verified live on the
 # homeserver 2026-09-04: one `es-ilm-rollover-test-<pid>` container had been up
 # 13 hours with no owning run.
 #
@@ -120,12 +119,19 @@ es_index() {
 #
 # The host's free space is a real thing to watch, but it is not this
 # test's subject and must not decide whether it passes.
-docker run -d --name "$container" -p "127.0.0.1:${port}:9200" \
+docker run -d --name "$container" -p "127.0.0.1::9200" \
   -e discovery.type=single-node -e xpack.security.enabled=false \
   -e cluster.routing.allocation.disk.threshold_enabled=false \
   -e ES_JAVA_OPTS="-Xms512m -Xmx512m" \
   "$ES_IMAGE" >/dev/null
 
+# The host port is the daemon's own pick (-p 127.0.0.1::9200), read back here.
+# A random draw from a fixed range collided with services already bound on the
+# shared CI host ("Bind for 0.0.0.0:19375 failed: port is already allocated",
+# main red on 2026-12-01 and 2026-12-02) and that host path is never exercised
+# by pull requests, which run on fresh GitHub-hosted VMs.
+port="$(docker port "$container" 9200/tcp | head -n1 | sed 's/.*://')"
+[ -n "$port" ] || { echo "FAIL: no host port published for $container" >&2; exit 1; }
 es_url="http://127.0.0.1:${port}"
 # /_cluster/health answers 200 as soon as the HTTP layer is up, even while
 # the cluster is still red and no shard can be allocated yet. Waiting on

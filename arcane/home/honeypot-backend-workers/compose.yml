@@ -404,6 +404,11 @@ services:
       - /opt/stacks/apiary/logs:/logs:ro
       - /opt/stacks/apiary/logs/enriched:/logs/enriched:rw
       - /opt/stacks/apiary/state/ip-enrichment-worker:/state/ip-enrichment-worker:rw
+    # #3719: /livez (the image HEALTHCHECK) answers 503 while this loop cannot
+    # write: OUT_DIR/STATE_DIR not writable, an output not open, or output
+    # waiting without a successful write for ENRICHMENT_HEALTH_STALE_AFTER
+    # (default 5m, optional). The failures described below now show as
+    # `(unhealthy)` instead of `(healthy)`.
     # /logs/enriched is github-deploy-runner:github-deploy-runner (994:979,
     # Arcane's own deploy-time provisioning owner) on disk. This image runs
     # unprivileged (nobody), so without group membership every open() here

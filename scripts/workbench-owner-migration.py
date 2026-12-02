@@ -269,6 +269,45 @@ def migrate(es, plan: Plan, apply: bool, out=print) -> int:
     return 1 if failed else 0
 
 
+# --- es decoy guard (#4012) ---
+def refuse_es_decoy(url):
+    """Exit if `url` answers as the multipot decoy, never as the real cluster.
+
+    Port 9200 on the WireGuard side (and public 9200 on the VPS) belongs to the
+    multipot Elasticsearch decoy: Elasticsearch 7.17.9, cluster
+    `nexusai-logging-prod`. It is meant to fool attackers and it fools tools
+    and agents just as well. The real cluster only answers behind the shim,
+    https://elasticsearch:9243, and wants credentials. The probe sends none, so a
+    secured cluster answers 401 and passes; only an open endpoint that
+    announces the decoy's banner is refused. The decoy is plain HTTP, so an https
+    URL is never probed (no certificate checks to bypass). Copy kept identical in every
+    script that takes an ES URL (scripts/tests/test_4012_es_decoy_guard.py).
+    """
+    import json as _json
+    import urllib.parse as _up
+    import urllib.request as _rq
+
+    parts = _up.urlsplit(url)
+    if parts.scheme != "http":
+        return  # the decoy is plain HTTP; the real cluster and its shim are https
+    host = parts.netloc.rsplit("@", 1)[-1]  # urllib cannot carry userinfo; never log or send it
+    try:
+        with _rq.urlopen(f"http://{host}/", timeout=5) as resp:
+            doc = _json.load(resp)
+    except Exception:  # noqa: BLE001 -- unreachable, 401, not JSON: not the decoy
+        return
+    version = doc.get("version") if isinstance(doc, dict) else None
+    number = version.get("number") if isinstance(version, dict) else None
+    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+        raise SystemExit(
+            f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
+            "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
+            "reached through the shim, https://elasticsearch:9243, with credentials "
+            "(docs/elasticsearch-security.md)."
+        )
+# --- end es decoy guard ---
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--mapping", action="append", default=[], metavar="FILE", help="display name -> username (JSON object or TSV)")
@@ -279,7 +318,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.mapping and not args.keycloak_users:
         ap.error("give --mapping and/or --keycloak-users: the mapping is never guessed")
     pairs = [pair for path in args.mapping for pair in load_mapping(path)] + [pair for path in args.keycloak_users for pair in load_keycloak_users(path)]
-    es = Elasticsearch(os.environ.get("ES_URL", "http://elasticsearch:9200"))
+    es_url = os.environ.get("ES_URL", "http://elasticsearch:9200")
+    refuse_es_decoy(es_url)
+    es = Elasticsearch(es_url)
     try:
         return migrate(es, build_plan(pairs, reverse=args.reverse), args.apply)
     except EsError as error:

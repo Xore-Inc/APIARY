@@ -163,8 +163,8 @@ appeared there. Split into:
 
 | Endpoint | Question | Touches Elasticsearch | Non-200 |
 |---|---|---|---|
-| `/livez` | Is the process up and serving? | **No** | never |
-| `/healthz` | Same handler as `/livez`, historical name | **No** | never |
+| `/livez` | Is the process up and serving, and can its worker loops write? | **No** | 503 + `unhealthy` (#3719, worker loops only) |
+| `/healthz` | Same handler as `/livez`, historical name | **No** | 503 + `unhealthy` (same) |
 | `/readyz` | Can it actually do its job? | Yes (2 probes) | 503 + `reason` |
 
 ```console
@@ -191,6 +191,27 @@ image's own comment on the `HEALTHCHECK` line says this too. `/healthz` is
 kept as an alias because the port-test harness
 (`arcane/home/honeypot-dashboard/port-tests/lib.sh`) and the ops scripts
 already use that name; it is a rename-with-a-twist, not a rename.
+
+### Worker loops that write files (#3719)
+
+The `ip-enrichment` loop (`hp-apiary-worker-enrichment`, `network_mode: none`) only writes
+files, so Elasticsearch says nothing about it. It twice sat `(healthy)` for days while it
+could not open a single output (the host directories were left root-owned after a rebuild).
+It now registers with `loop_health`, and `/livez` answers **503** with the reasons in
+`unhealthy` (the container shows `(unhealthy)`) when
+
+- `OUT_DIR` or `STATE_DIR` is not writable by the worker (it retries every 10 s and says why),
+- any sensor's enriched output file is not open (the open is retried every tick, no longer
+  abandoned after the first failure), or
+- a sensor has had output waiting, or has been unable to persist its offset, for longer than
+  `ENRICHMENT_HEALTH_STALE_AFTER` (default `5m`) without one successful write.
+
+A quiet sensor is not a failure: nothing waiting means nothing to time out.
+
+```console
+$ curl -s http://127.0.0.1:8081/livez     # inside the worker container, one output unwritable
+{"live":false,...,"unhealthy":["ip-enrichment: cowrie: output file is not open"]}
+```
 
 ### What `/readyz` actually checks
 
