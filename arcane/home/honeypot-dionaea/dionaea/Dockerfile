@@ -14,7 +14,9 @@ FROM dinotools/dionaea:latest@sha256:6f06d0a6035c865cb60ef51bd96ff3b1f25ee4bfcd8
 RUN set -eux; \
     printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' \
         > /etc/apt/apt.conf.d/80-ci-resilient; \
-    grep -E '^deb ' /etc/apt/sources.list | sed 's/^deb /deb-src /' >> /etc/apt/sources.list; \
+    sed -n 's/^deb /deb-src /p' /etc/apt/sources.list > /tmp/deb-src.list; \
+    cat /tmp/deb-src.list >> /etc/apt/sources.list; \
+    rm -f /tmp/deb-src.list; \
     apt-get update; \
     apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config dpkg-dev patch; \
     rm -rf /var/lib/apt/lists/*
