@@ -1,0 +1,20 @@
+# Contributing
+
+## Merge rule
+
+Merge only when the PR's checks are green **and `main` is green**, or when the
+PR is the one that fixes `main` (label `fixes-main`). The PR's own checks run on
+different runners and measure a smaller scope than `main`'s, so a green PR says
+nothing about `main`. The required check **Main is green** enforces this; the
+reasons, the procedure and the flake rule (re-run once, red twice is a defect)
+are in [docs/CI-CD.md](docs/CI-CD.md#merge-rule-4308).
+
+Before merging, answer and resolve every review thread, PR comment and
+code-scanning alert, and update the branch (`gh pr update-branch <n>`) so the
+checks ran on the commit that merges. Merge with `--match-head-commit`.
+
+## Never weaken CI to get green
+
+A failing test is fixed, not skipped, xfailed, deleted or retried until it
+passes. A failing base-image scan is fixed by re-pinning or rebuilding the
+image, not by an exemption, ignore file or skip list.

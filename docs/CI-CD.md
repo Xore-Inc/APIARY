@@ -237,6 +237,7 @@ enabled for this workflow.
 | `Go formatting and tests` | `quality.yml` | Go fmt + tests, either executor |
 | `Scripts and Compose` | `quality.yml` | the `scripts-and-compose` job matrix |
 | `Base-image scan gate` | `image-security-scan.yml` | the router and the base-image scan (PR-scoped, see the base-image gate section) |
+| `Main is green` | `main-green.yml` | the newest main run of Quality, Containers and CodeQL (see the merge rule below) |
 
 Individual jobs are never required directly: their names change with the
 executor (`… (GitHub-hosted)` on fallback days), and a required context that
@@ -252,21 +253,77 @@ ruleset's enforcement to *Disabled* (Settings → Rules) and must re-enable it
 afterwards; there is deliberately no standing bypass actor, since automation
 merges with the owner's token.
 
+## Merge rule (#4308)
+
+**Merge only when the PR's checks are green AND `main` is green, or when the PR
+is the one that fixes `main`.** A PR's own checks say nothing about `main`, for
+three structural reasons that put red on `main` behind green PRs on 2026-12-02:
+
+1. **Different executor.** A pull request always runs on GitHub-hosted runners
+   (it must never execute on the persistent self-hosted ones); a push to
+   `main` runs on the homeserver `honeypot-ci` runners. A lane that reads host
+   state (a group, a port, an installed tool, a runner user) can pass on the PR
+   and fail on `main`, or fail only on whichever of the runner hosts takes the
+   job. Lanes must be hermetic: no dependence on the host's group database, no
+   fixed host ports (let the daemon pick, `-p 127.0.0.1::9200`), no
+   unretried downloads.
+2. **Different scope.** The base-image scan measures only the references a PR
+   adds or changes (`check-base-image-gate.py --mode pr`), while `main` and
+   the weekly schedule scan every pinned image. Upstream drift on untouched
+   pins never fails a PR; it fails `main`, and is fixed by re-pinning or
+   rebuilding the image (#3923), never by an exemption.
+3. **No ordering.** The ruleset requires the PR's checks; it cannot know that
+   `main` is red.
+
+`main-green.yml` closes the third gap. Its job **Main is green** is a required
+check on every PR: it fails while the newest run of Quality, Containers or CodeQL
+on `main` is red (`scripts/main-green-gate.py`, the
+same reading `main-health-watch.py` uses), and `main-health-watch.yml` re-runs
+the check of every open PR whenever one of those workflows completes on `main`
+(and hourly), so a green PR flips red when `main` breaks and goes green on its own when `main`
+recovers. A PR that repairs `main` carries the label `fixes-main`, which lets
+only that PR through; use it only when the diff touches the failing lane.
+
+The base-image scan is watched (the alarm opens an issue) but not part of this
+check yet: its full scan has been red since 2026-11-09 on upstream drift of 48
+references (#3923), and gating on it would stop every merge, including the ones
+that repair other lanes. It joins `GATE_WORKFLOWS` in `main-green-gate.py` when
+#3923 is closed.
+
+Procedure before every merge, for people and agents alike:
+
+1. `gh pr update-branch <n>`, wait for the PR's checks, all green.
+2. Read `main`: `GITHUB_REPOSITORY=Xore-Inc/APIARY python3 scripts/main-green-gate.py check --pr <n>`
+   (or look at **Main is green** on the PR). Red means: do not merge, unless
+   this PR fixes it.
+3. A red main run that looks like a flake is re-run once
+   (`gh run rerun <id> --failed`). Red a second time is a defect: fix it or
+   report it, never merge around it.
+4. Answer and resolve every review thread, then
+   `gh pr merge <n> --squash --match-head-commit <head sha>`.
+
+Not covered: a lane that exists only on a push (the digest-bound SBOM scan in
+`containers.yml` needs a pushed image, so a PR cannot run it). It is watched by
+the main alarm above and by this rule, not prevented.
+
 ## Main health watch (#3324)
 
-`main-health-watch.yml` runs after every Quality/Containers run on `main`
-and hourly (`scripts/main-health-watch.py`):
+`main-health-watch.yml` runs after every Quality, Containers, base-image scan
+and CodeQL run on `main` and hourly (`scripts/main-health-watch.py`):
 
-- **Red:** when the newest completed run of either workflow on `main` failed,
-  it opens one `main-red-alarm` issue naming the failing jobs, the first red
-  and last green commit, and the commits in between. It comments again only
-  when the failing head changes, and closes the issue itself once both are
-  green. It never reverts or re-runs a failed run.
+- **Red:** when the newest completed run (push, scheduled or dispatched; not
+  cancelled) of any of the four workflows on `main` failed, it opens one
+  `main-red-alarm` issue naming the failing jobs, the first red and last green
+  commit, and the commits in between. It comments again only when the failing
+  head changes, and closes the issue itself once all are green. It never
+  reverts or re-runs a failed run. The base-image scan and CodeQL joined the
+  watch in #4308: the scan sat red on `main` for three weeks (#3923) while
+  the alarm covered only Quality and Containers.
 - **Untested:** merges made by `github-actions` (Dependabot auto-merge) start
   no push runs, because `GITHUB_TOKEN` events don't trigger workflows. That's
   how the 2026-09-25 breakage sat on `main` with no red run at all (#3311).
-  When `main`'s head is over an hour old and a watched workflow never ran on
-  it, the watch dispatches that workflow on `main` (`workflow_dispatch` is
+  When `main`'s head is over an hour old and Quality or Containers never ran
+  on it, the watch dispatches that workflow on `main` (`workflow_dispatch` is
   the exception `GITHUB_TOKEN` may start), and the next sweep judges it.
 
 Replay any past moment without side effects:
