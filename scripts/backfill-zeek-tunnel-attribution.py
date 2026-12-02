@@ -307,6 +307,46 @@ def render(stats: Counter, apply: bool) -> str:
     ])
 
 
+# --- es decoy guard (#4012) ---
+def refuse_es_decoy(url):
+    """Exit if `url` answers as the multipot decoy, never as the real cluster.
+
+    Port 9200 on the WireGuard side (and public 9200 on the VPS) belongs to the
+    multipot Elasticsearch decoy: Elasticsearch 7.17.9, cluster
+    `nexusai-logging-prod`. It is meant to fool attackers and it fools tools
+    and agents just as well. The real cluster only answers behind the shim,
+    https://elasticsearch:9243, and wants credentials. The probe sends none, so a
+    secured cluster answers 401 and passes; only an open endpoint that
+    announces the decoy's banner is refused. Copy kept identical in every
+    script that takes an ES URL (scripts/tests/test_4012_es_decoy_guard.py).
+    """
+    import json as _json
+    import ssl as _ssl
+    import urllib.parse as _up
+    import urllib.request as _rq
+
+    ctx = _ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = _ssl.CERT_NONE
+    parts = _up.urlsplit(url)
+    host = parts.netloc.rsplit("@", 1)[-1]  # urllib cannot carry userinfo; never log or send it
+    try:
+        with _rq.urlopen(f"{parts.scheme}://{host}/", timeout=5, context=ctx) as resp:
+            doc = _json.load(resp)
+    except Exception:  # noqa: BLE001 -- unreachable, 401, not JSON: not the decoy
+        return
+    version = doc.get("version") if isinstance(doc, dict) else None
+    number = version.get("number") if isinstance(version, dict) else None
+    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+        raise SystemExit(
+            f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
+            "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
+            "reached through the shim, https://elasticsearch:9243, with credentials "
+            "(docs/elasticsearch-security.md)."
+        )
+# --- end es decoy guard ---
+
+
 def main(argv: Iterable[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--es", default="http://elasticsearch:9200")
@@ -319,6 +359,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     since = parse_time(args.since if "T" in args.since else args.since + "T00:00:00Z")
     until = parse_time(args.until if args.until and "T" in args.until else (args.until + "T00:00:00Z" if args.until else None)) \
         or time.time() - 180
+    refuse_es_decoy(args.es)
     es = Elasticsearch(args.es)
     if args.apply:
         # keyword mapping for the marker on indices that predate the template
