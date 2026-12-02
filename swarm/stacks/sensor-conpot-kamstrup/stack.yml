@@ -30,7 +30,7 @@
 # gevent shim parses it).
 services:
   conpot:
-    image: ghcr.io/xore-inc/honeypot-conpot@sha256:dc17efcff17688e81cba1a7f9335d71254e2b743025a278a7c768466dd57fb40
+    image: ghcr.io/xore-inc/honeypot-conpot@sha256:aae438c617ffe72e152ce8a8de4ceb872a20ef7a403f5599b7d165d2a568ec73
     command:
       - sh
       - -c
