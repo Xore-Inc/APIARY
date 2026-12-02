@@ -20,14 +20,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN groupadd -g 2000 cowrie && useradd -u 2000 -g cowrie -d /cowrie -s /sbin/nologin cowrie
 
-# #1488: pinned to v3.0.12 (ced855a) -- was an unpinned `--depth 1` HEAD
+# #1488: pinned to an exact commit -- was an unpinned `--depth 1` HEAD
 # clone, which is exactly how the honeyfs.py rewrite below silently landed
 # and broke the entire honeyfs mechanism. Shallow-fetch of the exact commit,
 # not a full clone, so this stays fast.
+#
+# #4277: v3.0.12 (ced855a) -> v3.1.10 (ce7cbcb4, 390 commits, newest tagged
+# release). txtcmds_priority_patch.py's and service_request_log_patch.py's
+# anchors re-checked against this checkout; only service_request_log_patch's
+# class header needed re-anchoring (HoneyPotSSHTransport now extends the new
+# KexMessageTransport mixin) -- see that file's own comment.
 RUN git init -q /cowrie/cowrie-git \
  && cd /cowrie/cowrie-git \
  && git remote add origin https://github.com/cowrie/cowrie \
- && git fetch -q --depth 1 origin ced855a5cda953eb4ad439d8ee8060afe4234fe4 \
+ && git fetch -q --depth 1 origin ce7cbcb4fa7fdaf6e9d6f453013ce116efd5f79c \
  && git checkout -q FETCH_HEAD
 
 WORKDIR /cowrie/cowrie-git
@@ -52,11 +58,24 @@ RUN python3 /tmp/txtcmds_priority_patch.py && rm /tmp/txtcmds_priority_patch.py
 COPY service_request_log_patch.py /tmp/service_request_log_patch.py
 RUN python3 /tmp/service_request_log_patch.py && rm /tmp/service_request_log_patch.py
 
+# #4277: requirements-output.txt's txmongo==26.0.0 pins `pymongo<=4.18.2`,
+# one fixable HIGH behind (CVE-2026-106435, fixed in 4.18.3) -- the same
+# shape upstream's own file already handles twice in its comments (s3's
+# botocore disabled as "too large", Oracle Cloud's oci disabled because it
+# "downgrades our cryptography package to vulnerable version"): an optional
+# output integration whose own pin drags in a vulnerable transitive
+# dependency. mongodb output is not configured in this stack's cowrie.cfg
+# (no [output_mongodb] section), so txmongo is dropped from the installed
+# set here -- the file itself is upstream's, left unedited; this filters the
+# one line that would install a package we never use and cannot clear the
+# gate with, rather than disabling it upstream never would.
 RUN python3 -m venv /cowrie/cowrie-env \
  && /cowrie/cowrie-env/bin/pip install --no-cache-dir --upgrade pip setuptools wheel \
  && /cowrie/cowrie-env/bin/pip install --no-cache-dir -r requirements.txt \
  && if [ -f requirements-output.txt ]; then \
-        /cowrie/cowrie-env/bin/pip install --no-cache-dir -r requirements-output.txt; \
+        grep -v '^txmongo' requirements-output.txt > /tmp/requirements-output.filtered.txt; \
+        /cowrie/cowrie-env/bin/pip install --no-cache-dir -r /tmp/requirements-output.filtered.txt; \
+        rm /tmp/requirements-output.filtered.txt; \
     fi \
  && /cowrie/cowrie-env/bin/pip install --no-cache-dir .
 
@@ -118,6 +137,17 @@ RUN chmod +x \
       /cowrie/cowrie-git/bin/entrypoint.sh \
       /cowrie/cowrie-git/bin/gen-dynamic-txtcmds.py \
       /cowrie/cowrie-git/bin/healthcheck-probe.py
+
+# pip is never run at container runtime (installs are finished here, in the
+# builder stage) -- only carried into the final image as part of the venv
+# this COPY --from=builder below. Its own vendored bundle (pip/_vendor/*,
+# plus a BOM/vendor manifest) names an old setuptools (70.3.0) as one of
+# pip's internal build dependencies, which is what the scan gate actually
+# flags (confirmed: `pip show setuptools` in this venv reports the real,
+# current, clean install; the flagged path is under pip's own tree).
+# Dropping the unused package removes the false target.
+RUN set -eu; venv_site=$(/cowrie/cowrie-env/bin/python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))'); \
+    rm -rf "$venv_site"/pip "$venv_site"/pip-*.dist-info
 
 RUN chown -R cowrie:cowrie /cowrie
 
