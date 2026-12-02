@@ -46,7 +46,9 @@ services:
       LLM_SESSION_ENABLED: '${LLM_SESSION_ENABLED:-false}'
       LLM_PAYLOAD_ENABLED: '${LLM_PAYLOAD_ENABLED:-false}'
       LLM_DAILY_REPORT_ENABLED: '${LLM_DAILY_REPORT_ENABLED:-false}'
-      LLM_MODEL: '${LLM_MODEL:-qwen3:14b}'
+      # #4245 phase 3: OrcaCyber-Nano mix-13g (rollback: LLM_MODEL=qwen3:14b with
+      # its digest bdbd181c..., in the .env and the captured-data pin).
+      LLM_MODEL: '${LLM_MODEL:-apiary/orcacyber-nano:mix-13g}'
       LLM_EXPECTED_MODEL_DIGEST: '${LLM_EXPECTED_MODEL_DIGEST:-}'
       # #151: off by default, same shape as every other captured-data gate
       # above -- validate_mode() also requires LLM_EMBEDDING_EXPECTED_DIGEST

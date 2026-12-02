@@ -13,7 +13,7 @@ services:
       ES_PASSWORD: '${LLM_ES_PASSWORD:-}'
       ES_CA_CERT: '${APIARY_ES_CA_CERT:-/etc/apiary/es-ca/ca.crt}'
       OLLAMA_URL: 'http://ollama:11434'
-      LLM_EXPECTED_MODEL_DIGEST: 'bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8'
+      LLM_EXPECTED_MODEL_DIGEST: '2e8d8c790da9a4390720f3326c9285c7969b3d6446d8f37ee717e0ad8e8d56ac'
       LLM_PAYLOAD_ROOTS: '/payloads/cowrie:/payloads/scripts/script-payloads'
     networks:
       - synthetic-only

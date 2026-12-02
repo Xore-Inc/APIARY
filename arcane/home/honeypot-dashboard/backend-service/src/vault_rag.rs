@@ -37,7 +37,7 @@ const RETRIEVE_CANDIDATES: usize = 50;
 // hp-apiary-backend in arcane/home/honeypot-dashboard-backend/compose.yml
 // alongside OLLAMA_URL, so an operator has one place to change the model.
 const GENERATION_MODEL_ENV: &str = "LLM_MODEL";
-const DEFAULT_GENERATION_MODEL: &str = "qwen3:14b";
+const DEFAULT_GENERATION_MODEL: &str = "apiary/orcacyber-nano:mix-13g";
 /// #2292's "tune keep_alive for interactive use". Deliberately shorter than
 /// the shared server default (`OLLAMA_KEEP_ALIVE=30m`, set in
 /// analysis/ghidra/docker-compose.ghidra.yml so a ghidra drain keeps the
@@ -48,8 +48,22 @@ const DEFAULT_GENERATION_MODEL: &str = "qwen3:14b";
 /// the same per-request key llm-worker already uses (worker.py:248).
 const KEEP_ALIVE_ENV: &str = "LLM_KEEP_ALIVE";
 const DEFAULT_KEEP_ALIVE: &str = "5m";
-// Measured for qwen3:14b at 8k context (docs/gpu-llm-analysis-worker.md §5).
-const ESTIMATED_VRAM_MIB: i64 = 10444;
+// #4245 phase 3: OrcaCyber-Nano mix-13g at the server's default 32k context
+// with the q8_0 KV cache, 14,412 MiB measured (docs/llm-benchmark.md §10),
+// plus margin. Override with VAULT_RAG_ESTIMATED_VRAM_MIB when LLM_MODEL
+// changes (qwen3:14b at 32k: 12800).
+const ESTIMATED_VRAM_MIB: i64 = 15200;
+const ESTIMATED_VRAM_ENV: &str = "VAULT_RAG_ESTIMATED_VRAM_MIB";
+
+/// The VRAM a vault-rag completion claims: the env override when it parses
+/// to a positive number, else ESTIMATED_VRAM_MIB.
+fn estimated_vram_mib() -> i64 {
+    std::env::var(ESTIMATED_VRAM_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(ESTIMATED_VRAM_MIB)
+}
 const SAFETY_MARGIN_MIB: i64 = 1024;
 /// The fleet's single shared card, an RTX 4000 Ada with ~20 GiB
 /// (docs/gpu-llm-analysis-worker.md §5 — "GPU VRAM was confirmed ~20GB").
@@ -171,7 +185,7 @@ async fn enqueue(state: &AppState, model: &str, query: &str) -> anyhow::Result<S
         "job_type": "vault-rag",
         "ref": "vault-rag",
         "model": model,
-        "estimated_vram_mib": ESTIMATED_VRAM_MIB,
+        "estimated_vram_mib": estimated_vram_mib(),
         "status": "queued",
         "requested_at": now,
         "started_at": null,
@@ -277,7 +291,7 @@ pub async fn ask(State(state): State<AppState>, axum::extract::Query(query): axu
         }));
     }
 
-    if !has_headroom(&base, &generation_model, ESTIMATED_VRAM_MIB).await {
+    if !has_headroom(&base, &generation_model, estimated_vram_mib()).await {
         let reason = format!("GPU busy or unreadable: no confirmed headroom for a {generation_model} completion right now");
         return match enqueue(&state, &generation_model, question).await {
             Ok(job_id) => Json(json!({"available": false, "reason": reason, "queued": true, "job_id": job_id})),
@@ -328,6 +342,18 @@ mod tests {
     const MIB: i64 = 1024 * 1024;
 
     #[test]
+    fn the_estimate_follows_the_env_override() {
+        // Single test touching the variable, so no other test races it.
+        unsafe { std::env::remove_var(ESTIMATED_VRAM_ENV) };
+        assert_eq!(estimated_vram_mib(), ESTIMATED_VRAM_MIB);
+        unsafe { std::env::set_var(ESTIMATED_VRAM_ENV, "12800") };
+        assert_eq!(estimated_vram_mib(), 12_800);
+        unsafe { std::env::set_var(ESTIMATED_VRAM_ENV, "not-a-number") };
+        assert_eq!(estimated_vram_mib(), ESTIMATED_VRAM_MIB);
+        unsafe { std::env::remove_var(ESTIMATED_VRAM_ENV) };
+    }
+
+    #[test]
     fn an_idle_card_has_headroom() {
         let payload = json!({"models": []});
         assert!(headroom_from_ps(&payload, "qwen3:14b", ESTIMATED_VRAM_MIB));
@@ -337,7 +363,7 @@ mod tests {
     fn a_card_held_by_another_model_has_no_headroom() {
         // The ghidra slot's 32k-context qwen3:14b, ~14.1 GiB
         // (docs/gpu-llm-analysis-worker.md §5): 20 GiB minus that leaves
-        // less than 10444 + 1024 MiB, so this request must queue.
+        // less than the estimate + 1024 MiB, so this request must queue.
         let payload = json!({"models": [{"model": "qwen3:14b-32k", "size_vram": 14_438 * MIB}]});
         assert!(!headroom_from_ps(&payload, "qwen3:14b", ESTIMATED_VRAM_MIB));
     }
@@ -347,7 +373,7 @@ mod tests {
         // A completion against an already-loaded model allocates no new
         // VRAM, so residency of exactly our model must not queue the
         // request even though it accounts for most of the card.
-        let payload = json!({"models": [{"model": "qwen3:14b", "size_vram": 10_444 * MIB}]});
+        let payload = json!({"models": [{"model": "qwen3:14b", "size_vram": ESTIMATED_VRAM_MIB * MIB}]});
         assert!(headroom_from_ps(&payload, "qwen3:14b", ESTIMATED_VRAM_MIB));
     }
 

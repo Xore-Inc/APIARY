@@ -85,18 +85,19 @@
     },
     "revdeck": {
       "approval": {
-        "date": "2026-08-05",
-        "decision_record": "GitHub issue #636, correcting runtime.environment.OLLAMA_CONTEXT_LENGTH to match the already-deployed 32768 value (missed in the original #568 promotion; caught live by honeypot-model-drift.timer after install-analysis-host.sh was actually run end to end for the first time)",
-        "report_sha256": "70c394e808ba4a2e4a187432e25f19457d941a7f2963667cdcf7bd016cef0b2d"
+        "date": "2026-12-02",
+        "decision_record": "#4245 phase 3, Xore decision 2026-12-02: qualified by the use-case benchmark (docs/llm-benchmark.md section 9, archived as docs/benchmarks/llm-bench-4245/round2-summaries.json, whose SHA-256 is report_sha256), not by evaluate-models.py; the gates below are the older harness's and were not re-run. revdeck-v2 at 64k quality 98.5 (qwen3:14b at 40k 67.5).",
+        "report_sha256": "477d9361a874e991ec44edd21691b27fa909e1406d19d8d64b65a33c7b34aafa"
       },
       "artifact": {
-        "digest": "bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8",
-        "family": "qwen3",
-        "native_context_tokens": 40960,
-        "parameter_size": "14.8B",
-        "quantization": "Q4_K_M",
-        "size_bytes": 9276198565,
-        "tag": "qwen3:14b"
+        "digest": "fae77e6c0b94dff34d828d856698837d7f2e463e4e020b7e98396d521daea59d",
+        "family": "qwen35",
+        "native_context_tokens": 262144,
+        "parameter_size": "27.3B",
+        "quantization": "OrcaSAQ2 mixed precision (num_ctx 65536 in the model)",
+        "size_bytes": 15676553670,
+        "source": "https://huggingface.co/orcarouter/OrcaSAQ-2-Cyber-27B-Uncensored-GGUF/resolve/main/OrcaSAQ-2-27B-Uncensored.gguf sha256 4ab6bdf8a9008869abf1630fb92d04b5439805f96b56692962fa240b1d439977, licence Apache-2.0",
+        "tag": "apiary/orcasaq-2-27b:64k"
       },
       "contract": {
         "prompt_contract_version": "revdeck-benchmark-v1",
@@ -130,7 +131,7 @@
       },
       "runtime_request": {
         "concurrency": 1,
-        "context_tokens": 16384,
+        "context_tokens": 65536,
         "keep_alive": "30m",
         "output_tokens": "upstream-default",
         "seed": "upstream-uncontrolled",
@@ -140,18 +141,19 @@
     },
     "sessions": {
       "approval": {
-        "date": "2026-08-05",
-        "decision_record": "GitHub issue #636, correcting runtime.environment.OLLAMA_CONTEXT_LENGTH to match the already-deployed 32768 value (missed in the original #568 promotion; caught live by honeypot-model-drift.timer after install-analysis-host.sh was actually run end to end for the first time)",
-        "report_sha256": "70c394e808ba4a2e4a187432e25f19457d941a7f2963667cdcf7bd016cef0b2d"
+        "date": "2026-12-02",
+        "decision_record": "#4245 phase 3, Xore decision 2026-12-02: qualified by the use-case benchmark (docs/llm-benchmark.md section 9, archived as docs/benchmarks/llm-bench-4245/round2-summaries.json, whose SHA-256 is report_sha256), not by evaluate-models.py; the gates below are the older harness's and were not re-run. event-v2 quality 95.0 (qwen3:14b 77.0).",
+        "report_sha256": "477d9361a874e991ec44edd21691b27fa909e1406d19d8d64b65a33c7b34aafa"
       },
       "artifact": {
-        "digest": "bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8",
-        "family": "qwen3",
-        "native_context_tokens": 40960,
-        "parameter_size": "14.8B",
-        "quantization": "Q4_K_M",
-        "size_bytes": 9276198565,
-        "tag": "qwen3:14b"
+        "digest": "2e8d8c790da9a4390720f3326c9285c7969b3d6446d8f37ee717e0ad8e8d56ac",
+        "family": "qwen35",
+        "native_context_tokens": 262144,
+        "parameter_size": "27.3B",
+        "quantization": "IQ3_S (OrcaCyber-Nano Mix-13G, built-in MTP head)",
+        "size_bytes": 12993304533,
+        "source": "https://huggingface.co/orcarouter/OrcaCyber-Nano-1.0/resolve/main/OrcaCyber-Nano-1.0-AI-Defense-Mix-13G.gguf sha256 6d383a195b96d5a77c186f9ff8b71ab2356c7ea6e0b446992244371b8c75a21b, licence: Qwen licence (\"other\")",
+        "tag": "apiary/orcacyber-nano:mix-13g"
       },
       "contract": {
         "effective_schema_sha256": "74e706316ad88295592a866cb163644a477063bfc6a13c6f4231f726c9e81851",

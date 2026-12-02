@@ -47,6 +47,9 @@ class FakeQueue:
         return [j for j in self.jobs if j.get("status") == status
                 and (job_type is None or j.get("job_type") == job_type)]
 
+    def increment_attempts(self, es_host, job_id):
+        pass
+
     def running_leases(self, es_host):
         return [j for j in self.jobs if j.get("status") == "running"
                 and j.get("job_type") == drain.LEASE_JOB_TYPE]
@@ -513,6 +516,43 @@ def test_queued_job_asks_the_lease_to_yield_and_waits():
     check(drain.yield_leases("q1", "vr") is False, "with no lease left the job is free to start")
 
 
+def test_rules_job_runs_and_stores_its_result():
+    import json as _json
+    import tempfile
+    sha = "b" * 64
+    with tempfile.TemporaryDirectory() as td:
+        Path(td, f"{sha}_ghidra.json").write_text(_json.dumps({"strings": ["POST /cdn-cgi/"], "functions": [], "imports": []}))
+        job = {"_id": "r1", "job_type": "rules-yara", "ref": sha, "status": "queued", "attempts": 0,
+               "estimated_vram_mib": 100, "model": "nano", "payload": {"sample": "/s"}}
+        fake = FakeQueue([job])
+        fake.writes = {}
+        fake.update_status = lambda es_host, job_id, status, error=None, result=None: fake.writes.__setitem__(job_id, (status, result, error))
+        drain.gpu_queue = fake
+        worker = type("W", (), {"TRIAGE_API_BASE": "http://127.0.0.1:11434/v1", "TRIAGE_RUNTIME_BASE": "http://127.0.0.1:11434",
+                                "RESULTS_DIR": td, "SAMPLES_DIR": td, "SHA256_RE": __import__("re").compile(r"^[0-9a-f]{64}$"),
+                                "endpoint_is_local": staticmethod(lambda url: True),
+                                "_evidence": staticmethod(lambda parts: ("EVIDENCE " + " ".join(parts["strings"]), "note"))})
+        drain._load_ghidra_worker = lambda: worker
+        orig_headroom = drain.make_headroom
+        drain.make_headroom = lambda mib, base: True
+        seen = {}
+
+        def fake_generate(base, model, evidence, sample):
+            seen.update(base=base, model=model, evidence=evidence, sample=sample)
+            return {"compiles": True, "matches_sample": True, "benign_hits": 0, "offered": True, "rule": "rule x {}"}
+        orig = drain.llm_rules.generate
+        drain.llm_rules.generate = fake_generate
+        try:
+            rc = drain.main()
+        finally:
+            drain.llm_rules.generate = orig
+            drain.make_headroom = orig_headroom
+    status, result, _ = fake.writes.get("r1", (None, None, None))
+    check(rc == 0 and status == "completed" and result["offered"] and seen["model"] == "nano"
+          and seen["evidence"] == "EVIDENCE POST /cdn-cgi/" and seen["sample"] == "/s",
+          "a rules-yara job builds the evidence from the Ghidra result, runs the job's model and stores the checked rule")
+
+
 if __name__ == "__main__":
     test_zombie_past_bound_is_requeued_once()
     test_repeat_zombie_is_failed_not_looped_forever()
@@ -529,6 +569,7 @@ if __name__ == "__main__":
     test_heartbeating_lease_is_left_alone_and_never_requeued()
     test_lease_without_heartbeat_is_released_not_requeued()
     test_queued_job_asks_the_lease_to_yield_and_waits()
+    test_rules_job_runs_and_stores_its_result()
     if fails:
         print(f"\n{len(fails)} failure(s)")
         sys.exit(1)

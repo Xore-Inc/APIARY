@@ -44,8 +44,13 @@ injection-marker, grounded-IOC, deterministic-severity, model-digest, or
 idle-unload errors. The 30-second canary keep-alive is deliberately short;
 normal worker requests retain the bounded 10-minute default.
 
-The current session default is the #158-qualified
-`qwen3:14b@bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8`.
+The current session default (#4245 phase 3, 2026-12-02) is
+`apiary/orcacyber-nano:mix-13g@2e8d8c790da9a4390720f3326c9285c7969b3d6446d8f37ee717e0ad8e8d56ac`,
+qualified by the use-case benchmark in [`../llm-benchmark.md`](../llm-benchmark.md)
+(event-v2 95.0 against 77.0 for the previous default). Rollback: set
+`LLM_MODEL=qwen3:14b` and
+`LLM_EXPECTED_MODEL_DIGEST=bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8`
+(that model stays installed) and redeploy.
 Its tag, digest, generated-schema hash, `session-v5` prompt hash, request
 settings, host/runtime record, and per-case gates are controlled by
 [`../analysis/ghidra/models/approved-models.json`](../../analysis/ghidra/models/approved-models.json).

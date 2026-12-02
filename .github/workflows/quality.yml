@@ -1184,6 +1184,10 @@ jobs:
               # next_steps block, the read-only guardrail, the follow-up budget
               # and the transcript artifact, against a stateful Rev·Deck stub.
               python analysis/ghidra/worker/tests/test_revdeck_followup.py
+              # Local-LLM YARA rule generation (#4245 phase 3): extraction, the
+              # retry on a compile error, what is offered; yara checks skip
+              # when the CLI is missing.
+              python analysis/ghidra/worker/tests/test_llm_rules.py
               # Replacement Ghidra REST service (#245): fake analyzeHeadless, no
               # real Ghidra/JVM in CI -- verifies server.py's HTTP/queue layer
               # only, same "stub both sides" reasoning as the worker test above.
