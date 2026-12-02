@@ -401,7 +401,14 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
 
-def bind_socket(path: Path) -> Server:
+def bind_socket(path: Path, group: str | None = None) -> Server:
+    """Bind the bridge socket 0660 and hand it to `group` (default SOCKET_GROUP).
+
+    The group is a parameter so the result never depends on which groups the
+    host that runs this happens to define: the CI runner that also hosts the
+    live view has apiary-live, a GitHub-hosted one does not.
+    """
+    group = SOCKET_GROUP if group is None else group
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         path.unlink()
@@ -416,11 +423,16 @@ def bind_socket(path: Path) -> Server:
     finally:
         os.umask(old)
     try:
-        gid = grp.getgrnam(SOCKET_GROUP).gr_gid
-        os.chown(path, 0, gid)
+        # uid -1 keeps the owner: the service runs as root and creates the
+        # socket as root, so this is the same result as naming uid 0, and it
+        # is also the one chown an unprivileged member of the group may make.
+        os.chown(path, -1, grp.getgrnam(group).gr_gid)
     except KeyError:
         os.chmod(path, 0o600)
-        log(f"group {SOCKET_GROUP} does not exist; the socket is root-only")
+        log(f"group {group} does not exist; the socket is owner-only")
+    except PermissionError:
+        os.chmod(path, 0o600)
+        log(f"not allowed to give the socket to group {group}; the socket is owner-only")
     return server
 
 

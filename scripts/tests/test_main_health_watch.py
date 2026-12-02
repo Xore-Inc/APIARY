@@ -93,7 +93,7 @@ class WatchTests(unittest.TestCase):
         fake = FakeGh([run(GREEN_SHA, "success", OLD)], head_sha=HEAD_SHA, runs_for_head=False)
         self.go(fake)
         dispatched = [c for c in fake.calls if c[:2] == ["workflow", "run"]]
-        self.assertEqual(sorted(c[2] for c in dispatched), sorted(mhw.WORKFLOWS))
+        self.assertEqual(sorted(c[2] for c in dispatched), sorted(mhw.UNTESTED_WORKFLOWS))
         self.assertTrue(all(c[c.index("--ref") + 1] == "main" for c in dispatched))
         self.assertEqual([c for c in fake.calls if c[0] == "issue"], [])
 
