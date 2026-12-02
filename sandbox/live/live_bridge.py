@@ -407,6 +407,9 @@ def bind_socket(path: Path) -> Server:
         path.unlink()
     except FileNotFoundError:
         pass
+    # The socket is created 0660 by this umask (connecting needs write
+    # permission); only its group changes below. Its directory is 0750
+    # root:apiary-live (tmpfiles), mounted into the dashboard container alone.
     old = os.umask(0o117)
     try:
         server = Server(str(path), Handler)
@@ -415,7 +418,6 @@ def bind_socket(path: Path) -> Server:
     try:
         gid = grp.getgrnam(SOCKET_GROUP).gr_gid
         os.chown(path, 0, gid)
-        os.chmod(path, 0o660)
     except KeyError:
         os.chmod(path, 0o600)
         log(f"group {SOCKET_GROUP} does not exist; the socket is root-only")

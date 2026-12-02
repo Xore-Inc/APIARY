@@ -52,8 +52,8 @@ def clamp_bytes(value: int) -> int:
 
 
 def default_expiry(now: datetime | None = None) -> str:
-    now = now or datetime.now(timezone.utc)
-    return (now + timedelta(days=DEFAULT_RETENTION_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    when = (now or datetime.now(timezone.utc)) + timedelta(days=DEFAULT_RETENTION_DAYS)
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def ffmpeg_argv(out_dir: Path, name: str, fps: float, max_bytes: int, image: str = FFMPEG_IMAGE) -> list[str]:
@@ -202,13 +202,14 @@ class Recorder:
         try:
             if produced.exists() and produced.stat().st_size > 0 and self.frames > 0:
                 self.out_file.parent.mkdir(parents=True, exist_ok=True)
+                # No chmod: the export directories' default ACL gives the
+                # backend (uid 65534) read on what is created in them, and the
+                # Linux worker re-installs the file with its own mode and ACL.
                 shutil.copyfile(produced, self.out_file)
-                os.chmod(self.out_file, 0o640)
                 facts["file"] = self.out_file.name
                 facts["bytes"] = self.out_file.stat().st_size
                 facts["truncated"] = facts["bytes"] >= self.max_bytes - 64 * 1024
                 self.sidecar().write_text(json.dumps(facts, indent=1))
-                os.chmod(self.sidecar(), 0o640)
             else:
                 log_tail = (self._work / "ffmpeg.log").read_text(errors="replace")[-300:] if (self._work / "ffmpeg.log").exists() else ""
                 self.error = self.error or f"no video produced ({self.frames} frames) {log_tail}".strip()
