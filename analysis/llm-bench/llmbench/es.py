@@ -9,14 +9,63 @@ source indices; the values are never printed.
 
 from __future__ import annotations
 
+import base64
+import http.client
+import json
+import os
+import re
+import socket
+import ssl
 from typing import Iterator
 
 from .lease import load_gpu_queue
 
 
+def _curlrc_basic(path: str) -> str:
+    """Basic-auth token from a curl config `user = "name:password"` line.
+    Read only into memory, never logged."""
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            m = re.match(r'\s*(?:user|-u)\s*[=\s]\s*"?([^"\n]+)"?\s*$', line)
+            if m:
+                return base64.b64encode(m.group(1).encode()).decode()
+    raise ValueError(f"no user line in {path}")
+
+
+class _Direct:
+    """TLS straight to the ES shim's bridge address (host side): no curl
+    container per request, so a full-retention scroll is minutes, not an
+    hour. Same CA, same SNI and the same least-privilege user as the curl
+    path (LLMBENCH_ES_DIRECT=addr:port, GPU_QUEUE_ES_CURL_CONFIG)."""
+
+    def __init__(self, addr: str, curlrc: str, ca: str = "/etc/apiary/es-ca.crt"):
+        host, _, port = addr.rpartition(":")
+        self.addr = (host, int(port))
+        self.auth = _curlrc_basic(curlrc)
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.ctx.load_verify_locations(cafile=ca)
+
+    def _request(self, _host: str, method: str, path: str, body: dict | None = None) -> dict:
+        sock = socket.create_connection(self.addr, timeout=300)
+        conn = http.client.HTTPConnection("elasticsearch", timeout=300)
+        conn.sock = self.ctx.wrap_socket(sock, server_hostname="elasticsearch")
+        conn.request(method, path, body=json.dumps(body) if body is not None else None,
+                     headers={"Content-Type": "application/json", "Authorization": "Basic " + self.auth})
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        if resp.status >= 400:
+            raise RuntimeError(f"ES {method} {path.split('?')[0]} -> {resp.status}: {data[:200]!r}")
+        return json.loads(data)
+
+
 class ES:
     def __init__(self, host: str, queue=None):
         self.host = host
+        direct = os.environ.get("LLMBENCH_ES_DIRECT", "")
+        if queue is None and direct:
+            queue = _Direct(direct, os.environ.get("GPU_QUEUE_ES_CURL_CONFIG", ""))
         self.q = queue or load_gpu_queue()
 
     def search(self, index: str, body: dict) -> dict:

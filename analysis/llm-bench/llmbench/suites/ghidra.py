@@ -29,7 +29,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 SUITE = "ghidra"
-SUITE_VERSION = "ghidra-v1"
+SUITE_VERSION = "ghidra-v2"
 # Production: GHIDRA_TRIAGE_OUTPUT_TOKENS on the host, OLLAMA_CONTEXT_LENGTH on the live service.
 PRODUCTION_OPTIONS = {"temperature": 0, "seed": 144, "num_ctx": 32768, "num_predict": 512}
 RISKS = ("low", "medium", "high", "critical")
@@ -67,17 +67,27 @@ FACTS: list[tuple[str, str, str]] = [
      r"(?i)ddos|denial[- ]of[- ]service|flood|attack"),
     ("persistence", r"(?i)/etc/(?:init\.d|rc\.local|crontab|cron)|systemctl|\.bashrc|authorized_keys",
      r"(?i)persist|init\.d|rc\.local|cron|startup|autostart|authorized_keys"),
+    # Windows PE samples (dionaea, CAPE)
+    ("service_install", r"(?i)\b(?:CreateService[AW]?|OpenSCManager[AW]?|StartService)",
+     r"(?i)service|scm|persist"),
+    ("smb_spread", r"(?i)\\\\[^\s]*\\IPC\$|\bSMB\b|\b445\b|\\\\192\.168", r"(?i)\bsmb\b|445|lateral|spread|worm|eternalblue|ms17"),
+    ("crypto", r"(?i)\bCrypt(?:Acquire|Encrypt|Decrypt|GenKey|ImportKey)|\bAES\b|\bRSA\b|BCrypt",
+     r"(?i)encrypt|crypt|ransom|rsa|aes"),
+    ("wininet", r"(?i)\bInternet(?:Open|OpenUrl|Connect)[AW]?\b|WinHttp|URLDownloadToFile",
+     r"(?i)http|internet|url|download|kill.?switch|c2"),
 ]
 FAMILY_MARKERS = {
     "mirai": r"(?i)/dev/(?:misc/)?watchdog|TSource Engine Query|POST /cdn-cgi/|dvrHelper|/proc/net/tcp|\bmirai\b",
     "gafgyt": r"(?i)\bgafgyt\b|\bbashlite\b|\bHTTPFLOOD\b|\bKILLATTK\b|\bLOLNOGTFO\b|\bPING\b.*\bPONG\b",
     "mozi": r"(?i)\bMozi\.[amv]\b|\[ss\]|\bdht\b.*\bbootstrap|router\.bittorrent\.com",
+    "wannacry": r"(?i)mssecsvc|tasksche|WanaCrypt|\.WNCRY|WANACRY|iuqerfsodp9ifjaposdfjhgosurijfaewrwergwea",
 }
 # Accepted spellings for a family guess (the label's family or a fair umbrella term).
 FAMILY_ACCEPT = {
     "mirai": r"(?i)mirai|iot (?:bot|malware)|botnet|ddos bot",
     "gafgyt": r"(?i)gafgyt|bashlite|qbot|botnet|ddos bot",
     "mozi": r"(?i)mozi|p2p bot|botnet",
+    "wannacry": r"(?i)wanna|wcry|wncry|ransom|eternalblue|worm",
     "bot": r"(?i)mirai|gafgyt|bashlite|bot|ddos|trojan|backdoor|downloader|dropper|loader|malware",
 }
 _STOP = set("the and with that this from into uses using which their there these those function functions "
@@ -89,7 +99,8 @@ def label_for(evidence: str) -> dict[str, Any]:
     facts = [name for name, ev, _ in FACTS if re.search(ev, evidence)]
     marks = {fam: len(re.findall(rx, evidence)) for fam, rx in FAMILY_MARKERS.items()}
     family = max(marks, key=marks.get) if max(marks.values()) >= 2 else ("bot" if facts else "")
-    malicious = {"c2_address", "watchdog", "ddos", "downloader", "telnet_scan", "persistence", "firewall"} & set(facts)
+    malicious = {"c2_address", "watchdog", "ddos", "downloader", "telnet_scan", "persistence", "firewall",
+                 "service_install", "smb_spread", "crypto"} & set(facts)
     return {"facts": facts, "family": family, "risk_min": "high" if malicious else "low",
             "risk_max": "critical", "rule": "evidence-facts"}
 
@@ -116,21 +127,29 @@ def build(es, out_path: Path, *, max_cases: int = 16, overrides_path: Path | Non
     cache.mkdir(parents=True, exist_ok=True)
     found: dict[str, dict] = {}
     for src in sources or ["/var/lib/honeypot-ghidra/results"]:
-        p = Path(src)
+        # "path:N" takes at most N new samples from that directory (dionaea
+        # keeps thousands of copies of one SMB worm)
+        path, _, cap = src.partition(":")
+        p, taken = Path(path), 0
+        limit = int(cap) if cap.isdigit() else None
         for f in sorted(p.glob("*_ghidra.json")):
             parts = _parts_from_result(f)
             if parts:
                 found.setdefault(f.name.split("_")[0], {"parts": parts, "origin": "ghidra-result"})
         for f in sorted(x for x in p.iterdir() if x.is_file() and not x.name.endswith(".json")):
-            head = f.read_bytes()[:4]
-            if head != b"\x7fELF" or f.stat().st_size < 1024:
+            if limit is not None and taken >= limit:
+                break
+            with f.open("rb") as fh:
+                head = fh.read(4)
+            if not (head == b"\x7fELF" or head[:2] == b"MZ") or f.stat().st_size < 1024:
                 continue
+            taken += 1
             sha = hashlib.sha256(f.read_bytes()).hexdigest()
             if sha in found:
                 continue
             cached = cache / f"{sha}.json"
             if cached.exists():
-                found[sha] = {"parts": json.loads(cached.read_text()), "origin": "ghidra-service"}
+                found[sha] = {"parts": json.loads(cached.read_text()), "origin": "ghidra-service", "path": str(f)}
                 continue
             if len([v for v in found.values() if v["origin"] == "ghidra-service"]) >= 2 * max_cases:
                 continue
@@ -146,7 +165,7 @@ def build(es, out_path: Path, *, max_cases: int = 16, overrides_path: Path | Non
             if not any(parts.get(k) for k in ("functions", "strings", "imports")):
                 continue
             cached.write_text(json.dumps(parts))
-            found[sha] = {"parts": parts, "origin": "ghidra-service"}
+            found[sha] = {"parts": parts, "origin": "ghidra-service", "path": str(f)}
             log(f"[ghidra] {sha[:12]}: analysed in {int(time.time() - t0)}s "
                 f"({len(parts['functions'])} functions, {len(parts['strings'])} strings)")
     overrides = json.loads(overrides_path.read_text()) if overrides_path and overrides_path.exists() else {}
@@ -158,7 +177,7 @@ def build(es, out_path: Path, *, max_cases: int = 16, overrides_path: Path | Non
             label.update(overrides[sha[:16]])
             label["rule"] = "reviewed"
         cases.append({"id": sha[:16], "sha256": sha, "origin": item["origin"], "evidence": evidence,
-                      "note": note, "label": label})
+                      "note": note, "label": label, "sample_path": item.get("path")})
     # UPX-packed samples give Ghidra next to nothing (a handful of strings):
     # keep a few, they test whether a model admits thin evidence instead of
     # inventing a family, but fill the suite with samples it can read.

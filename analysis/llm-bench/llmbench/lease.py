@@ -40,7 +40,17 @@ def load_gpu_queue():
         raise ImportError(f"cannot load {path}")
     sys.modules.setdefault("gpu_queue", mod)
     spec.loader.exec_module(mod)
-    return sys.modules["gpu_queue"]
+    mod = sys.modules["gpu_queue"]
+    direct = os.environ.get("LLMBENCH_ES_DIRECT", "")
+    if direct and not getattr(mod, "_llmbench_direct", False):
+        # Host side: TLS straight to the shim instead of a curl container per
+        # call (those time out under load and made the lease yield for no
+        # reason). Same user (the GPU queue's curl config), CA and SNI.
+        from .es import _Direct
+        mod._request = _Direct(direct, os.environ.get(
+            "GPU_QUEUE_ES_CURL_CONFIG", "/etc/apiary/es-clients/apiary-gpu-queue.curlrc"))._request
+        mod._llmbench_direct = True
+    return mod
 
 
 def live_resident(live_base: str) -> list[str]:

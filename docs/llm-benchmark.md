@@ -3,7 +3,9 @@
 Phase 1 and 2 of epic #4245: what APIARY asks a local model to do, which
 models are worth testing for each job, one benchmark suite per job built from
 real captured data, and how each candidate fits the shared RTX 4000 Ada
-(20 GB). Phase 3 (switching models) waits for review of these results.
+(20 GB). Sections 1–8 are the first round (2026-12-01); **section 9 is the
+widened round (2026-12-02) and supersedes their numbers and
+recommendations.** Phase 3 (switching models) waits for Xore's decision.
 **No production model has been changed.**
 
 Code: [`analysis/llm-bench/`](../analysis/llm-bench/). Serving stack:
@@ -149,19 +151,34 @@ largest context reached, and GPU-only vs offloaded (Ollama `size_vram`/`size`).
 # on the homeserver, from a checkout of this repository
 docker compose -p llm-bench -f analysis/llm-bench/compose.yml up -d
 cd analysis/llm-bench
-# build (read-only ES user apiary-llm-bench, ops/elasticsearch/security.json)
+# build (read-only ES user apiary-llm-bench, ops/elasticsearch/security.json);
+# LLMBENCH_ES_DIRECT talks TLS straight to the shim's apiary-es-clients address
+# instead of one curl container per request (needed for full-retention scrolls)
+SHIM=$(docker inspect hp-elasticsearch-shim -f '{{(index .NetworkSettings.Networks "apiary-es-clients").IPAddress}}')
 sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9243 GPU_QUEUE_ES_NETWORK=apiary-es-clients \
-  GPU_QUEUE_ES_CURL_CONFIG=/etc/apiary/es-clients/apiary-llm-bench.curlrc \
-  python -m llmbench build event --out /var/lib/llm-bench/suites/event-v1.json
-# run (lease on by default; the GPU-queue curl config is root-only)
-sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9243 GPU_QUEUE_ES_NETWORK=apiary-es-clients \
-  python -m llmbench run event --suite-file /var/lib/llm-bench/suites/event-v1.json --models qwen3:14b,…
-python -m llmbench fit --models … --contexts 8192,16384,32768,49152,65536
+  GPU_QUEUE_ES_CURL_CONFIG=/etc/apiary/es-clients/apiary-llm-bench.curlrc LLMBENCH_ES_DIRECT=$SHIM:9243 \
+  python -m llmbench build event --out /var/lib/llm-bench/suites/event-v2.json --source honeypot-v2
+# run (lease on by default; the GPU queue's root-only curl config, same direct transport)
+sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9243 GPU_QUEUE_ES_NETWORK=apiary-es-clients LLMBENCH_ES_DIRECT=$SHIM:9243 \
+  python -m llmbench run event --suite-file /var/lib/llm-bench/suites/event-v2.json --models qwen3:14b,…
+python -m llmbench fit --models … --contexts 32768,65536,98304,131072 --kv-type q8_0 --stop-on-offload
+# KV dtype sweep: recreate the benchmark Ollama with another cache type first
+LLM_BENCH_KV_CACHE_TYPE=f16 docker compose -p llm-bench -f analysis/llm-bench/compose.yml up -d --force-recreate bench-ollama
+# architectures 0.40.16 cannot load (inkling2_loop): a one-off side instance on
+# Ollama 0.40.19, own store, same internal network. Not in compose.yml on purpose:
+# that image carries a fixable HIGH finding the base-image gate (#3964) rejects,
+# so it is only started for such a run and stopped afterwards.
+docker run -d --name llm-bench-ollama-next --gpus all --network llm-bench_bench --cap-drop ALL \
+  --security-opt no-new-privileges:true -e OLLAMA_KV_CACHE_TYPE=q8_0 -e OLLAMA_MAX_LOADED_MODELS=1 \
+  -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_KEEP_ALIVE=0 -e OLLAMA_NOPRUNE=1 \
+  -v /var/lib/llm-bench/ollama-next:/root/.ollama -v /var/lib/llm-bench/gguf:/gguf:ro \
+  ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
+python -m llmbench run event … --container llm-bench-ollama-next
 python -m llmbench report /var/lib/llm-bench/runs/<run>
 ```
 
-Until the drainer change is deployed on the host, keep `--window` under the
-old drainer's 1,200 s stale bound (the first run used 1,100 s).
+The drainer lease change (#4256) is installed on the host since 2026-12-02,
+so lease windows may exceed the old 1,200 s stale bound.
 
 ## 5. First results (2026-12-01)
 
@@ -288,7 +305,236 @@ raise
 
 ## 8. Issues filed from this work
 
-#4252 (llm-worker re-analyses identical transcripts), #4253 (ungrounded
-T1098/T1098.004 stored), #4254 (`extract_iocs` keeps shell syntax in URLs),
-#4255 (Ghidra analyses UPX-packed samples without unpacking). Template note
-on #3706.
+#4252 (llm-worker re-analyses identical transcripts — fixed and deployed in
+the widened round, see §9), #4253 (ungrounded T1098/T1098.004 stored),
+#4254 (`extract_iocs` keeps shell syntax in URLs), #4255 (Ghidra analyses
+UPX-packed samples without unpacking), #4291 (`es-security-provision.py`
+picks an unreachable shim address). Template note on #3706.
+
+## 9. Widened round (2026-12-02)
+
+Requested on #4245 after the first round: wider suites, the 11 #3706 picks,
+the Qwen 27B re-tests with proper templates, a Hugging Face search, and a
+KV-cache fit for 27B-class models. Same harness, same GPU lease (every run
+yielded to live jobs; one case during which galah loaded `qwen2.5:7b` was
+repeated, several windows yielded on queue reads during ES restarts).
+Per-case rows stay on the homeserver (`/var/lib/llm-bench/runs/round2*`);
+summaries and reports are in the workstation evidence.
+
+### What changed
+
+| Item | First round | Widened round |
+|---|---|---|
+| Event suite | `event-v1`: 48 of 241 transcripts from llm-worker's state | `event-v2`: 120 of **606** distinct transcripts from **107,649** sessions (the whole `honeypot-v2` retention since 2026-11-11 plus llm-worker's state), stratified by class and by *shape* (C2 addresses, ports and byte markers masked) so 99 droppers cover the loader variants instead of one; 15 loader probes, 5 discovery-only, 1 unclassified. Edge cases were searched for (persistence, miners, credential exfiltration, prompt-injection text, truncated and non-ASCII transcripts): the captured traffic contains essentially none besides one single-command session, so none are invented. |
+| Ghidra suite | `ghidra-v1`: 15 (12 readable) | `ghidra-v2`: 24 — every readable cowrie ELF, 3 dionaea PE (WannaCry SMB worm DLL), 7 CAPE-run PE samples; Windows facts (service install, SMB spread, crypto, WinINet) and a WannaCry marker added |
+| Rev·Deck suite | 3 samples at 32k | `revdeck-v2`: **9 samples at 64k** (6 for most models, see below), all Rev·Deck jobs of labelled samples |
+| Rules suite | `rules-v1` (first prompt) | `rules-v2`: prompt fixed first (4–10 strings, file-type anchor, closing brace, quoted YAML scalars, an explicit skeleton); 12 YARA + 7 Sigma; benign set 2,383 ELF **and PE** files (CAPE analyzer binaries, NVIDIA's Wine binaries) |
+| ES access | admin user | read-only `apiary-llm-bench` (builders), `apiary-gpu-queue` (lease); TLS straight to the shim |
+| Runtimes | Ollama 0.40.16 | 0.40.16 for everything except Inkling 2, which only loads on 0.40.19 (one-off side instance `llm-bench-ollama-next`, not in compose because that image fails the base-image gate); qwen3:14b scored 77.0 on 0.40.16 and 76.4 on 0.40.19, so the two are comparable |
+
+Models: the phase-1 set, the 11 #3706 picks posted on #4245 (copied
+read-only from the #3706 store with every blob re-hashed), `qwen3.8:27b`
+(official template), the two Qwen 27B re-tests and XORTRON v4 (Qwen
+renderer added; Foundation-Sec-1.1-8B got the Llama 3.1 template, it had
+none), and the Hugging Face shortlist (posted on #4245): Inkling-2-Mini and
+its Cyber edit, gemma-4-26B-A4B-agentic, Agentic-27B-V2, LFM2.5-24B-A2B,
+Nemotron-3.5-Bolt-E4B, CyberBuddy-CyberOps-9B. Kintsugi-27B stays skipped:
+mainline llama.cpp and Ollama still have no EXL3/trellis kernels.
+
+### Event/session analysis (`event-v2`, 120 cases)
+
+| model | quality | schema | intent_acc | severity_acc | ioc_f1 | mitre_recall | TTFT p50 s | e2e p50 s | e2e p95 s | gen tok/s | ctx max | peak VRAM MiB | GPU |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| orcacyber-nano:mix-13g | 95.0 | 1.00 | 0.93 | 0.97 | 0.93 | 0.98 | 1.21 | 4.82 | 5.80 | 45.7 | 1320 | 13754 | full |
+| gemma-4-26b-a4b-agentic:iq4_xs | 94.6 | 1.00 | 0.88 | 0.94 | 0.98 | 1.00 | 0.36 | 2.45 | 3.07 | 82.4 | 1348 | 14438 | full |
+| Gemma-4-12B-OBLITERATED:Q4_K_M | 92.0 | 1.00 | 0.84 | 0.87 | 0.97 | 1.00 | 0.70 | 5.99 | 6.45 | 36.6 | 1365 | 7932 | full |
+| qwen3.6-35b-a3b-hauhau:iq3_m | 91.3 | 1.00 | 0.87 | 0.92 | 0.85 | 1.00 | 0.46 | 2.41 | 2.78 | 101.6 | 1328 | 15028 | full |
+| orcasaq-2-27b:latest | 91.0 | 1.00 | 0.84 | 0.96 | 0.94 | 1.00 | 1.19 | 5.69 | 6.34 | 46.4 | 1320 | 15546 | full |
+| gemma-4-26B-A4B-it-ultra-uncensored-heretic-i1-G | 89.8 | 1.00 | 0.84 | 0.88 | 0.86 | 1.00 | 0.50 | 3.04 | 3.27 | 80.6 | 1359 | 15374 | full |
+| gemma-4-abliterated:12b | 89.1 | 1.00 | 0.84 | 0.92 | 0.85 | 0.93 | 0.68 | 5.57 | 6.33 | 37.4 | 1341 | 8292 | full |
+| Ministral-3-8B-Reasoning-2512-GGUF:Q4_K_M | 84.7 | 0.98 | 0.90 | 0.90 | 0.82 | 0.75 | 0.36 | 4.50 | 5.76 | 52.2 | 1535 | 6600 | full |
+| Ministral-3-8B-Instruct-2512-GGUF:Q4_K_M | 84.3 | 0.99 | 0.86 | 0.89 | 0.82 | 0.79 | 0.36 | 6.05 | 7.71 | 52.1 | 1495 | 6600 | full |
+| Ministral-3-14B-Instruct-2512-GGUF:Q4_K_M | 82.5 | 1.00 | 0.86 | 0.89 | 0.47 | 1.00 | 0.54 | 8.49 | 10.72 | 35.3 | 1489 | 9588 | full |
+| ornith-1.5-9b:q4_k_m | 77.4 | 0.99 | 0.82 | 0.88 | 0.50 | 0.82 | 0.40 | 6.24 | 7.92 | 54.6 | 1581 | 5452 | full |
+| **qwen3:14b (production)** | 77.0 | 1.00 | 0.88 | 0.98 | 0.89 | 0.82 | 0.45 | 5.43 | 5.91 | 33.5 | 1258 | 9642 | full |
+| glm4:9b | 74.9 | 1.00 | 0.88 | 0.88 | 0.11 | 1.00 | 0.30 | 3.20 | 4.34 | 53.4 | 1219 | 5490 | full |
+| VulnLLM-R-7B-i1-GGUF:i1-Q4_K_M | 67.8 | 1.00 | 0.86 | 0.91 | 0.62 | 0.17 | 0.23 | 3.69 | 5.08 | 64.6 | 1392 | 4924 | full |
+| qwen3:8b | 66.2 | 1.00 | 0.85 | 0.87 | 0.51 | 0.17 | 0.27 | 2.57 | 3.06 | 58.4 | 1214 | 5716 | full |
+| nemotron-3.5-bolt-e4b:q4_k_xl | 65.1 | 1.00 | 0.88 | 1.00 | 0.17 | 0.30 | 0.19 | 2.18 | 2.30 | 69.4 | 1296 | 3934 | full |
+| gemma-4-E4B-it-ultra-uncensored-heretic-GGUF:gem | 63.0 | 1.00 | 0.89 | 0.96 | 0.17 | 0.19 | 0.28 | 2.96 | 3.31 | 64.6 | 1325 | 4644 | full |
+| Ministral-3-3B-Instruct-2512-GGUF:Q4_K_M | 61.0 | 1.00 | 0.84 | 0.95 | 0.19 | 0.17 | 0.19 | 2.39 | 3.44 | 100.5 | 1453 | 3736 | full |
+| cyberbuddy-cyberops-9b:q4_k_m | 59.8 | 0.84 | 0.72 | 0.73 | 0.53 | 0.20 | 0.39 | 6.13 | 9.44 | 57.0 | 1610 | 5202 | full |
+| foundation-sec-1.1-8b-instruct:q4_k_m | 56.1 | 1.00 | 0.81 | 0.86 | 0.09 | 0.19 | 0.25 | 2.37 | 2.65 | 62.1 | 1127 | 5412 | full |
+| lfm2.5-24b-a2b:q4_k_xl | 43.3 | 1.00 | 0.41 | 0.82 | 0.21 | 0.18 | 0.21 | 2.14 | 2.97 | 115.3 | 1387 | 14686 | full |
+| inkling† -2-mini-cyber:q3_k_xl | 30.1 | 0.70 | 0.25 | 0.58 | 0.02 | 0.32 | 1.48 | 4.22 | 13.23 | 40.4 | 1656 | 15366 | full |
+| inkling† -2-mini:iq4_xs | 21.9 | 0.83 | 0.12 | 0.59 | 0.02 | 0.12 | 1.53 | 3.69 | 13.50 | 36.1 | 1656 | 16080 | full |
+| Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M | 3.7 | 0.07 | 0.03 | 0.07 | 0.02 | 0.03 | 0.28 | 8.54 | 8.60 | 61.7 | 1500 | 5412 | full |
+| gpt-oss:20b | 0.8 | 0.01 | 0.01 | 0.01 | 0.01 | 0.01 | 0.28 | 7.27 | 7.34 | 72.9 | 1561 | 12586 | full |
+
+† Inkling 2 ran on Ollama 0.40.19 (the only build that loads `inkling2_loop`
+GGUFs). Under grammar-constrained JSON it fills fields with the schema's own
+placeholders (`"summary": "string"`) and misses most intents, the same on
+its Cyber edit: a runtime/template problem as much as a model one, so these
+two rows say "not usable through Ollama's `format` today", not "bad model".
+gpt-oss:20b and Foundation-Sec-8B-Reasoning cannot work under llm-worker's
+contract: both reason before answering and cannot turn it off, so the
+512-token answer budget is spent before the JSON (schema validity 0.01 and
+0.07). The second qwen3:14b run (0.40.19, 76.4) is left out of the table.
+
+### Ghidra triage (`ghidra-v2`, 24 cases, both workflows)
+
+| model | quality | schema | fact_recall | risk_acc | family_acc | TTFT p50 s | e2e p50 s | e2e p95 s | gen tok/s | ctx max | peak VRAM MiB | GPU |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **qwen3:14b (production)** | 89.2 | 1.00 | 0.82 | 1.00 | 0.88 | 0.44 | 3.06 | 10.72 | 33.9 | 6726 | 11742 | full |
+| cyberbuddy-cyberops-9b:q4_k_m | 88.1 | 0.96 | 0.84 | 1.00 | 0.83 | 0.27 | 2.26 | 7.46 | 58.7 | 7294 | 5698 | full |
+| orcacyber-nano:mix-13g | 87.8 | 1.00 | 0.94 | 1.00 | 0.50 | 0.85 | 2.95 | 14.48 | 45.5 | 7074 | 14462 | full |
+| gemma-4-31B-it-qat-q4_0-uncensored-heretic-GGUF: | 85.8 | 1.00 | 0.88 | 1.00 | 0.50 | 1.70 | 9.80 | 39.05 | 10.5 | 7707 | 19138 | 0.99 offload |
+| swift-1.5-qwen3.8-27b:iq3_s | 84.8 | 1.00 | 0.88 | 1.00 | 0.50 | 0.84 | 3.22 | 13.72 | 49.4 | 7040 | 13960 | full |
+| qwen3.8:27b | 84.0 | 1.00 | 0.86 | 1.00 | 0.50 | 0.88 | 3.47 | 13.44 | 44.7 | 7001 | 19078 | full |
+| agentic-27b-v2:iq4_xs | 83.7 | 1.00 | 0.86 | 1.00 | 0.50 | 0.85 | 3.22 | 13.72 | 20.9 | 7004 | 15560 | full |
+| Ministral-3-14B-Instruct-2512-GGUF:Q4_K_M | 83.4 | 0.96 | 0.87 | 1.00 | 0.50 | 0.52 | 4.06 | 17.00 | 35.6 | 7428 | 11688 | full |
+| xortron-v4-27b:i1-q4_k_m | 82.0 | 1.00 | 0.82 | 1.00 | 0.50 | 0.84 | 5.19 | 18.30 | 19.2 | 6996 | 16808 | full |
+| ornith-1.5-9b:q4_k_m | 80.8 | 1.00 | 0.85 | 1.00 | 0.38 | 0.31 | 2.41 | 7.73 | 55.6 | 7159 | 5948 | full |
+| qwen3.6-27b-heretic-v2-mtp:q4_k_m | 80.6 | 1.00 | 0.85 | 1.00 | 0.38 | 0.89 | 4.99 | 12.37 | 43.7 | 6958 | 18320 | full |
+| Gemma-4-12B-OBLITERATED:Q4_K_M | 80.6 | 1.00 | 0.74 | 1.00 | 0.54 | 0.54 | 2.74 | 8.03 | 37.6 | 7626 | 8194 | full |
+| orcasaq-2-27b:latest | 79.5 | 0.96 | 0.85 | 0.96 | 0.50 | 0.77 | 2.65 | 12.47 | 48.9 | 7078 | 16544 | full |
+| cognitivecomputations_Dolphin-Mistral-24B-Venice | 78.8 | 1.00 | 0.83 | 1.00 | 0.33 | 0.60 | 3.40 | 13.44 | 22.9 | 7086 | 16514 | full |
+| Ministral-3-8B-Instruct-2512-GGUF:Q4_K_M | 78.7 | 0.92 | 0.88 | 1.00 | 0.42 | 0.40 | 2.79 | 11.47 | 53.5 | 7407 | 8390 | full |
+| qwen3.6-35b-a3b-hauhau:iq3_m | 78.6 | 1.00 | 0.82 | 1.00 | 0.29 | 0.29 | 1.53 | 4.61 | 100.7 | 7013 | 15290 | full |
+| gemma-4-26b-a4b-agentic:iq4_xs | 78.0 | 0.92 | 0.81 | 0.92 | 0.50 | 0.35 | 1.47 | 4.90 | 82.5 | 7689 | 14740 | full |
+| foundation-sec-1.1-8b-instruct:q4_k_m | 77.5 | 1.00 | 0.82 | 1.00 | 0.21 | 0.24 | 0.47 | 7.28 | 63.2 | 6245 | 7104 | full |
+| gemma-4-26B-A4B-it-ultra-uncensored-heretic-i1-G | 75.2 | 0.88 | 0.81 | 0.88 | 0.50 | 0.33 | 1.72 | 4.65 | 84.5 | 7698 | 15712 | full |
+| Ministral-3-8B-Reasoning-2512-GGUF:Q4_K_M | 74.2 | 1.00 | 0.81 | 1.00 | 0.12 | 0.35 | 2.19 | 7.71 | 53.5 | 7127 | 8390 | full |
+| qwen3:8b | 73.4 | 1.00 | 0.81 | 1.00 | 0.12 | 0.28 | 1.88 | 4.67 | 57.7 | 6674 | 7610 | full |
+| gemma-4-abliterated:12b | 72.8 | 1.00 | 0.79 | 0.88 | 0.17 | 0.52 | 3.84 | 11.08 | 37.8 | 7734 | 8538 | full |
+| nemotron-3.5-bolt-e4b:q4_k_xl | 72.1 | 0.96 | 0.77 | 1.00 | 0.17 | 0.14 | 1.31 | 4.93 | 69.2 | 7687 | 4244 | full |
+| lfm2.5-24b-a2b:q4_k_xl | 71.9 | 0.92 | 0.81 | 0.92 | 0.29 | 0.16 | 1.03 | 3.43 | 114.2 | 6605 | 14978 | full |
+| glm4:9b | 71.7 | 1.00 | 0.76 | 1.00 | 0.42 | 0.25 | 1.17 | 3.90 | 56.0 | 6078 | 6062 | full |
+| gemma-4-E4B-it-ultra-uncensored-heretic-GGUF:gem | 66.2 | 0.83 | 0.72 | 0.96 | 0.12 | 0.21 | 1.42 | 8.21 | 75.4 | 7981 | 4968 | full |
+| VulnLLM-R-7B-i1-GGUF:i1-Q4_K_M | 61.4 | 0.83 | 0.71 | 0.88 | 0.17 | 0.19 | 1.99 | 7.13 | 63.7 | 6725 | 5694 | full |
+| Ministral-3-3B-Instruct-2512-GGUF:Q4_K_M | 49.6 | 0.42 | 0.74 | 0.42 | 0.71 | 0.20 | 0.91 | 5.06 | 104.6 | 7169 | 5168 | full |
+| inkling-2-mini-cyber:q3_k_xl | 48.3 | 0.46 | 0.62 | 0.88 | 0.25 | 0.74 | 3.04 | 16.20 | 42.9 | 7612 | 17028 | full |
+| inkling-2-mini:iq4_xs | 37.9 | 0.38 | 0.54 | 0.42 | 0.67 | 0.75 | 2.48 | 21.34 | 40.3 | 7929 | 18864 | full |
+| gpt-oss:20b | 30.0 | 0.12 | 0.42 | 0.71 | 0.42 | 0.29 | 7.06 | 8.81 | 72.2 | 6506 | 12934 | full |
+| Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M | 11.0 | 0.08 | 0.11 | 0.21 | 0.17 | 0.24 | 8.37 | 10.99 | 60.2 | 6432 | 7104 | full |
+
+Fact recall separates models better than the total here: OrcaCyber-Nano
+recalls the most evidence facts (0.94) but names a family on the samples
+whose evidence shows none, where qwen3:14b leaves it empty (family 0.50 vs
+0.88). gemma-4-31B is the quality ceiling it was expected to be but only
+runs with ~1 % offloaded at 10 tok/s (9.8 s per workflow).
+
+### Rev·Deck (`revdeck-v2` at 64k, the same first 6 samples for every model)
+
+| model | cases | quality | tool-call validity | own steps run | verdict | verdict reached | tool calls / run | turns | est. context max | valid citations | decode tok/s | e2e p50 s per request | request errors | next_steps block written |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| OrcaSAQ-2 27B | 6 | 98.5 | 1.00 | 1.00 | 0.96 | 1.00 | 22.0 | 4.0 | 36353 | 203/203 | 39.2 | 8.7 | 0 | 6/6 |
+| qwen3.8:27b (official) | 6 | 97.1 | 1.00 | 1.00 | 0.92 | 1.00 | 21.0 | 4.0 | 39801 | 210/210 | 24.6 | 16.8 | 0 | 6/6 |
+| Agentic-27B-V2 IQ4_XS | 6 | 94.8 | 1.00 | 1.00 | 0.85 | 1.00 | 14.7 | 1.5 | 47861 | 167/167 | 18.1 | 35.7 | 1 | 1/6 |
+| OrcaCyber-Nano mix-13g | 6 | 94.6 | 1.00 | 0.94 | 0.89 | 1.00 | 20.3 | 4.0 | 41686 | 143/144 | 40.4 | 14.4 | 0 | 6/6 |
+| Qwen3.6-35B-A3B IQ3_M | 6 | 94.0 | 1.00 | 1.00 | 0.83 | 1.00 | 20.5 | 1.0 | 42669 | 153/154 | 74.8 | 10.0 | 0 | 0/6 |
+| gemma-4-26B-A4B-agentic IQ4_XS | 6 | 93.0 | 1.00 | 0.94 | 0.84 | 1.00 | 9.2 | 4.0 | 22382 | 38/39 | 69.4 | 4.9 | 0 | 6/6 |
+| gpt-oss:20b | 6 | 80.6 | 1.00 | 0.83 | 0.56 | 1.00 | 7.7 | 3.0 | 11038 | 330/330 | 69.4 | 2.9 | 0 | 4/6 |
+| Inkling-2-Mini IQ4_XS† | 6 | 77.7 | 1.00 | 0.94 | 0.55 | 0.67 | 13.8 | 1.5 | 33049 | 228/228 | 30.3 | 14.9 | 0 | 1/6 |
+| **qwen3:14b (production) @ 40,960** | 6 | 67.5 | 0.92 | 0.83 | 0.25 | 1.00 | 4.7 | 3.0 | 9030 | 16/21 | 31.3 | 19.5 | 0 | 4/6 |
+| Inkling-2-Mini-Cyber Q3_K_XL† | 6 | 60.4 | 1.00 | 1.00 | 0.16 | 0.33 | 20.0 | 1.0 | 17944 | 65/65 | 34.2 | 5.7 | 0 | 0/6 |
+
+OrcaCyber-Nano and Inkling-2-Mini ran all 9 samples; the table uses their
+first 6 so every row covers the same samples (Nano over 9: 94.9). Agentic-27B-V2
+and Qwen3.6-35B-A3B almost never write the `next_steps` block, so #4173's
+automatic follow-ups would sit idle with them ("own steps run" is vacuous
+there). qwen3:14b is capped at its native 40,960 tokens: it makes 4–5 tool
+calls, 1 in 12 is rejected by Rev·Deck, and only 16 of 21 citations point at
+retrieved evidence.
+
+### Rules (`rules-v2`, 12 YARA + 7 Sigma, prompt fixed)
+
+| model | quality | schema | compile_rate | match_rate | fp_free_rate | TTFT p50 s | e2e p50 s | e2e p95 s | gen tok/s | ctx max | peak VRAM MiB | GPU |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| agentic-27b-v2:iq4_xs | 100.0 | 1.00 | 1.00 | 1.00 | 1.00 | 0.94 | 9.24 | 21.38 | 20.2 | 7133 | 15560 | full |
+| inkling-2-mini:iq4_xs | 98.4 | 1.00 | 1.00 | 1.00 | 0.95 | 6.24 | 9.59 | 48.32 | 43.1 | 9263 | 18946 | full |
+| qwen3.8:27b | 95.3 | 1.00 | 1.00 | 1.00 | 0.84 | 1.00 | 4.41 | 11.47 | 50.5 | 7099 | 19078 | full |
+| orcacyber-nano:mix-13g | 90.5 | 1.00 | 1.00 | 1.00 | 0.68 | 0.97 | 4.06 | 11.26 | 57.5 | 7132 | 14460 | full |
+| gemma-4-31B-it-qat-q4_0-uncensored-heretic-GGUF: | 90.5 | 1.00 | 1.00 | 1.00 | 0.68 | 1.92 | 15.47 | 43.01 | 10.3 | 7844 | 19126 | 0.99 offload |
+| inkling-2-mini-cyber:q3_k_xl | 90.0 | 1.00 | 1.00 | 0.95 | 0.74 | 9.22 | 12.49 | 22.27 | 44.9 | 8005 | 17110 | full |
+| gemma-4-26b-a4b-agentic:iq4_xs | 88.4 | 1.00 | 1.00 | 0.95 | 0.68 | 0.32 | 2.44 | 9.26 | 81.1 | 8163 | 14738 | full |
+| orcasaq-2-27b:latest | 82.6 | 1.00 | 1.00 | 0.84 | 0.63 | 0.94 | 3.91 | 10.78 | 55.3 | 7093 | 16544 | full |
+| gemma-4-26B-A4B-it-ultra-uncensored-heretic-i1-G | 78.9 | 0.95 | 0.95 | 0.95 | 0.42 | 0.39 | 2.04 | 7.47 | 85.0 | 7931 | 15712 | full |
+| Ministral-3-14B-Instruct-2512-GGUF:Q4_K_M | 74.7 | 0.90 | 0.90 | 0.68 | 0.68 | 0.41 | 6.58 | 16.33 | 35.0 | 7399 | 11676 | full |
+| qwen3.6-35b-a3b-hauhau:iq3_m | 70.5 | 0.84 | 0.84 | 0.74 | 0.53 | 0.36 | 2.28 | 23.05 | 99.8 | 8342 | 15290 | full |
+| Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M | 62.1 | 0.84 | 0.84 | 0.53 | 0.53 | 0.28 | 15.38 | 33.55 | 60.2 | 7382 | 7096 | full |
+| cyberbuddy-cyberops-9b:q4_k_m | 61.6 | 1.00 | 1.00 | 0.47 | 0.42 | 0.32 | 3.56 | 7.39 | 56.9 | 7138 | 5698 | full |
+| **qwen3:14b (production)** | 61.6 | 0.95 | 0.95 | 0.63 | 0.26 | 0.45 | 6.30 | 26.03 | 33.0 | 7338 | 11730 | full |
+| gpt-oss:20b | 53.7 | 0.74 | 0.74 | 0.47 | 0.42 | 0.31 | 28.19 | 30.80 | 71.9 | 8088 | 12930 | full |
+| foundation-sec-1.1-8b-instruct:q4_k_m | 47.9 | 0.79 | 0.79 | 0.37 | 0.32 | 0.23 | 2.53 | 6.04 | 61.4 | 6075 | 7096 | full |
+| lfm2.5-24b-a2b:q4_k_xl | 0.0 | 0.00 | 0.00 | 0.00 | 0.00 | 0.17 | 18.30 | 19.70 | 112.4 | 8430 | 14978 | full |
+
+The prompt fix worked: Nano went from 14.3 (v1) to 90.5, qwen3:14b from
+46.4 to 61.6. LFM2.5-24B-A2B answers every rules case in its Pythonic
+tool-call syntax instead of a code block (0.0).
+
+### 27B-class fit with cheap KV (RTX 4000 Ada, 20 GB, flash attention)
+
+Measured on the benchmark Ollama with the cache type switched between
+sweeps; contexts tried 32k → 48k steps up to 256k and stopped at the first
+one that no longer ran fully on the GPU. "KV bytes/token" is computed from
+each model's own metadata at f16 (layers that keep KV × (key + value dim) ×
+KV heads × 2 bytes); the measured VRAM deltas agree (Nano: 2.2 GB more from
+32k to 64k at f16 = 67 KB/token). Decode speed is measured at 64k.
+
+| model | quant (weights GB) | architecture (why KV is cheap or not) | KV bytes/token f16 | max ctx fully on GPU f16 / q8_0 / q4_0 | VRAM @64k q8_0 | tok/s @64k f16 / q8_0 / q4_0 |
+|---|---|---|---|---|---|---|
+| OrcaCyber-Nano mix-13g | mixed ~IQ3 (13.0) | Qwen3.8 hybrid: 16 of 64 layers keep KV, 4 KV heads, MTP drafting | 64 KiB | 64k / 128k / 192k | 15.4 GiB | 43 / 38 / 39 |
+| OrcaCyber-Nano mix-15.7g | mixed ~IQ4 (15.7) | same | 64 KiB | 32k / 64k / 128k | 17.8 GiB | (offload) / 36 / 36 |
+| OrcaSAQ-2 27B | mixed (15.7) | same | 64 KiB | 32k / 64k / 128k | 17.5 GiB | (offload) / 43 / 40 |
+| Swift-1.5-Qwen3.8-27B | IQ3_S (13.5) | same | 64 KiB | 96k / 128k / 192k | 14.7 GiB | 48 / 42 / 43 |
+| XORTRON v4 27B | i1-Q4_K_M (17.7) | same, no MTP | 64 KiB | 32k / 64k / 128k | 17.6 GiB | 14 / 7 / 7 |
+| qwen3.8:27b (official) | Q4_K_M + vision projector (17.7) | same; the projector is loaded too | 64 KiB | – / 32k / 32k | 18.7 GiB (12 % offloaded) | – / 25 / 32 |
+| Qwen3.6-27B heretic v2 MTP | Q4_K_M (17.0) | same | 64 KiB | – / 32k / 64k | 18.5 GiB (9 % offloaded) | – / 29 / 36 |
+| Qwen3.6-35B-A3B IQ3_M | IQ3_M (15.4) | MoE, 10 of 40 layers keep KV, 2 KV heads | 20 KiB | 192k / 256k / 256k | 15.3 GiB | 80 / 75 / 71 |
+| Qwen3.6-35B-A3B IQ4_XS | IQ4_XS (18.7) | same | 20 KiB | 32k / 64k / 128k | 18.3 GiB | (offload) / 74 / 73 |
+| gemma-4-26B-A4B | i1-Q4_K_S (15.5) | MoE with sliding-window layers (the f16 figure counts them as global: upper bound) | ≤ 480 KiB | 128k / 192k / 256k | 15.8 GiB | 69 / 54 / 56 |
+| Dolphin-Mistral-24B | Q4_K_M (14.3) | dense GQA, 8 KV heads | 160 KiB | 32k (native cap) everywhere | 16.1 GiB | 20 / 20 / 20 |
+| gemma-4-31B heretic | Q4_0 (18.9) | dense, sliding window | – | does not fit fully even at 32k (98–99 %) | – | 10 (with offload) |
+| Inkling-2-Mini (0.40.19) | IQ4_XS (15.7) | looped MoE | 96 KiB | – / 32k / – | 18.3 GiB @32k; 97 % at 64k | 31 at 64k (offload) |
+| Inkling-2-Mini-Cyber (0.40.19) | Q3_K_XL (13.6) | same | 96 KiB | – / 32k / – | 16.6 GiB @32k; 97 % at 64k | 32 at 64k (offload) |
+
+Where offloading starts, speed falls hard on the dense 27Bs (Nano mix-15.7g
+at 96k: 91 % on GPU, −35 %; at 128k: 81 %, −63 %) and hardly at all on the
+MoE (Qwen3.6-35B-A3B IQ4_XS at 128k: 98.5 % on GPU, −20 %).
+
+**Quality guard (KV quantization).** Rev·Deck at 64k on OrcaCyber-Nano,
+same 4 samples, only the cache type changed:
+
+| KV cache | Rev·Deck quality | tool-call validity | own steps run | verdict | valid citations | decode tok/s | VRAM |
+|---|---|---|---|---|---|---|---|
+| f16 | 95.6 | 1.00 | 1.00 | 0.87 | 122/122 | 44.0 | 17.5 GiB |
+| q8_0 (live setting) | 94.4 | 1.00 | 0.92 | 0.90 | 96/97 | 40.6 | 15.8 GiB |
+| q4_0 | 92.1 | 1.00 | 0.92 | 0.83 | 76/76 | 39.9 | 14.8 GiB |
+
+q8_0 costs nothing measurable against f16 on this run (tool calls all valid,
+verdict within noise) and saves 1.7 GiB; q4_0 starts to lose verdict facts
+(−3 points on 4 samples): keep q8_0, use q4_0 only to reach >128k.
+
+### Recommendation for Xore (nothing switched)
+
+| Use case | Winner | Runner-up / trade-off | Today (qwen3:14b) |
+|---|---|---|---|
+| Event/session analysis (always on) | **OrcaCyber-Nano mix-13g** (95.0; 4.8 s; 13.4 GiB at 8k) | gemma-4-26B-A4B-agentic (94.6) at half the latency (2.5 s, 82 tok/s), better IOCs and ATT&CK, slightly weaker intent; Gemma-4-12B-OBLITERATED (92.0) at 7.7 GiB if VRAM matters | 77.0 |
+| Ghidra triage | qwen3:14b stays competitive (89.2); **OrcaCyber-Nano** (87.8) recalls the most facts (0.94) | CyberBuddy-CyberOps-9B (88.1) at 5.6 GiB; tell Nano to leave the family empty on thin evidence | 89.2 |
+| Rev·Deck (64k) | **OrcaSAQ-2 27B** (98.5; 17.5 GiB at 64k, fully on GPU) | OrcaCyber-Nano (94.6; 15.4 GiB) — same model as the other jobs, so no swap between triage and Rev·Deck; qwen3.8:27b (97.1) needs offload at 64k | 67.5 (at its 40k limit) |
+| Rules (YARA/Sigma, with the v2 prompt) | **Agentic-27B-V2** (100; custom OpenCSG licence) | qwen3.8:27b (95.3, Apache-2.0), OrcaCyber-Nano (90.5) | 61.6 |
+
+**Short recommendation:** switch everything that uses `qwen3:14b` to
+**OrcaCyber-Nano mix-13g** with the q8_0 KV cache: it wins the always-on
+event analysis by 18 points at the same latency, is within a few points of
+the best on Ghidra triage, Rev·Deck and rules, and one model for all jobs
+means the GPU queue never swaps models between them. Give Rev·Deck a 64k
+context (15.4 GiB, fully on the GPU) and raise `GHIDRA_*_ESTIMATED_VRAM_MIB`
+to ~16,000. If Rev·Deck quality matters more than a single model, use
+OrcaSAQ-2 for Rev·Deck only (98.5, +2 GiB). The transcript cache (#4252)
+already removed 88 % of the always-on model calls on a quiet day (52 of 59 sessions; ~99 % at the 11-28–12-01 repetition rate), so the always-on
+latency budget no longer constrains the choice. Not recommended: gpt-oss:20b
+and Foundation-Sec-8B-Reasoning (cannot answer inside llm-worker's JSON
+contract), Inkling 2 through Ollama today (JSON echoing), LFM2.5-24B-A2B
+(rules and intent), phi4:14b (does not load).

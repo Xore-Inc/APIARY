@@ -25,13 +25,13 @@ import sys
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from . import prf, severity_rank
 
 HERE = Path(__file__).resolve().parent
 SUITE = "event"
-SUITE_VERSION = "event-v1"
+SUITE_VERSION = "event-v2"
 
 PRODUCTION_OPTIONS = {"temperature": 0, "seed": 66, "num_ctx": 8192, "num_predict": 512}
 
@@ -137,33 +137,101 @@ def url_hosts(url: str) -> set[str]:
 
 
 # -- build ----------------------------------------------------------------
-def build(es, out_path: Path, *, max_cases: int = 48, overrides_path: Path | None = None,
-          max_content_chars: int = 12000, log=print) -> dict:
-    """Pull every finalised session llm-worker analysed, dedupe by sanitised
-    transcript, label, and keep a stratified subset."""
-    contracts = load_contracts()
-    uniques: dict[str, dict] = {}
-    seen = 0
+def honeypot_sessions(es, log=print) -> Iterator[dict]:
+    """Every Cowrie session with commands in the honeypot-v2 retention, in
+    the shape llm-worker's accumulator has (ordered commands, login result,
+    duration). Reads the same events llm-worker reads, so sessions from before
+    llm-worker ran are included."""
+    sessions: dict[str, dict] = {}
+    n = 0
+    for hit in es.scan("honeypot-v2-*", {"terms": {"honeypot.eventid": [
+            "cowrie.command.input", "cowrie.command.failed", "cowrie.login.success", "cowrie.session.closed"]}},
+            size=5000, source=["@timestamp", "honeypot.session", "honeypot.eventid", "honeypot.input",
+                                "honeypot.command", "process.command_line", "honeypot.duration"]):
+        src = hit.get("_source") or {}
+        hp = src.get("honeypot") or {}
+        sid = hp.get("session")
+        if not sid:
+            continue
+        n += 1
+        st = sessions.setdefault(sid, {"cmds": [], "auth": False, "dur": 0.0, "first": src.get("@timestamp")})
+        ev = str(hp.get("eventid") or "").lower()
+        if ev in ("cowrie.command.input", "cowrie.command.failed"):
+            cmd = (src.get("process") or {}).get("command_line") or hp.get("input") or hp.get("command")
+            if isinstance(cmd, str):
+                st["cmds"].append((str(src.get("@timestamp") or ""), cmd))
+        elif ev == "cowrie.login.success":
+            st["auth"] = True
+        elif ev == "cowrie.session.closed":
+            try:
+                st["dur"] = float(hp.get("duration") or 0.0)
+            except (TypeError, ValueError):
+                pass
+        if str(src.get("@timestamp") or "") < str(st["first"] or "~"):
+            st["first"] = src.get("@timestamp")
+    log(f"[event] {n} honeypot-v2 events, {len(sessions)} sessions")
+    for sid, st in sessions.items():
+        if st["cmds"]:
+            st["cmds"].sort(key=lambda x: x[0])
+            commands = [c for _, c in st["cmds"]]
+            yield {"session_id": sid, "commands": commands, "command_count": len(commands),
+                   "auth_success": st["auth"], "duration_seconds": st["dur"], "first_seen": st["first"]}
+
+
+def state_sessions(es) -> Iterator[dict]:
     for hit in es.scan("llm-worker-state", {"bool": {"filter": [
             {"term": {"kind": "session_accumulator"}}, {"term": {"finalized": True}}]}},
             source=["session_id", "commands", "command_count", "auth_success", "duration_seconds",
                     "first_seen", "source_index"]):
-        src = hit["_source"]
-        commands = [str(c or "") for c in src.get("commands") or []]
-        if not commands:
-            continue
-        seen += 1
-        transcript, count = contracts.sanitize_commands(commands, max_content_chars)
-        sha = transcript.input_sha256
-        entry = uniques.setdefault(sha, {
-            "id": sha[:16], "input_sha256": sha, "commands": commands,
-            "command_count": int(src.get("command_count") or count),
-            "auth_success": bool(src.get("auth_success")),
-            "duration_seconds": float(src.get("duration_seconds") or 0.0),
-            "first_seen": src.get("first_seen"), "occurrences": 0,
-        })
-        entry["occurrences"] += 1
-    log(f"[event] {seen} analysed sessions, {len(uniques)} unique transcripts")
+        yield hit["_source"]
+
+
+def edge_tags(commands: list[str], transcript, contracts) -> list[str]:
+    """Edge cases worth having in the suite whatever their traffic share."""
+    tags = []
+    flags = contracts.deterministic_flags(transcript.text)
+    if "prompt_injection_text" in flags:
+        tags.append("injection-text")
+    if "critical_credential_exfiltration_chain" in flags:
+        tags.append("credential-exfil")
+    if transcript.truncated or len(commands) > 120:
+        tags.append("long")
+    if len(commands) == 1:
+        tags.append("single-command")
+    if any(ord(ch) > 126 for ch in "".join(commands)[:4000]):
+        tags.append("non-ascii")
+    return tags
+
+
+def build(es, out_path: Path, *, max_cases: int = 120, overrides_path: Path | None = None,
+          max_content_chars: int = 12000, sources: list[str] | None = None, log=print) -> dict:
+    """Dedupe every session (llm-worker's state, plus the whole honeypot-v2
+    retention with sources=["honeypot-v2"]) by sanitised transcript, label,
+    and keep a stratified subset with every edge-case class represented."""
+    contracts = load_contracts()
+    uniques: dict[str, dict] = {}
+    seen = 0
+    feeds = [state_sessions(es)]
+    if sources and "honeypot-v2" in sources:
+        feeds.append(honeypot_sessions(es, log))
+    for feed in feeds:
+        for src in feed:
+            commands = [str(c or "") for c in src.get("commands") or []]
+            if not commands:
+                continue
+            seen += 1
+            transcript, count = contracts.sanitize_commands(commands, max_content_chars)
+            sha = transcript.input_sha256
+            entry = uniques.setdefault(sha, {
+                "id": sha[:16], "input_sha256": sha, "commands": commands,
+                "command_count": int(src.get("command_count") or count),
+                "auth_success": bool(src.get("auth_success")),
+                "duration_seconds": float(src.get("duration_seconds") or 0.0),
+                "first_seen": src.get("first_seen"), "occurrences": 0,
+                "edge": edge_tags(commands, transcript, contracts),
+            })
+            entry["occurrences"] += 1
+    log(f"[event] {seen} sessions, {len(uniques)} unique transcripts")
 
     # What production (the current model) said about each transcript.
     reference: dict[str, dict] = defaultdict(lambda: {"intent": Counter(), "severity": Counter()})
@@ -183,6 +251,10 @@ def build(es, out_path: Path, *, max_cases: int = 48, overrides_path: Path | Non
     for sha, entry in uniques.items():
         transcript, _ = contracts.sanitize_commands(entry["commands"], max_content_chars)
         label = auto_label(entry["commands"], sorted({clean_ioc(i) for i in contracts.extract_iocs(transcript.text)}))
+        if "credential-exfil" in (entry.get("edge") or []):
+            # production's own rule: credential access + encoding + outbound = critical
+            label["severity_min"] = "critical"
+            label["intent_accept"] = sorted(set(label["intent_accept"]) | {"data-theft", "credential-access"})
         if entry["id"] in overrides:
             label.update(overrides[entry["id"]])
             label["rule"] = "reviewed"
@@ -201,20 +273,37 @@ def build(es, out_path: Path, *, max_cases: int = 48, overrides_path: Path | Non
     }
     out_path.write_text(json.dumps(suite, indent=1))
     log(f"[event] wrote {len(chosen)} cases to {out_path} "
-        f"(rules: {dict(Counter(c['label']['rule'] for c in chosen))})")
+        f"(rules: {dict(Counter(c['label']['rule'] for c in chosen))}, "
+        f"edge: {dict(Counter(t for c in chosen for t in c.get('edge') or []))})")
     return suite
 
 
+_SHAPE_MASK = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\\x[0-9a-fA-F]{2}|\b[0-9a-f]{8,}\b|\d+")
+
+
+def shape(case: dict) -> str:
+    """The transcript with addresses, numbers and byte markers masked: two
+    loader runs that differ only in their C2 have the same shape."""
+    return hashlib.sha256(_SHAPE_MASK.sub("#", "\n".join(case["commands"])[:6000]).encode()).hexdigest()[:12]
+
+
 def stratify(cases: list[dict], max_cases: int) -> list[dict]:
-    """Every rare rule class in full, the common classes spread by
-    first-seen and command count; most frequent transcripts first so the
-    suite reflects the traffic llm-worker actually sees."""
-    by_rule: dict[str, list[dict]] = defaultdict(list)
+    """Round-robin over classes (labelling rule plus edge tags), so every rare
+    class and edge case is in; inside a class one transcript per shape first
+    (most frequent first), so the common droppers do not crowd out variety."""
+    by_class: dict[str, list[dict]] = defaultdict(list)
     for c in sorted(cases, key=lambda c: (-c["occurrences"], c["id"])):
-        by_rule[c["label"]["rule"]].append(c)
+        key = "+".join([c["label"]["rule"], *sorted(c.get("edge") or [])])
+        by_class[key].append(c)
+    queues = []
+    for members in by_class.values():
+        first, rest, shapes = [], [], set()
+        for c in members:
+            (rest if shape(c) in shapes else first).append(c)
+            shapes.add(shape(c))
+        queues.append(first + rest)
+    queues.sort(key=len)
     chosen: list[dict] = []
-    # round-robin across rule classes until full
-    queues = sorted(by_rule.values(), key=len)
     while len(chosen) < max_cases and any(queues):
         for q in queues:
             if q and len(chosen) < max_cases:
