@@ -61,17 +61,21 @@ def ffmpeg_argv(out_dir: Path, name: str, fps: float, max_bytes: int, image: str
     """The ffmpeg container: stdin frames in, /out/<name> out, nothing else."""
     return [
         "docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
-        "--security-opt", "no-new-privileges", "--user", "65534:65534", "--pids-limit", "64",
+        "--security-opt", "no-new-privileges", "--user", "65534:65534", "--pids-limit", "256",
         "--memory", "768m", "--cpus", "1.5", "-v", f"{out_dir}:/out:rw",
         image,
-        "-hide_banner", "-loglevel", "error", "-y",
+        # Bounded threads: on a many-core host ffmpeg sizes its pools by the
+        # core count, and each filter rebuild after a display size change
+        # spawned more, until libvpx could not start its tile threads under
+        # the pids limit ("Tile encoder thread creation failed").
+        "-hide_banner", "-loglevel", "error", "-y", "-filter_threads", "2", "-threads", "4",
         "-f", "image2pipe", "-framerate", f"{fps:g}", "-i", "-",
         # One fixed output size, letterboxed, and pinned colour properties: the
         # guest's display changes size (firmware 640x480, then the desktop),
         # and without setparams ffmpeg 9.1 failed to rebuild its scaler after
         # that change and dropped every later frame (a 300-frame run kept 20).
         "-vf", f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease:flags=bilinear,"
-               f"pad={OUT_W}:{OUT_H}:(ow-iw)/2:(oh-ih)/2,format=yuv420p,"
+               f"pad={OUT_W}:{OUT_H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
                "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709",
         "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
         "-b:v", "0", "-crf", "40", "-g", str(max(1, int(fps * 10))),

@@ -43,3 +43,24 @@ class LiveOptionTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MitmSummaryTests(unittest.TestCase):
+    def test_flows_and_key_log(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            mitm = root / 'mitm'
+            mitm.mkdir()
+            (mitm / 'flows.jsonl').write_text(json.dumps({'host': 'example.com', 'request_body': {'preview_b64': 'x' * 3000}}) + '\nnot json\n')
+            (mitm / 'sslkeys.log').write_text('CLIENT_RANDOM aa bb\n')
+            out = winsbx.mitm_summary(mitm, root, 'windows-job')
+            self.assertEqual(out['flow_count'], 1)
+            self.assertTrue(out['flows'][0]['request_body']['truncated'])
+            self.assertEqual(out['ssl_keys']['file'], 'windows-job.sslkeys.log')
+            self.assertTrue((root / 'windows-job.sslkeys.log').exists())
+
+    def test_nothing_intercepted(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(winsbx.mitm_summary(Path(d) / 'none', Path(d), 'j'), {'flow_count': 0, 'flows': [], 'ssl_keys': None})

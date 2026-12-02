@@ -219,6 +219,43 @@ def parse_marker_meta(text: str) -> dict:
             'recording_expires_at': expires if re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)', expires) else ''}
 
 
+MAX_MITM_FLOWS = 300  # as sandbox/export-result.py
+MAX_PREVIEW_B64 = 2732  # 2 KiB of body, base64
+
+
+def mitm_summary(mitm_dir: Path, artifact_dir: Path, job: str, probe: bool = False) -> dict:
+    """#4227: the decoded flows of an intercepting run (mitm, or guarded with
+    TLS interception) in the shape the Linux export and CAPE carry, and the
+    run's TLS key log as a download beside the result (<job>.sslkeys.log)."""
+    flows: list = []
+    total = 0
+    flows_file = mitm_dir / 'flows.jsonl'
+    if flows_file.is_file() and not flows_file.is_symlink():
+        for line in flows_file.read_bytes()[:8_000_000].decode('utf-8', 'replace').splitlines():
+            try:
+                flow = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(flow, dict):
+                continue
+            total += 1
+            if len(flows) >= MAX_MITM_FLOWS:
+                continue
+            for key in ('request_body', 'response_body'):
+                body = flow.get(key)
+                if isinstance(body, dict) and len(body.get('preview_b64', '')) > MAX_PREVIEW_B64:
+                    body['preview_b64'] = body['preview_b64'][:MAX_PREVIEW_B64]
+                    body['truncated'] = True
+            flows.append(flow)
+    keys = mitm_dir / 'sslkeys.log'
+    ssl = None
+    if keys.is_file() and not keys.is_symlink() and 0 < keys.stat().st_size <= 16 * 1024 * 1024:
+        ssl = {'file': f'{job}.sslkeys.log', 'bytes': keys.stat().st_size}
+        if job and not probe:
+            shutil.copyfile(keys, artifact_dir / ssl['file'])
+    return {'flow_count': total, 'flows': flows, 'ssl_keys': ssl}
+
+
 def live_modules():
     """(live_common, recorder) from the installed live view (sandbox/live), or
     None when it is not installed: a run then goes on without live video."""

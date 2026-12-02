@@ -1628,6 +1628,8 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
                 netgw_summary['guard'] = json.loads(counters.read_text()[:1_000_000])
         except ValueError:
             pass
+        if netgw_summary is not None and (mode == 'mitm' or options.get('tls_intercept')):
+            netgw_summary['mitm'] = winsbx.mitm_summary(out / 'netgw' / 'mitm', ARTIFACT_DIR, job, probe)
     _write_json(out / 'extra.json', {
         'job': job, 'guest_image': options['guest_image'], 'network': mode,
         'run_options': {'requested': {k: v for k, v in options.items() if k != 'command_line_argv'}, 'applied': {'applied': applied}},
