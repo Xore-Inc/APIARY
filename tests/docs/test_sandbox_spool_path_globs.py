@@ -35,5 +35,5 @@ def test_request_unit_matches_only_analysis_requests():
 
 
 def test_scripts_drain_the_same_suffixes():
-    assert '"$pending"/*.purge' in (SANDBOX / "honeypot-sandbox-purge.sh").read_text()
+    assert 'PENDING.glob("*.purge")' in (SANDBOX / "honeypot-sandbox-purge.py").read_text()
     assert '"$pending"/*.request' in (SANDBOX / "process-web-requests.sh").read_text()

@@ -144,6 +144,8 @@ COWRIE_DOWNLOADS_DIR = Path(os.environ.get(
 # resolved via `docker volume inspect` at run time, the same way
 # submit-capture.sh itself resolves them, rather than guessing a mountpoint.
 DIONAEA_VOLUME = os.environ.get("GHIDRA_DIONAEA_VOLUME", "dionaea-lib")
+# #4222: operator-uploaded samples (the backend's /uploads/samples).
+UPLOAD_DIR = Path(os.environ.get("GHIDRA_UPLOAD_DIR", "/var/lib/apiary-uploads/samples"))
 DASHBOARD_STATE_VOLUME = os.environ.get(
     "GHIDRA_DASHBOARD_STATE_VOLUME", "dashboard-state")
 # #4078: every sample is analysed from a file that sits in a store the payload
@@ -524,6 +526,11 @@ def _payload_roots() -> list[Path]:
                 roots.append(binaries)
         except OSError:
             pass
+    try:
+        if UPLOAD_DIR.is_dir():
+            roots.append(UPLOAD_DIR)
+    except OSError:
+        pass
     state_mount = _docker_volume_mountpoint(DASHBOARD_STATE_VOLUME)
     if state_mount is not None:
         scripts = state_mount / "script-payloads"
@@ -3389,6 +3396,92 @@ def analyse_one(client: GhidraClient, sha: str, sample: Path,
     return result
 
 
+STATICTOOLS_SUFFIX = ".statictools"
+STATICTOOLS_LOCK_FILE = Path(os.environ.get("STATICTOOLS_LOCK_FILE", "/run/lock/honeypot-statictools-worker.lock"))
+
+
+def _count(value) -> int:
+    if isinstance(value, (list, dict)):
+        return len(value)
+    return 0
+
+
+def statictools_payload(sha: str, sample: Path, requested_at: str) -> dict:
+    """#4225: capa, FLOSS, LIEF and fuzzy hashes on their own, without Ghidra
+    or the GPU. The same sidecar calls the Ghidra analysis makes."""
+    started = now()
+    lief = lief_parse(sample)
+    fuzzy = fuzzy_hash(sample)
+    capa = capa_scan(sample)
+    floss = floss_scan(sample)
+    payload = {
+        "sha256": sha, "requested_at": requested_at, "started_at": started, "completed_at": now(),
+        "kind": "statictools",
+        "statictools": {"lief": lief, "fuzzy_hashes": fuzzy, "capa": capa, "floss": floss},
+        "format": (lief or {}).get("format") or "unknown",
+        "capa_capabilities": _count((capa or {}).get("capabilities")),
+        "floss_strings": sum(_count((floss or {}).get(k)) for k in ("decoded_strings", "stack_strings", "tight_strings", "static_strings")),
+    }
+    if lief is None and fuzzy is None and capa is None and floss is None:
+        payload["exit_status"] = "error"
+        payload["error"] = "the statictools sidecar did not answer (STATICTOOLS_API_BASE)"
+    else:
+        payload["exit_status"] = "ok"
+    return payload
+
+
+def write_statictools_result(sha: str, payload: dict) -> None:
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    final = RESULTS_DIR / f"{sha}_statictools.json"
+    tmp = RESULTS_DIR / f".{sha}_statictools.json.tmp"
+    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True))
+    os.replace(tmp, final)
+    final.chmod(0o600)
+    _grant_backend_read(final)
+
+
+def drain_statictools() -> int:
+    """Drains `<key>.statictools` requests (#4225). Runs under its own lock and
+    its own path unit (honeypot-statictools-worker.path), so a long Ghidra
+    drain never holds a cheap statictools run back."""
+    REQUEST_DIR.mkdir(parents=True, exist_ok=True)
+    _reassert_dir_perms(REQUEST_DIR)
+    processed = 0
+    for request in sorted(REQUEST_DIR.glob(f"*{STATICTOOLS_SUFFIX}")):
+        if request.is_symlink() or not request.is_file():
+            continue
+        key = request.name[: -len(STATICTOOLS_SUFFIX)]
+        if not SAMPLE_KEY_RE.match(key):
+            log(f"skipping malformed statictools request: {request.name}")
+            request.rename(request.with_name(request.name + ".invalid"))
+            continue
+        try:
+            resolved = resolve_key(key)
+        except SampleError as e:
+            log(f"statictools sample {key} refused: {e}")
+            resolved = None
+        if resolved is None:
+            request.rename(request.with_name(f"{key}{STATICTOOLS_SUFFIX}.missing-sample"))
+            continue
+        sha, sample = resolved
+        try:
+            requested_at = datetime.fromtimestamp(request.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+        except OSError:
+            requested_at = now()
+        claimed = REQUEST_DIR / f"{sha}{STATICTOOLS_SUFFIX}.running"
+        request.rename(claimed)
+        try:
+            payload = statictools_payload(sha, sample, requested_at)
+            write_statictools_result(sha, payload)
+            claimed.unlink(missing_ok=True)
+            processed += 1
+            log(f"statictools {sha[:16]}: {payload['exit_status']}, {payload['capa_capabilities']} capa, {payload['floss_strings']} strings")
+        except Exception as e:  # keep the evidence next to the spool
+            log(f"statictools {sha[:16]} failed: {e}")
+            claimed.rename(REQUEST_DIR / f"{sha}{STATICTOOLS_SUFFIX}.failed")
+    return processed
+
+
 def drain() -> int:
     REQUEST_DIR.mkdir(parents=True, exist_ok=True)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -3560,6 +3653,15 @@ def selftest() -> int:
 def main() -> int:
     if "--selftest" in sys.argv:
         return selftest()
+    if "--statictools-only" in sys.argv:
+        STATICTOOLS_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(STATICTOOLS_LOCK_FILE, "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        drain_statictools()
+        return 0
 
     # The path unit fires on every spool change, so several invocations can
     # race during a burst. Only one may drain: concurrent analyses would

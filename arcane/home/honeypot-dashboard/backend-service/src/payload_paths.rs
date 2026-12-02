@@ -49,6 +49,22 @@ pub fn payload_dirs() -> Vec<String> {
         }
     }
 
+    // #4222/#4221: operator uploads and files a URL run's browser downloaded
+    // in the guest are payloads too, under their own origin labels
+    // (payload_inventory::payload_source_name). Listed when they exist.
+    for (key, default) in [
+        (crate::upload_store::UPLOAD_DIR_ENV, crate::upload_store::DEFAULT_UPLOAD_DIR),
+        (crate::upload_store::RUN_DOWNLOADS_DIR_ENV, crate::upload_store::DEFAULT_RUN_DOWNLOADS_DIR),
+    ] {
+        let dir = crate::upload_store::dir_from_env(key, default);
+        if dir.is_dir() {
+            if !dirs.is_empty() {
+                dirs.push(',');
+            }
+            dirs.push_str(&dir.to_string_lossy());
+        }
+    }
+
     let mut seen = std::collections::HashSet::new();
     dirs.split(',')
         .map(str::trim)

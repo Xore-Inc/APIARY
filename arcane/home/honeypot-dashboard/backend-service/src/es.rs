@@ -893,6 +893,45 @@ impl Es {
             ndjson_line(&mut body, &json!({"index": {"_index": index, "_id": id}}));
             ndjson_line(&mut body, doc);
         }
+        self.send_index_body(body, all_ids).await
+    }
+
+    /// [`Es::bulk_index`] split into `_bulk` requests of at most
+    /// `max_body_bytes` each (#4312). One request per pass used to carry a
+    /// whole source's documents: a 112 MB Windows host.pcap came to a 150 MB
+    /// body, above Elasticsearch's 100 MB `http.max_content_length`, so the
+    /// request failed every pass and the importer held the documents and the
+    /// body at once. Each request is serialized only when it is sent, so at
+    /// most one body is resident next to the caller's documents. A single
+    /// operation larger than the limit still goes alone (the caller bounds
+    /// its documents). Returns the failed `_id`s of every request merged.
+    pub async fn bulk_index_bounded(
+        &self,
+        operations: Vec<(&str, &str, &Value)>,
+        max_body_bytes: usize,
+    ) -> anyhow::Result<HashSet<String>> {
+        let mut failed = HashSet::new();
+        let mut body = String::new();
+        let mut ids: HashSet<String> = HashSet::new();
+        for (index, id, doc) in operations {
+            let mut lines = String::new();
+            ndjson_line(&mut lines, &json!({"index": {"_index": index, "_id": id}}));
+            ndjson_line(&mut lines, doc);
+            if !body.is_empty() && body.len() + lines.len() > max_body_bytes {
+                failed.extend(self.send_index_body(std::mem::take(&mut body), std::mem::take(&mut ids)).await?);
+            }
+            body.push_str(&lines);
+            ids.insert(id.to_string());
+        }
+        if !body.is_empty() {
+            failed.extend(self.send_index_body(body, ids).await?);
+        }
+        Ok(failed)
+    }
+
+    /// Sends one prebuilt `_bulk` index body; `all_ids` are the ids it
+    /// carries, all of them failed on a transport or request-level error.
+    async fn send_index_body(&self, body: String, all_ids: HashSet<String>) -> anyhow::Result<HashSet<String>> {
         let response = self.send_bulk(body).await;
         let response = match response {
             Ok(r) => r,
@@ -1664,6 +1703,27 @@ mod tests {
         assert_eq!(seen[0].target, "/idx/_doc/1");
         assert_eq!(seen[0].content_type.as_deref(), Some("application/json"));
         assert_eq!(serde_json::from_str::<Value>(&seen[0].body).unwrap(), serde_json::json!({"x": 1}));
+    }
+
+    /// #4312: a source's documents go out in requests no larger than the
+    /// limit (one oversized document alone), never one body for all of them.
+    #[tokio::test]
+    async fn bulk_index_bounded_splits_requests_at_the_byte_limit() {
+        let (url, seen) = recording_stub(ok_answer).await;
+        let es = Es::connect(&url).expect("client");
+        let small = serde_json::json!({"data": "a".repeat(1000)});
+        let big = serde_json::json!({"data": "b".repeat(5000)});
+        let ops = vec![("i", "1", &small), ("i", "2", &small), ("i", "3", &big), ("i", "4", &small)];
+        let failed = es.bulk_index_bounded(ops, 2500).await.expect("bulk");
+        assert!(failed.is_empty());
+        let seen = seen.lock().unwrap().clone();
+        let bodies: Vec<&str> = seen.iter().map(|r| r.body.as_str()).collect();
+        assert_eq!(bodies.len(), 3, "1+2 together, 3 alone (above the limit), 4 alone");
+        assert!(bodies[0].contains("\"_id\":\"1\"") && bodies[0].contains("\"_id\":\"2\""));
+        assert!(bodies[0].len() <= 2500);
+        assert!(bodies[1].contains("\"_id\":\"3\"") && !bodies[1].contains("\"_id\":\"4\""));
+        assert!(bodies[2].contains("\"_id\":\"4\""));
+        assert!(seen.iter().all(|r| r.target == "/_bulk"));
     }
 
     #[tokio::test]

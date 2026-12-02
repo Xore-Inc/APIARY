@@ -359,6 +359,101 @@ struct Pending {
     doc: Value,
 }
 
+/// A chunked artifact (a sandbox export) a pass will stream (#4312/#4317).
+/// Only its metadata is held: the bytes are read one CHUNK_BYTES window at a
+/// time while it is indexed, one chunk per request, so the importer's memory
+/// no longer grows with the size or the number of the exports waiting.
+#[derive(Clone, Debug)]
+struct ChunkedFile {
+    key: String,
+    mtime: f64,
+    path: PathBuf,
+    size: u64,
+    index: &'static str,
+    job: String,
+    kind: &'static str,
+    filename: String,
+    content_type: Option<&'static str>,
+}
+
+impl ChunkedFile {
+    fn total_chunks(&self) -> usize {
+        (self.size as usize).div_ceil(CHUNK_BYTES).max(1)
+    }
+
+    /// The file still has the size and mtime it was scanned with.
+    fn unchanged(&self) -> bool {
+        self.path.metadata().is_ok_and(|m| m.len() == self.size && mtime_secs(&m) == self.mtime)
+    }
+}
+
+/// Reads one chunked artifact a window at a time and yields each chunk's
+/// document. Holds one buffer of CHUNK_BYTES, never the file.
+struct ChunkReader {
+    file: fs::File,
+    meta: ChunkedFile,
+    next: usize,
+    buffer: Vec<u8>,
+    imported_at: String,
+}
+
+impl ChunkReader {
+    fn open(meta: ChunkedFile) -> Result<Self, String> {
+        let file = fs::File::open(&meta.path).map_err(|e| format!("cannot open: {e}"))?;
+        let buffer = vec![0u8; (meta.size as usize).min(CHUNK_BYTES)];
+        Ok(ChunkReader { file, meta, next: 0, buffer, imported_at: chrono::Utc::now().to_rfc3339() })
+    }
+
+    /// The next chunk's `(id, document)`, `None` after the last one, or an
+    /// error when the file shrank or could not be read: none of a partial
+    /// set may count as imported (the reader refuses a partial set, and the
+    /// file's dedup state is not recorded, so a later pass sends it whole).
+    fn next_chunk(&mut self) -> Option<Result<(String, Value), String>> {
+        let total = self.meta.total_chunks();
+        if self.next >= total {
+            return None;
+        }
+        let index = self.next;
+        self.next += 1;
+        let expected = (self.meta.size as usize - index * CHUNK_BYTES).min(CHUNK_BYTES);
+        let mut filled = 0usize;
+        while filled < expected {
+            match self.file.read(&mut self.buffer[filled..expected]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Some(Err(format!("read failed at chunk {index}: {error}"))),
+            }
+        }
+        if filled != expected {
+            return Some(Err(format!("the file shrank mid-read (chunk {index} has {filled} of {expected} bytes)")));
+        }
+        let meta = &self.meta;
+        let doc = json!({
+            "job": meta.job,
+            "kind": meta.kind,
+            "filename": meta.filename,
+            "content_type": meta.content_type,
+            "chunk_index": index,
+            "total_chunks": total,
+            "size_bytes": meta.size,
+            "imported_at": self.imported_at,
+            "data_base64": base64::engine::general_purpose::STANDARD.encode(&self.buffer[..filled]),
+        });
+        Some(Ok((format!("{}:{}:{index}", meta.job, meta.kind), doc)))
+    }
+}
+
+/// What one source's scan found: documents to send now, chunked artifacts
+/// to stream, and files refused for good (their state is recorded so they
+/// are not read again until they change).
+#[derive(Default)]
+struct Scan {
+    pending: Vec<Pending>,
+    chunked: Vec<ChunkedFile>,
+    refused: Vec<(String, f64)>,
+}
+
 const MAX_TTYLOG_BYTES: u64 = 20 * 1024 * 1024;
 /// Largest analyzer result (sandbox, Ghidra, GitHub analysis, Rev·Deck, CAPE,
 /// any plain JSON source) the importer indexes, #4196. A JSON tree costs five
@@ -369,7 +464,15 @@ const MAX_TTYLOG_BYTES: u64 = 20 * 1024 * 1024;
 /// warning, the same way the workbench reconcile refuses it.
 pub(crate) const MAX_RESULT_DOC_BYTES: u64 = 32 * 1024 * 1024;
 const CHUNK_BYTES: usize = 8 * 1024 * 1024;
+/// Largest sandbox export (host/guest pcap, diagnostics, screenshots) the
+/// importer indexes. Above it the file is refused with its size and the cap
+/// in the log and recorded as handled, so it is not re-read every pass
+/// (#4312); the artifact download route serves up to the same size.
 const MAX_CHUNKED_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
+/// Largest `_bulk` body the importer sends (#4312). Elasticsearch refuses a
+/// request above `http.max_content_length` (100 MB by default) whole, and a
+/// refused request failed every document in it on every pass.
+const MAX_BULK_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 fn mtime_secs(metadata: &fs::Metadata) -> f64 {
     metadata.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()).unwrap_or(0.0)
@@ -428,11 +531,13 @@ fn encoded_estimate(bytes: usize) -> usize {
 /// #1978: how much bulk payload one scan pass may hold resident before
 /// further files are deferred to the next pass. mtime dedup makes deferral
 /// free — an unclaimed file's key was never recorded, so it retries whole
-/// next pass. 0 disables the cap. Defaults above any single guarded file
-/// (chunked artifacts cap at MAX_CHUNKED_ARTIFACT_BYTES ≈ 341 MB encoded,
-/// ttylogs at ~27 MB), so the budget only ever trims *aggregates* of large
-/// artifacts landing in one pass, never one file by itself.
-const DEFAULT_MAX_PENDING_BYTES: u64 = 512 * 1024 * 1024;
+/// next pass. 0 disables the cap. Chunked artifacts are not held at all any
+/// more (#4312, they stream), so this bounds ttylogs, mail, and JSON
+/// results. It used to be 512 MiB, the whole memory limit of the importer
+/// container, and the pass's bulk body came on top of it. 64 MiB is above
+/// any single guarded file (a ttylog is at most ~27 MB encoded), so the
+/// budget only trims aggregates, never one file by itself.
+const DEFAULT_MAX_PENDING_BYTES: u64 = 64 * 1024 * 1024;
 
 fn max_pending_bytes_from_env() -> u64 {
     env_u64("IMPORTER_MAX_PENDING_BYTES", DEFAULT_MAX_PENDING_BYTES)
@@ -445,12 +550,13 @@ fn scan_source(
     shard_count: u64,
     shard_index: u64,
     max_pending_bytes: u64,
-) -> Vec<Pending> {
-    let mut pending = Vec::new();
+) -> Scan {
+    let mut scan = Scan::default();
+    let pending = &mut scan.pending;
     let mut pending_bytes = 0usize;
     let paths = walk_files(root, source.recursive, 0);
 
-    'file_pass: for path in paths {
+    for path in paths {
         let Some(filename) = path.file_name().and_then(|n| n.to_str()) else { continue };
         // The join key for a nested source is the path relative to the
         // root, because that is the string the sensor itself records.
@@ -525,78 +631,44 @@ fn scan_source(
                 continue;
             }
             if size > MAX_CHUNKED_ARTIFACT_BYTES {
-                tracing::warn!(source = source.label, path = %path.display(), size, "skipping oversized chunked artifact");
+                tracing::warn!(
+                    source = source.label,
+                    path = %path.display(),
+                    size,
+                    cap = MAX_CHUNKED_ARTIFACT_BYTES,
+                    "refusing a sandbox export above the import cap (#4312); recorded, not retried until the file changes"
+                );
+                scan.refused.push((key, mtime));
                 continue;
             }
-            // #1978: chunking exists to keep residency bounded, so the file
-            // itself must never be buffered — one CHUNK_BYTES window is read
-            // at a time and encoded straight into its own document. A short
-            // read means the writer shrank or replaced the file mid-scan;
-            // none of its chunks may be indexed (a partial set reassembles
-            // into corrupt content client-side), and its dedup state was
-            // never recorded, so a later pass retries the file whole.
+            // #4312: nothing is read here. The pass streams the file one
+            // chunk per request, so it does not count against the budget.
             let suffix = source.id_suffix.unwrap_or("");
-            let job = filename.strip_suffix(suffix).unwrap_or(filename).to_string();
-            let kind = source.artifact_kind.unwrap_or("");
-            let expected_bytes = size as usize;
-            let total_chunks = expected_bytes.div_ceil(CHUNK_BYTES).max(1);
-            let now = chrono::Utc::now().to_rfc3339();
-            let Ok(mut file) = fs::File::open(&path) else {
-                tracing::warn!(source = source.label, path = %path.display(), "skipping unreadable file");
-                continue 'file_pass;
-            };
-            let mut buffer = vec![0u8; CHUNK_BYTES];
-            // Collected separately so an aborted read drops only this
-            // file's documents, whatever earlier artifacts already put in
-            // `pending`.
-            let mut file_pendings = Vec::with_capacity(total_chunks);
-            let mut truncated = false;
-            for index in 0..total_chunks {
-                let expected_chunk = (expected_bytes - index * CHUNK_BYTES).min(CHUNK_BYTES);
-                let mut filled = 0usize;
-                while filled < expected_chunk {
-                    match file.read(&mut buffer[filled..expected_chunk]) {
-                        Ok(0) => break,
-                        Ok(n) => filled += n,
-                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                        Err(_) => {
-                            truncated = true;
-                            break;
-                        }
-                    }
-                }
-                if filled != expected_chunk {
-                    truncated = true;
-                    break;
-                }
-                let doc = json!({
-                    "job": job,
-                    "kind": kind,
-                    "filename": filename,
-                    "content_type": source.content_type,
-                    "chunk_index": index,
-                    "total_chunks": total_chunks,
-                    "size_bytes": expected_bytes,
-                    "imported_at": now,
-                    "data_base64": base64::engine::general_purpose::STANDARD.encode(&buffer[..filled]),
-                });
-                file_pendings.push(Pending { key: key.clone(), mtime, index: source.index, id: format!("{job}:{kind}:{index}"), doc });
-            }
-            if truncated {
-                tracing::warn!(source = source.label, path = %path.display(), "artifact shrank mid-scan, will retry next pass");
-                continue 'file_pass;
-            }
-            // #1978: count the encoded chunks, not the raw file — they are
-            // what actually sits in memory until the bulk fires.
-            pending_bytes += encoded_estimate(expected_bytes);
-            pending.append(&mut file_pendings);
+            scan.chunked.push(ChunkedFile {
+                key,
+                mtime,
+                path: path.clone(),
+                size,
+                index: source.index,
+                job: filename.strip_suffix(suffix).unwrap_or(filename).to_string(),
+                kind: source.artifact_kind.unwrap_or(""),
+                filename: filename.to_string(),
+                content_type: source.content_type,
+            });
             continue;
         }
 
         if source.binary {
             let size = metadata.len();
             if size > MAX_TTYLOG_BYTES {
-                tracing::warn!(source = source.label, path = %path.display(), size, "skipping oversized binary file");
+                tracing::warn!(
+                    source = source.label,
+                    path = %path.display(),
+                    size,
+                    cap = MAX_TTYLOG_BYTES,
+                    "refusing a binary file above the import cap; recorded, not retried until the file changes"
+                );
+                scan.refused.push((key, mtime));
                 continue;
             }
             let Ok(raw) = fs::read(&path) else {
@@ -668,6 +740,7 @@ fn scan_source(
                 cap = MAX_RESULT_DOC_BYTES,
                 "skipping a result file above the import cap (#4196); the analyzer must bound its output"
             );
+            scan.refused.push((key, mtime));
             continue;
         }
         let Ok(text) = fs::read_to_string(&path) else {
@@ -678,11 +751,14 @@ fn scan_source(
             tracing::warn!(source = source.label, path = %path.display(), "skipping unreadable file");
             continue;
         };
+        // Counted like the other kinds: the parsed tree is at least as
+        // large as the text.
+        pending_bytes += text.len();
         let id = doc_id(source, &payload, &path);
         let doc = build_document(source, &payload);
         pending.push(Pending { key, mtime, index: source.index, id, doc });
     }
-    pending
+    scan
 }
 
 /// Whether a plain JSON result is too large to import (#4196).
@@ -730,37 +806,94 @@ async fn run_pass(state: &AppState, sources: &[Source], dedup: &mut HashMap<Stri
         }
         let label = source.label;
         let dedup_snapshot = dedup.clone();
-        let pending = tokio::task::spawn_blocking({
+        let scan = tokio::task::spawn_blocking({
             let root_path = root_path.clone();
             move || scan_source(&source, &root_path, &dedup_snapshot, shard_count, shard_index, max_pending_bytes)
         })
         .await
         .unwrap_or_default();
-        if pending.is_empty() {
-            continue;
+        // A refused file was logged with its reason by the scan; recording
+        // it is what keeps the next pass from reading it again (#4312).
+        for (key, mtime) in scan.refused {
+            dedup.insert(key, mtime);
         }
-        // #1978: borrow the documents instead of cloning every Value — a
-        // full pass of large artifacts used to be duplicated wholesale for
-        // one serialization call.
-        let ops: Vec<(&str, &str, &Value)> = pending.iter().map(|p| (p.index, p.id.as_str(), &p.doc)).collect();
-        let failed = match state.es.bulk_index(ops).await {
-            Ok(f) => f,
-            Err(error) => {
-                tracing::warn!(source = label, %error, "bulk index request failed, will retry next pass");
-                continue;
+        let pending = scan.pending;
+        if !pending.is_empty() {
+            // #1978: borrow the documents instead of cloning every Value.
+            // #4312: and send them in bounded requests, never one body for
+            // the whole source.
+            let ops: Vec<(&str, &str, &Value)> = pending.iter().map(|p| (p.index, p.id.as_str(), &p.doc)).collect();
+            match state.es.bulk_index_bounded(ops, MAX_BULK_BODY_BYTES).await {
+                Ok(failed) => {
+                    if !failed.is_empty() {
+                        tracing::warn!(source = label, count = failed.len(), "document(s) failed to index, will retry next pass");
+                    }
+                    let indexed = pending.len() as u64 - failed.len() as u64;
+                    advance_state_after_bulk(&pending, &failed, dedup);
+                    total += indexed;
+                    if indexed > 0 {
+                        tracing::info!(source = label, indexed, "es-results-importer: indexed document(s)");
+                    }
+                }
+                Err(error) => tracing::warn!(source = label, %error, "bulk index request failed, will retry next pass"),
             }
-        };
-        if !failed.is_empty() {
-            tracing::warn!(source = label, count = failed.len(), "document(s) failed to index, will retry next pass");
         }
-        let indexed = pending.len() as u64 - failed.len() as u64;
-        advance_state_after_bulk(&pending, &failed, dedup);
-        total += indexed;
-        if indexed > 0 {
-            tracing::info!(source = label, indexed, "es-results-importer: indexed document(s)");
+        drop(pending);
+        for file in scan.chunked {
+            match stream_chunked(state, file.clone()).await {
+                Ok(chunks) => {
+                    dedup.insert(file.key.clone(), file.mtime);
+                    total += chunks as u64;
+                    tracing::info!(source = label, path = %file.path.display(), size = file.size, chunks, "es-results-importer: streamed artifact");
+                }
+                Err(reason) => {
+                    tracing::warn!(source = label, path = %file.path.display(), size = file.size, %reason, "artifact not imported, will retry next pass");
+                }
+            }
         }
     }
     total
+}
+
+/// Indexes one chunked artifact a chunk at a time (#4312/#4317): one
+/// CHUNK_BYTES window is read, encoded and sent as its own request before
+/// the next one is read, so the importer holds about three copies of one
+/// chunk (bytes, base64, request body) whatever the file's size. Returns the
+/// number of chunks, or why the file is not imported this pass. Its state is
+/// recorded by the caller only on success, and only if the file did not
+/// change while it was read.
+async fn stream_chunked(state: &AppState, file: ChunkedFile) -> Result<usize, String> {
+    let mut reader = tokio::task::spawn_blocking({
+        let file = file.clone();
+        move || ChunkReader::open(file)
+    })
+    .await
+    .map_err(|e| format!("reader task failed: {e}"))??;
+    let mut chunks = 0usize;
+    loop {
+        let (back, next) = tokio::task::spawn_blocking(move || {
+            let next = reader.next_chunk();
+            (reader, next)
+        })
+        .await
+        .map_err(|e| format!("reader task failed: {e}"))?;
+        reader = back;
+        let Some(next) = next else { break };
+        let (id, doc) = next?;
+        let failed = state
+            .es
+            .bulk_index(vec![(file.index, id.as_str(), &doc)])
+            .await
+            .map_err(|e| format!("bulk request failed at chunk {chunks}: {e}"))?;
+        if !failed.is_empty() {
+            return Err(format!("chunk {chunks} of {} was not indexed", file.total_chunks()));
+        }
+        chunks += 1;
+    }
+    if !file.unchanged() {
+        return Err("the file changed while it was read".to_string());
+    }
+    Ok(chunks)
 }
 
 fn load_state(path: &Path) -> HashMap<String, f64> {
@@ -798,13 +931,15 @@ pub async fn es_importer_loop(state: AppState) {
         // — the bulk-index phase and the in-memory dedup updates. A panicked
         // pass loses only progress since the last save; documents are keyed
         // by stable ids and re-import overwrites rather than duplicates.
-        let indexed = crate::isolate::cycle(
+        let before = dedup.clone();
+        crate::isolate::cycle(
             "es-results-importer",
             run_pass(&state, &all_sources, &mut dedup, shard_count, shard_index, max_pending_bytes),
         )
         .await
         .unwrap_or(0);
-        if indexed > 0 {
+        // #4312: a refused file changes the state without indexing anything.
+        if dedup != before {
             save_state(&state_path, &dedup);
         }
     }
@@ -849,12 +984,36 @@ mod tests {
         HashMap::new()
     }
 
+    /// Every chunk document a pass would stream for the scan's chunked
+    /// artifacts, read with the same ChunkReader the pass uses.
+    fn streamed(scan: Scan) -> Vec<Pending> {
+        let mut out = Vec::new();
+        for file in scan.chunked {
+            let mut reader = ChunkReader::open(file.clone()).expect("open");
+            while let Some(next) = reader.next_chunk() {
+                let (id, doc) = next.expect("chunk");
+                out.push(Pending { key: file.key.clone(), mtime: file.mtime, index: file.index, id, doc });
+            }
+        }
+        out
+    }
+
+    fn pcap_source() -> Source {
+        Source {
+            chunked: true,
+            id_suffix: Some(".host.pcap"),
+            artifact_kind: Some("host_pcap"),
+            content_type: Some("application/vnd.tcpdump.pcap"),
+            ..source("X", "sandbox_export", "sandbox-export-artifacts-v1", "*.host.pcap")
+        }
+    }
+
     #[test]
     fn scan_source_plain_json_computes_doc_id_and_document_from_the_file() {
         let dir = TmpDir::new("plain_json");
         dir.write("abc_ghidra.json", br#"{"sha256": "abc", "completed_at": "2026-01-01T00:00:00Z"}"#);
         let src = Source { id_fields: &["sha256"], ..source("X", "ghidra", "ghidra-analysis-v1", "*_ghidra.json") };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].id, "ghidra:abc");
         assert_eq!(pending[0].doc["@timestamp"], "2026-01-01T00:00:00Z");
@@ -870,7 +1029,7 @@ mod tests {
         fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(87_208_255).unwrap();
         dir.write("def_cape.json", br#"{"sha256": "def", "completed_at": "2026-12-01T00:00:00Z"}"#);
         let src = Source { id_fields: &["sha256"], ..source("X", "cape", "cape-analysis-v1", "*_cape.json") };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
         let ids: Vec<&str> = pending.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec!["cape:def"], "only the result within the cap is imported");
         assert!(oversized_result(MAX_RESULT_DOC_BYTES + 1) && !oversized_result(MAX_RESULT_DOC_BYTES));
@@ -884,7 +1043,7 @@ mod tests {
         let src = Source { id_fields: &["sha256"], ..source("X", "ghidra", "ghidra-analysis-v1", "*_ghidra.json") };
         let mut state = no_state();
         state.insert(path.to_string_lossy().to_string(), mtime);
-        assert!(scan_source(&src, &dir.0, &state, 1, 0, u64::MAX).is_empty());
+        assert!(scan_source(&src, &dir.0, &state, 1, 0, u64::MAX).pending.is_empty());
     }
 
     #[test]
@@ -892,7 +1051,7 @@ mod tests {
         let dir = TmpDir::new("binary_ttylog");
         dir.write("deadbeef", b"raw ttylog bytes");
         let src = Source { binary: true, ..source("X", "cowrie_ttylog", "cowrie-ttylog-v1", "*") };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].id, "deadbeef");
         assert_eq!(pending[0].doc["shasum"], "deadbeef");
@@ -915,7 +1074,7 @@ mod tests {
             content_hash_names: true,
             ..source("X", "cowrie_ttylog", "cowrie-ttylog-v1", "*")
         };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
         assert_eq!(pending.len(), 1, "only the renamed, closed recording is indexable");
         assert_eq!(pending[0].id, closed);
     }
@@ -942,7 +1101,7 @@ mod tests {
             content_type: Some("text/html"),
             ..source("X", "ghidra_report_html", "ghidra-report-artifacts-v1", "*_ghidra_report.html")
         };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].id, "abc123:report");
         assert_eq!(pending[0].doc["sha256"], "abc123");
@@ -965,7 +1124,7 @@ mod tests {
         ] {
             let dir = TmpDir::new(kind);
             dir.write(&name, br#"{"outputs":{"o1":"long"}}"#);
-            let pending = scan_source(src, &dir.0, &no_state(), 1, 0, u64::MAX);
+            let pending = scan_source(src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
             assert_eq!(pending.len(), 1);
             assert_eq!(pending[0].index, "ghidra-report-artifacts-v1");
             assert_eq!(pending[0].id, format!("{sha}:{kind}"));
@@ -987,7 +1146,7 @@ mod tests {
         let dir = TmpDir::new("binary_mailoney");
         dir.write("some-saved-mail.eml", b"From: attacker@example.com\r\n\r\nbody");
         let src = Source { binary: true, mailoney_mail: true, ..source("X", "mailoney_mail", "mailoney-mail-v1", "*") };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
         assert_eq!(pending.len(), 1);
         let expected_id = {
             use sha2::{Digest, Sha256};
@@ -1006,7 +1165,7 @@ mod tests {
         dir.write("top.eml", b"top");
         dir.write("2026-08-24/nested.eml", b"nested");
         let src = Source { binary: true, mailoney_mail: true, ..source("X", "mailoney_mail", "mailoney-mail-v1", "*") };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].doc["body_path"], "top.eml");
     }
@@ -1026,7 +1185,7 @@ mod tests {
             recursive: true,
             ..source("X", "mailoney_mail", "mailoney-mail-v1", "*")
         };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
         assert_eq!(pending.len(), 1);
         assert_eq!(
             pending[0].doc["body_path"], "2026-08-24/10.8.0.1/ca6c3e0e.eml",
@@ -1057,14 +1216,7 @@ mod tests {
     fn scan_source_chunked_artifact_splits_into_one_chunk_when_under_the_size_cap() {
         let dir = TmpDir::new("chunked");
         dir.write("abc.host.pcap", b"small pcap bytes");
-        let src = Source {
-            chunked: true,
-            id_suffix: Some(".host.pcap"),
-            artifact_kind: Some("host_pcap"),
-            content_type: Some("application/vnd.tcpdump.pcap"),
-            ..source("X", "sandbox_export", "sandbox-export-artifacts-v1", "*.host.pcap")
-        };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let pending = streamed(scan_source(&pcap_source(), &dir.0, &no_state(), 1, 0, u64::MAX));
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].id, "abc:host_pcap:0");
         assert_eq!(pending[0].doc["job"], "abc");
@@ -1095,7 +1247,7 @@ mod tests {
             assert_eq!(src.index, "sandbox-export-artifacts-v1");
             let dir = TmpDir::new(kind);
             dir.write(name, b"\x89PNG frame bytes");
-            let pending = scan_source(src, &dir.0, &no_state(), 1, 0, u64::MAX);
+            let pending = streamed(scan_source(src, &dir.0, &no_state(), 1, 0, u64::MAX));
             assert_eq!(pending.len(), 1, "{kind}");
             assert_eq!(pending[0].id, format!("windows-job1:{kind}:0"));
             assert_eq!(pending[0].doc["job"], "windows-job1");
@@ -1108,61 +1260,131 @@ mod tests {
         }
     }
 
+    fn ttylog_source() -> Source {
+        Source { binary: true, ..source("X", "cowrie_ttylog", "cowrie-ttylog-v1", "*") }
+    }
+
     #[test]
     fn scan_source_defers_files_past_the_pending_byte_budget() {
         // #1978: once a pass's payload budget is spent, further files stay
         // unclaimed — their dedup keys never advance, so the next pass
-        // retries them whole. A burst of large artifacts spreads across
-        // passes instead of stacking into an OOM.
+        // retries them whole. A burst of large files spreads across passes
+        // instead of stacking into an OOM.
         let dir = TmpDir::new("budget_spill");
-        dir.write("aaa.host.pcap", b"first artifact bytes");
-        dir.write("bbb.host.pcap", b"second artifact bytes");
-        let src = Source {
-            chunked: true,
-            id_suffix: Some(".host.pcap"),
-            artifact_kind: Some("host_pcap"),
-            content_type: Some("application/vnd.tcpdump.pcap"),
-            ..source("X", "sandbox_export", "sandbox-export-artifacts-v1", "*.host.pcap")
-        };
+        dir.write("aaa", b"first ttylog bytes");
+        dir.write("bbb", b"second ttylog bytes");
         // Enough budget for exactly the first file (walk order is
         // alphabetical): the second must be deferred.
-        let first_bytes = b"first artifact bytes";
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, encoded_estimate(first_bytes.len()) as u64);
+        let budget = encoded_estimate(b"first ttylog bytes".len()) as u64;
+        let pending = scan_source(&ttylog_source(), &dir.0, &no_state(), 1, 0, budget).pending;
         assert_eq!(pending.len(), 1);
-        assert!(pending[0].id.starts_with("aaa:host_pcap"), "{}", pending[0].id);
+        assert_eq!(pending[0].id, "aaa");
     }
 
     #[test]
     fn scan_source_claims_a_file_even_when_it_alone_exceeds_the_budget() {
         // The cap trims aggregates, never single files — the per-source
-        // byte guards bound one artifact by itself.
+        // byte guards bound one file by itself.
         let dir = TmpDir::new("budget_single");
-        dir.write("aaa.host.pcap", b"bytes far beyond a one-byte budget");
-        let src = Source {
-            chunked: true,
-            id_suffix: Some(".host.pcap"),
-            artifact_kind: Some("host_pcap"),
-            content_type: Some("application/vnd.tcpdump.pcap"),
-            ..source("X", "sandbox_export", "sandbox-export-artifacts-v1", "*.host.pcap")
-        };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, 1);
-        assert_eq!(pending.len(), 1);
+        dir.write("aaa", b"bytes far beyond a one-byte budget");
+        assert_eq!(scan_source(&ttylog_source(), &dir.0, &no_state(), 1, 0, 1).pending.len(), 1);
     }
 
     #[test]
     fn scan_source_zero_budget_disables_deferral() {
         let dir = TmpDir::new("budget_zero");
-        dir.write("aaa.host.pcap", b"first");
-        dir.write("bbb.host.pcap", b"second");
-        let src = Source {
-            chunked: true,
-            id_suffix: Some(".host.pcap"),
-            artifact_kind: Some("host_pcap"),
-            content_type: Some("application/vnd.tcpdump.pcap"),
-            ..source("X", "sandbox_export", "sandbox-export-artifacts-v1", "*.host.pcap")
-        };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, 0);
-        assert_eq!(pending.len(), 2);
+        dir.write("aaa", b"first");
+        dir.write("bbb", b"second");
+        assert_eq!(scan_source(&ttylog_source(), &dir.0, &no_state(), 1, 0, 0).pending.len(), 2);
+    }
+
+    #[test]
+    fn plain_json_results_count_against_the_budget() {
+        let dir = TmpDir::new("budget_json");
+        dir.write("a_ghidra.json", br#"{"sha256": "a"}"#);
+        dir.write("b_ghidra.json", br#"{"sha256": "b"}"#);
+        let src = Source { id_fields: &["sha256"], ..source("X", "ghidra", "ghidra-analysis-v1", "*_ghidra.json") };
+        assert_eq!(scan_source(&src, &dir.0, &no_state(), 1, 0, 1).pending.len(), 1);
+    }
+
+    #[test]
+    fn chunked_artifacts_are_not_read_at_scan_time_and_ignore_the_budget() {
+        // #4312: nine ~100 MB host.pcap exports used to be encoded into the
+        // pass (up to the 512 MiB budget) before one request; now a scan
+        // only lists them, whatever the budget, and the pass streams each.
+        let dir = TmpDir::new("chunked_listed");
+        dir.write("aaa.host.pcap", b"first artifact bytes");
+        dir.write("bbb.host.pcap", b"second artifact bytes");
+        let scan = scan_source(&pcap_source(), &dir.0, &no_state(), 1, 0, 1);
+        assert!(scan.pending.is_empty());
+        let jobs: Vec<&str> = scan.chunked.iter().map(|f| f.job.as_str()).collect();
+        assert_eq!(jobs, vec!["aaa", "bbb"]);
+        assert_eq!(scan.chunked[0].size, 20);
+    }
+
+    #[test]
+    fn a_large_artifact_streams_as_chunks_that_reassemble_to_the_file() {
+        // Two full windows and a 3-byte tail; the reader holds one window.
+        let dir = TmpDir::new("chunked_multi");
+        let bytes: Vec<u8> = (0..(2 * CHUNK_BYTES + 3)).map(|i| (i % 251) as u8).collect();
+        dir.write("job7.host.pcap", &bytes);
+        let pending = streamed(scan_source(&pcap_source(), &dir.0, &no_state(), 1, 0, u64::MAX));
+        let ids: Vec<&str> = pending.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["job7:host_pcap:0", "job7:host_pcap:1", "job7:host_pcap:2"]);
+        let mut joined = Vec::new();
+        for p in &pending {
+            assert_eq!(p.doc["total_chunks"], 3);
+            assert_eq!(p.doc["size_bytes"], bytes.len() as u64);
+            joined.extend(base64::engine::general_purpose::STANDARD.decode(p.doc["data_base64"].as_str().unwrap()).unwrap());
+        }
+        assert_eq!(joined, bytes);
+    }
+
+    #[test]
+    fn a_file_that_shrinks_mid_read_yields_an_error_not_a_partial_set() {
+        let dir = TmpDir::new("chunked_shrink");
+        let path = dir.write("job8.host.pcap", &vec![7u8; CHUNK_BYTES + 10]);
+        let scan = scan_source(&pcap_source(), &dir.0, &no_state(), 1, 0, u64::MAX);
+        let file = scan.chunked[0].clone();
+        let mut reader = ChunkReader::open(file.clone()).unwrap();
+        assert!(reader.next_chunk().unwrap().is_ok());
+        fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(CHUNK_BYTES as u64 + 2).unwrap();
+        let error = reader.next_chunk().unwrap().unwrap_err();
+        assert!(error.contains("shrank"), "{error}");
+        assert!(!file.unchanged());
+    }
+
+    #[test]
+    fn an_artifact_above_the_cap_is_refused_and_recorded_not_retried() {
+        // #4312: the oversized file fails with its reason once; its key and
+        // mtime go to the state, so the next pass does not consider it again.
+        let dir = TmpDir::new("chunked_oversized");
+        let big = dir.write("huge.host.pcap", b"x");
+        fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(MAX_CHUNKED_ARTIFACT_BYTES + 1).unwrap();
+        dir.write("ok.host.pcap", b"fine");
+        let scan = scan_source(&pcap_source(), &dir.0, &no_state(), 1, 0, u64::MAX);
+        assert_eq!(scan.chunked.len(), 1);
+        assert_eq!(scan.chunked[0].job, "ok");
+        assert_eq!(scan.refused.len(), 1);
+        let (key, mtime) = scan.refused[0].clone();
+        assert!(key.ends_with("huge.host.pcap"));
+        let mut state = no_state();
+        state.insert(key, mtime);
+        let again = scan_source(&pcap_source(), &dir.0, &state, 1, 0, u64::MAX);
+        assert!(again.refused.is_empty(), "a recorded refusal is not re-read");
+    }
+
+    #[test]
+    fn an_oversized_result_and_ttylog_are_recorded_as_refused() {
+        let dir = TmpDir::new("refused_result");
+        let big = dir.write("abc_cape.json", b"{");
+        fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(MAX_RESULT_DOC_BYTES + 1).unwrap();
+        let src = Source { id_fields: &["sha256"], ..source("X", "cape", "cape-analysis-v1", "*_cape.json") };
+        assert_eq!(scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).refused.len(), 1);
+        let tty = TmpDir::new("refused_ttylog");
+        let big = tty.write("deadbeef", b"x");
+        fs::OpenOptions::new().write(true).open(&big).unwrap().set_len(MAX_TTYLOG_BYTES + 1).unwrap();
+        assert_eq!(scan_source(&ttylog_source(), &tty.0, &no_state(), 1, 0, u64::MAX).refused.len(), 1);
     }
 
     #[test]
@@ -1173,7 +1395,7 @@ mod tests {
             br#"{"updated_at": "2026-01-01T00:00:00Z", "samples": {"s1": {"sha256": "aaa", "match": "rule1"}, "s2": {"sha256": "bbb", "match": "rule2"}}}"#,
         );
         let src = Source { aggregate_samples: Some("samples"), ..source("X", "yara", "yara-analysis-v1", "results.json") };
-        let mut pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let mut pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
         pending.sort_by(|a, b| a.id.cmp(&b.id));
         assert_eq!(pending.len(), 2);
         assert_eq!(pending[0].id, "yara:s1");
@@ -1192,7 +1414,7 @@ mod tests {
         let dir = TmpDir::new("aggregate_no_sha");
         dir.write("results.json", br#"{"samples": {"s1": {"match": "rule1"}}}"#);
         let src = Source { aggregate_samples: Some("samples"), ..source("X", "yara", "yara-analysis-v1", "results.json") };
-        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX);
+        let pending = scan_source(&src, &dir.0, &no_state(), 1, 0, u64::MAX).pending;
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].doc["file"]["hash"]["sha256"], "s1");
     }

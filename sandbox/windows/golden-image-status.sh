@@ -74,3 +74,10 @@ cat > "$OUT.tmp" <<JSON
 }
 JSON
 mv -f "$OUT.tmp" "$OUT"
+
+# #4224: a golden image installed or replaced since the last pass gets its
+# inventory (applications, hot fixes, languages, browsers) for the run dialog.
+inventory=${IMAGE_INVENTORY_TOOL:-/usr/local/libexec/honeypot-sandbox/image-inventory.py}
+if [[ -f $inventory ]]; then
+  nice -n 10 python3 -I "$inventory" --refresh || echo "image inventory refresh failed" >&2
+fi

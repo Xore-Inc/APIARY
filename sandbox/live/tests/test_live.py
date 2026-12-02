@@ -3,6 +3,7 @@ RFB input filter, a whole session over real sockets, recorder bounds and the
 recordings purge. Real socket pairs and a fake VNC server on a unix socket; no
 mocks of either protocol."""
 
+import grp
 import importlib.util
 import json
 import os
@@ -32,6 +33,13 @@ recorder = load("recorder")
 purge = load("recordings_purge")
 
 KEY = b"k" * 64
+
+
+def own_group():
+    """A group the test user belongs to, so chown to it works unprivileged and
+    the result does not depend on which groups the host defines (the CI runner
+    that hosts the live view has apiary-live, a GitHub-hosted one does not)."""
+    return grp.getgrgid(os.getgid()).gr_name
 
 
 def payload(**over):
@@ -125,6 +133,8 @@ KEY_EVENT = bytes([4, 1, 0, 0, 0, 0, 0, 0x61])
 POINTER = bytes([5, 1, 0, 10, 0, 20])
 QEMU_KEY = bytes([255, 0, 0, 1, 0, 0, 0, 0x61, 0, 0, 0, 30])
 CUT = bytes([6, 0, 0, 0, 0, 0, 0, 3]) + b"abc"
+# noVNC's reply to QEMU's Extended Clipboard caps: flags + one format size, length -8.
+EXT_CAPS = bytes([6, 0, 0, 0]) + (-8).to_bytes(4, "big", signed=True) + bytes([0x1F, 0, 0, 1, 0, 0, 0, 0])
 FB_REQ = bytes([3, 1, 0, 0, 0, 0, 0, 100, 0, 100])
 
 
@@ -164,8 +174,20 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(got, b"RFB 003.008\n\x01\x01" + KEY_EVENT + POINTER + QEMU_KEY + FB_REQ)
         self.assertEqual(gate.forwarded, 3)
 
+    def test_extended_clipboard_dropped_not_fatal(self):
+        for interactive in (False, True):
+            got, gate, error = run_filter(HANDSHAKE + EXT_CAPS + KEY_EVENT + FB_REQ, interactive)
+            self.assertEqual(error, "client closed")  # the stream simply ended
+            self.assertEqual(got, b"RFB 003.008\n\x01\x01" + (KEY_EVENT if interactive else b"") + FB_REQ)
+            self.assertEqual(gate.dropped, 1 if interactive else 2)
+
+    def test_oversized_clipboard_still_closes(self):
+        for length in (bridge.MAX_CUT_TEXT + 1, -(bridge.MAX_CUT_TEXT + 1)):
+            _, _, error = run_filter(HANDSHAKE + bytes([6, 0, 0, 0]) + length.to_bytes(4, "big", signed=True), True)
+            self.assertIn("clipboard message too large", error)
+
     def test_encodings_filtered(self):
-        got, _, _ = run_filter(HANDSHAKE + encodings_msg([0, 7, -258, -313, -308, -259]), False)
+        got, _, _ = run_filter(HANDSHAKE + encodings_msg([0, 7, -258, -313, -308, -259, bridge.ENC_EXT_CLIPBOARD]), False)
         self.assertEqual(got[14:], encodings_msg([0, 7]))
         got, _, _ = run_filter(HANDSHAKE + encodings_msg([0, -258, -312]), True)
         self.assertEqual(got[14:], encodings_msg([0, -258]))
@@ -228,7 +250,7 @@ class SessionTests(unittest.TestCase):
         for module, name, value in self.patches:
             setattr(module, name, value)
         bridge._nonces = live_common.NonceBook()
-        self.server = bridge.bind_socket(root / "sock" / "bridge.sock")
+        self.server = bridge.bind_socket(root / "sock" / "bridge.sock", group=own_group())
         self.server.key = KEY
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.sock_path = root / "sock" / "bridge.sock"
@@ -326,7 +348,36 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(line.startswith("ERR killed"), line)
 
     def test_socket_mode(self):
-        self.assertIn(oct(self.sock_path.stat().st_mode & 0o777), ("0o660", "0o600"))
+        self.assertEqual(oct(self.sock_path.stat().st_mode & 0o777), "0o660")
+        self.assertEqual(self.sock_path.stat().st_gid, os.getgid())
+
+
+class BindSocketTests(unittest.TestCase):
+    """The socket's group handling, independent of the host's group database."""
+
+    def bind(self, group):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "sock" / "bridge.sock"
+        server = bridge.bind_socket(path, group=group)
+        self.addCleanup(server.server_close)
+        return path
+
+    def test_existing_group_gets_a_group_writable_socket(self):
+        path = self.bind(own_group())
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o660")
+        self.assertEqual(path.stat().st_gid, os.getgid())
+
+    def test_missing_group_leaves_an_owner_only_socket(self):
+        path = self.bind("apiary-no-such-group-4220")
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+
+    @unittest.skipIf(os.geteuid() == 0, "root may give a socket to any group")
+    def test_group_the_user_is_not_in_leaves_an_owner_only_socket(self):
+        # gid 0 exists everywhere and an unprivileged user is not a member.
+        self.assertNotIn(0, os.getgroups())
+        path = self.bind(grp.getgrgid(0).gr_name)
+        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
 
 
 class RecorderTests(unittest.TestCase):

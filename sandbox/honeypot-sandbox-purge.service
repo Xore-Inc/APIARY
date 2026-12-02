@@ -6,6 +6,6 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/libexec/honeypot-sandbox/honeypot-sandbox-purge.sh
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/honeypot-sandbox/honeypot-sandbox-purge.py
 UMask=0077
-TimeoutStartSec=2min
+TimeoutStartSec=10min

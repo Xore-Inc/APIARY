@@ -21,10 +21,11 @@ and never from the token.
 Input: "view" sessions get no input at all, enforced here at the RFB message
 level (KeyEvent, PointerEvent and QEMU extended key events are parsed and
 dropped). "interact" sessions (token mode interact AND the run's interactivity
-option "live") forward keyboard and mouse, rate limited. Clipboard (ClientCutText)
-is always dropped. Encodings that would let the client send message types this
-parser does not know are removed from SetEncodings; any unknown message type
-closes the session.
+option "live") forward keyboard and mouse, rate limited. Clipboard (ClientCutText,
+plain or the Extended Clipboard form with a negative length) is always dropped.
+Encodings that would let the client send message types this parser does not
+know, and Extended Clipboard, are removed from SetEncodings; any unknown message
+type closes the session.
 
 A session ends when the browser goes, the run's guest goes (state file removed
 or changed to another run), the kill switch is engaged
@@ -72,10 +73,16 @@ MSG_CLIENT_CUT_TEXT = 6
 MSG_QEMU = 255
 QEMU_EXT_KEY = 0
 ENC_QEMU_EXT_KEY = -258
+# Extended Clipboard (0xc0a1e5ce). noVNC advertises it; QEMU then announces its
+# clipboard caps, and noVNC answers with a ClientCutText whose length is negative
+# (the extended form). Dropping it keeps the guest's clipboard protocol out of
+# the session entirely; the extended form is still parsed (and dropped) below.
+ENC_EXT_CLIPBOARD = -1063131698
 # Pseudo-encodings that, once the server acknowledges them, make the client send
 # message types this parser does not handle (ContinuousUpdates 150, Fence 248,
-# xvp 250, SetDesktopSize 251, QEMU audio 255/1). Dropped from SetEncodings.
-ENC_BLOCKED = {-313, -312, -309, -308, -259}
+# xvp 250, SetDesktopSize 251, QEMU audio 255/1), plus Extended Clipboard.
+# Dropped from SetEncodings.
+ENC_BLOCKED = {-313, -312, -309, -308, -259, ENC_EXT_CLIPBOARD}
 
 
 class Refused(Exception):
@@ -244,7 +251,8 @@ def client_to_guest(reader: Reader, guest: socket.socket, gate: InputGate) -> No
                 guest.sendall(bytes([kind]) + body)
         elif kind == MSG_CLIENT_CUT_TEXT:
             head = reader.take(7)
-            length = int.from_bytes(head[3:7], "big")
+            # Signed: a negative length is the Extended Clipboard form, |length| bytes.
+            length = abs(int.from_bytes(head[3:7], "big", signed=True))
             if length > MAX_CUT_TEXT:
                 raise Closed("clipboard message too large")
             reader.take(length)
@@ -401,7 +409,14 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
 
-def bind_socket(path: Path) -> Server:
+def bind_socket(path: Path, group: str | None = None) -> Server:
+    """Bind the bridge socket 0660 and hand it to `group` (default SOCKET_GROUP).
+
+    The group is a parameter so the result never depends on which groups the
+    host that runs this happens to define: the CI runner that also hosts the
+    live view has apiary-live, a GitHub-hosted one does not.
+    """
+    group = SOCKET_GROUP if group is None else group
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         path.unlink()
@@ -416,11 +431,16 @@ def bind_socket(path: Path) -> Server:
     finally:
         os.umask(old)
     try:
-        gid = grp.getgrnam(SOCKET_GROUP).gr_gid
-        os.chown(path, 0, gid)
+        # uid -1 keeps the owner: the service runs as root and creates the
+        # socket as root, so this is the same result as naming uid 0, and it
+        # is also the one chown an unprivileged member of the group may make.
+        os.chown(path, -1, grp.getgrnam(group).gr_gid)
     except KeyError:
         os.chmod(path, 0o600)
-        log(f"group {SOCKET_GROUP} does not exist; the socket is root-only")
+        log(f"group {group} does not exist; the socket is owner-only")
+    except PermissionError:
+        os.chmod(path, 0o600)
+        log(f"not allowed to give the socket to group {group}; the socket is owner-only")
     return server
 
 

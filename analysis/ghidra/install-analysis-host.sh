@@ -404,6 +404,7 @@ setfacl -m u:65534:rx,mask::rx,d:u:65534:rx,d:mask::rx /var/lib/honeypot-revdeck
 install -d -m 0700 -o root -g root /var/lib/honeypot-ghidra/injection-suite
 
 for unit in honeypot-ghidra-worker.service honeypot-ghidra-worker.path \
+            honeypot-statictools-worker.service honeypot-statictools-worker.path \
             honeypot-gpu-queue-drain.service honeypot-gpu-queue-drain.timer; do
   install -m 0644 -o root -g root "$here/worker/$unit" "/etc/systemd/system/$unit"
 done
@@ -423,6 +424,8 @@ done
 systemctl daemon-reload
 systemctl reset-failed honeypot-ghidra-worker.service honeypot-gpu-queue-drain.service 2>/dev/null || true
 systemctl enable --now honeypot-ghidra-worker.path
+# #4225: statictools-only requests have their own path unit.
+systemctl enable --now honeypot-statictools-worker.path
 systemctl enable --now honeypot-gpu-queue-drain.timer
 systemctl enable --now honeypot-model-drift.timer
 systemctl enable --now honeypot-llm-injection-suite.timer

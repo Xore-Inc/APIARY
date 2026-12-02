@@ -1,0 +1,20 @@
+# #4225: capa, FLOSS, LIEF and fuzzy hashes for <key>.statictools requests,
+# on the statictools sidecar, without Ghidra or the GPU.
+[Unit]
+Description=Run statictools-only analysis on queued honeypot payloads
+After=docker.service
+Wants=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/honeypot-ghidra
+ExecStart=/usr/bin/python3 /opt/honeypot-ghidra/worker/ghidra-worker.py --statictools-only
+UMask=0077
+Nice=10
+TimeoutStartSec=30min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/honeypot-ghidra/requests/pending /var/lib/honeypot-ghidra/results /run/lock -/var/lib/docker/volumes/dashboard-state/_data/script-payloads

@@ -1,0 +1,56 @@
+name: Main green gate
+
+# #4308: a pull request does not merge while main is red.
+#
+# A PR's own checks run on GitHub-hosted runners and the base-image scan only
+# measures what the PR changes; main's push runs execute on the homeserver
+# runners and scan every pinned image. Red therefore reached main behind green
+# PRs, and later PRs merged on top of it. This workflow makes main's state a
+# required check on every PR:
+#
+#   gate    ("Main is green", required by the ruleset) fails while the newest
+#           run of Quality, Containers or CodeQL on main is red, unless the PR
+#           carries the `fixes-main` label. The base-image scan is alarmed but
+#           not gated until #3923 closes. See scripts/main-green-gate.py.
+#
+# Keeping the verdict current: main-health-watch.yml (it already reacts to every
+# main workflow completing, and hourly) runs `main-green-gate.py rerun` after
+# each sweep, which re-runs this check for every open PR whose verdict is stale,
+# so a green PR flips red when main breaks and a red one recovers on its own
+# when main does. No workflow_run trigger lives here.
+#
+# Rule and procedure: docs/CI-CD.md ("Merge rule") and CONTRIBUTING.md.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: main-green-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Main is green
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/main-green-gate.py
+            scripts/main-health-watch.py
+          sparse-checkout-cone-mode: false
+      - name: Fail while main is red
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 scripts/main-green-gate.py check --pr "$PR_NUMBER"
