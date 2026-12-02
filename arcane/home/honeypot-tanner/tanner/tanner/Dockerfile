@@ -61,11 +61,32 @@ RUN cd /tmp \
 RUN /opt/tanner/tanner-env/bin/pip install --no-cache-dir --no-deps . \
  && /opt/tanner/tanner-env/bin/python -c "import redis.asyncio, mimesis, aiohttp; mimesis.Person('en').username()"
 
+# #4278: setup.py's data_files have absolute targets ("/opt/tanner/db/",
+# "/opt/tanner/data/"), which a wheel install puts under
+# <venv>/lib/pythonX/site-packages/opt/tanner/... -- so the paths config.yaml
+# names never existed: dorks.pickle and crawler_user_agents.txt were missing
+# (dorks never loaded, session analysis could not open its files) and
+# /opt/tanner/db was absent. The read-only data files are installed into
+# /opt/tanner/data from the source tree instead (config.yaml points db_config
+# and geo_db there), and /opt/tanner/db is left free for the SQLi emulator's
+# working directory, a tmpfs in the compose file. The asserts fail the build
+# if upstream renames a file.
+RUN mkdir -p /opt/tanner/data \
+ && cp tanner/data/dorks.pickle tanner/data/crawler_user_agents.txt \
+       tanner/data/db_config.json tanner/data/GeoLite2-City.mmdb \
+       tanner/files/engines/mako.py tanner/files/engines/tornado.py \
+       /opt/tanner/data/ \
+ && test -s /opt/tanner/data/dorks.pickle \
+ && test -s /opt/tanner/data/GeoLite2-City.mmdb \
+ && /opt/tanner/tanner-env/bin/python -c "import json, pickle; json.load(open('/opt/tanner/data/db_config.json')); assert len(pickle.load(open('/opt/tanner/data/dorks.pickle', 'rb'))) > 100"
+
 ENV PATH="/opt/tanner/tanner-env/bin:$PATH"
 
 # Runtime dirs — owned by nobody so the process can write to them.
 # Log files go to /tmp/tanner (writable tmpfs) not /opt/tanner (read-only layer).
-RUN mkdir -p /tmp/tanner /opt/tanner/files \
+# /opt/tanner/db is the SQLite emulator's working directory (root_dir + "db/");
+# compose mounts a tmpfs over it, the mkdir keeps `docker run` without one working.
+RUN mkdir -p /tmp/tanner /opt/tanner/files /opt/tanner/db \
  && chown -R nobody:nogroup /tmp/tanner /opt/tanner /opt/tanner/files
 
 USER nobody
