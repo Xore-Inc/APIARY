@@ -11,4 +11,8 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/honeypot-windows-sandbox
+# #4224: the image inventory refresh (libguestfs, read-only on the images).
+ReadWritePaths=-/var/lib/apiary-image-inventory
 ReadOnlyPaths=/var/dockge/sandbox
+ReadOnlyPaths=-/var/lib/honeypot-sandbox/base
+TimeoutStartSec=45min

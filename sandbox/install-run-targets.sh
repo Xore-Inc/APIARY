@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# install-run-targets.sh: host files for the run dialog's URL targets, uploads,
+# tools collection, run-level purge and image inventory (#4221-#4226).
+#
+# Installs, each with a timestamped backup of a file it replaces
+# (<file>.bak-runtargets-<UTC stamp>):
+#   * /var/lib/apiary-uploads/{samples,tools,run-downloads}: the backend's
+#     /uploads mounts (uid 65534 writes samples and tools; the Windows runner
+#     writes run-downloads; the payload inventory reads samples and
+#     run-downloads), SELinux type container_file_t;
+#   * /var/lib/apiary-image-inventory: build-time image inventories;
+#   * the Linux runner (run-linux-sample.sh, process-web-requests.sh,
+#     honeypot-sandbox-submit) and the run-level purge
+#     (honeypot-sandbox-purge.py + its service);
+#   * the Windows runner (orchestrate/*.py, process-windows-web-requests.sh);
+#   * image-inventory.py, and the CAPE worker (upload root).
+# Does not touch firewalld, networks, the base image seal or any guest image.
+# `--check` compares the installed copies with this checkout.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+libexec=/usr/local/libexec/honeypot-sandbox
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+
+pairs=(
+  "$here/run-linux-sample.sh:$libexec/run-linux-sample.sh"
+  "$here/process-web-requests.sh:$libexec/process-web-requests.sh"
+  "$here/submit-capture.sh:/usr/local/sbin/honeypot-sandbox-submit"
+  "$here/honeypot-sandbox-purge.py:$libexec/honeypot-sandbox-purge.py"
+  "$here/image-inventory.py:$libexec/image-inventory.py"
+  "$here/windows/process-windows-web-requests.sh:$libexec/windows/process-windows-web-requests.sh"
+  "$here/windows/orchestrate/winsbx.py:$libexec/windows/orchestrate/winsbx.py"
+  "$here/windows/orchestrate/run_sample.py:$libexec/windows/orchestrate/run_sample.py"
+  "$here/windows/orchestrate/export_result.py:$libexec/windows/orchestrate/export_result.py"
+  "$here/windows/golden-image-status.sh:$libexec/windows/golden-image-status.sh"
+  "$here/cape/worker/cape-worker.py:/opt/honeypot-cape/worker/cape-worker.py"
+)
+units=(honeypot-sandbox-purge.service windows/honeypot-windows-golden-image-status.service)
+
+check() {
+  local rc=0 pair src dst
+  for pair in "${pairs[@]}"; do
+    src=${pair%%:*}; dst=${pair#*:}
+    if cmp -s "$src" "$dst"; then echo "$dst current"; else echo "$dst differs or missing"; rc=1; fi
+  done
+  for unit in "${units[@]}"; do
+    cmp -s "$here/$unit" "/etc/systemd/system/$(basename "$unit")" && echo "$unit current" || { echo "$unit differs"; rc=1; }
+  done
+  for d in samples tools run-downloads; do
+    [[ -d /var/lib/apiary-uploads/$d ]] && stat -c "%n %U %a %C" "/var/lib/apiary-uploads/$d" || { echo "/var/lib/apiary-uploads/$d missing"; rc=1; }
+  done
+  [[ -d /var/lib/apiary-image-inventory ]] && echo "/var/lib/apiary-image-inventory present" || { echo "inventory dir missing"; rc=1; }
+  return $rc
+}
+
+if [[ ${1:-} == --check ]]; then
+  check
+  exit $?
+fi
+[[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+
+install -d -m 0755 -o root -g root /var/lib/apiary-uploads
+install -d -m 0750 -o 65534 -g 65534 /var/lib/apiary-uploads/samples /var/lib/apiary-uploads/tools
+install -d -m 0755 -o root -g root /var/lib/apiary-uploads/run-downloads
+# The payload inventory (uid 65534) reads the downloads the runner (root) writes.
+setfacl -m u:65534:rx,d:u:65534:r /var/lib/apiary-uploads/run-downloads 2>/dev/null || true
+if command -v semanage >/dev/null 2>&1; then
+  semanage fcontext -a -t container_file_t '/var/lib/apiary-uploads(/.*)?' 2>/dev/null \
+    || semanage fcontext -m -t container_file_t '/var/lib/apiary-uploads(/.*)?' 2>/dev/null || true
+  restorecon -R /var/lib/apiary-uploads 2>/dev/null || true
+elif command -v chcon >/dev/null 2>&1; then
+  chcon -R -t container_file_t /var/lib/apiary-uploads 2>/dev/null || true
+fi
+install -d -m 0755 -o root -g root /var/lib/apiary-image-inventory
+
+for pair in "${pairs[@]}"; do
+  src=${pair%%:*}; dst=${pair#*:}
+  install -d -m 0755 "$(dirname "$dst")"
+  if [[ -f $dst ]] && ! cmp -s "$src" "$dst"; then
+    cp -a "$dst" "$dst.bak-runtargets-$stamp"
+  fi
+  install -m 0755 -o root -g root "$src" "$dst"
+done
+for unit in "${units[@]}"; do
+  name=$(basename "$unit")
+  if [[ -f /etc/systemd/system/$name ]] && ! cmp -s "$here/$unit" "/etc/systemd/system/$name"; then
+    cp -a "/etc/systemd/system/$name" "/etc/systemd/system/$name.bak-runtargets-$stamp"
+  fi
+  install -m 0644 -o root -g root "$here/$unit" "/etc/systemd/system/$(basename "$unit")"
+done
+command -v restorecon >/dev/null && restorecon -R "$libexec" /usr/local/sbin/honeypot-sandbox-submit /etc/systemd/system/honeypot-sandbox-purge.service 2>/dev/null || true
+systemctl daemon-reload
+check

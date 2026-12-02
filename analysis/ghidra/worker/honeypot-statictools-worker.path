@@ -1,0 +1,12 @@
+# #4225: statictools-only requests (<key>.statictools in the Ghidra request
+# spool), drained by their own unit so a long Ghidra analysis never holds a
+# cheap statictools run back.
+[Unit]
+Description=Watch for statictools-only analysis requests
+
+[Path]
+PathExistsGlob=/var/lib/honeypot-ghidra/requests/pending/*.statictools
+Unit=honeypot-statictools-worker.service
+
+[Install]
+WantedBy=multi-user.target

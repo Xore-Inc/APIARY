@@ -125,6 +125,29 @@ if [[ -n $run_options_file ]]; then
   has_run_config=true
 fi
 
+# #4223: the run's tools collection, checked again (name shape, stored file,
+# SHA-256) and staged under /opt/honeypot/tools in the guest before it boots.
+tools_dir=${RUN_TOOLS_DIR:-/var/lib/apiary-uploads/tools}
+tools_args=()
+tools_stage=
+if [[ -n $run_options_file ]] && [[ $(jq -r '(.options.tools // []) | length' "$run_options_file") -gt 0 ]]; then
+  tools_count=$(jq -r '.options.tools | length' "$run_options_file")
+  (( tools_count <= 10 )) || { echo "at most 10 tools" >&2; exit 1; }
+  tools_stage=$(mktemp -d /run/honeypot-sandbox-tools.XXXXXX)
+  install -d -m 0755 "$tools_stage/tools"
+  for ((i = 0; i < tools_count; i++)); do
+    tool_sha=$(jq -r ".options.tools[$i].sha256" "$run_options_file")
+    tool_name=$(jq -r ".options.tools[$i].name" "$run_options_file")
+    [[ $tool_sha =~ ^[0-9a-f]{64}$ ]] || { echo "bad tool hash" >&2; exit 1; }
+    [[ $tool_name =~ ^[A-Za-z0-9][A-Za-z0-9._()+\ -]{0,119}$ && $tool_name != *. ]] || { echo "bad tool name" >&2; exit 1; }
+    [[ -f $tools_dir/$tool_sha && ! -L $tools_dir/$tool_sha ]] || { echo "tool $tool_name is not stored on this host" >&2; exit 1; }
+    [[ ! -e $tools_stage/tools/$tool_name ]] || { echo "two tools are named $tool_name" >&2; exit 1; }
+    install -m 0644 "$tools_dir/$tool_sha" "$tools_stage/tools/$tool_name"
+    [[ $(sha256sum "$tools_stage/tools/$tool_name" | awk '{print $1}') == "$tool_sha" ]] || { echo "tool $tool_name does not match its hash" >&2; exit 1; }
+  done
+  tools_args=(--copy-in "$tools_stage/tools:/opt/honeypot" --run-command 'chown -R sandbox:sandbox /opt/honeypot/tools')
+fi
+
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # #4041: fail closed. In isolated mode no guest boots unless the host
 # egress-deny tables for virbr-hpsbx are loaded and the network still has no
@@ -282,6 +305,7 @@ stop_gateway() {
 }
 
 cleanup() {
+  [[ -z $tools_stage ]] || rm -rf -- "$tools_stage"
   stop_live
   stop_capture
   stop_gateway
@@ -322,6 +346,7 @@ virt-customize -a "$overlay" \
   --write "/etc/honeypot-sandbox-windows-mode:$windows_mode" \
   --write "/etc/honeypot-sandbox-network-mode:$network_mode" \
   "${run_config_args[@]}" \
+  "${tools_args[@]}" \
   --run-command 'ln -sf /etc/systemd/system/linux-runner.service /etc/systemd/system/multi-user.target.wants/linux-runner.service' \
   --run-command 'rm -f /etc/machine-id && touch /etc/machine-id' \
   --run-command 'rm -rf /var/lib/cloud/instance /var/lib/cloud/instances'

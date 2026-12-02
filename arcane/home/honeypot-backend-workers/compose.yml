@@ -158,6 +158,9 @@ services:
       - LOG_DIR=/logs
       - SANDBOX_RESULTS_DIR=/sandbox-results
       - SANDBOX_REQUEST_DIR=/sandbox-requests
+      # #4226: 1 = the retention sweep plans each expired run's purge and asks the
+      # host for a listing only (nothing removed, the run kept).
+      - RUN_PURGE_DRY_RUN=${RUN_PURGE_DRY_RUN:-}
       - WINDOWS_SANDBOX_RESULTS_DIR=${WINDOWS_SANDBOX_RESULTS_DIR:-}
       - WINDOWS_SANDBOX_REQUEST_DIR=${WINDOWS_SANDBOX_REQUEST_DIR:-}
       - GHOSTS_SANDBOX_RESULTS_DIR=${GHOSTS_SANDBOX_RESULTS_DIR:-}
@@ -499,6 +502,10 @@ services:
       - dionaea-lib:/dionaea-lib:ro
       - /opt/stacks/apiary/logs/cowrie/downloads:/cowrie-downloads:ro
       - /opt/stacks/apiary/logs/zeek-proxy-extract:/zeek-proxy-extract:ro
+      # #4222/#4221: operator uploads and URL-run downloads, listed under the
+      # origins "uploaded" and "sandbox-download" (never counted as captures).
+      - /var/lib/apiary-uploads/samples:/uploads/samples:ro
+      - /var/lib/apiary-uploads/run-downloads:/uploads/run-downloads:ro
     networks:
       - honeynet
       - apiary-es-clients

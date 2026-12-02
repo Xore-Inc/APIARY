@@ -147,6 +147,9 @@ services:
       # (sandbox/live/install-live.sh). Empty: POST /workbench/runs/{id}/live
       # answers 503; recordings still stream.
       - LIVE_VIEW_KEY=${LIVE_VIEW_KEY:-}
+      # #4222: one uploaded sample's size limit in bytes (empty: 64 MiB; the
+      # backend caps it at 256 MiB). Emails are parsed up to 32 MiB.
+      - UPLOAD_MAX_BYTES=${UPLOAD_MAX_BYTES:-}
       - TZ=Europe/Berlin
     volumes:
       # #3981: the APIARY CA that ELASTICSEARCH_CA_CERT names.
@@ -182,6 +185,13 @@ services:
       # WINDOWS_SANDBOX_RESULTS_DIR above. The periodic sweep that does the
       # same for idle runs lives in backend-worker (#3685).
       - /var/lib/honeypot-sandbox/export:/sandbox-results:ro
+      # #4222/#4223/#4221: operator uploads (samples and tools, written here,
+      # streamed under their SHA-256) and the files a URL run's browser
+      # downloaded (written by the Windows runner). sandbox/install-run-targets.sh
+      # creates the directories (uid 65534, container_file_t).
+      - /var/lib/apiary-uploads/samples:/uploads/samples
+      - /var/lib/apiary-uploads/tools:/uploads/tools
+      - /var/lib/apiary-uploads/run-downloads:/uploads/run-downloads:ro
     networks:
       - honeynet
       - apiary-es-clients

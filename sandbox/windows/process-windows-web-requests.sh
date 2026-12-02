@@ -47,6 +47,10 @@ dionaea_root="$(docker volume inspect dionaea-lib --format '{{.Mountpoint}}' 2>/
 scripts_root="$(docker volume inspect dashboard-state --format '{{.Mountpoint}}' 2>/dev/null || true)/script-payloads"
 [[ $dionaea_root == /* && -d $dionaea_root ]] && { roots+=("$dionaea_root"); labels+=(dionaea); }
 [[ $scripts_root == /* && -d $scripts_root ]] && { roots+=("$scripts_root"); labels+=(scripts); }
+# #4222: operator-uploaded samples (the backend's /uploads/samples).
+upload_root=${APIARY_UPLOAD_DIR:-/var/lib/apiary-uploads/samples}
+[[ -d $upload_root ]] && { roots+=("$upload_root"); labels+=(uploaded); }
+winsbx=${WINDOWS_SANDBOX_WINSBX:-/usr/local/libexec/honeypot-sandbox/windows/orchestrate/winsbx.py}
 
 resolve_sample() {
   # $1 = sha256. Prints the resolved path on stdout, or nothing (and a
@@ -90,6 +94,20 @@ for request in "${requests[@]}"; do
     mv -f "$request" "$rejected_dir/$name"
     printf 'invalid hash request at %s\n' "$(date -u +%FT%TZ)" >"$rejected_dir/$name.error"
     logger -t honeypot-windows-sandbox "rejected malformed request $name"
+    continue
+  fi
+
+  # #4221: a URL run (Windows sandbox or Browser-only check) has no sample.
+  # winsbx.py re-checks the URL and writes the guest's launcher script in its
+  # place, every time (the browser and duration come from this marker); a marker it refuses goes to rejected/ with the reason.
+  if [[ -s $request ]] && jq -e '.target.kind == "url"' "$request" >/dev/null 2>&1; then
+    if out=$(python3 -I "$winsbx" url-launcher --marker "$request" --out "$samples_dir/$hash" 2>&1); then
+      logger -t honeypot-windows-sandbox "URL request $hash: $out"
+    else
+      mv -f "$request" "$rejected_dir/$name"
+      printf '%s\n' "$out" >"$rejected_dir/$name.error"
+      logger -t honeypot-windows-sandbox "rejected URL request $hash: $out"
+    fi
     continue
   fi
 
