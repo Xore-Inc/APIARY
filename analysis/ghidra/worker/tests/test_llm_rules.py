@@ -69,7 +69,17 @@ def test_validate_with_yara():
     check(not bad["compiles"] and bad["error"], "yara: a compile error is reported")
 
 
+def test_non_http_endpoint_is_refused():
+    try:
+        llm_rules.ask_model("file:///etc", "m", "E")
+        refused = False
+    except ValueError:
+        refused = True
+    check(refused, "a non-http(s) model endpoint is refused before any request")
+
+
 if __name__ == "__main__":
+    test_non_http_endpoint_is_refused()
     test_extract()
     test_retry_and_offer()
     test_validate_with_yara()

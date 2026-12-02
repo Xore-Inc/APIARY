@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import tempfile
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -112,6 +113,11 @@ def ask_model(base: str, model: str, evidence: str, note: str = "", timeout: int
     body = {"model": model, "stream": False, "think": False, "keep_alive": "5m",
             "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
             "options": {"temperature": 0, "seed": 144, "num_ctx": RULES_NUM_CTX, "num_predict": 2048}}
+    # The drainer only calls this with TRIAGE_RUNTIME_BASE after
+    # endpoint_is_local() accepted it; refuse any non-HTTP scheme here too, so
+    # the module on its own can never be pointed at file:// or similar.
+    if urllib.parse.urlparse(base).scheme not in ("http", "https"):
+        raise ValueError(f"rules model endpoint must be http(s), got {base!r}")
     req = urllib.request.Request(f"{base.rstrip('/')}/api/chat", data=json.dumps(body).encode(), method="POST")
     req.add_header("Content-Type", "application/json")
     with urllib.request.urlopen(req, timeout=timeout) as r:
