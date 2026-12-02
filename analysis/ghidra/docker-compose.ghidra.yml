@@ -311,7 +311,10 @@ services:
       # version of this block did, before #1's PoC swap.
       API_BASE: 'http://ollama:11434/v1'
       API_KEY: 'ollama'
-      MODEL_NAME: '${REVDECK_MODEL:-qwen3:14b}'
+      # #4245 phase 3: OrcaSAQ-2 27B with num_ctx 65536 baked into the model
+      # (Rev·Deck talks to Ollama's OpenAI endpoint, which takes no per-request
+      # context), digest fae77e6c0b94; rollback REVDECK_MODEL=qwen3:14b.
+      MODEL_NAME: '${REVDECK_MODEL:-apiary/orcasaq-2-27b:64k}'
       CHATS_DIR: '/data/chats'
       LOG_FILE: '/var/log/revdeck/web.log'
     networks:

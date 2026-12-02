@@ -538,3 +538,93 @@ latency budget no longer constrains the choice. Not recommended: gpt-oss:20b
 and Foundation-Sec-8B-Reasoning (cannot answer inside llm-worker's JSON
 contract), Inkling 2 through Ollama today (JSON echoing), LFM2.5-24B-A2B
 (rules and intent), phi4:14b (does not load).
+
+## 10. Phase 3: the switch (2026-12-02)
+
+Xore's decision on #4245 after section 9, implemented here.
+
+| Use case | Model (live Ollama tag @ digest) | Context / KV | VRAM measured (Ollama 0.40.16, q8_0 KV) | Queue estimate |
+|---|---|---|---|---|
+| Session/event analysis, payload analysis, daily report (llm-worker) | `apiary/orcacyber-nano:mix-13g` @ `2e8d8c790da9a4390720f3326c9285c7969b3d6446d8f37ee717e0ad8e8d56ac` | 8k per request (`LLM_CONTEXT_LENGTH`), q8_0 | 13,754 MiB peak at 8k | – (llm-worker yields to every queued or running job) |
+| Vault RAG answers (backend) | same Nano | server default 32k | 14,412 MiB at 32k | `VAULT_RAG_ESTIMATED_VRAM_MIB=15200` |
+| Rule generation (YARA, new `rules-yara` queue job) | same Nano (see the licence note) | 16k (`GPU_QUEUE_RULES_NUM_CTX`) | ~13.8 GiB at 16k | `GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=14800` |
+| Rev·Deck, including the #4173 follow-ups | `apiary/orcasaq-2-27b:64k` @ `fae77e6c0b94dff34d828d856698837d7f2e463e4e020b7e98396d521daea59d` | **64k** baked into the model (`PARAMETER num_ctx 65536`: Rev·Deck uses Ollama's OpenAI endpoint, which takes no per-request context) | 17,876 MiB loaded, 17,926 MiB peak | `GHIDRA_REVDECK_ESTIMATED_VRAM_MIB=18600` |
+| Ghidra triage | `qwen3:14b` @ `bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8` (unchanged) | server default 32k | 11,692 MiB loaded, 11,742 MiB peak | `GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB=12800` |
+| galah | `qwen2.5:7b-instruct-q4_K_M` (unchanged) | – | – | – |
+
+The live Ollama stays on 0.40.16 (both models load on it), one model
+resident at a time (`OLLAMA_MAX_LOADED_MODELS=1`), q8_0 KV server-wide. The
+estimates make the queue serialize the three models: Rev·Deck (18.6 GiB
++ the 1 GiB margin) can only start on an otherwise empty card, so the
+drainer unloads whatever is resident first; triage and rule jobs fit only
+after Nano or OrcaSAQ-2 is unloaded too. llm-worker keeps yielding to every
+queued or running job, so live on-demand work keeps priority over the
+always-on path.
+
+**Import.** Both models were copied into the live Ollama volume from the
+benchmark store, each blob re-hashed against its Hugging Face LFS SHA-256
+before `ollama create` (the Modelfiles add the Qwen 3.8 renderer and parser
+and the MTP draft setting, as Ollama's own library does). No model was
+pulled, and none was removed: `qwen3:14b` stays installed for triage and for
+rollback.
+
+**Agentic-27B-V2 not deployed (licence).** Xore picked it for rule
+generation, conditional on the licence. Its OpenCSG Model and Dataset License
+v1.0 (2026-03-29) grants use "only" for "research, evaluation, validation,
+internal development, model training, model fine-tuning, retrieval
+augmentation, quality analysis, and compliance review" (§2.2); running it as
+the production rule generator of a live platform is not in that list, and
+§4.1(2) and §13.1(2) require OpenCSG's prior written authorization before a
+model is provided "through … APIs, hosted inference services … or other
+external service methods" or its "inference … or access services" are
+offered to third parties (the dashboard has viewer accounts). §13.1(4) adds
+a separate commercial licence for "a commercial setting or external
+offering", §7.4 gives OpenCSG audit rights, and §14 puts disputes under PRC
+law with CIETAC arbitration in Beijing. Rule generation therefore uses the
+fallback, OrcaCyber-Nano (90.5 on rules-v2 against Agentic's 100). Using
+Agentic-27B-V2 needs written authorization from OpenCSG
+(lorraineg@opencsg.com, §13.2).
+
+**Licences of what runs.** OrcaCyber-Nano 1.0: "other" (Qwen licence, per
+its card), GGUF `OrcaCyber-Nano-1.0-AI-Defense-Mix-13G.gguf`
+sha256 `6d383a19…8c75a21b`. OrcaSAQ-2: Apache-2.0,
+`OrcaSAQ-2-27B-Uncensored.gguf` sha256 `4ab6bdf8…1d439977`.
+qwen3:14b: Apache-2.0 (Ollama library). Agentic-27B-V2: OpenCSG custom
+licence (above), downloaded for the benchmark only (`Agentic-27B-V2.IQ4_XS.gguf`
+sha256 `c9103386…be43`), not in the live Ollama.
+
+**Rule generation (new).** `gpu-queue-drain.py --enqueue-rules <sha> [sample]`
+queues a `rules-yara` job; the drainer asks `GPU_QUEUE_RULES_MODEL` with the
+rules-v2 prompt (§9) for one rule built from that sample's Ghidra evidence,
+retries once with the compiler error, and stores the rule on the queue
+document only after the host's `yara` compiled it, it matched the sample
+(when the file is on the host) and it hit none of ~600 benign system ELFs.
+Sigma generation needs sandbox telemetry and a linter and stays with #4146.
+
+**Governance.** `analysis/ghidra/models/approved-models.json` now names the
+new artifacts for the `sessions` and `revdeck` slots, with
+`docs/benchmarks/llm-bench-4245/round2-summaries.json` as their archived
+report. Its `runtime` block (Ollama 0.34.4) and the old harness's gates
+predate this benchmark and were not re-run, so the advisory drift check keeps
+reporting drift until model-governance is moved onto this benchmark.
+
+**Rollback** (models stay installed; each line is independent):
+
+```sh
+# llm-worker: /var/dockge/stacks/llm-worker/.env, then Arcane redeploy of llm-worker
+LLM_MODEL=qwen3:14b
+LLM_EXPECTED_MODEL_DIGEST=bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8
+# (the compose literal in llm-worker/docker-compose.captured-data.yml must match: revert this change's pin)
+# vault RAG: honeypot-dashboard-backend .env, then redeploy -backend
+LLM_MODEL=qwen3:14b
+VAULT_RAG_ESTIMATED_VRAM_MIB=12800
+# Rev·Deck: /var/dockge/stacks/ghidra/.env, then recreate the revdeck service
+REVDECK_MODEL=qwen3:14b
+# /etc/default/honeypot-ghidra (queue estimates for qwen3:14b, then restart nothing: read per run)
+REVDECK_MODEL=qwen3:14b
+GHIDRA_REVDECK_ESTIMATED_VRAM_MIB=14500
+GPU_QUEUE_RULES_MODEL=qwen3:14b
+GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=12800
+```
+
+<!-- phase3-verification -->

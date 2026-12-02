@@ -59,6 +59,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gpu_queue  # noqa: E402
+import llm_rules  # noqa: E402
 
 ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
 
@@ -87,6 +88,8 @@ STALE_BOUNDS = {
     "ghidra-triage": STALE_RUNNING_SECONDS,
     "vault-rag": VAULT_RAG_TIMEOUT + 600,
     "revdeck": REVDECK_RUN_TIMEOUT + 600,
+    # #4245 phase 3: at most two model calls, then yara checks.
+    llm_rules.RULES_JOB_TYPE: 2 * llm_rules.RULES_TIMEOUT + 900,
 }
 
 # A GPU lease (#4245, gpu_queue.create_lease) heartbeats every minute or so
@@ -321,6 +324,27 @@ def run_revdeck(worker, job: dict, resolved: tuple) -> tuple[bool, str]:
     return ok, "standalone result written" if ok else "Rev·Deck produced no usable answer"
 
 
+def rules_inputs(worker, job: dict) -> tuple[str, str | None]:
+    """(evidence, sample path) for a rules-yara job: the Ghidra evidence of the
+    finished analysis named by ref, the sample from the job or the samples dir."""
+    sha = job["ref"]
+    if not worker.SHA256_RE.match(sha):
+        raise RuntimeError("rules ref is not a SHA-256")
+    result_path = Path(worker.RESULTS_DIR) / f"{sha}_ghidra.json"
+    if not result_path.is_file():
+        raise RuntimeError("no Ghidra result for this sample")
+    result = json.loads(result_path.read_text())
+    evidence, _note = worker._evidence({k: result.get(k) or [] for k in ("functions", "strings", "imports")})
+    sample = (job.get("payload") or {}).get("sample") or str(Path(worker.SAMPLES_DIR) / sha)
+    return evidence, sample
+
+
+def enqueue_rules(sha: str, sample: str | None = None) -> str:
+    """Queue one rules-yara job (CLI: gpu-queue-drain.py --enqueue-rules SHA)."""
+    return gpu_queue.enqueue(ES_HOST, llm_rules.RULES_JOB_TYPE, sha, llm_rules.RULES_MODEL,
+                             llm_rules.RULES_ESTIMATED_VRAM_MIB, payload={"sample": sample} if sample else {})
+
+
 def run_vault_rag(base: str, model: str, query: str) -> dict | None:
     """One deferred /api/v1/vault-rag answer: embed, kNN over the vault,
     generate with the notes framed as untrusted data. Returns
@@ -439,6 +463,15 @@ def main() -> int:
             gpu_queue.update_status(ES_HOST, job_id, "completed")
             print(f"[gpu-queue-drain] {job_id} ({ref}): revdeck completed ({message})")
             return 0
+        if job_type == llm_rules.RULES_JOB_TYPE:
+            evidence, sample = rules_inputs(worker, job)
+            result = llm_rules.generate(worker.TRIAGE_RUNTIME_BASE, job.get("model") or llm_rules.RULES_MODEL,
+                                        evidence, sample)
+            gpu_queue.update_status(ES_HOST, job_id, "completed", result=result)
+            print(f"[gpu-queue-drain] {job_id} ({ref}): rules completed (compiles={result.get('compiles')}, "
+                  f"matches_sample={result.get('matches_sample')}, benign_hits={result.get('benign_hits')}, "
+                  f"offered={result.get('offered')})")
+            return 0
         if job_type == "vault-rag":
             result = run_vault_rag(worker.TRIAGE_RUNTIME_BASE, job.get("model") or worker.TRIAGE_MODEL,
                                    payload.get("query", ""))
@@ -485,4 +518,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--enqueue-rules":
+        job = enqueue_rules(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+        print(f"[gpu-queue-drain] queued {llm_rules.RULES_JOB_TYPE} {job} for {sys.argv[2]}")
+        sys.exit(0)
     sys.exit(main())

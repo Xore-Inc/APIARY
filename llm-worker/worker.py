@@ -294,7 +294,7 @@ class Config:
             daily_report_enabled=env_bool("LLM_DAILY_REPORT_ENABLED", False),
             es_host=os.getenv("ES_HOST", "http://elasticsearch:9200").rstrip("/"),
             ollama_url=os.getenv("OLLAMA_URL", "http://ollama:11434").rstrip("/"),
-            model=os.getenv("LLM_MODEL", "qwen3:14b").strip(),
+            model=os.getenv("LLM_MODEL", "apiary/orcacyber-nano:mix-13g").strip(),
             expected_model_digest=os.getenv("LLM_EXPECTED_MODEL_DIGEST", "").strip().lower(),
             # #151: its own explicit gate, same shape as every other
             # captured-data-touching capability here (session_enabled,

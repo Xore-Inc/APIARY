@@ -307,11 +307,12 @@ TRIAGE_RUNTIME_TIMEOUT = int(os.environ.get("GHIDRA_TRIAGE_RUNTIME_TIMEOUT", "10
 # in that case, just invisibly).
 GPU_QUEUE_ENABLED = os.environ.get("GPU_QUEUE_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
 GPU_QUEUE_ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
-# Measured live for qwen3:14b at the ghidra slot's context (32768): ~14.1 GiB
-# (see docs/local-llm-model-evaluation.md's #568 section). Rounded up for
-# safety margin; a wrong estimate only ever affects queueing decisions, never
-# correctness -- Ollama enforces the real limit regardless.
-GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB", "14500"))
+# Measured for qwen3:14b at the ghidra slot's context (32768) on Ollama 0.40.16
+# with the q8_0 KV cache: 11,692 MiB loaded, 11,742 MiB peak during the #4245
+# Ghidra suite (docs/llm-benchmark.md §10). Rounded up for margin; a wrong
+# estimate only ever affects queueing decisions, never correctness -- Ollama
+# enforces the real limit regardless.
+GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB", "12800"))
 
 # Imported even with the queue off: the sample resolver's bytes-index fallback
 # (#4078) reads Elasticsearch through the same transport.
@@ -319,10 +320,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gpu_queue  # noqa: E402
 import revdeck_followup as rdf  # noqa: E402
 
-# #4078: Rev·Deck's own VRAM claim for the queue's admission check. It serves the
-# same qwen3:14b as triage (REVDECK_MODEL in the compose file), at its own
-# context, so it is a second instance beside triage's, not a shared one.
-GHIDRA_REVDECK_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_REVDECK_ESTIMATED_VRAM_MIB", "14500"))
+# #4078: Rev·Deck's own VRAM claim for the queue's admission check. Since #4245
+# phase 3 Rev·Deck serves OrcaSAQ-2 27B at a 64k context (REVDECK_MODEL in the
+# compose .env, apiary/orcasaq-2-27b:64k): 17,876 MiB loaded, 17,926 MiB peak
+# over the #4245 Rev·Deck suite, so it needs the whole card and the drainer
+# unloads whatever else is resident first.
+GHIDRA_REVDECK_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_REVDECK_ESTIMATED_VRAM_MIB", "18600"))
 REVDECK_JOB_TYPE = "revdeck"
 TRIAGE_PROMPT_VERSION = "ghidra-triage-v1"
 
@@ -380,7 +383,7 @@ REVDECK_API_BASE = os.environ.get("REVDECK_API_BASE", "http://127.0.0.1:19500").
 REVDECK_WORKFLOW = os.environ.get("REVDECK_WORKFLOW", "program_triage")
 # The model the revdeck container serves (docker-compose.ghidra.yml sets its
 # MODEL_NAME from the same variable); recorded on its queue job (#4078).
-REVDECK_MODEL = os.environ.get("REVDECK_MODEL", "qwen3:14b")
+REVDECK_MODEL = os.environ.get("REVDECK_MODEL", "apiary/orcasaq-2-27b:64k")
 REVDECK_MESSAGE = os.environ.get(
     "REVDECK_MESSAGE",
     "Run the standard automated triage workflow for this job and summarize "
