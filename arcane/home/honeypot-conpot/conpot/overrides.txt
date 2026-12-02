@@ -1,0 +1,6 @@
+# #4119: conpot v1.0.0 pins these two exactly in pyproject.toml, and both
+# pins carry fixable HIGH findings the base-image scan gate rejects.
+# Newest stable on both (confirmed via `pip index versions`, 2026-12-02):
+# no newer release exists for either.
+pyasn1==0.6.5
+aiohttp==3.14.5

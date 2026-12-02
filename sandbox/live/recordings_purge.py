@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Deletes sandbox screen recordings past their expiry (#4220).
+
+A recording is <job>.screen.webm with its sidecar <job>.screen.meta in a
+route's export directory. The sidecar's expires_at is the run's auto-delete
+date, or 30 days after the run when the run keeps itself (Xore, 2026-12-02).
+A recording without a readable sidecar expires 30 days after its mtime.
+Run hourly by honeypot-sandbox-recordings-purge.timer; prints one JSON line.
+
+Usage: recordings_purge.py [--dry-run] DIR [DIR ...]
+Stdlib only.
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+DEFAULT_DAYS = 30
+
+
+def expiry_of(video: Path) -> float:
+    sidecar = video.with_name(video.name.removesuffix(".webm") + ".meta")
+    try:
+        text = json.loads(sidecar.read_text())["expires_at"]
+        return datetime.strptime(text.replace("+00:00", "Z")[:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        return video.stat().st_mtime + DEFAULT_DAYS * 86400
+
+
+def purge(dirs: list[Path], now: float, dry_run: bool = False) -> dict:
+    removed, kept, errors = [], 0, []
+    for directory in dirs:
+        if not directory.is_dir():
+            continue
+        for video in sorted(directory.glob("*.screen.webm")):
+            if video.is_symlink() or not video.is_file():
+                continue
+            try:
+                if expiry_of(video) > now:
+                    kept += 1
+                    continue
+                sidecar = video.with_name(video.name.removesuffix(".webm") + ".meta")
+                if not dry_run:
+                    video.unlink()
+                    if sidecar.exists() and not sidecar.is_symlink():
+                        sidecar.unlink()
+                removed.append(str(video))
+            except OSError as exc:
+                errors.append(f"{video}: {exc}")
+    return {"removed": len(removed), "kept": kept, "errors": errors, "files": removed[:50], "dry_run": dry_run}
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("dirs", nargs="+")
+    args = parser.parse_args(argv)
+    result = purge([Path(d) for d in args.dirs], time.time(), args.dry_run)
+    print(json.dumps(result))
+    return 1 if result["errors"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

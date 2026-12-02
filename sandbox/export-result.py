@@ -347,6 +347,19 @@ MAX_MITM_FLOWS = 300
 MAX_PREVIEW_B64 = 2732  # 2 KiB of body, base64
 
 
+def recording_summary(result: Path):
+    """#4220: the screen recording's facts (recorder.py's sidecar). The video is
+    copied next to this export as <job>.screen.webm by worker.sh and served from
+    there; nothing of it goes into this JSON."""
+    facts = json_object(result / "screen.meta")
+    if not facts or not facts.get("file"):
+        return None
+    keep = ("bytes", "frames", "fps", "seconds", "max_bytes", "truncated", "stopped_by", "content_type", "expires_at", "started_at", "run_id")
+    out = {key: facts.get(key) for key in keep}
+    out["file"] = f"{result.name}.screen.webm"
+    return out
+
+
 def netgw_summary(result: Path, report: dict, run_options):
     """The network mode this run used and what came of it (#4102 phase 3): the
     mode, the egress verdict, the guard counters and, when TLS was intercepted,
@@ -558,6 +571,7 @@ def main():
         "risk_level": risk_level,
         "network": str(report.get("network_mode", "isolated"))[:16],
         "netgw": netgw_summary(result, report, run_options),
+        "recording": recording_summary(result),
         "fake_internet": str(report.get("fake_internet", "none"))[:32],
         "file_type": text(result / "file-type.txt", 2048).strip(),
         "platform": text(result / "platform.txt", 128).strip(),

@@ -12,7 +12,9 @@ edition = "2021"
 [dependencies]
 axum = { version = "0.8", features = ["macros"] }
 tokio = { version = "1", features = ["full"] }
-tower-http = { version = "0.7", features = ["trace", "compression-gzip"] }
+# #4220: "fs" for ServeFile, which streams a screen recording with correct
+# Range / If-Range / HEAD handling instead of a hand-written range reader.
+tower-http = { version = "0.7", features = ["trace", "compression-gzip", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"

@@ -257,6 +257,9 @@ jobs:
           - image: services-adapter
             context: arcane/home/honeypot-dashboard/services-adapter
             scoped: true
+          - image: socat
+            context: vps/socat
+            scoped: true
           - image: snare
             context: arcane/home/honeypot-tanner/snare
             also_contexts: arcane/home/honeypot-init/snare

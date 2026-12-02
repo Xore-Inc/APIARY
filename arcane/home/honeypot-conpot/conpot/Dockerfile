@@ -1,24 +1,111 @@
-# #2619: pinned to dtagdevsec/conpot:24.04.1 at a fixed manifest-list
-# digest. #2314 held this at 24.04 on the belief that 24.04.1 had moved
-# conpot's files around; it had not. The only difference that mattered is
-# the Python install root -- conpot ships under 3.12 in 24.04.1, so
-# /usr/lib/python3.11/site-packages/conpot became
-# /usr/lib/python3.12/site-packages/conpot with the package layout below
-# it unchanged. All six *_patch.py scripts were retargeted accordingly.
-# Keep the @sha256: pin: a bare tag is mutable and could roll onto an
-# image with a different Python root, breaking every patch at build time.
-FROM dtagdevsec/conpot:24.04.1@sha256:ff37c322037ad8c1f4f05c2c93f7b60cc5f56b7f37a2c4cbc16901ec70bddb5b
+# #4119: our own image, replacing dtagdevsec/conpot (T-Pot's base carried 8
+# fixable HIGH findings -- libexpat and pyasn1 -- with no exemption route
+# left once 24.04.2 dropped the one 24.04.1 had). Built from
+# github.com/mushorg/conpot's own source at the v1.0.0 tag (c9245e6, "final
+# step of the toml migration") instead, on python:3.15-slim: the gate scans
+# this image, not T-Pot's.
+#
+# CONPOT_REF pinned the same way beelzebub/Dockerfile pins BEELZEBUB_REF:
+# building an unpinned main would change behavior whenever this image
+# happens to rebuild, and main has already drifted 44 commits past v1.0.0
+# (#671, #672, #677, #679, #690 SECURITY.md, #696, #700, #702 as of
+# 2026-12-02) -- real fixes, but not what Xore's decision named, and not
+# this build's job to chase unreviewed.
+#
+# uv pip install --override overrides.txt (#4119 B6 analysis, 2026-12-01):
+# conpot's own pyproject.toml pins pyasn1==0.6.4 and aiohttp==3.14.3 exactly,
+# both one patch release behind a fixable-HIGH-clearing release that exists
+# today (0.6.5, 3.14.5 -- confirmed newest via `pip index versions`, no
+# newer release of either exists). `uv pip install .` alone takes the
+# pyproject pin over anything already on the interpreter; --override is the
+# one install-time lever that wins over an exact a==b dependency pin without
+# patching pyproject.toml itself.
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
 
-USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        git \
+        libffi-dev \
+        libssl-dev \
+        libxml2-dev \
+        libxslt1-dev \
+        pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir uv==0.13.10
+
+ARG CONPOT_REF=c9245e6cb0fe7166298068dc983f273ad282f0de
+WORKDIR /build
+RUN git clone https://github.com/mushorg/conpot /build \
+ && git checkout "$CONPOT_REF"
+
+COPY overrides.txt /tmp/overrides.txt
+RUN uv pip install --system --override /tmp/overrides.txt /build \
+    && rm -rf /root/.cache
+
+# Every patch targets the INSTALLED package at
+# /usr/local/lib/python3.15/site-packages/conpot (this repo's own base,
+# not a hard-coded path borrowed from the git checkout) -- one COPY + RUN
+# per script, each individually verifiable and individually removed, same
+# convention the pre-#4119 Dockerfile used.
+COPY cli_patch.py /tmp/cli_patch.py
+RUN python3 /tmp/cli_patch.py && rm /tmp/cli_patch.py
+
 COPY persona_patch.py /tmp/persona_patch.py
+RUN python3 /tmp/persona_patch.py && rm /tmp/persona_patch.py
+
+# proxy_patch.py targets conpot/utils/asyncio_serve.py specifically (#2883,
+# the one patch with no conpot issue number of its own).
 COPY proxy_patch.py /tmp/proxy_patch.py
+RUN python3 /tmp/proxy_patch.py && rm /tmp/proxy_patch.py
+
 COPY s7comm_patch.py /tmp/s7comm_patch.py
-COPY modbus_patch.py /tmp/modbus_patch.py
+RUN python3 /tmp/s7comm_patch.py && rm /tmp/s7comm_patch.py
+
 COPY guardian_ast_patch.py /tmp/guardian_ast_patch.py
-COPY iec104_patch.py /tmp/iec104_patch.py
+RUN python3 /tmp/guardian_ast_patch.py && rm /tmp/guardian_ast_patch.py
+
 COPY json_log_rotation_patch.py /tmp/json_log_rotation_patch.py
+RUN python3 /tmp/json_log_rotation_patch.py && rm /tmp/json_log_rotation_patch.py
+
 COPY healthcheck.py /usr/local/bin/conpot-healthcheck.py
-RUN python3 /tmp/persona_patch.py && python3 /tmp/proxy_patch.py && python3 /tmp/s7comm_patch.py && python3 /tmp/modbus_patch.py && python3 /tmp/guardian_ast_patch.py && python3 /tmp/iec104_patch.py && python3 /tmp/json_log_rotation_patch.py \
-    && rm /tmp/persona_patch.py /tmp/proxy_patch.py /tmp/s7comm_patch.py /tmp/modbus_patch.py /tmp/guardian_ast_patch.py /tmp/iec104_patch.py /tmp/json_log_rotation_patch.py \
-    && chmod 755 /usr/local/bin/conpot-healthcheck.py
+RUN chmod 755 /usr/local/bin/conpot-healthcheck.py
+
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+
+# apt-get upgrade (not just install): trivy flagged libzstd1 HIGH
+# (CVE-2026-124851) in this base's own Debian package set, fixed in a point
+# release the base image's pin predates.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+        libxml2 \
+        libxslt1.1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 2000 conpot \
+    && useradd -u 2000 -g 2000 -M -s /usr/sbin/nologin conpot
+
+COPY --from=build /usr/local/lib/python3.15/site-packages /usr/local/lib/python3.15/site-packages
+COPY --from=build /usr/local/bin/conpot /usr/local/bin/conpot
+COPY --from=build /usr/local/bin/conpot-healthcheck.py /usr/local/bin/conpot-healthcheck.py
+# The stacks' command: lines exec /usr/bin/conpot (T-Pot's own install
+# path, unchanged since #2619) -- kept as a symlink so none of the 5
+# sensor-conpot-* stacks or the main honeypot-conpot compose service need
+# their command: line edited.
+RUN ln -s /usr/local/bin/conpot /usr/bin/conpot
+
+# pip is never run in this image (uv did the install, in the build stage) --
+# only carried over as part of /usr/local/lib/python3.15/site-packages
+# above. Its own vendored bundle (pip/_vendor/*, and a source snapshot
+# under its licenses/ dir) ships older msgpack/urllib3/setuptools than the
+# real installs above and is what trivy's python-pkg scan actually flags
+# (confirmed: importlib.metadata reports the current, clean versions for
+# all three; the flagged paths are all under site-packages/pip*). Dropping
+# the unused package removes the false target instead of chasing pip's own
+# release cadence for code this image never executes.
+RUN rm -rf /usr/local/lib/python3.15/site-packages/pip \
+           /usr/local/lib/python3.15/site-packages/pip-*.dist-info
+
+COPY conpot.cfg /etc/conpot/conpot.cfg
+
 USER conpot
+
+ENTRYPOINT []

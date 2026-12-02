@@ -1,3 +1,47 @@
+# #4013: libemu with the SIGFPE hazards removed. The packaged libemu (Ubuntu
+# 18.04, 0.2.0+git20120122) divides by zero in emu_hashtable_search() for a
+# one-byte 0xe8 chunk, which dionaea's filter_emu hands it from any port, and
+# overflows the host's idiv on a guest INT_MIN / -1. See libemu_patch.py.
+# Built from the same package source the image installed, on the same base,
+# so the ABI is the one emu.so was linked against. The stage's last step runs
+# tests/libemu_sigfpe_repro.c against the new library and fails the build if
+# any of the crashing inputs still kills the process.
+FROM dinotools/dionaea:latest@sha256:6f06d0a6035c865cb60ef51bd96ff3b1f25ee4bfcd852dad3f551bc2d93464ca AS libemu-build
+# libemu2 is in bionic/universe; deb-src lines are added from the image's own
+# deb lines, so the source comes from the same mirrors (retried like the
+# runtime stage's apt step below). Pinned to the exact package version the
+# image has installed.
+RUN set -eux; \
+    printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' \
+        > /etc/apt/apt.conf.d/80-ci-resilient; \
+    sed -n 's/^deb /deb-src /p' /etc/apt/sources.list > /tmp/deb-src.list; \
+    cat /tmp/deb-src.list >> /etc/apt/sources.list; \
+    rm -f /tmp/deb-src.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkg-config dpkg-dev patch; \
+    rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+COPY libemu_patch.py /build/libemu_patch.py
+COPY tests/libemu_sigfpe_repro.c /build/libemu_sigfpe_repro.c
+RUN set -eux; \
+    ver="$(dpkg-query -W -f='${Version}' libemu2)"; \
+    test "$ver" = "0.2.0+git20120122-1.2build1"; \
+    apt-get update; \
+    apt-get source --download-only "libemu2=$ver"; \
+    dpkg-source -x ./libemu_*.dsc libemu-src; \
+    python3 /build/libemu_patch.py /build/libemu-src; \
+    cd libemu-src; \
+    autoreconf -vi; \
+    ./configure --prefix=/usr; \
+    make -j"$(nproc)" -C src; \
+    ls src/.libs/libemu.so.2.0.0; \
+    # the unpatched package must crash on the harness (proves it tests something) and the patched build must not
+    gcc -O1 -I include -o /build/repro-old /build/libemu_sigfpe_repro.c /usr/lib/libemu.so.2; \
+    if /build/repro-old; then echo "harness did not crash the packaged libemu" >&2; exit 1; fi; \
+    gcc -O1 -I include -o /build/repro-new /build/libemu_sigfpe_repro.c src/.libs/libemu.so.2.0.0; \
+    LD_LIBRARY_PATH=/build/libemu-src/src/.libs /build/repro-new; \
+    mkdir -p /out; cp src/.libs/libemu.so.2.0.0 /out/libemu.so.2.0.0
+
 FROM dinotools/dionaea:latest@sha256:6f06d0a6035c865cb60ef51bd96ff3b1f25ee4bfcd852dad3f551bc2d93464ca
 
 # getfacl/setfacl, for store_acl_patch.py. A captured payload is hardlinked
@@ -36,6 +80,11 @@ RUN set -eux; \
     cp /etc/apt/sources.list.upstream /etc/apt/sources.list; \
     rm -f /etc/apt/sources.list.upstream /tmp/apt-update.log; \
     rm -rf /var/lib/apt/lists/*
+
+# #4013: the patched libemu replaces the package's file (same soname and path,
+# so emu.so loads it unchanged).
+COPY --from=libemu-build /out/libemu.so.2.0.0 /usr/lib/libemu.so.2.0.0
+RUN ldconfig
 
 # No USER directive: the base image already runs as root by default
 # (confirmed via `docker inspect --format '{{.Config.User}}'`, empty) so

@@ -1553,7 +1553,10 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     extra = {
         'kind': 'probe' if probe else 'sample', 'run_name': run_name, 'start_location': options['start_location'],
         'command_line_args': argv if kind == 'pe-exe' else [], 'elevate': options['elevate'],
-        'auto_confirm_uac': options['auto_confirm_uac'], 'interactivity': options['interactivity'],
+        # #4220: "live" hands mouse and keyboard to the analyst; the guest's own
+        # automated interaction stays off so the two do not fight.
+        'auto_confirm_uac': options['auto_confirm_uac'],
+        'interactivity': 'off' if options['interactivity'] == 'live' else options['interactivity'],
         'network_mode': options['network_mode'],
     }
     applied = {'run_name': run_name, 'detected_kind': kind, 'command_line_applied': bool(argv) and kind == 'pe-exe',
@@ -1567,6 +1570,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     stage_job_offline(sample_path, sha, obs, 'probe.ps1' if probe else f'{sha[:16]}.bin', extra)
     gateway = False
     capture = shots = None
+    recording = live = None
     tap = ''
     completed = False
     try:
@@ -1582,10 +1586,15 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         tap = winsbx.guest_tap(VM_DOMAIN)
         capture.snapshot('running')
         shots.start()
+        if options.get('live_video') and not probe:
+            recording, live = start_live(options, job or f'windows-{sha[:12]}', obs)
         log.info(f'{VM_DOMAIN} booted with job staged ({mode}); observing for up to {obs + WATCHDOG_BUFFER_SECS}s')
         completed = wait_for_domain_shutoff(obs, WATCHDOG_BUFFER_SECS)
     finally:
+        if live:
+            live.clear_active('windows-sandbox', options.get('run_id', ''))
         subprocess.run([VIRSH_PATH, '--connect', LIBVIRT_URI, 'destroy', VM_DOMAIN], capture_output=True, text=True)
+        recording_facts = recording.stop() if recording else None
         if shots:
             shots.stop()
         if capture:
@@ -1619,6 +1628,8 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
                 netgw_summary['guard'] = json.loads(counters.read_text()[:1_000_000])
         except ValueError:
             pass
+        if netgw_summary is not None and (mode == 'mitm' or options.get('tls_intercept')):
+            netgw_summary['mitm'] = winsbx.mitm_summary(out / 'netgw' / 'mitm', ARTIFACT_DIR, job, probe)
     _write_json(out / 'extra.json', {
         'job': job, 'guest_image': options['guest_image'], 'network': mode,
         'run_options': {'requested': {k: v for k, v in options.items() if k != 'command_line_argv'}, 'applied': {'applied': applied}},
@@ -1631,7 +1642,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
             'events': behaviour['sysmon_connections'], 'off_bridge_packets': egress.get('off_bridge_packets', -1),
             'by_interface': egress.get('by_interface', {}),
         },
-        'netgw': netgw_summary, 'screenshots': screenshots,
+        'netgw': netgw_summary, 'screenshots': screenshots, 'recording': recording_facts,
         'processes_before': winsbx.csv_lines(out / 'processes_before.csv'),
         'processes_after': winsbx.csv_lines(out / 'processes_after.csv'),
         'sockets_before': winsbx.csv_lines(out / 'sockets_before.txt'),
@@ -1651,6 +1662,42 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
             f'{obs + WATCHDOG_BUFFER_SECS}s. Partial artifacts (if any) '
             f'were still collected from {out}.'
         )
+
+
+def start_live(options: dict, job: str, obs: int):
+    """#4220: record the guest screen into the export directory and, when the
+    run has its Workbench id, publish it to the live view bridge. Returns
+    (recorder or None, live_common or None); never raises into the run."""
+    modules = winsbx.live_modules()
+    if not modules:
+        log.error('live video requested but the live view is not installed (sandbox/live/install-live.sh); running without it')
+        return None, None
+    live_common, recorder = modules
+    recording = None
+    try:
+        recording = recorder.Recorder(
+            VM_DOMAIN, ARTIFACT_DIR / f'{job}.screen.webm', fps=float(os.environ.get('SANDBOX_RECORDING_FPS', '1')),
+            max_seconds=obs + 300, expires_at=options.get('recording_expires_at', ''), job=job,
+            run_id=options.get('run_id', '')).start()
+        if recording.error:
+            log.error(f'screen recording did not start: {recording.error}')
+    except Exception:
+        log.error('screen recording did not start', exc_info=True)
+        recording = None
+    live = None
+    if options.get('run_id'):
+        try:
+            live_common.publish_active('windows-sandbox', run_id=options['run_id'], job=job,
+                                       interactive=options['interactivity'] == 'live',
+                                       vnc={'kind': 'libvirt', 'domain': VM_DOMAIN},
+                                       ends_by=time.time() + obs + WATCHDOG_BUFFER_SECS)
+            live = live_common
+            log.info(f'live view published for {options["run_id"]} ({options["interactivity"]})')
+        except Exception:
+            log.error('live view publish failed; the run goes on without it', exc_info=True)
+    else:
+        log.info('live video: no Workbench run id in the request; recording only')
+    return recording, live
 
 
 def _mark_legacy_winrm_status(out: Path, run_status: str, detail: str = '') -> None:
@@ -1837,6 +1884,8 @@ def main():
     default_s = int(os.environ.get('RUN_DURATION_WINDOWS_DEFAULT_SECONDS', '120'))
     max_s = int(os.environ.get('RUN_DURATION_WINDOWS_MAX_SECONDS', '600'))
     options = winsbx.normalize_options(raw, default_s, max_s)
+    if args.run_options:
+        options.update(winsbx.parse_marker_meta(Path(args.run_options).read_text()[:65536]))
     if args.allow_unproven and not args.probe:
         parser.error('--allow-unproven is for --probe runs only')
 

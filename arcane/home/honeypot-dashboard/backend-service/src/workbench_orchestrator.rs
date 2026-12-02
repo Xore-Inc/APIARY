@@ -389,12 +389,14 @@ fn submit_child(
     classification: &PayloadClassification,
     child: &mut WorkbenchChild,
     yara_matches: &[String],
+    marker_run: &crate::run_options::MarkerRun,
 ) -> Result<(), String> {
     // #4102: the sandbox routes hand their normalized run options to the runner
-    // in the request marker. Other routes write an empty marker, as before.
+    // in the request marker (#4220: with the run id and the recording's expiry).
+    // Other routes write an empty marker, as before.
     let run_body = |route: &str| {
         let options = child.run_options.clone().unwrap_or_default();
-        crate::run_options::marker_body(route, hash, &options)
+        crate::run_options::marker_body(route, hash, &options, marker_run)
     };
     let now = chrono::Utc::now().to_rfc3339();
     child.updated_at = now;
@@ -638,6 +640,8 @@ pub async fn create_run(
     } else {
         Vec::new()
     };
+    let run_expires_at = crate::run_options::expires_at(chrono::Utc::now(), privacy.auto_delete_days);
+    let marker_run = crate::run_options::MarkerRun::new(&run_id, &run_expires_at, chrono::Utc::now());
     let mut children = Vec::with_capacity(selections.len());
     for selection in &selections {
         let analyzer = workbench_domain::analyzer_by_id(&registry, &selection.analyzer_id);
@@ -671,7 +675,7 @@ pub async fn create_run(
                 child.reason = a.reason.clone();
             }
             _ => {
-                if let Err(error) = submit_child(&hash, &classification, &mut child, &yara_matches) {
+                if let Err(error) = submit_child(&hash, &classification, &mut child, &yara_matches, &marker_run) {
                     child.state = "failed".into();
                     child.reason = error;
                     child.retryable = child.attempts <= child.options.retry_limit;
@@ -692,7 +696,7 @@ pub async fn create_run(
         recipe_name,
         recipe_snapshot: selections,
         visibility: privacy.visibility.clone(),
-        expires_at: crate::run_options::expires_at(chrono::Utc::now(), privacy.auto_delete_days),
+        expires_at: run_expires_at,
         shares: Vec::new(),
         idempotency_key: idempotency,
         state: "queued".into(),
@@ -1176,10 +1180,11 @@ pub async fn child_action(
                     child.cancelable = false;
                 }
                 let hash = run.payload_sha256.clone();
+                let marker_run = crate::run_options::MarkerRun::new(&run.id, &run.expires_at, chrono::Utc::now());
                 let child = &mut run.children[index];
                 // No YARA fetch on retry — see this file's module doc
                 // comment and fetch_yara_matches' own comment for why.
-                if let Err(error) = submit_child(&hash, &classification, child, &[]) {
+                if let Err(error) = submit_child(&hash, &classification, child, &[], &marker_run) {
                     child.state = "failed".into();
                     child.reason = error;
                     child.retryable = child.attempts <= child.options.retry_limit;
@@ -1480,7 +1485,7 @@ mod tests {
         let classification = classify_payload(sample);
         let mut child = new_deterministic_child();
         let yara_matches = vec!["Suspected_Reverse_Shell".to_string()];
-        let result = submit_child(&hash, &classification, &mut child, &yara_matches);
+        let result = submit_child(&hash, &classification, &mut child, &yara_matches, &Default::default());
 
         unsafe {
             std::env::remove_var("PAYLOAD_DIRS");
@@ -1535,7 +1540,7 @@ mod tests {
         let hash = "b".repeat(64);
         let classification = classify_payload(b"");
         let mut child = new_deterministic_child();
-        let result = submit_child(&hash, &classification, &mut child, &[]);
+        let result = submit_child(&hash, &classification, &mut child, &[], &Default::default());
 
         unsafe {
             std::env::remove_var("PAYLOAD_DIRS");

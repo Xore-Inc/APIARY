@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Test cowrie/txtcmds_priority_patch.py (#2926).
 
-Fixture is upstream's real getCommand() bare-name-return block at the
-pinned commit (ced855a5cda953eb4ad439d8ee8060afe4234fe4). The build-time
-drift guard is apply_patch() itself raising when its OLD constant no
-longer matches the checked-out source; this fixture is a second in-tree
-copy of that text, kept so the behavioural tests below have something to
-execute without a cowrie install.
+Fixture is upstream's real getCommand() bare-name-return block, first
+pinned at v3.0.12 (ced855a) and re-verified byte-identical at v3.1.10
+(ce7cbcb4, #4277 -- the currently pinned commit). The build-time drift
+guard is apply_patch() itself raising when its OLD constant no longer
+matches the checked-out source; this fixture is a second in-tree copy of
+that text, kept so the behavioural tests below have something to execute
+without a cowrie install.
 
 The behavioural tests exec the *patched* method inside a stub protocol
 class, rather than asserting on the patched text, because the two

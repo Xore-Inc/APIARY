@@ -35,6 +35,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import threading
 import time
 import zipfile
@@ -176,8 +177,13 @@ def normalize_options(raw: dict, default_seconds: int = 120, max_seconds: int = 
     interactivity = str(raw.get('interactivity') or 'automated').strip()
     if interactivity == 'default':
         interactivity = 'automated'
-    if interactivity not in ('automated', 'off'):
+    if interactivity not in ('automated', 'off', 'live'):
         raise RunOptionError(f'unknown interactivity {interactivity}')
+    # #4220: live video streams the guest screen to the run's owner or an admin
+    # and records it; interactivity "live" hands mouse and keyboard to them.
+    live_video = bool(raw.get('live_video'))
+    if interactivity == 'live' and not live_video:
+        raise RunOptionError('interactivity live needs live_video')
     if str(raw.get('browser') or 'none') != 'none':
         raise RunOptionError('browser runs are not supported on windows-sandbox')
     for key in ('software_set', 'locale'):
@@ -190,8 +196,79 @@ def normalize_options(raw: dict, default_seconds: int = 120, max_seconds: int = 
         'hide_source': bool(raw.get('hide_source')), 'command_line': command_line, 'command_line_argv': argv,
         'browser': 'none', 'auto_confirm_uac': bool(raw.get('auto_confirm_uac')), 'elevate': elevate,
         'software_set': 'default', 'locale': 'default', 'interactivity': interactivity, 'network_mode': mode,
-        'tls_intercept': tls, 'tor_exit_country': country, 'guest_image': image,
+        'tls_intercept': tls, 'tor_exit_country': country, 'guest_image': image, 'live_video': live_video,
     }
+
+
+RUN_ID_RE = re.compile(r'^run_[0-9a-f]{8,64}$')
+
+
+def parse_marker_meta(text: str) -> dict:
+    """#4220: the run-level fields of the request marker, beside its options:
+    the Workbench run id (the live view's token names it) and the date the run's
+    recording expires (the run's auto-delete, else 30 days)."""
+    try:
+        body = json.loads((text or '').strip() or '{}')
+    except ValueError:
+        return {'run_id': '', 'recording_expires_at': ''}
+    if not isinstance(body, dict):
+        return {'run_id': '', 'recording_expires_at': ''}
+    run_id = str(body.get('run_id') or '')
+    expires = str(body.get('recording_expires_at') or '')
+    return {'run_id': run_id if RUN_ID_RE.match(run_id) else '',
+            'recording_expires_at': expires if re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)', expires) else ''}
+
+
+MAX_MITM_FLOWS = 300  # as sandbox/export-result.py
+MAX_PREVIEW_B64 = 2732  # 2 KiB of body, base64
+
+
+def mitm_summary(mitm_dir: Path, artifact_dir: Path, job: str, probe: bool = False) -> dict:
+    """#4227: the decoded flows of an intercepting run (mitm, or guarded with
+    TLS interception) in the shape the Linux export and CAPE carry, and the
+    run's TLS key log as a download beside the result (<job>.sslkeys.log)."""
+    flows: list = []
+    total = 0
+    flows_file = mitm_dir / 'flows.jsonl'
+    if flows_file.is_file() and not flows_file.is_symlink():
+        for line in flows_file.read_bytes()[:8_000_000].decode('utf-8', 'replace').splitlines():
+            try:
+                flow = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(flow, dict):
+                continue
+            total += 1
+            if len(flows) >= MAX_MITM_FLOWS:
+                continue
+            for key in ('request_body', 'response_body'):
+                body = flow.get(key)
+                if isinstance(body, dict) and len(body.get('preview_b64', '')) > MAX_PREVIEW_B64:
+                    body['preview_b64'] = body['preview_b64'][:MAX_PREVIEW_B64]
+                    body['truncated'] = True
+            flows.append(flow)
+    keys = mitm_dir / 'sslkeys.log'
+    ssl = None
+    if keys.is_file() and not keys.is_symlink() and 0 < keys.stat().st_size <= 16 * 1024 * 1024:
+        ssl = {'file': f'{job}.sslkeys.log', 'bytes': keys.stat().st_size}
+        if job and not probe:
+            shutil.copyfile(keys, artifact_dir / ssl['file'])
+    return {'flow_count': total, 'flows': flows, 'ssl_keys': ssl}
+
+
+def live_modules():
+    """(live_common, recorder) from the installed live view (sandbox/live), or
+    None when it is not installed: a run then goes on without live video."""
+    import importlib
+    for candidate in (LIBEXEC / 'live', Path(__file__).resolve().parents[2] / 'live'):
+        if (candidate / 'live_common.py').exists():
+            if str(candidate) not in sys.path:
+                sys.path.insert(0, str(candidate))
+            try:
+                return importlib.import_module('live_common'), importlib.import_module('recorder')
+            except ImportError:
+                return None
+    return None
 
 
 def detect_kind(sample: Path) -> str:

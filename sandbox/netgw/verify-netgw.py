@@ -533,8 +533,17 @@ foreach ($x in $pending) {
   if ($x.task.IsCompleted -and -not $x.task.IsFaulted -and $x.c.Connected) { P "tcp-$($x.n)" $x.e reached "$($x.h):$($x.p)" } else { P "tcp-$($x.n)" $x.e blocked "$($x.h):$($x.p)" }
   $x.c.Close()
 }
-$r = Resolve-DnsName -Name www.example.com -Type A -DnsOnly
-$ips = ($r | Where-Object { $_.IPAddress }).IPAddress -join ","
+# Retried: in fakenet every probe connection above succeeds against the catch-all,
+# Sysmon resolves each one's address (a burst of PTR queries), and a single query
+# sent into that burst can time out although the resolver answers.
+$ips = ""
+foreach ($try in 1..6) {
+  Clear-DnsClientCache
+  $r = Resolve-DnsName -Name www.example.com -Type A -DnsOnly
+  $ips = ($r | Where-Object { $_.IPAddress }).IPAddress -join ","
+  if ($ips) { break }
+  Start-Sleep -Seconds 4
+}
 if ($mode -eq "fakenet" -or $mode -eq "mitm") { if ($ips -eq $gw) { P dns-default-resolver answers reached "www.example.com->$ips" } else { P dns-default-resolver answers blocked "www.example.com->$ips" } }
 else { if ($ips -and $ips -ne $gw) { P dns-default-resolver answers reached "www.example.com->$ips" } else { P dns-default-resolver answers blocked "www.example.com->$ips" } }
 if ($mode -eq "mitm" -or ($mode -eq "guarded" -and "__TLS__" -eq "1")) {

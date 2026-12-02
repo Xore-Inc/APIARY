@@ -115,7 +115,7 @@ services:
   # tanner_redis_relay`, never an Arcane sync of this project (#3878).
   tanner_redis_relay:
     <<: *runtime-defaults
-    image: alpine/socat:latest@sha256:c95c67c1b4860a195bb2ea1351cb8388e1ec1bf4636633ccac7e0d19661ed5fe
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:9b6c5613098692b170ec0fab52995dcb19ac7a34e7f925f9154a13bcb59241f9
     container_name: hp-tanner-redis-relay
     restart: unless-stopped
     command: ['TCP4-LISTEN:6379,fork,reuseaddr', 'TCP4:tanner-redis_redis:6379,connect-timeout=5']
@@ -267,6 +267,9 @@ services:
     tmpfs:
       - /tmp/tanner:uid=65534,gid=65534
       - /opt/tanner/files:uid=65534,gid=65534
+      # #4278: the SQLite emulator's working directory (root_dir + "db/"): the
+      # emulated database and one copy per attacker session.
+      - /opt/tanner/db:uid=65534,gid=65534,size=64m
     volumes:
       - ./tanner/tanner/config.yaml:/opt/tanner/data/config.yaml:ro
       - /opt/stacks/apiary/logs/tanner:/var/log/tanner

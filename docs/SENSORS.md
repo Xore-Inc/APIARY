@@ -5,7 +5,7 @@
 | Sensor | Ports | Exposed via | Notes |
 |---|---|---|---|
 | **cowrie** | SSH 22, Telnet 23 | raw tunnel | seeded NexusAI Ubuntu GPU node ([cowrie/README-fs.md](../arcane/home/honeypot-cowrie/cowrie/README-fs.md)) |
-| **multipot** | Postgres 5432, VNC 5900, Redis 6379, ES 9200, Docker 2375, POP3 110, IMAP 143, SOCKS5 1080, HL7/MLLP 2575, ADB 5555 | raw tunnel (homeserver ports remapped, #3593; the VPS dials the host ports in vps/docker-compose.yml RULES) | light Go multi-protocol sensor — dashboard reads its events from Elasticsearch, not its log file (#403) |
+| **multipot** | Postgres 5432, VNC 5900, Redis 6379, ES 9200 (a decoy answering as 7.17.9 `nexusai-logging-prod`, never the real cluster: see [elasticsearch-security.md](elasticsearch-security.md)), Docker 2375, POP3 110, IMAP 143, SOCKS5 1080, HL7/MLLP 2575, ADB 5555 | raw tunnel (homeserver ports remapped, #3593; the VPS dials the host ports in vps/docker-compose.yml RULES) | light Go multi-protocol sensor — dashboard reads its events from Elasticsearch, not its log file (#403) |
 | **dionaea** | FTP 21, TFTP 69/udp, MSRPC 135, SMB 445, MSSQL 1433, PPTP 1723, MQTT 1883, UPnP 1900/udp, MySQL 3306, SIP 5060 tcp/udp, printer 9100, Memcached 11211, Mongo 27017 | raw tunnel | broad legacy/IoT attack surface + **malware capture** |
 | **conpot** | S7 102, Modbus 502, SNMP 161/udp, BACnet 47808/udp, IPMI 623/udp, ENIP 44818 | raw tunnel | **ICS/SCADA** (Siemens S7-200) |
 | **conpot-s7-1200** | S7 1102, Modbus 1502 | raw tunnel | S7-1215C water-treatment persona |
@@ -40,6 +40,15 @@ Dionaea enables `log_json`, `log_incident`, and `store` at startup. Connection
 summaries go to `logs/dionaea/dionaea.json`, complete incident records go to
 `logs/dionaea/dionaea_incident.json`, and captured payloads are stored by hash
 in the persistent `dionaea-lib` volume for the dashboard's `/payloads` page.
+
+The dionaea image carries a rebuilt `libemu` (#4013). Every inbound stream, TCP and UDP, goes
+through dionaea's `filter_emu`, and the packaged libemu divided by zero (SIGFPE, task exit 136)
+on a chunk of a single `0xe8` byte: its hash table gets `size / 2` buckets, which is 0. The same
+library also crashed on a guest `idiv` of INT_MIN by -1. `dionaea/libemu_patch.py` clamps the table
+to one bucket and fails the emulated instruction instead; the Dockerfile builds libemu from the
+package source the base image installed, replays `dionaea/tests/libemu_sigfpe_repro.c` against the
+packaged library (it must crash) and the rebuilt one (it must not), and fails the build otherwise.
+Check a deployed sensor with a one-byte `\xe8` sent to its FTP port: the task keeps running.
 Cowrie's hash-addressed upload/download directory is persisted under
 `logs/cowrie/downloads`, so script payloads (shell, PowerShell, VBS, Python,
 JavaScript, PHP, Perl, and arbitrary binaries) survive container recreation.
@@ -152,6 +161,17 @@ seven services, all on `tanner_local`. The persona clone itself is not one of th
 and is transformed into SNARE's content-addressed store during the image build;
 no third-party site is cloned. All `mushorg/*` images are third-party
 — verify tags/args upstream (needs a live build/pull).
+
+TANNER's data files (the dork list, the crawler user-agent list, the SQLite emulator's
+`db_config.json`, the GeoLite2 City database, the template-injection helpers) are copied by
+the Dockerfile into `/opt/tanner/data` (#4278): upstream's `setup.py` names absolute targets,
+which a wheel install puts under `site-packages/opt/tanner/...`, so the paths in
+`config.yaml` did not exist. `/opt/tanner/db` is the SQLite emulator's working directory
+(the emulated database plus one copy per attacker session) and is a 64 MiB tmpfs on the
+`tanner` service only. To check it from outside, send a UNION query through the public
+portal, e.g. `/index.html?id=1' UNION SELECT 1,username,password,email FROM users--`, and look
+for an `sqli` detection in `tanner_report.json`; the `/dorks` endpoint of `tanner:8090`
+returns the dork list.
 
 ## Suricata — analysing all the traffic
 

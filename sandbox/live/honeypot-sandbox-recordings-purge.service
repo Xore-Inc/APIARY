@@ -1,0 +1,10 @@
+[Unit]
+Description=APIARY sandbox: delete screen recordings past their expiry (#4220)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/honeypot-sandbox/live/recordings_purge.py /var/lib/honeypot-windows-sandbox/export /var/lib/honeypot-sandbox/export /var/lib/honeypot-cape/results
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+PrivateNetwork=true

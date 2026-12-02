@@ -48,6 +48,7 @@ from contracts import (
     postprocess_annotation,
     report_prompt,
     sanitize_commands,
+    transcript_key,
     sanitize_text,
     session_prompt,
 )
@@ -271,6 +272,8 @@ class Config:
     keep_alive: str
     payload_roots: tuple[Path, ...]
     log_level: str
+    transcript_cache_enabled: bool = True
+    transcript_cache_ttl_hours: int = 168
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -333,6 +336,11 @@ class Config:
             keep_alive=os.getenv("LLM_KEEP_ALIVE", "10m").strip(),
             payload_roots=roots,
             log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
+            # #4252: reuse the verdict for a transcript already analysed by
+            # the same model and prompt within the TTL instead of asking the
+            # model again (25,683 analyses came from 240 transcripts).
+            transcript_cache_enabled=env_bool("LLM_TRANSCRIPT_CACHE_ENABLED", True),
+            transcript_cache_ttl_hours=env_int("LLM_TRANSCRIPT_CACHE_TTL_HOURS", 168, 1, 2160),
         )
         config.validate_mode()
         return config
@@ -996,9 +1004,21 @@ def analysis_mapping() -> dict[str, Any]:
                 "embedding": {"type": "dense_vector", "dims": EMBEDDING_DIMS, "index": True, "similarity": "cosine"},
                 "embedding_model": {"type": "keyword"},
                 "embedding_model_digest": {"type": "keyword"},
+                **CACHE_FIELDS,
             },
         }
     }
+
+
+# #4252: transcript cache bookkeeping. transcript_key is set on every session
+# analysis; cache_hit/reused_from mark one that reused an earlier verdict
+# instead of calling the model. Only originals (cache_hit false) are reused,
+# so a verdict never ages past the TTL by being copied forward.
+CACHE_FIELDS: dict[str, Any] = {
+    "transcript_key": {"type": "keyword"},
+    "cache_hit": {"type": "boolean"},
+    "reused_from": {"type": "keyword"},
+}
 
 
 def state_mapping() -> dict[str, Any]:
@@ -1037,6 +1057,10 @@ class LLMWorker:
     # payload-scan cycle hit either cap; surfaced in the cycle status
     # document so a truncated scan is never silently read as full coverage.
     payload_scan_truncated = False
+    # #4252: per-process copy of reusable verdicts (key -> (expires, source)),
+    # and how many sessions the last cycle answered from it.
+    session_cache_hits = 0
+    _verdict_cache: dict[str, tuple[float, dict[str, Any]]] | None = None
 
     def __init__(self, config: Config, es: Elasticsearch | None = None, model: OllamaClient | None = None):
         self.config = config
@@ -1056,6 +1080,11 @@ class LLMWorker:
         assert self.es is not None
         if not self.es.indices.exists(index=ANALYSIS_INDEX):
             self.es.indices.create(index=ANALYSIS_INDEX, body=analysis_mapping())
+        else:
+            # dynamic:strict -- an index created before #4252 must learn the
+            # cache fields before the first document carrying them. Additive
+            # and idempotent.
+            self.es.indices.put_mapping(index=ANALYSIS_INDEX, properties=CACHE_FIELDS)
         if not self.es.indices.exists(index=STATE_INDEX):
             self.es.indices.create(index=STATE_INDEX, body=state_mapping())
 
@@ -1308,9 +1337,74 @@ class LLMWorker:
         }
         self.es.index(index=ANALYSIS_INDEX, id=f"error-{analysis_id}", document=document)
 
+    def cached_verdict(self, key: str) -> dict[str, Any] | None:
+        """An earlier original verdict for this transcript key, or None.
+
+        Looked up in this process first, then in llm-analysis: the newest
+        session analysis with the same key that called the model itself
+        (cache_hit false) inside the TTL. The key already pins the prompt
+        contract and model digest. A lookup failure only means "ask the
+        model", never a failed session."""
+        if not self.config.transcript_cache_enabled or self.es is None:
+            return None
+        cache = self._verdict_cache if self._verdict_cache is not None else {}
+        self._verdict_cache = cache
+        now = time.time()
+        hit = cache.get(key)
+        if hit and hit[0] > now:
+            return hit[1]
+        ttl = self.config.transcript_cache_ttl_hours * 3600
+        try:
+            response = self.es.search(
+                index=ANALYSIS_INDEX,
+                query={"bool": {"filter": [
+                    {"term": {"transcript_key": key}},
+                    {"term": {"doc_type": "session"}},
+                    {"term": {"cache_hit": False}},
+                    {"range": {"@timestamp": {"gte": f"now-{self.config.transcript_cache_ttl_hours}h"}}},
+                ]}},
+                sort=[{"@timestamp": {"order": "desc"}}],
+                size=1,
+                source_includes=["analysis_id", "@timestamp", "summary", "intent", "mitre_attack", "iocs",
+                                 "severity", "model_severity", "confidence", "embedding", "embedding_model",
+                                 "embedding_model_digest"],
+            )
+        except ApiError as exc:
+            LOG.warning("transcript cache lookup failed (%s); asking the model", type(exc).__name__)
+            return None
+        hits = response.get("hits", {}).get("hits", [])
+        if not hits:
+            return None
+        source = hits[0].get("_source") or {}
+        try:
+            stamped = datetime.fromisoformat(str(source.get("@timestamp")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            stamped = now
+        if len(cache) > 4096:
+            cache.clear()
+        cache[key] = (stamped + ttl, source)
+        return source
+
+    def annotation_from_cache(self, source: dict[str, Any]) -> SessionAnalysis | None:
+        """The stored verdict as a raw SessionAnalysis (model severity, not
+        the post-processed one), so post-processing runs again on this
+        session's own transcript and its IOCs and flags are its own."""
+        try:
+            return SessionAnalysis.model_validate({
+                "summary": source.get("summary") or "",
+                "intent": source.get("intent"),
+                "mitre_attack": source.get("mitre_attack") or [],
+                "iocs": source.get("iocs") or [],
+                "severity": source.get("model_severity") or source.get("severity"),
+                "confidence": source.get("confidence"),
+            })
+        except ValidationError:
+            return None
+
     def analyze_ready_sessions(self) -> int:
         assert self.es is not None and self.model is not None
         completed = 0
+        self.session_cache_hits = 0
         for state_id, accumulator in self.ready_sessions():
             transcript, _ = sanitize_commands(
                 accumulator.commands,
@@ -1325,7 +1419,16 @@ class LLMWorker:
             started = time.monotonic()
             analysis_id = hashlib.sha256(f"session\0{accumulator.session_id}".encode()).hexdigest()
             try:
-                raw_annotation, telemetry = self.model.analyze(prompt, SessionAnalysis)
+                key = transcript_key(accumulator.commands, accumulator.auth_success,
+                                     SESSION_PROMPT_VERSION, self.model.model_digest())
+                cached = self.cached_verdict(key)
+                raw_annotation = self.annotation_from_cache(cached) if cached else None
+                if raw_annotation is not None:
+                    telemetry = {"prompt_tokens": None, "output_tokens": None, "done_reason": "cache"}
+                    self.session_cache_hits += 1
+                else:
+                    cached = None
+                    raw_annotation, telemetry = self.model.analyze(prompt, SessionAnalysis)
                 annotation, flags = postprocess_annotation(raw_annotation, transcript.text)
                 document = self.base_document(
                     analysis_id,
@@ -1344,9 +1447,16 @@ class LLMWorker:
                         "src_ip": accumulator.src_ip,
                         "model_severity": raw_annotation.severity,
                         "deterministic_flags": flags,
+                        "transcript_key": key,
+                        "cache_hit": cached is not None,
+                        "reused_from": str(cached.get("analysis_id") or "") if cached else "",
                     }
                 )
-                if self.config.embedding_enabled and annotation.summary:
+                if cached is not None and cached.get("embedding") and \
+                        cached.get("embedding_model") == self.config.embedding_model:
+                    document.update({k: cached[k] for k in ("embedding", "embedding_model", "embedding_model_digest")
+                                     if k in cached})
+                elif self.config.embedding_enabled and annotation.summary:
                     try:
                         document.update(
                             {
@@ -1601,6 +1711,7 @@ class LLMWorker:
             "selftest": False,
             "events": events,
             "sessions": sessions,
+            "sessions_from_cache": self.session_cache_hits,
             "payloads": payloads,
             "reports": reports,
         }

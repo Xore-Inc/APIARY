@@ -634,7 +634,7 @@ mod tests {
     #[tokio::test]
     async fn api_version_is_published_in_the_document_and_on_liveness() {
         assert_eq!(document()["info"]["x-api-version"], json!(crate::API_VERSION));
-        let live = serde_json::to_value(crate::livez().await.0).expect("liveness serializes");
+        let live = serde_json::to_value(crate::livez().await.1 .0).expect("liveness serializes");
         assert_eq!(live["api_version"], json!(crate::API_VERSION));
     }
 

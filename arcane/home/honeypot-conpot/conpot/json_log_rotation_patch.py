@@ -1,27 +1,22 @@
 #!/usr/bin/env python3
-"""Give conpot's JsonLogger self-rotation (#2892).
+"""Give conpot's JsonLogger self-rotation (#2892), ported for conpot v1.0.0.
 
-conpot.json is written by conpot/core/loggers/json_log.py's JsonLogger,
-which `open(filename, "a")`s once at construction and keeps writing to that
-one file descriptor forever -- confirmed live against the vendored source
-at /usr/lib/python3.12/site-packages/conpot/core/loggers/json_log.py in the
-pinned dtagdevsec/conpot:24.04.1 image, same shape as the FileHandler gap
-dionaea/log_rotation_patch.py (#1389) closed. Only conpot.log rotates
-today (log-maintenance.sh's own copytruncate loop); conpot.json has neither
-half of the #120 contract. All six conpot personas (conpot, conpot-s7-1200,
-conpot-s7-1500, conpot-iec104, conpot-guardian, conpot-kamstrup) share this
-one vendored source tree, so one patch covers all six ledger rows.
-
-Same shape as dionaea/log_rotation_patch.py and mailoney/json_log_patch.py:
-exact-match string replacement with a marker for idempotency, applied at
-Docker build time, close/rename/reopen at CONPOT_JSON_LOG_MAX_BYTES (0
-disables, matching the "0 means unbounded" contract every other
-self-rotating writer in this repo uses).
+JsonLogger still `open(filename, "a")`s once at construction and keeps
+writing to that one file descriptor forever -- confirmed against
+conpot/core/loggers/json_log.py in this v1.0.0 checkout; only the
+constructor signature and log() body changed (sensorid/public_ip moved from
+required constructor args to optional ones, with LogWorker now passing them
+on the event dict instead -- #637's refactor), not the missing-rotation bug
+itself. Same shape as dionaea/log_rotation_patch.py and
+mailoney/json_log_patch.py: exact-match string replacement with a marker for
+idempotency, applied at Docker build time, close/rename/reopen at
+CONPOT_JSON_LOG_MAX_BYTES (0 disables, matching the "0 means unbounded"
+contract every other self-rotating writer in this repo uses).
 """
 from pathlib import Path
 
 MARKER = "honeypot-stack: JsonLogger self-rotation patch (#2892)"
-TARGET = Path("/usr/lib/python3.12/site-packages/conpot/core/loggers/json_log.py")
+TARGET = Path("/usr/local/lib/python3.15/site-packages/conpot/core/loggers/json_log.py")
 
 OLD_IMPORT = """import json
 from .helpers import json_default"""
@@ -30,37 +25,28 @@ import os  # --- {marker} ---
 from .helpers import json_default""".format(marker=MARKER)
 
 OLD_CLASS = '''class JsonLogger(object):
-    def __init__(self, filename, sensorid, public_ip):
+    def __init__(self, filename, sensorid=None, public_ip=None):
         self.fileHandle = open(filename, "a")
+        # sensorid/public_ip kept for backward-compatible constructor callers;
+        # v1 events carry these fields from LogWorker.
         self.sensorid = sensorid
         self.public_ip = public_ip
 
     def log(self, event):
-        if self.public_ip is not None:
-            dst_ip = self.public_ip
-        else:
-            dst_ip = None
-        data = {
-            "timestamp": event["timestamp"].isoformat(),
-            "sensorid": self.sensorid,
-            "id": event["id"],
-            "src_ip": event["remote"][0],
-            "src_port": event["remote"][1],
-            "dst_ip": event["local"][0],
-            "dst_port": event["local"][1],
-            "public_ip": dst_ip,
-            "data_type": event["data_type"],
-            "request": event["data"].get("request"),
-            "response": event["data"].get("response"),
-            "event_type": event["data"].get("type"),
-        }
+        # Prefer fields already on the event; fall back to constructor values.
+        if event.get("sensorid") is None and self.sensorid is not None:
+            event = dict(event)
+            event["sensorid"] = self.sensorid
+        if event.get("public_ip") is None and self.public_ip is not None:
+            event = dict(event)
+            event["public_ip"] = self.public_ip
 
-        json.dump(data, self.fileHandle, default=json_default)
+        json.dump(event, self.fileHandle, default=json_default)
         self.fileHandle.write("\\n")
         self.fileHandle.flush()'''
 
 NEW_CLASS = '''class JsonLogger(object):
-    def __init__(self, filename, sensorid, public_ip):
+    def __init__(self, filename, sensorid=None, public_ip=None):
         # --- __MARKER__ ---
         self.path = filename
         self.max_bytes = int(os.environ.get("CONPOT_JSON_LOG_MAX_BYTES", "67108864"))
@@ -69,13 +55,15 @@ NEW_CLASS = '''class JsonLogger(object):
             self.size = os.path.getsize(filename)
         except OSError:
             self.size = 0
+        # sensorid/public_ip kept for backward-compatible constructor callers;
+        # v1 events carry these fields from LogWorker.
         self.sensorid = sensorid
         self.public_ip = public_ip
 
     def _rotate(self):
         # Close, rename aside with a timestamp suffix, reopen fresh at the
-        # original path -- the same pattern dionaea/log_rotation_patch.py
-        # and mailoney/json_log_patch.py already use (#1389, #2196).
+        # original path -- same pattern dionaea/log_rotation_patch.py and
+        # mailoney/json_log_patch.py already use (#1389, #2196).
         try:
             self.fileHandle.close()
         except OSError:
@@ -97,28 +85,17 @@ NEW_CLASS = '''class JsonLogger(object):
         # --- end __MARKER__ ---
 
     def log(self, event):
-        if self.public_ip is not None:
-            dst_ip = self.public_ip
-        else:
-            dst_ip = None
-        data = {
-            "timestamp": event["timestamp"].isoformat(),
-            "sensorid": self.sensorid,
-            "id": event["id"],
-            "src_ip": event["remote"][0],
-            "src_port": event["remote"][1],
-            "dst_ip": event["local"][0],
-            "dst_port": event["local"][1],
-            "public_ip": dst_ip,
-            "data_type": event["data_type"],
-            "request": event["data"].get("request"),
-            "response": event["data"].get("response"),
-            "event_type": event["data"].get("type"),
-        }
+        # Prefer fields already on the event; fall back to constructor values.
+        if event.get("sensorid") is None and self.sensorid is not None:
+            event = dict(event)
+            event["sensorid"] = self.sensorid
+        if event.get("public_ip") is None and self.public_ip is not None:
+            event = dict(event)
+            event["public_ip"] = self.public_ip
 
         if self.max_bytes > 0 and self.size >= self.max_bytes:
             self._rotate()
-        line = json.dumps(data, default=json_default)
+        line = json.dumps(event, default=json_default)
         self.fileHandle.write(line)
         self.fileHandle.write("\\n")
         self.fileHandle.flush()

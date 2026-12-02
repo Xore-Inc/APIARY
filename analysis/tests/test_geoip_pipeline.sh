@@ -610,5 +610,64 @@ expect_src "re-running on an already-promoted document is idempotent" \
   '{"honeypot":{"sensor":"cowrie","src_ip":"203.0.113.10"},"source":{"ip":"203.0.113.10"},"tags":["source_ip_promoted"]}' \
   "203.0.113.10||source_ip_promoted|"
 
+# #4273: a swapped Suricata flow (fleet address as eve.src_ip, the remote as
+# eve.dest_ip) used to keep source.geo/source.as of the FLEET address and had
+# no destination.geo, because the geoip processors read the raw eve fields
+# instead of the post-swap source.ip/destination.ip. This pipeline's home_net
+# is 198.51.100.1; 8.8.8.8 is the "remote".
+simulate_geo() {
+  # simulate_geo <json-source> -> prints "source.ip|source.geo.cc|source.as.asn|destination.ip|destination.geo.cc"
+  printf '{"docs":[{"_source":%s}]}' "$1" |
+    curl -fsS -X POST "$es_url/_ingest/pipeline/geoip-honeypot/_simulate" \
+      -H 'Content-Type: application/json' --data-binary @- |
+    python3 -c "
+import json, sys
+d = json.load(sys.stdin)['docs'][0]['doc']['_source']
+s = d.get('source', {}); t = d.get('destination', {})
+print('|'.join(str(x) for x in (s.get('ip', ''), s.get('geo', {}).get('country_iso_code', ''), s.get('as', {}).get('asn', ''), t.get('ip', ''), t.get('geo', {}).get('country_iso_code', ''))))
+"
+}
+
+# Stale geo from the old pipeline on a document that is re-run (the backfill
+# path): a swapped flow carrying the fleet address's objects. Whatever the
+# lookups find, the fleet address's geo/ASN must not survive; this holds with
+# or without GeoLite2 databases in the test container.
+result="$(simulate_geo '{"suricata":{"eve":{"event_type":"tls","src_ip":"198.51.100.1","src_port":51000,"dest_ip":"203.0.113.77","dest_port":443,"proto":"TCP"}},"source":{"geo":{"country_iso_code":"DE"},"as":{"asn":8560,"organization_name":"IONOS SE","type":"network"}},"destination":{"geo":{"country_iso_code":"FR"}}}')"
+[ "$result" = "203.0.113.77|||198.51.100.1|" ] ||
+  fail "stale source.geo/source.as/destination.geo survived a re-run of a swapped Suricata flow (got: '$result')"
+pass "a re-run swapped Suricata flow drops the fleet address's stale geo/ASN (#4273)"
+
+# A document with only a fleet source.ip (source.ip dropped) must not keep a
+# source.geo either.
+result="$(simulate_geo '{"suricata":{"eve":{"event_type":"alert","src_ip":"198.51.100.1","dest_ip":"198.51.100.1"}},"source":{"geo":{"country_iso_code":"DE"},"as":{"asn":8560}}}')"
+case "$result" in
+  "||"*) pass "a Suricata flow with no remote side keeps no source geo/ASN (#4273)" ;;
+  *) fail "a fleet-only Suricata flow kept a source geo/ASN (got: '$result')" ;;
+esac
+
+# With real databases (GeoLite2 in the container), the lookups must follow the
+# swapped addresses. Skipped, not failed, when the container has none.
+probe="$(simulate_geo '{"honeypot":{"sensor":"cowrie","src_ip":"8.8.8.8"}}')"
+case "$probe" in
+  "8.8.8.8|US|"*)
+    result="$(simulate_geo '{"suricata":{"eve":{"event_type":"tls","src_ip":"198.51.100.1","src_port":51000,"dest_ip":"8.8.8.8","dest_port":443,"proto":"TCP"}}}')"
+    case "$result" in
+      "8.8.8.8|US|"*"|198.51.100.1|"*) pass "a swapped Suricata flow geolocates the remote as source (#4273)" ;;
+      *) fail "swapped Suricata flow: source.geo did not follow source.ip (got: '$result')" ;;
+    esac
+    result="$(simulate_geo '{"suricata":{"eve":{"event_type":"tls","src_ip":"8.8.8.8","src_port":443,"dest_ip":"198.51.100.1","dest_port":51000,"proto":"TCP"}}}')"
+    case "$result" in
+      "8.8.8.8|US|"*"|198.51.100.1|"*) pass "an unswapped inbound Suricata flow is unchanged (#4273)" ;;
+      *) fail "unswapped Suricata flow regressed (got: '$result')" ;;
+    esac
+    result="$(simulate_geo '{"suricata":{"eve":{"event_type":"tls","src_ip":"198.51.100.77","src_port":51000,"dest_ip":"8.8.8.8","dest_port":443,"proto":"TCP"}}}')"
+    case "$result" in
+      "198.51.100.77|||8.8.8.8|US") pass "a non-fleet Suricata flow resolves destination.geo from destination.ip (#4273)" ;;
+      *) fail "destination.geo did not follow destination.ip (got: '$result')" ;;
+    esac
+    ;;
+  *) echo "SKIP: no GeoLite2 database in the test container, live-lookup cases not run" ;;
+esac
+
 echo
 echo "all geoip-honeypot pipeline tests passed"

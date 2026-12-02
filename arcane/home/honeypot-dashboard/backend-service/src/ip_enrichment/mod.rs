@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::RwLock;
 
+use crate::loop_health::{self, SourceHealth};
 use pending::{EnrichFn, PendingQueue};
 use rotate::OutputWriter;
 use sensors::{
@@ -110,12 +111,19 @@ struct Source {
     state_path: PathBuf,
     enrich: EnrichFn,
     stats: Arc<SourceStats>,
+    /// #3719: this output's write health, read by /livez.
+    health: Arc<SourceHealth>,
 }
 
 /// Finds every input file this worker is responsible for — mirrors
 /// discoverSources exactly, including conpot's glob-by-persona-subdirectory
 /// discovery.
-fn discover_sources(logs_dir: &Path, out_dir: &Path, state_dir: &Path) -> Vec<Source> {
+fn discover_sources(
+    logs_dir: &Path,
+    out_dir: &Path,
+    state_dir: &Path,
+    health: &loop_health::LoopHealth,
+) -> Vec<Source> {
     let mut sources = Vec::new();
     let mut add = |name: &str, input: PathBuf, enrich: EnrichFn| {
         sources.push(Source {
@@ -125,6 +133,7 @@ fn discover_sources(logs_dir: &Path, out_dir: &Path, state_dir: &Path) -> Vec<So
             state_path: state_dir.join(format!("{name}.offset")),
             enrich,
             stats: Arc::new(SourceStats::default()),
+            health: health.source(name),
         });
     };
 
@@ -185,20 +194,40 @@ async fn run_source(
     refresh: Duration,
     pending_timeout: Duration,
 ) {
-    let mut writer = match OutputWriter::open(source.output.clone(), env_i64("OUTPUT_MAX_BYTES", 67_108_864) as u64) {
-        Ok(w) => w,
-        Err(error) => {
-            tracing::warn!(source = %source.name, path = %source.output.display(), %error, "ip-enrichment: open output failed");
-            return;
-        }
-    };
-
+    // #3719: the open used to `return` on the first failure, which ended this
+    // source's task for good: the container stayed healthy while the sensor's
+    // enriched stream was never written (twice, once for five days). The open
+    // is now retried every tick, and until it succeeds the source reports
+    // itself not-open on /livez.
+    let max_bytes = env_i64("OUTPUT_MAX_BYTES", 67_108_864) as u64;
+    let mut writer: Option<OutputWriter> = None;
+    let mut last_open_warn: Option<Instant> = None;
     let mut offset = tail::load_offset(&source.state_path).unwrap_or(0);
     let mut queue = PendingQueue::default();
     let mut ticker = tokio::time::interval(refresh);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
+        if writer.is_none() {
+            match OutputWriter::open(source.output.clone(), max_bytes) {
+                Ok(w) => {
+                    if last_open_warn.is_some() {
+                        tracing::info!(source = %source.name, path = %source.output.display(), "ip-enrichment: output opened after earlier failures");
+                    }
+                    source.health.set_open(true);
+                    writer = Some(w);
+                }
+                Err(error) => {
+                    source.health.set_open(false);
+                    if last_open_warn.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                        tracing::warn!(source = %source.name, path = %source.output.display(), %error, "ip-enrichment: open output failed; retrying every tick, /livez reports it (#3719)");
+                        last_open_warn = Some(Instant::now());
+                    }
+                    continue;
+                }
+            }
+        }
+        let Some(writer) = writer.as_mut() else { continue };
         let snapshot_vm = vm.read().await.clone();
         let snapshot_tftp = tftp_vm.read().await.clone();
         // #2181 backstop: the per-line boundary above is where poison is
@@ -209,7 +238,7 @@ async fn run_source(
         let tick = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             process_source_tick(
                 &mut source,
-                &mut writer,
+                writer,
                 &mut queue,
                 &snapshot_vm,
                 &snapshot_tftp,
@@ -315,16 +344,28 @@ fn process_source_tick(
     ready.extend(drained);
     count_outcomes(&source.stats, &ready);
 
+    let wrote_anything = !ready.is_empty();
+    if wrote_anything {
+        source.health.output_waiting(loop_health::now_secs());
+    }
     if !writer.write_lines(&ready) {
+        source.health.output_waiting(loop_health::now_secs());
         return offset; // don't advance/persist the offset over a batch that failed to write
     }
     if new_offset == offset {
+        if wrote_anything {
+            source.health.write_succeeded(loop_health::now_secs());
+        }
         return offset;
     }
     if let Err(error) = tail::save_offset(&source.state_path, new_offset) {
         tracing::warn!(source = %source.name, %error, "ip-enrichment: save offset failed");
+        // The batch was written but not acked: the same lines are re-read and
+        // re-written next tick. That is a broken state path, not a healthy one.
+        source.health.output_waiting(loop_health::now_secs());
         return offset;
     }
+    source.health.write_succeeded(loop_health::now_secs());
     new_offset
 }
 
@@ -361,6 +402,16 @@ async fn log_stats(sources: &[Arc<SourceStats>], names: &[String], interval: Dur
     }
 }
 
+/// Creates `dir` if needed and proves this process can create a file in it.
+/// Returns the offending path with the error.
+fn ensure_writable_dir(dir: &Path) -> Result<(), (PathBuf, std::io::Error)> {
+    std::fs::create_dir_all(dir).map_err(|e| (dir.to_path_buf(), e))?;
+    let probe = dir.join(format!(".write-probe-{}", std::process::id()));
+    std::fs::write(&probe, b"").map_err(|e| (dir.to_path_buf(), e))?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
+}
+
 pub async fn ip_enrichment_loop(_state: crate::AppState) {
     let logs_dir = PathBuf::from(env_or("LOGS_DIR", "/logs"));
     let out_dir = PathBuf::from(env_or("OUT_DIR", "/logs/enriched"));
@@ -368,18 +419,36 @@ pub async fn ip_enrichment_loop(_state: crate::AppState) {
     let refresh = env_duration("REFRESH_INTERVAL", Duration::from_secs(2));
     let pending_timeout = env_duration("PENDING_TIMEOUT", Duration::from_secs(5));
 
-    if let Err(error) = std::fs::create_dir_all(&out_dir) {
-        tracing::error!(path = %out_dir.display(), %error, "ip-enrichment: create OUT_DIR failed");
-        return;
-    }
-    if let Err(error) = std::fs::create_dir_all(&state_dir) {
-        tracing::error!(path = %state_dir.display(), %error, "ip-enrichment: create STATE_DIR failed");
-        return;
+    // #3719: registered before anything can fail, so a loop that dies at
+    // startup is visible on /livez instead of looking healthy.
+    let health = loop_health::register(
+        "ip-enrichment",
+        env_duration("ENRICHMENT_HEALTH_STALE_AFTER", Duration::from_secs(300)),
+    );
+
+    // Both directories must be writable, not merely present: create_dir_all
+    // succeeds on a root-owned 0755 directory this worker (nobody) cannot
+    // write to, which is exactly how the last two outages started. Until
+    // they are, say so on /livez and keep retrying instead of giving up.
+    loop {
+        match ensure_writable_dir(&out_dir).and_then(|_| ensure_writable_dir(&state_dir)) {
+            Ok(()) => {
+                health.clear_fail();
+                break;
+            }
+            Err((path, error)) => {
+                let reason = format!("{} is not writable by this worker: {error}", path.display());
+                tracing::error!(path = %path.display(), %error, "ip-enrichment: output/state directory is not writable; retrying in 10s, /livez reports it (#3719)");
+                health.fail(&reason);
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+        }
     }
 
-    let sources = discover_sources(&logs_dir, &out_dir, &state_dir);
+    let sources = discover_sources(&logs_dir, &out_dir, &state_dir, &health);
     if sources.is_empty() {
         tracing::error!(path = %logs_dir.display(), "ip-enrichment: no input sources found under LOGS_DIR");
+        health.fail(&format!("no input sources found under {}", logs_dir.display()));
         return;
     }
     for source in &sources {
@@ -440,6 +509,10 @@ mod tests {
     // sensor with no traffic.
     use super::*;
 
+    fn test_health() -> loop_health::LoopHealth {
+        loop_health::LoopHealth::detached("ip-enrichment-test")
+    }
+
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir()
             .join(format!("ip-enrich-discover-{tag}-{}", std::process::id()));
@@ -464,7 +537,7 @@ mod tests {
             std::fs::write(logs.join(dir).join(file), b"").unwrap();
         }
 
-        let sources = discover_sources(&logs, &temp_dir("out"), &temp_dir("state"));
+        let sources = discover_sources(&logs, &temp_dir("out"), &temp_dir("state"), &test_health());
         let by_name: std::collections::HashMap<&str, &Source> =
             sources.iter().map(|s| (s.name.as_str(), s)).collect();
 
@@ -511,7 +584,7 @@ mod tests {
             std::fs::write(logs.join(dir).join("conpot.json"), b"").unwrap();
         }
 
-        let sources = discover_sources(&logs, &temp_dir("lookalike-out"), &temp_dir("lookalike-state"));
+        let sources = discover_sources(&logs, &temp_dir("lookalike-out"), &temp_dir("lookalike-state"), &test_health());
 
         assert!(
             !sources.iter().any(|s| s.name.starts_with("conpot")),
@@ -522,7 +595,7 @@ mod tests {
     #[test]
     fn a_logs_directory_with_no_conpot_personas_still_discovers_the_rest() {
         let logs = temp_dir("empty-logs");
-        let sources = discover_sources(&logs, &temp_dir("empty-out"), &temp_dir("empty-state"));
+        let sources = discover_sources(&logs, &temp_dir("empty-out"), &temp_dir("empty-state"), &test_health());
 
         // Discovery does not require the files to exist -- only conpot is
         // glob-driven -- so the fixed list is always present.
@@ -544,6 +617,7 @@ mod tests {
             state_path,
             enrich: passthrough,
             stats: Arc::new(SourceStats::default()),
+            health: SourceHealth::detached("test"),
         }
     }
 
@@ -704,6 +778,108 @@ mod tests {
             shipped.contains("{\"later\":\"good\"}"),
             "the loop processes later lines after the poisoned one"
         );
+    }
+
+    // ---- #3719: /livez must tell a loop that cannot write from one with
+    // ---- nothing to write.
+
+    #[test]
+    fn a_failed_write_marks_the_output_waiting_and_a_good_tick_clears_it() {
+        let dir = temp_dir("health-write");
+        let input = dir.join("in.json");
+        std::fs::write(&input, b"{\"a\":1}\n").unwrap();
+
+        let lh = loop_health::LoopHealth::detached("ip-enrichment");
+        let mut source = test_source(input, dir.join("out.json"), dir.join("test.offset"));
+        source.health = lh.source("test");
+        source.health.set_open(true);
+        let mut queue = PendingQueue::default();
+        let long_after = loop_health::now_secs() + 10_000;
+
+        // /dev/full opens, then fails every write.
+        let mut broken = OutputWriter::open(PathBuf::from("/dev/full"), 0).unwrap();
+        let got = process_source_tick(
+            &mut source, &mut broken, &mut queue,
+            &ViaMap::new(), &ViaMap::new(), Duration::from_secs(1), 0,
+        );
+        assert_eq!(got, 0);
+        let problems = lh.problems(long_after);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("no successful write"), "{problems:?}");
+
+        // The same input through a working writer writes it and clears the wait.
+        let mut good = OutputWriter::open(source.output.clone(), 0).unwrap();
+        let got = process_source_tick(
+            &mut source, &mut good, &mut queue,
+            &ViaMap::new(), &ViaMap::new(), Duration::from_secs(1), 0,
+        );
+        assert_eq!(got, 8);
+        assert!(lh.problems(long_after).is_empty());
+    }
+
+    #[test]
+    fn a_failed_offset_save_keeps_the_output_waiting() {
+        let dir = temp_dir("health-offset");
+        let input = dir.join("in.json");
+        std::fs::write(&input, b"{\"a\":1}\n").unwrap();
+
+        let lh = loop_health::LoopHealth::detached("ip-enrichment");
+        let mut source = test_source(
+            input,
+            dir.join("out.json"),
+            dir.join("does-not-exist").join("test.offset"),
+        );
+        source.health = lh.source("test");
+        source.health.set_open(true);
+        let mut writer = OutputWriter::open(source.output.clone(), 0).unwrap();
+        let mut queue = PendingQueue::default();
+
+        let got = process_source_tick(
+            &mut source, &mut writer, &mut queue,
+            &ViaMap::new(), &ViaMap::new(), Duration::from_secs(1), 0,
+        );
+        assert_eq!(got, 0);
+        assert_eq!(
+            lh.problems(loop_health::now_secs() + 10_000).len(),
+            1,
+            "lines are re-written every tick while the offset cannot be saved"
+        );
+    }
+
+    #[test]
+    fn a_quiet_source_with_nothing_to_write_stays_healthy() {
+        let dir = temp_dir("health-quiet");
+        let input = dir.join("in.json");
+        std::fs::write(&input, b"").unwrap();
+
+        let lh = loop_health::LoopHealth::detached("ip-enrichment");
+        let mut source = test_source(input, dir.join("out.json"), dir.join("test.offset"));
+        source.health = lh.source("test");
+        source.health.set_open(true);
+        let mut writer = OutputWriter::open(source.output.clone(), 0).unwrap();
+        let mut queue = PendingQueue::default();
+
+        let got = process_source_tick(
+            &mut source, &mut writer, &mut queue,
+            &ViaMap::new(), &ViaMap::new(), Duration::from_secs(1), 0,
+        );
+        assert_eq!(got, 0);
+        assert!(lh.problems(loop_health::now_secs() + 86_400).is_empty());
+    }
+
+    #[test]
+    fn ensure_writable_dir_rejects_a_path_this_process_cannot_create() {
+        let dir = temp_dir("writable-probe");
+        assert!(ensure_writable_dir(&dir.join("fresh").join("nested")).is_ok(), "creates what is missing");
+        assert!(dir.join("fresh").join("nested").is_dir());
+        // Nothing is left behind by the probe itself.
+        assert_eq!(std::fs::read_dir(dir.join("fresh").join("nested")).unwrap().count(), 0);
+
+        // A path below a regular file can never become a directory.
+        let file = dir.join("a-file");
+        std::fs::write(&file, b"x").unwrap();
+        let (path, _error) = ensure_writable_dir(&file.join("sub")).unwrap_err();
+        assert_eq!(path, file.join("sub"));
     }
 
     #[test]

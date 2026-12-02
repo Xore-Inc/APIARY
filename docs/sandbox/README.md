@@ -424,6 +424,8 @@ gate that must pass before its first detonation, and is cut by one kill-switch c
 per-mode guarantees, how to re-verify them and the runbook are in
 [network-modes.md](network-modes.md).
 
+Live view and screen recordings (APIARY#4220): [live-view.md](live-view.md).
+
 ### Re-verify the isolation
 
 Run this after any change to the host firewall, firewalld, Docker, libvirt or
