@@ -573,7 +573,12 @@ def live_start(plan: "RunPlan", sha: str, job: str) -> str:
         args += ["--expires-at", plan.recording_expires_at]
     script = 'mkdir -p "$NETGW_LOGDIR" && exec /usr/bin/python3 -I "$0" "$@" >"$NETGW_LOGDIR/$LIVE_JOB.live.log" 2>&1'
     done = subprocess.run(
+        # A transient unit runs as initrc_t, from which virsh transitions to
+        # virsh_t, which may not write the recorder's frames: every screenshot
+        # failed with "cannot create file". The same context as the other
+        # sandbox worker services instead.
         ["systemd-run", "--quiet", "--collect", f"--unit={unit}", "--property=TimeoutStopSec=240",
+         "--property=SELinuxContext=system_u:system_r:unconfined_service_t:s0",
          f"--setenv=NETGW_LOGDIR={NETGW_RUNS}", f"--setenv=LIVE_JOB={job}", "/bin/sh", "-c", script, LIVE_SESSION, *args],
         capture_output=True, text=True, timeout=60, check=False)
     if done.returncode != 0:
