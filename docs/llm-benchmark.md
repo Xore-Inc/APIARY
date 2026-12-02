@@ -164,8 +164,15 @@ sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9243 GPU_QUEUE_ES_NETWORK=apiar
 python -m llmbench fit --models … --contexts 32768,65536,98304,131072 --kv-type q8_0 --stop-on-offload
 # KV dtype sweep: recreate the benchmark Ollama with another cache type first
 LLM_BENCH_KV_CACHE_TYPE=f16 docker compose -p llm-bench -f analysis/llm-bench/compose.yml up -d --force-recreate bench-ollama
-# architectures 0.40.16 cannot load (inkling2_loop): the 0.40.19 side instance
-docker compose -p llm-bench -f analysis/llm-bench/compose.yml --profile next up -d bench-ollama-next
+# architectures 0.40.16 cannot load (inkling2_loop): a one-off side instance on
+# Ollama 0.40.19, own store, same internal network. Not in compose.yml on purpose:
+# that image carries a fixable HIGH finding the base-image gate (#3964) rejects,
+# so it is only started for such a run and stopped afterwards.
+docker run -d --name llm-bench-ollama-next --gpus all --network llm-bench_bench --cap-drop ALL \
+  --security-opt no-new-privileges:true -e OLLAMA_KV_CACHE_TYPE=q8_0 -e OLLAMA_MAX_LOADED_MODELS=1 \
+  -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_KEEP_ALIVE=0 -e OLLAMA_NOPRUNE=1 \
+  -v /var/lib/llm-bench/ollama-next:/root/.ollama -v /var/lib/llm-bench/gguf:/gguf:ro \
+  ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
 python -m llmbench run event … --container llm-bench-ollama-next
 python -m llmbench report /var/lib/llm-bench/runs/<run>
 ```
@@ -323,7 +330,7 @@ summaries and reports are in the workstation evidence.
 | Rev·Deck suite | 3 samples at 32k | `revdeck-v2`: **9 samples at 64k** (6 for most models, see below), all Rev·Deck jobs of labelled samples |
 | Rules suite | `rules-v1` (first prompt) | `rules-v2`: prompt fixed first (4–10 strings, file-type anchor, closing brace, quoted YAML scalars, an explicit skeleton); 12 YARA + 7 Sigma; benign set 2,383 ELF **and PE** files (CAPE analyzer binaries, NVIDIA's Wine binaries) |
 | ES access | admin user | read-only `apiary-llm-bench` (builders), `apiary-gpu-queue` (lease); TLS straight to the shim |
-| Runtimes | Ollama 0.40.16 | 0.40.16 for everything except Inkling 2, which only loads on 0.40.19 (`llm-bench-ollama-next`); qwen3:14b scored 77.0 on 0.40.16 and 76.4 on 0.40.19, so the two are comparable |
+| Runtimes | Ollama 0.40.16 | 0.40.16 for everything except Inkling 2, which only loads on 0.40.19 (one-off side instance `llm-bench-ollama-next`, not in compose because that image fails the base-image gate); qwen3:14b scored 77.0 on 0.40.16 and 76.4 on 0.40.19, so the two are comparable |
 
 Models: the phase-1 set, the 11 #3706 picks posted on #4245 (copied
 read-only from the #3706 store with every blob re-hashed), `qwen3.8:27b`

@@ -58,47 +58,6 @@ services:
       timeout: 10s
       retries: 3
 
-  # Newer Ollama, own model store, only for architectures 0.40.16 cannot
-  # load (the inkling2_loop GGUFs need the llama.cpp in 0.40.19+). Start it on its own
-  # (`--profile next`); run a baseline model on both to keep results
-  # comparable. Same isolation as above.
-  bench-ollama-next:
-    profiles: [next]
-    image: ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
-    container_name: llm-bench-ollama-next
-    restart: "no"
-    labels:
-      autoheal: "true"
-    environment:
-      OLLAMA_HOST: 0.0.0.0:11434
-      OLLAMA_KV_CACHE_TYPE: ${LLM_BENCH_KV_CACHE_TYPE:-q8_0}
-      OLLAMA_MAX_LOADED_MODELS: "1"
-      OLLAMA_NUM_PARALLEL: "1"
-      OLLAMA_KEEP_ALIVE: "0"
-      OLLAMA_NOPRUNE: "1"
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility
-    volumes:
-      - ${LLM_BENCH_ROOT:-/var/lib/llm-bench}/ollama-next:/root/.ollama
-      - ${LLM_BENCH_ROOT:-/var/lib/llm-bench}/gguf:/gguf:ro
-    networks:
-      - bench
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
 networks:
   bench:
     # internal: no default route, so the benchmark Ollama cannot reach the

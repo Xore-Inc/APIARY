@@ -52,7 +52,7 @@ def make_lease(args, run_id: str):
 def common(p):
     p.add_argument("--ollama", default=os.environ.get("LLMBENCH_OLLAMA", ""), help="benchmark Ollama URL (default: inspect the container)")
     p.add_argument("--container", default="llm-bench-ollama",
-                   help="benchmark Ollama container to inspect for its URL (llm-bench-ollama-next for 0.40.19+)")
+                   help="benchmark Ollama container to inspect for its URL (llm-bench-ollama-next: the one-off 0.40.19 side instance, see docs/llm-benchmark.md)")
     p.add_argument("--es-host", default=os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243"))
     p.add_argument("--live-ollama", default=os.environ.get("LLMBENCH_LIVE_OLLAMA", "http://127.0.0.1:11434"),
                    help="live Ollama whose resident models are unloaded (keep_alive 0) while a lease is held")
