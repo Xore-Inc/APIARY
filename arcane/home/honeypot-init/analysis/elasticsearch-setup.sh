@@ -254,7 +254,7 @@ fi
 # (ES_HOME_NET here, HONEYPOT_SELF_IPS in the backend). The fleet address that
 # was passed over (or the one dropped when nothing public exists) is kept in
 # honeypot.fleet_peer, and a promotion adds the tag `source_ip_promoted`.
-# The geoip processors below are keyed on the promoted source.ip, so they run
+# The geoip processors below are keyed on the promoted source.ip (and, for Suricata, destination.ip), so they run
 # on the promoted address. The pipeline is idempotent (an existing public
 # source.ip is kept), which is what makes scripts/backfill-source-ip.sh safe
 # to re-run. This PUT is idempotent: re-running the script installs the
@@ -301,27 +301,19 @@ geoip_pipeline_body="$(cat <<'JSON'
       }
     },
     {
-      "geoip": {
-        "field": "suricata.eve.src_ip",
-        "target_field": "source.geo",
-        "database_file": "GeoLite2-City.mmdb",
+      "remove": {
+        "description": "#4273: a Suricata document's geo/ASN objects describe exactly the addresses in source.ip / destination.ip after the first script processor's direction swap, so anything already on the document (a re-run over documents indexed by the old pipeline, which keyed these on the raw suricata.eve.src_ip / dest_ip and so kept the fleet address's geo on a swapped flow) is dropped first. A geoip lookup that finds nothing (a private or dropped fleet address) writes nothing and would otherwise leave the stale object in place.",
+        "field": ["source.geo", "source.as", "destination.geo"],
+        "if": "ctx.suricata != null",
         "ignore_missing": true,
         "ignore_failure": true
       }
     },
     {
       "geoip": {
-        "field": "suricata.eve.src_ip",
-        "target_field": "source.as",
-        "database_file": "GeoLite2-ASN.mmdb",
-        "properties": ["asn", "organization_name"],
-        "ignore_missing": true,
-        "ignore_failure": true
-      }
-    },
-    {
-      "geoip": {
-        "field": "suricata.eve.dest_ip",
+        "description": "#4273: keyed on destination.ip after the swap (it used to read suricata.eve.dest_ip, which is the fleet address on a swapped flow, so the remote's country was never resolved).",
+        "field": "destination.ip",
+        "if": "ctx.suricata != null",
         "target_field": "destination.geo",
         "database_file": "GeoLite2-City.mmdb",
         "ignore_missing": true,
@@ -330,9 +322,9 @@ geoip_pipeline_body="$(cat <<'JSON'
     },
     {
       "geoip": {
-        "description": "#3560: keyed on the promoted source.ip (not honeypot.src_ip), so an attacker address promoted out of dionaea's nested remote_ip is geolocated too. Must stay after the first script processor, which does the promotion.",
+        "description": "#3560: keyed on the promoted source.ip (not honeypot.src_ip), so an attacker address promoted out of dionaea's nested remote_ip is geolocated too. #4273: Suricata documents use the same keying, on the source.ip left after the direction swap (it used to read the raw suricata.eve.src_ip, the fleet address on a swapped flow). Must stay after the first script processor, which does the promotion.",
         "field": "source.ip",
-        "if": "ctx.honeypot != null",
+        "if": "ctx.honeypot != null || ctx.suricata != null",
         "target_field": "source.geo",
         "database_file": "GeoLite2-City.mmdb",
         "ignore_missing": true,
@@ -342,7 +334,7 @@ geoip_pipeline_body="$(cat <<'JSON'
     {
       "geoip": {
         "field": "source.ip",
-        "if": "ctx.honeypot != null",
+        "if": "ctx.honeypot != null || ctx.suricata != null",
         "target_field": "source.as",
         "database_file": "GeoLite2-ASN.mmdb",
         "properties": ["asn", "organization_name"],
