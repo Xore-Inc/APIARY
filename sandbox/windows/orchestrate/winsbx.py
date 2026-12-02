@@ -989,12 +989,17 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         "$downloads = Join-Path $env:USERPROFILE 'Downloads'",
         "$before = @{}",
         "Get-ChildItem -LiteralPath $downloads -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $before[$_.Name] = $true }",
+        # A disposable profile: a new browser process (never handed to an
+        # instance already running for the persona), no background mode, and
+        # nothing of it survives the run.
+        "$bdir = Join-Path $env:TEMP ('bp-' + [guid]::NewGuid().ToString('N').Substring(0, 12))",
+        "New-Item -ItemType Directory -Force -Path $bdir | Out-Null",
         f"Note \"start {browser} $exe mode={mode}\"",
     ]
     if chromium:
-        lines.append("$argv = @('--no-first-run', '--no-default-browser-check', \"--log-net-log=$logs\\netlog.json\", '--net-log-capture-mode=Everything', '--new-window', $url)")
+        lines.append("$argv = @(\"--user-data-dir=$bdir\", '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--disable-features=msEdgeStartupBoost,msEdgeFREOnboarding', \"--log-net-log=$logs\\netlog.json\", '--net-log-capture-mode=Everything', '--new-window', $url)")
     else:
-        lines += ["$env:MOZ_LOG = 'timestamp,nsHttp:3'", "$env:MOZ_LOG_FILE = \"$logs\\moz\"", "$argv = @('-new-window', $url)"]
+        lines += ["$env:MOZ_LOG = 'timestamp,nsHttp:3'", "$env:MOZ_LOG_FILE = \"$logs\\moz\"", "$argv = @('-no-remote', '-profile', $bdir, '-new-window', $url)"]
     lines += [
         "$p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru",
         "Note \"browser pid $($p.Id)\"",
@@ -1016,8 +1021,13 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
     lines += [
         "}",
         "Note 'closing the browser'",
+        # Close the windows (the browser then exits cleanly and finishes its
+        # network log), then wait for it before anything is forced.
+        f"Get-Process -Name {process} -ErrorAction SilentlyContinue | Where-Object {{ $_.MainWindowHandle -ne 0 }} | ForEach-Object {{ [void]$_.CloseMainWindow() }}",
+        "for ($i = 0; $i -lt 20; $i++) { if (-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Seconds 1 }",
         f"& taskkill.exe /im {process}.exe /t | Out-Null",
-        "Start-Sleep -Seconds 8",
+        "Start-Sleep -Seconds 5",
+        "Note \"browser exited: $(-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue))\"",
         f"Get-Process -Name {process} -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue",
         # The host keeps only files that appeared during this run.
         "Get-ChildItem -LiteralPath $downloads -File -Force -ErrorAction SilentlyContinue | Where-Object { -not $before.ContainsKey($_.Name) -and $_.Name -ne 'open-link.ps1' } | ForEach-Object { $_.Name } | Set-Content -LiteralPath \"$logs\\downloads.txt\" -Encoding UTF8",
@@ -1028,10 +1038,22 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
 
 def _netlog_events(path: Path, limit: int = 400000):
     """(constants, events) of a Chromium NetLog file. A file cut short (the
-    browser killed before it wrote the end) is read event by event."""
+    browser killed before it wrote the end) is read event by event; a browser
+    killed before it stitched the file leaves its events in
+    `<file>.inprogress/` (constants.json + event_file_*.json), read the same way."""
     try:
         raw = path.read_bytes()[:256 * 1024 * 1024].decode('utf-8', 'replace')
     except OSError:
+        raw = ''
+    inprogress = path.with_name(path.name + '.inprogress')
+    if not raw.strip() and inprogress.is_dir():
+        parts = []
+        constants = inprogress / 'constants.json'
+        if constants.is_file():
+            parts.append(constants.read_bytes()[:16 * 1024 * 1024].decode('utf-8', 'replace').rstrip().rstrip(','))
+        body = ''.join(p.read_bytes()[:128 * 1024 * 1024].decode('utf-8', 'replace') for p in sorted(inprogress.glob('event_file_*.json'))[:200])
+        raw = (parts[0] if parts else '{"constants": {}') + ',\n"events": [\n' + body
+    if not raw.strip():
         return {}, []
     try:
         doc = json.loads(raw)
