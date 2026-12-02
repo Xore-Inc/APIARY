@@ -1226,13 +1226,23 @@ def collect_downloads(disk: Path, job: str, wanted: set, exclude: tuple = (LAUNC
     found: list[dict] = []
     if not RUN_DOWNLOADS_DIR.is_dir() or not wanted:
         return found
+    env = dict(os.environ, LIBGUESTFS_BACKEND=os.environ.get('LIBGUESTFS_BACKEND', 'direct'))
+    # Names come from the guest: plain file names only.
+    names = [n for n in wanted if n and len(n) <= 200 and '/' not in n and '\\' not in n and n not in ('.', '..') and not any(ord(c) < 32 for c in n)]
     with tempfile.TemporaryDirectory() as tmp:
-        proc = subprocess.run(['guestfish', '--ro', '-a', str(disk), '-i', 'glob', 'copy-out', '/Users/*/Downloads', tmp],
-                              capture_output=True, text=True, timeout=600,
-                              env=dict(os.environ, LIBGUESTFS_BACKEND=os.environ.get('LIBGUESTFS_BACKEND', 'direct')))
-        if proc.returncode != 0:
-            log(f'downloads copy-out failed: {proc.stderr.strip()[:300]}')
+        users = subprocess.run(['virt-ls', '-a', str(disk), '/Users'], capture_output=True, text=True, timeout=600, env=env)
+        if users.returncode != 0:
+            log(f'downloads: listing /Users failed: {users.stderr.strip()[:300]}')
             return found
+        for user in users.stdout.splitlines():
+            user = user.strip()
+            if not user or user in ('Public', 'Default', 'Default User', 'All Users', 'desktop.ini') or '/' in user:
+                continue
+            dest = Path(tmp) / f'u{len(list(Path(tmp).iterdir()))}'
+            dest.mkdir()
+            for name in names:
+                subprocess.run(['virt-copy-out', '-a', str(disk), f'/Users/{user}/Downloads/{name}', str(dest)],
+                               capture_output=True, text=True, timeout=600, env=env)
         total = 0
         for path in sorted(Path(tmp).rglob('*')):
             if len(found) >= MAX_DOWNLOADS:
