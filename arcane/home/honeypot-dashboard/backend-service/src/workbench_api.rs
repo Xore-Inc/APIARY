@@ -181,15 +181,15 @@ pub async fn create_run(
     match workbench_orchestrator::create_run(&state, request).await {
         Ok((run, reused)) => {
             // #4228: the share links asked for at queue time, each with its own
-            // access code (shown once here; only its hash is kept). A reused
-            // run already got its links when it was first queued.
+            // access code (shown once here; only its hash is kept). A reused run
+            // gets them too: it is the same owner's run (the owner is part of its
+            // id), and the codes of any links it got before were shown only then.
+            // The live-link cap applies as on the report.
             let mut shares = Vec::new();
-            if !reused {
-                for link in &share_links {
-                    match issue_share(&state, &run.id, &actor, link.expires_in_days, &link.label).await {
-                        Ok(issued) => shares.push(issued),
-                        Err((_, Json(err))) => shares.push(json!({"label": link.label, "error": err["error"]})),
-                    }
+            for link in &share_links {
+                match issue_share(&state, &run.id, &actor, link.expires_in_days, &link.label).await {
+                    Ok(issued) => shares.push(issued),
+                    Err((_, Json(err))) => shares.push(json!({"label": link.label, "error": err["error"]})),
                 }
             }
             let run = if shares.is_empty() { run } else { workbench_es::find_run(&state.es, &run.id, &actor).await.unwrap_or(run) };
