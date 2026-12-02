@@ -133,6 +133,8 @@ KEY_EVENT = bytes([4, 1, 0, 0, 0, 0, 0, 0x61])
 POINTER = bytes([5, 1, 0, 10, 0, 20])
 QEMU_KEY = bytes([255, 0, 0, 1, 0, 0, 0, 0x61, 0, 0, 0, 30])
 CUT = bytes([6, 0, 0, 0, 0, 0, 0, 3]) + b"abc"
+# noVNC's reply to QEMU's Extended Clipboard caps: flags + one format size, length -8.
+EXT_CAPS = bytes([6, 0, 0, 0]) + (-8).to_bytes(4, "big", signed=True) + bytes([0x1F, 0, 0, 1, 0, 0, 0, 0])
 FB_REQ = bytes([3, 1, 0, 0, 0, 0, 0, 100, 0, 100])
 
 
@@ -172,8 +174,20 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(got, b"RFB 003.008\n\x01\x01" + KEY_EVENT + POINTER + QEMU_KEY + FB_REQ)
         self.assertEqual(gate.forwarded, 3)
 
+    def test_extended_clipboard_dropped_not_fatal(self):
+        for interactive in (False, True):
+            got, gate, error = run_filter(HANDSHAKE + EXT_CAPS + KEY_EVENT + FB_REQ, interactive)
+            self.assertEqual(error, "client closed")  # the stream simply ended
+            self.assertEqual(got, b"RFB 003.008\n\x01\x01" + (KEY_EVENT if interactive else b"") + FB_REQ)
+            self.assertEqual(gate.dropped, 1 if interactive else 2)
+
+    def test_oversized_clipboard_still_closes(self):
+        for length in (bridge.MAX_CUT_TEXT + 1, -(bridge.MAX_CUT_TEXT + 1)):
+            _, _, error = run_filter(HANDSHAKE + bytes([6, 0, 0, 0]) + length.to_bytes(4, "big", signed=True), True)
+            self.assertIn("clipboard message too large", error)
+
     def test_encodings_filtered(self):
-        got, _, _ = run_filter(HANDSHAKE + encodings_msg([0, 7, -258, -313, -308, -259]), False)
+        got, _, _ = run_filter(HANDSHAKE + encodings_msg([0, 7, -258, -313, -308, -259, bridge.ENC_EXT_CLIPBOARD]), False)
         self.assertEqual(got[14:], encodings_msg([0, 7]))
         got, _, _ = run_filter(HANDSHAKE + encodings_msg([0, -258, -312]), True)
         self.assertEqual(got[14:], encodings_msg([0, -258]))

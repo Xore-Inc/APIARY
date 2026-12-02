@@ -35,9 +35,10 @@ browser (admin)                                   sandbox host (homeserver)
 - **View** sessions get no input at all: the bridge parses the RFB stream and drops KeyEvent,
   PointerEvent and QEMU extended key events. **Interact** needs both the token's mode (granted by
   the backend only for a run started with analyst control) and the run's own state file; input
-  is rate limited (250 events/s). Clipboard (ClientCutText) is always dropped. Encodings that
-  would let a client send message types the bridge does not parse are removed from
-  SetEncodings; an unknown message closes the session.
+  is rate limited (250 events/s). Clipboard (ClientCutText, plain or Extended Clipboard) is always dropped. Encodings
+  that would let a client send message types the bridge does not parse, and Extended Clipboard
+  (which noVNC advertises; QEMU then sends caps and noVNC answers with a negative-length
+  ClientCutText), are removed from SetEncodings; an unknown message closes the session.
 - A session ends when the browser leaves, the guest stops (the runner removes the state file),
   the kill switch is engaged (`honeypot-sandbox-netctl kill`), or the session window ends.
 - Every session is logged on the host in `/var/log/apiary-live/access.jsonl` (run, route, actor,
