@@ -89,9 +89,14 @@ pub mod payload_kind;
 pub mod payload_seen;
 pub mod payload_paths;
 pub mod payload_static_analysis;
+pub mod mail_upload;
+pub mod payload_upload;
 pub mod run_options;
 pub mod run_presets;
 pub mod run_purge;
+pub mod run_target;
+pub mod run_tools;
+pub mod upload_store;
 pub mod live_view;
 pub mod run_share_access;
 pub mod run_shares;
@@ -1078,6 +1083,9 @@ pub fn api_router() -> ContractRouter {
         // #4220: live view tokens and screen recordings of sandbox children.
         .routes(utoipa_axum::routes!(live_view::create_live_session))
         .routes(utoipa_axum::routes!(live_view::recording))
+        // #4222/#4223: operator uploads (admin only, streamed to disk).
+        .routes(utoipa_axum::routes!(payload_upload::upload_sample))
+        .routes(utoipa_axum::routes!(payload_upload::upload_tool))
 }
 
 /// The unauthenticated routes: the two liveness names, readiness, and the

@@ -340,7 +340,10 @@ def build_result(out_dir: Path) -> dict:
 # files, registry, the host capture, screenshots, run options, netgw) and the
 # screen recording's facts (#4220; the video itself stays a file in the export dir).
 EXTRA_KEYS = ('guest_image', 'network', 'run_options', 'process_tree', 'files_written', 'registry_changes',
-              'netgw', 'screenshots', 'sample_process_found', 'recording')
+              'netgw', 'screenshots', 'sample_process_found', 'recording',
+              # #4221/#4223: the route (browser-check or windows-sandbox), the
+              # target, what the browser saw, the files it saved, the tools.
+              'route', 'target', 'browser', 'downloads', 'tools')
 
 
 def merge_extra(result: dict, out_dir: Path) -> dict:

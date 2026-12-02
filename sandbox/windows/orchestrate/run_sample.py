@@ -1359,7 +1359,8 @@ def observe_with_early_stop(requested_secs: int) -> float:
     return elapsed
 
 
-def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filename: str, extra: dict = None):
+def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filename: str, extra: dict = None,
+                      tools: list = None) -> list:
     """virt-copy-in the sample plus a job.json describing it into VM_DISK,
     while the domain is stopped and nothing else has the disk open.
 
@@ -1389,7 +1390,17 @@ def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filenam
             [VIRT_COPY_IN_PATH, '-a', str(VM_DISK), str(staged_sample), '/Analysis/Inbox'],
             check=True, capture_output=True, text=True, timeout=120,
         )
-    log.info(f'Staged job.json + {sample_filename} into {VM_DISK} (offline)')
+        # #4223: the run's tools collection, in C:\Analysis\Tools before boot.
+        staged_tools = []
+        if tools:
+            tools_dir = Path(tmp) / 'Tools'
+            tools_dir.mkdir()
+            staged_tools = winsbx.stage_tools(tools, tools_dir)
+            # virt-copy-in of the directory creates C:\Analysis\Tools with its files.
+            subprocess.run([VIRT_COPY_IN_PATH, '-a', str(VM_DISK), str(tools_dir), '/Analysis'],
+                           check=True, capture_output=True, text=True, timeout=300)
+    log.info(f'Staged job.json + {sample_filename} into {VM_DISK} (offline); tools: {len(staged_tools)}')
+    return staged_tools
 
 
 def wait_for_domain_shutoff(obs_secs: int, buffer_secs: int) -> bool:
@@ -1547,8 +1558,11 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         raise RuntimeError(f'guest image {options["guest_image"]}: golden image {GOLDEN_IMAGE} is not built')
     _CURRENT_OUT_DIR[0] = out
     obs = int(options['duration_seconds'])
-    kind = 'powershell' if probe else winsbx.detect_kind(sample_path)
-    run_name = 'probe.ps1' if probe else winsbx.run_name_for(options, sha, kind, capture_name)
+    target = options.get('target') or {'kind': 'file'}
+    url_run = target.get('kind') == 'url' and not probe
+    kind = 'powershell' if (probe or url_run) else winsbx.detect_kind(sample_path)
+    # #4221: a URL run's "sample" is the launcher the request handoff wrote.
+    run_name = 'probe.ps1' if probe else (winsbx.LAUNCHER_NAME if url_run else winsbx.run_name_for(options, sha, kind, capture_name))
     argv = options.get('command_line_argv') or []
     extra = {
         'kind': 'probe' if probe else 'sample', 'run_name': run_name, 'start_location': options['start_location'],
@@ -1567,7 +1581,8 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         raise RuntimeError('the sandbox kill switch is engaged; real-network runs are refused (netgw.py reset-kill)')
 
     revert_to_golden(start=False)
-    stage_job_offline(sample_path, sha, obs, 'probe.ps1' if probe else f'{sha[:16]}.bin', extra)
+    staged_tools = stage_job_offline(sample_path, sha, obs, 'probe.ps1' if probe else f'{sha[:16]}.bin', extra,
+                                     tools=None if probe else (target.get('tools') or []))
     gateway = False
     capture = shots = None
     recording = live = None
@@ -1607,6 +1622,17 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     (out / 'metadata.json').write_text(json.dumps(meta, indent=2))
 
     collect_artifacts_offline(out)
+    # #4221: what the browser saw, and the files it saved (kept as payloads,
+    # read off the stopped guest's disk, never run on the host).
+    browser = downloads = None
+    if url_run:
+        browser = winsbx.browser_data(out, target, options['browser'])
+        try:
+            wanted = set(winsbx.csv_lines(out / 'browser' / 'downloads.txt', winsbx.MAX_DOWNLOADS))
+            downloads = winsbx.collect_downloads(VM_DISK, job, wanted)
+        except Exception:
+            log.error('collecting the browser downloads failed', exc_info=True)
+            downloads = []
     egress = capture.summary(tap, real) if capture else {}
     _write_json(out / 'egress-summary.json', egress)
     flows = winsbx.pcap_flows(capture.pcap) if capture else {}
@@ -1643,6 +1669,9 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
             'by_interface': egress.get('by_interface', {}),
         },
         'netgw': netgw_summary, 'screenshots': screenshots, 'recording': recording_facts,
+        'route': target.get('route') or 'windows-sandbox',
+        'target': {'kind': 'url', 'url': target['url'], 'mode': target['mode']} if url_run else {'kind': 'file'},
+        'browser': browser, 'downloads': downloads, 'tools': staged_tools,
         'processes_before': winsbx.csv_lines(out / 'processes_before.csv'),
         'processes_after': winsbx.csv_lines(out / 'processes_after.csv'),
         'sockets_before': winsbx.csv_lines(out / 'sockets_before.txt'),
@@ -1650,11 +1679,13 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         'orchestrator_log': '\n'.join(winsbx.csv_lines(out / 'orchestrator.log', 400)),
     })
     if not probe:
-        try:
-            diff_registry_against_baseline(out)
-        except Exception:
-            log.error('Registry baseline diff failed; continuing without it', exc_info=True)
-        post_process(out, sample_path)
+        # The Browser-only check is the light run: no registry baseline diff.
+        if target.get('route') != 'browser-check':
+            try:
+                diff_registry_against_baseline(out)
+            except Exception:
+                log.error('Registry baseline diff failed; continuing without it', exc_info=True)
+        post_process(out, None if url_run else sample_path)
 
     if not completed:
         raise RuntimeError(
@@ -1794,7 +1825,11 @@ def detonate(sample_path: Path, results_dir: Path = None, options: dict = None, 
         return None
     options = options or winsbx.normalize_options({})
     select_image(options['guest_image'])
-    sha = sha256_of(sample_path)
+    target = options.get('target') or {}
+    # #4221: a URL run is keyed by its URL's hash, as the backend's run is.
+    sha = target['sha256'] if target.get('kind') == 'url' else sha256_of(sample_path)
+    if target.get('kind') == 'url':
+        capture_name = target['url'][:512]
     if results_dir is not None:
         ARTIFACT_DIR = results_dir
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
@@ -1883,7 +1918,9 @@ def main():
             raw = winsbx.parse_marker(text)
     default_s = int(os.environ.get('RUN_DURATION_WINDOWS_DEFAULT_SECONDS', '120'))
     max_s = int(os.environ.get('RUN_DURATION_WINDOWS_MAX_SECONDS', '600'))
-    options = winsbx.normalize_options(raw, default_s, max_s)
+    target = winsbx.parse_marker_target(Path(args.run_options).read_text()[:65536]) if args.run_options else {'kind': 'file', 'tools': []}
+    options = winsbx.normalize_options(raw, default_s, max_s, url_run=target['kind'] == 'url')
+    options['target'] = target
     if args.run_options:
         options.update(winsbx.parse_marker_meta(Path(args.run_options).read_text()[:65536]))
     if args.allow_unproven and not args.probe:

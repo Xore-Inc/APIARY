@@ -77,7 +77,7 @@ async fn fetch_yara_matches(es: &crate::es::Es, hash: &str) -> Vec<String> {
 fn marker_root(analyzer_id: &str) -> Option<Root> {
     match analyzer_id {
         "ghidra" => Some(Root::GhidraRequests),
-        "windows-sandbox" => Some(sandbox_request_root("windows")),
+        "windows-sandbox" | "browser-check" => Some(sandbox_request_root("windows")),
         "windows-ghosts" => Some(sandbox_request_root("ghosts")),
         "linux-sandbox" => Some(sandbox_request_root("linux")),
         "revdeck" => Some(Root::RevdeckRequests),
@@ -107,6 +107,10 @@ const RESULT_FIELDS: &[(&str, result_envelope::Field)] = &[
     ("findcrypt", result_envelope::Field::Count),
     ("signatures", result_envelope::Field::Count),
     ("revdeck", result_envelope::Field::Pick(&["workflow", "status", "tool_calls"])),
+    // #4225: the statictools-only result's counts.
+    ("capa_capabilities", result_envelope::Field::Keep),
+    ("floss_strings", result_envelope::Field::Keep),
+    ("format", result_envelope::Field::Keep),
 ];
 
 /// The sandbox result fields the reconcile reads (Linux, Windows, ghosts).
@@ -122,6 +126,9 @@ const SANDBOX_FIELDS: &[(&str, result_envelope::Field)] = &[
     ("risk_score", result_envelope::Field::Keep),
     ("risk_level", result_envelope::Field::Keep),
     ("techniques", result_envelope::Field::Count),
+    // #4221: which route produced it ("browser-check" for the Browser-only
+    // check; absent on older results, which are all Windows sandbox runs).
+    ("route", result_envelope::Field::Keep),
 ];
 
 /// One result read at a time in this process (#4196). The reconcile runs in
@@ -441,14 +448,30 @@ fn submit_child(
             child.cancelable = true;
             Ok(())
         }
-        "windows-sandbox" => {
-            if classification.platform != "Windows" || !classification.dynamic {
+        "windows-sandbox" | "browser-check" => {
+            // #4221: a URL run needs no sample; the host opens the URL in the
+            // guest's browser. The Browser-only check takes URLs only.
+            let url_run = marker_run.url.is_some();
+            if !url_run && (classification.platform != "Windows" || !classification.dynamic) {
                 return Err("payload is not compatible with the Windows sandbox".into());
             }
-            create_marker_with_body(sandbox_request_root("windows"), hash, &run_body("windows-sandbox"))
+            if child.analyzer_id == "browser-check" && !url_run {
+                return Err("the Browser-only check opens a URL; it does not take a file".into());
+            }
+            create_marker_with_body(sandbox_request_root("windows"), hash, &run_body(&child.analyzer_id))
                 .map_err(|e| format!("Windows sandbox request spool unavailable: {e}"))?;
             child.state = "queued".into();
             child.reason = "waiting for the Windows sandbox handoff".into();
+            child.cancelable = true;
+            Ok(())
+        }
+        "statictools" => {
+            // #4225: drained by the host's Ghidra worker without Ghidra.
+            create_named_marker(Root::GhidraRequests, &format!("{hash}{STATICTOOLS_SUFFIX}"), "")
+                .map_err(|e| format!("statictools request spool unavailable: {e}"))?;
+            child.target_hash = hash.to_string();
+            child.state = "queued".into();
+            child.reason = "waiting for the host-side statictools drain".into();
             child.cancelable = true;
             Ok(())
         }
@@ -488,6 +511,21 @@ fn submit_child(
     }
 }
 
+/// #4225: a statictools request in the Ghidra spool.
+pub const STATICTOOLS_SUFFIX: &str = ".statictools";
+
+/// A marker with its own name (not `<hash>.request`), queue-capped the same way.
+fn create_named_marker(root: Root, name: &str, body: &str) -> Result<(), String> {
+    if !host().configured(root) {
+        return Err("backend is not configured".into());
+    }
+    let pending = host().list(root, &ListFilter::files_with_suffix(STATICTOOLS_SUFFIX)).map(|e| e.len()).map_err(|e| e.to_string())?;
+    if pending >= workbench_domain::MAX_QUEUE_DEPTH {
+        return Err("queue capacity reached".into());
+    }
+    host().create_new_with(root, name, body.as_bytes()).map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// createWorkbenchMarker: queue-depth-capped marker creation (no
 /// cross-process flock — see module doc comment).
 fn create_marker(root: Root, hash: &str) -> Result<(), String> {
@@ -512,6 +550,11 @@ fn create_marker_with_body(root: Root, hash: &str, body: &str) -> Result<(), Str
 
 pub struct CreateRunRequest {
     pub payload_sha256: String,
+    /// #4221: a URL target instead of a stored sample, and what to do with it.
+    pub target_url: String,
+    pub url_mode: String,
+    /// #4223: the tools collection.
+    pub tools: Vec<crate::run_tools::ToolRef>,
     pub owner: String,
     pub recipe_id: String,
     pub recipe_revision: i64,
@@ -530,16 +573,32 @@ pub async fn create_run(
     state: &AppState,
     request: CreateRunRequest,
 ) -> Result<(WorkbenchRun, bool), CreateRunError> {
-    // #4030: a run opened by a Dionaea MD5 is keyed by the SHA-256 copy, so the
-    // Ghidra and sandbox request markers carry the key those workers accept.
-    let hash = crate::payload_paths::canonical_key(request.payload_sha256.trim()).to_lowercase();
-    if !crate::payload_paths::is_valid_hash(&hash) {
-        return Err(CreateRunError::Validation("invalid payload hash".into()));
-    }
-    let payload = resolve_payload(&hash).map_err(|_| CreateRunError::NotFound)?;
-    let (head, total_size) = crate::payload_paths::read_payload_head_with_size(&payload)
-        .map_err(|_| CreateRunError::Validation("captured payload is unreadable".into()))?;
-    let classification = classify_payload_sized(&head, total_size);
+    // #4221: a URL run is checked here (run_target.rs; never fetched) and keyed
+    // by the URL's hash; a file run by its sample.
+    let url_target = if request.target_url.trim().is_empty() {
+        None
+    } else {
+        if !request.payload_sha256.trim().is_empty() {
+            return Err(CreateRunError::Validation("a run analyzes a sample or a URL, not both".into()));
+        }
+        Some(crate::run_target::url_target(&request.target_url, &request.url_mode).map_err(CreateRunError::Validation)?)
+    };
+    let (hash, classification) = match &url_target {
+        Some(target) => (target.sha256.clone(), workbench_domain::url_classification()),
+        None => {
+            // #4030: a run opened by a Dionaea MD5 is keyed by the SHA-256 copy, so the
+            // Ghidra and sandbox request markers carry the key those workers accept.
+            let hash = crate::payload_paths::canonical_key(request.payload_sha256.trim()).to_lowercase();
+            if !crate::payload_paths::is_valid_hash(&hash) {
+                return Err(CreateRunError::Validation("invalid payload hash".into()));
+            }
+            let payload = resolve_payload(&hash).map_err(|_| CreateRunError::NotFound)?;
+            let (head, total_size) = crate::payload_paths::read_payload_head_with_size(&payload)
+                .map_err(|_| CreateRunError::Validation("captured payload is unreadable".into()))?;
+            (hash, classify_payload_sized(&head, total_size))
+        }
+    };
+    let url_run = url_target.is_some();
 
     let (mut selections, recipe_id, recipe_revision, recipe_name) = if !request.recipe_id.is_empty()
     {
@@ -566,13 +625,35 @@ pub async fn create_run(
     // capabilities and bounds, for this sample, before anything is queued.
     let pe_executable = classification.code == "pe-exe";
     for selection in &mut selections {
-        selection.run = crate::run_options::normalize(
+        selection.run = crate::run_options::normalize_target(
             &selection.analyzer_id,
             pe_executable,
+            url_run,
             selection.run.clone(),
         )
         .map_err(CreateRunError::Validation)?;
     }
+    // #4221: the Browser-only check and the Windows sandbox share one guest
+    // and one request marker per target.
+    if selections.iter().any(|s| s.analyzer_id == "browser-check") && selections.iter().any(|s| s.analyzer_id == "windows-sandbox") {
+        return Err(CreateRunError::Validation("the Browser-only check and the Windows sandbox share one guest; pick one".into()));
+    }
+    // #4223: a tools collection goes only to routes that place it in their
+    // guest; every other selected detonation route refuses it by name.
+    let tools = if request.tools.is_empty() {
+        Vec::new()
+    } else {
+        let dir = crate::upload_store::dir_from_env(crate::upload_store::TOOLS_DIR_ENV, crate::upload_store::DEFAULT_TOOLS_DIR);
+        let tools = crate::run_tools::validate(&request.tools, &dir).map_err(CreateRunError::Validation)?;
+        let takers: Vec<&str> = selections.iter().map(|s| s.analyzer_id.as_str()).filter(|id| crate::run_tools::route_takes_tools(id)).collect();
+        if takers.is_empty() {
+            return Err(CreateRunError::Validation("a tools collection needs the Windows or the Linux sandbox".into()));
+        }
+        if let Some(other) = selections.iter().find(|s| crate::run_options::route_spec(&s.analyzer_id).is_some() && !crate::run_tools::route_takes_tools(&s.analyzer_id)) {
+            return Err(CreateRunError::Validation(format!("{} cannot place a tools collection into its guest; untick it or remove the tools", other.analyzer_id)));
+        }
+        tools
+    };
     // #4102 phase 3: a network mode is accepted only while the host's probe
     // says its gate and first-use isolation probe have passed (and, #4227, a
     // guest image only while its golden image is verified).
@@ -584,11 +665,26 @@ pub async fn create_run(
         crate::run_options::check_guest_image_live(&selection.analyzer_id, &selection.run, readiness.as_ref(), chrono::Utc::now())
             .map_err(CreateRunError::Validation)?;
     }
+    // #4221/#4224: the browser, locale and software set must be on the chosen
+    // image (its build-time inventory); "default" browser becomes the image's.
+    for selection in &mut selections {
+        crate::run_options::check_inventory_live(&selection.analyzer_id, &mut selection.run, url_run, readiness.as_ref(), chrono::Utc::now())
+            .map_err(CreateRunError::Validation)?;
+    }
     let privacy = crate::run_options::normalize_privacy(request.privacy.clone())
         .map_err(CreateRunError::Validation)?;
 
+    // A URL's mode and a tools collection make a different run of the same target.
+    let key_material = match (&url_target, tools.is_empty()) {
+        (None, true) => hash.clone(),
+        (url, _) => format!(
+            "{hash}|{}|{}",
+            url.as_ref().map(|u| u.mode.as_str()).unwrap_or(""),
+            tools.iter().map(|t| format!("{}:{}", t.sha256, t.name)).collect::<Vec<_>>().join(",")
+        ),
+    };
     let idempotency = workbench_domain::idempotency_key(
-        &hash,
+        &key_material,
         &recipe_id,
         recipe_revision,
         &request.owner,
@@ -641,7 +737,9 @@ pub async fn create_run(
         Vec::new()
     };
     let run_expires_at = crate::run_options::expires_at(chrono::Utc::now(), privacy.auto_delete_days);
-    let marker_run = crate::run_options::MarkerRun::new(&run_id, &run_expires_at, chrono::Utc::now());
+    let mut marker_run = crate::run_options::MarkerRun::new(&run_id, &run_expires_at, chrono::Utc::now());
+    marker_run.url = url_target.clone();
+    marker_run.tools = tools.clone();
     let mut children = Vec::with_capacity(selections.len());
     for selection in &selections {
         let analyzer = workbench_domain::analyzer_by_id(&registry, &selection.analyzer_id);
@@ -698,6 +796,9 @@ pub async fn create_run(
         visibility: privacy.visibility.clone(),
         expires_at: run_expires_at,
         shares: Vec::new(),
+        url: url_target,
+        tools,
+        purge: Value::Null,
         idempotency_key: idempotency,
         state: "queued".into(),
         created_at: now.clone(),
@@ -859,16 +960,61 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     }
                 }
             }
-            "linux-sandbox" | "windows-sandbox" | "windows-ghosts" => {
+            "statictools" => {
+                let target = if child.target_hash.is_empty() { run.payload_sha256.clone() } else { child.target_hash.clone() };
+                let read = read_named_result(Root::GhidraResults, "_statictools.json", &target);
+                if fail_on_oversized(child, &read, &now_str) {
+                    continue;
+                }
+                if let Some(result) = read
+                    .found()
+                    .filter(|r| result_after(r["completed_at"].as_str().unwrap_or(""), &child.created_at))
+                {
+                    child.updated_at = now_str.clone();
+                    child.cancelable = false;
+                    child.result_url = format!("/payloads/{target}");
+                    if result["exit_status"].as_str() == Some("error") {
+                        child.state = "failed".into();
+                        child.reason = result["error"].as_str().filter(|s| !s.is_empty()).unwrap_or("statictools failed").to_string();
+                        child.retryable = child.attempts <= child.options.retry_limit;
+                    } else {
+                        child.state = "completed".into();
+                        child.reason.clear();
+                        child.summary = format!(
+                            "{} capa capabilit(ies); {} decoded string(s); format {}",
+                            result["capa_capabilities"].as_i64().unwrap_or(0),
+                            result["floss_strings"].as_i64().unwrap_or(0),
+                            result["format"].as_str().unwrap_or("unknown")
+                        );
+                    }
+                    continue;
+                }
+                if let Some((state, reason)) = marker_state_with(Root::GhidraRequests, &target, STATICTOOLS_SUFFIX) {
+                    child.state = state.clone();
+                    child.reason = reason;
+                    child.cancelable = state == "queued";
+                    if state == "failed" {
+                        child.retryable = child.attempts <= child.options.retry_limit;
+                    }
+                }
+                child.stale = workbench_domain::spool_status_stale(Root::GhidraResults, Root::GhidraRequests);
+            }
+            "linux-sandbox" | "windows-sandbox" | "windows-ghosts" | "browser-check" => {
                 let wanted_prefix = match child.analyzer_id.as_str() {
-                    "windows-sandbox" => "windows-",
+                    "windows-sandbox" | "browser-check" => "windows-",
                     "windows-ghosts" => "windows-ghosts-",
                     _ => "linux-",
                 };
                 let found = sandbox_results.iter().find(|r| {
                     let job = r["job"].as_str().unwrap_or("");
-                    if child.analyzer_id == "windows-sandbox" && job.starts_with("windows-ghosts-")
+                    if (child.analyzer_id == "windows-sandbox" || child.analyzer_id == "browser-check") && job.starts_with("windows-ghosts-")
                     {
+                        return false;
+                    }
+                    // #4221: the Browser-only check and a Windows sandbox URL run
+                    // share the spool; the result says which route made it.
+                    let browser_result = r["route"].as_str() == Some("browser-check");
+                    if (child.analyzer_id == "browser-check") != browser_result {
                         return false;
                     }
                     r["sha256"].as_str() == Some(run.payload_sha256.as_str())
@@ -1029,6 +1175,12 @@ fn marker_exists(root: Root, hash: &str, suffix: &str) -> bool {
 /// One `list` per call: a remote spool would otherwise cost one round trip
 /// per possible marker suffix.
 fn marker_state(root: Root, hash: &str) -> Option<(String, String)> {
+    marker_state_with(root, hash, ".request")
+}
+
+/// `marker_state` for a marker family other than `.request` (#4225: the
+/// statictools requests share the Ghidra spool under `.statictools`).
+fn marker_state_with(root: Root, hash: &str, base: &str) -> Option<(String, String)> {
     if !crate::payload_paths::is_valid_hash(hash) {
         return None;
     }
@@ -1040,7 +1192,7 @@ fn marker_state(root: Root, hash: &str) -> Option<(String, String)> {
         .collect();
     MARKER_STATES
         .iter()
-        .find(|(suffix, _, _)| names.contains(&format!("{hash}{suffix}")))
+        .find(|(suffix, _, _)| names.contains(&format!("{hash}{}", suffix.replacen(".request", base, 1))))
         .map(|(_, state, reason)| (state.to_string(), reason.to_string()))
 }
 
@@ -1156,11 +1308,16 @@ pub async fn child_action(
                 if !retryable || !attempts_ok {
                     return Err("retry limit reached or child is not retryable".to_string());
                 }
-                let payload = resolve_payload(&run.payload_sha256)
-                    .map_err(|_| "captured payload not found".to_string())?;
-                let (head, total_size) =
-                    crate::payload_paths::read_payload_head_with_size(&payload).map_err(|e| e.to_string())?;
-                let classification = classify_payload_sized(&head, total_size);
+                // #4221: a URL run has no sample to classify.
+                let classification = if run.url.is_some() {
+                    workbench_domain::url_classification()
+                } else {
+                    let payload = resolve_payload(&run.payload_sha256)
+                        .map_err(|_| "captured payload not found".to_string())?;
+                    let (head, total_size) =
+                        crate::payload_paths::read_payload_head_with_size(&payload).map_err(|e| e.to_string())?;
+                    classify_payload_sized(&head, total_size)
+                };
                 let now = chrono::Utc::now();
                 {
                     let child = &mut run.children[index];
@@ -1180,7 +1337,9 @@ pub async fn child_action(
                     child.cancelable = false;
                 }
                 let hash = run.payload_sha256.clone();
-                let marker_run = crate::run_options::MarkerRun::new(&run.id, &run.expires_at, chrono::Utc::now());
+                let mut marker_run = crate::run_options::MarkerRun::new(&run.id, &run.expires_at, chrono::Utc::now());
+                marker_run.url = run.url.clone();
+                marker_run.tools = run.tools.clone();
                 let child = &mut run.children[index];
                 // No YARA fetch on retry — see this file's module doc
                 // comment and fetch_yara_matches' own comment for why.
@@ -1247,68 +1406,214 @@ pub async fn workbench_reconcile_loop(state: AppState) {
     }
 }
 
-/// Retention (#4102): deletes each run whose auto-delete date has passed. A run
-/// with no date (`expires_at` empty) is kept. Returns how many were deleted.
+/// Index of purge receipts (#4226): one record per purged run, what was removed.
+pub const PURGE_LOG_INDEX: &str = "dashboard-run-purge-log-v1";
+
+fn purge_dry_run() -> bool {
+    matches!(std::env::var("RUN_PURGE_DRY_RUN").ok().as_deref().map(str::trim), Some("1" | "true" | "yes"))
+}
+
+/// The result file of a hash-keyed analyzer, if any: (root, suffix).
+fn hash_result(analyzer: &str) -> Option<(Root, &'static str)> {
+    match analyzer {
+        "ghidra" => Some((Root::GhidraResults, "_ghidra.json")),
+        "revdeck" => Some((Root::RevdeckResults, "_revdeck.json")),
+        "statictools" => Some((Root::GhidraResults, "_statictools.json")),
+        "cape" => Some((Root::CapeResults, "_cape.json")),
+        _ => None,
+    }
+}
+
+/// What other, still-kept runs reference: (analyzer, hash) pairs and tools.
+#[derive(Default)]
+pub struct Referenced {
+    pub results: std::collections::HashSet<(String, String)>,
+    pub tools: std::collections::HashSet<String>,
+}
+
+/// #4226: the artifacts an expired run owns. Job-keyed ones (Linux, Windows,
+/// Browser-only) always belong to the run. A hash-keyed result (Ghidra,
+/// Rev·Deck, statictools, CAPE) belongs to it only when it was written after
+/// the child was queued (a result reused from before the run is not the
+/// run's) and no other kept run shows it. Tools likewise. Returns the list and
+/// a note per artifact left out.
+pub fn plan_artifacts(run: &WorkbenchRun, others: &Referenced, completed_at: impl Fn(Root, &str, &str) -> Option<String>) -> (Vec<crate::run_purge::Artifact>, Vec<String>) {
+    use crate::run_purge::Artifact;
+    let mut artifacts = Vec::new();
+    let mut kept = Vec::new();
+    for child in &run.children {
+        let id = child.analyzer_id.as_str();
+        match id {
+            "linux-sandbox" if crate::run_purge::is_linux_job_id(&child.job) => artifacts.push(Artifact::LinuxJob { job: child.job.clone() }),
+            "windows-sandbox" | "browser-check" if crate::run_purge::is_windows_job_id(&child.job) => {
+                artifacts.push(Artifact::WindowsJob { job: child.job.clone() })
+            }
+            "linux-sandbox" | "windows-sandbox" | "browser-check" => {
+                if !child.job.is_empty() {
+                    kept.push(format!("{id}: job id {} has no known shape", child.job));
+                }
+            }
+            _ => {
+                let Some((root, suffix)) = hash_result(id) else { continue };
+                let sha = if child.target_hash.is_empty() { run.payload_sha256.clone() } else { child.target_hash.clone() };
+                if others.results.contains(&(id.to_string(), sha.clone())) {
+                    kept.push(format!("{id}: another kept run shows the same result"));
+                    continue;
+                }
+                match completed_at(root, suffix, &sha) {
+                    Some(done) if result_after(&done, &child.created_at) => artifacts.push(match id {
+                        "ghidra" => Artifact::GhidraResult { sha256: sha },
+                        "revdeck" => Artifact::RevdeckResult { sha256: sha },
+                        "statictools" => Artifact::StatictoolsResult { sha256: sha },
+                        _ => Artifact::CapeResult { sha256: sha },
+                    }),
+                    Some(_) => kept.push(format!("{id}: the result predates this run")),
+                    None => {}
+                }
+            }
+        }
+    }
+    for tool in &run.tools {
+        if others.tools.contains(&tool.sha256) {
+            kept.push(format!("tool {}: another kept run uses it", tool.name));
+        } else {
+            artifacts.push(Artifact::Tool { sha256: tool.sha256.clone() });
+        }
+    }
+    artifacts.truncate(crate::run_purge::MAX_ARTIFACTS);
+    (artifacts, kept)
+}
+
+fn completed_at_on_disk(root: Root, suffix: &str, sha: &str) -> Option<String> {
+    match read_named_result(root, suffix, sha) {
+        NamedResult::Found(value) => Some(value["completed_at"].as_str().unwrap_or("").to_string()),
+        NamedResult::TooLarge { modified, .. } => Some(modified),
+        NamedResult::Absent => None,
+    }
+}
+
+/// The search-index documents of a purged run's artifacts (#4226).
+async fn delete_index_docs(state: &AppState, run: &WorkbenchRun, artifacts: &[crate::run_purge::Artifact], receipt: &Value) -> Value {
+    use crate::run_purge::Artifact;
+    let mut deleted = serde_json::Map::new();
+    let mut note = |key: &str, ok: bool| {
+        let entry = deleted.entry(key.to_string()).or_insert(json!(0));
+        if ok {
+            *entry = json!(entry.as_u64().unwrap_or(0) + 1);
+        }
+    };
+    for artifact in artifacts {
+        match artifact {
+            Artifact::LinuxJob { job } | Artifact::WindowsJob { job } => {
+                note("sandbox-analysis-v1", state.es.delete_doc("sandbox-analysis-v1", &format!("sandbox:{job}")).await.is_ok());
+            }
+            Artifact::CapeResult { sha256 } => note("cape-analysis-v1", state.es.delete_doc("cape-analysis-v1", &format!("cape:{sha256}")).await.is_ok()),
+            Artifact::GhidraResult { sha256 } => {
+                note("ghidra-analysis-v1", state.es.delete_doc("ghidra-analysis-v1", &format!("ghidra:{sha256}")).await.is_ok());
+                note("ghidra-report-artifacts-v1", state.es.delete_by_query("ghidra-report-artifacts-v1", json!({"term": {"sha256": sha256}})).await.is_ok());
+            }
+            Artifact::RevdeckResult { sha256 } => {
+                note("revdeck-analysis-v1", state.es.delete_doc("revdeck-analysis-v1", &format!("revdeck:{sha256}")).await.is_ok());
+            }
+            Artifact::StatictoolsResult { .. } | Artifact::Tool { .. } => {}
+        }
+    }
+    // Files a URL run's browser downloaded, as the host removed them.
+    for sha in receipt["downloads_removed"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if crate::payload_paths::is_valid_hash(sha) {
+            note("dashboard-payload-inventory-v1", state.es.delete_doc("dashboard-payload-inventory-v1", sha).await.is_ok());
+            note("dashboard-payload-bytes-v1", state.es.delete_doc("dashboard-payload-bytes-v1", sha).await.is_ok());
+        }
+    }
+    for share in &run.shares {
+        note(crate::run_share_access::ACCESS_INDEX, state.es.delete_doc(crate::run_share_access::ACCESS_INDEX, &share.id).await.is_ok());
+    }
+    Value::Object(deleted)
+}
+
+/// Retention (#4102, #4226): an expired run's artifacts are purged on the host
+/// first, by one run-level marker; the run's documents and the run itself are
+/// deleted only after the host's receipt verifies that nothing remains. A run
+/// with no date (`expires_at` empty) is kept. `RUN_PURGE_DRY_RUN=1` plans and
+/// asks the host for a listing only. Returns how many runs were deleted.
 pub async fn sweep_expired_runs(state: &AppState, now: chrono::DateTime<chrono::Utc>) -> anyhow::Result<usize> {
     let result = state
         .es
-        .search_index(
-            &[crate::workbench_es::RUNS_INDEX],
-            json!({
-                "size": workbench_domain::MAX_RUNS,
-                "query": {"exists": {"field": "expires_at"}},
-                "_source": ["id", "expires_at", "children.analyzer_id", "children.job"]
-            }),
-        )
+        .search_index(&[crate::workbench_es::RUNS_INDEX], json!({"size": workbench_domain::MAX_RUNS, "query": {"match_all": {}}}))
         .await?;
+    let runs: Vec<WorkbenchRun> = result["hits"]["hits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|hit| serde_json::from_value(hit["_source"].clone()).ok())
+        .collect();
+    let expired = |run: &WorkbenchRun| {
+        !run.expires_at.is_empty()
+            && chrono::DateTime::parse_from_rfc3339(&run.expires_at).is_ok_and(|at| at.with_timezone(&chrono::Utc) <= now)
+    };
+    let mut others = Referenced::default();
+    for run in runs.iter().filter(|r| !expired(r)) {
+        for child in &run.children {
+            let sha = if child.target_hash.is_empty() { run.payload_sha256.clone() } else { child.target_hash.clone() };
+            others.results.insert((child.analyzer_id.clone(), sha));
+        }
+        others.tools.extend(run.tools.iter().map(|t| t.sha256.clone()));
+    }
+    let dry_run = purge_dry_run();
     let mut deleted = 0;
-    for hit in result["hits"]["hits"].as_array().into_iter().flatten() {
-        let source = &hit["_source"];
-        let (Some(id), Some(expires)) = (source["id"].as_str(), source["expires_at"].as_str()) else {
+    for run in runs.iter().filter(|r| expired(r) && workbench_domain::valid_run_id(&r.id)) {
+        let state_name = run.purge["state"].as_str().unwrap_or("");
+        if state_name.is_empty() || (state_name == "dry-run" && !dry_run) {
+            let (artifacts, kept) = plan_artifacts(run, &others, completed_at_on_disk);
+            let body = crate::run_purge::run_purge_body(&run.id, &artifacts, dry_run);
+            if let Err(error) = host().create_new_with(Root::SandboxRequests, &crate::run_purge::purge_name(&run.id), body.as_bytes()) {
+                tracing::warn!(run = %run.id, %error, "workbench-retention: purge request not written; run kept");
+                continue;
+            }
+            let purge = json!({"state": "requested", "requested_at": now.to_rfc3339(), "dry_run": dry_run, "artifacts": artifacts, "kept": kept});
+            if let Err(error) = state.es.update_doc(crate::workbench_es::RUNS_INDEX, &run.id, json!({"purge": purge})).await {
+                tracing::warn!(run = %run.id, %error, "workbench-retention: purge state not recorded");
+            }
+            tracing::info!(run = %run.id, artifacts = artifacts.len(), dry_run, "workbench-retention: purge requested");
             continue;
+        }
+        if state_name != "requested" {
+            continue;
+        }
+        let receipt: Value = match host().read(Root::SandboxResults, &crate::run_purge::receipt_name(&run.id), 1 << 20) {
+            Ok((body, _)) => serde_json::from_slice(&body).unwrap_or(Value::Null),
+            Err(_) => {
+                tracing::info!(run = %run.id, "workbench-retention: waiting for the host's purge receipt");
+                continue;
+            }
         };
-        if expires.is_empty() || !workbench_domain::valid_run_id(id) {
+        if receipt["run_id"].as_str() != Some(run.id.as_str()) {
             continue;
         }
-        let Ok(at) = chrono::DateTime::parse_from_rfc3339(expires) else {
-            tracing::warn!(run = id, "workbench-retention: unparseable expires_at; kept");
-            continue;
-        };
-        if at.with_timezone(&chrono::Utc) > now {
-            continue;
-        }
-        // The run's artifacts first: each Linux job's export files are purged by
-        // the host watcher (run_purge). If a purge request cannot be written the
-        // run stays, so the next sweep tries again.
-        let mut purged = true;
-        for child in source["children"].as_array().into_iter().flatten() {
-            if child["analyzer_id"].as_str() != Some("linux-sandbox") {
-                continue;
-            }
-            let Some(job) = child["job"].as_str().filter(|job| !job.is_empty()) else {
-                continue;
-            };
-            if !crate::run_purge::is_linux_job_id(job) {
-                tracing::warn!(run = id, "workbench-retention: job id not in the Linux shape; kept");
-                purged = false;
-                continue;
-            }
-            let body = crate::run_purge::purge_body(job);
-            if let Err(error) = crate::host_fs::host().create_new_with(
-                crate::host_fs::Root::SandboxRequests,
-                &crate::run_purge::purge_name(job),
-                body.as_bytes(),
-            ) {
-                tracing::warn!(run = id, %error, "workbench-retention: purge request not written; run kept");
-                purged = false;
-            }
-        }
-        if !purged {
+        let artifacts: Vec<crate::run_purge::Artifact> = serde_json::from_value(run.purge["artifacts"].clone()).unwrap_or_default();
+        if receipt["dry_run"].as_bool() == Some(true) {
+            let purge = json!({"state": "dry-run", "requested_at": run.purge["requested_at"], "artifacts": artifacts, "kept": run.purge["kept"], "would_remove": receipt["would_remove"]});
+            let _ = state.es.update_doc(crate::workbench_es::RUNS_INDEX, &run.id, json!({"purge": purge})).await;
+            tracing::info!(run = %run.id, "workbench-retention: dry run listed; run kept");
             continue;
         }
-        match state.es.delete_doc(crate::workbench_es::RUNS_INDEX, id).await {
+        if receipt["verified"].as_bool() != Some(true) {
+            tracing::warn!(run = %run.id, reason = %receipt["reason"], "workbench-retention: host purge not verified; run kept");
+            continue;
+        }
+        let documents = delete_index_docs(state, run, &artifacts, &receipt).await;
+        let log = json!({
+            "run_id": run.id, "owner": run.owner, "expires_at": run.expires_at, "purged_at": now.to_rfc3339(),
+            "artifacts": artifacts, "kept": run.purge["kept"], "host_removed": receipt["removed"],
+            "downloads_removed": receipt["downloads_removed"], "documents_deleted": documents,
+        });
+        if let Err(error) = state.es.index_doc(PURGE_LOG_INDEX, &run.id, log).await {
+            tracing::warn!(run = %run.id, %error, "workbench-retention: purge log not written; run kept for the next pass");
+            continue;
+        }
+        match state.es.delete_doc(crate::workbench_es::RUNS_INDEX, &run.id).await {
             Ok(()) => deleted += 1,
-            Err(error) => tracing::warn!(run = id, %error, "workbench-retention: delete failed"),
+            Err(error) => tracing::warn!(run = %run.id, %error, "workbench-retention: delete failed"),
         }
     }
     Ok(deleted)
@@ -1667,4 +1972,51 @@ mod named_result_tests {
         assert!(matches!(marker_root("cape"), Some(Root::CapeRequests)));
     }
 
+
+    #[test]
+    fn a_purge_plan_covers_every_analyzer_and_spares_shared_or_older_results() {
+        use crate::run_purge::Artifact;
+        let sha = "d".repeat(64);
+        let child = |id: &str, job: &str| WorkbenchChild { analyzer_id: id.into(), job: job.into(), created_at: "2026-12-01T10:00:00+00:00".into(), ..Default::default() };
+        let run = WorkbenchRun {
+            id: format!("run_{}", "e".repeat(64)),
+            payload_sha256: sha.clone(),
+            children: vec![
+                child("linux-sandbox", "linux-20261201T100500Z-dddddddddddd"),
+                child("browser-check", "windows-20261201T100600-dddddddddddd"),
+                child("cape", ""),
+                child("ghidra", ""),
+                child("revdeck", ""),
+                child("statictools", ""),
+                child("deterministic", ""),
+            ],
+            tools: vec![
+                crate::run_tools::ToolRef { sha256: "1".repeat(64), name: "a.exe".into(), ..Default::default() },
+                crate::run_tools::ToolRef { sha256: "2".repeat(64), name: "b.exe".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let mut others = Referenced::default();
+        others.results.insert(("revdeck".into(), sha.clone()));
+        others.tools.insert("2".repeat(64));
+        let done = |_: Root, suffix: &str, _: &str| match suffix {
+            "_ghidra.json" => Some("2026-12-01T09:00:00+00:00".to_string()), // older than the run
+            _ => Some("2026-12-01T10:30:00+00:00".to_string()),
+        };
+        let (artifacts, kept) = plan_artifacts(&run, &others, done);
+        assert_eq!(
+            artifacts,
+            vec![
+                Artifact::LinuxJob { job: "linux-20261201T100500Z-dddddddddddd".into() },
+                Artifact::WindowsJob { job: "windows-20261201T100600-dddddddddddd".into() },
+                Artifact::CapeResult { sha256: sha.clone() },
+                Artifact::StatictoolsResult { sha256: sha.clone() },
+                Artifact::Tool { sha256: "1".repeat(64) },
+            ]
+        );
+        assert_eq!(kept.len(), 3, "{kept:?}");
+        assert!(kept.iter().any(|k| k.contains("predates")));
+        assert!(kept.iter().any(|k| k.contains("revdeck")));
+        assert!(kept.iter().any(|k| k.contains("b.exe")));
+    }
 }

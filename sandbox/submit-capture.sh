@@ -33,6 +33,9 @@ dionaea_root="$(docker volume inspect dionaea-lib --format '{{.Mountpoint}}' 2>/
 scripts_root="$(docker volume inspect dashboard-state --format '{{.Mountpoint}}' 2>/dev/null || true)/script-payloads"
 [[ $dionaea_root == /* && -d $dionaea_root ]] && { roots+=("$dionaea_root"); labels+=(dionaea); }
 [[ $scripts_root == /* && -d $scripts_root ]] && { roots+=("$scripts_root"); labels+=(scripts); }
+# #4222: operator-uploaded samples (the backend's /uploads/samples).
+upload_root=${APIARY_UPLOAD_DIR:-/var/lib/apiary-uploads/samples}
+[[ -d $upload_root ]] && { roots+=("$upload_root"); labels+=(uploaded); }
 
 if [[ -e $queue/$hash.json ]]; then
   echo "Capture already queued: $hash"

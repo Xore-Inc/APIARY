@@ -104,7 +104,7 @@ pub fn normalize_options(
         }
         out.insert(route.clone(), run_options::normalize(&route, true, options)?);
     }
-    Ok((out, run_options::normalize_privacy(privacy)?))
+    Ok((out, run_options::normalize_preset_privacy(privacy)?))
 }
 
 pub async fn list(es: &Es, owner: &str) -> anyhow::Result<Vec<RunPreset>> {

@@ -135,6 +135,17 @@ pub struct WorkbenchRun {
     /// Share links issued for this run (#4102).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shares: Vec<RunShare>,
+    /// #4221: the URL a URL run analyzes. `payload_sha256` is then the URL's
+    /// target key (run_target::url_key), not a sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<crate::run_target::UrlTarget>,
+    /// #4223: the tools collection placed into the guest before the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<crate::run_tools::ToolRef>,
+    /// #4226: the retention purge's progress: requested, verified (with what
+    /// was removed), or the reason it is waiting.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub purge: serde_json::Value,
     pub idempotency_key: String,
     pub state: String,
     pub created_at: String,
@@ -188,9 +199,15 @@ pub fn default_options(id: &str) -> WorkbenchOptions {
             max_queue_age_seconds: 1800,
             retry_limit: 1,
         },
-        "linux-sandbox" | "windows-sandbox" => WorkbenchOptions {
+        "linux-sandbox" | "windows-sandbox" | "browser-check" => WorkbenchOptions {
             timeout_seconds: 1800,
             max_queue_age_seconds: 900,
+            retry_limit: 1,
+        },
+        // #4225: capa, FLOSS and LIEF on the statictools sidecar, no GPU.
+        "statictools" => WorkbenchOptions {
+            timeout_seconds: 1800,
+            max_queue_age_seconds: 1800,
             retry_limit: 1,
         },
         _ => WorkbenchOptions {
@@ -235,6 +252,10 @@ const ALLOWED_ANALYZERS: &[&str] = &[
     "windows-ghosts",
     "revdeck",
     "cape",
+    // #4221: a disposable browser opens a URL in a Windows sandbox guest.
+    "browser-check",
+    // #4225: the static tools on their own.
+    "statictools",
 ];
 
 pub fn validate_selections(
@@ -351,9 +372,27 @@ pub fn registry(
     analyzers
 }
 
+/// The classification a URL target gets (#4221): no file, so no static,
+/// code or publishing analyzer applies; the routes that open URLs say so in
+/// their own applicability.
+pub fn url_classification() -> crate::payload_kind::PayloadClassification {
+    crate::payload_kind::PayloadClassification {
+        code: "url".into(),
+        label: "URL".into(),
+        platform: "Any".into(),
+        category: "url".into(),
+        analysis_path: "browser".into(),
+        dynamic: true,
+        truncated: false,
+    }
+}
+
+const URL_NOT_FILE: &str = "a URL is not a file; this analyzer reads a sample's bytes";
+
 fn registry_base(
     classification: &crate::payload_kind::PayloadClassification,
 ) -> Vec<WorkbenchAnalyzer> {
+    let url_target = classification.code == "url";
     let option_schema = WorkbenchOptionSchema {
         timeout_min_seconds: 10,
         timeout_max_seconds: 86400,
@@ -386,8 +425,8 @@ fn registry_base(
     // its readiness here, with the rest. Its request spool is all it needs.
     let github_configured = directory_usable(Root::GithubAnalysisRequests, true);
 
-    let linux_applicable = classification.dynamic && classification.platform != "Windows";
-    let windows_applicable = classification.dynamic && classification.platform == "Windows";
+    let linux_applicable = !url_target && classification.dynamic && classification.platform != "Windows";
+    let windows_applicable = !url_target && classification.dynamic && classification.platform == "Windows";
 
     // The Linux spool keeps its /sandbox-requests and /sandbox-results defaults (host_fs::Root).
     let linux_configured = pair(Root::SandboxRequests, Root::SandboxResults);
@@ -410,6 +449,10 @@ fn registry_base(
     let ghosts = verdict(ghosts_configured, "GHOSTS sandbox spool is not configured", "windows-ghosts");
     let revdeck = verdict(revdeck_configured, "Rev\u{b7}Deck spool is not configured", "revdeck");
     let cape = verdict(cape_configured, "CAPE spool is not configured", "cape");
+    // #4225: statictools share the Ghidra spool; the host probe reports the
+    // statictools sidecar on its own (route "statictools").
+    let statictools_configured = ghidra_configured;
+    let statictools = verdict(statictools_configured, "Ghidra spool is not configured", "statictools");
 
     vec![
         WorkbenchAnalyzer {
@@ -419,8 +462,8 @@ fn registry_base(
             accepted_kinds: vec!["all".into()],
             availability: "configured".into(),
             available: true,
-            applicable: true,
-            reason: "available for every captured payload".into(),
+            applicable: !url_target,
+            reason: if url_target { URL_NOT_FILE.into() } else { "available for every captured payload".into() },
             result_link_shape: "/payload-analysis/{sha256}".into(),
             required_role: "admin".into(),
             confirmation: "none".into(),
@@ -438,7 +481,7 @@ fn registry_base(
             availability: availability_name(ghidra_configured, ghidra_healthy).into(),
             available: ghidra_healthy,
             applicable: code_like,
-            reason: analyzer_reason(code_like, ghidra_configured, ghidra_healthy, "payload does not contain a supported code image", "Ghidra spool is not configured", "Ghidra status is stale"),
+            reason: analyzer_reason(code_like, ghidra_configured, ghidra_healthy, if url_target { URL_NOT_FILE } else { "payload does not contain a supported code image" }, "Ghidra spool is not configured", "Ghidra status is stale"),
             result_link_shape: "/ghidra/{sha256}".into(),
             required_role: "admin".into(),
             confirmation: "none".into(),
@@ -459,6 +502,8 @@ fn registry_base(
             applicable: linux_applicable,
             reason: if linux_applicable {
                 linux.1.clone()
+            } else if url_target {
+                "the Linux guest image has no browser installed, so it cannot open a URL".into()
             } else if classification.truncated {
                 "truncated ELF (#4043): the capture is cut short of its own segments and would fault at load, so no Linux detonation route applies".into()
             } else {
@@ -478,11 +523,11 @@ fn registry_base(
             id: "windows-sandbox".into(),
             display_name: "Windows sandbox".into(),
             description: "Dynamic detonation in the isolated Windows KVM runner. The protected live VM cannot be selected here.".into(),
-            accepted_kinds: vec!["windows".into()],
+            accepted_kinds: vec!["windows".into(), "url".into()],
             availability: availability_name(windows_configured, windows.0).into(),
             available: windows.0,
-            applicable: windows_applicable,
-            reason: if windows_applicable { windows.1.clone() } else { "payload is not compatible with the Windows detonation route".into() },
+            applicable: windows_applicable || url_target,
+            reason: if windows_applicable || url_target { windows.1.clone() } else { "payload is not compatible with the Windows detonation route".into() },
             result_link_shape: "/payloads/{sha256}/sandbox".into(),
             required_role: "admin".into(),
             confirmation: "detonation".into(),
@@ -521,7 +566,7 @@ fn registry_base(
             availability: availability_name(revdeck_configured, revdeck.0).into(),
             available: revdeck.0,
             applicable: code_like,
-            reason: if code_like { revdeck.1.clone() } else { "payload does not contain a supported code image".into() },
+            reason: if code_like { revdeck.1.clone() } else if url_target { URL_NOT_FILE.into() } else { "payload does not contain a supported code image".into() },
             result_link_shape: "/revdeck/{sha256}".into(),
             required_role: "admin".into(),
             confirmation: "none".into(),
@@ -540,7 +585,13 @@ fn registry_base(
             availability: availability_name(cape_configured, cape.0).into(),
             available: cape.0,
             applicable: windows_applicable,
-            reason: if windows_applicable { cape.1.clone() } else { "payload is not compatible with the Windows detonation route".into() },
+            reason: if windows_applicable {
+                cape.1.clone()
+            } else if url_target {
+                "CAPE's URL tasks are not wired to the run dialog; URL runs use the Windows sandbox or the Browser-only check".into()
+            } else {
+                "payload is not compatible with the Windows detonation route".into()
+            },
             result_link_shape: "/cape/{sha256}".into(),
             required_role: "admin".into(),
             confirmation: "detonation".into(),
@@ -551,6 +602,52 @@ fn registry_base(
             option_schema,
             ..Default::default()
         },
+        // #4225: capa, FLOSS and LIEF without Ghidra: a statictools request in
+        // the Ghidra spool, drained by the host worker without the Ghidra REST
+        // service or the GPU.
+        WorkbenchAnalyzer {
+            id: "statictools".into(),
+            display_name: "Static tools (capa, FLOSS, LIEF)".into(),
+            description: "Capabilities (capa), decoded strings (FLOSS), structure (LIEF) and fuzzy hashes, without Ghidra or the GPU. The sample is never executed.".into(),
+            accepted_kinds: vec!["executable".into(), "library".into(), "binary".into()],
+            availability: availability_name(statictools_configured, statictools.0).into(),
+            available: statictools.0,
+            applicable: code_like,
+            reason: if !code_like {
+                if url_target { URL_NOT_FILE.into() } else { "payload does not contain a supported code image".into() }
+            } else {
+                statictools.1.clone()
+            },
+            result_link_shape: "/ghidra/{sha256}".into(),
+            required_role: "admin".into(),
+            confirmation: "none".into(),
+            concurrency: "cpu".into(),
+            local_only: true,
+            default_options: default_options("statictools"),
+            option_schema,
+            ..Default::default()
+        },
+        // #4221: the Browser-only check, a disposable browser in a Windows
+        // sandbox guest (same host, spool, images and network modes).
+        WorkbenchAnalyzer {
+            id: "browser-check".into(),
+            display_name: "Browser-only check".into(),
+            description: "Opens the link in a disposable browser in a Windows sandbox guest, in the guarded network by default: page capture, redirects, downloads (kept as payloads, never run outside the guest), screenshots and network.".into(),
+            accepted_kinds: vec!["url".into()],
+            availability: availability_name(windows_configured, windows.0).into(),
+            available: windows.0,
+            applicable: url_target,
+            reason: if url_target { windows.1.clone() } else { "the Browser-only check opens a URL; it does not take a file".into() },
+            result_link_shape: "/payloads/{sha256}/sandbox".into(),
+            required_role: "admin".into(),
+            confirmation: "detonation".into(),
+            concurrency: "windows-kvm".into(),
+            local_only: true,
+            detonates: true,
+            default_options: default_options("browser-check"),
+            option_schema,
+            ..Default::default()
+        },
         WorkbenchAnalyzer {
             id: "github".into(),
             display_name: "GitHub analysis (public)".into(),
@@ -558,8 +655,14 @@ fn registry_base(
             accepted_kinds: vec!["all".into()],
             availability: availability_name(github_configured, github_configured).into(),
             available: github_configured,
-            applicable: true,
-            reason: if github_configured { "ready".into() } else { "GitHub analysis publishing is not configured on this host".into() },
+            applicable: !url_target,
+            reason: if url_target {
+                URL_NOT_FILE.into()
+            } else if github_configured {
+                "ready".into()
+            } else {
+                "GitHub analysis publishing is not configured on this host".into()
+            },
             result_link_shape: "/github-analysis/{sha256}".into(),
             required_role: "admin".into(),
             confirmation: "publish".into(),

@@ -908,7 +908,8 @@ def _docker_volume_mountpoint(volume: str) -> Path | None:
 def _payload_roots() -> list[Path]:
     """Raw capture directories (Cowrie downloads, Dionaea binaries, generated
     script payloads), skipping any that are absent or unreadable."""
-    candidates = [COWRIE_DOWNLOADS_DIR]
+    # #4222: operator-uploaded samples (the backend's /uploads/samples).
+    candidates = [COWRIE_DOWNLOADS_DIR, Path(os.environ.get("CAPE_UPLOAD_DIR", "/var/lib/apiary-uploads/samples"))]
     dionaea = _docker_volume_mountpoint(DIONAEA_VOLUME)
     if dionaea is not None:
         candidates.append(dionaea / "binaries")

@@ -428,17 +428,104 @@ def route_probe(route, defaults_path, isolation=None, now=None):
     return {"ready": True, "reason": ""}
 
 
-ROUTES = ("linux-sandbox", "windows-sandbox", "windows-ghosts", "revdeck", "cape")
+ROUTES = ("linux-sandbox", "windows-sandbox", "windows-ghosts", "revdeck", "cape", "statictools")
+
+# #4224: build-time image inventories (sandbox/image-inventory.py), one file per
+# route and image. Listed only while the inventory matches the image on disk.
+INVENTORY_DIR = os.environ.get("IMAGE_INVENTORY_DIR", "/var/lib/apiary-image-inventory")
+INVENTORY_DISK_DIRS = {
+    "windows-sandbox": os.environ.get("WINDOWS_GOLDEN_DIR", "/var/dockge/sandbox/golden-images"),
+    "cape": os.environ.get("WINDOWS_GOLDEN_DIR", "/var/dockge/sandbox/golden-images"),
+    "linux-sandbox": "/var/lib/honeypot-sandbox/base",
+}
+MAX_INVENTORY_BYTES = 2 * 1024 * 1024
+
+
+def _inventory_current(route, data):
+    """True when the inventory was read from the image now on disk: the build's
+    sha256 sidecar matches, or (no sidecar) the image is older than the inventory."""
+    disk_name = str(data.get("disk", ""))
+    if not disk_name or "/" in disk_name or disk_name.startswith("."):
+        return False
+    disk = os.path.join(INVENTORY_DISK_DIRS[route], disk_name)
+    sidecar = disk + ".sha256"
+    try:
+        if os.path.isfile(sidecar):
+            with open(sidecar) as fh:
+                return fh.read().split()[0].lower() == str(data.get("image_sha256", "")).lower()
+        generated = datetime.strptime(str(data.get("generated_at", "")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return os.stat(disk).st_mtime <= generated.timestamp()
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def image_inventory_report():
+    """{route: {image: inventory}} for every current inventory file."""
+    report = {}
+    for route in INVENTORY_DISK_DIRS:
+        directory = os.path.join(INVENTORY_DIR, route)
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(directory, name)
+            if not name.endswith(".json") or os.path.islink(path) or not os.path.isfile(path):
+                continue
+            try:
+                if os.path.getsize(path) > MAX_INVENTORY_BYTES:
+                    continue
+                with open(path) as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if data.get("route") != route or data.get("image") != name[:-5] or not _inventory_current(route, data):
+                continue
+            keep = ("image", "generated_at", "image_sha256", "os", "os_version", "arch", "locales", "software_sets",
+                    "browsers", "applications", "hotfixes")
+            report.setdefault(route, {})[data["image"]] = {k: data.get(k) for k in keep if k in data}
+    return report
+
+
+def statictools_probe(defaults_path):
+    """#4225: the statictools route needs the Ghidra worker's path unit (it drains
+    *.statictools requests) and the statictools sidecar answering /v1/health."""
+    problems = []
+    state, detail = unit_state("honeypot-ghidra-worker.path")
+    if state != "active":
+        problems.append(f"runner unit honeypot-ghidra-worker.path is {detail}")
+    base = "http://127.0.0.1:9091"
+    try:
+        with open(defaults_path) as fh:
+            for line in fh:
+                if line.startswith("STATICTOOLS_API_BASE="):
+                    base = line.split("=", 1)[1].strip().strip('"').rstrip("/")
+    except OSError:
+        pass
+    if not base:
+        problems.append("STATICTOOLS_API_BASE is empty in the Ghidra worker defaults")
+    elif not base.startswith("http://127.0.0.1:") and not base.startswith("http://localhost:"):
+        problems.append("STATICTOOLS_API_BASE is not a loopback address; not probed")
+    else:
+        import urllib.request
+        try:
+            with urllib.request.urlopen(f"{base}/v1/health", timeout=5) as response:
+                if json.loads(response.read(4096) or b"{}").get("status") != "ok":
+                    problems.append("statictools sidecar health is not ok")
+        except (OSError, ValueError) as exc:
+            problems.append(f"statictools sidecar does not answer ({exc.__class__.__name__})")
+    return {"ready": not problems, "reason": "; ".join(problems)}
 
 
 def build_report(defaults_path):
     isolation = isolation_report()
     return {
         "probed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "routes": {route: route_probe(route, defaults_path, isolation) for route in ROUTES},
+        "routes": {route: (statictools_probe(defaults_path) if route == "statictools" else route_probe(route, defaults_path, isolation)) for route in ROUTES},
         "isolation": isolation,
         "network_modes": network_mode_readiness(),
         "guest_images": guest_images_report(),
+        "image_inventory": image_inventory_report(),
         "golden_images": {route: golden_eval(path) for route, path in GOLDEN_EVAL.items()},
     }
 
