@@ -110,13 +110,10 @@ class Recorder:
         # does not see.
         WORK_ROOT.mkdir(mode=0o711, parents=True, exist_ok=True)
         self._work = Path(tempfile.mkdtemp(prefix="rec-", dir=WORK_ROOT))
-        # Owner root, group 65534, 0770: virsh (root) writes each frame here and
-        # the ffmpeg container (uid/gid 65534) writes the video. Owned by 65534
-        # alone, root without CAP_DAC_OVERRIDE (the CAPE worker's transient
-        # unit) could not create the frame file.
+        # mkdtemp's 0700, owned by the ffmpeg container's user; virsh writes
+        # the frames here as root.
         if os.geteuid() == 0:
-            os.chown(self._work, 0, 65534)
-            os.chmod(self._work, 0o770)
+            os.chown(self._work, 65534, 65534)
         self._shot = self._work / "frame"
 
     # -- lifecycle --
