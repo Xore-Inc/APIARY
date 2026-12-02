@@ -153,6 +153,17 @@ and is transformed into SNARE's content-addressed store during the image build;
 no third-party site is cloned. All `mushorg/*` images are third-party
 — verify tags/args upstream (needs a live build/pull).
 
+TANNER's data files (the dork list, the crawler user-agent list, the SQLite emulator's
+`db_config.json`, the GeoLite2 City database, the template-injection helpers) are copied by
+the Dockerfile into `/opt/tanner/data` (#4278): upstream's `setup.py` names absolute targets,
+which a wheel install puts under `site-packages/opt/tanner/...`, so the paths in
+`config.yaml` did not exist. `/opt/tanner/db` is the SQLite emulator's working directory
+(the emulated database plus one copy per attacker session) and is a 64 MiB tmpfs on the
+`tanner` service only. To check it from outside, send a UNION query through the public
+portal, e.g. `/index.html?id=1' UNION SELECT 1,username,password,email FROM users--`, and look
+for an `sqli` detection in `tanner_report.json`; the `/dorks` endpoint of `tanner:8090`
+returns the dork list.
+
 ## Suricata — analysing all the traffic
 
 `suricata` runs **on the VPS** (host networking, sniffing the public interface

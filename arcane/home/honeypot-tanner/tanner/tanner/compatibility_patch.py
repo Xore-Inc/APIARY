@@ -84,6 +84,79 @@ for target in package.rglob("*.py"):
 if swapped < 5:
     raise SystemExit(f"expected at least 5 aioredis importers, patched {swapped}")
 
+# 1b. #4278: dorks_manager still speaks aioredis 1.x's transaction API
+#    (redis_client.multi() returning futures that are awaited afterwards).
+#    redis.asyncio's client has no multi(): a transaction is
+#    client.pipeline(transaction=True) whose execute() returns the replies in
+#    order, so GET /dorks answered 500 ("'Redis' object has no attribute
+#    'multi'"). smembers() also returns a set there, which random.sample()
+#    refuses since Python 3.11, and the sample size can exceed a short
+#    population (an empty dork set raised ValueError), so the sampling is
+#    rewritten to clamp it.
+dorks = package / "dorks_manager.py"
+source = dorks.read_text()
+for old, new in (
+    (
+        """            transaction = redis_client.multi()
+            dorks_exist = transaction.exists(self.dorks_key)
+            user_dorks_exist = transaction.exists(self.user_dorks_key)
+
+            await transaction.execute()
+""",
+        """            transaction = redis_client.pipeline(transaction=True)
+            transaction.exists(self.dorks_key)
+            transaction.exists(self.user_dorks_key)
+            dorks_existed, user_dorks_existed = await transaction.execute()
+""",
+    ),
+    (
+        """            dorks_existed = await dorks_exist
+            user_dorks_existed = await user_dorks_exist
+
+""",
+        "",
+    ),
+    (
+        """            transaction = redis_client.multi()
+            dorks = transaction.smembers(self.dorks_key)
+            user_dorks = transaction.smembers(self.user_dorks_key)
+
+            await transaction.execute()
+""",
+        """            transaction = redis_client.pipeline(transaction=True)
+            transaction.smembers(self.dorks_key)
+            transaction.smembers(self.user_dorks_key)
+            dorks, user_dorks = await transaction.execute()
+""",
+    ),
+    (
+        """            dorks = await dorks
+            user_dorks = await user_dorks
+            chosen_dorks.extend(random.sample(dorks, random.randint(math.floor(0.5 * max_dorks), max_dorks)))
+            try:
+                if max_dorks > len(user_dorks):
+                    max_dorks = len(user_dorks)
+                chosen_dorks.extend(random.sample(user_dorks, random.randint(math.floor(0.5 * max_dorks), max_dorks)))
+            except TypeError:
+                pass
+            return chosen_dorks
+""",
+        """            dorks = sorted(dorks)
+            user_dorks = sorted(user_dorks)
+            chosen_dorks.extend(
+                random.sample(dorks, min(len(dorks), random.randint(math.floor(0.5 * max_dorks), max_dorks)))
+            )
+            max_dorks = min(max_dorks, len(user_dorks))
+            chosen_dorks.extend(random.sample(user_dorks, random.randint(math.floor(0.5 * max_dorks), max_dorks)))
+            return chosen_dorks
+""",
+    ),
+):
+    if source.count(old) != 1:
+        raise SystemExit("unexpected dorks_manager.py layout")
+    source = source.replace(old, new, 1)
+dorks.write_text(source)
+
 # 2. Since Python 3.14, asyncio.get_event_loop() raises when no loop is set.
 #    TANNER builds its emulators (which capture get_event_loop()) before it
 #    starts, then hands the app to web.run_app, which since aiohttp 3.9

@@ -267,6 +267,9 @@ services:
     tmpfs:
       - /tmp/tanner:uid=65534,gid=65534
       - /opt/tanner/files:uid=65534,gid=65534
+      # #4278: the SQLite emulator's working directory (root_dir + "db/"): the
+      # emulated database and one copy per attacker session.
+      - /opt/tanner/db:uid=65534,gid=65534,size=64m
     volumes:
       - ./tanner/tanner/config.yaml:/opt/tanner/data/config.yaml:ro
       - /opt/stacks/apiary/logs/tanner:/var/log/tanner
