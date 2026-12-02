@@ -337,9 +337,10 @@ def build_result(out_dir: Path) -> dict:
 
 
 # #4227: what run_sample.py derived from the run (process tree from Sysmon,
-# files, registry, the host capture, screenshots, run options, netgw).
+# files, registry, the host capture, screenshots, run options, netgw) and the
+# screen recording's facts (#4220; the video itself stays a file in the export dir).
 EXTRA_KEYS = ('guest_image', 'network', 'run_options', 'process_tree', 'files_written', 'registry_changes',
-              'netgw', 'screenshots', 'sample_process_found')
+              'netgw', 'screenshots', 'sample_process_found', 'recording')
 
 
 def merge_extra(result: dict, out_dir: Path) -> dict:

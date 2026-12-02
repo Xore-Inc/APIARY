@@ -413,6 +413,28 @@
           ]
         }
       ]
+    },
+    "apiary_llm_bench": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "llm-analysis*",
+            "llm-worker-state*",
+            "cape-analysis-v1*",
+            "sandbox-analysis-v1*",
+            "honeypot-v2-*",
+            ".ds-honeypot-v2-*",
+            "cowrie-ttylog-v1*"
+          ],
+          "privileges": [
+            "read",
+            "view_index_metadata"
+          ]
+        }
+      ]
     }
   },
   "users": {
@@ -565,6 +587,13 @@
         "superuser"
       ],
       "consumer": "operators / break-glass, manual snapshots and restores",
+      "host_curlrc": true
+    },
+    "apiary-llm-bench": {
+      "roles": [
+        "apiary_llm_bench"
+      ],
+      "consumer": "LLM benchmark suite builders (analysis/llm-bench, host, read-only); its GPU lease uses apiary-gpu-queue",
       "host_curlrc": true
     }
   }

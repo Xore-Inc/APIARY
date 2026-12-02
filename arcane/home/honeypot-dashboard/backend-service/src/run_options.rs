@@ -55,7 +55,14 @@ pub struct RunOptions {
     /// #4227: which guest OS image runs the sample. Blank means the route's
     /// default image; routes with one image accept only blank or "default".
     pub guest_image: String,
+    /// #4220: stream the guest screen to the run's owner or an admin (live
+    /// view) and record it for the report. Interactivity "live" additionally
+    /// hands them mouse and keyboard.
+    pub live_video: bool,
 }
+
+/// #4220: a recording without a run-level auto-delete is kept this long.
+pub const RECORDING_DEFAULT_DAYS: i64 = 30;
 
 /// Run-level privacy and retention, from the dialog's privacy section.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
@@ -98,6 +105,9 @@ pub struct RouteSpec {
     /// lists a single `default` choice.
     pub guest_images: Vec<Choice>,
 }
+
+/// #4220: the interactivity choice that hands mouse and keyboard to the analyst.
+const LIVE_CONTROL_LABEL: &str = "Analyst control in the live view (needs live video)";
 
 /// Network modes in the order the dialog lists them.
 pub const NETWORK_MODES: &[(&str, &str)] = &[
@@ -194,7 +204,8 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("elevate", true, ""),
                 cap("software_set", false, "The Linux base image has one software set; more sets come with the image phase."),
                 cap("locale", false, "Only the base image locale is installed; other locales need a base image change first."),
-                cap("interactivity", false, "The Linux sandbox has no automated interaction module yet."),
+                cap("interactivity", true, ""),
+                cap("live_video", true, ""),
             ],
             start_locations: vec![
                 choice("home", "User home", true, ""),
@@ -205,7 +216,10 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 choice("system", "Windows dir equivalent (/usr/local/bin, needs elevate)", true, ""),
                 choice("root", "Root drive (/)", true, ""),
             ],
-            interactivity: vec![choice("default", "Not available", false, "The Linux sandbox has no automated interaction module yet.")],
+            interactivity: vec![
+                choice("default", "No automated interaction (the Linux guest has no interaction module yet)", true, ""),
+                choice("live", LIVE_CONTROL_LABEL, true, ""),
+            ],
             locales: vec![choice("default", "Base image locale", true, "")],
             command_line_pe_only: false,
             network_modes: network_choices(true, ""),
@@ -229,6 +243,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("software_set", false, "The CAPE golden image has one software set."),
                 cap("locale", false, "The CAPE golden image is en-US and CAPE has no locale option."),
                 cap("interactivity", true, ""),
+                cap("live_video", true, ""),
             ],
             start_locations: vec![
                 choice("default", "CAPE default", true, ""),
@@ -243,6 +258,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             interactivity: vec![
                 choice("automated", "Automated interaction (CAPE human module)", true, ""),
                 choice("off", "No interaction (nohuman)", true, ""),
+                choice("live", LIVE_CONTROL_LABEL, true, ""),
             ],
             locales: vec![choice("default", "Golden image locale (en-US)", true, "")],
             command_line_pe_only: true,
@@ -267,6 +283,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("software_set", false, "One software set per guest image; pick the guest OS instead."),
                 cap("locale", false, "The Windows images are en-US; other locales need an image rebuild."),
                 cap("interactivity", true, ""),
+                cap("live_video", true, ""),
             ],
             start_locations: vec![
                 choice("downloads", "Downloads", true, ""),
@@ -280,6 +297,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             interactivity: vec![
                 choice("automated", "Automated interaction (mouse, keyboard, dialog clicks)", true, ""),
                 choice("off", "No interaction", true, ""),
+                choice("live", LIVE_CONTROL_LABEL, true, ""),
             ],
             locales: vec![choice("default", "Image locale (en-US)", true, "")],
             command_line_pe_only: true,
@@ -296,7 +314,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             duration_min_seconds: MIN_SECONDS,
             capabilities: [
                 "duration", "start_location", "change_extension", "hide_source", "command_line", "browser",
-                "auto_confirm_uac", "elevate", "software_set", "locale", "interactivity",
+                "auto_confirm_uac", "elevate", "software_set", "locale", "interactivity", "live_video",
             ]
             .into_iter()
             .map(|option| cap(option, false, "This route is not wired to run options yet (phase 1 covers the Linux sandbox and CAPE)."))
@@ -630,6 +648,12 @@ pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<Ru
     } else if !spec.interactivity.iter().any(|c| c.id == options.interactivity && c.supported) {
         return Err(format!("unknown interactivity {}", options.interactivity));
     }
+    if options.live_video && !supported("live_video") {
+        return Err(refuse("live_video", "not available"));
+    }
+    if options.interactivity == "live" && !options.live_video {
+        return Err("interactivity live (analyst control) needs live video".into());
+    }
     match spec.guest_images.iter().find(|c| c.id == options.guest_image) {
         Some(c) if c.supported => {}
         Some(c) => return Err(format!("guest image {} is not available on {route}: {}", c.label, c.reason)),
@@ -663,14 +687,41 @@ pub fn normalize_privacy(raw: RunPrivacy) -> Result<RunPrivacy, String> {
 
 /// The body written into the request marker. The host reads `options` and
 /// nothing else; `version` lets the runners refuse a shape they do not know.
-pub fn marker_body(route: &str, hash: &str, options: &RunOptions) -> String {
+pub fn marker_body(route: &str, hash: &str, options: &RunOptions, run: &MarkerRun) -> String {
     json!({
         "version": 1,
         "route": route,
         "sha256": hash,
         "options": options,
+        "run_id": run.run_id,
+        "recording_expires_at": run.recording_expires_at,
     })
     .to_string()
+}
+
+/// #4220: the run-level facts a sandbox runner needs beside the options: the
+/// Workbench run id (the live view's token names it) and when the run's screen
+/// recording expires.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MarkerRun {
+    pub run_id: String,
+    pub recording_expires_at: String,
+}
+
+impl MarkerRun {
+    pub fn new(run_id: &str, run_expires_at: &str, now: chrono::DateTime<chrono::Utc>) -> Self {
+        Self { run_id: run_id.to_string(), recording_expires_at: recording_expires_at(now, run_expires_at) }
+    }
+}
+
+/// A recording follows the run's auto-delete; a run that keeps itself keeps
+/// its recording for RECORDING_DEFAULT_DAYS (Xore, 2026-12-02).
+pub fn recording_expires_at(now: chrono::DateTime<chrono::Utc>, run_expires_at: &str) -> String {
+    if run_expires_at.trim().is_empty() {
+        (now + chrono::Duration::days(RECORDING_DEFAULT_DAYS)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    } else {
+        run_expires_at.trim().to_string()
+    }
 }
 
 /// Expiry for a run created now, or "" when the run is kept.
@@ -877,7 +928,7 @@ mod tests {
         let supported: Vec<&str> = spec.capabilities.iter().filter(|c| c.supported).map(|c| c.option).collect();
         assert_eq!(
             supported,
-            ["duration", "start_location", "change_extension", "hide_source", "command_line", "auto_confirm_uac", "elevate", "interactivity"]
+            ["duration", "start_location", "change_extension", "hide_source", "command_line", "auto_confirm_uac", "elevate", "interactivity", "live_video"]
         );
         for refused in ["browser", "software_set", "locale"] {
             let c = capability(&spec, refused).unwrap();
@@ -887,7 +938,7 @@ mod tests {
         let locations: Vec<&str> = spec.start_locations.iter().map(|c| c.id).collect();
         assert_eq!(locations, ["downloads", "desktop", "user_home", "appdata", "temp", "windows", "root"]);
         let interactivity: Vec<&str> = spec.interactivity.iter().map(|c| c.id).collect();
-        assert_eq!(interactivity, ["automated", "off"]);
+        assert_eq!(interactivity, ["automated", "off", "live"]);
         let images: Vec<&str> = spec.guest_images.iter().map(|c| c.id).collect();
         assert_eq!(images, ["win11", "win10", "server2025"]);
         assert!(spec.network_modes.iter().all(|c| c.supported), "statically every mode is offered; the live probe gates them");
@@ -1038,9 +1089,41 @@ mod tests {
     }
 
     #[test]
+    fn live_video_and_analyst_control() {
+        for route in [LINUX_ROUTE, CAPE_ROUTE, WINDOWS_ROUTE] {
+            let spec = route_spec(route).unwrap();
+            assert!(capability(&spec, "live_video").unwrap().supported, "{route}");
+            assert!(spec.interactivity.iter().any(|c| c.id == "live" && c.supported), "{route}");
+            let live = normalize(route, true, RunOptions { live_video: true, interactivity: "live".into(), ..Default::default() }).unwrap();
+            assert!(live.live_video);
+            let err = normalize(route, true, RunOptions { interactivity: "live".into(), ..Default::default() }).unwrap_err();
+            assert!(err.contains("needs live video"), "{route}: {err}");
+        }
+        let ghosts = normalize(GHOSTS_ROUTE, true, RunOptions { live_video: true, ..Default::default() });
+        assert!(ghosts.is_err());
+        // the Linux default stays "default" (no automated module), now selectable
+        let linux = normalize(LINUX_ROUTE, false, RunOptions::default()).unwrap();
+        assert_eq!(linux.interactivity, "default");
+        assert!(!linux.live_video);
+    }
+
+    #[test]
+    fn the_marker_carries_the_run_and_the_recording_expiry() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-02T00:00:00Z").unwrap().with_timezone(&chrono::Utc);
+        let run = MarkerRun::new("run_abc", "", now);
+        assert_eq!(run.recording_expires_at, "2027-01-01T00:00:00Z");
+        assert_eq!(MarkerRun::new("run_abc", "2026-12-09T00:00:00+00:00", now).recording_expires_at, "2026-12-09T00:00:00+00:00");
+        let options = normalize(WINDOWS_ROUTE, true, RunOptions { live_video: true, ..Default::default() }).unwrap();
+        let body: Value = serde_json::from_str(&marker_body(WINDOWS_ROUTE, "abc", &options, &run)).unwrap();
+        assert_eq!(body["run_id"], "run_abc");
+        assert_eq!(body["recording_expires_at"], "2027-01-01T00:00:00Z");
+        assert_eq!(body["options"]["live_video"], true);
+    }
+
+    #[test]
     fn the_marker_carries_the_guest_image() {
         let options = normalize(WINDOWS_ROUTE, true, RunOptions { guest_image: "win10".into(), ..Default::default() }).unwrap();
-        let body: Value = serde_json::from_str(&marker_body(WINDOWS_ROUTE, "abc", &options)).unwrap();
+        let body: Value = serde_json::from_str(&marker_body(WINDOWS_ROUTE, "abc", &options, &MarkerRun::default())).unwrap();
         assert_eq!(body["route"], WINDOWS_ROUTE);
         assert_eq!(body["options"]["guest_image"], "win10");
         // an old client without guest_image still deserializes

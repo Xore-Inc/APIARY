@@ -43,7 +43,7 @@ fn error(status: StatusCode, message: impl Into<String>) -> (StatusCode, Json<Va
 /// comment. This username is the only owner any handler below acts on; the
 /// forwarded role claim is not read here, so no request can widen its own
 /// reach past the operator it authenticated as.
-fn require_actor(headers: &HeaderMap) -> Result<String, (StatusCode, Json<Value>)> {
+pub(crate) fn require_actor(headers: &HeaderMap) -> Result<String, (StatusCode, Json<Value>)> {
     headers
         .get("x-actor-username")
         .and_then(|value| value.to_str().ok())
