@@ -135,16 +135,17 @@ def parse_marker(text: str) -> dict:
         raise RunOptionError('request marker is not a JSON object')
     if body.get('version', 1) != 1:
         raise RunOptionError(f'request marker version {body.get("version")} is not supported')
-    if body.get('route') not in (None, 'windows-sandbox'):
-        raise RunOptionError(f'request marker is for route {body.get("route")}, not windows-sandbox')
+    if body.get('route') not in (None, 'windows-sandbox', 'browser-check'):
+        raise RunOptionError(f'request marker is for route {body.get("route")}, not windows-sandbox or browser-check')
     options = body.get('options') or {}
     if not isinstance(options, dict):
         raise RunOptionError('request marker options are not an object')
     return options
 
 
-def normalize_options(raw: dict, default_seconds: int = 120, max_seconds: int = 600) -> dict:
-    """Host-side re-validation; returns the options the run applies."""
+def normalize_options(raw: dict, default_seconds: int = 120, max_seconds: int = 600, url_run: bool = False) -> dict:
+    """Host-side re-validation; returns the options the run applies. A URL run
+    (#4221) takes a browser and none of the file-only options."""
     raw = dict(raw or {})
     max_seconds = max(MIN_SECONDS, min(int(max_seconds), HARD_MAX_SECONDS))
     duration = int(raw.get('duration_seconds') or default_seconds)
@@ -184,8 +185,14 @@ def normalize_options(raw: dict, default_seconds: int = 120, max_seconds: int = 
     live_video = bool(raw.get('live_video'))
     if interactivity == 'live' and not live_video:
         raise RunOptionError('interactivity live needs live_video')
-    if str(raw.get('browser') or 'none') != 'none':
-        raise RunOptionError('browser runs are not supported on windows-sandbox')
+    browser = str(raw.get('browser') or 'none').strip()
+    if url_run:
+        if browser not in BROWSERS:
+            raise RunOptionError(f'browser {browser} is not one this host starts ({", ".join(BROWSERS)})')
+        if location != 'downloads' or elevate or raw.get('command_line') or raw.get('change_extension') or raw.get('hide_source'):
+            raise RunOptionError('a URL run takes no start location, elevation, command line or file name options')
+    elif browser != 'none':
+        raise RunOptionError('browser applies to URL runs only')
     for key in ('software_set', 'locale'):
         if str(raw.get(key) or 'default') != 'default':
             raise RunOptionError(f'{key} is not supported on windows-sandbox')
@@ -194,7 +201,7 @@ def normalize_options(raw: dict, default_seconds: int = 120, max_seconds: int = 
     return {
         'duration_seconds': duration, 'start_location': location, 'change_extension': bool(raw.get('change_extension')),
         'hide_source': bool(raw.get('hide_source')), 'command_line': command_line, 'command_line_argv': argv,
-        'browser': 'none', 'auto_confirm_uac': bool(raw.get('auto_confirm_uac')), 'elevate': elevate,
+        'browser': browser if url_run else 'none', 'auto_confirm_uac': bool(raw.get('auto_confirm_uac')), 'elevate': elevate,
         'software_set': 'default', 'locale': 'default', 'interactivity': interactivity, 'network_mode': mode,
         'tls_intercept': tls, 'tor_exit_country': country, 'guest_image': image, 'live_video': live_video,
     }
@@ -831,3 +838,467 @@ def now_iso() -> str:
 
 def shell_join(argv: list[str]) -> str:
     return ' '.join(shlex.quote(a) for a in argv)
+
+
+
+# --- URL runs, the Browser-only check and the tools collection (#4221, #4223) ---------------
+
+BROWSERS = ('edge', 'chrome', 'firefox')
+# The launcher looks for each browser at its installed paths (inventory, #4224).
+BROWSER_PATHS = {
+    'edge': (r'${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe', r'$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe'),
+    'chrome': (r'$env:ProgramFiles\Google\Chrome\Application\chrome.exe', r'${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe'),
+    'firefox': (r'$env:ProgramFiles\Mozilla Firefox\firefox.exe', r'${env:ProgramFiles(x86)}\Mozilla Firefox\firefox.exe'),
+}
+URL_CHARS = re.compile(r"^[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%]{1,2048}$")
+SHA256_RE = re.compile(r'^[0-9a-f]{64}$')
+TOOL_NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9\-_.()+ ]{0,119}$')
+LAUNCHER_NAME = 'open-link.ps1'
+TOOLS_DIR = Path(os.environ.get('RUN_TOOLS_DIR', '/var/lib/apiary-uploads/tools'))
+RUN_DOWNLOADS_DIR = Path(os.environ.get('RUN_DOWNLOADS_DIR', '/var/lib/apiary-uploads/run-downloads'))
+MAX_DOWNLOAD_FILE = 64 * 1024 * 1024
+MAX_DOWNLOAD_TOTAL = 256 * 1024 * 1024
+MAX_DOWNLOADS = 50
+MAX_TOOLS = 10
+MAX_HOPS = 30
+MAX_REQUESTS = 300
+
+
+def check_url(url: str) -> str:
+    """The backend's URL rules again (run_target.rs): the host never trusts the
+    spool. http/https, the normalized character set only, no user info, a
+    public host. Returns the URL unchanged."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    if not isinstance(url, str) or not URL_CHARS.match(url):
+        raise RunOptionError('URL has characters outside the normalized set')
+    parts = urlsplit(url)
+    if parts.scheme not in ('http', 'https') or not parts.hostname:
+        raise RunOptionError('only http and https URLs with a host')
+    if '@' in parts.netloc:
+        raise RunOptionError('URL may not carry user info')
+    host = parts.hostname.rstrip('.').lower()
+    try:
+        ip = ipaddress.ip_address(host.strip('[]'))
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if not ip.is_global or ip.is_multicast:
+            raise RunOptionError(f'{host} is not a public address')
+    elif '.' not in host or host == 'localhost' or host.endswith(('.local', '.localhost', '.internal', '.lan', '.home', '.corp', '.intranet', '.home.arpa', '.localdomain')) \
+            or all(label.isdigit() for label in host.split('.')):
+        raise RunOptionError(f'{host} is not a public host name')
+    try:
+        port = parts.port
+    except ValueError as error:
+        raise RunOptionError(f'bad port: {error}') from error
+    if port is not None and port not in (80, 443) and port < 1024:
+        raise RunOptionError(f'port {port} is not allowed')
+    return url
+
+
+def parse_marker_target(text: str) -> dict:
+    """#4221/#4223: the marker's target and tools. A file run (or an old
+    marker without a target) is {'kind': 'file'}; a URL run carries the URL
+    (re-checked), its mode and the URL's hash, which keys the run."""
+    try:
+        body = json.loads((text or '').strip() or '{}')
+    except ValueError:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    route = body.get('route') or 'windows-sandbox'
+    target = body.get('target') if isinstance(body.get('target'), dict) else {}
+    out = {'kind': 'file', 'route': route, 'tools': parse_tools(body.get('tools'))}
+    if route == 'browser-check' and target.get('kind') != 'url':
+        raise RunOptionError('the Browser-only check opens a URL; the marker has none')
+    if target.get('kind') == 'url':
+        sha = str(body.get('sha256') or '')
+        url = check_url(str(target.get('url') or ''))
+        import hashlib
+        if not SHA256_RE.match(sha) or hashlib.sha256(url.encode()).hexdigest() != sha:
+            raise RunOptionError('the marker hash is not the hash of its URL')
+        mode = str(target.get('mode') or 'open')
+        if mode not in ('open', 'download'):
+            raise RunOptionError(f'unknown URL mode {mode}')
+        out.update({'kind': 'url', 'url': url, 'mode': mode, 'sha256': sha})
+    return out
+
+
+def parse_tools(raw) -> list[dict]:
+    """The run's tools collection: each a stored file (by SHA-256) and the name
+    it gets in the guest. Re-checked here; at most MAX_TOOLS."""
+    if not raw:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_TOOLS:
+        raise RunOptionError('tools collection is not a list of at most 10 files')
+    tools, names = [], set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise RunOptionError('tool entry is not an object')
+        sha, name = str(item.get('sha256') or ''), str(item.get('name') or '')
+        if not SHA256_RE.match(sha) or not TOOL_NAME_RE.match(name) or name.rstrip('. ') != name:
+            raise RunOptionError(f'tool entry {name!r} is not valid')
+        if name.lower() in names:
+            raise RunOptionError(f'two tools are named {name}')
+        names.add(name.lower())
+        tools.append({'sha256': sha, 'name': name})
+    return tools
+
+
+def stage_tools(tools: list[dict], dest_dir: Path) -> list[dict]:
+    """Copies each stored tool to dest_dir under its guest name, after checking
+    its hash. Returns what was staged (name, sha256, size)."""
+    import hashlib
+    staged = []
+    for tool in tools:
+        src = TOOLS_DIR / tool['sha256']
+        if src.is_symlink() or not src.is_file():
+            raise RunOptionError(f'tool {tool["name"]} is not stored on this host')
+        data = src.read_bytes()
+        if hashlib.sha256(data).hexdigest() != tool['sha256']:
+            raise RunOptionError(f'tool {tool["name"]} does not match its hash')
+        (dest_dir / tool['name']).write_bytes(data)
+        staged.append({'name': tool['name'], 'sha256': tool['sha256'], 'size': len(data)})
+    return staged
+
+
+def _ps_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
+    """The PowerShell script the guest runs (as the signed-in user, Medium IL,
+    through the orchestrator's ordinary .ps1 path) for a URL run: start the
+    browser with a network log, in "download" mode start the file it saved,
+    and close the browser cleanly before the run ends so its log is complete."""
+    check_url(url)
+    if browser not in BROWSERS or mode not in ('open', 'download'):
+        raise RunOptionError('bad browser or mode')
+    # Leave the guest time to close the browser and write its lists before the
+    # orchestrator's observation window (duration) ends and it shuts down.
+    close_after = max(15, int(duration) - 35)
+    paths = ', '.join(f'"{p}"' for p in BROWSER_PATHS[browser])
+    chromium = browser in ('edge', 'chrome')
+    process = {'edge': 'msedge', 'chrome': 'chrome', 'firefox': 'firefox'}[browser]
+    lines = [
+        "$ErrorActionPreference = 'Continue'",
+        # The orchestrator starts this script in a visible console; hide it so
+        # the browser window is what the screenshots and the live view show.
+        "try { Add-Type -Namespace Apiary -Name Win -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetConsoleWindow(); [DllImport(\"user32.dll\")] public static extern bool ShowWindow(System.IntPtr h, int c);'; [void][Apiary.Win]::ShowWindow([Apiary.Win]::GetConsoleWindow(), 0) } catch { }",
+        f"$url = {_ps_quote(url)}",
+        "$logs = 'C:\\Analysis\\Logs\\browser'",
+        "New-Item -ItemType Directory -Force -Path $logs | Out-Null",
+        "function Note($m) { Add-Content -LiteralPath \"$logs\\launcher.log\" \"$(Get-Date -Format o) $m\" }",
+        f"$exe = @({paths}) | Where-Object {{ Test-Path -LiteralPath $_ }} | Select-Object -First 1",
+        f"if (-not $exe) {{ Note 'browser {browser} is not installed'; exit 2 }}",
+        "$downloads = Join-Path $env:USERPROFILE 'Downloads'",
+        "$before = @{}",
+        "Get-ChildItem -LiteralPath $downloads -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $before[$_.Name] = $true }",
+        # A disposable profile: a new browser process (never handed to an
+        # instance already running for the persona), no background mode, and
+        # nothing of it survives the run.
+        "$bdir = Join-Path $env:TEMP ('bp-' + [guid]::NewGuid().ToString('N').Substring(0, 12))",
+        "New-Item -ItemType Directory -Force -Path $bdir | Out-Null",
+        f"Note \"start {browser} $exe mode={mode}\"",
+    ]
+    if chromium:
+        lines.append("$argv = @(\"--user-data-dir=$bdir\", '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--disable-features=msEdgeStartupBoost,msEdgeFREOnboarding', \"--log-net-log=$logs\\netlog.json\", '--net-log-capture-mode=Everything', '--new-window', $url)")
+    else:
+        lines += ["$env:MOZ_LOG = 'timestamp,nsHttp:3'", "$env:MOZ_LOG_FILE = \"$logs\\moz\"", "$argv = @('-no-remote', '-profile', $bdir, '-new-window', $url)"]
+    lines += [
+        "$p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru",
+        "Note \"browser pid $($p.Id)\"",
+        f"$deadline = (Get-Date).AddSeconds({close_after})",
+        f"$fallbackAt = (Get-Date).AddSeconds({min(45, max(10, close_after // 2))})",
+        "$started = $null",
+        "while ((Get-Date) -lt $deadline) {",
+        "    Start-Sleep -Seconds 2",
+    ]
+    if mode == 'download':
+        lines += [
+            "    if (-not $started) {",
+            "        $new = Get-ChildItem -LiteralPath $downloads -File -Force -ErrorAction SilentlyContinue | Where-Object { -not $before.ContainsKey($_.Name) -and $_.Extension -notin '.crdownload', '.part', '.tmp', '.partial' -and $_.Name -ne 'open-link.ps1' } | Select-Object -First 1",
+            "        if ($new) {",
+            "            $size = $new.Length; Start-Sleep -Seconds 3; $new.Refresh()",
+            "            if ($new.Length -eq $size) { Note \"downloaded $($new.Name) $size bytes; starting it\"; try { Start-Process -FilePath $new.FullName -WorkingDirectory $downloads; $started = $new.Name } catch { Note \"start failed: $($_.Exception.Message)\"; $started = 'failed' } }",
+            "        }",
+            "    }",
+            # The browser saved nothing (a first-run page or a download prompt
+            # held it): the guest fetches the file itself, still inside the
+            # guest and its network mode, and starts it. The log says which.
+            "    if (-not $started -and (Get-Date) -gt $fallbackAt) {",
+            "        $name = ([uri]$url).Segments[-1] -replace '[^A-Za-z0-9._-]', '_'",
+            "        if (-not $name -or $name -eq '_') { $name = 'download.bin' }",
+            "        $dest = Join-Path $downloads $name",
+            "        try { Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 30; Note \"browser saved nothing; fetched $name in the guest ($((Get-Item $dest).Length) bytes); starting it\"; Start-Process -FilePath $dest -WorkingDirectory $downloads; $started = $name } catch { Note \"guest fetch failed: $($_.Exception.Message)\"; $started = 'failed' }",
+            "    }",
+        ]
+    lines += [
+        "}",
+        "Get-ChildItem -LiteralPath $downloads -File -Force -ErrorAction SilentlyContinue | Where-Object { -not $before.ContainsKey($_.Name) -and $_.Name -ne 'open-link.ps1' } | ForEach-Object { $_.Name } | Set-Content -LiteralPath \"$logs\\downloads.txt\" -Encoding UTF8",
+        "Note 'closing the browser'",
+        # Close the windows (the browser then exits cleanly and finishes its
+        # network log), then wait for it before anything is forced.
+        f"Get-Process -Name {process} -ErrorAction SilentlyContinue | Where-Object {{ $_.MainWindowHandle -ne 0 }} | ForEach-Object {{ [void]$_.CloseMainWindow() }}",
+        "for ($i = 0; $i -lt 12; $i++) { if (-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Seconds 1 }",
+        f"& taskkill.exe /im {process}.exe /t | Out-Null",
+        "Start-Sleep -Seconds 3",
+        "Note \"browser exited: $(-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue))\"",
+        f"Get-Process -Name {process} -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue",
+        # The host keeps only files that appeared during this run.
+        "Get-ChildItem -LiteralPath $downloads -File -Force -ErrorAction SilentlyContinue | Where-Object { -not $before.ContainsKey($_.Name) -and $_.Name -ne 'open-link.ps1' } | ForEach-Object { $_.Name } | Set-Content -LiteralPath \"$logs\\downloads.txt\" -Encoding UTF8",
+        "Note 'done'",
+    ]
+    return '\r\n'.join(lines) + '\r\n'
+
+
+def _netlog_events(path: Path, limit: int = 400000):
+    """(constants, events) of a Chromium NetLog file. A file cut short (the
+    browser killed before it wrote the end) is read event by event; a browser
+    killed before it stitched the file leaves its events in
+    `<file>.inprogress/` (constants.json + event_file_*.json), read the same way."""
+    try:
+        raw = path.read_bytes()[:256 * 1024 * 1024].decode('utf-8', 'replace')
+    except OSError:
+        raw = ''
+    inprogress = path.with_name(path.name + '.inprogress')
+    if not raw.strip() and inprogress.is_dir():
+        parts = []
+        constants = inprogress / 'constants.json'
+        if constants.is_file():
+            parts.append(constants.read_bytes()[:16 * 1024 * 1024].decode('utf-8', 'replace').rstrip().rstrip(','))
+        body = ''.join(p.read_bytes()[:128 * 1024 * 1024].decode('utf-8', 'replace') for p in sorted(inprogress.glob('event_file_*.json'))[:200])
+        raw = (parts[0] if parts else '{"constants": {}') + ',\n"events": [\n' + body
+    if not raw.strip():
+        return {}, []
+    try:
+        doc = json.loads(raw)
+        return doc.get('constants') or {}, (doc.get('events') or [])[:limit]
+    except ValueError:
+        pass
+    constants, events = {}, []
+    head, _, rest = raw.partition('"events": [')
+    try:
+        constants = json.loads(head.rstrip().rstrip(',') + '}').get('constants') or {}
+    except ValueError:
+        constants = {}
+    for line in rest.splitlines():
+        line = line.strip().rstrip(',')
+        if line.startswith('{'):
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                continue
+        if len(events) >= limit:
+            break
+    return constants, events
+
+
+def _status_of(headers: list) -> int:
+    for line in headers or []:
+        m = re.match(r'^(?:HTTP/\S+\s+)?(\d{3})\b', str(line)) if str(line).startswith('HTTP/') else re.match(r'^:status:\s*(\d{3})', str(line))
+        if m:
+            return int(m.group(1))
+    return 0
+
+
+def parse_netlog(path: Path, target: str) -> dict:
+    """Navigation chain, headers per hop and the request list from a Chromium
+    NetLog (--net-log-capture-mode=Everything)."""
+    constants, events = _netlog_events(path)
+    names = {v: k for k, v in (constants.get('logEventTypes') or {}).items()}
+    t0 = int(constants.get('timeTickOffset') or 0)
+    requests: dict = {}
+    order: list = []
+    for ev in events:
+        name = names.get(ev.get('type'), '')
+        src = (ev.get('source') or {}).get('id')
+        params = ev.get('params') or {}
+        if name == 'URL_REQUEST_START_JOB' and params.get('url'):
+            req = requests.get(src)
+            if req is None:
+                req = requests[src] = {'hops': [], 'time': ev.get('time')}
+                order.append(src)
+            req['hops'].append({'url': str(params['url'])[:2048], 'method': params.get('method', ''), 'request_headers': [],
+                                'response_headers': [], 'status': 0, 'redirect_to': ''})
+        elif src in requests and requests[src]['hops']:
+            hop = requests[src]['hops'][-1]
+            if name in ('HTTP_TRANSACTION_SEND_REQUEST_HEADERS', 'HTTP_TRANSACTION_HTTP2_SEND_REQUEST_HEADERS', 'HTTP_TRANSACTION_QUIC_SEND_REQUEST_HEADERS'):
+                headers = params.get('headers') or []
+                if isinstance(headers, dict):
+                    headers = [f'{k}: {v}' for k, v in headers.items()]
+                if params.get('line'):
+                    headers = [str(params['line']).strip()] + list(headers)
+                hop['request_headers'] = [str(h)[:4096] for h in headers][:200]
+            elif name == 'HTTP_TRANSACTION_READ_RESPONSE_HEADERS':
+                hop['response_headers'] = [str(h)[:4096] for h in (params.get('headers') or [])][:200]
+                hop['status'] = _status_of(hop['response_headers'])
+            elif name == 'URL_REQUEST_REDIRECTED':
+                hop['redirect_to'] = str(params.get('location') or '')[:2048]
+    chain_src = next((src for src in order if requests[src]['hops'][0]['url'].rstrip('/') == target.rstrip('/')), None)
+    if chain_src is None:
+        chain_src = next((src for src in order if requests[src]['hops'][0]['url'].startswith(target.split('#')[0])), None)
+    chain = requests[chain_src]['hops'][:MAX_HOPS] if chain_src is not None else []
+    listing = []
+    for src in order[:MAX_REQUESTS]:
+        req = requests[src]
+        last = req['hops'][-1]
+        listing.append({'url': req['hops'][0]['url'], 'final_url': last['url'], 'method': last['method'], 'status': last['status'],
+                        'redirects': len(req['hops']) - 1,
+                        'content_type': next((h.split(':', 1)[1].strip() for h in last['response_headers'] if h.lower().startswith('content-type:')), '')})
+    return {'source': 'chromium-netlog', 'chain': chain, 'final_url': chain[-1]['url'] if chain else '', 'requests': listing,
+            'request_count': len(order), 'events': len(events)}
+
+
+def parse_moz_log(directory: Path, target: str) -> dict:
+    """Request and response header blocks from Firefox's nsHttp log
+    (MOZ_LOG=nsHttp:3). Firefox logs both per transaction in order; a request
+    is paired with the next response on the same thread."""
+    blocks: list = []
+    for path in sorted(directory.glob('moz*'))[:20]:
+        try:
+            lines = path.read_bytes()[:128 * 1024 * 1024].decode('utf-8', 'replace').splitlines()
+        except OSError:
+            continue
+        current = None
+        for line in lines:
+            m = re.search(r'\[(?:Parent|Socket)[^\]]*\]: [A-Z]/nsHttp\s(.*)$', line)
+            if not m:
+                continue
+            body = m.group(1)
+            if body.strip() in ('http request [', 'http response ['):
+                current = {'kind': body.split()[1], 'lines': []}
+            elif body.strip() == ']' and current is not None:
+                blocks.append(current)
+                current = None
+            elif current is not None:
+                current['lines'].append(body.strip()[:4096])
+    hops, pending = [], []
+    for block in blocks:
+        if block['kind'] == 'request' and block['lines']:
+            first = block['lines'][0].split()
+            host = next((l.split(':', 1)[1].strip() for l in block['lines'] if l.lower().startswith('host:')), '')
+            path = first[1] if len(first) > 1 else ''
+            url = path if path.startswith('http') else (f'https://{host}{path}' if host else path)
+            pending.append({'url': url[:2048], 'method': first[0] if first else '', 'request_headers': block['lines'][:200],
+                            'response_headers': [], 'status': 0, 'redirect_to': ''})
+        elif block['kind'] == 'response' and pending:
+            hop = pending.pop(0)
+            hop['response_headers'] = block['lines'][:200]
+            hop['status'] = _status_of(block['lines'])
+            hop['redirect_to'] = next((l.split(':', 1)[1].strip() for l in block['lines'] if l.lower().startswith('location:')), '')
+            hops.append(hop)
+    hops += pending
+    chain = []
+    want = target
+    for hop in hops:
+        if hop['url'].rstrip('/') == want.rstrip('/') and len(chain) < MAX_HOPS:
+            chain.append(hop)
+            if not hop['redirect_to']:
+                break
+            want = hop['redirect_to'] if hop['redirect_to'].startswith('http') else want
+    listing = [{'url': h['url'], 'final_url': h['url'], 'method': h['method'], 'status': h['status'], 'redirects': 0,
+                'content_type': next((l.split(':', 1)[1].strip() for l in h['response_headers'] if l.lower().startswith('content-type:')), '')}
+               for h in hops[:MAX_REQUESTS]]
+    return {'source': 'firefox-nshttp-log', 'chain': chain, 'final_url': chain[-1]['url'] if chain else '', 'requests': listing,
+            'request_count': len(hops), 'pairing': 'request and response blocks paired in log order'}
+
+
+def browser_data(out_dir: Path, target: dict, browser: str) -> dict:
+    """What the guest's browser saw (#4221), from the collected Logs\\browser."""
+    logs = out_dir / 'browser'
+    data = {'url': target.get('url', ''), 'mode': target.get('mode', ''), 'browser': browser, 'chain': [], 'requests': []}
+    if (logs / 'netlog.json').is_file():
+        data.update(parse_netlog(logs / 'netlog.json', target.get('url', '')))
+    elif logs.is_dir() and any(logs.glob('moz*')):
+        data.update(parse_moz_log(logs, target.get('url', '')))
+    else:
+        data['source'] = 'none'
+        data['note'] = 'the browser wrote no network log'
+    data['launcher_log'] = csv_lines(logs / 'launcher.log', 100)
+    return data
+
+
+def collect_downloads(disk: Path, job: str, wanted: set, exclude: tuple = (LAUNCHER_NAME,)) -> list[dict]:
+    """Files the guest's browser saved to a user's Downloads folder, read off
+    the stopped guest's disk (never executed on the host), stored by SHA-256 in
+    RUN_DOWNLOADS_DIR, where the payload inventory lists them as
+    "sandbox-download" payloads. Bounded in count and size."""
+    import hashlib
+    import tempfile
+    found: list[dict] = []
+    if not RUN_DOWNLOADS_DIR.is_dir() or not wanted:
+        return found
+    env = dict(os.environ, LIBGUESTFS_BACKEND=os.environ.get('LIBGUESTFS_BACKEND', 'direct'))
+    # Names come from the guest: plain file names only.
+    names = [n for n in wanted if n and len(n) <= 200 and '/' not in n and '\\' not in n and n not in ('.', '..') and not any(ord(c) < 32 for c in n)]
+    with tempfile.TemporaryDirectory() as tmp:
+        users = subprocess.run(['virt-ls', '-a', str(disk), '/Users'], capture_output=True, text=True, timeout=600, env=env)
+        if users.returncode != 0:
+            log(f'downloads: listing /Users failed: {users.stderr.strip()[:300]}')
+            return found
+        for user in users.stdout.splitlines():
+            user = user.strip()
+            if not user or user in ('Public', 'Default', 'Default User', 'All Users', 'desktop.ini') or '/' in user:
+                continue
+            dest = Path(tmp) / f'u{len(list(Path(tmp).iterdir()))}'
+            dest.mkdir()
+            for name in names:
+                subprocess.run(['virt-copy-out', '-a', str(disk), f'/Users/{user}/Downloads/{name}', str(dest)],
+                               capture_output=True, text=True, timeout=600, env=env)
+        total = 0
+        for path in sorted(Path(tmp).rglob('*')):
+            if len(found) >= MAX_DOWNLOADS:
+                break
+            if path.is_symlink() or not path.is_file() or path.name in exclude or path.name not in wanted:
+                continue
+            size = path.stat().st_size
+            if size == 0 or size > MAX_DOWNLOAD_FILE or total + size > MAX_DOWNLOAD_TOTAL:
+                found.append({'name': path.name[:200], 'size': size, 'kept': False, 'reason': 'over the size limit'})
+                continue
+            data = path.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            dest = RUN_DOWNLOADS_DIR / sha
+            if not dest.exists():
+                part = RUN_DOWNLOADS_DIR / f'.{sha}.{os.getpid()}.part'
+                part.write_bytes(data)
+                part.chmod(0o444)
+                os.replace(part, dest)
+            total += size
+            found.append({'name': path.name[:200], 'size': size, 'sha256': sha, 'kept': True})
+    return found
+
+
+def main(argv=None) -> int:
+    """`winsbx.py url-launcher --marker REQUEST --out FILE`: writes the guest
+    launcher of a URL run's request marker (process-windows-web-requests.sh
+    calls this in place of resolving a sample)."""
+    import argparse
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest='cmd', required=True)
+    p = sub.add_parser('url-launcher')
+    p.add_argument('--marker', required=True)
+    p.add_argument('--out', required=True)
+    args = parser.parse_args(argv)
+    text = Path(args.marker).read_text()[:65536]
+    try:
+        target = parse_marker_target(text)
+        if target['kind'] != 'url':
+            raise RunOptionError('not a URL run')
+        options = normalize_options(parse_marker(text), int(os.environ.get('RUN_DURATION_WINDOWS_DEFAULT_SECONDS', '120')),
+                                    int(os.environ.get('RUN_DURATION_WINDOWS_MAX_SECONDS', '600')), url_run=True)
+        script = url_launcher(target['url'], options['browser'], target['mode'], options['duration_seconds'])
+    except RunOptionError as error:
+        print(f'refused: {error}', file=sys.stderr)
+        return 2
+    out = Path(args.out)
+    tmp = out.with_name(f'.{out.name}.new')
+    tmp.write_text(script)
+    tmp.chmod(0o400)
+    os.replace(tmp, out)
+    print(f'launcher for {target["sha256"][:16]} ({options["browser"]}, {target["mode"]})')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

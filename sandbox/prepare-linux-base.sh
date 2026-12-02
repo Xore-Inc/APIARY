@@ -183,4 +183,6 @@ bash "$script_dir/extract-linux-boot.sh" "$base"
 # #4047: root-owned 0444 on a read-only bind mount from here on.
 bash "$script_dir/seal-linux-base.sh" seal
 qemu-img info "$base"
+# #4224: what the new base contains, for the run dialog (best effort).
+python3 -I "$script_dir/image-inventory.py" --route linux-sandbox --image default --disk "$base" || echo "image inventory not written" >&2
 echo "Verified Linux base prepared: $base"

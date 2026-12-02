@@ -42,7 +42,8 @@ while true; do
       options_file=$(mktemp -p /run honeypot-sandbox-options.XXXXXX)
       # #4220: the run id (the live view's token names it) and the recording's
       # expiry ride along inside the options; run-linux-sample.sh checks both.
-      jq -c '.options + {run_id: (.run_id // ""), recording_expires_at: (.recording_expires_at // "")}' "$request" >"$options_file"
+      # #4223: the tools collection rides along the same way.
+      jq -c '.options + {run_id: (.run_id // ""), recording_expires_at: (.recording_expires_at // ""), tools: (.tools // [])}' "$request" >"$options_file"
     fi
     if output=$(/usr/local/sbin/honeypot-sandbox-submit "$hash" ${options_file:+"$options_file"} 2>&1); then
       rm -f "$request"

@@ -8316,6 +8316,107 @@
         ]
       }
     },
+    "/api/v1/payloads/upload": {
+      "post": {
+        "operationId": "post_api_v1_payloads_upload",
+        "parameters": [
+          {
+            "description": "The client's file name, shown only (sanitized).",
+            "in": "query",
+            "name": "filename",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Stored."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Empty or interrupted upload."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Not a verified administrator."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Larger than the upload limit."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Upload rate limit reached."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The upload directory is not configured."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Upload a new sample or email (.eml/.msg) as an analysis target (#4222). Administrators only; the body is the file, streamed to disk under its SHA-256. An email's attachments become their own payloads and its links URL targets.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
     "/api/v1/payloads/{hash}": {
       "get": {
         "operationId": "get_api_v1_payloads__hash_",
@@ -12483,6 +12584,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "A URL target (#4221), checked server-side and never fetched; instead of hash.",
+            "in": "query",
+            "name": "url",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13994,6 +14104,104 @@
           }
         ],
         "summary": "Open a share link (#4102): a signed-in viewer, or a code holder with the link's access code. Logs the attempt; wrong codes lock the link for code holders after five tries. Answers the redacted report.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/workbench/tools": {
+      "post": {
+        "operationId": "post_api_v1_workbench_tools",
+        "parameters": [
+          {
+            "description": "The name the file gets in the guest (sanitized).",
+            "in": "query",
+            "name": "filename",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Stored."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Empty upload or unusable name."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Not a verified administrator."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Larger than the tool limit."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Upload rate limit reached."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The tools directory is not configured."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Upload one file for a run's tools collection (#4223): placed into the guest before the sample starts, kept apart from samples. Administrators only; streamed to disk under its SHA-256.",
         "tags": [
           "reports"
         ]

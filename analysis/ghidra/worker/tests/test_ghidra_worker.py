@@ -1695,6 +1695,38 @@ def test_triage_yields_to_a_busy_queue(model):
     check(w.gpu_queue_busy() is False, "an idle queue is not busy")
 
 
+def test_statictools_only(statictools):
+    """#4225: a <key>.statictools request runs the sidecar tools without Ghidra
+    (no GHIDRA_API_BASE reachable) and writes <sha>_statictools.json."""
+    tmp = Path(tempfile.mkdtemp())
+    req, res, smp = tmp / "req", tmp / "res", tmp / "smp"
+    for d in (req, res, smp):
+        d.mkdir()
+    data = b"\x7fELF statictools only"
+    sha = hashlib.sha256(data).hexdigest()
+    (smp / sha).write_bytes(data)
+    (req / f"{sha}.statictools").write_text("")
+    (req / "NOTAHASH.statictools").write_text("")
+    (req / f"{'c' * 64}.statictools").write_text("")
+    env = {"GHIDRA_REQUEST_DIR": str(req), "GHIDRA_RESULTS_DIR": str(res), "GHIDRA_SAMPLES_DIR": str(smp),
+           "GHIDRA_API_BASE": "http://127.0.0.1:9", "STATICTOOLS_API_BASE": statictools,
+           "STATICTOOLS_LOCK_FILE": str(tmp / "st.lock"), "GHIDRA_SAMPLE_STORE_DIR": str(tmp / "store")}
+    r = subprocess.run([sys.executable, WORKER, "--statictools-only"], env={**os.environ, "GPU_QUEUE_ENABLED": "false", "GPU_QUEUE_TRANSPORT": "direct", **env},
+                       capture_output=True, text=True)
+    print("--- statictools only ---")
+    check(r.returncode == 0, f"statictools-only exit 0 ({r.stderr[-300:]})")
+    rf = res / f"{sha}_statictools.json"
+    check(rf.is_file(), "statictools result written without Ghidra")
+    if rf.is_file():
+        d = json.loads(rf.read_text())
+        check(d["exit_status"] == "ok" and d["format"] == "ELF", f"statictools result ok (got {d.get('exit_status')}, {d.get('format')})")
+        check(d["statictools"]["fuzzy_hashes"] is not None, "fuzzy hashes in the statictools result")
+    check(not (req / f"{sha}.statictools").exists() and not (req / f"{sha}.statictools.running").exists(), "request consumed")
+    check((req / "NOTAHASH.statictools.invalid").exists(), "malformed request set aside")
+    check((req / f"{'c' * 64}.statictools.missing-sample").exists(), "unresolvable sample set aside")
+    check(not (res / f"{sha}_ghidra.json").exists(), "no Ghidra result from a statictools request")
+
+
 def main():
     ghidra = serve(Stub)
     model = serve(ModelStub)
@@ -1714,6 +1746,7 @@ def main():
     test_triage_gpu_queue_defers_end_to_end(ghidra, model)
     test_slot_generation(model, slot)
     test_statictools(ghidra, statictools)
+    test_statictools_only(statictools)
     test_revdeck(ghidra, revdeck)
     test_revdeck_standalone(revdeck)
     test_revdeck_goes_through_the_queue()

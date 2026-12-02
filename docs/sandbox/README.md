@@ -425,6 +425,7 @@ per-mode guarantees, how to re-verify them and the runbook are in
 [network-modes.md](network-modes.md).
 
 Live view and screen recordings (APIARY#4220): [live-view.md](live-view.md).
+URL targets, the Browser-only check, uploads, the tools collection, share links at queue time, auto-delete across analyzers, statictools alone and the image inventory (APIARY#4221 to #4226, #4228): [run-targets.md](run-targets.md).
 
 ### Re-verify the isolation
 

@@ -25,6 +25,22 @@ use sha2::{Digest, Sha256};
 use std::sync::{Mutex, OnceLock};
 
 const INVENTORY_INDEX: &str = "dashboard-payload-inventory-v1";
+/// Source labels of payloads that were not captured (#4222, #4221).
+pub const UPLOADED: &str = "uploaded";
+pub const SANDBOX_DOWNLOAD: &str = "sandbox-download";
+
+/// "capture" for a payload any sensor captured, else the non-capture origin
+/// (an operator upload, a file a URL run's browser downloaded). A payload seen
+/// by a sensor too counts as a capture.
+fn origin_of(sources: &[String]) -> &'static str {
+    if sources.iter().any(|s| s != UPLOADED && s != SANDBOX_DOWNLOAD) {
+        "capture"
+    } else if sources.iter().any(|s| s == UPLOADED) {
+        UPLOADED
+    } else {
+        SANDBOX_DOWNLOAD
+    }
+}
 const BYTES_INDEX: &str = "dashboard-payload-bytes-v1";
 /// Matches payloadBytesRawCap/payloadBytesMaxBytes exactly (payload_bytes_es.go) —
 /// same store, same caps, so a document mirrored by this loop looks
@@ -76,12 +92,25 @@ struct CapturedFile {
     /// Dynamic flag is forced off, so no sandbox route is offered for it.
     #[serde(rename = "Truncated")]
     truncated: bool,
+    /// #4222: "capture", "uploaded" or "sandbox-download".
+    #[serde(rename = "Origin")]
+    origin: String,
 }
 
 /// dionaea/cowrie/script → a fixed label; otherwise the directory's own
 /// basename, falling back to "payloads" for a root/empty basename.
 /// Ported verbatim from scan.go's payloadSourceName.
 fn payload_source_name(dir: &str) -> String {
+    // #4222/#4221: not captures. Their own labels keep them out of every
+    // per-sensor capture count; `Origin` says the same for the inventory.
+    let upload = crate::upload_store::dir_from_env(crate::upload_store::UPLOAD_DIR_ENV, crate::upload_store::DEFAULT_UPLOAD_DIR);
+    if Path::new(dir) == upload {
+        return UPLOADED.to_string();
+    }
+    let downloads = crate::upload_store::dir_from_env(crate::upload_store::RUN_DOWNLOADS_DIR_ENV, crate::upload_store::DEFAULT_RUN_DOWNLOADS_DIR);
+    if Path::new(dir) == downloads {
+        return SANDBOX_DOWNLOAD.to_string();
+    }
     let lower = dir.to_lowercase();
     if lower.contains("dionaea") {
         return "dionaea".to_string();
@@ -461,6 +490,7 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
                     preview,
                     preview_truncated: size > PREVIEW_CAP as u64,
                     truncated,
+                    origin: String::new(),
                 },
             );
             paths.insert(hash, (path.clone(), size));
@@ -471,6 +501,7 @@ fn scan_dirs(dirs: &[String]) -> (Vec<CapturedFile>, HashMap<String, (PathBuf, u
     for (hash, mut file) in files {
         let mut sources: Vec<String> = source_sets.get(&hash).into_iter().flatten().cloned().collect();
         sources.sort();
+        file.origin = origin_of(&sources).to_string();
         file.sources = sources;
         out.push(file);
     }

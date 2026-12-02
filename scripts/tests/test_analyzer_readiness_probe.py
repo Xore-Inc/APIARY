@@ -223,3 +223,30 @@ class NetworkModeReadiness(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ImageInventoryTests(unittest.TestCase):
+    """#4224: an inventory is served only while it matches the image on disk."""
+
+    def test_only_current_inventories_are_listed(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            golden = Path(tmp) / "golden"
+            inv = Path(tmp) / "inv" / "windows-sandbox"
+            golden.mkdir()
+            inv.mkdir(parents=True)
+            (golden / "win11-sandbox.qcow2").write_bytes(b"x")
+            (golden / "win11-sandbox.qcow2.sha256").write_text("a" * 64 + "  win11-sandbox.qcow2\n")
+            good = {"route": "windows-sandbox", "image": "win11", "disk": "win11-sandbox.qcow2", "image_sha256": "a" * 64,
+                    "browsers": [{"id": "edge"}], "applications": [], "hotfixes": [], "locales": ["en-US"]}
+            (inv / "win11.json").write_text(json.dumps(good))
+            stale = dict(good, image="server2025", image_sha256="b" * 64)
+            (inv / "server2025.json").write_text(json.dumps(stale))
+            escape = dict(good, image="evil", disk="../../etc/passwd")
+            (inv / "evil.json").write_text(json.dumps(escape))
+            with mock.patch.object(probe, "INVENTORY_DIR", str(Path(tmp) / "inv")), \
+                    mock.patch.dict(probe.INVENTORY_DISK_DIRS, {"windows-sandbox": str(golden)}):
+                report = probe.image_inventory_report()
+        self.assertEqual(list(report["windows-sandbox"]), ["win11"])
+        self.assertEqual(report["windows-sandbox"]["win11"]["browsers"], [{"id": "edge"}])
