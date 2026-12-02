@@ -18,7 +18,8 @@
 set -euo pipefail
 
 SANDBOX_ROOT="${SANDBOX_ROOT:-/var/dockge/sandbox}"
-GOLDEN_IMAGE="${GOLDEN_IMAGE:-$SANDBOX_ROOT/golden-images/win11-analysis.qcow2}"
+# #4227: the default guest image (win11) of the Windows sandbox.
+GOLDEN_IMAGE="${GOLDEN_IMAGE:-$SANDBOX_ROOT/golden-images/win11-sandbox.qcow2}"
 RESULTS_DIR="${WINDOWS_SANDBOX_RESULTS_DIR:-/var/lib/honeypot-windows-sandbox/export}"
 OUT="$RESULTS_DIR/golden-image-status.json"
 
@@ -48,7 +49,7 @@ checksum_written=false
 [[ -f "$checksum_file" ]] && checksum_written=true
 
 checksum_verified=false
-verified_stamp="$GOLDEN_IMAGE.sha256.verified"
+verified_stamp="${WINDOWS_SANDBOX_STATE_DIR:-/var/lib/honeypot-windows-sandbox}/golden-verified/$(basename "$GOLDEN_IMAGE").sha256.verified"
 if [[ -f "$verified_stamp" ]]; then
     current="$(stat -c '%Y-%s' "$GOLDEN_IMAGE")"
     [[ "$(cat "$verified_stamp")" == "$current" ]] && checksum_verified=true
