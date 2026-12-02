@@ -343,7 +343,9 @@ EXTRA_KEYS = ('guest_image', 'network', 'run_options', 'process_tree', 'files_wr
               'netgw', 'screenshots', 'sample_process_found', 'recording',
               # #4221/#4223: the route (browser-check or windows-sandbox), the
               # target, what the browser saw, the files it saved, the tools.
-              'route', 'target', 'browser', 'downloads', 'tools')
+              'route', 'target', 'browser', 'downloads', 'tools',
+              # the workbench run the result belongs to (from the request marker)
+              'run_id')
 
 
 def merge_extra(result: dict, out_dir: Path) -> dict:

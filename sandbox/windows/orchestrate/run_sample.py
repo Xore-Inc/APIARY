@@ -1669,7 +1669,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
             'by_interface': egress.get('by_interface', {}),
         },
         'netgw': netgw_summary, 'screenshots': screenshots, 'recording': recording_facts,
-        'route': target.get('route') or 'windows-sandbox',
+        'route': target.get('route') or 'windows-sandbox', 'run_id': options.get('run_id', ''),
         'target': {'kind': 'url', 'url': target['url'], 'mode': target['mode']} if url_run else {'kind': 'file'},
         'browser': browser, 'downloads': downloads, 'tools': staged_tools,
         'processes_before': winsbx.csv_lines(out / 'processes_before.csv'),

@@ -129,6 +129,8 @@ const SANDBOX_FIELDS: &[(&str, result_envelope::Field)] = &[
     // #4221: which route produced it ("browser-check" for the Browser-only
     // check; absent on older results, which are all Windows sandbox runs).
     ("route", result_envelope::Field::Keep),
+    // The workbench run the result was made for, when the runner records it.
+    ("run_id", result_envelope::Field::Keep),
 ];
 
 /// One result read at a time in this process (#4196). The reconcile runs in
@@ -545,7 +547,17 @@ fn create_marker_with_body(root: Root, hash: &str, body: &str) -> Result<(), Str
     if pending >= workbench_domain::MAX_QUEUE_DEPTH {
         return Err("queue capacity reached".into());
     }
-    create_request_marker_with(root, hash, body)
+    if body.is_empty() {
+        return create_request_marker_with(root, hash, body);
+    }
+    // A marker carries this run's options. One already waiting for the same
+    // target would run with its own options and this run would wait on its
+    // result, so the second one is refused instead of silently merged.
+    match host().create_new_with(root, &format!("{hash}.request"), body.as_bytes()) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("a run of this target is already waiting on this route with its own options; queue this one once it has started".into()),
+        Err(error) => Err(format!("request spool unavailable: {error}")),
+    }
 }
 
 pub struct CreateRunRequest {
@@ -1015,6 +1027,10 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     // share the spool; the result says which route made it.
                     let browser_result = r["route"].as_str() == Some("browser-check");
                     if (child.analyzer_id == "browser-check") != browser_result {
+                        return false;
+                    }
+                    // A result that names its run belongs to that run only.
+                    if r["run_id"].as_str().is_some_and(|id| !id.is_empty() && id != run.id) {
                         return false;
                     }
                     r["sha256"].as_str() == Some(run.payload_sha256.as_str())
