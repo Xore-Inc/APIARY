@@ -247,6 +247,22 @@ is the only place that decides who has the card. Ghidra triage yields to a busy
 queue, and a job that lacks VRAM unloads the resident Ollama model first
 instead of being refused (`docs/analysis/gpu-queue/README.md`).
 
+Repeated transcripts (#4252): bots resend the same script, so most sessions
+repeat a transcript the worker has already analysed (25,683 analyses from 240
+distinct transcripts in three days). Each session analysis stores a
+`transcript_key`: the SHA-256 of its normalised commands (whitespace runs
+collapsed, empty commands dropped), the login result, the prompt version and
+the model digest. Before calling the model the worker looks for the newest
+original analysis (`cache_hit: false`) with that key inside
+`LLM_TRANSCRIPT_CACHE_TTL_HOURS` (default 168) and reuses its verdict: the
+document is still written per session, with `cache_hit: true`,
+`reused_from: <analysis_id>` and `done_reason: cache`, and post-processing
+runs again on the session's own transcript, so IOCs and flags are its own.
+A different address, URL or marker is a different key. A changed model or
+prompt version starts a new key, and copies are never reused, so a verdict
+is re-asked at least once per TTL. `LLM_TRANSCRIPT_CACHE_ENABLED=false`
+turns it off; a failed lookup only means the model is asked.
+
 Hard rules:
 
 - `OLLAMA_MAX_LOADED_MODELS=1` and `OLLAMA_NUM_PARALLEL=1` — serialize

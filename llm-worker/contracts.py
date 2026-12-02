@@ -412,6 +412,34 @@ Return JSON with exactly these keys:
 }}"""
 
 
+def normalized_commands(commands: Sequence[object]) -> list[str]:
+    """Commands with whitespace runs collapsed and empty entries dropped.
+
+    Bots resend the same script with incidental spacing differences ("start"
+    and "start " are one command to the shell); those must not cost a second
+    model call (#4252). Nothing else is rewritten: two transcripts that differ
+    in an address, a URL or a marker are different evidence."""
+    out = []
+    for command in commands:
+        text = " ".join(str(command or "").split())
+        if text:
+            out.append(text)
+    return out
+
+
+def transcript_key(commands: Sequence[object], auth_success: bool, prompt_version: str, model_digest: str) -> str:
+    """Cache key for a session verdict (#4252): the normalised transcript plus
+    everything else that shapes the answer -- the prompt contract, the exact
+    model weights and whether the login succeeded. Session duration is left
+    out on purpose: it only varies with network timing."""
+    material = json.dumps(
+        {"prompt": prompt_version, "model": model_digest, "auth": bool(auth_success),
+         "commands": normalized_commands(commands)},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    )
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
 def session_contract_fingerprints() -> dict[str, str]:
     """Hashes of the exact production prompt/schema qualified by #158."""
     fixture = SanitizedText("__EVIDENCE__", False, "0" * 64)

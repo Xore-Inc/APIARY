@@ -149,9 +149,9 @@ largest context reached, and GPU-only vs offloaded (Ollama `size_vram`/`size`).
 # on the homeserver, from a checkout of this repository
 docker compose -p llm-bench -f analysis/llm-bench/compose.yml up -d
 cd analysis/llm-bench
-# build (reads ES with a user that may read llm-worker-state, llm-analysis, cape-analysis-v1)
+# build (read-only ES user apiary-llm-bench, ops/elasticsearch/security.json)
 sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9243 GPU_QUEUE_ES_NETWORK=apiary-es-clients \
-  GPU_QUEUE_ES_CURL_CONFIG=/etc/apiary/es-clients/<reader>.curlrc \
+  GPU_QUEUE_ES_CURL_CONFIG=/etc/apiary/es-clients/apiary-llm-bench.curlrc \
   python -m llmbench build event --out /var/lib/llm-bench/suites/event-v1.json
 # run (lease on by default; the GPU-queue curl config is root-only)
 sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9243 GPU_QUEUE_ES_NETWORK=apiary-es-clients \
