@@ -25,7 +25,7 @@ def marker(**over):
 class UrlTests(unittest.TestCase):
     def test_public_urls_pass_and_private_or_odd_ones_are_refused(self):
         self.assertEqual(winsbx.check_url(URL), URL)
-        for bad in ('http://127.0.0.1/', 'http://10.1.2.3/', 'http://[::1]/', 'http://192.168.42.250:9243/', 'ftp://x.example/',
+        for bad in ('http://127.0.0.1/', 'http://10.1.2.3/', 'http://[::1]/', 'http://192.168.7.20:9243/', 'ftp://x.example/',
                     'https://u:p@x.example/', "https://x.example/'", 'https://x.example/ a', 'http://nas.local/', 'http://printer/',
                     'https://x.example:22/', 'http://169.254.169.254/'):
             with self.assertRaises(winsbx.RunOptionError, msg=bad):
