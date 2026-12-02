@@ -1,5 +1,5 @@
 [Unit]
-Description=Report win11-analysis.qcow2 golden image age/checksum staleness (#86)
+Description=Report win11-sandbox.qcow2 golden image age/checksum staleness (#86)
 Documentation=file:/usr/local/libexec/honeypot-sandbox/windows/IMPLEMENTATION_PLAN.md
 
 [Service]

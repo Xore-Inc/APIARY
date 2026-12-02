@@ -1,5 +1,5 @@
 [Unit]
-Description=Periodically report win11-analysis.qcow2 golden image staleness (#86)
+Description=Periodically report win11-sandbox.qcow2 golden image staleness (#86)
 
 [Timer]
 OnBootSec=5min
