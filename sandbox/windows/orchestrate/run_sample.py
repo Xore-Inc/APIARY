@@ -1396,9 +1396,8 @@ def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filenam
             tools_dir = Path(tmp) / 'Tools'
             tools_dir.mkdir()
             staged_tools = winsbx.stage_tools(tools, tools_dir)
-            subprocess.run([GUESTFISH_PATH, '-a', str(VM_DISK), '-i', 'mkdir-p', '/Analysis/Tools'],
-                           check=True, capture_output=True, text=True, timeout=120)
-            subprocess.run([VIRT_COPY_IN_PATH, '-a', str(VM_DISK)] + [str(tools_dir / t['name']) for t in staged_tools] + ['/Analysis/Tools'],
+            # virt-copy-in of the directory creates C:\Analysis\Tools with its files.
+            subprocess.run([VIRT_COPY_IN_PATH, '-a', str(VM_DISK), str(tools_dir), '/Analysis'],
                            check=True, capture_output=True, text=True, timeout=300)
     log.info(f'Staged job.json + {sample_filename} into {VM_DISK} (offline); tools: {len(staged_tools)}')
     return staged_tools
