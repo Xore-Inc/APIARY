@@ -261,6 +261,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("command_line", true, ""),
                 cap("browser", false, NO_BROWSER_LINUX),
                 cap("url_target", false, NO_BROWSER_LINUX),
+                cap("tools_upload", true, ""),
                 cap("auto_confirm_uac", false, "Linux guests have no UAC prompt."),
                 cap("elevate", true, ""),
                 cap("software_set", false, "The Linux base image has one software set."),
@@ -304,6 +305,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("command_line", true, ""),
                 cap("browser", false, NO_BROWSER_CAPE),
                 cap("url_target", false, NO_BROWSER_CAPE),
+                cap("tools_upload", false, "CAPE has no way to place extra files into its guest before the run."),
                 cap("auto_confirm_uac", false, "CAPE's human module does not answer UAC prompts."),
                 cap("elevate", false, "CAPE runs the sample under the analyst account; there is no per-run elevation option."),
                 cap("software_set", false, "The CAPE golden image has one software set."),
@@ -349,6 +351,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("command_line", true, ""),
                 cap("browser", true, ""),
                 cap("url_target", true, ""),
+                cap("tools_upload", true, ""),
                 cap("auto_confirm_uac", true, ""),
                 cap("elevate", true, ""),
                 cap("software_set", false, "One software set per guest image; pick the guest OS instead."),
@@ -394,6 +397,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("command_line", false, URL_ONLY),
                 cap("browser", true, ""),
                 cap("url_target", true, ""),
+                cap("tools_upload", false, URL_ONLY),
                 cap("auto_confirm_uac", false, URL_ONLY),
                 cap("elevate", false, URL_ONLY),
                 cap("software_set", false, URL_ONLY),
@@ -428,7 +432,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 "auto_confirm_uac", "elevate", "software_set", "locale", "interactivity", "live_video",
             ]
             .into_iter()
-            .chain(["url_target"])
+            .chain(["url_target", "tools_upload"])
             .map(|option| cap(option, false, "This route is not wired to run options yet (phase 1 covers the Linux sandbox and CAPE)."))
             .collect(),
             start_locations: vec![choice("default", "Route default", false, "Not wired yet.")],
@@ -997,6 +1001,18 @@ pub fn normalize_privacy(raw: RunPrivacy) -> Result<RunPrivacy, String> {
     Ok(RunPrivacy { visibility, auto_delete_days: raw.auto_delete_days, share_links: raw.share_links })
 }
 
+/// A preset's privacy (#4228): it keeps the visibility, never links (links are
+/// made per run, each with its own code), so "link" is accepted without any.
+pub fn normalize_preset_privacy(raw: RunPrivacy) -> Result<RunPrivacy, String> {
+    if raw.visibility.trim() == "link" {
+        if raw.auto_delete_days > MAX_AUTO_DELETE_DAYS {
+            return Err(format!("auto_delete_days must be between 0 and {MAX_AUTO_DELETE_DAYS} (0 keeps the run)"));
+        }
+        return Ok(RunPrivacy { visibility: "link".into(), auto_delete_days: raw.auto_delete_days, share_links: Vec::new() });
+    }
+    normalize_privacy(RunPrivacy { share_links: Vec::new(), ..raw })
+}
+
 /// The body written into the request marker. The host reads `options` and
 /// nothing else; `version` lets the runners refuse a shape they do not know.
 pub fn marker_body(route: &str, hash: &str, options: &RunOptions, run: &MarkerRun) -> String {
@@ -1149,6 +1165,8 @@ mod tests {
         assert!(normalize_privacy(link(vec![one.clone(); MAX_QUEUE_SHARE_LINKS + 1])).is_err(), "too many");
         let public = RunPrivacy { visibility: "public".into(), ..Default::default() };
         assert!(normalize_privacy(public).unwrap_err().contains("without a code"));
+        let preset = normalize_preset_privacy(RunPrivacy { visibility: "link".into(), ..Default::default() }).unwrap();
+        assert_eq!((preset.visibility.as_str(), preset.share_links.len()), ("link", 0));
         let team_with_links = RunPrivacy { visibility: "team".into(), auto_delete_days: 0, share_links: vec![one] };
         assert!(normalize_privacy(team_with_links).is_err(), "links only with visibility link");
         let ok = normalize_privacy(RunPrivacy { visibility: "team".into(), auto_delete_days: 7, ..Default::default() }).unwrap();
@@ -1263,7 +1281,7 @@ mod tests {
         let supported: Vec<&str> = spec.capabilities.iter().filter(|c| c.supported).map(|c| c.option).collect();
         assert_eq!(
             supported,
-            ["duration", "start_location", "change_extension", "hide_source", "command_line", "browser", "url_target", "auto_confirm_uac", "elevate", "interactivity", "live_video"]
+            ["duration", "start_location", "change_extension", "hide_source", "command_line", "browser", "url_target", "tools_upload", "auto_confirm_uac", "elevate", "interactivity", "live_video"]
         );
         for refused in ["software_set", "locale"] {
             let c = capability(&spec, refused).unwrap();

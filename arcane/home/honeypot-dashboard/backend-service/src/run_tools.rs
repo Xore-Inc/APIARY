@@ -15,9 +15,11 @@ use serde::{Deserialize, Serialize};
 pub const MAX_TOOLS: usize = 10;
 pub const MAX_TOTAL_BYTES: u64 = 64 << 20;
 
-/// The routes that place a tools collection into their guest.
+/// The routes that place a tools collection into their guest: the ones whose
+/// capability list says `tools_upload` (run_options.rs).
 pub fn route_takes_tools(route: &str) -> bool {
-    matches!(route, crate::run_options::WINDOWS_ROUTE | crate::run_options::LINUX_ROUTE)
+    crate::run_options::route_spec(route)
+        .is_some_and(|spec| spec.capabilities.iter().any(|c| c.option == "tools_upload" && c.supported))
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
