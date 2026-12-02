@@ -759,9 +759,12 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # #3321's comments last named a number; 53 as of #3597, which added
         # one `scoped: true` row per remaining compose build context (none of
         # them long-lived dashboard services, so the smoked set below is
-        # unchanged); 52 since #3749 removed dashboard-next. If this fails,
-        # the matrix moved: check the new row before bumping it.
-        self.assertEqual(len(rows), 52, "the build matrix changed size")
+        # unchanged); 52 since #3749 removed dashboard-next; 53 since #4284
+        # added the `scoped: true` socat row (our own image, not long-lived
+        # either -- every relay process it spawns is one-shot per
+        # connection). If this fails, the matrix moved: check the new row
+        # before bumping it.
+        self.assertEqual(len(rows), 53, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         self.assertEqual(smoked, {"backend-service"})
 
