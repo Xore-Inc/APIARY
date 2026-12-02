@@ -334,6 +334,8 @@ install -m 0755 -o root -g root "$here/worker/gpu_queue.py" "$target/worker/gpu_
 install -m 0755 -o root -g root "$here/worker/gpu-queue-drain.py" "$target/worker/gpu-queue-drain.py"
 # #4173: Rev·Deck transcript and automatic next steps; ghidra-worker.py imports it as a sibling.
 install -m 0644 -o root -g root "$here/worker/revdeck_followup.py" "$target/worker/revdeck_followup.py"
+# #4245 phase 3: local-LLM YARA rule generation; gpu-queue-drain.py imports it as a sibling.
+install -m 0644 -o root -g root "$here/worker/llm_rules.py" "$target/worker/llm_rules.py"
 # ghidra-worker.py's generate_report() imports this as a local sibling
 # (report_dir = .../worker/../report), never a pip dependency -- found
 # missing entirely on a live host (#498): every analysis completed with

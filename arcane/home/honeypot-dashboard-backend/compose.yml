@@ -154,7 +154,8 @@ services:
       # is deliberately shorter than the shared OLLAMA_KEEP_ALIVE=30m server
       # default: this endpoint is operator-invoked and occasional, and it
       # shares a 20 GiB card with the ghidra/revdeck/session slots.
-      - LLM_MODEL=${LLM_MODEL:-qwen3:14b}
+      - LLM_MODEL=${LLM_MODEL:-apiary/orcacyber-nano:mix-13g}
+      - VAULT_RAG_ESTIMATED_VRAM_MIB=${VAULT_RAG_ESTIMATED_VRAM_MIB:-15200}
       - LLM_KEEP_ALIVE=${LLM_KEEP_ALIVE:-5m}
       # #1677: addresses belonging to this fleet, excluded from the
       # dashboard's attacker aggregations. Suricata records `source.ip` as

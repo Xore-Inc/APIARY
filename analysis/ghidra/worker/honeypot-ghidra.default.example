@@ -113,9 +113,20 @@ REVDECK_WORKFLOW=program_triage
 # queued `revdeck` job that gpu-queue-drain.py runs one at a time (#4078): the
 # worker only enqueues it, and Ghidra triage joins the queue behind it instead
 # of calling the model while Rev·Deck holds the card. This is the VRAM the queue
-# reserves for one (the same qwen3:14b as triage, at Rev·Deck's own context);
+# reserves for one (since #4245 phase 3 OrcaSAQ-2 at a 64k context, see below);
 # when the card has less free, the drainer unloads the resident model first.
-#GHIDRA_REVDECK_ESTIMATED_VRAM_MIB=14500
+# #4245 phase 3: measured VRAM per model (Ollama 0.40.16, q8_0 KV), so the
+# queue serializes the three models: triage qwen3:14b @32k, Rev·Deck
+# OrcaSAQ-2 @64k, rule generation OrcaCyber-Nano @16k.
+#GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB=12800
+#GHIDRA_REVDECK_ESTIMATED_VRAM_MIB=18600
+# The Rev·Deck model as the worker records it on queue jobs (Rev·Deck itself
+# reads MODEL_NAME from the ghidra stack's REVDECK_MODEL).
+#REVDECK_MODEL=apiary/orcasaq-2-27b:64k
+# Local-LLM YARA rule generation (gpu-queue-drain.py --enqueue-rules SHA).
+#GPU_QUEUE_RULES_MODEL=apiary/orcacyber-nano:mix-13g
+#GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=14800
+#GPU_QUEUE_RULES_NUM_CTX=16384
 # Seconds the drainer waits for the card to show the freed VRAM after that unload.
 #GPU_QUEUE_UNLOAD_WAIT=90
 
