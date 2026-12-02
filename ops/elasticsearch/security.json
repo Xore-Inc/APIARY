@@ -435,6 +435,33 @@
           ]
         }
       ]
+    },
+    "apiary_doc_count_watch": {
+      "cluster": [
+        "read_ilm"
+      ],
+      "indices": [
+        {
+          "names": [
+            "honeypot-v2-*",
+            ".ds-honeypot-v2-*",
+            "suricata-v2-*",
+            "zeek-v1-*",
+            "zeek-proxy-v1-*",
+            "portbridge-v2-*",
+            "traefik-v1-*",
+            "dionaea-incidents-v1-*",
+            "huginn-v1-*",
+            "extracted-files-v1-*",
+            "arkime_sessions3-*",
+            "dead-letter-honeypot"
+          ],
+          "privileges": [
+            "monitor",
+            "view_index_metadata"
+          ]
+        }
+      ]
     }
   },
   "users": {
@@ -594,6 +621,13 @@
         "apiary_llm_bench"
       ],
       "consumer": "LLM benchmark suite builders (analysis/llm-bench, host, read-only); its GPU lease uses apiary-gpu-queue",
+      "host_curlrc": true
+    },
+    "apiary-doc-count-watch": {
+      "roles": [
+        "apiary_doc_count_watch"
+      ],
+      "consumer": "doc-count watch (es-doc-count-watch.yml via the deploy runner's root helper, #4321); counts and ILM state only, no document read",
       "host_curlrc": true
     }
   }

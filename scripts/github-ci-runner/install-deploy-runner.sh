@@ -138,6 +138,16 @@ install_root_helpers() {
     "$(dirname "$(readlink -f "$0")")/dashboard-source-health.sh" \
     /opt/github-ci-runner-helpers/dashboard-source-health.sh
   echo "installed /opt/github-ci-runner-helpers/dashboard-source-health.sh"
+  # #4321: the doc-count watch's collect step and the script it runs. The
+  # script is copied too, so the grant runs root-owned code, never the
+  # runner's checkout. The helper creates its state directory itself.
+  install -m 0755 -o root -g root \
+    "$(dirname "$(readlink -f "$0")")/es-doc-count-watch.sh" \
+    /opt/github-ci-runner-helpers/es-doc-count-watch.sh
+  install -m 0644 -o root -g root \
+    "$(dirname "$(readlink -f "$0")")/../es-doc-count-watch.py" \
+    /opt/github-ci-runner-helpers/es-doc-count-watch.py
+  echo "installed /opt/github-ci-runner-helpers/es-doc-count-watch.{sh,py}"
 
   local sudoers_file=/etc/sudoers.d/isolation-audit-github-deploy-runner
   local sudoers_tmp
@@ -153,6 +163,9 @@ $RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/aa-status
 # #3312: Diagnostics' source-health read. Takes no arguments; the helper
 # reads the dashboard service token as root and returns only the JSON.
 $RUNNER_USER ALL=(root) NOPASSWD: /opt/github-ci-runner-helpers/dashboard-source-health.sh
+# #4321: the doc-count watch's collect step. Takes no arguments; the helper
+# reads the watch's ES credential as root and returns only the JSON report.
+$RUNNER_USER ALL=(root) NOPASSWD: /opt/github-ci-runner-helpers/es-doc-count-watch.sh
 EOF
   if visudo -cf "$sudoers_tmp" >/dev/null 2>&1; then
     install -m 0440 -o root -g root "$sudoers_tmp" "$sudoers_file"

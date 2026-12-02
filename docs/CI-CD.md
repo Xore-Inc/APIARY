@@ -2214,6 +2214,46 @@ mutating anything; a finding that calls for real action still goes through
 `deploy.yml` and its environment approval, never a follow-up edit to the
 diagnostics workflow itself.
 
+## Doc-count watch (#4321)
+
+`es-doc-count-watch.yml` runs hourly on the deploy runner (`honeypot-home`). It
+keeps the document count of every raw telemetry index (`honeypot-v2`,
+`suricata-v2`, `zeek-v1`, `zeek-proxy-v1`, `portbridge-v2`, `traefik-v1`,
+`dionaea-incidents-v1`, `huginn-v1`, `extracted-files-v1`, `arkime_sessions3`,
+`dead-letter-honeypot`). It opens, or appends to, one `doc-count-alarm` issue
+when:
+
+- an index has fewer documents than at the last run. These indices are
+  append-only: backfills update in place, so only a delete lowers a count.
+  A planned purge or dedupe alarms too, on purpose. Link the LOG line and its
+  snapshot in the issue, then close it.
+- an index is gone before its ILM delete phase was due (lifecycle date plus the
+  policy's delete `min_age`), or is gone without any ILM delete phase.
+
+An index that ILM removes on schedule is counted as retention, not as a
+finding. The issue that led here was exactly that case: `suricata-7d` deletes at
+4 days under `HONEYPOT_RETENTION_DAYS=21` (docs/SENSORS.md). The issue is never
+closed automatically, because a loss does not recover by itself. Derived indices
+that are rebuilt every cycle (`flow-links-v1`, `cred-reuse-v1`, `campaigns-v1`,
+...) are not watched.
+
+How it runs: the root helper `/opt/github-ci-runner-helpers/es-doc-count-watch.sh`
+(installed with its script by `install-deploy-runner.sh --helpers-only`, and
+granted by NOPASSWD) runs `scripts/es-doc-count-watch.py collect` in a throwaway
+container on `apiary-es-clients`. It runs as the ES user `apiary-doc-count-watch`
+(`monitor` + `view_index_metadata` on those families, `read_ilm`; it cannot read
+a document), keeps the last counts in `/var/lib/apiary-doc-count-watch/state.json`
+and prints only the JSON report. The job then runs `report` with the GitHub token.
+A run that cannot read Elasticsearch is red and leaves the state alone. If the
+summary says the helper is not granted, re-run the installer with `--helpers-only`.
+After a change to `es-doc-count-watch.py`, re-run it too: the helper runs the
+installed copy, not the checkout.
+
+What to do on an alarm: look in LOG.md for a planned job at that time, in
+`.tasks` for a delete-by-query, in `ilm-history-*` for a delete step, and in
+`_cat/snapshots/honeypot-fs` for the last copy. Restore into a temporary index,
+verify it, and reindex without overwriting newer documents (take a snapshot first).
+
 ## Delivery paths at a glance
 
 ```text
