@@ -99,6 +99,7 @@ class Recorder:
         self.frames = 0
         self.failed_shots = 0
         self.error = ""
+        self.last_shot_error = ""
         self.stopped_by = ""
         self.started = 0.0
         self.ended = 0.0
@@ -109,8 +110,13 @@ class Recorder:
         # does not see.
         WORK_ROOT.mkdir(mode=0o711, parents=True, exist_ok=True)
         self._work = Path(tempfile.mkdtemp(prefix="rec-", dir=WORK_ROOT))
+        # Owner root, group 65534, 0770: virsh (root) writes each frame here and
+        # the ffmpeg container (uid/gid 65534) writes the video. Owned by 65534
+        # alone, root without CAP_DAC_OVERRIDE (the CAPE worker's transient
+        # unit) could not create the frame file.
         if os.geteuid() == 0:
-            os.chown(self._work, 65534, 65534)
+            os.chown(self._work, 0, 65534)
+            os.chmod(self._work, 0o770)
         self._shot = self._work / "frame"
 
     # -- lifecycle --
@@ -141,6 +147,7 @@ class Recorder:
                 self.failed_shots += 1
                 if self.failed_shots >= 10 and self.frames == 0:
                     self.stopped_by = "no-display"
+                    self.error = self.error or f"virsh screenshot failed: {self.last_shot_error}"
                     break
                 if not self._domain_running():
                     self.stopped_by = "domain-stopped"
@@ -166,9 +173,14 @@ class Recorder:
 
     def _screenshot(self) -> bytes | None:
         try:
+            # virsh creates the file exclusively: a failed attempt can leave an
+            # empty one behind (CAPE's guest is caught mid-start), and every
+            # later screenshot then failed with "cannot create file".
+            self._shot.unlink(missing_ok=True)
             done = subprocess.run([VIRSH, "-c", LIBVIRT_URI, "screenshot", self.domain, "--file", str(self._shot)],
                                   capture_output=True, timeout=20)
             if done.returncode != 0 or not self._shot.exists():
+                self.last_shot_error = (done.stderr or b"").decode(errors="replace").strip()[-200:]
                 return None
             data = self._shot.read_bytes()
             self._shot.unlink(missing_ok=True)
