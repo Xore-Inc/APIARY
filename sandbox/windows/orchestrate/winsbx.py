@@ -974,7 +974,9 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
     check_url(url)
     if browser not in BROWSERS or mode not in ('open', 'download'):
         raise RunOptionError('bad browser or mode')
-    close_after = max(15, int(duration) - 20)
+    # Leave the guest time to close the browser and write its lists before the
+    # orchestrator's observation window (duration) ends and it shuts down.
+    close_after = max(15, int(duration) - 35)
     paths = ', '.join(f'"{p}"' for p in BROWSER_PATHS[browser])
     chromium = browser in ('edge', 'chrome')
     process = {'edge': 'msedge', 'chrome': 'chrome', 'firefox': 'firefox'}[browser]
@@ -1033,13 +1035,14 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         ]
     lines += [
         "}",
+        "Get-ChildItem -LiteralPath $downloads -File -Force -ErrorAction SilentlyContinue | Where-Object { -not $before.ContainsKey($_.Name) -and $_.Name -ne 'open-link.ps1' } | ForEach-Object { $_.Name } | Set-Content -LiteralPath \"$logs\\downloads.txt\" -Encoding UTF8",
         "Note 'closing the browser'",
         # Close the windows (the browser then exits cleanly and finishes its
         # network log), then wait for it before anything is forced.
         f"Get-Process -Name {process} -ErrorAction SilentlyContinue | Where-Object {{ $_.MainWindowHandle -ne 0 }} | ForEach-Object {{ [void]$_.CloseMainWindow() }}",
-        "for ($i = 0; $i -lt 20; $i++) { if (-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Seconds 1 }",
+        "for ($i = 0; $i -lt 12; $i++) { if (-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Seconds 1 }",
         f"& taskkill.exe /im {process}.exe /t | Out-Null",
-        "Start-Sleep -Seconds 5",
+        "Start-Sleep -Seconds 3",
         "Note \"browser exited: $(-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue))\"",
         f"Get-Process -Name {process} -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue",
         # The host keeps only files that appeared during this run.

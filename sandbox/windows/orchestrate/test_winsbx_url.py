@@ -55,7 +55,7 @@ class UrlTests(unittest.TestCase):
         self.assertIn(f"$url = '{URL}'", script)
         self.assertIn('--log-net-log=', script)
         self.assertIn('taskkill.exe /im msedge.exe', script)
-        self.assertIn('AddSeconds(70)', script)
+        self.assertIn('AddSeconds(55)', script)
         self.assertIn('downloads.txt', script)
         self.assertIn('MOZ_LOG', winsbx.url_launcher(URL, 'firefox', 'open', 60))
         with self.assertRaises(winsbx.RunOptionError):
