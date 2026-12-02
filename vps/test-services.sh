@@ -79,6 +79,31 @@ banner_check() {
   fi
 }
 
+# decoy_es_check LABEL PORT   (#4012)
+# Public 9200 is the multipot Elasticsearch DECOY (7.17.9, cluster
+# nexusai-logging-prod), never the real cluster, so a listener alone proves
+# nothing: it has to answer HTTP with the decoy's persona. A different banner
+# means something else took the port; it is reported, not accepted.
+decoy_es_check() {
+  local label="$1" port="$2"
+  local body
+  body=$(curl -s --max-time 5 "http://$HOST:$port/" 2>/dev/null || true)
+  if echo "$body" | grep -Eq '"cluster_name" *: *"nexusai-logging-prod"' && echo "$body" | grep -Eq '"number" *: *"7\.17\.9"'; then
+    pass "$label — TCP:$port answers HTTP with the multipot decoy banner (7.17.9, nexusai-logging-prod)"
+  elif [ -n "$body" ]; then
+    fail "$label — TCP:$port answers HTTP but not with the decoy banner (got: $(echo "$body" | head -c 80))"
+  elif tcp_open "$HOST" "$port" 3; then
+    case "$HOST" in
+      127.*|localhost|::1)
+        # portbridge drops loopback sources, so a local run gets an empty reply.
+        skip "$label — TCP:$port open, no HTTP answer from a loopback source (run with the public address from another host)" ;;
+      *) fail "$label — TCP:$port open but sent no HTTP answer" ;;
+    esac
+  else
+    fail "$label — TCP:$port unreachable"
+  fi
+}
+
 # udp_check LABEL PORT
 udp_check() {
   local label="$1" port="$2"
@@ -134,7 +159,7 @@ tcp_check    "MySQL honeypot"     3306
 tcp_check    "PostgreSQL honeypot" 5432
 tcp_check    "MongoDB honeypot"   27017
 tcp_check    "Redis honeypot"     6379
-tcp_check    "Elasticsearch"      9200
+decoy_es_check "Elasticsearch decoy (multipot)" 9200
 tcp_check    "Docker API honeypot" 2375
 curl_check   "HTTP honeypot"      "http://$HOST:8081/"
 tcp_check    "VNC honeypot"       5900
