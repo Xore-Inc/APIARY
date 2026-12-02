@@ -16,6 +16,29 @@ pub const LINUX_ROUTE: &str = "linux-sandbox";
 pub const CAPE_ROUTE: &str = "cape";
 pub const WINDOWS_ROUTE: &str = "windows-sandbox";
 pub const GHOSTS_ROUTE: &str = "windows-ghosts";
+/// #4221: the Browser-only check. A disposable browser in a Windows sandbox
+/// guest opens one URL; no sample runs. It shares the Windows sandbox host
+/// (its spool, images, network modes and kill switch).
+pub const BROWSER_ROUTE: &str = "browser-check";
+
+/// Browsers a URL run can ask for, in the order the dialog lists them. Which
+/// ones a guest image really has comes from its inventory (#4224).
+pub const BROWSERS: &[(&str, &str)] = &[
+    ("edge", "Microsoft Edge"),
+    ("chrome", "Google Chrome"),
+    ("firefox", "Mozilla Firefox"),
+    ("ie", "Internet Explorer"),
+];
+
+/// The route whose host readiness (network modes, guest images, inventory)
+/// a route uses. The Browser-only check runs on the Windows sandbox host.
+pub fn host_route(route: &str) -> &str {
+    if route == BROWSER_ROUTE {
+        WINDOWS_ROUTE
+    } else {
+        route
+    }
+}
 
 pub const MAX_COMMAND_LINE: usize = 512;
 pub const MAX_AUTO_DELETE_DAYS: u32 = 365;
@@ -27,6 +50,8 @@ const CAPE_HARD_MAX_SECONDS: u32 = 600;
 /// The Windows runner's detonation window, bounded below the child's
 /// 1800 s workbench timeout with room for boot, collection and export.
 const WINDOWS_HARD_MAX_SECONDS: u32 = 900;
+/// The Browser-only check is short by design.
+const BROWSER_HARD_MAX_SECONDS: u32 = 300;
 const MIN_SECONDS: u32 = 30;
 
 /// Per-analyzer options. Blank strings and zero mean "the route default"; the
@@ -70,6 +95,17 @@ pub const RECORDING_DEFAULT_DAYS: i64 = 30;
 pub struct RunPrivacy {
     pub visibility: String,
     pub auto_delete_days: u32,
+    /// #4228: share links to create when the run is queued (visibility link).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub share_links: Vec<QueueShareLink>,
+}
+
+/// One share link requested at queue time (#4228).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct QueueShareLink {
+    pub label: String,
+    pub expires_in_days: u32,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -104,6 +140,17 @@ pub struct RouteSpec {
     /// #4227: the guest OS images, default first. A route with one image
     /// lists a single `default` choice.
     pub guest_images: Vec<Choice>,
+    /// #4221: what the route can analyze: "file", "url" or both.
+    pub targets: Vec<&'static str>,
+    /// #4221: the browsers a URL run may ask for. Statically every browser
+    /// the route knows how to start; the live spec keeps a browser supported
+    /// only while at least one image's inventory lists it, and
+    /// `image_browsers` says which image has which.
+    pub browsers: Vec<Choice>,
+    /// #4224: software sets; one per image today.
+    pub software_sets: Vec<Choice>,
+    /// #4224: each image's inventory from the host probe (live spec only).
+    pub inventory: std::collections::BTreeMap<String, crate::analyzer_readiness::ImageInventory>,
 }
 
 /// #4220: the interactivity choice that hands mouse and keyboard to the analyst.
@@ -136,7 +183,7 @@ fn single_image() -> Vec<Choice> {
 /// True when the route has more than its single default image, so each
 /// image's readiness comes from the host probe.
 fn has_guest_images(route: &str) -> bool {
-    route == WINDOWS_ROUTE
+    route == WINDOWS_ROUTE || route == BROWSER_ROUTE
 }
 
 /// Exit countries the tor mode accepts. The host (netgw.py TOR_COUNTRIES) keeps
@@ -165,6 +212,7 @@ pub fn duration_bounds(route: &str) -> (u32, u32) {
     let (default_key, max_key, default_value, max_value, hard) = match route {
         LINUX_ROUTE => ("RUN_DURATION_LINUX_DEFAULT_SECONDS", "RUN_DURATION_LINUX_MAX_SECONDS", 120, 200, LINUX_HARD_MAX_SECONDS),
         WINDOWS_ROUTE => ("RUN_DURATION_WINDOWS_DEFAULT_SECONDS", "RUN_DURATION_WINDOWS_MAX_SECONDS", 120, 600, WINDOWS_HARD_MAX_SECONDS),
+        BROWSER_ROUTE => ("RUN_DURATION_BROWSER_DEFAULT_SECONDS", "RUN_DURATION_BROWSER_MAX_SECONDS", 60, 180, BROWSER_HARD_MAX_SECONDS),
         _ => ("RUN_DURATION_CAPE_DEFAULT_SECONDS", "RUN_DURATION_CAPE_MAX_SECONDS", 120, 300, CAPE_HARD_MAX_SECONDS),
     };
     let read = |key: &str, fallback: u32| {
@@ -183,6 +231,18 @@ fn choice(id: &'static str, label: &'static str, supported: bool, reason: &str) 
     Choice { id, label, supported, reason: reason.to_string() }
 }
 
+fn browser_choices(supported: bool, why: &str) -> Vec<Choice> {
+    BROWSERS.iter().map(|(id, label)| choice(id, label, supported, if supported { "" } else { why })).collect()
+}
+
+fn default_set() -> Vec<Choice> {
+    vec![choice("default", "Image default", true, "")]
+}
+
+const NO_BROWSER_LINUX: &str = "The Linux guest image has no browser installed, so it cannot open a URL.";
+const NO_BROWSER_CAPE: &str = "CAPE's URL tasks are not wired to the run dialog; URL runs use the Windows sandbox or the Browser-only check.";
+const URL_ONLY: &str = "The Browser-only check opens a link only; use Deep analysis for this option.";
+
 /// The spec for a route, or `None` when the route takes no run options (the
 /// deterministic, Ghidra and Rev·Deck analyzers never detonate).
 pub fn route_spec(route: &str) -> Option<RouteSpec> {
@@ -199,11 +259,12 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("change_extension", true, ""),
                 cap("hide_source", true, ""),
                 cap("command_line", true, ""),
-                cap("browser", false, "Browser runs for URLs arrive with URL mode (phase 6)."),
+                cap("browser", false, NO_BROWSER_LINUX),
+                cap("url_target", false, NO_BROWSER_LINUX),
                 cap("auto_confirm_uac", false, "Linux guests have no UAC prompt."),
                 cap("elevate", true, ""),
-                cap("software_set", false, "The Linux base image has one software set; more sets come with the image phase."),
-                cap("locale", false, "Only the base image locale is installed; other locales need a base image change first."),
+                cap("software_set", false, "The Linux base image has one software set."),
+                cap("locale", false, "Only the base image locale is installed."),
                 cap("interactivity", true, ""),
                 cap("live_video", true, ""),
             ],
@@ -225,6 +286,10 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             network_modes: network_choices(true, ""),
             tor_countries: tor_country_choices(),
             guest_images: single_image(),
+            targets: vec!["file"],
+            browsers: browser_choices(false, NO_BROWSER_LINUX),
+            software_sets: default_set(),
+            inventory: Default::default(),
         }),
         CAPE_ROUTE => Some(RouteSpec {
             route: CAPE_ROUTE,
@@ -237,7 +302,8 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("change_extension", true, ""),
                 cap("hide_source", true, ""),
                 cap("command_line", true, ""),
-                cap("browser", false, "Browser runs for URLs arrive with URL mode (phase 6)."),
+                cap("browser", false, NO_BROWSER_CAPE),
+                cap("url_target", false, NO_BROWSER_CAPE),
                 cap("auto_confirm_uac", false, "CAPE's human module does not answer UAC prompts."),
                 cap("elevate", false, "CAPE runs the sample under the analyst account; there is no per-run elevation option."),
                 cap("software_set", false, "The CAPE golden image has one software set."),
@@ -265,6 +331,10 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             network_modes: network_choices(true, ""),
             tor_countries: tor_country_choices(),
             guest_images: single_image(),
+            targets: vec!["file"],
+            browsers: browser_choices(false, NO_BROWSER_CAPE),
+            software_sets: default_set(),
+            inventory: Default::default(),
         }),
         WINDOWS_ROUTE => Some(RouteSpec {
             route: WINDOWS_ROUTE,
@@ -277,11 +347,12 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("change_extension", true, ""),
                 cap("hide_source", true, ""),
                 cap("command_line", true, ""),
-                cap("browser", false, "Browser runs for URLs arrive with URL mode (phase 6)."),
+                cap("browser", true, ""),
+                cap("url_target", true, ""),
                 cap("auto_confirm_uac", true, ""),
                 cap("elevate", true, ""),
                 cap("software_set", false, "One software set per guest image; pick the guest OS instead."),
-                cap("locale", false, "The Windows images are en-US; other locales need an image rebuild."),
+                cap("locale", false, "The Windows images have one display language; other locales need an image with that language pack."),
                 cap("interactivity", true, ""),
                 cap("live_video", true, ""),
             ],
@@ -304,6 +375,46 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             network_modes: network_choices(true, ""),
             tor_countries: tor_country_choices(),
             guest_images: WINDOWS_GUEST_IMAGES.iter().map(|(id, label)| choice(id, label, true, "")).collect(),
+            targets: vec!["file", "url"],
+            browsers: browser_choices(true, ""),
+            software_sets: default_set(),
+            inventory: Default::default(),
+        }),
+        // #4221: a disposable browser in a Windows sandbox guest, one URL.
+        BROWSER_ROUTE => Some(RouteSpec {
+            route: BROWSER_ROUTE,
+            duration_default_seconds: default,
+            duration_max_seconds: max,
+            duration_min_seconds: MIN_SECONDS,
+            capabilities: vec![
+                cap("duration", true, ""),
+                cap("start_location", false, URL_ONLY),
+                cap("change_extension", false, URL_ONLY),
+                cap("hide_source", false, URL_ONLY),
+                cap("command_line", false, URL_ONLY),
+                cap("browser", true, ""),
+                cap("url_target", true, ""),
+                cap("auto_confirm_uac", false, URL_ONLY),
+                cap("elevate", false, URL_ONLY),
+                cap("software_set", false, URL_ONLY),
+                cap("locale", false, URL_ONLY),
+                cap("interactivity", true, ""),
+                cap("live_video", true, ""),
+            ],
+            start_locations: vec![choice("downloads", "Downloads (where the browser saves files)", true, "")],
+            interactivity: vec![
+                choice("off", "No interaction (the page is loaded and watched)", true, ""),
+                choice("live", LIVE_CONTROL_LABEL, true, ""),
+            ],
+            locales: vec![choice("default", "Image locale", true, "")],
+            command_line_pe_only: false,
+            network_modes: network_choices(true, ""),
+            tor_countries: tor_country_choices(),
+            guest_images: WINDOWS_GUEST_IMAGES.iter().map(|(id, label)| choice(id, label, true, "")).collect(),
+            targets: vec!["url"],
+            browsers: browser_choices(true, ""),
+            software_sets: default_set(),
+            inventory: Default::default(),
         }),
         // #4227 wires the Windows sandbox only; the WAN-permitted GHOSTS route
         // stays without run options until its own phase.
@@ -317,6 +428,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 "auto_confirm_uac", "elevate", "software_set", "locale", "interactivity", "live_video",
             ]
             .into_iter()
+            .chain(["url_target"])
             .map(|option| cap(option, false, "This route is not wired to run options yet (phase 1 covers the Linux sandbox and CAPE)."))
             .collect(),
             start_locations: vec![choice("default", "Route default", false, "Not wired yet.")],
@@ -326,6 +438,10 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             network_modes: network_choices(false, "This route is not wired to run options yet."),
             tor_countries: tor_country_choices(),
             guest_images: single_image(),
+            targets: vec!["file"],
+            browsers: browser_choices(false, "Not wired yet."),
+            software_sets: default_set(),
+            inventory: Default::default(),
         }),
         _ => None,
     }
@@ -354,7 +470,7 @@ pub fn network_mode_status(
     if !crate::analyzer_readiness::is_fresh(report, now) {
         return Err("readiness probe is stale".into());
     }
-    match report.network_modes.get(route).and_then(|modes| modes.get(mode)) {
+    match report.network_modes.get(host_route(route)).and_then(|modes| modes.get(mode)) {
         None => Err("the host reports nothing for this network mode (netgw is not installed)".into()),
         Some(probe) if probe.ready => Ok(()),
         Some(probe) if probe.reason.trim().is_empty() => Err("not ready".into()),
@@ -380,7 +496,7 @@ pub fn guest_image_status(
     if !crate::analyzer_readiness::is_fresh(report, now) {
         return Err("readiness probe is stale".into());
     }
-    match report.guest_images.get(route).and_then(|images| images.get(image)) {
+    match report.guest_images.get(host_route(route)).and_then(|images| images.get(image)) {
         None => Err("the host reports nothing for this guest image".into()),
         Some(probe) if probe.ready => Ok(()),
         Some(probe) if probe.reason.trim().is_empty() => Err("not ready".into()),
@@ -415,7 +531,138 @@ pub fn spec_json_live(
             entry.reason = reason;
         }
     }
+    apply_inventory(&mut spec, report, now);
     json!(spec)
+}
+
+/// #4224/#4221: fills the spec's inventory from the probe and turns the
+/// browser, locale and software-set choices on only where an image's
+/// inventory lists them. Without an inventory nothing is offered beyond the
+/// image default, and the reason says so.
+fn apply_inventory(spec: &mut RouteSpec, report: Option<&crate::analyzer_readiness::ReadinessReport>, now: chrono::DateTime<chrono::Utc>) {
+    let host = host_route(spec.route);
+    for image in spec.guest_images.iter().map(|c| c.id) {
+        if let Some(inventory) = crate::analyzer_readiness::inventory_for(report, host, image, now) {
+            spec.inventory.insert(image.to_string(), inventory.clone());
+        }
+    }
+    if spec.targets.contains(&"url") {
+        for entry in &mut spec.browsers {
+            if !entry.supported {
+                continue;
+            }
+            let has = spec.inventory.values().any(|inv| inv.browsers.iter().any(|b| b.id == entry.id));
+            if !has {
+                entry.supported = false;
+                entry.reason = if spec.inventory.is_empty() {
+                    "no image inventory reported yet, so no browser is known to be installed".into()
+                } else {
+                    "no guest image of this route has this browser installed".into()
+                };
+            }
+        }
+        if !spec.browsers.iter().any(|b| b.supported) {
+            for c in spec.capabilities.iter_mut().filter(|c| c.option == "browser" || c.option == "url_target") {
+                c.supported = false;
+                c.reason = "no guest image reports an installed browser (image inventory)".into();
+            }
+        }
+    }
+    // Locales and software sets: offered when an image has more than one.
+    let locales: Vec<String> = unique(spec.inventory.values().flat_map(|inv| inv.locales.iter().cloned()));
+    let multi_locale = spec.inventory.values().any(|inv| inv.locales.len() > 1);
+    let sets: Vec<String> = unique(spec.inventory.values().flat_map(|inv| inv.software_sets.iter().cloned()));
+    let multi_set = spec.inventory.values().any(|inv| inv.software_sets.len() > 1);
+    let installed = |list: &[String]| if list.is_empty() { "none reported".to_string() } else { list.join(", ") };
+    let reasons = [
+        ("locale", multi_locale, format!("every guest image has one display language installed ({}); another locale needs an image with that language pack", installed(&locales))),
+        ("software_set", multi_set, format!("each guest image has one software set ({}); pick the guest OS for another", installed(&sets))),
+    ];
+    for (option, offered, why) in reasons {
+        if let Some(c) = spec.capabilities.iter_mut().find(|c| c.option == option && c.reason != URL_ONLY) {
+            c.supported = offered;
+            if offered {
+                c.reason.clear();
+            } else if !spec.inventory.is_empty() {
+                c.reason = why;
+            }
+        }
+    }
+    if multi_locale {
+        spec.locales = std::iter::once(choice("default", "Image default", true, ""))
+            .chain(locales.iter().map(|l| Choice { id: leak_free(l), label: leak_free(l), supported: true, reason: String::new() }))
+            .collect();
+    }
+    if multi_set {
+        spec.software_sets = std::iter::once(choice("default", "Image default", true, ""))
+            .chain(sets.iter().map(|l| Choice { id: leak_free(l), label: leak_free(l), supported: true, reason: String::new() }))
+            .collect();
+    }
+}
+
+fn unique(items: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// Choice ids are `&'static str` for the fixed tables; an inventory value is
+/// matched against a small fixed set of known ids instead of being leaked.
+fn leak_free(value: &str) -> &'static str {
+    const KNOWN: &[&str] = &[
+        "en-US", "en-GB", "de-DE", "fr-FR", "es-ES", "it-IT", "nl-NL", "pt-BR", "pt-PT", "ru-RU", "pl-PL", "tr-TR", "ja-JP",
+        "zh-CN", "zh-TW", "ko-KR", "ar-SA", "uk-UA", "cs-CZ", "sv-SE", "office", "base", "minimal", "developer",
+    ];
+    KNOWN.iter().find(|k| k.eq_ignore_ascii_case(value)).copied().unwrap_or("other")
+}
+
+/// #4221/#4224: refuses a browser, locale or software set the chosen image's
+/// inventory does not list, and resolves the "default" browser to the
+/// image's first browser. Called at run creation after `normalize_target`.
+pub fn check_inventory_live(
+    route: &str,
+    options: &mut RunOptions,
+    url_run: bool,
+    report: Option<&crate::analyzer_readiness::ReadinessReport>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), String> {
+    let Some(spec) = route_spec(route) else {
+        return Ok(());
+    };
+    let image = if options.guest_image.is_empty() { spec.guest_images[0].id.to_string() } else { options.guest_image.clone() };
+    let inventory = crate::analyzer_readiness::inventory_for(report, host_route(route), &image, now);
+    if url_run {
+        let Some(inventory) = inventory else {
+            return Err(format!("guest image {image} on {route} has no inventory, so no browser is known to be installed"));
+        };
+        if options.browser == "default" || options.browser == "none" {
+            let first = inventory
+                .browsers
+                .iter()
+                .find(|b| BROWSERS.iter().any(|(id, _)| *id == b.id))
+                .ok_or_else(|| format!("guest image {image} has no browser installed"))?;
+            options.browser = first.id.clone();
+        } else if !inventory.browsers.iter().any(|b| b.id == options.browser) {
+            return Err(format!("browser {} is not installed on guest image {image}", options.browser));
+        }
+    }
+    if options.locale != "default" {
+        let ok = inventory.is_some_and(|inv| inv.locales.len() > 1 && inv.locales.iter().any(|l| l.eq_ignore_ascii_case(&options.locale)));
+        if !ok {
+            return Err(format!("locale {} is not installed on guest image {image}", options.locale));
+        }
+    }
+    if options.software_set != "default" {
+        let ok = inventory.is_some_and(|inv| inv.software_sets.len() > 1 && inv.software_sets.iter().any(|l| l == &options.software_set));
+        if !ok {
+            return Err(format!("software set {} is not available on guest image {image}", options.software_set));
+        }
+    }
+    Ok(())
 }
 
 /// Refuses a run whose network mode the host has not proven right now. Called
@@ -506,6 +753,13 @@ fn check_command_line(line: &str) -> Result<(), String> {
 /// Validates one analyzer's options against its route and the sample.
 /// Returns the normalized options (blanks filled with the route defaults).
 pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<RunOptions, String> {
+    normalize_target(route, pe_executable, false, raw)
+}
+
+/// `normalize` for a run's target: a stored sample (`url_run` false) or a URL
+/// (#4221). A URL run takes the browser options and none of the options that
+/// only make sense for a file.
+pub fn normalize_target(route: &str, pe_executable: bool, url_run: bool, raw: RunOptions) -> Result<RunOptions, String> {
     let Some(spec) = route_spec(route) else {
         // A route with no run options accepts none: a non-default value here is a
         // client mistake, not something to silently drop.
@@ -533,11 +787,13 @@ pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<Ru
         options.software_set = "default".into();
     }
     if options.browser.trim().is_empty() {
-        options.browser = "none".into();
+        options.browser = if url_run { "default".into() } else { "none".into() };
     }
     options.network_mode = options.network_mode.trim().to_string();
     if options.network_mode.is_empty() {
-        options.network_mode = "isolated".into();
+        // #4221: the Browser-only check runs in the guarded network unless the
+        // operator picks another mode.
+        options.network_mode = if route == BROWSER_ROUTE { "guarded".into() } else { "isolated".into() };
     }
     options.tor_exit_country = options.tor_exit_country.trim().to_lowercase();
     if options.tor_exit_country.is_empty() {
@@ -560,6 +816,35 @@ pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<Ru
         format!("{option} is not supported on {route}: {}{}", why, if reason.is_empty() { String::new() } else { format!(" ({reason})") })
     };
     let supported = |option: &str| capability(&spec, option).map(|c| c.supported).unwrap_or(false);
+
+    // #4221: what a URL run can and cannot take, before the file options.
+    if url_run {
+        if !supported("url_target") || !spec.targets.contains(&"url") {
+            return Err(refuse("url_target", "it cannot open a URL"));
+        }
+        if options.browser != "default" && !BROWSERS.iter().any(|(id, _)| *id == options.browser) {
+            return Err(format!("unknown browser {}", options.browser));
+        }
+        if !options.command_line.is_empty() {
+            return Err("command line applies to file runs only".into());
+        }
+        if options.change_extension || options.hide_source {
+            return Err("change_extension and hide_source apply to file runs only".into());
+        }
+        if options.elevate {
+            return Err("elevate applies to file runs only: the browser runs as the signed-in user".into());
+        }
+        if options.start_location != spec.start_locations[0].id {
+            return Err(format!("a URL run saves downloads to {}; other start locations apply to file runs", spec.start_locations[0].label));
+        }
+    } else {
+        if !spec.targets.contains(&"file") {
+            return Err(format!("{route} opens URLs only; it does not run a file"));
+        }
+        if options.browser != "none" {
+            return Err("browser applies to URL runs only; leave browser at none for a file".into());
+        }
+    }
 
     if options.duration_seconds < spec.duration_min_seconds || options.duration_seconds > spec.duration_max_seconds {
         return Err(format!(
@@ -612,9 +897,6 @@ pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<Ru
         }
         check_command_line(&options.command_line)?;
     }
-    if options.browser != "none" {
-        return Err("browser runs arrive with URL mode (phase 6); leave browser at none".into());
-    }
     match spec.network_modes.iter().find(|c| c.id == options.network_mode) {
         Some(c) if c.supported => {}
         Some(c) => return Err(format!("network mode {} is not available on {route}: {}", c.label, c.reason)),
@@ -635,11 +917,19 @@ pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<Ru
     if options.elevate && !supported("elevate") {
         return Err(refuse("elevate", "not available"));
     }
-    if options.software_set != "default" {
-        return Err(refuse("software_set", "not available"));
-    }
-    if options.locale != "default" {
-        return Err(refuse("locale", "not available"));
+    // #4224: a locale or software set other than the image default is only
+    // checked for shape here; whether the chosen image has it is decided by
+    // its inventory at run creation (`check_inventory_live`).
+    for (option, value) in [("software_set", &options.software_set), ("locale", &options.locale)] {
+        if value == "default" {
+            continue;
+        }
+        if capability(&spec, option).is_some_and(|c| c.reason == URL_ONLY) {
+            return Err(refuse(option, "not available"));
+        }
+        if leak_free(value) == "other" {
+            return Err(format!("unknown {option} {value}"));
+        }
     }
     if !supported("interactivity") {
         if options.interactivity != spec.interactivity[0].id {
@@ -665,29 +955,58 @@ pub fn normalize(route: &str, pe_executable: bool, raw: RunOptions) -> Result<Ru
     Ok(options)
 }
 
-/// Validates run-level privacy. link and public are refused: they need
-/// unauthenticated access, which the authorization matrix does not allow.
+/// Most share links a run can be queued with (#4228); more can be added on
+/// the report afterwards, up to run_shares::MAX_LIVE_SHARES.
+pub const MAX_QUEUE_SHARE_LINKS: usize = 5;
+
+/// Validates run-level privacy.
+///
+/// #4228 (decision recorded on the issue): "link" means the run itself is
+/// only-me, and share links (each with its own label, expiry and access code,
+/// run_shares.rs) are created when it is queued. Anonymous visitors get the
+/// redacted report through a link and its code, nothing else. "public" stays
+/// refused: it would give unauthenticated access with no code.
 pub fn normalize_privacy(raw: RunPrivacy) -> Result<RunPrivacy, String> {
     let visibility = match raw.visibility.trim() {
         "" | "only_me" => "only_me".to_string(),
         "team" => "team".to_string(),
-        "link" | "public" => {
-            return Err(format!(
-                "visibility {} is not available: it needs unauthenticated access; team and only-me are supported",
-                raw.visibility.trim()
-            ))
+        "link" => {
+            if raw.share_links.is_empty() {
+                return Err("visibility link needs at least one share link (label and expiry)".into());
+            }
+            "link".to_string()
+        }
+        "public" => {
+            return Err("visibility public is not available: it would give unauthenticated access without a code; use link (share links with access codes)".into())
         }
         other => return Err(format!("unknown visibility {other}")),
     };
     if raw.auto_delete_days > MAX_AUTO_DELETE_DAYS {
         return Err(format!("auto_delete_days must be between 0 and {MAX_AUTO_DELETE_DAYS} (0 keeps the run)"));
     }
-    Ok(RunPrivacy { visibility, auto_delete_days: raw.auto_delete_days })
+    if visibility != "link" && !raw.share_links.is_empty() {
+        return Err("share links at queue time need visibility link".into());
+    }
+    if raw.share_links.len() > MAX_QUEUE_SHARE_LINKS {
+        return Err(format!("at most {MAX_QUEUE_SHARE_LINKS} share links when queuing a run"));
+    }
+    let now = chrono::Utc::now();
+    for link in &raw.share_links {
+        crate::run_shares::new_share("check", link.expires_in_days, &link.label, now)?;
+    }
+    Ok(RunPrivacy { visibility, auto_delete_days: raw.auto_delete_days, share_links: raw.share_links })
 }
 
 /// The body written into the request marker. The host reads `options` and
 /// nothing else; `version` lets the runners refuse a shape they do not know.
 pub fn marker_body(route: &str, hash: &str, options: &RunOptions, run: &MarkerRun) -> String {
+    // #4221: a URL run names its target; the host opens it in the guest's
+    // browser and resolves no sample. A file run says "file" (old hosts read
+    // no target and treat every marker as a file run).
+    let target = match &run.url {
+        Some(url) => json!({"kind": "url", "url": url.url, "mode": url.mode}),
+        None => json!({"kind": "file"}),
+    };
     json!({
         "version": 1,
         "route": route,
@@ -695,6 +1014,9 @@ pub fn marker_body(route: &str, hash: &str, options: &RunOptions, run: &MarkerRu
         "options": options,
         "run_id": run.run_id,
         "recording_expires_at": run.recording_expires_at,
+        "target": target,
+        // #4223: operator tools placed into the guest before the run starts.
+        "tools": run.tools,
     })
     .to_string()
 }
@@ -706,11 +1028,16 @@ pub fn marker_body(route: &str, hash: &str, options: &RunOptions, run: &MarkerRu
 pub struct MarkerRun {
     pub run_id: String,
     pub recording_expires_at: String,
+    /// #4221: the URL a URL run opens.
+    pub url: Option<crate::run_target::UrlTarget>,
+    /// #4223: the run's tools collection, by SHA-256 and the name it gets in
+    /// the guest.
+    pub tools: Vec<crate::run_tools::ToolRef>,
 }
 
 impl MarkerRun {
     pub fn new(run_id: &str, run_expires_at: &str, now: chrono::DateTime<chrono::Utc>) -> Self {
-        Self { run_id: run_id.to_string(), recording_expires_at: recording_expires_at(now, run_expires_at) }
+        Self { run_id: run_id.to_string(), recording_expires_at: recording_expires_at(now, run_expires_at), url: None, tools: Vec::new() }
     }
 }
 
@@ -799,9 +1126,10 @@ mod tests {
     }
 
     #[test]
-    fn browser_is_refused_until_phase_six() {
+    fn browser_applies_to_url_runs_only() {
         let raw = RunOptions { browser: "chrome".into(), ..Default::default() };
-        assert!(normalize(LINUX_ROUTE, false, raw).is_err());
+        assert!(normalize(LINUX_ROUTE, false, raw.clone()).is_err());
+        assert!(normalize(WINDOWS_ROUTE, true, raw).unwrap_err().contains("URL runs only"));
     }
 
     #[test]
@@ -812,14 +1140,20 @@ mod tests {
     }
 
     #[test]
-    fn privacy_refuses_link_and_public() {
-        for visibility in ["link", "public"] {
-            let raw = RunPrivacy { visibility: visibility.into(), auto_delete_days: 0 };
-            assert!(normalize_privacy(raw).is_err());
-        }
-        let ok = normalize_privacy(RunPrivacy { visibility: "team".into(), auto_delete_days: 7 }).unwrap();
+    fn privacy_link_needs_share_links_and_public_is_refused() {
+        let link = |links: Vec<QueueShareLink>| RunPrivacy { visibility: "link".into(), auto_delete_days: 0, share_links: links };
+        assert!(normalize_privacy(link(vec![])).is_err(), "link without a share link");
+        let one = QueueShareLink { label: "vendor".into(), expires_in_days: 7 };
+        assert_eq!(normalize_privacy(link(vec![one.clone()])).unwrap().visibility, "link");
+        assert!(normalize_privacy(link(vec![QueueShareLink { label: "x".into(), expires_in_days: 0 }])).is_err(), "expiry bounds");
+        assert!(normalize_privacy(link(vec![one.clone(); MAX_QUEUE_SHARE_LINKS + 1])).is_err(), "too many");
+        let public = RunPrivacy { visibility: "public".into(), ..Default::default() };
+        assert!(normalize_privacy(public).unwrap_err().contains("without a code"));
+        let team_with_links = RunPrivacy { visibility: "team".into(), auto_delete_days: 0, share_links: vec![one] };
+        assert!(normalize_privacy(team_with_links).is_err(), "links only with visibility link");
+        let ok = normalize_privacy(RunPrivacy { visibility: "team".into(), auto_delete_days: 7, ..Default::default() }).unwrap();
         assert_eq!(ok.visibility, "team");
-        assert!(normalize_privacy(RunPrivacy { visibility: String::new(), auto_delete_days: 400 }).is_err());
+        assert!(normalize_privacy(RunPrivacy { visibility: String::new(), auto_delete_days: 400, ..Default::default() }).is_err());
     }
 
     #[test]
@@ -865,6 +1199,7 @@ mod tests {
             isolation: Default::default(),
             network_modes: by_route,
             guest_images: Default::default(),
+            image_inventory: Default::default(),
         }
     }
 
@@ -928,9 +1263,9 @@ mod tests {
         let supported: Vec<&str> = spec.capabilities.iter().filter(|c| c.supported).map(|c| c.option).collect();
         assert_eq!(
             supported,
-            ["duration", "start_location", "change_extension", "hide_source", "command_line", "auto_confirm_uac", "elevate", "interactivity", "live_video"]
+            ["duration", "start_location", "change_extension", "hide_source", "command_line", "browser", "url_target", "auto_confirm_uac", "elevate", "interactivity", "live_video"]
         );
-        for refused in ["browser", "software_set", "locale"] {
+        for refused in ["software_set", "locale"] {
             let c = capability(&spec, refused).unwrap();
             assert!(!c.supported && !c.reason.is_empty(), "{refused}");
         }
@@ -1008,10 +1343,16 @@ mod tests {
 
     #[test]
     fn windows_refuses_what_it_cannot_honour_with_the_reason() {
+        // A locale or software set passes the shape check and is refused by the
+        // image's inventory at run creation.
+        for raw in [RunOptions { software_set: "office".into(), ..Default::default() }, RunOptions { locale: "de-DE".into(), ..Default::default() }] {
+            let mut out = normalize(WINDOWS_ROUTE, true, raw).unwrap();
+            assert!(check_inventory_live(WINDOWS_ROUTE, &mut out, false, None, at(30)).is_err());
+        }
         let cases: [(RunOptions, &str); 6] = [
-            (RunOptions { software_set: "office".into(), ..Default::default() }, "pick the guest OS"),
-            (RunOptions { locale: "de-DE".into(), ..Default::default() }, "en-US"),
-            (RunOptions { browser: "edge".into(), ..Default::default() }, "URL mode"),
+            (RunOptions { software_set: "nonsense".into(), ..Default::default() }, "unknown software_set"),
+            (RunOptions { locale: "xx-YY".into(), ..Default::default() }, "unknown locale"),
+            (RunOptions { browser: "edge".into(), ..Default::default() }, "URL runs only"),
             (RunOptions { interactivity: "frantic".into(), ..Default::default() }, "unknown interactivity"),
             (RunOptions { guest_image: "win7".into(), ..Default::default() }, "unknown guest image"),
             (RunOptions { command_line: "C:\\x".into(), ..Default::default() }, "backslashes"),
@@ -1129,5 +1470,111 @@ mod tests {
         // an old client without guest_image still deserializes
         let old: RunOptions = serde_json::from_str(r#"{"duration_seconds":60}"#).unwrap();
         assert_eq!(old.guest_image, "");
+    }
+
+    fn inventory(image: &str, browsers: &[&str], locales: &[&str]) -> crate::analyzer_readiness::ImageInventory {
+        crate::analyzer_readiness::ImageInventory {
+            image: image.into(),
+            locales: locales.iter().map(|s| s.to_string()).collect(),
+            software_sets: vec!["office".into()],
+            browsers: browsers.iter().map(|b| crate::analyzer_readiness::InventoryBrowser { id: b.to_string(), label: b.to_string(), version: "1".into() }).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn report_with_inventory() -> crate::analyzer_readiness::ReadinessReport {
+        let mut report = report_with_images(&[("win11", true, ""), ("server2025", true, "")]);
+        let mut images = std::collections::HashMap::new();
+        images.insert("win11".to_string(), inventory("win11", &["edge", "firefox"], &["en-US"]));
+        images.insert("server2025".to_string(), inventory("server2025", &["edge"], &["en-US", "de-DE"]));
+        report.image_inventory.insert(WINDOWS_ROUTE.to_string(), images);
+        report
+    }
+
+    #[test]
+    fn url_runs_take_the_browser_options_and_refuse_file_options() {
+        let out = normalize_target(WINDOWS_ROUTE, false, true, RunOptions::default()).unwrap();
+        assert_eq!(out.browser, "default");
+        assert_eq!(out.start_location, "downloads");
+        for (raw, needle) in [
+            (RunOptions { command_line: "--x".into(), ..Default::default() }, "file runs only"),
+            (RunOptions { change_extension: true, ..Default::default() }, "file runs only"),
+            (RunOptions { elevate: true, ..Default::default() }, "signed-in user"),
+            (RunOptions { start_location: "temp".into(), ..Default::default() }, "Downloads"),
+            (RunOptions { browser: "netscape".into(), ..Default::default() }, "unknown browser"),
+        ] {
+            let err = normalize_target(WINDOWS_ROUTE, false, true, raw).unwrap_err();
+            assert!(err.contains(needle), "{err} should mention {needle}");
+        }
+        for route in [LINUX_ROUTE, CAPE_ROUTE] {
+            assert!(normalize_target(route, false, true, RunOptions::default()).unwrap_err().contains("url_target"), "{route}");
+        }
+    }
+
+    #[test]
+    fn the_browser_check_opens_urls_only_in_the_guarded_network_by_default() {
+        let out = normalize_target(BROWSER_ROUTE, false, true, RunOptions::default()).unwrap();
+        assert_eq!(out.network_mode, "guarded");
+        assert_eq!(out.interactivity, "off");
+        assert_eq!(out.duration_seconds, duration_bounds(BROWSER_ROUTE).0);
+        assert!(duration_bounds(BROWSER_ROUTE).1 <= BROWSER_HARD_MAX_SECONDS);
+        assert!(normalize_target(BROWSER_ROUTE, true, false, RunOptions::default()).unwrap_err().contains("opens URLs only"));
+        assert!(normalize_target(BROWSER_ROUTE, false, true, RunOptions { auto_confirm_uac: true, ..Default::default() }).is_err());
+        let isolated = RunOptions { network_mode: "isolated".into(), ..Default::default() };
+        assert_eq!(normalize_target(BROWSER_ROUTE, false, true, isolated).unwrap().network_mode, "isolated");
+        // It reads the Windows sandbox host's probe.
+        let report = report_with(WINDOWS_ROUTE, "guarded", true, "");
+        assert!(network_mode_status(BROWSER_ROUTE, "guarded", Some(&report), at(30)).is_ok());
+    }
+
+    #[test]
+    fn browsers_and_locales_follow_each_images_inventory() {
+        let report = report_with_inventory();
+        let spec = spec_json_live(WINDOWS_ROUTE, Some(&report), at(30));
+        let browsers = spec["browsers"].as_array().unwrap();
+        let by = |id: &str| browsers.iter().find(|b| b["id"] == id).unwrap().clone();
+        assert_eq!(by("edge")["supported"], true);
+        assert_eq!(by("firefox")["supported"], true);
+        assert_eq!(by("chrome")["supported"], false);
+        assert_eq!(spec["inventory"]["win11"]["browsers"].as_array().unwrap().len(), 2);
+        let caps = spec["capabilities"].as_array().unwrap();
+        let cap = |id: &str| caps.iter().find(|c| c["option"] == id).unwrap().clone();
+        assert_eq!(cap("locale")["supported"], true, "server2025 has two languages");
+        assert_eq!(cap("software_set")["supported"], false);
+        assert!(cap("software_set")["reason"].as_str().unwrap().contains("office"));
+
+        let mut firefox = normalize_target(WINDOWS_ROUTE, false, true, RunOptions { browser: "firefox".into(), ..Default::default() }).unwrap();
+        assert!(check_inventory_live(WINDOWS_ROUTE, &mut firefox, true, Some(&report), at(30)).is_ok());
+        let mut on_server = RunOptions { guest_image: "server2025".into(), ..firefox.clone() };
+        assert!(check_inventory_live(WINDOWS_ROUTE, &mut on_server, true, Some(&report), at(30)).unwrap_err().contains("not installed"));
+        let mut default = normalize_target(WINDOWS_ROUTE, false, true, RunOptions::default()).unwrap();
+        check_inventory_live(WINDOWS_ROUTE, &mut default, true, Some(&report), at(30)).unwrap();
+        assert_eq!(default.browser, "edge", "default resolves to the image's first browser");
+        assert!(check_inventory_live(WINDOWS_ROUTE, &mut default.clone(), true, None, at(30)).is_err(), "no inventory, no browser");
+
+        let mut german = RunOptions { guest_image: "server2025".into(), locale: "de-DE".into(), ..normalize(WINDOWS_ROUTE, true, RunOptions::default()).unwrap() };
+        assert!(check_inventory_live(WINDOWS_ROUTE, &mut german, false, Some(&report), at(30)).is_ok());
+        let mut german_win11 = RunOptions { guest_image: "win11".into(), ..german.clone() };
+        assert!(check_inventory_live(WINDOWS_ROUTE, &mut german_win11, false, Some(&report), at(30)).is_err());
+
+        // Without any inventory no browser is offered and the reason says why.
+        let bare = spec_json_live(WINDOWS_ROUTE, Some(&report_with_images(&[("win11", true, "")])), at(30));
+        assert!(bare["browsers"].as_array().unwrap().iter().all(|b| b["supported"] == false));
+        assert!(bare["capabilities"].as_array().unwrap().iter().any(|c| c["option"] == "url_target" && c["supported"] == false));
+    }
+
+    #[test]
+    fn the_marker_names_a_url_target_and_the_tools() {
+        let mut run = MarkerRun::new("run_abc", "", chrono::Utc::now());
+        run.url = Some(crate::run_target::url_target("https://example.com/x", "download").unwrap());
+        run.tools = vec![crate::run_tools::ToolRef { sha256: "a".repeat(64), name: "procmon.exe".into(), size: 1, kind: "pe-exe".into() }];
+        let options = normalize_target(WINDOWS_ROUTE, false, true, RunOptions::default()).unwrap();
+        let body: Value = serde_json::from_str(&marker_body(WINDOWS_ROUTE, &run.url.clone().unwrap().sha256, &options, &run)).unwrap();
+        assert_eq!(body["target"]["kind"], "url");
+        assert_eq!(body["target"]["url"], "https://example.com/x");
+        assert_eq!(body["target"]["mode"], "download");
+        assert_eq!(body["tools"][0]["name"], "procmon.exe");
+        let file: Value = serde_json::from_str(&marker_body(LINUX_ROUTE, "abc", &RunOptions::default(), &MarkerRun::default())).unwrap();
+        assert_eq!(file["target"]["kind"], "file");
     }
 }

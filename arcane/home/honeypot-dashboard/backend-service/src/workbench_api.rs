@@ -68,7 +68,11 @@ pub fn run_list_scope<'a>(verified: Option<&VerifiedActor>, actor: &'a str) -> R
 
 #[derive(Deserialize)]
 pub struct AnalyzersQuery {
+    #[serde(default)]
     hash: String,
+    /// #4221: the catalog for a URL target instead of a sample.
+    #[serde(default)]
+    url: String,
 }
 
 #[utoipa::path(
@@ -77,6 +81,7 @@ pub struct AnalyzersQuery {
     summary = "Analyzers available for one payload.",
     params(
         ("hash" = inline(Option<String>), Query, description = "Payload id."),
+        ("url" = inline(Option<String>), Query, description = "A URL target (#4221), checked server-side and never fetched; instead of hash."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -88,6 +93,13 @@ pub struct AnalyzersQuery {
 pub async fn analyzers(
     Query(query): Query<AnalyzersQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    if !query.url.trim().is_empty() {
+        let target = crate::run_target::url_target(&query.url, "")
+            .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+        let classification = workbench_domain::url_classification();
+        let registry = workbench_domain::registry(&classification);
+        return Ok(Json(json!({"classification": classification, "analyzers": registry, "url": target})));
+    }
     let hash = query.hash.trim().to_lowercase();
     if !crate::payload_paths::is_valid_hash(&hash) {
         return Err(error(StatusCode::BAD_REQUEST, "invalid payload hash"));
@@ -105,7 +117,16 @@ pub async fn analyzers(
 
 #[derive(Deserialize)]
 pub struct CreateRunBody {
+    #[serde(default)]
     payload_sha256: String,
+    /// #4221: a URL target (instead of payload_sha256) and "open" or "download".
+    #[serde(default)]
+    target_url: String,
+    #[serde(default)]
+    url_mode: String,
+    /// #4223: the tools collection, files uploaded through /workbench/tools.
+    #[serde(default)]
+    tools: Vec<crate::run_tools::ToolRef>,
     #[serde(default)]
     recipe_id: String,
     #[serde(default)]
@@ -144,9 +165,13 @@ pub async fn create_run(
     Json(body): Json<CreateRunBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
+    let share_links = body.privacy.share_links.clone();
     let request = CreateRunRequest {
         payload_sha256: body.payload_sha256,
-        owner: actor,
+        target_url: body.target_url,
+        url_mode: body.url_mode,
+        tools: body.tools,
+        owner: actor.clone(),
         recipe_id: body.recipe_id,
         recipe_revision: body.recipe_revision,
         recipe_name: body.recipe_name,
@@ -154,7 +179,22 @@ pub async fn create_run(
         privacy: body.privacy,
     };
     match workbench_orchestrator::create_run(&state, request).await {
-        Ok((run, reused)) => Ok(Json(json!({"run": run, "reused": reused}))),
+        Ok((run, reused)) => {
+            // #4228: the share links asked for at queue time, each with its own
+            // access code (shown once here; only its hash is kept). A reused
+            // run already got its links when it was first queued.
+            let mut shares = Vec::new();
+            if !reused {
+                for link in &share_links {
+                    match issue_share(&state, &run.id, &actor, link.expires_in_days, &link.label).await {
+                        Ok(issued) => shares.push(issued),
+                        Err((_, Json(err))) => shares.push(json!({"label": link.label, "error": err["error"]})),
+                    }
+                }
+            }
+            let run = if shares.is_empty() { run } else { workbench_es::find_run(&state.es, &run.id, &actor).await.unwrap_or(run) };
+            Ok(Json(json!({"run": run, "reused": reused, "shares": shares})))
+        }
         Err(CreateRunError::Validation(message)) => Err(error(StatusCode::BAD_REQUEST, message)),
         Err(CreateRunError::NotFound) => {
             Err(error(StatusCode::NOT_FOUND, "captured payload not found"))
@@ -686,11 +726,17 @@ pub async fn create_run_share(
     Json(body): Json<CreateShareBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
+    issue_share(&state, &id, &actor, body.expires_in_days, &body.label).await.map(Json)
+}
+
+/// One new share link on the caller's run, with its access record; the answer
+/// carries the code once (#4102, #4228).
+async fn issue_share(state: &AppState, id: &str, actor: &str, expires_in_days: u32, label: &str) -> Result<Value, (StatusCode, Json<Value>)> {
     let now = chrono::Utc::now();
-    let share = crate::run_shares::new_share(&actor, body.expires_in_days, &body.label, now)
+    let share = crate::run_shares::new_share(actor, expires_in_days, label, now)
         .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
     let stored = share.clone();
-    match workbench_es::update_run(&state.es, &id, &actor, |run| {
+    match workbench_es::update_run(&state.es, id, actor, |run| {
         let live = run.shares.iter().filter(|s| crate::run_shares::share_is_live(s, now)).count();
         if live >= crate::run_shares::MAX_LIVE_SHARES {
             return Err(format!("this run already has {live} live share links; revoke one first"));
@@ -709,13 +755,13 @@ pub async fn create_run_share(
     // cannot be written the link still opens for signed-in users, and the
     // creator is told no code was issued.
     let code = crate::run_share_access::new_code();
-    let access = crate::run_share_access::new_access(&id, &share.id, &code);
+    let access = crate::run_share_access::new_access(id, &share.id, &code);
     let doc = serde_json::to_value(&access).map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
     match state.es.index_doc_create(crate::run_share_access::ACCESS_INDEX, &share.id, doc).await {
-        Ok(()) => Ok(Json(json!({"share": share, "code": code}))),
+        Ok(()) => Ok(json!({"share": share, "code": code})),
         Err(err) => {
             tracing::warn!(share = %share.id, "share access record not written: {err:?}");
-            Ok(Json(json!({"share": share, "code": Value::Null})))
+            Ok(json!({"share": share, "code": Value::Null}))
         }
     }
 }

@@ -25,7 +25,7 @@ pub const MAX_PROBE_AGE: Duration = Duration::from_secs(300);
 
 /// Routes the host probe reports on. Ghidra is not probed: its spool worker
 /// already publishes a status file that `spool_status_stale` reads.
-pub const PROBED_ROUTES: &[&str] = &["linux-sandbox", "windows-sandbox", "windows-ghosts", "revdeck", "cape"];
+pub const PROBED_ROUTES: &[&str] = &["linux-sandbox", "windows-sandbox", "windows-ghosts", "revdeck", "cape", "statictools"];
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct RouteProbe {
@@ -84,6 +84,71 @@ pub struct ReadinessReport {
     /// routes with more than one image (the Windows sandbox) are listed.
     #[serde(default)]
     pub guest_images: HashMap<String, HashMap<String, RouteProbe>>,
+    /// Per route, per guest image (#4224): what the golden image really
+    /// contains, as the inventory written at image build time says
+    /// (sandbox/image-inventory.py). Absent from a probe older than #4224 and
+    /// for an image whose build wrote no inventory.
+    #[serde(default)]
+    pub image_inventory: HashMap<String, HashMap<String, ImageInventory>>,
+}
+
+/// One application installed in a golden image.
+#[derive(Deserialize, serde::Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct InventoryApp {
+    pub name: String,
+    pub version: String,
+    pub publisher: String,
+}
+
+/// One update (hot fix) installed in a golden image.
+#[derive(Deserialize, serde::Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct InventoryHotfix {
+    pub id: String,
+    pub description: String,
+}
+
+/// A browser the image has, with the id run options use (edge, chrome,
+/// firefox, ie).
+#[derive(Deserialize, serde::Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct InventoryBrowser {
+    pub id: String,
+    pub label: String,
+    pub version: String,
+}
+
+/// A golden image's inventory (#4224), generated when the image is built.
+#[derive(Deserialize, serde::Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct ImageInventory {
+    pub image: String,
+    pub generated_at: String,
+    /// SHA-256 of the golden image file the inventory was read from; the
+    /// probe lists an inventory only while it matches the image on disk.
+    pub image_sha256: String,
+    pub os: String,
+    pub os_version: String,
+    pub arch: String,
+    /// Installed display languages (e.g. en-US).
+    pub locales: Vec<String>,
+    /// Named software sets the image offers (one per image today).
+    pub software_sets: Vec<String>,
+    pub browsers: Vec<InventoryBrowser>,
+    pub applications: Vec<InventoryApp>,
+    pub hotfixes: Vec<InventoryHotfix>,
+}
+
+/// The inventory of one route's image, while the report is fresh.
+pub fn inventory_for<'a>(
+    report: Option<&'a ReadinessReport>,
+    route: &str,
+    image: &str,
+    now: DateTime<Utc>,
+) -> Option<&'a ImageInventory> {
+    let report = report.filter(|r| is_fresh(r, now))?;
+    report.image_inventory.get(route)?.get(image)
 }
 
 /// True when the report is younger than `MAX_PROBE_AGE` and not from the
@@ -163,6 +228,7 @@ mod tests {
             isolation: HashMap::new(),
             network_modes: HashMap::new(),
             guest_images: HashMap::new(),
+            image_inventory: HashMap::new(),
             probed_at: probed_at.into(),
             routes: routes
                 .iter()
