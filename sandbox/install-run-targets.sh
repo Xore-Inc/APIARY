@@ -50,6 +50,9 @@ check() {
     [[ -d /var/lib/apiary-uploads/$d ]] && stat -c "%n %U %a %C" "/var/lib/apiary-uploads/$d" || { echo "/var/lib/apiary-uploads/$d missing"; rc=1; }
   done
   [[ -d /var/lib/apiary-image-inventory ]] && echo "/var/lib/apiary-image-inventory present" || { echo "inventory dir missing"; rc=1; }
+  if [[ -d /opt/CAPEv2/conf ]]; then
+    cmp -s "$here/cape/capev2-overrides/conf/api.conf.d/50-apiary.conf" /opt/CAPEv2/conf/api.conf.d/50-apiary.conf && echo "CAPE taskdelete override current" || { echo "CAPE taskdelete override differs"; rc=1; }
+  fi
   return $rc
 }
 
@@ -88,6 +91,14 @@ for unit in "${units[@]}"; do
   fi
   install -m 0644 -o root -g root "$here/$unit" "/etc/systemd/system/$(basename "$unit")"
 done
+# #4226: CAPE's task deletion API (for the run-level purge), when CAPE is here.
+cape_conf=/opt/CAPEv2/conf/api.conf.d/50-apiary.conf
+if [[ -d /opt/CAPEv2/conf ]] && ! cmp -s "$here/cape/capev2-overrides/conf/api.conf.d/50-apiary.conf" "$cape_conf"; then
+  [[ -f $cape_conf ]] && cp -a "$cape_conf" "$cape_conf.bak-runtargets-$stamp"
+  install -d -m 0755 -o cape -g cape /opt/CAPEv2/conf/api.conf.d
+  install -m 0644 -o cape -g cape "$here/cape/capev2-overrides/conf/api.conf.d/50-apiary.conf" "$cape_conf"
+  systemctl try-restart cape-web.service
+fi
 command -v restorecon >/dev/null && restorecon -R "$libexec" /usr/local/sbin/honeypot-sandbox-submit /etc/systemd/system/honeypot-sandbox-purge.service 2>/dev/null || true
 systemctl daemon-reload
 check
