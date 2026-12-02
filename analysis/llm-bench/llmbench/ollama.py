@@ -1,5 +1,9 @@
 """Minimal Ollama client that measures what the benchmark reports.
 
+Requests carry keep_alive 5m: long enough between the cases of one run,
+short enough that a crashed run cannot pin the card for long (the drainer
+only unloads the live Ollama, never this one).
+
 Every request is streamed so time-to-first-token is measured on the client
 side, and so a run can be abandoned between chunks when the GPU queue needs
 the card back (closing the stream is what makes Ollama cancel the inference
@@ -151,7 +155,7 @@ class Client:
         while self.ps() and time.monotonic() < deadline:
             time.sleep(1)
 
-    def load(self, model: str, num_ctx: int, keep_alive: str = "30m") -> float:
+    def load(self, model: str, num_ctx: int, keep_alive: str = "5m") -> float:
         """Load `model` with a `num_ctx` KV cache and return the load time."""
         t0 = time.monotonic()
         with self._post("/api/generate", {"model": model, "prompt": "", "keep_alive": keep_alive,
@@ -161,7 +165,7 @@ class Client:
 
     def chat(self, model: str, messages: list[dict], *, options: dict | None = None,
              fmt: dict | str | None = None, tools: list[dict] | None = None,
-             think: bool | str | None = None, keep_alive: str = "30m",
+             think: bool | str | None = None, keep_alive: str = "5m",
              should_stop: Callable[[], bool] | None = None) -> ChatResult:
         body: dict[str, Any] = {"model": model, "messages": messages, "stream": True,
                                 "keep_alive": keep_alive, "options": options or {}}

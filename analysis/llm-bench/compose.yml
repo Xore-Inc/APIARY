@@ -59,12 +59,12 @@ services:
       retries: 3
 
   # Newer Ollama, own model store, only for architectures 0.40.16 cannot
-  # load (Inkling 2's inkling2_loop needs 0.40.17+). Start it on its own
+  # load (the inkling2_loop GGUFs need the llama.cpp in 0.40.19+). Start it on its own
   # (`--profile next`); run a baseline model on both to keep results
   # comparable. Same isolation as above.
   bench-ollama-next:
     profiles: [next]
-    image: ollama/ollama:0.40.17@sha256:ccc42bcd3d5fcf7ab0d532b300382154e1a4da56fc666bdb313b78ebdd912754
+    image: ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4
     container_name: llm-bench-ollama-next
     restart: "no"
     labels:

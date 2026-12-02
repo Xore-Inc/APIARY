@@ -3,7 +3,9 @@
 Phase 1 and 2 of epic #4245: what APIARY asks a local model to do, which
 models are worth testing for each job, one benchmark suite per job built from
 real captured data, and how each candidate fits the shared RTX 4000 Ada
-(20 GB). Phase 3 (switching models) waits for review of these results.
+(20 GB). Sections 1–8 are the first round (2026-12-01); **section 9 is the
+widened round (2026-12-02) and supersedes their numbers and
+recommendations.** Phase 3 (switching models) waits for Xore's decision.
 **No production model has been changed.**
 
 Code: [`analysis/llm-bench/`](../analysis/llm-bench/). Serving stack:
@@ -156,12 +158,17 @@ sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9243 GPU_QUEUE_ES_NETWORK=apiar
 # run (lease on by default; the GPU-queue curl config is root-only)
 sudo env GPU_QUEUE_ES_HOST=https://elasticsearch:9243 GPU_QUEUE_ES_NETWORK=apiary-es-clients \
   python -m llmbench run event --suite-file /var/lib/llm-bench/suites/event-v1.json --models qwen3:14b,…
-python -m llmbench fit --models … --contexts 8192,16384,32768,49152,65536
+python -m llmbench fit --models … --contexts 32768,65536,98304,131072 --kv-type q8_0 --stop-on-offload
+# KV dtype sweep: recreate the benchmark Ollama with another cache type first
+LLM_BENCH_KV_CACHE_TYPE=f16 docker compose -p llm-bench -f analysis/llm-bench/compose.yml up -d --force-recreate bench-ollama
+# architectures 0.40.16 cannot load (inkling2_loop): the 0.40.19 side instance
+docker compose -p llm-bench -f analysis/llm-bench/compose.yml --profile next up -d bench-ollama-next
+python -m llmbench run event … --container llm-bench-ollama-next
 python -m llmbench report /var/lib/llm-bench/runs/<run>
 ```
 
-Until the drainer change is deployed on the host, keep `--window` under the
-old drainer's 1,200 s stale bound (the first run used 1,100 s).
+The drainer lease change (#4256) is installed on the host since 2026-12-02,
+so lease windows may exceed the old 1,200 s stale bound.
 
 ## 5. First results (2026-12-01)
 

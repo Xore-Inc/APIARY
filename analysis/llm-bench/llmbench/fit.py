@@ -86,6 +86,7 @@ def fit_model(client: Client, lease, model: str, contexts: list[int], out_dir: P
                    "baseline_vram_mib": sess.baseline_mib}
             row["kv_type"] = kv_type
             row["kv_estimate"] = estimate
+            probe(sess, "Say OK.", 4)  # warm-up: the first request after a load pays one-off setup costs
             row["short"] = probe(sess, SHORT_PROMPT, 256)
             if deep and (deep_at is None or ctx in deep_at):
                 row["deep"] = probe(sess, filler_tokens(int(ctx * 0.75)), 128)

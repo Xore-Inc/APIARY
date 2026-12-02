@@ -61,8 +61,12 @@ def render(paths: list[Path]) -> str:
                 key = (r["model"], r.get("kv_type", "q8_0"))
                 b = best.setdefault(key, {"max_ctx": 0, "est": (r.get("kv_estimate") or {}).get("kv_bytes_per_token_f16"),
                                           "weights": None, "tps64": None})
-                if r.get("fully_on_gpu") and r["num_ctx"] > b["max_ctx"]:
-                    b["max_ctx"] = r["num_ctx"]
+                # Ollama clamps num_ctx to the model's native context: report what it really ran
+                real = min(r["num_ctx"], r.get("context_length") or r["num_ctx"])
+                if real < r["num_ctx"]:
+                    b["native_cap"] = real
+                if r.get("fully_on_gpu") and real > b["max_ctx"]:
+                    b["max_ctx"] = real
                 if r["num_ctx"] == 65536:
                     b["tps64"] = (r.get("deep") or {}).get("gen_tps") or (r.get("short") or {}).get("gen_tps")
         models = sorted({m for m, _ in best})
@@ -73,7 +77,11 @@ def render(paths: list[Path]) -> str:
         out.append("|" + "---|" * len(head))
         for m in models:
             est = next((best[(m, k)]["est"] for k in kvs if (m, k) in best), None)
-            out.append("| " + " | ".join([short(m), _fmt(est), *[_fmt((best.get((m, k)) or {}).get("max_ctx")) for k in kvs],
+            def cell(k):
+                b = best.get((m, k)) or {}
+                v = _fmt(b.get("max_ctx"))
+                return f"{v} (native cap)" if b.get("native_cap") and b.get("max_ctx") == b.get("native_cap") else v
+            out.append("| " + " | ".join([short(m), _fmt(est), *[cell(k) for k in kvs],
                                           *[_fmt((best.get((m, k)) or {}).get("tps64")) for k in kvs]]) + " |")
         out.append("")
         out.append("### Hardware fit (RTX 4000 Ada, 20 GB)\n")
