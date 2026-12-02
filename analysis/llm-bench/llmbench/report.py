@@ -54,8 +54,30 @@ def render(paths: list[Path]) -> str:
             out.append("| " + " | ".join(vals) + " |")
         out.append("")
     if fits:
+        # max fully-on-GPU context per model and KV type
+        best: dict[tuple[str, str], dict] = {}
+        for rows in fits:
+            for r in rows:
+                key = (r["model"], r.get("kv_type", "q8_0"))
+                b = best.setdefault(key, {"max_ctx": 0, "est": (r.get("kv_estimate") or {}).get("kv_bytes_per_token_f16"),
+                                          "weights": None, "tps64": None})
+                if r.get("fully_on_gpu") and r["num_ctx"] > b["max_ctx"]:
+                    b["max_ctx"] = r["num_ctx"]
+                if r["num_ctx"] == 65536:
+                    b["tps64"] = (r.get("deep") or {}).get("gen_tps") or (r.get("short") or {}).get("gen_tps")
+        models = sorted({m for m, _ in best})
+        kvs = [k for k in ("f16", "q8_0", "q4_0") if any(kv == k for _, kv in best)]
+        out.append("### Max context fully on the GPU, per KV cache type\n")
+        head = ["model", "KV bytes/token (f16, computed)", *[f"max ctx {k}" for k in kvs], *[f"tok/s @64k {k}" for k in kvs]]
+        out.append("| " + " | ".join(head) + " |")
+        out.append("|" + "---|" * len(head))
+        for m in models:
+            est = next((best[(m, k)]["est"] for k in kvs if (m, k) in best), None)
+            out.append("| " + " | ".join([short(m), _fmt(est), *[_fmt((best.get((m, k)) or {}).get("max_ctx")) for k in kvs],
+                                          *[_fmt((best.get((m, k)) or {}).get("tps64")) for k in kvs]]) + " |")
+        out.append("")
         out.append("### Hardware fit (RTX 4000 Ada, 20 GB)\n")
-        head = ["model", "num_ctx", "GPU", "model VRAM MiB", "KV MiB/1k tok", "gen tok/s short", "gen tok/s deep",
+        head = ["model", "KV", "num_ctx", "GPU", "model VRAM MiB", "KV MiB/1k tok", "gen tok/s short", "gen tok/s deep",
                 "prefill tok/s deep", "TTFT deep s"]
         out.append("| " + " | ".join(head) + " |")
         out.append("|" + "---|" * len(head))
@@ -64,7 +86,7 @@ def render(paths: list[Path]) -> str:
             for r in rows:
                 gpu = "full" if r.get("fully_on_gpu") else f"{_fmt(r.get('gpu_fraction'), 2)}"
                 deep = r.get("deep") or {}
-                out.append("| " + " | ".join([short(r["model"]), str(r["num_ctx"]), gpu, _fmt(r.get("model_vram_mib")),
+                out.append("| " + " | ".join([short(r["model"]), r.get("kv_type", "q8_0"), str(r["num_ctx"]), gpu, _fmt(r.get("model_vram_mib")),
                                               _fmt(kv), _fmt((r.get("short") or {}).get("gen_tps")),
                                               _fmt(deep.get("gen_tps")), _fmt(deep.get("prefill_tps")),
                                               _fmt(deep.get("ttft_s"), 1)]) + " |")

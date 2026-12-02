@@ -33,10 +33,11 @@ from .ghidra import FACTS, label_for
 
 HERE = Path(__file__).resolve().parent
 SUITE = "revdeck"
-SUITE_VERSION = "revdeck-v1"
+SUITE_VERSION = "revdeck-v2"
 # Rev·Deck talks to the live Ollama's OpenAI endpoint, whose server default
 # context is OLLAMA_CONTEXT_LENGTH=32768; think is left to the model.
-PRODUCTION_OPTIONS = {"temperature": 0.2, "seed": 144, "num_ctx": 32768, "num_predict": 4096}
+# 64k: the phase-1 runs showed 32k overflowing on the candidates' first turn.
+PRODUCTION_OPTIONS = {"temperature": 0.2, "seed": 144, "num_ctx": 65536, "num_predict": 4096}
 MAX_TOOL_ROUNDS_FIRST = 12   # Rev·Deck's _DEFAULT_MAX_AUTONOMOUS_STEPS
 CONTAINER = os.environ.get("LLMBENCH_REVDECK_CONTAINER", "ghidra-revdeck-1")
 
@@ -106,7 +107,7 @@ def build(es, out_path: Path, *, max_cases: int = 8, overrides_path: Path | None
     """sources: [revdeck results dir, ghidra suite file, sample dir]. Cases are the Rev·Deck
     jobs of samples that are also in the Ghidra suite (so facts are labelled);
     the system prompt and tool schemas are snapshotted from production."""
-    srcs = sources or ["/var/lib/honeypot-revdeck/results", str(out_path.parent / "ghidra-v1.json")]
+    srcs = sources or ["/var/lib/honeypot-revdeck/results", str(out_path.parent / "ghidra-v2.json")]
     results_dir, ghidra_suite = Path(srcs[0]), Path(srcs[1])
     ghidra_cases = {c["sha256"]: c for c in json.loads(ghidra_suite.read_text())["cases"]} if ghidra_suite.exists() else {}
     system_prompt, cases = None, []
@@ -132,7 +133,7 @@ def build(es, out_path: Path, *, max_cases: int = 8, overrides_path: Path | None
         from .ghidra import load_worker
         worker = load_worker()
         have = {c["sha256"] for c in cases}
-        samples = {}
+        samples = {sha: Path(g["sample_path"]) for sha, g in ghidra_cases.items() if g.get("sample_path")}
         for f in Path(srcs[2]).iterdir():
             if f.is_file() and f.stat().st_size > 1024 and f.read_bytes()[:4] == b"\x7fELF":
                 samples.setdefault(hashlib.sha256(f.read_bytes()).hexdigest(), f)
