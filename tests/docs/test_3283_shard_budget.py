@@ -226,28 +226,26 @@ def policy_ages(text: str, retention_days: int) -> dict[str, int]:
     The ages are shell arithmetic, not literals, because #2193 made every window
     derive from HONEYPOT_RETENTION_DAYS. Evaluating them here rather than
     reading a hardcoded table is the point: change the knob and the projection
-    moves with it. The four forms that appear are handled explicitly instead of
+    moves with it. The forms that appear are handled explicitly instead of
     `eval`, so this stays a parser and not a code-execution hole.
     """
-    suricata_days = max(1, retention_days * 7 // 30)
     ages: dict[str, int] = {}
     loop = re.search(r"for spec in\s+(.*?); do", text, re.S).group(1)
     for name, expr in re.findall(r'"([a-z0-9\-]+):([^"]+)"', loop):
-        ages[name] = _evaluate_age(expr, retention_days, suricata_days)
+        ages[name] = _evaluate_age(expr, retention_days)
     # honeypot-30d is defined outside the loop because its hot phase is a real
     # rollover rather than delete-only. Its delete age is still the knob.
     rollover = re.search(r'_ilm/policy/honeypot-30d.*?\\"min_age\\":\\"\$(\{retention_days\})d\\"', text, re.S)
     assert rollover, "honeypot-30d's delete.min_age is no longer the retention knob"
-    ages["honeypot-30d"] = _evaluate_age("${retention_days}d", retention_days, suricata_days)
+    ages["honeypot-30d"] = _evaluate_age("${retention_days}d", retention_days)
     return ages
 
 
-def _evaluate_age(expr: str, retention_days: int, suricata_days: int) -> int:
+def _evaluate_age(expr: str, retention_days: int) -> int:
     multipliers = {
         "${retention_days}d": retention_days,
         "$(( retention_days * 2 ))d": retention_days * 2,
         "$(( retention_days * 6 ))d": retention_days * 6,
-        "${suricata_days}d": suricata_days,
     }
     if expr not in multipliers:
         raise AssertionError(
@@ -408,6 +406,19 @@ def test_no_routing_rule_writes_to_a_dateless_index():
     )
 
 
+def test_suricata_keeps_the_full_retention_window():
+    """suricata-7d follows HONEYPOT_RETENTION_DAYS 1:1 (#4321).
+
+    It used to be retention*7/30 (4 days at 21) while honeypot-v2 kept 21, so an
+    alert outlived by 17 days nothing that explained it. The name stays; the age
+    is the knob.
+    """
+    sh = SETUP.read_text(encoding="utf-8")
+    for retention in (7, 21, 30):
+        ages = policy_ages(sh, retention)
+        assert ages["suricata-7d"] == retention == ages["honeypot-30d"], (retention, ages)
+
+
 def test_every_routing_family_resolves_to_a_policy_that_deletes():
     """A family with no delete phase is the arkime_sessions3-* bug (#3283).
 
@@ -445,7 +456,11 @@ def test_the_steady_state_fits_under_the_default_shard_ceiling():
     does not raise it (test_3283_fix.py asserts the raised 1500 is absent), so
     this is the test that makes leaving the default at 1000 safe.
     """
-    budget = project(30)
+    # The retention the Elasticsearch stack ships. It was 30 (the setup script's
+    # fallback) until #4321 gave Suricata the full window: at 30 the projection
+    # is ~920 shards, so the fallback no longer fits and a deployment that runs
+    # with the knob unset must set it (see shipped_retention_values()).
+    budget = project(max(shipped_retention_values()))
     assert not budget["unbounded"], f"unbudgeted routing rules: {budget['unbounded']}"
     assert not budget["unresolved"], f"routing families with no deletable policy: {budget['unresolved']}"
     limit = int(CEILING * BUDGET_FRACTION)
@@ -461,13 +476,18 @@ def test_the_steady_state_fits_under_the_default_shard_ceiling():
 
 
 def shipped_retention_values() -> list[int]:
-    """Every HONEYPOT_RETENTION_DAYS a stack in this repo actually ships."""
+    """Every HONEYPOT_RETENTION_DAYS a stack that talks to Elasticsearch ships.
+
+    vps/.env.example is left out on purpose: the VPS stack runs no Elasticsearch
+    (its compose has none), so its 30 only scales the on-disk log pruning and
+    never reaches an ILM policy or this shard arithmetic.
+    """
     values = set()
-    for path in REPO_ROOT.rglob("*.env.example"):
+    for path in (REPO_ROOT / "arcane").rglob("*.env.example"):
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.startswith("HONEYPOT_RETENTION_DAYS="):
                 values.add(int(line.split("=", 1)[1]))
-    assert values, "no HONEYPOT_RETENTION_DAYS found in any .env.example"
+    assert values, "no HONEYPOT_RETENTION_DAYS found in any arcane/ .env.example"
     return sorted(values)
 
 
@@ -476,7 +496,7 @@ def test_every_shipped_retention_value_fits_the_ceiling():
 
     #2193 made every window derive from HONEYPOT_RETENTION_DAYS, so the budget
     is a function of the knob. This asserts it for the values the stacks
-    actually ship -- 21 (homeserver) and 30 (VPS) -- read out of the
+    actually ship to an Elasticsearch stack -- 21 (homeserver) -- read out of the
     `.env.example` files rather than hardcoded, so a stack changing its own
     default is covered automatically.
 

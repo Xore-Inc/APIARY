@@ -77,6 +77,12 @@ sudo python3 -I scripts/es-security-provision.py            # as apiary-admin
 sudo python3 -I scripts/es-security-provision.py --check    # every user authenticates
 ```
 
+The provisioner dials the shim on `apiary-es-clients`, then `honeypot-llm-data`,
+and the Swarm overlay `apiary-es` last: the host's root namespace cannot reach the
+overlay address, and Docker lists it first (#4328). It connects to each address
+in turn and, if none answers, says which ones it dialled. `ES_PROVISION_ADDR=<ip>:9243`
+forces one address.
+
 `--bootstrap` authenticates anonymously and only works while the stage-1
 anonymous superuser exists. Kibana's own system user is the `elastic/kibana`
 service account; its token is the `kibana_es_token_v1` secret. Browser

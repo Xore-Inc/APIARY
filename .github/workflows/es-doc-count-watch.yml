@@ -2,7 +2,7 @@ name: Doc-count watch
 
 # Scheduled sentinel for #4321: on 2026-12-02 the live check's fixed Suricata
 # event disappeared, and only an investigation showed that ILM had removed it
-# on schedule (suricata-7d deletes at 4 days). Nothing recorded the per-index
+# on schedule (suricata-7d then deleted at 4 days; it now follows the 21-day knob). Nothing recorded the per-index
 # document counts, so a planned retention delete and a real loss looked the
 # same. scripts/es-doc-count-watch.py keeps the counts of the raw telemetry
 # indices and opens (or appends to) one `doc-count-alarm` issue when an index
