@@ -29,7 +29,7 @@ def explain(policies: dict[str, str]) -> dict:
 
 
 POLICIES = {
-    "suricata-7d": {"policy": {"phases": {"delete": {"min_age": "4d", "actions": {"delete": {}}}}}},
+    "suricata-7d": {"policy": {"phases": {"delete": {"min_age": "21d", "actions": {"delete": {}}}}}},
     "honeypot-30d": {"policy": {"phases": {"delete": {"min_age": "21d", "actions": {"delete": {}}}}}},
     "keep-forever": {"policy": {"phases": {}}},
 }
@@ -42,7 +42,7 @@ class Snapshot(unittest.TestCase):
             explain({"suricata-v2-alert-2026.11.28": "suricata-7d"}),
             watch.delete_ages(POLICIES),
         )
-        self.assertEqual(snap["suricata-v2-alert-2026.11.28"], {"docs": 81120, "policy": "suricata-7d", "delete_due_ms": CREATED + 4 * DAY})
+        self.assertEqual(snap["suricata-v2-alert-2026.11.28"], {"docs": 81120, "policy": "suricata-7d", "delete_due_ms": CREATED + 21 * DAY})
         self.assertEqual(snap["dead-letter-honeypot"], {"docs": 5, "policy": None, "delete_due_ms": None})
 
     def test_durations_and_policies_without_a_delete_phase(self):
@@ -55,18 +55,25 @@ class Snapshot(unittest.TestCase):
 class Compare(unittest.TestCase):
     def setUp(self):
         self.prev = {
-            "suricata-v2-alert-2026.11.28": {"docs": 81120, "policy": "suricata-7d", "delete_due_ms": CREATED + 4 * DAY},
+            "suricata-v2-alert-2026.11.28": {"docs": 81120, "policy": "suricata-7d", "delete_due_ms": CREATED + 21 * DAY},
             ".ds-honeypot-v2-2026.11.28-2026.11.28-000001": {"docs": 785581, "policy": "honeypot-30d", "delete_due_ms": CREATED + 21 * DAY},
             "zeek-v1-conn-2026.11.27": {"docs": 1676465, "policy": "zeek-60d", "delete_due_ms": CREATED + 42 * DAY},
             "dead-letter-honeypot": {"docs": 10, "policy": None, "delete_due_ms": None},
         }
 
-    def test_the_4321_incident_is_retention_not_a_finding(self):
-        # 2026-12-02T00:13:33Z: ILM removed the 11-28 Suricata index at 4 days.
+    def test_a_suricata_index_removed_at_the_21_day_window_is_retention(self):
+        # #4321: ILM removed Suricata at 4 days (2026-12-02T00:13:33Z) until the
+        # policy followed HONEYPOT_RETENTION_DAYS=21; the delete is now due at 21.
         cur = {k: v for k, v in self.prev.items() if not k.startswith("suricata")}
-        findings, retention = watch.compare(self.prev, cur, CREATED + 4 * DAY + 13 * 60_000)
+        findings, retention = watch.compare(self.prev, cur, CREATED + 21 * DAY + 13 * 60_000)
         self.assertEqual(findings, [])
         self.assertEqual([r["index"] for r in retention], ["suricata-v2-alert-2026.11.28"])
+
+    def test_a_suricata_index_gone_at_the_old_4_day_age_is_a_finding(self):
+        cur = {k: v for k, v in self.prev.items() if not k.startswith("suricata")}
+        findings, retention = watch.compare(self.prev, cur, CREATED + 4 * DAY + 13 * 60_000)
+        self.assertEqual(retention, [])
+        self.assertEqual([f["index"] for f in findings], ["suricata-v2-alert-2026.11.28"])
 
     def test_an_index_gone_before_its_delete_was_due_is_a_finding(self):
         cur = {k: v for k, v in self.prev.items() if not k.startswith(".ds-honeypot")}

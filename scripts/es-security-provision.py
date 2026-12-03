@@ -6,8 +6,10 @@ and users, never passwords), keeps one generated password per user in
 /etc/apiary/es-security/users/<user>.pass (0600, created when missing, never
 printed), and PUTs every role and user through the shim's end-to-end TLS port
 (hp-elasticsearch-shim:9243, verified against the APIARY CA with SNI
-`elasticsearch`). Idempotent: re-running re-applies the same definitions and
-passwords.
+`elasticsearch`). The shim's address is the one on `apiary-es-clients` (then
+`honeypot-llm-data`); the Swarm overlay address is tried last because the host
+cannot reach it (#4328), and ES_PROVISION_ADDR=<ip>:9243 still overrides.
+Idempotent: re-running re-applies the same definitions and passwords.
 
 Users flagged host_curlrc also get /etc/apiary/es-clients/<user>.curlrc
 (0600, `user = "<name>:<password>"`) for host tools that run curl with -K.
@@ -39,17 +41,69 @@ CA = os.environ.get("ES_CA_CERT", "/etc/apiary/es-ca.crt")
 SNI = "elasticsearch"
 
 
+# Networks the shim sits on, in the order a host process should try them. The
+# host's root namespace reaches the bridges (`apiary-es-clients` is the one every
+# consumer uses, `honeypot-llm-data` the llm-worker's) but not the Swarm overlay
+# `apiary-es`, whose address is only routable from inside the overlay. Docker
+# lists networks alphabetically, so the first address is the overlay's: taking
+# it dials an address nothing on the host can reach and times out (#4328).
+SHIM_NETWORK_PREFERENCE = ("apiary-es-clients", "honeypot-llm-data")
+SHIM_PORT = 9243
+CONNECT_TIMEOUT = 5
+
+
+def shim_candidates(networks: dict[str, dict]) -> list[tuple[str, str]]:
+    """(network, ip) pairs from `docker inspect` network settings, best first.
+
+    The preferred bridges come first in SHIM_NETWORK_PREFERENCE order, then any
+    other network by name; the overlay goes last, since the host cannot dial it.
+    Networks without an address (stopped container) are skipped.
+    """
+    named = [(name, (cfg or {}).get("IPAddress", "")) for name, cfg in networks.items()]
+    named = [(name, ip) for name, ip in named if ip]
+
+    def rank(item: tuple[str, str]) -> tuple[int, str]:
+        name = item[0]
+        if name in SHIM_NETWORK_PREFERENCE:
+            return (0, f"{SHIM_NETWORK_PREFERENCE.index(name):02d}")
+        return (2, name) if name == "apiary-es" else (1, name)
+
+    return sorted(named, key=rank)
+
+
+def pick_address(candidates: list[tuple[str, str]], connect=None) -> tuple[str, int]:
+    """The first candidate that accepts a TCP connection on the shim's TLS port.
+
+    Raises SystemExit naming every network and address that was dialled and why
+    it failed, so a run that cannot reach the shim says which addresses it tried
+    instead of dying later with a bare TimeoutError.
+    """
+    if not candidates:
+        raise SystemExit("hp-elasticsearch-shim has no address on any network (is it running?)")
+    connect = connect or (lambda addr: socket.create_connection(addr, timeout=CONNECT_TIMEOUT).close())
+    tried = []
+    for network, ip in candidates:
+        try:
+            connect((ip, SHIM_PORT))
+        except OSError as exc:
+            tried.append(f"{network} {ip}:{SHIM_PORT} ({type(exc).__name__}: {exc})")
+            continue
+        return ip, SHIM_PORT
+    raise SystemExit(
+        "cannot reach hp-elasticsearch-shim from this host; dialled "
+        + "; ".join(tried)
+        + ". Run on the homeserver as root, or set ES_PROVISION_ADDR=<ip>:9243."
+    )
+
+
 def shim_address() -> tuple[str, int]:
     override = os.environ.get("ES_PROVISION_ADDR", "")
     if override:
         host, _, port = override.rpartition(":")
         return host, int(port)
-    fmt = "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"
-    out = subprocess.run(["docker", "inspect", "-f", fmt, "hp-elasticsearch-shim"],
-                         capture_output=True, text=True, check=True).stdout.split()
-    if not out:
-        raise SystemExit("hp-elasticsearch-shim has no address")
-    return out[0], 9243
+    out = subprocess.run(["docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", "hp-elasticsearch-shim"],
+                         capture_output=True, text=True, check=True).stdout
+    return pick_address(shim_candidates(json.loads(out or "{}")))
 
 
 class Es:

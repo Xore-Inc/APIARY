@@ -2231,8 +2231,11 @@ when:
   policy's delete `min_age`), or is gone without any ILM delete phase.
 
 An index that ILM removes on schedule is counted as retention, not as a
-finding. The issue that led here was exactly that case: `suricata-7d` deletes at
-4 days under `HONEYPOT_RETENTION_DAYS=21` (docs/SENSORS.md). The issue is never
+finding. The issue that led here was exactly that case: `suricata-7d` used to delete
+at 4 days under `HONEYPOT_RETENTION_DAYS=21`, and now deletes at 21 like the
+other raw families (docs/SENSORS.md). The watch reads each policy's delete
+`min_age` from Elasticsearch on every run, so a retention change needs no change
+here. The issue is never
 closed automatically, because a loss does not recover by itself. Derived indices
 that are rebuilt every cycle (`flow-links-v1`, `cred-reuse-v1`, `campaigns-v1`,
 ...) are not watched.

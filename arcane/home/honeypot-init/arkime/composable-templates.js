@@ -80,8 +80,8 @@
 //     the template that references it, is the ordering that cannot lose.
 //   * The age is HONEYPOT_RETENTION_DAYS, the same single knob every other
 //     window in this stack scales from (#261), passed into this container by
-//     honeypot-init/compose.yml. Same window as the raw event stream rather
-//     than suricata-7d's 7/30 share: the Arkime viewer and the Kibana "Arkime
+//     honeypot-init/compose.yml. Same window as the raw event stream, as
+//     suricata-7d has been since #4321: the Arkime viewer and the Kibana "Arkime
 //     Sessions" data view (docs/OPERATIONS.md) are supported workflows, and
 //     21 shards is not the problem -- unbounded growth was.
 //

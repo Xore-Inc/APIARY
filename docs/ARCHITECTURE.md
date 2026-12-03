@@ -183,8 +183,9 @@ malware, and is reached by the scoring loops — never by a browser.
 
 The three ILM names are policy *names*, not durations: `suricata-7d`,
 `honeypot-30d` and `dead-letter-60d` derive their `delete.min_age` from
-`HONEYPOT_RETENTION_DAYS` at setup time, so shrinking the knob shrinks
-retention for all of them
+`HONEYPOT_RETENTION_DAYS` at setup time (Suricata and honeypot events the full
+window, dead letters twice it; `suricata-7d` is named for its old 7-day default,
+#4321), so shrinking the knob shrinks retention for all of them
 ([STORAGE.md](STORAGE.md#retention-and-lifecycle) has the full set).
 
 Zeek indexes one index per log type per month (#3283), except

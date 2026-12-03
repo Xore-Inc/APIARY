@@ -94,23 +94,27 @@ another due to type conflicts. Non-indexable events also fall back to
 `dead-letter-honeypot` instead of being silently discarded.
 GeoIP enrichment is best-effort: empty or malformed addresses are skipped, but
 the original event is always retained.
-ILM keeps raw Suricata indices for 7 days, honeypot data streams for 30 days,
-and dead-letter records for 60 days so high-volume scans cannot fill the disk.
-Those are the values at the *code* fallback `HONEYPOT_RETENTION_DAYS=30`. Every
-window derives from that one knob, and the shipped configuration does **not**
-use the fallback: all four tracked `.env.example` files set
+ILM keeps raw Suricata indices and honeypot data streams for
+`HONEYPOT_RETENTION_DAYS` (30 at the *code* fallback), and dead-letter records
+for twice that, so high-volume scans cannot fill the disk. Every window derives
+from that one knob, and the shipped configuration does **not** use the
+fallback: the tracked `.env.example` files of the Elasticsearch stacks set
 `HONEYPOT_RETENTION_DAYS=21` (#2820), at which the three windows above become
-**4d / 21d / 42d** — Suricata is `retention*7/30` (integer-truncated, floored
-at 1) and dead-letter is `retention*2`. Only the ILM *policy names*
-(`suricata-7d`, `honeypot-30d`, `dead-letter-60d`) stay fixed; they are
-identifiers referenced by the index templates, not claims about duration.
+**21d / 21d / 42d** (dead-letter is `retention*2`). Suricata used to be
+`retention*7/30`, 4 days at 21, which deleted every Suricata day 17 days before
+the honeypot events of the same attack (#4321); since then it keeps the full
+window. Only the ILM *policy names* (`suricata-7d`, `honeypot-30d`,
+`dead-letter-60d`) stay fixed; they are identifiers referenced by the index
+templates, not claims about duration, and `suricata-7d` in particular is
+named for the old 7-day default.
 
-So a Suricata event (alert, packet, flow) older than 4 days is gone from the
-cluster, while the honeypot events of the same attack stay for 21 days. A live
-check or a link that pins a fixed Suricata document breaks after 4 days by
-design (#4321). The doc-count watch (docs/CI-CD.md) counts that as retention,
-not as a loss. The daily SLM snapshots (`honeypot-daily-*`, 14 days) still hold
-the deleted days.
+A Suricata event (alert, packet, flow) therefore stays as long as the honeypot
+events of the same attack, 21 days. Suricata is the largest term in the shard
+budget (one daily index per event type, `tests/docs/test_3283_shard_budget.py`
+projects about 660 primary shards at 21 against the 750 budget), so a deployment
+that raises the knob to 30 must first coarsen the Suricata rollover. The doc-count
+watch (docs/CI-CD.md) counts an on-schedule delete as retention, not as a loss.
+The daily SLM snapshots (`honeypot-daily-*`, 14 days) still hold the deleted days.
 
 ## Runtime resource budgets
 

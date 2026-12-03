@@ -3,8 +3,8 @@
 
 On 2026-12-02 the live check's fixed Suricata event vanished and it took an
 investigation to show that ILM had deleted it on schedule: `suricata-7d`
-deletes at 4 days under HONEYPOT_RETENTION_DAYS=21. Nothing recorded the
-document counts, so a planned retention delete and a real loss (a bad
+deleted at 4 days under HONEYPOT_RETENTION_DAYS=21 (it now keeps the full 21).
+Nothing recorded the document counts, so a planned retention delete and a real loss (a bad
 delete_by_query, a reindex that dropped documents, a restore over newer data)
 looked the same. This watch keeps the per-index counts and tells the two apart:
 

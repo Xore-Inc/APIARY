@@ -87,6 +87,13 @@ JSON
 # literal claim about the configured duration. That holds for all FOURTEEN
 # policies below, including honeypot-30d (#2193: its name predates the
 # knob and other tooling references it by name only).
+#
+# suricata-7d is the name that misleads most: since #4321 it enforces the FULL
+# retention window (21d at HONEYPOT_RETENTION_DAYS=21), not 7/30 of it. It keeps
+# its name instead of becoming suricata-21d because a policy's name is its
+# identity: renaming means a new policy, the suricata-events template and every
+# existing suricata-* index re-pointed, and the old policy deleted by hand --
+# all to print a number the knob can change again tomorrow.
 retention_days="${HONEYPOT_RETENTION_DAYS:-30}"
 # #3283: zeek and zeek-proxy write one index per log type per MONTH
 # (filebeat.yml), so their delete age is twice the retention window: a month's
@@ -95,9 +102,11 @@ retention_days="${HONEYPOT_RETENTION_DAYS:-30}"
 # 30-60 days. zeek-30d / zeek-proxy-30d stay defined for the daily indices
 # created before the switch (their lifecycle name is fixed at creation), so
 # those still expire on the old schedule.
-suricata_days=$(( retention_days * 7 / 30 ))
-[ "$suricata_days" -ge 1 ] || suricata_days=1
-for spec in "suricata-7d:${suricata_days}d" \
+# #4321: Suricata keeps the same window as the honeypot events it explains. The
+# old retention*7/30 share (4d at 21) deleted a Suricata day four days after it
+# was written while the matching honeypot-v2 events stayed 21 days, so an alert
+# could not be followed back to its flow, DNS or TLS records.
+for spec in "suricata-7d:${retention_days}d" \
             "dead-letter-60d:$(( retention_days * 2 ))d" "portbridge-30d:${retention_days}d" \
             "dionaea-incidents-30d:${retention_days}d" \
             "traefik-30d:${retention_days}d" \
