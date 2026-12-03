@@ -398,6 +398,14 @@ REVDECK_STATUS_TIMEOUT = int(os.environ.get("REVDECK_STATUS_TIMEOUT", "1800"))
 # The workflow's own default_budget bounds model turns; this bounds wall
 # clock for the whole streamed exchange, generously, on a shared GPU.
 REVDECK_CHAT_TIMEOUT = int(os.environ.get("REVDECK_CHAT_TIMEOUT", "900"))
+# #4245 phase 3: the tool steps the triage turn may take. Rev·Deck counts every
+# executed tool call against it, and program_triage's own default is 6.
+# OrcaSAQ-2 asks for four or so tools in parallel per round, so 6 ran out after
+# two rounds; Rev·Deck's closing no-tools turn sends tool_choice "none", which
+# Ollama ignores, and the model answered it with more tool calls -- no answer
+# at all. At 16 it finished in 10 steps (61 s, docs/llm-benchmark.md section
+# 10). Rev·Deck caps it at its own MAX_STEP_BUDGET (50); 0 = workflow default.
+REVDECK_TRIAGE_STEP_BUDGET = max(0, int(os.environ.get("GHIDRA_REVDECK_TRIAGE_STEP_BUDGET", "16")))
 # Answers are narrative prose (unlike triage()'s bounded JSON fields) and
 # unbounded evidence tool_result payloads never get echoed into it, but the
 # final synthesis text has no server-side cap; hold the line here too.
@@ -1530,7 +1538,8 @@ def _revdeck_triage(sample: Path) -> dict | None:
     started_at = now()
     before = len(_revdeck_history(job_id, thread_id) or [])
     t0 = time.monotonic()
-    chat = _revdeck_chat(job_id, f"{REVDECK_MESSAGE}\n\n{rdf.NEXT_STEPS_PROTOCOL}", thread_id=thread_id)
+    chat = _revdeck_chat(job_id, f"{REVDECK_MESSAGE}\n\n{rdf.NEXT_STEPS_PROTOCOL}", thread_id=thread_id,
+                         step_budget=REVDECK_TRIAGE_STEP_BUDGET or None)
     if chat is None:
         return None
     history = _revdeck_history(job_id, thread_id) or []

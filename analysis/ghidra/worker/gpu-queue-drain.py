@@ -50,6 +50,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.request
@@ -222,7 +223,36 @@ def resident_models(base: str) -> list[dict]:
     return [m for m in models if isinstance(m, dict)] if isinstance(models, list) else []
 
 
-def make_headroom(needed_mib: int, base: str) -> bool:
+OLLAMA_RUNNER_NAMES = ("llama-server", "ollama", "ollama_llama_server")
+
+
+def ollama_runner_mib() -> int:
+    """VRAM nvidia-smi attributes to Ollama runner processes, 0 when unknown.
+
+    #4245 phase 3: /api/ps's size_vram leaves out the runner's own compute
+    buffers and CUDA context -- OrcaSAQ-2 at 64k reported 15,373 MiB while its
+    llama-server held 17,914 MiB -- so the reclaimable estimate built from it
+    alone kept a 17,500 MiB job queued behind a model whose unload would have
+    freed the whole card. Leases have yielded before make_headroom() runs, so
+    a runner still on the card at that point is the live Ollama's."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=process_name,used_memory", "--format=csv,noheader,nounits"],
+            check=True, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    total = 0
+    for line in out.splitlines():
+        name, _, mib = line.rpartition(",")
+        if os.path.basename(name.strip()) in OLLAMA_RUNNER_NAMES:
+            try:
+                total += int(mib.strip())
+            except ValueError:
+                continue
+    return total
+
+
+def make_headroom(needed_mib: int, base: str, model: str | None = None) -> bool:
     """Free the card for a job that needs `needed_mib` (#4078).
 
     True when the job can start. With enough free VRAM that is immediate.
@@ -235,13 +265,19 @@ def make_headroom(needed_mib: int, base: str) -> bool:
         return True
     free = gpu_queue.nvidia_free_mib()
     models = resident_models(base)
-    reclaimable = sum(int(m.get("size_vram") or 0) for m in models) // (1024 * 1024)
+    names = [m.get("name") or m.get("model") for m in models]
+    if model and names == [model]:
+        # The job's own model is the only one resident: Ollama answers from
+        # it without a new allocation (#4245 phase 3: back-to-back Rev·Deck
+        # jobs on an 18.6 GiB estimate never fit beside their own model).
+        return True
+    reclaimable = max(sum(int(m.get("size_vram") or 0) for m in models) // (1024 * 1024),
+                      ollama_runner_mib() if models else 0)
     margin = 1024
     if free is None or not models or free + reclaimable < needed_mib + margin:
         print(f"[gpu-queue-drain] {free} MiB free, {reclaimable} MiB held by {len(models)} resident "
               f"model(s): unloading would not make the {needed_mib} MiB this job needs, leaving it queued")
         return False
-    names = [m.get("name") or m.get("model") for m in models]
     for name in names:
         try:
             _ollama_post(base, "/api/generate", {"model": name, "keep_alive": 0}, 30)
@@ -446,7 +482,7 @@ def main() -> int:
     if yield_leases(job_id, ref):
         return 0
 
-    if not make_headroom(job["estimated_vram_mib"], worker.TRIAGE_RUNTIME_BASE):
+    if not make_headroom(job["estimated_vram_mib"], worker.TRIAGE_RUNTIME_BASE, job.get("model")):
         print(f"[gpu-queue-drain] {job_id} ({ref}): still not enough free VRAM, leaving queued")
         return 0
 
