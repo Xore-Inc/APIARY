@@ -30,8 +30,11 @@ from pathlib import Path
 
 RULES_JOB_TYPE = "rules-yara"
 RULES_PROMPT_VERSION = "rules-v2"
-RULES_MODEL = os.environ.get("GPU_QUEUE_RULES_MODEL", "apiary/orcacyber-nano:mix-13g")
-RULES_ESTIMATED_VRAM_MIB = int(os.environ.get("GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB", "14800"))
+# #4245 phase 3: Agentic-27B-V2 (rules-v2 100), OpenCSG licence, internal
+# research use only (docs/llm-benchmark.md section 10). Measured 14,936 MiB
+# peak at 16k with the q8_0 KV cache. Fallback: apiary/orcacyber-nano:mix-13g, 14800.
+RULES_MODEL = os.environ.get("GPU_QUEUE_RULES_MODEL", "apiary/agentic-27b-v2:iq4_xs")
+RULES_ESTIMATED_VRAM_MIB = int(os.environ.get("GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB", "15800"))
 RULES_NUM_CTX = int(os.environ.get("GPU_QUEUE_RULES_NUM_CTX", "16384"))
 RULES_TIMEOUT = int(os.environ.get("GPU_QUEUE_RULES_TIMEOUT", "300"))
 YARA_BIN = os.environ.get("GPU_QUEUE_RULES_YARA", "yara")
