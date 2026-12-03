@@ -1753,10 +1753,30 @@ def main():
     test_triage_yields_to_a_busy_queue(model)
     test_approved_contract()
     test_gpu_queue_vendored_copy_matches_canonical()
+    test_revdeck_triage_requests_its_step_budget()
     print(f"\n{len(fails)} failure(s)")
     for f in fails:
         print(f"  - {f}")
     return 1 if fails else 0
+
+
+def test_revdeck_triage_requests_its_step_budget():
+    """#4245 phase 3: the triage turn sends GHIDRA_REVDECK_TRIAGE_STEP_BUDGET
+    (default 16) instead of program_triage's 6; 0 leaves the workflow default."""
+    w = load_worker()
+    seen = []
+    w.REVDECK_API_BASE = "http://127.0.0.1:19500"
+    w._revdeck_upload = lambda sample: "a" * 32
+    w._revdeck_wait = lambda job_id: True
+    w._revdeck_new_thread = lambda job_id: "t1"
+    w._revdeck_history = lambda job_id, thread_id=None: []
+    w._revdeck_chat = lambda job_id, message=None, **kw: seen.append(kw) or None
+    w._revdeck_triage(Path("/nonexistent"))
+    check(seen and seen[0].get("step_budget") == 16, "the triage turn asks Rev·Deck for 16 tool steps by default")
+    w.REVDECK_TRIAGE_STEP_BUDGET = 0
+    seen.clear()
+    w._revdeck_triage(Path("/nonexistent"))
+    check(seen and seen[0].get("step_budget") is None, "0 leaves Rev·Deck's workflow default")
 
 
 if __name__ == "__main__":

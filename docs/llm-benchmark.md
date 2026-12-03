@@ -547,12 +547,12 @@ Xore's decision on #4245 after section 9, implemented here.
 |---|---|---|---|---|
 | Session/event analysis, payload analysis, daily report (llm-worker) | `apiary/orcacyber-nano:mix-13g` @ `2e8d8c790da9a4390720f3326c9285c7969b3d6446d8f37ee717e0ad8e8d56ac` | 8k per request (`LLM_CONTEXT_LENGTH`), q8_0 | 13,754 MiB peak at 8k | – (llm-worker yields to every queued or running job) |
 | Vault RAG answers (backend) | same Nano | server default 32k | 14,412 MiB at 32k | `VAULT_RAG_ESTIMATED_VRAM_MIB=15200` |
-| Rule generation (YARA, new `rules-yara` queue job) | same Nano (see the licence note) | 16k (`GPU_QUEUE_RULES_NUM_CTX`) | ~13.8 GiB at 16k | `GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=14800` |
+| Rule generation (YARA, new `rules-yara` queue job) | `apiary/agentic-27b-v2:iq4_xs` @ `579c894dfd7cfa3b1c788c682208a7f4686bcdac367638c71c43ff806c2a4d73` (OpenCSG licence, see below) | 16k (`GPU_QUEUE_RULES_NUM_CTX`) | 14,936 MiB peak at 16k | `GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=15800` |
 | Rev·Deck, including the #4173 follow-ups | `apiary/orcasaq-2-27b:64k` @ `fae77e6c0b94dff34d828d856698837d7f2e463e4e020b7e98396d521daea59d` | **64k** baked into the model (`PARAMETER num_ctx 65536`: Rev·Deck uses Ollama's OpenAI endpoint, which takes no per-request context) | 17,876 MiB loaded, 17,926 MiB peak | `GHIDRA_REVDECK_ESTIMATED_VRAM_MIB=18600` |
 | Ghidra triage | `qwen3:14b` @ `bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8` (unchanged) | server default 32k | 11,692 MiB loaded, 11,742 MiB peak | `GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB=12800` |
 | galah | `qwen2.5:7b-instruct-q4_K_M` (unchanged) | – | – | – |
 
-The live Ollama stays on 0.40.16 (both models load on it), one model
+The live Ollama stays on 0.40.16 (all three new models load on it), one model
 resident at a time (`OLLAMA_MAX_LOADED_MODELS=1`), q8_0 KV server-wide. The
 estimates make the queue serialize the three models: Rev·Deck (18.6 GiB
 + the 1 GiB margin) can only start on an otherwise empty card, so the
@@ -561,37 +561,41 @@ after Nano or OrcaSAQ-2 is unloaded too. llm-worker keeps yielding to every
 queued or running job, so live on-demand work keeps priority over the
 always-on path.
 
-**Import.** Both models were copied into the live Ollama volume from the
+**Import.** The three models were copied into the live Ollama volume from the
 benchmark store, each blob re-hashed against its Hugging Face LFS SHA-256
 before `ollama create` (the Modelfiles add the Qwen 3.8 renderer and parser
 and the MTP draft setting, as Ollama's own library does). No model was
 pulled, and none was removed: `qwen3:14b` stays installed for triage and for
 rollback.
 
-**Agentic-27B-V2 not deployed (licence).** Xore picked it for rule
-generation, conditional on the licence. Its OpenCSG Model and Dataset License
-v1.0 (2026-03-29) grants use "only" for "research, evaluation, validation,
-internal development, model training, model fine-tuning, retrieval
-augmentation, quality analysis, and compliance review" (§2.2); running it as
-the production rule generator of a live platform is not in that list, and
-§4.1(2) and §13.1(2) require OpenCSG's prior written authorization before a
-model is provided "through … APIs, hosted inference services … or other
-external service methods" or its "inference … or access services" are
-offered to third parties (the dashboard has viewer accounts). §13.1(4) adds
-a separate commercial licence for "a commercial setting or external
-offering", §7.4 gives OpenCSG audit rights, and §14 puts disputes under PRC
-law with CIETAC arbitration in Beijing. Rule generation therefore uses the
-fallback, OrcaCyber-Nano (90.5 on rules-v2 against Agentic's 100). Using
-Agentic-27B-V2 needs written authorization from OpenCSG
-(lorraineg@opencsg.com, §13.2).
+**Agentic-27B-V2 for rule generation (licence).** Licence: OpenCSG Model and
+Dataset License v1.0 (2026-03-29),
+<https://huggingface.co/opencsg/Agentic-27B-V2/blob/main/OpenCSG%E6%A8%A1%E5%9E%8B%E4%B8%8E%E6%95%B0%E6%8D%AE%E9%9B%86%E8%AE%B8%E5%8F%AF%E5%8D%8F%E8%AE%AE.md>
+(the GGUF is mradermacher/Agentic-27B-V2-GGUF, a quantisation of
+opencsg/Agentic-27B-V2). §2.2 permits "research, evaluation, validation,
+internal development, …" and processing "within infrastructure owned or
+controlled by the Licensee"; §4.1 and §13.1 need OpenCSG's written
+authorization only for redistribution, for providing the model or its
+inference/access services to third parties (APIs, hosted inference, SaaS) and
+for commercial or external offerings. No registration or signed agreement is
+required; use means acceptance (§1.2). The first review stopped here because
+the dashboard has viewer accounts; Xore clarified that **APIARY is an internal
+research and development project, not offered to third parties (Xore,
+2026-12-03)**, which is inside §2.2. Conditions that follow: the weights are
+never bundled into or redistributed from any public repository or image
+(§4.1(1)/(5)), only pulled onto the analysis host; reports that name it keep
+the attribution of §6.1 (model name, OpenCSG, version, link). **Re-review this
+model** before APIARY or any part of it is offered to third parties, and
+before the module split (#4111) ships anything that carries or serves it.
 
 **Licences of what runs.** OrcaCyber-Nano 1.0: "other" (Qwen licence, per
 its card), GGUF `OrcaCyber-Nano-1.0-AI-Defense-Mix-13G.gguf`
 sha256 `6d383a19…8c75a21b`. OrcaSAQ-2: Apache-2.0,
 `OrcaSAQ-2-27B-Uncensored.gguf` sha256 `4ab6bdf8…1d439977`.
-qwen3:14b: Apache-2.0 (Ollama library). Agentic-27B-V2: OpenCSG custom
-licence (above), downloaded for the benchmark only (`Agentic-27B-V2.IQ4_XS.gguf`
-sha256 `c9103386…be43`), not in the live Ollama.
+qwen3:14b: Apache-2.0 (Ollama library). Agentic-27B-V2: OpenCSG Model and
+Dataset License v1.0, internal research use, not offered to third parties
+(Xore, 2026-12-03); `Agentic-27B-V2.IQ4_XS.gguf` sha256
+`c91033861c28a773ca09a172b9cf116eb4fff4f829630960fccad4446ae0be43`.
 
 **Rule generation (new).** `gpu-queue-drain.py --enqueue-rules <sha> [sample]`
 queues a `rules-yara` job; the drainer asks `GPU_QUEUE_RULES_MODEL` with the
@@ -623,8 +627,24 @@ REVDECK_MODEL=qwen3:14b
 # /etc/default/honeypot-ghidra (queue estimates for qwen3:14b, then restart nothing: read per run)
 REVDECK_MODEL=qwen3:14b
 GHIDRA_REVDECK_ESTIMATED_VRAM_MIB=14500
-GPU_QUEUE_RULES_MODEL=qwen3:14b
-GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=12800
+# rule generation fallback without Agentic-27B-V2:
+GPU_QUEUE_RULES_MODEL=apiary/orcacyber-nano:mix-13g
+GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=14800
 ```
+
+**What the live check changed.** The first live Rev·Deck run on OrcaSAQ-2
+failed in 40 s: Rev·Deck counts every executed tool call against the step
+budget (`program_triage` defaults to 6), OrcaSAQ-2 asks for about four tools in
+parallel per round, and Rev·Deck's closing turn sends `tool_choice: "none"`,
+which Ollama ignores, so the model answered it with more tool calls and no
+text. The benchmark loop counted rounds and dropped the tools on its closing
+turn, so it did not see this. The worker now asks for
+`GHIDRA_REVDECK_TRIAGE_STEP_BUDGET=16` on the triage turn (10 steps, 61 s, five
+valid next steps on the same job); follow-up turns stay at 4. The drainer's
+headroom check also under-counted: `/api/ps` reported OrcaSAQ-2 at 15,373 MiB
+while its runner held 17,914 MiB, so a 17,500 MiB job stayed queued behind a
+model whose unload would have freed the card. It now takes the runner's
+nvidia-smi footprint, and a job whose own model is the only one resident
+starts without an unload.
 
 <!-- phase3-verification -->

@@ -258,7 +258,8 @@ class Card:
     def __init__(self, free, resident):
         self.free, self.resident, self.posts = free, resident, []
 
-    def install(self, fake):
+    def install(self, fake, runner_mib=0):
+        drain.ollama_runner_mib = lambda: runner_mib
         fake.nvidia_free_mib = lambda: self.free
         fake.has_headroom = lambda needed, margin=1024: self.free >= needed + margin
         drain._ollama_get = lambda base, path, timeout=10: {"models": [
@@ -300,6 +301,27 @@ def test_make_headroom_unloads_the_resident_model_only_when_that_helps():
     card.install(fake)
     check(drain.make_headroom(14500, "http://ollama") is False and card.posts == [],
           "nothing resident to unload: the job stays queued")
+
+    # #4245 phase 3, measured live: OrcaSAQ-2 reported 15,373 MiB in /api/ps
+    # while its runner held 17,914 MiB, so size_vram alone said a 17,500 MiB
+    # job could never fit.
+    card = Card(free=2147, resident=[("apiary/orcasaq-2-27b:64k", 15373)])
+    card.install(fake, runner_mib=17914)
+    orig_post = drain._ollama_post
+
+    def post_frees_runner(base, path, body, timeout):
+        orig_post(base, path, body, timeout)
+        card.free = 20061
+        return {}
+    drain._ollama_post = post_frees_runner
+    check(drain.make_headroom(17500, "http://ollama", "apiary/agentic-27b-v2:iq4_xs") is True
+          and card.posts == [("/api/generate", {"model": "apiary/orcasaq-2-27b:64k", "keep_alive": 0})],
+          "the runner's real footprint (nvidia-smi), not just size_vram, counts as reclaimable")
+
+    card = Card(free=2147, resident=[("apiary/orcasaq-2-27b:64k", 15373)])
+    card.install(fake, runner_mib=17914)
+    check(drain.make_headroom(18600, "http://ollama", "apiary/orcasaq-2-27b:64k") is True and card.posts == [],
+          "the job's own model as the only resident one is headroom: nothing unloaded, no wait")
 
     card = Card(free=3000, resident=[("qwen3:14b", 14000)])
     card.install(fake)
@@ -534,7 +556,7 @@ def test_rules_job_runs_and_stores_its_result():
                                 "_evidence": staticmethod(lambda parts: ("EVIDENCE " + " ".join(parts["strings"]), "note"))})
         drain._load_ghidra_worker = lambda: worker
         orig_headroom = drain.make_headroom
-        drain.make_headroom = lambda mib, base: True
+        drain.make_headroom = lambda mib, base, model=None: True
         seen = {}
 
         def fake_generate(base, model, evidence, sample):

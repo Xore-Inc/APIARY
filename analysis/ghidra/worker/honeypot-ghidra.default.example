@@ -123,9 +123,15 @@ REVDECK_WORKFLOW=program_triage
 # The Rev·Deck model as the worker records it on queue jobs (Rev·Deck itself
 # reads MODEL_NAME from the ghidra stack's REVDECK_MODEL).
 #REVDECK_MODEL=apiary/orcasaq-2-27b:64k
-# Local-LLM YARA rule generation (gpu-queue-drain.py --enqueue-rules SHA).
-#GPU_QUEUE_RULES_MODEL=apiary/orcacyber-nano:mix-13g
-#GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=14800
+# Tool steps Rev·Deck's triage turn may take (program_triage's own default is
+# 6, too few for OrcaSAQ-2's parallel tool calls); 0 = the workflow default.
+#GHIDRA_REVDECK_TRIAGE_STEP_BUDGET=16
+# Local-LLM YARA rule generation (gpu-queue-drain.py --enqueue-rules SHA):
+# Agentic-27B-V2 under its OpenCSG licence, internal research use only, never
+# offered to third parties (docs/llm-benchmark.md section 10). Fallback:
+# apiary/orcacyber-nano:mix-13g with 14800.
+#GPU_QUEUE_RULES_MODEL=apiary/agentic-27b-v2:iq4_xs
+#GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=15800
 #GPU_QUEUE_RULES_NUM_CTX=16384
 # Seconds the drainer waits for the card to show the freed VRAM after that unload.
 #GPU_QUEUE_UNLOAD_WAIT=90
