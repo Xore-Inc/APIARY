@@ -156,7 +156,7 @@ stage_packages() {
     --run-command "dpkg --add-architecture i386 && apt-get update" \
     --run-command "$apt_get purge cloud-init cloud-guest-utils snapd lxd-installer lxd-agent-loader 2>/dev/null || true" \
     --run-command "$apt_get install linux-generic xubuntu-desktop-minimal lightdm lightdm-gtk-greeter network-manager network-manager-gnome \
-        libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 libreoffice-script-provider-python \
+        libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 libreoffice-basic-stack libreoffice-script-provider-python \
         evince mousepad vlc ristretto file-roller engrampa p7zip-full unrar default-jre python3 curl wget openssh-client \
         firefox google-chrome-stable galculator xfce4-screenshooter thunar-archive-plugin cups-client \
         fonts-liberation fonts-dejavu-core language-pack-en hunspell-en-us \
@@ -270,6 +270,7 @@ stage_finish() {
   log "finish: remove the build's traces, date the install to $installed"
   virt-customize -a "$disk" \
     --copy-in "$script_dir/guest/files/firefox-policies.json:/etc/firefox/policies" \
+    --copy-in "$script_dir/guest/files/libreoffice-site.xcd:/usr/lib/libreoffice/share/registry" \
     --run-command 'mv -f /etc/firefox/policies/firefox-policies.json /etc/firefox/policies/policies.json' \
     --run-command 'rm -f /etc/systemd/system/graphical.target.wants/realism.service /etc/systemd/system/realism.service /usr/local/sbin/realism-boot.sh; rm -rf /var/lib/realism' \
     --run-command "touch -d '$installed' /var/log/installer 2>/dev/null; true" \

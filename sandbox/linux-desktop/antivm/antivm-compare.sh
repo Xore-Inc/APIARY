@@ -17,6 +17,7 @@ persona=${base%.qcow2}.persona.json
 render="$here/../render-linux-domain.py"
 work=$(mktemp -d /var/lib/honeypot-sandbox/overlays/antivm.XXXXXX)
 trap 'rm -rf -- "$work"' EXIT
+setfacl -m u:qemu:x "$work"  # QEMU reaches the overlays, nothing else here
 install -d -m 0700 "$out"
 export LIBGUESTFS_BACKEND=${LIBGUESTFS_BACKEND:-direct}
 for identity in plain persona; do
