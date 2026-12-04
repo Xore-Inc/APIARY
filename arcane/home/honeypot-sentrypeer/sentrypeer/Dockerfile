@@ -22,7 +22,7 @@
 # threat-intel sharing for the same reason T-Pot's own ewsposter/hpfeeds
 # were declined; SENTRYPEER_PEER_TO_PEER/SENTRYPEER_API/SENTRYPEER_WEBHOOK
 # are simply never set.
-FROM alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83 AS builder
+FROM ghcr.io/xore-inc/base-alpine:edge@sha256:b6bed8037859a7650b07d4d927fd5cbaaaaecc113eb30f5cc089c36ae5172e65 AS builder
 RUN apk add --no-cache autoconf automake autoconf-archive \
 	git sqlite-dev cmocka-dev util-linux-dev curl-dev \
 	pcre2-dev jansson-dev libmicrohttpd-dev build-base \
@@ -48,7 +48,7 @@ RUN make
 RUN make check
 RUN make install
 
-FROM alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83
+FROM ghcr.io/xore-inc/base-alpine:edge@sha256:b6bed8037859a7650b07d4d927fd5cbaaaaecc113eb30f5cc089c36ae5172e65
 RUN apk -U add --no-cache \
     libcurl \
     jansson \
