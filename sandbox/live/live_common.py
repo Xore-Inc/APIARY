@@ -37,6 +37,14 @@ KEY_FILE = Path(os.environ.get("APIARY_LIVE_KEY_FILE", "/etc/apiary/live-view-ke
 
 ROUTES = ("windows-sandbox", "linux-sandbox", "cape")
 MODES = ("view", "interact")
+# #4338: token kinds. "apiary-live" opens the screen (modes above); "apiary-feed"
+# opens the run's live data feed or one connection's stream (mode "read");
+# "apiary-ctl" carries one control action (mode "control") for the run's owner
+# or an admin.
+KINDS = {"apiary-live": MODES, "apiary-feed": ("read",), "apiary-ctl": ("control",)}
+CONTROL_ACTIONS = ("extend", "stop", "take", "release")
+EXTEND_MAX_STEP = 600
+CONTROL_DIR = Path(os.environ.get("APIARY_LIVE_CONTROL_DIR", str(LIVE_DIR / "control")))
 RUN_ID = re.compile(r"^run_[0-9a-f]{8,64}$")
 JOB_ID = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 DOMAIN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -79,9 +87,9 @@ def sign(payload: dict, key: bytes) -> str:
     return f"{body}.{b64url_encode(mac)}"
 
 
-def verify(token: str, key: bytes, now: float | None = None) -> dict:
-    """The payload of a well-formed, correctly signed, current token, or TokenError.
-    The nonce is not checked here (see NonceBook); expiry is."""
+def verify(token: str, key: bytes, now: float | None = None, kind: str = "apiary-live") -> dict:
+    """The payload of a well-formed, correctly signed, current token of `kind`,
+    or TokenError. The nonce is not checked here (see NonceBook); expiry is."""
     now = time.time() if now is None else now
     if not token or len(token) > TOKEN_MAX or token.count(".") != 1:
         raise TokenError("malformed token")
@@ -97,7 +105,9 @@ def verify(token: str, key: bytes, now: float | None = None) -> dict:
         payload = json.loads(b64url_decode(body))
     except (ValueError, TypeError):
         raise TokenError("malformed payload") from None
-    if not isinstance(payload, dict) or payload.get("v") != 1 or payload.get("kind") != "apiary-live":
+    if kind not in KINDS:
+        raise TokenError("unknown token kind")
+    if not isinstance(payload, dict) or payload.get("v") != 1 or payload.get("kind") != kind:
         raise TokenError("unknown token version")
     for field in ("iat", "exp", "sess"):
         if not isinstance(payload.get(field), int):
@@ -112,8 +122,16 @@ def verify(token: str, key: bytes, now: float | None = None) -> dict:
         raise TokenError("session window invalid")
     if payload.get("route") not in ROUTES:
         raise TokenError("unknown route")
-    if payload.get("mode") not in MODES:
+    if payload.get("mode") not in KINDS[kind]:
         raise TokenError("unknown mode")
+    if kind == "apiary-ctl":
+        if payload.get("action") not in CONTROL_ACTIONS:
+            raise TokenError("unknown control action")
+        seconds = payload.get("seconds", 0)
+        if not isinstance(seconds, int) or seconds < 0 or seconds > EXTEND_MAX_STEP:
+            raise TokenError("bad seconds")
+        if payload["action"] == "extend" and seconds == 0:
+            raise TokenError("extend needs seconds")
     if not isinstance(payload.get("run"), str) or not RUN_ID.match(payload["run"]):
         raise TokenError("bad run id")
     if not isinstance(payload.get("nonce"), str) or not re.fullmatch(r"[0-9a-f]{16,64}", payload["nonce"]):
@@ -149,8 +167,16 @@ def active_path(route: str, directory: Path | None = None) -> Path:
 
 
 def publish_active(route: str, *, run_id: str, job: str, interactive: bool, vnc: dict,
-                   ends_by: float, directory: Path | None = None) -> Path:
-    """Called by a runner once its guest is up with live video on. Atomic replace."""
+                   ends_by: float, directory: Path | None = None, feeds: dict | None = None,
+                   control: dict | None = None) -> Path:
+    """Called by a runner once its guest is up with live video on. Atomic replace.
+
+    #4338: `feeds` names the run's live sources on this host (absolute paths of
+    files the runner writes while the guest runs: pcap, console, mitm, eve,
+    actions; plus guest_net, the guest's address prefix) for live_feed.py;
+    `control` the run's control facts (control_mode, started, duration,
+    extend_max, idle_fallback) for live_control.py. Neither ever comes from a
+    token or from the guest."""
     if not RUN_ID.match(run_id or ""):
         raise ValueError("a live run needs its run id")
     if not JOB_ID.match(job or ""):
@@ -160,6 +186,10 @@ def publish_active(route: str, *, run_id: str, job: str, interactive: bool, vnc:
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     state = {"version": 1, "route": route, "run_id": run_id, "job": job, "interactive": bool(interactive),
              "vnc": vnc, "ends_by": int(ends_by), "published_at": int(time.time())}
+    if feeds:
+        state["feeds"] = check_feeds(feeds)
+    if control:
+        state["control"] = {k: control[k] for k in ("control_mode", "started", "duration", "extend_max", "idle_fallback", "boot_allowance") if k in control}
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{route}.")
     with os.fdopen(fd, "w") as handle:
         json.dump(state, handle)
@@ -198,6 +228,80 @@ def read_active(route: str, directory: Path | None = None) -> dict | None:
     return state
 
 
+FEED_KEYS = ("pcap", "console", "mitm", "eve", "actions", "stats_domain", "guest_net", "browser_dir")
+
+
+def check_feeds(feeds: dict) -> dict:
+    """Only known keys; paths absolute without '..'; guest_net a dotted prefix."""
+    out = {}
+    for key, value in feeds.items():
+        if key not in FEED_KEYS or not value:
+            continue
+        value = str(value)
+        if key == "guest_net":
+            if not re.fullmatch(r"[0-9.]{1,15}", value):
+                raise ValueError("bad guest_net")
+        elif key == "stats_domain":
+            if not DOMAIN.match(value):
+                raise ValueError("bad stats domain")
+        elif not value.startswith("/") or ".." in value.split("/"):
+            raise ValueError(f"bad {key} path")
+        out[key] = value
+    return out
+
+
+# --- control state (#4338) ----------------------------------------------------------
+# One authoritative state file per route, written only by the runner's
+# live_control.py (root 0600): who drives the guest (analyst or automation),
+# when the session ends, and whether a stop was sent. The bridge appends the
+# analyst's requests to <route>.requests.jsonl and touches <route>.input on
+# forwarded input; live_control.py consumes both.
+
+
+def control_path(route: str, name: str, directory: Path | None = None) -> Path:
+    if route not in ROUTES or name not in ("state.json", "requests.jsonl", "input"):
+        raise ValueError("bad control path")
+    return (directory or CONTROL_DIR) / f"{route}.{name}"
+
+
+def write_json_atomic(path: Path, data: dict) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(fd, "w") as handle:
+        json.dump(data, handle)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def read_control(route: str, run_id: str = "", directory: Path | None = None) -> dict | None:
+    try:
+        state = json.loads(control_path(route, "state.json", directory).read_text())
+    except (FileNotFoundError, ValueError, OSError):
+        return None
+    if not isinstance(state, dict) or (run_id and state.get("run_id") != run_id):
+        return None
+    return state
+
+
+def append_request(route: str, request: dict, directory: Path | None = None) -> None:
+    path = control_path(route, "requests.jsonl", directory)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a") as handle:
+        handle.write(json.dumps(request, sort_keys=True) + "\n")
+
+
+def touch_input(route: str, directory: Path | None = None) -> None:
+    path = control_path(route, "input", directory)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+        os.close(fd)
+        os.utime(path)
+    except OSError:
+        pass
+
+
 def check_vnc(vnc) -> None:
     """A VNC target is a libvirt domain on this host (its loopback display) or a
     unix socket path under the live directory or a run directory."""
@@ -217,6 +321,7 @@ def check_vnc(vnc) -> None:
 def main(argv=None) -> int:
     """CLI for the shell runner (run-linux-sample.sh):
     live_common.py publish --route R --run-id ID --job J --domain D --interactive 0|1 --ends-by EPOCH
+                           [--feeds-json JSON] [--control-json JSON]
     live_common.py clear --route R [--run-id ID]"""
     import argparse
     parser = argparse.ArgumentParser()
@@ -228,13 +333,17 @@ def main(argv=None) -> int:
     pub.add_argument("--domain", required=True)
     pub.add_argument("--interactive", default="0", choices=("0", "1"))
     pub.add_argument("--ends-by", type=int, required=True)
+    pub.add_argument("--feeds-json", default="")
+    pub.add_argument("--control-json", default="")
     clr = sub.add_parser("clear")
     clr.add_argument("--route", required=True, choices=ROUTES)
     clr.add_argument("--run-id", default="")
     args = parser.parse_args(argv)
     if args.cmd == "publish":
         publish_active(args.route, run_id=args.run_id, job=args.job, interactive=args.interactive == "1",
-                       vnc={"kind": "libvirt", "domain": args.domain}, ends_by=args.ends_by)
+                       vnc={"kind": "libvirt", "domain": args.domain}, ends_by=args.ends_by,
+                       feeds=json.loads(args.feeds_json) if args.feeds_json else None,
+                       control=json.loads(args.control_json) if args.control_json else None)
     else:
         clear_active(args.route, args.run_id)
     return 0

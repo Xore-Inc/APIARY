@@ -84,6 +84,62 @@ pub struct RunOptions {
     /// view) and record it for the report. Interactivity "live" additionally
     /// hands them mouse and keyboard.
     pub live_video: bool,
+    /// #4338: who drives a live run: "automatic" (blank), "manual" (the analyst
+    /// from the start, automation after `idle_fallback_seconds` without input)
+    /// or "hybrid" (the automation, until the analyst takes control). Manual and
+    /// hybrid need live video and analyst control.
+    pub control_mode: String,
+    /// #4338: the most time the analyst may add to a manual or hybrid run.
+    pub extend_max_seconds: u32,
+    /// #4338: seconds without analyst input before the automation takes over.
+    pub idle_fallback_seconds: u32,
+    /// #4338: the automation profile: "" none, "auto" the payload type's
+    /// default, or a profile id (automation_profiles.rs).
+    pub automation_profile: String,
+    /// #4338: the profile's actions and timing, embedded by the backend when the
+    /// run is created; never accepted from a client.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<crate::automation_profiles::AutomationSpec>,
+}
+
+pub const CONTROL_MODES: &[(&str, &str)] = &[
+    ("automatic", "Automatic: the automation drives for the whole run"),
+    ("manual", "Manual: you drive; the automation takes over when you go idle"),
+    ("hybrid", "Hybrid: the automation drives; take control live and hand it back"),
+];
+const IDLE_FALLBACK_DEFAULT: u32 = 120;
+
+/// #4338: the most a manual or hybrid run of `route` may be extended by, and
+/// why a route has no control modes.
+pub fn control_bounds(route: &str) -> Result<u32, &'static str> {
+    match route {
+        WINDOWS_ROUTE | BROWSER_ROUTE => Ok(600),
+        LINUX_ROUTE => Ok(300),
+        CAPE_ROUTE => Err("CAPE keeps its own analysis timer and human module; it has no live hand-over or added time."),
+        _ => Err("This route has no live control."),
+    }
+}
+
+/// #4338: the control part of a route's spec, merged into its JSON.
+pub fn control_json(route: &str) -> Value {
+    let bounds = control_bounds(route);
+    let (max_extend, reason) = match bounds {
+        Ok(max) => (max, ""),
+        Err(reason) => (0, reason),
+    };
+    let modes: Vec<Choice> = CONTROL_MODES
+        .iter()
+        .map(|(id, label)| choice(id, label, *id == "automatic" || bounds.is_ok(), if *id == "automatic" { "" } else { reason }))
+        .collect();
+    json!({"control_modes": modes, "extend_max_seconds": max_extend, "idle_fallback_default_seconds": IDLE_FALLBACK_DEFAULT,
+           "automation_profiles": true, "reboot_reason": crate::automation_profiles::REBOOT_REASON})
+}
+
+fn with_control(route: &str, mut spec: Value) -> Value {
+    if let Some(map) = spec.as_object_mut() {
+        map.insert("control".into(), control_json(route));
+    }
+    spec
 }
 
 /// #4220: a recording without a run-level auto-delete is kept this long.
@@ -457,7 +513,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
 
 /// The spec as JSON for the registry; `null` for routes without run options.
 pub fn spec_json(route: &str) -> Value {
-    route_spec(route).map(|spec| json!(spec)).unwrap_or(Value::Null)
+    route_spec(route).map(|spec| with_control(route, json!(spec))).unwrap_or(Value::Null)
 }
 
 /// What the host says about one network mode right now: supported with no
@@ -540,7 +596,7 @@ pub fn spec_json_live(
         }
     }
     apply_inventory(&mut spec, report, now);
-    json!(spec)
+    with_control(route, json!(spec))
 }
 
 /// #4224/#4221: fills the spec's inventory from the probe and turns the
@@ -948,6 +1004,48 @@ pub fn normalize_target(route: &str, pe_executable: bool, url_run: bool, raw: Ru
     }
     if options.live_video && !supported("live_video") {
         return Err(refuse("live_video", "not available"));
+    }
+    // #4338: control modes.
+    options.control_mode = options.control_mode.trim().to_string();
+    if options.control_mode.is_empty() {
+        options.control_mode = "automatic".into();
+    }
+    if !CONTROL_MODES.iter().any(|(id, _)| *id == options.control_mode) {
+        return Err(format!("unknown control mode {}", options.control_mode));
+    }
+    if options.control_mode == "automatic" {
+        options.extend_max_seconds = 0;
+        options.idle_fallback_seconds = 0;
+    } else {
+        let max_extend = control_bounds(route).map_err(|reason| format!("control mode {} is not available on {route}: {reason}", options.control_mode))?;
+        if !options.live_video {
+            return Err(format!("control mode {} needs live video", options.control_mode));
+        }
+        // The analyst-control choice is implied by the mode.
+        if options.interactivity == spec.interactivity[0].id && spec.interactivity.iter().any(|c| c.id == "live" && c.supported) {
+            options.interactivity = "live".into();
+        }
+        if options.interactivity != "live" {
+            return Err(format!("control mode {} needs analyst control (interactivity live)", options.control_mode));
+        }
+        let room = spec.duration_max_seconds.saturating_sub(options.duration_seconds).max(if route == LINUX_ROUTE { max_extend } else { 0 });
+        let cap = max_extend.min(room);
+        if options.extend_max_seconds > cap {
+            return Err(format!("extend_max_seconds on {route} is at most {cap} for a {} s run", options.duration_seconds));
+        }
+        if options.idle_fallback_seconds == 0 {
+            options.idle_fallback_seconds = IDLE_FALLBACK_DEFAULT;
+        }
+        if !(30..=900).contains(&options.idle_fallback_seconds) {
+            return Err("idle_fallback_seconds must be between 30 and 900".into());
+        }
+    }
+    if options.automation.is_some() {
+        return Err("automation is filled in by the server from automation_profile; send the profile id".into());
+    }
+    options.automation_profile = options.automation_profile.trim().to_string();
+    if !options.automation_profile.is_empty() && options.automation_profile != "auto" && !crate::automation_profiles::valid_profile_ref(&options.automation_profile) {
+        return Err(format!("unknown automation profile {}", options.automation_profile));
     }
     if options.interactivity == "live" && !options.live_video {
         return Err("interactivity live (analyst control) needs live video".into());

@@ -360,6 +360,41 @@ def recording_summary(result: Path):
     return out
 
 
+def action_log(path: Path, limit: int = 500):
+    """#4338: the run's analyst and automation actions (live_control.py), for
+    the report's Actions list. JSON lines; only known fields kept."""
+    out = []
+    for line in lines(path, limit * 2):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("action"), str):
+            out.append({k: entry[k] for k in ("seq", "t", "actor", "by", "action", "detail") if k in entry})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def monitor_summary(path: Path):
+    """#4338: what the live guest monitor saw (counts only; the events stayed
+    in the live feed and in the guest's own monitor-events.jsonl)."""
+    counts = {}
+    try:
+        with path.open("rb") as handle:  # bounded read, never the whole file (#4209)
+            data = handle.read(8 * 1024 * 1024).decode("utf-8", "replace")
+    except OSError:
+        return None
+    for line in data.splitlines():
+        try:
+            kind = json.loads(line).get("k")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(kind, str):
+            counts[kind] = counts.get(kind, 0) + 1
+    return counts or None
+
+
 def netgw_summary(result: Path, report: dict, run_options):
     """The network mode this run used and what came of it (#4102 phase 3): the
     mode, the egress verdict, the guard counters and, when TLS was intercepted,
@@ -572,6 +607,8 @@ def main():
         "network": str(report.get("network_mode", "isolated"))[:16],
         "netgw": netgw_summary(result, report, run_options),
         "recording": recording_summary(result),
+        "actions": action_log(result / "actions.jsonl"),
+        "live_monitor": monitor_summary(result / "monitor-events.jsonl"),
         "fake_internet": str(report.get("fake_internet", "none"))[:32],
         "file_type": text(result / "file-type.txt", 2048).strip(),
         "platform": text(result / "platform.txt", 128).strip(),

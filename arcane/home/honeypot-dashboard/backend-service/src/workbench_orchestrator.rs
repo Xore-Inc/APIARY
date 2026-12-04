@@ -645,6 +645,48 @@ pub async fn create_run(
         )
         .map_err(CreateRunError::Validation)?;
     }
+    // #4338: each sandbox route's automation profile is resolved now and its
+    // actions embedded, so the run never depends on a profile changing later;
+    // the profile's companion analyzers join the run where they apply.
+    let wanted: Vec<String> = selections.iter().map(|s| s.run.automation_profile.clone()).filter(|p| !p.is_empty()).collect();
+    if !wanted.is_empty() {
+        let profiles = crate::automation_profiles::list(&state.es).await.map_err(CreateRunError::Storage)?;
+        let ty = crate::automation_profiles::payload_type(&classification.code, &classification.category, &classification.label, url_run);
+        let mut add: Vec<String> = Vec::new();
+        for selection in &mut selections {
+            let reference = selection.run.automation_profile.clone();
+            if reference.is_empty() {
+                continue;
+            }
+            let profile = if reference == "auto" {
+                ty.and_then(|ty| crate::automation_profiles::default_for(&profiles, ty))
+            } else {
+                Some(profiles.iter().find(|p| p.id == reference).ok_or_else(|| CreateRunError::Validation(format!("automation profile {reference} not found")))?)
+            };
+            let Some(profile) = profile else {
+                selection.run.automation_profile.clear();
+                continue;
+            };
+            selection.run.automation_profile = profile.id.clone();
+            selection.run.automation = Some(profile.spec());
+            // The Linux guest's automated user is its interaction module.
+            if selection.analyzer_id == crate::run_options::LINUX_ROUTE && selection.run.interactivity == "default" {
+                selection.run.interactivity = "automated".into();
+            }
+            add.extend(profile.analyzers_after.iter().cloned());
+        }
+        let registry = workbench_domain::registry(&classification);
+        for id in add {
+            if selections.iter().any(|s| s.analyzer_id == id) || selections.len() >= 5 {
+                continue;
+            }
+            let usable = workbench_domain::analyzer_by_id(&registry, &id).is_some_and(|a| a.applicable && a.available);
+            if usable {
+                selections.push(WorkbenchSelection { analyzer_id: id, ..Default::default() });
+            }
+        }
+        selections = workbench_domain::validate_selections(selections).map_err(CreateRunError::Validation)?;
+    }
     // #4221: the Browser-only check and the Windows sandbox share one guest
     // and one request marker per target.
     if selections.iter().any(|s| s.analyzer_id == "browser-check") && selections.iter().any(|s| s.analyzer_id == "windows-sandbox") {

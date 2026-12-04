@@ -91,7 +91,16 @@ if [[ -r $run_config ]] && jq -e '.version == 1' "$run_config" >/dev/null 2>&1; 
   locale=$(jq -r '.locale // "default"' "$run_config")
   capture_name=$(jq -r '.capture_name // ""' "$run_config")
   interactivity=$(jq -r '.interactivity // "default"' "$run_config")
+  # #4338: manual and hybrid runs: the window is the session cap (duration
+  # plus the most time the analyst may add); the host ends it earlier with
+  # the stop key, which the monitor turns into the end of the sample window.
+  control_mode=$(jq -r '.control_mode // ""' "$run_config")
+  live_window=$(jq -r '.live_window_seconds // 0' "$run_config")
+  if [[ $control_mode == manual || $control_mode == hybrid ]] && [[ $live_window =~ ^[0-9]+$ ]] && ((live_window >= 30 && live_window <= 900)); then
+    window=$live_window
+  fi
 fi
+control_mode=${control_mode:-}
 windows_mode=$(cat /etc/honeypot-sandbox-windows-mode 2>/dev/null || printf static)
 network_mode=$(cat /etc/honeypot-sandbox-network-mode 2>/dev/null || printf isolated)
 [[ $windows_mode == static || $windows_mode == wine ]] || windows_mode=static
@@ -294,10 +303,24 @@ if ((${#runner[@]})); then
   # virtual terminal, typing through a virtual keyboard) for as long as the
   # sample runs. guest-interact.py says in its summary when it could not.
   interact_pid=
-  if [[ ${interactivity:-default} == automated ]]; then
+  monitor_pid=
+  # #4338: the live monitor (processes, files, the host's control keys) on
+  # runs with live video; its lines go to the serial console only.
+  if [[ -e /etc/honeypot-sandbox-live-monitor && -x /usr/local/sbin/honeypot-monitor ]]; then
+    monitor_args=(--out "$result" --sample-pid-file /run/honeypot-sample.pid)
+    [[ ${control_mode:-} == manual ]] && monitor_args+=(--start-paused)
+    python3 /usr/local/sbin/honeypot-monitor "${monitor_args[@]}" >"$result/monitor-stdout.txt" 2>&1 &
+    monitor_pid=$!
+    sleep 1
+  fi
+  # In manual and hybrid runs the interaction module is the automation the
+  # analyst hands back to; manual runs start with it paused (the monitor
+  # resumes it on the host's F14).
+  if [[ ${interactivity:-default} == automated || ${control_mode:-} == manual || ${control_mode:-} == hybrid ]] && [[ -x /usr/local/sbin/honeypot-interact || ${interactivity:-default} == automated ]]; then
     python3 /usr/local/sbin/honeypot-interact --seconds "$((${window:-120} - 3))" --out "$result" \
       >"$result/interaction-stdout.txt" 2>&1 &
     interact_pid=$!
+    [[ ${control_mode:-} == manual ]] && kill -STOP "$interact_pid" 2>/dev/null
   fi
   # #4102: the window is the requested duration (120 s when no options), and
   # elevate runs the sample as root instead of uid 1500. no_new_privs stays on.
@@ -305,17 +328,30 @@ if ((${#runner[@]})); then
   if [[ ${run_uid:-1500} == 0 ]]; then
     drop=(setpriv --no-new-privs)
   fi
+  # #4338: in the background with its pid published, so the monitor can end
+  # the window early on the host's stop key; the exit status is the same.
   timeout --signal=TERM --kill-after=10s "${window:-120}s" \
     strace -ff -tt -yy -s 512 -o "$result/trace/strace" -- \
     "${drop[@]}" \
     env HOME="${run_home:-/home/sandbox}" USER="${run_user:-sandbox}" LOGNAME="${run_user:-sandbox}" \
     "${proxy_env[@]}" WINEPREFIX=/home/sandbox/.wine WINEDEBUG=-all \
     WINEDLLOVERRIDES=winemenubuilder.exe=d "${runner[@]}" \
-    >"$result/stdout.txt" 2>"$result/stderr.txt"
+    >"$result/stdout.txt" 2>"$result/stderr.txt" &
+  sample_window_pid=$!
+  printf '%s\n' "$sample_window_pid" >"${sample_pid_file:-/run/honeypot-sample.pid}" 2>/dev/null || true
+  wait "$sample_window_pid"
   status=$?
+  rm -f "${sample_pid_file:-/run/honeypot-sample.pid}" 2>/dev/null || true
   if [[ -n $interact_pid ]]; then
+    kill -CONT "$interact_pid" 2>/dev/null
     kill -TERM "$interact_pid" 2>/dev/null
     wait "$interact_pid" 2>/dev/null
+  fi
+  if [[ -n $monitor_pid ]]; then
+    # A last process scan sees what the sample left running.
+    sleep 1
+    kill -TERM "$monitor_pid" 2>/dev/null
+    wait "$monitor_pid" 2>/dev/null
   fi
   $errexit_was_set && set -e
   if $wine_route; then
@@ -344,9 +380,9 @@ if ${has_run_config:-false}; then
     --argjson uid "$run_uid" --arg user "$run_user" --argjson elevate "$([[ $run_uid == 0 ]] && echo true || echo false)" \
     --argjson extension_changed "$extension_changed" --arg locale "$locale" \
     --arg started "$(cat "$result/started-at.txt" 2>/dev/null)" --arg finished "$(cat "$result/finished-at.txt")" \
-    --arg interactivity "${interactivity:-default}" \
+    --arg interactivity "${interactivity:-default}" --arg control_mode "${control_mode:-}" \
     --argjson interaction "$(jq -c . "$result/interaction-summary.json" 2>/dev/null || printf null)" \
-    '{version: 1, applied: {interactivity: $interactivity, interaction: $interaction, window_seconds: $window, start_dir: $start_dir, sample_path: $sample_path,
+    '{version: 1, applied: {control_mode: $control_mode, interactivity: $interactivity, interaction: $interaction, window_seconds: $window, start_dir: $start_dir, sample_path: $sample_path,
       sample_name: $sample_name, command_line_argv: $argv, uid: $uid, user: $user, elevate: $elevate,
       extension_changed: $extension_changed, locale: $locale, started_at: $started, finished_at: $finished}}' \
     >"$result/applied-run-options.json" || true
