@@ -342,6 +342,32 @@ class ImageRebuildGuards(unittest.TestCase):
         for mode in ("fakenet mitm tor guarded",):
             self.assertIn(mode, text)
 
+    def test_stopping_a_container_judges_by_its_state_not_by_the_cli_timing_out(self):
+        import subprocess
+        calls = []
+        state = {"running": True}
+
+        def fake_docker(*args, check=True, timeout=120):
+            calls.append(args[0])
+            if args[0] == "stop":
+                raise subprocess.TimeoutExpired(["docker", *args], timeout)
+            if args[0] == "kill":
+                state["running"] = False
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args[0] == "inspect":
+                return subprocess.CompletedProcess(args, 0, "true\n" if state["running"] else "false\n", "")
+            raise AssertionError(args)
+
+        original = netgw.docker
+        netgw.docker = fake_docker
+        try:
+            netgw.stop_container("sbx-test", wait=5)
+        finally:
+            netgw.docker = original
+        self.assertEqual(calls[0], "stop")
+        self.assertIn("kill", calls)
+        self.assertFalse(state["running"])
+
     def test_isolated_expects_everything_blocked_in_the_guest_probe(self):
         spec = importlib.util.spec_from_file_location("verify_netgw", HERE / "verify-netgw.py")
         module = importlib.util.module_from_spec(spec)
