@@ -152,6 +152,14 @@ services:
       # extraction is explicitly enabled on the VPS.
       - YARA_PAYLOAD_ROOTS=/payloads/dionaea:/payloads/cowrie:/payloads/scripts/script-payloads:/payloads/zeek
       - YARA_RESULTS=/results/results.json
+      # #4339: the activated upstream rule set (YARA-Forge, Elastic,
+      # signature-base, ReversingLabs, these image rules, apiary/custom),
+      # built, compiled with this image's yara, false-positive tested and
+      # switched atomically by scripts/upstream-rule-feeds.py on the host
+      # (apiary-feeds-daily.timer). Read-only; the scanner falls back to the
+      # baked rules when no release is active or it cannot load one.
+      - YARA_FEED_DIR=/feeds
+      - YARA_THREADS=${YARA_THREADS:-2}
     volumes:
       - dionaea-lib:/payloads/dionaea:ro
       - /opt/stacks/apiary/logs/cowrie/downloads:/payloads/cowrie:ro
@@ -161,11 +169,14 @@ services:
       - /opt/stacks/apiary/logs/zeek-extract:/payloads/zeek:ro
       - yara-results:/results
       - /opt/stacks/apiary/state/init-markers:/markers:ro
+      - /var/lib/apiary/rules/yara:/feeds:ro
     deploy:
       resources:
         limits:
           cpus: "2.0"
-          memory: 1G
+          # #4339: ~15k upstream rules compile to a ~55 MB set; 1G held the
+          # baked corpus, 2G leaves room for two scan threads on it.
+          memory: 2G
 
 volumes:
   # Shared with arcane/home/honeypot-dionaea/compose.yml -- dionaea writes here, both

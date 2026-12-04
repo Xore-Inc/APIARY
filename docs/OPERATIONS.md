@@ -360,6 +360,8 @@ which `scripts/upstream-knowledge-sync.py` fills from the official sources:
 | `cvelistV5` | CVE Program `CVEProject/cvelistV5` release "all CVEs at midnight" | `--cve-release` (default newest) | CVE Terms of Use |
 | `cisa-kev` | CISA Known Exploited Vulnerabilities catalog | its `catalogVersion` | CC0 1.0 |
 | `nvd` | NVD API 2.0, CVSS for the ids the telemetry has seen | fetch date | NVD terms of use |
+| `epss` | FIRST EPSS daily scores (exploit probability + percentile per CVE) | score date | FIRST EPSS usage terms |
+| `urlhaus`, `threatfox`, `malwarebazaar` | abuse.ch recent exports, into `apiary-knowledge-ioc-v1` | fetch time | abuse.ch terms (fair use; needs an Auth-Key) |
 
 Each fetch lands in `/var/lib/apiary/knowledge/upstream/<source>/<version>/`
 with a `manifest.json` (source, version, upstream release, retrieval time,
@@ -379,14 +381,110 @@ sudo docker run --rm --network apiary-es-clients -v /etc/apiary/es-ca/ca.crt:/ca
   -v /var/lib/apiary/knowledge:/k:ro -v "$PWD/scripts":/s:ro python:3.12-alpine \
   python -I /s/upstream-knowledge-sync.py load --root /k
 # NVD CVSS for the CVEs seen: list them (ES), fetch (internet), load again
-... observed --out /k/observed-cves.txt
+... observed --root /k --out /k/observed-cves.txt
 python3 -I scripts/upstream-knowledge-sync.py fetch --root /var/lib/apiary/knowledge --sources nvd --nvd-ids /var/lib/apiary/knowledge/observed-cves.txt
 ```
 
 A knowledge update changes nothing already indexed: re-run the documents
 through `geoip-honeypot` (an update-by-query with the pipeline, snapshot
-first) to apply it to older data. The scheduled sync (daily KEV, weekly the
-rest, on MITRE releases) and its freshness alarm are #4339's.
+first) to apply it to older data. The schedule, EPSS, the IOC sources and the
+freshness alarm are in "Upstream feeds" below.
+
+## Upstream feeds: schedule, YARA, Sigma, freshness (#4339)
+
+Fresh upstream rules and knowledge first; custom rules only for gaps.
+`scripts/install-upstream-feeds.sh` (homeserver, re-run after a `git pull`,
+replaced files kept as `*.bak-feeds-<ts>`) installs the scripts under
+`/usr/local/libexec/apiary-feeds`, builds the `apiary-sigma` image (pySigma +
+Elasticsearch backend, hash-pinned wheels, `analysis/sigma/`) and three timers:
+
+| Timer | When | Does |
+|---|---|---|
+| `apiary-feeds-daily` | 05:20 UTC | KEV, EPSS, MITRE release check (fetches only a new attack-stix-data release), abuse.ch exports, YARA-Forge; YARA build + activate; load into ES |
+| `apiary-feeds-weekly` | Sun 03:10 UTC | cvelistV5, NVD CVSS for the CVEs seen, Elastic / signature-base / ReversingLabs YARA, SigmaHQ; Sigma build + activate; YARA build + activate; load |
+| `apiary-sigma-run` | every 15 min | the active Sigma queries over the newest event window, hits into `apiary-detections-v1` |
+
+Downloads are checked where upstream offers it: GitHub release assets
+(YARA-Forge, SigmaHQ, attack-stix-data, cvelistV5) against GitHub's SHA-256
+digest, the three rule repositories without releases are pinned to the
+branch's commit (codeload tarball, SHA-256 recorded), KEV by its count. EPSS
+and abuse.ch publish no checksum; their SHA-256 is recorded and the content
+parsed and range-checked before `current` moves. Hosts are allowlisted, HTTPS
+only. Nothing is pulled from any other host.
+
+**YARA** (`scripts/upstream-rule-feeds.py`, `/var/lib/apiary/rules`): YARA-Forge
+(`extended` package), Elastic protections-artifacts (Elastic License 2.0),
+signature-base (DRL 1.1, only rules YARA-Forge does not already ship and none
+its QA marks broken), ReversingLabs (MIT, same rule), the scanner image's own
+rules and `apiary/custom`. Every rule keeps `author`, `apiary_source`,
+`apiary_upstream`, `apiary_version` and `apiary_license` meta; each source is
+its own YARA namespace. The build runs in the scanner image with no network
+(the scanner's own yara), quarantines a rule that does not compile, runs the
+whole set over the benign set (2,377 ELF/PE files from `/usr/bin`, `/usr/sbin`,
+`/usr/lib64`, the CAPE analyzer kit without its dual-use tools, NVIDIA's Wine
+DLLs) and quarantines every upstream or custom rule that fires (the image's own
+classifier rules are reported, not removed), checks that the WannaCry sample
+`ca076102...7354` is matched by an upstream rule, and writes
+`yara/releases/<version>/` (sources per namespace, `rules.yarc`,
+`rules-meta.json`, `quarantine.jsonl` with the reason per rule,
+`skipped.jsonl` for duplicates). `yara-activate` switches `yara/current`
+atomically and keeps `yara/previous`; the scanner (`hp-yara-scanner`, mount
+`/var/lib/apiary/rules/yara:/feeds:ro`) resolves `current` on every pass and
+rescans samples scanned with another release. Each match in `results.json`
+carries `match_details` (namespace, source, author, licence, version).
+
+```sh
+sudo python3 -I /usr/local/libexec/apiary-feeds/upstream-rule-feeds.py yara-rollback --root /var/lib/apiary/rules
+python3 -I scripts/upstream-rule-feeds.py yara-coverage --root /var/lib/apiary/rules --sample <file>
+```
+
+**Sigma** (`scripts/sigma_feeds.py`): SigmaHQ `core+` and the emerging-threats
+add-on (DRL 1.1), converted with pySigma's Lucene backend to the event fields we
+have: webserver/proxy to Zeek http (`zeek.*`, flattened) and Traefik, dns to
+Zeek dns, `product: zeek` rules to their Zeek log, firewall to Zeek conn, Linux
+process_creation to cowrie's `process.command_line`. A rule whose field has no
+counterpart, or that pySigma cannot convert, is quarantined with the reason; a
+log source we do not collect (Windows endpoint telemetry) is "not applicable".
+`apiary-sigma-runner` (reads the event indices, writes `apiary-detections-v1`
+only) stores one document per rule and event (`rule.*` incl. ATT&CK ids and
+licence, `event.index/id`, `session.id`, `source.ip`, an excerpt); detections
+older than 90 days are removed. Wildcard matches are case-sensitive on keyword
+fields (Lucene), unlike Sigma's default.
+
+**Custom rules only for gaps.** Before `analysis/github/collect-artifacts.py`
+(#4141) or the local-LLM `rules-yara` job (`analysis/ghidra/worker/llm_rules.py`,
+model from `GPU_QUEUE_RULES_MODEL`) creates a rule, the sample is checked
+against the active set (`yara_coverage`). A match is linked in the result and
+nothing is generated. Otherwise the rule must compile, match its sample, hit no
+benign file and not repeat an active rule's logic (`write_custom_yara`), and
+goes to `/var/lib/apiary/rules/custom/` with its provenance (`sample_sha256`,
+`generated_by`, `coverage_release`). Each build flags a custom rule for
+retirement (`custom_retire` in the manifest, `retire` in `rules-meta.json`) once
+an upstream rule matches its sample. The Sigma equivalent for the #4146 run
+report is `sigma_coverage` / `write_custom_sigma` (evaluates the SigmaHQ rules
+of the events' log source on the run's events; the custom rule must fire on its
+own run and on no other run).
+
+**IOC sources.** abuse.ch serves URLhaus, ThreatFox and MalwareBazaar exports
+only with an Auth-Key since 2026-10-21. Put it in `/etc/apiary/abusech-auth-key`
+(root, 0600); without it the three sources are recorded as `disabled` (listed,
+not alarmed). Rows land in `apiary-knowledge-ioc-v1`.
+
+**Suricata ET Open** runs on the VPS only (the homeserver has no Suricata):
+`hp-suricata-rules-refresh` runs `suricata-update` every 6 h and live-reloads
+Suricata (SIGUSR2; its limit is 1536M for the reload), and writes
+`logs/suricata/feeds/rules-refresh.json`, which the daily run turns into the
+`suricata-et-open` freshness row.
+
+**Freshness.** Every source writes `status/<source>.json` (`synced_at` moves on
+success only, `status`, `last_error`, its own `stale_after_hours`: 36 h for the
+daily sources, 204 h for the weekly ones, 18 h for Suricata, 2 h for the Sigma
+run); `load` copies them into `apiary-knowledge-meta-v1`, which the backend's
+source health and `/readyz` detail and the dashboard read.
+`.github/workflows/feed-freshness-watch.yml` (hourly, deploy runner) opens one
+`feed-stale-alarm` issue while a source is past its window and closes it when
+it is fresh again; `scripts/pcap-flow-watch.py` does the same for PCAP
+(`pcap-flow-alarm`, #4353).
 
 ## Live compose drift check (#4264)
 

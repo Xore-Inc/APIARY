@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the active Sigma rules over the newest event window (#4339)
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# Throwaway container on apiary-es-clients as apiary-sigma-runner (reads the
+# event indices, writes apiary-detections-v1 only).
+EnvironmentFile=-/etc/default/apiary-feeds
+ExecStart=/usr/local/libexec/apiary-feeds/apiary-feeds-run.sh sigma-run
+TimeoutStartSec=30min
+Nice=10

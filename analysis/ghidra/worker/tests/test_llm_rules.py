@@ -78,11 +78,43 @@ def test_non_http_endpoint_is_refused():
     check(refused, "a non-http(s) model endpoint is refused before any request")
 
 
+def test_upstream_coverage_gates_generation():
+    """#4339: a sample an active upstream rule matches gets no generated rule;
+    an uncovered one goes through the custom gate."""
+    class Feeds:
+        def __init__(self, covered):
+            self.covered, self.written = covered, []
+
+        def yara_coverage(self, root, sample, yara_bin="yara"):
+            return {"covered": self.covered, "release": "r1",
+                    "upstream": [{"rule": "Wannacry_Ransomware", "source": "yara-forge"}] if self.covered else []}
+
+        def write_custom_yara(self, root, rule, provenance, sample, benign, yara_bin="yara"):
+            self.written.append(rule)
+            return {"created": True, "rule": "m"}
+
+    asked = []
+
+    def asker(base, model, evidence, note=""):
+        asked.append(1)
+        return f"```yara\n{GOOD}\n```", {}
+
+    ok = lambda rule, sample, benign: {"compiles": True, "matches_sample": True, "benign_hits": 0}  # noqa: E731
+    covered = Feeds(True)
+    r = llm_rules.generate("b", "m", "ev", "/s", asker=asker, validator=ok, benign=[], feeds=covered)
+    check(not asked and r["reason"] == "covered by upstream" and r["covered_by"][0]["rule"] == "Wannacry_Ransomware",
+          "a covered sample is linked, the model is not asked")
+    gap = Feeds(False)
+    r = llm_rules.generate("b", "m", "ev", "/s", asker=asker, validator=ok, benign=[], feeds=gap)
+    check(asked and r["offered"] and r["custom"]["created"] and gap.written == [GOOD], "an uncovered sample's rule goes to apiary/custom")
+
+
 if __name__ == "__main__":
     test_non_http_endpoint_is_refused()
     test_extract()
     test_retry_and_offer()
     test_validate_with_yara()
+    test_upstream_coverage_gates_generation()
     if fails:
         print(f"\n{len(fails)} failure(s)")
         sys.exit(1)

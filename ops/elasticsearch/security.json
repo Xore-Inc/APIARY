@@ -59,7 +59,8 @@
             "ml-worker-*",
             "auth-failure-events*",
             "auth-events-worker-state*",
-            "apiary-knowledge-*"
+            "apiary-knowledge-*",
+            "apiary-detections-*"
           ],
           "privileges": [
             "read",
@@ -498,6 +499,36 @@
           ]
         }
       ]
+    },
+    "apiary_sigma_runner": {
+      "cluster": [
+        "monitor"
+      ],
+      "indices": [
+        {
+          "names": [
+            "honeypot-v2-*",
+            ".ds-honeypot-v2-*",
+            "zeek-v1-*",
+            "traefik-v1-*"
+          ],
+          "privileges": [
+            "read"
+          ]
+        },
+        {
+          "names": [
+            "apiary-detections-*"
+          ],
+          "privileges": [
+            "read",
+            "create_doc",
+            "index",
+            "delete",
+            "view_index_metadata"
+          ]
+        }
+      ]
     }
   },
   "users": {
@@ -671,6 +702,13 @@
         "apiary_knowledge_sync"
       ],
       "consumer": "scripts/upstream-knowledge-sync.py load/observed (#4076, #4339): writes the apiary-knowledge-* indices and re-executes the apiary-cve-v1 / apiary-attack-v1 enrich policies; reads vulnerability.id for the NVD list",
+      "host_curlrc": true
+    },
+    "apiary-sigma-runner": {
+      "roles": [
+        "apiary_sigma_runner"
+      ],
+      "consumer": "scripts/upstream-rule-feeds.py sigma-run (#4339): runs the active Sigma queries over the event indices it can read and stores hits in apiary-detections-v1 (no index creation; old detections past retention are deleted)",
       "host_curlrc": true
     }
   }
