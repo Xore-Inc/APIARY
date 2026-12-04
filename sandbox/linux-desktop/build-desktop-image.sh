@@ -272,6 +272,8 @@ stage_finish() {
     --copy-in "$script_dir/guest/files/firefox-policies.json:/etc/firefox/policies" \
     --copy-in "$script_dir/guest/files/libreoffice-site.xcd:/usr/lib/libreoffice/share/registry" \
     --run-command 'mv -f /etc/firefox/policies/firefox-policies.json /etc/firefox/policies/policies.json' \
+    --run-command 'for d in /home/*/.config/mozilla/firefox/*.default*; do rm -rf "$d/sessionstore-backups" "$d/sessionstore.jsonlz4"; done; true' \
+    --run-command 'for f in /home/*/.config/google-chrome/Default/Preferences; do [ -f "$f" ] && jq ".profile.exit_type = \"Normal\" | .profile.exited_cleanly = true" "$f" >"$f.new" && cat "$f.new" >"$f" && rm -f "$f.new"; done; true' \
     --run-command 'rm -f /etc/systemd/system/graphical.target.wants/realism.service /etc/systemd/system/realism.service /usr/local/sbin/realism-boot.sh; rm -rf /var/lib/realism' \
     --run-command "touch -d '$installed' /var/log/installer 2>/dev/null; true" \
     --run-command "find /etc /usr /opt /var/lib/dpkg /var/cache/debconf /boot -xdev -newermt '$installed' ! -newermt '$(date -u -d '-2 days' +%FT%TZ)' -exec touch -h -d '$installed' {} + 2>/dev/null; true" \

@@ -153,6 +153,8 @@ EOF
   else
     echo "WARN: no Thunderbird profile found"
   fi
+  # The apps were closed by signal, not by the user: no crash/restore prompts.
+  [[ -n ${ff_profile:-} ]] && rm -rf "$ff_root/$ff_profile/sessionstore-backups" "$ff_root/$ff_profile/sessionstore.jsonlz4"
   # A working afternoon: a few documents and a PDF opened in their apps.
   jq -r '.recent_documents[]' "$data/persona.json" | head -n 4 | while IFS= read -r rel; do
     case $rel in
