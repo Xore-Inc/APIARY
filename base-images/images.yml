@@ -1,0 +1,79 @@
+# Derived base images (#3923). One row per directory under base-images/.
+# Each builds ghcr.io/xore-inc/base-<name>:<tag> from the upstream ref pinned in
+# its Dockerfile, with the distribution's package fixes applied. Consumers pin
+# the derived image by digest; scripts/base-images.py re-points every consumer
+# ref of `upstream` (any digest) and of the derived image to the new digest.
+# See docs/CI-CD.md ("Derived base images").
+images:
+  - dir: alpine-3.24
+    name: alpine
+    tag: "3.24"
+    upstream: alpine:3.24
+  - dir: curl-8.23.0
+    name: curl
+    tag: "8.23.0"
+    upstream: curlimages/curl:8.23.0
+  - dir: debian-trixie-slim
+    name: debian
+    tag: "trixie-slim"
+    upstream: debian:trixie-slim
+  - dir: docker-socket-proxy-3.4
+    name: docker-socket-proxy
+    tag: "3.4"
+    upstream: tecnativa/docker-socket-proxy:3.4
+  - dir: docker-socket-proxy-v0.5.0
+    name: docker-socket-proxy
+    tag: "v0.5.0"
+    upstream: tecnativa/docker-socket-proxy:v0.5.0
+  - dir: evebox-0.32.0
+    name: evebox
+    tag: "0.32.0"
+    upstream: jasonish/evebox:0.32.0
+  - dir: golang-1.27-alpine
+    name: golang
+    tag: "1.27-alpine"
+    upstream: golang:1.27-alpine
+  - dir: golang-1.27-trixie
+    name: golang
+    tag: "1.27-trixie"
+    upstream: golang:1.27-trixie
+  - dir: node-26
+    name: node
+    tag: "26"
+    upstream: node:26
+  - dir: php-8.6-cli-alpine
+    name: php
+    tag: "8.6-cli-alpine"
+    upstream: php:8.6-cli-alpine
+  - dir: python-3.14-slim
+    name: python
+    tag: "3.14-slim"
+    upstream: python:3.14-slim
+  - dir: python-3.15-alpine
+    name: python
+    tag: "3.15-alpine"
+    upstream: python:3.15-alpine
+  - dir: python-3.15-slim
+    name: python
+    tag: "3.15-slim"
+    upstream: python:3.15-slim
+  - dir: redis-8.12.0-alpine3.23
+    name: redis
+    tag: "8.12.0-alpine3.23"
+    upstream: redis:8.12.0-alpine3.23
+  - dir: rust-1-slim-trixie
+    name: rust
+    tag: "1-slim-trixie"
+    upstream: rust:1-slim-trixie
+  - dir: rust-1-trixie
+    name: rust
+    tag: "1-trixie"
+    upstream: rust:1-trixie
+  - dir: suricata-8.0.8
+    name: suricata
+    tag: "8.0.8"
+    upstream: jasonish/suricata:8.0.8
+  - dir: traefik-v3.8.0
+    name: traefik
+    tag: "v3.8.0"
+    upstream: traefik:v3.8.0
