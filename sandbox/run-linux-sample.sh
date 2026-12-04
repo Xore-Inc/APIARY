@@ -65,6 +65,12 @@ run_net=isolated
 run_tls=false
 run_tor_country=any
 guest_run_config=
+# #4338: manual/hybrid control (live_control.py) and the session cap.
+control_mode=automatic
+extend_max=0
+idle_fallback=120
+boot_allowance=20
+live_window=0
 if [[ -n $run_options_file ]]; then
   jq -e '.options | type == "object"' "$run_options_file" >/dev/null || {
     echo "run options file has no options object" >&2
@@ -106,12 +112,28 @@ if [[ -n $run_options_file ]]; then
     live) [[ $live_video == true ]] || { echo "interactivity live needs live_video" >&2; exit 1; }; live_interactive=1 ;;
     *) echo "unknown interactivity $interactivity on the Linux sandbox" >&2; exit 1 ;;
   esac
+  control_mode=$(jq -r '.options.control_mode // ""' "$run_options_file")
+  [[ -n $control_mode ]] || control_mode=automatic
+  case $control_mode in
+    automatic) ;;
+    manual|hybrid) [[ $live_video == true && $interactivity == live ]] || { echo "control mode $control_mode needs live video with analyst control" >&2; exit 1; } ;;
+    *) echo "unknown control mode $control_mode" >&2; exit 1 ;;
+  esac
+  extend_max=$(jq -r '.options.extend_max_seconds // 0' "$run_options_file")
+  idle_fallback=$(jq -r '.options.idle_fallback_seconds // 0' "$run_options_file")
+  [[ $extend_max =~ ^[0-9]+$ ]] && ((extend_max <= 300)) || { echo "extend_max_seconds must be 0..300 on the Linux sandbox" >&2; exit 1; }
+  [[ $idle_fallback =~ ^[0-9]+$ ]] && ((idle_fallback <= 900)) || { echo "idle_fallback_seconds must be 0..900" >&2; exit 1; }
+  ((idle_fallback >= 30)) || idle_fallback=120
+  [[ $control_mode == automatic ]] && extend_max=0
+  if [[ $control_mode != automatic ]]; then
+    live_window=$((duration + extend_max + boot_allowance))
+  fi
   run_id=$(jq -r '.options.run_id // ""' "$run_options_file")
   [[ -z $run_id || $run_id =~ ^run_[0-9a-f]{8,64}$ ]] || { echo "bad run id" >&2; exit 1; }
   recording_expires_at=$(jq -r '.options.recording_expires_at // ""' "$run_options_file")
   [[ -z $recording_expires_at || $recording_expires_at =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || { echo "bad recording expiry" >&2; exit 1; }
   # The guest sees the capture name only when the source is not hidden.
-  guest_run_config=$(jq -c --arg hide "$hide_source" '{
+  guest_run_config=$(jq -c --arg hide "$hide_source" --arg control_mode "$control_mode" --argjson live_window "$live_window" '{
       version: 1,
       duration_seconds: (.options.duration_seconds // 120),
       start_location: (.options.start_location // "home"),
@@ -121,6 +143,8 @@ if [[ -n $run_options_file ]]; then
       command_line: (.options.command_line // ""),
       locale: (.options.locale // "default"),
       interactivity: (.options.interactivity // "default"),
+      control_mode: $control_mode,
+      live_window_seconds: $live_window,
       capture_name: (if $hide == "true" then "" else (.capture_name // "") end)
     }' "$run_options_file")
   has_run_config=true
@@ -285,7 +309,13 @@ stop_inetsim() {
 live_dir="$script_dir/live"
 recorder_pid=
 live_published=false
+control_pid=
 stop_live() {
+  if [[ -n $control_pid ]]; then
+    kill -TERM "$control_pid" >/dev/null 2>&1 || true
+    wait "$control_pid" 2>/dev/null || true
+    control_pid=
+  fi
   if $live_published; then
     python3 -I "$live_dir/live_common.py" clear --route linux-sandbox --run-id "$run_id" >/dev/null 2>&1 || true
     live_published=false
@@ -326,6 +356,20 @@ if $has_run_config; then
   run_config_args=(--write "/etc/honeypot-sandbox-run.json:$guest_run_config")
   printf '%s\n' "$guest_run_config" >"$result/run-options.json"
 fi
+# #4338: runs with live video get the guest monitor (processes, files, the
+# host's control keys) and, when the session cap exceeds the guest unit's
+# start timeout, a longer one.
+live_args=()
+if $live_video; then
+  live_args+=(--copy-in "$script_dir/guest-monitor.py:/usr/local/sbin"
+    --run-command 'chmod 0500 /usr/local/sbin/guest-monitor.py && mv /usr/local/sbin/guest-monitor.py /usr/local/sbin/honeypot-monitor'
+    --write "/etc/honeypot-sandbox-live-monitor:1")
+fi
+if ((live_window > 150)); then
+  live_args+=(--mkdir /etc/systemd/system/linux-runner.service.d
+    --write "/etc/systemd/system/linux-runner.service.d/session.conf:[Service]
+TimeoutStartSec=$((live_window + 60))")
+fi
 qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$overlay"
 # libguestfs' libvirt backend runs the appliance as the qemu account, which
 # needs the same narrow grant on the fresh overlay before customization
@@ -350,6 +394,7 @@ virt-customize -a "$overlay" \
   --write "/etc/honeypot-sandbox-network-mode:$network_mode" \
   "${run_config_args[@]}" \
   "${tools_args[@]}" \
+  "${live_args[@]}" \
   --run-command 'ln -sf /etc/systemd/system/linux-runner.service /etc/systemd/system/multi-user.target.wants/linux-runner.service' \
   --run-command 'rm -f /etc/machine-id && touch /etc/machine-id' \
   --run-command 'rm -rf /var/lib/cloud/instance /var/lib/cloud/instances'
@@ -418,6 +463,9 @@ fi
 
 # #4220: a display only when the run asked for live video: VNC on loopback
 # (the live bridge is the only client), a plain VGA head for the console.
+# #4338: a manual or hybrid session runs up to its cap; the host deadline follows.
+host_window=240
+((live_window + 120 > host_window)) && host_window=$((live_window + 120))
 graphics_args=(--graphics none --video none)
 $live_video && graphics_args=(--graphics "vnc,listen=127.0.0.1" --video vga)
 printf 'starting-guest\n' >"$result/host-phase.txt"
@@ -446,19 +494,36 @@ ip -o link show >"$result/interfaces-at-boot.txt" 2>/dev/null || true
 
 if $live_video && [[ -f $live_dir/recorder.py ]]; then
   python3 -I "$live_dir/recorder.py" run --domain "$vm" --out "$result/screen.webm" \
-    --max-seconds $((duration + 120)) --job "$job" --run-id "$run_id" \
+    --max-seconds $(( (live_window > duration ? live_window : duration) + 120 )) --job "$job" --run-id "$run_id" \
     ${recording_expires_at:+--expires-at "$recording_expires_at"} >"$result/recording-run.json" 2>"$result/recording.log" &
   recorder_pid=$!
   if [[ -n $run_id ]]; then
+    # #4338: the live sources live_feed.py reads, and the control facts.
+    mitm_flows=
+    [[ $run_net == mitm || $run_tls == true ]] && mitm_flows="$result/netgw/mitm/flows.jsonl"
+    feeds_json=$(jq -cn --arg pcap "$result/network.pcap" --arg console "$result/console.log" --arg mitm "$mitm_flows" \
+      --arg actions "$result/actions.jsonl" --arg domain "$vm" \
+      '{pcap: $pcap, console: $console, mitm: $mitm, actions: $actions, stats_domain: $domain, guest_net: "198.18.0.2"}')
+    control_json=$(jq -cn --arg mode "$control_mode" --argjson duration "$duration" --argjson extend "$extend_max" \
+      --argjson idle "$idle_fallback" --argjson boot "$boot_allowance" --argjson started "$(date +%s)" \
+      '{control_mode: $mode, duration: $duration, extend_max: $extend, idle_fallback: $idle, boot_allowance: $boot, started: $started}')
     python3 -I "$live_dir/live_common.py" publish --route linux-sandbox --run-id "$run_id" --job "$job" \
-      --domain "$vm" --interactive "$live_interactive" --ends-by $(( $(date +%s) + 260 )) && live_published=true
+      --domain "$vm" --interactive "$live_interactive" --ends-by $(( $(date +%s) + host_window )) \
+      --feeds-json "$feeds_json" --control-json "$control_json" && live_published=true
+    if $live_published && [[ -f $live_dir/live_control.py ]]; then
+      python3 -I "$live_dir/live_control.py" serve --route linux-sandbox --run-id "$run_id" --domain "$vm" \
+        --control-mode "$control_mode" --duration "$duration" --extend-max "$extend_max" \
+        --idle-fallback "$idle_fallback" --boot-allowance "$boot_allowance" --actions "$result/actions.jsonl" \
+        >"$result/live-control.log" 2>&1 &
+      control_pid=$!
+    fi
   fi
 elif $live_video; then
   echo "live video requested but the live view is not installed ($live_dir)" >"$result/recording.log"
 fi
 
 printf 'waiting-for-guest\n' >"$result/host-phase.txt"
-deadline=$((SECONDS + 240))
+deadline=$((SECONDS + host_window))
 while virsh domstate "$vm" >/dev/null 2>&1 && (( SECONDS < deadline )); do
   sleep 2
 done

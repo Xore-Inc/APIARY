@@ -65,6 +65,9 @@ install -m 0755 -o root -g root "$script_dir/golden-image-status.sh" "$target/go
 for file in "$script_dir"/orchestrate/*.py; do
   install -m 0755 -o root -g root "$file" "$target/orchestrate/$(basename "$file")"
 done
+# #4338: the version 3 guest orchestrator run_sample.py stages into a run's
+# overlay (live video or an automation profile).
+install -m 0644 -o root -g root "$script_dir/orchestrate/guest-orchestrator.ps1" "$target/orchestrate/guest-orchestrator.ps1"
 # run_sample.py's KVM_XML_TEMPLATE resolves win11-kvm.xml relative to its own
 # installed location ($target/packer/win11-kvm.xml) -- this was never copied
 # here, so regenerate_registry_baseline() (used by

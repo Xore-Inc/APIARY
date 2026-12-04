@@ -1,0 +1,960 @@
+#!/usr/bin/env python3
+"""The live data feed of a running sandbox run (#4338): what the workspace's
+panels show while the guest runs.
+
+The live bridge (live_bridge.py) serves it on its unix socket after checking a
+single-use feed token the backend minted for one run:
+
+    client: "APIARY-FEED/1 <token>\\n"
+    bridge: "OK feed <seconds left>\\n", then one JSON object per line until
+            the run ends, the session window closes or the client goes
+
+    client: "APIARY-STREAM/1 <token> <connection id>\\n"
+    bridge: "OK stream\\n", then one JSON object (that connection's data, both
+            directions, message by message) and the connection closes
+
+Every source is a file the runner writes on this host while the guest runs,
+named in the route's active state (live_common.publish_active, `feeds`), never
+in a token and never chosen by the guest:
+
+  pcap     the guest's full-frame capture (tcpdump -U): connections, DNS,
+           plaintext HTTP/1.x requests and responses (TCP reassembled), TLS
+           server names, and each connection's raw stream;
+  mitm     the interception gateway's decoded flows (mitm mode, or guarded
+           with TLS interception): HTTPS requests with every header;
+  eve      Suricata's EVE log for the run, when a sensor watches the guest;
+  console  the Linux guest monitor's lines on the serial console (processes,
+           file writes), framed and checksummed, untrusted;
+  actions  the run's action log (live_control.py);
+  plus the control state (live_control.py) and the domain's CPU and memory
+  (virsh domstats).
+
+Everything is bounded: per-connection stream buffers, connection and event
+counts, line and body sizes. The feed writes with blocking sends, so a slow
+reader slows the reading of the files (backpressure end to end); nothing
+queues without limit. Large files are read incrementally, never whole.
+
+A source that does not exist for a route is announced in the first line
+("hello") with the reason, so the page says so instead of showing an empty tab.
+Stdlib only.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import os
+import re
+import struct
+import subprocess
+import time
+import zlib
+from collections import OrderedDict
+from pathlib import Path
+
+VIRSH = os.environ.get("VIRSH_PATH", "/usr/bin/virsh")
+LIBVIRT_URI = os.environ.get("LIBVIRT_URI", "qemu:///system")
+
+MAX_FLOWS = 4000
+FEED_STREAM_CAP = 512 * 1024          # per direction, enough to parse HTTP heads and bodies
+DUMP_STREAM_CAP = 4 * 1024 * 1024     # per direction, for the stream viewer
+PREVIEW = 16 * 1024                   # body preview inside an http event
+MAX_HEADERS = 128
+MAX_HEADER_BYTES = 64 * 1024
+MAX_PENDING_SEGMENTS = 64
+MAX_LINE = 256 * 1024
+MAX_EVENTS = 200_000                  # per feed session, all kinds together
+READ_CHUNK = 1 << 20
+CONN_UPDATE_EVERY = 2.0
+STATS_EVERY = 2.0
+GUEST_LINE = re.compile(rb"APIARY1 ([0-9a-f]{8}) ([A-Za-z0-9+/=]{4,65536})")
+REQUEST_LINE = re.compile(rb"^([A-Z]{3,12}) (\S{1,8192}) HTTP/(1\.[01])$")
+STATUS_LINE = re.compile(rb"^HTTP/(1\.[01]) (\d{3})(?: (.{0,512}))?$")
+
+ROUTE_REASONS = {
+    "windows-sandbox": {
+        "processes": "The Windows guest has no live channel to the host by design (#490): its process tree comes from Sysmon, exported when the run ends.",
+        "files": "Dropped and modified files of the Windows guest come from Sysmon and the disk, read when the run ends.",
+    },
+    "cape": {
+        "processes": "CAPE reports behaviour when its analysis finishes; there is no live process feed from a CAPE guest.",
+        "files": "CAPE lists dropped files when its analysis finishes.",
+        "network": "CAPE captures the guest's traffic itself; its PCAP is read when the analysis finishes.",
+    },
+}
+
+
+def b64(data: bytes) -> str:
+    return base64.b64encode(data).decode()
+
+
+def clean(text, limit: int = 2048) -> str:
+    if not isinstance(text, str):
+        text = str(text)
+    return "".join(ch if ch.isprintable() or ch in "\t" else "�" for ch in text[:limit])
+
+
+def ip4(raw: bytes) -> str:
+    return ".".join(str(b) for b in raw)
+
+
+def ip6(raw: bytes) -> str:
+    groups = [f"{int.from_bytes(raw[i:i + 2], 'big'):x}" for i in range(0, 16, 2)]
+    return ":".join(groups)
+
+
+def conn_id(proto: str, client: tuple, server: tuple, first: float) -> str:
+    raw = f"{proto}|{client[0]}|{client[1]}|{server[0]}|{server[1]}|{int(first * 1_000_000)}"
+    return f"{proto}-{hashlib.sha1(raw.encode()).hexdigest()[:14]}"
+
+
+# --- pcap ------------------------------------------------------------------------------
+
+
+class PcapFollower:
+    """Reads a pcap file that tcpdump -U is still writing, record by record.
+    A record cut by the writer is left for the next poll."""
+
+    MAGICS = {b"\xd4\xc3\xb2\xa1": ("<", 1e-6), b"\xa1\xb2\xc3\xd4": (">", 1e-6),
+              b"\x4d\x3c\xb2\xa1": ("<", 1e-9), b"\xa1\xb2\x3c\x4d": (">", 1e-9)}
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.handle = None
+        self.endian = "<"
+        self.scale = 1e-6
+        self.linktype = None
+        self.pos = 0
+        self.error = ""
+
+    def _open(self) -> bool:
+        if self.handle:
+            return True
+        try:
+            if self.path.is_symlink() or not self.path.is_file():
+                return False
+            handle = self.path.open("rb")
+        except OSError:
+            return False
+        head = handle.read(24)
+        if len(head) < 24:
+            handle.close()
+            return False
+        if head[:4] not in self.MAGICS:
+            handle.close()
+            self.error = "not a pcap file"
+            return False
+        self.endian, self.scale = self.MAGICS[head[:4]]
+        self.linktype = struct.unpack(self.endian + "I", head[20:24])[0]
+        self.handle, self.pos = handle, 24
+        return True
+
+    def packets(self, limit: int = 5000):
+        """Up to `limit` complete records: (ts, data)."""
+        if not self._open():
+            return
+        handle = self.handle
+        for _ in range(limit):
+            handle.seek(self.pos)
+            rec = handle.read(16)
+            if len(rec) < 16:
+                return
+            sec, frac, incl, _orig = struct.unpack(self.endian + "IIII", rec)
+            if incl > 262144:
+                self.error = "corrupt record"
+                return
+            data = handle.read(incl)
+            if len(data) < incl:
+                return
+            self.pos += 16 + incl
+            yield sec + frac * self.scale, data
+
+    def close(self):
+        if self.handle:
+            self.handle.close()
+            self.handle = None
+
+
+def l3_of(linktype: int, data: bytes):
+    """(ethertype, offset) of the network layer, or None."""
+    if linktype == 1 and len(data) >= 14:
+        etype, off = struct.unpack(">H", data[12:14])[0], 14
+        while etype == 0x8100 and len(data) >= off + 4:
+            etype, off = struct.unpack(">H", data[off + 2:off + 4])[0], off + 4
+        return etype, off
+    if linktype == 113 and len(data) >= 16:
+        return struct.unpack(">H", data[14:16])[0], 16
+    if linktype == 276 and len(data) >= 20:
+        return struct.unpack(">H", data[0:2])[0], 20
+    if linktype in (101, 12, 228) and data:
+        return (0x0800 if data[0] >> 4 == 4 else 0x86DD), 0
+    return None
+
+
+def decode(linktype: int, data: bytes):
+    """(proto, src, sport, dst, dport, flags, seq, payload) or None."""
+    l3 = l3_of(linktype, data)
+    if not l3:
+        return None
+    etype, off = l3
+    if etype == 0x0800 and len(data) >= off + 20:
+        ihl = (data[off] & 0x0F) * 4
+        total = struct.unpack(">H", data[off + 2:off + 4])[0]
+        frag = struct.unpack(">H", data[off + 6:off + 8])[0]
+        if frag & 0x1FFF:
+            return None  # a later fragment: nothing parseable for this view
+        proto, src, dst = data[off + 9], ip4(data[off + 12:off + 16]), ip4(data[off + 16:off + 20])
+        l4 = off + ihl
+        end = min(len(data), off + total) if total else len(data)
+    elif etype == 0x86DD and len(data) >= off + 40:
+        proto, src, dst = data[off + 6], ip6(data[off + 8:off + 24]), ip6(data[off + 24:off + 40])
+        l4 = off + 40
+        end = min(len(data), l4 + struct.unpack(">H", data[off + 4:off + 6])[0])
+    else:
+        return None
+    if proto == 6 and end >= l4 + 20:
+        sport, dport, seq = struct.unpack(">HHI", data[l4:l4 + 8])
+        doff = (data[l4 + 12] >> 4) * 4
+        flags = data[l4 + 13]
+        return "tcp", src, sport, dst, dport, flags, seq, data[l4 + doff:end]
+    if proto == 17 and end >= l4 + 8:
+        sport, dport = struct.unpack(">HH", data[l4:l4 + 4])
+        return "udp", src, sport, dst, dport, 0, 0, data[l4 + 8:end]
+    if proto in (1, 58):
+        return "icmp", src, 0, dst, 0, 0, 0, b""
+    return None
+
+
+# --- DNS -------------------------------------------------------------------------------
+
+QTYPES = {1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 12: "PTR", 15: "MX", 16: "TXT", 28: "AAAA", 33: "SRV", 65: "HTTPS", 255: "ANY"}
+
+
+def dns_name(msg: bytes, pos: int, depth: int = 0):
+    labels = []
+    jumped_to = None
+    for _ in range(128):
+        if pos >= len(msg):
+            return None, pos
+        n = msg[pos]
+        if n == 0:
+            pos += 1
+            break
+        if n & 0xC0 == 0xC0:
+            if pos + 1 >= len(msg) or depth > 8:
+                return None, pos
+            target = ((n & 0x3F) << 8) | msg[pos + 1]
+            rest, _ = dns_name(msg, target, depth + 1)
+            if rest is None:
+                return None, pos
+            labels.append(rest)
+            pos += 2
+            jumped_to = pos
+            break
+        part = msg[pos + 1:pos + 1 + n]
+        if len(part) < n:
+            return None, pos
+        labels.append(re.sub(r"[^A-Za-z0-9_*-]", "?", part.decode("latin-1")))
+        pos += 1 + n
+    name = ".".join(x for x in labels if x)
+    return name[:253], (jumped_to if jumped_to is not None else pos)
+
+
+def parse_dns(payload: bytes):
+    if len(payload) < 12:
+        return None
+    tid, flags, qd, an = struct.unpack(">HHHH", payload[:8])
+    if qd != 1:
+        return None
+    qname, pos = dns_name(payload, 12)
+    if qname is None or pos + 4 > len(payload):
+        return None
+    qtype = struct.unpack(">H", payload[pos:pos + 2])[0]
+    pos += 4
+    answers = []
+    for _ in range(min(an, 32)):
+        name, pos = dns_name(payload, pos)
+        if name is None or pos + 10 > len(payload):
+            break
+        rtype, _cls, ttl, rdlen = struct.unpack(">HHIH", payload[pos:pos + 10])
+        pos += 10
+        rdata = payload[pos:pos + rdlen]
+        value = ""
+        if rtype == 1 and rdlen == 4:
+            value = ip4(rdata)
+        elif rtype == 28 and rdlen == 16:
+            value = ip6(rdata)
+        elif rtype in (5, 2, 12):
+            value = dns_name(payload, pos)[0] or ""
+        elif rtype == 16 and rdata:
+            value = clean(rdata[1:1 + rdata[0]].decode("latin-1"), 255)
+        if value:
+            answers.append({"type": QTYPES.get(rtype, str(rtype)), "value": value, "ttl": ttl})
+        pos += rdlen
+    return {"tid": tid, "response": bool(flags & 0x8000), "rcode": flags & 0x000F,
+            "qname": qname, "qtype": QTYPES.get(qtype, str(qtype)), "answers": answers}
+
+
+# --- TLS -------------------------------------------------------------------------------
+
+
+def tls_sni(data: bytes) -> str:
+    """The server name of a TLS ClientHello at the start of `data`, or ""."""
+    try:
+        if len(data) < 6 or data[0] != 0x16 or data[5] != 0x01:
+            return ""
+        pos = 5 + 4 + 2 + 32
+        sid = data[pos]
+        pos += 1 + sid
+        cs = struct.unpack(">H", data[pos:pos + 2])[0]
+        pos += 2 + cs
+        cm = data[pos]
+        pos += 1 + cm
+        ext_end = pos + 2 + struct.unpack(">H", data[pos:pos + 2])[0]
+        pos += 2
+        while pos + 4 <= min(ext_end, len(data)):
+            etype, elen = struct.unpack(">HH", data[pos:pos + 4])
+            if etype == 0:
+                name_len = struct.unpack(">H", data[pos + 7:pos + 9])[0]
+                return clean(data[pos + 9:pos + 9 + name_len].decode("latin-1"), 253)
+            pos += 4 + elen
+    except (IndexError, struct.error):
+        return ""
+    return ""
+
+
+# --- TCP streams and HTTP --------------------------------------------------------------
+
+
+class Stream:
+    """One direction of a TCP connection, in order, up to `cap` bytes kept."""
+
+    def __init__(self, cap: int, keep_segments: bool):
+        self.cap = cap
+        self.next = None
+        self.data = bytearray()
+        self.total = 0
+        self.pending: dict[int, tuple[float, bytes]] = {}
+        self.segments: list[tuple[float, int, int]] = [] if keep_segments else None
+        self.truncated = False
+
+    def syn(self, seq: int) -> None:
+        self.next = (seq + 1) & 0xFFFFFFFF
+
+    def add(self, t: float, seq: int, payload: bytes) -> bool:
+        """True when new in-order bytes arrived."""
+        if not payload:
+            return False
+        if self.next is None:
+            self.next = seq
+        grew = False
+        delta = (seq - self.next) & 0xFFFFFFFF
+        if delta >= 0x80000000:  # older than expected: a retransmission, maybe overlapping
+            skip = (self.next - seq) & 0xFFFFFFFF
+            if skip >= len(payload):
+                return False
+            payload, seq = payload[skip:], self.next
+            delta = 0
+        if delta == 0:
+            self._append(t, payload)
+            grew = True
+            while self.next in self.pending:
+                pt, pdata = self.pending.pop(self.next)
+                self._append(pt, pdata)
+        elif len(self.pending) < MAX_PENDING_SEGMENTS:
+            self.pending.setdefault(seq, (t, payload))
+        return grew
+
+    def _append(self, t: float, payload: bytes) -> None:
+        self.next = (self.next + len(payload)) & 0xFFFFFFFF
+        offset = self.total
+        self.total += len(payload)
+        room = self.cap - len(self.data)
+        if room > 0:
+            self.data += payload[:room]
+            if self.segments is not None:
+                self.segments.append((t, offset, min(len(payload), room)))
+        if len(payload) > max(room, 0):
+            self.truncated = True
+
+
+def header_value(headers: list, name: str) -> str:
+    name = name.lower()
+    for k, v in headers:
+        if k.lower() == name:
+            return v
+    return ""
+
+
+def parse_head(buf: bytearray, start: int):
+    """(first line, headers, body start) of an HTTP head at `start`, or None
+    while incomplete, or False when it is not HTTP."""
+    end = buf.find(b"\r\n\r\n", start, start + MAX_HEADER_BYTES)
+    if end < 0:
+        if len(buf) - start > MAX_HEADER_BYTES:
+            return False
+        return None
+    lines = bytes(buf[start:end]).split(b"\r\n")
+    headers = []
+    for line in lines[1:MAX_HEADERS + 1]:
+        k, sep, v = line.partition(b":")
+        if not sep:
+            continue
+        headers.append([clean(k.decode("latin-1").strip(), 256), clean(v.decode("latin-1").strip(), 8192)])
+    return lines[0], headers, end + 4
+
+
+def body_extent(buf: bytearray, start: int, headers: list, closed: bool, no_body: bool):
+    """(body length on the wire, complete) from Content-Length / chunked /
+    connection close."""
+    if no_body:
+        return 0, True
+    if "chunked" in header_value(headers, "transfer-encoding").lower():
+        pos = start
+        while True:
+            line_end = buf.find(b"\r\n", pos, pos + 64)
+            if line_end < 0:
+                return len(buf) - start, closed
+            try:
+                size = int(bytes(buf[pos:line_end]).split(b";")[0].strip() or b"0", 16)
+            except ValueError:
+                return len(buf) - start, True
+            pos = line_end + 2 + size + 2
+            if size == 0:
+                # trailers end with an empty line; assume none
+                return min(pos, len(buf)) - start, pos <= len(buf) or closed
+            if pos > len(buf):
+                return len(buf) - start, closed
+    length = header_value(headers, "content-length")
+    if length.isdigit():
+        n = int(length)
+        have = len(buf) - start
+        return min(n, have), have >= n or closed
+    return len(buf) - start, closed
+
+
+class Http:
+    """HTTP/1.x exchanges of one connection, request and response in order."""
+
+    def __init__(self):
+        self.req_pos = 0
+        self.resp_pos = 0
+        self.waiting: list[dict] = []  # requests without a response yet
+        self.count = 0
+        self.dead = False
+
+    def requests(self, flow, stream: Stream, t: float, closed: bool):
+        out = []
+        while not self.dead and self.req_pos < len(stream.data):
+            head = parse_head(stream.data, self.req_pos)
+            if head is False:
+                self.dead = True
+                break
+            if head is None:
+                break
+            first, headers, body_start = head
+            m = REQUEST_LINE.match(first)
+            if not m:
+                self.dead = True
+                break
+            method = m.group(1).decode()
+            blen, complete = body_extent(stream.data, body_start, headers, closed, method in ("GET", "HEAD", "OPTIONS", "DELETE") and not header_value(headers, "content-length") and "chunked" not in header_value(headers, "transfer-encoding").lower())
+            if not complete:
+                break
+            self.count += 1
+            target = clean(m.group(2).decode("latin-1"), 8192)
+            host = header_value(headers, "host") or flow.server[0]
+            url = target if target.startswith(("http://", "https://")) else f"http://{host}{target if target.startswith('/') else '/' + target}"
+            body = bytes(stream.data[body_start:body_start + blen])
+            ev = {"k": "http", "id": f"{flow.id}#{self.count}", "conn": flow.id, "t": round(t, 3), "source": "pcap",
+                  "method": method, "url": url, "host": clean(host, 253), "path": target, "version": m.group(3).decode(),
+                  "req_headers": headers, "req_head_offset": self.req_pos, "req_body_offset": body_start, "req_body_len": blen,
+                  "req_body_preview": b64(body[:PREVIEW]), "req_body_size": blen,
+                  "client": f"{flow.client[0]}:{flow.client[1]}", "server": f"{flow.server[0]}:{flow.server[1]}",
+                  "status": 0, "sni": flow.sni}
+            self.req_pos = body_start + blen
+            self.waiting.append(ev)
+            out.append(ev)
+        return out
+
+    def responses(self, stream: Stream, t: float, closed: bool):
+        out = []
+        while self.waiting and self.resp_pos < len(stream.data):
+            head = parse_head(stream.data, self.resp_pos)
+            if not head:
+                break
+            first, headers, body_start = head
+            m = STATUS_LINE.match(first)
+            if not m:
+                self.waiting.clear()
+                break
+            status = int(m.group(2))
+            req = self.waiting[0]
+            no_body = req["method"] == "HEAD" or status in (204, 304) or 100 <= status < 200
+            blen, complete = body_extent(stream.data, body_start, headers, closed, no_body)
+            if not complete:
+                break
+            if 100 <= status < 200:
+                self.resp_pos = body_start
+                continue
+            self.waiting.pop(0)
+            body = bytes(stream.data[body_start:body_start + blen])
+            out.append({"k": "http_response", "id": req["id"], "conn": req["conn"], "t": round(t, 3), "status": status,
+                        "reason": clean((m.group(3) or b"").decode("latin-1"), 256), "resp_headers": headers,
+                        "resp_head_offset": self.resp_pos, "resp_body_offset": body_start, "resp_body_len": blen,
+                        "resp_body_preview": b64(body[:PREVIEW]), "resp_body_size": blen,
+                        "content_type": clean(header_value(headers, "content-type"), 256),
+                        "content_encoding": clean(header_value(headers, "content-encoding"), 64),
+                        "truncated": stream.truncated})
+            self.resp_pos = body_start + blen
+        return out
+
+
+class Flow:
+    __slots__ = ("id", "proto", "client", "server", "first", "last", "pkts", "bytes", "sni", "state",
+                 "c2s", "s2c", "http", "updated", "dirty", "keep")
+
+    def __init__(self, fid, proto, client, server, t, cap, keep_segments, keep):
+        self.id, self.proto, self.client, self.server = fid, proto, client, server
+        self.first = self.last = t
+        self.pkts = [0, 0]
+        self.bytes = [0, 0]
+        self.sni = ""
+        self.state = "open"
+        self.keep = keep
+        self.c2s = Stream(cap, keep_segments) if proto == "tcp" and keep else None
+        self.s2c = Stream(cap, keep_segments) if proto == "tcp" and keep else None
+        self.http = Http() if proto == "tcp" and keep else None
+        self.updated = 0.0
+        self.dirty = False
+
+    def summary(self) -> dict:
+        return {"conn": self.id, "proto": self.proto, "client": f"{self.client[0]}:{self.client[1]}",
+                "server": f"{self.server[0]}:{self.server[1]}", "server_ip": self.server[0], "server_port": self.server[1],
+                "first": round(self.first, 3), "last": round(self.last, 3), "pkts_out": self.pkts[0], "pkts_in": self.pkts[1],
+                "bytes_out": self.bytes[0], "bytes_in": self.bytes[1], "sni": self.sni, "state": self.state}
+
+
+class Net:
+    """Connections, DNS and HTTP from a stream of packets."""
+
+    def __init__(self, guest_net: str = "", cap: int = FEED_STREAM_CAP, keep_segments: bool = False, only: str = ""):
+        self.guest_net = guest_net
+        self.cap = cap
+        self.keep_segments = keep_segments
+        self.only = only
+        self.flows: OrderedDict = OrderedDict()
+        self.index: dict = {}
+        self.dropped_flows = 0
+        self.packets = 0
+
+    def is_guest(self, ip: str) -> bool:
+        return bool(self.guest_net) and ip.startswith(self.guest_net)
+
+    def flow_for(self, proto, src, sport, dst, dport, flags, t):
+        key = (proto, src, sport, dst, dport)
+        rkey = (proto, dst, dport, src, sport)
+        if key in self.index:
+            return self.index[key], 0
+        if rkey in self.index:
+            return self.index[rkey], 1
+        if len(self.flows) >= MAX_FLOWS:
+            self.dropped_flows += 1
+            return None, 0
+        # Who opened it: the SYN's sender; else the guest; else the sender.
+        if proto == "tcp" and flags & 0x12 == 0x12:
+            client, server = (dst, dport), (src, sport)
+        elif proto == "tcp" and flags & 0x02:
+            client, server = (src, sport), (dst, dport)
+        elif self.is_guest(dst) and not self.is_guest(src):
+            client, server = (dst, dport), (src, sport)
+        else:
+            client, server = (src, sport), (dst, dport)
+        fid = conn_id(proto, client, server, t)
+        keep = not self.only or fid == self.only
+        flow = Flow(fid, proto, client, server, t, self.cap, self.keep_segments, keep)
+        self.flows[fid] = flow
+        self.index[(proto, client[0], client[1], server[0], server[1])] = flow
+        return flow, 0 if (src, sport) == client else 1
+
+    def packet(self, t: float, linktype: int, data: bytes) -> list[dict]:
+        d = decode(linktype, data)
+        if not d:
+            return []
+        self.packets += 1
+        proto, src, sport, dst, dport, flags, seq, payload = d
+        flow, direction = self.flow_for(proto, src, sport, dst, dport, flags, t)
+        if flow is None:
+            return []
+        events = []
+        new = flow.pkts == [0, 0]
+        flow.last = t
+        flow.pkts[direction] += 1
+        flow.bytes[direction] += len(payload)
+        flow.dirty = True
+        if new and not self.only:
+            events.append({"k": "conn", "t": round(t, 3), **flow.summary()})
+        if proto == "udp" and 53 in (sport, dport) and payload:
+            dns = parse_dns(payload)
+            if dns and not self.only:
+                events.append({"k": "dns", "t": round(t, 3), "conn": flow.id, "client": f"{flow.client[0]}", "server": flow.server[0], **dns})
+        if proto == "tcp" and flow.keep:
+            stream = flow.c2s if direction == 0 else flow.s2c
+            if flags & 0x02:
+                stream.syn(seq)
+            grew = stream.add(t, seq, payload)
+            closing = bool(flags & 0x05)
+            if closing:
+                flow.state = "reset" if flags & 0x04 else "closed"
+            if grew and direction == 0 and not flow.sni and stream.total <= len(payload) + 16:
+                flow.sni = tls_sni(bytes(stream.data[:4096]))
+            if not self.only and (grew or closing):
+                if direction == 0 or closing:
+                    events += flow.http.requests(flow, flow.c2s, t, closing)
+                events += flow.http.responses(flow.s2c, t, closing)
+            if closing:
+                flow.dirty = True
+                flow.updated = 0.0
+        if not self.only and flow.dirty and t - flow.updated >= CONN_UPDATE_EVERY:
+            flow.updated, flow.dirty = t, False
+            events.append({"k": "conn_update", "t": round(t, 3), **flow.summary()})
+        return events
+
+    def flush(self, now_pcap: float) -> list[dict]:
+        out = []
+        for flow in self.flows.values():
+            if flow.dirty and now_pcap - flow.updated >= CONN_UPDATE_EVERY:
+                flow.updated, flow.dirty = now_pcap, False
+                out.append({"k": "conn_update", "t": round(flow.last, 3), **flow.summary()})
+        return out
+
+
+def stream_dump(pcap: Path, conn: str, guest_net: str = "", cap: int = DUMP_STREAM_CAP, max_packets: int = 2_000_000) -> dict:
+    """One connection's data, both directions, as the messages each side sent
+    in turn (consecutive segments of one side joined). Reads the capture from
+    the start, keeping only that connection's bytes."""
+    if not re.fullmatch(r"(tcp|udp)-[0-9a-f]{14}", conn or ""):
+        return {"error": "bad connection id"}
+    follower = PcapFollower(pcap)
+    net = Net(guest_net, cap=cap, keep_segments=True, only=conn)
+    udp: list = []
+    count = 0
+    while count < max_packets:
+        batch = list(follower.packets(20000))
+        if not batch:
+            break
+        for t, data in batch:
+            count += 1
+            net.packet(t, follower.linktype, data)
+            flow = net.flows.get(conn)
+            if flow is not None and flow.proto == "udp" and len(udp) < 2000:
+                d = decode(follower.linktype, data)
+                if d and d[0] == "udp" and conn_id("udp", flow.client, flow.server, flow.first) == conn:
+                    direction = "out" if (d[1], d[2]) == flow.client else "in"
+                    if {(d[1], d[2]), (d[3], d[4])} == {flow.client, flow.server}:
+                        udp.append({"dir": direction, "t": round(t, 3), "data": b64(d[7][:65536]), "size": len(d[7])})
+    follower.close()
+    flow = net.flows.get(conn)
+    if flow is None:
+        return {"error": "no such connection in this run's capture"}
+    if flow.proto == "udp":
+        return {"conn": conn, **flow.summary(), "messages": udp, "truncated": len(udp) >= 2000}
+    marks = [("out", t, off, n) for t, off, n in flow.c2s.segments] + [("in", t, off, n) for t, off, n in flow.s2c.segments]
+    marks.sort(key=lambda m: m[1])
+    messages: list = []
+    for direction, t, off, n in marks:
+        if messages and messages[-1]["dir"] == direction and messages[-1]["_end"] == off:
+            messages[-1]["_end"] += n
+            continue
+        messages.append({"dir": direction, "t": round(t, 3), "offset": off, "_end": off + n})
+    for msg in messages:
+        src = flow.c2s.data if msg["dir"] == "out" else flow.s2c.data
+        raw = bytes(src[msg["offset"]:msg.pop("_end")])
+        msg["size"] = len(raw)
+        msg["data"] = b64(raw)
+    return {"conn": conn, **flow.summary(), "messages": messages,
+            "bytes_kept_out": len(flow.c2s.data), "bytes_kept_in": len(flow.s2c.data),
+            "truncated": flow.c2s.truncated or flow.s2c.truncated, "cap": cap}
+
+
+# --- line sources ----------------------------------------------------------------------
+
+
+class LineFollower:
+    """Complete lines appended to a file, read in bounded chunks."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.pos = 0
+        self.rest = b""
+        self.skipped = 0
+
+    def lines(self, max_bytes: int = READ_CHUNK):
+        try:
+            if self.path.is_symlink() or not self.path.is_file():
+                return []
+            with self.path.open("rb") as handle:
+                handle.seek(self.pos)
+                data = handle.read(max_bytes)
+        except OSError:
+            return []
+        if not data:
+            return []
+        self.pos += len(data)
+        data = self.rest + data
+        parts = data.split(b"\n")
+        self.rest = parts.pop()
+        if len(self.rest) > MAX_LINE:
+            self.rest = b""
+            self.skipped += 1
+        out = []
+        for line in parts:
+            if len(line) > MAX_LINE:
+                self.skipped += 1
+                continue
+            out.append(line)
+        return out
+
+
+def mitm_events(line: bytes, n: int):
+    try:
+        flow = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(flow, dict):
+        return None
+    if flow.get("kind") != "http":
+        if str(flow.get("kind", "")).startswith("tls_failed"):
+            return {"k": "tls_failure", "t": flow.get("ts_start"), "sni": clean(flow.get("sni", ""), 253),
+                    "client": clean(flow.get("client", ""), 64), "side": clean(flow.get("kind", ""), 32), "error": clean(flow.get("error", ""), 512)}
+        return None
+
+    def body(b):
+        b = b if isinstance(b, dict) else {}
+        preview = b.get("preview_b64", "")
+        return {"size": int(b.get("size") or 0), "decoded_size": int(b.get("decoded_size") or 0), "sha256": clean(b.get("sha256", ""), 64),
+                "preview": preview if isinstance(preview, str) and len(preview) <= 64 * 1024 else "", "truncated": bool(b.get("truncated"))}
+
+    def headers(h):
+        return [[clean(k, 256), clean(v, 8192)] for k, v in (h if isinstance(h, list) else [])[:MAX_HEADERS] if isinstance(k, str) and isinstance(v, str)]
+
+    req, resp = body(flow.get("request_body")), body(flow.get("response_body"))
+    return {"k": "http", "id": f"mitm-{n}", "source": "mitm", "t": flow.get("ts_start"), "t_end": flow.get("ts_end"),
+            "method": clean(flow.get("method", ""), 16), "url": clean(flow.get("url", ""), 8192), "host": clean(flow.get("host", ""), 253),
+            "path": clean(flow.get("path", ""), 8192), "version": clean(flow.get("http_version", ""), 16), "scheme": clean(flow.get("scheme", ""), 8),
+            "client": clean(flow.get("client", ""), 64), "server": clean(flow.get("server_addr", ""), 64), "sni": clean(flow.get("sni", ""), 253),
+            "tls_version": clean(flow.get("tls_version", ""), 32), "status": int(flow.get("status") or 0), "reason": clean(flow.get("reason", ""), 256),
+            "content_type": clean(flow.get("content_type", ""), 256), "req_headers": headers(flow.get("request_headers")),
+            "resp_headers": headers(flow.get("response_headers")), "req_body": req, "resp_body": resp,
+            "req_body_preview": req["preview"], "resp_body_preview": resp["preview"], "req_body_size": req["size"], "resp_body_size": resp["size"],
+            "error": clean(flow.get("error", ""), 512)}
+
+
+SEVERITY = {1: "high", 2: "medium", 3: "low", 4: "info"}
+
+
+def eve_event(line: bytes):
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(ev, dict) or ev.get("event_type") != "alert" or not isinstance(ev.get("alert"), dict):
+        return None
+    alert = ev["alert"]
+    sev = alert.get("severity") if isinstance(alert.get("severity"), int) else 3
+    return {"k": "alert", "t": clean(ev.get("timestamp", ""), 40), "src": f"{clean(ev.get('src_ip', ''), 64)}:{ev.get('src_port', '')}",
+            "dst": f"{clean(ev.get('dest_ip', ''), 64)}:{ev.get('dest_port', '')}", "proto": clean(ev.get("proto", ""), 16),
+            "sid": alert.get("signature_id"), "signature": clean(alert.get("signature", ""), 512), "category": clean(alert.get("category", ""), 256),
+            "severity": sev, "level": SEVERITY.get(sev, "low"), "action": clean(alert.get("action", ""), 16),
+            "app_proto": clean(ev.get("app_proto", ""), 32)}
+
+
+GUEST_KINDS = {"proc", "proc_exit", "file", "note", "control"}
+
+
+def guest_event(line: bytes):
+    """One framed guest monitor line ("APIARY1 <crc32> <base64 json>"),
+    checked and reduced to known fields; anything else is None."""
+    at = line.find(b"APIARY1 ")
+    if at < 0:
+        return None
+    m = GUEST_LINE.match(line[at:].strip())
+    if not m:
+        return None
+    try:
+        raw = base64.b64decode(m.group(2), validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if f"{zlib.crc32(raw) & 0xFFFFFFFF:08x}" != m.group(1).decode():
+        return None
+    try:
+        ev = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(ev, dict) or ev.get("k") not in GUEST_KINDS:
+        return None
+    out = {"k": ev["k"], "source": "guest", "t": ev.get("t") if isinstance(ev.get("t"), (int, float)) else None}
+    for key in ("pid", "ppid", "uid", "size", "fd"):
+        if isinstance(ev.get(key), int):
+            out[key] = ev[key]
+    for key, limit in (("name", 256), ("cmd", 4096), ("path", 4096), ("op", 32), ("msg", 1024), ("sha256", 64),
+                       ("exe", 4096), ("cwd", 1024), ("user", 64), ("magic", 128), ("state", 32)):
+        if isinstance(ev.get(key), str):
+            out[key] = clean(ev[key], limit)
+    return out
+
+
+# --- stats -----------------------------------------------------------------------------
+
+
+def domstats(domain: str) -> dict:
+    try:
+        out = subprocess.run([VIRSH, "-c", LIBVIRT_URI, "domstats", domain, "--cpu-total", "--balloon", "--vcpu", "--state"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except (subprocess.TimeoutExpired, OSError):
+        return {}
+    values = {}
+    for line in out.splitlines():
+        k, sep, v = line.strip().partition("=")
+        if sep:
+            values[k] = v
+    return values
+
+
+class Stats:
+    def __init__(self, domain: str, reader=domstats):
+        self.domain = domain
+        self.reader = reader
+        self.prev = None
+
+    def sample(self, now: float):
+        v = self.reader(self.domain)
+        if not v:
+            return None
+        try:
+            cpu = int(v.get("cpu.time", "0"))
+            vcpus = max(1, int(v.get("vcpu.current", "1")))
+        except ValueError:
+            return None
+        pct = None
+        if self.prev:
+            dt = now - self.prev[0]
+            if dt > 0:
+                pct = round(max(0.0, min(100.0, (cpu - self.prev[1]) / (dt * 1e9 * vcpus) * 100)), 1)
+        self.prev = (now, cpu)
+        ev = {"k": "stats", "t": round(now, 3), "cpu_pct": pct, "vcpus": vcpus}
+        for key, name in (("balloon.rss", "rss_kib"), ("balloon.current", "mem_kib"), ("balloon.maximum", "mem_max_kib"),
+                          ("balloon.available", "guest_total_kib"), ("balloon.unused", "guest_free_kib")):
+            if v.get(key, "").isdigit():
+                ev[name] = int(v[key])
+        return ev
+
+
+# --- the feed --------------------------------------------------------------------------
+
+
+def sources_of(state: dict) -> dict:
+    """What this run can show live and, where it cannot, why."""
+    route = state.get("route", "")
+    feeds = state.get("feeds") or {}
+    reasons = ROUTE_REASONS.get(route, {})
+    def entry(available: bool, why: str = "", note: str = ""):
+        return {"live": available, "reason": "" if available else why, "note": note}
+    network = bool(feeds.get("pcap"))
+    return {
+        "network": entry(network, reasons.get("network", "This run has no live capture on the sandbox host."),
+                         "Plaintext HTTP is reassembled from the capture; HTTPS bodies need the mitm mode or TLS interception." if network and not feeds.get("mitm") else ""),
+        "http_decrypted": entry(bool(feeds.get("mitm")), "HTTPS is not decrypted in this run (choose the mitm network mode or TLS interception)."),
+        "threats": entry(bool(feeds.get("eve")), "No Suricata sensor watches this run's guest, so there are no live alerts. The PCAP download can be run through a sensor offline."),
+        "processes": entry(bool(feeds.get("console")), reasons.get("processes", "This run has no live guest monitor.")),
+        "files": entry(bool(feeds.get("console")), reasons.get("files", "This run has no live guest monitor.")),
+        "stats": entry(bool(feeds.get("stats_domain")), "No domain statistics for this run."),
+        "actions": entry(bool(feeds.get("actions")), "This run keeps no action log."),
+        "browser": entry(network and bool(feeds.get("browser_dir")), "Not a browser run, or no live capture.",
+                         "Pages come from the live HTTP feed; the browser's own network log is read when the run ends." if feeds.get("browser_dir") else ""),
+    }
+
+
+class Feed:
+    """All live sources of one run, polled in turn. `emit(event)` writes one
+    event and may block (that is the backpressure)."""
+
+    def __init__(self, state: dict, control_reader=None, stats_reader=domstats):
+        self.state = state
+        feeds = state.get("feeds") or {}
+        self.pcap = PcapFollower(Path(feeds["pcap"])) if feeds.get("pcap") else None
+        self.net = Net(feeds.get("guest_net", ""))
+        self.mitm = LineFollower(Path(feeds["mitm"])) if feeds.get("mitm") else None
+        self.eve = LineFollower(Path(feeds["eve"])) if feeds.get("eve") else None
+        self.console = LineFollower(Path(feeds["console"])) if feeds.get("console") else None
+        self.actions = LineFollower(Path(feeds["actions"])) if feeds.get("actions") else None
+        self.stats = Stats(feeds["stats_domain"], stats_reader) if feeds.get("stats_domain") else None
+        self.control_reader = control_reader
+        self.last_control = None
+        self.last_stats = 0.0
+        self.last_flush = 0.0
+        self.mitm_n = 0
+        self.count = 0
+        self.capped = False
+        self.pcap_time = 0.0
+
+    def hello(self) -> dict:
+        control = self.state.get("control") or {}
+        return {"k": "hello", "run": self.state.get("run_id"), "route": self.state.get("route"), "job": self.state.get("job"),
+                "published_at": self.state.get("published_at"), "ends_by": self.state.get("ends_by"),
+                "interactive": bool(self.state.get("interactive")), "control_mode": control.get("control_mode", ""),
+                "guest_net": (self.state.get("feeds") or {}).get("guest_net", ""), "sources": sources_of(self.state)}
+
+    def poll(self, now: float) -> list[dict]:
+        """One round over every source; [] when nothing is new."""
+        out: list[dict] = []
+        if self.pcap:
+            for t, data in self.pcap.packets(4000):
+                self.pcap_time = t
+                out += self.net.packet(t, self.pcap.linktype, data)
+            if now - self.last_flush >= CONN_UPDATE_EVERY and self.pcap_time:
+                self.last_flush = now
+                out += self.net.flush(self.pcap_time + CONN_UPDATE_EVERY)
+        if self.mitm:
+            for line in self.mitm.lines():
+                self.mitm_n += 1
+                ev = mitm_events(line, self.mitm_n)
+                if ev:
+                    out.append(ev)
+        if self.eve:
+            out += [ev for ev in (eve_event(line) for line in self.eve.lines()) if ev]
+        if self.console:
+            out += [ev for ev in (guest_event(line) for line in self.console.lines()) if ev]
+        if self.actions:
+            for line in self.actions.lines():
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    out.append({"k": "action", **{k: entry[k] for k in ("seq", "t", "actor", "action", "detail", "by") if k in entry}})
+        if self.control_reader:
+            control = self.control_reader()
+            if control:
+                view = {k: v for k, v in control.items() if k != "updated_at"}
+                if view != self.last_control:
+                    self.last_control = view
+                    out.append({"k": "control", **view})
+        if self.stats and now - self.last_stats >= STATS_EVERY:
+            self.last_stats = now
+            ev = self.stats.sample(now)
+            if ev:
+                out.append(ev)
+        if self.count + len(out) > MAX_EVENTS:
+            out = out[:max(0, MAX_EVENTS - self.count)]
+            if not self.capped:
+                self.capped = True
+                out.append({"k": "notice", "level": "warning", "msg": f"this live session reached {MAX_EVENTS} events; reopen it for a fresh session (the PCAP has everything)"})
+        self.count += len(out)
+        return out
+
+    def close(self):
+        if self.pcap:
+            self.pcap.close()

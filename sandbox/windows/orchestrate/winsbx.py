@@ -84,6 +84,49 @@ class RunOptionError(ValueError):
     pass
 
 
+# #4338: manual/hybrid control and automation profiles.
+CONTROL_MODES = ('automatic', 'manual', 'hybrid')
+BOOT_ALLOWANCE_SECONDS = 90      # boot, logon and the orchestrator's setup before the session clock
+MAX_EXTEND_SECONDS = 600
+URL_SETTLE_SECONDS = 25          # a URL run's launcher closes the browser after the stop key
+AUTOMATION_BOOLS = ('click_dialogs', 'move_mouse', 'scroll', 'type_text', 'open_documents', 'enable_macros')
+GUEST_ORCHESTRATOR = Path(__file__).resolve().parent / 'guest-orchestrator.ps1'
+
+
+def normalize_automation(raw) -> dict | None:
+    """The automation profile the backend embedded (run option `automation`),
+    reduced to what the guest orchestrator reads, every value bounded."""
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise RunOptionError('automation must be an object')
+    out = {'name': re.sub(r'[^A-Za-z0-9 ._()-]', '', str(raw.get('name') or 'profile'))[:80] or 'profile',
+           'id': re.sub(r'[^A-Za-z0-9:_-]', '', str(raw.get('id') or ''))[:80]}
+    actions = raw.get('actions') if isinstance(raw.get('actions'), dict) else {}
+    timing = raw.get('timing') if isinstance(raw.get('timing'), dict) else {}
+    for key in AUTOMATION_BOOLS:
+        out[key] = bool(actions.get(key))
+    labels = actions.get('extra_labels') or []
+    if not isinstance(labels, list) or len(labels) > 20:
+        raise RunOptionError('extra_labels must be a list of at most 20 labels')
+    out['extra_labels'] = [re.sub(r'[^\w .,!?&()>\'-]', '', str(x))[:40] for x in labels if str(x).strip()]
+    urls = actions.get('browse_urls') or []
+    if not isinstance(urls, list) or len(urls) > 5:
+        raise RunOptionError('browse_urls must be a list of at most 5 URLs')
+    out['browse_urls'] = [check_url(str(u)) for u in urls]
+    def bounded(key, default, low, high):
+        value = int(timing.get(key) if timing.get(key) is not None else default)
+        if not low <= value <= high:
+            raise RunOptionError(f'{key} must be between {low} and {high}')
+        return value
+    out['start_delay_seconds'] = bounded('start_delay_seconds', 0, 0, 120)
+    out['interval_min_ms'] = bounded('interval_min_ms', 800, 100, 30000)
+    out['interval_max_ms'] = bounded('interval_max_ms', 2500, 200, 60000)
+    if out['interval_max_ms'] <= out['interval_min_ms']:
+        raise RunOptionError('interval_max_ms must be above interval_min_ms')
+    return out
+
+
 def log(msg: str) -> None:
     print(f'{datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")} winsbx {msg}', flush=True)
 
@@ -198,7 +241,20 @@ def normalize_options(raw: dict, default_seconds: int = 120, max_seconds: int = 
             raise RunOptionError(f'{key} is not supported on windows-sandbox')
     command_line = str(raw.get('command_line') or '').strip()
     argv = split_command_line(command_line) if command_line else []
+    control_mode = str(raw.get('control_mode') or 'automatic').strip()
+    if control_mode not in CONTROL_MODES:
+        raise RunOptionError(f'unknown control mode {control_mode}')
+    if control_mode != 'automatic' and interactivity != 'live':
+        raise RunOptionError(f'control mode {control_mode} needs live video with analyst control')
+    extend_max = int(raw.get('extend_max_seconds') or 0) if control_mode != 'automatic' else 0
+    if not 0 <= extend_max <= min(MAX_EXTEND_SECONDS, HARD_MAX_SECONDS - duration):
+        raise RunOptionError(f'extend_max_seconds must be between 0 and {min(MAX_EXTEND_SECONDS, HARD_MAX_SECONDS - duration)}')
+    idle = int(raw.get('idle_fallback_seconds') or 120)
+    if not 30 <= idle <= 900:
+        raise RunOptionError('idle_fallback_seconds must be between 30 and 900')
+    automation = normalize_automation(raw.get('automation'))
     return {
+        'control_mode': control_mode, 'extend_max_seconds': extend_max, 'idle_fallback_seconds': idle, 'automation': automation,
         'duration_seconds': duration, 'start_location': location, 'change_extension': bool(raw.get('change_extension')),
         'hide_source': bool(raw.get('hide_source')), 'command_line': command_line, 'command_line_argv': argv,
         'browser': browser if url_run else 'none', 'auto_confirm_uac': bool(raw.get('auto_confirm_uac')), 'elevate': elevate,
@@ -426,6 +482,44 @@ class Capture:
             return json.loads(done.stdout or '{}')
         except ValueError:
             return {'error': (done.stderr or 'egress-summary failed')[:300], 'off_bridge_packets': -1}
+
+
+class GuestCapture:
+    """#4338: full frames of the guest's own tap (tcpdump -U), for the live
+    feed (connections, DNS, HTTP, streams) and the run's PCAP download.
+    Bounded by packet count; the host capture above stays the egress evidence."""
+
+    MAX_PACKETS = 300000
+
+    def __init__(self, work: Path, tap: str):
+        self.pcap = work / 'guest.pcap'
+        self.proc = None
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,15}', tap or ''):
+            return
+        self.proc = subprocess.Popen(['tcpdump', '-i', tap, '-U', '-n', '-s', '0', '-c', str(self.MAX_PACKETS), '-w', str(self.pcap)],
+                                     stdout=subprocess.DEVNULL, stderr=open(work / 'tcpdump-guest.log', 'w'))
+
+    def stop(self) -> None:
+        if not self.proc:
+            return
+        self.proc.terminate()
+        try:
+            self.proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+
+
+def interaction_actions(path: Path, limit: int = 500) -> list[dict]:
+    """The guest automation's steps (Logs/interaction.log) as report actions."""
+    out = []
+    for line in csv_lines(path, limit * 2):
+        stamp, _, what = line.strip().lstrip('\ufeff').partition(' ')
+        if not what or what.startswith('interaction error'):
+            continue
+        out.append({'t': stamp[:40], 'by': 'automation', 'actor': 'automation', 'action': what[:300]})
+        if len(out) >= limit:
+            break
+    return out
 
 
 def guest_tap(domain: str) -> str:
@@ -977,6 +1071,8 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
     # Leave the guest time to close the browser and write its lists before the
     # orchestrator's observation window (duration) ends and it shuts down.
     close_after = max(15, int(duration) - 35)
+    # #4338: in manual and hybrid runs `duration` is the session cap and the
+    # host's stop key ends it earlier; the orchestrator then drops stop.flag.
     paths = ', '.join(f'"{p}"' for p in BROWSER_PATHS[browser])
     chromium = browser in ('edge', 'chrome')
     process = {'edge': 'msedge', 'chrome': 'chrome', 'firefox': 'firefox'}[browser]
@@ -1013,6 +1109,7 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         "$started = $null",
         "while ((Get-Date) -lt $deadline) {",
         "    Start-Sleep -Seconds 2",
+        "    if (Test-Path -LiteralPath 'C:\\Analysis\\stop.flag') { Note 'stop flag: closing early'; break }",
     ]
     if mode == 'download':
         lines += [
@@ -1287,7 +1384,10 @@ def main(argv=None) -> int:
             raise RunOptionError('not a URL run')
         options = normalize_options(parse_marker(text), int(os.environ.get('RUN_DURATION_WINDOWS_DEFAULT_SECONDS', '120')),
                                     int(os.environ.get('RUN_DURATION_WINDOWS_MAX_SECONDS', '600')), url_run=True)
-        script = url_launcher(target['url'], options['browser'], target['mode'], options['duration_seconds'])
+        seconds = options['duration_seconds']
+        if options['control_mode'] != 'automatic':
+            seconds += options['extend_max_seconds'] + BOOT_ALLOWANCE_SECONDS
+        script = url_launcher(target['url'], options['browser'], target['mode'], seconds)
     except RunOptionError as error:
         print(f'refused: {error}', file=sys.stderr)
         return 2

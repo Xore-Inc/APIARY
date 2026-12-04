@@ -666,6 +666,148 @@ pub async fn delete_preset(
     Ok(Json(json!({"deleted": id})))
 }
 
+fn profile_admin(verified: Option<&crate::trust::VerifiedActor>) -> bool {
+    verified.is_some_and(|v| v.role == crate::trust::Role::Admin)
+}
+
+fn profile_writer(verified: Option<&crate::trust::VerifiedActor>) -> Result<(), (StatusCode, Json<Value>)> {
+    if verified.is_some_and(|v| v.role == crate::trust::Role::Viewer) {
+        return Err(error(StatusCode::FORBIDDEN, "viewers cannot change automation profiles"));
+    }
+    Ok(())
+}
+
+fn status_of(code: u16) -> StatusCode {
+    StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/workbench/automation-profiles",
+    summary = "Automation profiles (#4338): the built-in ones and the team's, with each payload type's default.",
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the query.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn list_automation_profiles(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<crate::trust::VerifiedActor>>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    let verified = verified.as_ref().map(|Extension(v)| v);
+    let profiles = crate::automation_profiles::list(&state.es)
+        .await
+        .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?;
+    let defaults: serde_json::Map<String, Value> = crate::automation_profiles::PROFILE_TYPES
+        .iter()
+        .filter_map(|ty| crate::automation_profiles::default_for(&profiles, ty).map(|p| (ty.to_string(), json!(p.id))))
+        .collect();
+    let admin = profile_admin(verified);
+    let rows: Vec<Value> = profiles
+        .iter()
+        .map(|p| {
+            let mut row = json!(p);
+            row["editable"] = json!(crate::automation_profiles::may_edit(p, &actor, admin).is_ok() && !verified.is_some_and(|v| v.role == crate::trust::Role::Viewer));
+            row
+        })
+        .collect();
+    Ok(Json(json!({
+        "profiles": rows,
+        "defaults": defaults,
+        "types": crate::automation_profiles::PROFILE_TYPES,
+        "analyzers_after": crate::automation_profiles::AFTER_ANALYZERS,
+        "reboot_reason": crate::automation_profiles::REBOOT_REASON,
+    })))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/workbench/automation-profiles",
+    summary = "Create an automation profile for the team (#4338).",
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the profile is not acceptable.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 403, description = "A viewer.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn create_automation_profile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<crate::trust::VerifiedActor>>,
+    Json(body): Json<crate::automation_profiles::ProfileInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    profile_writer(verified.as_ref().map(|Extension(v)| v))?;
+    match crate::automation_profiles::create(&state.es, &actor, body).await {
+        Ok(profile) => Ok(Json(json!({"profile": profile}))),
+        Err(message) => Err(error(StatusCode::BAD_REQUEST, message)),
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/workbench/automation-profiles/{id}",
+    summary = "Update an automation profile (#4338): its creator or an admin; built-ins never.",
+    params(("id" = inline(String), Path, description = "Profile id.")),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the profile is not acceptable.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 403, description = "Not the creator or an admin, a built-in, or a viewer.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such profile.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn update_automation_profile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<crate::trust::VerifiedActor>>,
+    Path(id): Path<String>,
+    Json(body): Json<crate::automation_profiles::ProfileInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    let verified = verified.as_ref().map(|Extension(v)| v);
+    profile_writer(verified)?;
+    match crate::automation_profiles::update(&state.es, &actor, profile_admin(verified), &id, body).await {
+        Ok(profile) => Ok(Json(json!({"profile": profile}))),
+        Err((code, message)) => Err(error(status_of(code), message)),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/workbench/automation-profiles/{id}",
+    summary = "Delete an automation profile (#4338): its creator or an admin; built-ins never.",
+    params(("id" = inline(String), Path, description = "Profile id.")),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 403, description = "Not the creator or an admin, a built-in, or a viewer.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such profile.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn delete_automation_profile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<crate::trust::VerifiedActor>>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    let verified = verified.as_ref().map(|Extension(v)| v);
+    profile_writer(verified)?;
+    crate::automation_profiles::delete(&state.es, &actor, profile_admin(verified), &id)
+        .await
+        .map_err(|(code, message)| error(status_of(code), message))?;
+    Ok(Json(json!({"deleted": id})))
+}
+
 #[derive(Deserialize)]
 pub struct PresetPrefsBody {
     #[serde(default)]

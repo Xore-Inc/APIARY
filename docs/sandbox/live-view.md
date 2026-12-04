@@ -92,3 +92,94 @@ sudo sandbox/live/install-live.sh --check
 filter, whole sessions over real sockets with a fake VNC server, refusals, kill switch, recorder
 bounds, purge); backend `live_view::tests`; dashboard `src/lib/liveView.test.ts`; live:
 `e2e/live/live-view.ts`.
+
+## Live workspace, control modes and automation profiles (#4338)
+
+While a run with live video is going, its run page is a live workspace: the
+guest screen in the centre, the run's live data around it. Everything below
+runs on the sandbox host next to the live bridge, on the same unix socket.
+
+### Live data (sandbox/live/live_feed.py)
+
+The bridge serves two more protocols after its own token checks:
+
+- `APIARY-FEED/1 <token>`: one JSON object per line until the run ends. The
+  first line ("hello") lists every source with `live` true or the reason it is
+  not available for this route (the page shows that reason instead of an empty
+  tab).
+- `APIARY-STREAM/1 <token> <connection id>`: one connection's data, both
+  directions, message by message, read from the capture's start.
+
+Feed tokens (kind `apiary-feed`) come from
+`GET /api/v1/workbench/runs/{id}/live/feed?analyzer_id=` for anyone who may
+read the run (a viewer only their own runs). Sources, all files the runner
+writes while the guest runs, named in the route's active state (never in a
+token, never chosen by the guest):
+
+| Source | Windows | Linux | CAPE |
+|---|---|---|---|
+| Connections, DNS, plaintext HTTP, TLS server names, streams | guest tap capture `guest.pcap` (full frames) | bridge capture `network.pcap` | not live (CAPE's own PCAP after the run) |
+| Decrypted HTTPS | mitm mode / TLS interception (`netgw/mitm/flows.jsonl`) | same | not live |
+| Processes, files | after the run (Sysmon; no live guest channel by design, #490) | guest monitor on the serial console (`guest-monitor.py`) | after the run |
+| Suricata alerts | no sensor on the sandbox bridge yet | same | same |
+| CPU, memory | `virsh domstats` | same | same |
+| Actions | `actions.jsonl` (live_control.py) | same | none |
+
+Bounds: per-connection stream buffers (512 KiB in the feed, 4 MiB in the
+stream viewer), 4000 connections, 200,000 events per session, 256 KiB per line,
+files read incrementally. The bridge sends with blocking writes, so a slow
+reader slows the file reading; nothing queues without limit. The dashboard's
+relay (`/api/live-feed/...`) pauses the socket above 1 MiB buffered.
+
+### Control modes (run option `control_mode`)
+
+- `automatic` (default): the automation drives; nothing is controllable.
+- `manual`: the analyst drives from the start; after `idle_fallback_seconds`
+  (default 120) without analyst input the guest's automation takes over.
+- `hybrid`: the automation drives; the analyst takes control and hands it back.
+
+Manual and hybrid need live video and analyst control. Their session ends on
+this host: the guest observes up to its cap (duration + `extend_max_seconds`
++ boot allowance) and stops when told. **Add time** extends the session up to
+the cap; **Stop** ends it now; collection runs as usual. CAPE has no control
+modes (its timer and human module are its own).
+
+`POST /api/v1/workbench/runs/{id}/live/control` mints a single-use control
+token (kind `apiary-ctl`, one action: `take`, `release`, `extend` with
+seconds, `stop`) for the run's owner or a verified admin, never a viewer. The
+bridge queues it to `/run/apiary-live/control/<route>.requests.jsonl`;
+`live_control.py` (started by the runner, the only writer of the control state
+and of the run's `actions.jsonl`) applies it and tells the guest with keys the
+browser can never send (the bridge drops them, with the lock keys and the LED
+pseudo-encodings):
+
+| Key | Meaning |
+|---|---|
+| F13 | the analyst drives; the automation pauses |
+| F14 | the automation drives again |
+| F15 | stop: end the observation, collect, shut down |
+
+The Windows guest's version 3 orchestrator (`windows/orchestrate/guest-orchestrator.ps1`,
+staged into the run's overlay for runs with live video or a profile) counts
+them with a low-level keyboard hook that ignores injected input, so a
+sample's SendInput cannot fake them. The Linux guest monitor reads them from
+the PS/2 keyboard's evdev device only. In an interact session the bridge
+forwards the analyst's input only while the control state says the analyst
+drives.
+
+### Automation profiles (backend automation_profiles.rs)
+
+Team resources in `dashboard-automation-profiles-v1`: actions (click through
+installers and dialogs, extra button labels, move the mouse, scroll, type a
+note, open documents, enable macros, browse up to five URLs), timing (start
+delay, step interval), companion analyzers, and the payload types the profile
+is the default for. Built-ins: Installer click-through (PE), Document reader
+(document, email), Web user (URL), Present user (ELF). `automation_profile:
+"auto"` picks the type's default when the run is created; the profile's
+actions are then embedded in the run options (never a reference). Reboot is
+refused for now: both guests collect once per boot.
+
+The Windows guest runs the profile in its orchestrator; the Linux guest's
+automated user is the interaction module (`guest-interact.py`); CAPE keeps its
+human module. Every automation step lands in `interaction.log` and every
+control change in `actions.jsonl`; both go into the run report's Actions.
