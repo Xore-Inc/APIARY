@@ -1,53 +1,70 @@
 # Windows sandbox golden images: build, activation and renewal (#3018, #4182)
 
 The Windows sandbox route (`windows-sandbox`) runs one of these guest images
-per run (run option `guest_image`). Each is a Microsoft evaluation edition,
-built offline with Packer, activated online on its domain's exact virtual
-hardware through a narrow allow-list proxy, and replaced before it expires.
+per run (run option `guest_image`). Built offline with Packer, activated online
+on its domain's exact virtual hardware through a narrow allow-list proxy.
+Since 2026-12-04 (Xore's decision) the Windows 10 and Windows 11 images are
+**activated, non-evaluation editions installed with Xore's keys**; only the
+Server 2025 image is still an evaluation (Xore has no key for it).
 
-| Image | Edition and build | Golden (homeserver) | Evaluation expires | **Rebuild by** |
+| Image | Edition and build | Golden (homeserver) | Licence | **Rebuild by** |
 |---|---|---|---|---|
-| `win11` | Windows 11 Enterprise Evaluation 26H2, 26300.9457 (ISO sha256 `bc3f2408...c10e38`) + Office Home & Business 2019 (retail, licensed) | `/var/dockge/sandbox/golden-images/win11-sandbox.qcow2` | **2027-03-01 22:00 UTC** | **2027-02-15** |
-| `server2025` | Windows Server 2025 Datacenter Evaluation (Desktop Experience), 26100.3223 (ISO sha256 `7b052573...bd51`), no Office (a retail Office licence does not cover a server OS) | `/var/dockge/sandbox/golden-images/server2025-sandbox.qcow2` | **2027-05-30 22:28 UTC** | **2027-05-16** |
-| `win10` | not built: no Windows 10 evaluation exists any more, and no Microsoft-published hash was found for the business-editions ISO on hand (see "Media") | - | - | - |
+| `win11` | Windows 11 Pro, 26H2 26300.9457 (Microsoft multi-edition ISO `Windows11_Client_x64_en-us_26300_9457.iso`, sha256 `bd4307df...ea650`, equal to the hash Microsoft publishes) + Office Home & Business 2019 (retail, licensed) | `/var/dockge/sandbox/golden-images/win11-sandbox.qcow2` | permanent (OEM_DM channel, `slmgr /dli`: Licensed) | no expiry |
+| `win10` | Windows 10 Pro, 22H2 19045 (`Win10_22H2_English_x64v1.iso`, sha256 `a6f470ca...2852e`, equal to the published hash) + Office Home & Business 2019 installed, **not activated** (a retail Office key covers one PC, see below) | `/var/dockge/sandbox/golden-images/win10-sandbox.qcow2` | permanent (OEM_DM channel: Licensed) | no expiry |
+| `server2025` | Windows Server 2025 Datacenter Evaluation (Desktop Experience), 26100.3223 (ISO sha256 `7b052573...bd51`), no Office (a retail Office licence does not cover a server OS) | `/var/dockge/sandbox/golden-images/server2025-sandbox.qcow2` | evaluation, expires **2027-05-30 22:28 UTC** | **2027-05-16** |
 
-Cadence: Windows 11 Enterprise evaluation 90 days, Server 2025 evaluation 180
-days. Start the rebuild in the two weeks before the date above; the readiness
-probe takes an image out of the guest picker once its `.eval` date has passed
-(`scripts/analyzer-readiness-probe.py`, `guest_images`). After a rebuild,
-update this table and the `.eval` sidecar.
+The evaluation reminders (90 days, `.eval` sidecar, readiness probe removing an
+expired image from the picker) now apply to `server2025` only: a licensed image
+has no `.eval` file, and the probe treats a missing sidecar as "no expiry". The
+evaluation watermark of the old win11 image is gone with the evaluation edition.
 
 ## Media and licensing
 
-- **Windows ISOs** come from Microsoft's Evaluation Center
-  (<https://www.microsoft.com/en-us/evalcenter/>), downloaded over TLS on the
-  homeserver into `/var/dockge/sandbox/isos/` (root 0444) with the response
-  headers and a `.sha256`. Microsoft publishes no hash for evaluation ISOs; the
-  provenance is the Microsoft download host, the size (= Content-Length) and
-  Last-Modified, recorded with the build evidence.
-- **Xore's own ISOs** (`homeserver:~/thingstouse`, Windows 10/11/Server
-  business editions) are not used: Microsoft publishes their SHA-256 only in
-  the Visual Studio subscription portal, which needs a sign-in. To use them
-  (and the `win10`/`win11` product keys with a Pro/Enterprise edition), record
-  the portal's SHA-256 for the exact file next to the ISO; the hashes of the
-  files on hand are in the build evidence.
-- **Office Home & Business 2019**: `HomeBusiness2019Retail.img`, compared
-  byte for byte with a fresh download from `officecdn.microsoft.com` (sha256
+- **Windows 10/11 ISOs** are Microsoft's own multi-edition ISOs from the
+  software-download pages (<https://www.microsoft.com/en-us/software-download/windows11>,
+  <https://www.microsoft.com/en-us/software-download/windows10ISO>), fetched
+  through the link the page itself issues (`software.download.prss.microsoft.com`,
+  24 h link) into `/var/dockge/sandbox/isos/` (root 0444). The page publishes a
+  SHA-256 per language; the downloaded file's hash is compared with it and both,
+  with the source URL, are recorded in `isos/provenance-4182.txt`
+  (build evidence). No other download source is used. The ISOs hold Home, Education
+  and Pro editions (no Enterprise, no `ei.cfg`): Setup installs the edition the
+  key belongs to, so no edition name is given to it.
+- **Xore's ISOs** (`homeserver:~/thingstouse`) are used only if byte-identical to a
+  hash-verified download; none was needed.
+- **Keys**: the `win11`, `win10` and `office2019` lines of
+  `/etc/apiary/windows-licenses` (root 0600, copied from the admin
+  workstation's 0600 file), checked by shape only. `build-sandbox.sh` hands the
+  Windows key to Packer through the environment (`PKR_VAR_product_key`, a
+  sensitive variable); Packer renders it into the answer file on the build CD
+  (a file in the root-only build area) and `21-vm-artifact-cleanup.ps1` removes
+  Setup's cached copy in the guest. The Office key reaches the guest through a
+  root-only upload folder deleted after the build. Keys are never printed or
+  logged; build logs and evidence are scanned for key-shaped strings.
+- **Activation** is online and legitimate only (`slmgr /ato`) through
+  `activation-proxy.py` (Microsoft licensing hosts only, every request logged),
+  on the domain's own hardware identity (same SMBIOS/UUID/MAC/disk serial and TPM
+  as every run's clone), so each run's CoW overlay keeps the activation: nothing
+  is re-armed. `slmgr /dli` (without the partial key line) is kept as evidence.
+  No activation-circumvention tool (MAS, HWID/KMS38, ohook, ...) is used or present.
+- **Office Home & Business 2019**: `HomeBusiness2019Retail.img`, compared byte
+  for byte with a fresh download from `officecdn.microsoft.com` (sha256
   `37ce94bc...1a764`, identical). Installed with the Office Deployment Tool and
-  Xore's `office2019` key; activated online (`ospp.vbs /act`) in the
-  activation step. `O365ProPlusRetail.img` is not used.
-- **Keys** live only in `/etc/apiary/windows-licenses` (root 0600, copied from
-  the admin workstation's 0600 file) and, during a build, in
-  `$BUILD_ROOT/keys-<os>/office2019.txt` (root 0600, deleted after the build;
-  the guest copy is deleted by `05-offline-software.ps1` right after Office
-  setup). They are never printed; build logs are checked for key-shaped strings.
-- No activation-circumvention tool is used or present in any image.
+  Xore's `office2019` key. A retail key covers one PC: it activated on the win11
+  image's hardware and Microsoft refused it on win10's (a second PC), so the win10
+  image carries Office unlicensed (`activate-sandbox.py --office-best-effort`
+  records it; it is not worked around). `O365ProPlusRetail.img` is not used.
+- **Licence count**: every detonation runs one CoW clone of one image; at most
+  one Windows sandbox guest runs at a time on the host (the guest's MAC pin and
+  the shared KVM detonation lock), so one concurrent clone per image and one
+  across all three. Whether a single retail/OEM key may back that is for Xore to
+  judge; the clone count is unchanged.
 
 ## What is where (homeserver)
 
 | Path | What |
 |---|---|
-| `/var/lib/apiary-winsbx-build/` (root 0700) | build area: `repo/` (copy of `sandbox/windows/packer`, `sandbox/cape/packer`, `sandbox/realism`), `offline/` (verified cache + `provenance.tsv`), `cdroot/` (build CD), `pxe/`, `pxe-server2025/`, `persona*/`, logs, candidates |
+| `/var/lib/apiary-winsbx-build/` (root 0700) | build area: `repo/` (copy of `sandbox/windows/packer`, `sandbox/cape/packer`, `sandbox/realism`), `offline/` (verified cache + `provenance.tsv`), `cdroot/` (build CD), `pxe-win11/`, `pxe-win10/`, `pxe-server2025/`, `persona*/`, logs, candidates |
 | `/etc/apiary/winsbx-guest-password` | the sandbox-only guest password (24 letters/digits, root 0600); operator copy `~/.config/apiary/winsbx-guest-password` (0600) |
 | `/var/dockge/sandbox/golden-images/<os>-sandbox.qcow2` | golden, root 0444, `virt_content_t`, read-only bind mount; `.sha256`, `.eval` |
 | `/var/dockge/sandbox/rollback/` | previous goldens with `.sha256` |
