@@ -75,6 +75,27 @@ To fail closed instead, set `AIKIDO_HOOK_STRICT=1` or `git config aikido.strict 
 
 A would-be block whose MCP confirmation is unavailable still blocks on the local severities.
 
+### The IaC scan that hung (fixed in hook 1.1.0, #3923)
+
+Symptom: a commit or push with many Dockerfile/compose/workflow files waited forever. Cause, measured on hermes: the
+hook's own checkov run was fine (a 250-file scan takes 7 s), but the **MCP confirmation** (`aikido_scan_paths`, run when
+the fast scan finds something that would block) starts checkov inside the MCP server with its stdout on a socket the
+server does not read until checkov exits. Checkov prints about six times the SARIF size there, so once a scan has many
+IaC files or many IaC findings (15 files answer in 6 s, 40 hang) the socket buffer (about 200 KB) fills, checkov blocks
+in `write()` in state `sock_wait_for_wmem`, and the call never returns. The hook then waited on a blocking `readline`,
+so its 90 s deadline never fired. It is not tied to one check, file pattern or the new Dockerfiles; the new base-image
+re-pin and workflow commits were simply big enough. The same stall leaves orphaned checkov processes under the MCP
+server of any session that scans many IaC files.
+
+What the hook does now: the confirmation sends at most 10 files per call; replies are read by a thread and the main
+thread waits with a timeout (`TOOL_TIMEOUT["mcp"]`, 45 s per call, 240 s in total); on a stall the MCP server and its
+checkov children (one process group) are killed, the batch is split in halves down to single files, and whatever still
+stalls is named in the usual loud `UNAVAILABLE (fail-open)` warning. Every local scanner now runs in its own session and
+is killed as a group on timeout (`subprocess.run(timeout=)` killed only checkov's PyInstaller bootloader and then waited
+on the pipe its python child still held). Nothing that blocked before blocks less: a would-be block still waits for the
+MCP confirmation, and when it is unavailable the existing fallback (block on the local severities) applies.
+Tests: `python3 -m unittest discover -s scripts/aikido/tests`.
+
 ## No suppression, one emergency bypass
 
 Findings are triaged, not ignored. Do not silence a finding with a comment or a config exclusion. Ignoring or snoozing in

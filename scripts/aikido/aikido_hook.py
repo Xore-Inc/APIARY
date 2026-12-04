@@ -31,19 +31,28 @@ import json
 import os
 import pathlib
 import re
+import queue
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 ZERO = "0" * 40
 MAX_FILE_BYTES = 1_000_000
 MAX_FILES = 1500
 MIN_SCORE_DEFAULT = 70
-TOOL_TIMEOUT = {"opengrep": 120, "secrets": 60, "checkov": 120, "deps": 180, "mcp": 90}
+TOOL_TIMEOUT = {"opengrep": 120, "secrets": 60, "checkov": 120, "deps": 180, "mcp": 45}
+# One aikido_scan_paths call per MCP_BATCH files (a stalled batch is split and retried, see mcp_confirm). The MCP server runs checkov with its stdout on a socket it does
+# not read until checkov exits; checkov prints about 6 times the SARIF size there, so above roughly 25 IaC files the
+# socket buffer fills, checkov blocks in write(), and the scan never answers (measured on hermes: 15 files answer in
+# 6 s, 40 files hang). Small batches stay far below the buffer.
+MCP_BATCH = 10
+MCP_TOTAL = 240
 
 DEFAULT_EXCLUDE = [
     "node_modules/*", "*/node_modules/*", "dist/*", "*/dist/*", "build/*", "*/build/*",
@@ -90,8 +99,36 @@ def say(msg=""):
     sys.stderr.flush()
 
 
+def kill_group(proc):
+    """SIGKILL the child and everything it spawned (it runs in its own session)."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
 def run(cmd, cwd=None, env=None, timeout=None, input=None):
-    return subprocess.run(cmd, cwd=cwd, env=env, input=input, capture_output=True, timeout=timeout)
+    """subprocess.run with a timeout that really ends the call.
+
+    subprocess.run(timeout=) kills only the direct child and then waits for the pipes to close; a scanner that
+    left a worker behind (checkov is a PyInstaller bootloader plus a python child) keeps them open, so the hook
+    hung long after the timeout. Each command gets its own session and the whole group is killed instead."""
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        out, err = proc.communicate(input=input, timeout=timeout)
+    except BaseException:
+        kill_group(proc)
+        try:
+            proc.communicate(timeout=5)
+        except Exception:
+            pass
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def git(*args, cwd=None, input=None, check=True):
@@ -482,27 +519,41 @@ def scan_deps(tools, manifests, repo, key):
         shutil.rmtree(work, ignore_errors=True)
 
 
-def mcp_confirm(tools, headdir, files, repo):
-    """Ask Aikido's MCP server (aikido_scan_paths) for severities + triage state of the candidate files."""
+def _mcp_scan(tools, headdir, files, repo):
+    """One MCP server, one aikido_scan_paths call. Never waits past TOOL_TIMEOUT["mcp"]: replies are read by a
+    thread and the main thread waits on a queue with a timeout; on a stall the MCP server and its checkov children
+    (one process group) are killed and a ToolUnavailable names the cause."""
     cmd = [tools["mcp"]] if tools["mcp"] else ["npx", "-y", "@aikidosec/mcp"]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env=scratch_git_env())
-    deadline = time.time() + TOOL_TIMEOUT["mcp"]
+                            env=scratch_git_env(), start_new_session=True)
+    replies = queue.Queue()
+
+    def pump():
+        for line in iter(proc.stdout.readline, b""):
+            replies.put(line)
+        replies.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
 
     def rpc(i, method, params):
         proc.stdin.write((json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n").encode())
         proc.stdin.flush()
-        while time.time() < deadline:
-            line = proc.stdout.readline()
-            if not line:
-                break
+        deadline = time.time() + TOOL_TIMEOUT["mcp"]
+        while True:
+            try:
+                line = replies.get(timeout=max(0.05, deadline - time.time()))
+            except queue.Empty:
+                line = False
+            if line is False or (line is not None and time.time() > deadline + 1):
+                raise McpStall("MCP server did not answer %s within %ss (killed)" % (method, TOOL_TIMEOUT["mcp"]))
+            if line is None:
+                raise ToolUnavailable("MCP server exited during %s" % method)
             try:
                 m = json.loads(line)
             except ValueError:
                 continue
             if m.get("id") == i:
                 return m
-        raise ToolUnavailable("MCP server did not answer in %ss" % TOOL_TIMEOUT["mcp"])
 
     try:
         rpc(1, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
@@ -527,10 +578,42 @@ def mcp_confirm(tools, headdir, files, repo):
     except (ValueError, KeyError) as e:
         raise ToolUnavailable("MCP answer unreadable: %s" % e)
     finally:
+        kill_group(proc)
+
+
+class McpStall(ToolUnavailable):
+    pass
+
+
+def mcp_confirm(tools, headdir, files, repo):
+    """Ask Aikido's MCP server (aikido_scan_paths) for severities + triage state of the candidate files.
+
+    The files go in batches of MCP_BATCH. A batch that stalls is killed after TOOL_TIMEOUT["mcp"] and split in
+    halves, down to single files, so one heavy file cannot hide the rest; whatever is still stalling at the end
+    raises one ToolUnavailable that names those files (the hook reports it as a loud fail-open warning). The whole
+    confirmation is capped at MCP_TOTAL seconds."""
+    t_end = time.time() + MCP_TOTAL
+    out, stalled = [], []
+    todo = [files[i:i + MCP_BATCH] for i in range(0, len(files), MCP_BATCH)]
+    while todo:
+        batch = todo.pop(0)
+        if time.time() > t_end:
+            stalled += batch
+            continue
         try:
-            proc.kill()
-        except Exception:
-            pass
+            out += _mcp_scan(tools, headdir, batch, repo)
+        except McpStall:
+            if len(batch) == 1:
+                stalled += batch
+            else:
+                half = len(batch) // 2
+                todo[:0] = [batch[:half], batch[half:]]
+    if stalled:
+        raise ToolUnavailable(
+            "MCP aikido_scan_paths stalled on %d file(s), killed after %ss each (its checkov blocks on a full stdout "
+            "pipe when a file has very many IaC findings): %s" % (len(stalled), TOOL_TIMEOUT["mcp"], ", ".join(stalled[:6])
+                                                                  + (" ..." if len(stalled) > 6 else "")))
+    return out
 
 
 # ---------------------------------------------------------------- engine
