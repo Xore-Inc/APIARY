@@ -53,7 +53,12 @@ write_status() { # write_status <ok|failed> <reloaded true|false> [error]
   sum=$(sha256sum "$rules" 2>/dev/null | cut -d' ' -f1)
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   updated=$now
-  [ "$1" = ok ] || updated=$(sed -n 's/.*"updated_at": "\([^"]*\)".*/\1/p' "$status_dir/rules-refresh.json" 2>/dev/null)
+  # `|| true`: under `set -eu` a failed substitution in the last command of an
+  # || list ends the script, and before the first refresh there is no file
+  # to read yet (seen live 2026-12-04: the container restarted instead).
+  if [ "$1" != ok ]; then
+    updated=$(sed -n 's/.*"updated_at": "\([^"]*\)".*/\1/p' "$status_dir/rules-refresh.json" 2>/dev/null || true)
+  fi
   printf '{"status": "%s", "attempted_at": "%s", "updated_at": "%s", "rules": %s, "rules_sha256": "%s", "reloaded": %s, "error": "%s"}\n' \
     "$1" "$now" "$updated" "${count:-0}" "$sum" "$2" "${3:-}" > "$status_dir/rules-refresh.json.tmp" &&
     mv "$status_dir/rules-refresh.json.tmp" "$status_dir/rules-refresh.json"
