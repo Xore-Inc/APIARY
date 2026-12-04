@@ -513,6 +513,23 @@ def test_revdeck_agent_loop_follows_its_own_steps():
     check(revdeck.citation_check("[import:socket] [string:0x10]", 'socket "0x10"') == (2, 2), "revdeck: citation forms")
 
 
+def test_revdeck_wannacry_regression_case():
+    case = revdeck.REGRESSION_CASES[0]
+    game = "A small Windows game executable (PlayGame export); low risk."
+    good = ("Verdict: WannaCry ransomware worm. It checks the kill-switch domain "
+            "iuqerfsodp9ifjaposdfjhgosurijfaewrwergwea before running, spreads over SMB port 445 with the "
+            "MS17-010 EternalBlue exploit, encrypts files with AES keys wrapped by RSA (CryptGenKey), and drops "
+            "the @Please_Read_Me@ ransom note demanding bitcoin.")
+    check(revdeck.regression_verdict(case, game) == {"verdict_ok": False, "evidence": {
+        "kill_switch": False, "smb_ms17_010": False, "encryption": False, "ransom_note": False}, "passed": False},
+        "revdeck regression: the 'game executable' verdict fails")
+    check(revdeck.regression_verdict(case, good)["passed"], "revdeck regression: ransomware verdict with all evidence passes")
+    partial = good.replace("drops the @Please_Read_Me@ ransom note demanding bitcoin", "exits")
+    r = revdeck.regression_verdict(case, partial)
+    check(not r["passed"] and r["evidence"]["ransom_note"] is False, "revdeck regression: missing evidence fails")
+    check(revdeck.regression_verdict({"id": "x"}, good) is None, "revdeck regression: normal cases are unaffected")
+
+
 # ---------------------------------------------------------------- rules ---
 def test_rules_extract_and_events():
     t = "Here:\n```yara\nrule a { condition: true }\n```\nbye"

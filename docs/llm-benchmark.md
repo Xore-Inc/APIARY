@@ -647,4 +647,78 @@ model whose unload would have freed the card. It now takes the runner's
 nvidia-smi footprint, and a job whose own model is the only one resident
 starts without an unload.
 
+**Live verification (2026-12-02/03, evidence on the operator workstation,
+evidence directory llm-switch-20261202T234203Z).** llm-worker writes schema-2 session
+analyses with Nano at the pinned digest (`done_reason` stop, no errors); the
+transcript cache still answers repeats (first six hours: 15 sessions analysed,
+14 served from cache, one daily report). One Rev·Deck run on OrcaSAQ-2 with
+follow-ups: triage complete in 12 steps / 23 tool calls, follow-ups stopped at
+their turn budget after 211 of 1,500 s. One rule-generation run with
+Agentic-27B-V2: a rule that compiles, matches its ELF sample and hits 0 of 600
+benign ELFs. Ghidra triage on qwen3:14b completed twice. No out-of-memory or
+CUDA errors in `llm_ollama`; the queue ran triage, then Rev·Deck (after
+unloading qwen3:14b), then five follow-ups back to back, and a benchmark lease
+yielded to the queued triage job.
+
+## 11. Ghidra-only model search (2026-12-03)
+
+Ghidra triage stays on qwen3:14b (Xore, 2026-12-02); this search only asks
+whether a decompiler- or reverse-engineering-specific model does better.
+Hugging Face model search for decompil*, reverse engineering, Ghidra, binary,
+pseudocode, assembly, firmware, malware analysis, radare and similar, GGUF
+only, same hygiene as section 9 (no pickle, no repository code, SHA-256 from
+the LFS pointer, licence recorded). General cyber models already run on
+ghidra-v2 in section 9 were not repeated. Excluded for having no licence:
+falcon3-decompiler-7b, Dolphin3-Cyber-MalwareAnalyst, ELF-Decompiler.
+
+| Model (file) | Licence | SHA-256 | ghidra-v2 quality | schema | facts | risk | family | e2e p50 s | VRAM MiB |
+|---|---|---|---|---|---|---|---|---|---|
+| qwen3:14b (live, same run) | Apache-2.0 | `bdbd181c…` (Ollama) | **89.2** | 1.00 | 0.83 | 1.00 | 0.88 | 3.2 | 11,494 |
+| Qwensploit-V2-27B IQ4_XS (bartowski) | "other" (Qwen 3.8 derivative, unnamed) | `76b14dba…465d` | 80.1 | 0.96 | 0.88 | 1.00 | 0.38 | 5.3 | 15,114 |
+| Qwen2.5-Coder-7B-Instruct-Ghidra-v2 i1-Q4_K_M | Apache-2.0 | `1cacd2b2…4bb3` | 72.8 | 0.88 | 0.70 | 0.92 | 0.63 | 0.4 | 5,464 |
+| Cyber-Tiel-Coder-35B-A3B MTP UD-IQ3_S | MIT | `adbf0e1b…1dfe` | 71.0 | 0.79 | 0.78 | 1.00 | 0.50 | 1.7 | 13,312 |
+| Qwen2.5-decompile-14B-r2 Q5_K_M | Apache-2.0 | `64d7836e…3b49` | 59.4 | 0.75 | 0.73 | 0.83 | 0.21 | 1.7 | 12,983 |
+| Qwen3.5-4B-SFT-decompiler-O0 Q4_K_M | Apache-2.0 | `152d5706…7960` | 55.5 | 0.67 | 0.64 | 0.83 | 0.13 | 1.5 | 3,481 |
+| Qwen2.5-decompile-14B-r4 Q5_K_M | Apache-2.0 | `f0132438…3378` | 47.9 | 0.75 | 0.54 | 0.83 | 0.17 | 1.1 | 12,983 |
+| CyberQwen-14B-Security-V2 Q5_K_M | Apache-2.0 | `ecf6ec2c…12c4` | 44.9 | 0.42 | 0.71 | 0.42 | 0.63 | 1.9 | 12,983 |
+| llm4decompile-9b-v2 Q4_K_M | MIT (base Yi-Coder, Apache-2.0) | `0d4f2a84…3f31` | 41.8 | 0.54 | 0.63 | 0.63 | 0.17 | 2.4 | 6,832 |
+| llm4decompile-22b-v2 Q4_K_M | MIT on the card; base Codestral-22B (Mistral Non-Production License) | `1708f8bd…13f2` | 0.0 | 0.00 | 0.00 | 0.00 | 0.00 | – | 16,646 |
+
+Full hashes are in `/var/lib/llm-bench/provenance/downloads.tsv` on the
+analysis host; per-model metrics in
+`docs/benchmarks/llm-bench-4245/ghidra-search-summaries.json`.
+
+**Result: no switch.** Nothing beats qwen3:14b. The decompiler-specific
+models are trained to turn Ghidra pseudocode back into source, not to follow
+an evidence-bound triage contract: they lose the JSON schema (llm4decompile
+22B never produced one) and guess families. The closest, Qwensploit-V2-27B,
+is 9 points behind at 30 % more VRAM and 1.7x the latency, and its licence is
+unnamed. The Ghidra-tuned 7B (72.8 at 0.4 s and 5.5 GiB) is the only one
+interesting as a cheap pre-filter, not as a replacement.
+
 <!-- phase3-verification -->
+
+## 12. Rev·Deck regression case: WannaCry (#4338)
+
+`ca076102fad87da50fd422d479fd2c8f0ed5ec8466b6d4282a36c99b236b7354` was
+labelled a game executable by Rev·Deck. It is now a fixed regression case in
+the Rev·Deck suite (`REGRESSION_CASES` in `analysis/llm-bench/llmbench/suites/revdeck.py`):
+always included, and passed only when the verdict says ransomware or worm and
+states the kill-switch domain, SMB/MS17-010 propagation, the encryption
+routine and the ransom note.
+
+| Run (2026-12-04) | Verdict | Regression |
+|---|---|---|
+| Production Rev·Deck, OrcaSAQ-2 @64k, triage step budget 16 + follow-ups | "small Windows DLL dropper whose export `PlayGame` extracts an embedded resource to `C:\WINDOWS\mssecsvc.exe`" (14 steps, 24 tool calls) | fail: no ransomware/worm, 0 of 4 evidence |
+| Suite loop, OrcaSAQ-2 @64k | "DLL launcher/dropper", case score 0.93, all 17 tool calls valid | fail: 0 of 4 |
+| Suite loop, qwen3:14b @40k | "high-risk function that executes processes", 0.70, budget hit | fail: 0 of 4 |
+
+**The model alone does not fix it.** OrcaSAQ-2 no longer calls it a game and
+describes the dropper correctly, but the evidence is not reachable: Ghidra and
+Rev·Deck analyse only the outer launcher DLL (7 functions, 21 strings, 13
+imports). The raw file holds further PE images at offsets 16,484, 61,572,
+78,052 and 221,448 and a password-protected archive from 247,510, and only
+those carry the kill-switch domain, `IPC$`, `tasksche`, `CryptGenKey`/
+`CryptEncrypt`, `r.wnry` and the archive password. Passing needs the profile
+strategy of #4338 (extract embedded resources and analyse the inner images
+before the verdict), not a different model.
