@@ -178,6 +178,48 @@ the time of #3964), and those are fixes the repository can apply itself, so
 they are applied, not exempted. Verify the built image with trivy, as #3964
 did for the backend.
 
+### Derived base images (#3923)
+
+Most upstream base images carry fixable findings only because they are not
+rebuilt when their distribution ships a fix. For those the repository builds
+its own image: `base-images/<dir>/Dockerfile` is the upstream image (pinned by
+digest) plus the fixes the distribution already ships (`apk upgrade`,
+`apt-get upgrade`, `dnf upgrade`; `pip`/`npm` self-upgrade for the Python and
+Node images), published as `ghcr.io/xore-inc/base-<name>:<tag>`.
+`base-images/images.yml` lists the definitions. Consumers pin the derived image
+by digest, like any other base image. The #4284 socat image was the first of
+this kind.
+
+**What the gate measures.** A definition's own upstream `FROM` is measured at
+its output: once a consumer pins `ghcr.io/xore-inc/base-<name>:<tag>@sha256:...`,
+the full scan lists and scans that derived ref instead of the definition's
+input (`list-docker-base-images.py`, `collect_images()`). A definition no
+consumer pins keeps its upstream ref in the list, and any other file that
+still pulls the upstream ref keeps it there too. Nothing is exempted: every
+reference the repository pulls is scanned with the same flags.
+
+**The loop** (`.github/workflows/base-images.yml`, `scripts/base-images.py`):
+
+| step | what happens |
+|---|---|
+| plan (daily 02:20 UTC, push to `main` under `base-images/`, manual) | a definition is rebuilt when no consumer pins it yet, its pinned output was built from another Dockerfile (label `apiary.base-image.definition`), its upstream tag moved to a new digest, or its pinned output has fixable CRITICAL/HIGH findings now (or cannot be measured). A manual run with `force` rebuilds all. An unchanged, clean image is not rebuilt, so nothing is re-pinned without a reason. |
+| build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request the rows build and scan without pushing. |
+| re-pin | the clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs, tests and vendored trees. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
+
+The re-pin PR is opened with `GITHUB_TOKEN`; events made with that token start
+no workflows. The operator closes and reopens it to start its checks, then
+merges under the merge rule below. Deploying it is not optional: every
+re-pinned consumer is redeployed through its documented path (backend chain,
+workers pinned before the sync, Swarm via `stackctl` with a dry run first,
+legacy projects through the docker:cli bridge) and verified. A consumer image
+built by `containers.yml` gets a new GHCR digest on the merge; its Swarm/compose
+digest pins follow in the usual digest re-pin PR before the deploy.
+
+Images a package upgrade cannot fix (Go, Java or Node components bundled by
+the vendor) are not derived. They move to the vendor's next release, or are
+built from source where that is feasible and safe; the blockers per image are
+tracked on #3923.
+
 ## Testing conventions
 
 Python and shell tests live in a sibling `tests/` directory next to the code
