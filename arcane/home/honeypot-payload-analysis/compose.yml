@@ -159,7 +159,7 @@ services:
       # (apiary-feeds-daily.timer). Read-only; the scanner falls back to the
       # baked rules when no release is active or it cannot load one.
       - YARA_FEED_DIR=/feeds
-      - YARA_THREADS=${YARA_THREADS:-2}
+      - YARA_THREADS=${YARA_THREADS:-4}
     volumes:
       - dionaea-lib:/payloads/dionaea:ro
       - /opt/stacks/apiary/logs/cowrie/downloads:/payloads/cowrie:ro
@@ -173,9 +173,13 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "2.0"
-          # #4339: ~15k upstream rules compile to a ~55 MB set; 1G held the
-          # baked corpus, 2G leaves room for two scan threads on it.
+          # #4339: ~15k upstream rules cost ~5 s of CPU per sample; a full
+          # rescan of ~6,900 samples on two threads took about nine hours.
+          # Four threads on four CPUs (of 48) halve that; a rescan only
+          # happens when the compiled corpus changes.
+          cpus: "4.0"
+          # ~15k upstream rules compile to a ~55 MB set; 1G held the baked
+          # corpus, 2G leaves room for the scan threads on it (measured ~175 MiB).
           memory: 2G
 
 volumes:

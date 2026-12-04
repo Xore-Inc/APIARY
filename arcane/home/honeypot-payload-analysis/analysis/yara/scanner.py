@@ -31,7 +31,7 @@ RESULTS = Path(os.getenv("YARA_RESULTS", "/results/results.json"))
 FEED_DIR = Path(os.getenv("YARA_FEED_DIR", "/feeds"))
 INTERVAL = max(60, int(os.getenv("YARA_SCAN_INTERVAL", "900")))
 MAX_BYTES = max(1024, int(os.getenv("YARA_MAX_BYTES", str(64 * 1024 * 1024))))
-THREADS = max(1, int(os.getenv("YARA_THREADS", "2")))
+THREADS = max(1, int(os.getenv("YARA_THREADS", "4")))
 MAX_DETAILS = 50
 
 
@@ -96,7 +96,11 @@ class RuleSet:
             if compiled.is_file() and manifest.get("version"):
                 self.mode = "feed"
                 self.path = compiled
-                self.version = manifest["version"]
+                self.release = manifest["version"]
+                # A release is <UTC time>-<corpus digest>; the daily build makes
+                # a new one even when no rule changed. Results are keyed by the
+                # corpus, so an unchanged corpus is not rescanned every day.
+                self.version = "corpus:" + (manifest.get("compiled_sha256") or manifest["version"])[:16]
                 self.manifest = manifest
                 try:
                     self.meta = json.loads((release / "rules-meta.json").read_text(encoding="utf-8"))
@@ -108,8 +112,13 @@ class RuleSet:
             self.path = BAKED_RULES
             self.version = "baked:" + corpus_sha256(BAKED_RULES)[:16]
 
-    def args(self) -> list:
-        base = ["yara", "-e", "-w", "-a", "30", "-p", str(THREADS)]
+    def args(self, timeout: int | None = None) -> list:
+        # No -a for a --scan-list run: yara 4.5 counts that timeout from the
+        # start of the whole list, so every file after the first 30 s came
+        # back "scanning timed out" with no matches (seen live 2026-12-04).
+        # The batch is bounded by the subprocess timeout instead, and a batch
+        # that runs out of time is rescanned file by file with -a.
+        base = ["yara", "-e", "-w", "-p", str(THREADS)] + (["-a", str(timeout)] if timeout else [])
         if self.mode == "feed":
             return base + ["-C", str(self.path)]
         return base + [str(self.path)]
@@ -166,6 +175,21 @@ def parse_output(stdout: str, stderr: str) -> tuple[dict, dict]:
     return hits, errors
 
 
+PER_FILE_TIMEOUT = max(10, int(os.getenv("YARA_FILE_TIMEOUT", "120")))
+
+
+def scan_one(rules: RuleSet, path) -> tuple[dict, dict]:
+    try:
+        completed = subprocess.run(rules.args(PER_FILE_TIMEOUT) + [str(path)], capture_output=True, text=True,
+                                   timeout=PER_FILE_TIMEOUT + 60, check=False)
+    except subprocess.TimeoutExpired:
+        return {}, {str(path): "yara scan timed out"}
+    hits, errors = parse_output(completed.stdout, completed.stderr)
+    if completed.returncode not in (0, 1) and not hits and str(path) not in errors:
+        errors[str(path)] = (completed.stderr or f"yara exit {completed.returncode}").strip()[:500]
+    return hits, errors
+
+
 def scan_batch(rules: RuleSet, paths: list) -> tuple[dict, dict, str]:
     if not paths:
         return {}, {}, ""
@@ -173,11 +197,19 @@ def scan_batch(rules: RuleSet, paths: list) -> tuple[dict, dict, str]:
         lst.write("\n".join(str(p) for p in paths) + "\n")
     try:
         completed = subprocess.run(rules.args() + ["--scan-list", lst.name], capture_output=True, text=True,
-                                   timeout=max(900, 60 * len(paths)), check=False)
+                                   timeout=PER_FILE_TIMEOUT * len(paths), check=False)
     except subprocess.TimeoutExpired:
-        return {}, {}, "yara scan timed out"
+        completed = None
     finally:
         os.unlink(lst.name)
+    if completed is None:
+        # One slow file must not cost the whole batch its results.
+        hits, errors = {}, {}
+        for path in paths:
+            h, e = scan_one(rules, path)
+            hits.update(h)
+            errors.update(e)
+        return hits, errors, ""
     hits, errors = parse_output(completed.stdout, completed.stderr)
     fatal = ""
     if completed.returncode not in (0, 1) and not hits and not errors:
@@ -205,8 +237,8 @@ def scan_all(rules: RuleSet) -> dict:
             samples[key] = {**prev, "source": source}
             continue
         todo.append((path, stat, key, source))
-    for start in range(0, len(todo), 500):
-        batch = todo[start:start + 500]
+    for start in range(0, len(todo), 100):
+        batch = todo[start:start + 100]
         hits, errs, fatal = scan_batch(rules, [p for p, *_ in batch])
         scanned_at = datetime.now(timezone.utc).isoformat()
         for path, stat, key, source in batch:
@@ -225,17 +257,36 @@ def scan_all(rules: RuleSet) -> dict:
             except OSError as error:
                 result["error"] = str(error)[:500]
             samples[key] = result
+        # A full rescan takes hours: publish what is done after every batch,
+        # with the not-yet-rescanned samples' previous results kept, so the
+        # importer and the dashboard never lose a sample meanwhile.
+        if start + 100 < len(todo):
+            pending = {k: {**previous.get(p.name, previous.get(k, {})), "source": src} for p, _, k, src in todo[start + 100:]
+                       if previous.get(p.name, previous.get(k))}
+            write_report(build_report(rules, {**pending, **samples}, errors))
+    return build_report(rules, samples, errors)
+
+
+def build_report(rules: RuleSet, samples: dict, errors: list) -> dict:
     report = {"version": 2, "scanner": "YARA", "updated_at": datetime.now(timezone.utc).isoformat(),
               "rules_mode": rules.mode, "rules_version": rules.version, "auto_rules": auto_rules(),
               "samples": samples, "errors": errors[:50]}
     if rules.mode == "feed":
         report["rules_sha256"] = rules.manifest.get("compiled_sha256", "")
         report["corpus_sha256"] = rules.manifest.get("compiled_sha256", "")
+        report["rules_release_version"] = rules.release
         report["rules_release"] = {k: rules.manifest.get(k) for k in ("version", "built_at", "yara_version", "active", "active_total", "quarantined", "sources")}
     else:
         report["rules_sha256"] = sha256(BAKED_RULES)
         report["corpus_sha256"] = corpus_sha256(BAKED_RULES)
     return report
+
+
+def write_report(report: dict) -> None:
+    RESULTS.parent.mkdir(parents=True, exist_ok=True)
+    temporary = RESULTS.with_suffix(".tmp")
+    temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(RESULTS)
 
 
 def main():
@@ -250,11 +301,8 @@ def main():
             rules.path = BAKED_RULES
             rules.version = "baked:" + corpus_sha256(BAKED_RULES)[:16]
         report = scan_all(rules)
-        RESULTS.parent.mkdir(parents=True, exist_ok=True)
-        temporary = RESULTS.with_suffix(".tmp")
-        temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(RESULTS)
-        print(json.dumps({"updated_at": report["updated_at"], "rules": rules.version, "samples": len(report["samples"]),
+        write_report(report)
+        print(json.dumps({"updated_at": report["updated_at"], "rules": getattr(rules, "release", rules.version), "samples": len(report["samples"]),
                           "errors": len(report["errors"])}), flush=True)
         time.sleep(INTERVAL)
 
