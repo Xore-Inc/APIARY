@@ -490,18 +490,25 @@ def fetch_nvd(root: str, ids_file: str, pause: float) -> str:
     vdir = os.path.join(sdir, version)
     os.makedirs(vdir, exist_ok=True)
     path = os.path.join(vdir, "cvss.jsonl")
-    found = 0
+    found, unavailable = 0, []
     with open(path + ".part", "w") as out:
         for i, cid in enumerate(ids):
+            payload = None
             for attempt in range(4):
                 try:
                     payload = json.loads(http_get(NVD_URL.format(id=cid), timeout=60))
                     break
                 except urllib.error.HTTPError as e:
-                    if e.code in (403, 429, 503) and attempt < 3:
-                        time.sleep(30 * (attempt + 1))
-                        continue
-                    raise
+                    if e.code not in (403, 429, 500, 502, 503, 504):
+                        raise
+                except (urllib.error.URLError, TimeoutError, OSError):
+                    pass  # a slow or dropped answer from the public API: retried
+                time.sleep(30 * (attempt + 1))
+            if payload is None:
+                # One id the API would not answer is recorded, not fatal: the
+                # CVE keeps its other data and the next fetch tries it again.
+                unavailable.append(cid)
+                continue
             row = nvd_cvss(payload)
             if row:
                 found += 1
@@ -518,7 +525,8 @@ def fetch_nvd(root: str, ids_file: str, pause: float) -> str:
         "urls": [NVD_URL.replace("{id}", "<id>")],
         "files": [file_entry(path)],
         "licence": NVD_LICENCE,
-        "counts": {"requested": len(ids), "with_cvss": found},
+        "counts": {"requested": len(ids), "with_cvss": found, "unavailable": len(unavailable)},
+        "unavailable": unavailable,
     })
     switch_current(sdir, version)
     return version
@@ -652,7 +660,22 @@ def cve_docs(index_path: str, version: str, kev: dict[str, dict], kev_version: s
             yield row["id"], doc
 
 
+def require_indices(es: Es) -> None:
+    """The knowledge indices are created by elasticsearch-setup.sh with fixed
+    mappings (keyword ids the enrich policies match on). A bulk into a missing
+    one would let Elasticsearch create it with dynamic mappings (text ids), so
+    the load stops instead (seen on the first live load, 2026-12-04)."""
+    for index in (ATTACK_INDEX, CVE_INDEX, META_INDEX):
+        try:
+            es.req("GET", f"/{index}/_mapping")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise RuntimeError(f"{index} does not exist; run elasticsearch-setup.sh (honeypot-init) first") from None
+            raise
+
+
 def load(root: str, es: Es) -> dict:
+    require_indices(es)
     report: dict = {}
     adir = current_dir(root, "mitre-attack")
     if adir:
