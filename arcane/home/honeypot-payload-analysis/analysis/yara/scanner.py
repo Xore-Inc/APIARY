@@ -108,8 +108,13 @@ class RuleSet:
             self.path = BAKED_RULES
             self.version = "baked:" + corpus_sha256(BAKED_RULES)[:16]
 
-    def args(self) -> list:
-        base = ["yara", "-e", "-w", "-a", "30", "-p", str(THREADS)]
+    def args(self, timeout: int | None = None) -> list:
+        # No -a for a --scan-list run: yara 4.5 counts that timeout from the
+        # start of the whole list, so every file after the first 30 s came
+        # back "scanning timed out" with no matches (seen live 2026-12-04).
+        # The batch is bounded by the subprocess timeout instead, and a batch
+        # that runs out of time is rescanned file by file with -a.
+        base = ["yara", "-e", "-w", "-p", str(THREADS)] + (["-a", str(timeout)] if timeout else [])
         if self.mode == "feed":
             return base + ["-C", str(self.path)]
         return base + [str(self.path)]
@@ -166,6 +171,21 @@ def parse_output(stdout: str, stderr: str) -> tuple[dict, dict]:
     return hits, errors
 
 
+PER_FILE_TIMEOUT = max(10, int(os.getenv("YARA_FILE_TIMEOUT", "120")))
+
+
+def scan_one(rules: RuleSet, path) -> tuple[dict, dict]:
+    try:
+        completed = subprocess.run(rules.args(PER_FILE_TIMEOUT) + [str(path)], capture_output=True, text=True,
+                                   timeout=PER_FILE_TIMEOUT + 60, check=False)
+    except subprocess.TimeoutExpired:
+        return {}, {str(path): "yara scan timed out"}
+    hits, errors = parse_output(completed.stdout, completed.stderr)
+    if completed.returncode not in (0, 1) and not hits and str(path) not in errors:
+        errors[str(path)] = (completed.stderr or f"yara exit {completed.returncode}").strip()[:500]
+    return hits, errors
+
+
 def scan_batch(rules: RuleSet, paths: list) -> tuple[dict, dict, str]:
     if not paths:
         return {}, {}, ""
@@ -173,11 +193,19 @@ def scan_batch(rules: RuleSet, paths: list) -> tuple[dict, dict, str]:
         lst.write("\n".join(str(p) for p in paths) + "\n")
     try:
         completed = subprocess.run(rules.args() + ["--scan-list", lst.name], capture_output=True, text=True,
-                                   timeout=max(900, 60 * len(paths)), check=False)
+                                   timeout=PER_FILE_TIMEOUT * len(paths), check=False)
     except subprocess.TimeoutExpired:
-        return {}, {}, "yara scan timed out"
+        completed = None
     finally:
         os.unlink(lst.name)
+    if completed is None:
+        # One slow file must not cost the whole batch its results.
+        hits, errors = {}, {}
+        for path in paths:
+            h, e = scan_one(rules, path)
+            hits.update(h)
+            errors.update(e)
+        return hits, errors, ""
     hits, errors = parse_output(completed.stdout, completed.stderr)
     fatal = ""
     if completed.returncode not in (0, 1) and not hits and not errors:
@@ -205,8 +233,8 @@ def scan_all(rules: RuleSet) -> dict:
             samples[key] = {**prev, "source": source}
             continue
         todo.append((path, stat, key, source))
-    for start in range(0, len(todo), 500):
-        batch = todo[start:start + 500]
+    for start in range(0, len(todo), 100):
+        batch = todo[start:start + 100]
         hits, errs, fatal = scan_batch(rules, [p for p, *_ in batch])
         scanned_at = datetime.now(timezone.utc).isoformat()
         for path, stat, key, source in batch:
