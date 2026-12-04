@@ -24,11 +24,19 @@ licence_file="${LICENCE_FILE:-/etc/apiary/windows-licenses}"
 # GUEST_OS picks the image: win11 (default) or server2025 (#4182).
 guest_os="${GUEST_OS:-win11}"
 case $guest_os in
-  win11) vm_name=win11-sandbox; iso=/var/dockge/sandbox/isos/Win11_26H2_Enterprise_Eval_x64_en-US.iso
-         image_name="Windows 11 Enterprise Evaluation"; pxe="$build_root/pxe"; net=10.0.6; net2=10.0.7; vnc=5997 ;;
+  # win11 and win10 (#4182, Xore's decision 2026-12-04): activated, non-evaluation editions of
+  # Microsoft's own multi-edition ISOs (docs/sandbox/windows/golden-image-rebuild.md, "Media"),
+  # installed with Xore's key from the licence file (by shape only); Setup picks the edition the
+  # key belongs to, so no image name is given. win11-eval keeps the evaluation build available.
+  win11) vm_name=win11-sandbox; iso=/var/dockge/sandbox/isos/Windows11_Client_x64_en-us_26300_9457.iso
+         image_name=""; key_name=win11; pxe="$build_root/pxe-win11"; net=10.0.6; net2=10.0.7; vnc=5997 ;;
+  win10) vm_name=win10-sandbox; iso=/var/dockge/sandbox/isos/Win10_22H2_English_x64v1.iso
+         image_name=""; key_name=win10; pxe="$build_root/pxe-win10"; net=10.0.10; net2=10.0.11; vnc=5995 ;;
+  win11-eval) vm_name=win11-sandbox; iso=/var/dockge/sandbox/isos/Win11_26H2_Enterprise_Eval_x64_en-US.iso
+         image_name="Windows 11 Enterprise Evaluation"; key_name=; pxe="$build_root/pxe"; net=10.0.6; net2=10.0.7; vnc=5997 ;;
   server2025) vm_name=server2025-sandbox; iso=/var/dockge/sandbox/isos/WinServer2025_Eval_26100.3223_x64_en-US.iso
-         image_name="Windows Server 2025 SERVERDATACENTER"; pxe="$build_root/pxe-server2025"; net=10.0.8; net2=10.0.9; vnc=5996 ;;
-  *) echo "GUEST_OS must be win11 or server2025" >&2; exit 1 ;;
+         image_name="Windows Server 2025 SERVERDATACENTER"; key_name=; pxe="$build_root/pxe-server2025"; net=10.0.8; net2=10.0.9; vnc=5996 ;;
+  *) echo "GUEST_OS must be win11, win10, win11-eval or server2025" >&2; exit 1 ;;
 esac
 qmp_sock=/tmp/$vm_name-qmp.sock
 
@@ -46,10 +54,20 @@ umask 077
 awk -F'=' '{k=$1; gsub(/[ \t]/,"",k); v=$2; gsub(/[ \t\r]/,"",v); if (k=="office2019") print v}' "$licence_file" > "$keys/office2019.txt"
 grep -Eq '^[A-Z0-9]{5}(-[A-Z0-9]{5}){4}$' "$keys/office2019.txt" || { rm -f "$keys/office2019.txt"; echo "office2019 entry missing or malformed" >&2; exit 1; }
 
+# The Windows key of a non-evaluation image: by shape only, never printed, into the answer file
+# Packer renders onto the build CD (a root-only file in $TMPDIR); 21-vm-artifact-cleanup.ps1
+# deletes Setup's cached copy in the guest.
+PKR_VAR_product_key=
+if [[ -n ${key_name:-} ]]; then
+  PKR_VAR_product_key=$(awk -F'=' -v n="$key_name" '{k=$1; gsub(/[ \t]/,"",k); v=$2; gsub(/[ \t\r]/,"",v); if (k==n) print v}' "$licence_file" | head -n1)
+  [[ $PKR_VAR_product_key =~ ^[A-Z0-9]{5}(-[A-Z0-9]{5}){4}$ ]] || { echo "$key_name entry missing or malformed in $licence_file" >&2; exit 1; }
+fi
+export PKR_VAR_product_key
 # The persona (deterministic for the seed) and the identity variables.
 persona="$build_root/persona-$guest_os"
 rm -rf "$persona"
-python3 -I "$dir/../../realism/generate_persona.py" --seed "$seed" --os "$guest_os" --out "$persona" >/dev/null
+persona_os=$guest_os; [[ $guest_os == win11-eval ]] && persona_os=win11
+python3 -I "$dir/../../realism/generate_persona.py" --seed "$seed" --os "$persona_os" --out "$persona" >/dev/null
 read_json() { python3 -I -c "import json,sys; p=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {}, {'p': p}))" "$persona/persona.json" "$1"; }
 export PKR_VAR_guest_user=$(read_json 'p["user"]["username"]')
 export PKR_VAR_display_name=$(read_json 'p["user"]["display_name"]')

@@ -20,9 +20,11 @@ in-guest orchestrator (11-detonation-orchestrator.ps1), which runs it at logon
 and shuts the guest down. Its output comes back offline; the job, its logs and
 the staged script are removed from the overlay before it becomes the image.
 
-Windows: the evaluation is activated online (slmgr /ato). Office (--office): the
+Windows: the installed key (an evaluation edition has none to install) is activated online
+(slmgr /ato); the guest's `slmgr /dli` status (without the partial key line) is kept in the log. Office (--office): the
 retail product key installed by the build is activated with ospp.vbs /act.
-Output: ACTIVATED.qcow2 (+ .sha256, 0400) and `eval_expires_utc=` on stdout.
+Output: ACTIVATED.qcow2 (+ .sha256, 0400) and, on stdout, `eval_expires_utc=` for an
+evaluation edition or `licence=permanent channel=...` for a retail or volume key.
 Never prints a product key (ospp /dstatus shows only the last five characters).
 """
 
@@ -80,7 +82,10 @@ try {
   }
 } finally { netsh winhttp reset proxy | Out-Null }
 $l = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f'" | Where-Object { $_.PartialProductKey } | Select-Object -First 1
-Write-Output ("LICENSE status={0} grace_minutes={1} name={2}" -f $l.LicenseStatus, $l.GracePeriodRemaining, ($l.Name -replace "\s+", "_"))
+Write-Output ("LICENSE status={0} grace_minutes={1} name={2} channel={3}" -f $l.LicenseStatus, $l.GracePeriodRemaining, ($l.Name -replace "\s+", "_"), (($l.Description -replace "^.*,\s*", "") -replace "\s+", "_"))
+# What `slmgr /dli` says, without the partial key line (no key material in the log).
+$dli = cscript //nologo "$env:SystemRoot\System32\slmgr.vbs" /dli | Out-String
+Write-Output ("DLI " + ((($dli -split "`r?`n") | Where-Object { $_ -and $_ -notmatch "Partial Product Key" }) -join " | "))
 Write-Output "DONE"
 '''
 
@@ -143,6 +148,10 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--log-dir", default=".")
     parser.add_argument("--office", action="store_true")
+    # A retail Office key covers one PC (#4182): on a second image's hardware the activation is
+    # refused by Microsoft. Windows must still activate; Office is then recorded as not licensed
+    # (never worked around) and the run goes on.
+    parser.add_argument("--office-best-effort", action="store_true", help="a failed Office activation is recorded, not fatal")
     args = parser.parse_args()
     if os.geteuid() != 0:
         sys.exit("Run as root")
@@ -207,7 +216,11 @@ def main():
         if args.office:
             office = next((x for x in stdout.splitlines() if x.startswith("OFFICE ")), "")
             if not re.search(r"status=_*LICENSED_*(\s|$)", office):
-                sys.exit("Office activation failed (see activation-proxy.log); nothing written")
+                if not args.office_best_effort:
+                    sys.exit("Office activation failed (see activation-proxy.log); nothing written")
+                print("# Office is NOT activated on this image (recorded; --office-best-effort)", flush=True)
+        # An evaluation edition counts down; a retail or volume key does not.
+        evaluation = "EVAL" in fields.get("channel", "").upper()
         expires = datetime.now(timezone.utc) + timedelta(minutes=int(fields["grace_minutes"]))
         # Remove every trace of the job from the image.
         # virt-customize mounts the Windows volume the way virt-copy-in does
@@ -237,7 +250,10 @@ def main():
         subprocess.run(["chown", "-R", "tss:tss", str(tpm_dst.parent)], check=False)
         subprocess.run(["chown", "qemu:qemu", str(nv_dst)], check=False)
         subprocess.run(["restorecon", "-R", str(tpm_dst.parent), str(nv_dst)], check=False)
-        print(f"eval_expires_utc={expires.strftime('%Y-%m-%dT%H:%MZ')}", flush=True)
+        if evaluation:
+            print(f"eval_expires_utc={expires.strftime('%Y-%m-%dT%H:%MZ')}", flush=True)
+        else:
+            print(f"licence=permanent channel={fields.get('channel', '')}", flush=True)
         print(f"# activated image {out} sha256 {digest}", flush=True)
         return 0
     finally:
