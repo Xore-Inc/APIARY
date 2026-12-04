@@ -26,18 +26,18 @@
   "slots": {
     "ghidra": {
       "approval": {
-        "date": "2026-08-05",
-        "decision_record": "GitHub issue #636, correcting runtime.environment.OLLAMA_CONTEXT_LENGTH to match the already-deployed 32768 value (missed in the original #568 promotion; caught live by honeypot-model-drift.timer after install-analysis-host.sh was actually run end to end for the first time)",
-        "report_sha256": "70c394e808ba4a2e4a187432e25f19457d941a7f2963667cdcf7bd016cef0b2d"
+        "date": "2026-12-04",
+        "decision_record": "#4245 phase 3, Xore decision 2026-12-04 (for now, search continues): ghidra-v3 90.5 against qwen3:14b 89.9, stability 1.00 over two repeats (docs/llm-benchmark.md section 13, archived as docs/benchmarks/llm-bench-4245/ghidra-v3-qwen4-summaries.json, whose SHA-256 is report_sha256); evaluate-models.py gates not re-run (#4331).",
+        "report_sha256": "5d9ff5aa9a7ce2c58f60e42b8fa22fc6e2ba65d9213957441a535612b558aff3"
       },
       "artifact": {
-        "digest": "bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8",
-        "family": "qwen3",
-        "native_context_tokens": 40960,
-        "parameter_size": "14.8B",
-        "quantization": "Q4_K_M",
-        "size_bytes": 9276198565,
-        "tag": "qwen3:14b"
+        "digest": "43ac3a9a5f75d6223ff720c6fb4a62799b299ff4576cca312a0ab2bbb0c7a8f1",
+        "family": "qwen35",
+        "parameter_size": "9B",
+        "quantization": "Q4_K_M (embeddings Q8)",
+        "size_bytes": 5875442429,
+        "source": "https://huggingface.co/CyberBuddyAI/CyberBuddy-CyberOps-9B-GGUF/resolve/main/CyberBuddy-CyberOps-9B-Q4_K_M-embQ8.gguf sha256 51ba64d9309a6c0566df097da898a7b72687721a8ef4b1f2e3e6b580267282f5, licence Apache-2.0",
+        "tag": "apiary/cyberbuddy-cyberops-9b:q4_k_m"
       },
       "contract": {
         "prompt_contract_version": "ghidra-triage-v1",

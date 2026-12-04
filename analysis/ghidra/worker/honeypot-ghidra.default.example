@@ -49,7 +49,10 @@ GHIDRA_ANALYSIS_TIMEOUT=4200
 # Set this empty to switch triage off; results then carry "ai_triage": null and
 # everything else is unaffected.
 GHIDRA_TRIAGE_API_BASE=http://127.0.0.1:11434/v1
-GHIDRA_TRIAGE_MODEL=qwen3:14b
+# #4245 phase 3: CyberBuddy-CyberOps-9B, imported from the SHA-verified GGUF
+# (docs/llm-benchmark.md section 13); rollback GHIDRA_TRIAGE_MODEL=qwen3:14b with
+# GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB=12800.
+GHIDRA_TRIAGE_MODEL=apiary/cyberbuddy-cyberops-9b:q4_k_m
 
 # Seconds for one workflow call. Two calls run per sample.
 GHIDRA_TRIAGE_TIMEOUT=300
@@ -116,9 +119,9 @@ REVDECK_WORKFLOW=program_triage
 # reserves for one (since #4245 phase 3 OrcaSAQ-2 at a 64k context, see below);
 # when the card has less free, the drainer unloads the resident model first.
 # #4245 phase 3: measured VRAM per model (Ollama 0.40.16, q8_0 KV), so the
-# queue serializes the three models: triage qwen3:14b @32k, Rev·Deck
+# queue serializes the models: triage CyberBuddy-9B @32k, Rev·Deck
 # OrcaSAQ-2 @64k, rule generation OrcaCyber-Nano @16k.
-#GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB=12800
+#GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB=6400
 #GHIDRA_REVDECK_ESTIMATED_VRAM_MIB=18600
 # The Rev·Deck model as the worker records it on queue jobs (Rev·Deck itself
 # reads MODEL_NAME from the ghidra stack's REVDECK_MODEL).

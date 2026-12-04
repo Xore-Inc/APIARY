@@ -267,10 +267,17 @@ wait_for statictools http://127.0.0.1:9091/v1/health
 wait_for revdeck http://127.0.0.1:19500/healthz
 
 if [ "$SKIP_PULL" = 0 ]; then
-  say "pulling model $MODEL"
-  # Pulls are resumable and skip layers already present, so re-running this is
-  # cheap; checking first would only save the round trip.
-  dc exec -T ollama ollama pull "$MODEL"
+  case "$MODEL" in
+    apiary/*)
+      # #4245: apiary/ tags are imported from SHA-verified GGUF files
+      # (docs/llm-benchmark.md section 10), never pulled from a registry.
+      say "model $MODEL is a local import, not pulled; import it per docs/llm-benchmark.md section 10" ;;
+    *)
+      say "pulling model $MODEL"
+      # Pulls are resumable and skip layers already present, so re-running this is
+      # cheap; checking first would only save the round trip.
+      dc exec -T ollama ollama pull "$MODEL" ;;
+  esac
 
   # #1236: the dashboard's own semantic search reads LLM_EMBEDDING_MODEL
   # (default "nomic-embed-text:latest") in
