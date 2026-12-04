@@ -16,7 +16,7 @@ Tests: `python analysis/llm-bench/tests/test_llmbench.py` (CI runs it).
 
 Measured 2026-12-01 from the code paths, the live Ollama log and the
 `llm-analysis` index. "Live Ollama" is the `llm_ollama` swarm service
-(`ollama/ollama:0.40.16`, `OLLAMA_CONTEXT_LENGTH=32768`, `OLLAMA_KV_CACHE_TYPE=q8_0`,
+(`ollama/ollama:0.40.21` since 2026-12-04, section 15; `OLLAMA_CONTEXT_LENGTH=32768`, `OLLAMA_KV_CACHE_TYPE=q8_0`,
 one loaded model, one slot, keep-alive 30 m).
 
 | Use case | Caller | Model today | Request | Output contract | Context (measured) | Frequency | Latency budget |
@@ -815,3 +815,31 @@ Ollama 0.40.21 live, which passes the gate.
 
 Per-model metrics of sections 13 and 14 (no captured data):
 `docs/benchmarks/llm-bench-4245/ghidra-v3-qwen4-summaries.json`.
+
+## 15. Live Ollama 0.40.16 -> 0.40.21 (2026-12-04)
+
+Xore's decision, for the security fix: 0.40.21 has no fixable CRITICAL/HIGH
+finding, 0.40.16 has two HIGH (CVE-2026-109518, CVE-2026-78661), so the bump
+passes the base-image gate. Before the switch every live model was re-checked
+on a one-off 0.40.21 instance with the **live** model store mounted read-only
+(same manifests and digests), against the same subsets on 0.40.16:
+
+| Live model | Check | 0.40.16 | 0.40.21 | VRAM MiB 0.40.16 / 0.40.21 |
+|---|---|---|---|---|
+| CyberBuddy-CyberOps-9B (Ghidra) | ghidra-v3, 8 cases | 99.6 | 99.7 | 5,678 / 5,680 @32k |
+| qwen3:14b (rollback) | ghidra-v3, 8 cases | 97.5 | 100.0 | 11,692 / 11,692 @32k |
+| OrcaCyber-Nano (llm-worker, vault RAG) | event-v2, 20 cases | 96.2 | 99.5 | 13,670 / 13,110 @8k; 14,412 / 13,842 @32k |
+| Agentic-27B-V2 (rules) | rules-v2, 6 cases | 100 | 100 | 14,920 / 14,922 @16k |
+| OrcaSAQ-2 (Rev·Deck) | revdeck-v2 @64k, 3 samples | 0.99 | 0.91 | 17,876 / 17,306 @64k |
+| qwen2.5:7b-instruct (galah) | loads, JSON answer | – | ok | – |
+| nomic-embed-text | loads, embedding | – | ok | – |
+
+Every model loads, answers valid JSON and keeps its score, except one
+measurable difference: on 0.40.21 OrcaSAQ-2 followed fewer of its own
+recommended next steps on one sample (1 of 3 instead of 3 of 3) and
+recommended none on another; verdicts, facts and tool validity are unchanged.
+The live Rev·Deck run after the switch is the deciding check; rollback is the
+previous pin (`ollama/ollama:0.40.16@sha256:910d0d81...`) and a deploy of the
+`llm` stack. The legacy rollback Ollama in `analysis/ghidra/docker-compose.ghidra.yml`
+stays on 0.34.4: it is bound to the governance manifest's runtime block, which
+#4331 re-bases.
