@@ -13,7 +13,9 @@
 #     honeypot-sandbox-submit) and the run-level purge
 #     (honeypot-sandbox-purge.py + its service);
 #   * the Windows runner (orchestrate/*.py, process-windows-web-requests.sh);
-#   * image-inventory.py, and the CAPE worker (upload root).
+#   * image-inventory.py, and the CAPE worker (upload root);
+#   * #4338: the guest runner and monitor, the Linux export, and the Windows
+#     version 3 guest orchestrator (live workspace, automation profiles).
 # Does not touch firewalld, networks, the base image seal or any guest image.
 # `--check` compares the installed copies with this checkout.
 set -euo pipefail
@@ -34,6 +36,12 @@ pairs=(
   "$here/windows/orchestrate/export_result.py:$libexec/windows/orchestrate/export_result.py"
   "$here/windows/golden-image-status.sh:$libexec/windows/golden-image-status.sh"
   "$here/cape/worker/cape-worker.py:/opt/honeypot-cape/worker/cape-worker.py"
+  # #4338: the guest side of the live workspace and the Linux export of its action log.
+  "$here/guest-runner.sh:$libexec/guest-runner.sh"
+  "$here/guest-monitor.py:$libexec/guest-monitor.py"
+  "$here/guest-interact.py:$libexec/guest-interact.py"
+  "$here/export-result.py:$libexec/export-result.py"
+  "$here/windows/orchestrate/guest-orchestrator.ps1:$libexec/windows/orchestrate/guest-orchestrator.ps1"
 )
 units=(honeypot-sandbox-purge.service windows/honeypot-windows-golden-image-status.service)
 
