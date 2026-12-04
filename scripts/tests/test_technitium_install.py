@@ -105,9 +105,18 @@ class TechnitiumInstallSmokeTest(unittest.TestCase):
         self.assertIsNotNone(hc, "healthcheck missing")
         self.assertIn("dig", " ".join(hc.get("test", [])))
 
-    def test_image_pinned_by_digest(self) -> None:
-        image = self.compose["services"]["technitium"]["image"]
-        self.assertIn("@sha256:", image, f"image not digest-pinned: {image}")
+    def test_image_built_from_source_on_pinned_bases(self) -> None:
+        # #3923: built from the tagged sources (./image), every FROM digest-pinned.
+        svc = self.compose["services"]["technitium"]
+        # `docker compose config` resolves the context to an absolute path.
+        self.assertTrue(str(svc["build"]["context"]).endswith("/image"), "technitium must build from ./image")
+        dockerfile = (ROOT / "technitium" / "image" / "Dockerfile").read_text()
+        froms = [ln.split()[1] for ln in dockerfile.splitlines() if ln.startswith("FROM ")]
+        self.assertTrue(froms)
+        for ref in froms:
+            self.assertIn("@sha256:", ref, f"FROM not digest-pinned: {ref}")
+        self.assertIn("ARG DNSSERVER_COMMIT=", dockerfile)
+        self.assertIn("ARG LIBRARY_COMMIT=", dockerfile)
 
     def test_manifest_references_technitium(self) -> None:
         import json

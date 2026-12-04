@@ -233,6 +233,9 @@ jobs:
           - image: hellpot
             context: arcane/home/honeypot-hellpot/hellpot
             scoped: true
+          - image: geoipupdate
+            context: arcane/home/honeypot-init/geoipupdate
+            scoped: true
           - image: honeyfs-implant
             context: arcane/home/honeypot-cowrie/honeyfs-implant
             scoped: true
@@ -272,6 +275,9 @@ jobs:
             scoped: true
           - image: tanner-redis
             context: arcane/home/honeypot-tanner/tanner/redis
+            scoped: true
+          - image: technitium
+            context: technitium/image
             scoped: true
           - image: tanner-sandbox
             context: arcane/home/honeypot-tanner/tanner/sandbox
