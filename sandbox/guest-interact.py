@@ -404,8 +404,18 @@ class Desktop:
         return found
 
     def geometry(self, wid):
-        values = dict(line.split("=", 1) for line in self.x("xdotool", "getwindowgeometry", "--shell", str(int(wid, 16))).split() if "=" in line)
-        return int(values.get("X", 0)), int(values.get("Y", 0)), int(values.get("WIDTH", 0)), int(values.get("HEIGHT", 0))
+        """The client area on screen (xwininfo's absolute corner: xdotool's
+        position is off by the window manager's frame)."""
+        info = {}
+        for line in self.x("xwininfo", "-id", wid).splitlines():
+            if ":" in line:
+                key, _, value = line.strip().partition(":")
+                info[key.strip()] = value.strip()
+        try:
+            return (int(info["Absolute upper-left X"]), int(info["Absolute upper-left Y"]),
+                    int(info["Width"]), int(info["Height"]))
+        except (KeyError, ValueError):
+            return 0, 0, 0, 0
 
     def to_device(self, px, py):
         w, h = self.screen
@@ -451,7 +461,7 @@ class Desktop:
                 share, key, answer = (0.84, "e", "enable macros") if self.enable_macros else (0.5, "d", "disable macros")
                 how = "keyboard"
                 if w and h:
-                    self.point_at(x + int(w * share), y + h - 20, click=True)
+                    self.point_at(x + int(w * share), y + h - 19, click=True)
                     how = "click"
                     time.sleep(1.2)
                 if any(i == wid for i, _ in self.windows()):
