@@ -168,6 +168,8 @@ pub struct SourceHealth {
     /// readiness probe. An alert means a host table dropped packets that
     /// should never reach it; the route stays unavailable until it is reset.
     pub sandbox_isolation: SandboxIsolationHealth,
+    /// #4339: upstream rule and knowledge feed freshness (see feeds.rs).
+    pub feeds: crate::feeds::Feeds,
 }
 
 /// Host isolation of every detonation bridge (#4047, #4048), as the host
@@ -806,7 +808,9 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
     let workbench = workbench_health(&state).await;
     let gpu_queue = gpu_queue_health(&state).await;
     let payload_capture = crate::payload_seen::capture_health(&state).await;
+    let feeds = crate::feeds::load(&state).await;
     Ok(Json(SourceHealth {
+        feeds,
         cluster_status,
         payload_capture,
         total_documents,

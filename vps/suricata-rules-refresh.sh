@@ -39,6 +39,30 @@ set -eu
 # limit first (with headroom measured against a real reload, not guessed),
 # then set ENABLE_LIVE_RELOAD=1. Until then this service only keeps rules
 # fresh on disk -- the next deploy or manual restart picks them up.
+# #4339: live reload is enabled in docker-compose.yml since Suricata's limit
+# was raised to 1536M (a measured reload peaked at 755 MiB of the old 768M).
+# Every refresh also writes its outcome (time, status, rule count, SHA-256 of
+# suricata.rules, whether the engine reloaded) to /status/rules-refresh.json,
+# next to the Suricata logs the homeserver reads; the feed freshness panel and
+# alarm (#4339) read it from there.
+status_dir="${STATUS_DIR:-/status}"
+write_status() { # write_status <ok|failed> <reloaded true|false> [error]
+  [ -d "$status_dir" ] || return 0
+  rules=/var/lib/suricata/rules/suricata.rules
+  count=$(grep -c '^alert\|^drop\|^pass\|^reject' "$rules" 2>/dev/null || true)
+  sum=$(sha256sum "$rules" 2>/dev/null | cut -d' ' -f1)
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  updated=$now
+  # `|| true`: under `set -eu` a failed substitution in the last command of an
+  # || list ends the script, and before the first refresh there is no file
+  # to read yet (seen live 2026-12-04: the container restarted instead).
+  if [ "$1" != ok ]; then
+    updated=$(sed -n 's/.*"updated_at": "\([^"]*\)".*/\1/p' "$status_dir/rules-refresh.json" 2>/dev/null || true)
+  fi
+  printf '{"status": "%s", "attempted_at": "%s", "updated_at": "%s", "rules": %s, "rules_sha256": "%s", "reloaded": %s, "error": "%s"}\n' \
+    "$1" "$now" "$updated" "${count:-0}" "$sum" "$2" "${3:-}" > "$status_dir/rules-refresh.json.tmp" &&
+    mv "$status_dir/rules-refresh.json.tmp" "$status_dir/rules-refresh.json"
+}
 enable_live_reload="${ENABLE_LIVE_RELOAD:-}"
 
 interval="${REFRESH_INTERVAL_SECONDS:-21600}"  # 6h -- ET Open and friends do not publish more often than this
@@ -74,8 +98,14 @@ while true; do
            --disable-conf /custom/disable.conf \
            --no-reload
   then
-    reload_suricata || echo "suricata-rules-refresh: update succeeded but reload failed -- rules on disk are fresh, the running process is not yet" >&2
+    if reload_suricata; then
+      [ -n "$enable_live_reload" ] && write_status ok true || write_status ok false
+    else
+      write_status ok false "rules on disk refreshed, live reload failed"
+      echo "suricata-rules-refresh: update succeeded but reload failed -- rules on disk are fresh, the running process is not yet" >&2
+    fi
   else
+    write_status failed false "suricata-update failed"
     echo "suricata-rules-refresh: suricata-update failed; will retry next interval" >&2
   fi
   sleep "$interval"

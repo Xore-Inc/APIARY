@@ -1576,7 +1576,12 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     # stop key (live_control.py); the session clock is this host's.
     controlled = options['control_mode'] in ('manual', 'hybrid') and not probe
     staged_obs = obs + int(options['extend_max_seconds']) + winsbx.BOOT_ALLOWANCE_SECONDS if controlled else obs
-    v3 = not probe and (bool(options.get('live_video')) or bool(options.get('automation'))) and winsbx.GUEST_ORCHESTRATOR.is_file()
+    # #4338: every sample run gets the version 3 orchestrator. The golden
+    # image's version 2 runs its dialog clicker in a PowerShell job, whose UI
+    # Automation root showed three nameless windows: it never answered a
+    # dialog. Version 3's clicker walks the windows with Win32 (measured: it
+    # clicked a test installer through Next, I Agree, Install, Finish).
+    v3 = not probe and winsbx.GUEST_ORCHESTRATOR.is_file()
     kind = 'powershell' if (probe or url_run) else winsbx.detect_kind(sample_path)
     # #4221: a URL run's "sample" is the launcher the request handoff wrote.
     run_name = 'probe.ps1' if probe else (winsbx.LAUNCHER_NAME if url_run else winsbx.run_name_for(options, sha, kind, capture_name))

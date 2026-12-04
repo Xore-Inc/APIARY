@@ -3726,6 +3726,131 @@
         ]
       }
     },
+    "/api/v1/detections": {
+      "get": {
+        "operationId": "get_api_v1_detections",
+        "parameters": [
+          {
+            "description": "24h, 7d (default), 21d, 30d or 90d.",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only detections of this session.",
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only detections of this event document id.",
+            "in": "query",
+            "name": "event_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With event_id: the event's index.",
+            "in": "query",
+            "name": "event_index",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this Sigma rule id.",
+            "in": "query",
+            "name": "rule_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "informational, low, medium, high or critical.",
+            "in": "query",
+            "name": "level",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Detections returned, default 100, at most 500.",
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{range, total, levels: [{key, count}], rules: [{id, title, level, status, attack, author, license, source, package, release, description, references, count, sessions, sources, last}], detections: [{id, @timestamp, detected_at, rule: {...}, event: {index, id, sensor, category}, session: {id}, source: {ip}, destination: {port}, network: {community_id}, excerpt: {...}, threat: {technique: {id}}, detection: {engine, target, release}}]}"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A parameter has an unexpected value."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch failed."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Upstream Sigma rule detections (#4339): newest hits with rule metadata and a per-rule rollup; filter by session, event or rule.",
+        "tags": [
+          "other"
+        ]
+      }
+    },
     "/api/v1/entities/{id}/related": {
       "get": {
         "operationId": "get_api_v1_entities__id__related",
@@ -4418,7 +4543,7 @@
                 "schema": {}
               }
             },
-            "description": "{range, cves: [{id, events, sessions, sources, first, last, sensors: [{key, count}], origins: [{key, count}], title, description, published, kev, kev_date_added, kev_ransomware, cvss_score, cvss_severity, cvss_version, cvss_vector}] (busiest first), cves_total, cves_truncated, cve_events, technique_events, techniques_total, matrices: [{domain, tactics: [{id, name, order, techniques: [{id, name, url, events, sessions, sources, first, last, subtechniques: [{id, name, events}], llm_analyses}]}]}], knowledge: [{source, upstream, version, upstream_release, retrieved_at, loaded_at, licence, licence_url, rows}]}. Ids are only those the ingest pipeline validated against cvelistV5 and MITRE attack-stix-data."
+            "description": "{range, cves: [{id, events, sessions, sources, first, last, sensors: [{key, count}], origins: [{key, count}], title, description, published, kev, kev_date_added, kev_ransomware, cvss_score, cvss_severity, cvss_version, cvss_vector, epss_score, epss_percentile}] (busiest first), cves_total, cves_truncated, cve_events, technique_events, techniques_total, matrices: [{domain, tactics: [{id, name, order, techniques: [{id, name, url, events, sessions, sources, first, last, subtechniques: [{id, name, events}], llm_analyses}]}]}], knowledge: [{source, upstream, version, upstream_release, retrieved_at, loaded_at, licence, licence_url, rows}]}. Ids are only those the ingest pipeline validated against cvelistV5 and MITRE attack-stix-data."
           },
           "400": {
             "content": {
@@ -5928,6 +6053,45 @@
           }
         ],
         "summary": "Counted value lists for the filter pickers.",
+        "tags": [
+          "other"
+        ]
+      }
+    },
+    "/api/v1/feeds": {
+      "get": {
+        "operationId": "get_api_v1_feeds",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{checked_at, available, stale: [source], sources: [{source, kind, upstream, version, upstream_release, upstream_published_at, synced_at, last_attempt_at, status, last_error, schedule, stale_after_hours, age_hours, state (fresh|failed|stale|disabled), licence, licence_url, rows, counts}]}"
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Freshness of every upstream rule and knowledge feed (#4339): version, age, last sync, status per source.",
         "tags": [
           "other"
         ]

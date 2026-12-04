@@ -244,6 +244,24 @@ for knowledge_index in apiary-knowledge-attack-v1 apiary-knowledge-cve-v1 apiary
       --data-binary "{\"settings\": {\"number_of_shards\": 1, \"number_of_replicas\": 0}, \"mappings\": $knowledge_mapping}" >/dev/null
   fi
 done
+# #4339: fields added after the indices first existed. A mapping update only
+# adds properties (dynamic: false keeps everything else unindexed), so this is
+# safe to repeat on every run and on an index that already has them.
+curl -fsS -X PUT "$es_url/apiary-knowledge-cve-v1/_mapping" -H 'Content-Type: application/json' \
+  --data-binary '{"properties": {"epss_score": {"type": "float"}, "epss_percentile": {"type": "float"}, "epss_version": {"type": "keyword"}}}' >/dev/null
+curl -fsS -X PUT "$es_url/apiary-knowledge-meta-v1/_mapping" -H 'Content-Type: application/json' \
+  --data-binary '{"properties": {"kind": {"type": "keyword"}, "status": {"type": "keyword"}, "synced_at": {"type": "date"}, "last_attempt_at": {"type": "date"}, "last_error": {"type": "keyword", "ignore_above": 1024}, "schedule": {"type": "keyword"}, "stale_after_hours": {"type": "integer"}, "upstream_published_at": {"type": "keyword"}}}' >/dev/null
+# 1b. #4339 IOC sources (abuse.ch URLhaus / ThreatFox / MalwareBazaar), one
+# row per source and indicator, and the detections the scheduled Sigma run
+# stores (one document per rule and matching event; the event stays where it is).
+if ! curl -fs -o /dev/null "$es_url/apiary-knowledge-ioc-v1"; then
+  curl -fsS -X PUT "$es_url/apiary-knowledge-ioc-v1" -H 'Content-Type: application/json' \
+    --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"type": {"type": "keyword"}, "value": {"type": "keyword", "ignore_above": 2048}, "source": {"type": "keyword"}, "ioc_version": {"type": "keyword"}, "threat": {"type": "keyword"}, "malware": {"type": "keyword"}, "tags": {"type": "keyword"}, "first_seen": {"type": "keyword"}, "last_seen": {"type": "keyword"}, "confidence": {"type": "integer"}, "status": {"type": "keyword"}, "reference": {"type": "keyword", "ignore_above": 1024}}}}' >/dev/null
+fi
+if ! curl -fs -o /dev/null "$es_url/apiary-detections-v1"; then
+  curl -fsS -X PUT "$es_url/apiary-detections-v1" -H 'Content-Type: application/json' \
+    --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"@timestamp": {"type": "date"}, "detected_at": {"type": "date"}, "detection": {"properties": {"engine": {"type": "keyword"}, "target": {"type": "keyword"}, "release": {"type": "keyword"}, "query": {"type": "keyword", "index": false}}}, "rule": {"properties": {"id": {"type": "keyword"}, "title": {"type": "keyword"}, "level": {"type": "keyword"}, "status": {"type": "keyword"}, "author": {"type": "keyword"}, "description": {"type": "text"}, "references": {"type": "keyword", "index": false}, "tags": {"type": "keyword"}, "attack": {"type": "keyword"}, "license": {"type": "keyword"}, "source": {"type": "keyword"}, "package": {"type": "keyword"}, "release": {"type": "keyword"}}}, "event": {"properties": {"index": {"type": "keyword"}, "id": {"type": "keyword"}, "sensor": {"type": "keyword"}, "category": {"type": "keyword"}}}, "session": {"properties": {"id": {"type": "keyword"}}}, "source": {"properties": {"ip": {"type": "ip", "ignore_malformed": true}}}, "destination": {"properties": {"port": {"type": "integer", "ignore_malformed": true}}}, "network": {"properties": {"community_id": {"type": "keyword"}}}, "threat": {"properties": {"technique": {"properties": {"id": {"type": "keyword"}}}}}, "excerpt": {"type": "flattened", "ignore_above": 4096}}}}' >/dev/null
+fi
 
 # 2. Enrich policies. A policy cannot be changed in place (and cannot be
 # deleted while a pipeline uses it), so the definitions are versioned in the
@@ -1790,6 +1808,10 @@ curl -fsS -X PUT "$es_url/_index_template/cowrie-ttylog" \
 # go through docGet/docIndex with if_seq_no/if_primary_term CAS, not create-
 # only. No ILM: retention is enforced by workbenchMaxRuns at submission time,
 # not by age.
+# #4338: run options grew (control mode, automation profile); the embedded
+# automation profile is kept in _source only (enabled: false), and the field
+# limit is 500 (the live index was raised by hand on 2026-12-04 when a run
+# with a profile hit 200).
 curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
   -H 'Content-Type: application/json' \
   --data-binary '{
@@ -1799,7 +1821,7 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
     "settings": {
       "index.number_of_replicas": 0,
       "index.refresh_interval": "1s",
-      "index.mapping.total_fields.limit": 200
+      "index.mapping.total_fields.limit": 500
     },
     "mappings": {
       "properties": {
@@ -1833,7 +1855,8 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
             "detonates": { "type": "boolean" },
             "gpu_consuming": { "type": "boolean" },
             "local_only": { "type": "boolean" },
-            "stale": { "type": "boolean" }
+            "stale": { "type": "boolean" },
+            "run_options": { "properties": { "automation": { "type": "object", "enabled": false } } }
           }
         }
       }

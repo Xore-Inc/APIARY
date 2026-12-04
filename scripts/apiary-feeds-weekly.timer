@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly upstream feeds (#4339): cvelistV5, NVD, YARA repositories, SigmaHQ
+
+[Timer]
+OnCalendar=Sun *-*-* 03:10:00 UTC
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

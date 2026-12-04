@@ -217,9 +217,20 @@ but never shown. The model's raw list stays untouched in `mitre_attack`.
 
 The knowledge indices are filled by `scripts/upstream-knowledge-sync.py`
 (below, and `docs/OPERATIONS.md`). `/api/v1/exploits` serves the Exploits
-view: every CVE with reach, KEV flag and CVSS, the ATT&CK matrices, and the
-loaded versions. An ATT&CK technique is an indicator kind (`technique`), so a
+view: every CVE with reach, KEV flag, CVSS and EPSS, the ATT&CK matrices, and
+the loaded versions. An ATT&CK technique is an indicator kind (`technique`), so a
 matrix cell opens `/ioc/technique/<id>` with its events and sessions.
+
+#4339: `/api/v1/feeds` reads every upstream feed's row in
+`apiary-knowledge-meta-v1` (knowledge, IOC exports, YARA and Sigma sources, the
+active YARA/Sigma sets, the Sigma run, the VPS Suricata rules) and answers
+version, last successful sync, age, status and a state (`fresh`, `failed`,
+`stale` past the source's own window, `disabled`); the same rows are in
+`/api/v1/source-health` (`feeds`) and, compact, in `/readyz` (`feeds`, detail
+only, never part of the readiness verdict). `/api/v1/detections` serves the
+Sigma hits the scheduled run stores in `apiary-detections-v1` (one document per
+rule and event, rule metadata incl. ATT&CK ids and licence), newest first with a
+per-rule rollup, filterable by `session_id`, `event_id`, `rule_id` and `level`.
 
 ### 1c. Read path: how the dashboard consumes events
 
