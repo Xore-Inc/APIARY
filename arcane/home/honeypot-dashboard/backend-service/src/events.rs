@@ -742,6 +742,12 @@ pub fn any_of(fields: &[&str], value: &str) -> Value {
     json!({"bool": {"should": should, "minimum_should_match": 1}})
 }
 
+/// `any_of` for several values: a document matching any value in any field.
+pub fn any_of_terms(fields: &[&str], values: &[String]) -> Value {
+    let should: Vec<Value> = fields.iter().map(|f| json!({"terms": {*f: values}})).collect();
+    json!({"bool": {"should": should, "minimum_should_match": 1}})
+}
+
 /// Every field a user-supplied session id can live in. The mailoney/tanner/
 /// http-honeypot family writes `honeypot.session_id` (mail.rs queries it to
 /// fetch message bodies), most other sensors `honeypot.session`, ECS-shaped

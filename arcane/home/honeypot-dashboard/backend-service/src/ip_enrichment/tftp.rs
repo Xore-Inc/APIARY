@@ -106,6 +106,7 @@ fn read_session_lines(path: &Path, m: &mut ViaMap) {
             target_port: 0,
             transport: super::viamap::Transport::Udp,
             until: 0,
+            ..Default::default()
         });
     }
 }

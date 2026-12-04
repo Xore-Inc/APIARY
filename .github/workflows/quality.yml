@@ -1809,6 +1809,10 @@ jobs:
             home: true
             run: analysis/tests/test_conpot_persona_pipeline.sh
 
+          - name: session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)
+            home: true
+            run: analysis/tests/test_correlation_pipeline.sh
+
           # #789's sensor event-kind coverage audit used to run here. It is
           # gone rather than disabled, per #1665: it diffed sensor source
           # against dashboard/classify.go's per-sensor switch, and #1659

@@ -58,6 +58,7 @@ pub mod event_detail;
 pub mod obs;
 pub mod event_page;
 pub mod es_importer;
+pub mod exploits;
 pub mod events;
 pub mod facets;
 pub mod fleet;
@@ -1047,6 +1048,7 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(entity_details::blocked_ips))
         .routes(utoipa_axum::routes!(entity_details::ioc_catalog))
         .routes(utoipa_axum::routes!(entity_details::ioc))
+        .routes(utoipa_axum::routes!(exploits::exploits))
         .routes(utoipa_axum::routes!(entity_details::entity_timeline))
         .routes(utoipa_axum::routes!(entity_details::entity_related))
         .routes(utoipa_axum::routes!(entity_details::payload_delivery))

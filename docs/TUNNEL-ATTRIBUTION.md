@@ -143,6 +143,8 @@ reconstructed from `connect` lines alone without guessing between clients.
 | `source.ip` | the client, promoted by `geoip-honeypot` from the rewritten sensor field |
 | `honeypot.fleet_peer` | the tunnel address the sensor saw (`10.8.0.1`). Same field #3560's promotion writes |
 | `honeypot.tunnel_attribution` | `portbridge`, `ambiguous` or `unmatched`. Absent on events that never went through the tunnel |
+| `honeypot.wire_community_id` | #4075: portbridge's `community_id` for the attributed connection (client address and port to the public address and port), the flow key every other family carries. Written only for an attributed join, and for a sensor that logs the client's real address and source port when exactly one portbridge dial from that address and port fits (6 h window, no rival flow). `geoip-honeypot` copies it to `network.community_id` |
+| `honeypot.wire_src_port` | #4075: the client's real source port (the sensor saw the relay's) |
 
 Count the outcomes:
 

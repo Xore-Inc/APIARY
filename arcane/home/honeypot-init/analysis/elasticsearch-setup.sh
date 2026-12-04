@@ -219,6 +219,185 @@ fi
 # file_download hashes), corrupting every payload-hash-keyed feature that
 # reads it (attacker-identity entity panels, correlation, dedup) with
 # stale/wrong hash references that 404 when clicked.
+# #4075/#4076/#4339: correlation and threat-knowledge plumbing, set up before
+# geoip-honeypot because its last processors use all of it.
+#
+# 1. Knowledge indices, filled by scripts/upstream-knowledge-sync.py `load`
+#    from the official upstream lists (MITRE attack-stix-data, the CVE
+#    Program's cvelistV5, CISA KEV, NVD CVSS), one row per id, each row
+#    carrying the upstream version it came from. Created empty here so the
+#    enrich policies below have a source with the match field mapped; the
+#    sync fills them and re-executes the policies. apiary-knowledge-meta-v1
+#    holds one manifest per source (version, release, retrieval time, URLs,
+#    SHA-256 per file, licence), which is what makes freshness traceable.
+for knowledge_index in apiary-knowledge-attack-v1 apiary-knowledge-cve-v1 apiary-knowledge-meta-v1; do
+  if ! curl -fs -o /dev/null "$es_url/$knowledge_index"; then
+    case "$knowledge_index" in
+      apiary-knowledge-attack-v1)
+        knowledge_mapping='{"dynamic": false, "properties": {"kind": {"type": "keyword"}, "id": {"type": "keyword"}, "name": {"type": "keyword"}, "own_name": {"type": "keyword"}, "shortname": {"type": "keyword"}, "domain": {"type": "keyword"}, "order": {"type": "integer"}, "parent": {"type": "keyword"}, "subtechnique": {"type": "boolean"}, "tactic_ids": {"type": "keyword"}, "tactic_names": {"type": "keyword"}, "revoked": {"type": "boolean"}, "deprecated": {"type": "boolean"}, "current": {"type": "boolean"}, "url": {"type": "keyword"}, "attack_version": {"type": "keyword"}}}' ;;
+      apiary-knowledge-cve-v1)
+        knowledge_mapping='{"dynamic": false, "properties": {"id": {"type": "keyword"}, "state": {"type": "keyword"}, "valid": {"type": "boolean"}, "published": {"type": "keyword"}, "updated": {"type": "keyword"}, "title": {"type": "text"}, "description": {"type": "text"}, "kev": {"type": "boolean"}, "kev_date_added": {"type": "keyword"}, "kev_due_date": {"type": "keyword"}, "kev_ransomware": {"type": "boolean"}, "kev_name": {"type": "keyword"}, "kev_vendor": {"type": "keyword"}, "kev_product": {"type": "keyword"}, "cvss_version": {"type": "keyword"}, "cvss_score": {"type": "float"}, "cvss_severity": {"type": "keyword"}, "cvss_vector": {"type": "keyword"}, "cvss_source": {"type": "keyword"}, "cvelist_version": {"type": "keyword"}, "kev_version": {"type": "keyword"}, "nvd_version": {"type": "keyword"}}}' ;;
+      *)
+        knowledge_mapping='{"dynamic": false, "properties": {"source": {"type": "keyword"}, "upstream": {"type": "keyword"}, "version": {"type": "keyword"}, "upstream_release": {"type": "keyword"}, "retrieved_at": {"type": "date"}, "loaded_at": {"type": "date"}, "loaded_rows": {"type": "long"}}}' ;;
+    esac
+    curl -fsS -X PUT "$es_url/$knowledge_index" -H 'Content-Type: application/json' \
+      --data-binary "{\"settings\": {\"number_of_shards\": 1, \"number_of_replicas\": 0}, \"mappings\": $knowledge_mapping}" >/dev/null
+  fi
+done
+
+# 2. Enrich policies. A policy cannot be changed in place (and cannot be
+# deleted while a pipeline uses it), so the definitions are versioned in the
+# name; a new shape is a new -v2 policy, never an edit of this one. Only
+# PUBLISHED CVE records and current (not revoked, not deprecated) ATT&CK
+# techniques are in the lookup, so an id that is not in the official list
+# simply finds nothing and is never stored as a validated id.
+if ! curl -fs "$es_url/_enrich/policy/apiary-cve-v1" | grep -q '"apiary-cve-v1"'; then
+  curl -fsS -X PUT "$es_url/_enrich/policy/apiary-cve-v1" -H 'Content-Type: application/json' \
+    --data-binary '{"match": {"indices": "apiary-knowledge-cve-v1", "match_field": "id", "enrich_fields": ["state", "kev", "cvelist_version"], "query": {"term": {"valid": true}}}}' >/dev/null
+fi
+if ! curl -fs "$es_url/_enrich/policy/apiary-attack-v1" | grep -q '"apiary-attack-v1"'; then
+  curl -fsS -X PUT "$es_url/_enrich/policy/apiary-attack-v1" -H 'Content-Type: application/json' \
+    --data-binary '{"match": {"indices": "apiary-knowledge-attack-v1", "match_field": "id", "enrich_fields": ["name", "own_name", "subtechnique", "parent", "tactic_ids", "tactic_names", "domain", "attack_version"], "query": {"bool": {"filter": [{"term": {"kind": "technique"}}, {"term": {"current": true}}]}}}}' >/dev/null
+fi
+# Executing snapshots the source index into the policy's .enrich-* index; the
+# sync re-executes after every load. Cheap on an unchanged source.
+curl -fsS -X POST "$es_url/_enrich/policy/apiary-cve-v1/_execute?wait_for_completion=true" >/dev/null
+curl -fsS -X POST "$es_url/_enrich/policy/apiary-attack-v1/_execute?wait_for_completion=true" >/dev/null
+
+# 3. The correlation fields every telemetry family carries, as one component
+# template the event templates below compose. session.id is the cross-family
+# session key (see the geoip-honeypot processor that writes it);
+# vulnerability.* and threat.* are ECS, written only with validated ids;
+# apiary.enrichment.* records which knowledge versions validated them, what
+# was refused (an id not in the official list), and the pipeline schema the
+# document went through (the backfill's progress marker).
+correlation_properties='{"session": {"properties": {"id": {"type": "keyword"}}}, "vulnerability": {"properties": {"id": {"type": "keyword"}, "enumeration": {"type": "keyword"}}}, "threat": {"properties": {"framework": {"type": "keyword"}, "technique": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}, "subtechnique": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}}}}}, "tactic": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}}}}}, "apiary": {"properties": {"enrichment": {"properties": {"schema": {"type": "integer"}, "cve_sources": {"type": "keyword"}, "attck_sources": {"type": "keyword"}, "rejected_cve": {"type": "keyword"}, "rejected_attck": {"type": "keyword"}, "cvelist_version": {"type": "keyword"}, "attack_version": {"type": "keyword"}}}}}}'
+curl -fsS -X PUT "$es_url/_component_template/apiary-correlation-v1" -H 'Content-Type: application/json' \
+  --data-binary "{\"template\": {\"mappings\": {\"properties\": $correlation_properties}}, \"_meta\": {\"issues\": \"#4075 #4076\"}}" >/dev/null
+
+# Existing indices of every family get the same fields before any document
+# carries them (a backfill otherwise maps them dynamically as text).
+curl -fsS -X PUT "$es_url/honeypot-v2-*,suricata-v2-*,portbridge-v2-*,zeek-v1-*,zeek-proxy-v1-*,extracted-files-v1-*,huginn-v1-*,traefik-v1-*/_mapping?allow_no_indices=true&ignore_unavailable=true" \
+  -H 'Content-Type: application/json' --data-binary "{\"properties\": $correlation_properties}" >/dev/null
+
+# 4. apiary-threat-enrich: CVE and ATT&CK ids from every deterministic source
+# a document has, validated against the knowledge lists, written as ECS.
+# Called by geoip-honeypot (every telemetry family) and as llm-analysis's
+# default pipeline (the LLM's mitre_attack list: qwen3:14b invented 67
+# ATT&CK ids in the #4245 benchmark, so a model's id is stored as threat.* only
+# when ATT&CK lists it; the model's own list stays untouched in mitre_attack).
+#
+# Candidate sources, each recorded in apiary.enrichment.*_sources:
+#   suricata-rule       suricata.eve.alert.metadata.cve / mitre_technique_id
+#                       (ET rule metadata; "CVE_2023_46805_CVE_2024_21887"
+#                       holds two ids)
+#   suricata-signature  "CVE-YYYY-NNNN" in the alert signature text
+#   sensor              honeypot.cve, honeypot.data.cve (dionaea writes the
+#                       MS17-010 family as a range, "CVE-2017-0143..CVE-2017-0148",
+#                       expanded when it spans at most 16 ids of one year),
+#                       honeypot.canonical_attck_techniques (ip-enrichment's
+#                       rule classifier, attck.rs)
+#   pattern             an exploit-specific request fragment from params.patterns
+#                       (each one names exactly one vulnerability; every id in
+#                       the table is itself validated like any other candidate)
+#   llm                 llm-analysis mitre_attack
+# A sub-technique (T1059.004) is stored under threat.technique.subtechnique.*
+# and its parent (T1059) under threat.technique.*, as ECS defines them. Tactics
+# come from ATT&CK's own technique -> tactic mapping, never from the source, so
+# a rule that names a tactic the technique does not belong to cannot put it on
+# the document. Re-running the pipeline (a backfill, a knowledge update)
+# recomputes the fields from scratch.
+threat_pipeline_body="$(cat <<'JSON'
+{
+  "description": "#4076: validated CVE and MITRE ATT&CK ids (ECS vulnerability.* / threat.*) from rule metadata, sensor detections, exploit patterns and LLM output",
+  "processors": [
+    {
+      "script": {
+        "lang": "painless",
+        "tag": "threat-candidates",
+        "params": {
+          "max_blob": 16384,
+          "patterns": [
+            ["${jndi:", "CVE-2021-44228"],
+            ["() { :; };", "CVE-2014-6271"],
+            ["() { :;};", "CVE-2014-6271"],
+            ["/vendor/phpunit/phpunit/src/util/php/eval-stdin.php", "CVE-2017-9841"],
+            ["/cgi-bin/.%2e/", "CVE-2021-41773"],
+            ["/icons/.%2e/", "CVE-2021-41773"],
+            ["/cgi-bin/%%32%65%%32%65/", "CVE-2021-42013"],
+            ["/remote/fgt_lang?lang=/../../../..//////////dev/cmdb/sslvpn_websession", "CVE-2018-13379"],
+            ["/+cscot+/translation-table?type=mst&textdomain=/%2bcscoe%2b/portal_inc.lua", "CVE-2020-3452"],
+            ["/tmui/login.jsp/..;/tmui/", "CVE-2020-5902"],
+            ["/vpn/../vpns/", "CVE-2019-19781"],
+            ["/cgi-bin/luci/;stok=/locale", "CVE-2023-1389"],
+            ["/gponform/diag_form?images/", "CVE-2018-10561"],
+            ["class.module.classloader", "CVE-2022-22965"],
+            ["/wp-content/plugins/wp-file-manager/lib/php/connector.minimal.php", "CVE-2020-25213"],
+            ["\\think\\app/invokefunction", "CVE-2018-20062"],
+            ["/_ignition/execute-solution", "CVE-2021-3129"],
+            ["/api/v2/cmdb/system/admin/", "CVE-2022-40684"],
+            ["/php-cgi/php-cgi.exe?%add+allow_url_include", "CVE-2024-4577"]
+          ]
+        },
+        "source": "void addId(Map t, String key, String srcKey, String id, String src) { if (!t.containsKey(key)) { t.put(key, new ArrayList()); t.put(srcKey, new ArrayList()); } if (!t.get(key).contains(id)) { t.get(key).add(id); } if (!t.get(srcKey).contains(src)) { t.get(srcKey).add(src); } } List cves(String raw) { List out = new ArrayList(); if (raw == null) { return out; } String s = raw.toUpperCase(); int i = s.indexOf('CVE'); while (i >= 0) { int j = i + 3; if (j < s.length() && (s.charAt(j) == (char) '-' || s.charAt(j) == (char) '_')) { j++; int ys = j; while (j < s.length() && Character.isDigit(s.charAt(j))) { j++; } if (j - ys == 4 && j < s.length() && (s.charAt(j) == (char) '-' || s.charAt(j) == (char) '_')) { String year = s.substring(ys, j); j++; int ns = j; while (j < s.length() && Character.isDigit(s.charAt(j))) { j++; } int nl = j - ns; if (nl >= 4 && nl <= 7) { out.add('CVE-' + year + '-' + s.substring(ns, j)); } } } i = s.indexOf('CVE', i + 3); } if (out.size() == 2 && s.indexOf('..') >= 0) { String a = out.get(0); String b = out.get(1); if (a.substring(4, 8) == b.substring(4, 8)) { String an = a.substring(9); String bn = b.substring(9); long lo = Long.parseLong(an); long hi = Long.parseLong(bn); if (hi > lo && hi - lo <= 16) { out = new ArrayList(); for (long n = lo; n <= hi; n++) { String num = String.valueOf(n); while (num.length() < an.length()) { num = '0' + num; } out.add('CVE-' + a.substring(4, 8) + '-' + num); } } } } return out; } void addCves(Map t, def v, String src) { if (v == null) { return; } if (v instanceof List) { for (def x : v) { if (x != null) { for (String c : cves(x.toString())) { addId(t, 'cve', 'cve_src', c, src); } } } } else { for (String c : cves(v.toString())) { addId(t, 'cve', 'cve_src', c, src); } } } boolean techniqueShape(String s) { if (s.length() != 5 && s.length() != 9) { return false; } if (s.charAt(0) != (char) 'T') { return false; } for (int k = 1; k < 5; k++) { if (!Character.isDigit(s.charAt(k))) { return false; } } if (s.length() == 9) { if (s.charAt(5) != (char) '.') { return false; } for (int k = 6; k < 9; k++) { if (!Character.isDigit(s.charAt(k))) { return false; } } } return true; } void addTechniques(Map t, def v, String src) { if (v == null) { return; } List vals = v instanceof List ? v : [v]; for (def x : vals) { if (x == null) { continue; } String s = x.toString().trim().toUpperCase(); if (techniqueShape(s)) { addId(t, 'attck', 'attck_src', s, src); if (s.length() == 9) { addId(t, 'attck', 'attck_src', s.substring(0, 5), src); } } else if (s != '') { if (!t.containsKey('attck_bad')) { t.put('attck_bad', new ArrayList()); } if (!t.get('attck_bad').contains(s) && t.get('attck_bad').size() < 32) { t.get('attck_bad').add(s); } } } } void blob(def v, StringBuilder sb, int max, int depth) { if (sb.length() >= max || depth > 4 || v == null) { return; } if (v instanceof Map) { for (def e : v.entrySet()) { blob(e.getValue(), sb, max, depth + 1); } } else if (v instanceof List) { for (def x : v) { blob(x, sb, max, depth + 1); } } else if (v instanceof String) { sb.append(' '); sb.append(v); } } if (ctx.vulnerability instanceof Map) { ctx.vulnerability.remove('id'); ctx.vulnerability.remove('enumeration'); if (ctx.vulnerability.isEmpty()) { ctx.remove('vulnerability'); } } if (ctx.threat instanceof Map) { ctx.remove('threat'); } if (ctx.apiary instanceof Map && ctx.apiary.enrichment instanceof Map) { for (String k : ['cve_sources', 'attck_sources', 'rejected_cve', 'rejected_attck', 'cvelist_version', 'attack_version']) { ctx.apiary.enrichment.remove(k); } } Map t = new HashMap(); if (ctx.suricata instanceof Map && ctx.suricata.eve instanceof Map && ctx.suricata.eve.alert instanceof Map) { def al = ctx.suricata.eve.alert; if (al.metadata instanceof Map) { addCves(t, al.metadata.cve, 'suricata-rule'); addTechniques(t, al.metadata.mitre_technique_id, 'suricata-rule'); } if (al.signature != null) { String sig = al.signature.toString(); if (sig.toUpperCase().indexOf('CVE-') >= 0) { addCves(t, sig, 'suricata-signature'); } } } if (ctx.honeypot instanceof Map) { def h = ctx.honeypot; addCves(t, h.cve, 'sensor'); if (h.data instanceof Map) { addCves(t, h.data.cve, 'sensor'); } addTechniques(t, h.canonical_attck_techniques, 'sensor'); StringBuilder sb = new StringBuilder(); blob(h, sb, params.max_blob, 0); if (sb.length() > 0) { String low = sb.toString().toLowerCase(); for (def p : params.patterns) { if (low.indexOf(p[0].toLowerCase()) >= 0) { addId(t, 'cve', 'cve_src', p[1], 'pattern'); } } } } if (ctx.event instanceof Map && ctx.event.log4shell == true) { addId(t, 'cve', 'cve_src', 'CVE-2021-44228', 'pattern'); } if (ctx.mitre_attack != null && ctx.doc_type != null) { addTechniques(t, ctx.mitre_attack, 'llm'); } if (!t.isEmpty()) { ctx._apiary_tmp = t; }"
+      }
+    },
+    {
+      "enrich": {
+        "tag": "cve-lookup",
+        "policy_name": "apiary-cve-v1",
+        "field": "_apiary_tmp.cve",
+        "target_field": "_apiary_tmp.cve_hits",
+        "max_matches": 64,
+        "ignore_missing": true,
+        "ignore_failure": true,
+        "if": "ctx._apiary_tmp != null && ctx._apiary_tmp.cve != null"
+      }
+    },
+    {
+      "enrich": {
+        "tag": "attck-lookup",
+        "policy_name": "apiary-attack-v1",
+        "field": "_apiary_tmp.attck",
+        "target_field": "_apiary_tmp.attck_hits",
+        "max_matches": 64,
+        "ignore_missing": true,
+        "ignore_failure": true,
+        "if": "ctx._apiary_tmp != null && ctx._apiary_tmp.attck != null"
+      }
+    },
+    {
+      "script": {
+        "lang": "painless",
+        "tag": "threat-finalize",
+        "source": "List asList(def v) { if (v == null) { return new ArrayList(); } if (v instanceof List) { return v; } List l = new ArrayList(); l.add(v); return l; } def t = ctx._apiary_tmp; if (t == null) { return; } if (ctx.apiary == null) { ctx.apiary = new HashMap(); } if (ctx.apiary.enrichment == null) { ctx.apiary.enrichment = new HashMap(); } def en = ctx.apiary.enrichment; if (t.cve != null) { TreeSet ok = new TreeSet(); String ver = null; for (def h : asList(t.cve_hits)) { if (h != null && h.id != null) { ok.add(h.id); ver = h.cvelist_version; } } if (!ok.isEmpty()) { if (ctx.vulnerability == null) { ctx.vulnerability = new HashMap(); } ctx.vulnerability.id = new ArrayList(ok); ctx.vulnerability.enumeration = 'CVE'; en.cvelist_version = ver; en.cve_sources = t.cve_src; } List bad = new ArrayList(); for (def c : t.cve) { if (!ok.contains(c)) { bad.add(c); } } if (!bad.isEmpty()) { en.rejected_cve = bad; } } if (t.attck != null || t.attck_bad != null) { Map byId = new HashMap(); String ver = null; for (def h : asList(t.attck_hits)) { if (h != null && h.id != null) { byId.put(h.id, h); ver = h.attack_version; } } List tid = new ArrayList(); List tname = new ArrayList(); List sid = new ArrayList(); List sname = new ArrayList(); List taid = new ArrayList(); List taname = new ArrayList(); List bad = new ArrayList(); if (t.attck_bad != null) { bad.addAll(t.attck_bad); } List ids = t.attck == null ? new ArrayList() : new ArrayList(t.attck); Collections.sort(ids); for (def id : ids) { def h = byId.get(id); if (h == null) { bad.add(id); continue; } if (h.subtechnique == true) { if (!byId.containsKey(h.parent)) { bad.add(id); continue; } if (!sid.contains(id)) { sid.add(id); sname.add(h.name); } } else if (!tid.contains(id)) { tid.add(id); tname.add(h.name); } List ti = asList(h.tactic_ids); List tn = asList(h.tactic_names); for (int k = 0; k < ti.size(); k++) { if (!taid.contains(ti.get(k))) { taid.add(ti.get(k)); taname.add(k < tn.size() ? tn.get(k) : ti.get(k)); } } } if (!tid.isEmpty()) { Map th = new HashMap(); th.framework = 'MITRE ATT&CK'; Map tech = new HashMap(); tech.id = tid; tech.name = tname; if (!sid.isEmpty()) { Map sub = new HashMap(); sub.id = sid; sub.name = sname; tech.subtechnique = sub; } th.technique = tech; Map tac = new HashMap(); tac.id = taid; tac.name = taname; th.tactic = tac; ctx.threat = th; en.attack_version = ver; en.attck_sources = t.attck_src; } if (!bad.isEmpty()) { en.rejected_attck = bad; } } if (en.isEmpty()) { ctx.apiary.remove('enrichment'); } if (ctx.apiary.isEmpty()) { ctx.remove('apiary'); } ctx.remove('_apiary_tmp');"
+      }
+    },
+    {
+      "remove": {
+        "field": "_apiary_tmp",
+        "ignore_missing": true,
+        "ignore_failure": true
+      }
+    }
+  ]
+}
+JSON
+)"
+curl -fsS -X PUT "$es_url/_ingest/pipeline/apiary-threat-enrich" \
+  -H 'Content-Type: application/json' \
+  --data-binary "$threat_pipeline_body" >/dev/null
+
+# llm-analysis is created by the llm-worker, not by a template here, so its
+# default pipeline and the correlation mapping are set on the live index when
+# it exists (a later run of this script repeats it after a re-creation).
+if curl -fs -o /dev/null "$es_url/llm-analysis"; then
+  curl -fsS -X PUT "$es_url/llm-analysis/_mapping" -H 'Content-Type: application/json' \
+    --data-binary "{\"properties\": $correlation_properties}" >/dev/null
+  curl -fsS -X PUT "$es_url/llm-analysis/_settings" -H 'Content-Type: application/json' \
+    --data-binary '{"index.default_pipeline": "apiary-threat-enrich"}' >/dev/null
+fi
+
 # The pipeline body below is a single-quoted heredoc (no shell expansion --
 # it contains its own literal ${...} sequences, e.g. the Log4Shell
 # deobfuscation script further down, that an unquoted heredoc would mangle
@@ -299,6 +478,14 @@ geoip_pipeline_body="$(cat <<'JSON'
         "ignore_missing": true,
         "ignore_failure": true,
         "if": "ctx.traefik != null && ctx.traefik.wire_src_ip != null"
+      }
+    },
+    {
+      "script": {
+        "lang": "painless",
+        "ignore_failure": true,
+        "description": "#4075: a sensor behind portbridge sees the tunnel, not the wire, so its own ports describe nothing a sniffer saw. backend-worker-enrichment (ip_enrichment) joins each line to portbridge's connect record and copies that record's community_id (attacker address and port to the public address and port, the flow Suricata, Zeek, huginn and Arkime saw) into honeypot.wire_community_id. That is the event's flow key; the generic processor below would otherwise compute nothing (no transport) or a tunnel-side key that matches no other family.",
+        "source": "if (ctx.honeypot instanceof Map) { def w = ctx.honeypot.wire_community_id; if (w != null && w.toString().startsWith('1:')) { if (ctx.network == null) { ctx.network = new HashMap(); } ctx.network.community_id = w.toString(); } }"
       }
     },
     {
@@ -401,6 +588,22 @@ geoip_pipeline_body="$(cat <<'JSON'
         "params": {"from": "2026.11.21", "fields": ["ja4t", "ja4l", "ja4ls", "func", "function_name", "fc_request", "type_id"]},
         "source": "if (ctx.zeek instanceof Map && ctx._index != null) { String ix = ctx._index.toString(); if ((ix.startsWith('zeek-v1-') || ix.startsWith('zeek-proxy-v1-')) && ix.length() > 10) { String d = ix.substring(ix.length() - 10); if (d.length() == 10 && d.charAt(4) == (char) '.' && d.charAt(7) == (char) '.' && d.compareTo(params.from) >= 0) { Map kw = new HashMap(); kw.put('schema', 1); for (String f : params.fields) { def v = ctx.zeek.get(f); if (v != null && !(v instanceof Map) && !(v instanceof List)) { kw.put(f, v.toString()); } } ctx.zeek_kw = kw; } } }"
       }
+    },
+    {
+      "script": {
+        "lang": "painless",
+        "ignore_failure": true,
+        "description": "#4075: session.id, the session key every telemetry family shares. A flow is network.community_id (the same hash Suricata, Zeek, huginn, portbridge, Traefik and Arkime compute), but a community_id alone is not a session: a scanner with a fixed source port reuses one tuple for days (318 portbridge connects on one key in a week, measured 2026-12-04). The key is therefore the flow on one UTC day: 'f' + 24 hex of SHA-256(community_id|yyyy-MM-dd of @timestamp), computed identically by every family with nothing but its own document. A document without a flow key falls back to the sensor's own session id (honeypot.session, honeypot.session_id), so no session a sensor names is lost; the sensor id also stays where it was, and the session page expands a sensor id to its flow keys. apiary.enrichment.schema marks the pipeline version a document went through (the backfill's progress marker).",
+        "params": {"schema": 1},
+        "source": "String cid = null; if (ctx.network instanceof Map && ctx.network.community_id != null) { cid = ctx.network.community_id.toString(); } String day = null; def ts = ctx['@timestamp']; if (ts != null) { String s = ts.toString(); if (s.length() >= 10 && s.charAt(4) == (char) '-' && s.charAt(7) == (char) '-') { day = s.substring(0, 10); } } if (ctx.session instanceof Map) { ctx.session.remove('id'); } String sid = null; if (cid != null && cid.startsWith('1:') && day != null) { sid = 'f' + (cid + '|' + day).sha256().substring(0, 24); } else if (ctx.honeypot instanceof Map) { def n = ctx.honeypot.session; if (n == null || n.toString() == '') { n = ctx.honeypot.session_id; } if (n != null && n.toString() != '') { sid = n.toString(); } } if (sid != null) { if (ctx.session == null) { ctx.session = new HashMap(); } ctx.session.id = sid; } else if (ctx.session instanceof Map && ctx.session.isEmpty()) { ctx.remove('session'); } if (ctx.apiary == null) { ctx.apiary = new HashMap(); } if (ctx.apiary.enrichment == null) { ctx.apiary.enrichment = new HashMap(); } ctx.apiary.enrichment.schema = params.schema;"
+      }
+    },
+    {
+      "pipeline": {
+        "description": "#4076: validated CVE / ATT&CK ids, see apiary-threat-enrich above.",
+        "name": "apiary-threat-enrich",
+        "ignore_failure": true
+      }
     }
   ]
 }
@@ -458,6 +661,7 @@ curl -fsS -X PUT "$es_url/_index_template/honeypot-events-v2" \
   --data-binary @- <<'JSON'
 {
   "index_patterns": ["honeypot-v2-*"],
+  "composed_of": ["apiary-correlation-v1"],
   "priority": 500,
   "data_stream": {},
   "template": {
@@ -511,6 +715,7 @@ curl -fsS -X PUT "$es_url/_index_template/suricata-events" \
   --data-binary @- <<'JSON'
 {
   "index_patterns": ["suricata-*"],
+  "composed_of": ["apiary-correlation-v1"],
   "priority": 400,
   "template": {
     "settings": {
@@ -588,6 +793,7 @@ curl -fsS -X PUT "$es_url/_index_template/portbridge-events" \
   --data-binary @- <<'JSON'
 {
   "index_patterns": ["portbridge-v2-*"],
+  "composed_of": ["apiary-correlation-v1"],
   "priority": 470,
   "template": {
     "settings": {
@@ -660,6 +866,7 @@ curl -fsS -X PUT "$es_url/_index_template/zeek-events" \
     "zeek-v1-*",
     "zeek-proxy-v1-*"
   ],
+  "composed_of": ["apiary-correlation-v1"],
   "priority": 470,
   "template": {
     "settings": {
@@ -805,6 +1012,7 @@ curl -fsS -X PUT "$es_url/_index_template/zeek-proxy-events" \
   --data-binary @- <<'JSON'
 {
   "index_patterns": ["zeek-proxy-v1-*"],
+  "composed_of": ["apiary-correlation-v1"],
   "priority": 480,
   "template": {
     "settings": {
@@ -882,6 +1090,7 @@ curl -fsS -X PUT "$es_url/_index_template/extracted-files" \
   --data-binary @- <<'JSON'
 {
   "index_patterns": ["extracted-files-v1-*"],
+  "composed_of": ["apiary-correlation-v1"],
   "priority": 470,
   "template": {
     "settings": {
@@ -933,6 +1142,7 @@ curl -fsS -X PUT "$es_url/_index_template/huginn-events" \
   --data-binary @- <<'JSON'
 {
   "index_patterns": ["huginn-v1-*"],
+  "composed_of": ["apiary-correlation-v1"],
   "priority": 470,
   "template": {
     "settings": {
@@ -979,6 +1189,7 @@ curl -fsS -X PUT "$es_url/_index_template/traefik-access" \
   --data-binary @- <<'JSON'
 {
   "index_patterns": ["traefik-v1-*"],
+  "composed_of": ["apiary-correlation-v1"],
   "priority": 470,
   "template": {
     "settings": {

@@ -145,7 +145,12 @@ Order (1:1 with `arcane/home/honeypot-init/analysis/elasticsearch-setup.sh`):
    the client Traefik resolved after forwarded-header trust, so a Traefik
    record and huginn's sidecar observation of the same TLS connection share
    a key
-4. Generic `community_id` (#1742) — derives the key for any record that has a
+4. Sensor wire flow key (#4075) — a sensor behind portbridge sees the tunnel,
+   so `backend-worker-enrichment` copies portbridge's own `community_id` for
+   the connection (client address and port to the public address and port)
+   into `honeypot.wire_community_id`; this step makes it the document's
+   `network.community_id`
+5. Generic `community_id` (#1742) — derives the key for any record that has a
    5-tuple but none of its own (Zeek's ~20 protocol logs carry `uid`; only
    `conn.log` carries `community_id`), seed 0 to match `suricata.yaml`
 5–7. GeoIP on suricata src/dst fields (`ignore_missing` no-ops elsewhere)
@@ -153,8 +158,68 @@ Order (1:1 with `arcane/home/honeypot-init/analysis/elasticsearch-setup.sh`):
 12. Dionaea incident hash extraction (plain scan, no regex)
 13. Network-type classification from ASN org (scanner/cloud/hosting)
 14. Log4Shell deobfuscation flag (bounded depth/length)
+15. Session key (#4075) — see 1b.1
+16. `apiary-threat-enrich` (#4076) — see 1b.2
 
-No processor makes a network call — GeoIP reads local `.mmdb` files.
+No processor makes a network call — GeoIP reads local `.mmdb` files, and the
+CVE / ATT&CK lookups read local enrich indices.
+
+#### 1b.1 Session key and flow key (#4075)
+
+Every telemetry family carries two correlation fields:
+
+| Field | What it is |
+|---|---|
+| `network.community_id` | the flow (Community ID v1, seed 0). Suricata, Zeek, huginn, portbridge and Arkime compute it from the wire; Traefik from its wire tuple; sensors get portbridge's key through the tunnel join (`honeypot.wire_community_id`) or, for sensors that log the client's real address and port, through portbridge's dial from that address and port |
+| `session.id` | the session key: `f` + 24 hex of SHA-256(`community_id`\|UTC date of `@timestamp`), the same on every family's record of one connection on one day. A community_id alone is not a session (a fixed-port scanner reused one tuple 318 times in a week). A record without a flow falls back to the sensor's own id (`honeypot.session`, `honeypot.session_id`) |
+
+The sensor's own id stays where it was (`honeypot.session`), and the session
+page expands it to the flow keys its records carry, so `/sessions/<cowrie id>`
+and `/sessions/<f…>` both show the sensor, IDS, Zeek, huginn, portbridge and
+Traefik records of the connection, with Arkime and PCAP links per flow
+(`/api/v1/sessions/{id}` `keys` and `flows`). Indicator pages
+(`/api/v1/ioc/{kind}/{value}`) count and list sessions by `session.id`, which
+is what makes a fingerprint seen only by Suricata or a session-less sensor list
+its sessions. The `fingerprint` kind also reads `fingerprint.value` of the
+non-sensor families (JA3/JA4/HASSH the IDS saw; p0f labels excluded).
+
+Gaps: a sensor line the tunnel join calls ambiguous or unmatched carries no
+flow key (it keeps its own session id); sensors not tailed by
+`backend-worker-enrichment` (endlessh, api-honeypot, dnp3, dicompot, tanner)
+have none; a connection that crosses midnight UTC has two session keys, which
+the session page joins through the shared community_id.
+
+#### 1b.2 CVE and MITRE ATT&CK enrichment (#4076, #4339)
+
+`apiary-threat-enrich` (called last by `geoip-honeypot`, and the default
+pipeline of `llm-analysis`) collects candidate ids from:
+
+- `suricata-rule`: ET rule metadata `cve` and `mitre_technique_id`;
+- `suricata-signature`: `CVE-YYYY-NNNN` in the signature text;
+- `sensor`: `honeypot.cve`, dionaea's `honeypot.data.cve` (a range such as
+  `CVE-2017-0143..CVE-2017-0148` is expanded), ip-enrichment's
+  `honeypot.canonical_attck_techniques`;
+- `pattern`: an exploit-specific request fragment (table in the pipeline
+  params; each names one vulnerability) and the Log4Shell flag;
+- `llm`: the model's `mitre_attack` list on `llm-analysis`.
+
+Each candidate is looked up in the knowledge indices through the enrich
+policies `apiary-cve-v1` (PUBLISHED records of the CVE Program's cvelistV5) and
+`apiary-attack-v1` (current, not revoked or deprecated, techniques of MITRE
+attack-stix-data). Only ids found there are written: `vulnerability.id`
+(+ `vulnerability.enumeration: CVE`), `threat.technique.id/name` (parents),
+`threat.technique.subtechnique.id/name`, `threat.tactic.id/name` (from ATT&CK's
+own technique-to-tactic mapping, never from the source) and
+`threat.framework`. `apiary.enrichment.*` records the knowledge versions used
+(`cvelist_version`, `attack_version`), the sources, and every refused id
+(`rejected_cve`, `rejected_attck`), so an invented or revoked id is auditable
+but never shown. The model's raw list stays untouched in `mitre_attack`.
+
+The knowledge indices are filled by `scripts/upstream-knowledge-sync.py`
+(below, and `docs/OPERATIONS.md`). `/api/v1/exploits` serves the Exploits
+view: every CVE with reach, KEV flag and CVSS, the ATT&CK matrices, and the
+loaded versions. An ATT&CK technique is an indicator kind (`technique`), so a
+matrix cell opens `/ioc/technique/<id>` with its events and sessions.
 
 ### 1c. Read path: how the dashboard consumes events
 

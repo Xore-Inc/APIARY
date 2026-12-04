@@ -58,7 +58,8 @@
             "ml-anomalies*",
             "ml-worker-*",
             "auth-failure-events*",
-            "auth-events-worker-state*"
+            "auth-events-worker-state*",
+            "apiary-knowledge-*"
           ],
           "privileges": [
             "read",
@@ -264,7 +265,8 @@
         "manage_index_templates",
         "manage_pipeline",
         "create_snapshot",
-        "monitor"
+        "monitor",
+        "manage_enrich"
       ],
       "indices": [
         {
@@ -462,6 +464,41 @@
           ]
         }
       ]
+    },
+    "apiary_knowledge_sync": {
+      "cluster": [
+        "monitor",
+        "manage_enrich"
+      ],
+      "indices": [
+        {
+          "names": [
+            "apiary-knowledge-*"
+          ],
+          "privileges": [
+            "read",
+            "write",
+            "create_index",
+            "view_index_metadata",
+            "maintenance"
+          ]
+        },
+        {
+          "names": [
+            "honeypot-v2-*",
+            ".ds-honeypot-v2-*",
+            "suricata-v2-*",
+            "zeek-v1-*",
+            "zeek-proxy-v1-*",
+            "huginn-v1-*",
+            "traefik-v1-*",
+            "portbridge-v2-*"
+          ],
+          "privileges": [
+            "read"
+          ]
+        }
+      ]
     }
   },
   "users": {
@@ -628,6 +665,13 @@
         "apiary_doc_count_watch"
       ],
       "consumer": "doc-count watch (es-doc-count-watch.yml via the deploy runner's root helper, #4321); counts and ILM state only, no document read",
+      "host_curlrc": true
+    },
+    "apiary-knowledge-sync": {
+      "roles": [
+        "apiary_knowledge_sync"
+      ],
+      "consumer": "scripts/upstream-knowledge-sync.py load/observed (#4076, #4339): writes the apiary-knowledge-* indices and re-executes the apiary-cve-v1 / apiary-attack-v1 enrich policies; reads vulnerability.id for the NVD list",
       "host_curlrc": true
     }
   }

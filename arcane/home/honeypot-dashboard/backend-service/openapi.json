@@ -4328,6 +4328,75 @@
         ]
       }
     },
+    "/api/v1/exploits": {
+      "get": {
+        "operationId": "get_api_v1_exploits",
+        "parameters": [
+          {
+            "description": "24h, 7d, 21d or 30d (default).",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{range, cves: [{id, events, sessions, sources, first, last, sensors: [{key, count}], origins: [{key, count}], title, description, published, kev, kev_date_added, kev_ransomware, cvss_score, cvss_severity, cvss_version, cvss_vector}] (busiest first), cves_total, cves_truncated, cve_events, technique_events, techniques_total, matrices: [{domain, tactics: [{id, name, order, techniques: [{id, name, url, events, sessions, sources, first, last, subtechniques: [{id, name, events}], llm_analyses}]}]}], knowledge: [{source, upstream, version, upstream_release, retrieved_at, loaded_at, licence, licence_url, rows}]}. Ids are only those the ingest pipeline validated against cvelistV5 and MITRE attack-stix-data."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Bad range."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch failed."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Every validated CVE and the observed MITRE ATT&CK techniques, with reach and reference data.",
+        "tags": [
+          "other"
+        ]
+      }
+    },
     "/api/v1/export/campaigns.csv": {
       "get": {
         "operationId": "get_api_v1_export_campaigns_csv",
@@ -6932,7 +7001,7 @@
         "operationId": "get_api_v1_ioc_catalog",
         "parameters": [
           {
-            "description": "Only this kind: hash, domain, url, credential, command, fingerprint, cve, signature, username or password. Default all ten.",
+            "description": "Only this kind: hash, domain, url, credential, command, fingerprint, cve, technique, signature, username or password. Default all eleven.",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -7030,7 +7099,7 @@
         "operationId": "get_api_v1_ioc__kind___value_",
         "parameters": [
           {
-            "description": "hash, domain, url, credential, command, fingerprint, cve, signature, username or password.",
+            "description": "hash, domain, url, credential, command, fingerprint, cve, technique, signature, username or password.",
             "in": "path",
             "name": "kind",
             "required": true,

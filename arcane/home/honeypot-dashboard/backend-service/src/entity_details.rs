@@ -478,6 +478,10 @@ struct IocField {
     sensors: &'static [&'static str],
     /// Leave out rows whose `canonical_fingerprint_kind` is one of these.
     except_fingerprint_kinds: &'static [&'static str],
+    /// #4075: leave out rows where the field (first) holds any of the values
+    /// (second). The second fingerprint field uses it so a honeypot document,
+    /// already counted through its canonical_fingerprint, is not counted twice.
+    except_terms: &'static [(&'static str, &'static [&'static str])],
 }
 
 enum IocShape {
@@ -500,27 +504,55 @@ const BANNER_KINDS: &[&str] = &["client banner"];
 const USER_FIELD: &str = "honeypot.canonical_user";
 const PASS_FIELD: &str = "honeypot.canonical_pass";
 
-/// The ten kinds the dashboard hub knows. Field choice is deliberate: each
+/// The eleven kinds the dashboard hub knows. Field choice is deliberate: each
 /// is the `canonical_*` promotion the explorer pivots use, or the
 /// producer-specific field when there is no promotion.
 const IOC_KINDS: &[IocKindDef] = &[
-    IocKindDef { name: "hash", shape: IocShape::Fields(&[IocField { path: "honeypot.canonical_shasum", sensors: &[], except_fingerprint_kinds: &[] }]), secret: false },
-    IocKindDef { name: "domain", shape: IocShape::Fields(&[IocField { path: "honeypot.query", sensors: &["dns-honeypot"], except_fingerprint_kinds: &[] }]), secret: false },
-    IocKindDef { name: "url", shape: IocShape::Fields(&[IocField { path: "honeypot.url", sensors: &[], except_fingerprint_kinds: &[] }]), secret: false },
+    IocKindDef { name: "hash", shape: IocShape::Fields(&[IocField { path: "honeypot.canonical_shasum", sensors: &[], except_fingerprint_kinds: &[], except_terms: &[] }]), secret: false },
+    IocKindDef { name: "domain", shape: IocShape::Fields(&[IocField { path: "honeypot.query", sensors: &["dns-honeypot"], except_fingerprint_kinds: &[], except_terms: &[] }]), secret: false },
+    IocKindDef { name: "url", shape: IocShape::Fields(&[IocField { path: "honeypot.url", sensors: &[], except_fingerprint_kinds: &[], except_terms: &[] }]), secret: false },
     IocKindDef { name: "credential", shape: IocShape::Credential, secret: true },
-    IocKindDef { name: "command", shape: IocShape::Fields(&[IocField { path: "honeypot.canonical_command", sensors: &[], except_fingerprint_kinds: &[] }]), secret: false },
-    IocKindDef { name: "fingerprint", shape: IocShape::Fields(&[IocField { path: "honeypot.canonical_fingerprint", sensors: &[], except_fingerprint_kinds: BANNER_KINDS }]), secret: false },
+    IocKindDef { name: "command", shape: IocShape::Fields(&[IocField { path: "honeypot.canonical_command", sensors: &[], except_fingerprint_kinds: &[], except_terms: &[] }]), secret: false },
+    // #4075: JA3/JA4 from Suricata TLS, HASSH and User-Agents the IDS saw
+    // are the same indicator as a sensor's canonical fingerprint; the typed
+    // `fingerprint.value` every family carries reaches them. Honeypot
+    // documents are counted through their canonical field only, and p0f's OS
+    // guess (portbridge) is a label, not an indicator.
     IocKindDef {
-        name: "cve",
+        name: "fingerprint",
         shape: IocShape::Fields(&[
-            IocField { path: "honeypot.cve", sensors: &[], except_fingerprint_kinds: &[] },
-            IocField { path: "suricata.eve.alert.metadata.cve.keyword", sensors: &[], except_fingerprint_kinds: &[] },
+            IocField { path: "honeypot.canonical_fingerprint", sensors: &[], except_fingerprint_kinds: BANNER_KINDS, except_terms: &[] },
+            IocField { path: "fingerprint.value", sensors: &[], except_fingerprint_kinds: &[], except_terms: &[("logset", &["sensors"]), ("fingerprint.kind", &["p0f OS", "client banner"])] },
         ]),
         secret: false,
     },
-    IocKindDef { name: "signature", shape: IocShape::Fields(&[IocField { path: "suricata.eve.alert.signature.keyword", sensors: &[], except_fingerprint_kinds: &[] }]), secret: false },
-    IocKindDef { name: "username", shape: IocShape::Fields(&[IocField { path: USER_FIELD, sensors: &[], except_fingerprint_kinds: &[] }]), secret: false },
-    IocKindDef { name: "password", shape: IocShape::Fields(&[IocField { path: PASS_FIELD, sensors: &[], except_fingerprint_kinds: &[] }]), secret: true },
+    IocKindDef {
+        name: "cve",
+        shape: IocShape::Fields(&[
+            // #4076: every CVE any source names (rule metadata, signature
+            // text, sensor fields, exploit patterns), validated against the
+            // CVE Program's list at ingest. It replaces honeypot.cve and the
+            // Suricata metadata field, which spelled ids two ways and held
+            // ranges and pairs ("CVE_2023_46805_CVE_2024_21887").
+            IocField { path: "vulnerability.id", sensors: &[], except_fingerprint_kinds: &[], except_terms: &[] },
+        ]),
+        secret: false,
+    },
+    // #4076: a MITRE ATT&CK technique (T1059) or sub-technique (T1059.004),
+    // as validated against MITRE's list at ingest. The Exploits view's matrix
+    // links every cell here, so a technique has its events, sessions, sources
+    // and timeline like any other indicator.
+    IocKindDef {
+        name: "technique",
+        shape: IocShape::Fields(&[
+            IocField { path: "threat.technique.id", sensors: &[], except_fingerprint_kinds: &[], except_terms: &[] },
+            IocField { path: "threat.technique.subtechnique.id", sensors: &[], except_fingerprint_kinds: &[], except_terms: &[] },
+        ]),
+        secret: false,
+    },
+    IocKindDef { name: "signature", shape: IocShape::Fields(&[IocField { path: "suricata.eve.alert.signature.keyword", sensors: &[], except_fingerprint_kinds: &[], except_terms: &[] }]), secret: false },
+    IocKindDef { name: "username", shape: IocShape::Fields(&[IocField { path: USER_FIELD, sensors: &[], except_fingerprint_kinds: &[], except_terms: &[] }]), secret: false },
+    IocKindDef { name: "password", shape: IocShape::Fields(&[IocField { path: PASS_FIELD, sensors: &[], except_fingerprint_kinds: &[], except_terms: &[] }]), secret: true },
 ];
 
 fn ioc_kind(name: &str) -> Option<&'static IocKindDef> {
@@ -564,11 +596,15 @@ fn field_presence(field: &IocField) -> Vec<Value> {
 }
 
 fn field_exceptions(field: &IocField) -> Vec<Value> {
-    if field.except_fingerprint_kinds.is_empty() {
+    let mut out = if field.except_fingerprint_kinds.is_empty() {
         vec![]
     } else {
         vec![json!({"terms": {"honeypot.canonical_fingerprint_kind": field.except_fingerprint_kinds}})]
+    };
+    for (path, values) in field.except_terms {
+        out.push(json!({"terms": {*path: values}}));
     }
+    out
 }
 
 /// Per-field statistics every IOC bucket carries.
@@ -576,7 +612,7 @@ fn ioc_stats() -> Value {
     let mut stats = json!({
         "first": {"min": {"field": "@timestamp"}},
         "last": {"max": {"field": "@timestamp"}},
-        "sessions": {"cardinality": {"field": "honeypot.session"}}
+        "sessions": {"cardinality": {"field": IOC_SESSION_FIELD}}
     });
     for (name, agg) in source_card_aggs() {
         stats[name] = agg;
@@ -804,7 +840,7 @@ fn ioc_value_clause(def: &IocKindDef, value: &str) -> Result<Value, (StatusCode,
                     } else {
                         json!({"term": {field.path: value}})
                     };
-                    if field.sensors.is_empty() && field.except_fingerprint_kinds.is_empty() {
+                    if field.sensors.is_empty() && field.except_fingerprint_kinds.is_empty() && field.except_terms.is_empty() {
                         matcher
                     } else {
                         let mut filters = vec![matcher];
@@ -842,6 +878,13 @@ fn ioc_extra_must_not(def: &IocKindDef) -> Vec<Value> {
 }
 
 const IOC_RECENT_EVENTS: u64 = 20;
+
+/// #4075: the session key every telemetry family carries (geoip-honeypot's
+/// session.id: the flow on one day, or the sensor's own id when a record has
+/// no flow). Aggregating on honeypot.session listed only sensors that name
+/// sessions, so an indicator seen by Suricata, Traefik or a sensor without
+/// session ids (the JA4 on /ioc/fingerprint/t12i280900_...) showed none.
+const IOC_SESSION_FIELD: &str = "session.id";
 const IOC_LIST_SIZE: u64 = 20;
 
 fn ioc_detail_body(def: &IocKindDef, value: &str, range: &str) -> Result<Value, (StatusCode, String)> {
@@ -857,10 +900,10 @@ fn ioc_detail_body(def: &IocKindDef, value: &str, range: &str) -> Result<Value, 
             "sensors": {"terms": {"field": "event.sensor", "size": 20}},
             "SOURCE_AGGS": null,
             "sessions": {
-                "terms": {"field": "honeypot.session", "size": IOC_LIST_SIZE, "order": {"last": "desc"}},
+                "terms": {"field": IOC_SESSION_FIELD, "size": IOC_LIST_SIZE, "order": {"last": "desc"}},
                 "aggs": {"first": {"min": {"field": "@timestamp"}}, "last": {"max": {"field": "@timestamp"}}}
             },
-            "session_count": {"cardinality": {"field": "honeypot.session"}},
+            "session_count": {"cardinality": {"field": IOC_SESSION_FIELD}},
             "payloads": {"terms": {"field": "honeypot.canonical_shasum", "size": 10}}
         }
     });
@@ -938,7 +981,7 @@ fn ioc_detail_response(def: &IocKindDef, value: &str, range: &str, result: &Valu
 
 #[utoipa::path(get, path = "/api/v1/ioc/catalog", summary = "Indicators seen, by kind, aggregated from the event indices.",
     params(
-        ("kind" = inline(Option<String>), Query, description = "Only this kind: hash, domain, url, credential, command, fingerprint, cve, signature, username or password. Default all ten."),
+        ("kind" = inline(Option<String>), Query, description = "Only this kind: hash, domain, url, credential, command, fingerprint, cve, technique, signature, username or password. Default all eleven."),
         ("q" = inline(Option<String>), Query, description = "Case-insensitive substring filter on the indicator value."),
         ("size" = inline(Option<u64>), Query, description = "Values per kind, 1-100 (default 25)."),
         ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h, 7d (default) or 30d.")
@@ -982,7 +1025,7 @@ pub(crate) fn catalog_default_body() -> Value {
 
 #[utoipa::path(get, path = "/api/v1/ioc/{kind}/{value}", summary = "One indicator: counts, sensors, top sources, sessions, payloads and recent events.",
     params(
-        ("kind" = inline(String), Path, description = "hash, domain, url, credential, command, fingerprint, cve, signature, username or password."),
+        ("kind" = inline(String), Path, description = "hash, domain, url, credential, command, fingerprint, cve, technique, signature, username or password."),
         ("value" = inline(String), Path, description = "The indicator value, URL-encoded. A credential is user:password."),
         ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h, 7d or 30d (default).")
     ),
@@ -1486,7 +1529,7 @@ fn related_scope_body(entity: &Entity, range: &str) -> Value {
         "query": entity_scope(entity, range),
         "aggs": {
             "sessions": {
-                "terms": {"field": "honeypot.session", "size": RELATED_ITEMS, "order": {"last": "desc"}},
+                "terms": {"field": IOC_SESSION_FIELD, "size": RELATED_ITEMS, "order": {"last": "desc"}},
                 "aggs": {"last": {"max": {"field": "@timestamp"}}}
             },
             "payloads": terms_agg("honeypot.canonical_shasum", RELATED_ITEMS),
@@ -1506,8 +1549,7 @@ fn related_scope_body(entity: &Entity, range: &str) -> Value {
             "commands": terms_agg("honeypot.canonical_command", RELATED_ITEMS),
             "urls": terms_agg("honeypot.url", RELATED_ITEMS),
             "signatures": terms_agg("suricata.eve.alert.signature.keyword", RELATED_ITEMS),
-            "cves": {"terms": {"field": "honeypot.cve", "size": RELATED_ITEMS}},
-            "suricata_cves": terms_agg("suricata.eve.alert.metadata.cve.keyword", RELATED_ITEMS)
+            "cves": terms_agg("vulnerability.id", RELATED_ITEMS)
         }
     });
     let aggs = body["aggs"].as_object_mut().expect("aggs object");
@@ -1765,10 +1807,7 @@ fn scope_groups(entity: &Entity, scope: &Value) -> Vec<Value> {
         })
         .collect();
     let indicator = |agg: &str, reason: &str| count_items(bucket_list(scope, &[agg]), None, reason);
-    let mut cves = indicator("cves", &format!("CVE referenced inside {id}"));
-    for item in indicator("suricata_cves", &format!("CVE referenced inside {id}")) {
-        cves.push(json!({"id": normalize_cve(item["id"].as_str().unwrap_or("")), "label": item["label"], "note": item["note"], "count": item["count"], "reason": item["reason"]}));
-    }
+    let cves = indicator("cves", &format!("CVE referenced inside {id}"));
     vec![
         related_group("source", "Source IPs", count_items(merged_sources(&scope["aggregations"], "sources", RELATED_ITEMS as usize).into_iter().map(|(ip, count)| (ip, count, Value::Null)).collect(), own_source.as_deref(), &format!("source active inside {id}"))),
         related_group("session", "Sessions", sessions),
@@ -2124,8 +2163,11 @@ mod tests {
         assert_eq!(aggs["fingerprint__0"]["aggs"]["v"]["terms"]["field"], "honeypot.canonical_fingerprint");
         // Suricata strings are text; only the .keyword sub-field aggregates.
         assert_eq!(aggs["signature__0"]["aggs"]["v"]["terms"]["field"], "suricata.eve.alert.signature.keyword");
-        assert_eq!(aggs["cve__0"]["aggs"]["v"]["terms"]["field"], "honeypot.cve");
-        assert_eq!(aggs["cve__1"]["aggs"]["v"]["terms"]["field"], "suricata.eve.alert.metadata.cve.keyword");
+        assert_eq!(aggs["cve__0"]["aggs"]["v"]["terms"]["field"], "vulnerability.id");
+        assert!(aggs.get("cve__1").is_none(), "one validated field, nothing to double count");
+        assert_eq!(aggs["fingerprint__1"]["aggs"]["v"]["terms"]["field"], "fingerprint.value");
+        let other_families = rendered(&aggs["fingerprint__1"]["filter"]);
+        assert!(other_families.contains("\"logset\"") && other_families.contains("p0f OS"), "{other_families}");
         assert_eq!(aggs["credential__0"]["aggs"]["v"]["multi_terms"]["terms"][0]["field"], "honeypot.canonical_user");
         assert_eq!(aggs["credential__0"]["aggs"]["v"]["multi_terms"]["terms"][1]["field"], "honeypot.canonical_pass");
         // domains are DNS-decoy queries, not any `query` field (http-honeypot's is a URL query string).
@@ -2163,7 +2205,7 @@ mod tests {
         assert_eq!(cve_variants("CVE-2025-29927"), vec!["CVE-2025-29927", "CVE_2025_29927"]);
         let clause = rendered(&ioc_value_clause(ioc_kind("cve").unwrap(), "cve_2025_29927").unwrap());
         assert!(clause.contains("CVE_2025_29927") && clause.contains("CVE-2025-29927"), "{clause}");
-        assert!(clause.contains("honeypot.cve") && clause.contains("suricata.eve.alert.metadata.cve.keyword"), "{clause}");
+        assert!(clause.contains("vulnerability.id"), "{clause}");
     }
 
     #[test]
@@ -2185,21 +2227,21 @@ mod tests {
     #[test]
     fn unknown_kinds_are_not_defined() {
         assert!(ioc_kind("nonsense").is_none());
-        assert_eq!(IOC_KINDS.len(), 10);
-        for name in ["hash", "domain", "url", "credential", "command", "fingerprint", "cve", "signature", "username", "password"] {
+        assert_eq!(IOC_KINDS.len(), 11);
+        for name in ["hash", "domain", "url", "credential", "command", "fingerprint", "cve", "technique", "signature", "username", "password"] {
             assert!(ioc_kind(name).is_some(), "{name}");
         }
     }
 
     fn catalog_result() -> Value {
         json!({"aggregations": {
-            "cve__0": {"doc_count": 2, "v": {"sum_other_doc_count": 0, "buckets": [
-                {"key": "CVE-2026-24061", "doc_count": 4, "sources": {"value": 1}, "sessions": {"value": 3},
+            "fingerprint__0": {"doc_count": 2, "v": {"sum_other_doc_count": 0, "buckets": [
+                {"key": "t12i280900_0df5e5c63df4_f30da352415d", "doc_count": 4, "sources": {"value": 1}, "sessions": {"value": 3},
                  "first": {"value_as_string": "2026-10-02T00:00:00.000Z"}, "last": {"value_as_string": "2026-10-03T00:00:00.000Z"}}]}},
-            "cve__1": {"doc_count": 9, "v": {"sum_other_doc_count": 5, "buckets": [
-                {"key": "CVE_2026_24061", "doc_count": 6, "sources": {"value": 4}, "sessions": {"value": 0},
+            "fingerprint__1": {"doc_count": 9, "v": {"sum_other_doc_count": 5, "buckets": [
+                {"key": "t12i280900_0df5e5c63df4_f30da352415d", "doc_count": 6, "sources": {"value": 4}, "sessions": {"value": 0},
                  "first": {"value_as_string": "2026-10-01T00:00:00.000Z"}, "last": {"value_as_string": "2026-10-02T12:00:00.000Z"}},
-                {"key": "CVE_1999_0517", "doc_count": 3, "sources": {"value": 2}, "sessions": {"value": 0}}]}},
+                {"key": "t13d1516h2_8daaf6152771_02713d6af862", "doc_count": 3, "sources": {"value": 2}, "sessions": {"value": 0}}]}},
             "credential__0": {"doc_count": 3, "v": {"sum_other_doc_count": 0, "buckets": [
                 {"key": ["root", "toor"], "doc_count": 3, "sources": {"value": 1, "sources_fb": {}}, "sessions": {"value": 1}},
                 {"key": ["", "hunter2"], "doc_count": 2, "sources": {"value": 1}, "sessions": {"value": 1}},
@@ -2209,18 +2251,18 @@ mod tests {
     }
 
     #[test]
-    fn catalog_rows_merge_the_two_cve_fields_by_normalised_value() {
-        let (rows, truncated) = catalog_rows(&catalog_result(), ioc_kind("cve").unwrap(), 10);
+    fn catalog_rows_merge_the_two_fingerprint_fields_by_value() {
+        let (rows, truncated) = catalog_rows(&catalog_result(), ioc_kind("fingerprint").unwrap(), 10);
         assert!(truncated, "ES reported buckets beyond the requested size");
         assert_eq!(rows.len(), 2);
         let merged = &rows[0];
-        assert_eq!(merged.value, "CVE-2026-24061");
+        assert_eq!(merged.value, "t12i280900_0df5e5c63df4_f30da352415d");
         assert_eq!(merged.events, 10, "events add across the two fields");
         assert_eq!(merged.sources, 4, "sources take the larger count");
         assert_eq!(merged.sessions, 3);
         assert_eq!(merged.first_seen.as_deref(), Some("2026-10-01T00:00:00.000Z"));
         assert_eq!(merged.last_seen.as_deref(), Some("2026-10-03T00:00:00.000Z"));
-        assert_eq!(rows[1].value, "CVE-1999-0517");
+        assert_eq!(rows[1].value, "t13d1516h2_8daaf6152771_02713d6af862");
     }
 
     #[test]
@@ -2232,7 +2274,7 @@ mod tests {
 
     #[test]
     fn catalog_rows_are_cut_to_size_and_flagged() {
-        let (rows, truncated) = catalog_rows(&catalog_result(), ioc_kind("cve").unwrap(), 1);
+        let (rows, truncated) = catalog_rows(&catalog_result(), ioc_kind("fingerprint").unwrap(), 1);
         assert_eq!(rows.len(), 1);
         assert!(truncated);
     }
@@ -2243,12 +2285,12 @@ mod tests {
         let body = catalog_response(&catalog_result(), &defs, "now-7d", 10);
         assert_eq!(body["range"], "7d");
         let kinds = body["kinds"].as_object().unwrap();
-        assert_eq!(kinds.len(), 10);
+        assert_eq!(kinds.len(), 11);
         assert_eq!(kinds["hash"], json!([]), "a kind with nothing seen is an empty list, not missing");
-        assert_eq!(body["truncated"], json!(["cve"]));
-        let first = &kinds["cve"][0];
-        assert_eq!(first["id"], "cve:CVE-2026-24061");
-        assert_eq!(first["kind"], "cve");
+        assert_eq!(body["truncated"], json!(["fingerprint"]));
+        let first = &kinds["fingerprint"][0];
+        assert_eq!(first["id"], "fingerprint:t12i280900_0df5e5c63df4_f30da352415d");
+        assert_eq!(first["kind"], "fingerprint");
         for key in ["value", "events", "sources", "sessions", "first_seen", "last_seen"] {
             assert!(first.get(key).is_some(), "{key}");
         }
@@ -2568,11 +2610,11 @@ mod tests {
         let aggs = &body["aggs"];
         assert_eq!(aggs["payloads"]["terms"]["field"], "honeypot.canonical_shasum");
         assert_eq!(aggs["asns"]["terms"]["field"], "source.as.asn");
-        assert_eq!(aggs["sessions"]["terms"]["field"], "honeypot.session");
+        assert_eq!(aggs["sessions"]["terms"]["field"], "session.id");
         assert_eq!(aggs["credentials"]["aggs"]["v"]["multi_terms"]["terms"][0]["field"], "honeypot.canonical_user");
         assert!(rendered(&aggs["credentials"]["filter"]).contains("http-honeypot"), "scrubbed sensors never contribute credentials");
         assert_eq!(aggs["signatures"]["terms"]["field"], "suricata.eve.alert.signature.keyword");
-        assert_eq!(aggs["suricata_cves"]["terms"]["field"], "suricata.eve.alert.metadata.cve.keyword");
+        assert_eq!(aggs["cves"]["terms"]["field"], "vulnerability.id");
         assert_eq!(aggs["sources"]["terms"]["field"], "source.ip");
         assert_eq!(aggs["addresses"]["terms"]["size"], 200);
         assert!(aggs.get("sources_fb").is_some(), "rows without source.ip are counted through the fallback fields");
@@ -2597,8 +2639,7 @@ mod tests {
             "commands": {"buckets": [{"key": "uname -a", "doc_count": 2}]},
             "urls": {"buckets": []},
             "signatures": {"buckets": [{"key": "ET X", "doc_count": 1}]},
-            "cves": {"buckets": [{"key": "CVE-2026-24061", "doc_count": 1}]},
-            "suricata_cves": {"buckets": [{"key": "CVE_2025_29927", "doc_count": 2}]}
+            "cves": {"buckets": [{"key": "CVE-2026-24061", "doc_count": 1}, {"key": "CVE-2025-29927", "doc_count": 2}]}
         }})
     }
 

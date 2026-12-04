@@ -40,9 +40,32 @@ pub struct Technique {
     pub url: String,
 }
 
+/// #4075: one network flow of the session, as every telemetry family saw it.
+/// `community_id` is the key Arkime, EveBox and Kibana search on, so the page
+/// links each flow to its packets (PCAP) and IDS alerts.
+#[derive(Serialize)]
+pub struct Flow {
+    pub community_id: String,
+    pub first: String,
+    pub last: String,
+    pub events: u64,
+    /// Documents per producer (`event.sensor`: cowrie, suricata, zeek, ...).
+    pub sensors: Vec<Kv>,
+}
+
 #[derive(Serialize)]
 pub struct SessionDetail {
     pub id: String,
+    /// #4075: every session key the page covers: the requested id plus the
+    /// flow keys (`session.id`) its events carry. A sensor's own id (cowrie's
+    /// `honeypot.session`) expands to the flow keys of its connections, so the
+    /// IDS, Zeek, huginn, portbridge and Traefik records of the same
+    /// connections are part of the session.
+    pub keys: Vec<String>,
+    /// #4075: the session's flows (network.community_id), newest first.
+    pub flows: Vec<Flow>,
+    /// #4076: validated CVE ids (`vulnerability.id`) in the session.
+    pub cves: Vec<Kv>,
     pub ip: String,
     pub country: String,
     pub first: String,
@@ -158,6 +181,8 @@ struct SessionTally {
     credentials: HashMap<String, u64>,
     payloads: HashMap<String, u64>,
     techniques: HashMap<String, u64>,
+    technique_names: HashMap<String, String>,
+    cves: HashMap<String, u64>,
     redis_cmds: Vec<String>,
     adb_cmds: Vec<String>,
     aggregated: u64,
@@ -218,9 +243,37 @@ impl SessionTally {
         if !shasum.is_empty() {
             *self.payloads.entry(shasum).or_insert(0) += 1;
         }
-        for technique in hp["canonical_attck_techniques"].as_array().into_iter().flatten() {
-            if let Some(id) = technique.as_str() {
-                *self.techniques.entry(id.to_string()).or_insert(0) += 1;
+        // #4076: the validated ATT&CK ids (threat.technique.*, checked against
+        // MITRE's list at ingest) with their official names; the sensor's raw
+        // classifier list only for a record indexed before that enrichment.
+        let threat = &source["threat"]["technique"];
+        let validated: Vec<(String, String)> = [&threat["id"], &threat["subtechnique"]["id"]]
+            .iter()
+            .zip([&threat["name"], &threat["subtechnique"]["name"]])
+            .flat_map(|(ids, names)| {
+                let names: Vec<String> = names.as_array().map(|n| n.iter().map(text).collect()).unwrap_or_default();
+                ids.as_array().into_iter().flatten().enumerate().filter_map(move |(i, id)| {
+                    id.as_str().map(|id| (id.to_string(), names.get(i).cloned().unwrap_or_default()))
+                })
+            })
+            .collect();
+        if validated.is_empty() {
+            for technique in hp["canonical_attck_techniques"].as_array().into_iter().flatten() {
+                if let Some(id) = technique.as_str() {
+                    *self.techniques.entry(id.to_string()).or_insert(0) += 1;
+                }
+            }
+        } else {
+            for (id, name) in validated {
+                if !name.is_empty() {
+                    self.technique_names.insert(id.clone(), name);
+                }
+                *self.techniques.entry(id).or_insert(0) += 1;
+            }
+        }
+        for cve in source["vulnerability"]["id"].as_array().into_iter().flatten() {
+            if let Some(id) = cve.as_str() {
+                *self.cves.entry(id.to_string()).or_insert(0) += 1;
             }
         }
     }
@@ -228,6 +281,89 @@ impl SessionTally {
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or("").to_string()
+}
+
+/// How many flow keys one session id may expand to. A sensor session is one
+/// connection (one key) or, for a UDP or multi-connection sensor session, a
+/// handful; the cap only bounds a pathological id.
+const SESSION_KEY_CAP: u64 = 50;
+
+/// #4075: the requested id plus the flow keys (`session.id`) of every record
+/// that carries it in any session field, the id first.
+async fn session_keys(state: &AppState, id: &str) -> Result<Vec<String>, (StatusCode, String)> {
+    let result = state
+        .es
+        .search_index(crate::es::EVENT_INDICES, session_keys_body(id))
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    Ok(keys_from(id, &result))
+}
+
+fn session_keys_body(id: &str) -> Value {
+    json!({
+        "size": 0,
+        "track_total_hits": false,
+        "query": crate::events::any_of(crate::events::SESSION_FIELDS, id),
+        "aggs": {"keys": {"terms": {"field": "session.id", "size": SESSION_KEY_CAP}}}
+    })
+}
+
+fn keys_from(id: &str, result: &Value) -> Vec<String> {
+    let mut keys = vec![id.to_string()];
+    for bucket in result["aggregations"]["keys"]["buckets"].as_array().into_iter().flatten() {
+        if let Some(key) = bucket["key"].as_str() {
+            if !keys.iter().any(|k| k == key) {
+                keys.push(key.to_string());
+            }
+        }
+    }
+    keys
+}
+
+fn session_flows_body(scope: Value) -> Value {
+    json!({
+        "size": 0,
+        "track_total_hits": false,
+        "query": scope,
+        "aggs": {"flows": {
+            "terms": {"field": "network.community_id", "size": 100, "order": {"last": "desc"}},
+            "aggs": {
+                "first": {"min": {"field": "@timestamp"}},
+                "last": {"max": {"field": "@timestamp"}},
+                "sensors": {"terms": {"field": "event.sensor", "size": 20}}
+            }
+        }}
+    })
+}
+
+/// #4075: the session's flows with which producers recorded each one.
+async fn session_flows(state: &AppState, scope: Value) -> Result<Vec<Flow>, (StatusCode, String)> {
+    let result = state
+        .es
+        .search_index(crate::es::EVENT_INDICES, session_flows_body(scope))
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    Ok(flows_from(&result))
+}
+
+fn flows_from(result: &Value) -> Vec<Flow> {
+    result["aggregations"]["flows"]["buckets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|bucket| Flow {
+            community_id: text(&bucket["key"]),
+            first: text(&bucket["first"]["value_as_string"]),
+            last: text(&bucket["last"]["value_as_string"]),
+            events: bucket["doc_count"].as_u64().unwrap_or(0),
+            sensors: bucket["sensors"]["buckets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|b| Kv { key: text(&b["key"]), count: b["doc_count"].as_u64().unwrap_or(0) })
+                .collect(),
+        })
+        .collect()
 }
 
 #[utoipa::path(
@@ -254,11 +390,15 @@ pub async fn detail(
         return Err((StatusCode::BAD_REQUEST, "invalid session id".into()));
     }
     // The pane that hands out session ids matches the same vocabulary
-    // every other reader uses (#2119).
+    // every other reader uses (#2119). #4075: the id is expanded to the flow
+    // keys its records carry, so the session holds every family's records of
+    // its connections, not only the sensor's own.
+    let keys = session_keys(&state, &id).await?;
+    let scope = crate::events::any_of_terms(crate::events::SESSION_FIELDS, &keys);
     let body = json!({
         "track_total_hits": true,
         "sort": [{"@timestamp": {"order": "asc"}}],
-        "query": crate::events::any_of(crate::events::SESSION_FIELDS, &id)
+        "query": scope.clone()
     });
 
     // #4021: walk the whole session (up to the cap) so the aggregates are not
@@ -316,14 +456,29 @@ pub async fn detail(
         });
     }
 
-    let mut technique_rows: Vec<Technique> = tally.techniques.into_iter().map(|(id, count)| technique_row(id, count)).collect();
+    let names = std::mem::take(&mut tally.technique_names);
+    let mut technique_rows: Vec<Technique> = tally
+        .techniques
+        .into_iter()
+        .map(|(id, count)| {
+            let mut row = technique_row(id, count);
+            if let Some(name) = names.get(&row.id) {
+                row.name = name.clone();
+            }
+            row
+        })
+        .collect();
     technique_rows.sort_by(|a, b| b.count.cmp(&a.count).then(a.id.cmp(&b.id)));
+    let flows = session_flows(&state, scope).await?;
 
     let first = rows.first().map(|row| row.time.clone()).unwrap_or_default();
     let (last_time, ip, country) = last;
 
     Ok(Json(SessionDetail {
         id,
+        keys,
+        flows,
+        cves: top_n(tally.cves, 50),
         ip,
         country,
         first,
@@ -339,6 +494,52 @@ pub async fn detail(
         sequences,
         events: rows,
     }))
+}
+
+#[cfg(test)]
+mod correlation_tests {
+    use super::*;
+
+    #[test]
+    fn a_sensor_session_id_expands_to_its_flow_keys_once_each() {
+        let result = json!({"aggregations": {"keys": {"buckets": [{"key": "fabc"}, {"key": "93061b463b77"}, {"key": "fdef"}]}}});
+        assert_eq!(keys_from("93061b463b77", &result), vec!["93061b463b77", "fabc", "fdef"]);
+        assert_eq!(keys_from("fabc", &json!({})), vec!["fabc"]);
+    }
+
+    #[test]
+    fn the_key_lookup_reads_every_session_field() {
+        let body = session_keys_body("93061b463b77").to_string();
+        for field in crate::events::SESSION_FIELDS {
+            assert!(body.contains(field), "{field}: {body}");
+        }
+        assert!(body.contains("\"field\":\"session.id\""));
+    }
+
+    #[test]
+    fn flows_carry_their_producers() {
+        let result = json!({"aggregations": {"flows": {"buckets": [{"key": "1:abc=", "doc_count": 5,
+            "first": {"value_as_string": "2026-12-04T09:00:00.000Z"}, "last": {"value_as_string": "2026-12-04T09:00:09.000Z"},
+            "sensors": {"buckets": [{"key": "cowrie", "doc_count": 3}, {"key": "suricata", "doc_count": 2}]}}]}}});
+        let flows = flows_from(&result);
+        assert_eq!(flows.len(), 1);
+        assert_eq!(flows[0].community_id, "1:abc=");
+        assert_eq!(flows[0].sensors.iter().map(|k| k.key.as_str()).collect::<Vec<_>>(), vec!["cowrie", "suricata"]);
+    }
+
+    #[test]
+    fn validated_techniques_win_over_the_raw_classifier_list() {
+        let mut tally = SessionTally::default();
+        tally.add(&json!({"_source": {"event": {"sensor": "cowrie"}, "honeypot": {"canonical_attck_techniques": ["T1059.004", "T9999"]},
+            "threat": {"technique": {"id": ["T1059"], "name": ["Command and Scripting Interpreter"],
+                "subtechnique": {"id": ["T1059.004"], "name": ["Command and Scripting Interpreter: Unix Shell"]}}},
+            "vulnerability": {"id": ["CVE-2021-44228"]}}}));
+        let mut ids: Vec<&String> = tally.techniques.keys().collect();
+        ids.sort();
+        assert_eq!(ids, vec!["T1059", "T1059.004"], "the invented T9999 never reaches the page");
+        assert_eq!(tally.technique_names["T1059.004"], "Command and Scripting Interpreter: Unix Shell");
+        assert_eq!(tally.cves["CVE-2021-44228"], 1);
+    }
 }
 
 #[cfg(test)]
