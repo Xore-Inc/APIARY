@@ -295,7 +295,11 @@ fn default_set() -> Vec<Choice> {
     vec![choice("default", "Image default", true, "")]
 }
 
-const NO_BROWSER_LINUX: &str = "The Linux guest image has no browser installed, so it cannot open a URL.";
+/// #4182: the Linux sandbox's guest: Ubuntu LTS with the XFCE desktop, the
+/// persona signed in, LibreOffice, Firefox and Google Chrome (the image's
+/// inventory lists what exactly; the host falls back to the console image only
+/// when the desktop image is not installed, and then has no browser).
+const LINUX_IMAGE_LABEL: &str = "Ubuntu LTS desktop (XFCE, LibreOffice, Firefox, Chrome)";
 const NO_BROWSER_CAPE: &str = "CAPE's URL tasks are not wired to the run dialog; URL runs use the Windows sandbox or the Browser-only check.";
 const URL_ONLY: &str = "The Browser-only check opens a link only; use Deep analysis for this option.";
 
@@ -315,8 +319,8 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("change_extension", true, ""),
                 cap("hide_source", true, ""),
                 cap("command_line", true, ""),
-                cap("browser", false, NO_BROWSER_LINUX),
-                cap("url_target", false, NO_BROWSER_LINUX),
+                cap("browser", true, ""),
+                cap("url_target", true, ""),
                 cap("tools_upload", true, ""),
                 cap("auto_confirm_uac", false, "Linux guests have no UAC prompt."),
                 cap("elevate", true, ""),
@@ -335,20 +339,24 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 choice("root", "Root drive (/)", true, ""),
             ],
             interactivity: vec![
-                choice("default", "No automated interaction", true, ""),
-                // #4227: guest-interact.py: a login on a virtual console and a virtual
-                // keyboard typing into it (listing folders, writing a note in nano, checking
-                // processes), so a sample that looks for a present user finds one.
-                choice("automated", "Automated interaction (simulated user at the console)", true, ""),
+                // #4182: on the desktop image a document or URL run gets the simulated
+                // user by default (someone has to enable the macros, open the download);
+                // a program runs without one.
+                choice("default", "Default (simulated desktop user for documents and URLs, none for programs)", true, ""),
+                // #4227/#4182: guest-interact.py: on the desktop a virtual mouse and keyboard
+                // in the persona's session (dialogs, LibreOffice macros, downloads, mouse
+                // and scroll); on the console image a login typing on a virtual terminal.
+                choice("automated", "Automated interaction (simulated user: dialogs, macros, downloads, mouse, keyboard)", true, ""),
+                choice("off", "No interaction", true, ""),
                 choice("live", LIVE_CONTROL_LABEL, true, ""),
             ],
             locales: vec![choice("default", "Base image locale", true, "")],
             command_line_pe_only: false,
             network_modes: network_choices(true, ""),
             tor_countries: tor_country_choices(),
-            guest_images: single_image(),
-            targets: vec!["file"],
-            browsers: browser_choices(false, NO_BROWSER_LINUX),
+            guest_images: vec![choice("default", LINUX_IMAGE_LABEL, true, "")],
+            targets: vec!["file", "url"],
+            browsers: browser_choices(true, ""),
             software_sets: default_set(),
             inventory: Default::default(),
         }),
@@ -1571,14 +1579,28 @@ mod tests {
     #[test]
     fn the_linux_guest_offers_automated_interaction_once_the_module_exists() {
         // #4227: guest-interact.py is in the guest runner, proven in a run.
+        // #4182: on the desktop "off" turns the default simulated user of
+        // document and URL runs off.
         let spec = route_spec(LINUX_ROUTE).unwrap();
         let ids: Vec<&str> = spec.interactivity.iter().map(|c| c.id).collect();
-        assert_eq!(ids, ["default", "automated", "live"]);
+        assert_eq!(ids, ["default", "automated", "off", "live"]);
         assert!(spec.interactivity.iter().all(|c| c.supported));
         let out = normalize(LINUX_ROUTE, false, RunOptions { interactivity: "automated".into(), ..Default::default() }).unwrap();
         assert_eq!(out.interactivity, "automated");
-        // "off" is CAPE's nohuman; the Linux guest has no such choice
-        assert!(normalize(LINUX_ROUTE, false, RunOptions { interactivity: "off".into(), ..Default::default() }).is_err());
+        assert_eq!(normalize(LINUX_ROUTE, false, RunOptions { interactivity: "off".into(), ..Default::default() }).unwrap().interactivity, "off");
+    }
+
+    #[test]
+    fn the_linux_desktop_opens_urls_in_its_browsers() {
+        // #4182: URL runs on the Linux desktop guest; the browser defaults to
+        // the image's first (inventory), the file-only options are refused.
+        let spec = route_spec(LINUX_ROUTE).unwrap();
+        assert_eq!(spec.targets, ["file", "url"]);
+        assert!(capability(&spec, "url_target").unwrap().supported && capability(&spec, "browser").unwrap().supported);
+        let out = normalize_target(LINUX_ROUTE, false, true, RunOptions::default()).unwrap();
+        assert_eq!((out.browser.as_str(), out.network_mode.as_str()), ("default", "isolated"));
+        assert!(normalize_target(LINUX_ROUTE, false, true, RunOptions { command_line: "--x".into(), ..Default::default() }).is_err());
+        assert!(normalize_target(LINUX_ROUTE, false, false, RunOptions { browser: "firefox".into(), ..Default::default() }).is_err());
     }
 
     #[test]
@@ -1639,9 +1661,7 @@ mod tests {
             let err = normalize_target(WINDOWS_ROUTE, false, true, raw).unwrap_err();
             assert!(err.contains(needle), "{err} should mention {needle}");
         }
-        for route in [LINUX_ROUTE, CAPE_ROUTE] {
-            assert!(normalize_target(route, false, true, RunOptions::default()).unwrap_err().contains("url_target"), "{route}");
-        }
+        assert!(normalize_target(CAPE_ROUTE, false, true, RunOptions::default()).unwrap_err().contains("url_target"));
     }
 
     #[test]

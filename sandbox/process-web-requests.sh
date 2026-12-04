@@ -45,6 +45,36 @@ while true; do
       # #4223: the tools collection rides along the same way.
       jq -c '.options + {run_id: (.run_id // ""), recording_expires_at: (.recording_expires_at // ""), tools: (.tools // [])}' "$request" >"$options_file"
     fi
+    # #4221/#4182: a URL run (the desktop's browser opens it). Its "sample" is
+    # the normalized URL itself (the backend's key is its SHA-256), queued here
+    # directly: there is no capture to resolve.
+    if [[ -n $options_file ]] && [[ $(jq -r '.target.kind // "file"' "$request") == url ]]; then
+      url=$(jq -r '.target.url // ""' "$request")
+      if [[ ! $url =~ ^https?://[^[:space:][:cntrl:]]{1,2040}$ || $(printf '%s' "$url" | sha256sum | awk '{print $1}') != "$hash" ]]; then
+        mv -f "$request" "$rejected/$name"
+        printf 'URL does not match its key at %s\n' "$(date -u +%FT%TZ)" >"$rejected/$name.error"
+        rm -f "$options_file"
+        continue
+      fi
+      inbox=/var/lib/honeypot-sandbox/inbox
+      install -d -m 0700 "$inbox/queued" "$inbox/samples"
+      if [[ -e $inbox/queued/$hash.json || -e $inbox/running/$hash.json ]]; then
+        mv -f "$request" "$rejected/$name"
+        printf 'a run of this URL is already queued at %s\n' "$(date -u +%FT%TZ)" >"$rejected/$name.error"
+        rm -f "$options_file"
+        continue
+      fi
+      printf '%s' "$url" >"$inbox/samples/$hash.new"
+      chmod 0400 "$inbox/samples/$hash.new"
+      mv -f "$inbox/samples/$hash.new" "$inbox/samples/$hash"
+      jq -n --arg sha256 "$hash" --arg requested_at "$(date -u +%FT%TZ)" --slurpfile o "$options_file" --slurpfile r "$request" \
+        '{version:1, sha256:$sha256, requested_at:$requested_at, source:"url", capture_name:"",
+          run_options: ($o[0] + {target: $r[0].target})}' >"$inbox/queued/$hash.json.new"
+      mv -f "$inbox/queued/$hash.json.new" "$inbox/queued/$hash.json"
+      rm -f "$request" "$options_file"
+      logger -t honeypot-sandbox "web request $hash: queued URL run"
+      continue
+    fi
     if output=$(/usr/local/sbin/honeypot-sandbox-submit "$hash" ${options_file:+"$options_file"} 2>&1); then
       rm -f "$request"
       [[ -z $options_file ]] || rm -f "$options_file"

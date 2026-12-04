@@ -42,6 +42,11 @@ pairs=(
   "$here/guest-interact.py:$libexec/guest-interact.py"
   "$here/export-result.py:$libexec/export-result.py"
   "$here/windows/orchestrate/guest-orchestrator.ps1:$libexec/windows/orchestrate/guest-orchestrator.ps1"
+  # #4182: the Linux desktop guest (documents, URL runs, the persona's hardware).
+  "$here/guest-payload-classifier.py:$libexec/guest-payload-classifier.py"
+  "$here/seal-linux-base.sh:$libexec/seal-linux-base.sh"
+  "$here/linux-desktop/render-linux-domain.py:$libexec/linux-desktop/render-linux-domain.py"
+  "$here/linux-desktop/linux-runner.service:$libexec/linux-desktop/linux-runner.service"
 )
 units=(honeypot-sandbox-purge.service windows/honeypot-windows-golden-image-status.service)
 

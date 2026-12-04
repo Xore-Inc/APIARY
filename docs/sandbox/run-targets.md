@@ -40,12 +40,13 @@ the host readiness probe (`scripts/analyzer-readiness-probe.py`).
   (`browser-check`) is a light run on the same host: a disposable Windows guest,
   the guarded network by default, 60 s default and 180 s maximum
   (`RUN_DURATION_BROWSER_*`, hard maximum 300), no start location, elevation,
-  command line or registry baseline diff. The Linux sandbox and CAPE refuse URLs
-  with the reason: the Linux image has no browser, and CAPE's URL tasks are not
-  wired.
+  command line or registry baseline diff. The Linux sandbox opens URLs too, in
+  Firefox or Google Chrome on its Ubuntu desktop guest (#4182,
+  [linux-desktop.md](linux-desktop.md)); CAPE refuses them with the reason: its
+  URL tasks are not wired.
 - The browser select lists only browsers the chosen image's inventory names
-  (#4224). Today: win11 has Edge, Chrome and Firefox, and server2025 has Edge and
-  Firefox.
+  (#4224). Today: win11 has Edge, Chrome and Firefox, server2025 has Edge and
+  Firefox, and the Linux desktop has Firefox and Chrome.
 - Every network mode, gate and the kill switch apply unchanged. A URL run is a
   Windows sandbox run.
 

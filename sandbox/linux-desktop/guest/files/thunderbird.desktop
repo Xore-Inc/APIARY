@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Thunderbird Mail
+GenericName=Mail Client
+Comment=Send and receive mail with Thunderbird
+Exec=/opt/thunderbird/thunderbird %u
+Icon=/opt/thunderbird/chrome/icons/default/default128.png
+Terminal=false
+Type=Application
+Categories=Network;Email;
+MimeType=message/rfc822;x-scheme-handler/mailto;
+StartupWMClass=thunderbird

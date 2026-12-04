@@ -1,0 +1,17 @@
+[connection]
+id=Wired connection 1
+uuid=8c1e3f6a-2b7d-4e59-9a41-5d0c7f2e6b13
+type=ethernet
+autoconnect-priority=-999
+
+[ethernet]
+
+[ipv4]
+method=manual
+address1=198.18.0.2/24,198.18.0.1
+dns=198.18.0.1;
+
+[ipv6]
+method=disabled
+
+[proxy]
