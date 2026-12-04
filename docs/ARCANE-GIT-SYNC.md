@@ -25,7 +25,7 @@ is the single source of truth for which 39 stacks exist, what branch/path
 each syncs from, and any per-stack sync limits — `scripts/install-homeserver.sh`,
 CI, and this doc all read from it rather than maintaining separate lists.
 
-- The 32 `honeypot-*` stacks live under `arcane/home/<name>/`: their build
+- The 33 `honeypot-*` stacks live under `arcane/home/<name>/`: their build
   context and git-tracked config were moved there from repository root
   (see each compose file's own `#1502` comment for what moved and why).
   `unsloth` is the 33rd directory there — #3092 added it in-tree rather
@@ -63,7 +63,7 @@ been provisioned once.
 `scripts/install-homeserver.sh`'s `step_arcane_import_stacks` reads the
 manifest and creates one `POST /agents/0/gitops/syncs` per matching
 entry (environment `0` is Arcane's single "Local Docker" environment on a
-one-host deployment). Its selection filter matches all 32 `honeypot-*`
+one-host deployment). Its selection filter matches all 33 `honeypot-*`
 entries — and, since #1505, three of the seven non-`honeypot-*` entries
 too: `auth-events-worker`, `llm-worker` and `ml-worker` are imported by
 that step as well (each confirmed to have no host-local state beyond
