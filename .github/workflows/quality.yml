@@ -1809,7 +1809,7 @@ jobs:
             home: true
             run: analysis/tests/test_conpot_persona_pipeline.sh
 
-          - name: session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)
+          - name: "session key and CVE/ATT&CK enrichment in geoip-honeypot (#4075, #4076)"
             home: true
             run: analysis/tests/test_correlation_pipeline.sh
 

@@ -84,6 +84,12 @@ ALLOWED_FILES: dict[str, str] = {
         "credential-state unit-test constant; asserts redacted-vs-plain classification, not a live secret",
     "arcane/home/honeypot-dashboard/backend-service/src/stores.rs":
         "honeypot canary literal asserted on by the Rust credential-redaction tests",
+    # JA4 TLS client fingerprints (public, derived from a ClientHello; the
+    # issue #4075 example t12i280900_0df5e5c63df4_f30da352415d) used as IOC
+    # catalog fixtures. gitleaks' generic-api-key reads the underscore-joined
+    # hex runs as a key.
+    "arcane/home/honeypot-dashboard/backend-service/src/entity_details.rs":
+        "JA4 fingerprint values in the IOC catalog test fixture (#4075), not secrets",
     # A truncated attacker-command log line, quoted as a fixture for the
     # criticality rules. Not a key: gitleaks reads `token=` plus the
     # high-entropy JWT-shaped run that follows it.
