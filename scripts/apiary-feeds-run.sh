@@ -136,7 +136,9 @@ case "$mode" in
   weekly)
     step uks fetch --root "$knowledge" --sources cvelistV5
     step nvd
-    step urf yara-fetch --root "$rules" --sources elastic,signature-base,reversinglabs
+    # All four: the build deduplicates signature-base and ReversingLabs
+    # against YARA-Forge, so the weekly build must have it too.
+    step urf yara-fetch --root "$rules" --sources yara-forge,elastic,signature-base,reversinglabs
     step urf sigma-fetch --root "$rules"
     step sigma_build
     step yara_build
