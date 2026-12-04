@@ -64,9 +64,16 @@ once with the persona's. Checks: systemd-detect-virt, virt-what, CPUID hyperviso
 bit and vendor leaf, CPU model string, DMI strings, dmidecode type 1, PCI vendors and
 QEMU subsystem ids, MAC OUI, disk model, input device names, ACPI table OEM ids, the
 kernel's hypervisor line, clocksource, paravirt modules, `/sys/hypervisor`,
-`/proc/scsi`, the DRM card vendor. What stays traceable (documented, not hidden):
-the ACPI tables' `BOCHS`/`BXPC` OEM ids, the q35 chipset's QEMU PCI subsystem ids, the
-VGA adapter (1234:1111), and `kvm-clock` where the kernel still picks it.
+`/proc/scsi`, the DRM card vendor.
+
+Measured on image `ef0cf4dd` (2026-12-04): QEMU's plain identity **14 traced**, the
+persona's **7 traced**. Hidden: the CPUID hypervisor bit and KVM vendor leaf, the
+kernel's "Hypervisor detected"/kvm-clock lines, DMI/dmidecode strings, the disk model
+in sysfs and `/proc/scsi`, the clocksource. Still traceable: `systemd-detect-virt`
+(`vm-other`, from the SMBIOS "virtual machine" characteristic QEMU sets in type 0, which
+libvirt cannot clear), `virt-what` (`redhat`, from the PCI ids), the VGA adapter
+(1234:1111, `bochs` DRM driver), the q35 chipset's QEMU PCI subsystem ids, the ACPI
+tables' `BOCHS` OEM id, and the VMware vsock modules the kernel autoloads.
 
 ## How a run uses it
 

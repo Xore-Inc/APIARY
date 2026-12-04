@@ -179,7 +179,7 @@ stage_packages() {
     --copy-in "$files/01-network-manager-all.yaml:/etc/netplan" \
     --run-command 'rm -f /etc/netplan/50-cloud-init.yaml /etc/cloud -r; chmod 0600 /etc/netplan/01-network-manager-all.yaml' \
     --copy-in "$files/Wired connection 1.nmconnection:/etc/NetworkManager/system-connections" \
-    --run-command "chmod 0600 '/etc/NetworkManager/system-connections/Wired connection 1.nmconnection'" \
+    --run-command "chown root:root '/etc/NetworkManager/system-connections/Wired connection 1.nmconnection' && chmod 0600 '/etc/NetworkManager/system-connections/Wired connection 1.nmconnection'" \
     --run-command 'systemctl disable systemd-networkd.service systemd-networkd-wait-online.service 2>/dev/null || true' \
     --run-command 'systemctl disable --now ssh.service ssh.socket 2>/dev/null || true' \
     --run-command 'systemctl set-default graphical.target' \
@@ -268,12 +268,22 @@ stage_finish() {
   local disk="$build/stage-realism.qcow2" installed final="$build/ubuntu-desktop.qcow2"
   installed=$(jq -r .installed_at "$build/persona/persona.json")
   log "finish: remove the build's traces, date the install to $installed"
+  # #4182: no mDNS/printer browsing and no DHCP (NetworkManager loads the
+  # static profile only when root owns it; without it it falls back to DHCP):
+  # their broadcast/multicast reaches the host's
+  # virbr-hpsbx input hook, where the isolation table drops and counts it,
+  # and a counted drop is an isolation alert (analyzer-readiness-probe.py).
   virt-customize -a "$disk" \
     --copy-in "$script_dir/guest/files/firefox-policies.json:/etc/firefox/policies" \
     --copy-in "$script_dir/guest/files/libreoffice-site.xcd:/usr/lib/libreoffice/share/registry" \
     --run-command 'mv -f /etc/firefox/policies/firefox-policies.json /etc/firefox/policies/policies.json' \
     --run-command 'for d in /home/*/.config/mozilla/firefox/*.default*; do rm -rf "$d/sessionstore-backups" "$d/sessionstore.jsonlz4"; done; true' \
     --run-command 'for f in /home/*/.config/google-chrome/Default/Preferences; do [ -f "$f" ] && jq ".profile.exit_type = \"Normal\" | .profile.exited_cleanly = true" "$f" >"$f.new" && cat "$f.new" >"$f" && rm -f "$f.new"; done; true' \
+    --run-command 'systemctl mask avahi-daemon.service avahi-daemon.socket cups-browsed.service 2>/dev/null; true' \
+    --run-command "chown root:root /etc/NetworkManager/system-connections/*.nmconnection && chmod 0600 /etc/NetworkManager/system-connections/*.nmconnection" \
+    --write '/etc/NetworkManager/conf.d/no-auto-default.conf:[main]
+no-auto-default=*
+' \
     --run-command 'rm -f /etc/systemd/system/graphical.target.wants/realism.service /etc/systemd/system/realism.service /usr/local/sbin/realism-boot.sh; rm -rf /var/lib/realism' \
     --run-command "touch -d '$installed' /var/log/installer 2>/dev/null; true" \
     --run-command "find /etc /usr /opt /var/lib/dpkg /var/cache/debconf /boot -xdev -newermt '$installed' ! -newermt '$(date -u -d '-2 days' +%FT%TZ)' -exec touch -h -d '$installed' {} + 2>/dev/null; true" \

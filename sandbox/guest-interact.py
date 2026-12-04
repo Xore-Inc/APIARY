@@ -283,6 +283,9 @@ DIALOGS = [
     ("default", r"^(question|warning|information|confirm|open with|opening |run file|untrusted application|launch application)"),
     ("default", r"(would you like|do you want|keep current format|repair|recovery)"),
 ]
+# Main application windows whose title only looks like a dialog (a page named
+# "Warning: ..." in the browser): the dialog rules never press keys in them.
+APP_WINDOW = r"( [—-] (Mozilla Firefox|Google Chrome|LibreOffice \w+|Mozilla Thunderbird|Mousepad|Document Viewer))$"
 DOC_EXT = (".odt", ".ods", ".odp", ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf", ".csv")
 
 
@@ -448,6 +451,8 @@ class Desktop:
                 self.seen_titles.append(title)
                 self.note("window", title=title)
             if not self.click_dialogs and not self.enable_macros:
+                continue
+            if self.re.search(APP_WINDOW, title):
                 continue
             kind = next((k for k, pattern in DIALOGS if self.re.search(pattern, title, self.re.I)), None)
             if kind is None or (wid, title) in self.handled:

@@ -195,8 +195,8 @@ counters() {
 }
 
 reset_counters() {
-  nft reset counters table inet "$table" >/dev/null
-  nft reset counters table arp "$table" >/dev/null
+  nft reset rules table inet "$table" >/dev/null  # inline counters: "reset counters" only zeroes named counter objects
+  nft reset rules table arp "$table" >/dev/null  # inline counters: "reset counters" only zeroes named counter objects
   echo "reset: inet/arp $table counters"
 }
 
