@@ -82,7 +82,8 @@ else
   # ~/.config (XDG); older ones under ~/.mozilla/firefox and ~/.thunderbird.
   ff_root=$home/.config/mozilla/firefox
   [[ -f $ff_root/installs.ini ]] || ff_root=$home/.mozilla/firefox
-  ff_profile=$(awk -F= '/^\[/{f=($0 ~ /^\[Install/)} f&&$1=="Default"{print $2; exit}' "$ff_root/installs.ini" 2>/dev/null)
+  # installs.ini: one [<install hash>] section per installation, Default= its profile.
+  ff_profile=$(awk -F= '$1=="Default"{print $2; exit}' "$ff_root/installs.ini" 2>/dev/null)
   if [[ -n $ff_profile && -d $ff_root/$ff_profile ]]; then
     d="$ff_root/$ff_profile"
     rm -f "$d"/places.sqlite* "$d"/cookies.sqlite* "$d"/formhistory.sqlite* "$d"/favicons.sqlite*
@@ -109,7 +110,7 @@ else
   # Thunderbird: the persona's mail in Local Folders, an account that names it.
   tb_root=$home/.config/thunderbird
   [[ -f $tb_root/installs.ini ]] || tb_root=$home/.thunderbird
-  tb_profile=$(awk -F= '/^\[/{f=($0 ~ /^\[Install/)} f&&$1=="Default"{print $2; exit}' "$tb_root/installs.ini" 2>/dev/null)
+  tb_profile=$(awk -F= '$1=="Default"{print $2; exit}' "$tb_root/installs.ini" 2>/dev/null)
   if [[ -n $tb_profile && -d $tb_root/$tb_profile ]]; then
     d="$tb_root/$tb_profile"
     install -d -o "$user" -g "$user" "$d/Mail/Local Folders"
