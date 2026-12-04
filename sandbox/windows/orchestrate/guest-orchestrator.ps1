@@ -221,7 +221,7 @@ if ($job.interactivity -ne "off" -or $control) {
         $x = [int]($screen.Width / 2); $y = [int]($screen.Height / 2)
         if ($cfg.start_delay -gt 0) { Start-Sleep -Seconds $cfg.start_delay }
         $wasPaused = $false
-        $docsDone = $false; $browsed = 0; $typed = $false; $moves = 0
+        $docsDone = $false; $browsed = 0; $typed = $false; $moves = 0; $scan = 0; $scanErrors = 0
         while ((Get-Date) -lt $deadline -and -not (Test-Path $stopFlag)) {
             if (Test-Path $pauseFlag) {
                 if (-not $wasPaused) { Act "paused (the analyst drives)"; $wasPaused = $true }
@@ -268,21 +268,36 @@ if ($job.interactivity -ne "off" -or $control) {
                 } catch { Act "typing failed: $($_.Exception.Message)" }
             }
             if ($cfg.click_dialogs) {
+                $scan++
+                $seenButtons = New-Object System.Collections.Generic.List[string]
                 try {
                     $root = [System.Windows.Automation.AutomationElement]::RootElement
                     $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+                    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
                     foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+                        $wname = $w.Current.Name
                         foreach ($b in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
-                            $name = $b.Current.Name -replace "&", ""
+                            $name = ($b.Current.Name -replace "&", "").Trim()
+                            # Title-bar buttons (Minimize, Maximize, Close) are never a
+                            # dialog's answer: pressing them would close the sample's window.
+                            $parent = $walker.GetParent($b)
+                            if ($parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::TitleBar) { continue }
+                            if ($wname -and $seenButtons.Count -lt 12) { $seenButtons.Add("${wname}: $name") }
                             if ($labels -contains $name -and $b.Current.IsEnabled) {
                                 $pat = $null
                                 if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
-                                    $pat.Invoke(); Act "clicked '$name' in '$($w.Current.Name)'"
+                                    $pat.Invoke(); Act "clicked '$name' in '$wname'"
+                                } elseif ($b.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$pat)) {
+                                    $pat.DoDefaultAction(); Act "clicked '$name' in '$wname' (default action)"
                                 }
                             }
                         }
                     }
-                } catch { }
+                } catch {
+                    if ($scanErrors -lt 5) { $scanErrors++; Act "dialog scan error: $($_.Exception.Message)" }
+                }
+                # What the clicker sees, now and then, so a dialog it does not answer can be explained.
+                if ($scan % 15 -eq 1 -and $seenButtons.Count) { Act ("dialog scan sees: " + (($seenButtons | Select-Object -Unique) -join " | ")) }
             }
             Start-Sleep -Milliseconds $rand.Next($cfg.interval_min, $cfg.interval_max)
         }
