@@ -282,7 +282,6 @@ mod tests {
 
     #[test]
     fn a_stored_answer_reads_back_as_its_aggregations_and_total() {
-        let _env = crate::dashboard::self_ips_env();
         let page = ja4l();
         let doc = document(&page, at("2026-11-07T22:00:00Z"), &answer(), 9100);
         assert_eq!(doc["page"], JA4L_FINGERPRINTS);
@@ -301,7 +300,6 @@ mod tests {
 
     #[test]
     fn only_a_recent_snapshot_of_this_schema_is_served() {
-        let _env = crate::dashboard::self_ips_env();
         let page = find(SOURCES).unwrap();
         let doc = document(&page, at("2026-11-07T22:00:00Z"), &answer(), 1);
         // Up to three cycles old, and a writer clock a little ahead.
@@ -333,7 +331,6 @@ mod tests {
 
     #[test]
     fn a_snapshot_of_another_request_is_not_served() {
-        let _env = crate::dashboard::self_ips_env();
         let page = find(SOURCES).unwrap();
         let doc = document(&page, at("2026-11-07T22:00:00Z"), &answer(), 1);
         let now = at("2026-11-07T22:01:00Z");
@@ -366,7 +363,6 @@ mod tests {
 
     #[test]
     fn each_page_runs_its_handlers_own_request() {
-        let _env = crate::dashboard::self_ips_env();
         let pages = pages();
         let ids: Vec<&str> = pages.iter().map(|page| page.id).collect();
         assert_eq!(
@@ -415,7 +411,6 @@ mod tests {
 
     #[test]
     fn only_the_stored_request_matches() {
-        let _env = crate::dashboard::self_ips_env();
         let facets = find(FACETS_EVENTS).unwrap();
         assert!(matching(FACETS_EVENTS, facets.indices, &facets.body).is_some());
         let filtered: crate::events::EventsQuery = serde_json::from_value(json!({"sensor": "cowrie"})).unwrap();
