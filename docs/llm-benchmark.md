@@ -549,7 +549,7 @@ Xore's decision on #4245 after section 9, implemented here.
 | Vault RAG answers (backend) | same Nano | server default 32k | 14,412 MiB at 32k | `VAULT_RAG_ESTIMATED_VRAM_MIB=15200` |
 | Rule generation (YARA, new `rules-yara` queue job) | `apiary/agentic-27b-v2:iq4_xs` @ `579c894dfd7cfa3b1c788c682208a7f4686bcdac367638c71c43ff806c2a4d73` (OpenCSG licence, see below) | 16k (`GPU_QUEUE_RULES_NUM_CTX`) | 14,936 MiB peak at 16k | `GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=15800` |
 | Rev·Deck, including the #4173 follow-ups | `apiary/orcasaq-2-27b:64k` @ `fae77e6c0b94dff34d828d856698837d7f2e463e4e020b7e98396d521daea59d` | **64k** baked into the model (`PARAMETER num_ctx 65536`: Rev·Deck uses Ollama's OpenAI endpoint, which takes no per-request context) | 17,876 MiB loaded, 17,926 MiB peak | `GHIDRA_REVDECK_ESTIMATED_VRAM_MIB=18600` |
-| Ghidra triage | `qwen3:14b` @ `bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8` (unchanged) | server default 32k | 11,692 MiB loaded, 11,742 MiB peak | `GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB=12800` |
+| Ghidra triage (since 2026-12-04, Xore: "for now", search continues; section 13) | `apiary/cyberbuddy-cyberops-9b:q4_k_m` @ `43ac3a9a5f75d6223ff720c6fb4a62799b299ff4576cca312a0ab2bbb0c7a8f1` (Apache-2.0; GGUF sha256 `51ba64d9…82f5`); rollback `qwen3:14b` @ `bdbd181c…` | server default 32k | 5,478 MiB (qwen3:14b: 11,742) | `GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB=6400` |
 | galah | `qwen2.5:7b-instruct-q4_K_M` (unchanged) | – | – | – |
 
 The live Ollama stays on 0.40.16 (all three new models load on it), one model
@@ -624,6 +624,9 @@ LLM_MODEL=qwen3:14b
 VAULT_RAG_ESTIMATED_VRAM_MIB=12800
 # Rev·Deck: /var/dockge/stacks/ghidra/.env, then recreate the revdeck service
 REVDECK_MODEL=qwen3:14b
+# Ghidra triage back to qwen3:14b: /etc/default/honeypot-ghidra (read per run)
+GHIDRA_TRIAGE_MODEL=qwen3:14b
+GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB=12800
 # /etc/default/honeypot-ghidra (queue estimates for qwen3:14b, then restart nothing: read per run)
 REVDECK_MODEL=qwen3:14b
 GHIDRA_REVDECK_ESTIMATED_VRAM_MIB=14500
