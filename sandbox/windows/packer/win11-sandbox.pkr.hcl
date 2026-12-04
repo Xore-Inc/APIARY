@@ -49,6 +49,13 @@ variable "organisation" { type = string }
 variable "hostname" { type = string }
 variable "timezone" { type = string }
 variable "title" { type = string }
+// #4182: Xore's Windows key for a non-evaluation build; empty for an evaluation ISO.
+variable "product_key" {
+  type      = string
+  sensitive = true
+  default   = ""
+}
+
 variable "guest_password" {
   type      = string
   sensitive = true
@@ -78,7 +85,7 @@ source "qemu" "win11sandbox" {
     "autounattend.xml" = templatefile("${path.root}/autounattend-sandbox.xml", {
       guest_password = var.guest_password, guest_user = var.guest_user, display_name = var.display_name,
       organisation = var.organisation, hostname = var.hostname, timezone = var.timezone, title = var.title,
-      image_name = var.image_name
+      image_name = var.image_name, product_key = var.product_key
     })
   }
   // One CD for the build (a -drive in qemuargs would replace Packer's own disk and

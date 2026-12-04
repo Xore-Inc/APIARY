@@ -143,6 +143,19 @@ def decode_png(path):
     return w, h, rows, bpp
 
 
+# What the chooser looks like and where to press, in a 1920x1080 frame. Windows 11: a white
+# card with "Always" / "Just once" buttons (the 1728-wide desktop is centred in the frame, so
+# the pointer fraction is not x/1920). Windows 10: "How do you want to open this?" with an
+# "Always use this app" box and OK, on a full-width desktop.
+LAYOUTS = {
+    "win11": {"card": [(680, 255), (1240, 255), (680, 745), (1240, 745), (960, 270)],
+              "presses": [(0.425, 798 / 1080)]},
+    "win10": {"card": [(770, 285), (1140, 285), (770, 782), (1140, 782), (960, 285)],
+              "presses": [(795 / 1920, 695 / 1080), (1026 / 1920, 751 / 1080)]},
+}
+LAYOUT = LAYOUTS["win11"]
+
+
 def chooser_up(image):
     """The chooser is a white card in the middle of the screen; the desktop
     around it is not white. Points are in a 1920x1080 frame."""
@@ -152,19 +165,22 @@ def chooser_up(image):
         x, y = min(w - 1, int(x * w / 1920)), min(h - 1, int(y * h / 1080))
         return tuple(rows[y][x * bpp:x * bpp + 3])
 
-    card = [px(680, 255), px(1240, 255), px(680, 745), px(1240, 745), px(960, 270)]
+    card = [px(x, y) for x, y in LAYOUT["card"]]
     return all(min(c) >= 244 for c in card) and min(px(300, 200)) < 244 and min(px(1500, 300)) < 244
 
 
 def press_always(sock):
-    """Pointer onto "Always" (824, 798 of the 1920x1080 frame; the tablet takes
-    0..32767 across the screen), press, release."""
-    x, y = int(0.425 * 32767), int(798 / 1080 * 32767)
-    qmp(sock, "input-send-event", {"events": [{"type": "abs", "data": {"axis": "x", "value": x}}, {"type": "abs", "data": {"axis": "y", "value": y}}]})
-    time.sleep(0.4)
-    qmp(sock, "input-send-event", {"events": [{"type": "btn", "data": {"down": True, "button": "left"}}]})
-    time.sleep(0.15)
-    qmp(sock, "input-send-event", {"events": [{"type": "btn", "data": {"down": False, "button": "left"}}]})
+    """Pointer onto each control of the layout in turn (the tablet takes 0..32767
+    across the screen), press, release: "Always" on Windows 11; the "Always use
+    this app" box, then OK, on Windows 10."""
+    for fx, fy in LAYOUT["presses"]:
+        x, y = int(fx * 32767), int(fy * 32767)
+        qmp(sock, "input-send-event", {"events": [{"type": "abs", "data": {"axis": "x", "value": x}}, {"type": "abs", "data": {"axis": "y", "value": y}}]})
+        time.sleep(0.5)
+        qmp(sock, "input-send-event", {"events": [{"type": "btn", "data": {"down": True, "button": "left"}}]})
+        time.sleep(0.15)
+        qmp(sock, "input-send-event", {"events": [{"type": "btn", "data": {"down": False, "button": "left"}}]})
+        time.sleep(0.8)
 
 
 def watch(sock, shots, stop, clicks):
@@ -196,7 +212,10 @@ def main():
     parser.add_argument("--image", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--log-dir", default=".")
+    parser.add_argument("--layout", choices=sorted(LAYOUTS), default="win11", help="which Windows' chooser to answer")
     args = parser.parse_args()
+    global LAYOUT
+    LAYOUT = LAYOUTS[args.layout]
     if os.geteuid() != 0:
         sys.exit("Run as root")
     domain = args.domain

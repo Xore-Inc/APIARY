@@ -88,12 +88,14 @@
                winrm_timeout with no diagnostic). When the media is replaced,
                read the image name off sources/install.wim first (the runbook
                has a one-liner) and change it here if it differs. -->
+%{ if product_key == "" ~}
           <InstallFrom>
             <MetaData wcm:action="add">
               <Key>/IMAGE/NAME</Key>
               <Value>${image_name}</Value>
             </MetaData>
           </InstallFrom>
+%{ endif ~}
           <InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo>
           <WillShowUI>OnError</WillShowUI>
         </OSImage>
@@ -109,7 +111,7 @@
              docs/sandbox/cape/golden-image-rebuild.md). The guest never
              reaches the internet and is reverted after every detonation. -->
         <ProductKey>
-          <Key></Key>
+          <Key>${product_key}</Key>
           <WillShowUI>Never</WillShowUI>
         </ProductKey>
         <AcceptEula>true</AcceptEula>
