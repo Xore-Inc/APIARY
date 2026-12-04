@@ -117,3 +117,20 @@ def test_current_moves_only_by_atomic_symlink(tmp_path):
     assert os.readlink(sdir / "current") == "20.1"
     assert uks.current_dir(str(tmp_path), "mitre-attack").endswith("20.1")
     assert uks.current_dir(str(tmp_path), "nvd") is None
+
+
+def test_only_allowed_upstreams_are_fetched():
+    import pytest
+    assert uks.checked_url("https://raw.githubusercontent.com/mitre-attack/attack-stix-data/v20.1/x.json")
+    for bad in ("http://raw.githubusercontent.com/x", "https://example.com/x", "file:///etc/passwd", "https://169.254.169.254/latest"):
+        with pytest.raises(ValueError):
+            uks.checked_url(bad)
+
+
+def test_a_current_link_outside_its_source_is_refused(tmp_path):
+    import pytest
+    sdir = tmp_path / "upstream" / "cvelistV5"
+    sdir.mkdir(parents=True)
+    (sdir / "current").symlink_to("/etc")
+    with pytest.raises(ValueError):
+        uks.current_dir(str(tmp_path), "cvelistV5")

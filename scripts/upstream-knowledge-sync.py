@@ -54,6 +54,7 @@ import ssl
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -97,17 +98,56 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# Every download goes to one of these, over HTTPS. A release asset URL comes
+# from the GitHub API answer, so it is checked like any other.
+ALLOWED_HOSTS = {
+    "raw.githubusercontent.com",
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "www.cisa.gov",
+    "services.nvd.nist.gov",
+}
+
+
+class _AllowlistRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        checked_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_AllowlistRedirects)
+
+
+def checked_url(url: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in ALLOWED_HOSTS:
+        raise ValueError(f"refusing to fetch {parts.scheme}://{parts.hostname}: not an allowed upstream")
+    return url
+
+
+def confined(root: str, path: str) -> str:
+    """`path` resolved, refused unless it lies inside `root` (resolved): a
+    `current` link or a version directory cannot point the loader elsewhere."""
+    base = os.path.realpath(root)
+    real = os.path.realpath(path)
+    if real != base and not real.startswith(base + os.sep):
+        raise ValueError(f"{path} resolves outside {root}")
+    return real
+
+
 def http_get(url: str, timeout: int = 600, headers: dict | None = None) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    req = urllib.request.Request(checked_url(url), headers={"User-Agent": USER_AGENT, **(headers or {})})
+    with _OPENER.open(req, timeout=timeout) as resp:
         return resp.read()
 
 
 def http_get_to(url: str, path: str, timeout: int = 3600) -> tuple[str, int]:
     """Streams a large download to `path`; returns (sha256, bytes)."""
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    req = urllib.request.Request(checked_url(url), headers={"User-Agent": USER_AGENT})
     digest, size = hashlib.sha256(), 0
-    with urllib.request.urlopen(req, timeout=timeout) as resp, open(path + ".part", "wb") as out:
+    with _OPENER.open(req, timeout=timeout) as resp, open(path + ".part", "wb") as out:
         while True:
             chunk = resp.read(1 << 20)
             if not chunk:
@@ -538,7 +578,9 @@ def es_from_env() -> Es:
 
 def current_dir(root: str, source: str) -> str | None:
     link = os.path.join(root, "upstream", source, "current")
-    return os.path.realpath(link) if os.path.exists(link) else None
+    if not os.path.exists(link):
+        return None
+    return confined(os.path.join(root, "upstream", source), link)
 
 
 def read_manifest(vdir: str) -> dict:
