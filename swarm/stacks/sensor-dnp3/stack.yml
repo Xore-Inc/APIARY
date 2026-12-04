@@ -16,7 +16,7 @@
 #   healthcheck replace it (an unhealthy task is replaced by swarm).
 services:
   dnp3:
-    image: ghcr.io/xore-inc/honeypot-dnp3-honeypot@sha256:d0aaf7a5a9fb549da298bb095115e4fd38de1797ac191ceeebd254808b137f91
+    image: ghcr.io/xore-inc/honeypot-dnp3-honeypot@sha256:ba5cb48dc6d2128fb39f05498e05dacfb3585a614049cfad195aab19dda54e07
     ports:
       - target: 20000
         published: 20000

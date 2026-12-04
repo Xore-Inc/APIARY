@@ -115,7 +115,7 @@ services:
   # tanner_redis_relay`, never an Arcane sync of this project (#3878).
   tanner_redis_relay:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:9b6c5613098692b170ec0fab52995dcb19ac7a34e7f925f9154a13bcb59241f9
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:e065084a74db16434db19687c3e3ca5a16e299c42b4fa4ba627531347e057813
     container_name: hp-tanner-redis-relay
     restart: unless-stopped
     command: ['TCP4-LISTEN:6379,fork,reuseaddr', 'TCP4:tanner-redis_redis:6379,connect-timeout=5']
