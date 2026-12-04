@@ -139,6 +139,11 @@ def fixable_findings(ref: str) -> int | None:
 
 
 def image_label(ref: str, key: str) -> str | None:
+    # skopeo refuses a reference that carries both a tag and a digest
+    # ("invalid reference format"); the digest alone names the same image.
+    name, _, digest = ref.partition("@")
+    if digest and ":" in name.rsplit("/", 1)[-1]:
+        ref = f"{name.rsplit(':', 1)[0]}@{digest}"
     proc = subprocess.run(["skopeo", "inspect", f"docker://{ref}"], capture_output=True, text=True)
     if proc.returncode != 0:
         return None
