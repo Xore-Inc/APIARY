@@ -31,6 +31,11 @@ REST service:
                                {"error": "...", "unsupported": "..."} (422) if
                                capa's default backend cannot handle this
                                sample's architecture/format/OS (#78)
+    POST /v1/embedded       body: raw bytes
+                            -> {"children": [{kind, offset, size, sha256,
+                                source, archive?, data_b64}], "truncated"}
+                               nested PE/ELF images and ZIP archives found
+                               by structure (embedded.py, #4338)
     POST /v1/floss          body: raw bytes
                             -> string summary (200), or
                                {"error": "...", "unsupported": "..."} (422) if
@@ -50,6 +55,11 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import lief
+
+# embedded.py sits next to this file (/app in the image); a test that loads
+# this module by path does not have that directory on sys.path otherwise.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import embedded as embedded_mod  # noqa: E402
 import ssdeep
 import tlsh
 
@@ -511,6 +521,17 @@ class Handler(BaseHTTPRequestHandler):
                     {"error": "capa cannot analyse this sample",
                      "unsupported": result["unsupported"]}, 422)
             return self._json(result)
+        if self.path == "/v1/embedded":
+            # #4338 part C: nested PE/ELF images and ZIP archives inside the
+            # sample, found by structure (embedded.py), returned with their
+            # bytes so the worker can store and analyse each one.
+            data = self._read_body()
+            if data is None:
+                return
+            try:
+                return self._json(embedded_mod.embedded(data))
+            except (ValueError, OSError, MemoryError) as e:
+                return self._json({"error": f"{type(e).__name__}: {e}"[:300]}, 500)
         if self.path == "/v1/floss":
             data = self._read_body()
             if data is None:

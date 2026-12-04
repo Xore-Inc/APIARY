@@ -75,6 +75,7 @@ RUN curl -fsSL -o /tmp/capa.tar.gz \
     && rm /tmp/capa.tar.gz
 
 COPY server.py /app/server.py
+COPY embedded.py /app/embedded.py
 
 # py-tlsh's compiled extension calls into libstdc++ (C++ exception-handling
 # symbols like __gxx_personality_v0) but its own build doesn't declare

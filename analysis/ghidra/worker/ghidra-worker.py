@@ -242,6 +242,23 @@ STATICTOOLS_API_BASE = os.environ.get(
 # indefinitely.
 STATICTOOLS_TIMEOUT = int(os.environ.get("STATICTOOLS_TIMEOUT", "300"))
 
+# #4338 part C: payloads embedded in a sample (resources, overlays, nested PE/
+# ELF images, archives) are extracted by the statictools sidecar
+# (statictools/embedded.py), stored here by SHA-256 as payloads of their own
+# (never executed outside the sandbox VMs), analysed like any sample and
+# linked to their parent both ways. Depth and node bounds keep a crafted
+# matryoshka from turning one request into an unbounded job; WannaCry's
+# launcher needs five levels (wrappers, the worm, tasksche, its archive).
+EMBEDDED_ENABLED = os.environ.get("GHIDRA_EMBEDDED_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+EMBEDDED_DIR = Path(os.environ.get("GHIDRA_EMBEDDED_DIR", "/var/lib/honeypot-ghidra/embedded"))
+EMBEDDED_MAX_DEPTH = int(os.environ.get("GHIDRA_EMBEDDED_MAX_DEPTH", "5"))
+EMBEDDED_MAX_NODES = int(os.environ.get("GHIDRA_EMBEDDED_MAX_NODES", "8"))
+# Upstream YARA feed (#4339), compiled and switched atomically by
+# scripts/upstream-rule-feeds.py; the host's yara runs it. Missing file: skipped.
+YARA_RULES = Path(os.environ.get("GHIDRA_YARA_RULES", "/var/lib/apiary/rules/yara/current/rules.yarc"))
+YARA_BIN = os.environ.get("GHIDRA_YARA_BIN", "yara")
+YARA_TIMEOUT = int(os.environ.get("GHIDRA_YARA_TIMEOUT", "180"))
+
 # ── AI triage (#103) ─────────────────────────────────────────────────────────
 #
 # An OpenAI-compatible chat endpoint, which is what Ollama serves under /v1 and
@@ -322,6 +339,7 @@ GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_TRIAGE_ESTIMATED_V
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gpu_queue  # noqa: E402
 import revdeck_followup as rdf  # noqa: E402
+import revdeck_profiles as rdp  # noqa: E402
 
 # #4078: Rev·Deck's own VRAM claim for the queue's admission check. Since #4245
 # phase 3 Rev·Deck serves OrcaSAQ-2 27B at a 64k context (REVDECK_MODEL in the
@@ -1516,6 +1534,25 @@ def revdeck_triage(sample: Path) -> dict | None:
         return None
 
 
+def revdeck_profile_for(sample: Path) -> tuple[dict, str]:
+    """The Rev·Deck profile for a sample and the request block it adds.
+
+    Reads the sample's own result (written before its Rev·Deck run: YARA,
+    imports, strings, embedded payload digest); a manual choice next to the
+    result or REVDECK_PROFILE wins over the automatic one."""
+    try:
+        sha = hashlib.sha256(sample.read_bytes()).hexdigest()
+    except OSError:
+        return {"id": "generic", "title": "Generic triage", "auto": True, "reasons": []}, ""
+    try:
+        result = json.loads((RESULTS_DIR / f"{sha}_ghidra.json").read_text())
+    except (OSError, ValueError):
+        result = {}
+    profile = rdp.select(result, rdp.override_for(RESULTS_DIR, sha))
+    log(f"  [i] revdeck profile for {sha[:12]}: {profile['id']} ({'auto' if profile.get('auto') else 'manual'})")
+    return profile, rdp.message(profile, result)
+
+
 def _revdeck_triage(sample: Path) -> dict | None:
     if not REVDECK_API_BASE:
         return None
@@ -1541,8 +1578,15 @@ def _revdeck_triage(sample: Path) -> dict | None:
     started_at = now()
     before = len(_revdeck_history(job_id, thread_id) or [])
     t0 = time.monotonic()
-    chat = _revdeck_chat(job_id, f"{REVDECK_MESSAGE}\n\n{rdf.NEXT_STEPS_PROTOCOL}", thread_id=thread_id,
-                         step_budget=REVDECK_TRIAGE_STEP_BUDGET or None)
+    # #4338 part C: a profile (auto from static/YARA signals of the sample and
+    # its embedded payloads, or manual) shapes the request, and the embedded
+    # payloads' digest goes with it -- Rev·Deck's tools only see this file.
+    profile, profile_text = revdeck_profile_for(sample)
+    step_budget = max(REVDECK_TRIAGE_STEP_BUDGET, rdp.profile_body(profile["id"])["step_budget"]) \
+        if REVDECK_TRIAGE_STEP_BUDGET else None
+    request = f"{profile_text}\n\n{REVDECK_MESSAGE}\n\n{rdf.NEXT_STEPS_PROTOCOL}" if profile_text \
+        else f"{REVDECK_MESSAGE}\n\n{rdf.NEXT_STEPS_PROTOCOL}"
+    chat = _revdeck_chat(job_id, request, thread_id=thread_id, step_budget=step_budget)
     if chat is None:
         return None
     history = _revdeck_history(job_id, thread_id) or []
@@ -1586,6 +1630,7 @@ def _revdeck_triage(sample: Path) -> dict | None:
     if rejected:
         chat["next_steps_rejected"] = rejected
     chat["session"] = {"job_id": job_id, "thread_id": thread_id or "main"}
+    chat["profile"] = profile
     chat["followups"] = _initial_followups(steps, int(time.monotonic() - t0))
     chat["_artifact_outputs"] = store.outputs
     # #1193: chat_threads/recovery are additive keys on the same dict, not a
@@ -3300,8 +3345,124 @@ def drain_revdeck() -> int:
     return 0
 
 
+def yara_matches(sample: Path) -> list[str]:
+    """Rule names of the active upstream YARA release matching this file."""
+    if not YARA_RULES.is_file():
+        return []
+    try:
+        proc = subprocess.run([YARA_BIN, "-C", "-w", str(YARA_RULES), str(sample)],
+                              capture_output=True, text=True, timeout=YARA_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"  [!] yara: {e!r}")
+        return []
+    names = []
+    for line in proc.stdout.splitlines():
+        rule = line.split(" ", 1)[0]
+        if rule and rule not in names:
+            names.append(rule)
+    return names[:50]
+
+
+def embedded_parents(sha: str) -> list[dict]:
+    """Where this sample was extracted from (its sidecar), [] for a captured sample."""
+    try:
+        return json.loads((EMBEDDED_DIR / f"{sha}.json").read_text()).get("parents", [])
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def store_embedded(child: dict, parent_sha: str, depth: int) -> Path | None:
+    """Write one extracted payload by its SHA-256 (verified) and record its parent."""
+    try:
+        blob = base64.b64decode(child["data_b64"], validate=True)
+    except (KeyError, ValueError):
+        return None
+    sha = hashlib.sha256(blob).hexdigest()
+    if sha != child.get("sha256") or not SHA256_RE.match(sha):
+        log(f"  [!] embedded payload hash mismatch, skipped ({child.get('sha256', '')[:12]})")
+        return None
+    EMBEDDED_DIR.mkdir(parents=True, exist_ok=True)
+    path = EMBEDDED_DIR / sha
+    if not path.exists():
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(blob)
+        tmp.chmod(0o644)
+        tmp.replace(path)
+    meta = EMBEDDED_DIR / f"{sha}.json"
+    try:
+        parents = json.loads(meta.read_text()).get("parents", [])
+    except (OSError, ValueError, AttributeError):
+        parents = []
+    link = {"sha256": parent_sha, "offset": child.get("offset"), "source": child.get("source"),
+            "kind": child.get("kind"), "depth": depth + 1}
+    if link not in parents:
+        parents.append(link)
+        meta.write_text(json.dumps({"sha256": sha, "parents": parents[:20]}, indent=1))
+    return path
+
+
+def _child_digest(child: dict, child_result: dict | None, depth: int) -> dict:
+    out = {k: child.get(k) for k in ("kind", "sha256", "size", "offset", "source")}
+    out["depth"] = depth + 1
+    if child.get("archive"):
+        out["archive"] = child["archive"]
+    if child_result:
+        triage = child_result.get("ai_triage") or {}
+        out["ai_triage"] = {k: triage.get(k) for k in ("risk_level", "family_guess", "summary") if triage.get(k)}
+        out["yara"] = child_result.get("yara") or []
+        out["imports_of_interest"] = rdp.interesting_imports(child_result.get("imports") or [])
+        out["indicator_strings"] = rdp.indicator_strings(child_result.get("strings") or [])
+        out["children"] = ((child_result.get("embedded") or {}).get("children")) or []
+        out["exit_status"] = child_result.get("exit_status")
+    return out
+
+
+def analyse_embedded(client: GhidraClient, sha: str, sample: Path, requested_at: str,
+                     depth: int, budget: dict | None) -> dict | None:
+    """Extract, store, analyse and link the payloads embedded in one sample.
+
+    Each PE/ELF child is analysed with analyse_one() itself (one level
+    deeper) and gets its own result file; archives are listed, not unpacked.
+    Returns the digest stored on the parent as result["embedded"]."""
+    if not STATICTOOLS_API_BASE:
+        return None
+    budget = budget if budget is not None else {"nodes": EMBEDDED_MAX_NODES, "seen": {sha}}
+    try:
+        found = _statictools_post("/v1/embedded", sample.read_bytes())
+    except OSError as e:
+        log(f"  [!] embedded: cannot read {sample}: {e}")
+        return None
+    if not found or not found.get("children"):
+        return {"children": [], "truncated": bool(found and found.get("truncated"))} if found is not None else None
+    children = []
+    for child in found["children"]:
+        path = store_embedded(child, sha, depth)
+        if path is None:
+            continue
+        child_sha = child["sha256"]
+        child_result = None
+        analysable = child.get("kind") in ("pe", "elf")
+        if analysable and depth + 1 <= EMBEDDED_MAX_DEPTH and budget["nodes"] > 0 and child_sha not in budget["seen"]:
+            budget["nodes"] -= 1
+            budget["seen"].add(child_sha)
+            log(f"  [+] embedded {child.get('kind')} {child_sha[:12]} at offset {child.get('offset')} "
+                f"({child.get('source')}), depth {depth + 1}: analysing")
+            try:
+                child_result = analyse_one(client, child_sha, path, requested_at, depth + 1, budget)
+                child_result.pop("revdeck_deferred", None)
+                write_result(child_sha, child_result)
+            except Exception as e:  # noqa: BLE001 -- one bad child must not lose its parent
+                log(f"  [!] embedded {child_sha[:12]} analysis failed: {e!r}")
+                write_result(child_sha, ghidra_failure_result(child_sha, requested_at, f"embedded: {e}"))
+        elif analysable:
+            log(f"  [.] embedded {child_sha[:12]}: stored, not analysed (depth/node bound or already seen)")
+        children.append(_child_digest(child, child_result, depth))
+    return {"children": children, "truncated": bool(found.get("truncated")),
+            "max_depth": EMBEDDED_MAX_DEPTH}
+
+
 def analyse_one(client: GhidraClient, sha: str, sample: Path,
-                requested_at: str) -> dict:
+                requested_at: str, depth: int = 0, budget: dict | None = None) -> dict:
     started = now()
     job = client.analyze(sample)
     log(f"  analysing {sha} as job {job}")
@@ -3341,8 +3502,14 @@ def analyse_one(client: GhidraClient, sha: str, sample: Path,
     # #4078: with the GPU queue on, Rev·Deck is a queued job the drainer runs
     # after this result is written (drain_ghidra_one), not a call made here
     # that holds the card while triage waits behind it.
-    revdeck_deferred = revdeck_via_queue()
-    revdeck_info = None if revdeck_deferred else revdeck_triage(sample)
+    yara = yara_matches(sample)
+    # Children first: the parent's Rev·Deck run (queued below, or inline) reads
+    # their digest from the parent's result (#4338 part C).
+    embedded = analyse_embedded(client, sha, sample, requested_at, depth, budget) if EMBEDDED_ENABLED else None
+    # An embedded payload gets Ghidra, triage, YARA and its own result, but no
+    # Rev·Deck run of its own: its parent's run cites it from the digest.
+    revdeck_deferred = revdeck_via_queue() if depth == 0 else False
+    revdeck_info = None if (revdeck_deferred or depth > 0) else revdeck_triage(sample)
     # #1193: chat_threads/recovery are distinct signal from the one-shot
     # triage chat above -- popped into their own top-level result fields
     # (revdeck-analysis-v1... this doc's own top level) rather than left
@@ -3385,6 +3552,9 @@ def analyse_one(client: GhidraClient, sha: str, sample: Path,
         "lief": lief_info,
         "capa": capa_info,
         "floss": floss_info,
+        "yara": yara,
+        "embedded": embedded,
+        "embedded_from": embedded_parents(sha),
         "revdeck": revdeck_info,
         "revdeck_chat_threads": revdeck_chat_threads,
         "revdeck_recovery": revdeck_recovery,
