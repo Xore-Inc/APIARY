@@ -26,6 +26,20 @@ Remove-ItemProperty $w AutoLogonCount -ErrorAction SilentlyContinue
 $pass = $null
 
 Remove-Item 'C:\Windows\Panther\unattend.xml', 'C:\Windows\Panther\Unattend\*', 'C:\Windows\System32\Sysprep\unattend.xml' -Force -ErrorAction SilentlyContinue
+# #4182: a non-evaluation build installs Xore's Windows key through the answer file. Windows 11
+# also keeps Setup's copy as unattend-original.xml, and Setup's logs name the key; none of it
+# may stay in an image a sample runs in. The copies go, and any key-shaped string left in
+# Setup's logs is blanked.
+Remove-Item 'C:\Windows\Panther\unattend-original.xml', 'C:\Windows\Panther\UnattendGC\unattend*.xml' -Force -ErrorAction SilentlyContinue
+$keyShape = '[A-Z0-9]{5}(-[A-Z0-9]{5}){4}'
+foreach ($dir in 'C:\Windows\Panther', 'C:\Windows\Logs\DISM', 'C:\Windows\Logs\MoSetup', 'C:\Windows\Logs\CBS') {
+    Get-ChildItem $dir -Recurse -File -Include *.log, *.xml -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        try {
+            $text = [System.IO.File]::ReadAllText($_.FullName)
+            if ($text -cmatch $keyShape) { [System.IO.File]::WriteAllText($_.FullName, [regex]::Replace($text, $keyShape, 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX')) }
+        } catch { }
+    }
+}
 Get-ChildItem C:\ -Filter 'golden_image_*.txt' -Force -ErrorAction SilentlyContinue | Remove-Item -Force
 Remove-Item 'C:\defender-exclusions.txt', 'C:\Windows\Temp\defender-exclusions.txt' -Force -ErrorAction SilentlyContinue
 Remove-Item 'C:\Windows\Temp\persona', 'C:\Windows\Temp\odt', 'C:\Windows\Temp\script-*.ps1', 'C:\Windows\Temp\packer-*' -Recurse -Force -ErrorAction SilentlyContinue

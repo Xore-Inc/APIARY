@@ -37,8 +37,11 @@ evaluation watermark of the old win11 image is gone with the evaluation edition.
   workstation's 0600 file), checked by shape only. `build-sandbox.sh` hands the
   Windows key to Packer through the environment (`PKR_VAR_product_key`, a
   sensitive variable); Packer renders it into the answer file on the build CD
-  (a file in the root-only build area) and `21-vm-artifact-cleanup.ps1` removes
-  Setup's cached copy in the guest. The Office key reaches the guest through a
+  (a file in the root-only build area). Setup leaves the key in the guest in
+  `Panther\unattend-original.xml` (Windows 11) and in `Panther\setupact.log`:
+  `21-vm-artifact-cleanup.ps1` deletes the first and blanks key-shaped strings in
+  Setup's logs, and the installed images were scanned (`Panther`, `Logs`, `Setup`,
+  `INF`, `Users`, `Sysprep`, event logs, registry hives) for key-shaped strings. The Office key reaches the guest through a
   root-only upload folder deleted after the build. Keys are never printed or
   logged; build logs and evidence are scanned for key-shaped strings.
 - **Activation** is online and legitimate only (`slmgr /ato`) through
