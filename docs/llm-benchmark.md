@@ -722,3 +722,93 @@ those carry the kill-switch domain, `IPC$`, `tasksche`, `CryptGenKey`/
 `CryptEncrypt`, `r.wnry` and the archive password. Passing needs the profile
 strategy of #4338 (extract embedded resources and analyse the inner images
 before the verdict), not a different model.
+
+## 13. Ghidra round 2: wider search, ghidra-v3, repeat stability (2026-12-04)
+
+Xore's scope: new models that **run properly** in our Ghidra triage (both
+triage workflows at 32k): fit the 20 GB card next to the queue rules, load in
+mainline Ollama/llama.cpp (no forks, no remote code), handle the decompiler
+evidence at our context, return our JSON schema reliably and stay stable over
+repeated runs. Ghidra stays on qwen3:14b until Xore decides.
+
+**ghidra-v3** (41 cases): the 24 of ghidra-v2 plus more real samples, 24 PE
+(16 dionaea, 6 CAPE, WannaCry launcher with a reviewed label), 10 ELF/IoT and
+7 UPX-packed ELF (`LLMBENCH_GHIDRA_MAX_THIN=8`). Every model ran every case
+twice at the production settings (`LLMBENCH_REPEAT=2`, temperature 0, seed
+144); *stability* is the share of cases whose schema validity, risk level and
+family guess were identical in both runs.
+
+Dropped before running: Nova (lt-asset, custom `NovaForCausalLM`
+architecture with remote code, no GGUF), Idioms (no published model found),
+Swift-1.5 Flash-Next ReverseEngineer (80B MoE, 85 GB even at IQ3_S),
+Qwen3.8-27B-Coder390 (non-standard "LynnStyle" quant on a chain of
+uncensored merges), plus the no-licence models of section 11.
+
+| Model (GGUF) | Licence | Quality | Schema (all repeats) | Stability | Risk | Family | ELF / PE / packed | p50 s | VRAM MiB | Runs properly? |
+|---|---|---|---|---|---|---|---|---|---|---|
+| CyberBuddy-CyberOps-9B Q4_K_M | Apache-2.0 | **90.5** | 0.976 | 1.00 | 0.98 | 0.80 | 75 / 98 / 87 | 0.7 | 5,478 | yes (one case invalid JSON in both runs) |
+| qwen3:14b (live) | Apache-2.0 | 89.9 | 1.00 | 0.83 | 0.98 | 0.77 | 81 / 91 / 99 | 3.0 | 11,494 | baseline; repeats differ on 17 % of cases |
+| OrcaCyber-Nano mix-13g | Qwen | 84.4 | 1.00 | 0.83 | 0.98 | 0.32 | 94 / 79 / 89 | 2.3 | 12,870 | yes (repeats differ like qwen3:14b) |
+| gemma-4-31B-it heretic Q4_0 | Gemma | 83.8 | 1.00 | 1.00 | 1.00 | 0.32 | 90 / 80 / 89 | 9.0 | 16,513 | yes (slowest) |
+| Qwen4-35B-A3B UD-IQ3_S (section 14) | Apache-2.0 | 83.3 | 1.00 | 1.00 | 1.00 | 0.27 | 89 / 80 / 89 | 1.2 | 16,976 | yes, needs Ollama 0.40.21 |
+| Devstral-Small-2-24B Q4_K_M | Apache-2.0 | 82.4 | 1.00 | 0.98 | 1.00 | 0.32 | 84 / 80 / 89 | 4.3 | 16,289 | yes |
+| Qwen3.8-27B Terse-Coder Q4_K_M | Apache-2.0 | 82.3 | 1.00 | 1.00 | 0.98 | 0.32 | 85 / 79 / 89 | 6.8 | 16,590 | yes |
+| Qwen3-Coder-30B-A3B IQ4_XS | Apache-2.0 | 82.3 | 1.00 | **0.42** | 0.99 | 0.32 | 80 / 80 / 95 | 0.5 | 17,238 | no: unstable |
+| Qwen2.5-Coder-7B-Ghidra-v2 i1-Q4_K_M | Apache-2.0 | 81.6 | **0.90** | 1.00 | 0.90 | 0.76 | 47 / 98 / 74 | 0.3 | 5,464 | no: schema |
+| GLM-4.7-Flash IQ4_XS | MIT | 80.2 | 1.00 | **0.44** | 0.99 | 0.32 | 80 / 78 / 87 | 0.9 | 16,400 | no: unstable |
+| Seed-Coder-8B-Instruct Q8_0 | MIT | 78.8 | 1.00 | 1.00 | 0.98 | 0.32 | 74 / 79 / 85 | 2.1 | 10,191 | yes |
+| Qwen2.5-Coder-14B-Instruct Q5_K_M | Apache-2.0 | 72.9 | **0.90** | 1.00 | 0.88 | 0.24 | 65 / 79 / 63 | 4.1 | 12,983 | no: schema |
+| DeepHat-V1-7B Q8_0 | Apache-2.0 | 71.7 | 0.976 | 0.98 | 0.88 | 0.10 | 49 / 77 / 86 | 1.5 | 8,461 | yes |
+| WhiteRabbitNeo-V3-7B Q8_0 | Apache-2.0 (GGUF card; upstream card unreachable) | 65.6 | **0.90** | 0.98 | 0.85 | 0.10 | 41 / 77 / 63 | 0.9 | 8,461 | no: schema |
+| SK2Decompile-struct-6.7B Q8_0 | MIT | 55.0 | **0.73** | 1.00 | 0.73 | 0.17 | 13 / 79 / 32 | 3.5 | 9,099 | no: schema |
+| Qwen2.5-Coder-32B-Instruct IQ3_XXS | Apache-2.0 | 43.6 | **0.22** | 1.00 | 0.22 | 0.81 | 56 / 40 / 40 | 3.0 | 16,510 | no: schema |
+
+All fit the card with the 1 GiB margin and load in mainline Ollama 0.40.16
+(Qwen4 needs 0.40.21). The family column is low for most models because the
+ELF/IoT labels name families (Mirai, Mozi) that only a few models commit to.
+
+**Shortlist for Xore's decision:** CyberBuddy-CyberOps-9B is the only model
+level with qwen3:14b (90.5 against 89.9), more stable (1.00 against 0.83),
+four times faster and a third of the VRAM; it is weaker on ELF/IoT (75 against
+81) and on packed samples (87 against 99), and one PE case returns invalid JSON
+in both runs. Everything else is 6 or more points behind. On the WannaCry
+launcher no model names the family; qwen3:14b calls it a "game launcher or
+installer", Devstral, GLM-4.7-Flash and gemma-4 call it a high-risk dropper
+(section 12: the evidence is in the embedded images).
+
+## 14. Qwen4-35B-A3B (2026-12-04)
+
+Exists as named: `Qwen/Qwen4-35B-A3B`, released 2026-12-03, Apache-2.0,
+`Qwen4MoeForConditionalGeneration` (vision-language): 35B MoE with 3B active
+(256 experts, 8 routed + 1 shared), plus a 20B n-gram ("engram") embedding and
+2B MTP, 40 layers of hybrid linear/full attention (1 in 4 full, 2 KV heads),
+native context 1,048,576, thinking with effort levels (off to max) and tool
+calling (Ollama renderer/parser `qwen4`). No dense Qwen4 sibling is published.
+Support: llama.cpp b12969 (2026-12-03), **Ollama 0.40.21** (2026-12-04); the
+live Ollama 0.40.16 cannot load it. 0.40.21 passes the base-image gate
+(trivy, fixable CRITICAL/HIGH: 0, against 2 HIGH on 0.40.16). Measured on a
+one-off benchmark Ollama 0.40.21; the live one is unchanged.
+
+File: unsloth `Qwen4-35B-A3B-UD-IQ3_S` (shard 1, 18.3 GB, sha256 `63ad2e3c…1f74`;
+shard 2 is the n-gram table, 10.7 GB, `419b9385…c4b4`), imported from the shard
+directory (Ollama rejects a single shard). Ollama keeps the n-gram table off the
+card: q8_0 KV, fully on the GPU up to **64k** (8k 17,176 MiB, 32k 17,528,
+64k 18,076; 128k offloads 39 %), about 74 tok/s decode, 54 tok/s with a deep
+64k context.
+
+| Use case | Qwen4-35B-A3B | Current pick | Stability (2 runs) |
+|---|---|---|---|
+| Event analysis (event-v2, 120) | 93.1, p50 3.9 s, 17.3 GB | OrcaCyber-Nano 95.0 (qwen3:14b 77.0) | 1.00 |
+| Ghidra triage (ghidra-v3, 41 x 2) | 83.3 | qwen3:14b 89.9 (CyberBuddy 90.5) | 1.00 |
+| Rev·Deck @64k (6 samples) | 96.6, all tool calls valid | OrcaSAQ-2 98.5 | – |
+| Rev·Deck WannaCry regression | fail (dropper, 0/4 evidence) | fail (section 12) | – |
+| Rules (rules-v2, 19) | 86.8 | Agentic-27B-V2 100 (Nano 90.5) | 1.00 |
+
+**Placement:** it replaces none of the picks; each current pick is ahead in its
+own use case (by 1.9 to 13 points). Its case is consolidation: one 18 GB model
+that is second-best everywhere, stable, fast (MoE) and fully on the card at
+64k, so the queue would stop swapping models between use cases. That needs
+Ollama 0.40.21 live, which passes the gate.
+
+Per-model metrics of sections 13 and 14 (no captured data):
+`docs/benchmarks/llm-bench-4245/ghidra-v3-qwen4-summaries.json`.

@@ -29,7 +29,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 SUITE = "ghidra"
-SUITE_VERSION = "ghidra-v2"
+SUITE_VERSION = "ghidra-v3"
 # Production: GHIDRA_TRIAGE_OUTPUT_TOKENS on the host, OLLAMA_CONTEXT_LENGTH on the live service.
 PRODUCTION_OPTIONS = {"temperature": 0, "seed": 144, "num_ctx": 32768, "num_predict": 512}
 RISKS = ("low", "medium", "high", "critical")
@@ -183,7 +183,9 @@ def build(es, out_path: Path, *, max_cases: int = 16, overrides_path: Path | Non
     # inventing a family, but fill the suite with samples it can read.
     rich = [c for c in cases if c["evidence"].count("\n  ") >= 25]
     thin = [c for c in cases if c["evidence"].count("\n  ") < 25]
-    cases = rich[:max_cases] + thin[:3]
+    # ghidra-v3 (#4245): more packed samples, so packed vs unpacked is a real
+    # axis of the suite and not three cases.
+    cases = rich[:max_cases] + thin[:int(os.environ.get("LLMBENCH_GHIDRA_MAX_THIN", "3"))]
     suite = {"suite": SUITE, "version": SUITE_VERSION, "cases": cases,
              "built_from": {"samples": len(found), "triage_prompt_version": worker.TRIAGE_PROMPT_VERSION}}
     out_path.write_text(json.dumps(suite, indent=1))
@@ -266,25 +268,46 @@ def run_model(mod, suite: dict, client, lease, model: str, out_dir: Path, worker
     cases = suite["cases"][:limit] if limit else suite["cases"]
     out_dir.mkdir(parents=True, exist_ok=True)
     results, metrics = [], []
+    # Repeated runs at the production settings (#4245: "stable across repeated
+    # runs"): every case is asked LLMBENCH_REPEAT times; stability is the share
+    # of cases whose schema validity, risk level and family guess are the same
+    # every time.
+    repeats = max(1, int(os.environ.get("LLMBENCH_REPEAT", "1")))
     started = time.time()
     with Session(client, lease, model, num_ctx, log) as sess, (out_dir / f"{slug(model)}.jsonl").open("w") as rows:
-        for case in cases:
-            answers = {}
-            for wf, req in requests_for(case, worker):
-                res = sess.chat(messages=req["messages"], fmt=req["format"], options=req["options"], think=req["think"])
-                answers[wf] = res.content
-                metrics.append(res.metrics())
-            sc = score_pair(case, answers["program_triage"], answers["suspicious_behavior"])
-            row = {"case": case["id"], "score": sc, "outputs": {k: v[:12000] for k, v in answers.items()},
-                   "metrics": metrics[-2:]}
-            rows.write(json.dumps(row) + "\n")
-            results.append(row)
+        for rep in range(repeats):
+            for case in cases:
+                answers = {}
+                for wf, req in requests_for(case, worker):
+                    res = sess.chat(messages=req["messages"], fmt=req["format"], options=req["options"], think=req["think"])
+                    answers[wf] = res.content
+                    metrics.append(res.metrics())
+                sc = score_pair(case, answers["program_triage"], answers["suspicious_behavior"])
+                row = {"case": case["id"], "repeat": rep, "score": sc,
+                       "outputs": {k: v[:12000] for k, v in answers.items()}, "metrics": metrics[-2:]}
+                rows.write(json.dumps(row) + "\n")
+                results.append(row)
         resources = sess.resources()
     summary = {"suite": SUITE, "suite_version": suite.get("version"), "model": model, "num_ctx": num_ctx,
-               "wall_s": round(time.time() - started, 1), **summarize(results), **latency_summary(metrics), **resources}
+               "wall_s": round(time.time() - started, 1), **summarize(results), **stability(results, repeats),
+               **latency_summary(metrics), **resources}
     (out_dir / f"{slug(model)}.summary.json").write_text(json.dumps(summary, indent=1))
     log(f"[run] {model} ghidra: quality {summary.get('quality')} schema {summary.get('schema_valid')}")
     return summary
+
+
+def stability(results: list[dict], repeats: int) -> dict:
+    """Agreement across repeated runs of the same case (needs repeats >= 2)."""
+    if repeats < 2:
+        return {"repeats": repeats}
+    by_case: dict[str, list[dict]] = {}
+    for r in results:
+        by_case.setdefault(r["case"], []).append(r["score"])
+    sig = lambda sc: (sc.get("schema_valid"), sc.get("risk_level"), (sc.get("family_guess") or "").strip().lower())  # noqa: E731
+    same = sum(1 for runs in by_case.values() if len({sig(x) for x in runs}) == 1)
+    valid_all = sum(1 for runs in by_case.values() if all(x.get("schema_valid") for x in runs))
+    n = len(by_case) or 1
+    return {"repeats": repeats, "stability": round(same / n, 3), "schema_valid_all_repeats": round(valid_all / n, 3)}
 
 
 def summarize(results: list[dict]) -> dict:

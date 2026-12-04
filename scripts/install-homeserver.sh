@@ -2271,6 +2271,9 @@ step_technitium_provision() {
   # of two NICs on this box, confirmed live #518).
   local lan_ip="$TECHNITIUM_LAN_IP"
   install -m 0644 "$REPO_DIR/technitium/compose.yml" "$dir/compose.yml"
+  # #3923: the image is built from source on this host (compose `build: ./image`).
+  install -d -m 0755 "$dir/image"
+  install -m 0644 "$REPO_DIR/technitium/image/Dockerfile" "$dir/image/Dockerfile"
 
   # Same ${LAN_IP} interpolation mechanism the old pihole stack used since #1502
   # (a `:?required` var in a port-binding host-IP position broke Arcane's

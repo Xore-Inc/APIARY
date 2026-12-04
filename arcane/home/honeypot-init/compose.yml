@@ -576,7 +576,12 @@ services:
   # for why one-shot jobs live in this stack at all -- this one just
   # doesn't need the depends_on/marker machinery that motivates the rest.
   geoipupdate:
-    image: ghcr.io/maxmind/geoipupdate:v8.0.0@sha256:51e70dd6f16cd3e4d845ac02d09940b10772a75b9d741427d235a78570923c1d
+    # #3923: built from source (./geoipupdate/Dockerfile): the upstream image's Go
+    # standard library carries fixable findings that only a rebuild clears.
+    build: ./geoipupdate
+    # autoheal: deliberately not labelled. The image's HEALTHCHECK only reports that an
+    # update run is overdue (credentials, quota or MaxMind unreachable), which a restart
+    # does not fix; the loop already retries on every cycle.
     container_name: hp-geoipupdate
     profiles: [geoip-update]
     restart: unless-stopped
