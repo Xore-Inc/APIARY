@@ -138,7 +138,7 @@ class Control:
                  "by": "analyst" if actor not in ("system", "automation") else actor}
         try:
             self.actions.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.actions, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o640)
+            fd = os.open(self.actions, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             with os.fdopen(fd, "a") as handle:
                 handle.write(json.dumps(entry, sort_keys=True) + "\n")
         except OSError as exc:

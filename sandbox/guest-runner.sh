@@ -308,7 +308,7 @@ if ((${#runner[@]})); then
   # runs with live video; its lines go to the serial console only.
   if [[ -e /etc/honeypot-sandbox-live-monitor && -x /usr/local/sbin/honeypot-monitor ]]; then
     monitor_args=(--out "$result" --sample-pid-file /run/honeypot-sample.pid)
-    [[ $control_mode == manual ]] && monitor_args+=(--start-paused)
+    [[ ${control_mode:-} == manual ]] && monitor_args+=(--start-paused)
     python3 /usr/local/sbin/honeypot-monitor "${monitor_args[@]}" >"$result/monitor-stdout.txt" 2>&1 &
     monitor_pid=$!
     sleep 1
@@ -316,11 +316,11 @@ if ((${#runner[@]})); then
   # In manual and hybrid runs the interaction module is the automation the
   # analyst hands back to; manual runs start with it paused (the monitor
   # resumes it on the host's F14).
-  if [[ ${interactivity:-default} == automated || $control_mode == manual || $control_mode == hybrid ]] && [[ -x /usr/local/sbin/honeypot-interact || ${interactivity:-default} == automated ]]; then
+  if [[ ${interactivity:-default} == automated || ${control_mode:-} == manual || ${control_mode:-} == hybrid ]] && [[ -x /usr/local/sbin/honeypot-interact || ${interactivity:-default} == automated ]]; then
     python3 /usr/local/sbin/honeypot-interact --seconds "$((${window:-120} - 3))" --out "$result" \
       >"$result/interaction-stdout.txt" 2>&1 &
     interact_pid=$!
-    [[ $control_mode == manual ]] && kill -STOP "$interact_pid" 2>/dev/null
+    [[ ${control_mode:-} == manual ]] && kill -STOP "$interact_pid" 2>/dev/null
   fi
   # #4102: the window is the requested duration (120 s when no options), and
   # elevate runs the sample as root instead of uid 1500. no_new_privs stays on.
@@ -338,10 +338,10 @@ if ((${#runner[@]})); then
     WINEDLLOVERRIDES=winemenubuilder.exe=d "${runner[@]}" \
     >"$result/stdout.txt" 2>"$result/stderr.txt" &
   sample_window_pid=$!
-  printf '%s\n' "$sample_window_pid" >/run/honeypot-sample.pid
+  printf '%s\n' "$sample_window_pid" >"${sample_pid_file:-/run/honeypot-sample.pid}" 2>/dev/null || true
   wait "$sample_window_pid"
   status=$?
-  rm -f /run/honeypot-sample.pid
+  rm -f "${sample_pid_file:-/run/honeypot-sample.pid}" 2>/dev/null || true
   if [[ -n $interact_pid ]]; then
     kill -CONT "$interact_pid" 2>/dev/null
     kill -TERM "$interact_pid" 2>/dev/null
