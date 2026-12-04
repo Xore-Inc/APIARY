@@ -579,6 +579,9 @@ services:
     # #3923: built from source (./geoipupdate/Dockerfile): the upstream image's Go
     # standard library carries fixable findings that only a rebuild clears.
     build: ./geoipupdate
+    # autoheal: deliberately not labelled. The image's HEALTHCHECK only reports that an
+    # update run is overdue (credentials, quota or MaxMind unreachable), which a restart
+    # does not fix; the loop already retries on every cycle.
     container_name: hp-geoipupdate
     profiles: [geoip-update]
     restart: unless-stopped
