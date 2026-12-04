@@ -4,6 +4,10 @@
 # the derived image by digest; scripts/base-images.py re-points every consumer
 # ref of `upstream` (any digest) and of the derived image to the new digest.
 # See docs/CI-CD.md ("Derived base images").
+# Not derived yet, because a package upgrade does not clear them (tracked on
+# #3923): python 3.14/3.15 (pip vendors setuptools 70.3.0, CVE-2025-47273,
+# pypa/pip#14031) and node 26 (npm bundles tar 7, npm/cli#10404). Add the
+# definition back when the upstream release ships the fix.
 images:
   - dir: alpine-3.24
     name: alpine
@@ -37,26 +41,10 @@ images:
     name: golang
     tag: "1.27-trixie"
     upstream: golang:1.27-trixie
-  - dir: node-26
-    name: node
-    tag: "26"
-    upstream: node:26
   - dir: php-8.6-cli-alpine
     name: php
     tag: "8.6-cli-alpine"
     upstream: php:8.6-cli-alpine
-  - dir: python-3.14-slim
-    name: python
-    tag: "3.14-slim"
-    upstream: python:3.14-slim
-  - dir: python-3.15-alpine
-    name: python
-    tag: "3.15-alpine"
-    upstream: python:3.15-alpine
-  - dir: python-3.15-slim
-    name: python
-    tag: "3.15-slim"
-    upstream: python:3.15-slim
   - dir: redis-8.12.0-alpine3.23
     name: redis
     tag: "8.12.0-alpine3.23"
