@@ -133,7 +133,7 @@ services:
   # ALL capabilities dropped.
   zeek:
     <<: *gateway-defaults
-    image: zeek/zeek:9.0.2@sha256:3e411089767bdcb3c5e6c07c1326d8bbad95a7a5515c7fc345ca48373ca66366
+    image: ghcr.io/xore-inc/base-zeek:9.0.2@sha256:62400a6edd1005b1ef30dbc9312f1e3827fcea4a422fd782d9eb429c9da859ca
     container_name: sbx-zeek
     network_mode: host
     cap_drop:
