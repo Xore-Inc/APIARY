@@ -28,12 +28,29 @@ if [[ -r /etc/default/honeypot-sandbox ]]; then
   # shellcheck disable=SC1091
   source /etc/default/honeypot-sandbox
 fi
-base=${SANDBOX_LINUX_BASE:-$root_dir/base/ubuntu-noble.qcow2}
+# #4182: the guest is the desktop image (linux-desktop/build-desktop-image.sh)
+# when it is installed: XFCE with the persona logged in, booted from its own
+# disk by UEFI with the persona's hardware identity (render-linux-domain.py).
+# SANDBOX_LINUX_GUEST=headless keeps the older console-only image with its
+# direct-boot kernel.
+desktop_base=${SANDBOX_LINUX_DESKTOP_BASE:-$root_dir/base/ubuntu-desktop.qcow2}
+desktop_persona=${desktop_base%.qcow2}.persona.json
+guest_kind=${SANDBOX_LINUX_GUEST:-auto}
+if [[ $guest_kind == auto ]]; then
+  guest_kind=headless
+  [[ -r $desktop_base && -r $desktop_persona ]] && guest_kind=desktop
+fi
+[[ $guest_kind == desktop || $guest_kind == headless ]] || { echo "SANDBOX_LINUX_GUEST must be auto, desktop or headless" >&2; exit 1; }
+if [[ $guest_kind == desktop ]]; then
+  base=$desktop_base
+else
+  base=${SANDBOX_LINUX_BASE:-$root_dir/base/ubuntu-noble.qcow2}
+fi
 kernel=${SANDBOX_LINUX_KERNEL:-$root_dir/base/boot/vmlinuz}
 initrd=${SANDBOX_LINUX_INITRD:-$root_dir/base/boot/initrd.img}
 windows_mode=${SANDBOX_WINDOWS_MODE:-wine}
 network_mode=${SANDBOX_NETWORK_MODE:-isolated}
-memory_mb=${SANDBOX_VM_MEMORY_MB:-3072}
+memory_mb=${SANDBOX_VM_MEMORY_MB:-$([[ $guest_kind == desktop ]] && echo 4096 || echo 3072)}
 [[ $windows_mode == static || $windows_mode == wine ]] || {
   echo "SANDBOX_WINDOWS_MODE must be static or wine" >&2
   exit 1
@@ -46,11 +63,13 @@ memory_mb=${SANDBOX_VM_MEMORY_MB:-3072}
   echo "SANDBOX_VM_MEMORY_MB must be between 2048 and 8192" >&2
   exit 1
 }
-[[ -r $base ]] || { echo "Missing base image: run sandbox/prepare-linux-base.sh" >&2; exit 1; }
-[[ -r $kernel && -r $initrd ]] || {
-  echo "Missing direct-boot kernel: run sandbox/extract-linux-boot.sh" >&2
-  exit 1
-}
+[[ -r $base ]] || { echo "Missing base image: run sandbox/prepare-linux-base.sh or linux-desktop/build-desktop-image.sh" >&2; exit 1; }
+if [[ $guest_kind == headless ]]; then
+  [[ -r $kernel && -r $initrd ]] || {
+    echo "Missing direct-boot kernel: run sandbox/extract-linux-boot.sh" >&2
+    exit 1
+  }
+fi
 virsh net-info honeypot-sandbox >/dev/null
 
 # #4102: the run options, bounded here as well as by the dashboard. The guest
@@ -128,12 +147,26 @@ if [[ -n $run_options_file ]]; then
   if [[ $control_mode != automatic ]]; then
     live_window=$((duration + extend_max + boot_allowance))
   fi
+  # #4221/#4182: a URL run opens the URL in the desktop's browser; no sample runs.
+  target_kind=$(jq -r '.options.target.kind // "file"' "$run_options_file")
+  case $target_kind in
+    file) ;;
+    url)
+      [[ $guest_kind == desktop ]] || { echo "URL runs need the desktop guest image" >&2; exit 1; }
+      target_url=$(jq -r '.options.target.url // ""' "$run_options_file")
+      [[ $target_url =~ ^https?://[^[:space:][:cntrl:]]{1,2040}$ ]] || { echo "bad target URL" >&2; exit 1; }
+      browser=$(jq -r '.options.browser // "firefox"' "$run_options_file")
+      case $browser in firefox|chrome) ;; default|none) browser=firefox ;; *) echo "browser $browser is not installed on the Linux desktop" >&2; exit 1 ;; esac
+      ;;
+    *) echo "unknown target kind $target_kind" >&2; exit 1 ;;
+  esac
   run_id=$(jq -r '.options.run_id // ""' "$run_options_file")
   [[ -z $run_id || $run_id =~ ^run_[0-9a-f]{8,64}$ ]] || { echo "bad run id" >&2; exit 1; }
   recording_expires_at=$(jq -r '.options.recording_expires_at // ""' "$run_options_file")
   [[ -z $recording_expires_at || $recording_expires_at =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || { echo "bad recording expiry" >&2; exit 1; }
   # The guest sees the capture name only when the source is not hidden.
-  guest_run_config=$(jq -c --arg hide "$hide_source" --arg control_mode "$control_mode" --argjson live_window "$live_window" '{
+  guest_run_config=$(jq -c --arg hide "$hide_source" --arg control_mode "$control_mode" --argjson live_window "$live_window" \
+      --arg target_kind "${target_kind:-file}" --arg target_url "${target_url:-}" --arg browser "${browser:-}" '{
       version: 1,
       duration_seconds: (.options.duration_seconds // 120),
       start_location: (.options.start_location // "home"),
@@ -145,7 +178,9 @@ if [[ -n $run_options_file ]]; then
       interactivity: (.options.interactivity // "default"),
       control_mode: $control_mode,
       live_window_seconds: $live_window,
-      capture_name: (if $hide == "true" then "" else (.capture_name // "") end)
+      capture_name: (if $hide == "true" then "" else (.capture_name // "") end),
+      target: {kind: $target_kind, url: $target_url, browser: $browser},
+      automation: (.options.automation // null)
     }' "$run_options_file")
   has_run_config=true
 fi
@@ -252,6 +287,12 @@ overlay="$root_dir/overlays/$job.qcow2"
 result="$root_dir/results/$job"
 vm="hpsbx-${hash:0:12}-${stamp//[^0-9]/}"
 mac="52:54:00:${hash:0:2}:${hash:2:2}:${hash:4:2}"
+# #4182: the desktop guest's NIC carries the persona's vendor OUI (Dell).
+if [[ $guest_kind == desktop ]]; then
+  oui=$(jq -r '.hardware.nic_oui // "00:1a:a0"' "$desktop_persona")
+  [[ $oui =~ ^[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}$ ]] || oui=00:1a:a0
+  mac="$oui:${hash:0:2}:${hash:2:2}:${hash:4:2}"
+fi
 pcap_pid=
 egress_pid=
 guest_tap=
@@ -343,7 +384,7 @@ cleanup() {
   stop_inetsim
   virsh destroy "$vm" >/dev/null 2>&1 || true
   virsh undefine "$vm" --nvram >/dev/null 2>&1 || virsh undefine "$vm" >/dev/null 2>&1 || true
-  rm -f -- "$overlay"
+  rm -f -- "$overlay" "/var/lib/libvirt/qemu/nvram/${vm}_VARS.fd" "${domain_xml:-/nonexistent}"
 }
 trap cleanup EXIT INT TERM
 
@@ -370,6 +411,16 @@ if ((live_window > 150)); then
     --write "/etc/systemd/system/linux-runner.service.d/session.conf:[Service]
 TimeoutStartSec=$((live_window + 60))")
 fi
+# #4182: on the desktop the runner starts once the persona's session is up
+# (graphical.target), not before multi-user.target as on the console image.
+runner_unit="$script_dir/linux-runner.service"
+runner_target=multi-user.target
+if [[ $guest_kind == desktop ]]; then
+  runner_unit="$script_dir/linux-desktop/linux-runner.service"
+  [[ -f $runner_unit ]] || runner_unit="$script_dir/linux-runner-desktop.service"
+  runner_target=graphical.target
+  [[ -f $runner_unit ]] || { echo "desktop runner unit is not installed" >&2; exit 1; }
+fi
 qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$overlay"
 # libguestfs' libvirt backend runs the appliance as the qemu account, which
 # needs the same narrow grant on the fresh overlay before customization
@@ -383,7 +434,7 @@ virt-customize -a "$overlay" \
   --copy-in "$script_dir/guest-payload-classifier.py:/usr/local/sbin" \
   --copy-in "$script_dir/guest-clean-strings.py:/usr/local/sbin" \
   --copy-in "$script_dir/guest-interact.py:/usr/local/sbin" \
-  --copy-in "$script_dir/linux-runner.service:/etc/systemd/system" \
+  --copy-in "$runner_unit:/etc/systemd/system" \
   --run-command "mv '/opt/honeypot/input/$(basename "$sample")' /opt/honeypot/input/sample" \
   --run-command 'chmod 0700 /usr/local/sbin/guest-runner.sh && mv /usr/local/sbin/guest-runner.sh /usr/local/sbin/honeypot-guest-runner' \
   --run-command 'chmod 0500 /usr/local/sbin/guest-pe-forensics.py && mv /usr/local/sbin/guest-pe-forensics.py /usr/local/sbin/honeypot-pe-forensics' \
@@ -395,7 +446,7 @@ virt-customize -a "$overlay" \
   "${run_config_args[@]}" \
   "${tools_args[@]}" \
   "${live_args[@]}" \
-  --run-command 'ln -sf /etc/systemd/system/linux-runner.service /etc/systemd/system/multi-user.target.wants/linux-runner.service' \
+  --run-command "ln -sf /etc/systemd/system/linux-runner.service /etc/systemd/system/$runner_target.wants/linux-runner.service" \
   --run-command 'rm -f /etc/machine-id && touch /etc/machine-id' \
   --run-command 'rm -rf /var/lib/cloud/instance /var/lib/cloud/instances'
 
@@ -466,9 +517,32 @@ fi
 # #4338: a manual or hybrid session runs up to its cap; the host deadline follows.
 host_window=240
 ((live_window + 120 > host_window)) && host_window=$((live_window + 120))
+# #4182: the desktop needs about a minute for firmware, boot and the session
+# before the window starts.
+if [[ $guest_kind == desktop ]]; then
+  ((${duration:-120} + 180 > host_window)) && host_window=$((${duration:-120} + 180))
+  ((live_window + 180 > host_window)) && host_window=$((live_window + 180))
+fi
 graphics_args=(--graphics none --video none)
 $live_video && graphics_args=(--graphics "vnc,listen=127.0.0.1" --video vga)
 printf 'starting-guest\n' >"$result/host-phase.txt"
+domain_xml=
+if [[ $guest_kind == desktop ]]; then
+  # #4182: the persona's hardware (SMBIOS, disk model, e1000e with a Dell
+  # OUI, KVM signature and hypervisor bit hidden), UEFI boot from the disk.
+  # VNC on loopback only for live video; the USB tablet only with analyst
+  # control. Same network, nwfilter, serial log and watchdog as below.
+  render="$script_dir/linux-desktop/render-linux-domain.py"
+  [[ -f $render ]] || render="$script_dir/render-linux-domain.py"
+  render_args=(--persona "$desktop_persona" --name "$vm" --disk "$overlay" --mac "$mac" --network honeypot-sandbox
+    --filterref honeypot-sandbox-strict --console "$result/console.log" --memory-mib "$memory_mb")
+  $live_video && render_args+=(--vnc)
+  ((live_interactive)) && render_args+=(--tablet)
+  domain_xml=$(mktemp /run/honeypot-sandbox-domain.XXXXXX.xml)
+  python3 -I "$render" "${render_args[@]}" >"$domain_xml"
+  cp -- "$domain_xml" "$result/domain-rendered.xml"
+  virsh create "$domain_xml" >/dev/null
+else
 virt-install --name "$vm" --import --transient --noautoconsole \
   --memory "$memory_mb" --vcpus 2 --cpu host-model,disable=vmx --osinfo ubuntu24.04 \
   --boot "kernel=$kernel,initrd=$initrd,kernel_args=root=LABEL=cloudimg-rootfs ro console=tty1 console=ttyS0" \
@@ -479,6 +553,7 @@ virt-install --name "$vm" --import --transient --noautoconsole \
   --features vmport.state=off \
   --watchdog itco,action=poweroff --events on_reboot=destroy,on_crash=destroy \
   --serial "file,path=$result/console.log"
+fi
 # #4047: no device the guest does not need. --channel none drops the
 # org.qemu.guest_agent.0 virtio-serial port virt-install adds by default (a
 # guest-writable channel into libvirtd); no USB controller, balloon, vmport
@@ -575,9 +650,9 @@ jq -n \
   --arg job "$job" --arg sha256 "$hash" --arg sample "$(basename "$sample")" \
   --arg completed_at "$(date -u +%FT%TZ)" \
   --arg exit_status "$(if [[ -f $result/host-timeout.txt ]]; then printf host-timeout; else cat "$result/exit-status.txt" 2>/dev/null || printf guest-no-result; fi)" \
-  --arg network "$network_mode" --arg fake_internet "$fake_internet" --arg run_net "$run_net" \
+  --arg network "$network_mode" --arg fake_internet "$fake_internet" --arg run_net "$run_net" --arg guest_kind "$guest_kind" \
   --slurpfile egress "$result/egress-summary.json" \
-  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,network_mode:$run_net,fake_internet:$fake_internet,overlay_destroyed:true,egress:$egress[0]}' \
+  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,network_mode:$run_net,fake_internet:$fake_internet,guest_image:(if $guest_kind == "desktop" then "ubuntu-desktop" else "ubuntu-noble" end),overlay_destroyed:true,egress:$egress[0]}' \
   >"$result/report.json"
 setfacl -b "$result" "$result/console.log" 2>/dev/null || true
 chmod -R go-rwx "$result"

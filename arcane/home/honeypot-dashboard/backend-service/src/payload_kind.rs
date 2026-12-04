@@ -135,6 +135,24 @@ fn elf_is_dyn_without_interpreter(data: &[u8]) -> Option<bool> {
     Some(!has_interp)
 }
 
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// #4182: "odf" when the ZIP's stored first entry is ODF's `mimetype`,
+/// "ooxml" when it carries `[Content_Types].xml` and a word/, xl/ or ppt/
+/// part (both within the first 256 KiB, where every producer puts them).
+fn office_package(data: &[u8]) -> Option<&'static str> {
+    let head = &data[..data.len().min(262_144)];
+    if head.len() > 38 && &head[30..38] == b"mimetype" && contains(&head[38..head.len().min(120)], b"application/vnd.oasis.opendocument.") {
+        return Some("odf");
+    }
+    if contains(head, b"[Content_Types].xml") && [b"word/".as_slice(), b"xl/", b"ppt/"].iter().any(|part| contains(head, part)) {
+        return Some("ooxml");
+    }
+    None
+}
+
 fn has_any(value: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| value.contains(needle))
 }
@@ -419,6 +437,12 @@ pub fn classify_payload(data: &[u8]) -> PayloadClassification {
         );
     }
     if data.len() >= 4 && data[..4] == [b'P', b'K', 3, 4] {
+        // #4182: an OpenDocument or Office Open XML package opens in
+        // LibreOffice on the Linux desktop guest; any other ZIP stays static.
+        if let Some(code) = office_package(data) {
+            let label = if code == "odf" { "OpenDocument file" } else { "Office Open XML document" };
+            return kind(code, label, "Cross-platform", "document", "Opened in LibreOffice on the Linux desktop guest", true);
+        }
         return kind(
             "zip",
             "ZIP / OOXML / JAR archive",
@@ -592,6 +616,32 @@ mod truncation_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn zip_entry(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut b = vec![b'P', b'K', 3, 4];
+        b.extend_from_slice(&[0u8; 22]);
+        b.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        b.extend_from_slice(&0u16.to_le_bytes());
+        b.extend_from_slice(name.as_bytes());
+        b.extend_from_slice(data);
+        b
+    }
+
+    /// #4182: ODF and OOXML packages are documents the Linux desktop opens;
+    /// every other ZIP stays a static archive.
+    #[test]
+    fn office_packages_are_dynamic_documents() {
+        let odt = zip_entry("mimetype", b"application/vnd.oasis.opendocument.textPK\x03\x04...");
+        let c = classify_payload(&odt);
+        assert_eq!((c.code.as_str(), c.category.as_str(), c.platform.as_str(), c.dynamic), ("odf", "document", "Cross-platform", true));
+        let mut docm = zip_entry("[Content_Types].xml", b"<Types/>");
+        docm.extend(zip_entry("word/document.xml", b"<w:document/>"));
+        docm.extend(zip_entry("word/vbaProject.bin", b"\xd0\xcf"));
+        assert_eq!(classify_payload(&docm).code, "ooxml");
+        let plain = zip_entry("readme.txt", b"hello");
+        let c = classify_payload(&plain);
+        assert_eq!((c.code.as_str(), c.dynamic), ("zip", false));
+    }
 
     /// #2118 regression: U+4E00 encodes to 3 bytes, so character boundaries
     /// sit at multiples of three — and byte offset 256 ≡ 1 (mod 3). A file

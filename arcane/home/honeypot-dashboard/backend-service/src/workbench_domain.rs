@@ -495,15 +495,15 @@ fn registry_base(
         WorkbenchAnalyzer {
             id: "linux-sandbox".into(),
             display_name: "Linux sandbox".into(),
-            description: "Dynamic detonation in the isolated Linux KVM runner with its fixed network policy.".into(),
-            accepted_kinds: vec!["linux".into(), "cross-platform".into()],
+            description: "Dynamic detonation on the isolated Linux desktop guest (Ubuntu LTS with XFCE, LibreOffice, Firefox and Chrome; #4182): programs and scripts under strace, documents in LibreOffice, URLs in the browser, behind the route's network modes.".into(),
+            accepted_kinds: vec!["linux".into(), "cross-platform".into(), "document".into(), "url".into()],
             availability: availability_name(linux_configured, linux.0).into(),
             available: linux.0,
-            applicable: linux_applicable,
-            reason: if linux_applicable {
+            // #4182: URL runs open in the desktop's browser; which browsers the
+            // image has comes from its inventory at run creation.
+            applicable: linux_applicable || url_target,
+            reason: if linux_applicable || url_target {
                 linux.1.clone()
-            } else if url_target {
-                "the Linux guest image has no browser installed, so it cannot open a URL".into()
             } else if classification.truncated {
                 "truncated ELF (#4043): the capture is cut short of its own segments and would fault at load, so no Linux detonation route applies".into()
             } else {

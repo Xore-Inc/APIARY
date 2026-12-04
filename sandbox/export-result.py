@@ -7,7 +7,7 @@ import json
 import re
 import subprocess
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 MAX_TEXT = 32768
@@ -173,6 +173,98 @@ def pcap_summary(path: Path):
     except (OSError, subprocess.SubprocessError):
         pass
     return summary
+
+
+def connections(path: Path, guest_ip: str = "198.18.0.2", limit: int = 200):
+    """#4182: per destination (proto, ip:port) the packets the guest sent, from
+    the host capture; the dashboard's flow table reads them."""
+    counts = collections.Counter()
+    try:
+        completed = subprocess.run(["tcpdump", "-nn", "-q", "-c", "50000", "-r", str(path), "src", "host", guest_ip],
+                                   capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    for line in completed.stdout.splitlines():
+        m = re.search(r" IP (\S+) > (\S+): (tcp|UDP|udp)", line)
+        if not m:
+            continue
+        dst = m.group(2).rstrip(":")
+        host, _, port = dst.rpartition(".")
+        if not host:
+            continue
+        proto = "tcp" if m.group(3) == "tcp" else "udp"
+        counts[(proto, f"{host}:{port}")] += 1
+    return [{"proto": proto, "dst": dst, "packets": n} for (proto, dst), n in counts.most_common(limit)]
+
+
+RE_EXEC = re.compile(r'^(\d\d:\d\d:\d\d\.\d+) execve(?:at)?\((?:[^,]*, )?"((?:[^"\\]|\\.)*)", \[(.*?)\](?:, 0x[0-9a-f]+| /\*)[^=]*= 0\s*$')
+RE_SPAWN = re.compile(r"^\S+ (clone3?|fork|vfork)\((.*)\) = (\d+)")
+RE_ARG = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def process_tree(trace_dir: Path, day: str, user: str, max_files: int = 4000, max_lines: int = 40000):
+    """#4182: the sample's process tree from its strace -ff files (one file per
+    traced task): who started whom (clone/fork return values, threads left
+    out) and what each process ran (its last successful execve)."""
+    parents, execs, threads = {}, {}, set()
+    files = sorted(trace_dir.glob("strace.*"), key=lambda f: f.name)[:max_files]
+    for trace in files:
+        try:
+            pid = int(trace.name.rsplit(".", 1)[1])
+        except ValueError:
+            continue
+        try:
+            with trace.open(encoding="utf-8", errors="replace") as handle:
+                for n, line in enumerate(handle):
+                    if n >= max_lines:
+                        break
+                    if " execve" in line:
+                        m = RE_EXEC.match(line)
+                        if m:
+                            args = [a.encode().decode("unicode_escape", "replace") for a in RE_ARG.findall(m.group(3))][:40]
+                            first = execs.get(pid, {}).get("started")
+                            execs[pid] = {"image": m.group(2)[:512], "command_line": " ".join(args)[:1024], "started": first or m.group(1)}
+                    elif "clone" in line or "fork(" in line:
+                        m = RE_SPAWN.match(line)
+                        if m:
+                            child = int(m.group(3))
+                            if "CLONE_THREAD" in m.group(2):
+                                threads.add(child)
+                            else:
+                                parents.setdefault(child, pid)
+        except OSError:
+            continue
+    tree = []
+    for pid, ex in execs.items():
+        if pid in threads:
+            continue
+        ppid = parents.get(pid, 0)
+        while ppid and ppid not in execs and ppid in parents:  # a forked child that never exec'd
+            ppid = parents[ppid]
+        tree.append({"pid": pid, "ppid": ppid, "image": ex["image"], "command_line": ex["command_line"], "user": user,
+                     "integrity": "", "started_at": f"{day}T{ex['started']}Z" if day else ex["started"],
+                     "parent_image": execs.get(ppid, {}).get("image", "")})
+    tree.sort(key=lambda p: (p["started_at"], p["pid"]))
+    return tree[:500]
+
+
+def files_written(changed: list, limit: int = 300):
+    """#4182: the files the run created or changed (path, size, mtime) for the
+    dashboard's Files panel; browser caches and the result folder left out."""
+    noise = ("/.cache/", "/var/lib/honeypot-result", "/.mozilla/firefox/", "/.config/google-chrome/", "/proc/", "/tmp/.X11-unix")
+    out = []
+    for row in changed:
+        parts = row.split("\t")
+        if len(parts) < 3 or any(n in parts[0] for n in noise):
+            continue
+        try:
+            at = datetime.fromtimestamp(float(parts[2]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (ValueError, OverflowError, OSError):
+            at = ""
+        out.append({"path": parts[0][:1024], "process": "", "at": at, "op": "written"})
+        if len(out) >= limit:
+            break
+    return out
 
 
 def dns_pcap_summary(path: Path):
@@ -658,6 +750,24 @@ def main():
         "techniques": techniques,
         "truncated": True,
     }
+    # #4182: the desktop guest's evidence in the shape the dashboard already
+    # reads for the Windows runner: guest image, process tree, files, flows.
+    applied = (json_object(result / "applied-run-options.json") or {}).get("applied") or {}
+    payload["guest_image"] = str(report.get("guest_image", ""))[:64]
+    day = (started_at or "")[:10]
+    tree = process_tree(result / "trace", day, str(applied.get("user") or applied.get("desktop_user") or ""))
+    if tree:
+        payload["process_tree"] = tree
+    written = files_written(changed)
+    if written:
+        payload["files_written"] = written
+    payload["network_summary"]["connections"] = connections(result / "network.pcap")
+    target_url = text(result / "target-url.txt", 4096).strip()
+    if target_url:
+        payload["target"] = {"kind": "url", "url": target_url, "browser": str(applied.get("browser", ""))[:32]}
+    interaction = json_object(result / "interaction-summary.json")
+    if interaction:
+        payload["interaction"] = interaction
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

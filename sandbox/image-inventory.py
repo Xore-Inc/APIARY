@@ -30,6 +30,7 @@ Stdlib only. Never writes to the image.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
@@ -134,6 +135,78 @@ def linux_locales(disk: Path) -> list[str]:
     return []
 
 
+LINUX_BROWSERS = {"firefox": ("firefox", "Mozilla Firefox"), "google-chrome-stable": ("chrome", "Google Chrome")}
+
+
+def _tar(disk: Path, path: str) -> dict[str, bytes]:
+    """Files under `path` in the image (virt-tar-out), name -> bytes."""
+    import tarfile
+    env = dict(os.environ, LIBGUESTFS_BACKEND=os.environ.get("LIBGUESTFS_BACKEND", "direct"))
+    proc = subprocess.run(["virt-tar-out", "--format=qcow2", "-a", str(disk), path, "-"], capture_output=True, timeout=900, env=env)
+    if proc.returncode != 0:
+        return {}
+    out = {}
+    with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tar:
+        for member in tar.getmembers():
+            if member.isfile() and member.size < 2_000_000:
+                handle = tar.extractfile(member)
+                if handle:
+                    out[member.name.lstrip("./")] = handle.read()
+    return out
+
+
+def linux_applications(disk: Path) -> list[dict]:
+    """#4182/#4224: what a person sees in the desktop's application menu: each
+    visible .desktop entry with the version and maintainer of the package that
+    ships it (dpkg), plus applications installed outside dpkg (Thunderbird
+    from Mozilla's tarball under /opt)."""
+    try:
+        status = run(["virt-cat", "--format=qcow2", "-a", str(disk), "/var/lib/dpkg/status"], timeout=900)
+    except RuntimeError:
+        return []
+    packages = {}
+    for block in status.split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line and not line.startswith(" "))
+        if fields.get("Status", "").endswith(" installed") and "Package" in fields:
+            packages[fields["Package"].split(":")[0]] = (fields.get("Version", ""), re.sub(r"\s*<.*", "", fields.get("Maintainer", "")))
+    owner = {}
+    for name, data in _tar(disk, "/var/lib/dpkg/info").items():
+        if name.endswith(".list"):
+            pkg = name.rsplit("/", 1)[-1][:-5].split(":")[0]
+            for line in data.decode("utf-8", "replace").splitlines():
+                if line.startswith("/usr/share/applications/") and line.endswith(".desktop"):
+                    owner[line.rsplit("/", 1)[1]] = pkg
+    apps, seen = [], set()
+    for name, data in sorted(_tar(disk, "/usr/share/applications").items()):
+        entry, section = {}, ""
+        for line in data.decode("utf-8", "replace").splitlines():
+            if line.startswith("["):
+                section = line.strip()
+            elif section == "[Desktop Entry]" and "=" in line:
+                key, value = line.split("=", 1)
+                entry.setdefault(key.strip(), value.strip())
+        if entry.get("Type") != "Application" or entry.get("NoDisplay", "").lower() == "true" or entry.get("Hidden", "").lower() == "true":
+            continue
+        only = entry.get("OnlyShowIn", "")
+        if only and "XFCE" not in only.split(";"):
+            continue
+        label = entry.get("Name", "")[:200]
+        pkg = owner.get(name.rsplit("/", 1)[-1], "")
+        version, publisher = packages.get(pkg, ("", ""))
+        if not label or label in seen:
+            continue
+        seen.add(label)
+        apps.append({"name": label, "version": version[:60], "publisher": publisher[:120], "key": pkg[:200]})
+    for name, data in _tar(disk, "/opt").items():
+        if name.endswith("thunderbird/application.ini"):
+            version = next((l.split("=", 1)[1] for l in data.decode("utf-8", "replace").splitlines() if l.startswith("Version=")), "")
+            for app in apps:
+                if app["name"].startswith("Thunderbird"):
+                    app.update(version=version[:60], publisher="Mozilla", key="thunderbird")
+    apps.sort(key=lambda a: a["name"].lower())
+    return apps[:MAX_APPS]
+
+
 def image_sha256(disk: Path) -> str:
     sidecar = disk.with_name(disk.name + ".sha256")
     try:
@@ -148,7 +221,16 @@ def build(route: str, image: str, disk: Path) -> dict:
     windows = text(os_el, "name") == "windows"
     apps = applications(os_el)
     browsers = []
+    if not windows and route == "linux-sandbox":
+        # #4182: the desktop's menu, not every package; browsers by package.
+        apps = linux_applications(disk) or apps
+        for app in apps:
+            hit = LINUX_BROWSERS.get(app["key"])
+            if hit and not any(b["id"] == hit[0] for b in browsers):
+                browsers.append({"id": hit[0], "label": hit[1], "version": app["version"]})
     for bid, label, pattern in BROWSERS:
+        if any(b["id"] == bid for b in browsers):
+            continue
         for app in apps:
             if pattern.search(app["key"]) or pattern.search(app["name"]):
                 browsers.append({"id": bid, "label": label, "version": app["version"]})
@@ -198,6 +280,7 @@ KNOWN_IMAGES = (
     ("windows-sandbox", "win10", GOLDEN / "win10-sandbox.qcow2"),
     ("windows-sandbox", "server2025", GOLDEN / "server2025-sandbox.qcow2"),
     ("cape", "default", GOLDEN / "win11-cape.qcow2"),
+    ("linux-sandbox", "default", Path("/var/lib/honeypot-sandbox/base/ubuntu-desktop.qcow2")),
     ("linux-sandbox", "default", Path("/var/lib/honeypot-sandbox/base/ubuntu-noble.qcow2")),
 )
 
@@ -222,7 +305,12 @@ def refresh(out: Path) -> int:
     read from another build. Called after an image is built or replaced
     (windows/golden-image-status.sh, prepare-linux-base.sh)."""
     rc = 0
+    done = set()
     for route, image, disk in KNOWN_IMAGES:
+        if (route, image) in done:
+            continue  # the first installed image of a route/id wins (the desktop over the console image)
+        if disk.is_file():
+            done.add((route, image))
         if not disk.is_file() or current(route, image, disk, out):
             continue
         try:

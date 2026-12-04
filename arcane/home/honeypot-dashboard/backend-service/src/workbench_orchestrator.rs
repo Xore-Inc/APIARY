@@ -440,7 +440,9 @@ fn submit_child(
             Ok(())
         }
         "linux-sandbox" => {
-            if classification.platform == "Windows" || !classification.dynamic {
+            // #4182: a URL run opens the URL in the desktop guest's browser.
+            let url_run = marker_run.url.is_some();
+            if !url_run && (classification.platform == "Windows" || !classification.dynamic) {
                 return Err("payload is not compatible with the Linux sandbox".into());
             }
             create_marker_with_body(sandbox_request_root("linux"), hash, &run_body("linux-sandbox"))
