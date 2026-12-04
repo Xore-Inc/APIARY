@@ -207,18 +207,57 @@ def compose_pulled_images(text: str) -> set[str]:
     return images
 
 
+DERIVED_MANIFEST = "base-images/images.yml"
+DERIVED_REGISTRY = "ghcr.io/xore-inc"
+
+
+def derived_definitions(rev: str | None) -> dict[str, str]:
+    """#3923: Dockerfile path -> derived image `ghcr.io/xore-inc/base-<name>:<tag>`.
+
+    A derived definition (base-images/<dir>/Dockerfile) is the upstream image
+    plus its distribution's package fixes. What the repository pulls from it is
+    its published output, pinned by digest in the consumers, so that output is
+    what gets measured -- see collect_images().
+    """
+    text = read_tracked(DERIVED_MANIFEST, rev)
+    if text is None:
+        return {}
+    rows = (yaml.safe_load(text) or {}).get("images") or []
+    return {
+        f"base-images/{row['dir']}/Dockerfile": f"{DERIVED_REGISTRY}/base-{row['name']}:{row['tag']}"
+        for row in rows
+    }
+
+
 def collect_images(rev: str | None = None) -> set[str]:
-    """Every base image the tree pulls: the working tree (rev None) or rev's."""
+    """Every base image the tree pulls: the working tree (rev None) or rev's.
+
+    #3923, derived base images: the upstream FROM of a base-images/ definition
+    is replaced by the definition's output when a consumer in the same tree
+    pins that output by digest. The output is then listed (through the
+    consumer) and measured like any other reference; nothing goes unmeasured.
+    A definition no consumer pins yet keeps its upstream FROM in the list.
+    """
     paths = tracked_files("HEAD" if rev is None else rev)
+    derived = derived_definitions(rev)
     all_images: set[str] = set()
+    derived_inputs: dict[str, set[str]] = {}
     for rel in tracked_dockerfiles(paths):
         text = read_tracked(rel, rev)
-        if text is not None:
+        if text is None:
+            continue
+        if rel in derived:
+            derived_inputs[rel] = images_in(text)
+        else:
             all_images |= images_in(text)
     for rel in tracked_compose_files(paths):
         text = read_tracked(rel, rev)
         if text is not None:
             all_images |= compose_pulled_images(text)
+    for rel, inputs in derived_inputs.items():
+        output = derived[rel] + "@sha256:"
+        if not any(ref.startswith(output) for ref in all_images):
+            all_images |= inputs
     return all_images
 
 

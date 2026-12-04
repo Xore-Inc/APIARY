@@ -1,0 +1,251 @@
+name: Base images
+
+# #3923: derived base images and the rebuild + re-pin loop.
+#
+# base-images/<dir>/Dockerfile is an upstream image plus the package fixes its
+# distribution already ships (apk/apt/dnf upgrade, pip/npm self-upgrade). This
+# workflow builds each as ghcr.io/xore-inc/base-<name>:<tag>, writes a
+# digest-bound SBOM, scans it with the base-image gate's flags and, when every
+# rebuilt image is clean, opens a re-pin PR that points every consumer at the
+# new digests (scripts/base-images.py repin). A derived image is clean only
+# until the next advisory, so the plan job re-checks daily and rebuilds a
+# definition when its pinned output has fixable CRITICAL/HIGH findings, its
+# upstream tag moved, or its Dockerfile changed. Unchanged clean images are
+# not rebuilt, so nothing is re-pinned (and redeployed) without a reason.
+#
+# The re-pin PR is opened with GITHUB_TOKEN, and events made with that token
+# start no workflows: the merging operator closes and reopens the PR to start
+# its checks, then merges under the normal rule (docs/CI-CD.md, "Derived base
+# images" and "Merge rule"). Deploying the re-pinned images follows the
+# documented path of each consumer.
+on:
+  schedule:
+    # Daily, ahead of the Monday 03:45 UTC full base-image scan.
+    - cron: "20 2 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild every definition, not only those with a reason
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "base-images/**"
+      - "scripts/base-images.py"
+      - ".github/workflows/base-images.yml"
+  pull_request:
+    paths:
+      - "base-images/**"
+      - "scripts/base-images.py"
+      - ".github/workflows/base-images.yml"
+
+permissions: {}
+
+concurrency:
+  group: base-images-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan base-image rebuilds
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install trivy
+        run: scripts/install-trivy.sh
+      - name: Decide what to rebuild
+        id: plan
+        env:
+          FORCE: ${{ (github.event_name == 'pull_request' || inputs.force) && '--force' || '' }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          # shellcheck disable=SC2086 # FORCE is empty or one flag
+          plan=$(python3 scripts/base-images.py plan $FORCE)
+          echo "build=$plan" >>"$GITHUB_OUTPUT"
+          if [ "$plan" = "[]" ]; then echo "any=false" >>"$GITHUB_OUTPUT"; else echo "any=true" >>"$GITHUB_OUTPUT"; fi
+
+  build:
+    name: base-${{ matrix.dir }}
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.build) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Re-pin the upstream FROM when its tag moved
+        if: matrix.upstream_digest != ''
+        env:
+          DIR: ${{ matrix.dir }}
+          DIGEST: ${{ matrix.upstream_digest }}
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          python3 scripts/base-images.py bump-upstream "$DIR" "$DIGEST"
+      - name: Definition hash
+        id: def
+        env:
+          DIR: ${{ matrix.dir }}
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          echo "hash=$(python3 scripts/base-images.py definition-hash "$DIR")" >>"$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build (and push outside pull requests)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: base-images/${{ matrix.dir }}
+          pull: true
+          no-cache: true
+          push: ${{ github.event_name != 'pull_request' }}
+          load: ${{ github.event_name == 'pull_request' }}
+          provenance: false
+          tags: |
+            ${{ matrix.image }}:${{ matrix.tag }}
+            ${{ matrix.image }}:${{ matrix.tag }}-${{ github.run_id }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            apiary.base-image.definition=${{ steps.def.outputs.hash }}
+      - name: Install trivy
+        run: scripts/install-trivy.sh
+      # The same flags as the base-image gate (scripts/check-base-image-gate.py):
+      # an image that still carries a fixable CRITICAL/HIGH finding fails here
+      # and is left out of the re-pin.
+      - name: Scan with the gate's flags
+        env:
+          REF: ${{ github.event_name == 'pull_request' && format('{0}:{1}', matrix.image, matrix.tag) || format('{0}:{1}@{2}', matrix.image, matrix.tag, steps.build.outputs.digest) }}
+        run: |
+          set -euo pipefail
+          trivy image --quiet --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
+            --format table --exit-code 1 "$REF"
+          echo "clean: $REF" >>"$GITHUB_STEP_SUMMARY"
+      - name: Digest-bound SBOM
+        if: github.event_name != 'pull_request'
+        env:
+          REF: ${{ matrix.image }}:${{ matrix.tag }}@${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          scripts/generate-image-sbom.sh --image "$REF" --out "$RUNNER_TEMP/out/${{ matrix.dir }}.sbom.json"
+      - name: Record the digest
+        if: github.event_name != 'pull_request'
+        env:
+          DIR: ${{ matrix.dir }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          UPSTREAM: ${{ matrix.upstream_digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          printf '{"dir":"%s","digest":"%s","upstream_digest":"%s"}\n' "$DIR" "$DIGEST" "$UPSTREAM" >"$RUNNER_TEMP/out/${DIR}.digest.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: base-${{ matrix.dir }}
+          path: ${{ runner.temp }}/out/
+
+  repin:
+    name: Open the re-pin PR
+    needs: [plan, build]
+    # Only images that scanned clean are re-pinned: a row whose scan fails
+    # uploads no digest, stays red in this run, and is named in the PR body,
+    # so one image an upstream has not fixed yet does not hold back the rest.
+    if: always() && github.event_name != 'pull_request' && needs.plan.outputs.any == 'true' && (needs.build.result == 'success' || needs.build.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          pattern: base-*
+          path: ${{ runner.temp }}/in
+          merge-multiple: true
+      - name: Re-pin consumers and open the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          IN: ${{ runner.temp }}/in
+          PLAN: ${{ needs.plan.outputs.build }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+          python3 - "$IN" >"$RUNNER_TEMP/digests.json" <<'PY'
+          import json, pathlib, sys
+          rows = [json.loads(p.read_text()) for p in pathlib.Path(sys.argv[1]).glob("*.digest.json")]
+          print(json.dumps({r["dir"]: r["digest"] for r in rows}))
+          for r in rows:
+              if r["upstream_digest"]:
+                  print(f'{r["dir"]} {r["upstream_digest"]}', file=open(sys.argv[1] + "/bumps.txt", "a"))
+          PY
+          if [ -f "$IN/bumps.txt" ]; then
+            while read -r dir digest; do python3 scripts/base-images.py bump-upstream "$dir" "$digest"; done <"$IN/bumps.txt"
+          fi
+          if [ "$(cat "$RUNNER_TEMP/digests.json")" = "{}" ]; then
+            echo "No rebuilt image scanned clean; nothing to re-pin." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 scripts/base-images.py repin "$RUNNER_TEMP/digests.json" | tee "$RUNNER_TEMP/repinned.txt"
+          if git diff --quiet; then
+            echo "Nothing to re-pin: consumers already use these digests." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch="ci/base-image-repin-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898296+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -qam "chore(images): re-pin derived base images (#3923)"
+          git push -q origin "$branch"
+          {
+            echo "Scheduled derived base-image re-pin (#3923), from $RUN_URL."
+            echo
+            echo "| definition | new digest |"
+            echo "|---|---|"
+            python3 -c 'import json,sys; [print(f"| {k} | `{v}` |") for k,v in sorted(json.load(open(sys.argv[1])).items())]' "$RUNNER_TEMP/digests.json"
+            echo
+            echo "Every image above was scanned clean (fixable CRITICAL/HIGH) in that run."
+            python3 -c 'import json,sys; done=json.load(open(sys.argv[1])); left=[r["dir"] for r in json.loads(sys.argv[2]) if r["dir"] not in done]; print("Rebuilt but not clean, not re-pinned (see the run): " + ", ".join(left) + "." if left else "")' "$RUNNER_TEMP/digests.json" "$PLAN"
+            echo "Files re-pinned: $(grep -c '^re-pinned' "$RUNNER_TEMP/repinned.txt")."
+            echo
+            echo "This PR was opened with GITHUB_TOKEN, so no checks start on their own:"
+            echo "close and reopen it to start them, merge under the normal rule, then"
+            echo "deploy each re-pinned consumer through its documented path (docs/CI-CD.md, \"Derived base images\")."
+          } >"$RUNNER_TEMP/body.md"
+          pr=$(gh pr create --base main --head "$branch" --label base-image-repin \
+                 --title "chore(images): re-pin derived base images (#3923)" --body-file "$RUNNER_TEMP/body.md")
+          echo "Opened $pr" >>"$GITHUB_STEP_SUMMARY"
+          # One open re-pin PR at a time: the newest supersedes the rest.
+          gh pr list --label base-image-repin --state open --json number,url -q '.[].url' | while read -r old; do
+            [ "$old" = "$pr" ] && continue
+            gh pr close "$old" --delete-branch --comment "Superseded by $pr."
+          done
