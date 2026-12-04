@@ -274,7 +274,7 @@ services:
 
   honeypot-kibana-setup:
     <<: *runtime-defaults
-    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84
     container_name: hp-honeypot-kibana-setup
     restart: no
     entrypoint: ["sh", "/usr/local/bin/honeypot-kibana-setup.sh"]
@@ -623,7 +623,7 @@ services:
   # refresh to take effect (#1659; previously geoip.go's
   # threatIntelReloadLoop, retired with the Go dashboard).
   threat-cidrs-refresh:
-    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    image: ghcr.io/xore-inc/base-alpine:3.24@sha256:c3575271c0695d7b56052e0918af7f8fe8d1f13a139648267d85c61cdf88ad71
     container_name: hp-threat-cidrs-refresh
     profiles: [threat-intel]
     restart: unless-stopped

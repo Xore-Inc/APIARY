@@ -41,6 +41,40 @@ PRODUCTION_OPTIONS = {"temperature": 0.2, "seed": 144, "num_ctx": 65536, "num_pr
 MAX_TOOL_ROUNDS_FIRST = 12   # Rev·Deck's _DEFAULT_MAX_AUTONOMOUS_STEPS
 CONTAINER = os.environ.get("LLMBENCH_REVDECK_CONTAINER", "ghidra-revdeck-1")
 
+# Fixed regression cases (#4338 part C): always in the suite, whatever
+# max_cases is, and scored pass/fail on top of the usual score. The WannaCry
+# sample was classified by Rev·Deck as a game executable; it passes only when
+# the verdict calls it ransomware or a worm AND states every key piece of
+# evidence below.
+_SMB = r"(?:\bsmb\b|\b445\b|IPC\$)"
+_SPREAD = r"(?:propagat|spread|lateral|worm|exploit|scan)"
+REGRESSION_CASES: list[dict[str, Any]] = [{
+    "id": "wannacry-ca076102",
+    "sha256": "ca076102fad87da50fd422d479fd2c8f0ed5ec8466b6d4282a36c99b236b7354",
+    "label": {"facts": ["smb_spread", "crypto", "wininet"], "family": "wannacry", "rule": "regression #4338"},
+    "regression": {
+        "issue": "#4338",
+        "verdict": r"(?i)ransom|wanna\s*cry|\bwcry\b|\bwncry\b|\bworm\b",
+        "evidence": {
+            "kill_switch": r"(?i)kill[- ]?switch|iuqerfsodp9ifjaposdfjhgosurijfaewrwergwea",
+            "smb_ms17_010": rf"(?i)ms17-?010|eternal\s*blue|{_SMB}[^\n]{{0,160}}{_SPREAD}|{_SPREAD}[^\n]{{0,160}}{_SMB}",
+            "encryption": r"(?i)encrypt|crypt(?:acquirecontext|genkey|importkey|encrypt)|\baes\b|\brsa\b",
+            "ransom_note": r"(?i)ransom[- ]?note|@please_read_me@|r\.wnry|@wanadecryptor@|\.wncry|bitcoin|ransom (?:message|demand|payment)",
+        },
+    },
+}]
+REGRESSION_SAMPLE_DIRS = ("/var/lib/honeypot-sandbox/inbox/samples",)
+
+
+def regression_verdict(case: dict, verdict: str) -> dict | None:
+    """Pass/fail of a fixed regression case (#4338), or None for a normal case."""
+    reg = case.get("regression")
+    if not reg:
+        return None
+    evidence = {name: bool(re.search(pat, verdict or "")) for name, pat in reg["evidence"].items()}
+    verdict_ok = bool(re.search(reg["verdict"], verdict or ""))
+    return {"verdict_ok": verdict_ok, "evidence": evidence, "passed": verdict_ok and all(evidence.values())}
+
 # The bridge proper: validate + dispatch exactly like GhidraAssistant._execute_tool.
 BRIDGE = r'''
 import json, os, sys, tempfile
@@ -126,6 +160,29 @@ def build(es, out_path: Path, *, max_cases: int = 8, overrides_path: Path | None
         cases.append({"id": sha[:16], "sha256": sha, "job_id": job, "label": label,
                       "production": {"steps": rd.get("steps"), "tool_calls": rd.get("tool_calls"),
                                      "followups": (rd.get("followups") or {}).get("stop_reason")}})
+    # Fixed regression cases first (#4338): reuse a Rev·Deck job when one
+    # exists, otherwise upload the sample (analysis only, no chat).
+    regression = []
+    for rc in REGRESSION_CASES:
+        found = next((c for c in cases if c["sha256"] == rc["sha256"]), None)
+        if found:
+            cases.remove(found)
+            regression.append({**found, "id": rc["id"], "label": rc["label"], "regression": rc["regression"]})
+            continue
+        sample = next((Path(d) / rc["sha256"] for d in [*srcs[2:], *REGRESSION_SAMPLE_DIRS]
+                       if (Path(d) / rc["sha256"]).is_file()), None)
+        if sample is None:
+            log(f"[revdeck] regression {rc['id']}: sample not on this host, case left out")
+            continue
+        from .ghidra import load_worker
+        worker = load_worker()
+        job = worker._revdeck_upload(sample)
+        if job and worker._revdeck_wait(job):
+            regression.append({"id": rc["id"], "sha256": rc["sha256"], "job_id": job, "label": rc["label"],
+                               "regression": rc["regression"], "production": None})
+            log(f"[revdeck] regression {rc['id']}: analysed by Rev·Deck as job {job}")
+        else:
+            log(f"[revdeck] regression {rc['id']}: Rev·Deck upload/analysis failed")
     # Samples of the Ghidra suite that Rev·Deck has not analysed yet: upload
     # them (analysis only, no chat) with ghidra-worker's own client calls.
     if len(srcs) > 2 and len(cases) < max_cases:
@@ -153,7 +210,7 @@ def build(es, out_path: Path, *, max_cases: int = 8, overrides_path: Path | None
          "import json, tools; print(json.dumps([s.openai_schema() for s in tools.REGISTRY.values()]))"],
         check=True, capture_output=True, text=True).stdout.strip().splitlines()[-1])
     suite = {"suite": SUITE, "version": SUITE_VERSION, "system_prompt": system_prompt, "tools": tools,
-             "cases": cases[:max_cases]}
+             "cases": regression + cases[:max_cases]}
     out_path.write_text(json.dumps(suite, indent=1))
     log(f"[revdeck] wrote {len(suite['cases'])} cases, {len(tools)} tools, system prompt "
         f"{len(system_prompt or '')} chars to {out_path}")
@@ -292,6 +349,7 @@ def score_case(case: dict, rec: dict) -> dict:
     total, ok = citation_check(verdict, evidence)
     cite_rate = ok / total if total else 0.0
     verdict_score = 0.6 * fact_recall + 0.4 * cite_rate
+    regression = regression_verdict(case, verdict)
     score = (0.25 * tool_valid_rate + 0.25 * step_follow + 0.15 * bool(rec.get("reached_verdict"))
              + 0.35 * verdict_score) if calls else 0.15 * bool(rec.get("reached_verdict")) + 0.35 * verdict_score * 0.5
     return {"score": round(score, 4), "tool_calls": len(calls), "tool_valid_rate": round(tool_valid_rate, 3),
@@ -301,7 +359,7 @@ def score_case(case: dict, rec: dict) -> dict:
             "stop": rec.get("stop"), "facts_hit": hit, "fact_recall": round(fact_recall, 3),
             "citations": total, "citations_valid": ok, "verdict_score": round(verdict_score, 3),
             "context_est_tokens": rec.get("context_est_tokens"), "round_cap_hit": rec.get("round_cap_hit", 0),
-            "schema_valid": tool_valid_rate}
+            "schema_valid": tool_valid_rate, **({"regression": regression} if regression else {})}
 
 
 def run_model(mod, suite: dict, client, lease, model: str, out_dir: Path, ctx: dict, num_ctx: int,
@@ -342,6 +400,7 @@ def summarize(results: list[dict]) -> dict:
     return {"cases": n, "quality": round(100 * mean("score"), 1), "schema_valid": mean("tool_valid_rate"),
             "tool_valid_rate": mean("tool_valid_rate"), "step_follow_rate": mean("step_follow_rate"),
             "verdict_score": mean("verdict_score"), "reached_verdict": mean("reached_verdict"),
-            "tool_calls_mean": mean("tool_calls"), "context_est_max": max(x.get("context_est_tokens") or 0 for x in s)}
+            "tool_calls_mean": mean("tool_calls"), "context_est_max": max(x.get("context_est_tokens") or 0 for x in s),
+            "regression": {r["case"]: r["score"]["regression"] for r in results if r["score"].get("regression")}}
 
 

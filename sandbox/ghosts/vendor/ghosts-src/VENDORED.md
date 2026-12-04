@@ -197,9 +197,19 @@ dependency in this repo) — bump it by hand:
 `Dockerfile-api`'s `FROM mcr.microsoft.com/dotnet/sdk:10.0` was a floating
 tag the base-image CVE gate could not pin or exempt. It is now
 `mcr.microsoft.com/dotnet/sdk:10.0.402@sha256:0d99ebf1…`, the same digest
-`sandbox/ghosts/Dockerfile.api-prep` uses. That was the only line changed
+`sandbox/ghosts/Dockerfile.api-prep` uses. #3923 moved it to
+`sdk:10.0.404@sha256:cf3f65c8…` with the rest of the SDK pins (10.0.402 carried
+11 fixable HIGH findings in the bundled runtime, 10.0.404 none). That was the only line changed
 in `Dockerfile-api` at the time. The build that actually runs is `Dockerfile.api-prep`,
 which copies these sources and does not depend on this stage.
+
+## Dockerfile-client-universal base-image pin (#3923)
+
+`Dockerfile-client-universal`'s `FROM mcr.microsoft.com/dotnet/sdk:10.0.101`
+was an unpinned tag with 108 fixable CRITICAL/HIGH findings in the full
+base-image scan. It is now `sdk:10.0.404@sha256:cf3f65c8…`, the SDK every
+other GHOSTS build stage uses. That is the only line changed in the file; the
+client image that actually runs is built by `sandbox/ghosts/Dockerfile.client-prep`.
 
 ## Runtime base-image pins (2026-11-07)
 

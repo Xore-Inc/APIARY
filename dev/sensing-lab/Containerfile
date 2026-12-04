@@ -15,7 +15,7 @@
 # 2026-08-27 to what :8.0 pointed at that day (#2456) -- the same digest
 # vps/zeek/Containerfile carries. The list digest covers amd64 and arm64
 # alike, so lab and prod land on identical base bits however each host pulls.
-FROM docker.io/zeek/zeek:9.0.1@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0
+FROM docker.io/zeek/zeek:9.0.2@sha256:3e411089767bdcb3c5e6c07c1326d8bbad95a7a5515c7fc345ca48373ca66366
 
 # /usr/local/zeek is where the official image installs; /opt/zeek is the
 # source-build location and does not exist here.
@@ -49,11 +49,21 @@ RUN zkg autoconfig --force
 #
 # Pinned for the same reason as the hassh block below (#2456): --version
 # resolves to what prod's 2026-08-23 build had already shipped, read back out
-# of the running sensor's zkg state -- the v1.0.0 tag commit (2026-08-14).
+# of the running sensor's zkg state (aaf2113, "Fix ja4s ALPN encoding", 2026-11-25).
 # main has moved past it since; refreshing is a deliberate
 # docs/CONTAINER-UPDATES.md bump, not something a rebuild absorbs silently.
-RUN zkg install --force --skiptests --version aaf2113031b76e98642355b69bf83799c3e6b9af \
-        zeek/foxio/ja4
+#
+# #3923: zkg clones a package shallowly when --version is a commit sha
+# (zeekpkg manager: `shallow = is_sha1(version)`), so a pinned sha that is no
+# longer the upstream HEAD is "no such commit" on any uncached build: FoxIO
+# main moved past aaf2113 on 2026-12-02. The clone below is full and checked
+# out at the pin, and zkg installs from it, so the shallow copy's HEAD is the
+# pinned commit and zkg's own --version check still proves it.
+RUN git clone -q https://github.com/FoxIO-LLC/ja4 /tmp/zkg-src/ja4 \
+    && git -C /tmp/zkg-src/ja4 checkout -q aaf2113031b76e98642355b69bf83799c3e6b9af \
+    && zkg install --force --skiptests --version aaf2113031b76e98642355b69bf83799c3e6b9af \
+        /tmp/zkg-src/ja4 \
+    && rm -rf /tmp/zkg-src
 
 # HASSH fingerprints the SSH handshake's algorithm lists, which the attacker
 # cannot trivially forge -- unlike the banner string that is currently our only
