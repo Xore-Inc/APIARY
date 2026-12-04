@@ -124,6 +124,22 @@ class Keyboard:
 STOP = [False]  # set by SIGTERM: the sample finished, the "user" goes home too
 
 
+RESULT_OWNER = 0  # the guest runner is root and creates the result directory
+
+
+def result_path(out, name):
+    """DIR/name for one of this module's fixed file names; DIR must be a real directory,
+    owned by root, and the file must stay inside it (the runner passes its own result dir)."""
+    base = os.path.realpath(out)
+    st = os.lstat(base)
+    if not os.path.isdir(base) or st.st_uid != RESULT_OWNER:
+        raise SystemExit(f"--out {out!r} is not a root-owned directory")
+    path = os.path.realpath(os.path.join(base, name))
+    if os.path.dirname(path) != base:
+        raise SystemExit(f"{name} escapes {base}")
+    return path
+
+
 def stamp():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
@@ -131,7 +147,7 @@ def stamp():
 class Session:
     def __init__(self, keyboard, out, rng, deadline, user, vt):
         self.kb, self.rng, self.deadline, self.user, self.vt = keyboard, rng, deadline, user, vt
-        self.log = open(os.path.join(out, "interaction.log"), "a", buffering=1)
+        self.log = open(result_path(out, "interaction.log"), "a", buffering=1)
         self.commands = []
 
     def note(self, action, **fields):
@@ -228,7 +244,7 @@ def sh(*argv, **kw):
 
 def snapshot(out, label):
     text = f"## {label} {stamp()}\n" + sh("who").stdout + sh("w", "-h").stdout
-    with open(os.path.join(out, "interaction-who.txt"), "a") as handle:
+    with open(result_path(out, "interaction-who.txt"), "a") as handle:
         handle.write(text + "\n")
     return sh("who").stdout
 
@@ -249,7 +265,7 @@ def main():
     def finish(**more):
         summary.update(more)
         summary["finished_at"] = stamp()
-        with open(os.path.join(args.out, "interaction-summary.json"), "w") as handle:
+        with open(result_path(args.out, "interaction-summary.json"), "w") as handle:
             json.dump(summary, handle, indent=2)
         return 0
 

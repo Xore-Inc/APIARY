@@ -7,6 +7,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("guest_interact", HERE / "guest-interact.py")
 gi = importlib.util.module_from_spec(spec)
@@ -21,6 +23,11 @@ class FakeKeyboard:
     def tap(self, code, shift=False, ctrl=False):
         self.taps.append((code, shift, ctrl))
         self.count += 1
+
+
+@pytest.fixture(autouse=True)
+def _tmp_counts_as_root_owned(monkeypatch):
+    monkeypatch.setattr(gi, "RESULT_OWNER", gi.os.getuid())
 
 
 def session(tmp_path, seconds=60):
@@ -111,3 +118,9 @@ def test_the_opening_is_a_person_sitting_down_and_writing_a_note(tmp_path, monke
 def test_every_scripted_line_can_be_typed():
     for line in ["PROMPT_COMMAND='history -a'", "mkdir -p Documents", "nano Documents/notes.txt", "cat Documents/notes.txt", "ls -la Documents"]:
         assert all(gi.keys_for(c) is not None for c in line), line
+
+
+def test_result_files_stay_inside_the_result_directory(tmp_path):
+    assert gi.result_path(str(tmp_path), "interaction.log") == str(tmp_path.resolve() / "interaction.log")
+    with pytest.raises(SystemExit):
+        gi.result_path(str(tmp_path), "../escape")
