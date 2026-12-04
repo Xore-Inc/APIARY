@@ -203,9 +203,10 @@ if ($cfg.interval_max -le $cfg.interval_min) { $cfg.interval_max = $cfg.interval
 $human = $null
 if ($job.interactivity -ne "off" -or $control) {
     $humanScript = {
-        param($deadline, $logFile, $cfgJson, $pauseFlag, $stopFlag)
+        param([string]$deadlineText, [string]$logFile, [string]$cfgFile, [string]$pauseFlag, [string]$stopFlag)
         trap { Add-Content $logFile "$(Get-Date -Format o) interaction error: $($_.Exception.Message)"; continue }
-        $cfg = $cfgJson | ConvertFrom-Json
+        $deadline = [datetime]::Parse($deadlineText, $null, [System.Globalization.DateTimeStyles]::RoundtripKind)
+        $cfg = Get-Content -LiteralPath $cfgFile -Raw | ConvertFrom-Json
         function Act($what) { Add-Content $logFile "$(Get-Date -Format o) $what" }
         Act "interaction running profile=$($cfg.profile)"
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
@@ -214,7 +215,7 @@ if ($job.interactivity -ne "off" -or $control) {
 [DllImport("user32.dll")] public static extern void mouse_event(int f, int dx, int dy, int d, int e);
 "@
         $rand = New-Object System.Random
-        $labels = @("OK", "Yes", "Run", "Allow", "Open", "Next", "Next >", "Install", "I Agree", "I accept", "Accept", "Continue", "Finish", "Close")
+        $labels = @("OK", "Yes", "Run", "Allow", "Open", "Next", "Next >", "Install", "I Agree", "I accept", "Accept", "Continue", "Finish")
         if ($cfg.enable_macros) { $labels += @("Enable Content", "Enable Editing", "Enable Macros", "Enable") } else { $labels += @("Enable Content", "Enable Editing") }
         $labels += @($cfg.extra_labels | ForEach-Object { [string]$_ })
         $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -269,35 +270,45 @@ if ($job.interactivity -ne "off" -or $control) {
             }
             if ($cfg.click_dialogs) {
                 $scan++
-                $seenButtons = New-Object System.Collections.Generic.List[string]
+                $seen = New-Object System.Collections.Generic.List[string]
+                $windows = 0; $buttons = 0
                 try {
                     $root = [System.Windows.Automation.AutomationElement]::RootElement
                     $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-                    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-                    foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+                    $tops = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+                } catch {
+                    $tops = @()
+                    if ($scanErrors -lt 5) { $scanErrors++; Act "dialog scan error (desktop): $($_.Exception.Message)" }
+                }
+                foreach ($w in $tops) {
+                    # One window's failure (a provider that hangs or a window that
+                    # just closed) must not end the scan of the others.
+                    try {
+                        $windows++
                         $wname = $w.Current.Name
                         foreach ($b in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
-                            $name = ($b.Current.Name -replace "&", "").Trim()
-                            # Title-bar buttons (Minimize, Maximize, Close) are never a
-                            # dialog's answer: pressing them would close the sample's window.
-                            $parent = $walker.GetParent($b)
-                            if ($parent -and $parent.Current.ControlType -eq [System.Windows.Automation.ControlType]::TitleBar) { continue }
-                            if ($wname -and $seenButtons.Count -lt 12) { $seenButtons.Add("${wname}: $name") }
-                            if ($labels -contains $name -and $b.Current.IsEnabled) {
-                                $pat = $null
-                                if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
-                                    $pat.Invoke(); Act "clicked '$name' in '$wname'"
-                                } elseif ($b.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$pat)) {
-                                    $pat.DoDefaultAction(); Act "clicked '$name' in '$wname' (default action)"
+                            try {
+                                $buttons++
+                                $name = ($b.Current.Name -replace "&", "").Trim()
+                                if ($wname -and $seen.Count -lt 16) { $seen.Add("${wname}: $name") }
+                                if ($labels -contains $name -and $b.Current.IsEnabled) {
+                                    $pat = $null
+                                    if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
+                                        $pat.Invoke(); Act "clicked '$name' in '$wname'"
+                                    } elseif ($b.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$pat)) {
+                                        $pat.DoDefaultAction(); Act "clicked '$name' in '$wname' (default action)"
+                                    }
                                 }
+                            } catch {
+                                if ($scanErrors -lt 5) { $scanErrors++; Act "dialog scan error (button): $($_.Exception.Message)" }
                             }
                         }
+                    } catch {
+                        if ($scanErrors -lt 5) { $scanErrors++; Act "dialog scan error (window): $($_.Exception.Message)" }
                     }
-                } catch {
-                    if ($scanErrors -lt 5) { $scanErrors++; Act "dialog scan error: $($_.Exception.Message)" }
                 }
-                # What the clicker sees, now and then, so a dialog it does not answer can be explained.
-                if ($scan % 15 -eq 1 -and $seenButtons.Count) { Act ("dialog scan sees: " + (($seenButtons | Select-Object -Unique) -join " | ")) }
+                # What the clicker sees, at the start and now and then, so a dialog it does not answer can be explained.
+                if ($scan -le 3 -or $scan % 15 -eq 0) { Act ("dialog scan $scan`: $windows windows, $buttons buttons; " + (($seen | Select-Object -Unique) -join " | ")) }
             }
             Start-Sleep -Milliseconds $rand.Next($cfg.interval_min, $cfg.interval_max)
         }
@@ -305,7 +316,15 @@ if ($job.interactivity -ne "off" -or $control) {
     }
     $cfg.profile = if ($auto -and $auto.name) { [string]$auto.name } else { "default" }
     $deadline = (Get-Date).AddSeconds($obsSecs)
-    $human = Start-Job -ScriptBlock $humanScript -ArgumentList $deadline, "$logs\interaction.log", ($cfg | ConvertTo-Json -Compress -Depth 4), $pauseFlag, $stopFlag
+    # A process of its own on this (interactive) desktop. A PowerShell job's
+    # host process does not get the user's desktop: in it UI Automation saw
+    # three nameless windows and the mouse moved nowhere (#4338, measured).
+    $humanFile = "$analysisDir\human.ps1"
+    $cfgFile = "$analysisDir\human.json"
+    Set-Content -LiteralPath $humanFile -Value $humanScript.ToString() -Encoding UTF8
+    Set-Content -LiteralPath $cfgFile -Value ($cfg | ConvertTo-Json -Compress -Depth 4) -Encoding UTF8
+    $humanArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$humanFile`" -deadlineText `"$($deadline.ToString('o'))`" -logFile `"$logs\interaction.log`" -cfgFile `"$cfgFile`" -pauseFlag `"$pauseFlag`" -stopFlag `"$stopFlag`""
+    $human = Start-Process -FilePath powershell.exe -ArgumentList $humanArgs -WindowStyle Hidden -PassThru
     Step "interaction started profile=$($cfg.profile)"
 }
 
@@ -376,7 +395,7 @@ if ($hooked) {
     while ((Get-Date) -lt $started.AddSeconds($obsSecs)) { Start-Sleep -Seconds 1 }
 } elseif ($remaining -gt 0) { Start-Sleep -Seconds $remaining }
 Step "observation_done"
-if ($human) { Stop-Job $human -ErrorAction SilentlyContinue; Remove-Job $human -Force -ErrorAction SilentlyContinue }
+if ($human) { Stop-Process -Id $human.Id -Force -ErrorAction SilentlyContinue }
 
 Snapshot "after"
 TryStep "autoruns_after" {
