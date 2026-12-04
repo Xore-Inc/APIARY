@@ -240,10 +240,15 @@ jobs:
             python3 -c 'import json,sys; done=json.load(open(sys.argv[1])); left=[r["dir"] for r in json.loads(sys.argv[2]) if r["dir"] not in done]; print("Rebuilt but not clean, not re-pinned (see the run): " + ", ".join(left) + "." if left else "")' "$RUNNER_TEMP/digests.json" "$PLAN"
             echo "Files re-pinned: $(grep -c '^re-pinned' "$RUNNER_TEMP/repinned.txt")."
             echo
-            echo "This PR was opened with GITHUB_TOKEN, so no checks start on their own:"
-            echo "close and reopen it to start them, merge under the normal rule, then"
-            echo "deploy each re-pinned consumer through its documented path (docs/CI-CD.md, \"Derived base images\")."
+            echo "Merge under the normal rule, then deploy each re-pinned consumer through its"
+            echo "documented path (docs/CI-CD.md, \"Derived base images\")."
           } >"$RUNNER_TEMP/body.md"
+          {
+            cat "$RUNNER_TEMP/body.md"
+            echo
+            echo "This PR was opened with GITHUB_TOKEN, so no checks start on their own:"
+            echo "close and reopen it to start them."
+          } >"$RUNNER_TEMP/body-pr.md"
           compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
           # The Xore-Inc organization does not allow GitHub Actions to create
           # pull requests (repository setting refused with 409). Where it is
@@ -251,7 +256,7 @@ jobs:
           # #3923 gets the link, and the operator opens the PR -- which also
           # starts its checks, as a PR opened with GITHUB_TOKEN would not.
           if pr=$(gh pr create --base main --head "$branch" --label base-image-repin \
-                    --title "chore(images): re-pin derived base images (#3923)" --body-file "$RUNNER_TEMP/body.md" 2>"$RUNNER_TEMP/pr.err"); then
+                    --title "chore(images): re-pin derived base images (#3923)" --body-file "$RUNNER_TEMP/body-pr.md" 2>"$RUNNER_TEMP/pr.err"); then
             echo "Opened $pr" >>"$GITHUB_STEP_SUMMARY"
             # One open re-pin PR at a time: the newest supersedes the rest.
             gh pr list --label base-image-repin --state open --json url -q '.[].url' | while read -r old; do
