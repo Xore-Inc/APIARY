@@ -31,7 +31,7 @@ RESULTS = Path(os.getenv("YARA_RESULTS", "/results/results.json"))
 FEED_DIR = Path(os.getenv("YARA_FEED_DIR", "/feeds"))
 INTERVAL = max(60, int(os.getenv("YARA_SCAN_INTERVAL", "900")))
 MAX_BYTES = max(1024, int(os.getenv("YARA_MAX_BYTES", str(64 * 1024 * 1024))))
-THREADS = max(1, int(os.getenv("YARA_THREADS", "2")))
+THREADS = max(1, int(os.getenv("YARA_THREADS", "4")))
 MAX_DETAILS = 50
 
 
@@ -96,7 +96,11 @@ class RuleSet:
             if compiled.is_file() and manifest.get("version"):
                 self.mode = "feed"
                 self.path = compiled
-                self.version = manifest["version"]
+                self.release = manifest["version"]
+                # A release is <UTC time>-<corpus digest>; the daily build makes
+                # a new one even when no rule changed. Results are keyed by the
+                # corpus, so an unchanged corpus is not rescanned every day.
+                self.version = "corpus:" + (manifest.get("compiled_sha256") or manifest["version"])[:16]
                 self.manifest = manifest
                 try:
                     self.meta = json.loads((release / "rules-meta.json").read_text(encoding="utf-8"))
@@ -259,6 +263,7 @@ def scan_all(rules: RuleSet) -> dict:
     if rules.mode == "feed":
         report["rules_sha256"] = rules.manifest.get("compiled_sha256", "")
         report["corpus_sha256"] = rules.manifest.get("compiled_sha256", "")
+        report["rules_release_version"] = rules.release
         report["rules_release"] = {k: rules.manifest.get(k) for k in ("version", "built_at", "yara_version", "active", "active_total", "quarantined", "sources")}
     else:
         report["rules_sha256"] = sha256(BAKED_RULES)
@@ -282,7 +287,7 @@ def main():
         temporary = RESULTS.with_suffix(".tmp")
         temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         temporary.replace(RESULTS)
-        print(json.dumps({"updated_at": report["updated_at"], "rules": rules.version, "samples": len(report["samples"]),
+        print(json.dumps({"updated_at": report["updated_at"], "rules": getattr(rules, "release", rules.version), "samples": len(report["samples"]),
                           "errors": len(report["errors"])}), flush=True)
         time.sleep(INTERVAL)
 
