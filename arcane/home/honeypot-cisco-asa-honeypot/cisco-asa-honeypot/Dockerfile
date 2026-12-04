@@ -1,7 +1,7 @@
 # Cisco ASA WebVPN + IKE decoy (CVE-2018-0101), Go port of
 # t3chn0m4g3/ciscoasa_honeypot (#238, #414) -- see main.go/ike.go's own
 # doc comments for the real (not vendored-as-is) behavior this reproduces.
-FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
 WORKDIR /src
 COPY go.mod .
 COPY *.go ./
