@@ -10,9 +10,15 @@
 #     in-guest orchestrator the at-logon task runs);
 #   * the default app associations (Edge for web links, Acrobat for PDF) and the
 #     policy that applies them at logon (as 21-vm-artifact-cleanup.ps1 does in a
-#     fresh build);
-# then converts the result to <out.qcow2> (+ .sha256, 0400). The caller installs
-# it (docs/sandbox/windows/golden-image-rebuild.md, "Patching").
+#     fresh build; they only reach a profile that does not exist yet);
+#   * the Edge policies of edge-policies.reg (#4320: no first run, no download
+#     prompt, no SmartScreen on downloads), the same list 05-offline-software.ps1
+#     sets in a fresh build;
+# then converts the result to <out.qcow2> (+ .sha256, 0400). The persona's
+# profile exists already, so the one step the policy cannot do, pressing
+# "Always" on Windows' first link chooser, is prime-default-browser.py (#4296),
+# run on <out.qcow2> next. The caller then installs the result
+# (docs/sandbox/windows/golden-image-rebuild.md, "Patching").
 set -euo pipefail
 [[ ${EUID} -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 golden=${1:?golden image}
@@ -51,6 +57,7 @@ qemu-img create -q -f qcow2 -F qcow2 -b "$(readlink -f "$golden")" "$work/overla
 virt-copy-in -a "$work/overlay.qcow2" "$work/orchestrator.ps1" /Analysis
 virt-copy-in -a "$work/overlay.qcow2" "$work/DefaultAssociations.xml" /ProgramData/Microsoft
 virt-win-reg --merge "$work/overlay.qcow2" "$work/policy.reg"
+virt-win-reg --merge "$work/overlay.qcow2" "$dir/edge-policies.reg"
 qemu-img convert -O qcow2 "$work/overlay.qcow2" "$out"
 (cd "$(dirname "$out")" && sha256sum "$(basename "$out")" > "$out.sha256")
 chmod 0400 "$out" "$out.sha256"

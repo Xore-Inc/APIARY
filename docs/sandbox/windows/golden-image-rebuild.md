@@ -91,11 +91,73 @@ the domain. It prints `eval_expires_utc=`.
 
 ## Patching (no rebuild)
 
-`patch-golden.sh <golden> <out>` writes the current in-guest orchestrator and
-the default app associations into a copy of an activated image, offline. Keep
-the previous golden under `rollback/`, install the new one on the read-only
-mount (`unshare -m` + `mount -o remount,bind,rw` in that namespace only), and
-update `.sha256`.
+`patch-golden.sh <golden> <out>` writes the current in-guest orchestrator, the
+default app associations and the Edge policies (`edge-policies.reg`) into a
+copy of an activated image, offline. The persona's profile exists already, so
+one thing cannot be done offline: Windows' first "Select an app to open this
+'http' link" prompt (see "Default browser" below). `prime-default-browser.py`
+answers it and writes the image that is installed:
+
+```bash
+sudo bash patch-golden.sh <golden> patched.qcow2
+sudo python3 -I prime-default-browser.py --domain win11-sandbox --image patched.qcow2 --out primed.qcow2 --log-dir DIR
+```
+
+Keep the previous golden under `rollback/`, install the primed image on the
+read-only mount (`unshare -m` + `mount -o remount,bind,rw` in that namespace
+only), and update `.sha256`. Run both steps under the host's KVM detonation lock
+(`flock /run/lock/honeypot-kvm-detonation.lock`) so no run starts meanwhile. A
+fresh build gets the same two things from `05-offline-software.ps1` (the Edge
+policies) and a `prime-default-browser.py` run after the activation step.
+
+### Default browser (#4296)
+
+The image installs Chrome and Firefox next to Edge. Windows 11 marks a newly
+registered browser "New" and shows its chooser (Edge pre-selected, "Always" /
+"Just once") the first time any link opens for the user, instead of opening the
+default. It stayed on screen for the rest of every run because nothing answered
+it. The AppDefaults log (`Microsoft-Windows-Shell-Core/AppDefaults`) shows the
+shell rewriting the per-user choice on every launch until a person presses
+"Always": `User choice has been reset to prog id MSEdgeHTM for http.
+CurrentDefaultProgId: .`
+
+What does **not** fix it, tested in the guest: a `DefaultAssociationsConfiguration`
+policy or `DISM /Import-DefaultAppAssociations` (they apply to a profile that
+does not exist yet; the persona's exists), removing the policy, deleting the
+per-user `UserChoice` keys offline (the shell recreates them and prompts again),
+a CPU/SMBIOS identity change. The `UserChoice` keys are protected by UCPD and
+cannot be written or deleted from inside the guest.
+
+What fixes it is what a person does. `prime-default-browser.py` boots the
+image from a throwaway overlay with the domain's own hardware identity and no
+network, lets an offline-staged job open an http link at logon, watches the
+screen over QMP, and presses "Always" on the chooser. The same job then opens an
+http and an https link again; the image is only written when the chooser stayed
+away and Edge started both times. The job and its logs are removed; the
+domain's TPM and NVRAM are not touched.
+
+### Evaluation watermark (#4296)
+
+The desktop shows "Windows 11 Enterprise Evaluation, Windows License valid for
+N days". It cannot be hidden by any supported setting: `PaintDesktopVersion`
+only controls the build line, the licence status here is `EnterpriseEval`
+(`TIMEBASED_EVAL`, activated on the domain's hardware), and `DISM /online
+/Get-TargetEditions` lists no edition it can be converted to. Removing it needs
+non-evaluation media (the Visual Studio subscription ISO and Xore's key, whose
+SHA-256 is in the "Xore to provide" list of #4182), not a tweak. No tool that
+patches or masks the watermark is used.
+
+### Edge policies (#4320)
+
+URL runs start Edge with a disposable `--user-data-dir`, so every run is a fresh
+profile. `edge-policies.reg` (merged by `patch-golden.sh`, mirrored in
+`05-offline-software.ps1`; `tests/docs/test_4320_edge_policies.py` keeps the two
+lists identical) sets: no first-run page, no sign-in or sync offer, no startup
+boost or background mode, no "where to save" prompt, downloads to the user's
+Downloads folder, download restrictions and SmartScreen (incl. for downloads)
+off, as for the rest of the sandbox. The browser then saves the file itself;
+the launcher's PowerShell fetch stays as a fallback and records in the run log
+when it was used.
 
 ## Install
 
@@ -106,10 +168,12 @@ sudo unshare -m --propagation private sh -c 'mount -o remount,bind,rw /var/dockg
 
 Never write to a golden afterwards; runs use CoW overlays in `/var/dockge/sandbox/vms/`.
 
-## Current images (2026-12-01)
+## Current images (2026-12-04)
 
 - win11: candidate `win11-sandbox-20261201T213915Z`, persona seed 4182
   (DESKTOP-HJDP6TC, s.iverson), activated sha256 `a215a8f1...`; patched golden
-  sha256 `6e4a1f42...` (rollback of the unpatched one in `rollback/`).
+  `6e4a1f42...` (2026-12-01); patched + Edge policies + default browser primed
+  `8948f4ee...` (2026-12-04, #4296/#4320; `rollback/win11-sandbox-6e4a1f42-pre4296.qcow2`).
 - server2025: candidate `server2025-sandbox-20261201T213753Z`, persona seed
-  4183, activated sha256 `09e46d0e...`; patched golden sha256 `09605480...`.
+  4183, activated sha256 `09e46d0e...`; patched golden sha256 `09605480...`
+  (not yet patched with the Edge policies or primed; same procedure).
