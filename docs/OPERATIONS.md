@@ -348,6 +348,46 @@ measure against, so the section degrades to "is the running revision the
 current tip of `main`" and says so in the report. Its exit 2 is still
 reported as **could not tell**, not as a pass.
 
+## Upstream threat knowledge: CVE and ATT&CK lists (#4076, #4339)
+
+`vulnerability.id` and `threat.*` are written only for ids found in the
+knowledge indices (`apiary-knowledge-attack-v1`, `apiary-knowledge-cve-v1`),
+which `scripts/upstream-knowledge-sync.py` fills from the official sources:
+
+| Source | Upstream | Pinned by | Licence |
+|---|---|---|---|
+| `mitre-attack` | `mitre-attack/attack-stix-data`, STIX 2.1, Enterprise + ICS + Mobile | `--attack-version` (default 20.1) | MITRE ATT&CK Terms of Use |
+| `cvelistV5` | CVE Program `CVEProject/cvelistV5` release "all CVEs at midnight" | `--cve-release` (default newest) | CVE Terms of Use |
+| `cisa-kev` | CISA Known Exploited Vulnerabilities catalog | its `catalogVersion` | CC0 1.0 |
+| `nvd` | NVD API 2.0, CVSS for the ids the telemetry has seen | fetch date | NVD terms of use |
+
+Each fetch lands in `/var/lib/apiary/knowledge/upstream/<source>/<version>/`
+with a `manifest.json` (source, version, upstream release, retrieval time,
+URLs, SHA-256 per file, licence), and `<source>/current` is switched only
+after a complete, verified fetch (rollback: point `current` back and re-run
+`load`). `load` writes the current versions, removes rows of older ones,
+stores each manifest in `apiary-knowledge-meta-v1` and re-executes the enrich
+policies. The Exploits view shows the loaded versions; every enriched document
+records the versions that validated it (`apiary.enrichment.*_version`).
+
+```sh
+# homeserver, as xore (internet, no ES)
+python3 -I scripts/upstream-knowledge-sync.py fetch --root /var/lib/apiary/knowledge
+# on the ES client network, as apiary-knowledge-sync (no internet)
+sudo docker run --rm --network apiary-es-clients -v /etc/apiary/es-ca/ca.crt:/ca.crt:ro \
+  -v /etc/apiary/es-clients/apiary-knowledge-sync.curlrc:/rc:ro -e ES_CURLRC=/rc -e ES_CA=/ca.crt \
+  -v /var/lib/apiary/knowledge:/k:ro -v "$PWD/scripts":/s:ro python:3.12-alpine \
+  python -I /s/upstream-knowledge-sync.py load --root /k
+# NVD CVSS for the CVEs seen: list them (ES), fetch (internet), load again
+... observed --out /k/observed-cves.txt
+python3 -I scripts/upstream-knowledge-sync.py fetch --root /var/lib/apiary/knowledge --sources nvd --nvd-ids /var/lib/apiary/knowledge/observed-cves.txt
+```
+
+A knowledge update changes nothing already indexed: re-run the documents
+through `geoip-honeypot` (an update-by-query with the pipeline, snapshot
+first) to apply it to older data. The scheduled sync (daily KEV, weekly the
+rest, on MITRE releases) and its freshness alarm are #4339's.
+
 ## Live compose drift check (#4264)
 
 `scripts/live-file-drift-check.py` compares the compose files that are live on

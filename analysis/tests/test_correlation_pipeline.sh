@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# #4075/#4076: the session key and the CVE / MITRE ATT&CK enrichment that
+# elasticsearch-setup.sh installs, end to end on a real Elasticsearch: the
+# whole setup script runs against a throwaway node (knowledge indices, enrich
+# policies, component template, apiary-threat-enrich, geoip-honeypot), a
+# minimal knowledge set is loaded the way upstream-knowledge-sync.py loads
+# it, and documents of several families are simulated through the pipeline.
+#
+# Asserts: records of one flow from different families share session.id; a
+# sensor record without a flow keeps its own session id; only ids in the
+# knowledge lists are stored (an invented or revoked one is refused and
+# recorded); dionaea's CVE range is expanded; tactics come from ATT&CK.
+#
+# Usage: analysis/tests/test_correlation_pipeline.sh
+set -euo pipefail
+
+ES_IMAGE="docker.elastic.co/elasticsearch/elasticsearch:9.5.7@sha256:8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91"
+
+if ! command -v docker >/dev/null 2>&1; then echo "SKIP: docker is not installed"; exit 0; fi
+if ! docker info >/dev/null 2>&1; then echo "SKIP: docker daemon is not reachable"; exit 0; fi
+if ! docker pull -q "$ES_IMAGE" >/dev/null 2>&1; then echo "SKIP: could not pull $ES_IMAGE (no network egress?)"; exit 0; fi
+
+src_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+container="es-pipeline-test-$$"
+tmp="$(mktemp -d)"
+cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; rm -rf "$tmp"; }
+trap cleanup EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+pass() { echo "ok - $*"; }
+
+# Same throwaway node as test_geoip_pipeline.sh (ephemeral port, no disk
+# watermarks), plus path.repo: the setup script registers the snapshot repo.
+docker run -d --name "$container" -p "127.0.0.1::9200" \
+  -e discovery.type=single-node -e xpack.security.enabled=false \
+  -e cluster.routing.allocation.disk.threshold_enabled=false \
+  -e path.repo=/snapshots --tmpfs /snapshots \
+  -e ES_JAVA_OPTS="-Xms512m -Xmx512m" \
+  "$ES_IMAGE" >/dev/null
+port="$(docker port "$container" 9200/tcp | head -n1 | sed 's/.*://')"
+[ -n "$port" ] || fail "no host port published for $container"
+es_url="http://127.0.0.1:${port}"
+ready=0
+for _ in $(seq 1 40); do
+  if curl -fsS "$es_url/_cluster/health?wait_for_status=yellow&timeout=3s" >/dev/null 2>&1; then ready=1; break; fi
+  sleep 3
+done
+[ "$ready" -eq 1 ] || fail "Elasticsearch did not reach at least yellow at $es_url"
+
+ELASTICSEARCH_URL="$es_url" ES_HOME_NET="198.51.100.1" PUBLIC_IP="198.51.100.1" HONEYPOT_RETENTION_DAYS=21 \
+  sh "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" >"$tmp/setup.log" 2>&1 \
+  || { tail -5 "$tmp/setup.log" >&2; fail "elasticsearch-setup.sh failed"; }
+pass "elasticsearch-setup.sh installs knowledge indices, enrich policies and both pipelines"
+
+# A minimal knowledge set, shaped like upstream-knowledge-sync.py's rows.
+cat > "$tmp/knowledge.ndjson" <<'JSON'
+{"index":{"_index":"apiary-knowledge-attack-v1","_id":"technique:T1059"}}
+{"kind":"technique","id":"T1059","name":"Command and Scripting Interpreter","own_name":"Command and Scripting Interpreter","domain":"enterprise-attack","subtechnique":false,"parent":"","tactic_ids":["TA0002"],"tactic_names":["Execution"],"current":true,"attack_version":"test"}
+{"index":{"_index":"apiary-knowledge-attack-v1","_id":"technique:T1059.004"}}
+{"kind":"technique","id":"T1059.004","name":"Command and Scripting Interpreter: Unix Shell","own_name":"Unix Shell","domain":"enterprise-attack","subtechnique":true,"parent":"T1059","tactic_ids":["TA0002"],"tactic_names":["Execution"],"current":true,"attack_version":"test"}
+{"index":{"_index":"apiary-knowledge-attack-v1","_id":"technique:T1190"}}
+{"kind":"technique","id":"T1190","name":"Exploit Public-Facing Application","own_name":"Exploit Public-Facing Application","domain":"enterprise-attack","subtechnique":false,"parent":"","tactic_ids":["TA0001"],"tactic_names":["Initial Access"],"current":true,"attack_version":"test"}
+{"index":{"_index":"apiary-knowledge-attack-v1","_id":"technique:T1086"}}
+{"kind":"technique","id":"T1086","name":"PowerShell","own_name":"PowerShell","domain":"enterprise-attack","subtechnique":false,"parent":"","tactic_ids":["TA0002"],"tactic_names":["Execution"],"revoked":true,"current":false,"attack_version":"test"}
+{"index":{"_index":"apiary-knowledge-cve-v1","_id":"CVE-2021-44228"}}
+{"id":"CVE-2021-44228","state":"PUBLISHED","valid":true,"kev":true,"cvelist_version":"test"}
+{"index":{"_index":"apiary-knowledge-cve-v1","_id":"CVE-2017-0143"}}
+{"id":"CVE-2017-0143","state":"PUBLISHED","valid":true,"kev":true,"cvelist_version":"test"}
+{"index":{"_index":"apiary-knowledge-cve-v1","_id":"CVE-2017-0144"}}
+{"id":"CVE-2017-0144","state":"PUBLISHED","valid":true,"kev":true,"cvelist_version":"test"}
+{"index":{"_index":"apiary-knowledge-cve-v1","_id":"CVE-2017-0145"}}
+{"id":"CVE-2017-0145","state":"PUBLISHED","valid":true,"kev":true,"cvelist_version":"test"}
+{"index":{"_index":"apiary-knowledge-cve-v1","_id":"CVE-2099-0001"}}
+{"id":"CVE-2099-0001","state":"REJECTED","valid":false,"kev":false,"cvelist_version":"test"}
+JSON
+curl -fsS -X POST "$es_url/_bulk?refresh=true" -H 'Content-Type: application/x-ndjson' --data-binary "@$tmp/knowledge.ndjson" | grep -q '"errors":false' \
+  || fail "knowledge rows did not load"
+for p in apiary-cve-v1 apiary-attack-v1; do
+  curl -fsS -X POST "$es_url/_enrich/policy/$p/_execute?wait_for_completion=true" >/dev/null || fail "enrich policy $p did not execute"
+done
+pass "knowledge loaded and enrich policies executed"
+
+cat > "$tmp/docs.json" <<'JSON'
+{"docs": [
+ {"_source": {"@timestamp": "2026-12-04T09:25:35.976Z", "portbridge": {"sensor": "portbridge", "event": "connect", "src_ip": "203.0.113.9", "src_port": 40030, "port": 1433, "proto": "tcp", "community_id": "1:x2OHHJXGWAi68vpBX6XMuih760c="}, "network": {"community_id": "1:x2OHHJXGWAi68vpBX6XMuih760c=", "transport": "tcp"}, "event": {"sensor": "portbridge"}}},
+ {"_source": {"@timestamp": "2026-12-04T09:25:36.100Z", "honeypot": {"sensor": "cowrie", "session": "93061b463b77", "src_ip": "203.0.113.9", "src_port": 45188, "eventid": "cowrie.command.input", "input": "uname -a", "canonical_attck_techniques": ["T1059.004", "T9999", "T1086"], "wire_community_id": "1:x2OHHJXGWAi68vpBX6XMuih760c="}, "event": {"sensor": "cowrie"}}},
+ {"_source": {"@timestamp": "2026-12-04T09:25:36.500Z", "suricata": {"eve": {"event_type": "alert", "src_ip": "203.0.113.9", "src_port": 40030, "dest_ip": "198.51.100.1", "dest_port": 1433, "proto": "TCP", "community_id": "1:x2OHHJXGWAi68vpBX6XMuih760c=", "alert": {"signature": "ET EXPLOIT Apache log4j RCE Attempt (CVE-2021-44228)", "metadata": {"cve": ["CVE_2021_44228", "CVE_2099_0001"], "mitre_technique_id": ["T1190"], "mitre_tactic_id": ["TA0040"]}}}}, "network": {"community_id": "1:x2OHHJXGWAi68vpBX6XMuih760c="}, "event": {"sensor": "suricata"}}},
+ {"_source": {"@timestamp": "2026-12-04T09:30:00.000Z", "honeypot": {"sensor": "dionaea", "data": {"cve": "CVE-2017-0143..CVE-2017-0145"}}, "event": {"sensor": "dionaea"}}},
+ {"_source": {"@timestamp": "2026-12-04T09:31:00.000Z", "honeypot": {"sensor": "conpot", "session_id": "3fd70101-252c-4fbe-876d-d08824ef086f"}, "event": {"sensor": "conpot"}}}
+]}
+JSON
+curl -fsS -X POST "$es_url/_ingest/pipeline/geoip-honeypot/_simulate" -H 'Content-Type: application/json' --data-binary "@$tmp/docs.json" > "$tmp/out.json" \
+  || fail "simulate failed"
+
+python3 - "$tmp/out.json" <<'PY' || exit 1
+import json, sys
+docs = [d["doc"]["_source"] for d in json.load(open(sys.argv[1]))["docs"]]
+def get(d, path):
+    for k in path.split("."):
+        d = d.get(k) if isinstance(d, dict) else None
+    return d
+def check(ok, label, detail=""):
+    if not ok:
+        print(f"FAIL: {label} {detail}", file=sys.stderr); sys.exit(1)
+    print(f"ok - {label}")
+pb, cowrie, suri, dionaea, conpot = docs
+key = get(pb, "session.id")
+check(isinstance(key, str) and key.startswith("f") and len(key) == 25, "a flow record gets the flow session key", str(key))
+check(get(cowrie, "network.community_id") == "1:x2OHHJXGWAi68vpBX6XMuih760c=", "a sensor record takes portbridge's wire community_id")
+check(get(cowrie, "session.id") == key and get(suri, "session.id") == key, "portbridge, cowrie and Suricata records of one flow share session.id", f"{get(cowrie, 'session.id')} {get(suri, 'session.id')}")
+check(get(cowrie, "honeypot.session") == "93061b463b77", "the sensor's own session id is kept")
+check(get(conpot, "session.id") == "3fd70101-252c-4fbe-876d-d08824ef086f", "a record without a flow keeps the sensor's own session id")
+check(get(cowrie, "threat.technique.id") == ["T1059"] and get(cowrie, "threat.technique.subtechnique.id") == ["T1059.004"], "a sub-technique is stored under its parent", json.dumps(get(cowrie, "threat")))
+check(sorted(get(cowrie, "apiary.enrichment.rejected_attck") or []) == ["T1086", "T9999"], "invented and revoked technique ids are refused and recorded", str(get(cowrie, "apiary.enrichment.rejected_attck")))
+check(get(suri, "vulnerability.id") == ["CVE-2021-44228"], "only CVE ids in the list are stored", str(get(suri, "vulnerability.id")))
+check(get(suri, "apiary.enrichment.rejected_cve") == ["CVE-2099-0001"], "a rejected CVE record does not validate", str(get(suri, "apiary.enrichment.rejected_cve")))
+check(get(suri, "threat.tactic.id") == ["TA0001"], "tactics come from ATT&CK, not from the rule's metadata", str(get(suri, "threat.tactic.id")))
+check(get(dionaea, "vulnerability.id") == ["CVE-2017-0143", "CVE-2017-0144", "CVE-2017-0145"], "dionaea's CVE range is expanded", str(get(dionaea, "vulnerability.id")))
+check(get(cowrie, "apiary.enrichment.attack_version") == "test" and get(suri, "apiary.enrichment.cvelist_version") == "test", "the knowledge versions are recorded on the document")
+check(all(get(d, "apiary.enrichment.schema") == 1 for d in docs), "every record carries the pipeline schema marker")
+check(all("_apiary_tmp" not in d for d in docs), "no working fields are left behind")
+PY
+echo
+echo "all correlation pipeline tests passed"

@@ -115,7 +115,9 @@ done
 # after the heredoc (the body needs a placeholder substituted first, see
 # below), so it's no longer adjacent to "<<'JSON'" the way earlier versions
 # of this pipeline's install code had it.
-start_line=$(grep -n "cat <<'JSON'" "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" | head -1 | cut -d: -f1)
+# #4076: located by its own variable name, since the threat pipeline's heredoc
+# (apiary-threat-enrich) now comes first in the file.
+start_line=$(grep -n "geoip_pipeline_body=\"\$(cat <<'JSON'" "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" | head -1 | cut -d: -f1)
 body_start=$((start_line + 1))
 end_line=$(tail -n "+$body_start" "$src_root/arcane/home/honeypot-init/analysis/elasticsearch-setup.sh" | grep -n '^JSON$' | head -1 | cut -d: -f1)
 body_end=$((body_start + end_line - 2))

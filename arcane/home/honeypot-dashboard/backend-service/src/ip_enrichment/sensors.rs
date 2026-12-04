@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::canonical::promote_canonical_fields;
 use super::tftp::is_tftp_relay_record;
-use super::viamap::{resolve, settled, Join, JoinQuery, Transport, ViaMap};
+use super::viamap::{resolve, resolve_with_entry, settled, Join, JoinQuery, Transport, ViaEntry, ViaMap};
 
 #[cfg(test)]
 pub const TUNNEL_PEER_IP: &str = crate::fleet::DEFAULT_TUNNEL_PEER_IP;
@@ -210,6 +210,33 @@ fn mark_join(e: &mut Value, join: &Join) -> bool {
     changed
 }
 
+/// #4075: the wire flow key of a line portbridge relayed, from the dial the
+/// join attributed it to. `wire_community_id` lands in Elasticsearch as
+/// `honeypot.wire_community_id`, which geoip-honeypot promotes to
+/// `network.community_id`: the same key Suricata, Zeek, huginn and Arkime
+/// carry for that connection, so the sensor event joins its session.
+/// `wire_src_port` is the client's real source port (the sensor only saw the
+/// relay's). Nothing is written for a join that did not attribute.
+fn stamp_wire(e: &mut Value, entry: Option<&ViaEntry>) -> bool {
+    let Some(entry) = entry.filter(|entry| !entry.community_id.is_empty()) else { return false };
+    let mut changed = set_if_changed(e, "wire_community_id", entry.community_id.clone());
+    if entry.src_port != 0 && e.get("wire_src_port").and_then(Value::as_i64) != Some(entry.src_port) {
+        e["wire_src_port"] = Value::from(entry.src_port);
+        changed = true;
+    }
+    changed
+}
+
+/// #4075: the same flow key for a sensor that already logs the client's real
+/// address and source port (portbridge passes them in the PROXY header), found
+/// through portbridge's dial from that address and port (`ViaMap::client_flow`).
+fn stamp_direct_wire(e: &mut Value, vm: &ViaMap, ip: &str, port: i64, line_at: i64) -> bool {
+    match vm.client_flow(ip, port, line_at) {
+        Some(cid) => set_if_changed(e, "wire_community_id", cid.to_string()),
+        None => false,
+    }
+}
+
 /// Connection start times by (sensor, session id), for sensors that name
 /// their sessions (#3573).
 ///
@@ -404,7 +431,8 @@ pub fn enrich_line(line: &[u8], vm: &ViaMap, tftp_vm: &ViaMap, persona: &str) ->
     let line_at = extract_line_time(&e);
     if ip != crate::fleet::tunnel_peer_ip() {
         if !is_tftp_relay_record(&e, persona) {
-            return (marshal_if_changed(line, &e, fields_changed), true); // already correct or genuinely unknown
+            let wired = stamp_direct_wire(&mut e, vm, &ip, port, line_at);
+            return (marshal_if_changed(line, &e, fields_changed || wired), true); // already correct or genuinely unknown
         }
         if port == 0 {
             return (marshal_if_changed(line, &e, fields_changed), true);
@@ -431,8 +459,9 @@ pub fn enrich_line(line: &[u8], vm: &ViaMap, tftp_vm: &ViaMap, persona: &str) ->
         want_port: want_port(persona, &e),
         transport: line_transport(persona, &e),
     };
-    let join = resolve(vm, query);
+    let (join, wire) = resolve_with_entry(vm, query);
     let marked = mark_join(&mut e, &join);
+    stamp_wire(&mut e, wire);
     match join {
         Join::Attributed(real) => {
             e["src_ip"] = Value::from(real.to_string());
@@ -657,8 +686,9 @@ pub fn enrich_beelzebub_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _perso
     // check at all.
     let at = ev.get("DateTime").and_then(Value::as_str).and_then(parse_sensor_time).unwrap_or(0);
     let query = JoinQuery { via_port: port, at, want_port: 0, transport: Transport::Tcp };
-    let join = resolve(vm, query);
+    let (join, wire) = resolve_with_entry(vm, query);
     changed |= mark_join(&mut e, &join);
+    changed |= stamp_wire(&mut e, wire);
     let Join::Attributed(real) = join else {
         changed |= set_if_changed(&mut e, "src_ip", ip);
         return (marshal_if_changed(line, &e, changed), join == Join::Ambiguous);
@@ -990,7 +1020,8 @@ pub fn enrich_hellpot_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _persona
         want_port: e.get("DST_PORT").and_then(Value::as_str).and_then(|p| p.parse().ok()).unwrap_or(0),
         transport: Transport::Tcp,
     };
-    let join = resolve(vm, query);
+    let (join, wire) = resolve_with_entry(vm, query);
+    changed |= stamp_wire(&mut e, wire);
     let joined = match join {
         Join::Attributed(real) => Some(real.to_string()),
         _ => None,
@@ -1145,7 +1176,8 @@ pub fn enrich_galah_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _persona: 
         want_port: e.get("port").and_then(Value::as_str).and_then(|p| p.parse().ok()).unwrap_or(0),
         transport: Transport::Tcp,
     };
-    let join = resolve(vm, query);
+    let (join, wire) = resolve_with_entry(vm, query);
+    changed |= stamp_wire(&mut e, wire);
     let relayed = match join {
         Join::Attributed(real) => Some(real.to_string()),
         _ => None,
@@ -1207,7 +1239,8 @@ pub fn enrich_sentrypeer_line(line: &[u8], vm: &ViaMap, _tftp_vm: &ViaMap, _pers
     // which window applies.
     let at = extract_line_time(&e);
     let transport = e.get("transport_type").and_then(Value::as_str).map(Transport::parse).unwrap_or_default();
-    let join = resolve(vm, JoinQuery { via_port: port, at, want_port: 0, transport });
+    let (join, wire) = resolve_with_entry(vm, JoinQuery { via_port: port, at, want_port: 0, transport });
+    changed |= stamp_wire(&mut e, wire);
     changed |= mark_join(&mut e, &join);
     let Join::Attributed(real) = join else {
         changed |= set_if_changed(&mut e, "src_ip", ip);
@@ -2190,6 +2223,74 @@ mod tests {
             "dst_port": 2223, "eventid": eventid, "sensor": "cowrie", "timestamp": timestamp,
         }))
         .unwrap()
+    }
+
+    // ---- #4075: the wire flow key ----
+
+    fn pb_wire(vm: &mut ViaMap, ip: &str, src_port: i64, via_port: i64, time: &str, target: &str, cid: &str) {
+        super::super::viamap::parse_portbridge_line(
+            serde_json::to_vec(&json!({
+                "sensor": "portbridge", "event": "connect", "proto": "tcp", "src_ip": ip, "src_port": src_port,
+                "via_port": via_port, "target": target, "time": time, "community_id": cid,
+            }))
+            .unwrap()
+            .as_slice(),
+            vm,
+        );
+    }
+
+    #[test]
+    fn an_attributed_tunnel_line_carries_portbridges_wire_flow_key() {
+        let mut vm = ViaMap::new();
+        pb_wire(&mut vm, "203.0.113.60", 51515, 48160, "2026-12-04T09:00:00Z", "10.8.0.2:19023", "1:wireflowA=");
+        read_past(&mut vm, "2026-12-04T09:00:30Z");
+        let (out, resolved) =
+            enrich_line(&cowrie("4075a0000001", 48160, "2026-12-04T09:00:01Z", "cowrie.session.connect"), &vm, &ViaMap::new(), "cowrie");
+        assert!(resolved);
+        let e: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(e["wire_community_id"], json!("1:wireflowA="));
+        assert_eq!(e["wire_src_port"], json!(51515), "the client's port, not the relay's 48160");
+        assert_eq!(e["src_port"], json!(48160), "the sensor's own observation is kept");
+    }
+
+    #[test]
+    fn an_ambiguous_tunnel_line_gets_no_wire_flow_key() {
+        let mut vm = ViaMap::new();
+        pb_wire(&mut vm, "203.0.113.61", 51516, 48161, "2026-12-04T09:00:00Z", "10.8.0.2:19023", "1:wireflowB=");
+        pb_wire(&mut vm, "198.51.100.61", 40000, 48161, "2026-12-04T09:00:01Z", "10.8.0.2:19023", "1:wireflowC=");
+        read_past(&mut vm, "2026-12-04T09:00:30Z");
+        let (out, _) =
+            enrich_line(&cowrie("4075a0000002", 48161, "2026-12-04T09:00:01.5Z", "cowrie.session.connect"), &vm, &ViaMap::new(), "cowrie");
+        assert_eq!(field(&out, "tunnel_attribution").as_deref(), Some("ambiguous"));
+        assert!(field(&out, "wire_community_id").is_none());
+    }
+
+    fn direct(ip: &str, port: i64, time: &str) -> Vec<u8> {
+        serde_json::to_vec(&json!({"sensor": "cisco-asa-honeypot", "src_ip": ip, "src_port": port, "port": 8443, "proto": "https", "time": time})).unwrap()
+    }
+
+    #[test]
+    fn a_line_with_the_real_client_finds_its_wire_flow_key_by_the_clients_port() {
+        let mut vm = ViaMap::new();
+        pb_wire(&mut vm, "220.133.110.9", 36686, 44270, "2026-12-04T09:27:57Z", "10.8.0.2:8443", "1:directflow=");
+        let (out, resolved) = enrich_line(&direct("220.133.110.9", 36686, "2026-12-04T09:27:58Z"), &vm, &ViaMap::new(), "cisco-asa-honeypot");
+        assert!(resolved);
+        assert_eq!(field(&out, "wire_community_id").as_deref(), Some("1:directflow="));
+        assert_eq!(field(&out, "src_ip").as_deref(), Some("220.133.110.9"));
+    }
+
+    #[test]
+    fn a_reused_client_port_towards_two_flows_gets_no_wire_flow_key() {
+        let mut vm = ViaMap::new();
+        pb_wire(&mut vm, "220.133.110.10", 36687, 44271, "2026-12-04T09:00:00Z", "10.8.0.2:8443", "1:flowX=");
+        pb_wire(&mut vm, "220.133.110.10", 36687, 44272, "2026-12-04T09:05:00Z", "10.8.0.2:443", "1:flowY=");
+        let (out, _) = enrich_line(&direct("220.133.110.10", 36687, "2026-12-04T09:06:00Z"), &vm, &ViaMap::new(), "cisco-asa-honeypot");
+        assert!(field(&out, "wire_community_id").is_none());
+        // A dial after the line, or older than the window, does not count.
+        let (out, _) = enrich_line(&direct("220.133.110.10", 36687, "2026-12-04T08:59:00Z"), &vm, &ViaMap::new(), "cisco-asa-honeypot");
+        assert!(field(&out, "wire_community_id").is_none());
+        let (out, _) = enrich_line(&direct("220.133.110.10", 36687, "2026-12-04T16:00:00Z"), &vm, &ViaMap::new(), "cisco-asa-honeypot");
+        assert!(field(&out, "wire_community_id").is_none());
     }
 
     #[test]

@@ -76,6 +76,14 @@ pub struct ViaEntry {
     /// continues this entry's session moves `until` forward instead of adding
     /// an entry. 0 when no refresh was seen, which is every TCP entry.
     pub until: i64,
+    /// #4075: portbridge's `community_id` for the connection: the client's
+    /// address and port to the public address and the port it dialled, i.e.
+    /// the flow Suricata, Zeek, huginn and Arkime saw on the wire. Empty when
+    /// the line carried none.
+    pub community_id: String,
+    /// #4075: the client's own source port (portbridge's `src_port`), 0 when
+    /// the line carried none.
+    pub src_port: i64,
 }
 
 impl ViaEntry {
@@ -110,7 +118,19 @@ impl ViaEntry {
 pub struct ViaMap {
     ports: HashMap<i64, Vec<ViaEntry>>,
     newest_at: i64,
+    /// #4075: (client address, client source port) -> the dials it made, as
+    /// (dial time, community_id). For sensors that log the real client
+    /// address and port themselves (portbridge hands them the PROXY header):
+    /// their lines need no via_port join for the attacker, but still need the
+    /// wire flow key, and the client's own port is what names the connection.
+    clients: HashMap<(String, i64), Vec<(i64, String)>>,
+    client_inserts: usize,
 }
+
+/// #4075: the client index is swept of dials older than MAX_AGE_SECONDS
+/// behind the newest one every this many inserts, which bounds it to about
+/// six hours of connections (roughly 50,000 at the measured dial rate).
+const CLIENT_SWEEP_EVERY: usize = 4096;
 
 impl ViaMap {
     pub fn new() -> Self {
@@ -120,6 +140,51 @@ impl ViaMap {
     /// The newest portbridge dial time this map has read (epoch seconds).
     pub fn newest_at(&self) -> i64 {
         self.newest_at
+    }
+
+    fn note_client(&mut self, entry: &ViaEntry) {
+        if entry.community_id.is_empty() || entry.src_port == 0 || entry.at == 0 {
+            return;
+        }
+        let dials = self.clients.entry((entry.ip.clone(), entry.src_port)).or_default();
+        if !dials.iter().any(|(at, cid)| *at == entry.at && *cid == entry.community_id) {
+            dials.push((entry.at, entry.community_id.clone()));
+        }
+        self.client_inserts += 1;
+        if self.client_inserts.is_multiple_of(CLIENT_SWEEP_EVERY) {
+            let horizon = self.newest_at - MAX_AGE_SECONDS;
+            self.clients.retain(|_, dials| {
+                dials.retain(|(at, _)| *at >= horizon);
+                !dials.is_empty()
+            });
+        }
+    }
+
+    /// #4075: the wire flow key of a connection a sensor logged with the
+    /// client's real address and port, at `line_at` (epoch seconds).
+    ///
+    /// The dial has to precede the line (CLOCK_SKEW_SECONDS of tolerance) by
+    /// at most MAX_AGE_SECONDS, the same plausibility the via_port join uses.
+    /// When dials inside that window name different flows (a client reusing
+    /// its source port towards two services), nothing is returned: the line
+    /// does not say which one it belongs to, and a wrong key would put an
+    /// event into a stranger's session.
+    pub fn client_flow(&self, ip: &str, src_port: i64, line_at: i64) -> Option<&str> {
+        if ip.is_empty() || src_port == 0 || line_at == 0 {
+            return None;
+        }
+        let dials = self.clients.get(&(ip.to_string(), src_port))?;
+        let mut found: Option<&str> = None;
+        for (at, cid) in dials {
+            if *at > line_at + CLOCK_SKEW_SECONDS || line_at - *at > MAX_AGE_SECONDS {
+                continue;
+            }
+            match found {
+                Some(prev) if prev != cid.as_str() => return None,
+                _ => found = Some(cid.as_str()),
+            }
+        }
+        found
     }
 }
 
@@ -231,6 +296,8 @@ pub fn parse_portbridge_line(line: &[u8], m: &mut ViaMap) {
             .unwrap_or(0),
         transport: e.get("proto").and_then(Value::as_str).map(Transport::parse).unwrap_or_default(),
         until: 0,
+        community_id: e.get("community_id").and_then(Value::as_str).unwrap_or("").to_string(),
+        src_port: e.get("src_port").and_then(Value::as_f64).map(|p| p as i64).unwrap_or(0),
     };
     if entry.at > m.newest_at {
         m.newest_at = entry.at;
@@ -258,10 +325,11 @@ pub fn parse_portbridge_line(line: &[u8], m: &mut ViaMap) {
     if slot.contains(&entry) {
         return;
     }
-    slot.push(entry);
+    slot.push(entry.clone());
     if slot.len() > HISTORY {
         slot.remove(0);
     }
+    m.note_client(&entry);
 }
 
 /// portbridge writes RFC3339 with a `Z` (see connLogger's record builder).
@@ -396,10 +464,17 @@ pub struct JoinQuery {
 /// entry is never matched to an untimed line: without a time there is no
 /// window, and without a window every dial ever made on the port qualifies.
 pub fn resolve(m: &ViaMap, q: JoinQuery) -> Join<'_> {
+    resolve_with_entry(m, q).0
+}
+
+/// #4075: `resolve`, plus the portbridge entry that an `Attributed` answer
+/// came from (its community_id is the event's wire flow key). The entry is
+/// `None` for every other answer.
+pub fn resolve_with_entry(m: &ViaMap, q: JoinQuery) -> (Join<'_>, Option<&ViaEntry>) {
     if q.via_port == 0 {
-        return Join::Unmatched;
+        return (Join::Unmatched, None);
     }
-    let Some(slot) = m.get(&q.via_port) else { return Join::Unmatched };
+    let Some(slot) = m.get(&q.via_port) else { return (Join::Unmatched, None) };
     let fits = |entry: &&ViaEntry| port_matches(entry, q.want_port) && entry.transport.compatible(q.transport);
 
     let candidates: Vec<&ViaEntry> = if q.at == 0 {
@@ -413,7 +488,7 @@ pub fn resolve(m: &ViaMap, q: JoinQuery) -> Join<'_> {
             .filter(fits)
             .collect()
     };
-    let Some(newest) = candidates.iter().max_by_key(|e| e.at) else { return Join::Unmatched };
+    let Some(newest) = candidates.iter().max_by_key(|e| e.at) else { return (Join::Unmatched, None) };
 
     let rivals = |pred: &dyn Fn(&ViaEntry) -> bool| candidates.iter().any(|e| e.ip != newest.ip && pred(e));
     let ambiguous = if q.transport == Transport::Udp && q.at != 0 {
@@ -429,9 +504,9 @@ pub fn resolve(m: &ViaMap, q: JoinQuery) -> Join<'_> {
         rivals(&|_| true)
     };
     if ambiguous {
-        Join::Ambiguous
+        (Join::Ambiguous, None)
     } else {
-        Join::Attributed(newest.ip.as_str())
+        (Join::Attributed(newest.ip.as_str()), Some(*newest))
     }
 }
 
@@ -789,7 +864,7 @@ mod tests {
     // ---- #3573: resolve -- one answer, or an honest refusal ----
 
     fn timed(ip: &str, at: i64, target_port: i64, transport: Transport) -> ViaEntry {
-        ViaEntry { ip: ip.to_string(), at, target_port, transport, until: 0 }
+        ViaEntry { ip: ip.to_string(), at, target_port, transport, until: 0, ..Default::default() }
     }
 
     fn tcp(port: i64, at: i64) -> JoinQuery {
