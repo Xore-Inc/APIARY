@@ -15,7 +15,7 @@
 # 2026-08-27 to what :8.0 pointed at that day (#2456) -- the same digest
 # vps/zeek/Containerfile carries. The list digest covers amd64 and arm64
 # alike, so lab and prod land on identical base bits however each host pulls.
-FROM docker.io/zeek/zeek:9.0.1@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0
+FROM docker.io/zeek/zeek:9.0.2@sha256:3e411089767bdcb3c5e6c07c1326d8bbad95a7a5515c7fc345ca48373ca66366
 
 # /usr/local/zeek is where the official image installs; /opt/zeek is the
 # source-build location and does not exist here.

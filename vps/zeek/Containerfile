@@ -12,7 +12,7 @@
 # amd64 and arm64 alike, so lab and prod land on identical base bits however
 # each host pulls; moving it is a deliberate edit to this line, and that is
 # the point -- patch-level drift inside 8.0.x was invisible before the pin.
-FROM docker.io/zeek/zeek:9.0.1@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0
+FROM docker.io/zeek/zeek:9.0.2@sha256:3e411089767bdcb3c5e6c07c1326d8bbad95a7a5515c7fc345ca48373ca66366
 
 # The official image installs under /usr/local/zeek, not the /opt/zeek that
 # source builds use. Naming it explicitly rather than relying on the base
