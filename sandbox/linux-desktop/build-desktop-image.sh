@@ -164,6 +164,8 @@ stage_packages() {
         strace lsof file procps iproute2 tcpdump binutils python3-pefile libimage-exiftool-perl osslsigncode cabextract \
         qemu-user-binfmt binfmt-support xvfb wine wine64 wine32:i386 nodejs php-cli" \
     --run-command "$apt_get purge light-locker xfce4-screensaver gnome-initial-setup update-notifier apport whoopsie 2>/dev/null || true" \
+    --run-command "$apt_get purge gdm3 ubuntu-session gnome-shell 2>/dev/null || true" \
+    --run-command 'echo /usr/sbin/lightdm >/etc/X11/default-display-manager && ln -sf /usr/lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service' \
     --run-command "$apt_get autoremove --purge" \
     --mkdir /opt/thunderbird \
     --copy-in "$build/tb-unpack/thunderbird:/opt" \
@@ -267,11 +269,13 @@ stage_finish() {
   installed=$(jq -r .installed_at "$build/persona/persona.json")
   log "finish: remove the build's traces, date the install to $installed"
   virt-customize -a "$disk" \
+    --copy-in "$script_dir/guest/files/firefox-policies.json:/etc/firefox/policies" \
+    --run-command 'mv -f /etc/firefox/policies/firefox-policies.json /etc/firefox/policies/policies.json' \
     --run-command 'rm -f /etc/systemd/system/graphical.target.wants/realism.service /etc/systemd/system/realism.service /usr/local/sbin/realism-boot.sh; rm -rf /var/lib/realism' \
     --run-command "touch -d '$installed' /var/log/installer 2>/dev/null; true" \
     --run-command "find /etc /usr /opt /var/lib/dpkg /var/cache/debconf /boot -xdev -newermt '$installed' ! -newermt '$(date -u -d '-2 days' +%FT%TZ)' -exec touch -h -d '$installed' {} + 2>/dev/null; true" \
     --run-command 'sed -i -E "s/^(Start-Date|End-Date): [0-9-]+  [0-9:]+/\1: '"$(date -u -d "$installed" '+%Y-%m-%d  %H:%M:%S')"'/" /var/log/apt/history.log 2>/dev/null; true' \
-    --run-command 'rm -rf /opt/honeypot /var/lib/honeypot-result /var/log/honeypot-ca-count.txt; rm -f /var/log/cloud-init*.log /etc/machine-id /var/lib/dbus/machine-id; touch /etc/machine-id; rm -rf /var/lib/cloud /tmp/* /var/tmp/*' \
+    --run-command 'rm -rf /opt/honeypot /var/lib/honeypot-result /var/log/honeypot-ca-count.txt /root/*.txt; rm -f /var/log/cloud-init*.log /etc/machine-id /var/lib/dbus/machine-id; touch /etc/machine-id; rm -rf /var/lib/cloud /tmp/* /var/tmp/*' \
     --run-command 'apt-get clean; rm -rf /var/lib/apt/lists/*' >/dev/null
   # Chrome reads the user's NSS database for local roots (MITM network mode).
   local user

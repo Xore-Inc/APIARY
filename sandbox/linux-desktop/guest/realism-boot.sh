@@ -55,8 +55,13 @@ stamp() {  # path iso-mtime iso-atime
 
 if [[ $stage == first ]]; then
   use_app 25 /usr/lib/libreoffice libreoffice --writer
-  use_app 30 /usr/lib/firefox firefox about:blank
-  use_app 30 /opt/google/chrome google-chrome --no-default-browser-check about:blank
+  # Firefox's first start asks to accept its terms; a person clicks Continue.
+  as_user firefox about:blank >/dev/null 2>&1 &
+  sleep 20
+  as_user xdotool search --sync --onlyvisible --class firefox windowactivate --sync key --clearmodifiers Return 2>/dev/null
+  sleep 10
+  pkill -TERM -u "$uid" -f /usr/lib/firefox 2>/dev/null; sleep 4; pkill -KILL -u "$uid" -f /usr/lib/firefox 2>/dev/null
+  use_app 30 /opt/google/chrome google-chrome --no-first-run --no-default-browser-check about:blank
   use_app 30 /opt/thunderbird /opt/thunderbird/thunderbird
   as_user xdg-user-dirs-update
   echo "first stage done"
@@ -72,10 +77,14 @@ else
   install -m 0644 -o "$user" -g "$user" "$data/home/gtk-bookmarks" "$home/.config/gtk-3.0/bookmarks"
   install -m 0644 -o "$user" -g "$user" "$data/home/known_hosts" "$home/.ssh/known_hosts"
 
-  # Firefox: the profile Firefox made for this install (installs.ini), our databases.
-  ff_profile=$(awk -F= '/^\[Install/{f=1} f&&$1=="Default"{print $2; exit}' "$home/.mozilla/firefox/installs.ini" 2>/dev/null)
-  if [[ -n $ff_profile && -d $home/.mozilla/firefox/$ff_profile ]]; then
-    d="$home/.mozilla/firefox/$ff_profile"
+  # Firefox: the profile Firefox made for this install (installs.ini), our
+  # databases. Current Firefox and Thunderbird keep their profiles under
+  # ~/.config (XDG); older ones under ~/.mozilla/firefox and ~/.thunderbird.
+  ff_root=$home/.config/mozilla/firefox
+  [[ -f $ff_root/installs.ini ]] || ff_root=$home/.mozilla/firefox
+  ff_profile=$(awk -F= '/^\[/{f=($0 ~ /^\[Install/)} f&&$1=="Default"{print $2; exit}' "$ff_root/installs.ini" 2>/dev/null)
+  if [[ -n $ff_profile && -d $ff_root/$ff_profile ]]; then
+    d="$ff_root/$ff_profile"
     rm -f "$d"/places.sqlite* "$d"/cookies.sqlite* "$d"/formhistory.sqlite* "$d"/favicons.sqlite*
     install -m 0644 -o "$user" -g "$user" "$data/browser/firefox/places.sqlite" "$data/browser/firefox/cookies.sqlite" \
       "$data/browser/firefox/formhistory.sqlite" "$d/"
@@ -86,6 +95,8 @@ else
   fi
   # Chrome: Default profile.
   cd_="$home/.config/google-chrome/Default"
+  [[ -d $home/.config/google-chrome ]] && install -d -m 0700 -o "$user" -g "$user" "$cd_"
+  [[ -f $cd_/Preferences ]] || install -m 0600 -o "$user" -g "$user" "$data/browser/chrome/Preferences" "$cd_/Preferences"
   if [[ -d $cd_ ]]; then
     rm -f "$cd_"/History "$cd_"/History-journal
     install -m 0600 -o "$user" -g "$user" "$data/browser/chrome/History" "$data/browser/chrome/Bookmarks" "$cd_/"
@@ -96,9 +107,11 @@ else
     echo "WARN: no Chrome profile found"
   fi
   # Thunderbird: the persona's mail in Local Folders, an account that names it.
-  tb_profile=$(awk -F= '/^\[Install/{f=1} f&&$1=="Default"{print $2; exit}' "$home/.thunderbird/installs.ini" 2>/dev/null)
-  if [[ -n $tb_profile && -d $home/.thunderbird/$tb_profile ]]; then
-    d="$home/.thunderbird/$tb_profile"
+  tb_root=$home/.config/thunderbird
+  [[ -f $tb_root/installs.ini ]] || tb_root=$home/.thunderbird
+  tb_profile=$(awk -F= '/^\[/{f=($0 ~ /^\[Install/)} f&&$1=="Default"{print $2; exit}' "$tb_root/installs.ini" 2>/dev/null)
+  if [[ -n $tb_profile && -d $tb_root/$tb_profile ]]; then
+    d="$tb_root/$tb_profile"
     install -d -o "$user" -g "$user" "$d/Mail/Local Folders"
     install -m 0600 -o "$user" -g "$user" "$data/mail/Inbox" "$d/Mail/Local Folders/Inbox"
     name=$(jq -r .user.display_name "$data/persona.json")

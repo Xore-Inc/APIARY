@@ -278,6 +278,8 @@ KEY.update({"alt": 56, "f4": 62, "pagedown": 109, "home": 102})
 # Window titles and what a person does about them. First match wins.
 DIALOGS = [
     ("macro", r"security warning|macro"),
+    # First-start and tip windows a person closes without reading.
+    ("close", r"^(welcome to libreoffice|tip of the day|what's new)"),
     ("default", r"^(question|warning|information|confirm|open with|opening |run file|untrusted application|launch application)"),
     ("default", r"(would you like|do you want|keep current format|repair|recovery)"),
 ]
@@ -451,6 +453,9 @@ class Desktop:
                 else:
                     self.chord("alt", "d")
                     self.note("dialog", title=title, answer="disable macros")
+            elif kind == "close":
+                self.kb.tap(KEY["esc"])
+                self.note("dialog", title=title, answer="closed")
             elif self.click_dialogs:
                 self.kb.tap(KEY["enter"])
                 self.note("dialog", title=title, answer="default button")

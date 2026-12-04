@@ -6,8 +6,20 @@
     "DontCheckDefaultBrowser": true,
     "OverrideFirstRunPage": "",
     "OverridePostUpdatePage": "",
-    "UserMessaging": {"WhatsNew": false, "ExtensionRecommendations": false, "FeatureRecommendations": false, "UrlbarInterventions": false, "SkipOnboarding": true, "MoreFromMozilla": false},
+    "UserMessaging": {
+      "WhatsNew": false,
+      "ExtensionRecommendations": false,
+      "FeatureRecommendations": false,
+      "UrlbarInterventions": false,
+      "SkipOnboarding": true,
+      "MoreFromMozilla": false
+    },
     "PromptForDownloadLocation": false,
-    "Certificates": {"Install": ["/usr/local/share/ca-certificates/apiary-sandbox-interception.crt"]}
+    "Certificates": {
+      "Install": [
+        "/usr/local/share/ca-certificates/apiary-sandbox-interception.crt"
+      ]
+    },
+    "SkipTermsOfUse": true
   }
 }

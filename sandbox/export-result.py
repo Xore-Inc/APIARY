@@ -251,7 +251,7 @@ def process_tree(trace_dir: Path, day: str, user: str, max_files: int = 4000, ma
 def files_written(changed: list, limit: int = 300):
     """#4182: the files the run created or changed (path, size, mtime) for the
     dashboard's Files panel; browser caches and the result folder left out."""
-    noise = ("/.cache/", "/var/lib/honeypot-result", "/.mozilla/firefox/", "/.config/google-chrome/", "/proc/", "/tmp/.X11-unix")
+    noise = ("/.cache/", "/var/lib/honeypot-result", "/.mozilla/firefox/", "/.config/mozilla/", "/.config/google-chrome/", "/.config/libreoffice/", "/proc/", "/tmp/.X11-unix")
     out = []
     for row in changed:
         parts = row.split("\t")
