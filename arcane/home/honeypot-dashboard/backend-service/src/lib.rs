@@ -141,6 +141,7 @@ pub mod webhook_url;
 pub mod zeek_proxy_attribution;
 pub mod worker;
 pub mod vault_rag;
+pub mod automation_profiles;
 pub mod workbench_api;
 pub mod workbench_domain;
 pub mod workbench_es;
@@ -1085,6 +1086,11 @@ pub fn api_router() -> ContractRouter {
         // #4220: live view tokens and screen recordings of sandbox children.
         .routes(utoipa_axum::routes!(live_view::create_live_session))
         .routes(utoipa_axum::routes!(live_view::recording))
+        .routes(utoipa_axum::routes!(live_view::create_feed_session))
+        .routes(utoipa_axum::routes!(live_view::create_control_token))
+        .routes(utoipa_axum::routes!(live_view::artifact))
+        .routes(utoipa_axum::routes!(workbench_api::list_automation_profiles, workbench_api::create_automation_profile))
+        .routes(utoipa_axum::routes!(workbench_api::update_automation_profile, workbench_api::delete_automation_profile))
         // #4222/#4223: operator uploads (admin only, streamed to disk).
         .routes(utoipa_axum::routes!(payload_upload::upload_sample))
         .routes(utoipa_axum::routes!(payload_upload::upload_tool))

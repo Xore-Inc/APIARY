@@ -1360,7 +1360,7 @@ def observe_with_early_stop(requested_secs: int) -> float:
 
 
 def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filename: str, extra: dict = None,
-                      tools: list = None) -> list:
+                      tools: list = None, orchestrator: Path = None) -> list:
     """virt-copy-in the sample plus a job.json describing it into VM_DISK,
     while the domain is stopped and nothing else has the disk open.
 
@@ -1390,6 +1390,13 @@ def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filenam
             [VIRT_COPY_IN_PATH, '-a', str(VM_DISK), str(staged_sample), '/Analysis/Inbox'],
             check=True, capture_output=True, text=True, timeout=120,
         )
+        # #4338: the version 3 orchestrator (control keys, automation profile)
+        # replaces the golden image's in this run's overlay only.
+        if orchestrator:
+            staged_orch = Path(tmp) / 'orchestrator.ps1'
+            staged_orch.write_bytes(b'\xef\xbb\xbf' + orchestrator.read_bytes().lstrip(b'\xef\xbb\xbf'))
+            subprocess.run([VIRT_COPY_IN_PATH, '-a', str(VM_DISK), str(staged_orch), '/Analysis'],
+                           check=True, capture_output=True, text=True, timeout=120)
         # #4223: the run's tools collection, in C:\Analysis\Tools before boot.
         staged_tools = []
         if tools:
@@ -1554,12 +1561,22 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     mode (netgw.py profile windows), the host capture, screenshots and the
     Sysmon-derived behaviour. No WinRM anywhere in this path."""
     options = options or winsbx.normalize_options({})
+    options.setdefault('control_mode', 'automatic')
+    options.setdefault('extend_max_seconds', 0)
+    options.setdefault('idle_fallback_seconds', 120)
+    options.setdefault('automation', None)
     if not GOLDEN_IMAGE.exists():
         raise RuntimeError(f'guest image {options["guest_image"]}: golden image {GOLDEN_IMAGE} is not built')
     _CURRENT_OUT_DIR[0] = out
     obs = int(options['duration_seconds'])
     target = options.get('target') or {'kind': 'file'}
     url_run = target.get('kind') == 'url' and not probe
+    # #4338: a manual or hybrid run observes up to its cap (the session plus
+    # the most time the analyst may add, after boot) and ends on the host's
+    # stop key (live_control.py); the session clock is this host's.
+    controlled = options['control_mode'] in ('manual', 'hybrid') and not probe
+    staged_obs = obs + int(options['extend_max_seconds']) + winsbx.BOOT_ALLOWANCE_SECONDS if controlled else obs
+    v3 = not probe and (bool(options.get('live_video')) or bool(options.get('automation'))) and winsbx.GUEST_ORCHESTRATOR.is_file()
     kind = 'powershell' if (probe or url_run) else winsbx.detect_kind(sample_path)
     # #4221: a URL run's "sample" is the launcher the request handoff wrote.
     run_name = 'probe.ps1' if probe else (winsbx.LAUNCHER_NAME if url_run else winsbx.run_name_for(options, sha, kind, capture_name))
@@ -1573,6 +1590,14 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         'interactivity': 'off' if options['interactivity'] == 'live' else options['interactivity'],
         'network_mode': options['network_mode'],
     }
+    if v3:
+        extra['version'] = 3
+        extra['automation'] = options.get('automation')
+        # A controlled run's automation is the one the analyst hands back to.
+        extra['live'] = {'control': controlled, 'start_paused': options['control_mode'] == 'manual',
+                         'settle_seconds': winsbx.URL_SETTLE_SECONDS if url_run else 0}
+        if options.get('automation') and options['interactivity'] != 'live':
+            extra['interactivity'] = 'automated'
     applied = {'run_name': run_name, 'detected_kind': kind, 'command_line_applied': bool(argv) and kind == 'pe-exe',
                'guest_image': options['guest_image'], 'domain': VM_DOMAIN, 'network_mode': options['network_mode']}
     mode = options['network_mode']
@@ -1581,11 +1606,16 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         raise RuntimeError('the sandbox kill switch is engaged; real-network runs are refused (netgw.py reset-kill)')
 
     revert_to_golden(start=False)
-    staged_tools = stage_job_offline(sample_path, sha, obs, 'probe.ps1' if probe else f'{sha[:16]}.bin', extra,
-                                     tools=None if probe else (target.get('tools') or []))
+    staged_tools = stage_job_offline(sample_path, sha, staged_obs, 'probe.ps1' if probe else f'{sha[:16]}.bin', extra,
+                                     tools=None if probe else (target.get('tools') or []),
+                                     orchestrator=winsbx.GUEST_ORCHESTRATOR if v3 else None)
+    applied['orchestrator'] = 'v3' if v3 else 'golden'
+    applied['control_mode'] = options['control_mode']
+    applied['automation_profile'] = (options.get('automation') or {}).get('name', '')
     gateway = False
     capture = shots = None
     recording = live = None
+    guest_capture = control = None
     tap = ''
     completed = False
     try:
@@ -1602,10 +1632,18 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         capture.snapshot('running')
         shots.start()
         if options.get('live_video') and not probe:
-            recording, live = start_live(options, job or f'windows-{sha[:12]}', obs)
-        log.info(f'{VM_DOMAIN} booted with job staged ({mode}); observing for up to {obs + WATCHDOG_BUFFER_SECS}s')
-        completed = wait_for_domain_shutoff(obs, WATCHDOG_BUFFER_SECS)
+            guest_capture = winsbx.GuestCapture(out, tap)
+            recording, live, control = start_live(options, job or f'windows-{sha[:12]}', staged_obs, out=out,
+                                                  feeds=live_feeds(out, options, guest_capture, url_run))
+        log.info(f'{VM_DOMAIN} booted with job staged ({mode}); observing for up to {staged_obs + WATCHDOG_BUFFER_SECS}s')
+        completed = wait_for_domain_shutoff(staged_obs, WATCHDOG_BUFFER_SECS)
     finally:
+        if control:
+            control.terminate()
+            try:
+                control.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                control.kill()
         if live:
             live.clear_active('windows-sandbox', options.get('run_id', ''))
         subprocess.run([VIRSH_PATH, '--connect', LIBVIRT_URI, 'destroy', VM_DOMAIN], capture_output=True, text=True)
@@ -1614,6 +1652,8 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
             shots.stop()
         if capture:
             capture.stop()
+        if guest_capture:
+            guest_capture.stop()
         if gateway:
             winsbx.netgw_down(out)
 
@@ -1643,6 +1683,12 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         dest = ARTIFACT_DIR / f'{job}.host.pcap'
         shutil.copyfile(capture.pcap, dest)
         dest.chmod(0o640)
+    # #4338: the guest tap's full frames, the run's PCAP download.
+    if guest_capture and job and guest_capture.pcap.exists() and 0 < guest_capture.pcap.stat().st_size <= 512 * 1024 * 1024:
+        dest = ARTIFACT_DIR / f'{job}.guest.pcap'
+        shutil.copyfile(guest_capture.pcap, dest)
+        dest.chmod(0o640)
+    actions = read_actions(out / 'actions.jsonl') + winsbx.interaction_actions(out / 'interaction.log')
     netgw_summary = None
     verdict = out / 'netgw' / 'egress-verdict.json'
     if verdict.exists():
@@ -1677,6 +1723,10 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         'sockets_before': winsbx.csv_lines(out / 'sockets_before.txt'),
         'sockets_after': winsbx.csv_lines(out / 'sockets_after.txt'),
         'orchestrator_log': '\n'.join(winsbx.csv_lines(out / 'orchestrator.log', 400)),
+        # #4338: analyst and automation actions, and the guest's full-frame capture.
+        'actions': actions, 'control_mode': options['control_mode'],
+        'automation_profile': options.get('automation'),
+        'pcap': {'file': f'{job}.guest.pcap'} if (guest_capture and job and (ARTIFACT_DIR / f'{job}.guest.pcap').exists()) else None,
     })
     if not probe:
         # The Browser-only check is the light run: no registry baseline diff.
@@ -1695,14 +1745,41 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         )
 
 
-def start_live(options: dict, job: str, obs: int):
+def read_actions(path: Path, limit: int = 500) -> list:
+    """#4338: the run's action log (live_control.py), for extra.json."""
+    out = []
+    for line in winsbx.csv_lines(path, limit):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get('action'), str):
+            out.append({k: entry[k] for k in ('seq', 't', 'actor', 'by', 'action', 'detail') if k in entry})
+    return out
+
+
+def live_feeds(out: Path, options: dict, guest_capture, url_run: bool) -> dict:
+    """#4338: the files live_feed.py reads while this run is live."""
+    feeds = {'actions': str(out / 'actions.jsonl'), 'stats_domain': VM_DOMAIN, 'guest_net': '10.10.10.'}
+    if guest_capture and guest_capture.proc:
+        feeds['pcap'] = str(guest_capture.pcap)
+    if options['network_mode'] == 'mitm' or options.get('tls_intercept'):
+        feeds['mitm'] = str(out / 'netgw' / 'mitm' / 'flows.jsonl')
+    if url_run:
+        feeds['browser_dir'] = str(out / 'browser')
+    return feeds
+
+
+def start_live(options: dict, job: str, obs: int, out: Path = None, feeds: dict = None):
     """#4220: record the guest screen into the export directory and, when the
-    run has its Workbench id, publish it to the live view bridge. Returns
-    (recorder or None, live_common or None); never raises into the run."""
+    run has its Workbench id, publish it to the live view bridge. #4338: with
+    the run's live sources and control facts, and live_control.py beside it.
+    Returns (recorder or None, live_common or None, control process or None);
+    never raises into the run."""
     modules = winsbx.live_modules()
     if not modules:
         log.error('live video requested but the live view is not installed (sandbox/live/install-live.sh); running without it')
-        return None, None
+        return None, None, None
     live_common, recorder = modules
     recording = None
     try:
@@ -1715,20 +1792,34 @@ def start_live(options: dict, job: str, obs: int):
     except Exception:
         log.error('screen recording did not start', exc_info=True)
         recording = None
-    live = None
+    live = control = None
     if options.get('run_id'):
+        facts = {'control_mode': options['control_mode'], 'duration': int(options['duration_seconds']),
+                 'extend_max': int(options['extend_max_seconds']), 'idle_fallback': int(options['idle_fallback_seconds']),
+                 'boot_allowance': winsbx.BOOT_ALLOWANCE_SECONDS, 'started': int(time.time())}
         try:
             live_common.publish_active('windows-sandbox', run_id=options['run_id'], job=job,
                                        interactive=options['interactivity'] == 'live',
                                        vnc={'kind': 'libvirt', 'domain': VM_DOMAIN},
-                                       ends_by=time.time() + obs + WATCHDOG_BUFFER_SECS)
+                                       ends_by=time.time() + obs + WATCHDOG_BUFFER_SECS, feeds=feeds, control=facts)
             live = live_common
-            log.info(f'live view published for {options["run_id"]} ({options["interactivity"]})')
+            log.info(f'live view published for {options["run_id"]} ({options["interactivity"]}, {options["control_mode"]})')
         except Exception:
             log.error('live view publish failed; the run goes on without it', exc_info=True)
+        control_py = Path(live_common.__file__).with_name('live_control.py')
+        if live and out is not None and control_py.is_file():
+            try:
+                control = subprocess.Popen(
+                    ['python3', '-I', str(control_py), 'serve', '--route', 'windows-sandbox', '--run-id', options['run_id'],
+                     '--domain', VM_DOMAIN, '--control-mode', options['control_mode'], '--duration', str(facts['duration']),
+                     '--extend-max', str(facts['extend_max']), '--idle-fallback', str(facts['idle_fallback']),
+                     '--boot-allowance', str(facts['boot_allowance']), '--actions', str(out / 'actions.jsonl')],
+                    stdout=subprocess.DEVNULL, stderr=open(out / 'live-control.log', 'w'))
+            except Exception:
+                log.error('live control did not start; the run goes on without it', exc_info=True)
     else:
         log.info('live video: no Workbench run id in the request; recording only')
-    return recording, live
+    return recording, live, control
 
 
 def _mark_legacy_winrm_status(out: Path, run_status: str, detail: str = '') -> None:

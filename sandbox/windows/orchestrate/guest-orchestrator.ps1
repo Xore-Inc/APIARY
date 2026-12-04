@@ -1,0 +1,400 @@
+# guest-orchestrator.ps1 - the in-guest orchestrator, version 3 (#4338).
+#
+# run_sample.py stages this file over C:\Analysis\orchestrator.ps1 (offline,
+# before boot, like job.json) for runs with live video or an automation
+# profile; every other run keeps the golden image's version 2. It is version 2
+# (packer/scripts/11-detonation-orchestrator.ps1) plus:
+#
+#   * job.automation: the automation profile (what the automated user does and
+#     its timing) instead of the fixed interaction loop;
+#   * job.live.control: manual and hybrid runs. The observation runs up to its
+#     cap (observation_secs) and ends early on the host's stop key; the
+#     automation pauses while the analyst drives. The host's keys are counted
+#     by a low-level keyboard hook that ignores injected input, so neither a
+#     sample's SendInput nor this script's own automation can fake them:
+#       F13  the analyst drives: the automation pauses (C:\Analysis\automation.paused)
+#       F14  the automation drives again
+#       F15  stop: C:\Analysis\stop.flag (the URL launcher closes the browser),
+#            the observation ends, collection runs as usual
+#   * every automation step is written to Logs\interaction.log (the host reads
+#     it into the report's Actions), every control change to orchestrator.log.
+#
+# Still nothing in here talks to the host.
+$ErrorActionPreference = "Continue"
+$analysisDir = "C:\Analysis"
+$logs = "$analysisDir\Logs"
+$jobPath = "$analysisDir\job.json"
+$logPath = "$logs\orchestrator.log"
+if (-not (Test-Path $jobPath)) { exit 0 }
+# One run per boot: a second logon in the same boot must not start it again.
+if (Test-Path "$logs\orchestrator.log") { exit 0 }
+
+function Step($msg) {
+    $line = "$(Get-Date -Format o) $msg"
+    Add-Content -Path $logPath -Value $line -Encoding UTF8
+}
+function TryStep($name, [scriptblock]$body) {
+    try { & $body; Step "$name : OK" } catch { Step "$name : FAILED -- $($_.Exception.Message)" }
+}
+function Snapshot($tag) {
+    TryStep "processes_$tag" {
+        Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine,
+            @{n = "CreationDate"; e = { if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString("o") } }} |
+            ConvertTo-Csv -NoTypeInformation | Out-File "$logs\processes_$tag.csv" -Encoding UTF8
+    }
+    TryStep "sockets_$tag" { netstat -ano | Out-File "$logs\sockets_$tag.txt" -Encoding UTF8 }
+    TryStep "services_$tag" { Get-Service | Select-Object Name, Status, StartType | ConvertTo-Csv -NoTypeInformation | Out-File "$logs\services_$tag.csv" -Encoding UTF8 }
+}
+
+Step "START"
+$job = Get-Content $jobPath -Raw | ConvertFrom-Json
+$version = if ($job.version) { [int]$job.version } else { 1 }
+$kind = if ($job.kind) { [string]$job.kind } else { "sample" }
+$obsSecs = [int]$job.observation_secs
+if ($obsSecs -lt 10) { $obsSecs = 10 }
+Step "job version=$version kind=$kind obs=$obsSecs network=$($job.network_mode)"
+$inbox = Join-Path "$analysisDir\Inbox" $job.sample_filename
+$started = Get-Date
+
+TryStep "sysmon_clear" { wevtutil cl Microsoft-Windows-Sysmon/Operational }
+TryStep "powershell_log_clear" { wevtutil cl Microsoft-Windows-PowerShell/Operational }
+
+if ($kind -eq "probe") {
+    # A benign network probe (verify-netgw.py Part B): a PowerShell script, run
+    # to its end or to the observation deadline, stdout kept.
+    TryStep "probe_run" {
+        $p = Start-Process powershell.exe -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$inbox`"" `
+            -RedirectStandardOutput "$logs\probe-stdout.txt" -RedirectStandardError "$logs\probe-stderr.txt" -PassThru -WindowStyle Hidden
+        if (-not $p.WaitForExit($obsSecs * 1000)) { Stop-Process -Id $p.Id -Force; Step "probe_run : deadline reached" }
+    }
+    Step "DONE"
+    Stop-Computer -Force
+    exit 0
+}
+
+# ---- where the sample runs from --------------------------------------------------
+$user = $env:USERNAME
+$profileDir = $env:USERPROFILE
+$location = if ($job.start_location) { [string]$job.start_location } else { "downloads" }
+switch ($location) {
+    "desktop"   { $dir = [Environment]::GetFolderPath("Desktop") }
+    "user_home" { $dir = $profileDir }
+    "appdata"   { $dir = $env:APPDATA }
+    "temp"      { $dir = $env:TEMP }
+    "windows"   { $dir = $env:WINDIR }
+    "root"      { $dir = "$env:SystemDrive\" }
+    default     { $dir = Join-Path $profileDir "Downloads" }
+}
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$runName = if ($job.run_name) { [string]$job.run_name } else { [string]$job.sample_filename }
+$target = Join-Path $dir $runName
+Copy-Item -LiteralPath $inbox -Destination $target -Force
+# Downloaded files carry the Mark of the Web; a sample in Downloads without it looks staged.
+if ($location -eq "downloads") {
+    TryStep "mark_of_the_web" { Set-Content -LiteralPath $target -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" }
+}
+Remove-Item -LiteralPath $inbox -Force -ErrorAction SilentlyContinue
+Step "sample_placed $target"
+# What existed in the start directory before the run (files the sample drops
+# there, such as an anti-VM tool's log, are collected afterwards).
+$before = @{}
+Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $before[$_.Name] = $true }
+
+# A downloaded file keeps its Mark of the Web (samples read it), but the
+# attachment manager does not stop the run with its "publisher could not be
+# verified" prompt for these types (a user would click Run).
+TryStep "attachment_policy" {
+    $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Associations"
+    New-Item -Path $k -Force | Out-Null
+    Set-ItemProperty $k LowRiskFileTypes ".exe;.dll;.msi;.bat;.cmd;.ps1;.js;.jse;.vbs;.vbe;.wsf;.hta;.scr;.com;.lnk"
+}
+
+if ($job.auto_confirm_uac) {
+    TryStep "uac_auto_confirm" {
+        $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+        Set-ItemProperty $k -Name ConsentPromptBehaviorAdmin -Value 0 -Type DWord
+        Set-ItemProperty $k -Name PromptOnSecureDesktop -Value 0 -Type DWord
+    }
+}
+
+Snapshot "before"
+TryStep "autoruns_before" {
+    $a = "C:\Tools\SysinternalsSuite\autorunsc64.exe"
+    if (Test-Path $a) { $p = Start-Process $a -ArgumentList "-a * -c -accepteula -nobanner" -RedirectStandardOutput "$logs\autoruns_before.csv" -PassThru -WindowStyle Hidden; if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force } }
+}
+
+# ---- automation (#4338: profile, pause and stop) ----------------------------------------
+$auto = $job.automation
+$live = $job.live
+$control = [bool]($live -and $live.control)
+$pauseFlag = "$analysisDir\automation.paused"
+$stopFlag = "$analysisDir\stop.flag"
+Remove-Item -LiteralPath $pauseFlag, $stopFlag -Force -ErrorAction SilentlyContinue
+if ($control) {
+    TryStep "control_keys_hook" {
+        Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+public static class ApiaryKeys {
+    public static int Pause, Resume, Stop;
+    public static bool Installed;
+    delegate IntPtr Proc(int n, IntPtr w, IntPtr l);
+    static Proc keep;
+    static IntPtr hook;
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, Proc p, IntPtr mod, uint tid);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int n, IntPtr w, IntPtr l);
+    [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string n);
+    [StructLayout(LayoutKind.Sequential)] struct KB { public uint vk; public uint scan; public uint flags; public uint time; public IntPtr extra; }
+    static IntPtr Cb(int n, IntPtr w, IntPtr l) {
+        int msg = (int)w;
+        if (n >= 0 && (msg == 0x100 || msg == 0x104)) {
+            KB k = (KB)Marshal.PtrToStructure(l, typeof(KB));
+            // LLKHF_INJECTED (0x10): SendInput from any process, never the host.
+            if ((k.flags & 0x10) == 0) {
+                if (k.vk == 0x7C || k.scan == 0x64 || k.scan == 0x5D) Interlocked.Increment(ref Pause);
+                else if (k.vk == 0x7D || k.scan == 0x65 || k.scan == 0x5E) Interlocked.Increment(ref Resume);
+                else if (k.vk == 0x7E || k.scan == 0x66 || k.scan == 0x5F) Interlocked.Increment(ref Stop);
+            }
+        }
+        return CallNextHookEx(hook, n, w, l);
+    }
+    public static void Start() {
+        Thread t = new Thread(() => {
+            keep = Cb;
+            hook = SetWindowsHookEx(13, keep, GetModuleHandle("user32"), 0);
+            Installed = hook != IntPtr.Zero;
+            Application.Run();
+        });
+        t.IsBackground = true;
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+    }
+}
+"@
+        [ApiaryKeys]::Start()
+        Start-Sleep -Milliseconds 500
+        if (-not [ApiaryKeys]::Installed) { throw "the keyboard hook did not install" }
+    }
+    if ($live.start_paused) {
+        New-Item -ItemType File -Force -Path $pauseFlag | Out-Null
+        Step "control analyst: the analyst drives from the start (manual); automation paused"
+    } else {
+        Step "control automation: the automation drives (hybrid)"
+    }
+}
+function Get-Cfg($name, $default) { if ($auto -and $null -ne $auto.$name) { $auto.$name } else { $default } }
+$cfg = @{
+    click_dialogs  = [bool](Get-Cfg "click_dialogs" $true)
+    extra_labels   = @(Get-Cfg "extra_labels" @())
+    move_mouse     = [bool](Get-Cfg "move_mouse" $true)
+    scroll         = [bool](Get-Cfg "scroll" $false)
+    type_text      = [bool](Get-Cfg "type_text" $false)
+    open_documents = [bool](Get-Cfg "open_documents" $false)
+    enable_macros  = [bool](Get-Cfg "enable_macros" $false)
+    browse_urls    = @(Get-Cfg "browse_urls" @())
+    interval_min   = [int](Get-Cfg "interval_min_ms" 800)
+    interval_max   = [int](Get-Cfg "interval_max_ms" 2500)
+    start_delay    = [int](Get-Cfg "start_delay_seconds" 0)
+}
+if ($cfg.interval_min -lt 100) { $cfg.interval_min = 100 }
+if ($cfg.interval_max -le $cfg.interval_min) { $cfg.interval_max = $cfg.interval_min + 100 }
+$human = $null
+if ($job.interactivity -ne "off" -or $control) {
+    $humanScript = {
+        param($deadline, $logFile, $cfgJson, $pauseFlag, $stopFlag)
+        trap { Add-Content $logFile "$(Get-Date -Format o) interaction error: $($_.Exception.Message)"; continue }
+        $cfg = $cfgJson | ConvertFrom-Json
+        function Act($what) { Add-Content $logFile "$(Get-Date -Format o) $what" }
+        Act "interaction running profile=$($cfg.profile)"
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+        Add-Type -Namespace Apiary -Name Mouse -MemberDefinition @"
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(int f, int dx, int dy, int d, int e);
+"@
+        $rand = New-Object System.Random
+        $labels = @("OK", "Yes", "Run", "Allow", "Open", "Next", "Next >", "Install", "I Agree", "I accept", "Accept", "Continue", "Finish", "Close")
+        if ($cfg.enable_macros) { $labels += @("Enable Content", "Enable Editing", "Enable Macros", "Enable") } else { $labels += @("Enable Content", "Enable Editing") }
+        $labels += @($cfg.extra_labels | ForEach-Object { [string]$_ })
+        $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $x = [int]($screen.Width / 2); $y = [int]($screen.Height / 2)
+        if ($cfg.start_delay -gt 0) { Start-Sleep -Seconds $cfg.start_delay }
+        $wasPaused = $false
+        $docsDone = $false; $browsed = 0; $typed = $false; $moves = 0
+        while ((Get-Date) -lt $deadline -and -not (Test-Path $stopFlag)) {
+            if (Test-Path $pauseFlag) {
+                if (-not $wasPaused) { Act "paused (the analyst drives)"; $wasPaused = $true }
+                Start-Sleep -Milliseconds 500; continue
+            }
+            if ($wasPaused) { Act "resumed (the automation drives)"; $wasPaused = $false }
+            if ($cfg.move_mouse) {
+                # A few small steps toward a random point, like a hand on a mouse.
+                $tx = $rand.Next(50, $screen.Width - 50); $ty = $rand.Next(50, $screen.Height - 50)
+                for ($i = 0; $i -lt 12; $i++) {
+                    $x += [int](($tx - $x) / (12 - $i)) + $rand.Next(-3, 4); $y += [int](($ty - $y) / (12 - $i)) + $rand.Next(-3, 4)
+                    [Apiary.Mouse]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds $rand.Next(15, 60)
+                }
+                $moves++
+                if ($moves % 20 -eq 1) { Act "mouse moved (x$moves so far)" }
+                if ($rand.Next(0, 10) -lt 2) {
+                    [Apiary.Mouse]::SetCursorPos([int]($screen.Width * 0.55), [int]($screen.Height * 0.45)) | Out-Null
+                    [Apiary.Mouse]::mouse_event(0x0002, 0, 0, 0, 0); Start-Sleep -Milliseconds $rand.Next(40, 90); [Apiary.Mouse]::mouse_event(0x0004, 0, 0, 0, 0)
+                }
+            }
+            if ($cfg.scroll -and $rand.Next(0, 10) -lt 4) {
+                $delta = 120 * $rand.Next(1, 4) * $(if ($rand.Next(0, 2) -eq 0) { -1 } else { 1 })
+                [Apiary.Mouse]::mouse_event(0x0800, 0, 0, $delta, 0); Act "scrolled $delta"
+            }
+            if ($cfg.open_documents -and -not $docsDone) {
+                $docsDone = $true
+                $docs = Get-ChildItem -LiteralPath ([Environment]::GetFolderPath("MyDocuments")) -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Extension -in ".docx", ".doc", ".xlsx", ".xls", ".pdf", ".txt", ".rtf" } | Select-Object -First 2
+                foreach ($d in $docs) { try { Start-Process -FilePath $d.FullName; Act "opened document $($d.Name)" } catch { Act "open document failed: $($d.Name)" } }
+            }
+            if ($browsed -lt @($cfg.browse_urls).Count -and $rand.Next(0, 10) -lt 3) {
+                $u = [string]@($cfg.browse_urls)[$browsed]; $browsed++
+                try { Start-Process -FilePath $u; Act "browsed $u" } catch { Act "browse failed: $u" }
+            }
+            if ($cfg.type_text -and -not $typed -and $rand.Next(0, 10) -lt 2) {
+                $typed = $true
+                try {
+                    $n = Start-Process notepad.exe -PassThru; Start-Sleep -Seconds 2
+                    $shell = New-Object -ComObject WScript.Shell
+                    if ($shell.AppActivate($n.Id)) {
+                        foreach ($ch in "meeting notes - call back re invoice, check the shared folder".ToCharArray()) { $shell.SendKeys([string]$ch); Start-Sleep -Milliseconds $rand.Next(60, 220) }
+                        Act "typed a note in Notepad"
+                    }
+                } catch { Act "typing failed: $($_.Exception.Message)" }
+            }
+            if ($cfg.click_dialogs) {
+                try {
+                    $root = [System.Windows.Automation.AutomationElement]::RootElement
+                    $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+                    foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)) {
+                        foreach ($b in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+                            $name = $b.Current.Name -replace "&", ""
+                            if ($labels -contains $name -and $b.Current.IsEnabled) {
+                                $pat = $null
+                                if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pat)) {
+                                    $pat.Invoke(); Act "clicked '$name' in '$($w.Current.Name)'"
+                                }
+                            }
+                        }
+                    }
+                } catch { }
+            }
+            Start-Sleep -Milliseconds $rand.Next($cfg.interval_min, $cfg.interval_max)
+        }
+        Act "interaction ended"
+    }
+    $cfg.profile = if ($auto -and $auto.name) { [string]$auto.name } else { "default" }
+    $deadline = (Get-Date).AddSeconds($obsSecs)
+    $human = Start-Job -ScriptBlock $humanScript -ArgumentList $deadline, "$logs\interaction.log", ($cfg | ConvertTo-Json -Compress -Depth 4), $pauseFlag, $stopFlag
+    Step "interaction started profile=$($cfg.profile)"
+}
+
+# ---- launch -----------------------------------------------------------------------------
+$ext = [IO.Path]::GetExtension($target).ToLowerInvariant()
+$userArgs = @()
+if ($job.command_line_args) { $userArgs = @($job.command_line_args | ForEach-Object { [string]$_ }) }
+function Quote($s) { if ($s -match '[\s"]') { '"' + ($s -replace '"', '\"') + '"' } else { $s } }
+switch ($ext) {
+    ".dll" { $file = "$env:WINDIR\System32\rundll32.exe"; $argv = @("$target,#1") }
+    ".ps1" { $file = "powershell.exe"; $argv = @("-ExecutionPolicy", "Bypass", "-File", $target) + $userArgs }
+    { $_ -in ".js", ".jse", ".vbs", ".vbe", ".wsf" } { $file = "$env:WINDIR\System32\wscript.exe"; $argv = @($target) + $userArgs }
+    { $_ -in ".bat", ".cmd" } { $file = "$env:WINDIR\System32\cmd.exe"; $argv = @("/c", $target) + $userArgs }
+    ".msi" { $file = "$env:WINDIR\System32\msiexec.exe"; $argv = @("/i", $target, "/qb") }
+    ".hta" { $file = "$env:WINDIR\System32\mshta.exe"; $argv = @($target) }
+    ".exe" { $file = $target; $argv = $userArgs }
+    default { $file = $null; $argv = @() }   # documents etc.: the shell association (Office, Reader, ...)
+}
+$argLine = ($argv | ForEach-Object { Quote $_ }) -join " "
+$elevated = [bool]$job.elevate
+Step "sample_launch file=$file args=$argLine elevated=$elevated"
+$launchedPid = 0
+try {
+    if ($elevated) {
+        if ($file) { $p = Start-Process -FilePath $file -ArgumentList $argLine -WorkingDirectory $dir -PassThru }
+        else { $p = Start-Process -FilePath $target -WorkingDirectory $dir -PassThru }
+        if ($p) { $launchedPid = $p.Id }
+    } else {
+        # Medium IL: a one-shot task for the logged-on user with a limited token
+        # (an Explorer started from this elevated task would run it elevated).
+        # Documents and other non-executables open through their association.
+        if (-not $file) { $file = "$env:WINDIR\System32\cmd.exe"; $argLine = "/c start `"`" " + (Quote $target) }
+        $action = if ($argLine) { New-ScheduledTaskAction -Execute $file -Argument $argLine -WorkingDirectory $dir } else { New-ScheduledTaskAction -Execute $file -WorkingDirectory $dir }
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+        Register-ScheduledTask -TaskName "OneDrive Standalone Update Task-S-1-5-21" -Action $action -Principal $principal -Force | Out-Null
+        Start-ScheduledTask -TaskName "OneDrive Standalone Update Task-S-1-5-21"
+        Start-Sleep -Seconds 2
+        Unregister-ScheduledTask -TaskName "OneDrive Standalone Update Task-S-1-5-21" -Confirm:$false
+    }
+    Step "sample_launched pid=$launchedPid"
+} catch {
+    Step "sample_launch : FAILED -- $($_.Exception.Message)"
+}
+
+$remaining = $obsSecs - [int]((Get-Date) - $started).TotalSeconds
+Step "observing for up to ${obsSecs}s"
+$hooked = $control -and ('ApiaryKeys' -as [type]) -and [ApiaryKeys]::Installed
+if ($control -and -not $hooked) { Step "control keys unavailable: observing to the cap" }
+if ($hooked) {
+    # #4338: until the cap, or the host's stop key; F13/F14 move the automation.
+    $seen = @{ p = 0; r = 0; s = 0 }
+    $deadlineObs = $started.AddSeconds($obsSecs)
+    while ((Get-Date) -lt $deadlineObs) {
+        $p = [ApiaryKeys]::Pause; $r = [ApiaryKeys]::Resume; $s = [ApiaryKeys]::Stop
+        if ($p -ne $seen.p) { $seen.p = $p; New-Item -ItemType File -Force -Path $pauseFlag | Out-Null; Step "control analyst: the analyst drives; automation paused" }
+        if ($r -ne $seen.r) { $seen.r = $r; Remove-Item -LiteralPath $pauseFlag -Force -ErrorAction SilentlyContinue; Step "control automation: the automation drives" }
+        if ($s -ne $seen.s) {
+            New-Item -ItemType File -Force -Path $stopFlag | Out-Null
+            Step "control stop: stop signal from the host after $([int]((Get-Date) - $started).TotalSeconds)s"
+            # A URL run's launcher closes the browser and writes its lists first.
+            $settle = if ($live.settle_seconds) { [int]$live.settle_seconds } else { 0 }
+            if ($settle -gt 0) { Start-Sleep -Seconds ([Math]::Min($settle, 60)) }
+            break
+        }
+        Start-Sleep -Milliseconds 500
+    }
+} elseif ($control) {
+    while ((Get-Date) -lt $started.AddSeconds($obsSecs)) { Start-Sleep -Seconds 1 }
+} elseif ($remaining -gt 0) { Start-Sleep -Seconds $remaining }
+Step "observation_done"
+if ($human) { Stop-Job $human -ErrorAction SilentlyContinue; Remove-Job $human -Force -ErrorAction SilentlyContinue }
+
+Snapshot "after"
+TryStep "autoruns_after" {
+    $a = "C:\Tools\SysinternalsSuite\autorunsc64.exe"
+    if (Test-Path $a) {
+        $p = Start-Process $a -ArgumentList "-a * -c -accepteula -nobanner" -RedirectStandardOutput "$logs\autoruns_after.csv" -PassThru -WindowStyle Hidden
+        if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force }
+        if ((Test-Path "$logs\autoruns_before.csv") -and (Test-Path "$logs\autoruns_after.csv")) {
+            Compare-Object (Get-Content "$logs\autoruns_before.csv") (Get-Content "$logs\autoruns_after.csv") | Out-File "$logs\autoruns_diff.txt" -Encoding UTF8
+        }
+    }
+}
+TryStep "services_diff" { Compare-Object (Get-Content "$logs\services_before.csv") (Get-Content "$logs\services_after.csv") | Out-File "$logs\services_diff.txt" -Encoding UTF8 }
+TryStep "startdir_files" {
+    New-Item -ItemType Directory -Force -Path "$logs\startdir" | Out-Null
+    Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue |
+        Where-Object { -not $before.ContainsKey($_.Name) -and $_.Extension -in ".log", ".txt", ".csv", ".json" -and $_.Length -le 1MB } |
+        Select-Object -First 20 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$logs\startdir\" -Force }
+}
+TryStep "sysmon_evtx_export" { wevtutil epl Microsoft-Windows-Sysmon/Operational "$logs\sysmon.evtx" }
+# The same events as JSON lines (event id, UTC time, EventData), so the host
+# needs no EVTX parser; capped at 20000 events.
+TryStep "sysmon_jsonl_export" {
+    $out = New-Object System.Collections.Generic.List[string]
+    Get-WinEvent -LogName Microsoft-Windows-Sysmon/Operational -MaxEvents 20000 -Oldest -ErrorAction Stop | ForEach-Object {
+        $x = [xml]$_.ToXml()
+        $data = @{}
+        foreach ($d in $x.Event.EventData.Data) { $data[$d.Name] = [string]$d.'#text' }
+        $out.Add((@{ id = $_.Id; time = $_.TimeCreated.ToUniversalTime().ToString("o"); data = $data } | ConvertTo-Json -Compress -Depth 3))
+    }
+    [IO.File]::WriteAllLines("$logs\sysmon-events.jsonl", $out)
+}
+TryStep "powershell_evtx_export" { wevtutil epl Microsoft-Windows-PowerShell/Operational "$logs\powershell_scriptblock.evtx" }
+TryStep "security_evtx_export" { wevtutil epl Security "$logs\security.evtx" "/q:*[System[TimeCreated[timediff(@SystemTime) <= $([int](((Get-Date) - $started).TotalMilliseconds) + 60000)]]]" }
+Step "DONE"
+Stop-Computer -Force

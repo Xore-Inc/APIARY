@@ -20,6 +20,18 @@
 //! The file is never read into memory (#4209): tower-http's ServeFile streams
 //! it and answers Range, If-Range and HEAD. Only the local file seam serves it;
 //! through a host gateway the answer is 501.
+//!
+//! **Live workspace (#4338).** `GET .../runs/{id}/live/feed` mints a feed token
+//! (kind `apiary-feed`, mode `read`) for anyone who may read the run (a
+//! verified viewer only their own runs, per the run scope); the dashboard
+//! relays the host's live data feed and per-connection streams with it.
+//! `POST .../runs/{id}/live/control` mints a single-use control token (kind
+//! `apiary-ctl`) carrying one action -- take control, hand back, add time, stop
+//! -- for the run's owner or a verified admin, never a viewer, and only for a
+//! manual or hybrid run whose child is still running. The host's live bridge
+//! checks it and queues the action for the runner (sandbox/live/live_control.py).
+//! `GET .../runs/{id}/artifacts/{analyzer_id}/{kind}` streams the run's PCAP or
+//! TLS key log, like the recording (ServeFile, never a whole read).
 
 use axum::{
     body::Body,
@@ -127,6 +139,279 @@ fn nonce() -> Result<String, ()> {
 
 fn rfc3339(epoch: i64) -> String {
     chrono::DateTime::from_timestamp(epoch, 0).map(|t| t.to_rfc3339()).unwrap_or_default()
+}
+
+/// #4338: one control action and its bounds, checked before a token is minted. Pure.
+pub fn control_payload(
+    run: &WorkbenchRun,
+    child: &WorkbenchChild,
+    actor: &str,
+    action: &str,
+    seconds: u32,
+    now: i64,
+    nonce: &str,
+) -> Result<Value, String> {
+    let options = child.run_options.clone().unwrap_or_default();
+    if workbench_domain::is_terminal_state(&child.state) {
+        return Err(format!("this analysis is {}; there is nothing live to control", child.state));
+    }
+    if !matches!(options.control_mode.as_str(), "manual" | "hybrid") {
+        return Err("this run is automatic; only manual and hybrid runs can be controlled live".into());
+    }
+    let seconds = match action {
+        "extend" => {
+            if seconds == 0 || seconds > options.extend_max_seconds.min(600) {
+                return Err(format!("add between 1 and {} seconds", options.extend_max_seconds.min(600)));
+            }
+            seconds
+        }
+        "stop" | "take" | "release" => 0,
+        other => return Err(format!("unknown control action {other}")),
+    };
+    if matches!(action, "take" | "release") && options.interactivity != "live" {
+        return Err("this run was not started with analyst control".into());
+    }
+    Ok(json!({
+        "v": 1, "kind": "apiary-ctl", "run": run.id, "route": child.analyzer_id, "actor": actor, "mode": "control",
+        "action": action, "seconds": seconds, "iat": now, "exp": now + CONNECT_WINDOW, "sess": now + CONNECT_WINDOW + 60,
+        "nonce": nonce,
+    }))
+}
+
+/// #4338: the feed token's payload. Pure.
+pub fn feed_payload(run: &WorkbenchRun, child: &WorkbenchChild, actor: &str, now: i64, nonce: &str) -> Result<Value, String> {
+    let options = child.run_options.clone().unwrap_or_default();
+    if !options.live_video {
+        return Err("this run was not started with live video, so it has no live workspace".into());
+    }
+    if workbench_domain::is_terminal_state(&child.state) {
+        return Err(format!("this analysis is {}; its results are in the report", child.state));
+    }
+    let session = (i64::from(options.duration_seconds) + i64::from(options.extend_max_seconds) + SESSION_SLACK).min(SESSION_MAX);
+    Ok(json!({
+        "v": 1, "kind": "apiary-feed", "run": run.id, "route": child.analyzer_id, "actor": actor, "mode": "read",
+        "iat": now, "exp": now + CONNECT_WINDOW, "sess": now + session, "nonce": nonce,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct FeedQuery {
+    analyzer_id: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/workbench/runs/{id}/live/feed",
+    summary = "Issue a short-lived token for one running sandbox child's live data feed and connection streams (#4338), for anyone who may read the run.",
+    params(
+        ("id" = inline(String), Path, description = "Workbench run id."),
+        ("analyzer_id" = inline(String), Query, description = "The sandbox child: windows-sandbox, linux-sandbox or cape."),
+        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
+    ),
+    responses(
+        (status = 200, description = "Success: the token, what the caller may control, and the run's control facts.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: not a live route, no live video, or the child is not running.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run in the caller's scope.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the read.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 503, description = "This backend has no live view key configured.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn create_feed_session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
+    Path(id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<FeedQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = crate::workbench_api::require_actor(&headers)?;
+    let verified = verified.as_ref().map(|Extension(v)| v);
+    let scope = crate::workbench_api::run_list_scope(verified, &actor);
+    if !LIVE_ROUTES.contains(&query.analyzer_id.as_str()) {
+        return Err(error(StatusCode::BAD_REQUEST, format!("{} has no live workspace", query.analyzer_id)));
+    }
+    let run = workbench_es::view_run_in_scope(&state.es, &id, scope)
+        .await
+        .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "workbench record not found"))?;
+    let child = live_child(&run, &query.analyzer_id)
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, format!("this run has no {} analysis", query.analyzer_id)))?;
+    let key = live_key().ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "live view is not configured on this backend"))?;
+    let nonce = nonce().map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "no random source"))?;
+    let now = chrono::Utc::now().timestamp();
+    let payload = feed_payload(&run, child, &actor, now, &nonce).map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+    let options = child.run_options.clone().unwrap_or_default();
+    let is_viewer = verified.is_some_and(|v| v.role == Role::Viewer);
+    let may_control = !is_viewer && matches!(options.control_mode.as_str(), "manual" | "hybrid");
+    Ok(Json(json!({
+        "token": sign_token(&payload, &key),
+        "run_id": run.id,
+        "analyzer_id": child.analyzer_id,
+        "expires_at": rfc3339(now + CONNECT_WINDOW),
+        "session_ends_at": payload["sess"].as_i64().map(rfc3339).unwrap_or_default(),
+        "control_mode": if options.control_mode.is_empty() { "automatic".to_string() } else { options.control_mode.clone() },
+        "may_control": may_control,
+        "may_watch": !is_viewer,
+        "extend_max_seconds": options.extend_max_seconds,
+        "idle_fallback_seconds": options.idle_fallback_seconds,
+        "duration_seconds": options.duration_seconds,
+        "automation_profile": options.automation.as_ref().map(|a| json!({"id": a.id, "name": a.name})),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ControlBody {
+    analyzer_id: String,
+    action: String,
+    #[serde(default)]
+    seconds: u32,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/workbench/runs/{id}/live/control",
+    summary = "Issue a single-use token for one live control action on a running manual or hybrid sandbox child (#4338): take control, hand back, add time or stop. The run's owner or a verified admin; viewers never.",
+    params(
+        ("id" = inline(String), Path, description = "Workbench run id."),
+        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
+    ),
+    responses(
+        (status = 200, description = "Success: the token and the action it carries.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: not a live route, an automatic run, a finished child, or seconds out of bounds.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 403, description = "A viewer: no live control.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run in the caller's scope.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the read.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 503, description = "This backend has no live view key configured.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn create_control_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
+    Path(id): Path<String>,
+    Json(body): Json<ControlBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = crate::workbench_api::require_actor(&headers)?;
+    let verified = verified.as_ref().map(|Extension(v)| v);
+    let scope = scope_for(verified, &actor)?;
+    if !LIVE_ROUTES.contains(&body.analyzer_id.as_str()) {
+        return Err(error(StatusCode::BAD_REQUEST, format!("{} has no live control", body.analyzer_id)));
+    }
+    let run = workbench_es::view_run_in_scope(&state.es, &id, scope)
+        .await
+        .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "workbench record not found"))?;
+    let child = live_child(&run, &body.analyzer_id)
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, format!("this run has no {} analysis", body.analyzer_id)))?;
+    let key = live_key().ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "live view is not configured on this backend"))?;
+    let nonce = nonce().map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "no random source"))?;
+    let now = chrono::Utc::now().timestamp();
+    let payload = control_payload(&run, child, &actor, &body.action, body.seconds, now, &nonce)
+        .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+    tracing::info!(target: "live_view", run = %run.id, route = %child.analyzer_id, actor = %actor, owner = %run.owner, action = %body.action, seconds = body.seconds, "live control token issued");
+    Ok(Json(json!({
+        "token": sign_token(&payload, &key),
+        "run_id": run.id,
+        "analyzer_id": child.analyzer_id,
+        "action": body.action,
+        "seconds": payload["seconds"],
+        "expires_at": rfc3339(now + CONNECT_WINDOW),
+    })))
+}
+
+/// #4338: where a child's PCAP or TLS key log lives. The Linux runner keeps its
+/// bridge capture as `<job>.host.pcap` (full frames); the Windows runner its
+/// guest tap capture as `<job>.guest.pcap` (its host capture is headers only).
+pub fn artifact_candidates(child: &WorkbenchChild, kind: &str) -> Option<(Root, Vec<String>)> {
+    let job = child.job.as_str();
+    let job_ok = !job.is_empty() && job.len() <= 128 && job.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    if !job_ok {
+        return None;
+    }
+    let root = match child.analyzer_id.as_str() {
+        WINDOWS_ROUTE => Root::WindowsSandboxResults,
+        LINUX_ROUTE => Root::SandboxResults,
+        _ => return None,
+    };
+    let names = match (kind, child.analyzer_id.as_str()) {
+        ("pcap", WINDOWS_ROUTE) => vec![format!("{job}.guest.pcap"), format!("{job}.host.pcap")],
+        ("pcap", _) => vec![format!("{job}.host.pcap"), format!("{job}.guest.pcap")],
+        ("sslkeys", _) => vec![format!("{job}.sslkeys.log")],
+        _ => return None,
+    };
+    Some((root, names))
+}
+
+fn artifact_path(dirs: &host_fs::Dirs, root: Root, name: &str) -> Option<std::path::PathBuf> {
+    let plain = name.len() <= 160
+        && (name.ends_with(".pcap") || name.ends_with(".sslkeys.log"))
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        && !name.starts_with('.');
+    if !plain {
+        return None;
+    }
+    host_fs::local::contained_path(dirs, root, name).ok()
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/workbench/runs/{id}/artifacts/{analyzer_id}/{kind}",
+    summary = "Download a sandbox child's PCAP or TLS key log (#4338), streamed.",
+    params(
+        ("id" = inline(String), Path, description = "Workbench run id."),
+        ("analyzer_id" = inline(String), Path, description = "The sandbox child: windows-sandbox or linux-sandbox."),
+        ("kind" = inline(String), Path, description = "pcap or sslkeys."),
+        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
+    ),
+    responses(
+        (status = 200, description = "The file.", body = Vec<u8>, content_type = "application/octet-stream"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 403, description = "A viewer: no raw capture downloads.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run, child or file (yet).", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 501, description = "This backend reaches host files through a gateway, which does not stream them.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the read.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn artifact(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
+    Path((id, analyzer_id, kind)): Path<(String, String, String)>,
+) -> Result<Response, (StatusCode, Json<Value>)> {
+    let actor = crate::workbench_api::require_actor(&headers)?;
+    let verified = verified.as_ref().map(|Extension(v)| v);
+    let scope = scope_for(verified, &actor)?;
+    let run = workbench_es::view_run_in_scope(&state.es, &id, scope)
+        .await
+        .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "workbench record not found"))?;
+    let child = live_child(&run, &analyzer_id).ok_or_else(|| error(StatusCode::NOT_FOUND, "no such sandbox child"))?;
+    let (root, names) = artifact_candidates(child, &kind).ok_or_else(|| error(StatusCode::NOT_FOUND, format!("no {kind} for this child")))?;
+    let HostFs::Local = host_fs::host() else {
+        return Err(error(StatusCode::NOT_IMPLEMENTED, "captures are streamed only where the export directories are local"));
+    };
+    let dirs = host_fs::Dirs::from_env();
+    let (path, name) = names
+        .iter()
+        .find_map(|name| artifact_path(&dirs, root, name).map(|p| (p, name.clone())))
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("this run kept no {kind} (yet: it is written when the run ends)")))?;
+    let served = tower_http::services::ServeFile::new(&path)
+        .try_call(axum::http::Request::new(Body::empty()))
+        .await
+        .map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
+    let mut response = served.map(Body::new);
+    let h = response.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(if kind == "pcap" { "application/vnd.tcpdump.pcap" } else { "text/plain; charset=utf-8" }));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
+        h.insert(header::CONTENT_DISPOSITION, value);
+    }
+    Ok(response.into_response())
 }
 
 #[derive(Deserialize)]
@@ -376,6 +661,49 @@ mod tests {
         let admin = actor(Role::Admin);
         assert!(scope_for(Some(&admin), "a").is_ok());
         assert!(scope_for(None, "x").is_ok());
+    }
+
+    fn controlled(mode: &str) -> RunOptions {
+        RunOptions { control_mode: mode.into(), extend_max_seconds: 300, ..live("live") }
+    }
+
+    #[test]
+    fn control_tokens_carry_one_bounded_action() {
+        let run = run_with("running", controlled("hybrid"));
+        let p = control_payload(&run, &run.children[0], "alice", "extend", 120, 1000, "ab").unwrap();
+        assert_eq!((p["kind"].as_str(), p["action"].as_str(), p["seconds"].as_i64()), (Some("apiary-ctl"), Some("extend"), Some(120)));
+        assert!(control_payload(&run, &run.children[0], "alice", "extend", 301, 1000, "ab").is_err());
+        assert!(control_payload(&run, &run.children[0], "alice", "extend", 0, 1000, "ab").is_err());
+        assert!(control_payload(&run, &run.children[0], "alice", "reboot", 0, 1000, "ab").is_err());
+        assert_eq!(control_payload(&run, &run.children[0], "alice", "stop", 50, 1000, "ab").unwrap()["seconds"], 0);
+        let automatic = run_with("running", live("live"));
+        assert!(control_payload(&automatic, &automatic.children[0], "alice", "stop", 0, 1000, "ab").unwrap_err().contains("automatic"));
+        let done = run_with("completed", controlled("manual"));
+        assert!(control_payload(&done, &done.children[0], "alice", "stop", 0, 1000, "ab").is_err());
+    }
+
+    #[test]
+    fn feed_tokens_are_read_only_and_need_live_video() {
+        let run = run_with("running", controlled("manual"));
+        let p = feed_payload(&run, &run.children[0], "v", 1000, "ab").unwrap();
+        assert_eq!((p["kind"].as_str(), p["mode"].as_str()), (Some("apiary-feed"), Some("read")));
+        let none = run_with("running", RunOptions::default());
+        assert!(feed_payload(&none, &none.children[0], "v", 1000, "ab").is_err());
+    }
+
+    #[test]
+    fn artifacts_per_route_and_kind() {
+        let run = run_with("completed", live("off"));
+        let (root, names) = artifact_candidates(&run.children[0], "pcap").unwrap();
+        assert_eq!(root, Root::WindowsSandboxResults);
+        assert_eq!(names[0], "windows-20261202T010101-bbbbbbbbbbbb.guest.pcap");
+        assert!(artifact_candidates(&run.children[0], "memory").is_none());
+        let mut bad = run.children[0].clone();
+        bad.job = "../x".into();
+        assert!(artifact_candidates(&bad, "pcap").is_none());
+        let dirs = host_fs::Dirs::empty();
+        assert!(artifact_path(&dirs, Root::WindowsSandboxResults, "../a.pcap").is_none());
+        assert!(artifact_path(&dirs, Root::WindowsSandboxResults, "a.json").is_none());
     }
 
     #[test]
