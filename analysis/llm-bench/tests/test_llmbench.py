@@ -513,6 +513,17 @@ def test_revdeck_agent_loop_follows_its_own_steps():
     check(revdeck.citation_check("[import:socket] [string:0x10]", 'socket "0x10"') == (2, 2), "revdeck: citation forms")
 
 
+def test_ghidra_stability_across_repeats():
+    a = {"schema_valid": True, "risk_level": "high", "family_guess": "Mirai"}
+    b = {"schema_valid": True, "risk_level": "high", "family_guess": "mirai "}
+    c = {"schema_valid": False, "risk_level": "low", "family_guess": ""}
+    rows = [{"case": "x", "score": a}, {"case": "x", "score": b}, {"case": "y", "score": a}, {"case": "y", "score": c}]
+    st = ghidra.stability(rows, 2)
+    check(st == {"repeats": 2, "stability": 0.5, "schema_valid_all_repeats": 0.5},
+          "ghidra: stability counts cases whose schema/risk/family agree on every repeat")
+    check(ghidra.stability(rows[:1], 1) == {"repeats": 1}, "ghidra: no stability figure from a single run")
+
+
 def test_revdeck_wannacry_regression_case():
     case = revdeck.REGRESSION_CASES[0]
     game = "A small Windows game executable (PlayGame export); low risk."
