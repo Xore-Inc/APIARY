@@ -198,7 +198,9 @@ def connections(path: Path, guest_ip: str = "198.18.0.2", limit: int = 200):
 
 
 RE_EXEC = re.compile(r'^(\d\d:\d\d:\d\d\.\d+) execve(?:at)?\((?:[^,]*, )?"((?:[^"\\]|\\.)*)", \[(.*?)\](?:, 0x[0-9a-f]+| /\*)[^=]*= 0\s*$')
-RE_SPAWN = re.compile(r"^\S+ (clone3?|fork|vfork)\((.*)\) = (\d+)")
+RE_SPAWN = re.compile(r"^\S+ (clone3?|fork|vfork)\((.*)\)\s+= (\d+)")
+RE_SPAWN_START = re.compile(r"^\S+ (clone3?|fork|vfork)\((.*)<unfinished \.\.\.>")
+RE_SPAWN_END = re.compile(r"^\S+ <\.\.\. (clone3?|fork|vfork) resumed>(.*)\)\s+= (\d+)")
 RE_ARG = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 
@@ -213,6 +215,7 @@ def process_tree(trace_dir: Path, day: str, user: str, max_files: int = 4000, ma
             pid = int(trace.name.rsplit(".", 1)[1])
         except ValueError:
             continue
+        pending = ""
         try:
             with trace.open(encoding="utf-8", errors="replace") as handle:
                 for n, line in enumerate(handle):
@@ -224,14 +227,26 @@ def process_tree(trace_dir: Path, day: str, user: str, max_files: int = 4000, ma
                             args = [a.encode().decode("unicode_escape", "replace") for a in RE_ARG.findall(m.group(3))][:40]
                             first = execs.get(pid, {}).get("started")
                             execs[pid] = {"image": m.group(2)[:512], "command_line": " ".join(args)[:1024], "started": first or m.group(1)}
-                    elif "clone" in line or "fork(" in line:
+                    elif "clone" in line or "fork" in line:
+                        # strace splits a call another task interrupted into
+                        # "<unfinished ...>" and "<... resumed>" lines.
+                        start = RE_SPAWN_START.match(line)
+                        if start:
+                            pending = start.group(2)
+                            continue
                         m = RE_SPAWN.match(line)
+                        end = None if m else RE_SPAWN_END.match(line)
+                        if end:
+                            m, flags = end, pending + end.group(2)
+                        elif m:
+                            flags = m.group(2)
                         if m:
                             child = int(m.group(3))
-                            if "CLONE_THREAD" in m.group(2):
+                            if "CLONE_THREAD" in flags:
                                 threads.add(child)
-                            else:
-                                parents.setdefault(child, pid)
+                            # A thread's own children hang off the thread's
+                            # task; the walk below goes up through it.
+                            parents.setdefault(child, pid)
         except OSError:
             continue
     tree = []
@@ -239,8 +254,14 @@ def process_tree(trace_dir: Path, day: str, user: str, max_files: int = 4000, ma
         if pid in threads:
             continue
         ppid = parents.get(pid, 0)
-        while ppid and ppid not in execs and ppid in parents:  # a forked child that never exec'd
+        seen = {pid}
+        # Up through threads and forked children that never exec'd, to the
+        # process whose program started it.
+        while ppid and (ppid not in execs or ppid in threads) and ppid in parents and ppid not in seen:
+            seen.add(ppid)
             ppid = parents[ppid]
+        if ppid in threads:
+            ppid = 0
         tree.append({"pid": pid, "ppid": ppid, "image": ex["image"], "command_line": ex["command_line"], "user": user,
                      "integrity": "", "started_at": f"{day}T{ex['started']}Z" if day else ex["started"],
                      "parent_image": execs.get(ppid, {}).get("image", "")})

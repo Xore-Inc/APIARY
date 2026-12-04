@@ -445,14 +445,20 @@ class Desktop:
             self.pause(0.8, 2.0)  # reading it first
             x, y, w, h = self.raise_window(wid, title)
             if kind == "macro":
-                if self.enable_macros:
-                    # LibreOffice's "Enable Macros" button (mnemonic E); the
-                    # dialog's default is "Disable Macros".
-                    self.chord("alt", "e")
-                    self.note("dialog", title=title, answer="enable macros")
-                else:
-                    self.chord("alt", "d")
-                    self.note("dialog", title=title, answer="disable macros")
+                # LibreOffice's macro warning: [Help] [Disable Macros] [Enable Macros]
+                # along the bottom; a person clicks the button. The mnemonic
+                # (Alt+E / Alt+D) is the fallback while the window stays up.
+                share, key, answer = (0.84, "e", "enable macros") if self.enable_macros else (0.5, "d", "disable macros")
+                how = "keyboard"
+                if w and h:
+                    self.point_at(x + int(w * share), y + h - 20, click=True)
+                    how = "click"
+                    time.sleep(1.2)
+                if any(i == wid for i, _ in self.windows()):
+                    self.raise_window(wid, title)
+                    self.chord("alt", key)
+                    how = "keyboard" if how == "keyboard" else "click, then keyboard"
+                self.note("dialog", title=title, answer=answer, how=how, at=[x, y, w, h])
             elif kind == "close":
                 self.kb.tap(KEY["esc"])
                 self.note("dialog", title=title, answer="closed")
