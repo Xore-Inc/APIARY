@@ -59,7 +59,8 @@
             "ml-worker-*",
             "auth-failure-events*",
             "auth-events-worker-state*",
-            "apiary-knowledge-*"
+            "apiary-knowledge-*",
+            "apiary-detections-*"
           ],
           "privileges": [
             "read",
