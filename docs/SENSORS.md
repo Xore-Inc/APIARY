@@ -224,6 +224,15 @@ mount to the local `logs/arkime-raw/`, where inotify works and
 seconds after it lands. It deliberately uses plain `cp` to the final name —
 Arkime reacts to `IN_CLOSE_WRITE` only, so a rename would be invisible.
 
+If pcap-sync stops (#4353: it exited 137 in a VPS outage on 2026-12-04 and
+stayed down for two hours, because Docker treats an API stop as a stop for
+every restart policy), `apiary-pcap-sync-watchdog.timer`
+(`scripts/install-pcap-sync-watchdog.sh`) starts it again within five minutes
+once the sshfs source answers, and restarts it when the VPS side has fresh
+pcaps but arkime-raw has had nothing for 30 minutes. `scripts/pcap-flow-watch.py`
+(hourly, `feed-freshness-watch.yml`) opens a `pcap-flow-alarm` issue when no
+pcap reached arkime-raw for an hour.
+
 End-to-end latency is one Suricata rotation (~1–5 min depending on traffic)
 plus a few seconds. A pcap file only becomes visible to Arkime once Suricata
 *closes* it — there is no time-based rotation in Suricata 7, so quiet periods

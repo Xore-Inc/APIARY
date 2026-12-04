@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily upstream feeds (#4339): KEV, EPSS, MITRE release check, abuse.ch, YARA-Forge
+
+[Timer]
+OnCalendar=*-*-* 05:20:00 UTC
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

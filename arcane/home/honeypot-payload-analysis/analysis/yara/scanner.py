@@ -1,11 +1,26 @@
 #!/usr/bin/env python3
-"""Networkless, non-executing YARA scanner for hash-addressed captures."""
+"""Networkless, non-executing YARA scanner for hash-addressed captures.
+
+Rules (#4339): the activated upstream feed set when there is one, the image's
+own rules otherwise. scripts/upstream-rule-feeds.py builds a release (YARA-Forge,
+Elastic, signature-base, ReversingLabs, the image's rules and apiary/custom,
+each in its own namespace), compiles it with this image's yara, false-positive
+tests it, and switches <feed dir>/current atomically. The scanner resolves
+`current` on every pass, so an activation or a rollback takes effect on the
+next pass without a restart, and a sample is rescanned when the release it was
+scanned with is no longer the active one.
+
+Every match keeps its provenance: `matches` holds the rule names (what the
+consumers have always read), `match_details` the namespace, source, author,
+licence and upstream version of each from the release's rules-meta.json.
+"""
 
 import hashlib
 import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,23 +28,20 @@ from pathlib import Path
 HASH_NAME = re.compile(r"^[0-9a-fA-F]{32,64}$")
 ROOTS = [Path(value) for value in os.getenv("YARA_PAYLOAD_ROOTS", "/payloads/dionaea:/payloads/cowrie:/payloads/scripts").split(":") if value]
 RESULTS = Path(os.getenv("YARA_RESULTS", "/results/results.json"))
+FEED_DIR = Path(os.getenv("YARA_FEED_DIR", "/feeds"))
+INTERVAL = max(60, int(os.getenv("YARA_SCAN_INTERVAL", "900")))
+MAX_BYTES = max(1024, int(os.getenv("YARA_MAX_BYTES", str(64 * 1024 * 1024))))
+THREADS = max(1, int(os.getenv("YARA_THREADS", "2")))
+MAX_DETAILS = 50
 
 
 def default_rules() -> Path:
-    """index.yar when a corpus has been vendored, the local rules otherwise.
-
-    analysis/yara/sync-yara.sh generates index.yar to include the local rules
-    plus everything under upstream/. It does not exist in a checkout that has
-    never synced, and falling back keeps that checkout scanning with the local
-    rules instead of failing to start.
-    """
+    """index.yar when a corpus has been vendored, the local rules otherwise."""
     index = Path("/rules/index.yar")
     return index if index.is_file() else Path("/rules/honeypot.yar")
 
 
-RULES = Path(os.getenv("YARA_RULES", "")) if os.getenv("YARA_RULES") else default_rules()
-INTERVAL = max(60, int(os.getenv("YARA_SCAN_INTERVAL", "900")))
-MAX_BYTES = max(1024, int(os.getenv("YARA_MAX_BYTES", str(64 * 1024 * 1024))))
+BAKED_RULES = Path(os.getenv("YARA_RULES", "")) if os.getenv("YARA_RULES") else default_rules()
 
 
 def sha256(path: Path) -> str:
@@ -40,16 +52,10 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def corpus_sha256() -> str:
-    """One hash over every rule file the scanner could load.
-
-    rules_sha256 covers only the top file, which since index.yar is an include
-    list is a hash of filenames rather than of rules: an upstream sync that
-    changed every rule but no filename would not move it. This one does, so a
-    result set can be tied to the corpus that produced it.
-    """
+def corpus_sha256(rules: Path) -> str:
+    """One hash over every rule file next to `rules` (the baked corpus)."""
     digest = hashlib.sha256()
-    root = RULES.parent
+    root = rules.parent
     try:
         paths = sorted(p for p in root.rglob("*.yar") if p.is_file())
     except OSError:
@@ -64,18 +70,60 @@ def corpus_sha256() -> str:
 
 
 def auto_rules() -> list:
-    """Rule names that came from upstream/auto/, written by sync-yara.sh.
-
-    Auto-generated rules are broad by construction — "3 of 20 common .NET
-    strings" matches most .NET binaries. A consumer that cannot tell an auto hit
-    from a curated one will read the two as equally meaningful, so the names
-    travel with the results rather than staying in the corpus.
-    """
-    listing = RULES.parent / "upstream" / "AUTO_RULES"
+    """Rule names from the vendored upstream/auto/ corpus (broad by construction)."""
+    listing = Path("/rules/upstream/AUTO_RULES")
     try:
         return sorted({line.strip() for line in listing.read_text(encoding="utf-8").splitlines() if line.strip()})
     except OSError:
         return []
+
+
+class RuleSet:
+    """What this pass scans with: the active feed release, or the baked rules."""
+
+    def __init__(self):
+        self.mode = "baked"
+        self.version = ""
+        self.meta: dict = {}
+        self.manifest: dict = {}
+        current = FEED_DIR / "current"
+        try:
+            release = current.resolve(strict=True)
+            if not str(release).startswith(str(FEED_DIR.resolve()) + os.sep):
+                raise OSError("feed release outside the feed directory")
+            compiled = release / "rules.yarc"
+            manifest = json.loads((release / "manifest.json").read_text(encoding="utf-8"))
+            if compiled.is_file() and manifest.get("version"):
+                self.mode = "feed"
+                self.path = compiled
+                self.version = manifest["version"]
+                self.manifest = manifest
+                try:
+                    self.meta = json.loads((release / "rules-meta.json").read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    self.meta = {}
+        except (OSError, ValueError):
+            pass
+        if self.mode == "baked":
+            self.path = BAKED_RULES
+            self.version = "baked:" + corpus_sha256(BAKED_RULES)[:16]
+
+    def args(self) -> list:
+        base = ["yara", "-e", "-w", "-a", "30", "-p", str(THREADS)]
+        if self.mode == "feed":
+            return base + ["-C", str(self.path)]
+        return base + [str(self.path)]
+
+    def usable(self) -> bool:
+        probe = subprocess.run(self.args() + ["/dev/null"], capture_output=True, text=True, timeout=120, check=False)
+        return probe.returncode in (0, 1)
+
+    def detail(self, key: str) -> dict:
+        ns, _, name = key.partition(":")
+        row = self.meta.get(key) or {}
+        return {"rule": name or key, "namespace": ns, "source": row.get("source", ns), "author": row.get("author", ""),
+                "license": row.get("license", ""), "upstream": row.get("upstream", ""), "version": row.get("version", ""),
+                "reference": row.get("reference", "")}
 
 
 def candidates():
@@ -97,49 +145,117 @@ def load_previous() -> dict:
         return {}
 
 
-def scan(path: Path, previous: dict) -> dict:
-    stat = path.stat()
-    if stat.st_size > MAX_BYTES:
-        return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "matches": [], "error": f"sample exceeds {MAX_BYTES} byte scan limit"}
-    # Never cache failures: permissions, a transient read error, or a corrected
-    # rule set must be retried on the next scanner start/interval.
-    if not previous.get("error") and previous.get("size") == stat.st_size and previous.get("mtime_ns") == stat.st_mtime_ns:
-        return previous
-    result = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "scanned_at": datetime.now(timezone.utc).isoformat(), "matches": []}
+def fresh(previous: dict, stat, version: str) -> bool:
+    """Never cache failures; rescan when the file or the active release changed."""
+    return (not previous.get("error") and previous.get("size") == stat.st_size
+            and previous.get("mtime_ns") == stat.st_mtime_ns and previous.get("rules_version") == version)
+
+
+def parse_output(stdout: str, stderr: str) -> tuple[dict, dict]:
+    """({path: {namespace:rule, ...}}, {path: error}) of one --scan-list run."""
+    hits: dict = {}
+    for line in stdout.splitlines():
+        key, sep, path = line.partition(" ")
+        if sep and key:
+            hits.setdefault(path.strip(), set()).add(key)
+    errors: dict = {}
+    for line in stderr.splitlines():
+        m = re.match(r"error scanning (.+?): (.+)$", line.strip())
+        if m:
+            errors[m.group(1)] = m.group(2)[:500]
+    return hits, errors
+
+
+def scan_batch(rules: RuleSet, paths: list) -> tuple[dict, dict, str]:
+    if not paths:
+        return {}, {}, ""
+    with tempfile.NamedTemporaryFile("w", dir="/tmp", suffix=".lst", delete=False) as lst:
+        lst.write("\n".join(str(p) for p in paths) + "\n")
     try:
-        completed = subprocess.run(["yara", "-w", str(RULES), str(path)], capture_output=True, text=True, timeout=30, check=False)
-        result["matches"] = sorted({line.split(maxsplit=1)[0] for line in completed.stdout.splitlines() if line.strip()})
-        if completed.returncode not in (0, 1):
-            result["error"] = (completed.stderr or f"yara exit {completed.returncode}").strip()[:500]
-        result["sha256"] = sha256(path)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        result["error"] = str(error)[:500]
-    return result
+        completed = subprocess.run(rules.args() + ["--scan-list", lst.name], capture_output=True, text=True,
+                                   timeout=max(900, 60 * len(paths)), check=False)
+    except subprocess.TimeoutExpired:
+        return {}, {}, "yara scan timed out"
+    finally:
+        os.unlink(lst.name)
+    hits, errors = parse_output(completed.stdout, completed.stderr)
+    fatal = ""
+    if completed.returncode not in (0, 1) and not hits and not errors:
+        fatal = (completed.stderr or f"yara exit {completed.returncode}").strip()[:500]
+    return hits, errors, fatal
 
 
-def scan_all() -> dict:
+def scan_all(rules: RuleSet) -> dict:
     previous = load_previous()
-    samples = {}
-    errors = []
+    samples, errors, todo = {}, [], []
     for path in candidates():
         try:
-            current = scan(path, previous.get(path.name, {}))
-            current["source"] = path.parts[2] if len(path.parts) > 2 else "payloads"
-            samples[path.name.lower()] = current
-        except (OSError, PermissionError) as error:
+            stat = path.stat()
+        except OSError as error:
             errors.append(f"{path}: {error}")
-    return {"version": 1, "scanner": "YARA", "updated_at": datetime.now(timezone.utc).isoformat(), "rules_sha256": sha256(RULES), "corpus_sha256": corpus_sha256(), "auto_rules": auto_rules(), "samples": samples, "errors": errors[:50]}
+            continue
+        key = path.name.lower()
+        source = path.parts[2] if len(path.parts) > 2 else "payloads"
+        prev = previous.get(path.name, previous.get(key, {}))
+        if stat.st_size > MAX_BYTES:
+            samples[key] = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "matches": [], "source": source,
+                            "rules_version": rules.version, "error": f"sample exceeds {MAX_BYTES} byte scan limit"}
+            continue
+        if fresh(prev, stat, rules.version):
+            samples[key] = {**prev, "source": source}
+            continue
+        todo.append((path, stat, key, source))
+    for start in range(0, len(todo), 500):
+        batch = todo[start:start + 500]
+        hits, errs, fatal = scan_batch(rules, [p for p, *_ in batch])
+        scanned_at = datetime.now(timezone.utc).isoformat()
+        for path, stat, key, source in batch:
+            keys = sorted(hits.get(str(path), set()))
+            result = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "scanned_at": scanned_at, "source": source,
+                      "rules_version": rules.version, "rules_mode": rules.mode,
+                      "matches": sorted({k.partition(":")[2] or k for k in keys})}
+            if rules.mode == "feed" and keys:
+                result["match_details"] = [rules.detail(k) for k in keys[:MAX_DETAILS]]
+                result["upstream_matches"] = sum(1 for k in keys if not k.startswith(("apiary-local:", "apiary-custom:")))
+            err = fatal or errs.get(str(path))
+            if err:
+                result["error"] = err
+            try:
+                result["sha256"] = sha256(path)
+            except OSError as error:
+                result["error"] = str(error)[:500]
+            samples[key] = result
+    report = {"version": 2, "scanner": "YARA", "updated_at": datetime.now(timezone.utc).isoformat(),
+              "rules_mode": rules.mode, "rules_version": rules.version, "auto_rules": auto_rules(),
+              "samples": samples, "errors": errors[:50]}
+    if rules.mode == "feed":
+        report["rules_sha256"] = rules.manifest.get("compiled_sha256", "")
+        report["corpus_sha256"] = rules.manifest.get("compiled_sha256", "")
+        report["rules_release"] = {k: rules.manifest.get(k) for k in ("version", "built_at", "yara_version", "active", "active_total", "quarantined", "sources")}
+    else:
+        report["rules_sha256"] = sha256(BAKED_RULES)
+        report["corpus_sha256"] = corpus_sha256(BAKED_RULES)
+    return report
 
 
 def main():
-    subprocess.run(["yara", "-w", str(RULES), "/dev/null"], capture_output=True, timeout=10, check=False)
     while True:
-        report = scan_all()
+        rules = RuleSet()
+        if rules.mode == "feed" and not rules.usable():
+            # A release this yara cannot load (e.g. compiled by another
+            # build): scan with the baked rules rather than not at all.
+            print(json.dumps({"warning": "active feed release not loadable, using baked rules", "release": rules.version}), flush=True)
+            rules = RuleSet.__new__(RuleSet)
+            rules.mode, rules.meta, rules.manifest = "baked", {}, {}
+            rules.path = BAKED_RULES
+            rules.version = "baked:" + corpus_sha256(BAKED_RULES)[:16]
+        report = scan_all(rules)
         RESULTS.parent.mkdir(parents=True, exist_ok=True)
         temporary = RESULTS.with_suffix(".tmp")
         temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         temporary.replace(RESULTS)
-        print(json.dumps({"updated_at": report["updated_at"], "samples": len(report["samples"]), "errors": len(report["errors"])}), flush=True)
+        print(json.dumps({"updated_at": report["updated_at"], "rules": rules.version, "samples": len(report["samples"]),
+                          "errors": len(report["errors"])}), flush=True)
         time.sleep(INTERVAL)
 
 

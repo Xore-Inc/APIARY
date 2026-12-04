@@ -1,0 +1,44 @@
+name: Feed freshness watch
+
+# Scheduled sentinel for #4339 and #4353. The homeserver's feed timers
+# (scripts/install-upstream-feeds.sh) write one status file per upstream
+# source (KEV, EPSS, MITRE, cvelistV5, NVD, abuse.ch, the YARA and Sigma
+# sources, the active YARA/Sigma sets, the Sigma run, the VPS Suricata rules)
+# under /var/lib/apiary/{knowledge,rules}/status. scripts/feed-freshness-watch.py
+# opens (or updates, or closes) one `feed-stale-alarm` issue when a source's
+# last successful sync is older than its own window. scripts/pcap-flow-watch.py
+# does the same for the PCAP flow into Arkime (`pcap-flow-alarm`).
+#
+# Runs on the deploy runner (honeypot-home): both inputs are world-readable
+# files on that host, so no credential and no Elasticsearch access is needed.
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: feed-freshness-watch
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: [self-hosted, linux, x64, honeypot-home]
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Upstream feeds within their windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/feed-freshness-watch.py
+      - name: PCAP still reaching Arkime
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/pcap-flow-watch.py

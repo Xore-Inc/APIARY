@@ -145,3 +145,84 @@ def test_a_missing_knowledge_index_stops_the_load():
 
     with pytest.raises(RuntimeError, match="elasticsearch-setup"):
         uks.require_indices(FakeEs())
+
+
+# --- #4339: EPSS, abuse.ch, release digests, freshness status ---
+
+def test_epss_csv_is_parsed_with_its_model_header():
+    import pytest
+    text = "#model_version:v2025.03.14,score_date:2026-12-04T12:55:00Z\ncve,epss,percentile\nCVE-2021-44228,0.94358,0.99986\nnot-a-cve,0.1,0.2\n"
+    header, scores = uks.parse_epss(text)
+    assert header["model_version"] == "v2025.03.14" and header["score_date"].startswith("2026-12-04")
+    assert scores == {"CVE-2021-44228": (0.94358, 0.99986)}
+    with pytest.raises(ValueError):
+        uks.parse_epss("cve,epss,percentile\nCVE-2021-44228,1.5,0.2\n")
+    with pytest.raises(ValueError):
+        uks.parse_epss("id,score\n")
+
+
+def test_cve_docs_carry_epss(tmp_path):
+    import gzip
+    path = tmp_path / "cve-index.jsonl.gz"
+    with gzip.open(path, "wt") as f:
+        f.write(json.dumps({"id": "CVE-2021-44228", "state": "PUBLISHED", "title": "", "description": "", "published": "", "updated": ""}) + "\n")
+    docs = dict(uks.cve_docs(str(path), "v", {}, "", {}, "", {"CVE-2021-44228": (0.9, 0.99)}, "2026-12-04"))
+    assert docs["CVE-2021-44228"]["epss_score"] == 0.9 and docs["CVE-2021-44228"]["epss_percentile"] == 0.99
+    assert docs["CVE-2021-44228"]["epss_version"] == "2026-12-04"
+
+
+def test_abusech_exports_parse_to_iocs():
+    urlhaus = '# comment\n"3412","2026-12-04 10:00:00","http://1.2.3.4/mozi.m","online","2026-12-04","malware_download","elf,Mozi","https://urlhaus.abuse.ch/url/3412/","r"\n'
+    rows = uks.parse_urlhaus(urlhaus)
+    assert rows[0]["type"] == "url" and rows[0]["value"] == "http://1.2.3.4/mozi.m" and rows[0]["tags"] == ["elf", "Mozi"]
+    tf = '"2026-12-04 09:00:00", "1", "5.6.7.8:443", "ip:port", "botnet_cc", "win.cobalt", "", "Cobalt Strike", "", "75", "", "cs", "0", "r"\n'
+    rows = uks.parse_threatfox(tf)
+    assert rows[0]["type"] == "ip:port" and rows[0]["malware"] == "Cobalt Strike" and rows[0]["confidence"] == 75
+    sha = "ca076102fad87da50fd422d479fd2c8f0ed5ec8466b6d4282a36c99b236b7354"
+    mb = f'"2026-12-04 08:00:00", "{sha.upper()}", "m", "s", "r", "x.exe", "exe", "application/x-dosexec", "WannaCry", "", "", "", "", ""\n'
+    rows = uks.parse_malwarebazaar(mb)
+    assert rows[0]["value"] == sha and rows[0]["malware"] == "WannaCry"
+
+
+def test_a_missing_abusech_key_disables_the_source_instead_of_failing(tmp_path):
+    rc = uks.main(["fetch", "--root", str(tmp_path), "--sources", "urlhaus", "--abusech-key-file", str(tmp_path / "none")])
+    assert rc == 0
+    st = json.loads((tmp_path / "status" / "urlhaus.json").read_text())
+    assert st["status"] == "disabled" and "Auth-Key" in st["last_error"] and "synced_at" not in st
+
+
+def test_status_moves_synced_at_only_on_success(tmp_path):
+    ok = uks.write_status(str(tmp_path), "cisa-kev", "ok", "2026.12.04")
+    bad = uks.write_status(str(tmp_path), "cisa-kev", "failed", error="HTTP 503")
+    assert bad["synced_at"] == ok["synced_at"] and bad["version"] == "2026.12.04"
+    assert bad["status"] == "failed" and bad["last_error"] == "HTTP 503" and bad["stale_after_hours"] == 36
+
+
+def test_upstream_names_and_paths_are_confined(tmp_path):
+    import pytest
+    for bad in ("../etc", "a/b", "", ".hidden", "x" * 200):
+        with pytest.raises(ValueError):
+            uks.safe_name(bad)
+    assert uks.safe_name("cve_2026-12-04_0900Z") == "cve_2026-12-04_0900Z"
+    with pytest.raises(ValueError):
+        uks.confined_open(str(tmp_path), "/etc/hostname")
+
+
+def test_release_digest_is_read_from_the_asset():
+    assert uks.asset_digest({"digest": "sha256:" + "a" * 64}) == "a" * 64
+    assert uks.asset_digest({"digest": "md5:abc"}) is None and uks.asset_digest({}) is None
+
+
+def test_elasticsearch_is_only_reached_over_https_on_the_client_network():
+    import pytest
+    assert uks.checked_es_url("https://elasticsearch:9243/") == "https://elasticsearch:9243"
+    for bad in ("http://elasticsearch:9200", "https://10.8.0.2:9200", "https://" + "user:secret" + "@elasticsearch:9243"):
+        with pytest.raises(ValueError):
+            uks.checked_es_url(bad)
+
+
+def test_meta_doc_has_the_freshness_fields():
+    doc = uks.meta_doc({"source": "epss", "version": "2026-12-04", "retrieved_at": "2026-12-04T13:00:00Z"},
+                       {"status": "ok", "synced_at": "2026-12-04T13:00:01Z", "schedule": "daily"}, 300000)
+    assert doc["status"] == "ok" and doc["stale_after_hours"] == 36 and doc["loaded_rows"] == 300000
+    assert doc["synced_at"] == "2026-12-04T13:00:01Z" and doc["schedule"] == "daily"

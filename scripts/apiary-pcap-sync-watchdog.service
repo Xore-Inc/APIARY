@@ -1,0 +1,9 @@
+[Unit]
+Description=Start or restart hp-pcap-sync when it is down or wedged and the VPS source answers (#4353)
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/apiary-pcap-sync-watchdog.sh
+TimeoutStartSec=5min

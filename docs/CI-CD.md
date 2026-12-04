@@ -2278,6 +2278,19 @@ mutating anything; a finding that calls for real action still goes through
 `deploy.yml` and its environment approval, never a follow-up edit to the
 diagnostics workflow itself.
 
+## Feed freshness watch (#4339, #4353)
+
+`feed-freshness-watch.yml` runs hourly on the deploy runner (`honeypot-home`).
+`scripts/feed-freshness-watch.py` reads the upstream feed status files
+(`/var/lib/apiary/{knowledge,rules}/status/*.json`, world-readable, no
+credential) and keeps one `feed-stale-alarm` issue open while any source's last
+successful sync is older than its own window (see docs/OPERATIONS.md, "Upstream
+feeds"); a source recorded as `disabled` is listed, not alarmed. The second step,
+`scripts/pcap-flow-watch.py`, keeps one `pcap-flow-alarm` issue open while no
+pcap has reached arkime-raw for an hour, and says whether the VPS side still
+writes them. Both comment only when the stale set changes and close the issue
+when everything is fresh.
+
 ## Doc-count watch (#4321)
 
 `es-doc-count-watch.yml` runs hourly on the deploy runner (`honeypot-home`). It

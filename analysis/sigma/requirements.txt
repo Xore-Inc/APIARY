@@ -1,0 +1,25 @@
+# pySigma + its Elasticsearch backend for scripts/sigma_feeds.py (#4339).
+# Hash-pinned wheels, installed with `pip --no-deps --require-hashes`: this
+# file is the complete dependency set. pySigma 2.x because 1.x pulls in
+# diskcache 5.6.3 (GHSA-w8v5-vhqr-4h9v, unsafe pickle); 2.x moved to
+# diskcache-community. pysigma-backend-elasticsearch 2.1.1 still declares
+# pysigma<2 but runs on 2.2 (conversion verified on the full SigmaHQ release
+# and in scripts/tests/test_upstream_rule_feeds.py); --no-deps lets the pin
+# stand. Regenerate with pip download --only-binary=:all: on the image's
+# python (3.13, trixie) and sha256sum.
+certifi==2026.11.20 --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+charset_normalizer==3.5.3 --hash=sha256:656b9744bac4493561d28b56d7d646afd7a8471254ef7004d849aa8368020037
+diskcache_community==5.8.5 --hash=sha256:a4f603839e2f802fb49a29f7239206017b12e001eb1e26a696af4fa0290cd7df
+google_re2==1.1.20251105 --hash=sha256:a52cb204e49d20cdbb66faf394d57f476e96c39c23a328442ab0194fc6bd1a2b
+idna==3.21 --hash=sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7
+jinja2==3.1.6 --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
+jq==1.13.0 --hash=sha256:e12227f4cef42c114a757579e4898926a7258047ced2d65624dfcb43f5194374
+markupsafe==3.0.4 --hash=sha256:434139499bb20b502ed3baa1f169e618f924a97e7a777fea1a49446d80106cf6
+packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+pyparsing==3.3.3 --hash=sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4
+pysigma==2.2.0 --hash=sha256:00af2fa3ba9d2a3de26b2cddf279cf6c0c5acbee72755773681168347d15672c
+pysigma_backend_elasticsearch==2.1.1 --hash=sha256:0bb514ae02445d2053d530bd732c8747ffac9184246d45f3fa2669d0862a5af4
+pyyaml==6.0.4 --hash=sha256:50588147ab2c6a59b5f990a4905db80899a6c2bd197e046a6201f1e67587e794
+requests==2.34.2 --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0
+types_pyyaml==6.0.12.20261122 --hash=sha256:689fbbe883b60471166dede9dba6ac0dbdbcf0ea98062d7ec195430f5bbdb009
+urllib3==2.8.0 --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3

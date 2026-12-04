@@ -17,6 +17,21 @@ Sources (licence recorded in each manifest):
   cisa-kev      CISA Known Exploited Vulnerabilities catalog (CC0 1.0).
   nvd           NVD API 2.0, CVSS for the CVE ids the telemetry has actually
                 seen (rate-limited public API; never the whole list).
+  epss          FIRST EPSS daily scores (exploit probability and percentile
+                per CVE), published by Empirical Security for FIRST.
+  urlhaus       abuse.ch URLhaus, ThreatFox and MalwareBazaar recent exports
+  threatfox     (IOC sources: URLs, IOCs, sample hashes). Since 2026-10-21
+  malwarebazaar abuse.ch serves them only with an Auth-Key in the URL; the key
+                is read from --abusech-key-file and never printed. Without a
+                key the source is recorded as `disabled`, not failed.
+
+Schedule (#4339, scripts/install-upstream-feeds.sh): KEV and EPSS daily,
+cvelistV5 and NVD weekly, MITRE checked daily and fetched only when
+attack-stix-data publishes a new release (`--attack-version latest`), abuse.ch
+daily. Every fetch attempt, successful or not, writes
+DIR/status/<source>.json; `load` turns those into the freshness fields of
+apiary-knowledge-meta-v1 (synced_at, status, last_error, stale_after_hours),
+which the backend's source health and the feed-freshness alarm read.
 
 Two modes, so the host that reaches the internet and the container that
 reaches Elasticsearch never need both:
@@ -79,15 +94,48 @@ NVD_LICENCE = {
     "notice": "This product uses data from the NVD API but is not endorsed or certified by the NVD.",
 }
 
+ATTACK_RELEASES = "https://api.github.com/repos/mitre-attack/attack-stix-data/releases"
+EPSS_URL = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
+EPSS_LICENCE = {
+    "name": "FIRST EPSS usage terms (free to use, attribution requested)",
+    "url": "https://www.first.org/epss/user-guide",
+    "notice": "EPSS scores by FIRST.org, https://www.first.org/epss",
+}
+ABUSECH_EXPORTS = {
+    "urlhaus": "https://urlhaus-api.abuse.ch/v2/files/exports/{key}/recent.csv",
+    "threatfox": "https://threatfox-api.abuse.ch/v2/files/exports/{key}/recent.csv",
+    "malwarebazaar": "https://mb-api.abuse.ch/v2/files/exports/{key}/recent.csv",
+}
+ABUSECH_LICENCE = {
+    "name": "abuse.ch terms of use (free under fair use; CC0 data)",
+    "url": "https://abuse.ch/terms-of-use/",
+    "notice": "IOC data by abuse.ch (URLhaus, ThreatFox, MalwareBazaar).",
+}
+# How old a source's last successful sync may get before it is stale: the
+# schedule interval plus slack for one failed run (#4339 freshness alarm).
+STALE_AFTER_HOURS = {
+    "cisa-kev": 36, "epss": 36, "mitre-attack": 36,
+    "cvelistV5": 204, "nvd": 204,
+    "urlhaus": 36, "threatfox": 36, "malwarebazaar": 36,
+}
+SCHEDULE = {
+    "cisa-kev": "daily", "epss": "daily", "mitre-attack": "daily release check",
+    "cvelistV5": "weekly", "nvd": "weekly",
+    "urlhaus": "daily", "threatfox": "daily", "malwarebazaar": "daily",
+}
+
 ATTACK_INDEX = "apiary-knowledge-attack-v1"
 CVE_INDEX = "apiary-knowledge-cve-v1"
 META_INDEX = "apiary-knowledge-meta-v1"
+IOC_INDEX = "apiary-knowledge-ioc-v1"
 ATTACK_POLICY = "apiary-attack-v1"
 CVE_POLICY = "apiary-cve-v1"
 
 CVE_ID = re.compile(r"^CVE-\d{4}-\d{4,7}$")
 TECHNIQUE_ID = re.compile(r"^T\d{4}(\.\d{3})?$")
 TACTIC_ID = re.compile(r"^TA\d{4}$")
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+ATTACK_TAG = re.compile(r"^v(\d+\.\d+)$")
 
 
 def now() -> str:
@@ -108,6 +156,10 @@ ALLOWED_HOSTS = {
     "release-assets.githubusercontent.com",
     "www.cisa.gov",
     "services.nvd.nist.gov",
+    "epss.empiricalsecurity.com",
+    "urlhaus-api.abuse.ch",
+    "threatfox-api.abuse.ch",
+    "mb-api.abuse.ch",
 }
 
 
@@ -137,17 +189,36 @@ def confined(root: str, path: str) -> str:
     return real
 
 
+def confined_open(root: str, path: str, mode: str = "r"):
+    """The only place this script opens a file: `path` is resolved and
+    refused unless it lies inside `root` (the operator's --root), so neither a
+    `current` link, a version name taken from an upstream answer nor a
+    command-line path can make it read or write elsewhere."""
+    real = confined(root, path)
+    if "b" in mode:
+        return open(real, mode)  # noqa: SIM115 -- the caller closes it (with)
+    return open(real, mode, encoding="utf-8")  # noqa: SIM115
+
+
+def safe_name(name: str) -> str:
+    """A version or file name taken from an upstream answer, usable as one
+    path component (no separators, no dot-dot)."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}", name or "") or ".." in name:
+        raise ValueError(f"refusing upstream name {name!r} as a path component")
+    return name
+
+
 def http_get(url: str, timeout: int = 600, headers: dict | None = None) -> bytes:
     req = urllib.request.Request(checked_url(url), headers={"User-Agent": USER_AGENT, **(headers or {})})
     with _OPENER.open(req, timeout=timeout) as resp:
         return resp.read()
 
 
-def http_get_to(url: str, path: str, timeout: int = 3600) -> tuple[str, int]:
-    """Streams a large download to `path`; returns (sha256, bytes)."""
+def http_get_to(url: str, root: str, path: str, timeout: int = 3600) -> tuple[str, int]:
+    """Streams a large download to `path` (inside `root`); returns (sha256, bytes)."""
     req = urllib.request.Request(checked_url(url), headers={"User-Agent": USER_AGENT})
     digest, size = hashlib.sha256(), 0
-    with _OPENER.open(req, timeout=timeout) as resp, open(path + ".part", "wb") as out:
+    with _OPENER.open(req, timeout=timeout) as resp, confined_open(root, path + ".part", "wb") as out:
         while True:
             chunk = resp.read(1 << 20)
             if not chunk:
@@ -155,7 +226,7 @@ def http_get_to(url: str, path: str, timeout: int = 3600) -> tuple[str, int]:
             digest.update(chunk)
             size += len(chunk)
             out.write(chunk)
-    os.replace(path + ".part", path)
+    os.replace(confined(root, path + ".part"), confined(root, path))
     return digest.hexdigest(), size
 
 
@@ -353,9 +424,15 @@ def nvd_cvss(payload: dict) -> dict | None:
 # fetch
 # --------------------------------------------------------------------------
 
-def write_manifest(vdir: str, manifest: dict) -> None:
-    with open(os.path.join(vdir, "manifest.json"), "w") as f:
+def write_manifest(root: str, vdir: str, manifest: dict) -> None:
+    with confined_open(root, os.path.join(vdir, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=1, sort_keys=True)
+
+
+def write_file(root: str, path: str, data: bytes) -> dict:
+    with confined_open(root, path, "wb") as f:
+        f.write(data)
+    return {"name": os.path.basename(path), "sha256": sha256_bytes(data), "bytes": len(data)}
 
 
 def switch_current(sdir: str, version: str) -> None:
@@ -363,43 +440,118 @@ def switch_current(sdir: str, version: str) -> None:
     tmp = link + ".tmp"
     if os.path.lexists(tmp):
         os.unlink(tmp)
-    os.symlink(version, tmp)
+    os.symlink(safe_name(version), tmp)
     os.replace(tmp, link)
 
 
-def file_entry(path: str) -> dict:
-    with open(path, "rb") as f:
+def file_entry(root: str, path: str) -> dict:
+    with confined_open(root, path, "rb") as f:
         data = f.read()
     return {"name": os.path.basename(path), "sha256": sha256_bytes(data), "bytes": len(data)}
 
 
-def fetch_attack(root: str, version: str) -> str:
-    sdir = os.path.join(root, "upstream", "mitre-attack")
-    vdir = os.path.join(sdir, version)
-    os.makedirs(vdir, exist_ok=True)
+def version_dir(root: str, source: str, version: str) -> tuple[str, str]:
+    sdir = os.path.join(root, "upstream", source)
+    vdir = os.path.join(sdir, safe_name(version))
+    os.makedirs(confined(root, vdir), exist_ok=True)
+    return sdir, vdir
+
+
+def current_version(root: str, source: str) -> str | None:
+    link = os.path.join(root, "upstream", source, "current")
+    return os.readlink(link) if os.path.islink(link) else None
+
+
+def write_status(root: str, source: str, status: str, version: str | None = None, error: str = "", extra: dict | None = None) -> dict:
+    """DIR/status/<source>.json: the outcome of the last attempt. `synced_at`
+    moves only on success (an unchanged upstream is a success)."""
+    path = os.path.join(root, "status", f"{safe_name(source)}.json")
+    os.makedirs(confined(root, os.path.dirname(path)), exist_ok=True)
+    prev: dict = {}
+    if os.path.exists(path):
+        try:
+            with confined_open(root, path) as f:
+                prev = json.load(f)
+        except (OSError, ValueError):
+            prev = {}
+    row = {**prev, "source": source, "status": status, "last_attempt_at": now(),
+           "schedule": SCHEDULE.get(source, ""), "stale_after_hours": STALE_AFTER_HOURS.get(source, 204)}
+    if status in ("ok", "unchanged"):
+        row["synced_at"] = row["last_attempt_at"]
+        row["last_error"] = ""
+        if version:
+            row["version"] = version
+    else:
+        row["last_error"] = error[:500]
+    row.update(extra or {})
+    with confined_open(root, path + ".tmp", "w") as f:
+        json.dump(row, f, indent=1, sort_keys=True)
+    os.replace(confined(root, path + ".tmp"), confined(root, path))
+    return row
+
+
+def github_release(api_url: str, tag: str | None) -> dict:
+    rels = json.loads(http_get(api_url, headers={"Accept": "application/vnd.github+json"}))
+    rels = [r for r in rels if not r.get("draft") and not r.get("prerelease")]
+    rel = next((r for r in rels if r.get("tag_name") == tag), None) if tag else (rels[0] if rels else None)
+    if not rel:
+        raise ValueError(f"release {tag or 'latest'} not found at {api_url}")
+    return rel
+
+
+def asset_digest(asset: dict) -> str | None:
+    """The SHA-256 GitHub records for a release asset (`digest`), if any."""
+    d = asset.get("digest") or ""
+    if d.startswith("sha256:") and SHA256_HEX.match(d[7:]):
+        return d[7:]
+    return None
+
+
+def latest_attack_version() -> str:
+    rel = github_release(ATTACK_RELEASES, None)
+    m = ATTACK_TAG.match(rel.get("tag_name", ""))
+    if not m:
+        raise ValueError(f"attack-stix-data release tag {rel.get('tag_name')!r} is not vMAJOR.MINOR")
+    return m.group(1)
+
+
+def fetch_attack(root: str, version: str, force: bool = False) -> str:
+    """`version` "latest" asks GitHub for the newest attack-stix-data release
+    and does nothing when that is already current (the daily release check).
+    Release assets carry GitHub's SHA-256 digest; a download that does not
+    match it is refused."""
+    if version == "latest":
+        version = latest_attack_version()
+        if not force and current_version(root, "mitre-attack") == version:
+            return version + " (unchanged)"
+    rel = github_release(ATTACK_RELEASES, f"v{version}")
+    assets = {a["name"]: a for a in rel.get("assets") or []}
+    sdir, vdir = version_dir(root, "mitre-attack", version)
     files, parsed, urls = [], [], []
     for domain in ATTACK_DOMAINS:
-        url = ATTACK_RAW.format(v=version, d=domain)
+        asset = assets.get(f"{domain}.json")
+        url = asset["browser_download_url"] if asset else ATTACK_RAW.format(v=version, d=domain)
         data = http_get(url)
+        want = asset_digest(asset) if asset else None
+        got = sha256_bytes(data)
+        if want and got != want:
+            raise ValueError(f"{domain} {version}: sha256 {got} != release digest {want}")
         bundle = json.loads(data)
         if bundle.get("type") != "bundle":
             raise ValueError(f"{url}: not a STIX bundle")
-        path = os.path.join(vdir, f"{domain}-{version}.json")
-        with open(path, "wb") as f:
-            f.write(data)
-        files.append({"name": os.path.basename(path), "sha256": sha256_bytes(data), "bytes": len(data), "url": url})
+        entry = write_file(root, os.path.join(vdir, f"{domain}-{version}.json"), data)
+        files.append({**entry, "url": url, "verified": "release-digest" if want else "none-offered"})
         urls.append(url)
         parsed.append(parse_attack_bundle(bundle, domain))
     compact = merge_attack(parsed)
     cpath = os.path.join(vdir, "attack-compact.json")
-    with open(cpath, "w") as f:
-        json.dump(compact, f, sort_keys=True)
-    files.append(file_entry(cpath))
-    write_manifest(vdir, {
+    files.append(write_file(root, cpath, json.dumps(compact, sort_keys=True).encode()))
+    write_manifest(root, vdir, {
         "source": "mitre-attack",
         "upstream": "mitre-attack/attack-stix-data",
         "version": version,
         "upstream_release": f"v{version}",
+        "upstream_published_at": rel.get("published_at", ""),
         "retrieved_at": now(),
         "urls": urls,
         "files": files,
@@ -411,34 +563,45 @@ def fetch_attack(root: str, version: str) -> str:
 
 
 def fetch_cvelist(root: str, release: str | None) -> str:
-    rels = json.loads(http_get(CVE_RELEASES, headers={"Accept": "application/vnd.github+json"}))
-    rel = next((r for r in rels if r.get("tag_name") == release), None) if release else rels[0]
-    if not rel:
-        raise ValueError(f"cvelistV5 release {release} not found")
-    asset = next(a for a in rel["assets"] if a["name"].endswith("all_CVEs_at_midnight.zip.zip") or a["name"].endswith("all_CVEs_at_midnight.zip"))
-    version = rel["tag_name"]
-    sdir = os.path.join(root, "upstream", "cvelistV5")
-    vdir = os.path.join(sdir, version)
-    os.makedirs(vdir, exist_ok=True)
-    zpath = os.path.join(vdir, asset["name"])
-    digest, size = http_get_to(asset["browser_download_url"], zpath)
+    def midnight(r: dict) -> dict | None:
+        return next((a for a in r.get("assets") or [] if a["name"].endswith(("all_CVEs_at_midnight.zip.zip", "all_CVEs_at_midnight.zip"))), None)
+
+    if release:
+        rel = github_release(CVE_RELEASES, release)
+    else:
+        # cvelistV5 publishes hourly; only some releases carry the full
+        # "all CVEs at midnight" archive: the newest one that does.
+        rels = json.loads(http_get(CVE_RELEASES, headers={"Accept": "application/vnd.github+json"}))
+        rel = next((r for r in rels if not r.get("draft") and midnight(r)), None)
+        if not rel:
+            raise ValueError("no cvelistV5 release with an all_CVEs_at_midnight asset")
+    asset = midnight(rel)
+    if not asset:
+        raise ValueError(f"cvelistV5 {rel.get('tag_name')}: no all_CVEs_at_midnight asset")
+    version = safe_name(rel["tag_name"])
+    sdir, vdir = version_dir(root, "cvelistV5", version)
+    zpath = os.path.join(vdir, safe_name(asset["name"]))
+    digest, size = http_get_to(asset["browser_download_url"], root, zpath)
     if size != asset["size"]:
         raise ValueError(f"cvelistV5 asset size {size} != release {asset['size']}")
+    want = asset_digest(asset)
+    if want and digest != want:
+        raise ValueError(f"cvelistV5 {version}: sha256 {digest} != release digest {want}")
     rows = 0
     states: dict[str, int] = {}
     out_path = os.path.join(vdir, "cve-index.jsonl.gz")
-    with zipfile.ZipFile(zpath) as zf, gzip.open(out_path + ".part", "wt") as out:
+    with zipfile.ZipFile(confined(root, zpath)) as zf, gzip.open(confined(root, out_path + ".part"), "wt") as out:
         for row in iter_cvelist_zip(zf):
             out.write(json.dumps(row, sort_keys=True) + "\n")
             rows += 1
             states[row["state"]] = states.get(row["state"], 0) + 1
-    os.replace(out_path + ".part", out_path)
+    os.replace(confined(root, out_path + ".part"), confined(root, out_path))
     if rows < 100000:
         raise ValueError(f"cvelistV5 {version}: only {rows} records, refusing")
     # The 680 MB archive is not kept: its digest and URL are, and the release
     # stays downloadable upstream for re-verification.
-    os.unlink(zpath)
-    write_manifest(vdir, {
+    os.unlink(confined(root, zpath))
+    write_manifest(root, vdir, {
         "source": "cvelistV5",
         "upstream": "CVEProject/cvelistV5",
         "version": version,
@@ -446,7 +609,8 @@ def fetch_cvelist(root: str, release: str | None) -> str:
         "upstream_published_at": rel.get("published_at", ""),
         "retrieved_at": now(),
         "urls": [asset["browser_download_url"]],
-        "files": [{"name": asset["name"], "sha256": digest, "bytes": size, "kept": False}, file_entry(out_path)],
+        "files": [{"name": asset["name"], "sha256": digest, "bytes": size, "kept": False,
+                   "verified": "release-digest" if want else "release-size"}, file_entry(root, out_path)],
         "licence": CVE_LICENCE,
         "counts": {"records": rows, **{f"state_{k.lower()}": v for k, v in states.items()}},
     })
@@ -457,17 +621,13 @@ def fetch_cvelist(root: str, release: str | None) -> str:
 def fetch_kev(root: str) -> str:
     data = http_get(KEV_URL)
     catalog = json.loads(data)
-    version = catalog.get("catalogVersion") or dt.date.today().isoformat()
+    version = safe_name(catalog.get("catalogVersion") or dt.date.today().isoformat())
     count = catalog.get("count")
     if count is not None and count != len(catalog.get("vulnerabilities") or []):
         raise ValueError(f"KEV count {count} != {len(catalog['vulnerabilities'])} rows")
-    sdir = os.path.join(root, "upstream", "cisa-kev")
-    vdir = os.path.join(sdir, version)
-    os.makedirs(vdir, exist_ok=True)
-    path = os.path.join(vdir, "known_exploited_vulnerabilities.json")
-    with open(path, "wb") as f:
-        f.write(data)
-    write_manifest(vdir, {
+    sdir, vdir = version_dir(root, "cisa-kev", version)
+    entry = write_file(root, os.path.join(vdir, "known_exploited_vulnerabilities.json"), data)
+    write_manifest(root, vdir, {
         "source": "cisa-kev",
         "upstream": "CISA Known Exploited Vulnerabilities",
         "version": version,
@@ -475,7 +635,7 @@ def fetch_kev(root: str) -> str:
         "upstream_published_at": catalog.get("dateReleased", ""),
         "retrieved_at": now(),
         "urls": [KEV_URL],
-        "files": [{**file_entry(path), "url": KEV_URL}],
+        "files": [{**entry, "url": KEV_URL, "verified": "catalog-count"}],
         "licence": KEV_LICENCE,
         "counts": {"vulnerabilities": len(catalog.get("vulnerabilities") or [])},
     })
@@ -483,15 +643,71 @@ def fetch_kev(root: str) -> str:
     return version
 
 
+def parse_epss(text: str) -> tuple[dict, dict[str, tuple[float, float]]]:
+    """(header, {cve: (epss, percentile)}) of the EPSS daily CSV. The first
+    line is a comment `#model_version:v2025.03.14,score_date:...`, the second
+    the column header `cve,epss,percentile`."""
+    lines = text.splitlines()
+    header: dict = {}
+    if lines and lines[0].startswith("#"):
+        for part in lines[0][1:].split(","):
+            k, _, v = part.partition(":")
+            header[k.strip()] = v.strip()
+        lines = lines[1:]
+    if not lines or lines[0].strip().lower() != "cve,epss,percentile":
+        raise ValueError("EPSS: unexpected column header")
+    scores = {}
+    for line in lines[1:]:
+        cid, _, rest = line.partition(",")
+        epss, _, pct = rest.partition(",")
+        cid = cid.strip().upper()
+        if not CVE_ID.match(cid):
+            continue
+        e, p = float(epss), float(pct)
+        if not (0.0 <= e <= 1.0 and 0.0 <= p <= 1.0):
+            raise ValueError(f"EPSS: {cid} score out of range")
+        scores[cid] = (e, p)
+    return header, scores
+
+
+def fetch_epss(root: str) -> str:
+    """No checksum or signature is published for the EPSS file; its SHA-256
+    is recorded, the content is parsed and range-checked before `current` moves."""
+    data = http_get(EPSS_URL)
+    text = gzip.decompress(data).decode("utf-8")
+    header, scores = parse_epss(text)
+    if len(scores) < 100000:
+        raise ValueError(f"EPSS: only {len(scores)} scores, refusing")
+    score_date = header.get("score_date", "")[:10] or dt.date.today().isoformat()
+    version = safe_name(score_date)
+    if current_version(root, "epss") == version:
+        return version + " (unchanged)"
+    sdir, vdir = version_dir(root, "epss", version)
+    entry = write_file(root, os.path.join(vdir, "epss_scores.csv.gz"), data)
+    write_manifest(root, vdir, {
+        "source": "epss",
+        "upstream": "FIRST EPSS (Empirical Security)",
+        "version": version,
+        "upstream_release": header.get("model_version", ""),
+        "upstream_published_at": header.get("score_date", ""),
+        "retrieved_at": now(),
+        "urls": [EPSS_URL],
+        "files": [{**entry, "url": EPSS_URL, "verified": "none-offered"}],
+        "licence": EPSS_LICENCE,
+        "counts": {"scores": len(scores)},
+    })
+    switch_current(sdir, version)
+    return version
+
+
 def fetch_nvd(root: str, ids_file: str, pause: float) -> str:
-    ids = sorted({line.strip().upper() for line in open(ids_file) if CVE_ID.match(line.strip().upper())})
+    with confined_open(root, ids_file) as fh:
+        ids = sorted({line.strip().upper() for line in fh if CVE_ID.match(line.strip().upper())})
     version = dt.date.today().isoformat()
-    sdir = os.path.join(root, "upstream", "nvd")
-    vdir = os.path.join(sdir, version)
-    os.makedirs(vdir, exist_ok=True)
+    sdir, vdir = version_dir(root, "nvd", version)
     path = os.path.join(vdir, "cvss.jsonl")
     found, unavailable = 0, []
-    with open(path + ".part", "w") as out:
+    with confined_open(root, path + ".part", "w") as out:
         for i, cid in enumerate(ids):
             payload = None
             for attempt in range(4):
@@ -515,18 +731,109 @@ def fetch_nvd(root: str, ids_file: str, pause: float) -> str:
                 out.write(json.dumps({"id": cid, **row}, sort_keys=True) + "\n")
             if i + 1 < len(ids):
                 time.sleep(pause)
-    os.replace(path + ".part", path)
-    write_manifest(vdir, {
+    os.replace(confined(root, path + ".part"), confined(root, path))
+    write_manifest(root, vdir, {
         "source": "nvd",
         "upstream": "NVD API 2.0",
         "version": version,
         "upstream_release": version,
         "retrieved_at": now(),
         "urls": [NVD_URL.replace("{id}", "<id>")],
-        "files": [file_entry(path)],
+        "files": [file_entry(root, path)],
         "licence": NVD_LICENCE,
         "counts": {"requested": len(ids), "with_cvss": found, "unavailable": len(unavailable)},
         "unavailable": unavailable,
+    })
+    switch_current(sdir, version)
+    return version
+
+
+def _csv_rows(text: str):
+    import csv
+    body = [line for line in text.splitlines() if line and not line.startswith("#")]
+    return csv.reader(body, skipinitialspace=True)
+
+
+def parse_urlhaus(text: str) -> list[dict]:
+    """id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter"""
+    out = []
+    for r in _csv_rows(text):
+        if len(r) < 8 or not r[2].startswith(("http://", "https://")):
+            continue
+        out.append({"type": "url", "value": r[2], "first_seen": r[1], "status": r[3], "threat": r[5],
+                    "tags": [t for t in r[6].split(",") if t], "reference": r[7]})
+    return out
+
+
+def parse_threatfox(text: str) -> list[dict]:
+    """first_seen_utc,ioc_id,ioc_value,ioc_type,threat_type,fk_malware,malware_alias,
+    malware_printable,last_seen_utc,confidence_level,reference,tags,anonymous,reporter"""
+    kinds = {"ip:port": "ip:port", "domain": "domain", "url": "url", "md5_hash": "md5", "sha256_hash": "sha256", "sha1_hash": "sha1"}
+    out = []
+    for r in _csv_rows(text):
+        if len(r) < 12 or r[3] not in kinds:
+            continue
+        out.append({"type": kinds[r[3]], "value": r[2], "first_seen": r[0], "last_seen": r[8], "threat": r[4],
+                    "malware": r[7], "confidence": int(r[9]) if r[9].isdigit() else None,
+                    "reference": r[10], "tags": [t for t in r[11].split(",") if t]})
+    return out
+
+
+def parse_malwarebazaar(text: str) -> list[dict]:
+    """first_seen_utc,sha256_hash,md5_hash,sha1_hash,reporter,file_name,file_type_guess,
+    mime_type,signature,clamav,vtpercent,imphash,ssdeep,tlsh"""
+    out = []
+    for r in _csv_rows(text):
+        if len(r) < 9 or not SHA256_HEX.match(r[1].lower()):
+            continue
+        out.append({"type": "sha256", "value": r[1].lower(), "first_seen": r[0], "md5": r[2], "file_type": r[6],
+                    "malware": "" if r[8] in ("n/a", "") else r[8],
+                    "reference": f"https://bazaar.abuse.ch/sample/{r[1].lower()}/"})
+    return out
+
+
+ABUSECH_PARSERS = {"urlhaus": parse_urlhaus, "threatfox": parse_threatfox, "malwarebazaar": parse_malwarebazaar}
+
+
+def read_key(path: str | None) -> str:
+    """The abuse.ch Auth-Key (root 0600 file). Never printed or logged: the
+    URL that carries it only appears in error messages through redact()."""
+    if not path or not os.path.isfile(path):
+        return ""
+    with open(path, encoding="utf-8") as f:  # an operator-owned secret file, not under --root
+        key = f.read().strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key):
+        raise ValueError("abuse.ch key file does not hold a key")
+    return key
+
+
+def fetch_abusech(root: str, feed: str, key: str) -> str:
+    if not key:
+        raise PermissionError("no abuse.ch Auth-Key (see docs/OPERATIONS.md, upstream feeds)")
+    url = ABUSECH_EXPORTS[feed].format(key=key)
+    try:
+        data = http_get(url, timeout=300)
+    except urllib.error.HTTPError as e:
+        raise ValueError(f"{feed}: HTTP {e.code} from the export") from None
+    if data[:2] == b"PK":
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            data = zf.read(zf.namelist()[0])
+    rows = ABUSECH_PARSERS[feed](data.decode("utf-8", "replace"))
+    if not rows:
+        raise ValueError(f"{feed}: the export holds no parseable rows")
+    version = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H%MZ")
+    sdir, vdir = version_dir(root, feed, version)
+    entry = write_file(root, os.path.join(vdir, "iocs.json"), json.dumps(rows, sort_keys=True).encode())
+    write_manifest(root, vdir, {
+        "source": feed,
+        "upstream": f"abuse.ch {feed}",
+        "version": version,
+        "upstream_release": version,
+        "retrieved_at": now(),
+        "urls": [ABUSECH_EXPORTS[feed].replace("{key}", "<auth-key>")],
+        "files": [{**entry, "raw_sha256": sha256_bytes(data), "verified": "none-offered"}],
+        "licence": ABUSECH_LICENCE,
+        "counts": {"iocs": len(rows)},
     })
     switch_current(sdir, version)
     return version
@@ -536,19 +843,39 @@ def fetch_nvd(root: str, ids_file: str, pause: float) -> str:
 # Elasticsearch (load / observed)
 # --------------------------------------------------------------------------
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused: Elasticsearch never redirects", headers, fp)
+
+
+# The cluster is only reached through the shim on the internal ES client
+# network (docs/elasticsearch-security.md); any other host is refused.
+ES_HOSTS = {h for h in os.environ.get("ES_ALLOWED_HOSTS", "elasticsearch").split(",") if h}
+
+
+def checked_es_url(url: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in ES_HOSTS or parts.username or parts.password:
+        raise ValueError(f"refusing Elasticsearch URL {parts.scheme}://{parts.hostname}: only https to {sorted(ES_HOSTS)}")
+    return url.rstrip("/")
+
+
 class Es:
     def __init__(self, url: str, auth: str, cafile: str | None):
-        self.url = url.rstrip("/")
+        self.url = checked_es_url(url)
         self.auth = "Basic " + base64.b64encode(auth.encode()).decode()
         self.ctx = ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
         if cafile:
             self.ctx.check_hostname = False
+        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=self.ctx), _NoRedirect)
 
     def req(self, method: str, path: str, body=None, ndjson: str | None = None, timeout: int = 600):
+        if not path.startswith("/") or "://" in path:
+            raise ValueError(f"refusing Elasticsearch path {path[:80]!r}")
         data = ndjson.encode() if ndjson is not None else (json.dumps(body).encode() if body is not None else None)
         ctype = "application/x-ndjson" if ndjson is not None else "application/json"
         r = urllib.request.Request(self.url + path, method=method, data=data, headers={"Content-Type": ctype, "Authorization": self.auth})
-        with urllib.request.urlopen(r, timeout=timeout, context=self.ctx) as resp:
+        with self.opener.open(r, timeout=timeout) as resp:
             return json.load(resp)
 
     def bulk(self, index: str, docs, batch: int = 2000) -> int:
@@ -619,7 +946,8 @@ def es_from_env() -> Es:
     cred = os.environ.get("ES_USER", "") + ":" + os.environ.get("ES_PASS", "")
     rc = os.environ.get("ES_CURLRC")
     if rc:
-        m = re.search(r'user\s*=\s*"([^"]+)"', open(rc).read())
+        with open(rc, encoding="utf-8") as f:  # the operator's 0600 curl config, not data
+            m = re.search(r'user\s*=\s*"([^"]+)"', f.read())
         cred = m.group(1) if m else cred
     return Es(url, cred, os.environ.get("ES_CA") or None)
 
@@ -631,9 +959,13 @@ def current_dir(root: str, source: str) -> str | None:
     return confined(os.path.join(root, "upstream", source), link)
 
 
-def read_manifest(vdir: str) -> dict:
-    with open(os.path.join(vdir, "manifest.json")) as f:
+def read_json(root: str, path: str):
+    with confined_open(root, path) as f:
         return json.load(f)
+
+
+def read_manifest(root: str, vdir: str) -> dict:
+    return read_json(root, os.path.join(vdir, "manifest.json"))
 
 
 def attack_docs(compact: dict, version: str):
@@ -643,8 +975,9 @@ def attack_docs(compact: dict, version: str):
         yield f'technique:{t["id"]}', {**t, "attack_version": version, "current": not (t["revoked"] or t["deprecated"])}
 
 
-def cve_docs(index_path: str, version: str, kev: dict[str, dict], kev_version: str, cvss: dict[str, dict], nvd_version: str):
-    with gzip.open(index_path, "rt") as f:
+def cve_docs(index_path: str, version: str, kev: dict[str, dict], kev_version: str, cvss: dict[str, dict], nvd_version: str,
+             epss: dict[str, tuple[float, float]] | None = None, epss_version: str = "", root: str | None = None):
+    with gzip.open(confined(root, index_path) if root else index_path, "rt") as f:
         for line in f:
             row = json.loads(line)
             doc = {**row, "cvelist_version": version, "valid": row["state"] == "PUBLISHED", "kev": False}
@@ -657,15 +990,25 @@ def cve_docs(index_path: str, version: str, kev: dict[str, dict], kev_version: s
             if c:
                 doc.update(c)
                 doc["nvd_version"] = nvd_version
+            e = (epss or {}).get(row["id"])
+            if e:
+                doc["epss_score"], doc["epss_percentile"] = e
+                doc["epss_version"] = epss_version
             yield row["id"], doc
 
 
-def require_indices(es: Es) -> None:
+def ioc_docs(rows: list[dict], source: str, version: str):
+    for r in rows:
+        key = hashlib.sha256(f'{r["type"]}|{r["value"]}'.encode()).hexdigest()[:32]
+        yield f"{source}:{key}", {**r, "source": source, "ioc_version": version}
+
+
+def require_indices(es: Es, indices=(ATTACK_INDEX, CVE_INDEX, META_INDEX)) -> None:
     """The knowledge indices are created by elasticsearch-setup.sh with fixed
     mappings (keyword ids the enrich policies match on). A bulk into a missing
     one would let Elasticsearch create it with dynamic mappings (text ids), so
     the load stops instead (seen on the first live load, 2026-12-04)."""
-    for index in (ATTACK_INDEX, CVE_INDEX, META_INDEX):
+    for index in indices:
         try:
             es.req("GET", f"/{index}/_mapping")
         except urllib.error.HTTPError as e:
@@ -674,58 +1017,141 @@ def require_indices(es: Es) -> None:
             raise
 
 
-def load(root: str, es: Es) -> dict:
+def meta_doc(man: dict, status: dict | None, rows: int | None) -> dict:
+    """One apiary-knowledge-meta-v1 row: the manifest plus the freshness fields."""
+    doc = {**man}
+    if rows is not None:
+        doc["loaded_at"], doc["loaded_rows"] = now(), rows
+    st = status or {}
+    for k in ("status", "last_attempt_at", "synced_at", "last_error", "schedule", "stale_after_hours"):
+        if k in st:
+            doc[k] = st[k]
+    doc.setdefault("synced_at", man.get("retrieved_at", ""))
+    doc.setdefault("status", "ok")
+    doc.setdefault("stale_after_hours", STALE_AFTER_HOURS.get(man.get("source", ""), 204))
+    return doc
+
+
+def read_statuses(dirs: list[str]) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for d in dirs:
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            if name.endswith(".json"):
+                try:
+                    row = read_json(d, os.path.join(d, name))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(row, dict) and row.get("source"):
+                    out[row["source"]] = row
+    return out
+
+
+def load(root: str, es: Es, extra_status: list[str] | None = None, status_only: bool = False) -> dict:
     require_indices(es)
     report: dict = {}
+    statuses = read_statuses([os.path.join(root, "status"), *(extra_status or [])])
+    if status_only:
+        push_statuses(es, statuses, report)
+        return report
     adir = current_dir(root, "mitre-attack")
     if adir:
-        man = read_manifest(adir)
-        with open(os.path.join(adir, "attack-compact.json")) as f:
-            compact = json.load(f)
+        man = read_manifest(root, adir)
+        compact = read_json(root, os.path.join(adir, "attack-compact.json"))
         n = es.bulk(ATTACK_INDEX, attack_docs(compact, man["version"]))
         es.req("POST", f"/{ATTACK_INDEX}/_refresh")
         es.req("POST", f"/{ATTACK_INDEX}/_delete_by_query?refresh=true", {"query": {"bool": {"must_not": [{"term": {"attack_version": man["version"]}}]}}})
-        es.req("PUT", f"/{META_INDEX}/_doc/mitre-attack?refresh=true", {**man, "loaded_at": now(), "loaded_rows": n})
+        es.req("PUT", f"/{META_INDEX}/_doc/mitre-attack?refresh=true", meta_doc(man, statuses.get("mitre-attack"), n))
         report["mitre-attack"] = {"version": man["version"], "rows": n}
     cdir = current_dir(root, "cvelistV5")
     if cdir:
-        man = read_manifest(cdir)
+        man = read_manifest(root, cdir)
         kev, kev_version, kdir = {}, "", current_dir(root, "cisa-kev")
         if kdir:
-            kman = read_manifest(kdir)
+            kman = read_manifest(root, kdir)
             kev_version = kman["version"]
-            with open(os.path.join(kdir, "known_exploited_vulnerabilities.json")) as f:
-                kev = kev_rows(json.load(f))
-            es.req("PUT", f"/{META_INDEX}/_doc/cisa-kev?refresh=true", {**kman, "loaded_at": now(), "loaded_rows": len(kev)})
+            kev = kev_rows(read_json(root, os.path.join(kdir, "known_exploited_vulnerabilities.json")))
+            es.req("PUT", f"/{META_INDEX}/_doc/cisa-kev?refresh=true", meta_doc(kman, statuses.get("cisa-kev"), len(kev)))
             report["cisa-kev"] = {"version": kev_version, "rows": len(kev)}
         cvss, nvd_version, ndir = {}, "", current_dir(root, "nvd")
         if ndir:
-            nman = read_manifest(ndir)
+            nman = read_manifest(root, ndir)
             nvd_version = nman["version"]
-            with open(os.path.join(ndir, "cvss.jsonl")) as f:
+            with confined_open(root, os.path.join(ndir, "cvss.jsonl")) as f:
                 for line in f:
                     row = json.loads(line)
                     cvss[row.pop("id")] = row
-            es.req("PUT", f"/{META_INDEX}/_doc/nvd?refresh=true", {**nman, "loaded_at": now(), "loaded_rows": len(cvss)})
+            es.req("PUT", f"/{META_INDEX}/_doc/nvd?refresh=true", meta_doc(nman, statuses.get("nvd"), len(cvss)))
             report["nvd"] = {"version": nvd_version, "rows": len(cvss)}
-        n = es.bulk(CVE_INDEX, cve_docs(os.path.join(cdir, "cve-index.jsonl.gz"), man["version"], kev, kev_version, cvss, nvd_version))
+        epss, epss_version, edir = {}, "", current_dir(root, "epss")
+        if edir:
+            eman = read_manifest(root, edir)
+            epss_version = eman["version"]
+            with confined_open(root, os.path.join(edir, "epss_scores.csv.gz"), "rb") as f:
+                _, epss = parse_epss(gzip.decompress(f.read()).decode("utf-8"))
+            es.req("PUT", f"/{META_INDEX}/_doc/epss?refresh=true", meta_doc(eman, statuses.get("epss"), len(epss)))
+            report["epss"] = {"version": epss_version, "rows": len(epss)}
+        n = es.bulk(CVE_INDEX, cve_docs(os.path.join(cdir, "cve-index.jsonl.gz"), man["version"], kev, kev_version, cvss, nvd_version,
+                                        epss, epss_version, root=root))
         es.req("POST", f"/{CVE_INDEX}/_refresh")
         es.req("POST", f"/{CVE_INDEX}/_delete_by_query?refresh=true&conflicts=proceed", {"query": {"bool": {"must_not": [{"term": {"cvelist_version": man["version"]}}]}}}, timeout=3600)
-        es.req("PUT", f"/{META_INDEX}/_doc/cvelistV5?refresh=true", {**man, "loaded_at": now(), "loaded_rows": n})
+        es.req("PUT", f"/{META_INDEX}/_doc/cvelistV5?refresh=true", meta_doc(man, statuses.get("cvelistV5"), n))
         report["cvelistV5"] = {"version": man["version"], "rows": n}
+    ioc_ready = True
+    try:
+        require_indices(es, (IOC_INDEX,))
+    except RuntimeError:
+        ioc_ready = False  # an older honeypot-init: CVE/ATT&CK still load
+    for feed in ABUSECH_EXPORTS:
+        fdir = current_dir(root, feed)
+        if not (fdir and ioc_ready):
+            continue
+        fman = read_manifest(root, fdir)
+        rows = read_json(root, os.path.join(fdir, "iocs.json"))
+        n = es.bulk(IOC_INDEX, ioc_docs(rows, feed, fman["version"]))
+        es.req("POST", f"/{IOC_INDEX}/_refresh")
+        es.req("POST", f"/{IOC_INDEX}/_delete_by_query?refresh=true&conflicts=proceed",
+               {"query": {"bool": {"filter": [{"term": {"source": feed}}], "must_not": [{"term": {"ioc_version": fman["version"]}}]}}})
+        es.req("PUT", f"/{META_INDEX}/_doc/{feed}?refresh=true", meta_doc(fman, statuses.get(feed), n))
+        report[feed] = {"version": fman["version"], "rows": n}
+    push_statuses(es, statuses, report)
     for policy in (ATTACK_POLICY, CVE_POLICY):
         es.req("POST", f"/_enrich/policy/{policy}/_execute?wait_for_completion=true", timeout=3600)
         report.setdefault("policies", []).append(policy)
     return report
 
 
-def observed(es: Es, out: str) -> int:
+STATUS_FIELDS = ("source", "status", "last_attempt_at", "synced_at", "last_error", "schedule", "stale_after_hours",
+                 "version", "upstream", "upstream_release", "upstream_published_at", "retrieved_at", "licence", "counts", "kind")
+
+
+def push_statuses(es: Es, statuses: dict[str, dict], report: dict) -> None:
+    """Freshness of every source with a status file that the data load above
+    did not already write (failed or disabled fetches, the rule feeds, the
+    Sigma run, the VPS Suricata rules): merged into its meta row, so a failure
+    shows next to the version still loaded."""
+    for source, st in statuses.items():
+        if source in report:
+            continue
+        fields = {k: v for k, v in st.items() if k in STATUS_FIELDS}
+        if source in STALE_AFTER_HOURS and "version" in fields:
+            fields.pop("version")  # the loaded version is the manifest's, written by the data load
+        es.req("POST", f"/{META_INDEX}/_update/{urllib.parse.quote(safe_name(source), safe='')}?refresh=true", {"doc": fields, "doc_as_upsert": True})
+        report[source] = {"status": st.get("status")}
+
+
+def observed(es: Es, root: str, out: str) -> int:
     body = {"size": 0, "aggs": {"v": {"terms": {"field": "vulnerability.id", "size": 10000}}}}
     res = es.req("POST", "/honeypot-v2-*,suricata-v2-*,zeek-v1-*,zeek-proxy-v1-*,huginn-v1-*,traefik-v1-*,portbridge-v2-*/_search", body)
     ids = sorted(b["key"] for b in res["aggregations"]["v"]["buckets"] if CVE_ID.match(b["key"]))
-    with open(out, "w") as f:
+    with confined_open(root, os.path.join(root, out) if not os.path.isabs(out) else out, "w") as f:
         f.write("\n".join(ids) + ("\n" if ids else ""))
     return len(ids)
+
+
+def redact(text: str, key: str) -> str:
+    return text.replace(key, "<auth-key>") if key else text
 
 
 def main(argv=None) -> int:
@@ -734,40 +1160,67 @@ def main(argv=None) -> int:
     f = sub.add_parser("fetch")
     f.add_argument("--root", required=True)
     f.add_argument("--sources", default="mitre-attack,cvelistV5,cisa-kev")
-    f.add_argument("--attack-version", default="20.1")
+    f.add_argument("--attack-version", default="20.1", help='an attack-stix-data version, or "latest" (fetch only on a new release)')
+    f.add_argument("--force", action="store_true", help="fetch even when the upstream version is already current")
     f.add_argument("--cve-release", default=None, help="cvelistV5 release tag; default the newest")
-    f.add_argument("--nvd-ids", default=None, help="file of CVE ids for the nvd source")
+    f.add_argument("--nvd-ids", default=None, help="file of CVE ids for the nvd source (inside --root)")
     f.add_argument("--nvd-pause", type=float, default=6.5, help="seconds between NVD requests (public limit 5 per 30 s)")
+    f.add_argument("--abusech-key-file", default="/etc/apiary/abusech-auth-key")
     l_ = sub.add_parser("load")
     l_.add_argument("--root", required=True)
+    l_.add_argument("--extra-status", action="append", default=[], help="another status directory (rule feeds)")
+    l_.add_argument("--status-only", action="store_true", help="only push the freshness rows (after a fetch or a Sigma run)")
     o = sub.add_parser("observed")
-    o.add_argument("--out", required=True)
+    o.add_argument("--root", required=True)
+    o.add_argument("--out", required=True, help="output file inside --root")
     a = p.parse_args(argv)
+    key = ""
+    failed = False
     try:
         if a.cmd == "fetch":
             done = {}
             for source in [s.strip() for s in a.sources.split(",") if s.strip()]:
-                if source == "mitre-attack":
-                    done[source] = fetch_attack(a.root, a.attack_version)
-                elif source == "cvelistV5":
-                    done[source] = fetch_cvelist(a.root, a.cve_release)
-                elif source == "cisa-kev":
-                    done[source] = fetch_kev(a.root)
-                elif source == "nvd":
-                    if not a.nvd_ids:
-                        p.error("--nvd-ids is required for the nvd source")
-                    done[source] = fetch_nvd(a.root, a.nvd_ids, a.nvd_pause)
-                else:
-                    p.error(f"unknown source {source}")
+                try:
+                    if source == "mitre-attack":
+                        version = fetch_attack(a.root, a.attack_version, a.force)
+                    elif source == "cvelistV5":
+                        version = fetch_cvelist(a.root, a.cve_release)
+                    elif source == "cisa-kev":
+                        version = fetch_kev(a.root)
+                    elif source == "epss":
+                        version = fetch_epss(a.root)
+                    elif source == "nvd":
+                        if not a.nvd_ids:
+                            p.error("--nvd-ids is required for the nvd source")
+                        version = fetch_nvd(a.root, a.nvd_ids, a.nvd_pause)
+                    elif source in ABUSECH_EXPORTS:
+                        key = key or read_key(a.abusech_key_file)
+                        version = fetch_abusech(a.root, source, key)
+                    else:
+                        p.error(f"unknown source {source}")
+                except PermissionError as e:
+                    write_status(a.root, source, "disabled", error=str(e))
+                    done[source] = "disabled"
+                    continue
+                except (urllib.error.URLError, ValueError, RuntimeError, OSError, zipfile.BadZipFile, KeyError, StopIteration) as e:
+                    msg = redact(str(e), key)
+                    write_status(a.root, source, "failed", error=msg)
+                    print(f"upstream-knowledge-sync: fetch {source} failed: {msg}", file=sys.stderr)
+                    done[source] = "failed"
+                    failed = True
+                    continue
+                unchanged = version.endswith(" (unchanged)")
+                write_status(a.root, source, "unchanged" if unchanged else "ok", version.replace(" (unchanged)", ""))
+                done[source] = version
             print(json.dumps({"fetched": done}))
         elif a.cmd == "load":
-            print(json.dumps(load(a.root, es_from_env())))
+            print(json.dumps(load(a.root, es_from_env(), a.extra_status, a.status_only)))
         else:
-            print(json.dumps({"observed": observed(es_from_env(), a.out)}))
+            print(json.dumps({"observed": observed(es_from_env(), a.root, a.out)}))
     except (urllib.error.URLError, ValueError, RuntimeError, OSError, zipfile.BadZipFile) as e:
-        print(f"upstream-knowledge-sync: {a.cmd} failed: {e}", file=sys.stderr)
+        print(f"upstream-knowledge-sync: {a.cmd} failed: {redact(str(e), key)}", file=sys.stderr)
         return 2
-    return 0
+    return 2 if failed else 0
 
 
 if __name__ == "__main__":

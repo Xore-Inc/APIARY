@@ -498,7 +498,14 @@ services:
     <<: *runtime-defaults
     image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
     container_name: hp-pcap-sync
-    restart: unless-stopped
+    # #4353: `always`, not `unless-stopped`. Neither restarts a container that
+    # was stopped through the API (autoheal's restart, a health kill), which is
+    # how it stayed down for two hours after the 2026-12-04 VPS outage; `always`
+    # at least brings it back after a dockerd restart, and the host's
+    # apiary-pcap-sync-watchdog.timer (scripts/pcap-sync-watchdog.sh) starts it
+    # again as soon as the sshfs source answers. scripts/pcap-flow-watch.py
+    # alarms when no pcap reaches arkime-raw for an hour.
+    restart: always
     # #127: waits on the marker directly instead of depends_on-ing
     # init-wait-log (same-project-only mechanism).
     command:

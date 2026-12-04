@@ -15,6 +15,7 @@ text), never from the samples. Plaintext samples stay in the caller's work dir.
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -210,6 +211,54 @@ def _only_rule(text: str, name: str) -> str:
             if line == "}":
                 keep = False
     return "\n".join(out) + "\n"
+
+
+# #4339: custom rules only for gaps. The active upstream set (YARA-Forge,
+# Elastic, signature-base, ReversingLabs) is built on this host by
+# scripts/upstream-rule-feeds.py; before a rule is generated, the sample is
+# checked against it, and a rule is only created when no upstream rule matches.
+RULE_FEEDS = os.environ.get("APIARY_RULE_FEEDS", "/usr/local/libexec/apiary-feeds/upstream-rule-feeds.py")
+RULES_ROOT = os.environ.get("APIARY_RULES_ROOT", "/var/lib/apiary/rules")
+
+
+def rule_feeds():
+    """scripts/upstream-rule-feeds.py as a module (installed copy), or None."""
+    import importlib.util
+    if not os.path.isfile(RULE_FEEDS):
+        return None
+    spec = importlib.util.spec_from_file_location("upstream_rule_feeds", RULE_FEEDS)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def upstream_coverage(sample: Path) -> dict:
+    """{"covered": bool, "upstream": [rule provenance...], "release": ...}, or
+    {"covered": None, "reason": ...} when no active set can be read here."""
+    urf = rule_feeds()
+    if urf is None:
+        return {"covered": None, "reason": f"{RULE_FEEDS} not installed"}
+    try:
+        return urf.yara_coverage(RULES_ROOT, str(sample))
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
+        return {"covered": None, "reason": f"coverage check failed: {e}"[:300]}
+
+
+def save_custom(text: str, sha256: str, sample: Path, benign: list) -> dict:
+    """The strings rule into apiary/custom through the feed's gate (compiles,
+    matches, no benign hit, not an active rule's logic, not covered)."""
+    urf = rule_feeds()
+    if urf is None:
+        return {"created": False, "reason": f"{RULE_FEEDS} not installed"}
+    name = f"apiary_{sha256[:12]}_strings"
+    if f"rule {name} " not in text:
+        return {"created": False, "reason": "no strings rule"}
+    try:
+        return urf.write_custom_yara(RULES_ROOT, _only_rule(text, name), {
+            "sample_sha256": sha256, "generated_by": "gh_rules (#4141, deterministic strings)",
+            "author": "APIARY #4141 export"}, str(sample), [str(b) for b in benign])
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
+        return {"created": False, "reason": f"custom gate failed: {e}"[:300]}
 
 
 def generate_and_validate(sample: Path, sha256: str, family: str, out_path: Path) -> dict:

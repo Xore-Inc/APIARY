@@ -173,28 +173,45 @@ def set_status(sha: str, status: str, verdict_level: str = "") -> None:
 def finish_ok(pending: dict, row: dict, result: dict, report: dict) -> None:
     sha = pending["sha256"]
     rules_rel = lib.rules_rel_path(row)
+    covered = False
     with lib.work_dir(sha) as work:
         sample = lib.decrypt_store_sample(row, work)
-        try:
-            rules = gh_rules.generate_and_validate(sample, sha, row.get("family", ""), work / "rules.yar")
-        except StepError:
-            raise
-        except Exception as e:  # yara-python or I/O failure is a step failure, not a crash
-            raise StepError("rules", f"{type(e).__name__}: {e}") from e
-        rules_text = (work / "rules.yar").read_bytes()
-        result["rules"] = {k: v for k, v in rules.items() if k != "text"}
-        result["steps"].append({"step": "rules", "status": "ok", "detail": ", ".join(rules["methods"])})
-        with lib.repo_lock():
-            lib.sync_clone()
-            target = lib.CLONE / rules_rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(rules_text)
+        # #4339: custom rules only for gaps. When an active upstream rule
+        # (YARA-Forge, Elastic, signature-base, ReversingLabs) already matches
+        # the sample, it is linked in the result and nothing is generated.
+        coverage = gh_rules.upstream_coverage(sample)
+        result["rule_coverage"] = coverage
+        if coverage.get("covered"):
+            covered = True
+            names = [c.get("rule", "") for c in coverage.get("upstream", [])][:10]
+            result["rules"] = {"status": "covered", "covered_by": coverage.get("upstream", [])[:10], "release": coverage.get("release")}
+            result["steps"].append({"step": "rules", "status": "ok", "detail": "covered by upstream: " + ", ".join(names)})
+        else:
             try:
-                lib.commit_and_push(f"rules: {sha} ({row.get('family') or 'unknown'})", [rules_rel])
-            except Exception as e:
-                raise StepError("rules commit", str(e)[-200:]) from e
-        result["steps"].append({"step": "rules commit", "status": "ok", "detail": rules_rel})
-    result["yara_auto_rules"] = [rules_rel]
+                rules = gh_rules.generate_and_validate(sample, sha, row.get("family", ""), work / "rules.yar")
+            except StepError:
+                raise
+            except Exception as e:  # yara-python or I/O failure is a step failure, not a crash
+                raise StepError("rules", f"{type(e).__name__}: {e}") from e
+            rules_text = (work / "rules.yar").read_bytes()
+            result["rules"] = {k: v for k, v in rules.items() if k != "text"}
+            result["steps"].append({"step": "rules", "status": "ok", "detail": ", ".join(rules["methods"])})
+            if coverage.get("covered") is False:
+                # Checked against the active set and not covered: the strings
+                # rule also goes to apiary/custom, through the same gate.
+                benign = gh_rules.benign_candidates(rules["kind"], gh_rules.BENIGN_ROOTS.get(rules["kind"], []))
+                result["rules"]["custom"] = gh_rules.save_custom(rules_text.decode("utf-8", "replace"), sha, sample, benign)
+            with lib.repo_lock():
+                lib.sync_clone()
+                target = lib.CLONE / rules_rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(rules_text)
+                try:
+                    lib.commit_and_push(f"rules: {sha} ({row.get('family') or 'unknown'})", [rules_rel])
+                except Exception as e:
+                    raise StepError("rules commit", str(e)[-200:]) from e
+            result["steps"].append({"step": "rules commit", "status": "ok", "detail": rules_rel})
+    result["yara_auto_rules"] = [] if covered else [rules_rel]
 
     with lib.repo_lock():
         lib.sync_clone()

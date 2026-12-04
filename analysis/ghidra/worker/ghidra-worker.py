@@ -261,7 +261,10 @@ STATICTOOLS_TIMEOUT = int(os.environ.get("STATICTOOLS_TIMEOUT", "300"))
 # Set GHIDRA_TRIAGE_API_BASE empty to switch triage off entirely.
 TRIAGE_API_BASE = os.environ.get(
     "GHIDRA_TRIAGE_API_BASE", "http://127.0.0.1:11434/v1").rstrip("/")
-TRIAGE_MODEL = os.environ.get("GHIDRA_TRIAGE_MODEL", "qwen3:14b")
+# #4245 phase 3 (Xore, 2026-12-04, "for now" while the search continues):
+# CyberBuddy-CyberOps-9B, ghidra-v3 90.5 against qwen3:14b 89.9, stable over
+# repeats (docs/llm-benchmark.md section 13). Rollback: qwen3:14b (installed).
+TRIAGE_MODEL = os.environ.get("GHIDRA_TRIAGE_MODEL", "apiary/cyberbuddy-cyberops-9b:q4_k_m")
 TRIAGE_TIMEOUT = int(os.environ.get("GHIDRA_TRIAGE_TIMEOUT", "300"))
 TRIAGE_OUTPUT_TOKENS = int(os.environ.get("GHIDRA_TRIAGE_OUTPUT_TOKENS", "4096"))
 TRIAGE_SEED = int(os.environ.get("GHIDRA_TRIAGE_SEED", "144"))
@@ -307,12 +310,12 @@ TRIAGE_RUNTIME_TIMEOUT = int(os.environ.get("GHIDRA_TRIAGE_RUNTIME_TIMEOUT", "10
 # in that case, just invisibly).
 GPU_QUEUE_ENABLED = os.environ.get("GPU_QUEUE_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
 GPU_QUEUE_ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
-# Measured for qwen3:14b at the ghidra slot's context (32768) on Ollama 0.40.16
-# with the q8_0 KV cache: 11,692 MiB loaded, 11,742 MiB peak during the #4245
-# Ghidra suite (docs/llm-benchmark.md §10). Rounded up for margin; a wrong
-# estimate only ever affects queueing decisions, never correctness -- Ollama
-# enforces the real limit regardless.
-GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB", "12800"))
+# Measured for CyberBuddy-CyberOps-9B at the ghidra slot's context (32768) with
+# the q8_0 KV cache: 5,478 MiB over the #4245 ghidra-v3 suite (docs/llm-
+# benchmark.md section 13; qwen3:14b, the rollback, 11,742 -> 12800). Rounded
+# up for margin; a wrong estimate only ever affects queueing decisions, never
+# correctness -- Ollama enforces the real limit regardless.
+GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB", "6400"))
 
 # Imported even with the queue off: the sample resolver's bytes-index fallback
 # (#4078) reads Elasticsearch through the same transport.
