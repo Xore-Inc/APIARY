@@ -166,7 +166,7 @@ mkown() {
 # actually reached it (connection refused, silently swallowed below).
 # A throwaway container joined to honeynet is the only way in from here.
 es_curl() {
-  docker run --rm --network honeynet curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93 "$@"
+  docker run --rm --network honeynet ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84 "$@"
 }
 
 ES_URL="http://elasticsearch:9200"

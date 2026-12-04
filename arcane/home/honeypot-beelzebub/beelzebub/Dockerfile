@@ -24,7 +24,7 @@
 # close/rename/reopen io.Writer wrapper inserted at build time, keeping
 # Builder.logsFile (which Builder.Close() closes) pointed at the live
 # generation. See that patch's own docstring.
-FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
 # python3 only runs json_log_rotation_patch.py (#2892) below; the runtime
 # stage never sees it.
 RUN apk add --no-cache git python3
@@ -39,7 +39,7 @@ RUN go mod download
 # compiling declared plugins in -- skipped here, plugins.yaml is empty.
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /beelzebub .
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM ghcr.io/xore-inc/base-alpine:3.24@sha256:c3575271c0695d7b56052e0918af7f8fe8d1f13a139648267d85c61cdf88ad71
 RUN apk add --no-cache ca-certificates busybox-extras
 COPY --from=build /beelzebub /usr/local/bin/beelzebub
 COPY configurations /etc/beelzebub/configurations

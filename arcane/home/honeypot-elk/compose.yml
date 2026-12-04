@@ -374,7 +374,7 @@ services:
   # overlap is with our composable template's pattern, not EveBox's.
   evebox:
     <<: *runtime-defaults
-    image: jasonish/evebox:0.32.0@sha256:363e6f7727e0daeff6af4746784a73947ad9e68030a530f497376ee7224762a0
+    image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:149bd4cf0a81289c9a6049d1225a662f41af0f147d3ea00a56c03c0cf95fb0e3
     container_name: hp-evebox
     restart: unless-stopped
     command:

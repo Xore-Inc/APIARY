@@ -42,7 +42,7 @@
 # above and hard-fails if any anchor stops matching exactly once, so a pin
 # bump that moves the patched code fails the image build loudly instead of
 # silently shipping an unpatched sensor.
-FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -65,7 +65,7 @@ RUN set -eu; \
     test "$(go list -m -f '{{.Dir}}' github.com/nsmfoo/dicompot)" = /src/dicompot-patched
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /dicompot .
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM ghcr.io/xore-inc/base-alpine:3.24@sha256:c3575271c0695d7b56052e0918af7f8fe8d1f13a139648267d85c61cdf88ad71
 RUN apk add --no-cache busybox-extras
 COPY --from=build /dicompot /usr/local/bin/dicompot
 
