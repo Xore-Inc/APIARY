@@ -134,3 +134,14 @@ def test_a_current_link_outside_its_source_is_refused(tmp_path):
     (sdir / "current").symlink_to("/etc")
     with pytest.raises(ValueError):
         uks.current_dir(str(tmp_path), "cvelistV5")
+
+
+def test_a_missing_knowledge_index_stops_the_load():
+    import pytest, urllib.error
+
+    class FakeEs:
+        def req(self, method, path, body=None, **kw):
+            raise urllib.error.HTTPError(path, 404, "missing", {}, None)
+
+    with pytest.raises(RuntimeError, match="elasticsearch-setup"):
+        uks.require_indices(FakeEs())

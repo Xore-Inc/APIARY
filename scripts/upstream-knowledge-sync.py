@@ -652,7 +652,22 @@ def cve_docs(index_path: str, version: str, kev: dict[str, dict], kev_version: s
             yield row["id"], doc
 
 
+def require_indices(es: Es) -> None:
+    """The knowledge indices are created by elasticsearch-setup.sh with fixed
+    mappings (keyword ids the enrich policies match on). A bulk into a missing
+    one would let Elasticsearch create it with dynamic mappings (text ids), so
+    the load stops instead (seen on the first live load, 2026-12-04)."""
+    for index in (ATTACK_INDEX, CVE_INDEX, META_INDEX):
+        try:
+            es.req("GET", f"/{index}/_mapping")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise RuntimeError(f"{index} does not exist; run elasticsearch-setup.sh (honeypot-init) first") from None
+            raise
+
+
 def load(root: str, es: Es) -> dict:
+    require_indices(es)
     report: dict = {}
     adir = current_dir(root, "mitre-attack")
     if adir:
