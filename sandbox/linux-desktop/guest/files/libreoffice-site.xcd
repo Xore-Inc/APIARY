@@ -4,11 +4,6 @@
 <oor:component-data xmlns:install="http://openoffice.org/2004/installation" oor:name="Common" oor:package="org.openoffice.Office">
  <node oor:name="Security"><node oor:name="Scripting">
   <prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>1</value></prop>
-  <!-- #4182: Ubuntu's LibreOffice drops a document's own event bindings
-       (OnLoad and the rest) unless they are allow-listed. The sandbox lets
-       them stand so a macro document detonates once the user enables its
-       macros; "Medium" still asks first. -->
-  <prop oor:name="CheckDocumentEvents" oor:op="fuse"><value>false</value></prop>
  </node></node>
  <node oor:name="Misc">
   <prop oor:name="ShowTipOfTheDay" oor:op="fuse"><value>false</value></prop>

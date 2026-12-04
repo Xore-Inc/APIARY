@@ -281,7 +281,7 @@ stage_finish() {
   # Chrome reads the user's NSS database for local roots (MITM network mode).
   local user
   user=$(jq -r .user.username "$build/persona/persona.json")
-  virt-customize -a "$disk" --run-command "if [ -f /usr/local/share/ca-certificates/apiary-sandbox-interception.crt ]; then install -d -o $user -g $user -m 0700 /home/$user/.pki/nssdb; runuser -u $user -- certutil -N -d sql:/home/$user/.pki/nssdb --empty-password 2>/dev/null; runuser -u $user -- certutil -A -d sql:/home/$user/.pki/nssdb -n 'Corporate Root CA' -t C,, -i /usr/local/share/ca-certificates/apiary-sandbox-interception.crt; fi; true" >/dev/null
+  virt-customize -a "$disk" --run-command "if [ -f /usr/local/share/ca-certificates/apiary-sandbox-interception.crt ]; then install -d -o $user -g $user -m 0700 /home/$user/.pki/nssdb; [ -f /home/$user/.pki/nssdb/cert9.db ] || runuser -u $user -- certutil -N -d sql:/home/$user/.pki/nssdb --empty-password </dev/null 2>/dev/null; runuser -u $user -- certutil -A -d sql:/home/$user/.pki/nssdb -n 'Corporate Root CA' -t C,, -i /usr/local/share/ca-certificates/apiary-sandbox-interception.crt </dev/null; fi; true" >/dev/null
   virt-sparsify --quiet --compress "$disk" "$final"
   sha256sum "$final" | awk '{print $1"  ubuntu-desktop.qcow2"}' >"$final.sha256"
   log "finish: install into $base_dir"
