@@ -214,6 +214,59 @@ if ($job.interactivity -ne "off" -or $control) {
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(int f, int dx, int dy, int d, int e);
 "@
+        # Win32 dialogs the way a hand finds them: every visible top-level
+        # window, its enabled child buttons by text, pressed with BM_CLICK
+        # (classic, NSIS/Inno and WinForms buttons alike). UI Automation's
+        # desktop root showed this job three nameless windows (#4338).
+        Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class ApiaryWin {
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    static string Text(IntPtr h) { var s = new StringBuilder(256); GetWindowText(h, s, 256); return s.ToString(); }
+    static string Cls(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+    public static List<string> Seen = new List<string>();
+    public static int Windows;
+    // Clicks the first enabled button whose text is one of labels; returns "button|window" or null.
+    public static string ClickFirst(string[] labels) {
+        Seen.Clear(); Windows = 0; string done = null;
+        EnumWindows((h, l) => {
+            if (done != null || !IsWindowVisible(h)) return true;
+            string title = Text(h);
+            if (title.Length == 0) return true;
+            Windows++;
+            EnumChildWindows(h, (c, l2) => {
+                if (done != null) return false;
+                if (Cls(c).IndexOf("BUTTON", StringComparison.OrdinalIgnoreCase) < 0 || !IsWindowVisible(c)) return true;
+                string t = Text(c).Replace("&", "").Trim();
+                if (Seen.Count < 16) Seen.Add(title + ": " + t);
+                if (!IsWindowEnabled(c)) return true;
+                foreach (string want in labels) {
+                    if (string.Equals(t, want, StringComparison.OrdinalIgnoreCase)) {
+                        SetForegroundWindow(h);
+                        SendMessage(c, 0x00F5, IntPtr.Zero, IntPtr.Zero);  // BM_CLICK
+                        done = t + "|" + title;
+                        return false;
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+            return true;
+        }, IntPtr.Zero);
+        return done;
+    }
+}
+"@
         $rand = New-Object System.Random
         $labels = @("OK", "Yes", "Run", "Allow", "Open", "Next", "Next >", "Install", "I Agree", "I accept", "Accept", "Continue", "Finish")
         if ($cfg.enable_macros) { $labels += @("Enable Content", "Enable Editing", "Enable Macros", "Enable") } else { $labels += @("Enable Content", "Enable Editing") }
@@ -269,6 +322,13 @@ if ($job.interactivity -ne "off" -or $control) {
                 } catch { Act "typing failed: $($_.Exception.Message)" }
             }
             if ($cfg.click_dialogs) {
+                try {
+                    $hit = [ApiaryWin]::ClickFirst([string[]]$labels)
+                    if ($hit) { $parts = $hit -split "\|", 2; Act "clicked '$($parts[0])' in '$($parts[1])'" }
+                    if ($scan -le 3 -or $scan % 15 -eq 0) { Act ("win32 scan: $([ApiaryWin]::Windows) windows; " + (([ApiaryWin]::Seen | Select-Object -Unique) -join " | ")) }
+                } catch {
+                    if ($scanErrors -lt 5) { $scanErrors++; Act "win32 scan error: $($_.Exception.Message)" }
+                }
                 $scan++
                 $seen = New-Object System.Collections.Generic.List[string]
                 $windows = 0; $buttons = 0
