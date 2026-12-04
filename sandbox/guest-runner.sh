@@ -294,7 +294,7 @@ if ((${#runner[@]})); then
   # virtual terminal, typing through a virtual keyboard) for as long as the
   # sample runs. guest-interact.py says in its summary when it could not.
   interact_pid=
-  if [[ $interactivity == automated ]]; then
+  if [[ ${interactivity:-default} == automated ]]; then
     python3 /usr/local/sbin/honeypot-interact --seconds "$((${window:-120} - 3))" --out "$result" \
       >"$result/interaction-stdout.txt" 2>&1 &
     interact_pid=$!
@@ -344,7 +344,7 @@ if ${has_run_config:-false}; then
     --argjson uid "$run_uid" --arg user "$run_user" --argjson elevate "$([[ $run_uid == 0 ]] && echo true || echo false)" \
     --argjson extension_changed "$extension_changed" --arg locale "$locale" \
     --arg started "$(cat "$result/started-at.txt" 2>/dev/null)" --arg finished "$(cat "$result/finished-at.txt")" \
-    --arg interactivity "$interactivity" \
+    --arg interactivity "${interactivity:-default}" \
     --argjson interaction "$(jq -c . "$result/interaction-summary.json" 2>/dev/null || printf null)" \
     '{version: 1, applied: {interactivity: $interactivity, interaction: $interaction, window_seconds: $window, start_dir: $start_dir, sample_path: $sample_path,
       sample_name: $sample_name, command_line_argv: $argv, uid: $uid, user: $user, elevate: $elevate,
