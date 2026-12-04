@@ -207,12 +207,24 @@ reference the repository pulls is scanned with the same flags.
 | re-pin | the clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs, tests and vendored trees. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
 
 The Xore-Inc organization does not allow GitHub Actions to create pull
-requests, so the job pushes `ci/base-image-repin-<run id>` and comments the
-compare link on #3923; the operator opens the PR (label `base-image-repin`),
-which also starts its checks. Where the organization allows it the job opens
-the PR itself; events made with `GITHUB_TOKEN` start no workflows, so the
-operator then closes and reopens it. Either way it merges under the merge
-rule below. Deploying it is not optional: every
+requests (an organization setting; it is not changed for this), so the job
+pushes `ci/base-image-repin-<run id>` and comments on #3923 with the branch,
+the operator step and the finished PR body. **Operator step**: the
+orchestrator (or whoever reads the comment) opens the PR from a machine with
+`gh` logged in:
+
+```bash
+scripts/open-base-image-repin-pr.sh [<run id>]   # default: the newest ci/base-image-repin-* branch
+scripts/open-base-image-repin-pr.sh --dry-run    # print the body only
+```
+
+The script builds the body from the branch diff (definition, new digest and
+consumers per row), adds the `Aikido: N new / M cleared` line when the local
+hook is installed, opens the PR with the label `base-image-repin`, and closes
+older re-pin PRs. A PR opened by a person starts its checks; one opened with
+`GITHUB_TOKEN` (where the organization allows it) starts none, so it is closed
+and reopened. Either way it merges under the merge rule (PR checks and main
+green and finished, every thread answered). Deploying it is not optional: every
 re-pinned consumer is redeployed through its documented path (backend chain,
 workers pinned before the sync, Swarm via `stackctl` with a dry run first,
 legacy projects through the docker:cli bridge) and verified. A consumer image

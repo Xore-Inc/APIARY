@@ -260,5 +260,19 @@ jobs:
             done
           else
             echo "PR not created by the workflow ($(head -c 300 "$RUNNER_TEMP/pr.err")); branch pushed: $compare" >>"$GITHUB_STEP_SUMMARY"
-            gh issue comment 3923 --body "Derived base-image re-pin ready: branch \`$branch\` ($compare), from $RUN_URL. Open it as a PR with label \`base-image-repin\` (body: the run summary), merge under the normal rule, then deploy every re-pinned consumer."
+            {
+              echo "Derived base-image re-pin ready: branch \`$branch\` ($compare), from $RUN_URL."
+              echo
+              echo "Operator step (the organization forbids Actions-created PRs): from a clone with \`gh\` logged in, run"
+              echo "\`scripts/open-base-image-repin-pr.sh ${GITHUB_RUN_ID}\`. It opens the PR with label \`base-image-repin\`,"
+              echo "the body below and the Aikido line, and closes superseded re-pin PRs. Then merge under the normal rule"
+              echo "and deploy every re-pinned consumer (docs/CI-CD.md, \"Derived base images\")."
+              echo
+              echo "<details><summary>PR body</summary>"
+              echo
+              cat "$RUNNER_TEMP/body.md"
+              echo
+              echo "</details>"
+            } >"$RUNNER_TEMP/comment.md"
+            gh issue comment 3923 --body-file "$RUNNER_TEMP/comment.md"
           fi

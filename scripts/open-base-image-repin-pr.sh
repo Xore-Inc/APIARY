@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Open the PR for a base-image loop re-pin branch from the operator's machine (#3923).
+#
+# The Xore-Inc organization does not let GitHub Actions create pull requests, so
+# .github/workflows/base-images.yml pushes ci/base-image-repin-<run id> and comments on #3923.
+# A PR opened here (as a person, not with GITHUB_TOKEN) also starts its checks.
+#
+#   scripts/open-base-image-repin-pr.sh              # newest ci/base-image-repin-* branch
+#   scripts/open-base-image-repin-pr.sh 47346258123  # a specific loop run id
+#   scripts/open-base-image-repin-pr.sh --dry-run    # print the body, open nothing
+#
+# Needs `gh` (logged in with PR rights) and python3. REPO overrides the repository.
+# When run inside a clone that has the local Aikido hook installed, the PR body gets the
+# "Aikido: N new / M cleared" line for the branch; otherwise that line is left for you to add.
+set -euo pipefail
+
+repo="${REPO:-Xore-Inc/APIARY}"
+prefix="ci/base-image-repin-"
+dry=0
+arg=""
+for a in "$@"; do
+  case "$a" in
+    --dry-run) dry=1 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    *) arg="$a" ;;
+  esac
+done
+
+command -v gh >/dev/null || { echo "open-base-image-repin-pr: gh not found" >&2; exit 1; }
+
+if [ -n "$arg" ]; then
+  branch="${prefix}${arg#"$prefix"}"
+else
+  branch="$(gh api "repos/$repo/git/matching-refs/heads/$prefix" --jq '.[].ref' \
+    | sed 's#^refs/heads/##' | sort -t- -k4 -n | tail -n1)"
+fi
+[ -n "$branch" ] || { echo "open-base-image-repin-pr: no $prefix* branch on $repo" >&2; exit 1; }
+run_id="${branch#"$prefix"}"
+
+existing="$(gh pr list -R "$repo" --head "$branch" --state open --json url -q '.[0].url')"
+if [ -n "$existing" ] && [ "$dry" = 0 ]; then
+  echo "open-base-image-repin-pr: $branch already has $existing"
+  exit 0
+fi
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+gh api "repos/$repo/compare/main...$branch" >"$tmp/compare.json"
+python3 - "$tmp/compare.json" "$repo" "$run_id" >"$tmp/body.md" <<'PY'
+import json, re, sys
+data = json.load(open(sys.argv[1]))
+repo, run_id = sys.argv[2], sys.argv[3]
+ref = re.compile(r"ghcr\.io/xore-inc/(base-[a-z0-9.-]+):([A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})")
+rows = {}
+files = []
+for f in data.get("files", []):
+    files.append(f["filename"])
+    for line in (f.get("patch") or "").splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            for name, tag, digest in ref.findall(line):
+                rows.setdefault((name, tag, digest), set()).add(f["filename"])
+print("Derived base-image re-pin from the daily loop run https://github.com/%s/actions/runs/%s (#3923)." % (repo, run_id))
+print("Each image below was scanned clean (fixable CRITICAL/HIGH) in that run.")
+print()
+print("| definition | new digest | consumers |")
+print("|---|---|---|")
+for (name, tag, digest), fs in sorted(rows.items()):
+    print("| `%s:%s` | `%s` | %s |" % (name, tag, digest, ", ".join("`%s`" % x for x in sorted(fs))))
+print()
+print("%d files change; only image references change." % len(files))
+print()
+print("Deploy after merge, through each consumer's documented path (docs/CI-CD.md, \"Derived base images\"), then verify each one live.")
+PY
+
+# Aikido line, when this machine has the hook and a clone of the repository.
+aik=""
+hook="$HOME/.local/share/aikido-git-hooks/aikido_hook.py"
+if [ -f "$hook" ] && git rev-parse --git-dir >/dev/null 2>&1; then
+  if git fetch -q origin "$branch" 2>/dev/null; then
+    sha="$(git rev-parse FETCH_HEAD)"
+    aik="$(printf 'refs/heads/%s %s refs/heads/%s %s\n' "$branch" "$sha" "$branch" "$(printf '0%.0s' $(seq 40))" \
+      | python3 "$hook" pre-push origin 2>/dev/null | tail -n1 | sed 's#^.*-> ##')" || aik=""
+  fi
+fi
+{
+  echo
+  if [ -n "$aik" ]; then echo "$aik"; else echo "Aikido: <run scripts/aikido pre-push and paste the line>"; fi
+} >>"$tmp/body.md"
+
+title="chore(images): re-pin derived base images (loop run $run_id)"
+if [ "$dry" = 1 ]; then
+  echo "$title"; echo; cat "$tmp/body.md"; exit 0
+fi
+pr="$(gh pr create -R "$repo" --base main --head "$branch" --label base-image-repin \
+  --title "$title" --body-file "$tmp/body.md")"
+echo "$pr"
+# One open re-pin PR at a time: the newest supersedes the rest.
+gh pr list -R "$repo" --label base-image-repin --state open --json url,headRefName \
+  -q '.[]|select(.headRefName!="'"$branch"'")|.url' | while read -r old; do
+  [ -n "$old" ] && gh pr close "$old" --delete-branch --comment "Superseded by $pr."
+done
+echo "Next: merge under the merge rule (PR checks and main green and finished), then deploy every re-pinned consumer."
