@@ -72,6 +72,8 @@ def test_message_carries_strategy_and_digest():
     text = rdp.message(rdp.select(result), result)
     check("Analysis profile: Ransomware / worm" in text and "kill-switch domain" in text, "the strategy and the indicators are stated")
     check("=== EMBEDDED PAYLOADS ===" in text and "UNTRUSTED DATA" in text, "the payload digest is fenced as untrusted data")
+    check("Judge the sample as delivered" in text and "count an indicator found in an embedded payload as present" in text,
+          "the verdict is asked for the whole chain, not the loader stub alone")
     check("iuqerfsodp9ifjaposdfjhgosurijfaewrwergwea" in text and "r.wnry" in text and "efbc1542" in text,
           "nested payloads, their strings and archive members reach the request")
     big = dict(LAUNCHER, embedded={"children": [dict(WORM, indicator_strings=["x" * 190] * 40)] * 20})

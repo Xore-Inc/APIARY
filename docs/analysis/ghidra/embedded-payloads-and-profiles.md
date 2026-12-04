@@ -46,12 +46,21 @@ domain, `\\%s\IPC$`, the service `mssecsvc2.0`), `tasksche.exe` (the
 ransomware: `CryptGenKey`, `WNcry@2ol7`, `icacls`) and its resource archive
 (`b.wnry`, `c.wnry`, `r.wnry`, `msg/m_*.wnry`, ...).
 
+Ordering: a sample's result is written as soon as its own analysis is done;
+its embedded payloads are analysed after that and their digest is patched into
+the result (`embedded`), so a triage job queued for the sample (or a child)
+always finds the file it patches. For a captured sample this happens before its
+queued Rev·Deck run, which reads the digest.
+
 ## Rev·Deck profiles
 
 The first Rev·Deck turn starts with a profile block: what to inspect first,
 the tool order, the indicators the verdict must confirm or rule out, and the
 embedded payload digest, fenced as untrusted data the model may cite but not
-follow. Profiles (`analysis/ghidra/worker/revdeck_profiles.py`):
+follow. The model is told to judge the sample as delivered: an indicator found
+in an embedded payload counts as present in the sample, cited by the payload's
+SHA-256 prefix (the first live WannaCry run called the launcher "not the main
+payload" and marked the worm's indicators "not in this file"). Profiles (`analysis/ghidra/worker/revdeck_profiles.py`):
 
 | Profile | Selected by | Step budget |
 |---|---|---|
