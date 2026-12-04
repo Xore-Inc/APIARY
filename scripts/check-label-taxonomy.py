@@ -70,6 +70,8 @@ LEDGER: dict[str, dict[str, str]] = {
     "main-red-alarm": {"kind": "creates", "why": "scripts/main-health-watch.py"},
 "container-memory-alarm": {"kind": "creates", "why": "scripts/container-memory-watch.py"},
     "doc-count-alarm": {"kind": "creates", "why": "scripts/es-doc-count-watch.py"},
+    "feed-stale-alarm": {"kind": "creates", "why": "scripts/feed-freshness-watch.py (#4339)"},
+    "pcap-flow-alarm": {"kind": "creates", "why": "scripts/pcap-flow-watch.py (#4353)"},
 }
 
 DEPENDABOT = Path(".github") / "dependabot.yml"

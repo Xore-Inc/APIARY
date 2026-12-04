@@ -1105,7 +1105,11 @@ services:
       suricata-update:
         condition: service_completed_successfully
     deploy:
-      resources: { limits: { cpus: "1.0", memory: 768M } }
+      # #4339: 768M -> 1536M so the rules refresh can live-reload. Measured
+      # 2026-12-04 on 65,082 rules: steady ~690 MiB, a SIGUSR2 reload peaked
+      # at 755 MiB of the old 768M limit (both engines exist during the
+      # swap); 1536M leaves the reload a full second engine of headroom.
+      resources: { limits: { cpus: "1.0", memory: 1536M } }
 
   # #116: suricata-update (above) only ever runs once, at deploy time -- it
   # is a one-shot gating Suricata's own startup so a fresh volume never
@@ -1123,20 +1127,23 @@ services:
     network_mode: host
     # Shares Suricata's PID namespace so this can signal it directly
     # (SIGUSR2 live reload) without docker.sock access or changing
-    # Suricata's own container isolation. Live reload is disabled by
-    # default (ENABLE_LIVE_RELOAD unset below) -- verified live on
-    # 2026-08-01 that it OOM-kills Suricata against its current 768M
-    # limit; this service only refreshes rules on disk until that's
-    # raised. See suricata-rules-refresh.sh's header for the full story.
+    # Suricata's own container isolation. #4339: live reload is on now that
+    # Suricata's limit has reload headroom (1536M above); before, a refresh
+    # only reached disk and the running engine kept the rules of its last
+    # restart. Each refresh writes its outcome to logs/suricata/feeds/
+    # rules-refresh.json, which the homeserver reads (sshfs) into the feed
+    # freshness rows. See suricata-rules-refresh.sh's header.
     pid: "service:suricata"
     volumes:
       - suricata-rules:/var/lib/suricata
       - ./suricata:/custom:ro
       - ./suricata-rules-refresh.sh:/usr/local/bin/suricata-rules-refresh.sh:ro
+      - /opt/stacks/apiary/logs/suricata/feeds:/status
     environment:
       - TZ=Europe/Berlin
       - REFRESH_INTERVAL_SECONDS=21600
-      - START_DELAY=21600
+      - START_DELAY=900
+      - ENABLE_LIVE_RELOAD=1
     entrypoint: ["/bin/sh", "/usr/local/bin/suricata-rules-refresh.sh"]
     depends_on:
       suricata:

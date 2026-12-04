@@ -130,10 +130,48 @@ def ask_model(base: str, model: str, evidence: str, note: str = "", timeout: int
                      "done_reason": resp.get("done_reason")}
 
 
+# #4339: custom rules only for gaps. The active upstream YARA set is built on
+# this host by scripts/upstream-rule-feeds.py (installed copy below). Before
+# the model is asked, the sample is checked against it: a matching upstream
+# rule is linked and nothing is generated. A rule that passes every check is
+# written to apiary/custom (the feed's gate: compiles, matches its sample, no
+# benign hit, not an active rule's logic) with its provenance.
+RULE_FEEDS = os.environ.get("APIARY_RULE_FEEDS", "/usr/local/libexec/apiary-feeds/upstream-rule-feeds.py")
+RULES_ROOT = os.environ.get("APIARY_RULES_ROOT", "/var/lib/apiary/rules")
+
+
+def rule_feeds():
+    import importlib.util
+    if not os.path.isfile(RULE_FEEDS):
+        return None
+    spec = importlib.util.spec_from_file_location("upstream_rule_feeds", RULE_FEEDS)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def coverage(sample: str | None, feeds=None) -> dict:
+    if not sample:
+        return {"covered": None, "reason": "sample not on this host"}
+    feeds = feeds if feeds is not None else rule_feeds()
+    if feeds is None:
+        return {"covered": None, "reason": f"{RULE_FEEDS} not installed"}
+    try:
+        return feeds.yara_coverage(RULES_ROOT, sample, YARA_BIN)
+    except (OSError, RuntimeError, ValueError, KeyError) as e:
+        return {"covered": None, "reason": f"coverage check failed: {e}"[:300]}
+
+
 def generate(base: str, model: str, evidence: str, sample: str | None,
-             asker=ask_model, validator=validate, benign: list[str] | None = None) -> dict:
-    """Ask once; if the rule does not compile, ask once more with the error.
-    The result says exactly which checks passed; nothing is offered silently."""
+             asker=ask_model, validator=validate, benign: list[str] | None = None, feeds=None) -> dict:
+    """Check upstream coverage first; then ask once, and if the rule does not
+    compile, ask once more with the error. The result says exactly which
+    checks passed; nothing is offered silently."""
+    cov = coverage(sample, feeds)
+    if cov.get("covered"):
+        return {"model": model, "prompt_version": RULES_PROMPT_VERSION, "rule": "", "offered": False, "created": False,
+                "reason": "covered by upstream", "covered_by": cov.get("upstream", [])[:10], "coverage_release": cov.get("release"),
+                "attempts": []}
     benign = benign_files() if benign is None else benign
     attempts = []
     note = ""
@@ -147,5 +185,13 @@ def generate(base: str, model: str, evidence: str, sample: str | None,
         note = (f"Your previous rule did not compile: {check.get('error', '')[:300]}\n"
                 "Write it again, fixed, in the same format.")
     offered = bool(check.get("compiles")) and check.get("matches_sample") is not False and not check.get("benign_hits")
+    custom = {"created": False, "reason": cov.get("reason") or "not offered"}
+    if offered and cov.get("covered") is False:
+        f = feeds if feeds is not None else rule_feeds()
+        try:
+            custom = f.write_custom_yara(RULES_ROOT, rule, {"generated_by": model, "prompt_version": RULES_PROMPT_VERSION,
+                                                           "author": "APIARY local LLM rule generation"}, sample, benign, YARA_BIN)
+        except (OSError, RuntimeError, ValueError, KeyError, AttributeError) as e:
+            custom = {"created": False, "reason": f"custom gate failed: {e}"[:300]}
     return {"model": model, "prompt_version": RULES_PROMPT_VERSION, "rule": rule[:8000], "offered": offered,
-            **check, "attempts": attempts}
+            **check, "attempts": attempts, "coverage": {k: cov.get(k) for k in ("covered", "release", "reason")}, "custom": custom}
