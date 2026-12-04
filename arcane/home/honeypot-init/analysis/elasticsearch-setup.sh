@@ -1808,6 +1808,10 @@ curl -fsS -X PUT "$es_url/_index_template/cowrie-ttylog" \
 # go through docGet/docIndex with if_seq_no/if_primary_term CAS, not create-
 # only. No ILM: retention is enforced by workbenchMaxRuns at submission time,
 # not by age.
+# #4338: run options grew (control mode, automation profile); the embedded
+# automation profile is kept in _source only (enabled: false), and the field
+# limit is 500 (the live index was raised by hand on 2026-12-04 when a run
+# with a profile hit 200).
 curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
   -H 'Content-Type: application/json' \
   --data-binary '{
@@ -1817,7 +1821,7 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
     "settings": {
       "index.number_of_replicas": 0,
       "index.refresh_interval": "1s",
-      "index.mapping.total_fields.limit": 200
+      "index.mapping.total_fields.limit": 500
     },
     "mappings": {
       "properties": {
@@ -1851,7 +1855,8 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
             "detonates": { "type": "boolean" },
             "gpu_consuming": { "type": "boolean" },
             "local_only": { "type": "boolean" },
-            "stale": { "type": "boolean" }
+            "stale": { "type": "boolean" },
+            "run_options": { "properties": { "automation": { "type": "object", "enabled": false } } }
           }
         }
       }
