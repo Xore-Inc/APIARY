@@ -26,7 +26,16 @@ set -euo pipefail
 base_dir=/var/lib/honeypot-sandbox/base
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 unit=$(systemd-escape -p --suffix=mount "$base_dir")
-files=("$base_dir/ubuntu-noble.qcow2" "$base_dir/boot/vmlinuz" "$base_dir/boot/initrd.img" "$base_dir/boot/version")
+files=()
+# #4182: the desktop image (linux-desktop/build-desktop-image.sh) with its hash
+# and persona sidecars, and the older headless image with its direct-boot
+# kernel; whichever of the two is installed.
+for f in ubuntu-desktop.qcow2 ubuntu-desktop.qcow2.sha256 ubuntu-desktop.persona.json; do
+  [[ -e $base_dir/$f ]] && files+=("$base_dir/$f")
+done
+if [[ -e $base_dir/ubuntu-noble.qcow2 ]] || ((${#files[@]} == 0)); then
+  files+=("$base_dir/ubuntu-noble.qcow2" "$base_dir/boot/vmlinuz" "$base_dir/boot/initrd.img" "$base_dir/boot/version")
+fi
 
 mounted_ro() {
   [[ $(findmnt -n -o TARGET --mountpoint "$base_dir" 2>/dev/null) == "$base_dir" ]] &&
