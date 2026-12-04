@@ -1181,6 +1181,12 @@ checked-out code, and must never land elsewhere:
 | `disk-usage-watch.yml` | `df` on its own `/var` |
 | `container-memory-watch.yml` | `docker inspect`/`docker stats` of the `hp-apiary-*` containers: an OOM kill, an in-place restart or 90% of the memory limit opens one `container-memory-alarm` issue (#4196) |
 
+The compose-drift sweep (`scripts/compose-drift-watch.py`) reads the manifest (`arcane/manifests/home-production.json`) for the
+live stack names, so every Arcane-synced project must have an entry there (`honeypot-backend-workers` was missing, #3744). A
+compose service that moved to a Swarm service is listed in `SWARM_MIGRATED` with the Swarm service that took over
+(`apiary-dashboard/oidc-sessions` -> `dashboard-sessions_valkey`): the sweep does not report it as missing while that Swarm
+service is at full replicas (or when the host cannot ask Swarm), and still reports it when the replacement is short of replicas.
+
 They therefore require an extra label, `honeypot-homeserver`, which only
 the homeserver's own `honeypot-ci` instances carry:
 

@@ -142,6 +142,54 @@ KNOWN_ONDEMAND_STACKS = {
     "rex86-eval": "#847/#3345 on-demand REx86 evaluation stack; version-controlled at arcane/home/rex86-eval/ but run only during an eval and intentionally kept out of home-production.json",
 }
 
+# #3744: compose services that were deliberately moved to a Swarm service. The
+# compose definition stays in the file (rollback path, or the override that
+# profile-gates it only exists in a second compose file the sweep does not
+# merge), so the sweep would report "zero containers" for it forever. Keyed by
+# (project, compose service) with the Swarm service that took over; one
+# documented entry per migration, never a blanket rule. The Swarm service is
+# checked when `docker service ls` answers on this host: a migrated service
+# whose Swarm replacement is not at full replicas is still reported, and when
+# the host cannot answer (not a Swarm manager) the allowlist entry is trusted.
+SWARM_MIGRATED = {
+    ("apiary-dashboard", "oidc-sessions"): (
+        "dashboard-sessions_valkey",
+        "#4235/#3744: the OIDC session store runs as a Swarm service; the dashboard reaches it "
+        "through oidc-sessions-relay, the compose service is rollback-only",
+    ),
+}
+
+
+def swarm_service_state(swarm_service: str) -> bool | None:
+    """True when the Swarm service exists at full replicas, False when it
+    exists but is short of replicas (or absent), None when this host cannot
+    answer (docker missing, not a manager, daemon error)."""
+    try:
+        out = subprocess.run(
+            ["docker", "service", "ls", "--filter", f"name={swarm_service}", "--format", "{{.Name}} {{.Replicas}}"],
+            capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    for line in out.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == swarm_service:
+            have, _, want = parts[1].partition("/")
+            return have.isdigit() and want.isdigit() and int(want) > 0 and int(have) >= int(want)
+    return False
+
+
+def swarm_migrated_ok(project: str, service: str) -> bool:
+    """True when (project, service) is a documented Swarm migration whose
+    replacement is healthy or cannot be checked from this host."""
+    entry = SWARM_MIGRATED.get((project, service))
+    if entry is None:
+        return False
+    state = swarm_service_state(entry[0])
+    return state is None or state
+
 
 def fail(msg: str) -> "None":
     print(f"FAIL: {msg}", file=sys.stderr)
@@ -600,6 +648,7 @@ def sweep(stacks_root: Path, entries: list[dict], retired: set[str] | None) -> t
             if restart in PERSISTENT_RESTART_POLICIES
         }
         missing = expected_persistent - has_any_container
+        missing = {svc for svc in missing if not swarm_migrated_ok(name, svc)}
         if not missing:
             continue
 
