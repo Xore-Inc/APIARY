@@ -8,11 +8,9 @@
 //! live search; a parameterised request must stay live; and the worker must
 //! not store a partial answer.
 //!
-//! The tests hold `dashboard::self_ips_env()` for their whole body, across
-//! awaits, so `HONEYPOT_SELF_IPS` cannot change between building a snapshot
-//! and the handler checking it. Each test runs on its own current-thread
-//! runtime, so nothing else waits on that lock inside one.
-#![allow(clippy::await_holding_lock)]
+//! No test writes `HONEYPOT_SELF_IPS` (#4319: the one that needs a list sets a
+//! per-thread override), so the fleet address list cannot change between
+//! building a snapshot and the handler checking it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -136,7 +134,6 @@ async fn tcp_stack(state: AppState) -> Value {
 
 #[tokio::test]
 async fn a_recent_snapshot_answers_without_a_search_and_parses_like_live() {
-    let _env = crate::dashboard::self_ips_env();
     let snapshot = stacks("t_snapshot", 7);
     let (state, stub) = state_with(
         HashMap::from([fresh(page_rollup::TCP_STACK_CLUSTERS, &snapshot)]),
@@ -164,7 +161,6 @@ async fn a_recent_snapshot_answers_without_a_search_and_parses_like_live() {
 
 #[tokio::test]
 async fn a_stale_foreign_or_missing_snapshot_falls_back_to_the_live_search() {
-    let _env = crate::dashboard::self_ips_env();
     let id = page_rollup::TCP_STACK_CLUSTERS;
     let snapshot = stacks("t_snapshot", 7);
     let stale = snapshot_doc(id, Utc::now() - Duration::seconds(901), &snapshot);
@@ -190,7 +186,6 @@ async fn a_stale_foreign_or_missing_snapshot_falls_back_to_the_live_search() {
 
 #[tokio::test]
 async fn only_the_unfiltered_explorer_reads_the_facet_snapshots() {
-    let _env = crate::dashboard::self_ips_env();
     let snapshot = es_answer(json!({"sensors": {"buckets": [{"key": "cowrie", "doc_count": 5}]}}));
     let providers =
         es_answer(json!({"providers": {"buckets": [{"key": "hosting", "doc_count": 4}]}}));
@@ -230,7 +225,6 @@ async fn only_the_unfiltered_explorer_reads_the_facet_snapshots() {
 
 #[tokio::test]
 async fn only_the_hubs_catalog_request_reads_the_ioc_snapshot() {
-    let _env = crate::dashboard::self_ips_env();
     let docs = HashMap::from([fresh(page_rollup::IOC_CATALOG, &es_answer(json!({})))]);
     let call = |query: Value, docs: HashMap<String, Value>| async move {
         let (state, stub) = state_with(docs, es_answer(json!({}))).await;
@@ -264,7 +258,6 @@ async fn only_the_hubs_catalog_request_reads_the_ioc_snapshot() {
 
 #[tokio::test]
 async fn each_ics_protocol_falls_back_on_its_own() {
-    let _env = crate::dashboard::self_ips_env();
     let fns = |key: &str| es_answer(json!({"fn": {"buckets": [{"key": key, "doc_count": 2}]}}));
     let docs = HashMap::from([fresh("ics-functions-modbus", &fns("READ_COILS"))]);
     let (state, stub) = state_with(docs, fns("live")).await;
@@ -290,7 +283,6 @@ async fn each_ics_protocol_falls_back_on_its_own() {
 
 #[tokio::test]
 async fn the_sankey_snapshot_answers_before_the_rollup() {
-    let _env = crate::dashboard::self_ips_env();
     let groups = es_answer(json!({
         "sessions": {"buckets": [{"key": "s1", "doc_count": 3, "techs": {"buckets": [{"key": "T1110"}, {"key": "T1059"}]}}]},
         "ips": {"buckets": []}
@@ -320,7 +312,6 @@ async fn the_sankey_snapshot_answers_before_the_rollup() {
 
 #[tokio::test]
 async fn the_worker_stores_complete_answers_and_skips_partial_ones() {
-    let _env = crate::dashboard::self_ips_env();
     let (state, stub) = state_with(HashMap::new(), es_answer(json!({"x": {"value": 1}}))).await;
     page_rollup::write_cycle(&state).await;
     let pages = stub.seen.lock().unwrap().writes.len();
@@ -339,7 +330,6 @@ async fn the_worker_stores_complete_answers_and_skips_partial_ones() {
 
 #[tokio::test]
 async fn kpis_without_rollup_coverage_read_the_fallback_snapshot() {
-    let _env = crate::dashboard::self_ips_env();
     let mut answer = es_answer(
         json!({"last24h": {"doc_count": 30, "hourly": {"buckets": []}}, "previous24h": {"doc_count": 12}}),
     );

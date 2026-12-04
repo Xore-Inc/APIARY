@@ -78,6 +78,7 @@ elevate=false
 command_line=""
 locale=default
 capture_name=""
+interactivity=default
 if [[ -r $run_config ]] && jq -e '.version == 1' "$run_config" >/dev/null 2>&1; then
   has_run_config=true
   window=$(jq -r '.duration_seconds // 120' "$run_config")
@@ -89,6 +90,7 @@ if [[ -r $run_config ]] && jq -e '.version == 1' "$run_config" >/dev/null 2>&1; 
   command_line=$(jq -r '.command_line // ""' "$run_config")
   locale=$(jq -r '.locale // "default"' "$run_config")
   capture_name=$(jq -r '.capture_name // ""' "$run_config")
+  interactivity=$(jq -r '.interactivity // "default"' "$run_config")
 fi
 windows_mode=$(cat /etc/honeypot-sandbox-windows-mode 2>/dev/null || printf static)
 network_mode=$(cat /etc/honeypot-sandbox-network-mode 2>/dev/null || printf isolated)
@@ -288,6 +290,15 @@ if ((${#runner[@]})); then
   errexit_was_set=false
   case $- in *e*) errexit_was_set=true ;; esac
   set +e
+  # #4227: "automated" interaction: a person at the console (a login on a
+  # virtual terminal, typing through a virtual keyboard) for as long as the
+  # sample runs. guest-interact.py says in its summary when it could not.
+  interact_pid=
+  if [[ ${interactivity:-default} == automated ]]; then
+    python3 /usr/local/sbin/honeypot-interact --seconds "$((${window:-120} - 3))" --out "$result" \
+      >"$result/interaction-stdout.txt" 2>&1 &
+    interact_pid=$!
+  fi
   # #4102: the window is the requested duration (120 s when no options), and
   # elevate runs the sample as root instead of uid 1500. no_new_privs stays on.
   drop=(setpriv --reuid=1500 --regid=1500 --init-groups --no-new-privs)
@@ -302,6 +313,10 @@ if ((${#runner[@]})); then
     WINEDLLOVERRIDES=winemenubuilder.exe=d "${runner[@]}" \
     >"$result/stdout.txt" 2>"$result/stderr.txt"
   status=$?
+  if [[ -n $interact_pid ]]; then
+    kill -TERM "$interact_pid" 2>/dev/null
+    wait "$interact_pid" 2>/dev/null
+  fi
   $errexit_was_set && set -e
   if $wine_route; then
     setpriv --reuid=1500 --regid=1500 --init-groups --no-new-privs \
@@ -329,7 +344,9 @@ if ${has_run_config:-false}; then
     --argjson uid "$run_uid" --arg user "$run_user" --argjson elevate "$([[ $run_uid == 0 ]] && echo true || echo false)" \
     --argjson extension_changed "$extension_changed" --arg locale "$locale" \
     --arg started "$(cat "$result/started-at.txt" 2>/dev/null)" --arg finished "$(cat "$result/finished-at.txt")" \
-    '{version: 1, applied: {window_seconds: $window, start_dir: $start_dir, sample_path: $sample_path,
+    --arg interactivity "${interactivity:-default}" \
+    --argjson interaction "$(jq -c . "$result/interaction-summary.json" 2>/dev/null || printf null)" \
+    '{version: 1, applied: {interactivity: $interactivity, interaction: $interaction, window_seconds: $window, start_dir: $start_dir, sample_path: $sample_path,
       sample_name: $sample_name, command_line_argv: $argv, uid: $uid, user: $user, elevate: $elevate,
       extension_changed: $extension_changed, locale: $locale, started_at: $started, finished_at: $finished}}' \
     >"$result/applied-run-options.json" || true

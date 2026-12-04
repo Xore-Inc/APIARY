@@ -65,3 +65,15 @@ images:
     name: traefik
     tag: "v3.8.0"
     upstream: traefik:v3.8.0
+  - dir: alpine-edge
+    name: alpine
+    tag: "edge"
+    upstream: alpine:edge
+  - dir: zeek-9.0.2
+    name: zeek
+    tag: "9.0.2"
+    upstream: zeek/zeek:9.0.2
+  - dir: arkime-v6.9.2
+    name: arkime
+    tag: "v6.9.2"
+    upstream: ghcr.io/arkime/arkime/arkime:v6.9.2

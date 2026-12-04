@@ -206,9 +206,13 @@ reference the repository pulls is scanned with the same flags.
 | build | `--pull --no-cache`, pushed as `<tag>` and `<tag>-<run id>`, scanned with the gate's flags (a dirty image fails its row and is not re-pinned), digest-bound SBOM uploaded with the digest. On a pull request the rows build and scan without pushing. |
 | re-pin | the clean digests replace every digest-pinned consumer ref of the upstream `repo:tag` (any spelling) and of the derived image, in Dockerfiles, compose/stack files, shell, units and Python outside `base-images/`, docs, tests and vendored trees. A moved upstream digest is written into the definition. The PR (label `base-image-repin`) supersedes any older open one and names rows that were rebuilt but not clean. |
 
-The re-pin PR is opened with `GITHUB_TOKEN`; events made with that token start
-no workflows. The operator closes and reopens it to start its checks, then
-merges under the merge rule below. Deploying it is not optional: every
+The Xore-Inc organization does not allow GitHub Actions to create pull
+requests, so the job pushes `ci/base-image-repin-<run id>` and comments the
+compare link on #3923; the operator opens the PR (label `base-image-repin`),
+which also starts its checks. Where the organization allows it the job opens
+the PR itself; events made with `GITHUB_TOKEN` start no workflows, so the
+operator then closes and reopens it. Either way it merges under the merge
+rule below. Deploying it is not optional: every
 re-pinned consumer is redeployed through its documented path (backend chain,
 workers pinned before the sync, Swarm via `stackctl` with a dry run first,
 legacy projects through the docker:cli bridge) and verified. A consumer image

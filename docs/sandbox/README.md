@@ -633,3 +633,15 @@ escape risk. Keep QEMU/libvirt and firmware patched, never attach
 host for threats that exceed this boundary. Wine does not add a Windows image
 or license to this repository and is not a substitute for a separately licensed
 native-Windows malware lab.
+
+## Run options that differ per route: interaction, UAC, elevation (#4227)
+
+| Option | Linux sandbox | CAPE | Windows sandbox |
+|---|---|---|---|
+| Automated interaction | `automated`: `sandbox/guest-interact.py`, a login on a virtual console typed into through a virtual keyboard (listing folders, a note in nano, process and disk checks); a sample sees a logged-in user with a changing idle time, a growing shell history and key events | `automated` (CAPE's human module) / `off` | `automated` (in-guest orchestrator) / `off` |
+| Auto-confirm UAC | not applicable | **final refusal**: UAC is off in the CAPE golden image (`EnableLUA=0`), so nothing prompts | per run (`ConsentPromptBehaviorAdmin=0`) |
+| Elevate | root instead of uid 1500 | **final refusal**: samples always run elevated (High integrity, `net session` succeeds) | per run (High IL task) |
+
+CAPE's two refusals are measured, not assumed: a benign batch file submitted through the CAPE API on 2026-12-04 (task 22) ran at the High mandatory level
+(`S-1-16-12288` in `whoami /groups`), read `EnableLUA` = `0x0`, and `net session` succeeded; the result left the guest as a DNS name
+(`il-high-lua-0-netsession-yes`). A per-run choice on CAPE would need UAC on in the golden image, which the agent and analysis tooling there do not support.

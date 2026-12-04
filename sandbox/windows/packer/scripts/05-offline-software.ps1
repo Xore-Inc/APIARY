@@ -130,10 +130,22 @@ Set-ItemProperty 'HKCU:\Software\Microsoft\Office\16.0\Registration' AcceptAllEu
 }
 
 # First-run noise off (corporate machines carry such policies)
+# Edge policies (#4320): the same list as edge-policies.reg, which patch-golden.sh
+# merges into an existing image (tests/docs/test_4320_edge_policies.py keeps the
+# two identical). A fresh profile (URL runs start Edge with a disposable
+# --user-data-dir) opens no first-run page, asks nothing about where a download
+# goes, and lets the browser itself save the file: SmartScreen and download
+# restrictions are off, as they are for the rest of the sandbox (01-hardening.ps1).
 $edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 New-Item $edge -Force | Out-Null
-Set-ItemProperty $edge HideFirstRunExperience 1 -Type DWord
-Set-ItemProperty $edge DefaultBrowserSettingEnabled 0 -Type DWord
+$edgePolicies = [ordered]@{
+    HideFirstRunExperience = 1; DefaultBrowserSettingEnabled = 0; BrowserSignin = 0; SyncDisabled = 1
+    StartupBoostEnabled = 0; BackgroundModeEnabled = 0; PromptForDownloadLocation = 0; DownloadRestrictions = 0
+    SmartScreenEnabled = 0; SmartScreenPuaEnabled = 0; SmartScreenForTrustedDownloadsEnabled = 0
+    AutoImportAtFirstRun = 4; ShowRecommendationsEnabled = 0; HubsSidebarEnabled = 0
+}
+foreach ($name in $edgePolicies.Keys) { Set-ItemProperty $edge $name $edgePolicies[$name] -Type DWord }
+Set-ItemProperty $edge DownloadDirectory '${user_profile}\Downloads' -Type String
 $chrome = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
 New-Item $chrome -Force | Out-Null
 Set-ItemProperty $chrome DefaultBrowserSettingEnabled 0 -Type DWord

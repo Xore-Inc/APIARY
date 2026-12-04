@@ -114,38 +114,41 @@ def test_the_deleted_racing_test_has_not_come_back():
     )
 
 
-def test_exactly_one_function_in_dashboard_rs_mutates_the_env_var():
-    text = _text(DASHBOARD_RS)
-    test_mod_start = text.index("\nmod tests {")
-    test_mod = text[test_mod_start:]
-    fn_names = re.findall(r"\n    fn (\w+)\(", test_mod)
-    fn_starts = [m.start() for m in re.finditer(r"\n    fn (\w+)\(", test_mod)]
-    boundaries = fn_starts + [len(test_mod)]
-
-    mutating_fns = set()
-    for match in MUTATION_RE.finditer(test_mod):
-        idx = match.start()
-        for name, start, end in zip(fn_names, boundaries, boundaries[1:]):
-            if start <= idx < end:
-                mutating_fns.add(name)
-                break
-
-    assert mutating_fns == {SOLE_MUTATOR_FN}, (
-        f"expected only {SOLE_MUTATOR_FN!r} to mutate {ENV_VAR} in dashboard.rs's "
-        f"test module, found: {mutating_fns} -- a second mutator brings the race back"
+def test_no_source_file_mutates_the_env_var():
+    """#4319 tightened #2113's contract from "exactly one test mutates the
+    variable" to "none does": the one remaining mutator was itself a race for
+    every test that builds two request bodies. The configuration-dependent
+    test sets a per-thread override (dashboard::override_self_ips) instead,
+    which no other test thread can see."""
+    offenders = {}
+    for path in sorted(BACKEND_SRC.rglob("*.rs")):
+        found = MUTATION_RE.findall(path.read_text(encoding="utf-8"))
+        if found:
+            offenders[path.name] = len(found)
+    assert not offenders, (
+        f"{ENV_VAR} is written with set_var/remove_var in {offenders} -- "
+        "use dashboard::override_self_ips (per-thread) so no test can race it"
     )
 
 
-def test_sole_mutator_documents_the_crate_wide_contract():
+def test_the_configuration_dependent_test_documents_the_per_thread_contract():
     text = _text(DASHBOARD_RS)
     test_mod_start = text.index("\nmod tests {")
     fn_start = text.index(f"fn {SOLE_MUTATOR_FN}(", test_mod_start)
     preamble = text[test_mod_start:fn_start]
-    assert "only test in the crate allowed to mutate" in preamble, (
-        f"{SOLE_MUTATOR_FN} lost the doc comment stating the crate-wide "
-        "contract -- a future reader has no way to know a second mutating "
-        "test anywhere else in the crate is unsafe"
+    flat = " ".join(preamble.replace("///", " ").split())
+    assert "never through the process environment" in flat, (
+        f"{SOLE_MUTATOR_FN} lost the doc comment stating that the list is set "
+        "per thread, not through the process environment"
     )
+    assert "override_self_ips(" in _extract_fn_body(text, f"fn {SOLE_MUTATOR_FN}(", "dashboard.rs")
+
+
+def test_the_override_is_thread_local_and_test_only():
+    text = _text(DASHBOARD_RS)
+    assert "thread_local! {\n    static TEST_SELF_IPS" in text
+    assert "#[cfg(test)]\nthread_local!" in text
+    assert "#[cfg(test)]\npub(crate) fn override_self_ips(" in text
 
 
 def test_sole_mutator_retains_the_relocated_configuration_dependent_assertions():
@@ -161,19 +164,6 @@ def test_sole_mutator_retains_the_relocated_configuration_dependent_assertions()
     )
     assert "an unconfigured public address must not count as ours" in body
     assert "the same address configured is ours" in body
-
-
-def test_no_other_env_mutation_hides_outside_the_sole_mutator():
-    """Belt-and-braces: even if a second HONEYPOT_SELF_IPS mutation landed
-    inside dashboard.rs under a differently-named test, the earlier test
-    would already catch it -- this asserts the same thing a different way,
-    by removing the sole mutator's own body from the file and checking
-    nothing mutation-shaped remains."""
-    text = _text(DASHBOARD_RS)
-    body = _extract_fn_body(text, f"fn {SOLE_MUTATOR_FN}(", "dashboard.rs")
-    remainder = text.replace(body, "", 1)
-    matches = MUTATION_RE.findall(remainder)
-    assert not matches, f"found {ENV_VAR} mutation(s) in dashboard.rs outside of {SOLE_MUTATOR_FN}: {matches}"
 
 
 @pytest.mark.parametrize("fn_name", SURVIVING_EVENTS_TESTS)
@@ -195,9 +185,10 @@ def test_events_rs_value_only_test_still_covers_its_original_values():
 def test_production_self_addresses_still_reads_the_env_var_directly():
     """#2113 offered a third option -- refactor self_addresses() off
     std::env so tests never touch process state -- but the fix actually
-    shipped was test-only (option 1). Confirm the production code path is
-    unchanged: it still reads the process-global variable directly, so
-    deployments still configure HONEYPOT_SELF_IPS the same way as before."""
+    shipped was test-only (option 1), and #4319 later added a test-only
+    per-thread override. Confirm the production code path is unchanged: it
+    still reads the process-global variable directly, so deployments still
+    configure HONEYPOT_SELF_IPS the same way as before."""
     text = _text(DASHBOARD_RS)
     body = _extract_fn_body(text, "fn self_addresses() -> Vec<String> {", "dashboard.rs")
     assert f'std::env::var("{ENV_VAR}")' in body

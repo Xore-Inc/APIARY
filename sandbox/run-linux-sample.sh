@@ -102,7 +102,7 @@ if [[ -n $run_options_file ]]; then
   [[ $live_video == true || $live_video == false ]] || { echo "live_video must be true or false" >&2; exit 1; }
   interactivity=$(jq -r '.options.interactivity // "default"' "$run_options_file")
   case $interactivity in
-    default|off) ;;
+    default|off|automated) ;;
     live) [[ $live_video == true ]] || { echo "interactivity live needs live_video" >&2; exit 1; }; live_interactive=1 ;;
     *) echo "unknown interactivity $interactivity on the Linux sandbox" >&2; exit 1 ;;
   esac
@@ -120,6 +120,7 @@ if [[ -n $run_options_file ]]; then
       elevate: (.options.elevate // false),
       command_line: (.options.command_line // ""),
       locale: (.options.locale // "default"),
+      interactivity: (.options.interactivity // "default"),
       capture_name: (if $hide == "true" then "" else (.capture_name // "") end)
     }' "$run_options_file")
   has_run_config=true
@@ -337,12 +338,14 @@ virt-customize -a "$overlay" \
   --copy-in "$script_dir/guest-pe-forensics.py:/usr/local/sbin" \
   --copy-in "$script_dir/guest-payload-classifier.py:/usr/local/sbin" \
   --copy-in "$script_dir/guest-clean-strings.py:/usr/local/sbin" \
+  --copy-in "$script_dir/guest-interact.py:/usr/local/sbin" \
   --copy-in "$script_dir/linux-runner.service:/etc/systemd/system" \
   --run-command "mv '/opt/honeypot/input/$(basename "$sample")' /opt/honeypot/input/sample" \
   --run-command 'chmod 0700 /usr/local/sbin/guest-runner.sh && mv /usr/local/sbin/guest-runner.sh /usr/local/sbin/honeypot-guest-runner' \
   --run-command 'chmod 0500 /usr/local/sbin/guest-pe-forensics.py && mv /usr/local/sbin/guest-pe-forensics.py /usr/local/sbin/honeypot-pe-forensics' \
   --run-command 'chmod 0500 /usr/local/sbin/guest-payload-classifier.py && mv /usr/local/sbin/guest-payload-classifier.py /usr/local/sbin/honeypot-payload-classifier' \
   --run-command 'chmod 0500 /usr/local/sbin/guest-clean-strings.py && mv /usr/local/sbin/guest-clean-strings.py /usr/local/sbin/honeypot-clean-strings' \
+  --run-command 'chmod 0500 /usr/local/sbin/guest-interact.py && mv /usr/local/sbin/guest-interact.py /usr/local/sbin/honeypot-interact' \
   --write "/etc/honeypot-sandbox-windows-mode:$windows_mode" \
   --write "/etc/honeypot-sandbox-network-mode:$network_mode" \
   "${run_config_args[@]}" \
@@ -493,7 +496,7 @@ fi
 # artifact -- report.json below has nothing that depends on this.
 mkdir -p "$result/zeek_logs"
 if command -v docker >/dev/null 2>&1 && [[ -s $result/network.pcap ]]; then
-  docker run --rm -v "$result:/data" zeek/zeek:9.0.2@sha256:3e411089767bdcb3c5e6c07c1326d8bbad95a7a5515c7fc345ca48373ca66366 \
+  docker run --rm -v "$result:/data" zeek/zeek:9.0.1@sha256:524cb0ce29f26a6a954fb9c357a8f92b95812476d8240f0ece26617ace249dd0 \
     zeek -r /data/network.pcap \
     -e 'redef Log::default_logdir = "/data/zeek_logs"; redef LogAscii::use_json = T;' \
     local >"$result/zeek.log" 2>&1 || echo "zeek offline processing failed" >&2

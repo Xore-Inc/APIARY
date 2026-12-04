@@ -383,6 +383,28 @@ mod credential_pair_tests {
         assert_eq!(terms[1]["field"], "honeypot.password");
     }
 
+    /// #4319: another test changing the fleet address list on its own thread
+    /// must not leak into the bodies this thread builds.
+    #[test]
+    fn a_neighbouring_tests_address_list_never_reaches_this_threads_bodies() {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let list = override_self_ips("203.0.113.7");
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    list.set("203.0.113.7,198.51.100.2");
+                    list.set("");
+                }
+            })
+        };
+        for _ in 0..2000 {
+            assert_eq!(credential_pairs_body()["query"], behavior_body()["query"]);
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        writer.join().unwrap();
+    }
+
     #[test]
     fn a_pair_keeps_its_account_password_and_count() {
         // Shape of the live multi_terms answer. The password is a sentinel, not a
@@ -432,6 +454,10 @@ const TUNNEL_PEER_IP: &str = crate::fleet::DEFAULT_TUNNEL_PEER_IP;
 /// A process that never ran that step (the unit tests) reads the plain
 /// variable on every call, which is what this function always did.
 pub(crate) fn self_addresses() -> Vec<String> {
+    #[cfg(test)]
+    if let Some(raw) = TEST_SELF_IPS.with(|slot| slot.borrow().clone()) {
+        return self_addresses_from(&raw, crate::fleet::tunnel_peer_ip());
+    }
     let raw = match CONFIGURED_SELF_ADDRESSES.get() {
         Some(raw) => std::borrow::Cow::Borrowed(raw.as_str()),
         None => std::borrow::Cow::Owned(std::env::var("HONEYPOT_SELF_IPS").unwrap_or_default()),
@@ -441,13 +467,39 @@ pub(crate) fn self_addresses() -> Vec<String> {
 
 static CONFIGURED_SELF_ADDRESSES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// Held by the one test that writes `HONEYPOT_SELF_IPS` and by the tests
-/// that need two builds of a request to agree (#3910: a page snapshot is
-/// only served for the request the reader builds itself).
 #[cfg(test)]
-pub(crate) fn self_ips_env() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+thread_local! {
+    static TEST_SELF_IPS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// #4319: a test that needs a particular fleet address list sets it for its
+/// own thread only, for as long as the returned guard lives. The process
+/// environment is never written by a test: `std::env::set_var` is visible to
+/// every test thread, so a test that built two request bodies could see the
+/// variable change between the two builds (the old `HONEYPOT_SELF_IPS` race).
+/// `#[tokio::test]` runs on the test's own thread, so the override holds
+/// across its awaits.
+#[cfg(test)]
+pub(crate) fn override_self_ips(raw: &str) -> SelfIpsOverride {
+    TEST_SELF_IPS.with(|slot| *slot.borrow_mut() = Some(raw.to_string()));
+    SelfIpsOverride
+}
+
+#[cfg(test)]
+pub(crate) struct SelfIpsOverride;
+
+#[cfg(test)]
+impl SelfIpsOverride {
+    pub(crate) fn set(&self, raw: &str) {
+        TEST_SELF_IPS.with(|slot| *slot.borrow_mut() = Some(raw.to_string()));
+    }
+}
+
+#[cfg(test)]
+impl Drop for SelfIpsOverride {
+    fn drop(&mut self) {
+        TEST_SELF_IPS.with(|slot| *slot.borrow_mut() = None);
+    }
 }
 
 /// #3790: `HONEYPOT_SELF_IPS`, or the file `HONEYPOT_SELF_IPS_FILE` names.
@@ -1050,20 +1102,18 @@ mod tests {
         assert!(missing.contains("cannot be read"), "{missing}");
     }
 
-    /// The env var is process-global, so these run as one test rather than
-    /// racing each other through the same variable. #2113: this is also the
-    /// only test in the crate allowed to mutate HONEYPOT_SELF_IPS -- any
-    /// assertion whose outcome depends on the variable's value lives inside
-    /// this body, so parallel threads never observe a half-state.
+    /// #4319: the list is set through a per-thread override, never through
+    /// the process environment, so no other test can observe these values.
+    /// (Before, this test wrote `HONEYPOT_SELF_IPS` with `set_var`, and any
+    /// test that built two request bodies could straddle a write.)
     #[test]
     fn self_addresses_reads_config_and_always_keeps_the_tunnel() {
-        let _env = self_ips_env();
         // Unset: the exclusion this handler has always had, and nothing else.
-        unsafe { std::env::remove_var("HONEYPOT_SELF_IPS") };
+        let list = override_self_ips("");
         assert_eq!(self_addresses(), vec![TUNNEL_PEER_IP.to_string()]);
 
         // Configured: the deployment's own addresses, tunnel still included.
-        unsafe { std::env::set_var("HONEYPOT_SELF_IPS", "203.0.113.7, 198.51.100.2") };
+        list.set("203.0.113.7, 198.51.100.2");
         assert_eq!(
             self_addresses(),
             vec!["203.0.113.7".to_string(), "198.51.100.2".to_string(), TUNNEL_PEER_IP.to_string()]
@@ -1072,40 +1122,35 @@ mod tests {
         // Naming the tunnel explicitly must not list it twice -- a duplicated
         // term is harmless to Elasticsearch but the operator would have to
         // wonder whether it meant something.
-        unsafe { std::env::set_var("HONEYPOT_SELF_IPS", "10.8.0.1,203.0.113.7") };
+        list.set("10.8.0.1,203.0.113.7");
         assert_eq!(
             self_addresses(),
             vec![TUNNEL_PEER_IP.to_string(), "203.0.113.7".to_string()]
         );
 
         // Empty and whitespace-only entries are operator typos, not addresses.
-        unsafe { std::env::set_var("HONEYPOT_SELF_IPS", " , ,203.0.113.7, ") };
+        list.set(" , ,203.0.113.7, ");
         assert_eq!(
             self_addresses(),
             vec!["203.0.113.7".to_string(), TUNNEL_PEER_IP.to_string()]
         );
 
         // #2113: the configuration-dependent halves of events.rs's
-        // fleet-attribution coverage moved here, into this module's one
-        // serialized env test -- a public address is ours ONLY when it is
-        // configured, and that fact is observable only relative to the same
-        // process-global variable this test owns. Every other test in the
-        // crate asserts exclusively on values no test ever writes, so their
-        // reads are indifferent to these mutations.
-        unsafe { std::env::remove_var("HONEYPOT_SELF_IPS") };
+        // fleet-attribution coverage live here, with the list this test owns:
+        // a public address is ours ONLY when it is configured.
+        list.set("");
         assert!(
             !crate::events::is_fleet_address("203.0.113.4"),
             "an unconfigured public address must not count as ours"
         );
 
-        unsafe { std::env::set_var("HONEYPOT_SELF_IPS", "203.0.113.4,198.51.100.7") };
+        list.set("203.0.113.4,198.51.100.7");
         let configured = self_addresses();
         assert!(configured.iter().any(|own| own == "203.0.113.4"), "{configured:?}");
         assert!(
             crate::events::is_fleet_address("203.0.113.4"),
             "the same address configured is ours"
         );
-        unsafe { std::env::remove_var("HONEYPOT_SELF_IPS") };
     }
 
     #[test]
@@ -1140,7 +1185,6 @@ mod tests {
 
     #[test]
     fn the_snapshots_hold_every_slice() {
-        let _env = self_ips_env();
         let (main_body, behavior_body) = (main_body(), behavior_body());
         let main: HashSet<&str> = main_body["aggs"].as_object().unwrap().keys().map(String::as_str).collect();
         let behavior: HashSet<&str> = behavior_body["aggs"].as_object().unwrap().keys().map(String::as_str).collect();

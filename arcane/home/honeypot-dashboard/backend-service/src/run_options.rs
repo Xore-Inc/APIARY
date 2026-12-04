@@ -279,7 +279,11 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 choice("root", "Root drive (/)", true, ""),
             ],
             interactivity: vec![
-                choice("default", "No automated interaction (the Linux guest has no interaction module yet)", true, ""),
+                choice("default", "No automated interaction", true, ""),
+                // #4227: guest-interact.py: a login on a virtual console and a virtual
+                // keyboard typing into it (listing folders, writing a note in nano, checking
+                // processes), so a sample that looks for a present user finds one.
+                choice("automated", "Automated interaction (simulated user at the console)", true, ""),
                 choice("live", LIVE_CONTROL_LABEL, true, ""),
             ],
             locales: vec![choice("default", "Base image locale", true, "")],
@@ -306,8 +310,8 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
                 cap("browser", false, NO_BROWSER_CAPE),
                 cap("url_target", false, NO_BROWSER_CAPE),
                 cap("tools_upload", false, "CAPE has no way to place extra files into its guest before the run."),
-                cap("auto_confirm_uac", false, "CAPE's human module does not answer UAC prompts."),
-                cap("elevate", false, "CAPE runs the sample under the analyst account; there is no per-run elevation option."),
+                cap("auto_confirm_uac", false, "UAC is off in the CAPE golden image (EnableLUA=0), so nothing prompts and there is nothing to confirm: every sample already runs with the full administrator token."),
+                cap("elevate", false, "CAPE samples always run elevated: with UAC off the analyst account's token is the full administrator token (High integrity). A per-run choice would need UAC on, which this image does not have."),
                 cap("software_set", false, "The CAPE golden image has one software set."),
                 cap("locale", false, "The CAPE golden image is en-US and CAPE has no locale option."),
                 cap("interactivity", true, ""),
@@ -1464,6 +1468,19 @@ mod tests {
         let linux = normalize(LINUX_ROUTE, false, RunOptions::default()).unwrap();
         assert_eq!(linux.interactivity, "default");
         assert!(!linux.live_video);
+    }
+
+    #[test]
+    fn the_linux_guest_offers_automated_interaction_once_the_module_exists() {
+        // #4227: guest-interact.py is in the guest runner, proven in a run.
+        let spec = route_spec(LINUX_ROUTE).unwrap();
+        let ids: Vec<&str> = spec.interactivity.iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["default", "automated", "live"]);
+        assert!(spec.interactivity.iter().all(|c| c.supported));
+        let out = normalize(LINUX_ROUTE, false, RunOptions { interactivity: "automated".into(), ..Default::default() }).unwrap();
+        assert_eq!(out.interactivity, "automated");
+        // "off" is CAPE's nohuman; the Linux guest has no such choice
+        assert!(normalize(LINUX_ROUTE, false, RunOptions { interactivity: "off".into(), ..Default::default() }).is_err());
     }
 
     #[test]
