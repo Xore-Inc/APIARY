@@ -253,6 +253,15 @@
     "syncInterval": 300
   },
   {
+    "syncName": "honeypot-backend-workers",
+    "gitRepo": "apiary",
+    "branch": "production",
+    "dockerComposePath": "arcane/home/honeypot-backend-workers/compose.yml",
+    "autoSync": false,
+    "syncDirectory": true,
+    "syncInterval": 300
+  },
+  {
     "syncName": "honeypot-utilities",
     "gitRepo": "apiary",
     "branch": "production",

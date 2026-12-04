@@ -601,5 +601,62 @@ class FailingStreakTest(unittest.TestCase):
         self.assertEqual(mode, 0o664)
 
 
+
+class SwarmMigratedTest(unittest.TestCase):
+    """#3744: a compose service that moved to a Swarm service is not 'missing'."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.stacks_root = Path(self.tmp.name)
+        d = self.stacks_root / "apiary-dashboard"
+        d.mkdir()
+        (d / "compose.yml").write_text("services: {}\n")
+        self.configs = {"apiary-dashboard": (
+            {"dashboard": "unless-stopped", "oidc-sessions": "unless-stopped", "oidc-sessions-relay": "unless-stopped"},
+            [{"Service": "dashboard", "State": "running"}, {"Service": "oidc-sessions-relay", "State": "running"}],
+        )}
+
+    def _sweep(self, swarm_state):
+        with mock.patch.object(cdw.subprocess, "run", side_effect=_fake_compose_run(self.configs)), \
+             mock.patch.object(cdw, "swarm_service_state", return_value=swarm_state):
+            return cdw.sweep(self.stacks_root, entries=[], retired=set())
+
+    def test_migrated_service_with_healthy_swarm_replacement_is_quiet(self) -> None:
+        findings, _ = self._sweep(True)
+        self.assertEqual(findings, [])
+
+    def test_migrated_service_is_trusted_when_swarm_cannot_be_asked(self) -> None:
+        findings, _ = self._sweep(None)
+        self.assertEqual(findings, [])
+
+    def test_migrated_service_with_a_dead_swarm_replacement_still_alarms(self) -> None:
+        findings, _ = self._sweep(False)
+        self.assertEqual([(f["project"], f["service"]) for f in findings], [("apiary-dashboard", "oidc-sessions")])
+
+    def test_other_missing_services_are_unaffected(self) -> None:
+        self.configs["apiary-dashboard"][0]["valkey-extra"] = "unless-stopped"
+        findings, _ = self._sweep(True)
+        self.assertEqual([f["service"] for f in findings], ["valkey-extra"])
+
+    def test_swarm_state_parses_docker_service_ls(self) -> None:
+        def fake(rows, rc=0):
+            return mock.patch.object(cdw.subprocess, "run", return_value=_Result(rc, rows))
+        with fake("dashboard-sessions_valkey 1/1\n"):
+            self.assertIs(cdw.swarm_service_state("dashboard-sessions_valkey"), True)
+        with fake("dashboard-sessions_valkey 0/1\n"):
+            self.assertIs(cdw.swarm_service_state("dashboard-sessions_valkey"), False)
+        with fake(""):
+            self.assertIs(cdw.swarm_service_state("dashboard-sessions_valkey"), False)
+        with fake("", rc=1):
+            self.assertIsNone(cdw.swarm_service_state("dashboard-sessions_valkey"))
+
+
+class ManifestListsLiveWorkersTest(unittest.TestCase):
+    def test_backend_workers_project_is_in_the_manifest(self) -> None:
+        entries = cdw.manifest_entries()
+        self.assertIn("honeypot-backend-workers", cdw.manifest_project_names(entries))
+        self.assertTrue((ROOT / "arcane" / "home" / "honeypot-backend-workers" / "compose.yml").is_file())
+
 if __name__ == "__main__":
     unittest.main()
