@@ -1,6 +1,6 @@
 --- a/usr/share/perl5/INetSim/DNS.pm
 +++ b/usr/share/perl5/INetSim/DNS.pm
-@@ -66,7 +66,18 @@
+@@ -66,7 +66,23 @@
  
      $0 = 'inetsim_' . INetSim::Config::getConfigParameter("DNS_ServiceName");
      INetSim::Log::MainLog("started (PID $CPID)", INetSim::Config::getConfigParameter("DNS_ServiceName"));
@@ -9,6 +9,11 @@
 +    # listeners, but it croaks outside the process that loaded the module, so serve the
 +    # TCP and UDP listeners directly. The alarm limit is large enough to never expire.
 +    my $listen_forever = 2147483647;
++    # start_server() forks each listener through _spawn, which installs Net::DNS::Nameserver's
++    # _reaper as SIGCHLD handler; the listeners fork one child per query (UDP and TCP). Serving
++    # them directly skipped that, so every answered query left a zombie behind and the
++    # container's pids limit stopped the resolver for good after a few hundred queries (#4363).
++    $SIG{CHLD} = \&Net::DNS::Nameserver::_reaper;
 +    my $tcp_pid = fork;
 +    die "fork failed: $!" unless defined $tcp_pid;
 +    if ($tcp_pid == 0) {

@@ -1474,6 +1474,22 @@ jobs:
             home: true
             run: python3 -m unittest discover -s sandbox/netgw -p 'test_*.py' -v
 
+          # #4363: the two gateway images are rebuilt on the host after every base-image re-pin,
+          # and the per-mode proofs are tied to their IDs. A rebuild that changes behaviour (the
+          # INetSim DNS patch left a zombie per query and the resolver died after ~220 queries,
+          # which only a Windows guest's PTR burst showed) must fail here, on the PR that moves
+          # the pin, not days later in a gate. Builds both images exactly as the host does and
+          # runs them with the gateway's own limits (sandbox/netgw/image-smoke.sh). The guest
+          # probes of the mode gates need KVM and run in sandbox/rebuild-netgw-images.sh.
+          - name: Sandbox gateway images behave under load (#4363)
+            home: true
+            run: |
+              tag="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+              trap 'docker rmi -f "apiary-ci/sandbox-inetsim:$tag" "apiary-ci/sandbox-netgw:$tag" >/dev/null 2>&1 || true' EXIT
+              docker build -q -t "apiary-ci/sandbox-inetsim:$tag" sandbox/windows/gateway/inetsim
+              docker build -q -t "apiary-ci/sandbox-netgw:$tag" sandbox/netgw
+              sandbox/netgw/image-smoke.sh --inetsim "apiary-ci/sandbox-inetsim:$tag" --netgw "apiary-ci/sandbox-netgw:$tag"
+
           # #2878: these two rows used to name test_extract_iocs.py (#482) and
           # test_run_sample_golden_check.py (#100, #2023) individually, so the
           # two delivery-check suites #2252 added next to them (Windows and

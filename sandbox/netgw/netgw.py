@@ -68,8 +68,11 @@ KILL_FLAG = STATE_DIR / "killed"
 GUARD_TABLE = "honeypot_sandbox_egress"
 GW_TABLE = "sbx_gw"
 
-NETGW_IMAGE = "honeypot-sandbox-netgw:local"
-INETSIM_IMAGE = "honeypot-sandbox-inetsim:local"
+# The images the gateways run. rebuild-netgw-images.sh points these at its candidate images
+# (SBX_NETGW_IMAGE / SBX_INETSIM_IMAGE) so the mode gates prove a rebuilt image before it takes
+# the :local tag; the proof binds image IDs, so it stays valid once the same image is tagged :local.
+NETGW_IMAGE = os.environ.get("SBX_NETGW_IMAGE") or "honeypot-sandbox-netgw:local"
+INETSIM_IMAGE = os.environ.get("SBX_INETSIM_IMAGE") or "honeypot-sandbox-inetsim:local"
 EGRESS_NET = "sbx-egress"
 EGRESS_BRIDGE = "br-sbxegr"
 EGRESS_SUBNET = "198.19.0.0/24"

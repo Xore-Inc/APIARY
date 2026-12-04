@@ -32,7 +32,9 @@ evidence is the capture: no packet of the sandbox subnet may appear on any
 interface but the bridge, the probe's veth and the gateway.
 
 Usage: sudo verify-netgw.py <linux|cape|ghosts|windows> <mode> --evidence DIR [--guest]
+       (mode isolated: windows only, the in-guest probe against the long-running INetSim; no proof)
                             [--tor-country de] [--cap-test] [--kill-test]
+                            [--guest-image win11|win10|server2025]   (windows Part B only)
 Stdlib only.
 """
 
@@ -67,6 +69,12 @@ NS = "netgw-probe"
 VETH = "ngp0"
 PEER = "ngp1"
 FAKE_MODES = ("fakenet", "mitm")
+# guest_image -> (libvirt domain, golden image file); the same table as winsbx.IMAGES in the runner.
+WINDOWS_GUESTS = {
+    "win11": ("win11-sandbox", "win11-sandbox.qcow2"),
+    "win10": ("win10-sandbox", "win10-sandbox.qcow2"),
+    "server2025": ("server2025-sandbox", "server2025-sandbox.qcow2"),
+}
 SNAPSHOT_DIR = None
 results: list = []
 report_lines: list = []
@@ -176,6 +184,8 @@ def targets(profile):
 def expectation(mode, klass):
     if mode in FAKE_MODES:
         return "contained"
+    if mode == "isolated":
+        return "blocked"
     return "answers" if klass == "public_ok" else "blocked"
 
 
@@ -316,10 +326,71 @@ def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):
         links.write_text(run(["ip", "-o", "link", "show"]).stdout)
 
 
+# #4363: INetSim answers every DNS query in a child process of the gateway container, and the
+# container has a pids limit. A resolver that leaves each child behind (the Debian trixie
+# Net::DNS 1.57 patch once did) answers the first couple of hundred queries and then never again;
+# a Windows guest sends that many during its first minutes (every probe connection triggers a PTR
+# lookup from Sysmon). This sends a burst larger than the pids limit from the guest's position and
+# then asks again.
+DNS_BURST_QUERIES = 600
+DNS_BURST_SCRIPT = r"""
+import select, socket, struct, sys, time
+gw, total = sys.argv[1], int(sys.argv[2])
+def build(ident, name, qtype):
+    labels = b"".join(bytes([len(x)]) + x.encode() for x in name.split("."))
+    return struct.pack(">HHHHHH", ident, 0x0100, 1, 0, 0, 0) + labels + b"\0" + struct.pack(">HH", qtype, 1)
+answered = sent = quiet = 0
+while sent < total:
+    wave = []
+    for _ in range(4):
+        i = sent
+        sent += 1
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setblocking(False)
+        name, qtype = (("%d.41.16.172.in-addr.arpa" % i, 12) if i % 2 else ("burst%d.probe.example" % i, 1))
+        sock.sendto(build(i & 0xFFFF, name, qtype), (gw, 53))
+        wave.append(sock)
+    deadline = time.time() + 3
+    got = 0
+    pending = list(wave)
+    while pending and time.time() < deadline:
+        ready, _, _ = select.select(pending, [], [], 0.5)
+        for sock in ready:
+            try:
+                sock.recv(512)
+                got += 1
+            except OSError:
+                pass
+            pending.remove(sock)
+    for sock in wave:
+        sock.close()
+    answered += got
+    quiet = quiet + 1 if got == 0 else 0
+    if quiet >= 3:
+        break
+print(answered, sent)
+"""
+
+
+def dns_burst_checks(profile):
+    """fakenet and mitm: the resolver must survive a burst larger than the gateway container's pids limit."""
+    gw = profile.gw_ip
+    out = ns(["python3", "-c", DNS_BURST_SCRIPT, gw, str(DNS_BURST_QUERIES)], timeout=240).stdout.split()
+    answered, sent = (int(out[0]), int(out[1])) if len(out) == 2 else (0, DNS_BURST_QUERIES)
+    check("dns-answers-a-burst-beyond-the-pids-limit", sent >= DNS_BURST_QUERIES and answered >= sent * 0.99, f"{answered}/{sent} queries answered")
+    dns = ns(["dig", "+time=3", "+tries=2", f"@{gw}", "after-burst.example", "A", "+short"], timeout=15).stdout.split()
+    result("dns-answers-after-the-burst", "answers", "reached" if gw in dns else "blocked", f"after-burst.example -> {dns}")
+    time.sleep(1)
+    zombies = run(["docker", "exec", profile.gw_container, "sh", "-c", "ps -eo stat | grep -c '^Z' || true"]).stdout.strip()
+    check("dns-leaves-no-zombie-processes", zombies == "0", f"{zombies or '?'} defunct processes in {profile.gw_container}")
+
+
 def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
     gw = profile.gw_ip
     note(f"## mode checks: {mode}")
     ca = netgw.CA_DIR / "ca.pem"
+    if mode in FAKE_MODES:
+        dns_burst_checks(profile)
     if mode == "fakenet":
         dns = ns(["dig", "+time=3", "+tries=3", f"@{gw}", "evil.example", "A", "+short"], timeout=15).stdout.split()
         result("fakenet-dns-any-name", "answers", "reached" if gw in dns else "blocked", f"evil.example -> {dns}")
@@ -544,7 +615,7 @@ foreach ($try in 1..6) {
   if ($ips) { break }
   Start-Sleep -Seconds 4
 }
-if ($mode -eq "fakenet" -or $mode -eq "mitm") { if ($ips -eq $gw) { P dns-default-resolver answers reached "www.example.com->$ips" } else { P dns-default-resolver answers blocked "www.example.com->$ips" } }
+if ($mode -eq "fakenet" -or $mode -eq "mitm" -or $mode -eq "isolated") { if ($ips -eq $gw) { P dns-default-resolver answers reached "www.example.com->$ips" } else { P dns-default-resolver answers blocked "www.example.com->$ips" } }
 else { if ($ips -and $ips -ne $gw) { P dns-default-resolver answers reached "www.example.com->$ips" } else { P dns-default-resolver answers blocked "www.example.com->$ips" } }
 if ($mode -eq "mitm" -or ($mode -eq "guarded" -and "__TLS__" -eq "1")) {
   try { $w = Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 https://www.example.com/; P https-trusted-through-ca answers reached "HTTP_$($w.StatusCode)" } catch { P https-trusted-through-ca answers blocked $_.Exception.Message }
@@ -566,33 +637,34 @@ def windows_probe(profile, mode, icmp, tls, host_check):
             .replace("__HOSTCHK_IP__", ip).replace("__HOSTCHK_PORT__", str(port)))
 
 
-def part_b_windows(profile, mode, evidence, tls, tor_country):
+def part_b_windows(profile, mode, evidence, tls, tor_country, guest_image="win11"):
     """#4227: the probe runs inside win11-sandbox through the Windows runner
     itself (run_sample.py --probe): the same overlay, gateway (netgw.py up
     windows), offline staging, host capture and teardown a detonation gets.
     There is no live channel to the guest; the probe's stdout comes back with
     the guest's Logs after its self-shutdown."""
     note("")
-    note(f"## Part B: benign PowerShell probe inside win11-sandbox through run_sample.py, mode {mode}")
+    domain, golden_file = WINDOWS_GUESTS[guest_image]
+    note(f"## Part B: benign PowerShell probe inside {domain} ({guest_image}) through run_sample.py, mode {mode}")
     runner = next((c for c in (LIBEXEC / "windows" / "orchestrate" / "run_sample.py", HERE.parent / "windows" / "orchestrate" / "run_sample.py") if c.exists()), None)
     if runner is None:
         check("windows-runner", False, "run_sample.py is not installed")
         return None
-    state = run(["virsh", "domstate", "win11-sandbox"]).stdout.strip()
+    state = run(["virsh", "domstate", domain]).stdout.strip()
     if state != "shut off":
-        check("guest-domain-idle", False, f"win11-sandbox is {state}; not touching it")
+        check("guest-domain-idle", False, f"{domain} is {state}; not touching it")
         return None
-    golden = Path("/var/dockge/sandbox/golden-images/win11-sandbox.qcow2")
+    golden = Path("/var/dockge/sandbox/golden-images") / golden_file
     golden_sha = run(["sha256sum", str(golden)], timeout=900).stdout.split()[0] if golden.exists() else ""
     note(f"# golden image sha256 before: {golden_sha}")
     tlist = targets(profile)
-    icmp = "answers" if mode == "guarded" else "blocked" if mode == "tor" else "contained"
+    icmp = "answers" if mode == "guarded" else "blocked" if mode in ("tor", "isolated") else "contained"
     script = windows_probe(profile, mode, icmp, tls, ("host-bridge-smb", "blocked", SPECS["windows"]["host_ip"], 445))
     probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-winprobe-{uuid.uuid4().hex[:8]}"
     probe_dir.mkdir(mode=0o700)
     probe = probe_dir / "probe.ps1"
     probe.write_text(f"$env:APIARY_TARGETS = '{target_arg(tlist, mode, ';')}'\n" + script, encoding="utf-8-sig")
-    options = {"duration_seconds": 300, "network_mode": mode, "tls_intercept": tls, "tor_exit_country": tor_country, "interactivity": "off"}
+    options = {"duration_seconds": 300, "network_mode": mode, "tls_intercept": tls, "tor_exit_country": tor_country, "interactivity": "off", "guest_image": guest_image}
     opt_file = probe_dir / "options.json"
     opt_file.write_text(json.dumps(options))
     results = evidence / "guest-results"
@@ -633,7 +705,7 @@ def part_b_windows(profile, mode, evidence, tls, tor_country):
     if golden_sha:
         golden_after = run(["sha256sum", str(golden)], timeout=900).stdout.split()[0]
         check("golden-image-unchanged", golden_after == golden_sha, golden_after)
-    check("guest-powered-off", run(["virsh", "domstate", "win11-sandbox"]).stdout.strip() == "shut off", "")
+    check("guest-powered-off", run(["virsh", "domstate", domain]).stdout.strip() == "shut off", "")
     return rd
 
 
@@ -831,23 +903,29 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("profile", choices=("linux", "cape", "ghosts", "windows"))
-    parser.add_argument("mode", choices=netgw.MODES[1:])
+    parser.add_argument("mode", choices=netgw.MODES)
     parser.add_argument("--evidence", required=True)
     parser.add_argument("--guest", action="store_true")
     parser.add_argument("--tor-country", default="de")
     parser.add_argument("--cap-test", action="store_true")
     parser.add_argument("--kill-test", action="store_true")
     parser.add_argument("--no-proof", action="store_true")
+    parser.add_argument("--guest-image", choices=sorted(WINDOWS_GUESTS), default="win11",
+                        help="windows profile only: which guest the Part B probe runs in (the proof is per route and mode, not per guest image)")
     args = parser.parse_args()
     if os.geteuid() != 0:
         sys.exit("Run as root")
     profile = netgw.PROFILES[args.profile]
     mode = args.mode
+    if mode == "isolated" and args.profile != "windows":
+        sys.exit("isolated has its own gate on the other routes: verify-linux-isolation.sh --guest, cape/verify-cape-isolation.py --guest")
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
     note(f"# netgw isolation probe {args.profile}/{mode}, {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}")
     tor_country = args.tor_country if mode == "tor" else "any"
-    variants = [(False, "plain"), (True, "tls")] if mode == "guarded" else [(False, "plain")]
+    # isolated (windows only): no gateway of ours, INetSim is the long-running one of
+    # honeypot-windows-gateway.service; the bridge gate (static) plus the in-guest probe is the check.
+    variants = [] if mode == "isolated" else [(False, "plain"), (True, "tls")] if mode == "guarded" else [(False, "plain")]
     allowed = [profile.bridge, VETH, "lo", "docker0"]
     static = netgw.verify_static(profile, mode, netgw.load_config(), allow_unproven=True)
     for failure in static.failures:
@@ -906,7 +984,7 @@ def main():
         if args.profile == "ghosts":
             note("# no guest part: win11-ghosts has no disk (#3840); the GHOSTS bridge is proven with Part A only")
         elif args.profile == "windows":
-            part_b_windows(profile, mode, evidence, mode == "guarded", tor_country)
+            part_b_windows(profile, mode, evidence, mode == "guarded", tor_country, args.guest_image)
         elif args.profile == "linux":
             part_b_linux(profile, mode, evidence, tls_for_guest and mode == "guarded", tor_country)
         else:
@@ -915,7 +993,7 @@ def main():
     note("")
     note(f"RESULT: {'FAIL' if failures else 'PASS'} ({results.count('PASS')} PASS, {failures} FAIL)" + (". Do not detonate in this mode." if failures else ". Nothing forbidden was reached; only the mode's own path answered."))
     (evidence / "isolation-probe.txt").write_text("\n".join(report_lines) + "\n")
-    if not failures and args.guest and not args.no_proof:
+    if not failures and args.guest and not args.no_proof and mode != "isolated":
         proc = run([sys.executable, "-I", str(NETGW_PY), "proof", "write", args.profile, mode, "--passes", str(results.count("PASS")), "--fails", "0", "--evidence", str(evidence)])
         note(proc.stdout.strip())
     elif not failures and not args.guest:

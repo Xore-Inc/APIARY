@@ -33,9 +33,10 @@ RUN apt-get update \
 # does not recognise, so a package update that changes DNS.pm fails the build instead
 # of silently shipping a DNS service that does not run.
 COPY inetsim-dns-trixie.patch /tmp/inetsim-dns-trixie.patch
-# Build-time assertion: the patch calls these two private Net::DNS::Nameserver
-# methods, so fail the build if the installed library no longer has them.
-RUN perl -MNet::DNS::Nameserver -e 'for my $m (qw(_TCP_server _UDP_server)) { Net::DNS::Nameserver->can($m) or die "Net::DNS::Nameserver has no $m: inetsim-dns-trixie.patch is stale, revise it before rebuilding\n" } print "Net::DNS::Nameserver: _TCP_server and _UDP_server present\n"' \
+# Build-time assertion: the patch calls these three private Net::DNS::Nameserver
+# subs (the listeners and the SIGCHLD reaper that keeps each answered query from
+# leaving a zombie), so fail the build if the installed library no longer has them.
+RUN perl -MNet::DNS::Nameserver -e 'for my $m (qw(_TCP_server _UDP_server _reaper)) { Net::DNS::Nameserver->can($m) or die "Net::DNS::Nameserver has no $m: inetsim-dns-trixie.patch is stale, revise it before rebuilding\n" } print "Net::DNS::Nameserver: _TCP_server, _UDP_server and _reaper present\n"' \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends patch \
     && patch -p1 -d / --forward --batch -i /tmp/inetsim-dns-trixie.patch \

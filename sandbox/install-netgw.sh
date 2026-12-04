@@ -6,10 +6,17 @@
 # interception CA and the egress network, and loads the host egress guard.
 #
 #   sudo SBX_UPLINK=ens9f0 sandbox/install-netgw.sh
+#   sudo sandbox/install-netgw.sh --files-only     # only the scripts (with backups), nothing else
 #
 # Nothing here enables a mode: a mode is offered only after verify-netgw.py has
 # passed for it on this exact configuration (netgw.py proof).
+#
+# The images are built here only when missing. An existing :local image is never rebuilt by
+# this script: the proofs bind the image IDs, so a silent rebuild turns every mode off (#4363).
+# Rebuild them with sandbox/rebuild-netgw-images.sh, which proves the new images first.
 set -euo pipefail
+files_only=0
+[[ ${1:-} != --files-only ]] || files_only=1
 
 [[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -24,16 +31,28 @@ for file in netgw.py verify-netgw.py egress-verdict.py; do
   [[ -f $target/$file ]] && cp -p -- "$target/$file" "$target/$file.bak-$(date -u +%Y%m%dT%H%M%SZ)" || true
   install -m 0755 -o root -g root "$src/$file" "$target/$file"
 done
+for file in image-smoke.sh dns-burst.pl; do
+  install -m 0755 -o root -g root "$src/$file" "$target/$file"
+done
+install -m 0755 -o root -g root "$script_dir/rebuild-netgw-images.sh" "$target/rebuild-netgw-images.sh"
 install -m 0755 -o root -g root "$src/honeypot-sandbox-netctl" /usr/local/sbin/honeypot-sandbox-netctl
 install -m 0755 -o root -g root "$script_dir/install-guest-ca.sh" "$target/install-guest-ca.sh"
 # verify-netgw.py reuses the CAPE agent helpers of the CAPE gate for its in-guest probe.
 install -m 0755 -o root -g root "$script_dir/cape/verify-cape-isolation.py" "$target/verify-cape-isolation.py"
+if [[ $files_only = 1 ]]; then
+  echo "Scripts installed (backups *.bak-<stamp>); nothing else touched."
+  exit 0
+fi
 # The INetSim image the fake modes use is built by install-worker.sh; the
-# gateway image carries Tor, the resolver and mitmproxy.
+# gateway image carries Tor, the resolver and mitmproxy. Built only when missing.
 if ! docker image inspect honeypot-sandbox-inetsim:local >/dev/null 2>&1; then
   docker build -t honeypot-sandbox-inetsim:local "$script_dir/windows/gateway/inetsim"
 fi
-docker build -t honeypot-sandbox-netgw:local "$src"
+if ! docker image inspect honeypot-sandbox-netgw:local >/dev/null 2>&1; then
+  docker build -t honeypot-sandbox-netgw:local "$src"
+else
+  echo "honeypot-sandbox-netgw:local exists and is kept (rebuild with sandbox/rebuild-netgw-images.sh)"
+fi
 uplink_args=()
 [[ -z ${SBX_UPLINK:-} ]] || uplink_args=(--uplink "$SBX_UPLINK")
 python3 -I "$target/netgw.py" install "${uplink_args[@]}"
