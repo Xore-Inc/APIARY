@@ -697,3 +697,28 @@ unnamed. The Ghidra-tuned 7B (72.8 at 0.4 s and 5.5 GiB) is the only one
 interesting as a cheap pre-filter, not as a replacement.
 
 <!-- phase3-verification -->
+
+## 12. Rev·Deck regression case: WannaCry (#4338)
+
+`ca076102fad87da50fd422d479fd2c8f0ed5ec8466b6d4282a36c99b236b7354` was
+labelled a game executable by Rev·Deck. It is now a fixed regression case in
+the Rev·Deck suite (`REGRESSION_CASES` in `analysis/llm-bench/llmbench/suites/revdeck.py`):
+always included, and passed only when the verdict says ransomware or worm and
+states the kill-switch domain, SMB/MS17-010 propagation, the encryption
+routine and the ransom note.
+
+| Run (2026-12-04) | Verdict | Regression |
+|---|---|---|
+| Production Rev·Deck, OrcaSAQ-2 @64k, triage step budget 16 + follow-ups | "small Windows DLL dropper whose export `PlayGame` extracts an embedded resource to `C:\WINDOWS\mssecsvc.exe`" (14 steps, 24 tool calls) | fail: no ransomware/worm, 0 of 4 evidence |
+| Suite loop, OrcaSAQ-2 @64k | "DLL launcher/dropper", case score 0.93, all 17 tool calls valid | fail: 0 of 4 |
+| Suite loop, qwen3:14b @40k | "high-risk function that executes processes", 0.70, budget hit | fail: 0 of 4 |
+
+**The model alone does not fix it.** OrcaSAQ-2 no longer calls it a game and
+describes the dropper correctly, but the evidence is not reachable: Ghidra and
+Rev·Deck analyse only the outer launcher DLL (7 functions, 21 strings, 13
+imports). The raw file holds further PE images at offsets 16,484, 61,572,
+78,052 and 221,448 and a password-protected archive from 247,510, and only
+those carry the kill-switch domain, `IPC$`, `tasksche`, `CryptGenKey`/
+`CryptEncrypt`, `r.wnry` and the archive password. Passing needs the profile
+strategy of #4338 (extract embedded resources and analyse the inner images
+before the verdict), not a different model.
