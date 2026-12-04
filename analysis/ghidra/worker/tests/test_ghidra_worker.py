@@ -1809,11 +1809,16 @@ def test_embedded_payloads_stored_linked_and_bounded():
             analysed.append((sha[:8], depth))
             return {"sha256": sha, "exit_status": "ok", "strings": ['"\\\\%s\\IPC$"'],
                     "imports": ["ADVAPI32.dll!CryptGenKey"], "yara": [],
-                    "ai_triage": {"risk_level": "high"},
-                    "embedded": w.analyse_embedded(client, sha, path, requested_at, depth, budget)}
+                    "ai_triage": {"risk_level": "high"}, "embedded": None}
+        order = []
         w._statictools_post = post
         w.analyse_one = fake_analyse_one
-        w.write_result = lambda sha, payload: written.__setitem__(sha, payload)
+        w.write_result = lambda sha, payload: (written.__setitem__(sha, dict(payload)), order.append(("write", sha[:8])))
+        def fake_patch(sha, key, value):
+            order.append(("patch", sha[:8]))
+            written[sha][key] = value
+            return True
+        w.patch_result_field = fake_patch
         root_sha = _hl.sha256(b"root").hexdigest()
         digest = w.analyse_embedded(None, root_sha, sample, "t0", 0, None)
         c0 = _hl.sha256(blobs[0]).hexdigest()
@@ -1830,6 +1835,10 @@ def test_embedded_payloads_stored_linked_and_bounded():
               "the parent's digest nests the grandchild with its imports of interest")
         check(set(written) == {c0, _hl.sha256(blobs[1]).hexdigest()}, "every analysed child has its own result")
         check(w.embedded_parents(c0)[0]["sha256"] == root_sha, "embedded_parents() reads the link back")
+        c1 = _hl.sha256(blobs[1]).hexdigest()
+        check(order.index(("write", c0[:8])) < order.index(("write", c1[:8])) < order.index(("patch", c0[:8])),
+              "a child's result is written before its own children are analysed; its digest is patched in after")
+        check(written[c0]["embedded"]["children"][0]["sha256"] == c1, "the patched digest names the grandchild")
 
 
 if __name__ == "__main__":

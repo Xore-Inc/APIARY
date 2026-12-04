@@ -2891,6 +2891,23 @@ def write_result(sha: str, payload: dict) -> None:
     _grant_backend_read(final)
 
 
+def patch_result_field(sha: str, key: str, value) -> bool:
+    """Set one top-level field of an already-written result, keeping every
+    other field as it is on disk now (a triage patch may have landed since the
+    result was written). Same atomic write as patch_result_triage()."""
+    final = RESULTS_DIR / f"{sha}_ghidra.json"
+    if not final.is_file():
+        return False
+    payload = json.loads(final.read_text())
+    payload[key] = value
+    tmp = RESULTS_DIR / f".{sha}_ghidra.json.tmp"
+    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True))
+    os.replace(tmp, final)
+    final.chmod(0o600)
+    _grant_backend_read(final)
+    return True
+
+
 def patch_result_triage(sha: str, ai_triage: dict) -> bool:
     """Fill in ai_triage on an already-written result -- gpu-queue-drain.py's
     counterpart to write_result: the deterministic analysis (Ghidra,
@@ -3225,6 +3242,15 @@ def drain_ghidra_one(client: GhidraClient, sha: str, sample: Path,
         write_result(sha, result)
         claimed.unlink()
         log(f"  [+] {sha} done")
+        if EMBEDDED_ENABLED:
+            # #4338 part C: after the result is on disk, before the queued
+            # Rev·Deck run that reads the embedded digest for its profile.
+            try:
+                digest = analyse_embedded(client, sha, sample, requested_at, 0, None)
+                if digest is not None:
+                    patch_result_field(sha, "embedded", digest)
+            except Exception as e:  # noqa: BLE001 -- the sample's own result is written
+                log(f"  [!] embedded payloads of {sha} failed: {e!r}")
         if deferred:
             defer_embedded_revdeck(sha, sample, requested_at)
         elif result.get("revdeck"):
@@ -3424,7 +3450,7 @@ def analyse_embedded(client: GhidraClient, sha: str, sample: Path, requested_at:
     Each PE/ELF child is analysed with analyse_one() itself (one level
     deeper) and gets its own result file; archives are listed, not unpacked.
     Returns the digest stored on the parent as result["embedded"]."""
-    if not STATICTOOLS_API_BASE:
+    if not STATICTOOLS_API_BASE or depth >= EMBEDDED_MAX_DEPTH:
         return None
     budget = budget if budget is not None else {"nodes": EMBEDDED_MAX_NODES, "seen": {sha}}
     try:
@@ -3450,7 +3476,13 @@ def analyse_embedded(client: GhidraClient, sha: str, sample: Path, requested_at:
             try:
                 child_result = analyse_one(client, child_sha, path, requested_at, depth + 1, budget)
                 child_result.pop("revdeck_deferred", None)
+                # Written before its own children are analysed, so a triage
+                # job queued for it finds the file; the digest is patched in.
                 write_result(child_sha, child_result)
+                grand = analyse_embedded(client, child_sha, path, requested_at, depth + 1, budget)
+                if grand is not None:
+                    patch_result_field(child_sha, "embedded", grand)
+                    child_result["embedded"] = grand
             except Exception as e:  # noqa: BLE001 -- one bad child must not lose its parent
                 log(f"  [!] embedded {child_sha[:12]} analysis failed: {e!r}")
                 write_result(child_sha, ghidra_failure_result(child_sha, requested_at, f"embedded: {e}"))
@@ -3503,10 +3535,10 @@ def analyse_one(client: GhidraClient, sha: str, sample: Path,
     # after this result is written (drain_ghidra_one), not a call made here
     # that holds the card while triage waits behind it.
     yara = yara_matches(sample)
-    # Children first: the parent's Rev·Deck run (queued below, or inline) reads
-    # their digest from the parent's result (#4338 part C).
-    embedded = analyse_embedded(client, sha, sample, requested_at, depth, budget) if EMBEDDED_ENABLED else None
-    # An embedded payload gets Ghidra, triage, YARA and its own result, but no
+    # Embedded payloads are analysed after this result is written (#4338 part
+    # C): drain_ghidra_one() / analyse_embedded() call analyse_embedded() and
+    # patch the digest in with patch_result_field(), so a triage job queued
+    # above always finds the result it patches. An embedded payload gets Ghidra, triage, YARA and its own result, but no
     # Rev·Deck run of its own: its parent's run cites it from the digest.
     revdeck_deferred = revdeck_via_queue() if depth == 0 else False
     revdeck_info = None if (revdeck_deferred or depth > 0) else revdeck_triage(sample)
@@ -3553,7 +3585,7 @@ def analyse_one(client: GhidraClient, sha: str, sample: Path,
         "capa": capa_info,
         "floss": floss_info,
         "yara": yara,
-        "embedded": embedded,
+        "embedded": None,
         "embedded_from": embedded_parents(sha),
         "revdeck": revdeck_info,
         "revdeck_chat_threads": revdeck_chat_threads,
