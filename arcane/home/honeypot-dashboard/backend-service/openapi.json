@@ -499,6 +499,75 @@
         ]
       }
     },
+    "/api/v1/attack/techniques": {
+      "get": {
+        "operationId": "get_api_v1_attack_techniques",
+        "parameters": [
+          {
+            "description": "Comma-separated ATT&CK ids (T1059, T1059.004), at most 64.",
+            "in": "query",
+            "name": "ids",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{techniques: [{id, name, url, tactics, ...}] } for the ids found; unknown ids are absent."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No ids parameter."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch failed."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "MITRE ATT&CK technique reference rows for the given ids (#4338: the live workspace's process details). Only ids the knowledge index holds come back, so a technique the page derived from observed behaviour is shown only when MITRE defines it.",
+        "tags": [
+          "other"
+        ]
+      }
+    },
     "/api/v1/attackers": {
       "get": {
         "operationId": "get_api_v1_attackers",

@@ -1050,6 +1050,7 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(entity_details::ioc_catalog))
         .routes(utoipa_axum::routes!(entity_details::ioc))
         .routes(utoipa_axum::routes!(exploits::exploits))
+        .routes(utoipa_axum::routes!(exploits::techniques))
         .routes(utoipa_axum::routes!(entity_details::entity_timeline))
         .routes(utoipa_axum::routes!(entity_details::entity_related))
         .routes(utoipa_axum::routes!(entity_details::payload_delivery))
