@@ -10,7 +10,7 @@ services:
   gateway:
     # Main build of 069e5f3a (gateway mode since #3785), Containers run
     # 42421930356, backend-service job; the same image as backend-api.
-    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:6e472f1582ca30a82e4c31a081beac76cddef9c7619a98466451de513be5fc86
+    image: ghcr.io/xore-inc/honeypot-backend-service@sha256:d6b504aa4188c9de966b1548730718e72e88693bc1d187ccb88fce5c7ab1a42b
     labels:
       apiary.swarm.migration: host-gateway
     environment:

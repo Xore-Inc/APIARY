@@ -11,7 +11,7 @@
 # replaces the per-service security_opt a stack cannot set.
 services:
   socat:
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:9b6c5613098692b170ec0fab52995dcb19ac7a34e7f925f9154a13bcb59241f9
+    image: ghcr.io/xore-inc/honeypot-socat@sha256:e065084a74db16434db19687c3e3ca5a16e299c42b4fa4ba627531347e057813
     command: ["TCP4-LISTEN:5000,fork,reuseaddr", "TCP4:10.8.0.2:19500"]
     networks:
       gw:

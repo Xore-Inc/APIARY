@@ -24,7 +24,7 @@
 # the TCP side only; the IKE side is a plain UDP relay, as in Compose).
 services:
   cisco-asa:
-    image: ghcr.io/xore-inc/honeypot-cisco-asa-honeypot@sha256:32f9418e307d658aa4dfb730aab37230836b04217c96c6aed13499702a5e3212
+    image: ghcr.io/xore-inc/honeypot-cisco-asa-honeypot@sha256:913ec336988acd99090fa2e2b7ab6bdfefb3fe0cb6c7b3b523eb654c15fa2925
     ports:
       - target: 8443
         published: 8443
