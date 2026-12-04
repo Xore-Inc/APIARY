@@ -22,7 +22,10 @@ services:
     # pinned 11.5.1 image reproduced exactly that on the 2026-09-04 rebuild.
     # Cluster members have to agree on major version; pin both, and move them
     # together.
-    image: technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245
+    # #3923: the same 15.6.2 release built from its tagged sources (./image/Dockerfile)
+    # on the patched .NET SDK and the current aspnet runtime, instead of the vendor
+    # image, whose runtime carries findings. The version is unchanged.
+    build: ./image
     container_name: technitium-dns
     restart: unless-stopped
     ports:

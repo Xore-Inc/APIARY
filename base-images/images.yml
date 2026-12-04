@@ -45,6 +45,10 @@ images:
     name: php
     tag: "8.6-cli-alpine"
     upstream: php:8.6-cli-alpine
+  - dir: postgres-18.7-bookworm
+    name: postgres
+    tag: "18.7-bookworm"
+    upstream: postgres:18.7-bookworm
   - dir: redis-8.12.0-alpine3.23
     name: redis
     tag: "8.12.0-alpine3.23"
