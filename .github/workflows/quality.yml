@@ -1464,6 +1464,10 @@ jobs:
             home: true
             run: python3 sandbox/test_guest_clean_strings.py -v
 
+          - name: Sandbox Linux guest interaction module (#4227)
+            home: true
+            run: python3 -m pytest sandbox/test_guest_interact.py -q
+
           - name: Sandbox network modes, egress verdict and readiness (#4102 phase 3)
             home: true
             run: python3 -m unittest discover -s sandbox/netgw -p 'test_*.py' -v
