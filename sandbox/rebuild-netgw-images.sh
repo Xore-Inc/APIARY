@@ -31,10 +31,14 @@
 #
 #   sudo sandbox/install-netgw.sh --files-only     # the gate and the tool it drives, first
 #   sudo sandbox/rebuild-netgw-images.sh [--evidence DIR] [--windows-guests "win11 win10"]
-#                                        [--routes "windows linux cape ghosts"] [--no-promote]
+#                                        [--routes "windows linux cape ghosts"] [--no-promote | --no-build]
 #
 # --no-promote runs steps 1-3, then restores the proofs and drops the candidates (a dry run
 # of the whole gate that changes nothing durable).
+# --no-build proves the images that are :local now (no candidate, no retag): steps 2, 3 and the
+# isolated gates for the routes given, writing their proofs. Use it to re-prove routes in
+# stages after a rebuild, or after any host change (the docs' "re-verify" list); a failure
+# leaves the images as they are and restores the proofs.
 set -euo pipefail
 
 [[ ${EUID} -eq 0 ]] || { echo "Run as root (a root login shell: sudo -i)" >&2; exit 1; }
@@ -46,6 +50,7 @@ evidence=/var/lib/apiary-winsbx-build/netgw-rebuild-$stamp
 windows_guests="win11 win10"
 routes="windows linux cape ghosts"
 promote=1
+build=1
 locked=0
 while (($#)); do
   case $1 in
@@ -53,6 +58,7 @@ while (($#)); do
     --windows-guests) windows_guests=${2:?}; shift ;;
     --routes) routes=${2:?}; shift ;;
     --no-promote) promote=0 ;;
+    --no-build) build=0; promote=0 ;;
     --locked) locked=1 ;;
     -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
     *) echo "rebuild-netgw-images: unknown argument $1" >&2; exit 2 ;;
@@ -62,7 +68,8 @@ done
 
 if [[ $locked = 0 ]]; then
   args=(--locked --evidence "$evidence" --windows-guests "$windows_guests" --routes "$routes")
-  [[ $promote = 1 ]] || args+=(--no-promote)
+  [[ $build = 0 ]] && args+=(--no-build)
+  [[ $promote = 1 || $build = 0 ]] || args+=(--no-promote)
   exec flock "$lock" "$0" "${args[@]}"
 fi
 
@@ -72,8 +79,13 @@ chmod 0700 "$evidence"
 proofs=/var/lib/honeypot-sandbox/netgw/proofs
 log() { echo "$(date -u +%H:%M:%SZ) $*" | tee -a "$evidence/rebuild.log"; }
 
-inetsim_cand=honeypot-sandbox-inetsim:cand-$stamp
-netgw_cand=honeypot-sandbox-netgw:cand-$stamp
+if [[ $build = 1 ]]; then
+  inetsim_cand=honeypot-sandbox-inetsim:cand-$stamp
+  netgw_cand=honeypot-sandbox-netgw:cand-$stamp
+else
+  inetsim_cand=honeypot-sandbox-inetsim:local
+  netgw_cand=honeypot-sandbox-netgw:local
+fi
 declare -a failed=()
 promoted=0
 
@@ -82,6 +94,7 @@ restore_proofs() {
   cp -a "$evidence/proofs-before" "$proofs"
 }
 drop_candidates() {
+  [[ $build = 1 ]] || return 0   # --no-build: the candidates ARE :local
   docker rmi "$inetsim_cand" "$netgw_cand" >/dev/null 2>&1 || true
 }
 rollback() {
@@ -104,9 +117,11 @@ cp -a "$proofs" "$evidence/proofs-before"
 python3 -I "$libexec/netgw.py" readiness >"$evidence/readiness-before.json" 2>&1 || true
 log "starting: candidates $inetsim_cand $netgw_cand, evidence $evidence"
 
-docker build -q -t "$inetsim_cand" "$here/windows/gateway/inetsim" >"$evidence/build-inetsim.txt" 2>&1 || { cat "$evidence/build-inetsim.txt"; drop_candidates; exit 1; }
-docker build -q -t "$netgw_cand" "$here/netgw" >"$evidence/build-netgw.txt" 2>&1 || { cat "$evidence/build-netgw.txt"; drop_candidates; exit 1; }
-log "built $(docker image inspect -f '{{.Id}}' "$inetsim_cand") and $(docker image inspect -f '{{.Id}}' "$netgw_cand")"
+if [[ $build = 1 ]]; then
+  docker build -q -t "$inetsim_cand" "$here/windows/gateway/inetsim" >"$evidence/build-inetsim.txt" 2>&1 || { cat "$evidence/build-inetsim.txt"; drop_candidates; exit 1; }
+  docker build -q -t "$netgw_cand" "$here/netgw" >"$evidence/build-netgw.txt" 2>&1 || { cat "$evidence/build-netgw.txt"; drop_candidates; exit 1; }
+fi
+log "images under test: $(docker image inspect -f '{{.Id}}' "$inetsim_cand") and $(docker image inspect -f '{{.Id}}' "$netgw_cand")"
 
 if ! "$here/netgw/image-smoke.sh" --inetsim "$inetsim_cand" --netgw "$netgw_cand" >"$evidence/image-smoke.txt" 2>&1; then
   cat "$evidence/image-smoke.txt"
@@ -171,7 +186,9 @@ if ((${#failed[@]})); then
 fi
 log "every mode gate passed on the candidates"
 
-if [[ $promote = 0 ]]; then
+if [[ $build = 0 ]]; then
+  log "--no-build: the proofs of the routes above stay (they bind the :local image IDs)"
+elif [[ $promote = 0 ]]; then
   cat "$evidence/matrix.tsv"
   restore_proofs
   drop_candidates
@@ -179,14 +196,16 @@ if [[ $promote = 0 ]]; then
   exit 0
 fi
 
-for img in inetsim netgw; do
-  docker image inspect "honeypot-sandbox-$img:local" >/dev/null 2>&1 && docker tag "honeypot-sandbox-$img:local" "honeypot-sandbox-$img:pre-$stamp"
-done
-docker tag "$inetsim_cand" honeypot-sandbox-inetsim:local
-docker tag "$netgw_cand" honeypot-sandbox-netgw:local
-promoted=1
-drop_candidates
-log "promoted: candidates are :local now (previous images tagged :pre-$stamp)"
+if [[ $build = 1 ]]; then
+  for img in inetsim netgw; do
+    docker image inspect "honeypot-sandbox-$img:local" >/dev/null 2>&1 && docker tag "honeypot-sandbox-$img:local" "honeypot-sandbox-$img:pre-$stamp"
+  done
+  docker tag "$inetsim_cand" honeypot-sandbox-inetsim:local
+  docker tag "$netgw_cand" honeypot-sandbox-netgw:local
+  promoted=1
+  drop_candidates
+  log "promoted: candidates are :local now (previous images tagged :pre-$stamp)"
+fi
 
 # The long-running INetSim of the isolated modes is created from :local; recreate it.
 for unit in honeypot-windows-gateway.service honeypot-cape-inetsim.service; do

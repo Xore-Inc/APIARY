@@ -231,6 +231,22 @@ legacy projects through the docker:cli bridge) and verified. A consumer image
 built by `containers.yml` gets a new GHCR digest on the merge; its Swarm/compose
 digest pins follow in the usual digest re-pin PR before the deploy.
 
+**The sandbox gateway images are a consumer with a gate of their own (#4363).**
+`sandbox/netgw/Dockerfile` and `sandbox/windows/gateway/inetsim/Dockerfile` pin
+the derived Debian base, so a re-pin PR touches both. Their images are rebuilt on
+the sandbox host, and every per-mode network proof binds their image IDs, so a
+rebuild that behaves differently turns the modes off (or, worse, breaks one
+silently). Two checks stand between the re-pin and the host: the Quality row
+"Sandbox gateway images behave under load (#4363)" builds both images and runs
+`sandbox/netgw/image-smoke.sh` (the gateway's flags, a DNS burst beyond the
+container's pids limit over UDP and TCP, no zombie processes, Tor, dnsmasq and
+mitmproxy start), and the host deploy goes through
+`sandbox/rebuild-netgw-images.sh`, which proves the candidates with
+`verify-netgw.py` on every route and mode (guest probe included) before they take
+the `:local` tag, and restores the old tags and proofs on any failure. A plain
+`docker build -t honeypot-sandbox-*:local` is not the deploy path;
+`install-netgw.sh` no longer does one. See `docs/sandbox/network-modes.md`.
+
 Images a package upgrade cannot fix (Go, Java or Node components bundled by
 the vendor) are not derived. They move to the vendor's next release, or are
 built from source where that is feasible and safe; the blockers per image are
