@@ -341,7 +341,6 @@ async fn netflow_reads_zeek_and_only_falls_back_to_suricata_when_zeek_is_empty()
 
 #[tokio::test]
 async fn the_heatmap_is_served_from_the_stored_hours() {
-    let _env = crate::dashboard::self_ips_env();
     let (state, stub) = state_with(fleet_docs(50, 1000, true), Vec::new(), live_answer()).await;
     let query = Query(serde_json::from_value(json!({"parts": "heatmap"})).unwrap());
     let dashboard = serde_json::to_value(
