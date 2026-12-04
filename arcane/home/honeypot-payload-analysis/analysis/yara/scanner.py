@@ -257,6 +257,17 @@ def scan_all(rules: RuleSet) -> dict:
             except OSError as error:
                 result["error"] = str(error)[:500]
             samples[key] = result
+        # A full rescan takes hours: publish what is done after every batch,
+        # with the not-yet-rescanned samples' previous results kept, so the
+        # importer and the dashboard never lose a sample meanwhile.
+        if start + 100 < len(todo):
+            pending = {k: {**previous.get(p.name, previous.get(k, {})), "source": src} for p, _, k, src in todo[start + 100:]
+                       if previous.get(p.name, previous.get(k))}
+            write_report(build_report(rules, {**pending, **samples}, errors))
+    return build_report(rules, samples, errors)
+
+
+def build_report(rules: RuleSet, samples: dict, errors: list) -> dict:
     report = {"version": 2, "scanner": "YARA", "updated_at": datetime.now(timezone.utc).isoformat(),
               "rules_mode": rules.mode, "rules_version": rules.version, "auto_rules": auto_rules(),
               "samples": samples, "errors": errors[:50]}
@@ -271,6 +282,13 @@ def scan_all(rules: RuleSet) -> dict:
     return report
 
 
+def write_report(report: dict) -> None:
+    RESULTS.parent.mkdir(parents=True, exist_ok=True)
+    temporary = RESULTS.with_suffix(".tmp")
+    temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(RESULTS)
+
+
 def main():
     while True:
         rules = RuleSet()
@@ -283,10 +301,7 @@ def main():
             rules.path = BAKED_RULES
             rules.version = "baked:" + corpus_sha256(BAKED_RULES)[:16]
         report = scan_all(rules)
-        RESULTS.parent.mkdir(parents=True, exist_ok=True)
-        temporary = RESULTS.with_suffix(".tmp")
-        temporary.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(RESULTS)
+        write_report(report)
         print(json.dumps({"updated_at": report["updated_at"], "rules": getattr(rules, "release", rules.version), "samples": len(report["samples"]),
                           "errors": len(report["errors"])}), flush=True)
         time.sleep(INTERVAL)
