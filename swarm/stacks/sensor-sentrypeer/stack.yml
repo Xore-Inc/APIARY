@@ -29,7 +29,7 @@
 # has no PROXY header, same as in Compose).
 services:
   sentrypeer:
-    image: ghcr.io/xore-inc/honeypot-sentrypeer@sha256:be44503102f6794bb6f5a0e51c989c17c6cfc515bd9b42d6cab0b991afae4897
+    image: ghcr.io/xore-inc/honeypot-sentrypeer@sha256:41aa82f1f85c7f03bf72ed01e7749e48ee408b365a723ed64dab4780fcb1537f
     ports:
       - target: 5060
         published: 5070
