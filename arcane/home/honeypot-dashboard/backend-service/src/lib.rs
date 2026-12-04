@@ -59,6 +59,8 @@ pub mod obs;
 pub mod event_page;
 pub mod es_importer;
 pub mod exploits;
+pub mod feeds;
+pub mod detections;
 pub mod events;
 pub mod facets;
 pub mod fleet;
@@ -243,6 +245,11 @@ struct Readiness {
     /// present so a consumer can read one shape; named rather than counted,
     /// because the point is to be able to act on which ones.
     write_blocked: Vec<String>,
+    /// #4339: per upstream feed (version, last sync, age, status, state).
+    /// Detail only: a stale feed degrades detection but never makes the
+    /// backend unready, so it never changes `ready`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    feeds: Vec<feeds::FeedReady>,
 }
 
 /// /readyz's own deadline, independent of the shared client's.
@@ -283,6 +290,7 @@ fn readiness_verdict(
                 reason: Some("elasticsearch is unreachable".to_string()),
                 cluster: "unreachable".to_string(),
                 write_blocked: Vec::new(),
+                feeds: Vec::new(),
             }
         }
     };
@@ -295,6 +303,7 @@ fn readiness_verdict(
                 reason: Some("elasticsearch refused the readiness probe".to_string()),
                 cluster,
                 write_blocked: Vec::new(),
+                feeds: Vec::new(),
             }
         }
     };
@@ -308,6 +317,7 @@ fn readiness_verdict(
             reason: Some("elasticsearch cluster health is red (unassigned primaries)".to_string()),
             cluster,
             write_blocked: blocked,
+            feeds: Vec::new(),
         };
     }
     if !blocked.is_empty() {
@@ -322,9 +332,10 @@ fn readiness_verdict(
             )),
             cluster,
             write_blocked: blocked,
+            feeds: Vec::new(),
         };
     }
-    Readiness { ready: true, reason: None, cluster, write_blocked: blocked }
+    Readiness { ready: true, reason: None, cluster, write_blocked: blocked, feeds: Vec::new() }
 }
 
 #[utoipa::path(
@@ -444,7 +455,14 @@ async fn readyz(State(state): State<AppState>) -> (StatusCode, Json<Readiness>) 
             (Err(expired()), Err(expired()))
         }
     };
-    let readiness = readiness_verdict(cluster, write_blocked);
+    let mut readiness = readiness_verdict(cluster, write_blocked);
+    // #4339: feed freshness as detail, under its own short deadline and only
+    // when the cluster answered; it never changes the verdict.
+    if readiness.cluster != "unreachable" {
+        if let Ok(feeds) = tokio::time::timeout(READINESS_TIMEOUT, feeds::load(&state)).await {
+            readiness.feeds = feeds::ready_rows(&feeds);
+        }
+    }
     let status = if readiness.ready {
         StatusCode::OK
     } else {
@@ -1051,6 +1069,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(entity_details::ioc))
         .routes(utoipa_axum::routes!(exploits::exploits))
         .routes(utoipa_axum::routes!(exploits::techniques))
+        .routes(utoipa_axum::routes!(feeds::feeds))
+        .routes(utoipa_axum::routes!(detections::detections))
         .routes(utoipa_axum::routes!(entity_details::entity_timeline))
         .routes(utoipa_axum::routes!(entity_details::entity_related))
         .routes(utoipa_axum::routes!(entity_details::payload_delivery))
