@@ -124,7 +124,7 @@ services:
 
   # ===== TRAEFIK =====
   traefik:
-    image: traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
+    image: ghcr.io/xore-inc/base-traefik:v3.8.0@sha256:1b48b3ddde007e690d1c36a115f4100e82f8d12062a87e6c475382694f71d11a
     container_name: traefik
     restart: unless-stopped
     ports:
@@ -598,7 +598,7 @@ services:
   # up either way, it just polls BLACKHOLE_LIST on a timer (blackhole.go).
   # See portbridge-blackhole-refresh.sh for the full reasoning.
   portbridge-blackhole-refresh:
-    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84
     container_name: hp-portbridge-blackhole-refresh
     restart: unless-stopped
     user: root
@@ -632,7 +632,7 @@ services:
   # Enable only after the dashboard runs with EXPORT_TOKEN and this host's
   # .env carries the same value.
   portbridge-manual-blackhole-refresh:
-    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84
     container_name: hp-portbridge-manual-blackhole-refresh
     restart: unless-stopped
     user: root
@@ -1035,7 +1035,7 @@ services:
   # mounted yaml is ignored entirely and pcap-log never activates.
   # =====================================================================
   suricata-update:
-    image: jasonish/suricata:8.0.8@sha256:d5a3a1785299ab40918d465e54fedf8e3afeeedba76bb64b0cc74dbc20bda2c3
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
     container_name: hp-suricata-update
     restart: "no"
     network_mode: host
@@ -1063,7 +1063,7 @@ services:
           --no-reload
 
   suricata:
-    image: jasonish/suricata:8.0.8@sha256:d5a3a1785299ab40918d465e54fedf8e3afeeedba76bb64b0cc74dbc20bda2c3
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
     container_name: hp-suricata
     restart: unless-stopped
     network_mode: host
@@ -1117,7 +1117,7 @@ services:
   # cold-start guarantee -- it only keeps an already-running Suricata's
   # rules current. See suricata-rules-refresh.sh for the reload mechanism.
   suricata-rules-refresh:
-    image: jasonish/suricata:8.0.8@sha256:d5a3a1785299ab40918d465e54fedf8e3afeeedba76bb64b0cc74dbc20bda2c3
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
     container_name: hp-suricata-rules-refresh
     restart: unless-stopped
     network_mode: host
@@ -1275,7 +1275,7 @@ services:
   # still 403 through it -- same check honeypot-utilities' own comment
   # documents having done for that instance.
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:3.4@sha256:027f9fa5ee70be5836eeaa10ce889d7a83f34a8db16a7f412818b92997e0beab
+    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:aac7f5a644a03f242325798f6a86c854fac2918c9997df35d22a85d79e7871e3
     container_name: docker-socket-proxy
     restart: unless-stopped
     environment:

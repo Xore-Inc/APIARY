@@ -1,7 +1,7 @@
 # Static Go binary in a scratch image, same pattern as multipot/http-honeypot.
 # modernc.org/sqlite is pure Go (no cgo), so CGO_ENABLED=0 still holds despite
 # the SQLite dependency -- see dedup.go's import comment.
-FROM golang:1.27-alpine@sha256:b8c9b82affbbb82a020bbcf998dad2ba9516944ac7e883524642a481a9505e9c AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
