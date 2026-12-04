@@ -343,6 +343,8 @@ install -m 0755 -o root -g root "$here/worker/gpu-queue-drain.py" "$target/worke
 install -m 0644 -o root -g root "$here/worker/revdeck_followup.py" "$target/worker/revdeck_followup.py"
 # #4245 phase 3: local-LLM YARA rule generation; gpu-queue-drain.py imports it as a sibling.
 install -m 0644 -o root -g root "$here/worker/llm_rules.py" "$target/worker/llm_rules.py"
+# #4338 part C: Rev·Deck profiles; ghidra-worker.py imports it as a sibling.
+install -m 0644 -o root -g root "$here/worker/revdeck_profiles.py" "$target/worker/revdeck_profiles.py"
 # ghidra-worker.py's generate_report() imports this as a local sibling
 # (report_dir = .../worker/../report), never a pip dependency -- found
 # missing entirely on a live host (#498): every analysis completed with
@@ -395,6 +397,12 @@ install -d -m 0700 -o root -g root \
 # requests spool already carries the same grant.
 setfacl -m u:65534:rx,mask::rx,d:u:65534:rx,d:mask::rx /var/lib/honeypot-ghidra/results
 setfacl -m u:65534:r,mask::r /var/lib/honeypot-ghidra/results/status.json 2>/dev/null || true
+
+# #4338 part C: payloads extracted from samples (nested images, archives),
+# stored by SHA-256 with a <sha>.json parent link; never executed on the host.
+# Same posture and read grant as the results spool.
+install -d -m 0700 -o root -g root /var/lib/honeypot-ghidra/embedded
+setfacl -m u:65534:rx,mask::rx,d:u:65534:rx,d:mask::rx /var/lib/honeypot-ghidra/embedded
 
 # Standalone Rev·Deck spool (#78), same posture as above. Created
 # unconditionally, same as the Ghidra one -- REVDECK_API_BASE (empty by

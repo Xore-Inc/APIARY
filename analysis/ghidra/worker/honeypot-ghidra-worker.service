@@ -53,7 +53,7 @@ ProtectHome=true
 # no fixed path by contract, but on a default Docker root this is it; it must
 # agree with GHIDRA_SAMPLE_STORE_DIR when that is set. The leading "-" skips it
 # when the volume does not exist rather than failing the unit.
-ReadWritePaths=/var/lib/honeypot-ghidra/requests/pending /var/lib/honeypot-ghidra/results /run/lock /var/lib/honeypot-revdeck/requests/pending /var/lib/honeypot-revdeck/results -/var/lib/docker/volumes/dashboard-state/_data/script-payloads
+ReadWritePaths=/var/lib/honeypot-ghidra/requests/pending /var/lib/honeypot-ghidra/results /var/lib/honeypot-ghidra/embedded /run/lock /var/lib/honeypot-revdeck/requests/pending /var/lib/honeypot-revdeck/results -/var/lib/docker/volumes/dashboard-state/_data/script-payloads
 
 [Install]
 WantedBy=multi-user.target
