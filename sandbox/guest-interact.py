@@ -486,7 +486,7 @@ class Desktop:
             argv = ["xdg-open", path]
             how = "opened"
         elif head == b"\x7fELF" or head[:2] == b"#!":
-            os.chmod(path, 0o755)
+            os.chmod(path, 0o700)  # the owner (the persona) may run it, as after "chmod u+x"
             argv = [path]
             how = "ran"
         else:
