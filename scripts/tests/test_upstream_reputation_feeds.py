@@ -17,7 +17,7 @@ urf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(urf)
 K = urf.K
 
-OWN = {"203.0.113.9", "87.106.162.235"}
+OWN = {"203.0.113.9", "9.9.9.9"}
 SHA = "ca076102fad87da50fd422d479fd2c8f0ed5ec8466b6d4282a36c99b236b7354"
 
 
@@ -25,7 +25,7 @@ def test_only_public_addresses_are_lookupable():
     assert urf.lookupable_ip("8.8.8.8", OWN)
     assert urf.lookupable_ip("2606:4700:4700::1111", OWN)
     for bad in ("10.1.2.3", "192.168.0.7", "172.16.5.5", "127.0.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fc00::5",
-                "87.106.162.235", "203.0.113.5", "not-an-ip", "", "8.8.8.8/32"):
+                "9.9.9.9", "203.0.113.5", "not-an-ip", "", "8.8.8.8/32"):
         assert not urf.lookupable_ip(bad, OWN), bad
 
 
@@ -103,8 +103,8 @@ def test_feed_rows_covering_private_space_or_the_fleet_are_dropped():
     assert urf.private_overlap({"type": "cidr", "value": "0.0.0.0/8"}, set())
     assert urf.private_overlap({"type": "ip", "value": "192.168.1.1"}, set())
     assert urf.private_overlap({"type": "cidr", "value": "203.0.113.0/24"}, set())
-    assert urf.private_overlap({"type": "cidr", "value": "87.106.160.0/20"}, OWN)
-    assert urf.private_overlap({"type": "ip", "value": "87.106.162.235"}, OWN)
+    assert urf.private_overlap({"type": "cidr", "value": "9.9.8.0/22"}, OWN)
+    assert urf.private_overlap({"type": "ip", "value": "9.9.9.9"}, OWN)
     assert not urf.private_overlap({"type": "cidr", "value": "1.10.16.0/20"}, OWN)
     assert not urf.private_overlap({"type": "sha256", "value": SHA}, OWN)
 
