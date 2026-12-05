@@ -8,8 +8,9 @@ Reads benign runs' end-of-run Sysmon exports (RUN_DIR/sysmon-events.jsonl, from
 during those runs and was neither the sample's tree nor the sandbox's tooling
 (guest_telemetry.Scope decides both, as it does for every run): the image and
 the command line, normalized (guest_telemetry.norm_baseline: case, the user's
-profile name, GUIDs, hex ids and numbers taken out). An image seen with more
-distinct command lines than --any-after gets "*" (any command line).
+profile name, GUIDs, hex ids and numbers taken out). A Windows image (under
+C:\\Windows) seen with more distinct command lines than --any-after gets "*"
+(any command line); other images keep their exact command lines.
 
 The runs must be benign (the dashboard's own sign-in page, a benign test
 installer, a no-op): whatever they started outside the sample's tree is what
@@ -82,6 +83,7 @@ def main(argv=None) -> int:
     parser.add_argument('--image', required=True, choices=sorted(winsbx.IMAGES))
     parser.add_argument('--out', required=True)
     parser.add_argument('--any-after', type=int, default=6, help='distinct command lines after which an image matches any')
+    parser.add_argument('--max-cmds', type=int, default=60, help='exact command lines kept per third-party image')
     parser.add_argument('runs', nargs='+')
     args = parser.parse_args(argv)
     seen, used = collect([Path(r) for r in args.runs], args.image)
@@ -91,10 +93,14 @@ def main(argv=None) -> int:
     processes = []
     for img in sorted(seen):
         cmds = seen[img]
-        if len(cmds) > args.any_after:
+        # "*" only for Windows' own images (svchost, taskhostw, ...): a third-party
+        # image (a browser, an updater) keeps its exact command lines, so the
+        # baseline never swallows a sample that starts one some other way.
+        if len(cmds) > args.any_after and img.startswith('c:\\windows\\'):
             processes.append({'image': img, 'cmd': '*', 'seen': sum(cmds.values())})
         else:
-            processes.extend({'image': img, 'cmd': cmd, 'seen': n} for cmd, n in sorted(cmds.items()))
+            top = sorted(cmds.items(), key=lambda kv: (-kv[1], kv[0]))[:args.max_cmds]
+            processes.extend({'image': img, 'cmd': cmd, 'seen': n} for cmd, n in sorted(top))
     out = {'image': args.image, 'version': 1, 'generated_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
            'generated_from': used, 'note': 'Benign background processes of this guest image (#4400); make_baseline.py.',
            'processes': processes}
