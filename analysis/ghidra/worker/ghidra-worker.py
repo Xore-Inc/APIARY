@@ -1943,6 +1943,22 @@ def analyst_question_message(text: str) -> str:
             f"Question: {text}\n\n{rdf.NEXT_STEPS_PROTOCOL}")
 
 
+def _room_for_question(budget: dict, used: dict, done: list) -> dict:
+    """An analyst's question asks for one more turn. On a run whose budget is
+    spent (a finished run), the budget grows by that turn, plus the verdict
+    turn when no verdict was written yet, within REVDECK_BUDGET_CAPS; a run
+    with room left keeps its budget."""
+    b = dict(budget)
+    caps = REVDECK_BUDGET_CAPS
+    extra = 1 if any(d.get("kind") == "synthesis" for d in done) else 2
+    b["turns"] = min(caps["turns"][1], max(int(b["turns"]), used["turns"] + extra))
+    if b["seconds"] - used["seconds"] < 300:
+        b["seconds"] = min(caps["seconds"][1], used["seconds"] + 300)
+    if b["tokens_estimated"] - used["tokens_estimated"] < 8000:
+        b["tokens_estimated"] = min(caps["tokens_estimated"][1], used["tokens_estimated"] + 8000)
+    return b
+
+
 def _next_followup_index(fu: dict) -> int | None:
     """The pending item that runs next: the first one, or in manual mode the
     first the analyst approved (questions are approved by being asked)."""
@@ -2136,11 +2152,16 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
     done = fu.setdefault("done", [])
     transcript = info.setdefault("transcript", {"version": rdf.TRANSCRIPT_VERSION, "messages": []})
     store = rdf.ArtifactStore(_load_transcript_outputs(target, sha))
-    seconds_left = budget["seconds"] - used["seconds"]
-
     manual = fu.get("mode") == "manual"
     next_idx = _next_followup_index(fu)
-    limit_hit = (used["turns"] >= budget["turns"] - 1 or used["tokens_estimated"] >= budget["tokens_estimated"]
+    question_next = next_idx is not None and pending[next_idx].get("kind") == "question"
+    if question_next:
+        budget = fu["budget"] = _room_for_question(budget, used, done)
+    seconds_left = budget["seconds"] - used["seconds"]
+    # The last turn is kept for the verdict, except for a question asked after
+    # the verdict was written.
+    reserve = 0 if question_next and any(d.get("kind") == "synthesis" for d in done) else 1
+    limit_hit = (used["turns"] >= budget["turns"] - reserve or used["tokens_estimated"] >= budget["tokens_estimated"]
                  or seconds_left <= 0)
     can_step = next_idx is not None and not limit_hit
     can_synthesize = done and any(d.get("status") == "done" for d in done) \
