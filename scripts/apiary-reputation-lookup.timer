@@ -1,0 +1,10 @@
+[Unit]
+Description=Reputation lookup queue every 15 minutes (#4339 feeds-2)
+
+[Timer]
+OnBootSec=12min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -6069,7 +6069,7 @@
                 "schema": {}
               }
             },
-            "description": "{checked_at, available, stale: [source], sources: [{source, kind, upstream, version, upstream_release, upstream_published_at, synced_at, last_attempt_at, status, last_error, schedule, stale_after_hours, age_hours, state (fresh|failed|stale|disabled), licence, licence_url, rows, counts}]}"
+            "description": "{checked_at, available, stale: [source], sources: [{source, kind, upstream, version, upstream_release, upstream_published_at, synced_at, last_attempt_at, status, last_error, schedule, stale_after_hours, age_hours, state (fresh|failed|stale|disabled), licence, licence_url, rows, counts, quota}]}"
           },
           "401": {
             "content": {
@@ -10849,6 +10849,83 @@
         "summary": "One generated report, rendered to PDF.",
         "tags": [
           "reports"
+        ]
+      }
+    },
+    "/api/v1/reputation": {
+      "get": {
+        "operationId": "get_api_v1_reputation",
+        "parameters": [
+          {
+            "description": "Comma-separated IP addresses, at most 100.",
+            "in": "query",
+            "name": "ips",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated SHA-256 hashes, at most 100.",
+            "in": "query",
+            "name": "hashes",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Comma-separated domain names, at most 100.",
+            "in": "query",
+            "name": "domains",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{checked_at, rows: {<indicator>: {level (malicious|suspicious|benign|unknown), flagged, sources: [{source, kind (feed|lookup), verdict, score, summary, version, looked_up_at, reference, malware, tags, pulses: [{id, name, url}], ports, cves, details}]}}}. An indicator no source knows is absent."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A value is not an address, hash or domain, or a list is too long."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Reputation of IP addresses, payload SHA-256 hashes and domains: every upstream feed and lookup service that knows them (#4339).",
+        "tags": [
+          "other"
         ]
       }
     },

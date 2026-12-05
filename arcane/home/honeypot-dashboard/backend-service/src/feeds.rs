@@ -1,5 +1,6 @@
 //! Upstream feed freshness (#4339): one row per source the scheduled sync
 //! touches (CVE/ATT&CK/KEV/NVD/EPSS knowledge, abuse.ch IOC exports, the
+//! reputation feeds and lookup services of feeds-2 with their quota, the
 //! YARA and Sigma sources, the active YARA/Sigma sets, the Sigma run, the VPS
 //! Suricata rules), read from `apiary-knowledge-meta-v1`, where
 //! `scripts/upstream-knowledge-sync.py load` writes each source's manifest
@@ -24,7 +25,8 @@ pub const META_INDEX: &str = "apiary-knowledge-meta-v1";
 pub struct FeedRow {
     pub source: String,
     /// knowledge, yara-source, yara-active, sigma-source, sigma-active,
-    /// sigma-run, ids-rules or ioc.
+    /// sigma-run, ids-rules, ioc (indicator feeds) or lookup (reputation
+    /// services, with a quota).
     pub kind: String,
     pub upstream: String,
     pub version: String,
@@ -46,6 +48,10 @@ pub struct FeedRow {
     pub licence_url: String,
     pub rows: Option<u64>,
     pub counts: Value,
+    /// Lookup services: the budget we allow ourselves and what is used of it
+    /// (window, limit, used, remaining, backoff_until, provider_limit).
+    /// Empty for feeds that are downloads.
+    pub quota: Value,
 }
 
 #[derive(Serialize, Debug, Default)]
@@ -67,7 +73,9 @@ fn kind_of(source: &str, given: &str) -> String {
         return given.to_string();
     }
     match source {
-        "urlhaus" | "threatfox" | "malwarebazaar" => "ioc",
+        "urlhaus" | "threatfox" | "malwarebazaar" | "feodo-tracker" | "sslbl" | "spamhaus-drop" | "firehol-level1" | "et-compromised" | "blocklist-de" | "cins-army"
+        | "tor-exit" | "dshield" | "openphish" | "misp-circl" | "misp-botvrij" => "ioc",
+        "abuseipdb" | "otx" | "crowdsec" | "greynoise" | "virustotal" | "hybrid-analysis" | "malshare" | "pulsedive" | "urlscan" | "internetdb" => "lookup",
         _ => "knowledge",
     }
     .to_string()
@@ -76,7 +84,9 @@ fn kind_of(source: &str, given: &str) -> String {
 /// Default windows for rows written before the status fields existed.
 fn default_window(source: &str) -> f64 {
     match source {
-        "cisa-kev" | "epss" | "mitre-attack" | "urlhaus" | "threatfox" | "malwarebazaar" | "yara-forge" | "yara-active" => 36.0,
+        "cisa-kev" | "epss" | "mitre-attack" | "urlhaus" | "threatfox" | "malwarebazaar" | "yara-forge" | "yara-active" | "feodo-tracker" | "sslbl" | "spamhaus-drop"
+        | "firehol-level1" | "et-compromised" | "blocklist-de" | "cins-army" | "tor-exit" | "dshield" | "openphish" | "misp-circl" | "misp-botvrij" => 36.0,
+        "abuseipdb" | "otx" | "crowdsec" | "greynoise" | "virustotal" | "hybrid-analysis" | "malshare" | "pulsedive" | "urlscan" | "internetdb" => 6.0,
         "sigma-run" => 2.0,
         "suricata-et-open" => 18.0,
         _ => 204.0,
@@ -115,6 +125,7 @@ pub fn feed_row(src: &Value, now: chrono::DateTime<chrono::Utc>) -> FeedRow {
         licence_url: text(&src["licence"]["url"]),
         rows: src["loaded_rows"].as_u64(),
         counts: if src["counts"].is_object() { src["counts"].clone() } else { json!({}) },
+        quota: if src["quota"].is_object() { src["quota"].clone() } else { json!({}) },
         stale_after_hours: window,
         state: state.to_string(),
         status,
@@ -155,7 +166,7 @@ pub async fn load(state: &AppState) -> Feeds {
 
 #[utoipa::path(get, path = "/api/v1/feeds", summary = "Freshness of every upstream rule and knowledge feed (#4339): version, age, last sync, status per source.",
     responses(
-        (status = 200, description = "{checked_at, available, stale: [source], sources: [{source, kind, upstream, version, upstream_release, upstream_published_at, synced_at, last_attempt_at, status, last_error, schedule, stale_after_hours, age_hours, state (fresh|failed|stale|disabled), licence, licence_url, rows, counts}]}", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "{checked_at, available, stale: [source], sources: [{source, kind, upstream, version, upstream_release, upstream_published_at, synced_at, last_attempt_at, status, last_error, schedule, stale_after_hours, age_hours, state (fresh|failed|stale|disabled), licence, licence_url, rows, counts, quota}]}", body = inline(serde_json::Value), content_type = "application/json"),
     ), security(("serviceToken" = [])))]
 pub async fn feeds(State(state): State<AppState>) -> Result<Json<Feeds>, (StatusCode, String)> {
     Ok(Json(load(&state).await))
@@ -202,6 +213,21 @@ mod tests {
         assert_eq!(row(json!({"source": "urlhaus", "status": "disabled"})).state, "disabled");
         let legacy = row(json!({"source": "nvd", "retrieved_at": "2026-12-04T13:06:48Z", "version": "2026-12-04", "licence": {"name": "NVD terms of use"}}));
         assert_eq!((legacy.state.as_str(), legacy.stale_after_hours, legacy.kind.as_str(), legacy.licence.as_str()), ("fresh", 204.0, "knowledge", "NVD terms of use"));
+    }
+
+    #[test]
+    fn lookup_services_carry_their_quota_and_their_own_window() {
+        let now = at("2026-12-05T12:00:00Z");
+        let row = feed_row(
+            &json!({"source": "virustotal", "synced_at": "2026-12-05T11:50:00Z", "status": "ok", "version": "v3",
+                    "quota": {"window": "day", "limit": 480, "used": 12, "remaining": 468}}),
+            now,
+        );
+        assert_eq!((row.kind.as_str(), row.state.as_str(), row.stale_after_hours, row.quota["used"].as_u64()), ("lookup", "fresh", 6.0, Some(12)));
+        let stale = feed_row(&json!({"source": "abuseipdb", "synced_at": "2026-12-05T04:00:00Z", "status": "ok"}), now);
+        assert_eq!((stale.state.as_str(), stale.quota.is_object()), ("stale", true), "no pass for 8 h: the stale alarm covers lookup services");
+        assert_eq!(feed_row(&json!({"source": "malshare", "status": "failed", "synced_at": "2026-12-05T11:00:00Z", "last_error": "key rejected"}), now).state, "failed");
+        assert_eq!(feed_row(&json!({"source": "feodo-tracker", "synced_at": "2026-12-05T05:30:00Z"}), now).kind, "ioc");
     }
 
     #[test]

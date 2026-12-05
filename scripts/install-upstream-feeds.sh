@@ -26,7 +26,7 @@ backup_install() { # backup_install <mode> <src> <dst>
 }
 
 sudo -n install -d -m 0755 -o root -g root "$bin" /var/lib/apiary/knowledge /var/lib/apiary/rules
-for f in upstream-knowledge-sync.py upstream-rule-feeds.py sigma_feeds.py; do
+for f in upstream-knowledge-sync.py upstream-rule-feeds.py upstream-reputation-feeds.py sigma_feeds.py; do
   backup_install 0644 "$here/$f" "$bin/$f"
 done
 backup_install 0755 "$here/apiary-feeds-run.sh" "$bin/apiary-feeds-run.sh"
@@ -42,13 +42,28 @@ printf '%s\n' "$image" > "/tmp/apiary-sigma-image.$$"
 backup_install 0644 "/tmp/apiary-sigma-image.$$" "$bin/sigma-image"
 rm -f "/tmp/apiary-sigma-image.$$"
 
-for u in apiary-feeds-daily apiary-feeds-weekly apiary-sigma-run; do
+# The fleet's own addresses and domains, from the stacks' .env files (the same
+# HONEYPOT_SELF_IPS / ES_HOME_NET / PUBLIC_IP / HONEYPOT_DOMAIN the deployment
+# already uses). The reputation feeds never look these up and never load a
+# blocklist row that covers them. Values are public-address and domain names of
+# our own fleet; the files are not secret but are not committed either.
+# /etc/apiary/feeds-own-ips.extra is the operator's own list (the VPS's public
+# addresses, which no stack on this host knows) and is never touched here.
+own_ips=$( { ip -o addr show scope global | awk '{print $4}'; sudo -n sh -c 'cat /var/dockge/stacks/*/.env 2>/dev/null'; } | sed -n -E 's/^(HONEYPOT_SELF_IPS|ES_HOME_NET|PUBLIC_IP)=(.*)$/\2/p;/^[0-9a-fA-F:.]+\/[0-9]+$/s#/.*##p' | tr ',' '\n' | sed 's/ //g; s#/.*##' | grep -E '^[0-9a-fA-F:.]+$' | sort -u || true)
+own_domains=$(sudo -n sh -c 'cat /var/dockge/stacks/*/.env 2>/dev/null' | sed -n -E 's/^(HONEYPOT_DOMAIN|KEYCLOAK_PUBLIC_DOMAIN|CANARY_PUBLIC_HOSTNAME)=(.*)$/\2/p' | grep -E '^[A-Za-z0-9.-]+\.[A-Za-z]+$' | tr 'A-Z' 'a-z' | sort -u || true)
+printf '%s\n' "$own_ips" > "/tmp/apiary-own-ips.$$"
+printf '%s\n' "$own_domains" > "/tmp/apiary-own-domains.$$"
+backup_install 0644 "/tmp/apiary-own-ips.$$" /etc/apiary/feeds-own-ips
+backup_install 0644 "/tmp/apiary-own-domains.$$" /etc/apiary/feeds-own-domains
+rm -f "/tmp/apiary-own-ips.$$" "/tmp/apiary-own-domains.$$"
+
+for u in apiary-feeds-daily apiary-feeds-weekly apiary-sigma-run apiary-reputation-lookup; do
   backup_install 0644 "$here/$u.service" "$units/$u.service"
   backup_install 0644 "$here/$u.timer" "$units/$u.timer"
 done
 sudo -n systemctl daemon-reload
-sudo -n systemctl enable apiary-feeds-daily.timer apiary-feeds-weekly.timer apiary-sigma-run.timer
+sudo -n systemctl enable apiary-feeds-daily.timer apiary-feeds-weekly.timer apiary-sigma-run.timer apiary-reputation-lookup.timer
 if [ "$start" = 1 ]; then
-  sudo -n systemctl start apiary-feeds-daily.timer apiary-feeds-weekly.timer apiary-sigma-run.timer
+  sudo -n systemctl start apiary-feeds-daily.timer apiary-feeds-weekly.timer apiary-sigma-run.timer apiary-reputation-lookup.timer
 fi
-echo "upstream feeds installed: $bin, $image, timers $(systemctl list-timers --all --no-legend 'apiary-feeds-*' 'apiary-sigma-*' | wc -l)"
+echo "upstream feeds installed: $bin, $image, timers $(systemctl list-timers --all --no-legend 'apiary-feeds-*' 'apiary-sigma-*' 'apiary-reputation-*' | wc -l)"

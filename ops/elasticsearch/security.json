@@ -701,7 +701,7 @@
       "roles": [
         "apiary_knowledge_sync"
       ],
-      "consumer": "scripts/upstream-knowledge-sync.py load/observed (#4076, #4339): writes the apiary-knowledge-* indices and re-executes the apiary-cve-v1 / apiary-attack-v1 enrich policies; reads vulnerability.id for the NVD list",
+      "consumer": "scripts/upstream-knowledge-sync.py load/observed (#4076, #4339) and scripts/upstream-reputation-feeds.py load/candidates (feeds-2): writes the apiary-knowledge-* indices (indicator catalog, reputation lookups) and re-executes the apiary-cve-v1 / apiary-attack-v1 / apiary-ioc-* / apiary-reputation-v1 enrich policies; reads vulnerability.id for the NVD list and the newest source IPs, payload hashes and DNS-decoy domains for the lookup queue",
       "host_curlrc": true
     },
     "apiary-sigma-runner": {

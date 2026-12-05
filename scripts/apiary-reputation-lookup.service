@@ -1,0 +1,16 @@
+[Unit]
+Description=Reputation lookup queue pass: AbuseIPDB, OTX, CrowdSec, GreyNoise, VirusTotal, Hybrid Analysis, MalShare, Pulsedive, URLScan, Shodan InternetDB (#4339 feeds-2)
+Wants=docker.service network-online.target
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+# Root: reads the 0600 key files under /etc/apiary and writes
+# /var/lib/apiary/knowledge/reputation (SQLite cache + queue, JSONL export).
+# The candidate and load steps are throwaway containers on apiary-es-clients
+# as apiary-knowledge-sync; only the lookup step has internet, and it sends
+# IP addresses, SHA-256 hashes and DNS-decoy domains only (docs/OPERATIONS.md).
+EnvironmentFile=-/etc/default/apiary-feeds
+ExecStart=/usr/local/libexec/apiary-feeds/apiary-feeds-run.sh reputation
+TimeoutStartSec=25min
+Nice=10
