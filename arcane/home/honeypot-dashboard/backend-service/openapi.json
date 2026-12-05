@@ -6660,6 +6660,71 @@
         ]
       }
     },
+    "/api/v1/intel/rdap": {
+      "get": {
+        "operationId": "get_api_v1_intel_rdap",
+        "parameters": [
+          {
+            "description": "A host or domain name; the registrable domain is looked up.",
+            "in": "query",
+            "name": "domain",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{available, domain, queried, from_cache, cached_at_age_seconds, rdap_server, created, updated, expires, age_days, registrar, registrar_iana_id, registrant, status, nameservers, dnssec, reason}"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Not a domain name."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Over the lookup budget; nothing was sent."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Registration facts of a domain from its registry's RDAP service (#4338): created, age, registrar, registrant, status. Cached 24 h, rate-limited; only the registrable domain name is sent upstream.",
+        "tags": [
+          "other"
+        ]
+      }
+    },
     "/api/v1/investigate/asn/{id}": {
       "get": {
         "operationId": "get_api_v1_investigate_asn__id_",
@@ -14156,7 +14221,7 @@
             }
           },
           {
-            "description": "pcap or sslkeys.",
+            "description": "pcap, sslkeys, feed, webpages, bodies, stream-<conn> or shot-NN.",
             "in": "path",
             "name": "kind",
             "required": true,
@@ -14189,6 +14254,21 @@
               }
             },
             "description": "The file."
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The requested range of the file."
           },
           "401": {
             "content": {
@@ -14245,7 +14325,7 @@
             "serviceToken": []
           }
         ],
-        "summary": "Download a sandbox child's PCAP or TLS key log (#4338), streamed.",
+        "summary": "Download a sandbox child's PCAP, TLS key log, recorded feed, connection stream, web-page analysis, HTTP bodies or screen frame (#4338), streamed (Range honoured).",
         "tags": [
           "reports"
         ]

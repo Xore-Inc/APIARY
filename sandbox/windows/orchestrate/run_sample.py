@@ -1621,6 +1621,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     capture = shots = None
     recording = live = None
     guest_capture = control = None
+    stop_stats = None
     tap = ''
     completed = False
     try:
@@ -1640,9 +1641,13 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
             guest_capture = winsbx.GuestCapture(out, tap)
             recording, live, control = start_live(options, job or f'windows-{sha[:12]}', staged_obs, out=out,
                                                   feeds=live_feeds(out, options, guest_capture, url_run))
+            # #4338 add. 2: the guest's CPU and memory over the run, for the replay.
+            stop_stats = winsbx.start_stats_log(VM_DOMAIN, out / 'stats.jsonl')
         log.info(f'{VM_DOMAIN} booted with job staged ({mode}); observing for up to {staged_obs + WATCHDOG_BUFFER_SECS}s')
         completed = wait_for_domain_shutoff(staged_obs, WATCHDOG_BUFFER_SECS)
     finally:
+        if stop_stats:
+            stop_stats()
         if control:
             control.terminate()
             try:
@@ -1694,6 +1699,25 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         shutil.copyfile(guest_capture.pcap, dest)
         dest.chmod(0o640)
     actions = read_actions(out / 'actions.jsonl') + winsbx.interaction_actions(out / 'interaction.log')
+    # #4338 addendum 2: the run as its workspace replays it (feed + streams
+    # beside the recording), and a URL run's web-page analysis.
+    replay = webpages = None
+    if guest_capture and job and not probe and options.get('live_video'):
+        feeds = live_feeds(out, options, guest_capture, url_run)
+        feeds.pop('stats_domain', None)
+        feeds['pcap'] = str(guest_capture.pcap)
+        feeds['stats_log'] = str(out / 'stats.jsonl')
+        started = (recording_facts or {}).get('started_at', '')
+        try:
+            published = datetime.strptime(started, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc).timestamp() if started else time.time()
+        except ValueError:
+            published = time.time()
+        replay = winsbx.record_replay({'version': 1, 'route': 'windows-sandbox', 'run_id': options.get('run_id', ''), 'job': job,
+                                       'interactive': controlled, 'published_at': published, 'ends_by': 0, 'feeds': feeds,
+                                       'control': {'control_mode': options['control_mode']}}, ARTIFACT_DIR, job,
+                                      extra=winsbx.sysmon_events(behaviour['process_tree'], behaviour['files_written']))
+    if url_run and job and not probe:
+        webpages = winsbx.web_page_analysis(out, ARTIFACT_DIR, job, target, browser, screenshots)
     netgw_summary = None
     verdict = out / 'netgw' / 'egress-verdict.json'
     if verdict.exists():
@@ -1732,6 +1756,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         'actions': actions, 'control_mode': options['control_mode'],
         'automation_profile': options.get('automation'),
         'pcap': {'file': f'{job}.guest.pcap'} if (guest_capture and job and (ARTIFACT_DIR / f'{job}.guest.pcap').exists()) else None,
+        'replay': replay, 'webpages': webpages,
     })
     if not probe:
         # The Browser-only check is the light run: no registry baseline diff.

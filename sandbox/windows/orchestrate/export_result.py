@@ -344,6 +344,8 @@ EXTRA_KEYS = ('guest_image', 'network', 'run_options', 'process_tree', 'files_wr
               # #4221/#4223: the route (browser-check or windows-sandbox), the
               # target, what the browser saw, the files it saved, the tools.
               'route', 'target', 'browser', 'downloads', 'tools',
+              # #4338 addendum 2: the recorded replay and the web-page analysis files.
+              'replay', 'webpages',
               # the workbench run the result belongs to (from the request marker)
               'run_id')
 

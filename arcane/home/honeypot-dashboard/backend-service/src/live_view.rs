@@ -325,6 +325,13 @@ pub async fn create_control_token(
 /// #4338: where a child's PCAP or TLS key log lives. The Linux runner keeps its
 /// bridge capture as `<job>.host.pcap` (full frames); the Windows runner its
 /// guest tap capture as `<job>.guest.pcap` (its host capture is headers only).
+///
+/// #4338 addendum 2, the recorded replay and the web-page analysis:
+/// `feed` (`<job>.feed.jsonl`, the run's live feed recorded when it ended),
+/// `stream-<conn>` (`<job>.stream-<conn>.json`, one connection's bytes),
+/// `webpages` (`<job>.webpages.json`), `bodies` (`<job>.bodies.bin`, the
+/// decoded HTTP bodies the web-page analysis points into by offset; served
+/// with Range) and `shot-NN` (`<job>.shot-NN.png`, one screen frame).
 pub fn artifact_candidates(child: &WorkbenchChild, kind: &str) -> Option<(Root, Vec<String>)> {
     let job = child.job.as_str();
     let job_ok = !job.is_empty() && job.len() <= 128 && job.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
@@ -340,14 +347,52 @@ pub fn artifact_candidates(child: &WorkbenchChild, kind: &str) -> Option<(Root, 
         ("pcap", WINDOWS_ROUTE) => vec![format!("{job}.guest.pcap"), format!("{job}.host.pcap")],
         ("pcap", _) => vec![format!("{job}.host.pcap"), format!("{job}.guest.pcap")],
         ("sslkeys", _) => vec![format!("{job}.sslkeys.log")],
+        ("feed", _) => vec![format!("{job}.feed.jsonl")],
+        ("webpages", _) => vec![format!("{job}.webpages.json")],
+        ("bodies", _) => vec![format!("{job}.bodies.bin")],
+        (k, _) if stream_conn(k).is_some() => vec![format!("{job}.{k}.json")],
+        (k, _) if shot_index(k).is_some() => vec![format!("{job}.{k}.png")],
         _ => return None,
     };
     Some((root, names))
 }
 
+/// `stream-tcp-0123456789abcd` -> the connection id (live_feed.py conn_id).
+fn stream_conn(kind: &str) -> Option<&str> {
+    let conn = kind.strip_prefix("stream-")?;
+    let (proto, hex) = conn.split_once('-')?;
+    ((proto == "tcp" || proto == "udp") && hex.len() == 14 && hex.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))).then_some(conn)
+}
+
+/// `shot-07` -> 7 (two digits, as the runner names its frames).
+fn shot_index(kind: &str) -> Option<u8> {
+    let n = kind.strip_prefix("shot-")?;
+    (n.len() == 2 && n.chars().all(|c| c.is_ascii_digit())).then(|| n.parse().ok()).flatten()
+}
+
+/// The content type and disposition a served artifact gets, by its file name.
+fn artifact_media(name: &str) -> (&'static str, bool) {
+    if name.ends_with(".pcap") {
+        ("application/vnd.tcpdump.pcap", true)
+    } else if name.ends_with(".sslkeys.log") {
+        ("text/plain; charset=utf-8", true)
+    } else if name.ends_with(".feed.jsonl") {
+        ("application/x-ndjson", false)
+    } else if name.ends_with(".bodies.bin") {
+        ("application/octet-stream", true)
+    } else if name.ends_with(".png") {
+        ("image/png", false)
+    } else {
+        ("application/json", false)
+    }
+}
+
+const ARTIFACT_SUFFIXES: [&str; 6] = [".pcap", ".sslkeys.log", ".feed.jsonl", ".webpages.json", ".bodies.bin", ".png"];
+
 fn artifact_path(dirs: &host_fs::Dirs, root: Root, name: &str) -> Option<std::path::PathBuf> {
+    let stream = name.contains(".stream-") && name.ends_with(".json");
     let plain = name.len() <= 160
-        && (name.ends_with(".pcap") || name.ends_with(".sslkeys.log"))
+        && (stream || ARTIFACT_SUFFIXES.iter().any(|s| name.ends_with(s)))
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
         && !name.starts_with('.');
     if !plain {
@@ -359,15 +404,16 @@ fn artifact_path(dirs: &host_fs::Dirs, root: Root, name: &str) -> Option<std::pa
 #[utoipa::path(
     get,
     path = "/api/v1/workbench/runs/{id}/artifacts/{analyzer_id}/{kind}",
-    summary = "Download a sandbox child's PCAP or TLS key log (#4338), streamed.",
+    summary = "Download a sandbox child's PCAP, TLS key log, recorded feed, connection stream, web-page analysis, HTTP bodies or screen frame (#4338), streamed (Range honoured).",
     params(
         ("id" = inline(String), Path, description = "Workbench run id."),
         ("analyzer_id" = inline(String), Path, description = "The sandbox child: windows-sandbox or linux-sandbox."),
-        ("kind" = inline(String), Path, description = "pcap or sslkeys."),
+        ("kind" = inline(String), Path, description = "pcap, sslkeys, feed, webpages, bodies, stream-<conn> or shot-NN."),
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
     ),
     responses(
         (status = 200, description = "The file.", body = Vec<u8>, content_type = "application/octet-stream"),
+        (status = 206, description = "The requested range of the file.", body = Vec<u8>, content_type = "application/octet-stream"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 403, description = "A viewer: no raw capture downloads.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such run, child or file (yet).", body = inline(serde_json::Value), content_type = "application/json"),
@@ -399,16 +445,23 @@ pub async fn artifact(
         .iter()
         .find_map(|name| artifact_path(&dirs, root, name).map(|p| (p, name.clone())))
         .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("this run kept no {kind} (yet: it is written when the run ends)")))?;
+    // The caller's Range (the web-page analysis reads one body out of the bodies file).
+    let mut inner = axum::http::Request::new(Body::empty());
+    if let Some(range) = headers.get(header::RANGE) {
+        inner.headers_mut().insert(header::RANGE, range.clone());
+    }
     let served = tower_http::services::ServeFile::new(&path)
-        .try_call(axum::http::Request::new(Body::empty()))
+        .try_call(inner)
         .await
         .map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
     let mut response = served.map(Body::new);
+    let (media, attachment) = artifact_media(&name);
     let h = response.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(if kind == "pcap" { "application/vnd.tcpdump.pcap" } else { "text/plain; charset=utf-8" }));
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(media));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
+    let disposition = if attachment { "attachment" } else { "inline" };
+    if let Ok(value) = HeaderValue::from_str(&format!("{disposition}; filename=\"{name}\"")) {
         h.insert(header::CONTENT_DISPOSITION, value);
     }
     Ok(response.into_response())
@@ -701,6 +754,20 @@ mod tests {
         let mut bad = run.children[0].clone();
         bad.job = "../x".into();
         assert!(artifact_candidates(&bad, "pcap").is_none());
+        // #4338 addendum 2: the replay and web-page files, by strict names only.
+        let child = &run.children[0];
+        let job = child.job.clone();
+        assert_eq!(artifact_candidates(child, "feed").unwrap().1, vec![format!("{job}.feed.jsonl")]);
+        assert_eq!(artifact_candidates(child, "webpages").unwrap().1, vec![format!("{job}.webpages.json")]);
+        assert_eq!(artifact_candidates(child, "bodies").unwrap().1, vec![format!("{job}.bodies.bin")]);
+        assert_eq!(artifact_candidates(child, "stream-tcp-0123456789abcd").unwrap().1, vec![format!("{job}.stream-tcp-0123456789abcd.json")]);
+        assert_eq!(artifact_candidates(child, "shot-07").unwrap().1, vec![format!("{job}.shot-07.png")]);
+        for bad_kind in ["stream-tcp-0123", "stream-icmp-0123456789abcd", "stream-tcp-0123456789ABCD", "stream-tcp-../../etc/pa", "shot-7", "shot-1x", "shot-007"] {
+            assert!(artifact_candidates(child, bad_kind).is_none(), "{bad_kind}");
+        }
+        assert_eq!(artifact_media("j.feed.jsonl"), ("application/x-ndjson", false));
+        assert_eq!(artifact_media("j.shot-01.png"), ("image/png", false));
+        assert!(artifact_media("j.pcap").1);
         let dirs = host_fs::Dirs::empty();
         assert!(artifact_path(&dirs, Root::WindowsSandboxResults, "../a.pcap").is_none());
         assert!(artifact_path(&dirs, Root::WindowsSandboxResults, "a.json").is_none());

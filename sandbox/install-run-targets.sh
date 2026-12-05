@@ -15,7 +15,9 @@
 #   * the Windows runner (orchestrate/*.py, process-windows-web-requests.sh);
 #   * image-inventory.py, and the CAPE worker (upload root);
 #   * #4338: the guest runner and monitor, the Linux export, and the Windows
-#     version 3 guest orchestrator (live workspace, automation profiles).
+#     version 3 guest orchestrator (live workspace, automation profiles);
+#   * #4338 addendum 2: the web-page analysis (webpage.py, webpage_mitm.py,
+#     webtech.py); its fingerprints come from install-webtech.sh.
 # Does not touch firewalld, networks, the base image seal or any guest image.
 # `--check` compares the installed copies with this checkout.
 set -euo pipefail
@@ -34,6 +36,10 @@ pairs=(
   "$here/windows/orchestrate/winsbx.py:$libexec/windows/orchestrate/winsbx.py"
   "$here/windows/orchestrate/run_sample.py:$libexec/windows/orchestrate/run_sample.py"
   "$here/windows/orchestrate/export_result.py:$libexec/windows/orchestrate/export_result.py"
+  # #4338 addendum 2: the web-page analysis of URL runs (webpage_mitm.py runs inside the gateway image).
+  "$here/windows/orchestrate/webpage.py:$libexec/windows/orchestrate/webpage.py"
+  "$here/windows/orchestrate/webpage_mitm.py:$libexec/windows/orchestrate/webpage_mitm.py"
+  "$here/windows/orchestrate/webtech.py:$libexec/windows/orchestrate/webtech.py"
   "$here/windows/golden-image-status.sh:$libexec/windows/golden-image-status.sh"
   "$here/cape/worker/cape-worker.py:/opt/honeypot-cape/worker/cape-worker.py"
   # #4338: the guest side of the live workspace and the Linux export of its action log.

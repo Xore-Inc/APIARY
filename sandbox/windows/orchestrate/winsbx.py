@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -281,6 +282,135 @@ def parse_marker_meta(text: str) -> dict:
     return {'run_id': run_id if RUN_ID_RE.match(run_id) else '',
             'recording_expires_at': expires if re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)', expires) else ''}
 
+
+# --- recorded replay and web-page analysis (#4338 addendum 2) -----------------------------------
+
+NETGW_IMAGE = os.environ.get('SBX_NETGW_IMAGE') or 'honeypot-sandbox-netgw:local'
+WEBTECH_DIR = Path(os.environ.get('SANDBOX_WEBTECH_DIR', '/var/lib/honeypot-windows-sandbox/webtech/current'))
+WEBPAGE_TIMEOUT = 300
+
+
+def start_stats_log(domain: str, path: Path):
+    """CPU and memory of the guest every 2 s into `path` while the run goes
+    (the replay's time series). Returns a stop() callable; never raises."""
+    modules = live_modules()
+    if not modules:
+        return lambda: None
+    try:
+        import live_feed
+    except ImportError:
+        return lambda: None
+    stop = threading.Event()
+    thread = threading.Thread(target=live_feed.stats_logger, args=(domain, path, stop), daemon=True, name='stats-log')
+    thread.start()
+
+    def finish():
+        stop.set()
+        thread.join(timeout=10)
+    return finish
+
+
+def sysmon_events(process_tree: list, files_written: list) -> list:
+    """The Windows guest's processes and file writes (from Sysmon, read after
+    the run) as feed events at the time they happened, for the replay."""
+    def epoch(text) -> float:
+        # Sysmon writes 7 fractional digits; fromisoformat on Python 3.10 takes at most 6.
+        stamp = re.sub(r'(\.\d{6})\d+', r'\1', str(text)[:40]).replace('Z', '+00:00')
+        try:
+            return datetime.fromisoformat(stamp).timestamp()
+        except ValueError:
+            return 0.0
+    events = []
+    for p in (process_tree or [])[:3000]:
+        if not isinstance(p, dict) or not isinstance(p.get('pid'), int):
+            continue
+        image = str(p.get('image', ''))
+        events.append({'k': 'proc', 'source': 'sysmon', 't': epoch(p.get('started_at')), 'pid': p['pid'],
+                       'ppid': p.get('ppid') if isinstance(p.get('ppid'), int) else 0, 'name': image.replace('/', '\\').rsplit('\\', 1)[-1][:256],
+                       'cmd': str(p.get('command_line', ''))[:4096], 'exe': image[:4096], 'user': str(p.get('user', ''))[:64],
+                       'integrity': str(p.get('integrity', ''))[:32]})
+    for f in (files_written or [])[:5000]:
+        if not isinstance(f, dict) or not f.get('path'):
+            continue
+        events.append({'k': 'file', 'source': 'sysmon', 't': epoch(f.get('at')), 'op': str(f.get('op', 'write'))[:32],
+                       'path': str(f['path'])[:4096], 'process': str(f.get('process', ''))[:4096]})
+    return [e for e in events if e['t'] > 0]
+
+
+def record_replay(state: dict, artifact_dir: Path, job: str, extra: list | None = None) -> dict:
+    """The run's feed and streams beside its recording (<job>.feed.jsonl,
+    <job>.stream-<conn>.json), so the workspace replays it. Never raises."""
+    modules = live_modules()
+    if not modules or not RUN_ID_RE.match(state.get('run_id') or '') or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', job or ''):
+        return {'recorded': False, 'reason': 'no live view installed or no run id'}
+    try:
+        import live_feed
+        facts = live_feed.record_feed(state, artifact_dir / f'{job}.feed.jsonl', extra=extra)
+        pcap = (state.get('feeds') or {}).get('pcap')
+        if pcap and Path(pcap).is_file():
+            facts['streams'] = live_feed.dump_streams(Path(pcap), artifact_dir, job, (state.get('feeds') or {}).get('guest_net', ''))
+        facts['recorded'] = True
+        return facts
+    except Exception as exc:  # noqa: BLE001: the run's evidence stands without its replay
+        log(f'recording the replay failed: {exc}')
+        return {'recorded': False, 'reason': str(exc)[:300]}
+
+
+def web_page_analysis(out: Path, artifact_dir: Path, job: str, target: dict, browser: dict | None, frames: dict) -> dict:
+    """<job>.webpages.json (and <job>.bodies.bin): the URL run's pages, read
+    from the gateway's flow dump inside the gateway image (no network), the
+    browser's DOM snapshots, the recorded feed and the screen frames. Never raises."""
+    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', job or ''):
+        return {'built': False, 'reason': 'bad job name'}
+    work = out / 'webpage'
+    try:
+        work.mkdir(mode=0o700, exist_ok=True)
+        dump = out / 'netgw' / 'mitm' / 'flows.mitm'
+        extract = None
+        if dump.is_file() and not dump.is_symlink() and dump.stat().st_size > 0:
+            proc = subprocess.run(
+                ['docker', 'run', '--rm', '--network', 'none', '--read-only', '--user', '0:0', '--cap-drop', 'ALL',
+                 '--security-opt', 'no-new-privileges', '--memory', '2g', '--pids-limit', '64',
+                 '-v', f'{dump.parent}:/in:ro', '-v', f'{Path(__file__).resolve().parent / "webpage_mitm.py"}:/x.py:ro', '-v', f'{work}:/out',
+                 '--entrypoint', '/opt/mitm/bin/python3', NETGW_IMAGE, '-W', 'ignore', '/x.py'],
+                capture_output=True, text=True, timeout=WEBPAGE_TIMEOUT)
+            if proc.returncode == 0 and (work / 'mitm-extract.json').is_file():
+                extract = work
+                blob = work / 'bodies.bin'
+                if blob.is_file() and blob.stat().st_size > 0:
+                    dest = artifact_dir / f'{job}.bodies.bin'
+                    shutil.copyfile(blob, dest)
+                    dest.chmod(0o640)
+            else:
+                log(f'web page analysis: flow dump not read ({proc.returncode}): {proc.stderr.strip()[-300:]}')
+        (work / 'browser.json').write_text(json.dumps(browser or {}))
+        (work / 'frames.json').write_text(json.dumps(frames or {}))
+        argv = [sys.executable, str(Path(__file__).resolve().parent / 'webpage.py'), '--out', str(artifact_dir / f'{job}.webpages.json'),
+                '--job', job, '--target', str(target.get('url', '')), '--browser-dir', str(out / 'browser'),
+                '--browser-json', str(work / 'browser.json'), '--frames', str(work / 'frames.json')]
+        feed = artifact_dir / f'{job}.feed.jsonl'
+        if feed.is_file():
+            argv += ['--feed', str(feed)]
+        if extract:
+            argv += ['--extract', str(extract)]
+        if (WEBTECH_DIR / 'technologies').is_dir():
+            argv += ['--webtech', str(WEBTECH_DIR)]
+        sys.path.insert(0, str(LIBEXEC / 'live'))
+        try:
+            import geo_mmdb
+            geo = next((p for p in geo_mmdb.DEFAULT_PATHS if Path(p).is_file()), '')
+        except ImportError:
+            geo = ''
+        if geo:
+            argv += ['--geo', geo]
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=WEBPAGE_TIMEOUT)
+        if proc.returncode != 0:
+            return {'built': False, 'reason': proc.stderr.strip()[-300:]}
+        facts = json.loads(proc.stdout.strip().splitlines()[-1])
+        return {'built': True, 'file': f'{job}.webpages.json', **facts}
+    except Exception as exc:  # noqa: BLE001
+        log(f'web page analysis failed: {exc}')
+        return {'built': False, 'reason': str(exc)[:300]}
 
 MAX_MITM_FLOWS = 300  # as sandbox/export-result.py
 MAX_PREVIEW_B64 = 2732  # 2 KiB of body, base64
@@ -781,6 +911,11 @@ def export_screenshots(shots: Screenshots, results_dir: Path, job: str) -> dict:
                 tmp = path.with_suffix('.png')
                 write_png(tmp, *img)
                 bundle.write(tmp, f'frame-{i:02d}.png')
+                # #4338 add. 2: each frame on its own too, for the web-page
+                # analysis's screenshot timeline (served by name, no unzip).
+                shot = results_dir / f'{job}.shot-{i:02d}.png'
+                shutil.copyfile(tmp, shot)
+                shot.chmod(0o640)
     for path in (sheet, results_dir / f'{job}.screenshots.zip'):
         if path.exists():
             path.chmod(0o640)
@@ -1060,6 +1195,69 @@ def _ps_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+# #4338 addendum 2: what the URL launcher reads from the rendered page over the
+# browser's DevTools port (127.0.0.1 in the guest, a random port per run). It
+# runs in an isolated world (fresh JavaScript built-ins, the page's DOM), so a
+# page that replaced its own functions neither sees nor steers it.
+DOM_SNAPSHOT_JS = (
+    "(() => { const d = document; const q = (s) => Array.prototype.slice.call(d.querySelectorAll(s));"
+    " return JSON.stringify({url: location.href, title: d.title,"
+    " html: d.documentElement ? d.documentElement.outerHTML.slice(0, 4000000) : '',"
+    " counts: {scripts: d.scripts.length, images: d.images.length, links: d.links.length, forms: d.forms.length, iframes: q('iframe').length},"
+    " forms: q('form').slice(0, 20).map((f) => ({action: f.action, method: f.method, password: !!f.querySelector('input[type=password]'), inputs: f.querySelectorAll('input').length})),"
+    " scripts: q('script[src]').slice(0, 300).map((x) => x.src), links: q('a[href]').slice(0, 500).map((a) => a.href),"
+    " cookies: String(d.cookie || '').slice(0, 8192)}); })()"
+)
+DOM_SNAPSHOT_FIRST = 8      # seconds after the browser starts
+DOM_SNAPSHOT_EVERY = 20
+DOM_SNAPSHOT_ROUNDS = 8     # plus one just before the browser is closed
+
+
+def _dom_snapshot_ps(port: int) -> list:
+    """PowerShell (5.1) that takes one DOM snapshot of every open web page
+    (at most 3) over the DevTools protocol and writes it under Logs\\browser\\dom."""
+    expr = _ps_quote(json.dumps(DOM_SNAPSHOT_JS))
+    return [
+        f"$cdpPort = {int(port)}",
+        f"$domExpr = {expr}",
+        "New-Item -ItemType Directory -Force -Path \"$logs\\dom\" | Out-Null",
+        "$utf8 = New-Object System.Text.UTF8Encoding $false",
+        "function CdpSend($ws, $json, $ct) { $b = [Text.Encoding]::UTF8.GetBytes($json); $seg = New-Object System.ArraySegment[byte] -ArgumentList (,$b); [void]$ws.SendAsync($seg, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $ct).GetAwaiter().GetResult() }",
+        "function CdpRecv($ws, $id, $ct) {",
+        "    $buf = New-Object byte[] 262144",
+        "    for ($n = 0; $n -lt 200; $n++) {",
+        "        $ms = New-Object System.IO.MemoryStream",
+        "        do { $seg = New-Object System.ArraySegment[byte] -ArgumentList (,$buf); $r = $ws.ReceiveAsync($seg, $ct).GetAwaiter().GetResult(); $ms.Write($buf, 0, $r.Count); if ($ms.Length -gt 16MB) { throw 'answer too large' } } while (-not $r.EndOfMessage)",
+        "        $text = [Text.Encoding]::UTF8.GetString($ms.ToArray())",
+        "        if ($text.StartsWith('{\"id\":' + $id + ',')) { return $text }",
+        "    }",
+        "    throw 'no answer'",
+        "}",
+        "function DomSnapshot($seq) {",
+        "    try { $targets = Invoke-RestMethod -Uri \"http://127.0.0.1:$cdpPort/json/list\" -TimeoutSec 5 -UseBasicParsing } catch { Note \"dom snapshot ${seq}: no DevTools answer\"; return }",
+        "    foreach ($t in @($targets | Where-Object { $_.type -eq 'page' -and $_.url -match '^https?://' } | Select-Object -First 3)) {",
+        "        $ws = New-Object System.Net.WebSockets.ClientWebSocket",
+        "        $cts = New-Object System.Threading.CancellationTokenSource 20000",
+        "        try {",
+        "            $ws.ConnectAsync([uri]$t.webSocketDebuggerUrl, $cts.Token).GetAwaiter().GetResult()",
+        "            CdpSend $ws '{\"id\":1,\"method\":\"Page.getFrameTree\"}' $cts.Token",
+        "            $tree = CdpRecv $ws 1 $cts.Token",
+        "            $frame = ([regex]'\"frame\":\\{\"id\":\"([^\"]+)\"').Match($tree).Groups[1].Value",
+        "            CdpSend $ws ('{\"id\":2,\"method\":\"Page.createIsolatedWorld\",\"params\":{\"frameId\":\"' + $frame + '\",\"worldName\":\"w\"}}') $cts.Token",
+        "            $world = CdpRecv $ws 2 $cts.Token",
+        "            $ctx = ([regex]'\"executionContextId\":(\\d+)').Match($world).Groups[1].Value",
+        "            if (-not $ctx) { throw 'no isolated world' }",
+        "            CdpSend $ws ('{\"id\":3,\"method\":\"Runtime.evaluate\",\"params\":{\"expression\":' + $domExpr + ',\"contextId\":' + $ctx + ',\"returnByValue\":true,\"timeout\":10000}}') $cts.Token",
+        "            $answer = CdpRecv $ws 3 $cts.Token",
+        "            $tid = $t.id -replace '[^A-Za-z0-9]', ''; if ($tid.Length -gt 8) { $tid = $tid.Substring(0, 8) }",
+        "            $meta = '{\"seq\":' + $seq + ',\"t\":' + ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000).ToString([Globalization.CultureInfo]::InvariantCulture) + ',\"target\":\"' + $tid + '\"}'",
+        "            [IO.File]::WriteAllText((\"$logs\\dom\\{0:D3}-{1}.json\" -f $seq, $tid), ('{\"apiary\":' + $meta + ',' + $answer.Substring(1)), $utf8)",
+        "        } catch { Note \"dom snapshot ${seq}: $($_.Exception.Message)\" } finally { $ws.Dispose(); $cts.Dispose() }",
+        "    }",
+        "}",
+    ]
+
+
 def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
     """The PowerShell script the guest runs (as the signed-in user, Medium IL,
     through the orchestrator's ordinary .ps1 path) for a URL run: start the
@@ -1098,7 +1296,9 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         f"Note \"start {browser} $exe mode={mode}\"",
     ]
     if chromium:
-        lines.append("$argv = @(\"--user-data-dir=$bdir\", '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--disable-features=msEdgeStartupBoost,msEdgeFREOnboarding', \"--log-net-log=$logs\\netlog.json\", '--net-log-capture-mode=Everything', '--new-window', $url)")
+        lines += _dom_snapshot_ps(random.SystemRandom().randint(20000, 60000))
+    if chromium:
+        lines.append("$argv = @(\"--user-data-dir=$bdir\", '--no-first-run', '--no-default-browser-check', '--disable-background-mode', '--disable-features=msEdgeStartupBoost,msEdgeFREOnboarding', \"--log-net-log=$logs\\netlog.json\", '--net-log-capture-mode=Everything', \"--remote-debugging-port=$cdpPort\", '--new-window', $url)")
     else:
         lines += ["$env:MOZ_LOG = 'timestamp,nsHttp:3'", "$env:MOZ_LOG_FILE = \"$logs\\moz\"", "$argv = @('-no-remote', '-profile', $bdir, '-new-window', $url)"]
     lines += [
@@ -1107,10 +1307,13 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
         f"$deadline = (Get-Date).AddSeconds({close_after})",
         f"$fallbackAt = (Get-Date).AddSeconds({min(45, max(10, close_after // 2))})",
         "$started = $null",
+        f"$snapAt = (Get-Date).AddSeconds({DOM_SNAPSHOT_FIRST}); $snapSeq = 0",
         "while ((Get-Date) -lt $deadline) {",
         "    Start-Sleep -Seconds 2",
         "    if (Test-Path -LiteralPath 'C:\\Analysis\\stop.flag') { Note 'stop flag: closing early'; break }",
     ]
+    if chromium:
+        lines.append(f"    if ((Get-Date) -gt $snapAt -and $snapSeq -lt {DOM_SNAPSHOT_ROUNDS}) {{ $snapSeq++; DomSnapshot $snapSeq; $snapAt = (Get-Date).AddSeconds({DOM_SNAPSHOT_EVERY}) }}")
     if mode == 'download':
         lines += [
             "    if (-not $started) {",
@@ -1133,6 +1336,7 @@ def url_launcher(url: str, browser: str, mode: str, duration: int) -> str:
     lines += [
         "}",
         "Get-ChildItem -LiteralPath $downloads -File -Force -ErrorAction SilentlyContinue | Where-Object { -not $before.ContainsKey($_.Name) -and $_.Name -ne 'open-link.ps1' } | ForEach-Object { $_.Name } | Set-Content -LiteralPath \"$logs\\downloads.txt\" -Encoding UTF8",
+        *(["$snapSeq++; DomSnapshot $snapSeq"] if chromium else []),
         "Note 'closing the browser'",
         # Close the windows (the browser then exits cleanly and finishes its
         # network log), then wait for it before anything is forced.

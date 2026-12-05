@@ -27,7 +27,7 @@ image="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import reco
 check() {
   local rc=0
   getent group apiary-live >/dev/null && echo "group apiary-live gid $(getent group apiary-live | cut -d: -f3)" || { echo "group apiary-live missing"; rc=1; }
-  for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py; do
+  for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py; do
     if cmp -s "$here/$f" "$dest/$f"; then echo "$dest/$f current"; else echo "$dest/$f differs or missing"; rc=1; fi
   done
   if [[ -f $key ]]; then
@@ -51,7 +51,7 @@ fi
 getent group apiary-live >/dev/null || groupadd --system apiary-live
 
 install -d -m 0755 "$dest"
-for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py; do
+for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py; do
   if [[ -f $dest/$f ]] && ! cmp -s "$here/$f" "$dest/$f"; then
     cp -a "$dest/$f" "$dest/$f.bak-live-$stamp"
   fi
