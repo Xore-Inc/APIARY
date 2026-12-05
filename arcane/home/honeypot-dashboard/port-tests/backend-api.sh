@@ -66,6 +66,7 @@ else
 fi
 
 check_json "attack vectors" "$BE_URL/api/v1/attack-vectors?sensor=cowrie" "len(d['ports']) > 0"
+check_json "attack vectors, two sensors" "$BE_URL/api/v1/attack-vectors?sensor=cowrie,dionaea&since=7d" "d['sensors'] == ['cowrie', 'dionaea'] and all('by_sensor' in r for r in d['ports'])"
 check_json "attackers graph" "$BE_URL/api/v1/attackers-graph?id=$AID" "len(d['nodes']) > 1 and d['nodes'][0]['kind'] == 'hub'"
 JOB=$(discover_key "$ES_URL/sandbox-export-artifacts-v1/_search?size=1" \
   'd["hits"]["hits"][0]["_source"]["job"] if d.get("hits", {}).get("hits") else ""')
