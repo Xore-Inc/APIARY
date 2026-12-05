@@ -1142,7 +1142,7 @@ def record_feed(state: dict, out: Path, cap_bytes: int = RECORD_CAP, extra: list
 def dump_streams(pcap: Path, out_dir: Path, job: str, guest_net: str = "", max_conns: int = RECORD_STREAMS,
                  per_dir_cap: int = RECORD_STREAM_CAP, total_cap: int = RECORD_STREAMS_TOTAL) -> dict:
     """Every kept TCP connection of the capture with data, as
-    `<job>.stream-<conn>.json` in `out_dir` (the stream viewer's format), in
+    `<job>.stream-<conn>.jsonl` in `out_dir` (the stream viewer's format), in
     one pass over the capture. Bounded in connections, bytes per direction
     and bytes overall."""
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", job or ""):
@@ -1164,7 +1164,8 @@ def dump_streams(pcap: Path, out_dir: Path, job: str, guest_net: str = "", max_c
         if total + len(text) > total_cap:
             skipped += 1
             continue
-        dest = out_dir / f"{job}.stream-{flow.id}.json"
+        # Never ".json": the results importer takes every *.json for a run result.
+        dest = out_dir / f"{job}.stream-{flow.id}.jsonl"
         if dest.is_symlink():
             continue
         dest.write_text(text, encoding="utf-8")

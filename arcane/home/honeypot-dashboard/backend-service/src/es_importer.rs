@@ -100,6 +100,16 @@ struct Source {
     recursive: bool,
 }
 
+/// #4338 addendum 2: the files a sandbox run keeps beside its result for the
+/// workspace replay and the web-page analysis (`<job>.feed.jsonl`,
+/// `<job>.stream-<conn>.jsonl`, `<job>.webpages.jsonl`) are served as files,
+/// never indexed. Older runs named the last two `.json`, which the "*.json"
+/// result glob took for results (the web-page file shares the result's job
+/// id and replaced its document): those names are skipped too.
+pub fn is_run_side_file(filename: &str) -> bool {
+    filename.contains(".stream-tcp-") || filename.contains(".stream-udp-") || filename.ends_with(".webpages.json") || filename.ends_with(".webpages.jsonl") || filename.ends_with(".feed.jsonl")
+}
+
 const fn source(env: &'static str, label: &'static str, index: &'static str, glob: &'static str) -> Source {
     Source {
         env,
@@ -561,7 +571,7 @@ fn scan_source(
         // The join key for a nested source is the path relative to the
         // root, because that is the string the sensor itself records.
         let relative = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().to_string();
-        if !path.is_file() || !glob_matches(source.glob, filename) || source.skip.contains(&filename) {
+        if !path.is_file() || !glob_matches(source.glob, filename) || source.skip.contains(&filename) || is_run_side_file(filename) {
             continue;
         }
         // #1696: a source whose ids are content hashes must not index a file
@@ -1228,6 +1238,16 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(b"small pcap bytes"),
             "#1978: the streamed read must encode the same bytes the buffered read did"
         );
+    }
+
+    #[test]
+    fn run_side_files_are_never_results() {
+        for name in ["w-1.stream-tcp-0123456789abcd.json", "w-1.stream-udp-0123456789abcd.jsonl", "w-1.webpages.json", "w-1.webpages.jsonl", "w-1.feed.jsonl"] {
+            assert!(is_run_side_file(name), "{name}");
+        }
+        for name in ["w-1.json", "status.json", "w-1_cape.json"] {
+            assert!(!is_run_side_file(name), "{name}");
+        }
     }
 
     #[test]
