@@ -299,7 +299,7 @@ class Origin(unittest.TestCase):
                        "Image": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe", "CommandLine": "csc.exe /noconfig"}),
             # the browser's command line names C:\\Analysis (its net log): still the sample's tree
             sysmon(1, {"ProcessGuid": "{c}", "ParentProcessGuid": "{a}", "ProcessId": "2840", "ParentProcessId": "9020", "Image": EDGE,
-                       "CommandLine": f'"{EDGE}" --log-net-log=C:\\Analysis\\Logs\\browser\\netlog.json --new-window https://honeypot.xore.rocks/',
+                       "CommandLine": f'"{EDGE}" --log-net-log=C:\\Analysis\\Logs\\browser\\netlog.json --new-window https://dashboard.example.org/',
                        "ParentCommandLine": "powershell.exe -File C:\\Analysis\\x"}),
             sysmon(1, {"ProcessGuid": "{d}", "ParentProcessGuid": "{c}", "ProcessId": "672", "ParentProcessId": "2840", "Image": EDGE,
                        "CommandLine": f'"{EDGE}" --type=utility --log-net-log=C:\\Analysis\\Logs\\browser\\netlog.json'}),
