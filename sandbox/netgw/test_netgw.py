@@ -155,6 +155,165 @@ class HostGuard(unittest.TestCase):
         self.assertEqual(lines, ["inet input 0", "inet forward 2", "inet output 7"])
 
 
+class GuardRefresh(unittest.TestCase):
+    """#4394: the own-address deny set is reloaded before it is checked, and a
+    reload never weakens the guard."""
+
+    SANDBOX = HERE.parent
+
+    def patch(self, **attrs):
+        for name, value in attrs.items():
+            original = getattr(netgw, name)
+            self.addCleanup(setattr, netgw, name, original)
+            setattr(netgw, name, value)
+
+    @staticmethod
+    def proc(stdout="", code=0, stderr=""):
+        import subprocess
+        return subprocess.CompletedProcess([], code, stdout, stderr)
+
+    @staticmethod
+    def set_json(*elems):
+        return json.dumps({"nftables": [{"metainfo": {}}, {"set": {"name": "ours4", "elem": list(elems)}}]})
+
+    def test_wg_failure_raises_instead_of_reading_as_no_tunnels(self):
+        self.patch(run=lambda argv, **kw: self.proc(code=1, stderr="Unable to access interface"))
+        with self.assertRaises(netgw.NetgwError):
+            netgw.wg_endpoints()
+
+    def test_wg_endpoints_parse(self):
+        out = "wg0\tPEER1=\t203.0.113.7:51820\nwg1\tPEER2=\t(none)\nwg2\tPEER3=\t203.0.113.7:51821\n"
+        self.patch(run=lambda argv, **kw: self.proc(out))
+        self.assertEqual(netgw.wg_endpoints(), ["203.0.113.7"])
+
+    def test_refresh_is_one_transaction_and_is_read_back(self):
+        calls = []
+
+        def fake_run(argv, input_text=None, **kw):
+            calls.append((argv, input_text))
+            if argv[:2] == ["nft", "-j"]:
+                return self.proc(self.set_json("203.0.113.7", {"prefix": {"addr": "198.51.100.0", "len": 24}}))
+            return self.proc()
+
+        self.patch(run=fake_run, ours_addresses=lambda cfg: ["198.51.100.0/24", "203.0.113.7/32"])
+        self.assertEqual(netgw.refresh_ours(CFG), ["198.51.100.0/24", "203.0.113.7/32"])
+        writes = [c for c in calls if c[0] == ["nft", "-f", "-"]]
+        self.assertEqual(len(writes), 1, "flush and add must be one nft transaction")
+        batch = writes[0][1].splitlines()
+        self.assertEqual(batch[0], f"flush set inet {netgw.GUARD_TABLE} ours4")
+        self.assertIn("add element inet", batch[1])
+        self.assertIn("203.0.113.7/32", batch[1])
+        self.assertFalse(any("armed" in (c[1] or "") or "armed" in c[0] for c in calls), "a refresh never touches the armed set")
+
+    def test_refresh_changes_nothing_when_the_addresses_cannot_be_computed(self):
+        calls = []
+
+        def broken(cfg):
+            raise netgw.NetgwError("wg show all endpoints failed")
+
+        self.patch(run=lambda argv, **kw: calls.append(argv) or self.proc(), ours_addresses=broken)
+        with self.assertRaises(netgw.NetgwError):
+            netgw.refresh_ours(CFG)
+        self.assertEqual(calls, [])
+
+    def test_refresh_raises_when_the_loaded_set_does_not_hold_the_addresses(self):
+        def fake_run(argv, **kw):
+            return self.proc(self.set_json("203.0.113.8")) if argv[:2] == ["nft", "-j"] else self.proc()
+
+        self.patch(run=fake_run, ours_addresses=lambda cfg: ["203.0.113.7/32"])
+        with self.assertRaises(netgw.NetgwError):
+            netgw.refresh_ours(CFG)
+
+    def test_coverage_is_by_network_not_by_substring(self):
+        self.assertFalse(netgw.ours_covered(["10.0.0.1/32"], ["10.0.0.10/32"]))
+        self.assertTrue(netgw.ours_covered(["10.0.0.1/32"], ["10.0.0.0/24"]))
+        self.assertTrue(netgw.ours_covered(["10.0.0.5/32"], ["10.0.0.1-10.0.0.9"]))
+        self.assertFalse(netgw.ours_covered(["10.0.0.0/24"], ["10.0.0.0/25"]))
+        self.assertTrue(netgw.ours_covered([], []))
+
+    def test_guard_apply_still_loads_when_the_endpoints_are_unknown(self):
+        loaded = []
+
+        def broken(cfg):
+            raise netgw.NetgwError("wg show all endpoints failed")
+
+        def fake_run(argv, input_text=None, **kw):
+            if argv == ["nft", "-f", "-"]:
+                loaded.append(input_text)
+            return self.proc()
+
+        self.patch(run=fake_run, ours_addresses=broken, log=lambda m: None)
+        netgw.guard_apply(dict(CFG, SBX_DENY_EXTRA="203.0.113.9"))
+        self.assertEqual(len(loaded), 1)
+        self.assertIn("203.0.113.9/32", loaded[0])
+        self.assertIn("set armed", loaded[0])
+
+    def test_up_reloads_the_set_before_the_static_check(self):
+        order = []
+
+        class Stop(Exception):
+            pass
+
+        def fake_verify(profile, mode, cfg, **kw):
+            order.append("verify_static")
+            raise Stop()
+
+        self.patch(load_config=lambda: dict(CFG), ensure_dirs=lambda: None, killed=lambda: False,
+                   guard_loaded_text=lambda: "table inet x {}", refresh_ours=lambda cfg: order.append("refresh") or [],
+                   verify_static=fake_verify)
+        with self.assertRaises(Stop):
+            netgw.up("linux", "tor", job="j", result_dir="/nonexistent")
+        self.assertEqual(order, ["refresh", "verify_static"])
+        order.clear()
+        with self.assertRaises(Stop):
+            netgw.up("linux", "fakenet", job="j", result_dir="/nonexistent")
+        self.assertEqual(order, ["verify_static"], "the fake modes have no own-address set to reload")
+
+    def test_readiness_reloads_first_and_a_failed_reload_turns_the_real_modes_off(self):
+        order = []
+
+        class Checks:
+            failures: list = []
+
+        def fake_verify(profile, mode, cfg, **kw):
+            order.append("verify")
+            return Checks()
+
+        def broken(cfg):
+            order.append("refresh")
+            raise netgw.NetgwError("nft said no")
+
+        self.patch(load_config=lambda: dict(CFG), killed=lambda: False,
+                   provider_summary=lambda: {"configured": True, "reason": ""},
+                   run=lambda argv, **kw: self.proc(), guard_loaded_text=lambda: "table", refresh_ours=broken,
+                   verify_static=fake_verify)
+        out = netgw.readiness()
+        self.assertEqual(order[0], "refresh")
+        for route in out["routes"].values():
+            for mode in netgw.REAL_NET_MODES:
+                self.assertFalse(route[mode]["ready"], mode)
+                self.assertIn("could not be reloaded", route[mode]["reason"])
+            self.assertTrue(route["fakenet"]["ready"])
+
+    def test_the_guard_unit_loads_after_the_network_and_the_tunnels(self):
+        unit = (HERE / "honeypot-sandbox-netgw-guard.service").read_text()
+        self.assertIn("Wants=network-online.target", unit)
+        after = next(line for line in unit.splitlines() if line.startswith("After="))
+        for needed in ("network-online.target", "NetworkManager-wait-online.service", "honeypot-sandbox-isolation.service"):
+            self.assertIn(needed, after)
+        self.assertFalse(any(line.startswith("ExecStop") for line in unit.splitlines()), "stopping the unit must never lift the guard")
+        installer = (self.SANDBOX / "install-netgw.sh").read_text()
+        self.assertIn("wg-quick@*.service", installer)
+        self.assertIn("honeypot-sandbox-netgw-guard.service.d", installer)
+
+    def test_the_gate_reloads_the_set_before_readiness_and_stops_when_it_cannot(self):
+        text = (self.SANDBOX / "rebuild-netgw-images.sh").read_text()
+        refresh = text.index('netgw.py" guard refresh')
+        self.assertLess(refresh, text.index("readiness-before.json"))
+        self.assertIn("exit 1", text[refresh:text.index("readiness-before.json")])
+        self.assertIn('"refresh"', (HERE / "netgw.py").read_text())
+
+
 class Torrc(unittest.TestCase):
     def test_country_is_validated_and_strict(self):
         text = netgw.render_torrc(plan("tor", tor_country="de"))
@@ -386,6 +545,33 @@ class ImageRebuildGuards(unittest.TestCase):
         self.assertNotIn("hp-arcane", found[0])
         answers.update(docker="hp-arcane\n", virsh="\n")
         self.assertEqual(module.gate_runs_alone(), [])
+
+    def test_the_public_address_check_retries_only_a_request_without_an_answer(self):
+        import subprocess
+        spec = importlib.util.spec_from_file_location("verify_netgw3", HERE / "verify-netgw.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["verify_netgw3"] = module
+        spec.loader.exec_module(module)
+        answers = []
+
+        def fake_ns(argv, timeout=10):
+            return answers.pop(0)
+
+        module.ns = fake_ns
+        stalled = subprocess.CompletedProcess([], 28, "", "curl: (28) Operation timed out after 45001 milliseconds")
+        tor = subprocess.CompletedProcess([], 0, '{"IsTor":true,"IP":"185.220.101.13"}', "")
+        answers[:] = [stalled, tor]
+        info = module.public_ip_via("tor")
+        self.assertTrue(info["IsTor"])
+        self.assertEqual(info["attempt"], 2)
+        # a non-Tor answer is final: never retried until a Tor one comes
+        answers[:] = [subprocess.CompletedProcess([], 0, '{"IsTor":false,"IP":"203.0.113.5"}', ""), tor]
+        self.assertFalse(module.public_ip_via("tor")["IsTor"])
+        self.assertEqual(len(answers), 1)
+        answers[:] = [stalled] * module.PUBLIC_IP_ATTEMPTS
+        info = module.public_ip_via("tor")
+        self.assertNotIn("IsTor", info)
+        self.assertIn("timed out", info["error"])
 
     def test_isolated_expects_everything_blocked_in_the_guest_probe(self):
         spec = importlib.util.spec_from_file_location("verify_netgw", HERE / "verify-netgw.py")

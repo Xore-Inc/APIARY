@@ -5,7 +5,16 @@ Description=Host egress guard for the sandbox network modes (#4102 phase 3)
 # the armed set empty it lets nothing out of the egress bridge, so a gateway
 # that starts first still has no egress. There is deliberately no ExecStop:
 # stopping this unit must never lift the guard.
-After=nftables.service firewalld.service honeypot-sandbox-isolation.service
+#
+# The own-address deny set holds the WireGuard peers' endpoints, so the guard
+# loads after the tunnels are up (#4394): NetworkManager's WireGuard connections
+# are up at network-online.target (NetworkManager-wait-online), and the
+# wg-quick@<if> instances this host enables are added by install-netgw.sh as a
+# drop-in (10-wireguard.conf), since a unit cannot name a template's instances
+# generically. Anything that comes up later is picked up by `guard refresh`,
+# which every run start, the gate and the readiness probe (every minute) run.
+Wants=network-online.target
+After=network-online.target NetworkManager-wait-online.service nftables.service firewalld.service honeypot-sandbox-isolation.service
 Before=honeypot-sandbox-worker.service honeypot-sandbox-worker.path honeypot-cape-worker.path
 
 [Service]

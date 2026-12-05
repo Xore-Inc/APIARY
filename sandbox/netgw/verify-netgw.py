@@ -266,13 +266,31 @@ def gateway_counters(profile):
     return netgw.nft_counters(json.loads(table.stdout)) if table.returncode == 0 else {}
 
 
-def public_ip_via(mode):
-    """The address the world sees for this namespace's traffic (check.torproject.org says)."""
-    out = ns(["curl", "-s", "-m", "45", "https://check.torproject.org/api/ip"], timeout=60).stdout
-    try:
-        return json.loads(out)
-    except ValueError:
-        return {}
+PUBLIC_IP_ATTEMPTS = 3
+
+
+def public_ip_via(mode, attempts=PUBLIC_IP_ATTEMPTS):
+    """The address the world sees for this namespace's traffic (check.torproject.org says).
+
+    Only a request that got no answer at all is retried. Through Tor a single stream can
+    stall: on 2026-12-01 and 2026-12-05 the windows/tor gate's request was accepted by the
+    TransPort, the TLS hello went in, and nothing came back for 45 s while the gateway's own
+    Tor self-test, the DNS-through-Tor check and the guest's check all answered. Any answer
+    is returned as it is, so a retry can turn a stalled stream into an answer but never a
+    non-Tor or own address into a pass (the callers check IsTor and the address)."""
+    error = ""
+    for attempt in range(1, attempts + 1):
+        proc = ns(["curl", "-sS", "-m", "45", "https://check.torproject.org/api/ip"], timeout=60)
+        try:
+            info = json.loads(proc.stdout)
+        except ValueError:
+            info = None
+        if isinstance(info, dict) and info:
+            if attempt > 1:
+                info["attempt"] = attempt
+            return info
+        error = (proc.stderr.strip().splitlines() or [f"curl exit {proc.returncode}"])[-1][:160]
+    return {"error": error, "attempts": attempts}
 
 
 def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):
