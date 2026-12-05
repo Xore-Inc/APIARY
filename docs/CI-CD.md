@@ -1397,7 +1397,21 @@ Controls that hold on every runner host:
   bug, not the host.
 - **Host updates.** Run `dnf update` on one host at a time with its runners drained
   (stop each runner only when it has no `Runner.Worker`), reboot, then follow the precision
-  runbook in `ops/swarm/README.md`. The runner binary updates itself.
+  runbook in `ops/swarm/README.md`. The runner binary updates itself. Two traps, both hit on
+  2026-12-05 (#4372):
+  - `excludepkgs=docker-* containerd*` in `/etc/dnf/dnf.conf` (#3587) is what keeps a
+    dockerd restart out of a routine update: docker-ce's scriptlet restarts `docker.service`
+    and, with live-restore off, every container on the host restarts. **Never** pass
+    `--disableexcludes` to a routine update; use it only in a planned docker window, for
+    `docker-* containerd*` alone. dnf5 takes `--exclude=a,b,c` (one comma-separated list); a
+    repeated `--exclude` did not hold.
+  - On the homeserver, the kernel, the NVIDIA driver (DKMS) and docker are one update
+    plus one reboot. A driver update without the reboot leaves the old module loaded:
+    `nvidia-smi` says "Driver/library version mismatch", `nvidia-persistenced` fails, and
+    containers with the nvidia runtime cannot start (`hp-arcane`, `llm_ollama`). After any
+    dockerd restart, check `docker service ls` for services at 0/N and `docker service
+    update --force` the ones stuck in a restart loop; wait for the fakenet and deploy legs'
+    lines in the LOG before starting.
 
 ### Docker-group membership is an accepted trade-off, not an isolation gap (#2780)
 
