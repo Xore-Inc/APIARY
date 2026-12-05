@@ -1153,22 +1153,38 @@ def ensure_egress_network() -> None:
 
 TOR_CHECK = r'''
 import json, socket, ssl, struct, sys
-def socks(host, port):
+def socks(host, port, isolation):
+    # A distinct SOCKS username per attempt: Tor isolates streams by SOCKS auth
+    # (IsolateSOCKSAuth, on by default), so every attempt gets a fresh circuit
+    # and so, usually, another exit.
     s = socket.create_connection(("127.0.0.1", 9050), timeout=40)
-    s.sendall(b"\x05\x01\x00"); assert s.recv(2) == b"\x05\x00"
+    s.sendall(b"\x05\x01\x02"); assert s.recv(2) == b"\x05\x02"
+    u = isolation.encode(); s.sendall(b"\x01" + bytes([len(u)]) + u + b"\x01x"); assert s.recv(2) == b"\x01\x00"
     h = host.encode(); s.sendall(b"\x05\x01\x00\x03" + bytes([len(h)]) + h + struct.pack(">H", port))
     reply = s.recv(10)
     assert reply[1:2] == b"\x00", reply
     return s
+def fetch(host, isolation):
+    t = ssl.create_default_context().wrap_socket(socks(host, 443, isolation), server_hostname=host)
+    t.sendall(("GET /api/ip HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % host).encode())
+    data = b""
+    while True:
+        chunk = t.recv(4096)
+        if not chunk: break
+        data += chunk
+    return data
 host = "check.torproject.org"
-s = socks(host, 443)
-t = ssl.create_default_context().wrap_socket(s, server_hostname=host)
-t.sendall(("GET /api/ip HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % host).encode())
-data = b""
-while True:
-    chunk = t.recv(4096)
-    if not chunk: break
-    data += chunk
+# #4394: one stream through one exit can stall or be cut mid-handshake while Tor
+# itself works; a connection that failed is retried on a new circuit. An answer
+# is final: a retry never replaces an answer that says "not Tor".
+for attempt in range(1, 4):
+    try:
+        data = fetch(host, "netgw-selftest-%d" % attempt)
+        break
+    except (OSError, AssertionError) as error:
+        print("attempt %d: %r" % (attempt, error), file=sys.stderr)
+        if attempt == 3:
+            raise
 body = json.loads(data.split(b"\r\n\r\n", 1)[1].decode().strip().split("\n")[-1] if b"{" in data else "{}")
 ip = body.get("IP", "")
 cc = ""
@@ -1456,7 +1472,7 @@ def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept
             tor_log = dirs["tor"] / "tor.log"
             wait_for(lambda: tor_log.exists() and "Bootstrapped 100%" in tor_log.read_text(errors="replace"), 150, "Tor to bootstrap")
             wait_for(lambda: any(x.endswith(f":{TOR_TRANS_PORT}") for x in listeners(pid)), 20, "Tor's TransPort")
-            check = run(["docker", "exec", "-i", roles[-1], "/opt/mitm/bin/python", "-"], input_text=TOR_CHECK, check=False, timeout=90)
+            check = run(["docker", "exec", "-i", roles[-1], "/opt/mitm/bin/python", "-"], input_text=TOR_CHECK, check=False, timeout=300)
             try:
                 tor_state = json.loads(check.stdout.strip().splitlines()[-1])
             except (ValueError, IndexError):

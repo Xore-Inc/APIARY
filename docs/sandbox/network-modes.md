@@ -131,7 +131,11 @@ A dedicated Tor client in the gateway namespace (transparent proxy mode: `TransP
 `ExitNodes {cc}` with `StrictNodes 1` for a chosen exit country (a fixed list of 18 countries,
 checked by the backend and again on the host). Before the guest boots, the gateway fetches
 `check.torproject.org` through Tor and refuses to continue unless `IsTor` is true and the exit
-is in the requested country (`netgw/tor-check.json`). The guest can send TCP and DNS only; UDP and
+is in the requested country (`netgw/tor-check.json`). A connection that fails (cut mid-handshake,
+stalled) is retried up to three times, each on a new circuit: a distinct SOCKS username per attempt,
+and Tor isolates streams by SOCKS auth. An answer is final, so a retry never replaces a "not Tor"
+answer (APIARY#4394: on 2026-12-05 the self-test failed with `UNEXPECTED_EOF_WHILE_READING` on one
+circuit while Tor itself worked). The guest can send TCP and DNS only; UDP and
 ICMP are dropped. Every packet on the egress bridge must be addressed to a relay in the Tor
 client's own consensus (`egress-verdict.json`). The Tor data directory
 (`/var/lib/honeypot-sandbox/netgw/tor-data`) persists the consensus cache between runs.

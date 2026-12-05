@@ -295,6 +295,50 @@ class GuardRefresh(unittest.TestCase):
                 self.assertIn("could not be reloaded", route[mode]["reason"])
             self.assertTrue(route["fakenet"]["ready"])
 
+    def test_the_tor_self_test_retries_a_failed_connection_on_a_new_circuit(self):
+        code = compile(netgw.TOR_CHECK, "tor_check", "exec")
+        self.assertIsNotNone(code)
+        self.assertIn('"netgw-selftest-%d" % attempt', netgw.TOR_CHECK)
+        self.assertIn("b\"\\x05\\x01\\x02\"", netgw.TOR_CHECK, "username/password auth, so IsolateSOCKSAuth gives each attempt its own circuit")
+        self.assertIn("except (OSError, AssertionError)", netgw.TOR_CHECK)
+        self.assertNotIn("JSONDecodeError", netgw.TOR_CHECK.split("for attempt")[1].split("body =")[0], "an answer is never retried")
+
+    def test_the_tor_self_test_speaks_socks_auth_and_gives_up_after_three_circuits(self):
+        import socket
+        import subprocess
+        import threading
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(5)
+        port = server.getsockname()[1]
+        users = []
+
+        def serve():
+            for _ in range(3):
+                conn, _ = server.accept()
+                with conn:
+                    assert conn.recv(3) == b"\x05\x01\x02"
+                    conn.sendall(b"\x05\x02")
+                    head = conn.recv(2)
+                    user = conn.recv(head[1])
+                    plen = conn.recv(1)[0]
+                    conn.recv(plen)
+                    users.append(user.decode())
+                    conn.sendall(b"\x01\x00")
+                    conn.recv(64)
+                    conn.sendall(b"\x05\x00\x00\x01" + bytes(6))
+                    # then close: the TLS handshake sees EOF, as through a cut stream
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        script = netgw.TOR_CHECK.replace('("127.0.0.1", 9050)', f'("127.0.0.1", {port})')
+        proc = subprocess.run([sys.executable, "-I", "-"], input=script, capture_output=True, text=True, timeout=60)
+        thread.join(10)
+        server.close()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(users, ["netgw-selftest-1", "netgw-selftest-2", "netgw-selftest-3"])
+        self.assertEqual(proc.stderr.count("attempt "), 3)
+
     def test_the_guard_unit_loads_after_the_network_and_the_tunnels(self):
         unit = (HERE / "honeypot-sandbox-netgw-guard.service").read_text()
         self.assertIn("Wants=network-online.target", unit)
