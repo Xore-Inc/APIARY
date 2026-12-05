@@ -86,7 +86,12 @@ fn marker_root(analyzer_id: &str) -> Option<Root> {
     }
 }
 
-const MAX_SPOOL_READ_BYTES: u64 = 1024 * 1024;
+/// Largest sandbox result the workbench reads to settle a child. #4338
+/// addendum 2: a Windows URL run against a real site with TLS interception
+/// carries ~300 decoded gateway flows in its result (`netgw.mitm`), 1.6 MB on
+/// the proof run; at the old 1 MiB the result was skipped unread and the child
+/// stayed "claimed". Only the envelope is parsed (result_envelope).
+const MAX_SPOOL_READ_BYTES: u64 = 8 * 1024 * 1024;
 /// Largest single Ghidra, Rev·Deck or CAPE result read; the host's own read
 /// ceiling. A bigger result is never read at all (#4196): its child fails
 /// with the size in the reason instead.
