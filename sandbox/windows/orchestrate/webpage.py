@@ -338,7 +338,7 @@ def build(args) -> dict:
                 scripts_text += text_of(bodies.read(f.get("response_body"), 512 * 1024), ctype)[:512 * 1024] + "\n"
                 if len(scripts_text) > 8 * 1024 * 1024:
                     break
-        scripts_text += "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script>", html[:4 * 1024 * 1024], re.I | re.S))[:4 * 1024 * 1024]
+        scripts_text += "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script\b[^>]*>", html[:4 * 1024 * 1024], re.I | re.S))[:4 * 1024 * 1024]
         tls = None
         if nav and nav.get("chain") and nav["chain"] in chains:
             chain = chains[nav["chain"]]
