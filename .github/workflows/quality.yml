@@ -1190,6 +1190,8 @@ jobs:
               python analysis/ghidra/worker/tests/test_llm_rules.py
               # Rev·Deck profiles and the embedded payload digest (#4338 C).
               python analysis/ghidra/worker/tests/test_revdeck_profiles.py
+              # Interactive Rev·Deck actions and follow-up modes (#4338 C).
+              python analysis/ghidra/worker/tests/test_revdeck_interactive.py
               # Replacement Ghidra REST service (#245): fake analyzeHeadless, no
               # real Ghidra/JVM in CI -- verifies server.py's HTTP/queue layer
               # only, same "stub both sides" reasoning as the worker test above.

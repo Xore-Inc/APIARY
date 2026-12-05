@@ -1709,6 +1709,19 @@ def _initial_followups(steps: list, first_turn_seconds: int) -> dict:
     }
 
 
+def _default_followup_mode(target: str, sha: str) -> str:
+    """A per-sample mode ({sha}_revdeck_mode.json beside the result), else
+    REVDECK_FOLLOWUP_MODE, else auto."""
+    base = RESULTS_DIR if target == "embedded" else Path(REVDECK_RESULTS_DIR)
+    try:
+        mode = json.loads((base / f"{sha}_revdeck_mode.json").read_text()).get("mode")
+        if mode in REVDECK_FOLLOWUP_MODES:
+            return mode
+    except (OSError, ValueError, AttributeError):
+        pass
+    return REVDECK_FOLLOWUP_MODE if REVDECK_FOLLOWUP_MODE in REVDECK_FOLLOWUP_MODES else "auto"
+
+
 def _transcript_artifact_path(target: str, sha: str) -> Path:
     if target == "embedded":
         return RESULTS_DIR / f"{sha}_ghidra_revdeck_transcript.json"
@@ -1790,16 +1803,211 @@ def enqueue_revdeck_followup(sha: str, target: str, requested_at: str) -> str | 
     return job_id
 
 
+# ── Interactive Rev·Deck (#4338 part C) ────────────────────────────────────
+#
+# The analyst steers a run's follow-ups from the dashboard: ask a question,
+# approve or skip a recommended step, continue automatically, finish with the
+# verdict, stop, or change the mode (auto / manual / hybrid) and the budget.
+# The backend drops a "{sha}.revdeck-action-<id>" marker with a JSON body into
+# the request spool; the worker appends it to the run's action inbox
+# ({sha}_revdeck_actions.jsonl beside the result). The inbox is applied only
+# by whoever owns the result document at that moment -- the follow-up turn at
+# its start while one is queued or running, schedule_revdeck_followups()
+# otherwise -- so an action never races a turn's own write.
+REVDECK_FOLLOWUP_MODES = ("auto", "manual", "hybrid")
+REVDECK_FOLLOWUP_MODE = os.environ.get("REVDECK_FOLLOWUP_MODE", "auto").strip().lower()
+REVDECK_ACTIONS = ("ask", "approve", "skip", "continue", "finish", "stop", "mode", "budget")
+REVDECK_ACTION_MARKER = ".revdeck-action-"
+REVDECK_QUESTION_CHARS = 2000
+# What an analyst may raise the follow-up budget to (Rev·Deck caps a turn's
+# own step budget at its MAX_STEP_BUDGET anyway).
+REVDECK_BUDGET_CAPS = {"turns": (1, 12), "seconds": (60, 3600), "tokens_estimated": (1000, 120000), "step_budget": (1, 12)}
+
+
+def _actions_path(target: str, sha: str) -> Path:
+    base = RESULTS_DIR if target == "embedded" else Path(REVDECK_RESULTS_DIR)
+    return base / f"{sha}_revdeck_actions.jsonl"
+
+
+def validate_revdeck_action(raw: dict) -> dict | None:
+    """The action as the worker will apply it, or None if it is not one."""
+    if not isinstance(raw, dict) or raw.get("action") not in REVDECK_ACTIONS:
+        return None
+    action = {"action": raw["action"], "target": raw.get("target") if raw.get("target") in ("embedded", "standalone") else "embedded",
+              "actor": _clean(str(raw.get("actor") or ""), 120), "at": _clean(str(raw.get("at") or now()), 40)}
+    if raw["action"] == "ask":
+        text = _clean(str(raw.get("text") or ""), REVDECK_QUESTION_CHARS, keep_newlines=True).strip()
+        if not text:
+            return None
+        action["text"] = text
+    elif raw["action"] in ("approve", "skip"):
+        # The dashboard names the step by the step object it was shown
+        # (tool/function/args); the key is derived here, the one place that
+        # defines it.
+        step = raw.get("step") if isinstance(raw.get("step"), dict) else None
+        key = rdf.step_key(step) if step and isinstance(step.get("tool"), str) else str(raw.get("step_key") or "")
+        if not key or len(key) > 2000:
+            return None
+        action["step_key"] = key
+    elif raw["action"] == "mode":
+        if raw.get("mode") not in REVDECK_FOLLOWUP_MODES:
+            return None
+        action["mode"] = raw["mode"]
+    elif raw["action"] == "budget":
+        budget = raw.get("budget") if isinstance(raw.get("budget"), dict) else {}
+        clean = {}
+        for k, (lo, hi) in REVDECK_BUDGET_CAPS.items():
+            try:
+                if k in budget:
+                    clean[k] = max(lo, min(hi, int(budget[k])))
+            except (TypeError, ValueError):
+                continue
+        if not clean:
+            return None
+        action["budget"] = clean
+    return action
+
+
+def queue_revdeck_action(sha: str, action: dict) -> None:
+    path = _actions_path(action["target"], sha)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        fh.write(json.dumps(action, ensure_ascii=False) + "\n")
+    path.chmod(0o600)
+
+
+def _take_revdeck_actions(target: str, sha: str) -> list[dict]:
+    path = _actions_path(target, sha)
+    taking = path.with_name(f".{path.name}.{os.getpid()}")
+    try:
+        os.replace(path, taking)
+    except OSError:
+        return []
+    actions = []
+    try:
+        for line in taking.read_text(encoding="utf-8").splitlines():
+            try:
+                act = validate_revdeck_action(json.loads(line))
+            except ValueError:
+                act = None
+            if act:
+                actions.append(act)
+    finally:
+        taking.unlink(missing_ok=True)
+    return actions
+
+
+def apply_revdeck_actions(fu: dict, actions: list[dict]) -> None:
+    """Apply analyst actions to a run's follow-up state, in order."""
+    pending = fu.setdefault("pending", [])
+    log_ = fu.setdefault("analyst_actions", [])
+    for act in actions:
+        kind = act["action"]
+        if kind == "mode":
+            fu["mode"] = act["mode"]
+        elif kind == "budget":
+            fu.setdefault("budget", rdf.Budget.from_env().as_dict()).update(act["budget"])
+        elif kind == "ask":
+            pending.insert(0, {"tool": "question", "kind": "question", "text": act["text"], "approved": True,
+                               "why": "asked by the analyst"})
+        elif kind in ("approve", "skip"):
+            idx = next((i for i, s in enumerate(pending) if rdf.step_key(s) == act["step_key"]), None)
+            if idx is None:
+                act = dict(act, ignored="no such pending step")
+            elif kind == "approve":
+                pending[idx]["approved"] = True
+            else:
+                step = pending.pop(idx)
+                fu.setdefault("not_run", []).append(dict(step, skipped_by_analyst=True))
+        elif kind == "continue":
+            fu["mode"] = "auto"
+        elif kind == "finish":
+            fu["finish_requested"] = True
+        elif kind == "stop":
+            fu.setdefault("not_run", []).extend(pending)
+            pending.clear()
+            fu["status"] = "stopped"
+            fu["stop_reason"] = "stopped by the analyst"
+        log_.append({k: v for k, v in act.items() if k != "target"})
+        del log_[:-100]
+    if fu.get("status") in ("done", "none", "awaiting", "disabled") and (
+            pending or fu.get("finish_requested")) and actions and fu.get("status") != "stopped":
+        fu["status"] = "pending"
+
+
+def analyst_question_message(text: str) -> str:
+    """A follow-up turn for a question the analyst typed in the dashboard."""
+    return ("The analyst asks a follow-up question about this binary. Answer it from evidence you retrieve "
+            "with your read-only tools, cite that evidence, and say plainly if the evidence does not settle it.\n\n"
+            f"Question: {text}\n\n{rdf.NEXT_STEPS_PROTOCOL}")
+
+
+def _next_followup_index(fu: dict) -> int | None:
+    """The pending item that runs next: the first one, or in manual mode the
+    first the analyst approved (questions are approved by being asked)."""
+    pending = fu.get("pending") or []
+    if (fu.get("mode") or "auto") != "manual":
+        return 0 if pending else None
+    return next((i for i, s in enumerate(pending) if s.get("approved")), None)
+
+
+def drain_revdeck_actions() -> int:
+    """Move analyst action markers from the request spool into the runs'
+    inboxes and apply what can be applied now. Each marker is claimed by an
+    atomic rename, so concurrent worker invocations never apply one twice."""
+    handled = 0
+    for marker in sorted(REQUEST_DIR.glob(f"*{REVDECK_ACTION_MARKER}*")):
+        if marker.name.endswith((".claimed", ".invalid")):
+            continue
+        sha = marker.name.split(".", 1)[0]
+        claimed = marker.with_name(marker.name + ".claimed")
+        try:
+            os.replace(marker, claimed)
+        except OSError:
+            continue
+        try:
+            raw = json.loads(claimed.read_text(encoding="utf-8")[:16384])
+        except (OSError, ValueError):
+            raw = None
+        action = validate_revdeck_action(raw) if SHA256_RE.match(sha) else None
+        if action is None:
+            log(f"  [!] revdeck action {marker.name}: not a valid action, set aside")
+            claimed.rename(claimed.with_suffix(".invalid"))
+            continue
+        queue_revdeck_action(sha, action)
+        claimed.unlink(missing_ok=True)
+        log(f"  [i] revdeck action for {sha[:12]}: {action['action']}")
+        schedule_revdeck_followups(sha, action["target"], now())
+        handled += 1
+    return handled
+
+
 def schedule_revdeck_followups(sha: str, target: str, requested_at: str) -> None:
     """After a run (or a follow-up) is saved: queue the next follow-up turn, or,
     with the GPU queue off, run the remaining ones here in turn. Never lets a
     follow-up problem touch the result already written."""
     try:
         loaded = _load_revdeck_doc(target, sha)
-        if not loaded or (loaded[1]["revdeck"].get("followups") or {}).get("status") not in ("pending", "queued"):
+        if not loaded:
+            return
+        path, payload = loaded
+        fu = payload["revdeck"].setdefault("followups", _initial_followups([], 0))
+        fu.setdefault("mode", _default_followup_mode(target, sha))
+        if fu.get("status") not in ("queued", "running"):
+            actions = _take_revdeck_actions(target, sha)
+            if actions:
+                apply_revdeck_actions(fu, actions)
+                _save_revdeck_doc(target, sha, path, payload, report=False)
+        if fu.get("status") not in ("pending", "queued"):
+            return
+        if fu.get("status") == "pending" and _next_followup_index(fu) is None and not fu.get("finish_requested") \
+                and fu.get("mode") == "manual":
+            fu["status"] = "awaiting"
+            fu["stop_reason"] = "waiting for the analyst to approve a step, ask a question or finish"
+            _save_revdeck_doc(target, sha, path, payload, report=False)
             return
         if revdeck_via_queue():
-            path, payload = loaded
             if enqueue_revdeck_followup(sha, target, requested_at):
                 payload["revdeck"]["followups"]["status"] = "queued"
                 _save_revdeck_doc(target, sha, path, payload, report=False)
@@ -1907,6 +2115,13 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
     path, payload = loaded
     info = payload["revdeck"]
     fu = info.get("followups") or {}
+    fu.setdefault("mode", _default_followup_mode(target, sha))
+    actions = _take_revdeck_actions(target, sha)
+    if actions:
+        apply_revdeck_actions(fu, actions)
+        if fu.get("status") == "stopped":
+            _save_revdeck_doc(target, sha, path, payload, report=True)
+            return True, "stopped by the analyst", False
     if fu.get("status") not in ("pending", "queued", "running"):
         return True, f"nothing to follow up (status {fu.get('status')!r})", False
     session = info.get("session") or {}
@@ -1923,11 +2138,22 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
     store = rdf.ArtifactStore(_load_transcript_outputs(target, sha))
     seconds_left = budget["seconds"] - used["seconds"]
 
-    can_step = (pending and used["turns"] < budget["turns"] - 1
-                and used["tokens_estimated"] < budget["tokens_estimated"] and seconds_left > 0)
+    manual = fu.get("mode") == "manual"
+    next_idx = _next_followup_index(fu)
+    limit_hit = (used["turns"] >= budget["turns"] - 1 or used["tokens_estimated"] >= budget["tokens_estimated"]
+                 or seconds_left <= 0)
+    can_step = next_idx is not None and not limit_hit
     can_synthesize = done and any(d.get("status") == "done" for d in done) \
-        and used["turns"] < budget["turns"] and seconds_left > 0
-    if not can_step and pending:
+        and used["turns"] < budget["turns"] and seconds_left > 0 and (not manual or fu.get("finish_requested"))
+    if manual and not can_step and not limit_hit and not fu.get("finish_requested"):
+        # Manual mode: nothing approved yet. Wait for the analyst instead of
+        # writing the verdict or dropping the recommended steps.
+        fu["status"] = "awaiting"
+        fu["stop_reason"] = "waiting for the analyst to approve a step, ask a question or finish"
+        info["_artifact_outputs"] = store.outputs
+        _save_revdeck_doc(target, sha, path, payload, report=False)
+        return True, fu["stop_reason"], False
+    if limit_hit and pending:
         limits = []
         if used["turns"] >= budget["turns"] - 1:
             limits.append(f"turn budget ({used['turns']} of {budget['turns']} follow-up turns used, the last one kept for the verdict)")
@@ -1948,13 +2174,14 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
     timeout = max(60, min(REVDECK_CHAT_TIMEOUT, seconds_left))
 
     if can_step:
-        step = pending.pop(0)
+        step = pending.pop(next_idx)
+        question = step.get("kind") == "question"
         entry, worker_calls = None, []
         if step.get("function"):
             entry, call = _resolve_function(job_id, step["function"], store)
             worker_calls.append(call)
         before = len(_revdeck_history(job_id, thread_id) or [])
-        message = rdf.followup_message(step, index, entry)
+        message = analyst_question_message(step["text"]) if question else rdf.followup_message(step, index, entry)
         # An unresolved function still gets its turn: the model is asked
         # to find it with its own read-only tools (copilot mode).
         kwargs = ({"mode": "autonomous", "workflow": "selected_function", "target": entry,
@@ -1970,7 +2197,8 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
         if not new or new[0].get("role") != "user":
             new.insert(0, {"role": "user", "turn": turn, "at": started_at, "text": message,
                            "text_chars": len(message), "text_ref": None})
-        new[0]["followup"] = {"index": index, "kind": "step", "step": step, "resolved_function": entry}
+        new[0]["followup"] = {"index": index, "kind": "question" if question else "step", "step": step,
+                              "resolved_function": entry}
         if worker_calls:
             new.insert(1, {"role": "assistant", "turn": turn, "at": started_at, "actor": "worker",
                            "text": "", "text_chars": 0, "text_ref": None, "tool_calls": worker_calls})
@@ -1997,7 +2225,7 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
         used.update(turns=used["turns"] + 1, seconds=used["seconds"] + elapsed,
                     tokens_estimated=used["tokens_estimated"] + tokens)
         done.append({
-            "index": index, "kind": "step", "step": step, "resolved_function": entry,
+            "index": index, "kind": "question" if question else "step", "step": step, "resolved_function": entry,
             "status": "done" if chat else "failed", "error": reason,
             "answer": _clean(answer, 4000, keep_newlines=True),
             "tool_calls": sum(len(m.get("tool_calls") or []) for m in new),
@@ -3880,6 +4108,13 @@ def main() -> int:
         drain_statictools()
         return 0
 
+    # #4338 part C: analyst actions are cheap and must not wait behind a long
+    # Ghidra analysis that holds the drain lock; each marker is claimed by a
+    # rename, so racing invocations are safe.
+    try:
+        drain_revdeck_actions()
+    except Exception as e:  # noqa: BLE001 -- never blocks the analysis drain
+        log(f"  [!] revdeck actions: {e!r}")
     # The path unit fires on every spool change, so several invocations can
     # race during a burst. Only one may drain: concurrent analyses would
     # compete for the same Ghidra project directory.
@@ -3891,6 +4126,10 @@ def main() -> int:
         return 0
     exit_code = drain()
     drain_revdeck()
+    try:
+        drain_revdeck_actions()  # markers that arrived during the drain (the path unit does not re-fire for them)
+    except Exception as e:  # noqa: BLE001
+        log(f"  [!] revdeck actions: {e!r}")
     return exit_code
 
 
