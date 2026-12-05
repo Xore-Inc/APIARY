@@ -116,7 +116,7 @@ class WebPage(unittest.TestCase):
 
     def test_registrable_domain(self):
         self.assertEqual(webpage.registrable("a.b.example.co.uk"), "example.co.uk")
-        self.assertEqual(webpage.registrable("honeypot.xore.rocks"), "xore.rocks")
+        self.assertEqual(webpage.registrable("www.shop.example.rocks"), "example.rocks")
         self.assertEqual(webpage.registrable("1.2.3.4"), "1.2.3.4")
 
 

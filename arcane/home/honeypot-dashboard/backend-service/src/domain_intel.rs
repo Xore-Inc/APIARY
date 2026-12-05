@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn registrable_domains() {
-        assert_eq!(registrable("honeypot.xore.rocks").as_deref(), Some("xore.rocks"));
+        assert_eq!(registrable("www.shop.example.rocks").as_deref(), Some("example.rocks"));
         assert_eq!(registrable("A.B.Example.CO.UK.").as_deref(), Some("example.co.uk"));
         assert_eq!(registrable("example.com").as_deref(), Some("example.com"));
         for bad in ["localhost", "1.2.3.4", "::1", "a..b", "-a.com", "a_b.com", "x.123", "", "https://example.com/path"] {
@@ -320,7 +320,7 @@ mod tests {
         let doc = json!({"services": [[["com", "net"], ["http://insecure/", "https://rdap.verisign.com/com/v1/"]], [["rocks"], ["https://rdap.identitydigital.services/rdap"]]]});
         let services = parse_bootstrap(&doc);
         assert_eq!(base_for(&services, "example.com").as_deref(), Some("https://rdap.verisign.com/com/v1/"));
-        assert_eq!(base_for(&services, "xore.rocks").as_deref(), Some("https://rdap.identitydigital.services/rdap/"));
+        assert_eq!(base_for(&services, "example.rocks").as_deref(), Some("https://rdap.identitydigital.services/rdap/"));
         assert!(base_for(&services, "example.de").is_none());
     }
 
