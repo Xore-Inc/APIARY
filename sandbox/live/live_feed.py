@@ -514,7 +514,7 @@ class Http:
 
 class Flow:
     __slots__ = ("id", "proto", "client", "server", "first", "last", "pkts", "bytes", "sni", "state",
-                 "c2s", "s2c", "http", "updated", "dirty", "keep")
+                 "c2s", "s2c", "http", "updated", "dirty", "keep", "cc")
 
     def __init__(self, fid, proto, client, server, t, cap, keep_segments, keep):
         self.id, self.proto, self.client, self.server = fid, proto, client, server
@@ -529,26 +529,33 @@ class Flow:
         self.http = Http() if proto == "tcp" and keep else None
         self.updated = 0.0
         self.dirty = False
+        self.cc = ""
 
     def summary(self) -> dict:
         return {"conn": self.id, "proto": self.proto, "client": f"{self.client[0]}:{self.client[1]}",
                 "server": f"{self.server[0]}:{self.server[1]}", "server_ip": self.server[0], "server_port": self.server[1],
                 "first": round(self.first, 3), "last": round(self.last, 3), "pkts_out": self.pkts[0], "pkts_in": self.pkts[1],
-                "bytes_out": self.bytes[0], "bytes_in": self.bytes[1], "sni": self.sni, "state": self.state}
+                "bytes_out": self.bytes[0], "bytes_in": self.bytes[1], "sni": self.sni, "state": self.state, "cc": self.cc}
 
 
 class Net:
     """Connections, DNS and HTTP from a stream of packets."""
 
-    def __init__(self, guest_net: str = "", cap: int = FEED_STREAM_CAP, keep_segments: bool = False, only: str = ""):
+    def __init__(self, guest_net: str = "", cap: int = FEED_STREAM_CAP, keep_segments: bool = False, only: str = "",
+                 keep_limit: int | None = None):
         self.guest_net = guest_net
         self.cap = cap
         self.keep_segments = keep_segments
         self.only = only
+        # #4338 add. 2: the recorded streams keep the bytes of at most this many
+        # TCP connections (the first ones); later ones are counted, not kept.
+        self.keep_limit = keep_limit
+        self.kept = 0
         self.flows: OrderedDict = OrderedDict()
         self.index: dict = {}
         self.dropped_flows = 0
         self.packets = 0
+        self.geo = None  # #4338 add. 2: a geo_mmdb.Reader, when the host has the country database
 
     def is_guest(self, ip: str) -> bool:
         return bool(self.guest_net) and ip.startswith(self.guest_net)
@@ -574,7 +581,12 @@ class Net:
             client, server = (src, sport), (dst, dport)
         fid = conn_id(proto, client, server, t)
         keep = not self.only or fid == self.only
+        if keep and proto == "tcp" and self.keep_limit is not None:
+            keep = self.kept < self.keep_limit
+            self.kept += keep
         flow = Flow(fid, proto, client, server, t, self.cap, self.keep_segments, keep)
+        if self.geo is not None and not self.is_guest(server[0]):
+            flow.cc = self.geo.country(server[0])
         self.flows[fid] = flow
         self.index[(proto, client[0], client[1], server[0], server[1])] = flow
         return flow, 0 if (src, sport) == client else 1
@@ -661,6 +673,11 @@ def stream_dump(pcap: Path, conn: str, guest_net: str = "", cap: int = DUMP_STRE
         return {"error": "no such connection in this run's capture"}
     if flow.proto == "udp":
         return {"conn": conn, **flow.summary(), "messages": udp, "truncated": len(udp) >= 2000}
+    return tcp_stream(flow, cap)
+
+
+def tcp_stream(flow, cap: int) -> dict:
+    """A kept TCP connection as the messages each side sent in turn."""
     marks = [("out", t, off, n) for t, off, n in flow.c2s.segments] + [("in", t, off, n) for t, off, n in flow.s2c.segments]
     marks.sort(key=lambda m: m[1])
     messages: list = []
@@ -674,7 +691,7 @@ def stream_dump(pcap: Path, conn: str, guest_net: str = "", cap: int = DUMP_STRE
         raw = bytes(src[msg["offset"]:msg.pop("_end")])
         msg["size"] = len(raw)
         msg["data"] = b64(raw)
-    return {"conn": conn, **flow.summary(), "messages": messages,
+    return {"conn": flow.id, **flow.summary(), "messages": messages,
             "bytes_kept_out": len(flow.c2s.data), "bytes_kept_in": len(flow.s2c.data),
             "truncated": flow.c2s.truncated or flow.s2c.truncated, "cap": cap}
 
@@ -854,6 +871,19 @@ class Stats:
 
 # --- the feed --------------------------------------------------------------------------
 
+_GEO: list = []
+
+
+def _geo():
+    """The host's country database (geo_mmdb), opened once per process; None without it."""
+    if not _GEO:
+        try:
+            import geo_mmdb
+            _GEO.append(geo_mmdb.open_default())
+        except ImportError:
+            _GEO.append(None)
+    return _GEO[0]
+
 
 def sources_of(state: dict) -> dict:
     """What this run can show live and, where it cannot, why."""
@@ -870,7 +900,7 @@ def sources_of(state: dict) -> dict:
         "threats": entry(bool(feeds.get("eve")), "No Suricata sensor watches this run's guest, so there are no live alerts. The PCAP download can be run through a sensor offline."),
         "processes": entry(bool(feeds.get("console")), reasons.get("processes", "This run has no live guest monitor.")),
         "files": entry(bool(feeds.get("console")), reasons.get("files", "This run has no live guest monitor.")),
-        "stats": entry(bool(feeds.get("stats_domain")), "No domain statistics for this run."),
+        "stats": entry(bool(feeds.get("stats_domain") or feeds.get("stats_log")), "No domain statistics for this run."),
         "actions": entry(bool(feeds.get("actions")), "This run keeps no action log."),
         "browser": entry(network and bool(feeds.get("browser_dir")), "Not a browser run, or no live capture.",
                          "Pages come from the live HTTP feed; the browser's own network log is read when the run ends." if feeds.get("browser_dir") else ""),
@@ -886,11 +916,15 @@ class Feed:
         feeds = state.get("feeds") or {}
         self.pcap = PcapFollower(Path(feeds["pcap"])) if feeds.get("pcap") else None
         self.net = Net(feeds.get("guest_net", ""))
+        self.net.geo = _geo()
         self.mitm = LineFollower(Path(feeds["mitm"])) if feeds.get("mitm") else None
         self.eve = LineFollower(Path(feeds["eve"])) if feeds.get("eve") else None
         self.console = LineFollower(Path(feeds["console"])) if feeds.get("console") else None
         self.actions = LineFollower(Path(feeds["actions"])) if feeds.get("actions") else None
         self.stats = Stats(feeds["stats_domain"], stats_reader) if feeds.get("stats_domain") else None
+        # #4338 add. 2: the samples the runner logged while the guest ran (stats_logger),
+        # read back when the run is recorded for replay.
+        self.stats_log = LineFollower(Path(feeds["stats_log"])) if feeds.get("stats_log") else None
         self.control_reader = control_reader
         self.last_control = None
         self.last_stats = 0.0
@@ -935,6 +969,8 @@ class Feed:
                     continue
                 if isinstance(entry, dict):
                     out.append({"k": "action", **{k: entry[k] for k in ("seq", "t", "actor", "action", "detail", "by") if k in entry}})
+        if self.stats_log:
+            out += [ev for ev in (stats_line(line) for line in self.stats_log.lines()) if ev]
         if self.control_reader:
             control = self.control_reader()
             if control:
@@ -958,3 +994,169 @@ class Feed:
     def close(self):
         if self.pcap:
             self.pcap.close()
+
+
+# --- recorded runs (#4338 addendum 2) ---------------------------------------------------
+#
+# When a run ends, the runner records what its live feed showed, so the same
+# workspace page replays it beside the screen recording: one JSON object per
+# line (the feed's own events, ordered by time), and every kept TCP
+# connection's stream as its own file. Both are size-bounded and live beside
+# the run's other artifacts.
+
+RECORD_CAP = 48 * 1024 * 1024            # bytes of recorded feed per run
+RECORD_STREAMS = 300                     # TCP connections whose bytes are kept
+RECORD_STREAM_CAP = 1024 * 1024          # per direction per connection
+RECORD_STREAMS_TOTAL = 64 * 1024 * 1024  # all stream files of one run together
+STATS_NUMBERS = ("cpu_pct", "vcpus", "rss_kib", "mem_kib", "mem_max_kib", "guest_total_kib", "guest_free_kib")
+
+
+def stats_line(line: bytes):
+    """One line of the runner's stats log, reduced to known numeric fields."""
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(ev, dict) or not isinstance(ev.get("t"), (int, float)):
+        return None
+    out = {"k": "stats", "t": round(float(ev["t"]), 3)}
+    for key in STATS_NUMBERS:
+        if isinstance(ev.get(key), (int, float)) and not isinstance(ev.get(key), bool):
+            out[key] = ev[key]
+    return out
+
+
+def stats_logger(domain: str, path: Path, stop, every: float = STATS_EVERY, reader=domstats) -> None:
+    """Samples the domain's CPU and memory into `path` until `stop` is set
+    (a threading.Event); the run's recorded feed replays them. Bounded by the
+    run's length (one short line every `every` seconds)."""
+    stats = Stats(domain, reader)
+    with path.open("a", encoding="utf-8") as handle:
+        while not stop.is_set():
+            ev = stats.sample(time.time())
+            if ev:
+                handle.write(json.dumps({k: v for k, v in ev.items() if k != "k"}) + "\n")
+                handle.flush()
+            stop.wait(every)
+
+
+def _event_time(ev: dict) -> float:
+    t = ev.get("t")
+    if isinstance(t, (int, float)) and not isinstance(t, bool):
+        return float(t)
+    if isinstance(t, str) and t:
+        try:
+            from datetime import datetime
+            return datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return 0.0
+    return 0.0
+
+
+def record_feed(state: dict, out: Path, cap_bytes: int = RECORD_CAP) -> dict:
+    """The run's feed, read to the end of every source the run kept, written to
+    `out` (hello first, then events by time, then "end"). Never follows a
+    symlink at `out`; stops at `cap_bytes` and says so in the last line."""
+    feed = Feed({**state, "feeds": {k: v for k, v in (state.get("feeds") or {}).items() if k != "stats_domain"}},
+                control_reader=None, stats_reader=None)
+    events: list[dict] = []
+    now = 0.0
+    try:
+        idle = 0
+        while idle < 2:
+            now += CONN_UPDATE_EVERY
+            batch = feed.poll(now)
+            events += batch
+            idle = idle + 1 if not batch else 0
+        if feed.pcap_time:
+            events += feed.net.flush(feed.pcap_time + 10 * CONN_UPDATE_EVERY)
+            for flow in feed.net.flows.values():
+                events.append({"k": "conn_update", "t": round(flow.last, 3), **flow.summary()})
+    finally:
+        feed.close()
+    events.sort(key=_event_time)
+    hello = feed.hello()
+    hello["recorded"] = True
+    first = next((_event_time(e) for e in events if _event_time(e) > 0), 0.0)
+    last = max((_event_time(e) for e in events), default=0.0)
+    hello["first_event"], hello["last_event"] = round(first, 3), round(last, 3)
+    written = kept = 0
+    capped = False
+    if out.is_symlink():
+        raise OSError(f"{out} is a symlink")
+    part = out.with_name(f".{out.name}.{os.getpid()}.part")
+    with part.open("w", encoding="utf-8") as handle:
+        for ev in [hello, *events]:
+            line = json.dumps(ev, ensure_ascii=False, separators=(",", ":")) + "\n"
+            if written + len(line) > cap_bytes - 512:
+                capped = True
+                break
+            handle.write(line)
+            written += len(line)
+            kept += 1
+        end = {"k": "end", "t": round(last, 3), "reason": "recorded run" + (f" (cut at {cap_bytes} bytes)" if capped else "")}
+        handle.write(json.dumps(end) + "\n")
+    part.chmod(0o640)
+    os.replace(part, out)
+    return {"file": out.name, "events": kept - 1, "bytes": out.stat().st_size, "capped": capped,
+            "first_event": hello["first_event"], "last_event": hello["last_event"]}
+
+
+def dump_streams(pcap: Path, out_dir: Path, job: str, guest_net: str = "", max_conns: int = RECORD_STREAMS,
+                 per_dir_cap: int = RECORD_STREAM_CAP, total_cap: int = RECORD_STREAMS_TOTAL) -> dict:
+    """Every kept TCP connection of the capture with data, as
+    `<job>.stream-<conn>.json` in `out_dir` (the stream viewer's format), in
+    one pass over the capture. Bounded in connections, bytes per direction
+    and bytes overall."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", job or ""):
+        return {"files": 0, "error": "bad job name"}
+    follower = PcapFollower(pcap)
+    net = Net(guest_net, cap=per_dir_cap, keep_segments=True, keep_limit=max_conns)
+    while True:
+        batch = list(follower.packets(20000))
+        if not batch:
+            break
+        for t, data in batch:
+            net.packet(t, follower.linktype, data)
+    follower.close()
+    files = total = skipped = 0
+    for flow in net.flows.values():
+        if flow.proto != "tcp" or flow.c2s is None or not (flow.c2s.data or flow.s2c.data):
+            continue
+        text = json.dumps(tcp_stream(flow, per_dir_cap), separators=(",", ":"))
+        if total + len(text) > total_cap:
+            skipped += 1
+            continue
+        dest = out_dir / f"{job}.stream-{flow.id}.json"
+        if dest.is_symlink():
+            continue
+        dest.write_text(text, encoding="utf-8")
+        dest.chmod(0o640)
+        files += 1
+        total += len(text)
+    return {"files": files, "bytes": total, "skipped_over_cap": skipped,
+            "connections_not_kept": max(0, net.kept - max_conns), "dropped_flows": net.dropped_flows}
+
+
+def main(argv=None) -> int:
+    """`live_feed.py record --state STATE.json --out FEED.jsonl [--streams DIR --job JOB]`:
+    records a finished run for replay (the runners call record_feed/dump_streams directly)."""
+    import argparse
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("record")
+    r.add_argument("--state", required=True)
+    r.add_argument("--out", required=True)
+    r.add_argument("--streams")
+    r.add_argument("--job", default="")
+    args = parser.parse_args(argv)
+    state = json.loads(Path(args.state).read_text()[:1_000_000])
+    print(json.dumps(record_feed(state, Path(args.out))))
+    pcap = (state.get("feeds") or {}).get("pcap")
+    if args.streams and pcap:
+        print(json.dumps(dump_streams(Path(pcap), Path(args.streams), args.job, (state.get("feeds") or {}).get("guest_net", ""))))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

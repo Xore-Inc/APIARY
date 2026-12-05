@@ -183,3 +183,66 @@ The Windows guest runs the profile in its orchestrator; the Linux guest's
 automated user is the interaction module (`guest-interact.py`); CAPE keeps its
 human module. Every automation step lands in `interaction.log` and every
 control change in `actions.jsonl`; both go into the run report's Actions.
+
+## Recorded replay and web-page analysis (#4338 addendum 2)
+
+When a run with live video ends, the Windows runner records what its live
+feed showed, so the same workspace page replays it beside the screen
+recording, time-synced to the video:
+
+| File (export dir) | What | Bound |
+|---|---|---|
+| `<job>.feed.jsonl` | the run's feed (`live_feed.record_feed`): hello (`recorded: true`, first and last event), every event ordered by time, `end` | 48 MiB |
+| `<job>.stream-<conn>.json` | one TCP connection's bytes, message by message (the stream viewer's format, `live_feed.dump_streams`) | 300 connections, 1 MiB per direction, 64 MiB per run |
+| `stats.jsonl` (run dir) | the guest's CPU and memory every 2 s while it ran (`live_feed.stats_logger`), replayed as the CPU/RAM series | one line per sample |
+
+A URL run also gets its dynamic web-page analysis:
+
+| File | What |
+|---|---|
+| `<job>.webpages.json` | pages (from the target's first navigation on), per page: verdict, detections with severity and evidence, statistics, the parsed URL, the upstream certificate chain and whether it verifies, DNS A/AAAA answers with country, DOM snapshots and diffs against the served HTML, technologies with confidence, screen frames; plus every intercepted request with all headers (HTTP/2 pseudo-headers included) and where its bodies are |
+| `<job>.bodies.bin` | the decoded request and response bodies the requests point into (offset, length); 4 MiB per body, 64 MiB per run |
+| `<job>.shot-NN.png` | each kept screen frame on its own (the screenshot timeline) |
+
+Where the data comes from, all captured inside the run, nothing fetched
+afterwards:
+
+- **Gateway flows.** `webpage_mitm.py` reads the interception gateway's flow
+  dump (`netgw/mitm/flows.mitm`) inside the gateway image (`docker run
+  --network none --read-only`, its mitmproxy venv): every exchange in full and
+  the certificate chain each upstream server presented. The gateway runs with
+  `ssl_insecure` (it must reach broken sites too), so the chain is verified
+  here, against certifi's Mozilla roots, for the name the guest asked for.
+  Needs the mitm mode or guarded with TLS interception.
+- **DOM snapshots.** The Chromium URL launcher (Edge, Chrome) starts the
+  browser with a DevTools port on the guest's loopback (random per run) and
+  reads every open page 8 s after start, then every 20 s (8 rounds) and once
+  before it closes the browser: URL, title, the rendered HTML (4 MB), counts,
+  forms, script and link URLs, `document.cookie`. It evaluates in an isolated
+  world, so a page that replaced its own built-ins neither sees nor steers it.
+  Files: `Logs\browser\dom\NNN-<target>.json`. Firefox runs have none.
+- **Technologies.** `webtech.py` (ours) matches HTTP Archive's Wappalyzer
+  technology definitions (github.com/HTTPArchive/wappalyzer, **GPL-3.0**)
+  against headers, cookies, HTML, meta tags, script URLs and the URL. The
+  definitions are data, never vendored here: `sandbox/install-webtech.sh`
+  fetches one pinned commit (tarball SHA-256 checked) into
+  `/var/lib/honeypot-windows-sandbox/webtech/<commit>` with its LICENSE and a
+  `source.json`, and moves `current`. `js` and `dom` fingerprints are not
+  evaluated. Bump: new COMMIT + SHA256 in the script, re-run.
+- **Countries.** `geo_mmdb.py` reads the host's GeoLite2-Country database
+  (stdlib MaxMind DB reader); lookups stay on the host. The live feed adds
+  `cc` to connections when the bridge can read the database.
+- **Domain registration.** Not captured: the backend's
+  `GET /api/v1/intel/rdap?domain=` looks the registrable domain up on demand
+  (IANA bootstrap, 24 h cache, 1 h for failures, one request a second and 30 a
+  minute across callers, 429 beyond; only the name is sent). TLDs without
+  RDAP (some ccTLDs) answer `available: false` with the reason.
+
+The backend serves all of it through
+`GET /api/v1/workbench/runs/{id}/artifacts/{analyzer_id}/{kind}` with kinds
+`feed`, `webpages`, `bodies` (Range honoured), `stream-<conn>` and `shot-NN`,
+under the same rules as the PCAP (owner or admin; viewers 403).
+
+Install: `sandbox/install-run-targets.sh` (webpage.py, webpage_mitm.py,
+webtech.py), `sandbox/live/install-live.sh` (geo_mmdb.py, live_feed.py),
+`sandbox/install-webtech.sh` (the fingerprints).
