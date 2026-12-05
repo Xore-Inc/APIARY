@@ -396,7 +396,8 @@ Fresh upstream rules and knowledge first; custom rules only for gaps.
 `scripts/install-upstream-feeds.sh` (homeserver, re-run after a `git pull`,
 replaced files kept as `*.bak-feeds-<ts>`) installs the scripts under
 `/usr/local/libexec/apiary-feeds`, builds the `apiary-sigma` image (pySigma +
-Elasticsearch backend, hash-pinned wheels, `analysis/sigma/`) and three timers:
+Elasticsearch backend, hash-pinned wheels, `analysis/sigma/`) and four timers (the fourth,
+`apiary-reputation-lookup`, is described under "Reputation feeds and lookup services"):
 
 | Timer | When | Does |
 |---|---|---|
@@ -469,6 +470,68 @@ own run and on no other run).
 only with an Auth-Key since 2026-10-21. Put it in `/etc/apiary/abusech-auth-key`
 (root, 0600); without it the three sources are recorded as `disabled` (listed,
 not alarmed). Rows land in `apiary-knowledge-ioc-v1`.
+
+**Reputation feeds and lookup services (feeds-2, #4339).** `scripts/upstream-reputation-feeds.py`
+(installed beside the others; units `apiary-reputation-lookup.{service,timer}`, every 15 min).
+
+*Feeds* (downloaded by the daily run into `upstream/<source>/<version>/`, each with a
+manifest: source, version, retrieval time, URLs, SHA-256 per file, licence/terms;
+the five newest versions are kept; an unchanged upstream is a sync, not a new version):
+
+| Source | What | Verdict | Terms recorded |
+|---|---|---|---|
+| `feodo-tracker`, `sslbl` | abuse.ch botnet C2 IPs, JA3 and certificate SHA-1 blacklists (sent with the abuse.ch Auth-Key) | malicious | abuse.ch (CC0, fair use) |
+| `spamhaus-drop` | DROP (EDROP is merged into it; `edrop.txt` is fetched to record that) | malicious | Spamhaus DROP terms |
+| `firehol-level1`, `et-compromised` | aggregated attackers, ET compromised IPs | malicious | FireHOL / ET Open (BSD) |
+| `blocklist-de`, `cins-army`, `dshield`, `tor-exit` | reported attackers, CI Army, DShield blocks, Tor exits | suspicious | each list's terms (DShield CC BY-NC-SA) |
+| `openphish` | community phishing URLs and their hosts | malicious | OpenPhish community terms |
+| `misp-circl`, `misp-botvrij` | detection-worthy (`to_ids`) indicators of the recent MISP OSINT events; the event is the indicator's "pulse" | suspicious | CIRCL / Botvrij.eu terms |
+
+Rows go to `apiary-knowledge-ioc-v1` (typed keys `network` (ip_range), `sha256`, `domain`,
+`ja3`, `cert_sha1`). A row that covers a private range or one of the fleet's own addresses is
+dropped at fetch time. Four enrich policies (`apiary-ioc-ip-v1` is a *range* policy, so a
+blocklist CIDR matches every address inside it) feed the ingest pipeline
+`apiary-reputation-enrich`, called by `geoip-honeypot`: an event whose source address,
+payload SHA-256, JA3 or TLS certificate is listed carries ECS `threat.enrichments`
+(`indicator.*`, `matched.{field,atomic}`, `feed.{name,version,kind,verdict,score}`, MISP/OTX
+`indicator.pulse`) and the roll-up `apiary.reputation.{level,sources,count}`.
+
+*Lookup services* (AbuseIPDB, OTX, CrowdSec CTI, GreyNoise Community, VirusTotal public,
+Hybrid Analysis, MalShare, Pulsedive, URLScan, Shodan InternetDB). Each turns on when its
+key file exists (`/etc/apiary/{abuseipdb,alienvault,crowdsec,greynoise,hybrid,malshare,pulsedrive,urlscan,virustotal}-api-key`,
+root 0600; InternetDB needs none; PhishTank is not used, it no longer takes registrations).
+Rules the code enforces (`scripts/tests/test_upstream_reputation_feeds.py`):
+
+* only IP addresses, SHA-256 hashes and (for OTX, VirusTotal, Pulsedive, URLScan) domains
+  are sent; there is no code path that uploads a sample or submits a URL: only the read
+  endpoints exist (VirusTotal GET `/ip_addresses|files|domains`, URLScan GET `/search`,
+  Hybrid Analysis GET `/overview`, MalShare `details` (never `getfile`), Pulsedive
+  `indicator.php` (never `analyze.php`));
+* never a private or reserved address, one of the fleet's own addresses
+  (`/etc/apiary/feeds-own-ips`, written by the installer from the stacks' `.env`), or one of
+  the fleet's domains (`/etc/apiary/feeds-own-domains`), checked at queue time and again at
+  the call; ES-side candidate selection applies the same files;
+* cache in `/var/lib/apiary/knowledge/reputation/lookups.sqlite` with a TTL per source (2 d to
+  14 d; "not found" is cached too), a persistent queue per provider ordered by event count
+  (a captured payload hash outranks a scanner), a budget per provider below its free limit
+  (AbuseIPDB 500/day, VirusTotal 480/day and one call per 15.5 s, GreyNoise 40/week, CrowdSec
+  25/day, Pulsedive 40/day, URLScan 150/day, ...), pacing, exponential backoff on 429/5xx/timeouts
+  (Retry-After honoured; an exhausted day stops the provider until the next UTC day), and no retry
+  of a rejected key until its file changes;
+* a key is read from its file and placed in one request header (or, for MalShare and Pulsedive,
+  which accept nothing else, the query string of one HTTPS request, never followed through a
+  redirect); never in argv, logs, status files or error text.
+
+`python3 -I /usr/local/libexec/apiary-feeds/upstream-reputation-feeds.py validate` makes one
+harmless call per key (account/quota endpoint or a lookup of 8.8.8.8) and prints valid / invalid /
+rate-limited per provider, never a key. Results are exported to `reputation/export/*.jsonl` and
+loaded into `apiary-knowledge-reputation-v1` (one row per provider and indicator, with the
+verdict, the provider's summary, OTX pulses, version and look-up time). The quota used appears
+in each lookup service's freshness row (`quota`, GET `/api/v1/feeds`) and in the dashboard
+panel; lookup services have a 6 h window, so a pass that stops running trips the stale alarm.
+`GET /api/v1/reputation?ips=&hashes=&domains=` returns every source's entry per indicator; the
+sources list, the IOC catalog (hash and domain rows), the source (IP) pages and the IOC pages
+show it.
 
 **Suricata ET Open** runs on the VPS only (the homeserver has no Suricata):
 `hp-suricata-rules-refresh` runs `suricata-update` every 6 h and live-reloads

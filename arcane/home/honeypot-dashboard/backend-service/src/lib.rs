@@ -132,6 +132,7 @@ pub mod store_window;
 pub mod stores;
 pub mod ics_severity;
 pub mod ioc_correlation;
+pub mod reputation;
 pub mod threat_intel;
 pub mod topology;
 pub mod trust;
@@ -1071,6 +1072,7 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(exploits::exploits))
         .routes(utoipa_axum::routes!(exploits::techniques))
         .routes(utoipa_axum::routes!(feeds::feeds))
+        .routes(utoipa_axum::routes!(reputation::reputation))
         .routes(utoipa_axum::routes!(detections::detections))
         .routes(utoipa_axum::routes!(entity_details::entity_timeline))
         .routes(utoipa_axum::routes!(entity_details::entity_related))

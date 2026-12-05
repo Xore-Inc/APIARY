@@ -52,6 +52,11 @@ pub struct SourceRow {
     /// the field is absent there and those answers are unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub org: Option<String>,
+    /// What the upstream feeds and lookup services say about the address
+    /// (#4339 feeds-2): worst verdict, how many sources flagged it, their
+    /// names. Absent when nothing is known (and past the busiest rows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rep: Option<crate::reputation::Badge>,
 }
 
 #[derive(Serialize)]
@@ -91,7 +96,7 @@ pub async fn sources(
         let ips = parse_ips(raw).map_err(|message| (StatusCode::BAD_REQUEST, message))?;
         let wanted = ips.len() as u64;
         let result = state.es.search(sources_body_for(wanted, Some(&ips))).await.map_err(bad_gateway)?;
-        return Ok(Json(sources_page(&result, 0, wanted)));
+        return Ok(Json(with_reputation(&state, sources_page(&result, 0, wanted)).await));
     }
     let size = (q.offset + q.size).min(SOURCES_CAP);
     // #3756: the worker's snapshot of this same request at the cap, when a
@@ -100,7 +105,23 @@ pub async fn sources(
         Some(snapshot) => snapshot,
         None => state.es.search(sources_body(size)).await.map_err(bad_gateway)?,
     };
-    Ok(Json(sources_page(&result, q.offset, size)))
+    Ok(Json(with_reputation(&state, sources_page(&result, q.offset, size)).await))
+}
+
+/// Adds the reputation badge to the busiest rows of a page (#4339 feeds-2):
+/// one read of the reputation tables for all of them, best effort.
+async fn with_reputation(state: &AppState, mut page: SourcesPage) -> SourcesPage {
+    let ips: Vec<String> = page
+        .rows
+        .iter()
+        .take(crate::reputation::LIST_CAP)
+        .filter_map(|row| row.ip.parse::<std::net::IpAddr>().ok().map(|ip| ip.to_string()))
+        .collect();
+    let badges = crate::reputation::badges(state, crate::reputation::Kind::Ip, &ips).await;
+    for row in page.rows.iter_mut() {
+        row.rep = badges.get(&row.ip).cloned();
+    }
+    page
 }
 
 /// The most rows `/api/v1/sources` lists; the terms aggregation asks for
@@ -213,6 +234,7 @@ fn sources_page(result: &Value, offset: u64, size: u64) -> SourcesPage {
             org: bucket.get("org").map(|org| {
                 org["buckets"].as_array().and_then(|b| b.first()).map(|b| text(&b["key"])).unwrap_or_default()
             }),
+            rep: None,
         })
         .collect();
     // The cardinality agg counts the whole window while the terms agg

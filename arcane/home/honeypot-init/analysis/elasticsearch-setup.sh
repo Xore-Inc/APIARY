@@ -258,6 +258,18 @@ if ! curl -fs -o /dev/null "$es_url/apiary-knowledge-ioc-v1"; then
   curl -fsS -X PUT "$es_url/apiary-knowledge-ioc-v1" -H 'Content-Type: application/json' \
     --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"type": {"type": "keyword"}, "value": {"type": "keyword", "ignore_above": 2048}, "source": {"type": "keyword"}, "ioc_version": {"type": "keyword"}, "threat": {"type": "keyword"}, "malware": {"type": "keyword"}, "tags": {"type": "keyword"}, "first_seen": {"type": "keyword"}, "last_seen": {"type": "keyword"}, "confidence": {"type": "integer"}, "status": {"type": "keyword"}, "reference": {"type": "keyword", "ignore_above": 1024}}}}' >/dev/null
 fi
+# #4339 feeds-2: the typed keys the reputation enrich policies match on
+# (network = ip_range for the range policy, sha256 / domain / ja3 / cert_sha1),
+# the per-row verdict and the MISP / OTX "pulse" a row came from. Safe to repeat.
+curl -fsS -X PUT "$es_url/apiary-knowledge-ioc-v1/_mapping" -H 'Content-Type: application/json' \
+  --data-binary '{"properties": {"network": {"type": "ip_range"}, "sha256": {"type": "keyword"}, "domain": {"type": "keyword"}, "ja3": {"type": "keyword"}, "cert_sha1": {"type": "keyword"}, "verdict": {"type": "keyword"}, "pulse_id": {"type": "keyword"}, "pulse_name": {"type": "keyword", "ignore_above": 512}, "pulse_author": {"type": "keyword"}, "pulse_url": {"type": "keyword", "ignore_above": 1024}}}' >/dev/null
+# Lookup-service results (AbuseIPDB, GreyNoise, CrowdSec, VirusTotal, Hybrid
+# Analysis, URLScan, OTX, Pulsedive, Shodan InternetDB, MalShare), one row per
+# source and indicator, written by upstream-reputation-feeds.py load.
+if ! curl -fs -o /dev/null "$es_url/apiary-knowledge-reputation-v1"; then
+  curl -fsS -X PUT "$es_url/apiary-knowledge-reputation-v1" -H 'Content-Type: application/json' \
+    --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"source": {"type": "keyword"}, "indicator": {"type": "keyword"}, "indicator_type": {"type": "keyword"}, "found": {"type": "boolean"}, "verdict": {"type": "keyword"}, "score": {"type": "float"}, "summary": {"type": "keyword", "ignore_above": 512}, "tags": {"type": "keyword"}, "malware": {"type": "keyword"}, "pulse_ids": {"type": "keyword"}, "pulse_names": {"type": "keyword", "ignore_above": 512}, "ports": {"type": "integer"}, "cves": {"type": "keyword"}, "reference": {"type": "keyword", "ignore_above": 1024}, "source_version": {"type": "keyword"}, "looked_up_at": {"type": "date"}, "expires_at": {"type": "date"}, "details": {"type": "object", "enabled": false}, "pulses": {"type": "object", "enabled": false}}}}' >/dev/null
+fi
 if ! curl -fs -o /dev/null "$es_url/apiary-detections-v1"; then
   curl -fsS -X PUT "$es_url/apiary-detections-v1" -H 'Content-Type: application/json' \
     --data-binary '{"settings": {"number_of_shards": 1, "number_of_replicas": 0}, "mappings": {"dynamic": false, "properties": {"@timestamp": {"type": "date"}, "detected_at": {"type": "date"}, "detection": {"properties": {"engine": {"type": "keyword"}, "target": {"type": "keyword"}, "release": {"type": "keyword"}, "query": {"type": "keyword", "index": false}}}, "rule": {"properties": {"id": {"type": "keyword"}, "title": {"type": "keyword"}, "level": {"type": "keyword"}, "status": {"type": "keyword"}, "author": {"type": "keyword"}, "description": {"type": "text"}, "references": {"type": "keyword", "index": false}, "tags": {"type": "keyword"}, "attack": {"type": "keyword"}, "license": {"type": "keyword"}, "source": {"type": "keyword"}, "package": {"type": "keyword"}, "release": {"type": "keyword"}}}, "event": {"properties": {"index": {"type": "keyword"}, "id": {"type": "keyword"}, "sensor": {"type": "keyword"}, "category": {"type": "keyword"}}}, "session": {"properties": {"id": {"type": "keyword"}}}, "source": {"properties": {"ip": {"type": "ip", "ignore_malformed": true}}}, "destination": {"properties": {"port": {"type": "integer", "ignore_malformed": true}}}, "network": {"properties": {"community_id": {"type": "keyword"}}}, "threat": {"properties": {"technique": {"properties": {"id": {"type": "keyword"}}}}}, "excerpt": {"type": "flattened", "ignore_above": 4096}}}}' >/dev/null
@@ -281,6 +293,25 @@ fi
 # sync re-executes after every load. Cheap on an unchanged source.
 curl -fsS -X POST "$es_url/_enrich/policy/apiary-cve-v1/_execute?wait_for_completion=true" >/dev/null
 curl -fsS -X POST "$es_url/_enrich/policy/apiary-attack-v1/_execute?wait_for_completion=true" >/dev/null
+# #4339 feeds-2: reputation. Four policies over the indicator catalog (the feed
+# rows: a range policy for source addresses, so a blocklist CIDR matches every
+# address inside it; exact policies for payload SHA-256, JA3 and certificate
+# SHA-1) and one over the lookup-service results. Fields are enriched into
+# events by apiary-reputation-enrich below as ECS threat.enrichments.
+rep_enrich_fields='["source", "type", "value", "verdict", "threat", "malware", "tags", "confidence", "reference", "ioc_version", "first_seen", "last_seen", "pulse_id", "pulse_name"]'
+for rep_policy in "apiary-ioc-ip-v1:range:network" "apiary-ioc-sha256-v1:match:sha256" "apiary-ioc-ja3-v1:match:ja3" "apiary-ioc-certsha1-v1:match:cert_sha1"; do
+  rep_name=${rep_policy%%:*}; rep_rest=${rep_policy#*:}; rep_kind=${rep_rest%%:*}; rep_field=${rep_rest#*:}
+  if ! curl -fs "$es_url/_enrich/policy/$rep_name" | grep -q "\"$rep_name\""; then
+    curl -fsS -X PUT "$es_url/_enrich/policy/$rep_name" -H 'Content-Type: application/json' \
+      --data-binary "{\"$rep_kind\": {\"indices\": \"apiary-knowledge-ioc-v1\", \"match_field\": \"$rep_field\", \"enrich_fields\": $rep_enrich_fields, \"query\": {\"exists\": {\"field\": \"$rep_field\"}}}}" >/dev/null
+  fi
+  curl -fsS -X POST "$es_url/_enrich/policy/$rep_name/_execute?wait_for_completion=true" >/dev/null
+done
+if ! curl -fs "$es_url/_enrich/policy/apiary-reputation-v1" | grep -q '"apiary-reputation-v1"'; then
+  curl -fsS -X PUT "$es_url/_enrich/policy/apiary-reputation-v1" -H 'Content-Type: application/json' \
+    --data-binary '{"match": {"indices": "apiary-knowledge-reputation-v1", "match_field": "indicator", "enrich_fields": ["source", "indicator_type", "found", "verdict", "score", "summary", "tags", "malware", "pulse_ids", "pulse_names", "source_version", "looked_up_at", "reference"], "query": {"term": {"found": true}}}}' >/dev/null
+fi
+curl -fsS -X POST "$es_url/_enrich/policy/apiary-reputation-v1/_execute?wait_for_completion=true" >/dev/null
 
 # 3. The correlation fields every telemetry family carries, as one component
 # template the event templates below compose. session.id is the cross-family
@@ -289,7 +320,7 @@ curl -fsS -X POST "$es_url/_enrich/policy/apiary-attack-v1/_execute?wait_for_com
 # apiary.enrichment.* records which knowledge versions validated them, what
 # was refused (an id not in the official list), and the pipeline schema the
 # document went through (the backfill's progress marker).
-correlation_properties='{"session": {"properties": {"id": {"type": "keyword"}}}, "vulnerability": {"properties": {"id": {"type": "keyword"}, "enumeration": {"type": "keyword"}}}, "threat": {"properties": {"framework": {"type": "keyword"}, "technique": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}, "subtechnique": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}}}}}, "tactic": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}}}}}, "apiary": {"properties": {"enrichment": {"properties": {"schema": {"type": "integer"}, "cve_sources": {"type": "keyword"}, "attck_sources": {"type": "keyword"}, "rejected_cve": {"type": "keyword"}, "rejected_attck": {"type": "keyword"}, "cvelist_version": {"type": "keyword"}, "attack_version": {"type": "keyword"}}}}}}'
+correlation_properties='{"session": {"properties": {"id": {"type": "keyword"}}}, "vulnerability": {"properties": {"id": {"type": "keyword"}, "enumeration": {"type": "keyword"}}}, "threat": {"properties": {"framework": {"type": "keyword"}, "technique": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}, "subtechnique": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}}}}}, "tactic": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}}}, "enrichments": {"properties": {"indicator": {"properties": {"type": {"type": "keyword"}, "name": {"type": "keyword", "ignore_above": 1024}, "ip": {"type": "ip"}, "provider": {"type": "keyword"}, "reference": {"type": "keyword", "ignore_above": 1024}, "description": {"type": "keyword", "ignore_above": 512}, "confidence": {"type": "keyword"}, "first_seen": {"type": "keyword"}, "last_seen": {"type": "keyword"}, "malware": {"type": "keyword"}, "pulse": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword", "ignore_above": 512}}}}}, "matched": {"properties": {"atomic": {"type": "keyword", "ignore_above": 1024}, "field": {"type": "keyword"}, "index": {"type": "keyword"}, "type": {"type": "keyword"}}}, "feed": {"properties": {"name": {"type": "keyword"}, "version": {"type": "keyword"}, "kind": {"type": "keyword"}, "verdict": {"type": "keyword"}, "score": {"type": "float"}, "looked_up_at": {"type": "keyword"}}}}}}}, "apiary": {"properties": {"reputation": {"properties": {"level": {"type": "keyword"}, "sources": {"type": "keyword"}, "count": {"type": "integer"}}}, "enrichment": {"properties": {"schema": {"type": "integer"}, "cve_sources": {"type": "keyword"}, "attck_sources": {"type": "keyword"}, "rejected_cve": {"type": "keyword"}, "rejected_attck": {"type": "keyword"}, "cvelist_version": {"type": "keyword"}, "attack_version": {"type": "keyword"}}}}}}'
 curl -fsS -X PUT "$es_url/_component_template/apiary-correlation-v1" -H 'Content-Type: application/json' \
   --data-binary "{\"template\": {\"mappings\": {\"properties\": $correlation_properties}}, \"_meta\": {\"issues\": \"#4075 #4076\"}}" >/dev/null
 
@@ -405,6 +436,117 @@ JSON
 curl -fsS -X PUT "$es_url/_ingest/pipeline/apiary-threat-enrich" \
   -H 'Content-Type: application/json' \
   --data-binary "$threat_pipeline_body" >/dev/null
+
+# 4b. #4339 feeds-2: apiary-reputation-enrich. Tags every event whose source
+# address, payload SHA-256, JA3 or TLS certificate is listed by an upstream feed
+# (the range policy matches a source address against blocklist CIDRs) or has a
+# lookup-service verdict, as ECS threat.enrichments (one entry per source:
+# indicator, matched field, feed name + version, verdict, score) plus the
+# roll-up apiary.reputation.{level,sources,count}. A fleet address
+# (__ES_HOME_NET_JSON__ and the public address) is never tagged. The pipeline
+# is called by geoip-honeypot with ignore_failure: an enrichment problem never
+# costs an event. Re-running it recomputes the fields from the current tables.
+# Placeholders are substituted like geoip-honeypot's.
+reputation_pipeline_body="$(cat <<'JSON'
+{
+  "description": "#4339 feeds-2: upstream feed matches and lookup-service verdicts as ECS threat.enrichments",
+  "processors": [
+    {
+      "script": {
+        "lang": "painless",
+        "tag": "reputation-candidates",
+        "params": {"own": __ES_HOME_NET_JSON__, "public_ip": "__ES_PUBLIC_IP__"},
+        "source": "Map t = new HashMap(); String ip = null; def s = ctx.source; if (s instanceof Map && s.ip != null) { ip = s.ip.toString(); } if (ip == null && ctx.honeypot instanceof Map && ctx.honeypot.src_ip != null) { ip = ctx.honeypot.src_ip.toString(); } if (ip != null && (ip == params.public_ip || params.own.contains(ip))) { ip = null; } if (ip != null) { t.put('ip', ip); } def f = ctx.file; if (f instanceof Map && f.hash instanceof Map && f.hash.sha256 != null) { def h = f.hash.sha256; if (h instanceof List) { h = h.size() > 0 ? h.get(0) : null; } if (h != null) { t.put('sha256', h.toString().toLowerCase()); } } def sur = ctx.suricata; if (sur instanceof Map && sur.eve instanceof Map && sur.eve.tls instanceof Map) { def tl = sur.eve.tls; if (tl.ja3 instanceof Map && tl.ja3.hash != null) { t.put('ja3', tl.ja3.hash.toString().toLowerCase()); } if (tl.fingerprint != null) { t.put('cert', tl.fingerprint.toString().toLowerCase().replace(':', '')); } } if (!t.isEmpty()) { ctx._apiary_rep = t; }"
+      }
+    },
+    {
+      "enrich": {
+        "tag": "ip-feeds",
+        "policy_name": "apiary-ioc-ip-v1",
+        "field": "_apiary_rep.ip",
+        "target_field": "_apiary_rep.ip_ioc",
+        "max_matches": 16,
+        "ignore_missing": true,
+        "ignore_failure": true,
+        "if": "ctx._apiary_rep != null && ctx._apiary_rep.ip != null"
+      }
+    },
+    {
+      "enrich": {
+        "tag": "ip-lookups",
+        "policy_name": "apiary-reputation-v1",
+        "field": "_apiary_rep.ip",
+        "target_field": "_apiary_rep.ip_rep",
+        "max_matches": 16,
+        "ignore_missing": true,
+        "ignore_failure": true,
+        "if": "ctx._apiary_rep != null && ctx._apiary_rep.ip != null"
+      }
+    },
+    {
+      "enrich": {
+        "tag": "sha256-feeds",
+        "policy_name": "apiary-ioc-sha256-v1",
+        "field": "_apiary_rep.sha256",
+        "target_field": "_apiary_rep.sha_ioc",
+        "max_matches": 16,
+        "ignore_missing": true,
+        "ignore_failure": true,
+        "if": "ctx._apiary_rep != null && ctx._apiary_rep.sha256 != null"
+      }
+    },
+    {
+      "enrich": {
+        "tag": "sha256-lookups",
+        "policy_name": "apiary-reputation-v1",
+        "field": "_apiary_rep.sha256",
+        "target_field": "_apiary_rep.sha_rep",
+        "max_matches": 16,
+        "ignore_missing": true,
+        "ignore_failure": true,
+        "if": "ctx._apiary_rep != null && ctx._apiary_rep.sha256 != null"
+      }
+    },
+    {
+      "enrich": {
+        "tag": "ja3-feeds",
+        "policy_name": "apiary-ioc-ja3-v1",
+        "field": "_apiary_rep.ja3",
+        "target_field": "_apiary_rep.ja3_ioc",
+        "max_matches": 16,
+        "ignore_missing": true,
+        "ignore_failure": true,
+        "if": "ctx._apiary_rep != null && ctx._apiary_rep.ja3 != null"
+      }
+    },
+    {
+      "enrich": {
+        "tag": "cert-feeds",
+        "policy_name": "apiary-ioc-certsha1-v1",
+        "field": "_apiary_rep.cert",
+        "target_field": "_apiary_rep.cert_ioc",
+        "max_matches": 16,
+        "ignore_missing": true,
+        "ignore_failure": true,
+        "if": "ctx._apiary_rep != null && ctx._apiary_rep.cert != null"
+      }
+    },
+    {
+      "script": {
+        "lang": "painless",
+        "tag": "reputation-finalize",
+        "source": "List asList(def v) { if (v == null) { return new ArrayList(); } if (v instanceof List) { return v; } List l = new ArrayList(); l.add(v); return l; } int rank(String v) { if (v == 'malicious') { return 3; } if (v == 'suspicious') { return 2; } if (v == 'benign') { return 1; } return 0; } void put(Map m, String k, def v) { if (v != null) { m.put(k, v); } } def t = ctx._apiary_rep; List out = new ArrayList(); int best = 0; TreeSet srcs = new TreeSet(); if (t != null) { List plan = new ArrayList(); plan.add(['ip_ioc', 'ip', 'source.ip', 'feed', 'ip']); plan.add(['ip_rep', 'ip', 'source.ip', 'lookup', 'ip']); plan.add(['sha_ioc', 'sha256', 'file.hash.sha256', 'feed', 'file']); plan.add(['sha_rep', 'sha256', 'file.hash.sha256', 'lookup', 'file']); plan.add(['ja3_ioc', 'ja3', 'suricata.eve.tls.ja3.hash', 'feed', 'ja3-fingerprint']); plan.add(['cert_ioc', 'cert', 'suricata.eve.tls.fingerprint', 'feed', 'x509-certificate']); for (def p : plan) { def hits = asList(t.get(p.get(0))); def atomic = t.get(p.get(1)); String kind = p.get(3); if (atomic == null) { continue; } for (def h : hits) { if (h == null) { continue; } String verdict = h.verdict == null ? 'malicious' : h.verdict.toString(); if (verdict == 'unknown') { continue; } String src = h.source == null ? 'unknown' : h.source.toString(); def ver = kind == 'feed' ? h.ioc_version : h.source_version; Map ind = new HashMap(); ind.put('type', p.get(4)); ind.put('name', atomic); ind.put('provider', src); if (p.get(4) == 'ip') { ind.put('type', atomic.contains(':') ? 'ipv6-addr' : 'ipv4-addr'); ind.put('ip', atomic); } put(ind, 'reference', h.reference); put(ind, 'description', kind == 'feed' ? h.threat : h.summary); if (h.confidence != null) { ind.put('confidence', h.confidence.toString()); } put(ind, 'first_seen', h.first_seen); put(ind, 'last_seen', h.last_seen); List mal = asList(h.malware); if (!mal.isEmpty()) { ind.put('malware', mal); } List pulses = new ArrayList(); if (h.pulse_id != null) { Map pu = new HashMap(); pu.put('id', h.pulse_id); put(pu, 'name', h.pulse_name); pulses.add(pu); } List pids = asList(h.pulse_ids); List pn = asList(h.pulse_names); for (int i = 0; i < pids.size(); i++) { Map pu = new HashMap(); pu.put('id', pids.get(i)); if (i < pn.size()) { pu.put('name', pn.get(i)); } pulses.add(pu); } if (!pulses.isEmpty()) { ind.put('pulse', pulses); } Map mt = new HashMap(); mt.put('atomic', atomic); mt.put('field', p.get(2)); String mi = 'apiary-knowledge-reputation-v1'; if (kind == 'feed') { mi = 'apiary-knowledge-ioc-v1'; } mt.put('index', mi); mt.put('type', 'indicator_match_rule'); Map fd = new HashMap(); fd.put('name', src); put(fd, 'version', ver); fd.put('kind', kind); fd.put('verdict', verdict); put(fd, 'score', h.score); put(fd, 'looked_up_at', h.looked_up_at); Map it = new HashMap(); it.put('indicator', ind); it.put('matched', mt); it.put('feed', fd); out.add(it); srcs.add(src); int rv = rank(verdict); if (rv > best) { best = rv; } } } } if (!out.isEmpty()) { if (ctx.threat == null) { ctx.threat = new HashMap(); } ctx.threat.enrichments = out; if (ctx.apiary == null) { ctx.apiary = new HashMap(); } Map r = new HashMap(); r.put('level', best >= 3 ? 'malicious' : best == 2 ? 'suspicious' : 'benign'); r.put('sources', new ArrayList(srcs)); r.put('count', out.size()); ctx.apiary.reputation = r; } else { if (ctx.threat instanceof Map) { ctx.threat.remove('enrichments'); } if (ctx.apiary instanceof Map) { ctx.apiary.remove('reputation'); } } ctx.remove('_apiary_rep');"
+      }
+    }
+  ]
+}
+JSON
+)"
+curl -fsS -X PUT "$es_url/_ingest/pipeline/apiary-reputation-enrich" \
+  -H 'Content-Type: application/json' \
+  --data-binary "$(printf '%s' "$reputation_pipeline_body" \
+      | sed "s#__ES_HOME_NET_JSON__#$es_home_net_json#" \
+      | sed "s#__ES_PUBLIC_IP__#$es_public_ip#")" >/dev/null
 
 # llm-analysis is created by the llm-worker, not by a template here, so its
 # default pipeline and the correlation mapping are set on the live index when
@@ -620,6 +762,13 @@ geoip_pipeline_body="$(cat <<'JSON'
       "pipeline": {
         "description": "#4076: validated CVE / ATT&CK ids, see apiary-threat-enrich above.",
         "name": "apiary-threat-enrich",
+        "ignore_failure": true
+      }
+    },
+    {
+      "pipeline": {
+        "description": "#4339 feeds-2: upstream feed matches and lookup verdicts, see apiary-reputation-enrich above.",
+        "name": "apiary-reputation-enrich",
         "ignore_failure": true
       }
     }
