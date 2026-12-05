@@ -1714,7 +1714,8 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
             published = time.time()
         replay = winsbx.record_replay({'version': 1, 'route': 'windows-sandbox', 'run_id': options.get('run_id', ''), 'job': job,
                                        'interactive': controlled, 'published_at': published, 'ends_by': 0, 'feeds': feeds,
-                                       'control': {'control_mode': options['control_mode']}}, ARTIFACT_DIR, job)
+                                       'control': {'control_mode': options['control_mode']}}, ARTIFACT_DIR, job,
+                                      extra=winsbx.sysmon_events(behaviour['process_tree'], behaviour['files_written']))
     if url_run and job and not probe:
         webpages = winsbx.web_page_analysis(out, ARTIFACT_DIR, job, target, browser, screenshots)
     netgw_summary = None

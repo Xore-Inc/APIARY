@@ -129,6 +129,18 @@ class Fingerprints(unittest.TestCase):
         self.assertEqual(webtech.script_sources('<script async src="/a.js"></script>'), ["/a.js"])
 
 
+class SysmonReplay(unittest.TestCase):
+    def test_processes_and_files_become_timed_events(self):
+        events = winsbx.sysmon_events(
+            [{"pid": 8136, "ppid": 1560, "image": "C:\\Windows\\System32\\powershell.exe", "command_line": "powershell -File x.ps1", "started_at": "2026-12-04T20:30:31.8810783Z"},
+             {"pid": "bad"}, {"pid": 1, "image": "x.exe", "started_at": "not a time"}],
+            [{"path": "C:\\Users\\u\\Downloads\\a.ps1", "process": "powershell.exe", "at": "2026-12-04T20:30:04.1085203Z", "op": "create"}, {"op": "create"}])
+        self.assertEqual([e["k"] for e in events], ["proc", "file"])
+        self.assertEqual(events[0]["name"], "powershell.exe")
+        self.assertAlmostEqual(events[0]["t"], 1796416231.881, places=2)
+        self.assertEqual(events[1]["op"], "create")
+
+
 class Launcher(unittest.TestCase):
     def test_chromium_runs_take_dom_snapshots_over_a_local_devtools_port(self):
         script = winsbx.url_launcher("https://example.com/", "edge", "open", 290)

@@ -310,7 +310,34 @@ def start_stats_log(domain: str, path: Path):
     return finish
 
 
-def record_replay(state: dict, artifact_dir: Path, job: str) -> dict:
+def sysmon_events(process_tree: list, files_written: list) -> list:
+    """The Windows guest's processes and file writes (from Sysmon, read after
+    the run) as feed events at the time they happened, for the replay."""
+    def epoch(text) -> float:
+        # Sysmon writes 7 fractional digits; fromisoformat on Python 3.10 takes at most 6.
+        stamp = re.sub(r'(\.\d{6})\d+', r'\1', str(text)[:40]).replace('Z', '+00:00')
+        try:
+            return datetime.fromisoformat(stamp).timestamp()
+        except ValueError:
+            return 0.0
+    events = []
+    for p in (process_tree or [])[:3000]:
+        if not isinstance(p, dict) or not isinstance(p.get('pid'), int):
+            continue
+        image = str(p.get('image', ''))
+        events.append({'k': 'proc', 'source': 'sysmon', 't': epoch(p.get('started_at')), 'pid': p['pid'],
+                       'ppid': p.get('ppid') if isinstance(p.get('ppid'), int) else 0, 'name': image.replace('/', '\\').rsplit('\\', 1)[-1][:256],
+                       'cmd': str(p.get('command_line', ''))[:4096], 'exe': image[:4096], 'user': str(p.get('user', ''))[:64],
+                       'integrity': str(p.get('integrity', ''))[:32]})
+    for f in (files_written or [])[:5000]:
+        if not isinstance(f, dict) or not f.get('path'):
+            continue
+        events.append({'k': 'file', 'source': 'sysmon', 't': epoch(f.get('at')), 'op': str(f.get('op', 'write'))[:32],
+                       'path': str(f['path'])[:4096], 'process': str(f.get('process', ''))[:4096]})
+    return [e for e in events if e['t'] > 0]
+
+
+def record_replay(state: dict, artifact_dir: Path, job: str, extra: list | None = None) -> dict:
     """The run's feed and streams beside its recording (<job>.feed.jsonl,
     <job>.stream-<conn>.json), so the workspace replays it. Never raises."""
     modules = live_modules()
@@ -318,7 +345,7 @@ def record_replay(state: dict, artifact_dir: Path, job: str) -> dict:
         return {'recorded': False, 'reason': 'no live view installed or no run id'}
     try:
         import live_feed
-        facts = live_feed.record_feed(state, artifact_dir / f'{job}.feed.jsonl')
+        facts = live_feed.record_feed(state, artifact_dir / f'{job}.feed.jsonl', extra=extra)
         pcap = (state.get('feeds') or {}).get('pcap')
         if pcap and Path(pcap).is_file():
             facts['streams'] = live_feed.dump_streams(Path(pcap), artifact_dir, job, (state.get('feeds') or {}).get('guest_net', ''))

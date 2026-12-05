@@ -50,6 +50,16 @@ class RecordedFeed(unittest.TestCase):
             self.assertFalse(facts["capped"])
             self.assertEqual(facts["events"], len(lines) - 2)
 
+    def test_sysmon_events_are_merged_by_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            extra = [{"k": "proc", "t": 1_700_000_000.02, "pid": 7, "name": "cmd.exe", "source": "sysmon"}, {"k": "bogus", "t": 1}]
+            live_feed.record_feed(finished_run(tmp), tmp / "feed.jsonl", extra=extra)
+            lines = [json.loads(line) for line in (tmp / "feed.jsonl").read_text().splitlines()]
+            self.assertTrue(lines[0]["sources"]["processes"]["live"])
+            self.assertEqual([e["pid"] for e in lines if e["k"] == "proc"], [7])
+            self.assertFalse(any(e["k"] == "bogus" for e in lines))
+
     def test_feed_is_cut_at_its_cap_and_says_so(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

@@ -1053,10 +1053,12 @@ def _event_time(ev: dict) -> float:
     return 0.0
 
 
-def record_feed(state: dict, out: Path, cap_bytes: int = RECORD_CAP) -> dict:
+def record_feed(state: dict, out: Path, cap_bytes: int = RECORD_CAP, extra: list | None = None) -> dict:
     """The run's feed, read to the end of every source the run kept, written to
-    `out` (hello first, then events by time, then "end"). Never follows a
-    symlink at `out`; stops at `cap_bytes` and says so in the last line."""
+    `out` (hello first, then events by time, then "end"). `extra` are events
+    the runner derived after the run (the Windows guest's Sysmon processes and
+    file writes, which have no live channel), merged in by time. Never follows
+    a symlink at `out`; stops at `cap_bytes` and says so in the last line."""
     feed = Feed({**state, "feeds": {k: v for k, v in (state.get("feeds") or {}).items() if k != "stats_domain"}},
                 control_reader=None, stats_reader=None)
     events: list[dict] = []
@@ -1074,9 +1076,15 @@ def record_feed(state: dict, out: Path, cap_bytes: int = RECORD_CAP) -> dict:
                 events.append({"k": "conn_update", "t": round(flow.last, 3), **flow.summary()})
     finally:
         feed.close()
+    sysmon = [e for e in (extra or [])[:MAX_EVENTS] if isinstance(e, dict) and e.get("k") in ("proc", "proc_exit", "file")]
+    events += sysmon
     events.sort(key=_event_time)
     hello = feed.hello()
     hello["recorded"] = True
+    if any(e["k"] == "proc" for e in sysmon):
+        hello["sources"]["processes"] = {"live": True, "reason": "", "note": "From the guest's Sysmon log, read when the run ended and placed at the time each process started."}
+    if any(e["k"] == "file" for e in sysmon):
+        hello["sources"]["files"] = {"live": True, "reason": "", "note": "From the guest's Sysmon log, read when the run ended."}
     first = next((_event_time(e) for e in events if _event_time(e) > 0), 0.0)
     last = max((_event_time(e) for e in events), default=0.0)
     hello["first_event"], hello["last_event"] = round(first, 3), round(last, 3)
