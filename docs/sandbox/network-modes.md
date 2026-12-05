@@ -176,6 +176,11 @@ shell on 2026-12-02 they pass (`windows fakenet` 770/0, `mitm` 771/0, `tor` 775/
 connection succeeds against the catch-all and Sysmon resolves each address, and one query sent
 into that burst of PTR lookups can time out although the resolver answers.
 
+In `fakenet` and `mitm` Part A also sends a burst of DNS queries larger than the gateway container's
+process limit and fails on unanswered queries or defunct processes (#4363). `--guest-image
+win11|win10|server2025` picks the guest of the Windows probe (the proof is per route and mode), and
+`verify-netgw.py windows isolated --guest` runs the same probe against the long-running INetSim.
+
 A passing run with `--guest` writes the proof (`netgw.py proof write`), which is a hash of the
 rendered rules, the host guard, the INetSim/Tor/resolver configuration, the image IDs, the CA and
 the provider. **Any change to those invalidates the proof**, and `netgw.py up` refuses the mode
@@ -184,6 +189,26 @@ only while the readiness probe (`analyzer-readiness-probe.py`, every minute) rep
 `network_modes.<route>.<mode>.ready`, i.e. the bridge gate, the host guard, the egress network,
 the route to the uplink, the kill switch state and the proof all hold right now. The backend
 checks the same report again when a run is created.
+
+### Rebuilding the gateway images
+
+The gateway images (`honeypot-sandbox-netgw:local`, `honeypot-sandbox-inetsim:local`) are rebuilt
+on the host after every base-image re-pin. The proofs bind their image IDs, so the rebuild has to
+go through the gate; a bare `docker build -t ...:local` turns every mode off and can hide a
+regression until a gate runs days later (APIARY#4363: the INetSim DNS patch left a zombie process
+per answered query, the container's 256-process limit stopped the resolver for good after ~220
+queries, and the Windows fakenet gate failed at `guest-dns-default-resolver`).
+
+```
+sudo sandbox/install-netgw.sh --files-only                 # the scripts only, with backups
+sudo sandbox/rebuild-netgw-images.sh                       # candidates -> image-smoke -> every route and mode -> :local
+sudo sandbox/rebuild-netgw-images.sh --no-build --routes "linux cape"   # re-prove what is :local now, in stages
+```
+
+`rebuild-netgw-images.sh` holds the KVM detonation lock and takes about two hours (Windows in
+win11 and win10, Linux, CAPE, each mode with the guest probe, then the isolated gates). Any
+failure leaves `:local` and the proofs as they were. `sandbox/netgw/image-smoke.sh` is the quick
+half (about a minute, no KVM) and also runs in Quality on every change.
 
 Re-verify after any change to the host firewall, Docker, libvirt, the kernel, the images or the
 sandbox scripts:

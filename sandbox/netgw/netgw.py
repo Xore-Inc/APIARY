@@ -68,8 +68,11 @@ KILL_FLAG = STATE_DIR / "killed"
 GUARD_TABLE = "honeypot_sandbox_egress"
 GW_TABLE = "sbx_gw"
 
-NETGW_IMAGE = "honeypot-sandbox-netgw:local"
-INETSIM_IMAGE = "honeypot-sandbox-inetsim:local"
+# The images the gateways run. rebuild-netgw-images.sh points these at its candidate images
+# (SBX_NETGW_IMAGE / SBX_INETSIM_IMAGE) so the mode gates prove a rebuilt image before it takes
+# the :local tag; the proof binds image IDs, so it stays valid once the same image is tagged :local.
+NETGW_IMAGE = os.environ.get("SBX_NETGW_IMAGE") or "honeypot-sandbox-netgw:local"
+INETSIM_IMAGE = os.environ.get("SBX_INETSIM_IMAGE") or "honeypot-sandbox-inetsim:local"
 EGRESS_NET = "sbx-egress"
 EGRESS_BRIDGE = "br-sbxegr"
 EGRESS_SUBNET = "198.19.0.0/24"
@@ -1170,7 +1173,30 @@ def stop_legacy(profile: Profile) -> None:
             check=False, timeout=60) if (LIBEXEC / "linux-inetsim.compose.yml").exists() else None
         remove_container("sbx-linux-inetsim")
     if profile.legacy_container and container_exists(profile.legacy_container):
-        docker("stop", "-t", "5", profile.legacy_container, check=False, timeout=30)
+        stop_container(profile.legacy_container)
+
+
+def container_running(name: str) -> bool:
+    proc = docker("inspect", "-f", "{{.State.Running}}", name, check=False, timeout=30)
+    return proc.returncode == 0 and proc.stdout.strip() == "true"
+
+
+def stop_container(name: str, *, wait: int = 90) -> None:
+    """Stop a container and return once it is not running. `docker stop` has been seen to
+    outlive the 30 s the callers allowed although dockerd had killed the container after the
+    5 s grace (APIARY#4363: gateway-up failed with TimeoutExpired on `docker stop -t 5
+    sbx-windows-inetsim`, twice, and the whole gate failed closed on an infrastructure race).
+    The CLI timing out is therefore not the answer: the container's state is."""
+    try:
+        docker("stop", "-t", "5", name, check=False, timeout=wait)
+    except subprocess.TimeoutExpired:
+        pass
+    deadline = time.time() + wait
+    while container_running(name):
+        if time.time() > deadline:
+            raise NetgwError(f"{name} is still running {wait} s after docker stop and docker kill")
+        docker("kill", name, check=False, timeout=30)
+        time.sleep(1)
 
 
 def start_holder(profile: Profile, plan: GwPlan, dirs: dict[str, Path], out: Path) -> str:

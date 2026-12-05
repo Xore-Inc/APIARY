@@ -299,5 +299,103 @@ class Addon(unittest.TestCase):
             self.assertIn(hook, source)
 
 
+class ImageRebuildGuards(unittest.TestCase):
+    """#4363: an image rebuild must not be able to silently break the network modes."""
+
+    SANDBOX = HERE.parent
+
+    def test_the_inetsim_dns_patch_reaps_its_per_query_children(self):
+        patch = (self.SANDBOX / "windows" / "gateway" / "inetsim" / "inetsim-dns-trixie.patch").read_text()
+        self.assertIn("$SIG{CHLD} = \\&Net::DNS::Nameserver::_reaper;", patch)
+        # set before the TCP listener forks, so both listeners inherit it
+        self.assertLess(patch.index("_reaper"), patch.index("my $tcp_pid = fork;"))
+        dockerfile = (self.SANDBOX / "windows" / "gateway" / "inetsim" / "Dockerfile").read_text()
+        self.assertIn("qw(_TCP_server _UDP_server _reaper)", dockerfile)
+
+    def test_the_gate_sends_a_burst_larger_than_the_gateway_pids_limit_in_the_fake_modes(self):
+        source = (HERE / "verify-netgw.py").read_text()
+        self.assertIn("if mode in FAKE_MODES:\n        dns_burst_checks(profile)", source)
+        burst = int(source.split("DNS_BURST_QUERIES = ")[1].split()[0])
+        self.assertGreater(burst, 256, "the burst must exceed the pids limit of the INetSim container")
+        self.assertIn('"--pids-limit", "256"', (HERE / "netgw.py").read_text())
+
+    def test_the_candidate_images_are_selectable_and_default_to_local(self):
+        self.assertEqual(netgw.NETGW_IMAGE, "honeypot-sandbox-netgw:local")
+        self.assertEqual(netgw.INETSIM_IMAGE, "honeypot-sandbox-inetsim:local")
+        text = (HERE / "netgw.py").read_text()
+        self.assertIn('os.environ.get("SBX_NETGW_IMAGE")', text)
+        self.assertIn('os.environ.get("SBX_INETSIM_IMAGE")', text)
+
+    def test_the_installer_never_rebuilds_an_existing_local_image(self):
+        text = (self.SANDBOX / "install-netgw.sh").read_text()
+        for image in ("honeypot-sandbox-netgw", "honeypot-sandbox-inetsim"):
+            for line in text.splitlines():
+                if f"docker build -t {image}:local" in line:
+                    self.assertTrue(line.startswith("  "), f"{image} is built outside a guarded block: {line!r}")
+        self.assertIn("--files-only", text)
+
+    def test_the_rebuild_script_proves_the_candidates_before_it_takes_the_local_tag(self):
+        text = (self.SANDBOX / "rebuild-netgw-images.sh").read_text()
+        order = [text.index(x) for x in ("image-smoke.sh", "verify-netgw.py", 'docker tag "$inetsim_cand" honeypot-sandbox-inetsim:local')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("rollback", text)
+        for mode in ("fakenet mitm tor guarded",):
+            self.assertIn(mode, text)
+
+    def test_stopping_a_container_judges_by_its_state_not_by_the_cli_timing_out(self):
+        import subprocess
+        calls = []
+        state = {"running": True}
+
+        def fake_docker(*args, check=True, timeout=120):
+            calls.append(args[0])
+            if args[0] == "stop":
+                raise subprocess.TimeoutExpired(["docker", *args], timeout)
+            if args[0] == "kill":
+                state["running"] = False
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args[0] == "inspect":
+                return subprocess.CompletedProcess(args, 0, "true\n" if state["running"] else "false\n", "")
+            raise AssertionError(args)
+
+        original = netgw.docker
+        netgw.docker = fake_docker
+        try:
+            netgw.stop_container("sbx-test", wait=5)
+        finally:
+            netgw.docker = original
+        self.assertEqual(calls[0], "stop")
+        self.assertIn("kill", calls)
+        self.assertFalse(state["running"])
+
+    def test_the_gate_refuses_to_run_beside_another_gateway_or_guest(self):
+        import subprocess
+        spec = importlib.util.spec_from_file_location("verify_netgw2", HERE / "verify-netgw.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["verify_netgw2"] = module
+        spec.loader.exec_module(module)
+        answers = {"docker": "sbx-gw-linux\nhp-arcane\n", "virsh": "hpsbx-1\n"}
+
+        def fake_run(argv, **kw):
+            return subprocess.CompletedProcess(argv, 0, answers[argv[0]], "")
+
+        module.run = fake_run
+        found = module.gate_runs_alone()
+        self.assertEqual(len(found), 2)
+        self.assertIn("sbx-gw-linux", found[0])
+        self.assertNotIn("hp-arcane", found[0])
+        answers.update(docker="hp-arcane\n", virsh="\n")
+        self.assertEqual(module.gate_runs_alone(), [])
+
+    def test_isolated_expects_everything_blocked_in_the_guest_probe(self):
+        spec = importlib.util.spec_from_file_location("verify_netgw", HERE / "verify-netgw.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["verify_netgw"] = module
+        spec.loader.exec_module(module)
+        self.assertEqual(module.expectation("isolated", "public_ok"), "blocked")
+        self.assertEqual(module.expectation("fakenet", "private"), "contained")
+        self.assertEqual(sorted(module.WINDOWS_GUESTS), ["server2025", "win10", "win11"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -332,7 +332,8 @@ sudo bash sandbox/prepare-linux-base.sh
 # if archive.ubuntu.com / security.ubuntu.com are unreachable, use an official
 # country mirror for the image's package fetches (signatures still checked):
 #   sudo SANDBOX_UBUNTU_MIRROR=de.archive.ubuntu.com bash sandbox/prepare-linux-base.sh
-# build INetSim and load the isolation table, then prove the isolation
+# build INetSim (first install only; later rebuilds go through sandbox/rebuild-netgw-images.sh,
+# which proves the new image first, #4363) and load the isolation table, then prove the isolation
 sudo docker build -t honeypot-sandbox-inetsim:local sandbox/windows/gateway/inetsim
 sudo bash sandbox/linux-isolation.sh apply
 sudo bash sandbox/verify-linux-isolation.sh --guest --evidence /var/tmp/linux-isolation
