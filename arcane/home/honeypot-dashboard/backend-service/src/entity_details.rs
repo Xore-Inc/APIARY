@@ -1013,7 +1013,32 @@ pub async fn ioc_catalog(State(state): State<AppState>, Query(query): Query<IocC
         Some(snapshot) => snapshot,
         None => state.es.search(body).await.map_err(bad_gateway)?,
     };
-    Ok((StatusCode::OK, Json(catalog_response(&result, &defs, &range, size))))
+    let mut response = catalog_response(&result, &defs, &range, size);
+    attach_reputation(&state, &mut response).await;
+    Ok((StatusCode::OK, Json(response)))
+}
+
+/// #4339 feeds-2: a `rep` badge (worst verdict, sources that flagged it, their
+/// names) on every payload-hash and domain row the upstream feeds or lookup
+/// services know. One read of the reputation tables per kind, best effort.
+async fn attach_reputation(state: &AppState, response: &mut Value) {
+    use crate::reputation::{badges, Kind};
+    for (name, kind) in [("hash", Kind::Sha256), ("domain", Kind::Domain)] {
+        let Some(rows) = response["kinds"][name].as_array_mut() else { continue };
+        let values: Vec<String> = rows
+            .iter()
+            .take(crate::reputation::LIST_CAP)
+            .filter_map(|row| row["value"].as_str().map(str::to_lowercase))
+            .filter(|value| crate::reputation::parse_list(kind, value).is_ok())
+            .collect();
+        let found = badges(state, kind, &values).await;
+        for row in rows.iter_mut() {
+            let key = row["value"].as_str().map(str::to_lowercase).unwrap_or_default();
+            if let Some(badge) = found.get(&key) {
+                row["rep"] = serde_json::to_value(badge).unwrap_or(Value::Null);
+            }
+        }
+    }
 }
 
 /// The catalog request the IOC hub sends (every kind over 30 days, the 100

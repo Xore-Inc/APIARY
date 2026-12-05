@@ -8,6 +8,10 @@
 #              ReversingLabs YARA, SigmaHQ; Sigma build + activate; YARA build +
 #              activate; load
 #   sigma-run  the active Sigma queries over the newest event window
+#   reputation (every 15 min) the reputation lookup queue: candidates (public
+#              source IPs, payload hashes, DNS-decoy domains seen), one pass over
+#              the per-provider queues (budgets, pacing, backoff), results into
+#              apiary-knowledge-reputation-v1 (feeds-2, upstream-reputation-feeds.py)
 #
 # Downloads run on the host (internet, no Elasticsearch); compilation runs in
 # the scanner image with no network (the scanner's own yara), conversion in the
@@ -18,7 +22,7 @@
 # it); the other steps still run, and the unit exits non-zero.
 set -uo pipefail
 
-mode="${1:?usage: apiary-feeds-run.sh daily|weekly|sigma-run}"
+mode="${1:?usage: apiary-feeds-run.sh daily|weekly|sigma-run|reputation}"
 bin=/usr/local/libexec/apiary-feeds
 knowledge=${APIARY_KNOWLEDGE_ROOT:-/var/lib/apiary/knowledge}
 rules=${APIARY_RULES_ROOT:-/var/lib/apiary/rules}
@@ -35,6 +39,7 @@ log() { printf '%s apiary-feeds %s: %s\n' "$(date -u +%FT%TZ)" "$mode" "$*"; }
 step() { log "$*"; "$@" || { rc=2; log "FAILED: $*"; }; }
 uks() { python3 -I "$bin/upstream-knowledge-sync.py" "$@"; }
 urf() { python3 -I "$bin/upstream-rule-feeds.py" "$@"; }
+urp() { python3 -I "$bin/upstream-reputation-feeds.py" "$@"; }
 
 install -d -m 0755 "$knowledge" "$rules"
 # daily and weekly never overlap (both build and activate the YARA set); a
@@ -42,6 +47,9 @@ install -d -m 0755 "$knowledge" "$rules"
 if [ "$mode" = sigma-run ]; then
   exec 9>/run/apiary-sigma-run.lock
   flock -n 9 || { log "previous Sigma run still running, skipping"; exit 0; }
+elif [ "$mode" = reputation ]; then
+  exec 9>/run/apiary-reputation.lock
+  flock -n 9 || { log "previous reputation pass still running, skipping"; exit 0; }
 else
   exec 9>/run/apiary-feeds.lock
   flock 9
@@ -94,6 +102,22 @@ load() { # load [--status-only]
     "$py_image" python3 -I /opt/feeds/upstream-knowledge-sync.py load --root /k --extra-status /rs "$@"
 }
 
+# The fleet's own addresses and domains (written by install-upstream-feeds.sh
+# from the stacks' .env files) are mounted so the ES-side step applies the same
+# "never look up our own" rule as the host-side one.
+own_mounts=(-v /etc/apiary/feeds-own-ips:/etc/apiary/feeds-own-ips:ro -v /etc/apiary/feeds-own-domains:/etc/apiary/feeds-own-domains:ro)
+
+rep_load() { # rep_load [--mode all|feeds|lookups|status]
+  es_run apiary-knowledge-sync -v "$knowledge:/k:ro" -v "$bin:/opt/feeds:ro" "${own_mounts[@]}" \
+    "$py_image" python3 -I /opt/feeds/upstream-reputation-feeds.py load --root /k "$@"
+}
+
+rep_candidates() {
+  install -d -m 0755 "$knowledge/observed"
+  es_run apiary-knowledge-sync -v "$knowledge/observed:/k" -v "$bin:/opt/feeds:ro" "${own_mounts[@]}" \
+    "$py_image" python3 -I /opt/feeds/upstream-reputation-feeds.py candidates --root /k --out /k/candidates.json
+}
+
 nvd() {
   install -d -m 0755 "$knowledge/observed"
   es_run apiary-knowledge-sync -v "$knowledge/observed:/k" -v "$bin:/opt/feeds:ro" \
@@ -131,7 +155,9 @@ case "$mode" in
     step urf yara-fetch --root "$rules" --sources yara-forge
     step yara_build
     step suricata_status
+    step urp fetch --root "$knowledge" --sources all
     step load
+    step rep_load --mode feeds
     ;;
   weekly)
     step uks fetch --root "$knowledge" --sources cvelistV5
@@ -144,6 +170,7 @@ case "$mode" in
     step yara_build
     step suricata_status
     step load
+    step rep_load --mode status
     ;;
   sigma-run)
     if [ -e "$rules/sigma/current" ]; then
@@ -153,6 +180,12 @@ case "$mode" in
     else
       log "no active Sigma release yet (the weekly run builds one)"
     fi
+    ;;
+  reputation)
+    step rep_candidates
+    step urp lookup --root "$knowledge" --candidates "$knowledge/observed/candidates.json" --max-seconds 780
+    step rep_load --mode lookups
+    step rep_load --mode status
     ;;
   *) echo "unknown mode $mode" >&2; exit 2 ;;
 esac
