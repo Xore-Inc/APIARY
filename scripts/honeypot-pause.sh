@@ -109,7 +109,6 @@ NEVER|honeypot-init|hp-geoipupdate,hp-threat-cidrs-refresh|-|Periodic updaters. 
 NEVER|ml-worker|hp-ml-worker|-|Named in the cold protocol's LIVE_WORKERS. The cold-run mechanism governs this container via STOP_WORKERS=1 + trap; pausing it here would create a second, unreconciled source of truth for whether it is running. Do not touch.
 NEVER|auth-events-worker|hp-auth-events-worker|-|Consumes Keycloak auth-failure events. Pausing it drops the very signal that tier exists to capture.
 NEVER|ghidra|ghidra-ollama-1,ghidra-revdeck-1,ghidra-statictools-1,ghidra-ghidra-1|-|HARD PROHIBITION. ghidra-ollama-1 is the GPU slot holder and is named explicitly in the issue: never pause it while a benchmark holds the GPU. ghidra-revdeck-1 is in the cold protocol's LIVE_WORKERS. These are also the containers a leg is running to make room FOR.
-NEVER|unsloth|hp-unsloth-studio|-|The training leg itself. It is the reason for pausing, not a target of it.
 NEVER|rex86-eval|rex86-eval|-|The eval leg itself. Same reasoning.
 NEVER|technitium|technitium-dns|-|Real recursive DNS for 192.168.42.50, not a decoy. A frozen resolver takes the host's name resolution with it.
 NEVER|pentagi|graphiti,neo4j,pentagi,pgvector,pentagi-ollama-embedding,pgexporter,scraper|-|Unrelated product stack, not part of the honeypot. Out of scope.
@@ -269,7 +268,7 @@ cmd_pause() {
     if [ "$v" = NEVER ]; then
       reason=$(reason_of NEVER "$stack" 2>/dev/null)
       case "$stack" in
-        ghidra|unsloth|rex86-eval)
+        ghidra|rex86-eval)
           die "refusing to pause stack '$stack' (contains a GPU/training/eval leg). $reason" ;;
       esac
       die "refusing to pause stack '$stack': verdict NEVER. $reason"

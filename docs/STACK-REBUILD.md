@@ -125,7 +125,7 @@ for s in honeypot-agent-intrusion-worker honeypot-attacker-identity-worker \
          honeypot-multipot honeypot-payload-analysis \
          honeypot-payload-inventory-worker honeypot-rdp-honeypot \
          honeypot-sentrypeer honeypot-sonicwall-sma honeypot-tanner \
-         honeypot-utilities unsloth; do
+         honeypot-utilities; do
   (cd /opt/stacks/$s && docker compose -f compose.yml down)
 done
 ```
@@ -293,7 +293,7 @@ for s in honeypot-agent-intrusion-worker honeypot-attacker-identity-worker \
          honeypot-multipot honeypot-payload-analysis \
          honeypot-payload-inventory-worker honeypot-rdp-honeypot \
          honeypot-sentrypeer honeypot-sonicwall-sma honeypot-tanner \
-         honeypot-utilities unsloth; do
+         honeypot-utilities; do
   (cd /opt/stacks/$s && docker compose -f compose.yml up -d)
 done
 ```

@@ -32,7 +32,7 @@ pub fn tunnel_sensor_ip() -> &'static str {
 
 /// Ports on the sensor host that only the fleet's own services listen on: the
 /// operator UIs the VPS gateways reach through the tunnel (Kibana, EveBox,
-/// Arkime, Tanner, RevDeck, Unsloth Studio, Arcane, Keycloak, the dashboard)
+/// Arkime, Tanner, RevDeck, Arcane, Keycloak, the dashboard)
 /// and the swarm gossip port. Their traffic crosses the tunnel from the same
 /// peer address as forwarded attacker connections, so the address alone cannot
 /// tell them apart; the port can, because no portbridge rule forwards them.

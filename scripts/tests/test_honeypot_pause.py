@@ -147,7 +147,6 @@ class TestHardRules(unittest.TestCase):
             "ghidra-revdeck-1",
             "ghidra-statictools-1",
             "ghidra-ghidra-1",
-            "hp-unsloth-studio",
             "rex86-eval",
         ):
             self.assertIn(container, by_container, f"{container} is unclassified")

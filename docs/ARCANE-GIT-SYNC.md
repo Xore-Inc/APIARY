@@ -11,7 +11,7 @@ re-verified 2026-08-27 against the pinned `v2.9.0` image and its own sqlite
 store (#2549): 31 in-tree directories + 6 self-contained = 37, exactly the
 manifest's entry count *at that date*. The manifest has since grown to 39 —
 #2911 swapped the `pihole` entry for `technitium` and #3092 added `unsloth`
-directly under `arcane/home/` — re-counted 2026-09-27 from
+directly under `arcane/home/` (removed again in #4072, 2026-12-05) — re-counted 2026-09-27 from
 `arcane/manifests/home-production.json`: 33 in-tree + 6 self-contained = 39.
 
 ## The model
@@ -28,8 +28,7 @@ CI, and this doc all read from it rather than maintaining separate lists.
 - The 33 `honeypot-*` stacks live under `arcane/home/<name>/`: their build
   context and git-tracked config were moved there from repository root
   (see each compose file's own `#1502` comment for what moved and why).
-  `unsloth` is the 33rd directory there — #3092 added it in-tree rather
-  than at a root path, so it never went through the #1502 move.
+  `unsloth` was the 33rd directory there (#3092, removed in #4072).
 - The 6 other stacks (`auth-events-worker`, `llm-worker`, `ml-worker`,
   `analysis/ghidra`, `sandbox/ghosts`, `technitium`) were already
   self-contained and stayed at their existing path — moving them would
@@ -75,15 +74,10 @@ non-root ownership, #2911 — this is the step `pihole` used to have),
 s Arcane build-context limitation (#1506) — see the script's own Phase 8
 header comment for the reasoning behind each.
 
-The 39th entry, `unsloth` (#3092), is the one the installer does not reach
-at all: it matches neither arm of the filter, and the script has no
-`step_unsloth_*` of its own. That is not a defect — `arcane/home/unsloth/compose.yml`'s
-own header documents it as an operator-started stack ("Deployed through
-Arcane like every other homeserver stack … Never `docker compose up` by
-hand"), deliberately carrying no `restart:` policy so the cold-benchmark legs
-in `analysis/ghidra/training/` can have the card to themselves. It is
-covered where fleet-wide operations are concerned — `docs/STACK-REBUILD.md`
-lists it in both reset loops — just not by the from-scratch import path.
+The `unsloth` entry (#3092), the one stack the installer never reached (no
+`step_unsloth_*`), was removed in #4072 (2026-12-05) with the Unsloth Studio
+plumbing; its sync, stack directory and VPS gateway are gone, so every
+remaining manifest entry is reached by one of the two arms.
 
 To import (or re-import) by hand instead, `POST` the manifest's entries to
 `/agents/0/gitops/syncs/import` — the bulk-import shape matches the
@@ -174,7 +168,7 @@ letting Arcane's own directory check block the whole import.
    immediately, and will legitimately fail-closed if a required secret
    isn't present yet (expected, not a bug — see the four stacks that do
    declare `:?required` variables: `honeypot-canarytokens`, `ghosts`,
-   `technitium` and `unsloth`).
+   `technitium`; `unsloth` carried one until #4072 removed it).
 5. Restore everything backed up in step 1, **preserving original ownership
    and permissions, not just content**. Confirmed live: restoring a secret
    file as `root:root` when the container expects the previous owning

@@ -8,4 +8,3 @@ start oidc-tanner edge-tanner_gw
 start oidc-evebox edge-evebox_gw
 start oidc-arkime edge-arkime_gw
 start oidc-revdeck edge-revdeck_gw
-start oidc-unsloth edge-unsloth_gw

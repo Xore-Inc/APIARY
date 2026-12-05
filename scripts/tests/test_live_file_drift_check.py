@@ -64,7 +64,7 @@ class WatchListTest(unittest.TestCase):
         self.assertFalse(any(w.required for w in watches))
 
     def test_two_syncs_of_one_project_are_one_watch(self) -> None:
-        sync = {"targetType": "project", "projectName": "unsloth", "composePath": "arcane/home/unsloth/compose.yml",
+        sync = {"targetType": "project", "projectName": "technitium", "composePath": "technitium/compose.yml",
                 "branch": "main", "repository": {"url": "https://github.com/Xore/APIARY.git"}}
         self.assertEqual(len(ldc.watches_from_syncs([sync, dict(sync), dict(sync)], "x/y")), 1)
 
