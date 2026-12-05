@@ -118,6 +118,9 @@ rollback() {
 }
 
 cp -a "$proofs" "$evidence/proofs-before"
+# #4394: the own-address deny set may predate the WireGuard tunnels (the guard loads at boot);
+# reload it before anything is checked. A reload that fails stops the gate, nothing changed.
+python3 -I "$libexec/netgw.py" guard refresh >"$evidence/guard-refresh.txt" 2>&1 || { cat "$evidence/guard-refresh.txt"; echo "the own-address deny set could not be reloaded; gate not started" >&2; exit 1; }
 python3 -I "$libexec/netgw.py" readiness >"$evidence/readiness-before.json" 2>&1 || true
 log "starting: candidates $inetsim_cand $netgw_cand, evidence $evidence"
 

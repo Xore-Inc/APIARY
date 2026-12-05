@@ -59,6 +59,38 @@ Layers, so one failing layer is not a breach:
 
 "Our own addresses" are every WireGuard peer's public endpoint (so our VPS) and
 `SBX_DENY_EXTRA` in `/etc/honeypot-sandbox/netgw.conf` (set at install to the home address).
+The guard holds them in its `ours4` set.
+
+**After a reboot (APIARY#4394).** The endpoints exist only once the tunnels are up. On
+2026-12-05 the guard loaded about 4 s into boot, before `wg-quick@wg0/wg-lan/wg-fibre`
+(NetworkManager only assumes those devices), so `ours4` held 1 of 4 addresses. The gate
+refused every real-network mode, which is correct (fail closed), but nothing reloaded the set.
+The modes then stayed greyed out until someone ran `guard apply` by hand. Four things now keep
+the set current:
+
+- The guard unit is ordered `Wants=`/`After=network-online.target` and
+  `NetworkManager-wait-online.service`, which covers NetworkManager's own WireGuard connections.
+  `install-netgw.sh` also writes the drop-in
+  `honeypot-sandbox-netgw-guard.service.d/10-wireguard.conf`, which orders the guard after every
+  `wg-quick@<if>` instance enabled on the host. A unit cannot name a template's instances
+  generically, so re-run the installer after adding a tunnel. While a `wg-quick` unit is still
+  resolving its endpoint, the guard and the sandbox workers ordered after it wait for it.
+- `netgw.py guard refresh` replaces `ours4` with the freshly computed set. Every run start
+  (`up()`, before the static check), the gate (`rebuild-netgw-images.sh`, before
+  `readiness-before`) and the readiness probe run it. The probe runs every minute, so a reboot
+  or a changed endpoint greys the modes out for one probe at most.
+- A refresh never weakens the guard. The new set is computed first, so a failing `wg show`
+  raises an error and changes nothing. The flush and the add run as one nft transaction, so the
+  set is never empty in between. The loaded set is then read back and must cover every address.
+  If a refresh fails, the run is refused, the gate stops and the probe reports every
+  real-network mode as not ready. When `guard apply` cannot read the endpoints at boot, it
+  still loads the guard, with `SBX_DENY_EXTRA` only, and the modes stay refused.
+- The static check compares the loaded set by network (an address inside a loaded element),
+  not by substring.
+
+A refresh only ever writes the computed own addresses. If a tunnel's interface is gone, its
+endpoint drops out of the set at the next refresh. Put an address that must always be denied
+into `SBX_DENY_EXTRA`.
 
 The gateway container image is `honeypot-sandbox-netgw:local` (`sandbox/netgw/Dockerfile`: Debian
 trixie, Tor with its geoip database, dnsmasq, mitmproxy 12.3.1 from PyPI in its own venv with the
@@ -99,7 +131,11 @@ A dedicated Tor client in the gateway namespace (transparent proxy mode: `TransP
 `ExitNodes {cc}` with `StrictNodes 1` for a chosen exit country (a fixed list of 18 countries,
 checked by the backend and again on the host). Before the guest boots, the gateway fetches
 `check.torproject.org` through Tor and refuses to continue unless `IsTor` is true and the exit
-is in the requested country (`netgw/tor-check.json`). The guest can send TCP and DNS only; UDP and
+is in the requested country (`netgw/tor-check.json`). A connection that fails (cut mid-handshake,
+stalled) is retried up to three times, each on a new circuit: a distinct SOCKS username per attempt,
+and Tor isolates streams by SOCKS auth. An answer is final, so a retry never replaces a "not Tor"
+answer (APIARY#4394: on 2026-12-05 the self-test failed with `UNEXPECTED_EOF_WHILE_READING` on one
+circuit while Tor itself worked). The guest can send TCP and DNS only; UDP and
 ICMP are dropped. Every packet on the egress bridge must be addressed to a relay in the Tor
 client's own consensus (`egress-verdict.json`). The Tor data directory
 (`/var/lib/honeypot-sandbox/netgw/tor-data`) persists the consensus cache between runs.
@@ -175,6 +211,23 @@ shell on 2026-12-02 they pass (`windows fakenet` 770/0, `mitm` 771/0, `tor` 775/
 `--guest`, APIARY#4227). The Windows probe retries its resolver check: in fakenet every probe
 connection succeeds against the catch-all and Sysmon resolves each address, and one query sent
 into that burst of PTR lookups can time out although the resolver answers.
+
+Part A retries the `check.torproject.org` request behind `tor-is-tor` (and the guarded
+`guarded-internet-reachable`) only when no answer came back: up to five attempts, with pauses of
+10, 20, 30 and 40 s (about 4 minutes at most).
+
+The `windows tor` gate failed `tor-is-tor` and `tor-public-address-is-not-ours` (`world sees
+None`) on 2026-12-01, on 2026-12-05 (twice), and in the first #4394 gate with three immediate
+retries. Each time, Tor's TransPort accepted the connection and took the TLS hello. The stream
+then stalled for 45 s or was closed 0.2 s later, every time on one circuit. Meanwhile the
+gateway's own Tor self-test, `tor-dns-through-tor` and the guest's `guest-tor-is-tor` all
+answered. The egress capture held only Tor relays and the host guard counted zero leaks: a
+failing circuit, not a leak.
+
+All requests from one client address share a circuit for a while, so a retry right away goes
+through the same exit again. In a test gateway the exit changed between requests 30 s apart,
+hence the pauses. Any answer that does arrive is final, so a retry cannot turn a non-Tor or own
+address into a pass. When every attempt fails, the check records curl's error.
 
 In `fakenet` and `mitm` Part A also sends a burst of DNS queries larger than the gateway container's
 process limit and fails on unanswered queries or defunct processes (#4363). `--guest-image
