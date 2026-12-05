@@ -1841,7 +1841,11 @@ def validate_revdeck_action(raw: dict) -> dict | None:
             return None
         action["text"] = text
     elif raw["action"] in ("approve", "skip"):
-        key = str(raw.get("step_key") or "")
+        # The dashboard names the step by the step object it was shown
+        # (tool/function/args); the key is derived here, the one place that
+        # defines it.
+        step = raw.get("step") if isinstance(raw.get("step"), dict) else None
+        key = rdf.step_key(step) if step and isinstance(step.get("tool"), str) else str(raw.get("step_key") or "")
         if not key or len(key) > 2000:
             return None
         action["step_key"] = key

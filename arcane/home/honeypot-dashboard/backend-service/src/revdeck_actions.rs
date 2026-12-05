@@ -44,6 +44,10 @@ pub struct ActionBody {
     pub text: Option<String>,
     #[serde(default)]
     pub step_key: Option<String>,
+    /// The pending step as the dashboard was shown it ({tool, function?, args?});
+    /// the worker derives the step key from it.
+    #[serde(default)]
+    pub step: Option<Map<String, Value>>,
     #[serde(default)]
     pub mode: Option<String>,
     #[serde(default)]
@@ -80,11 +84,25 @@ pub fn action_body(sha: &str, body: &ActionBody, actor: &str, at: &str) -> Resul
             out["text"] = json!(text);
         }
         "approve" | "skip" => {
-            let key = body.step_key.as_deref().unwrap_or("");
-            if key.is_empty() || key.len() > 2000 {
-                return Err("approve and skip name a pending step by its step_key".into());
+            if let Some(step) = &body.step {
+                let tool_ok = step.get("tool").and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.len() <= 200);
+                if !tool_ok || Value::Object(step.clone()).to_string().len() > 4000 {
+                    return Err("step needs a tool name and must stay small".into());
+                }
+                let mut clean = Map::new();
+                for key in ["tool", "function", "args"] {
+                    if let Some(v) = step.get(key) {
+                        clean.insert(key.to_string(), v.clone());
+                    }
+                }
+                out["step"] = Value::Object(clean);
+            } else {
+                let key = body.step_key.as_deref().unwrap_or("");
+                if key.is_empty() || key.len() > 2000 {
+                    return Err("approve and skip name a pending step (step, or step_key)".into());
+                }
+                out["step_key"] = json!(key);
             }
-            out["step_key"] = json!(key);
         }
         "mode" => {
             let mode = body.mode.as_deref().unwrap_or("");
@@ -231,6 +249,13 @@ mod tests {
         assert!(action_body(SHA, &b, "a", "t").is_err());
         b.step_key = Some("decompile_function|0x10001016|{}".into());
         assert_eq!(action_body(SHA, &b, "a", "t").unwrap()["step_key"], "decompile_function|0x10001016|{}");
+        let mut s = body("skip");
+        s.step = Some(serde_json::from_str(r#"{"tool": "get_xrefs", "function": "0x100010ab", "why": "dropped", "args": {}}"#).unwrap());
+        let out = action_body(SHA, &s, "a", "t").unwrap();
+        assert_eq!(out["step"]["tool"], "get_xrefs");
+        assert!(out["step"].get("why").is_none(), "only tool/function/args are passed on");
+        s.step = Some(serde_json::from_str(r#"{"function": "x"}"#).unwrap());
+        assert!(action_body(SHA, &s, "a", "t").is_err());
     }
 
     #[test]

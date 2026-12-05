@@ -43,6 +43,8 @@ def test_validation():
     check(len(v({"action": "ask", "text": "x" * 9000})["text"]) <= w.REVDECK_QUESTION_CHARS, "a question is capped")
     b = v({"action": "budget", "budget": {"turns": 99, "seconds": 5, "bogus": 1}})["budget"]
     check(b == {"turns": 12, "seconds": 60}, "a budget is clamped to the caps and unknown keys are dropped")
+    check(v({"action": "approve", "step": {"tool": "decompile_function", "function": "0x10001016", "args": {}}})["step_key"]
+          == w.rdf.step_key(STEP_A), "a step named by its object gets the worker's own key")
     check(v({"action": "mode", "mode": "manual"})["mode"] == "manual" and v({"action": "mode", "mode": "yolo"}) is None,
           "only the three modes are accepted")
 
