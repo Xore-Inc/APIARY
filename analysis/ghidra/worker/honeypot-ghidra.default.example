@@ -200,3 +200,8 @@ LLM_INJECTION_SUITE_RETENTION_DAYS=30
 #GHIDRA_EMBEDDED_MAX_NODES=8
 #GHIDRA_YARA_RULES=/var/lib/apiary/rules/yara/current/rules.yarc
 #REVDECK_PROFILE=
+# Interactive Rev·Deck (#4338 part C): the default follow-up mode -- auto (run
+# every recommended step), manual (wait for an analyst to approve each one in
+# the dashboard) or hybrid. A per-sample {sha}_revdeck_mode.json beside the
+# result overrides it.
+#REVDECK_FOLLOWUP_MODE=auto

@@ -80,6 +80,32 @@ The choice and its reasons are stored in the result as `revdeck.profile`.
 (`{"profile": "rat"}`) overrides the automatic choice for that sample;
 `REVDECK_PROFILE` in `/etc/default/honeypot-ghidra` forces one for the host.
 
+## Interactive Rev·Deck
+
+An administrator steers a run's follow-ups from the dashboard:
+`POST /api/v1/revdeck/{sha}/actions` (backend `revdeck_actions.rs`) with
+`{"action": ..., "target": "embedded"|"standalone", ...}`:
+
+| Action | Effect |
+|---|---|
+| `ask` (`text`, at most 2,000 characters) | a question turn, first in line, answered by the model from evidence it retrieves |
+| `approve` / `skip` (`step_key`) | run, or drop, one recommended next step |
+| `continue` | switch to automatic mode and run what is pending |
+| `finish` | write the consolidated verdict now |
+| `stop` | end the run; pending steps are kept as not run |
+| `mode` (`auto`, `manual`, `hybrid`) | auto runs every recommended step, manual waits for the analyst to approve each one (status `awaiting`), hybrid runs automatically but takes questions and approvals |
+| `budget` (`turns`, `seconds`, `tokens_estimated`, `step_budget`) | raise or lower the follow-up budget within the worker's caps (12 turns, 3,600 s, 120,000 tokens, 12 steps) |
+
+The backend validates the action and writes a `{sha}.revdeck-action-<id>`
+marker into the Ghidra request spool; it never talks to Rev·Deck. The worker
+re-validates it, appends it to the run's inbox (`{sha}_revdeck_actions.jsonl`
+beside the result) and queues the turn on the GPU queue. The inbox is applied
+by whoever owns the result document at the time (the follow-up turn at its
+start, or the scheduler when nothing is queued or running), so an action never
+races a turn's own write. Every applied action is logged in
+`revdeck.followups.analyst_actions`. The default mode is
+`REVDECK_FOLLOWUP_MODE` (auto) or a per-sample `{sha}_revdeck_mode.json`.
+
 ## Benchmark
 
 The Rev·Deck suite (`analysis/llm-bench`, version `revdeck-v3`) sends every
