@@ -146,9 +146,12 @@ def test_question_turn_and_manual_gate():
         sha2 = "e" * 64
         done = [{"index": 1, "kind": "step", "status": "done", "step": dict(STEP_A), "answer": "x"},
                 {"index": 2, "kind": "synthesis", "status": "done", "step": {"tool": "synthesis"}, "answer": "verdict"}]
-        _doc(td, sha2, {"status": "queued", "mode": "auto", "budget": dict(budget),
+        path2 = _doc(td, sha2, {"status": "queued", "mode": "auto", "budget": dict(budget),
                         "used": {"turns": 4, "seconds": 135, "tokens_estimated": 3954}, "done": done,
                         "pending": [{"tool": "question", "kind": "question", "text": "Kill switch?", "approved": True}]})
+        seeded = json.loads(path2.read_text())
+        seeded["revdeck"].update(answer="# Consolidated verdict", verdict_source="synthesis", initial_answer="first answer")
+        path2.write_text(json.dumps(seeded))
         ok, msg, more = w.run_revdeck_followup(sha2, "embedded")
         doc = json.loads((td / f"{sha2}_ghidra.json").read_text())["revdeck"]["followups"]
         check(ok and sent and doc["done"][-1]["kind"] == "question" and doc["budget"]["turns"] == 5 and not doc.get("not_run"),
@@ -156,7 +159,11 @@ def test_question_turn_and_manual_gate():
         sent.clear()
         w.run_revdeck_followup(sha2, "embedded")
         doc = json.loads((td / f"{sha2}_ghidra.json").read_text())["revdeck"]["followups"]
-        check(not sent and sum(d["kind"] == "synthesis" for d in doc["done"]) == 1, "the written verdict is kept")
+        rd = json.loads((td / f"{sha2}_ghidra.json").read_text())["revdeck"]
+        check(not sent and sum(d["kind"] == "synthesis" for d in doc["done"]) == 1 and doc["status"] == "done"
+              and rd["answer"] == "# Consolidated verdict" and rd["verdict_source"] == "synthesis",
+              "the written verdict is kept, not replaced by the fallback verdict")
+        check("verdict written before stands" in doc["stop_reason"], "the stop reason says the question was answered")
 
 
 if __name__ == "__main__":

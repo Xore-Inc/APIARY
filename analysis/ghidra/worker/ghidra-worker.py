@@ -2304,7 +2304,12 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
         return bool(chat), f"verdict written ({fu['stop_reason']})", False
 
     # Nothing runnable is left and no synthesis can run.
-    if any(d.get("status") == "done" for d in done):
+    if any(d.get("kind") == "synthesis" and d.get("status") == "done" for d in done):
+        # A verdict was written before (the analyst asked a question after
+        # it): that verdict stands; the answer is a turn of its own.
+        if done and done[-1].get("kind") == "question":
+            fu["stop_reason"] = "answered the analyst's question; the verdict written before stands"
+    elif any(d.get("status") == "done" for d in done):
         info.setdefault("initial_answer", info.get("answer"))
         info["answer"] = _clean(_fallback_verdict(info), 4 * REVDECK_ANSWER_CHARS, keep_newlines=True)
         info["verdict_source"] = "followups"
