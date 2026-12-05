@@ -158,6 +158,23 @@ class FullCaptureSysmon(unittest.TestCase):
             self.assertTrue((dest / "sysmon-events.jsonl").exists())
 
 
+class Baselines(unittest.TestCase):
+    """#4400: every image has its measured baseline, and it never names the sample's own launcher or our tooling."""
+
+    def test_every_image_has_a_baseline(self):
+        sys.path.insert(0, str(HERE.parent.parent / "live"))
+        import guest_telemetry
+        for image in winsbx.IMAGES:
+            path = winsbx.baseline_path(image)
+            self.assertIsNotNone(path, image)
+            data = json.loads(path.read_text())
+            self.assertEqual(data["image"], image)
+            b = guest_telemetry.Baseline(data)
+            self.assertTrue(b.image("C:\\Windows\\System32\\svchost.exe"), image)
+            for entry in data["processes"]:
+                self.assertNotRegex(entry["image"] + " " + entry["cmd"], r"\\analysis\\|devsyncsvc|open-link|wevtutil|autorunsc", image)
+
+
 class SampleScope(unittest.TestCase):
     """#4400: the behaviour, techniques and capped lists put the sample's tree first."""
 
