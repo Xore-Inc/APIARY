@@ -31,7 +31,18 @@ pub const AFTER_ANALYZERS: &[&str] = &["deterministic", "ghidra", "revdeck", "ca
 const MAX_LABELS: usize = 20;
 const MAX_LABEL_CHARS: usize = 40;
 const MAX_URLS: usize = 5;
-pub const REBOOT_REASON: &str = "Not offered yet: both guests collect their evidence once per boot (the Windows orchestrator runs once per logon, the Linux guest ends its job on a reboot by design, #4047), so a reboot mid-run would lose the run's evidence.";
+/// #4370: the Windows guest resumes after the automation's reboot (the
+/// orchestrator's resume step, the telemetry collector reconnects); the other
+/// routes ignore a profile's reboot, for this reason.
+pub const REBOOT_ROUTES: &[&str] = &[crate::run_options::WINDOWS_ROUTE];
+pub const REBOOT_UNSUPPORTED: &str = "Not on this route: the Linux guest ends its job on a reboot by design (#4047) and CAPE keeps its own analysis cycle, so a profile's reboot is skipped here. The Windows guest reboots once and resumes.";
+pub const REBOOT_AFTER_DEFAULT: u32 = 60;
+pub const REBOOT_AFTER_RANGE: std::ops::RangeInclusive<u32> = 10..=600;
+
+/// Why a route does not run a profile's reboot ("" when it does).
+pub fn reboot_reason(route: &str) -> &'static str {
+    if REBOOT_ROUTES.contains(&route) { "" } else { REBOOT_UNSUPPORTED }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -53,11 +64,14 @@ pub struct AutomationTiming {
     pub start_delay_seconds: u32,
     pub interval_min_ms: u32,
     pub interval_max_ms: u32,
+    /// #4370: seconds after the sample started when the automation reboots the
+    /// guest (only with `actions.reboot`, once per run, Windows guests).
+    pub reboot_after_seconds: u32,
 }
 
 impl Default for AutomationTiming {
     fn default() -> Self {
-        Self { start_delay_seconds: 0, interval_min_ms: 800, interval_max_ms: 2500 }
+        Self { start_delay_seconds: 0, interval_min_ms: 800, interval_max_ms: 2500, reboot_after_seconds: REBOOT_AFTER_DEFAULT }
     }
 }
 
@@ -125,7 +139,7 @@ fn builtin(id: &str, name: &str, description: &str, actions: AutomationActions, 
 
 /// The profiles every installation has.
 pub fn builtins() -> Vec<AutomationProfile> {
-    let t = |min, max| AutomationTiming { start_delay_seconds: 0, interval_min_ms: min, interval_max_ms: max };
+    let t = |min, max| AutomationTiming { start_delay_seconds: 0, interval_min_ms: min, interval_max_ms: max, ..Default::default() };
     vec![
         builtin(
             "builtin-installer",
@@ -185,9 +199,6 @@ pub fn normalize_input(mut input: ProfileInput) -> Result<ProfileInput, String> 
         return Err("the description is at most 500 characters".into());
     }
     let a = &mut input.actions;
-    if a.reboot {
-        return Err(format!("reboot: {REBOOT_REASON}"));
-    }
     a.extra_labels = a.extra_labels.iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
     if a.extra_labels.len() > MAX_LABELS {
         return Err(format!("at most {MAX_LABELS} extra button labels"));
@@ -213,6 +224,9 @@ pub fn normalize_input(mut input: ProfileInput) -> Result<ProfileInput, String> 
     }
     if !(100..=30_000).contains(&t.interval_min_ms) || !(200..=60_000).contains(&t.interval_max_ms) || t.interval_max_ms <= t.interval_min_ms {
         return Err("the step interval is 100 ms to 60 s, its maximum above its minimum".into());
+    }
+    if !REBOOT_AFTER_RANGE.contains(&t.reboot_after_seconds) {
+        return Err(format!("the reboot comes {} to {} seconds after the sample started", REBOOT_AFTER_RANGE.start(), REBOOT_AFTER_RANGE.end()));
     }
     let mut after = Vec::new();
     for id in input.analyzers_after.iter().map(|s| s.trim().to_string()) {
@@ -408,12 +422,14 @@ mod tests {
             normalize_input(i).is_err()
         };
         assert!(bad(&|i| i.name = " ".into()));
-        assert!(bad(&|i| i.actions.reboot = true));
+        assert!(!bad(&|i| i.actions.reboot = true));
+        assert!(bad(&|i| i.timing.reboot_after_seconds = 5));
+        assert!(bad(&|i| i.timing.reboot_after_seconds = 601));
         assert!(bad(&|i| i.actions.extra_labels = vec!["x".into(); 21]));
         assert!(bad(&|i| i.actions.extra_labels = vec!["y".repeat(41)]));
         assert!(bad(&|i| i.actions.browse_urls = vec!["file:///etc/passwd".into()]));
         assert!(bad(&|i| i.timing.interval_min_ms = 50));
-        assert!(bad(&|i| i.timing = AutomationTiming { start_delay_seconds: 0, interval_min_ms: 900, interval_max_ms: 800 }));
+        assert!(bad(&|i| i.timing = AutomationTiming { start_delay_seconds: 0, interval_min_ms: 900, interval_max_ms: 800, ..Default::default() }));
         assert!(bad(&|i| i.analyzers_after = vec!["windows-sandbox".into()]));
         assert!(bad(&|i| i.defaults_for = vec!["apk".into()]));
         let mut i = input();
@@ -422,6 +438,16 @@ mod tests {
         let out = normalize_input(i).unwrap();
         assert_eq!(out.analyzers_after, ["ghidra"]);
         assert_eq!(out.defaults_for, ["pe"]);
+    }
+
+    #[test]
+    fn reboot_runs_on_windows_only_and_old_profiles_get_the_default_delay() {
+        assert_eq!(reboot_reason("windows-sandbox"), "");
+        assert_eq!(reboot_reason("linux-sandbox"), REBOOT_UNSUPPORTED);
+        assert_eq!(reboot_reason("cape"), REBOOT_UNSUPPORTED);
+        // A profile stored before #4370 has no reboot_after_seconds.
+        let old: AutomationTiming = serde_json::from_value(json!({"start_delay_seconds": 0, "interval_min_ms": 800, "interval_max_ms": 2500})).unwrap();
+        assert_eq!(old.reboot_after_seconds, REBOOT_AFTER_DEFAULT);
     }
 
     #[test]

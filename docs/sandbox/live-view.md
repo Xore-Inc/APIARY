@@ -120,7 +120,8 @@ token, never chosen by the guest):
 |---|---|---|---|
 | Connections, DNS, plaintext HTTP, TLS server names, streams | guest tap capture `guest.pcap` (full frames) | bridge capture `network.pcap` | not live (CAPE's own PCAP after the run) |
 | Decrypted HTTPS | mitm mode / TLS interception (`netgw/mitm/flows.jsonl`) | same | not live |
-| Processes, files | after the run (Sysmon; no live guest channel by design, #490) | guest monitor on the serial console (`guest-monitor.py`) | after the run |
+| Processes, files | Sysmon over the guest's one-way serial line (`telemetry.jsonl`, #4370, below); after the run without the port | guest monitor on the serial console (`guest-monitor.py`) | after the run |
+| Registry, connections and DNS with their process, other Sysmon events | same serial line (#4370) | no | after the run |
 | Suricata alerts | no sensor on the sandbox bridge yet | same | same |
 | CPU, memory | `virsh domstats` | same | same |
 | Actions | `actions.jsonl` (live_control.py) | same | none |
@@ -176,13 +177,87 @@ delay, step interval), companion analyzers, and the payload types the profile
 is the default for. Built-ins: Installer click-through (PE), Document reader
 (document, email), Web user (URL), Present user (ELF). `automation_profile:
 "auto"` picks the type's default when the run is created; the profile's
-actions are then embedded in the run options (never a reference). Reboot is
-refused for now: both guests collect once per boot.
+actions are then embedded in the run options (never a reference). A profile
+may reboot the guest once, `timing.reboot_after_seconds` (10 to 600, default
+60) after the sample started, while the automation drives (#4370). The Windows
+guest resumes (below); the Linux guest skips it and logs "reboot skipped" (it
+ends its job on a reboot by design, #4047); CAPE ignores it.
 
 The Windows guest runs the profile in its orchestrator; the Linux guest's
 automated user is the interaction module (`guest-interact.py`); CAPE keeps its
 human module. Every automation step lands in `interaction.log` and every
 control change in `actions.jsonl`; both go into the run report's Actions.
+
+### Windows live telemetry (#4370)
+
+The Windows guest reports its Sysmon log while the run goes, over a one-way
+serial line. Design (Xore lifted the #490 "no guest channel" rule on
+2026-12-04 and asked for the best fit):
+
+- **Not WinRM**: a network path between guest and host, credentials stored in
+  the guest (a sample with SYSTEM reads them), visible to the sample, and a
+  host listener to attack.
+- **Not virtio-serial**: the Windows domain has no virtio device on purpose
+  (decoy realism): a Red Hat PCI device (vendor 1AF4) and its driver are a VM
+  tell, and the images carry no virtio drivers.
+- **A 16550 COM port** (`render-domain.py`: `<serial type='unix'>`, isa-serial,
+  ACPI PNP0501, the inbox `serial.sys`): ordinary PC hardware, no driver to
+  install, the same kind of line the Linux monitor uses. QEMU binds its output
+  to `/var/lib/libvirt/qemu/apiary-telemetry-<domain>.sock` on the host. It is
+  not a network device and has no address; the network modes, the egress guard
+  and the kill switch are unchanged. The host never writes to it.
+
+Guest side: `windows/orchestrate/guest-telemetry.cs`, staged with the job (like
+the version 3 orchestrator) and compiled once per run with the .NET Framework
+compiler every image has, as `C:\ProgramData\Microsoft\DeviceSync\devsyncsvc.exe`.
+The orchestrator starts it at every logon, after clearing the Sysmon log on the
+first boot. It reads the log by record id and writes each event (event id,
+record id, time, every EventData field) as raw-deflated JSON in a checksummed
+frame; it skips its own process's events (counted) and keeps the last record
+sent, so after a reboot it continues where it stopped (the log survives the
+reboot; boot-time events before logon arrive at logon). A port that cannot
+keep up makes it lag (a tick every 2 s says how far), never drop.
+
+Host side: `live/guest_telemetry.py pump`, started by `run_sample.py` for the
+run's length when the domain has the port. Every byte is untrusted: frame,
+checksum and inflated size checked, 160 KiB per line, 96 KiB inflated,
+1500 lines and 4 MiB per second, 96 MiB per run; whatever is over a bound is
+dropped and counted by reason (`noise`, `too_long`, `bad_frame`, `bad_crc`,
+`bad_json`, `unknown`, `rate`, `cap`), and only known fields are kept, each
+capped. It writes `telemetry.jsonl` (feed key `telemetry`): `proc`,
+`proc_exit`, `file`, `reg`, `gnet`, `gdns`, `gsys` (other Sysmon events),
+`boot` (one per collector start), `telemetry` (the guest's lag) and
+`telemetry_host` (the parser's counters). Each guest event keeps its Sysmon
+record id, its host arrival time (`ht`) and every EventData field (`data`, the
+raw view). The orchestrator, the collector and the tools it runs are marked
+`tooling`.
+
+The end-of-run Sysmon export stays the authoritative record. `extra.json`
+`telemetry.crosscheck` compares the two by record id: events missed live (by
+kind, and how many came after the last live one), events seen live but not in
+the export (an injected frame shows up here), arrival latency (p50/p95/max),
+events per boot, the parser's drops. The recorded replay takes the live events
+and adds only what the channel missed (source `sysmon`).
+
+A sample can open COM1 too if it first kills the collector (which holds the
+port open), and write frames: they pass the checks like any guest data and are
+shown as guest-reported, never trusted; the cross-check lists them.
+
+**Reboot.** With `actions.reboot`, the orchestrator restarts the guest once
+(snapshot `boot1`, `resume.json`, `Restart-Computer`); the action is in the
+report's Actions. At the next logon it finds `resume.json` (taken once),
+starts the collector again, takes snapshot `boot2`, restarts the automation
+and the control keys, observes to the same deadline and collects as usual.
+The sample is not started again. The runner gives the observation 120 s more
+for the reboot; the domain keeps running (`on_reboot` restart), so the serial
+socket and the live view continue. `extra.json` `telemetry.boots` and
+`orchestrator_boot_lines` show each boot.
+
+Setup: re-render and re-define each Windows domain once
+(`render-domain.py --persona ... --name <os>-sandbox > dom.xml && virsh define dom.xml`,
+see golden-image-rebuild.md); a domain without the port runs as before and the
+page says the processes come after the run. `WINDOWS_SANDBOX_TELEMETRY=0` in
+the worker's environment switches the channel off.
 
 ## Recorded replay and web-page analysis (#4338 addendum 2)
 

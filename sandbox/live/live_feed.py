@@ -25,6 +25,10 @@ in a token and never chosen by the guest:
   eve      Suricata's EVE log for the run, when a sensor watches the guest;
   console  the Linux guest monitor's lines on the serial console (processes,
            file writes), framed and checksummed, untrusted;
+  telemetry the Windows guest's Sysmon events from its one-way serial line
+           (#4370), checked and normalized by guest_telemetry.py's pump on this
+           host (processes, files, registry, connections, DNS with the asking
+           process, and the rest of Sysmon);
   actions  the run's action log (live_control.py);
   plus the control state (live_control.py) and the domain's CPU and memory
   (virsh domstats).
@@ -75,8 +79,9 @@ STATUS_LINE = re.compile(rb"^HTTP/(1\.[01]) (\d{3})(?: (.{0,512}))?$")
 
 ROUTE_REASONS = {
     "windows-sandbox": {
-        "processes": "The Windows guest has no live channel to the host by design (#490): its process tree comes from Sysmon, exported when the run ends.",
-        "files": "Dropped and modified files of the Windows guest come from Sysmon and the disk, read when the run ends.",
+        "processes": "This run has no live telemetry channel from the guest (a domain without the telemetry port, or the collector did not start): its process tree comes from Sysmon, exported when the run ends.",
+        "files": "This run has no live telemetry channel from the guest: dropped and modified files come from Sysmon and the disk, read when the run ends.",
+        "registry": "This run has no live telemetry channel from the guest: registry changes come from Sysmon and the hive diff, read when the run ends.",
     },
     "cape": {
         "processes": "CAPE reports behaviour when its analysis finishes; there is no live process feed from a CAPE guest.",
@@ -885,6 +890,15 @@ def _geo():
     return _GEO[0]
 
 
+def _telemetry_module():
+    """guest_telemetry.py beside this file (#4370); None without it."""
+    try:
+        import guest_telemetry
+        return guest_telemetry
+    except ImportError:
+        return None
+
+
 def sources_of(state: dict) -> dict:
     """What this run can show live and, where it cannot, why."""
     route = state.get("route", "")
@@ -898,8 +912,12 @@ def sources_of(state: dict) -> dict:
                          "Plaintext HTTP is reassembled from the capture; HTTPS bodies need the mitm mode or TLS interception." if network and not feeds.get("mitm") else ""),
         "http_decrypted": entry(bool(feeds.get("mitm")), "HTTPS is not decrypted in this run (choose the mitm network mode or TLS interception)."),
         "threats": entry(bool(feeds.get("eve")), "No Suricata sensor watches this run's guest, so there are no live alerts. The PCAP download can be run through a sensor offline."),
-        "processes": entry(bool(feeds.get("console")), reasons.get("processes", "This run has no live guest monitor.")),
-        "files": entry(bool(feeds.get("console")), reasons.get("files", "This run has no live guest monitor.")),
+        "processes": entry(bool(feeds.get("console") or feeds.get("telemetry")), reasons.get("processes", "This run has no live guest monitor."),
+                           "From the guest's Sysmon log over its one-way serial line, as each event is written; the end-of-run Sysmon export is the full record." if feeds.get("telemetry") else ""),
+        "files": entry(bool(feeds.get("console") or feeds.get("telemetry")), reasons.get("files", "This run has no live guest monitor.")),
+        "registry": entry(bool(feeds.get("telemetry")), reasons.get("registry", "Only the Windows guest reports registry changes.")),
+        "guest_network": entry(bool(feeds.get("telemetry")), "Only the Windows guest names the process behind a connection or DNS query.",
+                               "Sysmon's network connections and DNS queries, each with the process that made it." if feeds.get("telemetry") else ""),
         "stats": entry(bool(feeds.get("stats_domain") or feeds.get("stats_log")), "No domain statistics for this run."),
         "actions": entry(bool(feeds.get("actions")), "This run keeps no action log."),
         "browser": entry(network and bool(feeds.get("browser_dir")), "Not a browser run, or no live capture.",
@@ -920,6 +938,8 @@ class Feed:
         self.mitm = LineFollower(Path(feeds["mitm"])) if feeds.get("mitm") else None
         self.eve = LineFollower(Path(feeds["eve"])) if feeds.get("eve") else None
         self.console = LineFollower(Path(feeds["console"])) if feeds.get("console") else None
+        self.telemetry = LineFollower(Path(feeds["telemetry"])) if feeds.get("telemetry") else None
+        self.tlm = _telemetry_module() if self.telemetry else None
         self.actions = LineFollower(Path(feeds["actions"])) if feeds.get("actions") else None
         self.stats = Stats(feeds["stats_domain"], stats_reader) if feeds.get("stats_domain") else None
         # #4338 add. 2: the samples the runner logged while the guest ran (stats_logger),
@@ -961,6 +981,8 @@ class Feed:
             out += [ev for ev in (eve_event(line) for line in self.eve.lines()) if ev]
         if self.console:
             out += [ev for ev in (guest_event(line) for line in self.console.lines()) if ev]
+        if self.telemetry and self.tlm:
+            out += [ev for ev in (self.tlm.from_feed_line(line) for line in self.telemetry.lines()) if ev]
         if self.actions:
             for line in self.actions.lines():
                 try:
@@ -1076,15 +1098,22 @@ def record_feed(state: dict, out: Path, cap_bytes: int = RECORD_CAP, extra: list
                 events.append({"k": "conn_update", "t": round(flow.last, 3), **flow.summary()})
     finally:
         feed.close()
-    sysmon = [e for e in (extra or [])[:MAX_EVENTS] if isinstance(e, dict) and e.get("k") in ("proc", "proc_exit", "file")]
+    sysmon = [e for e in (extra or [])[:MAX_EVENTS] if isinstance(e, dict) and e.get("k") in ("proc", "proc_exit", "file", "reg", "gnet", "gdns", "gsys")]
+    live_guest = any(e.get("k") in ("proc", "file", "reg") and e.get("source") == "guest" for e in events)
     events += sysmon
     events.sort(key=_event_time)
     hello = feed.hello()
     hello["recorded"] = True
-    if any(e["k"] == "proc" for e in sysmon):
+    # #4370: with the live channel, `extra` holds only what it missed (source "sysmon").
+    gap = " Events the live channel missed are added from the end-of-run export (source: sysmon)."
+    if any(e["k"] == "proc" for e in sysmon) and not live_guest:
         hello["sources"]["processes"] = {"live": True, "reason": "", "note": "From the guest's Sysmon log, read when the run ended and placed at the time each process started."}
-    if any(e["k"] == "file" for e in sysmon):
+    elif sysmon and live_guest:
+        hello["sources"]["processes"]["note"] = (hello["sources"]["processes"].get("note") or "") + gap
+    if any(e["k"] == "file" for e in sysmon) and not live_guest:
         hello["sources"]["files"] = {"live": True, "reason": "", "note": "From the guest's Sysmon log, read when the run ended."}
+    if any(e["k"] == "reg" for e in sysmon) and not live_guest:
+        hello["sources"]["registry"] = {"live": True, "reason": "", "note": "From the guest's Sysmon log, read when the run ended."}
     first = next((_event_time(e) for e in events if _event_time(e) > 0), 0.0)
     last = max((_event_time(e) for e in events), default=0.0)
     hello["first_event"], hello["last_event"] = round(first, 3), round(last, 3)

@@ -132,7 +132,7 @@ pub fn control_json(route: &str) -> Value {
         .map(|(id, label)| choice(id, label, *id == "automatic" || bounds.is_ok(), if *id == "automatic" { "" } else { reason }))
         .collect();
     json!({"control_modes": modes, "extend_max_seconds": max_extend, "idle_fallback_default_seconds": IDLE_FALLBACK_DEFAULT,
-           "automation_profiles": true, "reboot_reason": crate::automation_profiles::REBOOT_REASON})
+           "automation_profiles": true, "reboot_reason": crate::automation_profiles::reboot_reason(route)})
 }
 
 fn with_control(route: &str, mut spec: Value) -> Value {

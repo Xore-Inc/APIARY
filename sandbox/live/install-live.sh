@@ -9,7 +9,7 @@
 #   - group apiary-live (system): the dashboard container joins it (compose
 #     group_add, APIARY_LIVE_GID) to reach the bridge socket; its gid is printed;
 #   - /usr/local/libexec/honeypot-sandbox/live/: live_common.py, live_bridge.py,
-#     live_feed.py, live_control.py (#4338),
+#     live_feed.py, live_control.py (#4338), guest_telemetry.py (#4370),
 #     recorder.py, recordings_purge.py;
 #   - /etc/tmpfiles.d/apiary-live.conf: /run/apiary-live/{active,sock};
 #   - /etc/apiary/live-view-key: generated once (root 0600, 32 random bytes as
@@ -27,7 +27,7 @@ image="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import reco
 check() {
   local rc=0
   getent group apiary-live >/dev/null && echo "group apiary-live gid $(getent group apiary-live | cut -d: -f3)" || { echo "group apiary-live missing"; rc=1; }
-  for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py; do
+  for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py guest_telemetry.py; do
     if cmp -s "$here/$f" "$dest/$f"; then echo "$dest/$f current"; else echo "$dest/$f differs or missing"; rc=1; fi
   done
   if [[ -f $key ]]; then
@@ -51,7 +51,7 @@ fi
 getent group apiary-live >/dev/null || groupadd --system apiary-live
 
 install -d -m 0755 "$dest"
-for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py; do
+for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py guest_telemetry.py; do
   if [[ -f $dest/$f ]] && ! cmp -s "$here/$f" "$dest/$f"; then
     cp -a "$dest/$f" "$dest/$f.bak-live-$stamp"
   fi

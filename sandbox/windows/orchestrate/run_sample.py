@@ -1360,7 +1360,7 @@ def observe_with_early_stop(requested_secs: int) -> float:
 
 
 def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filename: str, extra: dict = None,
-                      tools: list = None, orchestrator: Path = None) -> list:
+                      tools: list = None, orchestrator: Path = None, telemetry: Path = None) -> list:
     """virt-copy-in the sample plus a job.json describing it into VM_DISK,
     while the domain is stopped and nothing else has the disk open.
 
@@ -1396,6 +1396,12 @@ def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filenam
             staged_orch = Path(tmp) / 'orchestrator.ps1'
             staged_orch.write_bytes(b'\xef\xbb\xbf' + orchestrator.read_bytes().lstrip(b'\xef\xbb\xbf'))
             subprocess.run([VIRT_COPY_IN_PATH, '-a', str(VM_DISK), str(staged_orch), '/Analysis'],
+                           check=True, capture_output=True, text=True, timeout=120)
+        # #4370: the live telemetry collector's source; the orchestrator compiles it.
+        if telemetry:
+            staged_tlm = Path(tmp) / 'telemetry.cs'
+            shutil.copyfile(telemetry, staged_tlm)
+            subprocess.run([VIRT_COPY_IN_PATH, '-a', str(VM_DISK), str(staged_tlm), '/Analysis'],
                            check=True, capture_output=True, text=True, timeout=120)
         # #4223: the run's tools collection, in C:\Analysis\Tools before boot.
         staged_tools = []
@@ -1576,12 +1582,20 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     # stop key (live_control.py); the session clock is this host's.
     controlled = options['control_mode'] in ('manual', 'hybrid') and not probe
     staged_obs = obs + int(options['extend_max_seconds']) + winsbx.BOOT_ALLOWANCE_SECONDS if controlled else obs
+    # #4370: the automation's reboot costs a shutdown, a boot and a logon; the
+    # observation gets that time back so the second boot is watched too.
+    reboot = bool((options.get('automation') or {}).get('reboot')) and not probe
+    if reboot:
+        staged_obs += winsbx.REBOOT_ALLOWANCE_SECONDS
     # #4338: every sample run gets the version 3 orchestrator. The golden
     # image's version 2 runs its dialog clicker in a PowerShell job, whose UI
     # Automation root showed three nameless windows: it never answered a
     # dialog. Version 3's clicker walks the windows with Win32 (measured: it
     # clicked a test installer through Next, I Agree, Install, Finish).
     v3 = not probe and winsbx.GUEST_ORCHESTRATOR.is_file()
+    # #4370: the live telemetry channel, when the domain has the port and the
+    # host side is installed (a domain defined before #4370 runs without it).
+    telemetry = telemetry_ready() if v3 else ''
     kind = 'powershell' if (probe or url_run) else winsbx.detect_kind(sample_path)
     # #4221: a URL run's "sample" is the launcher the request handoff wrote.
     run_name = 'probe.ps1' if probe else (winsbx.LAUNCHER_NAME if url_run else winsbx.run_name_for(options, sha, kind, capture_name))
@@ -1603,6 +1617,8 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
                          'settle_seconds': winsbx.URL_SETTLE_SECONDS if url_run else 0}
         if options.get('automation') and options['interactivity'] != 'live':
             extra['interactivity'] = 'automated'
+        if telemetry:
+            extra['telemetry'] = {'enabled': True, 'exe': winsbx.TELEMETRY_EXE, 'port': winsbx.TELEMETRY_PORT}
     applied = {'run_name': run_name, 'detected_kind': kind, 'command_line_applied': bool(argv) and kind == 'pe-exe',
                'guest_image': options['guest_image'], 'domain': VM_DOMAIN, 'network_mode': options['network_mode']}
     mode = options['network_mode']
@@ -1613,8 +1629,11 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     revert_to_golden(start=False)
     staged_tools = stage_job_offline(sample_path, sha, staged_obs, 'probe.ps1' if probe else f'{sha[:16]}.bin', extra,
                                      tools=None if probe else (target.get('tools') or []),
-                                     orchestrator=winsbx.GUEST_ORCHESTRATOR if v3 else None)
+                                     orchestrator=winsbx.GUEST_ORCHESTRATOR if v3 else None,
+                                     telemetry=winsbx.GUEST_TELEMETRY if telemetry else None)
     applied['orchestrator'] = 'v3' if v3 else 'golden'
+    applied['telemetry'] = bool(telemetry)
+    applied['reboot'] = reboot
     applied['control_mode'] = options['control_mode']
     applied['automation_profile'] = (options.get('automation') or {}).get('name', '')
     gateway = False
@@ -1622,6 +1641,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     recording = live = None
     guest_capture = control = None
     stop_stats = None
+    pump = None
     tap = ''
     completed = False
     try:
@@ -1634,13 +1654,15 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         capture = winsbx.Capture(out, real)
         shots = winsbx.Screenshots(VM_DOMAIN, out)
         virsh(['start', VM_DOMAIN])
+        if telemetry:
+            pump = start_telemetry_pump(telemetry, out, staged_obs + WATCHDOG_BUFFER_SECS + 120)
         tap = winsbx.guest_tap(VM_DOMAIN)
         capture.snapshot('running')
         shots.start()
         if options.get('live_video') and not probe:
             guest_capture = winsbx.GuestCapture(out, tap)
             recording, live, control = start_live(options, job or f'windows-{sha[:12]}', staged_obs, out=out,
-                                                  feeds=live_feeds(out, options, guest_capture, url_run))
+                                                  feeds=live_feeds(out, options, guest_capture, url_run, bool(pump)))
             # #4338 add. 2: the guest's CPU and memory over the run, for the replay.
             stop_stats = winsbx.start_stats_log(VM_DOMAIN, out / 'stats.jsonl')
         log.info(f'{VM_DOMAIN} booted with job staged ({mode}); observing for up to {staged_obs + WATCHDOG_BUFFER_SECS}s')
@@ -1657,6 +1679,8 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         if live:
             live.clear_active('windows-sandbox', options.get('run_id', ''))
         subprocess.run([VIRSH_PATH, '--connect', LIBVIRT_URI, 'destroy', VM_DOMAIN], capture_output=True, text=True)
+        if pump:
+            stop_process(pump)
         recording_facts = recording.stop() if recording else None
         if shots:
             shots.stop()
@@ -1688,6 +1712,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     flows = winsbx.pcap_flows(capture.pcap) if capture else {}
     events = winsbx.read_sysmon(out / 'sysmon-events.jsonl')
     behaviour = winsbx.behaviour_from_sysmon(events, run_name)
+    telemetry_facts, live_tlm = telemetry_summary(out, events, bool(telemetry), bool(pump))
     screenshots = winsbx.export_screenshots(shots, ARTIFACT_DIR, job) if (shots and job and not probe) else {'count': 0, 'file': '', 'frames': []}
     if capture and not probe and capture.pcap.exists() and 0 < capture.pcap.stat().st_size <= 256 * 1024 * 1024:
         dest = ARTIFACT_DIR / f'{job}.host.pcap'
@@ -1703,7 +1728,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     # beside the recording), and a URL run's web-page analysis.
     replay = webpages = None
     if guest_capture and job and not probe and options.get('live_video'):
-        feeds = live_feeds(out, options, guest_capture, url_run)
+        feeds = live_feeds(out, options, guest_capture, url_run, bool(pump))
         feeds.pop('stats_domain', None)
         feeds['pcap'] = str(guest_capture.pcap)
         feeds['stats_log'] = str(out / 'stats.jsonl')
@@ -1715,7 +1740,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         replay = winsbx.record_replay({'version': 1, 'route': 'windows-sandbox', 'run_id': options.get('run_id', ''), 'job': job,
                                        'interactive': controlled, 'published_at': published, 'ends_by': 0, 'feeds': feeds,
                                        'control': {'control_mode': options['control_mode']}}, ARTIFACT_DIR, job,
-                                      extra=winsbx.sysmon_events(behaviour['process_tree'], behaviour['files_written']))
+                                      extra=replay_extra(events, live_tlm, behaviour))
     if url_run and job and not probe:
         webpages = winsbx.web_page_analysis(out, ARTIFACT_DIR, job, target, browser, screenshots)
     netgw_summary = None
@@ -1757,6 +1782,9 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         'automation_profile': options.get('automation'),
         'pcap': {'file': f'{job}.guest.pcap'} if (guest_capture and job and (ARTIFACT_DIR / f'{job}.guest.pcap').exists()) else None,
         'replay': replay, 'webpages': webpages,
+        # #4370: the live telemetry channel: what arrived live, per boot, what it
+        # missed against the end-of-run Sysmon export, and the host parser's drops.
+        'telemetry': telemetry_facts,
     })
     if not probe:
         # The Browser-only check is the light run: no registry baseline diff.
@@ -1788,9 +1816,100 @@ def read_actions(path: Path, limit: int = 500) -> list:
     return out
 
 
-def live_feeds(out: Path, options: dict, guest_capture, url_run: bool) -> dict:
+def telemetry_ready() -> str:
+    """#4370: the path of guest_telemetry.py when this run can have the live
+    telemetry channel (the collector source, the host side, and a domain whose
+    COM1 is bound to the telemetry socket); '' otherwise, with the reason logged."""
+    if os.environ.get('WINDOWS_SANDBOX_TELEMETRY', '1') == '0':
+        log.info('telemetry: switched off (WINDOWS_SANDBOX_TELEMETRY=0)')
+        return ''
+    if not winsbx.GUEST_TELEMETRY.is_file():
+        log.info('telemetry: the collector source is not installed')
+        return ''
+    modules = winsbx.live_modules()
+    if not modules:
+        log.info('telemetry: the live view (sandbox/live) is not installed')
+        return ''
+    pump_py = Path(modules[0].__file__).with_name('guest_telemetry.py')
+    if not pump_py.is_file():
+        log.info('telemetry: guest_telemetry.py is not installed')
+        return ''
+    try:
+        xml = virsh(['dumpxml', VM_DOMAIN])
+    except RuntimeError as exc:
+        log.info(f'telemetry: cannot read the domain ({exc})')
+        return ''
+    if not winsbx.domain_has_telemetry(xml, VM_DOMAIN):
+        log.info(f'telemetry: {VM_DOMAIN} has no telemetry port (re-render it with render-domain.py); running without the live channel')
+        return ''
+    return str(pump_py)
+
+
+def start_telemetry_pump(pump_py: str, out: Path, seconds: int):
+    """#4370: the host side of the guest's serial line, for the run's length."""
+    try:
+        return subprocess.Popen(
+            ['python3', '-I', pump_py, 'pump', '--socket', str(winsbx.telemetry_socket(VM_DOMAIN)),
+             '--out', str(out / 'telemetry.jsonl'), '--stats', str(out / 'telemetry-stats.json'), '--seconds', str(min(seconds, 6 * 3600))],
+            stdout=subprocess.DEVNULL, stderr=open(out / 'telemetry-pump.log', 'w'))
+    except Exception:
+        log.error('the telemetry pump did not start; the run goes on without the live channel', exc_info=True)
+        return None
+
+
+def stop_process(proc) -> None:
+    proc.terminate()
+    try:
+        proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def _telemetry_module():
+    modules = winsbx.live_modules()
+    if not modules:
+        return None
+    try:
+        import guest_telemetry
+        return guest_telemetry
+    except ImportError:
+        return None
+
+
+def telemetry_summary(out: Path, sysmon: list, enabled: bool, pumped: bool):
+    """#4370: (extra.json `telemetry`, the live events) after the run."""
+    if not enabled:
+        return {'enabled': False, 'reason': 'no telemetry port on this domain, or the host side is not installed'}, []
+    tlm = _telemetry_module()
+    if not tlm or not pumped:
+        return {'enabled': True, 'delivered': False, 'reason': 'the host pump did not run'}, []
+    live = tlm.read_live(out / 'telemetry.jsonl')
+    try:
+        stats = json.loads((out / 'telemetry-stats.json').read_text()[:1_000_000])
+    except (OSError, ValueError):
+        stats = {}
+    check = tlm.crosscheck(live, sysmon, stats)
+    boots = [{'boot': e.get('boot'), 'at': e.get('t'), 'since': e.get('since')} for e in live if e.get('k') == 'boot'][:20]
+    resumed = [line for line in winsbx.csv_lines(out / 'orchestrator.log', 4000) if ' RESUME ' in line or ' reboot' in line][:20]
+    collector = '\n'.join(winsbx.csv_lines(out / 'telemetry.log', 200))
+    return {'enabled': True, 'delivered': check['live_events'] > 0, 'port': winsbx.TELEMETRY_PORT, 'boots': boots,
+            'orchestrator_boot_lines': resumed, 'crosscheck': check, 'collector_log': collector}, live
+
+
+def replay_extra(sysmon: list, live: list, behaviour: dict) -> list:
+    """#4370: what the replay adds from the end-of-run export: with the live
+    channel, only the events it missed; without it, the Sysmon tree as before."""
+    tlm = _telemetry_module()
+    if tlm and live and any(isinstance(e.get('rid'), int) for e in live):
+        return tlm.gap_events(sysmon, live)
+    return winsbx.sysmon_events(behaviour['process_tree'], behaviour['files_written'])
+
+
+def live_feeds(out: Path, options: dict, guest_capture, url_run: bool, telemetry: bool = False) -> dict:
     """#4338: the files live_feed.py reads while this run is live."""
     feeds = {'actions': str(out / 'actions.jsonl'), 'stats_domain': VM_DOMAIN, 'guest_net': '10.10.10.'}
+    if telemetry:
+        feeds['telemetry'] = str(out / 'telemetry.jsonl')
     if guest_capture and guest_capture.proc:
         feeds['pcap'] = str(guest_capture.pcap)
     if options['network_mode'] == 'mitm' or options.get('tls_intercept'):

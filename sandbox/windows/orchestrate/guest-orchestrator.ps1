@@ -18,16 +18,35 @@
 #            the observation ends, collection runs as usual
 #   * every automation step is written to Logs\interaction.log (the host reads
 #     it into the report's Actions), every control change to orchestrator.log.
+#   * #4370: job.telemetry starts the live telemetry collector (telemetry.cs,
+#     staged beside this file, compiled once per run with the in-box .NET
+#     Framework compiler) at every logon. It writes the Sysmon log to COM1, a
+#     one-way serial line the host reads; it never reads from it.
+#   * #4370: job.automation.reboot restarts the guest once, reboot_after_seconds
+#     after the sample started (while the automation drives). This script then
+#     runs again at the next logon, finds resume.json and resumes: the collector
+#     again, a snapshot of the new boot, the automation and the observation to
+#     the same deadline, then the collection as usual. The sample is not
+#     started again (what it set up to survive a reboot is what runs).
 #
-# Still nothing in here talks to the host.
+# Nothing in here reads anything from the host.
 $ErrorActionPreference = "Continue"
 $analysisDir = "C:\Analysis"
 $logs = "$analysisDir\Logs"
 $jobPath = "$analysisDir\job.json"
 $logPath = "$logs\orchestrator.log"
 if (-not (Test-Path $jobPath)) { exit 0 }
+$resumePath = "$analysisDir\resume.json"
+$resume = $null
 # One run per boot: a second logon in the same boot must not start it again.
-if (Test-Path "$logs\orchestrator.log") { exit 0 }
+# The one exception is the boot after the automation's own reboot (#4370),
+# taken once: the file is moved aside before anything else happens.
+if (Test-Path "$logs\orchestrator.log") {
+    if (-not (Test-Path $resumePath)) { exit 0 }
+    try { $resume = Get-Content $resumePath -Raw | ConvertFrom-Json } catch { $resume = $null }
+    Move-Item -LiteralPath $resumePath -Destination "$analysisDir\resume.done.json" -Force -ErrorAction SilentlyContinue
+    if (-not $resume) { exit 0 }
+}
 
 function Step($msg) {
     $line = "$(Get-Date -Format o) $msg"
@@ -46,20 +65,52 @@ function Snapshot($tag) {
     TryStep "services_$tag" { Get-Service | Select-Object Name, Status, StartType | ConvertTo-Csv -NoTypeInformation | Out-File "$logs\services_$tag.csv" -Encoding UTF8 }
 }
 
-Step "START"
+$boot = if ($resume) { [int]$resume.boot } else { 1 }
+if ($resume) { Step "RESUME boot=$boot (after the automation's reboot)" } else { Step "START" }
 $job = Get-Content $jobPath -Raw | ConvertFrom-Json
 $version = if ($job.version) { [int]$job.version } else { 1 }
 $kind = if ($job.kind) { [string]$job.kind } else { "sample" }
 $obsSecs = [int]$job.observation_secs
 if ($obsSecs -lt 10) { $obsSecs = 10 }
-Step "job version=$version kind=$kind obs=$obsSecs network=$($job.network_mode)"
+Step "job version=$version kind=$kind obs=$obsSecs network=$($job.network_mode) boot=$boot"
 $inbox = Join-Path "$analysisDir\Inbox" $job.sample_filename
-$started = Get-Date
+$started = if ($resume) { [datetime]::Parse([string]$resume.started, $null, [System.Globalization.DateTimeStyles]::RoundtripKind) } else { Get-Date }
 
-TryStep "sysmon_clear" { wevtutil cl Microsoft-Windows-Sysmon/Operational }
-TryStep "powershell_log_clear" { wevtutil cl Microsoft-Windows-PowerShell/Operational }
+# ---- live telemetry (#4370) --------------------------------------------------------------
+$tlm = $job.telemetry
+$telemetryPid = 0
+function Build-Telemetry {
+    if (-not ($tlm -and $tlm.enabled)) { return }
+    $exe = [string]$tlm.exe
+    if (Test-Path -LiteralPath $exe) { return }
+    TryStep "telemetry_build" {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $exe) | Out-Null
+        $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+        $msg = & $csc /nologo /target:winexe /optimize+ "/out:$exe" /r:System.dll /r:System.Core.dll /r:System.Xml.dll "$analysisDir\telemetry.cs" 2>&1
+        if (-not (Test-Path -LiteralPath $exe)) { throw "the collector did not compile: $(($msg | Out-String).Trim())" }
+    }
+}
+function Start-Telemetry {
+    if (-not ($tlm -and $tlm.enabled)) { return }
+    Build-Telemetry
+    TryStep "telemetry_start" {
+        $exe = [string]$tlm.exe
+        $port = if ($tlm.port) { [string]$tlm.port } else { "COM1" }
+        $p = Start-Process -FilePath $exe -ArgumentList "--port $port --boot $boot --tooling-pid $PID" -PassThru -WindowStyle Hidden
+        $script:telemetryPid = $p.Id
+        Step "telemetry collector pid=$($p.Id) boot=$boot port=$port"
+    }
+}
 
-if ($kind -eq "probe") {
+if (-not $resume) {
+    # Compiled before the log is cleared, so the compiler's own events are gone with it.
+    Build-Telemetry
+    TryStep "sysmon_clear" { wevtutil cl Microsoft-Windows-Sysmon/Operational }
+    TryStep "powershell_log_clear" { wevtutil cl Microsoft-Windows-PowerShell/Operational }
+}
+Start-Telemetry
+
+if ($kind -eq "probe" -and -not $resume) {
     # A benign network probe (verify-netgw.py Part B): a PowerShell script, run
     # to its end or to the observation deadline, stdout kept.
     TryStep "probe_run" {
@@ -75,6 +126,15 @@ if ($kind -eq "probe") {
 # ---- where the sample runs from --------------------------------------------------
 $user = $env:USERNAME
 $profileDir = $env:USERPROFILE
+if ($resume) {
+    $dir = [string]$resume.dir
+    $target = [string]$resume.target
+    $runName = Split-Path -Leaf $target
+    $before = @{}
+    foreach ($n in @($resume.before)) { if ($n) { $before[[string]$n] = $true } }
+    Step "resumed: sample $target, started $($started.ToString('o')), observing to $($started.AddSeconds($obsSecs).ToString('o'))"
+    Snapshot "boot$boot"
+} else {
 $location = if ($job.start_location) { [string]$job.start_location } else { "downloads" }
 switch ($location) {
     "desktop"   { $dir = [Environment]::GetFolderPath("Desktop") }
@@ -121,6 +181,7 @@ Snapshot "before"
 TryStep "autoruns_before" {
     $a = "C:\Tools\SysinternalsSuite\autorunsc64.exe"
     if (Test-Path $a) { $p = Start-Process $a -ArgumentList "-a * -c -accepteula -nobanner" -RedirectStandardOutput "$logs\autoruns_before.csv" -PassThru -WindowStyle Hidden; if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force } }
+}
 }
 
 # ---- automation (#4338: profile, pause and stop) ----------------------------------------
@@ -177,7 +238,9 @@ public static class ApiaryKeys {
         Start-Sleep -Milliseconds 500
         if (-not [ApiaryKeys]::Installed) { throw "the keyboard hook did not install" }
     }
-    if ($live.start_paused) {
+    if ($resume) {
+        Step "control automation: the automation drives (after its reboot)"
+    } elseif ($live.start_paused) {
         New-Item -ItemType File -Force -Path $pauseFlag | Out-Null
         Step "control analyst: the analyst drives from the start (manual); automation paused"
     } else {
@@ -197,7 +260,10 @@ $cfg = @{
     interval_min   = [int](Get-Cfg "interval_min_ms" 800)
     interval_max   = [int](Get-Cfg "interval_max_ms" 2500)
     start_delay    = [int](Get-Cfg "start_delay_seconds" 0)
+    reboot         = [bool](Get-Cfg "reboot" $false)
+    reboot_after   = [int](Get-Cfg "reboot_after_seconds" 60)
 }
+if ($cfg.reboot_after -lt 10) { $cfg.reboot_after = 10 }
 if ($cfg.interval_min -lt 100) { $cfg.interval_min = 100 }
 if ($cfg.interval_max -le $cfg.interval_min) { $cfg.interval_max = $cfg.interval_min + 100 }
 $human = $null
@@ -375,7 +441,7 @@ public static class ApiaryWin {
         Act "interaction ended"
     }
     $cfg.profile = if ($auto -and $auto.name) { [string]$auto.name } else { "default" }
-    $deadline = (Get-Date).AddSeconds($obsSecs)
+    $deadline = $started.AddSeconds($obsSecs)
     # A process of its own on this (interactive) desktop. A PowerShell job's
     # host process does not get the user's desktop: in it UI Automation saw
     # three nameless windows and the mouse moved nowhere (#4338, measured).
@@ -389,6 +455,8 @@ public static class ApiaryWin {
 }
 
 # ---- launch -----------------------------------------------------------------------------
+$launchedAt = if ($resume) { $started } else { Get-Date }
+if (-not $resume) {
 $ext = [IO.Path]::GetExtension($target).ToLowerInvariant()
 $userArgs = @()
 if ($job.command_line_args) { $userArgs = @($job.command_line_args | ForEach-Object { [string]$_ }) }
@@ -428,6 +496,25 @@ try {
 } catch {
     Step "sample_launch : FAILED -- $($_.Exception.Message)"
 }
+$launchedAt = Get-Date
+}
+
+# #4370: the automation's reboot, once per run, while the automation drives.
+$rebootAt = $null
+if ($cfg.reboot -and $boot -eq 1 -and $kind -eq "sample") {
+    $rebootAt = $launchedAt.AddSeconds($cfg.reboot_after)
+    Step "reboot planned at $($rebootAt.ToString('o')) (profile $($cfg.profile))"
+}
+function Invoke-Reboot {
+    Step "reboot: the automation restarts the guest $([int]((Get-Date) - $started).TotalSeconds)s into the run (boot $boot -> $($boot + 1))"
+    Add-Content "$logs\interaction.log" "$(Get-Date -Format o) rebooted the guest (automation profile; boot $boot -> $($boot + 1))"
+    if ($human) { Stop-Process -Id $human.Id -Force -ErrorAction SilentlyContinue }
+    Snapshot "boot$boot"
+    @{ boot = $boot + 1; started = $started.ToString("o"); dir = $dir; target = $target; before = @($before.Keys); rebooted_at = (Get-Date).ToString("o") } |
+        ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $resumePath -Encoding UTF8
+    Restart-Computer -Force
+    exit 0
+}
 
 $remaining = $obsSecs - [int]((Get-Date) - $started).TotalSeconds
 Step "observing for up to ${obsSecs}s"
@@ -438,6 +525,7 @@ if ($hooked) {
     $seen = @{ p = 0; r = 0; s = 0 }
     $deadlineObs = $started.AddSeconds($obsSecs)
     while ((Get-Date) -lt $deadlineObs) {
+        if ($rebootAt -and (Get-Date) -ge $rebootAt -and -not (Test-Path $pauseFlag)) { Invoke-Reboot }
         $p = [ApiaryKeys]::Pause; $r = [ApiaryKeys]::Resume; $s = [ApiaryKeys]::Stop
         if ($p -ne $seen.p) { $seen.p = $p; New-Item -ItemType File -Force -Path $pauseFlag | Out-Null; Step "control analyst: the analyst drives; automation paused" }
         if ($r -ne $seen.r) { $seen.r = $r; Remove-Item -LiteralPath $pauseFlag -Force -ErrorAction SilentlyContinue; Step "control automation: the automation drives" }
@@ -451,9 +539,12 @@ if ($hooked) {
         }
         Start-Sleep -Milliseconds 500
     }
-} elseif ($control) {
-    while ((Get-Date) -lt $started.AddSeconds($obsSecs)) { Start-Sleep -Seconds 1 }
-} elseif ($remaining -gt 0) { Start-Sleep -Seconds $remaining }
+} else {
+    while ((Get-Date) -lt $started.AddSeconds($obsSecs)) {
+        if ($rebootAt -and (Get-Date) -ge $rebootAt) { Invoke-Reboot }
+        Start-Sleep -Milliseconds 500
+    }
+}
 Step "observation_done"
 if ($human) { Stop-Process -Id $human.Id -Force -ErrorAction SilentlyContinue }
 
@@ -484,7 +575,7 @@ TryStep "sysmon_jsonl_export" {
         $x = [xml]$_.ToXml()
         $data = @{}
         foreach ($d in $x.Event.EventData.Data) { $data[$d.Name] = [string]$d.'#text' }
-        $out.Add((@{ id = $_.Id; time = $_.TimeCreated.ToUniversalTime().ToString("o"); data = $data } | ConvertTo-Json -Compress -Depth 3))
+        $out.Add((@{ id = $_.Id; rid = $_.RecordId; time = $_.TimeCreated.ToUniversalTime().ToString("o"); data = $data } | ConvertTo-Json -Compress -Depth 3))
     }
     [IO.File]::WriteAllLines("$logs\sysmon-events.jsonl", $out)
 }

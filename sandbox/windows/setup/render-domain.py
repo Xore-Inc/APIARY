@@ -12,6 +12,14 @@ DHCP reservation (OUI 00:1A:A0, Dell). KVM's signature is hidden, VMware's
 backdoor port is off, there is no balloon, guest agent channel or virtio
 device, and the CPUID hypervisor bit is cleared.
 
+#4370: COM1 is an ordinary 16550 UART (isa-serial, ACPI PNP0501, the inbox
+serial.sys driver) whose output QEMU hands to a unix socket on the host
+(TELEMETRY_SOCKET, bound by QEMU, read by sandbox/live/guest_telemetry.py).
+It is the guest's one-way live telemetry line: the guest's collector only
+writes to it and the host never writes back. A serial port, not virtio-serial:
+a virtio device (Red Hat PCI vendor 1AF4) and its driver are a VM tell, and a
+COM port is common PC hardware. It is not a network device and has no address.
+
 --plain renders the same guest with QEMU's default identity (no SMBIOS, QEMU
 disk/CD model strings, KVM signature and hypervisor bit visible): the "before"
 side of the anti-VM comparison (docs/sandbox/windows/decoy-realism.md).
@@ -26,6 +34,7 @@ import sys
 from xml.sax.saxutils import escape as x
 
 MAC = "00:1a:a0:3c:4d:5e"
+TELEMETRY_SOCKET = "/var/lib/libvirt/qemu/apiary-telemetry-{name}.sock"
 # The guest's RTC runs in the persona's own time zone (Windows reads the RTC as
 # local time); host-local time would put the guest hours off.
 IANA = {"Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
@@ -149,6 +158,12 @@ def render(persona: dict, name: str, plain: bool, disk_path: str) -> str:
         <resolution x='{width}' y='{height}'/>
       </model>
     </video>
+    <serial type='unix'>
+      <source mode='bind' path='{x(TELEMETRY_SOCKET.format(name=name))}'/>
+      <target type='isa-serial' port='0'>
+        <model name='isa-serial'/>
+      </target>
+    </serial>
     <watchdog model='itco' action='none'/>
     <memballoon model='none'/>
   </devices>{qemu_args}
