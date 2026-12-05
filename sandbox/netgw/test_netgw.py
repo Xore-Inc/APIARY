@@ -604,18 +604,21 @@ class ImageRebuildGuards(unittest.TestCase):
         module.ns = fake_ns
         stalled = subprocess.CompletedProcess([], 28, "", "curl: (28) Operation timed out after 45001 milliseconds")
         tor = subprocess.CompletedProcess([], 0, '{"IsTor":true,"IP":"185.220.101.13"}', "")
+        quick = (0,) * len(module.PUBLIC_IP_PAUSES)
         answers[:] = [stalled, tor]
-        info = module.public_ip_via("tor")
+        info = module.public_ip_via("tor", pauses=quick)
         self.assertTrue(info["IsTor"])
         self.assertEqual(info["attempt"], 2)
         # a non-Tor answer is final: never retried until a Tor one comes
         answers[:] = [subprocess.CompletedProcess([], 0, '{"IsTor":false,"IP":"203.0.113.5"}', ""), tor]
-        self.assertFalse(module.public_ip_via("tor")["IsTor"])
+        self.assertFalse(module.public_ip_via("tor", pauses=quick)["IsTor"])
         self.assertEqual(len(answers), 1)
-        answers[:] = [stalled] * module.PUBLIC_IP_ATTEMPTS
-        info = module.public_ip_via("tor")
+        answers[:] = [stalled] * (1 + len(module.PUBLIC_IP_PAUSES))
+        info = module.public_ip_via("tor", pauses=quick)
+        self.assertEqual(answers, [])
         self.assertNotIn("IsTor", info)
         self.assertIn("timed out", info["error"])
+        self.assertGreaterEqual(sum(module.PUBLIC_IP_PAUSES), 60, "retries are spaced out so Tor moves to another circuit")
 
     def test_isolated_expects_everything_blocked_in_the_guest_probe(self):
         spec = importlib.util.spec_from_file_location("verify_netgw", HERE / "verify-netgw.py")

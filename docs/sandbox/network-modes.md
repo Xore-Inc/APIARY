@@ -213,14 +213,21 @@ connection succeeds against the catch-all and Sysmon resolves each address, and 
 into that burst of PTR lookups can time out although the resolver answers.
 
 Part A retries the `check.torproject.org` request behind `tor-is-tor` (and the guarded
-`guarded-internet-reachable`) up to three times, but only when no answer came back. On
-2026-12-01 and 2026-12-05 the `windows tor` gate failed `tor-is-tor` and
-`tor-public-address-is-not-ours` with `world sees None`. Tor's TransPort accepted the
-connection and took the TLS hello, then nothing came back for 45 s, while the gateway's own Tor
-self-test, `tor-dns-through-tor` and the guest's `guest-tor-is-tor` all answered. The egress
-capture held only Tor relays and the host guard counted zero leaks: a stalled stream, not a
-leak. Any answer that does arrive is final, so a retry cannot turn a non-Tor or own address into
-a pass. When all three attempts fail, the check records curl's error.
+`guarded-internet-reachable`) only when no answer came back: up to five attempts, with pauses of
+10, 20, 30 and 40 s (about 4 minutes at most).
+
+The `windows tor` gate failed `tor-is-tor` and `tor-public-address-is-not-ours` (`world sees
+None`) on 2026-12-01, on 2026-12-05 (twice), and in the first #4394 gate with three immediate
+retries. Each time, Tor's TransPort accepted the connection and took the TLS hello. The stream
+then stalled for 45 s or was closed 0.2 s later, every time on one circuit. Meanwhile the
+gateway's own Tor self-test, `tor-dns-through-tor` and the guest's `guest-tor-is-tor` all
+answered. The egress capture held only Tor relays and the host guard counted zero leaks: a
+failing circuit, not a leak.
+
+All requests from one client address share a circuit for a while, so a retry right away goes
+through the same exit again. In a test gateway the exit changed between requests 30 s apart,
+hence the pauses. Any answer that does arrive is final, so a retry cannot turn a non-Tor or own
+address into a pass. When every attempt fails, the check records curl's error.
 
 In `fakenet` and `mitm` Part A also sends a burst of DNS queries larger than the gateway container's
 process limit and fails on unanswered queries or defunct processes (#4363). `--guest-image
