@@ -141,6 +141,23 @@ def test_question_turn_and_manual_gate():
         check(not sent and doc["status"] == "awaiting" and doc["pending"][0]["tool"] == "decompile_function",
               "in manual mode the unapproved step waits; no verdict is written without 'finish'")
 
+        # A question on a finished run (budget spent, verdict written) gets one
+        # more turn; the verdict is not rewritten.
+        sha2 = "e" * 64
+        done = [{"index": 1, "kind": "step", "status": "done", "step": dict(STEP_A), "answer": "x"},
+                {"index": 2, "kind": "synthesis", "status": "done", "step": {"tool": "synthesis"}, "answer": "verdict"}]
+        _doc(td, sha2, {"status": "queued", "mode": "auto", "budget": dict(budget),
+                        "used": {"turns": 4, "seconds": 135, "tokens_estimated": 3954}, "done": done,
+                        "pending": [{"tool": "question", "kind": "question", "text": "Kill switch?", "approved": True}]})
+        ok, msg, more = w.run_revdeck_followup(sha2, "embedded")
+        doc = json.loads((td / f"{sha2}_ghidra.json").read_text())["revdeck"]["followups"]
+        check(ok and sent and doc["done"][-1]["kind"] == "question" and doc["budget"]["turns"] == 5 and not doc.get("not_run"),
+              "a question on a spent budget runs: the budget grows by one turn")
+        sent.clear()
+        w.run_revdeck_followup(sha2, "embedded")
+        doc = json.loads((td / f"{sha2}_ghidra.json").read_text())["revdeck"]["followups"]
+        check(not sent and sum(d["kind"] == "synthesis" for d in doc["done"]) == 1, "the written verdict is kept")
+
 
 if __name__ == "__main__":
     test_validation()
