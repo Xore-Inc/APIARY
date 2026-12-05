@@ -34,7 +34,7 @@ flowchart TD
   #1622 split it out of `honeypot-dashboard`, and `honeypot-sonicwall-sma`
   when #3131 added it — re-counted 2026-09-27 against
   `arcane/manifests/home-production.json`, which holds 33 in-tree entries:
-  these 32 plus `unsloth`). `honeypot-init` still deploys first; every
+  these 32 plus `unsloth`, removed in #4072). `honeypot-init` still deploys first; every
   sensor stack waits on its completion markers at its own entrypoint rather
   than a Compose-level dependency, same reasoning as before, just across
   more projects now. See `docs/STACK-REBUILD.md` for the full current list
@@ -69,8 +69,8 @@ flowchart TD
   `sandbox/ghosts`'s confirmed Arcane build-context limitation, #1506) —
   see `scripts/install-homeserver.sh`'s own Phase 8 header comment for the
   full reasoning behind each. That filter reaches 35 of the manifest's 39
-  entries; `unsloth` is the one the installer reaches neither way (no
-  `step_unsloth_*`, and not a `honeypot-*` name), by design — see
+  entries (as counted on 2026-09-27); `unsloth`, the one the installer
+  reached neither way, was removed in #4072 — see
   `docs/ARCANE-GIT-SYNC.md`'s "Manifest import".
 - The public gateway source is under `vps/`.
 

@@ -38,7 +38,7 @@ on `${HP_BIND:-10.8.0.2}:8543`). It is a natural fit for both `full.txt` and
 `ics-focused.txt`, and is in neither. The other `arcane/home/` stacks the
 profiles deliberately skip are the analysis-plane workers and
 `honeypot-dashboard-backend` (not persona declarations, per below) plus
-`unsloth` (the #3092 benchmark toolchain) -- and `rex86-eval`, which exists
+`rex86-eval`, which exists
 on disk but is in no manifest entry at all.
 
 `init` and `elk` are structural dependencies for any profile that includes at

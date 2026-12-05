@@ -31,7 +31,6 @@ GPU consumers, all Compose, all reserving the card by UUID through
 | Compose file | Service | Swarm blockers besides the GPU |
 |---|---|---|
 | `analysis/ghidra/docker-compose.ghidra.gpu.yml` | `ollama` | consumers on the bridge `honeypot-llm` and the overlay `galah-broker_back` |
-| `arcane/home/unsloth/compose.yml` | `unsloth-studio` | `ipc: host`, `security_opt`, `cap_add`, `memlock` ulimit |
 | `analysis/ghidra/training/compose.yaml` | `train` | `ipc: host`, `memlock` ulimit; a run-to-completion job |
 | `arcane/home/rex86-eval/compose.yml` | `rex86-eval` | `shm_size: 16gb`; a run-to-completion job |
 | `docker-compose.arcane.gpu.yml` | `arcane` | the control plane (GPU panel only); never a stack |
@@ -124,13 +123,13 @@ proves nothing.
 
 ### What swarm cannot express
 
-- `ipc: host`: not supported. `unsloth-studio` and the training job use it
+- `ipc: host`: not supported. The training job uses it
   for PyTorch shared memory. A `tmpfs` mount at `/dev/shm` with an explicit
   size works in a stack (`type: tmpfs`, `tmpfs.size`), which also replaces
   `shm_size` for `rex86-eval`. It is not the same as the host IPC namespace;
   measure before switching.
-- `security_opt`: not supported. `unsloth-studio` stays Compose until it can
-  run without it (documented exception).
+- `security_opt`: not supported. Stacks that need it stay Compose (documented
+  exception).
 - `cap_add` and `ulimits` (`memlock: -1`) are supported (Docker 20.10 and 23.0).
 - Run-to-completion jobs (`train`, `rex86-eval`) fit `mode: replicated-job`,
   but they are operator-started experiments. They stay Compose; nothing is
@@ -142,7 +141,7 @@ proves nothing.
 |---|---|---|
 | `ollama` | stack `llm`, one replica, `NVIDIA-GPU: 1`, pinned to `gpu == true`; its own volume `llm_ollama_models`, seeded from `ghidra_ollama_models` (Ollama 0.40 migrates the store, and that volume is the 0.34.4 benchmark's) | the only always-on GPU holder and the dependency of Galah, the backend and the workers |
 | `ml-worker` GPU overlay | stays Compose; device reservation dropped (step 4, 2026-11-17) until ml-worker really uses the GPU | it reserved the card for nothing |
-| `unsloth-studio`, `train`, `rex86-eval` | stay Compose, documented exceptions | `security_opt` / `ipc: host` / operator-run jobs |
+| `train`, `rex86-eval` | stay Compose, documented exceptions | `security_opt` / `ipc: host` / operator-run jobs |
 | `arcane` GPU panel | stays Compose | the control plane is never a stack |
 
 Moving Ollama is coupled to its consumers. Today they reach it as `ollama` on

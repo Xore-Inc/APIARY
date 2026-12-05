@@ -143,7 +143,6 @@ moves to loopback, stays on the LAN or closes is decided in
 
 | Host | Listener | Service | Why it is open | Decision |
 |---|---|---|---|---|
-| homeserver | `ens9f0` LAN address, TCP 8888 and 8899 | Unsloth Studio (can run arbitrary code) | live `UNSLOTH_BIND` resolves to the LAN address; repo default is `10.8.0.2` | pending, #3604 |
 | homeserver | `ens9f0` LAN address, TCP/UDP 53, TCP 5380 and 53443 | Technitium DNS, admin UI, DoH | live `LAN_IP` binding set outside `.env`; repo default is loopback | pending, #3604 |
 | homeserver | `0.0.0.0:28012-28013` TCP | `pentagi-terminal-6` docker-proxy | not from any Compose project; DNAT can bypass `INPUT` | pending, #3604 |
 | homeserver | `0.0.0.0:3020` TCP | bun `serve.ts` as user xore | allowed in `public` (every LAN interface and `wg0`) | pending, #3604 |

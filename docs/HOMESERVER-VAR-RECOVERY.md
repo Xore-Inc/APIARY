@@ -500,7 +500,7 @@ Two stacks need care:
   the archive at `homeserver/manifest/homeserver.txt` (`## running
   containers`). In #3708 the following were deliberately left off:
   llm-worker, the four legacy `*-worker` stacks (replaced by the
-  `hp-apiary-worker*` set, #1628), unsloth, ghosts, revdeck.
+  `hp-apiary-worker*` set, #1628), ghosts, revdeck.
 - **honeypot-galah** and the Ollama in the ghidra stack join Swarm overlays
   (`galah-broker_front`, `galah-broker_back`) as external networks since
   #3639. Do not start them until the Swarm is back (part 12) and the
@@ -669,7 +669,6 @@ runuser -u <runner-user> -- test -w /var/image-sbom
    restorecon -Rv /var/lib/gssproxy; systemctl start gssproxy
    ```
 6. **Units that need a conscious decision** rather than a blind start:
-   `hp-unsloth-studio` (no stack dir, was not running before),
    `honeypot-llm-injection-suite@weekly` (needs
    `APIARY_REPO_DIR=/var/dockge/stacks/apiary` in `/etc/default/honeypot-ghidra`,
    which the installer never overwrites; it also runs llm-worker's compose),
@@ -980,6 +979,6 @@ every Arcane project ID.
 
 Also not yet ticketed at the time of writing: the reverse-zone serial that is
 ahead on the secondary Technitium; the three units left failed on purpose
-(`hp-unsloth-studio`, `honeypot-llm-injection-suite@weekly`,
+(`honeypot-llm-injection-suite@weekly`,
 `ghosts-network-filter`); and the open decision on the
 `/var/tmproot` bind line in `fstab`.
