@@ -1328,6 +1328,77 @@ detects. The `CI_HOMESERVER_PRS` escape hatch exists for a deliberate,
 auditable decision to trade that margin away; fork PRs are excluded even
 from that.
 
+### Runner fleet (#4372, re-read 2026-12-05)
+
+Both repositories are public. Every runner is registered to a repository (not an
+organisation, so there is no runner group), runs a persistent service under its own
+non-root user with no sudo, and is on the runner release current at the time (2.338.2,
+the latest). All of them keep the runner's auto-update on.
+
+| runner(s) | host | repo | labels | docker group | what runs there |
+|---|---|---|---|---|---|
+| `precision-ci`, `-2`, `-3`, `-4` | precision | APIARY | `self-hosted, linux, x64, honeypot-ci` | yes | the same jobs as the homeserver pool: push to `main`, schedule, dispatch (never a pull request, see above) |
+| `supermicro`, `-ci-2`, `-ci-3`, `-ci-4` | homeserver | APIARY | `honeypot-ci, honeypot-homeserver, dependency-submission` | yes | as above, plus the host-state watches (disk, compose drift, backup staleness, container memory) |
+| `supermicro-home` | homeserver | APIARY | `honeypot-home` | yes | `deploy.yml` (`production-home`), `diagnostics.yml`, `es-doc-count-watch.yml`, `feed-freshness-watch.yml`: only dispatch and schedule |
+
+**supermicro-home is rarely busy on purpose.** Nothing but those four workflows
+asks for `honeypot-home`, and GitHub throttles a schedule under load (the hourly crons
+fire about every 4 to 8 hours), so a handful of jobs a day is what the design produces.
+It is not a mislabelled `honeypot-ci` runner and must not become one: it is the one
+runner attached to the protected deploy environment.
+
+**apiary-dashboard has no self-hosted runners.** Six `precision-dashboard-N` runners
+(`apiary-dashboard-ci`) were registered in October and never took a job: the dashboard's
+workflows are GitHub-hosted only since #92 (`ci.yml`: "GitHub-hosted runners only"). The
+jobs take 4 s to 2.5 minutes, two thirds of its runs are pull requests (which must not
+run on a persistent runner on a public repository, #3986), and routing only the push runs
+would save about two minutes while leaving releases stuck in a queue whenever precision
+is off (it was off 66 h in November, #3789). They were retired on 2026-12-05: services
+stopped and disabled, registrations deleted, users and directories removed. Do not
+re-create them to speed up the dashboard; if the dashboard ever needs a LAN-only
+step (for example a live check against production), register a runner for that one
+workflow, guard it with `github.event_name != 'pull_request'`, and give it its own issue.
+
+Controls that hold on every runner host:
+
+- **Fork pull requests** need approval from a maintainer for every external
+  contributor (`fork-pr-contributor-approval = all_external_contributors` on both
+  repositories); the default workflow token is read-only and workflows cannot approve
+  reviews. Neither repository uses `pull_request_target`.
+- **The job-started hook** (`job-started-hook.sh`, #3777) is installed root-owned and wired
+  through a root-owned systemd drop-in on every runner unit, including
+  `supermicro-home`. It refuses a pull-request job whose head repository is not the base
+  repository before any step, so a pull request that rewrites the router or adds a direct
+  `runs-on: [self-hosted, ...]` job still never reaches the host. It was missing from every
+  live unit until 2026-12-05; `install-ci-runner.sh` writes it, and the units are checked with
+  `systemctl show <unit> -p Environment` (look for `ACTIONS_RUNNER_HOOK_JOB_STARTED`).
+- **Host secrets are out of reach of the runner users** (no sudo, no read on
+  `/etc/apiary`, the operator's home, `~/.ssh`, `~/.config/apiary`, stack `.env` files
+  which are root 0600). The operator's home is 0700 on both hosts and `/etc/apiary` is
+  0700. Check with `sudo -u github-ci-runner test -r <path>`. The two homeserver
+  sudoers grants are narrow, root-owned read helpers.
+- **The docker socket is the exception.** Membership of the `docker` group is
+  host-root-equivalent (the next subsection). It is granted to all nine runners because
+  each needs it: the CI runners build and compose-up in `containers.yml` and `quality.yml`,
+  and `supermicro-home` runs compose for the deploy. A runner that stops needing docker
+  loses the group; the retired dashboard runners had it and had no use for it, one more
+  reason they went.
+- **Jobs are persistent, not ephemeral.** The warm checkouts, `~/.rustup` and the shared
+  buildx cache are most of the speed advantage (#2565, #3405). `ci-runner-maintenance.timer`
+  (weekly, `runner-maintenance.sh`) removes what a runner re-creates (old `_diag` logs,
+  the update staging directory, stale `_temp`) and prunes docker builder cache older than a
+  week beyond 60 GB and dangling images older than a week. It never runs `image prune -a` or
+  `system prune`: the homeserver's daemon is shared with production stacks.
+- **Hermetic jobs, not identical hosts (#4308).** Toolchains come from `setup-*` actions
+  or are bootstrapped in the job (rustup into the runner's HOME, trivy and zizmor by
+  pinned download), and the test lanes take no host group, port or tool for granted
+  (#4309). The hosts still differ in small ways (precision has no `gh` or `bun`, no
+  `apiary-live` group, an older pytest); a lane that starts to depend on one of those is the
+  bug, not the host.
+- **Host updates.** Run `dnf update` on one host at a time with its runners drained
+  (stop each runner only when it has no `Runner.Worker`), reboot, then follow the precision
+  runbook in `ops/swarm/README.md`. The runner binary updates itself.
+
 ### Docker-group membership is an accepted trade-off, not an isolation gap (#2780)
 
 Earlier prose in this section (and in `install-ci-runner.sh`'s own header)
