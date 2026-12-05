@@ -193,14 +193,14 @@ recording, time-synced to the video:
 | File (export dir) | What | Bound |
 |---|---|---|
 | `<job>.feed.jsonl` | the run's feed (`live_feed.record_feed`): hello (`recorded: true`, first and last event), every event ordered by time, `end` | 48 MiB |
-| `<job>.stream-<conn>.json` | one TCP connection's bytes, message by message (the stream viewer's format, `live_feed.dump_streams`) | 300 connections, 1 MiB per direction, 64 MiB per run |
+| `<job>.stream-<conn>.jsonl` | one TCP connection's bytes, message by message (the stream viewer's format, `live_feed.dump_streams`) | 300 connections, 1 MiB per direction, 64 MiB per run |
 | `stats.jsonl` (run dir) | the guest's CPU and memory every 2 s while it ran (`live_feed.stats_logger`), replayed as the CPU/RAM series | one line per sample |
 
 A URL run also gets its dynamic web-page analysis:
 
 | File | What |
 |---|---|
-| `<job>.webpages.json` | pages (from the target's first navigation on), per page: verdict, detections with severity and evidence, statistics, the parsed URL, the upstream certificate chain and whether it verifies, DNS A/AAAA answers with country, DOM snapshots and diffs against the served HTML, technologies with confidence, screen frames; plus every intercepted request with all headers (HTTP/2 pseudo-headers included) and where its bodies are |
+| `<job>.webpages.jsonl` | pages (from the target's first navigation on), per page: verdict, detections with severity and evidence, statistics, the parsed URL, the upstream certificate chain and whether it verifies, DNS A/AAAA answers with country, DOM snapshots and diffs against the served HTML, technologies with confidence, screen frames; plus every intercepted request with all headers (HTTP/2 pseudo-headers included) and where its bodies are |
 | `<job>.bodies.bin` | the decoded request and response bodies the requests point into (offset, length); 4 MiB per body, 64 MiB per run |
 | `<job>.shot-NN.png` | each kept screen frame on its own (the screenshot timeline) |
 
@@ -237,6 +237,10 @@ afterwards:
   (IANA bootstrap, 24 h cache, 1 h for failures, one request a second and 30 a
   minute across callers, 429 beyond; only the name is sent). TLDs without
   RDAP (some ccTLDs) answer `available: false` with the reason.
+
+None of these files is named `*.json`: the results importer takes every
+`*.json` in the export directory for a run result (and skips these names
+explicitly, `es_importer::is_run_side_file`).
 
 The backend serves all of it through
 `GET /api/v1/workbench/runs/{id}/artifacts/{analyzer_id}/{kind}` with kinds

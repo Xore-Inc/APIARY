@@ -328,8 +328,8 @@ pub async fn create_control_token(
 ///
 /// #4338 addendum 2, the recorded replay and the web-page analysis:
 /// `feed` (`<job>.feed.jsonl`, the run's live feed recorded when it ended),
-/// `stream-<conn>` (`<job>.stream-<conn>.json`, one connection's bytes),
-/// `webpages` (`<job>.webpages.json`), `bodies` (`<job>.bodies.bin`, the
+/// `stream-<conn>` (`<job>.stream-<conn>.jsonl`, one connection's bytes),
+/// `webpages` (`<job>.webpages.jsonl`), `bodies` (`<job>.bodies.bin`, the
 /// decoded HTTP bodies the web-page analysis points into by offset; served
 /// with Range) and `shot-NN` (`<job>.shot-NN.png`, one screen frame).
 pub fn artifact_candidates(child: &WorkbenchChild, kind: &str) -> Option<(Root, Vec<String>)> {
@@ -348,9 +348,9 @@ pub fn artifact_candidates(child: &WorkbenchChild, kind: &str) -> Option<(Root, 
         ("pcap", _) => vec![format!("{job}.host.pcap"), format!("{job}.guest.pcap")],
         ("sslkeys", _) => vec![format!("{job}.sslkeys.log")],
         ("feed", _) => vec![format!("{job}.feed.jsonl")],
-        ("webpages", _) => vec![format!("{job}.webpages.json")],
+        ("webpages", _) => vec![format!("{job}.webpages.jsonl")],
         ("bodies", _) => vec![format!("{job}.bodies.bin")],
-        (k, _) if stream_conn(k).is_some() => vec![format!("{job}.{k}.json")],
+        (k, _) if stream_conn(k).is_some() => vec![format!("{job}.{k}.jsonl")],
         (k, _) if shot_index(k).is_some() => vec![format!("{job}.{k}.png")],
         _ => return None,
     };
@@ -387,10 +387,11 @@ fn artifact_media(name: &str) -> (&'static str, bool) {
     }
 }
 
-const ARTIFACT_SUFFIXES: [&str; 6] = [".pcap", ".sslkeys.log", ".feed.jsonl", ".webpages.json", ".bodies.bin", ".png"];
+// Never ".json": the results importer takes every *.json in the export dir for a run result.
+const ARTIFACT_SUFFIXES: [&str; 6] = [".pcap", ".sslkeys.log", ".feed.jsonl", ".webpages.jsonl", ".bodies.bin", ".png"];
 
 fn artifact_path(dirs: &host_fs::Dirs, root: Root, name: &str) -> Option<std::path::PathBuf> {
-    let stream = name.contains(".stream-") && name.ends_with(".json");
+    let stream = name.contains(".stream-") && name.ends_with(".jsonl");
     let plain = name.len() <= 160
         && (stream || ARTIFACT_SUFFIXES.iter().any(|s| name.ends_with(s)))
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
@@ -758,9 +759,9 @@ mod tests {
         let child = &run.children[0];
         let job = child.job.clone();
         assert_eq!(artifact_candidates(child, "feed").unwrap().1, vec![format!("{job}.feed.jsonl")]);
-        assert_eq!(artifact_candidates(child, "webpages").unwrap().1, vec![format!("{job}.webpages.json")]);
+        assert_eq!(artifact_candidates(child, "webpages").unwrap().1, vec![format!("{job}.webpages.jsonl")]);
         assert_eq!(artifact_candidates(child, "bodies").unwrap().1, vec![format!("{job}.bodies.bin")]);
-        assert_eq!(artifact_candidates(child, "stream-tcp-0123456789abcd").unwrap().1, vec![format!("{job}.stream-tcp-0123456789abcd.json")]);
+        assert_eq!(artifact_candidates(child, "stream-tcp-0123456789abcd").unwrap().1, vec![format!("{job}.stream-tcp-0123456789abcd.jsonl")]);
         assert_eq!(artifact_candidates(child, "shot-07").unwrap().1, vec![format!("{job}.shot-07.png")]);
         for bad_kind in ["stream-tcp-0123", "stream-icmp-0123456789abcd", "stream-tcp-0123456789ABCD", "stream-tcp-../../etc/pa", "shot-7", "shot-1x", "shot-007"] {
             assert!(artifact_candidates(child, bad_kind).is_none(), "{bad_kind}");

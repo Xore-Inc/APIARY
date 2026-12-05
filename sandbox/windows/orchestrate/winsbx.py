@@ -357,7 +357,7 @@ def record_replay(state: dict, artifact_dir: Path, job: str, extra: list | None 
 
 
 def web_page_analysis(out: Path, artifact_dir: Path, job: str, target: dict, browser: dict | None, frames: dict) -> dict:
-    """<job>.webpages.json (and <job>.bodies.bin): the URL run's pages, read
+    """<job>.webpages.jsonl (and <job>.bodies.bin): the URL run's pages, read
     from the gateway's flow dump inside the gateway image (no network), the
     browser's DOM snapshots, the recorded feed and the screen frames. Never raises."""
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', job or ''):
@@ -385,7 +385,7 @@ def web_page_analysis(out: Path, artifact_dir: Path, job: str, target: dict, bro
                 log(f'web page analysis: flow dump not read ({proc.returncode}): {proc.stderr.strip()[-300:]}')
         (work / 'browser.json').write_text(json.dumps(browser or {}))
         (work / 'frames.json').write_text(json.dumps(frames or {}))
-        argv = [sys.executable, str(Path(__file__).resolve().parent / 'webpage.py'), '--out', str(artifact_dir / f'{job}.webpages.json'),
+        argv = [sys.executable, str(Path(__file__).resolve().parent / 'webpage.py'), '--out', str(artifact_dir / f'{job}.webpages.jsonl'),
                 '--job', job, '--target', str(target.get('url', '')), '--browser-dir', str(out / 'browser'),
                 '--browser-json', str(work / 'browser.json'), '--frames', str(work / 'frames.json')]
         feed = artifact_dir / f'{job}.feed.jsonl'
@@ -407,7 +407,7 @@ def web_page_analysis(out: Path, artifact_dir: Path, job: str, target: dict, bro
         if proc.returncode != 0:
             return {'built': False, 'reason': proc.stderr.strip()[-300:]}
         facts = json.loads(proc.stdout.strip().splitlines()[-1])
-        return {'built': True, 'file': f'{job}.webpages.json', **facts}
+        return {'built': True, 'file': f'{job}.webpages.jsonl', **facts}
     except Exception as exc:  # noqa: BLE001
         log(f'web page analysis failed: {exc}')
         return {'built': False, 'reason': str(exc)[:300]}

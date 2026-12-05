@@ -13,7 +13,7 @@ Built on the sandbox host after the run, from what the run already captured:
 
 Nothing here fetches anything: no page, no domain lookup (RDAP happens in the
 backend, on demand, with the domain name only). Output is one JSON file per run
-(<job>.webpages.json), bounded in pages, rows, diff lines and bytes.
+(<job>.webpages.jsonl), bounded in pages, rows, diff lines and bytes.
 
     webpage.py --out FILE --job JOB --target URL [--extract DIR] [--browser-dir DIR]
                [--browser-json FILE] [--feed FILE] [--frames FILE] [--webtech DIR] [--geo FILE]

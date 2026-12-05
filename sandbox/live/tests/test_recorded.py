@@ -83,7 +83,7 @@ class RecordedFeed(unittest.TestCase):
             out = tmp / "out"
             out.mkdir()
             facts = live_feed.dump_streams(Path(state["feeds"]["pcap"]), out, "windows-x", GUEST)
-            files = sorted(out.glob("windows-x.stream-tcp-*.json"))
+            files = sorted(out.glob("windows-x.stream-tcp-*.jsonl"))
             self.assertEqual((facts["files"], len(files)), (1, 1))
             stream = json.loads(files[0].read_text())
             self.assertEqual([m["dir"] for m in stream["messages"]], ["out", "in"])
