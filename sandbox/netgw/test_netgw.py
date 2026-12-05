@@ -368,6 +368,25 @@ class ImageRebuildGuards(unittest.TestCase):
         self.assertIn("kill", calls)
         self.assertFalse(state["running"])
 
+    def test_the_gate_refuses_to_run_beside_another_gateway_or_guest(self):
+        import subprocess
+        spec = importlib.util.spec_from_file_location("verify_netgw2", HERE / "verify-netgw.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["verify_netgw2"] = module
+        spec.loader.exec_module(module)
+        answers = {"docker": "sbx-gw-linux\nhp-arcane\n", "virsh": "hpsbx-1\n"}
+
+        def fake_run(argv, **kw):
+            return subprocess.CompletedProcess(argv, 0, answers[argv[0]], "")
+
+        module.run = fake_run
+        found = module.gate_runs_alone()
+        self.assertEqual(len(found), 2)
+        self.assertIn("sbx-gw-linux", found[0])
+        self.assertNotIn("hp-arcane", found[0])
+        answers.update(docker="hp-arcane\n", virsh="\n")
+        self.assertEqual(module.gate_runs_alone(), [])
+
     def test_isolated_expects_everything_blocked_in_the_guest_probe(self):
         spec = importlib.util.spec_from_file_location("verify_netgw", HERE / "verify-netgw.py")
         module = importlib.util.module_from_spec(spec)

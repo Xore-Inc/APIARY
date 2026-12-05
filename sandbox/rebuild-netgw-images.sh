@@ -25,8 +25,8 @@
 #   5. checks the readiness report offers every mode that was ready before.
 # Any failure after step 3 puts the old tags and proofs back.
 #
-# Holds the KVM detonation lock for the whole run (guests are started), so run it when no
-# detonation is queued, from a root shell. Evidence: <dir>/<route>-<guest>-<mode>/isolation-probe.txt
+# Holds the KVM detonation lock and the Linux worker lock for the whole run (guests are started and
+# the egress bridge is shared), so run it when no detonation is queued, from a root shell. Evidence: <dir>/<route>-<guest>-<mode>/isolation-probe.txt
 # and <dir>/matrix.tsv.
 #
 #   sudo sandbox/install-netgw.sh --files-only     # the gate and the tool it drives, first
@@ -45,6 +45,10 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 libexec=/usr/local/libexec/honeypot-sandbox
 lock=${KVM_DETONATION_LOCK:-/run/lock/honeypot-kvm-detonation.lock}
+# The Linux sandbox worker does not take the KVM lock (worker.sh only its own); a Linux run during a
+# gate puts its traffic on the shared egress bridge and fails the gate. Holding the worker lock makes
+# the Linux worker stand down (flock -n) for the duration.
+worker_lock=${LINUX_WORKER_LOCK:-/run/lock/honeypot-sandbox-worker.lock}
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 evidence=/var/lib/apiary-winsbx-build/netgw-rebuild-$stamp
 windows_guests="win11 win10"
@@ -70,7 +74,7 @@ if [[ $locked = 0 ]]; then
   args=(--locked --evidence "$evidence" --windows-guests "$windows_guests" --routes "$routes")
   [[ $build = 0 ]] && args+=(--no-build)
   [[ $promote = 1 || $build = 0 ]] || args+=(--no-promote)
-  exec flock "$lock" "$0" "${args[@]}"
+  exec flock "$lock" flock "$worker_lock" "$0" "${args[@]}"
 fi
 
 grep -q SBX_NETGW_IMAGE "$libexec/netgw.py" || { echo "the installed netgw.py predates the image override: run sandbox/install-netgw.sh --files-only first" >&2; exit 1; }

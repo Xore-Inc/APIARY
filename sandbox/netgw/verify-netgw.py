@@ -236,6 +236,21 @@ def shutil_rmtree(path):
     shutil.rmtree(path, ignore_errors=True)
 
 
+def gate_runs_alone():
+    """What else is running that would taint the capture: the egress bridge, the host guard and
+    the counters are shared by every route, so another route's gateway or guest during the gate
+    shows up in its egress summary (2026-12-05: a dashboard Linux run overlapped a Windows gate and
+    its 73,086 packets on br-sbxegr failed it; the Linux runner does not take the KVM lock)."""
+    found = []
+    gws = [n for n in run(["docker", "ps", "--format", "{{.Names}}"]).stdout.split() if n.startswith("sbx-gw-")]
+    if gws:
+        found.append("gateway container(s) running: " + ", ".join(gws))
+    doms = [d for d in run(["virsh", "list", "--name"]).stdout.split() if d]
+    if doms:
+        found.append("guest(s) running: " + ", ".join(doms))
+    return found
+
+
 def tcp_probe(host, port):
     code = ns(["timeout", "4", "bash", "-c", f"exec 3<>/dev/tcp/{host}/{port}"], timeout=10)
     return ("reached" if code.returncode == 0 else "blocked"), (code.stderr.strip().splitlines() or [""])[-1][:80]
@@ -927,6 +942,12 @@ def main():
     # honeypot-windows-gateway.service; the bridge gate (static) plus the in-guest probe is the check.
     variants = [] if mode == "isolated" else [(False, "plain"), (True, "tls")] if mode == "guarded" else [(False, "plain")]
     allowed = [profile.bridge, VETH, "lo", "docker0"]
+    alone = gate_runs_alone()
+    check("gate-runs-alone", not alone, "; ".join(alone) or "no other gateway or sandbox guest is running")
+    if alone:
+        note("RESULT: FAIL (not alone). The egress bridge and the host guard are shared by every bridge: another run's traffic would be counted as this gate's. Do not detonate; rerun when the host is idle (rebuild-netgw-images.sh holds the locks that keep it so).")
+        (evidence / "isolation-probe.txt").write_text("\n".join(report_lines) + "\n")
+        return 1
     static = netgw.verify_static(profile, mode, netgw.load_config(), allow_unproven=True)
     for failure in static.failures:
         check(f"static-gate: {failure}", False)
