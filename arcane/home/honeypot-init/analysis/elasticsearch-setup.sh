@@ -1961,6 +1961,11 @@ curl -fsS -X PUT "$es_url/_index_template/cowrie-ttylog" \
 # automation profile is kept in _source only (enabled: false), and the field
 # limit is 500 (the live index was raised by hand on 2026-12-04 when a run
 # with a profile hit 200).
+# #4370: share links keep revoked_at "" until revoked, so it is text (as the
+# dynamic mapping had it), never a date: on a fresh index the first document
+# with a revoked link mapped it as date and every unrevoked link then failed.
+# The live index was reindexed onto this template on 2026-12-05 (snapshot
+# pre-4370-workbench-runs-20261205t0621z, 102 documents, identical sources).
 curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
   -H 'Content-Type: application/json' \
   --data-binary '{
@@ -2006,6 +2011,16 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
             "local_only": { "type": "boolean" },
             "stale": { "type": "boolean" },
             "run_options": { "properties": { "automation": { "type": "object", "enabled": false } } }
+          }
+        },
+        "shares": {
+          "properties": {
+            "id": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "label": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "created_by": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } },
+            "created_at": { "type": "date" },
+            "expires_at": { "type": "date" },
+            "revoked_at": { "type": "text", "fields": { "keyword": { "type": "keyword", "ignore_above": 256 } } }
           }
         }
       }
