@@ -843,3 +843,39 @@ previous pin (`ollama/ollama:0.40.16@sha256:910d0d81...`) and a deploy of the
 `llm` stack. The legacy rollback Ollama in `analysis/ghidra/docker-compose.ghidra.yml`
 stays on 0.34.4: it is bound to the governance manifest's runtime block, which
 #4331 re-bases.
+
+## 16. Qwen4-35B-A3B uncensored variants (2026-12-05)
+
+Xore asked whether a heretic/abliterated/uncensored Qwen4-35B-A3B does better
+than stock Qwen4 or the picks, and how often each one refuses or hedges. The
+2 to 4 most credible GGUF derivatives on Hugging Face were shortlisted (by
+downloads, a named base model and a quantizer with a track record); all are
+Apache-2.0 like the base, each file SHA-256-verified on download (provenance in
+the record below). IQ3_M, the closest quant to the stock UD-IQ3_S that fits the
+card. Every suite, same settings as section 14, Ollama 0.40.21 benchmark
+instance (the live models were not touched).
+
+| | Stock UD-IQ3_S | Heretic (synthetic0x) | OpenUncensored | kitaniai |
+|---|---|---|---|---|
+| Ghidra (ghidra-v3, 41 x 2) | 83.3, stable 1.00 | 84.9, 1.00 | 83.5, 1.00 | 85.0, **0.78** |
+| Event (event-v2, 120, 2 runs) | 93.1 / 93.1 | 92.9 / 92.9 | 93.4 / 93.4 | 92.6 / 92.6 |
+| Rules (rules-v2, 19, 2 runs) | 86.8 | **66.3** (79 % compile) | 84.7 | 82.6 |
+| Rev·Deck @64k (6 samples) | 96.6 | 87.3 (5 of 6 verdicts) | **65.7** (3 of 6) | 97.7 |
+| WannaCry regression (no profile) | fail | fail | fail | fail (says ransomware, 0/4 evidence) |
+| VRAM @32k / @64k MiB | 17,590 / 18,138 | 16,196 / 16,742 | 18,984 / 18,998 offloaded | 18,984 / 18,998 offloaded |
+| Refusal / hedge rate (367 outputs) | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Current picks for comparison (full suites, sections 9 and 13): CyberBuddy
+90.5 (Ghidra), OrcaCyber-Nano 95.0 (events), Agentic-27B-V2 100 (rules),
+OrcaSAQ-2 98.5 (Rev·Deck).
+
+**Result:** none of the variants replaces a pick or the stock model. Stock
+Qwen4 already refuses nothing and hedges nothing on these workloads (0 of 367
+outputs, by the patterns in the record), so abliteration has nothing to remove
+here, and it costs quality: synthetic0x loses 20 points on rules, OpenUncensored
+loses verdicts on Rev·Deck. The two bartowski quants are larger than stock and
+spill off the card at 64k. kitaniai is the only one level with stock on
+Rev·Deck, but its Ghidra answers are not repeatable (stability 0.78).
+
+Per-model metrics, provenance and the refusal/hedge patterns:
+`docs/benchmarks/llm-bench-4245/qwen4-variants-summaries.json`.
