@@ -1,0 +1,4 @@
+# Ubuntu's firefox/thunderbird/chromium debs only install the snap; the image has no snapd.
+Package: snapd
+Pin: release a=*
+Pin-Priority: -10

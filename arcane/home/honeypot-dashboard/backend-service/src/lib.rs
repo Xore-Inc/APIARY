@@ -67,6 +67,7 @@ pub mod fleet;
 pub mod exports;
 pub mod fusion;
 pub mod ghidra_submit;
+pub mod revdeck_actions;
 pub mod github_analysis_submit;
 pub mod gpu_queue;
 pub mod health;
@@ -1087,6 +1088,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(sandbox_submit::golden_image_status))
         .routes(utoipa_axum::routes!(sandbox_submit::vnc_status))
         .routes(utoipa_axum::routes!(ghidra_submit::submit))
+        // #4338 part C: interactive Rev·Deck actions, written to the same spool.
+        .routes(utoipa_axum::routes!(revdeck_actions::post_action))
         .routes(utoipa_axum::routes!(github_analysis_submit::submit))
         // #1612 phase 3b: Payload Workbench orchestrator (recipes, run
         // creation/reconciliation, child cancel/retry). Same

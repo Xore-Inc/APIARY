@@ -18,6 +18,28 @@ def result(code, label, platform, category, analysis_path, dynamic):
     }
 
 
+ODF_EXT = {"text": ".odt", "spreadsheet": ".ods", "presentation": ".odp", "graphics": ".odg",
+           "text-template": ".ott", "spreadsheet-template": ".ots"}
+
+
+def office_package(data):
+    """#4182: an OpenDocument or Office Open XML package inside a ZIP, with the
+    extension LibreOffice expects for it, or None. ODF names its type in the
+    stored first entry `mimetype`; OOXML carries [Content_Types].xml and a
+    word/, xl/ or ppt/ part (vbaProject.bin makes it the macro-enabled kind)."""
+    head = data[:262144]
+    if head[30:38] == b"mimetype" and b"application/vnd.oasis.opendocument." in head[38:120]:
+        kind = head[38:120].split(b"application/vnd.oasis.opendocument.", 1)[1]
+        kind = kind.split(b"PK", 1)[0].decode("ascii", "replace").strip()
+        return ("odf", ODF_EXT.get(kind, ".odt"))
+    if b"[Content_Types].xml" in head:
+        macro = b"vbaProject.bin" in data
+        for part, plain, macro_ext in ((b"word/", ".docx", ".docm"), (b"xl/", ".xlsx", ".xlsm"), (b"ppt/", ".pptx", ".pptm")):
+            if part in head or part in data[-65536:]:
+                return ("ooxml", macro_ext if macro else plain)
+    return None
+
+
 def contains_any(value, *needles):
     return any(needle in value for needle in needles)
 
@@ -100,6 +122,15 @@ def classify(data):
         return result("javascript", "JavaScript / Node.js script", "Cross-platform", "script",
                       "Node.js under strace", True)
 
+    if data.startswith(b"PK\x03\x04"):
+        package = office_package(data)
+        if package:
+            code, ext = package
+            label = "OpenDocument file" if code == "odf" else "Office Open XML document"
+            identified = result(code, label, "Cross-platform", "document",
+                                "Opened in LibreOffice on the Linux desktop guest", True)
+            identified["extension"] = ext
+            return identified
     signatures = (
         (b"%PDF-", result("pdf", "PDF document", "Cross-platform", "document",
                           "Static document metadata and strings", False)),

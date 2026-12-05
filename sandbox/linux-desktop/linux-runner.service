@@ -1,0 +1,12 @@
+[Unit]
+Description=One-shot isolated honeypot sample analysis (desktop guest, #4182)
+After=graphical.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/honeypot-guest-runner
+TimeoutStartSec=1200
+StandardInput=null
+
+[Install]
+WantedBy=graphical.target

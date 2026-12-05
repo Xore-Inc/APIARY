@@ -3,6 +3,7 @@
 Windows sandbox golden images (#4182). Stdlib only; run with `python3 -I`.
 
     generate_persona.py --seed 4182 --os win11 --out DIR
+    generate_persona.py --seed 4190 --os ubuntu --out DIR   (Linux desktop, #4182)
 
 Same seed and OS => byte-identical output. Nothing in it is real: names are
 drawn from common given/family name lists, organisations and domains are
@@ -22,6 +23,20 @@ Output:
   DIR/browser/firefox/      places.sqlite, cookies.sqlite, formhistory.sqlite,
                             prefs.js
 Applied in the guest by sandbox/windows/packer/scripts/20-decoy-realism.ps1.
+
+--os ubuntu writes the Linux desktop persona instead (build_ubuntu below):
+  DIR/persona.json          user, hostname (Ubuntu installer style), IANA time
+                            zone, the `hardware` block for render-linux-domain.py
+  DIR/payload/              the home directory's files (Documents, Desktop,
+                            Downloads, Pictures, Templates) incl. .odt/.ods
+  DIR/payload-manifest.json relative path -> created/modified/accessed (UTC ISO)
+  DIR/home/                 dotfiles: .bash_history, recently-used.xbel,
+                            .config/gtk-3.0/bookmarks, .ssh/known_hosts
+  DIR/browser/chrome/       History, Bookmarks, Preferences (Linux paths)
+  DIR/browser/firefox/      places.sqlite, cookies.sqlite, formhistory.sqlite,
+                            prefs.js
+  DIR/mail/Inbox            an mbox of invented mail for Thunderbird
+Applied in the guest by sandbox/linux-desktop/guest/realism-boot.sh.
 """
 
 from __future__ import annotations
@@ -435,17 +450,250 @@ def build(seed: int, os_name: str, out: Path) -> dict:
     return persona
 
 
+# --- the Linux desktop persona (#4182) -----------------------------------------------------------------
+
+LINUX_SITES = [  # url, title, weight, typed
+    ("https://mail.google.com/mail/u/0/", "Inbox - Gmail", 30, 6), ("https://www.google.com/", "Google", 35, 10),
+    ("https://calendar.google.com/calendar/u/0/r", "Google Calendar", 12, 2), ("https://www.linkedin.com/feed/", "Feed | LinkedIn", 8, 2),
+    ("https://www.weather.com/", "National and Local Weather Radar", 6, 1), ("https://www.amazon.com/", "Amazon.com", 8, 3),
+    ("https://en.wikipedia.org/wiki/Main_Page", "Wikipedia, the free encyclopedia", 6, 0), ("https://www.youtube.com/", "YouTube", 9, 2),
+    ("https://www.bbc.com/news", "BBC News", 6, 0), ("https://www.reuters.com/", "Reuters", 4, 0),
+    ("https://help.libreoffice.org/latest/en-US/text/scalc/main0000.html", "LibreOffice Calc Help", 4, 0),
+    ("https://askubuntu.com/questions/tagged/printing", "Newest 'printing' Questions - Ask Ubuntu", 3, 0),
+    ("https://ubuntu.com/download/desktop", "Download Ubuntu Desktop | Ubuntu", 2, 0), ("https://www.ups.com/track", "Tracking | UPS", 4, 0),
+    ("https://github.com/", "GitHub", 3, 1), ("https://www.dropbox.com/home", "Files - Dropbox", 5, 1),
+    ("https://www.espn.com/", "ESPN", 3, 1), ("https://www.zillow.com/", "Zillow: Real Estate", 2, 0),
+]
+LINUX_SEARCHES = ["libreoffice calc vlookup", "convert odt to pdf", "xfce dual monitor settings", "thunderbird filters move to folder",
+                  "how to unzip 7z file ubuntu", "quarterly estimated tax deadline", "printer offline ubuntu fix", "best lunch spots downtown",
+                  "pto request email template", "fedex office hours near me"]
+LINUX_TIMEZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles"]
+DELL_LINUX = [("Precision 3660 Tower", "Precision", "0PRR48", "2.21.0"), ("Precision 3460 Small Form Factor", "Precision", "0TM9J9", "2.17.0"),
+              ("OptiPlex Tower Plus 7010", "OptiPlex", "0KRC95", "1.19.0"), ("Precision 3680 Tower", "Precision", "0VN1R8", "1.12.0")]
+SHELL_HISTORY = ["ls", "ls -la", "cd Documents", "cd ..", "df -h", "free -h", "sudo apt update", "sudo apt upgrade", "top", "htop",
+                 "ping -c 3 google.com", "ip a", "lpstat -p", "ls Downloads", "cd Downloads", "unzip {zip}", "7z x {sevenz}",
+                 "libreoffice --calc &", "evince '{pdf}' &", "cat Desktop/todo.txt", "nano Desktop/todo.txt", "history | tail",
+                 "uname -a", "lsb_release -a", "ssh {user}@fs01.{dom}", "scp '{doc}' {user}@fs01.{dom}:shared/", "du -sh Documents",
+                 "find . -name '*.ods'", "sudo apt install vlc", "python3 --version", "java -version", "clear", "exit"]
+
+
+def odf_bytes(kind: str, title: str, rows: list) -> bytes:
+    """A small OpenDocument file: kind "text" (.odt, rows = paragraphs) or "spreadsheet" (.ods, rows = lists)."""
+    mime = f"application/vnd.oasis.opendocument.{kind}"
+    if kind == "text":
+        body = "".join(f"<text:p>{_x(str(p))}</text:p>" for p in [title] + rows)
+        office = f"<office:text>{body}</office:text>"
+    else:
+        def cell(v):
+            if isinstance(v, (int, float)):
+                return f'<table:table-cell office:value-type="float" office:value="{v}"><text:p>{v}</text:p></table:table-cell>'
+            return f'<table:table-cell office:value-type="string"><text:p>{_x(str(v))}</text:p></table:table-cell>'
+        body = "".join("<table:table-row>" + "".join(cell(v) for v in row) + "</table:table-row>" for row in rows)
+        office = f'<office:spreadsheet><table:table table:name="Sheet1">{body}</table:table></office:spreadsheet>'
+    content = ('<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+               'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+               f'office:version="1.3"><office:body>{office}</office:body></office:document-content>')
+    manifest = ('<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">'
+                f'<manifest:file-entry manifest:full-path="/" manifest:media-type="{mime}"/>'
+                '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        info = zipfile.ZipInfo("mimetype", date_time=(2026, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_STORED  # ODF: first entry, uncompressed
+        z.writestr(info, mime)
+        for name, data in (("content.xml", content), ("META-INF/manifest.xml", manifest)):
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, data)
+    return buf.getvalue()
+
+
+def xbel(entries: list) -> str:
+    """GTK's recently-used.xbel: (absolute path, mime type, app, when)."""
+    items = []
+    for path, mime, app, when in entries:
+        href = "file://" + path.replace(" ", "%20")
+        stamp = when.strftime("%Y-%m-%dT%H:%M:%S.000000Z")
+        items.append(f'  <bookmark href="{_x(href)}" added="{stamp}" modified="{stamp}" visited="{stamp}">\n    <info>\n'
+                     '      <metadata owner="http://freedesktop.org">\n'
+                     f'        <mime:mime-type type="{mime}"/>\n'
+                     f'        <bookmark:applications>\n          <bookmark:application name="{app}" exec="&apos;{app.lower()} %u&apos;" modified="{stamp}" count="{1 + len(path) % 4}"/>\n'
+                     '        </bookmark:applications>\n      </metadata>\n    </info>\n  </bookmark>')
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<xbel version="1.0"\n      xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks"\n'
+            '      xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info"\n>\n' + "\n".join(items) + "\n</xbel>\n")
+
+
+def mbox(g: Gen, persona: dict, count: int) -> str:
+    dom = persona["organisation"]["domain"]
+    subjects = ["Re: vendor renewals", "Q4 planning draft", "Lunch Thursday?", "Expense report approved", "Printer on 2F is fixed",
+                "Updated phone list", "Reminder: benefits enrollment", "Your package has shipped", "Meeting moved to 2pm",
+                "Invoice INV-{n} attached", "Parking permit renewal", "Holiday schedule", "Re: lease renewal letter"]
+    out = []
+    when = datetime.fromisoformat(persona["installed_at"].replace("Z", "+00:00")) + timedelta(days=2)
+    for i in range(count):
+        when = min(when + timedelta(hours=g.r.randrange(5, 60)), REFERENCE)
+        sender = f"{g.pick(GIVEN)} {g.pick(FAMILY)}"
+        addr = sender.lower().replace(" ", ".") + "@" + dom
+        subject = g.pick(subjects).replace("{n}", g.digits(5))
+        stamp = when.strftime("%a, %d %b %Y %H:%M:%S +0000")
+        out.append(f"From - {when.strftime('%a %b %d %H:%M:%S %Y')}\nX-Mozilla-Status: 0001\nX-Mozilla-Status2: 00000000\n"
+                   f"Return-Path: <{addr}>\nFrom: {sender} <{addr}>\nTo: {persona['user']['display_name']} <{persona['user']['email']}>\n"
+                   f"Subject: {subject}\nDate: {stamp}\nMessage-ID: <{g.hexs(16).lower()}.{i}@mail.{dom}>\nMIME-Version: 1.0\n"
+                   "Content-Type: text/plain; charset=UTF-8\n\n"
+                   f"Hi {persona['user']['first_name']},\n\n{g.pick(['Thanks, see you then.', 'Please have a look before Friday.', 'Sounds good to me.', 'Attached as discussed.', 'Let me know if anything is missing.'])}\n\n"
+                   f"Best,\n{sender.split()[0]}\n\n")
+    return "".join(out)
+
+
+def build_ubuntu(seed: int, out: Path) -> dict:
+    """The Linux desktop persona: same shape as `build`, Linux paths and apps."""
+    g = Gen(seed, "ubuntu")
+    first, last = g.pick(GIVEN), g.pick(FAMILY)
+    org, dom, short = g.pick(ORGS)
+    install_age = g.r.randrange(45, 120)
+    installed = REFERENCE - timedelta(days=install_age)
+    username = g.pick([first.lower(), f"{first[0]}{last}".lower()])
+    model = g.pick(DELL_LINUX)
+    # The Ubuntu installer proposes "<user>-<product name>" as the host name.
+    hostname = f"{username}-{model[0].split()[0]}-{model[0].split()[1]}"[:30]
+    disk = g.pick(DISKS)
+    bios_date = REFERENCE - timedelta(days=g.r.randrange(200, 700))
+    home = f"/home/{username}"
+    persona = {
+        "seed": seed, "os": "ubuntu", "reference_time": iso(REFERENCE),
+        "user": {"first_name": first, "last_name": last, "display_name": f"{first} {last}", "username": username,
+                 "email": f"{first.lower()}.{last.lower()}@{dom}", "title": g.pick(TITLES), "uid": 1000},
+        "organisation": {"name": org, "domain": dom, "short": short},
+        "hostname": hostname, "locale": "en-US", "timezone": g.pick(LINUX_TIMEZONES),
+        "install_age_days": install_age, "installed_at": iso(installed),
+        "printers": [{"name": f"{short}-{g.pick(['2F', '3F', 'Reception', 'Finance'])}-MFP",
+                      "uri": f"ipp://10.{g.r.randrange(10, 60)}.{g.r.randrange(1, 9)}.{g.r.randrange(20, 90)}/ipp/print"}],
+        "wifi_ssids": [s.replace("{org}", short).replace("{n}", g.digits(2)).replace("{hex}", g.hexs(4)) for s in g.r.sample(SSIDS, 3)],
+        "hardware": {
+            "system": {"manufacturer": "Dell Inc.", "product": model[0], "family": model[1], "version": "Not Specified",
+                       "serial": g.alnum(7), "sku": f"0{g.hexs(3)}", "uuid": f"4c4c4544-00{g.hexs(2).lower()}-{g.hexs(4).lower()}-80{g.hexs(2).lower()}-{g.hexs(12).lower()}"},
+            "bios": {"vendor": "Dell Inc.", "version": model[3], "date": bios_date.strftime("%m/%d/%Y")},
+            "baseboard": {"manufacturer": "Dell Inc.", "product": model[2], "version": "A0" + str(g.r.randrange(0, 4)), "serial": f"/{g.alnum(7)}/CNWS{g.digits(4)}{g.alnum(4)}/"},
+            "chassis": {"manufacturer": "Dell Inc.", "type": "desktop"},
+            "disk": {"model": disk[0], "serial": g.fill(disk[1]), "size_gb": 40, "bus": "sata"},
+            # The NIC's OUI is Dell's (00:1A:A0); the runner derives the last three octets per run.
+            "nic_oui": "00:1a:a0", "nic_model": "e1000e",
+            "memory_gib": 4, "vcpus": 2, "screen": "1280x800",
+        },
+    }
+    payload = out / "payload"
+    manifest = []
+
+    def add(rel: str, data: bytes, created: datetime, modified: datetime | None = None):
+        path = payload / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        modified = modified or created + timedelta(minutes=g.r.randrange(5, 600))
+        manifest.append({"path": rel, "created": iso(created), "modified": iso(min(modified, REFERENCE)),
+                         "accessed": iso(min(modified + timedelta(days=g.r.randrange(0, 10)), REFERENCE))})
+
+    vendors = ["Acme Office", "Pioneer Freight", "Summit Print", "Delta Facilities", "Orchard IT"]
+    for m in ["August", "September", "October", "November"]:
+        rows = [["Vendor", "Invoice", "Amount", "Due"]] + [[f"{g.pick(vendors)} Inc.", f"INV-{g.digits(5)}", round(g.r.uniform(80, 9800), 2),
+                                                            f"{m[:3]} {g.r.randrange(1, 28)}"] for _ in range(g.r.randrange(8, 30))]
+        add(f"Documents/Finance/{m} 2026 AP Summary.ods", odf_bytes("spreadsheet", m, rows), g.work_time(installed, REFERENCE))
+    add("Documents/Finance/Budget 2027 draft.xlsx", xlsx_bytes([["Item", "Q1", "Q2", "Q3", "Q4"]] + [[g.pick(["Travel", "Software", "Facilities", "Training", "Hardware"]),
+        *[g.r.randrange(500, 9000) for _ in range(4)]] for _ in range(10)]), g.work_time(REFERENCE - timedelta(days=20), REFERENCE))
+    for name, paras in [("Meeting Notes - Ops Sync", ["Attendees: team leads", "Action: confirm vendor renewals before month end.", "Next sync Thursday 10:00."]),
+                        ("Q4 Planning Draft", ["Goals for Q4 and budget assumptions.", "Headcount unchanged.", "Review travel policy update."]),
+                        ("Onboarding Checklist", ["Laptop and badge", "Benefits enrollment within 30 days", "Complete security awareness training"])]:
+        add(f"Documents/{name}.odt", odf_bytes("text", name, paras), g.work_time(installed, REFERENCE))
+    for name, paras in [(f"Letter to {g.pick(FAMILY)} re lease renewal", ["Dear tenant,", "Please find the renewal terms attached.", "Kind regards,", f"{first} {last}"]),
+                        ("Vendor contract summary", ["Term: 24 months", "Renewal notice: 60 days", "Owner: procurement"])]:
+        add(f"Documents/{name}.docx", docx_bytes(name, paras), g.work_time(installed, REFERENCE))
+    for name in ("Benefits Guide 2026", "Expense Policy", f"Statement {g.digits(6)}", "W-9 Form"):
+        add(f"Downloads/{name}.pdf", pdf_bytes([name, org, "Generated document for internal use.", f"Reference {g.digits(8)}"]), g.work_time(installed, REFERENCE))
+    zipname = f"scans-{g.digits(4)}.zip"
+    add(f"Downloads/{zipname}", _zip({f"scan_{i:03d}.txt": f"page {i}" for i in range(1, 4)}), g.work_time(installed, REFERENCE))
+    add("Desktop/todo.txt", "\n".join(["- call facilities about badge reader", "- submit expenses", "- renew parking permit",
+                                       "- send Q4 numbers to finance"]).encode() + b"\n", g.work_time(REFERENCE - timedelta(days=10), REFERENCE))
+    add(f"Desktop/{g.pick(['Contacts', 'Phone list', 'Vendors'])}.csv", ("Name,Company,Phone\n" + "\n".join(
+        f"{g.pick(GIVEN)} {g.pick(FAMILY)},{g.pick(['Pioneer Freight', 'Summit Print', 'Orchard IT'])},555-01{g.digits(2)}" for _ in range(12))).encode() + b"\n",
+        g.work_time(installed, REFERENCE))
+    add("Templates/Letterhead.ott", odf_bytes("text", org, [f"{org}", "Street, City", ""]), installed + timedelta(days=3))
+
+    pdfs = [m["path"] for m in manifest if m["path"].endswith(".pdf")]
+    docs = [m["path"] for m in manifest if m["path"].endswith((".odt", ".ods", ".docx", ".xlsx"))]
+    fill = {"zip": zipname, "sevenz": f"photos-{g.digits(3)}.7z", "pdf": Path(pdfs[0]).name, "doc": f"Documents/{Path(docs[0]).name}",
+            "user": username, "dom": dom}
+    history = [g.pick(SHELL_HISTORY).format(**fill) for _ in range(g.r.randrange(120, 260))]
+    homefiles = out / "home"
+    homefiles.mkdir(parents=True, exist_ok=True)
+    (homefiles / ".bash_history").write_text("\n".join(history) + "\n")
+    mime = {".ods": "application/vnd.oasis.opendocument.spreadsheet", ".odt": "application/vnd.oasis.opendocument.text",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".pdf": "application/pdf",
+            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".txt": "text/plain", ".csv": "text/csv", ".zip": "application/zip"}
+    app = {".pdf": "Document Viewer", ".txt": "Mousepad", ".csv": "LibreOffice", ".zip": "Engrampa"}
+    recent = sorted(manifest, key=lambda m: m["modified"], reverse=True)[:14]
+    (homefiles / "recently-used.xbel").write_text(xbel([(f"{home}/{m['path']}", mime.get(Path(m["path"]).suffix, "application/octet-stream"),
+                                                        app.get(Path(m["path"]).suffix, "LibreOffice"),
+                                                        datetime.fromisoformat(m["accessed"].replace("Z", "+00:00"))) for m in recent]))
+    (homefiles / "gtk-bookmarks").write_text(f"file://{home}/Documents Documents\nfile://{home}/Documents/Finance Finance\nsftp://fs01.{dom}/shared shared on fs01\n")
+    (homefiles / "known_hosts").write_text(f"fs01.{dom} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI{g.alnum(43)}\n")
+
+    pool = [(u, t, w, ty) for u, t, w, ty in LINUX_SITES] + [(u.format(dom=dom), t.format(short=short), 18, 3) for u, t in INTRANET]
+    weights = [p[2] for p in pool]
+    visits = []
+    for _ in range(g.r.randrange(450, 800)):
+        url, title, _, typed = g.r.choices(pool, weights)[0]
+        visits.append((url, title, g.work_time(installed + timedelta(days=1), REFERENCE), g.r.random() < typed / 12))
+    searches = []
+    for term in g.r.sample(LINUX_SEARCHES, 8):
+        url = "https://www.google.com/search?q=" + term.replace(" ", "+")
+        visits.append((url, f"{term} - Google Search", g.work_time(installed, REFERENCE), False))
+        searches.append((term, url))
+    visits.sort(key=lambda v: v[2])
+    downloads = [(f"{home}/{m['path']}", f"https://intranet.{dom}/files/{Path(m['path']).name.replace(' ', '%20')}",
+                  datetime.fromisoformat(m["created"].replace("Z", "+00:00")), (payload / m["path"]).stat().st_size,
+                  mime.get(Path(m["path"]).suffix, "application/octet-stream")) for m in manifest if m["path"].startswith("Downloads/")]
+    intranet = [(u.format(dom=dom), t.format(short=short)) for u, t in INTRANET]
+    marks = [(u, t, installed + timedelta(days=1)) for u, t in intranet[:3]] + [("https://mail.google.com/mail/u/0/", "Gmail", installed + timedelta(days=1))]
+    d = out / "browser" / "chrome"
+    d.mkdir(parents=True, exist_ok=True)
+    chromium_history(d / "History", visits[::2], downloads, searches)
+    (d / "Bookmarks").write_text(bookmarks_json(marks))
+    (d / "Preferences").write_text(json.dumps({"profile": {"name": first, "exit_type": "Normal"}, "browser": {"has_seen_welcome_page": True},
+                                               "download": {"default_directory": f"{home}/Downloads", "prompt_for_download": False}}))
+    fd = out / "browser" / "firefox"
+    fd.mkdir(parents=True, exist_ok=True)
+    firefox_places(fd / "places.sqlite", visits[1::2])
+    firefox_cookies(fd / "cookies.sqlite", g, sorted({u.split("/")[2] for u, _, _, _ in visits})[:20])
+    firefox_formhistory(fd / "formhistory.sqlite", g, persona)
+    (fd / "prefs.js").write_text('user_pref("browser.startup.homepage_override.mstone", "ignore");\nuser_pref("app.normandy.first_run", false);\n'
+                                 'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);\n'
+                                 'user_pref("browser.aboutwelcome.enabled", false);\nuser_pref("trailhead.firstrun.didSeeAboutWelcome", true);\n'
+                                 f'user_pref("browser.download.dir", "{home}/Downloads");\nuser_pref("browser.download.folderList", 2);\n')
+    md = out / "mail"
+    md.mkdir(parents=True, exist_ok=True)
+    (md / "Inbox").write_text(mbox(g, persona, g.r.randrange(18, 36)))
+    persona["recent_documents"] = [m["path"] for m in recent]
+    (out / "payload-manifest.json").write_text(json.dumps(sorted(manifest, key=lambda m: m["path"]), indent=1))
+    (out / "persona.json").write_text(json.dumps(persona, indent=2, sort_keys=True))
+    return persona
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--os", required=True, choices=("win11", "win10", "server2025"))
+    parser.add_argument("--os", required=True, choices=("win11", "win10", "server2025", "ubuntu"))
     parser.add_argument("--out", required=True)
+    parser.add_argument("--reference", default="", help="ubuntu only: the persona's 'now' (UTC ISO); the build passes yesterday")
     args = parser.parse_args(argv)
+    if args.reference:
+        if args.os != "ubuntu":
+            parser.error("--reference applies to --os ubuntu")
+        global REFERENCE
+        REFERENCE = datetime.fromisoformat(args.reference.replace("Z", "+00:00")).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
     out = Path(args.out)
     if out.exists() and any(out.iterdir()):
         parser.error(f"{out} is not empty")
     out.mkdir(parents=True, exist_ok=True)
-    persona = build(args.seed, args.os, out)
+    persona = build_ubuntu(args.seed, out) if args.os == "ubuntu" else build(args.seed, args.os, out)
     blob = json.dumps(persona).lower()
     bad = [w for w in FORBIDDEN if w in blob]
     if bad:

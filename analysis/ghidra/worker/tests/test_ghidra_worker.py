@@ -1754,6 +1754,7 @@ def main():
     test_approved_contract()
     test_gpu_queue_vendored_copy_matches_canonical()
     test_revdeck_triage_requests_its_step_budget()
+    test_embedded_payloads_stored_linked_and_bounded()
     print(f"\n{len(fails)} failure(s)")
     for f in fails:
         print(f"  - {f}")
@@ -1777,6 +1778,67 @@ def test_revdeck_triage_requests_its_step_budget():
     seen.clear()
     w._revdeck_triage(Path("/nonexistent"))
     check(seen and seen[0].get("step_budget") is None, "0 leaves Rev·Deck's workflow default")
+
+
+def test_embedded_payloads_stored_linked_and_bounded():
+    """#4338 part C: children are stored by verified SHA-256 with a parent
+    sidecar, analysed one level deeper within the depth/node bounds, and the
+    parent gets their digest; a child whose bytes do not match its hash is
+    dropped."""
+    import base64 as _b64, hashlib as _hl, tempfile
+    w = load_worker()
+    with tempfile.TemporaryDirectory() as td:
+        w.EMBEDDED_DIR = Path(td) / "embedded"
+        w.EMBEDDED_MAX_DEPTH = 2
+        w.STATICTOOLS_API_BASE = "http://127.0.0.1:9091"
+        blobs = [b"MZ-child-%d" % i * 200 for i in range(3)]
+        def child(blob, off, kind="pe"):
+            return {"kind": kind, "offset": off, "size": len(blob), "sha256": _hl.sha256(blob).hexdigest(),
+                    "source": "resource:R/1831", "data_b64": _b64.b64encode(blob).decode()}
+        bad = child(blobs[2], 900)
+        bad["sha256"] = "f" * 64
+        tree = {_hl.sha256(b"root").hexdigest(): [child(blobs[0], 100), bad],
+                _hl.sha256(blobs[0]).hexdigest(): [child(blobs[1], 50, "elf")],
+                _hl.sha256(blobs[1]).hexdigest(): [child(b"deeper" * 300, 10)]}
+        sample = Path(td) / "root.bin"
+        sample.write_bytes(b"root")
+        def post(path, data):
+            return {"children": tree.get(_hl.sha256(data).hexdigest(), []), "truncated": False}
+        written, analysed = {}, []
+        def fake_analyse_one(client, sha, path, requested_at, depth=0, budget=None):
+            analysed.append((sha[:8], depth))
+            return {"sha256": sha, "exit_status": "ok", "strings": ['"\\\\%s\\IPC$"'],
+                    "imports": ["ADVAPI32.dll!CryptGenKey"], "yara": [],
+                    "ai_triage": {"risk_level": "high"}, "embedded": None}
+        order = []
+        w._statictools_post = post
+        w.analyse_one = fake_analyse_one
+        w.write_result = lambda sha, payload: (written.__setitem__(sha, dict(payload)), order.append(("write", sha[:8])))
+        def fake_patch(sha, key, value):
+            order.append(("patch", sha[:8]))
+            written[sha][key] = value
+            return True
+        w.patch_result_field = fake_patch
+        root_sha = _hl.sha256(b"root").hexdigest()
+        digest = w.analyse_embedded(None, root_sha, sample, "t0", 0, None)
+        c0 = _hl.sha256(blobs[0]).hexdigest()
+        check(digest and [c["sha256"] for c in digest["children"]] == [c0],
+              "the verified child is kept, the one whose bytes do not match its hash is dropped")
+        check((w.EMBEDDED_DIR / c0).read_bytes() == blobs[0], "the child is stored under its SHA-256")
+        side = json.loads((w.EMBEDDED_DIR / f"{c0}.json").read_text())
+        check(side["parents"][0]["sha256"] == root_sha and side["parents"][0]["source"] == "resource:R/1831",
+              "the sidecar links the child to its parent and origin")
+        check(analysed == [(c0[:8], 1), (_hl.sha256(blobs[1]).hexdigest()[:8], 2)],
+              "children are analysed one level deeper and stop at GHIDRA_EMBEDDED_MAX_DEPTH")
+        grand = digest["children"][0]["children"][0]
+        check(grand["kind"] == "elf" and grand["depth"] == 2 and "ADVAPI32.dll!CryptGenKey" in grand["imports_of_interest"],
+              "the parent's digest nests the grandchild with its imports of interest")
+        check(set(written) == {c0, _hl.sha256(blobs[1]).hexdigest()}, "every analysed child has its own result")
+        check(w.embedded_parents(c0)[0]["sha256"] == root_sha, "embedded_parents() reads the link back")
+        c1 = _hl.sha256(blobs[1]).hexdigest()
+        check(order.index(("write", c0[:8])) < order.index(("write", c1[:8])) < order.index(("patch", c0[:8])),
+              "a child's result is written before its own children are analysed; its digest is patched in after")
+        check(written[c0]["embedded"]["children"][0]["sha256"] == c1, "the patched digest names the grandchild")
 
 
 if __name__ == "__main__":

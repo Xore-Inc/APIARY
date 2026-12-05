@@ -33,7 +33,7 @@ from .ghidra import FACTS, label_for
 
 HERE = Path(__file__).resolve().parent
 SUITE = "revdeck"
-SUITE_VERSION = "revdeck-v2"
+SUITE_VERSION = "revdeck-v3"
 # Rev·Deck talks to the live Ollama's OpenAI endpoint, whose server default
 # context is OLLAMA_CONTEXT_LENGTH=32768; think is left to the model.
 # 64k: the phase-1 runs showed 32k overflowing on the candidates' first turn.
@@ -64,6 +64,30 @@ REGRESSION_CASES: list[dict[str, Any]] = [{
     },
 }]
 REGRESSION_SAMPLE_DIRS = ("/var/lib/honeypot-sandbox/inbox/samples",)
+
+
+RESULTS_DIR = Path(os.environ.get("LLMBENCH_GHIDRA_RESULTS", "/var/lib/honeypot-ghidra/results"))
+
+
+def attach_profiles(suite: dict, results_dir: Path = RESULTS_DIR, log=print) -> dict:
+    """revdeck-v3 (#4338 part C): every case gets the request block production
+    sends -- the Rev·Deck profile chosen from the sample's Ghidra result (YARA,
+    imports, strings, embedded payload digest) by the worker's own
+    revdeck_profiles module -- so the suite measures what the worker asks."""
+    from .ghidra import load_worker
+    load_worker()  # puts the worker directory (revdeck_profiles.py) on sys.path
+    import revdeck_profiles as rdp  # noqa: PLC0415
+    for case in suite.get("cases", []):
+        try:
+            result = json.loads((results_dir / f"{case['sha256']}_ghidra.json").read_text())
+        except (OSError, ValueError):
+            result = {}
+        profile = rdp.select(result, rdp.override_for(results_dir, case["sha256"]))
+        case["profile"] = {k: profile.get(k) for k in ("id", "title", "auto", "reasons")}
+        case["profile_message"] = rdp.message(profile, result)
+        case["embedded_children"] = len(((result.get("embedded") or {}).get("children")) or [])
+        log(f"[revdeck] {case['id']}: profile {profile['id']}, {case['embedded_children']} embedded payload(s)")
+    return suite
 
 
 def regression_verdict(case: dict, verdict: str) -> dict | None:
@@ -211,6 +235,7 @@ def build(es, out_path: Path, *, max_cases: int = 8, overrides_path: Path | None
         check=True, capture_output=True, text=True).stdout.strip().splitlines()[-1])
     suite = {"suite": SUITE, "version": SUITE_VERSION, "system_prompt": system_prompt, "tools": tools,
              "cases": regression + cases[:max_cases]}
+    attach_profiles(suite, log=log)
     out_path.write_text(json.dumps(suite, indent=1))
     log(f"[revdeck] wrote {len(suite['cases'])} cases, {len(tools)} tools, system prompt "
         f"{len(system_prompt or '')} chars to {out_path}")
@@ -289,6 +314,9 @@ def run_case(sess, case: dict, suite: dict, ctx: dict) -> dict:
     budget = rdf.Budget.from_env().as_dict()
     tools = suite["tools"]
     first_user = f"[Job ID: {case['job_id']}] Run the standard automated triage workflow for this job and summarize the program.\n\n{rdf.NEXT_STEPS_PROTOCOL}"
+    if case.get("profile_message"):
+        # revdeck-v3: the profile block (and embedded payload digest) production sends first
+        first_user = f"[Job ID: {case['job_id']}] {case['profile_message']}\n\n" + first_user.split("] ", 1)[1]
     messages = [{"role": "system", "content": suite["system_prompt"]}, {"role": "user", "content": first_user}]
     rec: dict[str, Any] = {"metrics": [], "calls": [], "evidence": [], "turn": 0, "steps": []}
     t0 = time.monotonic()

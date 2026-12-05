@@ -187,3 +187,21 @@ LLM_INJECTION_SUITE_RECORD_DIR=/var/lib/honeypot-ghidra/injection-suite
 # Reports are pruned past this age, matching the 30-day recommendation for
 # verbose qualification reports.
 LLM_INJECTION_SUITE_RETENTION_DAYS=30
+
+# #4338 part C: payloads embedded in a sample (resources, overlays, nested
+# PE/ELF images, archives) are extracted by the statictools sidecar, stored in
+# GHIDRA_EMBEDDED_DIR by SHA-256, analysed and linked; the upstream YARA feed
+# (#4339) runs on every sample and child. Rev·Deck profiles are chosen from
+# those signals; REVDECK_PROFILE forces one for the whole host
+# (ransomware_worm, dropper_loader, iot_botnet_elf, rat, miner, document_macro).
+#GHIDRA_EMBEDDED_ENABLED=true
+#GHIDRA_EMBEDDED_DIR=/var/lib/honeypot-ghidra/embedded
+#GHIDRA_EMBEDDED_MAX_DEPTH=5
+#GHIDRA_EMBEDDED_MAX_NODES=8
+#GHIDRA_YARA_RULES=/var/lib/apiary/rules/yara/current/rules.yarc
+#REVDECK_PROFILE=
+# Interactive Rev·Deck (#4338 part C): the default follow-up mode -- auto (run
+# every recommended step), manual (wait for an analyst to approve each one in
+# the dashboard) or hybrid. A per-sample {sha}_revdeck_mode.json beside the
+# result overrides it.
+#REVDECK_FOLLOWUP_MODE=auto

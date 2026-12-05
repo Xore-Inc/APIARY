@@ -139,7 +139,7 @@ pub fn builtins() -> Vec<AutomationProfile> {
         builtin(
             "builtin-document",
             "Document reader",
-            "Reads the document: enables content and macros when Office asks, scrolls, clicks dialogs away.",
+            "Reads the document: switches a read-only document to editing (Edit Document), enables content and macros when the office suite asks, scrolls, clicks dialogs away.",
             AutomationActions { click_dialogs: true, enable_macros: true, scroll: true, move_mouse: true, ..Default::default() },
             t(1200, 3500),
             &["deterministic"],

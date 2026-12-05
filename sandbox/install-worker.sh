@@ -10,6 +10,10 @@ install -d -m 0755 -o root -g root "$target"
 for file in honeypot-sandbox-purge.py run-linux-sample.sh guest-runner.sh guest-pe-forensics.py guest-payload-classifier.py guest-clean-strings.py guest-interact.py guest-monitor.py linux-runner.service worker.sh process-web-requests.sh export-result.py status-export.py cleanup.sh linux-isolation.sh bridge-isolation.sh seal-linux-base.sh egress-summary.py; do
   install -m 0755 -o root -g root "$script_dir/$file" "$target/$file"
 done
+# #4182: the desktop guest's domain renderer and runner unit.
+install -d -m 0755 -o root -g root "$target/linux-desktop"
+install -m 0755 -o root -g root "$script_dir/linux-desktop/render-linux-domain.py" "$target/linux-desktop/render-linux-domain.py"
+install -m 0644 -o root -g root "$script_dir/linux-desktop/linux-runner.service" "$target/linux-desktop/linux-runner.service"
 install -m 0644 -o root -g root "$script_dir/isolation-lib.sh" "$target/isolation-lib.sh"
 install -m 0644 -o root -g root "$script_dir/honeypot-sandbox-base.mount" "$target/honeypot-sandbox-base.mount"
 # #4048: the Windows bridges' tables sit next to bridge-isolation.sh.

@@ -19,6 +19,7 @@ split out into [`AI_TRIAGE.md`](AI_TRIAGE.md) (#142).
 - [Install](#install)
 - [Configuration](#configuration)
 - [AI triage](#ai-triage) (moved to [`AI_TRIAGE.md`](AI_TRIAGE.md))
+- Embedded payloads and Rev·Deck profiles (#4338 part C): [`embedded-payloads-and-profiles.md`](embedded-payloads-and-profiles.md)
 - [Reading the result](#reading-the-result)
 - [Operations](#operations)
 - [Tests](#tests)

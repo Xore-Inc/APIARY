@@ -173,7 +173,11 @@ the nftables chain accepts only DNS and the allowlisted proxy, nothing else.
    On an existing installation, `sudo bash ./repair-permissions.sh` applies the
    narrow QEMU ACLs: golden images are read-only, disposable overlays are
    writable, and inbox/results remain inaccessible to the hypervisor account.
-2. Prepare the signed Ubuntu 24.04 LTS base with
+2. Build the Linux desktop guest (Ubuntu 26.04 LTS, XFCE; the image every Linux
+   run uses since #4182) with `sudo bash ./linux-desktop/build-desktop-image.sh`,
+   see [linux-desktop.md](linux-desktop.md). The older console-only image below
+   stays as the fallback (`SANDBOX_LINUX_GUEST=headless`).
+   Prepare the signed Ubuntu 24.04 LTS console base with
    `sudo bash ./prepare-linux-base.sh`. The script verifies Canonical's signed
    checksum with Ubuntu's packaged cloud-image keyring, creates a 20 GiB qcow2
    target, expands the actual guest root filesystem with `virt-resize`,
@@ -427,6 +431,7 @@ per-mode guarantees, how to re-verify them and the runbook are in
 
 Live view and screen recordings (APIARY#4220): [live-view.md](live-view.md).
 URL targets, the Browser-only check, uploads, the tools collection, share links at queue time, auto-delete across analyzers, statictools alone and the image inventory (APIARY#4221 to #4226, #4228): [run-targets.md](run-targets.md).
+The Linux sandbox guest is an Ubuntu desktop (XFCE, LibreOffice, Firefox, Chrome, Thunderbird; persona, hardware identity, anti-VM check, documents and URL runs, rebuild cadence; APIARY#4182): [linux-desktop.md](linux-desktop.md).
 
 ### Re-verify the isolation
 
