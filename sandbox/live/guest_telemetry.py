@@ -326,10 +326,13 @@ class Pump:
         self.received = self.written = self.output = self.connects = 0
         self.boot = 0
         self.boots: list[dict] = []
+        # Per boot, the processes that are the guest's own instrumentation: what
+        # they do (registry, files, connections) is marked tooling too.
+        self.tooling: dict[int, set] = {}
         self.last_tick: dict = {}
         if out.is_symlink():
             raise OSError(f"{out} is a symlink")
-        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o640)
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
         self.handle = os.fdopen(fd, "a", encoding="utf-8")
 
     def data(self, chunk: bytes) -> None:
@@ -369,15 +372,28 @@ class Pump:
         now = self.clock()
         if msg["k"] == "hello":
             self.boot = max(0, min(num(msg.get("boot"), 0) or 0, 99))
+            pids = msg.get("tooling") if isinstance(msg.get("tooling"), list) else []
+            self.tooling[self.boot] = {p for p in (num(x) for x in pids[:8]) if p and p > 0}
+            if num(msg.get("pid")):
+                self.tooling[self.boot].add(num(msg.get("pid")))
         ev = normalize(msg, now, self.boot)
         if ev is None:
             self.dropped["unknown"] += 1
             return
+        self.mark_tooling(ev)
         if ev["k"] == "boot":
             self.boots.append({"boot": ev["boot"], "at": ev["t"], "since": ev["since"]})
         elif ev["k"] == "telemetry":
             self.last_tick = ev
         self.write(ev)
+
+    def mark_tooling(self, ev: dict) -> None:
+        pids = self.tooling.setdefault(self.boot, set())
+        if ev.get("k") == "proc" and ev.get("tooling") and isinstance(ev.get("pid"), int):
+            if len(pids) < 256:
+                pids.add(ev["pid"])
+        elif isinstance(ev.get("pid"), int) and ev["pid"] in pids and "tooling" in ev:
+            ev["tooling"] = True
 
     def write(self, ev: dict) -> bool:
         text = json.dumps(ev, ensure_ascii=False, separators=(",", ":")) + "\n"
@@ -408,7 +424,7 @@ def write_json(path: Path, data: dict) -> None:
         return
     part = path.with_name(f".{path.name}.{os.getpid()}.part")
     part.write_text(json.dumps(data, indent=1) + "\n")
-    part.chmod(0o640)
+    part.chmod(0o600)
     os.replace(part, path)
 
 

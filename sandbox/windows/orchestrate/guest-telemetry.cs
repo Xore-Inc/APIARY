@@ -13,7 +13,8 @@
 // (sandbox/live/guest_telemetry.py). No network, no credential, no listener.
 //
 //   frame:   "\nAPIARYZ <crc32 of the JSON, hex> <base64 of the raw-deflated JSON>\n"
-//   hello:   {"k":"hello","v":"1","boot":N,"pid":P,"since":RID,"port":"COM1"}  at every start
+//   hello:   {"k":"hello","v":"1","boot":N,"pid":P,"since":RID,"port":"COM1","tooling":[PID]}  at every start
+//            ("tooling": the orchestrator's process, whose own start the cleared log no longer holds)
 //   event:   {"k":"ev","rid":RID,"id":EVENTID,"t":EPOCH,"d":{EventData}}
 //   tick:    {"k":"tick","rid":LAST_SENT,"head":NEWEST_IN_LOG,"own":N,"err":N}  every 2 s
 //
@@ -40,6 +41,7 @@ static class Collector {
     const int MaxJson = 90000;
     static int ownPid;
     static int boot = 1;
+    static int toolingPid;
     static long lastRid;
     static long ownSkipped;
     static long errors;
@@ -58,6 +60,7 @@ static class Collector {
                 case "--port": portName = v; break;
                 case "--boot": int.TryParse(v, out boot); break;
                 case "--since": long.TryParse(v, out lastRid); break;
+                case "--tooling-pid": int.TryParse(v, out toolingPid); break;
             }
         }
         ownPid = Process.GetCurrentProcess().Id;
@@ -66,7 +69,7 @@ static class Collector {
         catch (Exception e) { Log("state read: " + e.Message); }
         Log("start boot=" + boot + " pid=" + ownPid + " since=" + lastRid + " port=" + portName);
         OpenPort();
-        Send("{\"k\":\"hello\",\"v\":\"1\",\"boot\":" + boot + ",\"pid\":" + ownPid + ",\"since\":" + lastRid + ",\"port\":" + Str(portName) + "}");
+        Send("{\"k\":\"hello\",\"v\":\"1\",\"boot\":" + boot + ",\"pid\":" + ownPid + ",\"since\":" + lastRid + ",\"port\":" + Str(portName) + ",\"tooling\":[" + toolingPid + "]}");
         DateTime nextTick = DateTime.UtcNow, nextSave = DateTime.UtcNow;
         long savedRid = lastRid;
         while (true) {

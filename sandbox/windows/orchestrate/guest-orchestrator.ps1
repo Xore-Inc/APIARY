@@ -96,7 +96,7 @@ function Start-Telemetry {
     TryStep "telemetry_start" {
         $exe = [string]$tlm.exe
         $port = if ($tlm.port) { [string]$tlm.port } else { "COM1" }
-        $p = Start-Process -FilePath $exe -ArgumentList "--port $port --boot $boot" -PassThru -WindowStyle Hidden
+        $p = Start-Process -FilePath $exe -ArgumentList "--port $port --boot $boot --tooling-pid $PID" -PassThru -WindowStyle Hidden
         $script:telemetryPid = $p.Id
         Step "telemetry collector pid=$($p.Id) boot=$boot port=$port"
     }

@@ -145,6 +145,18 @@ class PumpBounds(unittest.TestCase):
         for line in self.out.read_bytes().splitlines():
             self.assertIsNotNone(gt.from_feed_line(line))
 
+    def test_the_orchestrators_own_activity_is_tooling(self):
+        p = gt.Pump(self.out)
+        p.data(frame({"k": "hello", "boot": 1, "pid": 9, "since": 0, "tooling": [777]})
+               + frame(ev(1, 13, {"EventType": "SetValue", "TargetObject": "HKLM\\SOFTWARE\\x", "Image": "C:\\Windows\\powershell.exe", "ProcessId": "777"}))
+               + frame(ev(2, 1, {"ProcessId": "800", "Image": "C:\\Windows\\powershell.exe", "CommandLine": "powershell -File C:\\Analysis\\human.ps1"}))
+               + frame(ev(3, 11, {"TargetFilename": "C:\\Analysis\\Logs\\interaction.log", "Image": "C:\\Windows\\powershell.exe", "ProcessId": "800"}))
+               + frame(ev(4, 13, {"EventType": "SetValue", "TargetObject": "HKCU\\x", "Image": PROC["Image"], "ProcessId": "4242"})))
+        p.flush()
+        p.close()
+        got = [e for e in self.lines() if e["k"] != "boot"]
+        self.assertEqual([e["tooling"] for e in got], [True, True, True, False])
+
     def test_overlong_line_is_dropped_and_the_stream_resyncs(self):
         p = gt.Pump(self.out)
         p.data(b"APIARYZ 00000000 " + b"A" * (gt.MAX_FRAME + 10))
