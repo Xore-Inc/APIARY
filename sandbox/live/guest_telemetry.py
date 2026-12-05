@@ -170,7 +170,9 @@ def sysmon_to_feed(eid: int, data: dict, t: float, rid: int | None = None, sourc
         op = {11: "create", 23: "delete", 26: "delete", 15: "stream", 2: "time_change", 29: "executable"}[eid]
         ev.update(k="file", op=op, path=clean(d.get("TargetFilename", ""), 4096), process=clean(image, 4096), pid=pid,
                   hashes=clean(d.get("Hashes", d.get("Hash", "")), 512))
-        ev["tooling"] = is_tooling(image) or bool(ORCH_TASK.search(ev["path"]))
+        # The path counts too: the export's events (the replay's gap fill) have no
+        # pid context, and the collector's executable or C:\Analysis are the sandbox's own.
+        ev["tooling"] = is_tooling(image) or is_tooling(ev["path"]) or bool(ORCH_TASK.search(ev["path"]))
     elif eid in (12, 13, 14):
         etype = clean(d.get("EventType", ""), 32)
         op = {"CreateKey": "create", "DeleteKey": "delete", "DeleteValue": "delete_value", "SetValue": "set",

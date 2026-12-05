@@ -109,6 +109,9 @@ class Mapping(unittest.TestCase):
         r = gt.sysmon_to_feed(13, {"Image": "C:\\Windows\\System32\\svchost.exe", "EventType": "SetValue", "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\OneDrive Standalone Update Task-S-1-5-21\\Id"}, 1.0)
         other = gt.sysmon_to_feed(11, {"Image": "C:\\Windows\\System32\\svchost.exe", "TargetFilename": "C:\\Windows\\System32\\Tasks\\Updater"}, 1.0)
         self.assertEqual((f["tooling"], r["tooling"], other["tooling"]), (True, True, False))
+        compiled = gt.sysmon_to_feed(11, {"Image": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe", "TargetFilename": "C:\\ProgramData\\Microsoft\\DeviceSync\\devsyncsvc.exe"}, 1.0)
+        logs = gt.sysmon_to_feed(11, {"Image": "C:\\Windows\\System32\\svchost.exe", "TargetFilename": "C:\\Analysis\\Logs\\orchestrator.log"}, 1.0)
+        self.assertEqual((compiled["tooling"], logs["tooling"]), (True, True))
 
     def test_untrusted_shapes(self):
         data = {f"K{i}": "v" for i in range(200)}
