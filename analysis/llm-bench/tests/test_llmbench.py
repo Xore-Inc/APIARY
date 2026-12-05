@@ -556,6 +556,14 @@ def test_rules_extract_and_events():
           and any(e.get("TargetFilename") == "C:\\Windows\\t.exe" for e in ev), "rules: CAPE behaviour becomes Sigma events")
 
 
+def test_rules_summary_survives_an_errored_request():
+    # a request that fails (e.g. the runtime's tool-call parser rejects the answer) has no "kind"
+    s = rules.summarize([{"score": {"score": 1.0, "kind": "yara", "compiles": True}},
+                         {"score": {"score": 0.0, "compiles": False}}])
+    check(s["cases"] == 2 and s["quality"] == 50.0 and s["yara_quality"] == 100.0,
+          "rules: an errored request counts as 0 instead of ending the model's run")
+
+
 def test_rules_sigma_if_available():
     try:
         import sigma.collection  # noqa: F401

@@ -879,3 +879,114 @@ Rev·Deck, but its Ghidra answers are not repeatable (stability 0.78).
 
 Per-model metrics, provenance and the refusal/hedge patterns:
 `docs/benchmarks/llm-bench-4245/qwen4-variants-summaries.json`.
+
+## 17. Folding the older model issues into this benchmark (2026-12-05)
+
+The abliterated-coder suite (#3494), the Unsloth gateway (#3689), the round 7
+training epic (#3079 with #3083, #3084, #3085, #3088), sentinel-r3 (#3163) and
+the colibri engine issues (#3172, #3199) were written before the use-case
+driven benchmark. Their models are folded in here, and the issues are closed
+because they no longer match the benchmark's use cases (no training rounds, no
+separate coder suite, no second serving engine). Preselection is #4245's: fully
+on the 20 GB card, or with enough KV for the use case's context, at an
+acceptable time.
+
+### Models the issues name, and what became of them
+
+| Issue | Models named | Disposition |
+|---|---|---|
+| #3494 abliterated coders | Qwen2.5-Coder 3B / 7B / 14B abliterated and Uncensored (bartowski, BlossomsAI) | already in #3706, all excluded as coder models weak on sessions and Ghidra (sessions 73-91 %, Ghidra 51-60 %); the Ghidra rounds measured the plain coder family again (Qwen2.5-Coder-32B schema 0.22, 14B 0.90, Cyber-Tiel-Coder 71.0) |
+| | Qwen2.5-Coder-32B-abliterated | dense 32B at Q4 is about 19.9 GB, no KV left for 32k+; plain 32B failed the Ghidra schema (0.22) |
+| | Qwen3.8-27B coder / Heretic variants (DavidAU NEO-CODER, 0bserverx, Huihui) | same base as the dense Qwen3.8-27B rows already measured in #3706 (excluded: dense and too slow; the official qwen3.8:27b is in the round) |
+| | Qwen3.8-Distill-35B-A3B-Coder-Abliterated, KAT-Coder-V2.5-Dev-35B-A3B, Ornith-1.5-35B-A3B APEX, RavenX-CyberAgent-35B-A3B | 35B MoE coder or pentest tunes of the Qwen3.5/3.6 MoE family, whose siblings are in the table below; Q4 files are 20 GB and up. Represented by the family runs (Cyber-Tiel-Neuromancer, Vex) |
+| | Qwen3.8-Flash-Next, GLM-5.3-Flash-CYBERSECURITY, DeepSeek-V4-Flash abliterated/cyber, Kimi-K3 abliterated, Trendyol 70B | 70B to 2.4T parameters, none fits the card at any quant |
+| | Imperum, BaronLLM, pentest-agent (Llama 3.1 8B), qwen35-9b-pentest | pentest-agent (Llama 3.1 8B) is in #3706 (68.4 sessions, beaten); the others are unevaluated Llama-class or unknown-size uploads, and BaronLLM is an older Llama tune |
+| | the coder suite itself | no APIARY job writes code except rule generation, which the `rules` suite covers; not added |
+| #3689 | none (gateway) | see the live check on the issue |
+| #3079 round 7 (#3083-#3085, #3088) | Qwen3-14B | = `qwen3:14b`, the baseline in every suite |
+| | gpt-oss-20b | measured (#3706 Rev·Deck 98.5), cannot answer inside the 512-token JSON contract of events and Ghidra (section 9) |
+| | Gemma-4-12B (OBLITERATED, abliterated) | measured, event-v2 92.0 at 7.7 GiB |
+| | gemma-4-26B-A4B, Ornith-1.0-35B, Qwen3.6-35B-A3B (the round7-7 requant targets) | gemma-4-26B-A4B-agentic, Qwen3.6-35B-A3B and Qwen4-35B-A3B measured; Ornith-1.0-35B beaten (#3706 row 29) |
+| | 27B dense (round7-9) | OrcaSAQ-2, OrcaCyber-Nano, qwen3.8:27b, Agentic-27B-V2 are the benchmark's own 27B class |
+| | Unsloth dynamic quants | UD files are in the round: Inkling-2-Mini, LFM2.5-24B-A2B, Nemotron-3.5-Bolt-E4B, Qwen4-35B-A3B, and now Flint-v1.1 |
+| #3163 | sentinel-r3 (glyphsoftware) | in #3706 (row 100: sessions 64.7, Ghidra 48.6, Rev·Deck 45.9, beaten by every picked model); Glyph Proprietary Licence, weights need an authorised token. Not downloaded, not re-run |
+| #3172, #3199 | the colibri roster: GLM-5.2/5.3, Inkling (Mini is in the round; Small and larger do not fit), Kimi K3, DeepSeek V4 Flash, Qwen3.8-Flash-Next, OLMoE, GLM-4.6-reap-218b | 100B to 2.8T MoE that colibri runs by streaming experts from disk: not on the GPU, not an acceptable time per answer, and a second serving engine next to Ollama. `Colibri_8b_v0.1` in #3706 (rows 87, 95) is an unrelated 8B model with the same name, beaten |
+
+### New models since the last sweep (2026-12-01)
+
+Hugging Face API sorted by creation date for Qwen, Google, Mistral, DeepSeek,
+IBM Granite, Microsoft, Cisco (fdtn-ai), NVIDIA, Liquid, Z.ai, OpenAI, Ai2, TII,
+Unsloth, Meta, plus searches for cyber, malware, pentest, SOC, decompiler,
+abliterated and heretic GGUFs created since 2026-11-24.
+
+* **Meta: Muse Glimmer 30B** (`meta-models/Muse-Glimmer-30B`, released 2026-08-10,
+  Apache-2.0 plus Meta's Usage Policy). The earlier sweep filtered on models
+  created since 2026-09 and missed it. Dense 29.6B, 52 layers, sliding window
+  2048 with a full-attention layer every fourth, 2 KV heads (cheap KV), 131k
+  context, tools, controllable reasoning strength. Official GGUF Q4_K_M 16.8 GB.
+  The open Muse Spark (816B-A42B) does not fit.
+* Qwen: only Qwen4-35B-A3B (done, section 14) and the 2.4T and Flash-Next
+  models. Google: no new Gemma (only MedGemma 2, a medical tune). Mistral: no
+  new small model (Shieldstral is a guard). DeepSeek: V4.x Flash/Pro, too big.
+  IBM Granite: no new text model since granite-switch (skipped before).
+  Microsoft: Aion-1.0-2.3B (no official GGUF, 2.3B), Sico-GUI (GUI agents).
+  Cisco: nothing since antares. NVIDIA: Nemotron-3.5-Bolt E2B (the E4B is in
+  the round). Liquid, Z.ai, OpenAI, Ai2, TII: nothing that fits and fits the
+  use cases.
+* **Flint-v1.1** (Recursive, Apache-2.0, 2026-12-02): 39.8B MoE with 2.5B
+  active, coding agent, 49 layers, only 14 full-attention. UD-IQ3_XXS 14.6 GB.
+* **Cyber and RE fine-tunes from the last two weeks**: Cyber-Tiel-Neuromancer
+  27B-A3B (MIT, expert-pruned security prune of Cyber-Tiel-Coder), Vex-35B-A3B,
+  Nyx-27B and Lynx-E4B CyberAgent (j4n4, Apache-2.0), CyberBuddy
+  Sleeper-Believer CloudSec 9B (same publisher as the Ghidra pick). Not run:
+  Nyx-27B (dense 27B, covered by the 27B class), Cyber-Tiel-Coder-27B (coder
+  prune of the family already measured), Tessa-SOC, Qwensploit, Cyber-Frost,
+  Eldrade, Osciny and the other fine-tunes with no model card evaluation, no
+  licence, or a day of age; every new Qwen4-35B-A3B abliterated or heretic
+  upload (three credible ones were measured in section 16: none beat stock).
+  Abliterated Muse Glimmer variants were not run: stock Glimmer is not the
+  limiting factor (see below), not refusals.
+
+### Run
+
+Same harness, suites and judges as sections 9 to 16: `event-v2` (120),
+`ghidra-v3` (41, both workflows, 32k), `rules-v2` (19), `revdeck-v2` (first 6
+samples, 64k), q8_0 KV, one-off benchmark Ollama 0.40.21 (own store, no egress),
+every run inside GPU-queue lease windows (live jobs always went first). Files
+are the publishers' GGUFs, SHA-256 checked against the Hugging Face LFS hash
+(`downloads.tsv` on the host). Qwen3.5-family files got the `qwen3.5`
+renderer and parser, Lynx the `gemma4` ones, Flint and Glimmer use the GGUF's own
+chat template (Ollama 0.40.21 has `flint` and `muse-glimmer` architectures).
+
+| Model (licence) | Events | Ghidra | Rev·Deck @64k | Rules | VRAM at 8k to 64k | Speed |
+|---|---|---|---|---|---|---|
+| **current pick** | Nano 95.0 | CyberBuddy-CyberOps-9B 90.5 | OrcaSAQ-2 98.5 | Agentic-27B-V2 100 | 13.4 / 5.4 / 17.5 / 14.9 GiB | see sections 9 and 13 |
+| Cyber-Tiel-Neuromancer 27B-A3B IQ4_XS (MIT) | 68.7 | 75.9 (schema 0.90) | 73.9 | 66.3 | 13.8 to 14.4 GB | 100 tok/s, 2.4 s events |
+| Vex-35B-A3B-CyberAgent i1-IQ3_M (Apache-2.0) | 60.2 | 80.7 | 64.0 | **0.0** (emits JSON-escaped text, no rule compiles) | 15.0 to 15.7 GB | 108 tok/s, 1.6 s events |
+| Lynx-E4B-CyberAgent Q4_K_M (Apache-2.0) | 46.9 | 74.3 | 46.4 (tool calls valid 0.64) | 49.5 | 3.5 to 4.6 GB | 78 tok/s, 1.9 s events |
+| CyberBuddy Sleeper-Believer CloudSec 9B Q4_K_M (Apache-2.0) | 35.2 | 74.9 | 43.5 (tool calls valid 0.50) | 48.4 | 5.2 to 6.4 GB | 59 tok/s |
+| Flint-v1.1 UD-IQ3_XXS (Apache-2.0) | 0.0 (schema 0) | 26.1 (schema 0.02) | 70.1 | 18.9 | 14.3 to 15.1 GB | 97 tok/s |
+| Muse Glimmer 30B Q4_K_M (Apache-2.0 + Usage Policy) | 0.0 (schema 0) | 5.4 | 71.1 | 55.8 | 15.8 to 16.2 GB | 19 tok/s, 27 s events, 107 s rules |
+
+Everything fit fully on the GPU at 64k. Flint and Glimmer always reason and
+have no switch to turn it off (Flint's card asks for 32k output tokens; Glimmer
+offers low to xhigh, and `Reasoning strength: low` in the system prompt, tried on
+3 event cases with the new `LLMBENCH_SYSTEM_SUFFIX` hook, still spent the whole
+512-token budget thinking). Under llm-worker's and Ghidra's 512-token JSON
+contract that is a failure, as for gpt-oss and Foundation-Sec-8B-Reasoning in
+section 9. On Rev·Deck, which allows 4,096 tokens per turn, both work but stay
+well behind OrcaSAQ-2.
+
+**Result: no model beats a current pick on any use case**, so there is no
+switch to recommend. The closest is Vex on Ghidra (80.7 against 90.5, at three
+times the VRAM), and Neuromancer on rules (66.3 against 100). Meta's Glimmer
+is a capable agent model but is a 19 tok/s dense reasoner on this card, which
+is the wrong shape for an always-on JSON pipeline.
+
+Harness changes in this section: `LLMBENCH_SYSTEM_SUFFIX` (per-run line appended
+to the system prompt, for models that need a reasoning-strength line; unset by
+default) and `rules.summarize` no longer fails when a request errored (the
+qwen3.5 tool-call parser rejected a CloudSec answer, which crashed that model's
+first rules run; it was re-run and is the figure above).
+
+Per-model metrics: `docs/benchmarks/llm-bench-4245/fold-in-summaries.json`.

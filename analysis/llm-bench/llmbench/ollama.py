@@ -13,6 +13,7 @@ task). Token counts and durations come from Ollama's own final chunk.
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -167,6 +168,11 @@ class Client:
              fmt: dict | str | None = None, tools: list[dict] | None = None,
              think: bool | str | None = None, keep_alive: str = "5m",
              should_stop: Callable[[], bool] | None = None) -> ChatResult:
+        suffix = os.environ.get("LLMBENCH_SYSTEM_SUFFIX", "")
+        if suffix and messages and messages[0].get("role") == "system":
+            # per-run model adaptation (e.g. a reasoning-strength line for a model whose
+            # template has no think switch); recorded in the run notes, never the default
+            messages = [{**messages[0], "content": messages[0]["content"] + "\n" + suffix}, *messages[1:]]
         body: dict[str, Any] = {"model": model, "messages": messages, "stream": True,
                                 "keep_alive": keep_alive, "options": options or {}}
         if fmt is not None:
