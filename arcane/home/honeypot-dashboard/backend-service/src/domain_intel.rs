@@ -9,8 +9,9 @@
 //!
 //! **Cached and rate-limited, here, server-side.** An answer is kept for 24 h
 //! (a failure for 1 h), at most `CACHE_MAX` names, oldest dropped first. At
-//! most one upstream request starts per `MIN_INTERVAL` and at most
-//! `PER_MINUTE` a minute across all callers; a lookup over that budget answers
+//! most one registry request starts per `MIN_INTERVAL` and at most
+//! `PER_MINUTE` a minute across all callers (the daily bootstrap fetch from
+//! IANA is paced on its own, so a cold cache still answers the first lookup); a lookup over that budget answers
 //! 429 instead of queueing. TLDs without an RDAP service (some ccTLDs) answer
 //! with `available: false` and the reason.
 
@@ -52,6 +53,9 @@ struct Cached {
 #[derive(Default)]
 struct Intel {
     bootstrap: Option<(Instant, Services)>,
+    /// The last attempt to fetch the bootstrap file (IANA, not a registry):
+    /// paced on its own, so a cold cache does not spend the lookup's slot.
+    bootstrap_tried: Option<Instant>,
     cache: HashMap<String, Cached>,
     order: VecDeque<String>,
     starts: VecDeque<Instant>,
@@ -258,7 +262,10 @@ pub async fn rdap(Query(query): Query<RdapQuery>) -> Result<Json<Value>, (Status
     let client = client().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))))?;
     let fresh_bootstrap = guard.bootstrap.as_ref().is_some_and(|(at, _)| at.elapsed() < BOOTSTRAP_TTL);
     if !fresh_bootstrap {
-        take_slot(&mut guard, Instant::now()).map_err(|m| (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": m}))))?;
+        if guard.bootstrap.is_none() && guard.bootstrap_tried.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+            return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({"error": "IANA's RDAP bootstrap file was just unreachable; try again in a minute"}))));
+        }
+        guard.bootstrap_tried = Some(Instant::now());
         match fetch_json(&client, BOOTSTRAP_URL).await {
             Ok(doc) => {
                 let services = parse_bootstrap(&doc);
