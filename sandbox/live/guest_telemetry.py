@@ -75,6 +75,8 @@ DROP_REASONS = ("noise", "too_long", "bad_frame", "bad_crc", "bad_json", "unknow
 TOOLING = re.compile(r"\\analysis\\|autorunsc|\\wevtutil\.exe|\\sysmon64\.exe|\\microsoft\\devicesync\\devsyncsvc\.exe|"
                      r"\\csc\.exe.*devsyncsvc|\\cvtres\.exe", re.I)
 
+TOOLING_CHILDREN = {"csc.exe", "cvtres.exe", "conhost.exe", "netstat.exe", "autorunsc64.exe", "wevtutil.exe"}
+
 SYSMON_NAMES = {
     1: "process created", 2: "file creation time changed", 3: "network connection", 4: "Sysmon state changed",
     5: "process ended", 6: "driver loaded", 7: "image loaded", 8: "remote thread created", 9: "raw disk read",
@@ -389,6 +391,11 @@ class Pump:
 
     def mark_tooling(self, ev: dict) -> None:
         pids = self.tooling.setdefault(self.boot, set())
+        # The helpers the instrumentation starts itself (Add-Type's compiler, its
+        # console host, the before/after snapshots) are instrumentation too; a
+        # sample the orchestrator starts elevated is its child but never one of these.
+        if ev.get("k") == "proc" and not ev.get("tooling") and ev.get("ppid") in pids and str(ev.get("name", "")).lower() in TOOLING_CHILDREN:
+            ev["tooling"] = True
         if ev.get("k") == "proc" and ev.get("tooling") and isinstance(ev.get("pid"), int):
             if len(pids) < 256:
                 pids.add(ev["pid"])
@@ -528,11 +535,18 @@ def crosscheck(live: list[dict], sysmon: list[dict], pump_stats: dict | None = N
     authoritative record; this says what the live channel missed and when."""
     live_ev = [e for e in live if isinstance(e.get("rid"), int) and isinstance(e.get("eid"), int)]
     live_rids = {e["rid"]: e for e in live_ev}
-    export = {}
+    # The collector does not send its own process's events (counted in its ticks).
+    collectors = {e.get("collector_pid") for e in live if e.get("k") == "boot" and isinstance(e.get("collector_pid"), int) and e.get("collector_pid")}
+    export, own = {}, 0
     for e in sysmon:
         rid = num(e.get("rid"))
-        if rid is not None:
-            export[rid] = e
+        if rid is None:
+            continue
+        data = e.get("data") if isinstance(e.get("data"), dict) else {}
+        if rid not in live_rids and (num(data.get("ProcessId")) in collectors or num(data.get("SourceProcessId")) in collectors):
+            own += 1
+            continue
+        export[rid] = e
     missing = sorted(set(export) - set(live_rids))
     extra = sorted(set(live_rids) - set(export))
     lat = [e["ht"] - e["t"] for e in live_ev if isinstance(e.get("ht"), (int, float)) and isinstance(e.get("t"), (int, float)) and e["t"]]
@@ -550,7 +564,7 @@ def crosscheck(live: list[dict], sysmon: list[dict], pump_stats: dict | None = N
         missing_kinds[SYSMON_NAMES.get(eid, str(eid))] = missing_kinds.get(SYSMON_NAMES.get(eid, str(eid)), 0) + 1
     last_live = max(live_rids) if live_rids else 0
     return {
-        "export_events": len(export), "export_has_record_ids": bool(export) or not sysmon,
+        "export_events": len(export), "export_has_record_ids": bool(export) or not sysmon, "collector_own_not_sent": own,
         "live_events": len(live_ev), "matched": len(set(export) & set(live_rids)),
         "missing_live": len(missing), "missing_by_kind": missing_kinds,
         "missing_after_last_live": sum(1 for r in missing if r > last_live),

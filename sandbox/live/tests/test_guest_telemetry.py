@@ -157,6 +157,16 @@ class PumpBounds(unittest.TestCase):
         got = [e for e in self.lines() if e["k"] != "boot"]
         self.assertEqual([e["tooling"] for e in got], [True, True, True, False])
 
+    def test_the_instrumentations_helpers_are_tooling_but_its_sample_is_not(self):
+        p = gt.Pump(self.out)
+        p.data(frame({"k": "hello", "boot": 1, "pid": 9, "since": 0, "tooling": [777]})
+               + frame(ev(1, 1, {"ProcessId": "801", "ParentProcessId": "777", "Image": "C:\\Windows\\Microsoft.NET\\csc.exe", "CommandLine": "csc /noconfig @x.cmdline"}))
+               + frame(ev(2, 1, {"ProcessId": "802", "ParentProcessId": "777", "Image": PROC["Image"], "CommandLine": "a.exe"})))
+        p.flush()
+        p.close()
+        got = [e for e in self.lines() if e["k"] == "proc"]
+        self.assertEqual([e["tooling"] for e in got], [True, False])
+
     def test_overlong_line_is_dropped_and_the_stream_resyncs(self):
         p = gt.Pump(self.out)
         p.data(b"APIARYZ 00000000 " + b"A" * (gt.MAX_FRAME + 10))
@@ -238,12 +248,15 @@ class FeedAndCrosscheck(unittest.TestCase):
         live = [gt.normalize(ev(r, 1, PROC, t=100.0 + r), 101.0 + r, 1) for r in (1, 2, 4)]
         live.append(gt.normalize(ev(9, 1, PROC), 120.0, 2))
         sysmon = [{"id": 1, "rid": r, "time": "2024-12-05T06:00:00Z", "data": PROC} for r in (1, 2, 3, 4, 5)]
+        live.append(gt.normalize({"k": "hello", "boot": 1, "pid": 4444, "since": 0}, 100.0, 1))
+        sysmon.append({"id": 1, "rid": 6, "time": "2024-12-05T06:00:00Z", "data": {"ProcessId": "4444", "Image": "C:\\x\\devsyncsvc.exe"}})
         check = gt.crosscheck(live, sysmon, {"dropped": {"rate": 0}})
+        self.assertEqual(check["collector_own_not_sent"], 1)
         self.assertEqual((check["matched"], check["missing_live"], check["live_not_in_export"]), (3, 2, 1))
         self.assertEqual(check["missing_by_kind"], {"process created": 2})
         self.assertEqual(check["latency_seconds"]["p50"], 1.0)
         self.assertEqual(set(check["boots"]), {"1", "2"})
-        gaps = gt.gap_events(sysmon, live)
+        gaps = gt.gap_events(sysmon[:-1], live)
         self.assertEqual(sorted(e["rid"] for e in gaps), [3, 5])
         self.assertTrue(all(e["source"] == "sysmon" for e in gaps))
 
