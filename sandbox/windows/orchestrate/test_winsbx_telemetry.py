@@ -94,5 +94,15 @@ class ReplayExtra(unittest.TestCase):
         self.assertEqual(run_sample.replay_extra(sysmon, [], behaviour)[0]["k"], "proc")
 
 
+class ExportsTelemetry(unittest.TestCase):
+    def test_the_result_carries_the_telemetry_record(self):
+        import tempfile
+        import export_result  # noqa: E402
+        with tempfile.TemporaryDirectory() as tmp:
+            record = {"enabled": True, "delivered": True, "crosscheck": {"matched": 3}}
+            (Path(tmp) / "extra.json").write_text(json.dumps({"telemetry": record}))
+            self.assertEqual(export_result.merge_extra({}, Path(tmp))["telemetry"], record)
+
+
 if __name__ == "__main__":
     unittest.main()

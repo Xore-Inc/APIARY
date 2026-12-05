@@ -347,7 +347,9 @@ EXTRA_KEYS = ('guest_image', 'network', 'run_options', 'process_tree', 'files_wr
               # #4338 addendum 2: the recorded replay and the web-page analysis files.
               'replay', 'webpages',
               # the workbench run the result belongs to (from the request marker)
-              'run_id')
+              'run_id',
+              # #4370: the live telemetry channel's record (per boot, cross-check, drops).
+              'telemetry')
 
 
 def merge_extra(result: dict, out_dir: Path) -> dict:
