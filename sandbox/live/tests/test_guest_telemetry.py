@@ -104,6 +104,12 @@ class Mapping(unittest.TestCase):
                            ("C:\\ProgramData\\Microsoft\\DeviceSync\\devsyncsvc.exe", ""), ("C:\\Windows\\System32\\wevtutil.exe", "wevtutil epl")):
             self.assertTrue(gt.sysmon_to_feed(1, {"Image": image, "CommandLine": cmd, "ProcessId": "9"}, 1.0)["tooling"], image)
 
+    def test_the_orchestrators_launch_task_is_tooling(self):
+        f = gt.sysmon_to_feed(11, {"Image": "C:\\Windows\\System32\\svchost.exe", "TargetFilename": "C:\\Windows\\System32\\Tasks\\OneDrive Standalone Update Task-S-1-5-21"}, 1.0)
+        r = gt.sysmon_to_feed(13, {"Image": "C:\\Windows\\System32\\svchost.exe", "EventType": "SetValue", "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\OneDrive Standalone Update Task-S-1-5-21\\Id"}, 1.0)
+        other = gt.sysmon_to_feed(11, {"Image": "C:\\Windows\\System32\\svchost.exe", "TargetFilename": "C:\\Windows\\System32\\Tasks\\Updater"}, 1.0)
+        self.assertEqual((f["tooling"], r["tooling"], other["tooling"]), (True, True, False))
+
     def test_untrusted_shapes(self):
         data = {f"K{i}": "v" for i in range(200)}
         data.update({"bad key!": "x", "Nested": {"a": 1}, "Long": "x" * 100_000})

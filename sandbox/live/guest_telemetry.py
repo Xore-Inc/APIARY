@@ -74,6 +74,9 @@ DROP_REASONS = ("noise", "too_long", "bad_frame", "bad_crc", "bad_json", "unknow
 # (the same list winsbx.behaviour_from_sysmon uses for the end-of-run tree).
 TOOLING = re.compile(r"\\analysis\\|autorunsc|\\wevtutil\.exe|\\sysmon64\.exe|\\microsoft\\devicesync\\devsyncsvc\.exe|"
                      r"\\csc\.exe.*devsyncsvc|\\cvtres\.exe", re.I)
+# The orchestrator's one-shot task that starts the sample at medium integrity
+# (its file and its TaskCache keys are written by svchost, not by the orchestrator).
+ORCH_TASK = re.compile(r"\\onedrive standalone update task-s-1-5-21", re.I)
 
 TOOLING_CHILDREN = {"csc.exe", "cvtres.exe", "conhost.exe", "netstat.exe", "autorunsc64.exe", "wevtutil.exe"}
 
@@ -167,14 +170,14 @@ def sysmon_to_feed(eid: int, data: dict, t: float, rid: int | None = None, sourc
         op = {11: "create", 23: "delete", 26: "delete", 15: "stream", 2: "time_change", 29: "executable"}[eid]
         ev.update(k="file", op=op, path=clean(d.get("TargetFilename", ""), 4096), process=clean(image, 4096), pid=pid,
                   hashes=clean(d.get("Hashes", d.get("Hash", "")), 512))
-        ev["tooling"] = is_tooling(image)
+        ev["tooling"] = is_tooling(image) or bool(ORCH_TASK.search(ev["path"]))
     elif eid in (12, 13, 14):
         etype = clean(d.get("EventType", ""), 32)
         op = {"CreateKey": "create", "DeleteKey": "delete", "DeleteValue": "delete_value", "SetValue": "set",
               "RenameKey": "rename"}.get(etype, etype.lower() or "change")
         ev.update(k="reg", op=op, key=clean(d.get("TargetObject", ""), 4096), details=clean(d.get("Details", ""), 4096),
                   new_name=clean(d.get("NewName", ""), 4096), process=clean(image, 4096), pid=pid)
-        ev["tooling"] = is_tooling(image)
+        ev["tooling"] = is_tooling(image) or bool(ORCH_TASK.search(ev["key"]))
     elif eid == 3:
         ev.update(k="gnet", proto=clean(d.get("Protocol", ""), 8), initiated=d.get("Initiated", "").lower() == "true",
                   src=clean(d.get("SourceIp", ""), 64), sport=num(d.get("SourcePort")), dst=clean(d.get("DestinationIp", ""), 64),
