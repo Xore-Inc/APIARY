@@ -179,6 +179,11 @@ class Client:
             body["format"] = fmt
         if tools:
             body["tools"] = tools
+        override = os.environ.get("LLMBENCH_THINK", "").lower()
+        if override in ("true", "false"):
+            # per-run override of the suites' thinking switch (e.g. to measure a switchable
+            # model with thinking on under the same budget); unset by default
+            think = override == "true"
         if think is not None:
             body["think"] = think
         t0 = time.monotonic()
