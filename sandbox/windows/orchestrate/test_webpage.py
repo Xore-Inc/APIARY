@@ -40,6 +40,10 @@ def fixture(tmp: Path) -> Namespace:
         flow(1, 100.0, "https://login.evil.example/", body={"offset": 0, "len": len(SERVED), "size": len(SERVED)}, headers=NAV),
         flow(2, 100.5, "https://login.evil.example/app.js", ctype="application/javascript"),
         flow(3, 101.0, "https://edge.microsoft.com/update", system=True),
+        # The browser's new-tab page, fetched after the target: not one of its pages.
+        flow(4, 102.0, "https://www.bing.com/WS/Init", headers=NAV),
+        # A script's fetch of a binary is not a download.
+        flow(5, 103.0, "https://login.evil.example/blob", ctype="application/octet-stream"),
     ]
     (ext / "mitm-extract.json").write_text(json.dumps({
         "flows": flows, "body_bytes": len(SERVED),
@@ -86,7 +90,8 @@ class WebPage(unittest.TestCase):
             self.assertEqual(page["dns"][0], {"type": "A", "value": "1.2.3.4", "country": ""})
             self.assertGreater(page["dom"]["changes"], 0)
             self.assertIn("+<input type=\"password\">", page["dom"]["diffs"][0]["diff"])
-            self.assertEqual(page["stats"]["requests"], 2)  # the browser's own update check is not the page's
+            self.assertEqual(page["stats"]["requests"], 3)  # the browser's own update check and new-tab page are not the page's
+            self.assertNotIn("The page started a download", names)
             techs = {t["name"]: t for t in page["technologies"]}
             self.assertEqual(techs["Nginx"]["version"], "1.25.3")
             self.assertEqual(techs["WordPress"]["version"], "6.4")
@@ -94,6 +99,13 @@ class WebPage(unittest.TestCase):
             self.assertEqual(techs["Nginx"]["categories"], ["Web servers"])
             self.assertTrue(next(r for r in data["requests"] if r["i"] == 3)["system"])
             self.assertEqual(page["screenshots"][0]["index"], 0)
+
+    def test_start_pages_are_dropped_when_the_target_was_not_intercepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ns = fixture(Path(tmp))
+            ns.target = "https://elsewhere.example/"  # reached over HTTP/3: not in the flows
+            data = webpage.build(ns)
+            self.assertEqual([p["url"] for p in data["pages"]], ["https://login.evil.example/"])
 
     def test_main_writes_bounded_json(self):
         with tempfile.TemporaryDirectory() as tmp:
