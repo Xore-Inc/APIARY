@@ -276,7 +276,7 @@ def summarize(results: list[dict]) -> dict:
         return {"cases": 0}
     s = [r["score"] for r in results]
     mean = lambda k: round(sum(float(bool(x.get(k))) for x in s) / n, 3)  # noqa: E731
-    by = {k: [x for x in s if x["kind"] == k] for k in ("yara", "sigma")}
+    by = {k: [x for x in s if x.get("kind") == k] for k in ("yara", "sigma")}  # an errored request has no kind
     return {"cases": n, "quality": round(100 * sum(x["score"] for x in s) / n, 1), "schema_valid": mean("compiles"),
             "compile_rate": mean("compiles"), "match_rate": mean("matches"), "fp_free_rate": mean("fp_free"),
             **{f"{k}_quality": round(100 * sum(x['score'] for x in v) / len(v), 1) for k, v in by.items() if v}}
