@@ -71,6 +71,27 @@ Because RFC 1350 TFTP switches to a dynamic transfer-ID port, the internal
 `tftp-relay` keeps public UDP 69 stable while forwarding that exchange to
 Dionaea inside `honeynet`; it is infrastructure and is not shown as a sensor.
 
+## Every sensor field in the dashboard (#4373)
+
+Every field a sensor or enricher writes is shown on the dashboard's event page
+(Overview, "Every field") and per record on the session's Raw tab: grouped,
+labelled in plain words with the raw field name under each value, and decoded
+where the dashboard has a decoder (Modbus, DNP3, S7comm, COTP, IEC 104, BACnet,
+EtherNet/IP, Zeek conn, DNS, HTTP/SIP, TLS, JA4+, HASSH, p0f, Suricata, Cowrie,
+Conpot, reputation, ATT&CK/CVE). A field without a decoder still gets a row.
+
+The dashboard's guard test reads a value-free copy of the live field list
+(`src/data/__fixtures__/field-inventory.json` in apiary-dashboard). After a
+sensor change that adds fields, refresh it on the homeserver (read-only):
+
+```sh
+python3 scripts/es-field-inventory.py --out /tmp/inv.json --fixture /tmp/fields.json
+```
+
+then copy the event families of `fields.json` into the dashboard fixture.
+`inv.json` also carries fill rates and the fields that are mapped but carry no
+data.
+
 ## Evidence that is not a sensor
 
 One source is deliberately **not** in the table above, because it is not a
