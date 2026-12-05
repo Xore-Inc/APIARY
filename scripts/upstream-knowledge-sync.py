@@ -1018,7 +1018,10 @@ def ioc_index_fields(row: dict) -> dict:
     elif t == "domain":
         out["domain"] = v.lower().strip(".")
     elif t == "url":
-        host = (urllib.parse.urlsplit(v).hostname or "").lower()
+        try:
+            host = (urllib.parse.urlsplit(v).hostname or "").lower()
+        except ValueError:
+            host = ""  # a captured URL can be malformed ("http://[bad/x"): no domain key, never a failed load
         try:
             ipaddress.ip_address(host)
         except ValueError:

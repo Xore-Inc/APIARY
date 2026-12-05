@@ -118,6 +118,7 @@ def test_index_fields_type_every_matchable_indicator():
     assert f({"type": "sha256", "value": SHA.upper()}) == {"sha256": SHA}
     assert f({"type": "url", "value": "https://A.Evil.example/x"}) == {"domain": "a.evil.example"}
     assert f({"type": "url", "value": "http://1.2.3.4/x"}) == {}
+    assert f({"type": "url", "value": "http://[bad/x"}) == {}, "a malformed captured URL must not fail the load"
     assert f({"type": "md5", "value": "d41d8cd98f00b204e9800998ecf8427e"}) == {}
     docs = dict(K.ioc_docs([{"type": "ip", "value": "1.2.3.4", "verdict": "suspicious"}], "cins-army", "v1"))
     (doc,) = docs.values()
