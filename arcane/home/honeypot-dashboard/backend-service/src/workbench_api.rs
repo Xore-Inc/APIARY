@@ -720,7 +720,10 @@ pub async fn list_automation_profiles(
         "defaults": defaults,
         "types": crate::automation_profiles::PROFILE_TYPES,
         "analyzers_after": crate::automation_profiles::AFTER_ANALYZERS,
-        "reboot_reason": crate::automation_profiles::REBOOT_REASON,
+        // #4370: profiles may reboot; the routes that run it, and why the others skip it.
+        "reboot_reason": "",
+        "reboot_routes": crate::automation_profiles::REBOOT_ROUTES,
+        "reboot_unsupported": crate::automation_profiles::REBOOT_UNSUPPORTED,
     })))
 }
 

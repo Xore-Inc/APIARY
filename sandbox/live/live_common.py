@@ -228,7 +228,7 @@ def read_active(route: str, directory: Path | None = None) -> dict | None:
     return state
 
 
-FEED_KEYS = ("pcap", "console", "mitm", "eve", "actions", "stats_domain", "guest_net", "browser_dir")
+FEED_KEYS = ("pcap", "console", "telemetry", "mitm", "eve", "actions", "stats_domain", "guest_net", "browser_dir")
 
 
 def check_feeds(feeds: dict) -> dict:

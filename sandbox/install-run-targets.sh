@@ -48,6 +48,11 @@ pairs=(
   "$here/guest-interact.py:$libexec/guest-interact.py"
   "$here/export-result.py:$libexec/export-result.py"
   "$here/windows/orchestrate/guest-orchestrator.ps1:$libexec/windows/orchestrate/guest-orchestrator.ps1"
+  # #4370: the Windows guest's live telemetry collector and its host side.
+  "$here/windows/orchestrate/guest-telemetry.cs:$libexec/windows/orchestrate/guest-telemetry.cs"
+  "$here/live/guest_telemetry.py:$libexec/live/guest_telemetry.py"
+  "$here/live/live_feed.py:$libexec/live/live_feed.py"
+  "$here/live/live_common.py:$libexec/live/live_common.py"
   # #4182: the Linux desktop guest (documents, URL runs, the persona's hardware).
   "$here/guest-payload-classifier.py:$libexec/guest-payload-classifier.py"
   "$here/seal-linux-base.sh:$libexec/seal-linux-base.sh"

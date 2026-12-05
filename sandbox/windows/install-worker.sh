@@ -68,6 +68,8 @@ done
 # #4338: the version 3 guest orchestrator run_sample.py stages into a run's
 # overlay (live video or an automation profile).
 install -m 0644 -o root -g root "$script_dir/orchestrate/guest-orchestrator.ps1" "$target/orchestrate/guest-orchestrator.ps1"
+# #4370: the guest's live telemetry collector, staged beside it and compiled in the guest.
+install -m 0644 -o root -g root "$script_dir/orchestrate/guest-telemetry.cs" "$target/orchestrate/guest-telemetry.cs"
 # run_sample.py's KVM_XML_TEMPLATE resolves win11-kvm.xml relative to its own
 # installed location ($target/packer/win11-kvm.xml) -- this was never copied
 # here, so regenerate_registry_baseline() (used by

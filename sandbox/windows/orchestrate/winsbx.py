@@ -90,8 +90,18 @@ CONTROL_MODES = ('automatic', 'manual', 'hybrid')
 BOOT_ALLOWANCE_SECONDS = 90      # boot, logon and the orchestrator's setup before the session clock
 MAX_EXTEND_SECONDS = 600
 URL_SETTLE_SECONDS = 25          # a URL run's launcher closes the browser after the stop key
-AUTOMATION_BOOLS = ('click_dialogs', 'move_mouse', 'scroll', 'type_text', 'open_documents', 'enable_macros')
+AUTOMATION_BOOLS = ('click_dialogs', 'move_mouse', 'scroll', 'type_text', 'open_documents', 'enable_macros', 'reboot')
 GUEST_ORCHESTRATOR = Path(__file__).resolve().parent / 'guest-orchestrator.ps1'
+
+# #4370: the live telemetry channel. The collector's source is staged with the
+# job and compiled in the guest; its executable gets an unremarkable name. COM1
+# is the domain's 16550 UART, whose output QEMU binds to TELEMETRY_SOCKET on
+# this host (render-domain.py renders the same path).
+GUEST_TELEMETRY = Path(__file__).resolve().parent / 'guest-telemetry.cs'
+TELEMETRY_EXE = 'C:\\ProgramData\\Microsoft\\DeviceSync\\devsyncsvc.exe'
+TELEMETRY_PORT = 'COM1'
+TELEMETRY_SOCKET = '/var/lib/libvirt/qemu/apiary-telemetry-{name}.sock'
+REBOOT_ALLOWANCE_SECONDS = 120   # shutdown, boot and logon of the automation's reboot
 
 
 def normalize_automation(raw) -> dict | None:
@@ -125,7 +135,21 @@ def normalize_automation(raw) -> dict | None:
     out['interval_max_ms'] = bounded('interval_max_ms', 2500, 200, 60000)
     if out['interval_max_ms'] <= out['interval_min_ms']:
         raise RunOptionError('interval_max_ms must be above interval_min_ms')
+    # #4370: the reboot action (once per run, Windows guests only).
+    out['reboot_after_seconds'] = bounded('reboot_after_seconds', 60, 10, 600)
     return out
+
+
+def telemetry_socket(domain: str) -> Path:
+    return Path(TELEMETRY_SOCKET.format(name=domain))
+
+
+def domain_has_telemetry(domain_xml: str, domain: str) -> bool:
+    """True when the defined domain binds COM1 to this host's telemetry socket
+    (a domain defined before #4370 has no serial port: the run goes on without
+    the live channel and says so)."""
+    path = TELEMETRY_SOCKET.format(name=domain)
+    return bool(re.search(r"<serial type=['\"]unix['\"]>\s*<source mode=['\"]bind['\"] path=['\"]" + re.escape(path) + r"['\"]", domain_xml))
 
 
 def log(msg: str) -> None:
@@ -999,7 +1023,7 @@ def read_sysmon(path: Path, limit: int = 20000) -> list[dict]:
     return events
 
 
-ORCHESTRATION_IMAGES = ('\\analysis\\', 'autorunsc', 'wevtutil.exe', 'sysmon64.exe')
+ORCHESTRATION_IMAGES = ('\\analysis\\', 'autorunsc', 'wevtutil.exe', 'sysmon64.exe', '\\devicesync\\devsyncsvc.exe')
 
 
 def behaviour_from_sysmon(events: list[dict], run_name: str) -> dict:

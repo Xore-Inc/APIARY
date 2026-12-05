@@ -269,8 +269,13 @@ class FeedOverPcap(unittest.TestCase):
         sources = feed.hello()["sources"]
         self.assertTrue(sources["network"]["live"])
         self.assertFalse(sources["processes"]["live"])
-        self.assertIn("#490", sources["processes"]["reason"])
+        self.assertIn("telemetry channel", sources["processes"]["reason"])
+        self.assertFalse(sources["registry"]["live"])
         self.assertFalse(sources["threats"]["live"])
+        # #4370: with the guest's telemetry channel, processes, files and registry are live.
+        live = live_feed.Feed({"route": "windows-sandbox", "run_id": "run_x", "feeds": {"telemetry": "/nonexistent.jsonl"}}).hello()["sources"]
+        self.assertTrue(live["processes"]["live"] and live["files"]["live"] and live["registry"]["live"] and live["guest_network"]["live"])
+        self.assertIn("serial line", live["processes"]["note"])
 
     def test_stats_from_domstats(self):
         values = iter([{"cpu.time": "1000000000", "vcpu.current": "2", "balloon.rss": "2048"},

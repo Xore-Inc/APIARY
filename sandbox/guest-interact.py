@@ -379,6 +379,10 @@ class Desktop:
         self.edited = set()
         self.downloads_seen = set(self._downloads())
         self.screen = (1280, 800)
+        if actions.get("reboot"):
+            # #4370: only the Windows guest reboots and resumes; this guest ends
+            # its job on a reboot by design (#4047), so the profile's reboot is skipped.
+            self.note("reboot skipped", reason="the Linux guest does not reboot mid-run (#4047); the profile's reboot runs on Windows guests only")
 
     def note(self, action, **fields):
         self.log.write(json.dumps({"t": stamp(), "action": action, **fields}) + "\n")
