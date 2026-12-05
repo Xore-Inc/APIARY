@@ -1,0 +1,162 @@
+{
+ "image": "win10",
+ "version": 1,
+ "generated_at": "2026-12-05T21:52:32Z",
+ "generated_from": [
+  "windows-20261205T213529-746996de96c4",
+  "windows-20261204T142618-ca076102fad8"
+ ],
+ "note": "Benign background processes of this guest image (#4400); make_baseline.py.",
+ "processes": [
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0,0x0,0x0,0x0c,0x0c,0x#,0x#,0x#",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0,0x0,0x0c,0x0,0x0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0,0x0c,0x0,0x0,0x0,0x#,0x#,0x#",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0c,0x0,0x0,0x0,0x0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --system --windows-service --service=update",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --system --windows-service --service=update-internal",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --wake --system",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=gpu-process --field-trial-handle=#,#,#,# --disable-gpu-sandbox --use-gl=disabled --gpu-vendor-id=# --gpu-device-id=0 --gpu-sub-system-id=0 --gpu-revision=0 --gpu-driver-version=0.0.#.# --gpu-preferences=uaaaaaaaaadoaaaqaaaaaaaaaaaaaaaaaabgaaaeaaawaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaahgaaaaaaaaaeaaaaaaaaaaoaaaabaaaacaaaaaaaaaakaaaaaaaaaawaaaaaaaaadgaaaaaaaaaeaaaaaaaaaaaaaaadqaaabaaaaaaaaaaaq#qaaaaaaaaaaqaaaanaaaaeaaaaaaaaaahaaaadqaaaagaaaaaaaaacaaaaaaaaaa= --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe\" /c",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe\" /ping p#wwgdmvyc0lvbj0ims0wiiblbmnvzgluzz0ivvrgltgipz0cmvxdwvzdcbwcm#nvbd0imy0wiib0cgrhdgvypsjpbwfoysigdxbkyxrlcnzlcnnp#ijeumy0xndcumzciihnozwxsx0zlcnnp#ijeumy0xndcumzciiglzbwfjagluzt0imsigc0vzc0lvbmlkpsj0mknbqzy0oeutmkjeqy0ney0luiwq0utrky0m0uwouqwotm0fsigdxnlcmlkpsj0mzezodkzmzctoeyxms0q0i0lujfodctmdfcnjc0oumymejgfsigaw0zdgfsbhnvdxjjzt0iy0yzsigcmvxdwvzdglkpsj0mta0rurfrdytrurcos0ndzcltk0mdgtnzgwqkzgqtyynjq0fsigzgvkdxa0imnyiibkb0haw0qb0luzwq0ijaipjxodybsb0dpy0fsx0nwdxm0ijiiihboexntzw0vcnk0ijgiigrpc0tfdhlwzt0imiigc0nlpsixiibzc0uypsixiibzc0uzpsixiibzc0nlmz0imsigc0nlnde0ijeiihnzztqypsixiibhdng0ijeilz#mgcgxhdgzvcm0indpbiigdmvyc0lvbj0imtaumc0xota0ns0yoty0iibzcd0iiibhcmnopsj0njqilz#vtihbyb0r0y0rfbwfudwzhy0r0cmvypsjezwxsieluyy0iihbyb0r0y0rfbmftzt0it#vbszxggnzaymcivpjxlehagzxrhzz0iii0-pgfwccbhchbpzd0ie0yzqzrgrtawluvgrdutndazqi0nty0ltm0oeeymeyxqke0qx0iihzlcnnp#ijeumy0xndcumzciig0lehr0zxjzaw0upsiiigxhbmc0iiigynjhbmq0ikloqlgiignsawvudd0iij0dxbkyxrly0hly0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe\" /svc",
+   "seen": 3
+  },
+  {
+   "image": "c:\\program files\\windowsapps\\microsoft.windowscalculator_0.#.0.0_x0__0weky#we\\calculator.exe",
+   "cmd": "\"c:\\program files\\windowsapps\\microsoft.windowscalculator_0.#.0.0_x0__0weky#we\\calculator.exe\" -servername:app.appxsm0pg0n0er0kdh0qp#j0am0r0.mca",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files\\windowsapps\\microsoft.windowsstore_#.#.0.0_x0__0weky#we\\winstore.app.exe",
+   "cmd": "\"c:\\program files\\windowsapps\\microsoft.windowsstore_#.#.0.0_x0__0weky#we\\winstore.app.exe\" -servername:app.appxc0wvwned0vhz0xyxxecvgdjhdkgsdza.mca",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\applicationframehost.exe",
+   "cmd": "c:\\windows\\system0\\applicationframehost.exe -embedding",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\runtimebroker.exe",
+   "cmd": "c:\\windows\\system0\\runtimebroker.exe -embedding",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\searchfilterhost.exe",
+   "cmd": "\"c:\\windows\\system0\\searchfilterhost.exe\" 0 0 0 0 # 0 0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\searchprotocolhost.exe",
+   "cmd": "\"c:\\windows\\system0\\searchprotocolhost.exe\" global\\usgthrfltpipemssgthrpipe0_ global\\usgthrctrlfltpipemssgthrpipe0 0 -# \"software\\microsoft\\windows search\" \"mozilla/0.0 (compatible; msie 0.0; windows nt; ms search 0.0 robot)\" \"c:\\programdata\\microsoft\\search\\data\\temp\\usgthrsvc\" \"downleveldaemon\"",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\sgrmbroker.exe",
+   "cmd": "c:\\windows\\system0\\sgrmbroker.exe",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\sppsvc.exe",
+   "cmd": "c:\\windows\\system0\\sppsvc.exe",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\svchost.exe",
+   "cmd": "c:\\windows\\system0\\svchost.exe -k localsystemnetworkrestricted -p -s storsvc",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\svchost.exe",
+   "cmd": "c:\\windows\\system0\\svchost.exe -k netsvcs -p -s usosvc",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\svchost.exe",
+   "cmd": "c:\\windows\\system0\\svchost.exe -k networkservice -p",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\svchost.exe",
+   "cmd": "c:\\windows\\system0\\svchost.exe -k networkservice -p -s dosvc",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\svchost.exe",
+   "cmd": "c:\\windows\\system0\\svchost.exe -k unistacksvcgroup",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\taskhostw.exe",
+   "cmd": "taskhostw.exe $(arg0)",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\taskhostw.exe",
+   "cmd": "taskhostw.exe syncfromcloud",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\wbem\\wmiprvse.exe",
+   "cmd": "c:\\windows\\system0\\wbem\\wmiprvse.exe -secured -embedding",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\wermgr.exe",
+   "cmd": "\"c:\\windows\\system0\\wermgr.exe\" -upload",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\wlrmdr.exe",
+   "cmd": "-c -s 0 -f 0 -t empty -m empty -a 0 -u empty",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\syswow0\\werfault.exe",
+   "cmd": "c:\\windows\\syswow0\\werfault.exe -pss -s 0 -p # -ip #",
+   "seen": 1
+  }
+ ]
+}

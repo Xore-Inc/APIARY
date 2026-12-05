@@ -50,6 +50,13 @@ pairs=(
   "$here/windows/orchestrate/guest-orchestrator.ps1:$libexec/windows/orchestrate/guest-orchestrator.ps1"
   # #4370: the Windows guest's live telemetry collector and its host side.
   "$here/windows/orchestrate/guest-telemetry.cs:$libexec/windows/orchestrate/guest-telemetry.cs"
+  # #4370 (full capture): the run's Sysmon configuration; #4400: the per-image baselines and their generator.
+  "$here/windows/orchestrate/sysmon-full.xml:$libexec/windows/orchestrate/sysmon-full.xml"
+  "$here/windows/orchestrate/make_baseline.py:$libexec/windows/orchestrate/make_baseline.py"
+  "$here/windows/orchestrate/extract_iocs.py:$libexec/windows/orchestrate/extract_iocs.py"
+  "$here/windows/orchestrate/baseline/win11.json:$libexec/windows/orchestrate/baseline/win11.json"
+  "$here/windows/orchestrate/baseline/win10.json:$libexec/windows/orchestrate/baseline/win10.json"
+  "$here/windows/orchestrate/baseline/server2025.json:$libexec/windows/orchestrate/baseline/server2025.json"
   "$here/live/guest_telemetry.py:$libexec/live/guest_telemetry.py"
   "$here/live/live_feed.py:$libexec/live/live_feed.py"
   "$here/live/live_common.py:$libexec/live/live_common.py"

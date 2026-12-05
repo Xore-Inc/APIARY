@@ -70,6 +70,13 @@ done
 install -m 0644 -o root -g root "$script_dir/orchestrate/guest-orchestrator.ps1" "$target/orchestrate/guest-orchestrator.ps1"
 # #4370: the guest's live telemetry collector, staged beside it and compiled in the guest.
 install -m 0644 -o root -g root "$script_dir/orchestrate/guest-telemetry.cs" "$target/orchestrate/guest-telemetry.cs"
+# #4370 (full capture): the run's Sysmon configuration, staged with the job and applied in the guest.
+install -m 0644 -o root -g root "$script_dir/orchestrate/sysmon-full.xml" "$target/orchestrate/sysmon-full.xml"
+# #4400: the per-image baselines of benign background processes (make_baseline.py).
+install -d -m 0755 -o root -g root "$target/orchestrate/baseline"
+for file in "$script_dir"/orchestrate/baseline/*.json; do
+  [[ -e $file ]] && install -m 0644 -o root -g root "$file" "$target/orchestrate/baseline/$(basename "$file")"
+done
 # run_sample.py's KVM_XML_TEMPLATE resolves win11-kvm.xml relative to its own
 # installed location ($target/packer/win11-kvm.xml) -- this was never copied
 # here, so regenerate_registry_baseline() (used by

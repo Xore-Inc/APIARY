@@ -1,0 +1,108 @@
+<!--
+  sysmon-full.xml - the full-capture Sysmon configuration of a sandbox run (#4370, decided 2026-12-05).
+
+  run_sample.py stages this file into C:\Analysis with the job, and the in-guest
+  orchestrator applies it (Sysmon64.exe -c) before the log is cleared and the
+  sample starts. The golden images keep their own configuration (SwiftOnSecurity,
+  pinned in packer/scripts/04-tools.ps1); they are not rebuilt for this.
+
+  What it logs: every process start and end, every network connection, every file
+  creation, stream and deletion, every registry key and value change, every DNS
+  query, pipes, WMI subscriptions, drivers, remote threads, raw disk reads, process
+  tampering and executables written to disk. Nothing is filtered here: the sandbox's
+  own tooling and Windows' background work are tagged on the host and filtered in
+  the dashboard ("Only important", the per-image baseline, #4400), never dropped.
+
+  Deliberately not logged:
+    ImageLoad (7)           every DLL every process loads: tens of thousands per run
+                            and no behaviour the other events miss;
+    ProcessAccess (10)      only access to lsass.exe and full-access opens (credential
+                            theft, injection); every other open is constant OS chatter;
+    FileDelete (23)         it archives each deleted file in the guest; FileDeleteDetected
+                            (26) logs every deletion without the copy;
+    ClipboardChange (24)    the clipboard's contents;
+    FileBlock* (27, 28)     these block the sample, which a sandbox must never do.
+
+  DnsLookup is off: Sysmon would otherwise resolve each connection's address, which
+  puts the sandbox's own reverse lookups on the guest's network. CheckRevocation is
+  off for the same reason.
+-->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>md5,sha256,IMPHASH</HashAlgorithms>
+  <DnsLookup>False</DnsLookup>
+  <CheckRevocation>False</CheckRevocation>
+  <EventFiltering>
+    <RuleGroup name="" groupRelation="or">
+      <ProcessCreate onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileCreateTime onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <NetworkConnect onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <ProcessTerminate onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <DriverLoad onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <ImageLoad onmatch="include" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <CreateRemoteThread onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <RawAccessRead onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <ProcessAccess onmatch="include">
+        <TargetImage condition="end with">\lsass.exe</TargetImage>
+        <GrantedAccess condition="is">0x1FFFFF</GrantedAccess>
+        <GrantedAccess condition="is">0x1F3FFF</GrantedAccess>
+        <GrantedAccess condition="is">0x1F1FFF</GrantedAccess>
+        <GrantedAccess condition="is">0x1F0FFF</GrantedAccess>
+      </ProcessAccess>
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileCreate onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <RegistryEvent onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileCreateStreamHash onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <PipeEvent onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <WmiEvent onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <DnsQuery onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileDelete onmatch="include" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <ClipboardChange onmatch="include" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <ProcessTampering onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileDeleteDetected onmatch="exclude" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileBlockExecutable onmatch="include" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileBlockShredding onmatch="include" />
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileExecutableDetected onmatch="exclude" />
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

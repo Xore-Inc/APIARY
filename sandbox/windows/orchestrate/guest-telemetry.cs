@@ -16,6 +16,9 @@
 //   hello:   {"k":"hello","v":"1","boot":N,"pid":P,"since":RID,"port":"COM1","tooling":[PID]}  at every start
 //            ("tooling": the orchestrator's process, whose own start the cleared log no longer holds)
 //   event:   {"k":"ev","rid":RID,"id":EVENTID,"t":EPOCH,"d":{EventData}}
+//   events:  {"k":"evs","e":[event, event, ...]}  up to MaxBatch events or MaxBatchBytes
+//            of JSON in one frame (#4370 full capture: deflate over similar events
+//            carries several times more of them through the serial line)
 //   tick:    {"k":"tick","rid":LAST_SENT,"head":NEWEST_IN_LOG,"own":N,"err":N}  every 2 s
 //
 // Its own events (Sysmon records of its own process) are not sent: counted in
@@ -23,6 +26,18 @@
 // sent is kept in the state file, so a restart (the next boot) continues from
 // there; the Sysmon log itself survives the reboot. A port that cannot keep up
 // makes it lag (the tick shows how far), never drop: the log is the queue.
+//
+// Pacing (#4370 full capture): at most MaxFramesPerSecond frames a second, below
+// the host parser's line rate (guest_telemetry.py LINES_PER_SEC), so a burst of
+// Sysmon events (the full-capture configuration logs every registry write) makes
+// the collector lag behind the log instead of the host dropping frames.
+//
+// Export mode (--export PATH): the end-of-run Sysmon export the orchestrator
+// writes as Logs\sysmon-events.jsonl, one {"id","rid","time","data"} object per
+// line, oldest first, the whole log (capped by --max). The same reader as the
+// live channel, compiled already, and many times faster than PowerShell's
+// Get-WinEvent | ConvertTo-Json on the tens of thousands of events a
+// full-capture run logs.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -39,6 +54,9 @@ static class Collector {
     const string LogName = "Microsoft-Windows-Sysmon/Operational";
     const int MaxValue = 8192;
     const int MaxJson = 90000;
+    const int MaxFramesPerSecond = 1000;
+    const int MaxBatch = 200;
+    const int MaxBatchBytes = 60000;
     static int ownPid;
     static int boot = 1;
     static int toolingPid;
@@ -50,10 +68,14 @@ static class Collector {
     const string StatePath = @"C:\Analysis\telemetry.state";
     const string LogPath = @"C:\Analysis\Logs\telemetry.log";
     static SerialPort port;
+    static double frameTokens = MaxFramesPerSecond;
+    static DateTime frameRefill = DateTime.UtcNow;
     static readonly uint[] CrcTable = MakeTable();
     static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     static int Main(string[] args) {
+        string exportPath = null;
+        long exportMax = 2000000;
         for (int i = 0; i + 1 < args.Length; i += 2) {
             string v = args[i + 1];
             switch (args[i]) {
@@ -61,8 +83,11 @@ static class Collector {
                 case "--boot": int.TryParse(v, out boot); break;
                 case "--since": long.TryParse(v, out lastRid); break;
                 case "--tooling-pid": int.TryParse(v, out toolingPid); break;
+                case "--export": exportPath = v; break;
+                case "--max": long.TryParse(v, out exportMax); break;
             }
         }
+        if (exportPath != null) return Export(exportPath, exportMax);
         ownPid = Process.GetCurrentProcess().Id;
         long saved;
         try { if (File.Exists(StatePath) && long.TryParse(File.ReadAllText(StatePath).Trim(), out saved) && saved > lastRid) lastRid = saved; }
@@ -90,27 +115,101 @@ static class Collector {
         }
     }
 
-    // Every event after lastRid, oldest first; returns how many were handled.
+    // Every event after lastRid, oldest first, in batches; returns how many were handled.
     static int Drain() {
         int n = 0;
+        var batch = new StringBuilder(MaxBatchBytes + 4096);
+        int inBatch = 0, batchBytes = 0;
+        long batchRid = lastRid;
         var query = new EventLogQuery(LogName, PathType.LogName, "*[System[EventRecordID>" + lastRid + "]]");
         using (var reader = new EventLogReader(query)) {
             EventRecord r;
-            while (n < 2000 && (r = reader.ReadEvent()) != null) {
+            while (n < 4000 && (r = reader.ReadEvent()) != null) {
                 using (r) {
-                    long rid = r.RecordId.HasValue ? r.RecordId.Value : lastRid + 1;
+                    long rid = r.RecordId.HasValue ? r.RecordId.Value : batchRid + 1;
                     n++;
                     Dictionary<string, string> data = EventData(r);
-                    if (IsOwn(data)) { ownSkipped++; lastRid = rid; continue; }
+                    if (IsOwn(data)) { ownSkipped++; batchRid = rid; if (inBatch == 0) lastRid = rid; continue; }
                     double t = r.TimeCreated.HasValue ? (r.TimeCreated.Value.ToUniversalTime() - Epoch).TotalSeconds : 0;
                     string json = EventJson(rid, r.Id, t, data, MaxValue);
-                    if (Encoding.UTF8.GetByteCount(json) > MaxJson) json = EventJson(rid, r.Id, t, data, 1024);
-                    Send(json);
-                    lastRid = rid;
+                    int bytes = Encoding.UTF8.GetByteCount(json);
+                    if (bytes > MaxBatchBytes) { json = EventJson(rid, r.Id, t, data, 1024); bytes = Encoding.UTF8.GetByteCount(json); }
+                    if (bytes > MaxBatchBytes) { json = EventJson(rid, r.Id, t, data, 200); bytes = Encoding.UTF8.GetByteCount(json); }
+                    if (inBatch > 0 && batchBytes + bytes + 1 > MaxBatchBytes) {
+                        SendBatch(batch, inBatch);
+                        lastRid = batchRid;
+                        batch.Length = 0;
+                        inBatch = batchBytes = 0;
+                    }
+                    batch.Append(inBatch == 0 ? "" : ",").Append(json);
+                    batchBytes += bytes + 1;
+                    inBatch++;
+                    batchRid = rid;
+                    if (inBatch >= MaxBatch) {
+                        SendBatch(batch, inBatch);
+                        lastRid = batchRid;
+                        batch.Length = 0;
+                        inBatch = batchBytes = 0;
+                    }
                 }
             }
         }
+        if (inBatch > 0) SendBatch(batch, inBatch);
+        lastRid = batchRid;
         return n;
+    }
+
+    static void SendBatch(StringBuilder events, int count) {
+        Pace();
+        Send("{\"k\":\"evs\",\"e\":[" + events.ToString() + "]}");
+    }
+
+    // Waits until one more frame fits the rate (a token bucket, one second deep).
+    static void Pace() {
+        while (true) {
+            DateTime now = DateTime.UtcNow;
+            frameTokens = Math.Min(MaxFramesPerSecond, frameTokens + (now - frameRefill).TotalSeconds * MaxFramesPerSecond);
+            frameRefill = now;
+            if (frameTokens >= 1) { frameTokens -= 1; return; }
+            Thread.Sleep(5);
+        }
+    }
+
+    // The whole log as JSON lines (the orchestrator's end-of-run export); 0 on success.
+    static int Export(string path, long max) {
+        if (!path.StartsWith(@"C:\Analysis\Logs\", StringComparison.OrdinalIgnoreCase) || path.Contains("..")) return 2;
+        long n = 0;
+        var sw = Stopwatch.StartNew();
+        try {
+            using (var output = new StreamWriter(path, false, new UTF8Encoding(false), 1 << 20)) {
+                var query = new EventLogQuery(LogName, PathType.LogName, "*");
+                using (var reader = new EventLogReader(query)) {
+                    EventRecord r;
+                    while (n < max && (r = reader.ReadEvent()) != null) {
+                        using (r) {
+                            Dictionary<string, string> data = EventData(r);
+                            string time = r.TimeCreated.HasValue ? r.TimeCreated.Value.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture) : "";
+                            var sb = new StringBuilder(1024);
+                            sb.Append("{\"id\":").Append(r.Id).Append(",\"rid\":").Append(r.RecordId.HasValue ? r.RecordId.Value : 0)
+                              .Append(",\"time\":").Append(Str(time)).Append(",\"data\":{");
+                            bool first = true;
+                            foreach (var kv in data) {
+                                if (!first) sb.Append(',');
+                                first = false;
+                                sb.Append(Str(kv.Key)).Append(':').Append(Str(kv.Value ?? ""));
+                            }
+                            output.Write(sb.Append("}}\n").ToString());
+                            n++;
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log("export: " + e.Message + " after " + n + " events");
+            return 1;
+        }
+        Log("export: " + n + " events in " + sw.ElapsedMilliseconds + " ms to " + path);
+        return 0;
     }
 
     static long Head() {
