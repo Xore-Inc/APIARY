@@ -275,5 +275,99 @@ class FeedAndCrosscheck(unittest.TestCase):
         self.assertTrue(all(e["source"] == "sysmon" for e in gaps))
 
 
+
+def sysmon(eid, data, rid=0, time_="2026-12-05T06:00:00Z"):
+    return {"id": eid, "rid": rid, "time": time_, "data": data}
+
+
+EDGE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
+PS = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+
+
+class Origin(unittest.TestCase):
+    """#4400: each event's origin (the sample's tree, the tooling, the image's baseline, the rest)."""
+
+    def origins(self, events, name="", launcher=False, baseline=None):
+        scope = gt.Scope(name, launcher, gt.Baseline(baseline) if baseline else None)
+        return [(e["k"], e.get("name") or e.get("key") or e.get("path") or "", e["origin"]) for e in gt.export_feed(events, scope)], scope
+
+    def test_a_url_run_the_launcher_is_tooling_its_browser_is_the_sample(self):
+        events = [
+            sysmon(1, {"ProcessGuid": "{a}", "ProcessId": "9020", "ParentProcessId": "1536", "Image": PS,
+                       "CommandLine": '"powershell.exe" -ExecutionPolicy Bypass -File C:\\Users\\s\\Downloads\\open-link.ps1'}),
+            sysmon(1, {"ProcessGuid": "{b}", "ParentProcessGuid": "{a}", "ProcessId": "332", "ParentProcessId": "9020",
+                       "Image": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe", "CommandLine": "csc.exe /noconfig"}),
+            # the browser's command line names C:\\Analysis (its net log): still the sample's tree
+            sysmon(1, {"ProcessGuid": "{c}", "ParentProcessGuid": "{a}", "ProcessId": "2840", "ParentProcessId": "9020", "Image": EDGE,
+                       "CommandLine": f'"{EDGE}" --log-net-log=C:\\Analysis\\Logs\\browser\\netlog.json --new-window https://honeypot.xore.rocks/',
+                       "ParentCommandLine": "powershell.exe -File C:\\Analysis\\x"}),
+            sysmon(1, {"ProcessGuid": "{d}", "ParentProcessGuid": "{c}", "ProcessId": "672", "ParentProcessId": "2840", "Image": EDGE,
+                       "CommandLine": f'"{EDGE}" --type=utility --log-net-log=C:\\Analysis\\Logs\\browser\\netlog.json'}),
+            sysmon(11, {"ProcessGuid": "{c}", "ProcessId": "2840", "Image": EDGE, "TargetFilename": "C:\\Analysis\\Logs\\browser\\netlog.json"}),
+            sysmon(13, {"ProcessGuid": "{d}", "ProcessId": "672", "Image": EDGE, "EventType": "SetValue", "TargetObject": "HKU\\S-1\\Software\\Microsoft\\Edge\\x"}),
+            sysmon(1, {"ProcessGuid": "{e}", "ParentProcessGuid": "{a}", "ProcessId": "4732", "ParentProcessId": "9020",
+                       "Image": "C:\\Windows\\System32\\taskkill.exe", "CommandLine": "taskkill.exe /im msedge.exe /t"}),
+            sysmon(1, {"ProcessGuid": "{f}", "ProcessId": "4004", "ParentProcessId": "1536", "Image": "C:\\Windows\\System32\\taskhostw.exe",
+                       "CommandLine": "taskhostw.exe SyncFromCloud"}),
+        ]
+        got, scope = self.origins(events, "open-link.ps1", launcher=True, baseline={"processes": [{"image": "C:\\Windows\\System32\\taskhostw.exe", "cmd": "taskhostw.exe SyncFromCloud"}]})
+        self.assertEqual([o for _, _, o in got], ["tooling", "tooling", "sample", "sample", "tooling", "sample", "tooling", "baseline"])
+        self.assertTrue(scope.found)
+
+    def test_a_reused_pid_never_inherits_an_origin(self):
+        events = [
+            sysmon(1, {"ProcessGuid": "{1}", "ProcessId": "100", "Image": "C:\\Users\\s\\Downloads\\a.exe", "CommandLine": "a.exe"}),
+            sysmon(1, {"ProcessGuid": "{2}", "ParentProcessGuid": "{1}", "ProcessId": "4004", "ParentProcessId": "100",
+                       "Image": "C:\\Windows\\System32\\cmd.exe", "CommandLine": "cmd /c x"}),
+            sysmon(5, {"ProcessGuid": "{2}", "ProcessId": "4004", "Image": "C:\\Windows\\System32\\cmd.exe"}),
+            sysmon(1, {"ProcessGuid": "{3}", "ProcessId": "4004", "ParentProcessId": "1536", "Image": "C:\\Windows\\System32\\taskhostw.exe",
+                       "CommandLine": "taskhostw.exe SyncFromCloud"}),
+            sysmon(13, {"ProcessGuid": "{3}", "ProcessId": "4004", "Image": "C:\\Windows\\System32\\taskhostw.exe", "EventType": "SetValue",
+                        "TargetObject": "HKU\\S-1\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\x"}),
+        ]
+        got, _ = self.origins(events, "a.exe")
+        self.assertEqual([o for _, _, o in got], ["sample", "sample", "sample", "system", "system"])
+
+    def test_a_run_key_command_at_the_next_boot_is_the_samples(self):
+        bat = "C:\\Users\\s\\AppData\\Roaming\\ApiaryRebootProof\\after-boot.bat"
+        events = [
+            sysmon(1, {"ProcessGuid": "{1}", "ProcessId": "9116", "Image": "C:\\Users\\s\\Downloads\\83fbc9b1d450bdf9.exe", "CommandLine": "x"}),
+            sysmon(11, {"ProcessGuid": "{1}", "ProcessId": "9116", "Image": "C:\\Users\\s\\Downloads\\83fbc9b1d450bdf9.exe", "TargetFilename": bat}),
+            sysmon(13, {"ProcessGuid": "{1}", "ProcessId": "9116", "Image": "C:\\Users\\s\\Downloads\\83fbc9b1d450bdf9.exe", "EventType": "SetValue",
+                        "TargetObject": "HKU\\S-1\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\ApiaryRebootProof", "Details": f'cmd.exe /c "{bat}"'}),
+            sysmon(4, {"State": "Started"}),
+            sysmon(1, {"ProcessGuid": "{9}", "ProcessId": "9168", "ParentProcessId": "6000", "Image": "C:\\Windows\\System32\\cmd.exe",
+                       "CommandLine": f'"C:\\Windows\\System32\\cmd.exe" /c "{bat}"'}),
+            sysmon(1, {"ProcessGuid": "{8}", "ProcessId": "9116", "ParentProcessId": "6000", "Image": "C:\\Windows\\System32\\svchost.exe", "CommandLine": "svchost -k x"}),
+        ]
+        scope = gt.Scope("83fbc9b1d450bdf9.exe")
+        feed = gt.export_feed(events, scope)
+        self.assertEqual([(e["k"], e["boot"], e["origin"]) for e in feed if e["k"] in ("proc", "reg", "file")],
+                         [("proc", 1, "sample"), ("file", 1, "sample"), ("reg", 1, "sample"), ("proc", 2, "sample"), ("proc", 2, "system")])
+
+    def test_the_pump_marks_origins_live(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "telemetry.jsonl"
+            p = gt.Pump(out, scope=gt.Scope("a.exe"))
+            p.data(frame({"k": "hello", "boot": 1, "pid": 9, "since": 0, "tooling": [777]})
+                   + frame(ev(1, 1, dict(PROC, ProcessGuid="{s}")))
+                   + frame(ev(2, 13, {"EventType": "SetValue", "TargetObject": "HKCU\\x", "Image": PROC["Image"], "ProcessId": "4242", "ProcessGuid": "{s}"}))
+                   + frame(ev(3, 13, {"EventType": "SetValue", "TargetObject": "HKCU\\y", "Image": "C:\\Windows\\x.exe", "ProcessId": "777"})))
+            p.flush()
+            p.close()
+            got = [gt.from_feed_line(line) for line in out.read_bytes().splitlines()]
+            self.assertEqual([e.get("origin") for e in got if e["k"] in ("proc", "reg")], ["sample", "sample", "tooling"])
+            self.assertEqual(p.origins["sample"], 2)
+            self.assertIsNone(gt.from_feed_line(b'{"k":"proc","pid":1,"origin":"evil"}').get("origin"))
+
+    def test_baseline_normalizes_what_changes_between_runs(self):
+        b = gt.Baseline({"processes": [{"image": "C:\\Windows\\System32\\dllhost.exe", "cmd": "C:\\WINDOWS\\system32\\DllHost.exe /Processid:{3EB3C877-1F16-487C-9050-104DBCD66683}"},
+                                      {"image": "C:\\Windows\\System32\\svchost.exe", "cmd": "*"}]})
+        self.assertTrue(b.process("C:\\Windows\\System32\\DLLHOST.EXE", "C:\\Windows\\System32\\dllhost.exe /Processid:{11111111-2222-3333-4444-555555555555}"))
+        self.assertTrue(b.process("C:\\Windows\\System32\\svchost.exe", "anything"))
+        self.assertFalse(b.process("C:\\Windows\\System32\\cmd.exe", "cmd /c whoami"))
+        self.assertEqual(gt.norm_baseline("C:\\Users\\s.iverson\\AppData\\Local\\Temp\\RES54E1.tmp 1234"), "c:\\users\\*\\appdata\\local\\temp\\res#.tmp #")
+
+
 if __name__ == "__main__":
     unittest.main()

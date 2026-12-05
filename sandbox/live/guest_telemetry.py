@@ -33,6 +33,16 @@ follows like any other source (feed key `telemetry`). It reconnects when the
 socket goes away and comes back (the guest's reboot keeps the QEMU process, so
 normally the stream simply continues with the next boot's `hello`).
 
+`Scope` (#4400) gives every event its `origin`: "sample" (the detonated sample's
+process tree: the processes it started, what they started, and what runs the
+files it wrote, such as a Run key's command at the next boot; for a URL run the
+browser the launcher started and everything below it), "tooling" (the sandbox's
+own orchestrator, collector, launcher and exports), "baseline" (a process the
+guest image starts on its own, from the per-image baseline of benign runs) or
+"system" (anything else). Processes are followed by Sysmon's ProcessGuid, so a
+reused pid never inherits another process's origin. Behaviour tags and key
+findings count only "sample"; nothing is dropped.
+
 `crosscheck` compares, after the run, what arrived live with the guest's
 end-of-run Sysmon export (the authoritative record): every record id missing
 live, any id seen live but not in the export, arrival latency, per boot.
@@ -79,6 +89,14 @@ TOOLING = re.compile(r"\\analysis\\|autorunsc|\\wevtutil\.exe|\\sysmon64\.exe|\\
 ORCH_TASK = re.compile(r"\\onedrive standalone update task-s-1-5-21", re.I)
 
 TOOLING_CHILDREN = {"csc.exe", "cvtres.exe", "conhost.exe", "netstat.exe", "autorunsc64.exe", "wevtutil.exe"}
+# #4400: what a URL run's launcher (open-link.ps1) starts for itself: Add-Type's
+# compiler, its console host and the taskkill that closes the browser. Anything
+# else it starts (the browser, or in download mode the file it saved) is the sample.
+LAUNCHER_HELPERS = {"csc.exe", "cvtres.exe", "conhost.exe", "taskkill.exe"}
+# The launcher's own browser log (--log-net-log): written by the browser, asked for by the sandbox.
+LAUNCHER_LOGS = re.compile(r"^[a-z]:\\analysis\\logs\\browser\\", re.I)
+ORIGINS = ("sample", "tooling", "baseline", "system")
+MAX_SCOPE = 200_000               # processes and written paths remembered per run
 
 SYSMON_NAMES = {
     1: "process created", 2: "file creation time changed", 3: "network connection", 4: "Sysmon state changed",
@@ -202,6 +220,175 @@ def sysmon_to_feed(eid: int, data: dict, t: float, rid: int | None = None, sourc
     return ev
 
 
+# --- origin: the sample's tree, the sandbox's tooling, the image's baseline (#4400) -----------
+
+_USER_DIR = re.compile(r"([a-z]:\\users\\)[^\\\"]+", re.I)
+_GUID = re.compile(r"\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?", re.I)
+_HEXRUN = re.compile(r"[0-9a-f]*\d[0-9a-f]*", re.I)
+_DIGITS = re.compile(r"\d+")
+
+
+def norm_baseline(text: str) -> str:
+    """A command line or image path with what changes from run to run taken out:
+    case, the user's profile name, GUIDs, hex ids and numbers, repeated spaces."""
+    t = clean(text, 2048).lower()
+    t = _USER_DIR.sub(r"\1*", t)
+    t = _GUID.sub("{guid}", t)
+    t = " ".join(_DIGITS.sub("0", _HEXRUN.sub(lambda m: "#" if len(m.group(0)) >= 4 else m.group(0), w)) for w in t.split())
+    return t[:1024]
+
+
+class Baseline:
+    """The guest image's benign background processes (sandbox/windows/orchestrate/
+    baseline/<image>.json, measured from benign runs): normalized image and
+    command line, or the image with "*" for any command line."""
+
+    def __init__(self, data: dict | None = None):
+        self.exact: set = set()
+        self.images: set = set()
+        self.any_cmd: set = set()
+        for entry in ((data or {}).get("processes") or [])[:20000]:
+            if not isinstance(entry, dict) or not isinstance(entry.get("image"), str):
+                continue
+            image = norm_baseline(entry["image"])
+            cmd = entry.get("cmd")
+            self.images.add(image)
+            if cmd == "*":
+                self.any_cmd.add(image)
+            elif isinstance(cmd, str):
+                self.exact.add((image, norm_baseline(cmd)))
+
+    def __bool__(self) -> bool:
+        return bool(self.images)
+
+    def process(self, image: str, cmd: str) -> bool:
+        image = norm_baseline(image)
+        return image in self.any_cmd or (image, norm_baseline(cmd)) in self.exact
+
+    def image(self, image: str) -> bool:
+        return norm_baseline(image) in self.images
+
+
+def load_baseline(path) -> Baseline:
+    try:
+        raw = Path(path).read_text(encoding="utf-8")[:16_000_000]
+        return Baseline(json.loads(raw))
+    except (OSError, ValueError, TypeError):
+        return Baseline()
+
+
+class Scope:
+    """Follows the run's processes as their events arrive (in Sysmon record order)
+    and gives each event its origin (see the module docstring). The same class
+    serves the live pump and the end-of-run export, so both say the same."""
+
+    def __init__(self, sample_name: str = "", launcher: bool = False, baseline: Baseline | None = None):
+        self.name = clean(sample_name, 260).lower()
+        self.launcher = bool(launcher) and bool(self.name)
+        self.baseline = baseline or Baseline()
+        self.procs: dict = {}            # process key -> origin
+        self.helpers: set = set()        # tooling processes whose helper children are tooling too
+        self.launchers: set = set()      # the URL run's launcher process(es)
+        self.written: set = set()        # paths the sample's tree wrote, lower case
+        self.found = False
+
+    @staticmethod
+    def _key(guid, boot: int, pid) -> str:
+        guid = str(guid or "").strip("{} ").lower()
+        if guid and guid != "00000000-0000-0000-0000-000000000000":
+            return guid
+        return f"{boot}:{pid}" if isinstance(pid, int) and not isinstance(pid, bool) else ""
+
+    def _remember(self, key: str, origin: str) -> None:
+        if key and (key in self.procs or len(self.procs) < MAX_SCOPE):
+            self.procs[key] = origin
+
+    def tooling_pids(self, boot: int, pids) -> None:
+        """The hello's tooling list: the orchestrator, whose own start the cleared log no longer holds."""
+        for pid in pids:
+            if isinstance(pid, int) and pid > 0:
+                key = self._key("", boot, pid)
+                self._remember(key, "tooling")
+                self.helpers.add(key)
+
+    def _lookup(self, guid, boot: int, pid):
+        """(key, origin) of a process by its guid, else by this boot's pid."""
+        key = self._key(guid, boot, pid)
+        if key in self.procs:
+            return key, self.procs[key]
+        fallback = self._key("", boot, pid)
+        if fallback and fallback in self.procs:
+            return fallback, self.procs[fallback]
+        return key, None
+
+    def _is_root(self, exe: str, cmd: str) -> bool:
+        return bool(self.name) and (exe.endswith("\\" + self.name) or self.name in cmd)
+
+    def _runs_written(self, exe: str, cmd: str) -> bool:
+        return exe in self.written or any(path in cmd for path in self.written if len(path) > 8)
+
+    def classify(self, ev: dict, boot: int = 1) -> str:
+        """Sets ev["origin"] (and ev["tooling"] to match) and returns it; "" for non-process kinds."""
+        k = ev.get("k")
+        if k not in ("proc", "proc_exit", "file", "reg", "gnet", "gdns", "gsys"):
+            return ""
+        data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        pid = ev.get("pid") if isinstance(ev.get("pid"), int) else None
+        if k == "proc":
+            origin = self._process(ev, data, boot, pid)
+        else:
+            key, origin = self._lookup(data.get("ProcessGuid") or data.get("SourceProcessGuid"), boot, pid)
+            if origin is None:
+                image = str(ev.get("process") or ev.get("exe") or "")
+                origin = "baseline" if (self.baseline and image and self.baseline.image(image)) else "system"
+            if origin != "sample" and ev.get("tooling"):
+                origin = "tooling"
+            if k == "file" and origin == "sample":
+                path = str(ev.get("path", ""))
+                if LAUNCHER_LOGS.search(path):
+                    origin = "tooling"
+                elif ev.get("op") in ("create", "stream", "executable") and path and len(self.written) < MAX_SCOPE:
+                    self.written.add(path.lower())
+            if k == "proc_exit" and key in self.procs:
+                del self.procs[key]
+                self.helpers.discard(key)
+                self.launchers.discard(key)
+        ev["origin"] = origin
+        if "tooling" in ev or origin == "tooling":
+            ev["tooling"] = origin == "tooling"
+        return origin
+
+    def _process(self, ev: dict, data: dict, boot: int, pid) -> str:
+        key = self._key(ev.get("guid") or data.get("ProcessGuid"), boot, pid)
+        parent, parent_origin = self._lookup(data.get("ParentProcessGuid"), boot, ev.get("ppid"))
+        name = str(ev.get("name", "")).lower()
+        exe = str(ev.get("exe", "")).lower()
+        cmd = str(ev.get("cmd", "")).lower()
+        if self.launcher and name in ("powershell.exe", "pwsh.exe") and self._is_root(exe, cmd):
+            origin = "tooling"                       # the URL run's launcher itself
+            self.launchers.add(key)
+        elif parent in self.launchers:
+            origin = "tooling" if name in LAUNCHER_HELPERS else "sample"   # the browser, or the file it saved
+        elif parent_origin == "sample":
+            origin = "sample"
+        elif not self.launcher and self._is_root(exe, cmd):
+            origin = "sample"
+        elif self.written and self._runs_written(exe, cmd):
+            origin = "sample"                        # runs what the sample wrote (a Run key's command, a task)
+        elif ev.get("tooling") or (parent in self.helpers and name in TOOLING_CHILDREN):
+            origin = "tooling"
+        elif self.baseline and self.baseline.process(exe, cmd):
+            origin = "baseline"
+        else:
+            origin = "system"
+        if origin == "sample":
+            self.found = True
+        elif origin == "tooling" and key not in self.launchers:
+            self.helpers.add(key)
+        self._remember(key, origin)
+        return origin
+
+
 def parse_frame(line: bytes):
     """(message dict, None) for a good frame, (None, drop reason) otherwise."""
     at = line.find(b"APIARYZ ")
@@ -259,7 +446,7 @@ _FEED_FIELDS = {
             "parent_cmd": 4096, "hashes": 512, "guid": 64, "company": 256, "description": 256, "original_name": 256, "op": 32,
             "path": 4096, "process": 4096, "key": 4096, "details": 4096, "new_name": 4096, "proto": 8, "src": 64, "dst": 64,
             "dst_host": 256, "qname": 253, "results": 2048, "what": 128, "target": 4096, "access": 32, "signed": 8,
-            "signature": 256, "port": 16, "version": 16, "msg": 1024},
+            "signature": 256, "port": 16, "version": 16, "msg": 1024, "origin": 16},
     "int": ("pid", "ppid", "rid", "eid", "boot", "sport", "dport", "status", "target_pid", "since", "collector_pid", "sent_rid",
             "head_rid", "own_skipped", "guest_errors"),
     "bool": ("tooling", "initiated"),
@@ -297,6 +484,8 @@ def from_feed_line(line: bytes):
             out[key] = ev[key]
     if "source" not in out:
         out["source"] = "guest"
+    if "origin" in out and out["origin"] not in ORIGINS:
+        del out["origin"]
     return out
 
 
@@ -321,8 +510,9 @@ class Pump:
     """Bytes from the guest's serial line in, checked events out. Feed it with
     `data()`; it never holds more than one partial line (MAX_FRAME)."""
 
-    def __init__(self, out: Path, max_output: int = MAX_OUTPUT, clock=time.time):
+    def __init__(self, out: Path, max_output: int = MAX_OUTPUT, clock=time.time, scope: Scope | None = None):
         self.out = out
+        self.scope = scope or Scope()
         self.max_output = max_output
         self.clock = clock
         self.rest = b""
@@ -331,11 +521,9 @@ class Pump:
         self.bytes = Bucket(BYTES_PER_SEC, BYTES_BURST)
         self.dropped = {r: 0 for r in DROP_REASONS}
         self.received = self.written = self.output = self.connects = 0
+        self.origins = {o: 0 for o in ORIGINS}
         self.boot = 0
         self.boots: list[dict] = []
-        # Per boot, the processes that are the guest's own instrumentation: what
-        # they do (registry, files, connections) is marked tooling too.
-        self.tooling: dict[int, set] = {}
         self.last_tick: dict = {}
         if out.is_symlink():
             raise OSError(f"{out} is a symlink")
@@ -380,14 +568,14 @@ class Pump:
         if msg["k"] == "hello":
             self.boot = max(0, min(num(msg.get("boot"), 0) or 0, 99))
             pids = msg.get("tooling") if isinstance(msg.get("tooling"), list) else []
-            self.tooling[self.boot] = {p for p in (num(x) for x in pids[:8]) if p and p > 0}
-            if num(msg.get("pid")):
-                self.tooling[self.boot].add(num(msg.get("pid")))
+            self.scope.tooling_pids(self.boot, [num(x) for x in pids[:8]] + [num(msg.get("pid"))])
         ev = normalize(msg, now, self.boot)
         if ev is None:
             self.dropped["unknown"] += 1
             return
         self.mark_tooling(ev)
+        if ev.get("origin") in self.origins:
+            self.origins[ev["origin"]] += 1
         if ev["k"] == "boot":
             self.boots.append({"boot": ev["boot"], "at": ev["t"], "since": ev["since"]})
         elif ev["k"] == "telemetry":
@@ -395,17 +583,11 @@ class Pump:
         self.write(ev)
 
     def mark_tooling(self, ev: dict) -> None:
-        pids = self.tooling.setdefault(self.boot, set())
-        # The helpers the instrumentation starts itself (Add-Type's compiler, its
-        # console host, the before/after snapshots) are instrumentation too; a
-        # sample the orchestrator starts elevated is its child but never one of these.
-        if ev.get("k") == "proc" and not ev.get("tooling") and ev.get("ppid") in pids and str(ev.get("name", "")).lower() in TOOLING_CHILDREN:
-            ev["tooling"] = True
-        if ev.get("k") == "proc" and ev.get("tooling") and isinstance(ev.get("pid"), int):
-            if len(pids) < 256:
-                pids.add(ev["pid"])
-        elif isinstance(ev.get("pid"), int) and ev["pid"] in pids and "tooling" in ev:
-            ev["tooling"] = True
+        """The event's origin (Scope): the helpers the instrumentation starts itself
+        (Add-Type's compiler, its console host, the before/after snapshots) are
+        instrumentation too; a sample the orchestrator starts elevated is its child
+        but never one of these, and its tree is the sample's."""
+        self.scope.classify(ev, self.boot)
 
     def write(self, ev: dict) -> bool:
         text = json.dumps(ev, ensure_ascii=False, separators=(",", ":")) + "\n"
@@ -440,10 +622,10 @@ def write_json(path: Path, data: dict) -> None:
     os.replace(part, path)
 
 
-def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=None) -> dict:
+def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=None, scope: Scope | None = None) -> dict:
     """Reads the guest's serial socket until `deadline` (epoch) or SIGTERM,
     reconnecting while the socket comes and goes. Returns the final stats."""
-    p = Pump(out)
+    p = Pump(out, scope=scope)
     running = [True]
 
     def term(*_):
@@ -502,7 +684,8 @@ def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=Non
 
 def summary(p: Pump) -> dict:
     return {"received": p.received, "written": p.written, "bytes": p.output, "connects": p.connects,
-            "dropped": dict(p.dropped), "boots": p.boots[:20], "last_tick": p.last_tick}
+            "dropped": dict(p.dropped), "boots": p.boots[:20], "last_tick": p.last_tick,
+            "sample_found": p.scope.found, "origins": dict(p.origins)}
 
 
 # --- after the run ------------------------------------------------------------------------------
@@ -599,16 +782,39 @@ def crosscheck(live: list[dict], sysmon: list[dict], pump_stats: dict | None = N
     }
 
 
-def gap_events(sysmon: list[dict], live: list[dict], limit: int = 20000) -> list[dict]:
+def export_feed(sysmon: list[dict], scope: Scope | None = None, limit: int = 2_000_000) -> list[dict]:
+    """The end-of-run Sysmon export as feed events (source "sysmon"), each with its
+    origin. The export has no boot marker of its own: Sysmon's own "service state
+    changed: Started" (event 4), logged when the service starts at the next boot,
+    begins the next boot (the first boot's start was cleared with the log)."""
+    scope = scope or Scope()
+    boot, out = 1, []
+    for e in sysmon[:limit]:
+        eid = num(e.get("id"))
+        if eid is None:
+            continue
+        data = e.get("data") or {}
+        if eid == 4 and str(data.get("State", "")).lower() == "started":
+            boot += 1
+        ev = sysmon_to_feed(eid, data, sysmon_time(e.get("time") or data.get("UtcTime")), num(e.get("rid")), source="sysmon")
+        ev["boot"] = boot
+        scope.classify(ev, boot)
+        out.append(ev)
+    return out
+
+
+def gap_events(sysmon: list[dict], live: list[dict], limit: int = 20000, scope: Scope | None = None, feed: list[dict] | None = None) -> list[dict]:
     """End-of-run Sysmon events the live channel did not deliver, as feed
-    events (source "sysmon"), for the recorded replay."""
+    events (source "sysmon"), for the recorded replay. The whole export goes
+    through the scope (a gap's origin depends on the processes before it)."""
     seen = {e["rid"] for e in live if isinstance(e.get("rid"), int)}
     out = []
-    for e in sysmon[:limit]:
-        rid, eid = num(e.get("rid")), num(e.get("id"))
-        if eid is None or (rid is not None and rid in seen):
+    for ev in (feed if feed is not None else export_feed(sysmon, scope)):
+        if len(out) >= limit:
+            break
+        rid = ev.get("rid")
+        if isinstance(rid, int) and rid in seen:
             continue
-        ev = sysmon_to_feed(eid, e.get("data") or {}, sysmon_time(e.get("time") or (e.get("data") or {}).get("UtcTime")), rid, source="sysmon")
         if ev.get("t"):
             out.append(ev)
     return out
@@ -624,13 +830,17 @@ def main(argv=None) -> int:
     p.add_argument("--out", required=True)
     p.add_argument("--stats", required=True)
     p.add_argument("--seconds", type=int, required=True)
+    p.add_argument("--sample-name", default="")
+    p.add_argument("--launcher", action="store_true", help="the sample name is the URL run's launcher")
+    p.add_argument("--baseline", default="")
     args = parser.parse_args(argv)
     if not 1 <= args.seconds <= 6 * 3600:
         parser.error("--seconds out of range")
-    for path in (args.socket, args.out, args.stats):
+    for path in (args.socket, args.out, args.stats) + ((args.baseline,) if args.baseline else ()):
         if not path.startswith("/") or ".." in path.split("/"):
             parser.error(f"bad path {path}")
-    print(json.dumps(pump(Path(args.socket), Path(args.out), Path(args.stats), time.time() + args.seconds)), flush=True)
+    scope = Scope(args.sample_name, args.launcher, load_baseline(args.baseline) if args.baseline else None)
+    print(json.dumps(pump(Path(args.socket), Path(args.out), Path(args.stats), time.time() + args.seconds, scope=scope)), flush=True)
     return 0
 
 

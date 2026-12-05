@@ -1360,7 +1360,8 @@ def observe_with_early_stop(requested_secs: int) -> float:
 
 
 def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filename: str, extra: dict = None,
-                      tools: list = None, orchestrator: Path = None, telemetry: Path = None) -> list:
+                      tools: list = None, orchestrator: Path = None, telemetry: Path = None,
+                      sysmon_config: Path = None) -> list:
     """virt-copy-in the sample plus a job.json describing it into VM_DISK,
     while the domain is stopped and nothing else has the disk open.
 
@@ -1402,6 +1403,12 @@ def stage_job_offline(sample_path: Path, sha: str, obs_secs: int, sample_filenam
             staged_tlm = Path(tmp) / 'telemetry.cs'
             shutil.copyfile(telemetry, staged_tlm)
             subprocess.run([VIRT_COPY_IN_PATH, '-a', str(VM_DISK), str(staged_tlm), '/Analysis'],
+                           check=True, capture_output=True, text=True, timeout=120)
+        # #4370 (full capture): the run's Sysmon configuration; the orchestrator applies it before the sample.
+        if sysmon_config:
+            staged_cfg = Path(tmp) / sysmon_config.name
+            shutil.copyfile(sysmon_config, staged_cfg)
+            subprocess.run([VIRT_COPY_IN_PATH, '-a', str(VM_DISK), str(staged_cfg), '/Analysis'],
                            check=True, capture_output=True, text=True, timeout=120)
         # #4223: the run's tools collection, in C:\Analysis\Tools before boot.
         staged_tools = []
@@ -1619,6 +1626,12 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
             extra['interactivity'] = 'automated'
         if telemetry:
             extra['telemetry'] = {'enabled': True, 'exe': winsbx.TELEMETRY_EXE, 'port': winsbx.TELEMETRY_PORT}
+    # #4370 (full capture, 2026-12-05): every process, connection, file and registry
+    # write, applied per run; the image keeps its own configuration on disk.
+    sysmon = winsbx.sysmon_job() if v3 else None
+    if sysmon:
+        extra['sysmon'] = sysmon
+    baseline = winsbx.baseline_path(options['guest_image'])
     applied = {'run_name': run_name, 'detected_kind': kind, 'command_line_applied': bool(argv) and kind == 'pe-exe',
                'guest_image': options['guest_image'], 'domain': VM_DOMAIN, 'network_mode': options['network_mode']}
     mode = options['network_mode']
@@ -1630,9 +1643,12 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     staged_tools = stage_job_offline(sample_path, sha, staged_obs, 'probe.ps1' if probe else f'{sha[:16]}.bin', extra,
                                      tools=None if probe else (target.get('tools') or []),
                                      orchestrator=winsbx.GUEST_ORCHESTRATOR if v3 else None,
-                                     telemetry=winsbx.GUEST_TELEMETRY if telemetry else None)
+                                     telemetry=winsbx.GUEST_TELEMETRY if telemetry else None,
+                                     sysmon_config=winsbx.SYSMON_CONFIG if sysmon else None)
     applied['orchestrator'] = 'v3' if v3 else 'golden'
     applied['telemetry'] = bool(telemetry)
+    applied['sysmon_config'] = {'name': 'full', 'sha256': sysmon['sha256']} if sysmon else {'name': 'image'}
+    applied['baseline'] = baseline.name if baseline else ''
     applied['reboot'] = reboot
     applied['control_mode'] = options['control_mode']
     applied['automation_profile'] = (options.get('automation') or {}).get('name', '')
@@ -1655,7 +1671,8 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         shots = winsbx.Screenshots(VM_DOMAIN, out)
         virsh(['start', VM_DOMAIN])
         if telemetry:
-            pump = start_telemetry_pump(telemetry, out, staged_obs + WATCHDOG_BUFFER_SECS + 120)
+            pump = start_telemetry_pump(telemetry, out, staged_obs + WATCHDOG_BUFFER_SECS + 120,
+                                        sample_name='' if probe else run_name, launcher=url_run, baseline=baseline)
         tap = winsbx.guest_tap(VM_DOMAIN)
         capture.snapshot('running')
         shots.start()
@@ -1711,8 +1728,12 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     _write_json(out / 'egress-summary.json', egress)
     flows = winsbx.pcap_flows(capture.pcap) if capture else {}
     events = winsbx.read_sysmon(out / 'sysmon-events.jsonl')
-    behaviour = winsbx.behaviour_from_sysmon(events, run_name)
+    # #4400: every export event's origin (the sample's tree, tooling, the image's
+    # baseline, the rest), the same Scope the live pump used.
+    export_feed = scoped_export(events, '' if probe else run_name, url_run, baseline)
+    behaviour = winsbx.behaviour_from_sysmon(events, run_name, [e.get('origin', '') for e in export_feed] if export_feed is not None else None)
     telemetry_facts, live_tlm = telemetry_summary(out, events, bool(telemetry), bool(pump))
+    telemetry_facts['volume'] = sysmon_volume(events, out)
     screenshots = winsbx.export_screenshots(shots, ARTIFACT_DIR, job) if (shots and job and not probe) else {'count': 0, 'file': '', 'frames': []}
     if capture and not probe and capture.pcap.exists() and 0 < capture.pcap.stat().st_size <= 256 * 1024 * 1024:
         dest = ARTIFACT_DIR / f'{job}.host.pcap'
@@ -1740,7 +1761,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         replay = winsbx.record_replay({'version': 1, 'route': 'windows-sandbox', 'run_id': options.get('run_id', ''), 'job': job,
                                        'interactive': controlled, 'published_at': published, 'ends_by': 0, 'feeds': feeds,
                                        'control': {'control_mode': options['control_mode']}}, ARTIFACT_DIR, job,
-                                      extra=replay_extra(events, live_tlm, behaviour))
+                                      extra=replay_extra(events, live_tlm, behaviour, export_feed))
     if url_run and job and not probe:
         webpages = winsbx.web_page_analysis(out, ARTIFACT_DIR, job, target, browser, screenshots)
     netgw_summary = None
@@ -1761,6 +1782,8 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         'run_options': {'requested': {k: v for k, v in options.items() if k != 'command_line_argv'}, 'applied': {'applied': applied}},
         'process_tree': behaviour['process_tree'], 'files_written': behaviour['files_written'],
         'registry_changes': behaviour['registry_changes'], 'sample_process_found': behaviour['sample_process_found'],
+        # #4400: techniques and tags from the sample's own tree, and how the events split by origin.
+        'behaviour': behaviour['behaviour'],
         'network_summary': {
             'packets': flows.get('packets', 0), 'bytes': flows.get('bytes', 0), 'protocols': flows.get('protocols', {}),
             'connections': flows.get('connections', []), 'remote_ips': flows.get('remote_ips', []),
@@ -1845,13 +1868,19 @@ def telemetry_ready() -> str:
     return str(pump_py)
 
 
-def start_telemetry_pump(pump_py: str, out: Path, seconds: int):
-    """#4370: the host side of the guest's serial line, for the run's length."""
+def start_telemetry_pump(pump_py: str, out: Path, seconds: int, sample_name: str = '', launcher: bool = False,
+                         baseline: Path | None = None):
+    """#4370: the host side of the guest's serial line, for the run's length.
+    #4400: it knows the sample's name (a URL run: the launcher's) and the image's
+    baseline, so each live event carries its origin."""
+    argv = ['python3', '-I', pump_py, 'pump', '--socket', str(winsbx.telemetry_socket(VM_DOMAIN)),
+            '--out', str(out / 'telemetry.jsonl'), '--stats', str(out / 'telemetry-stats.json'), '--seconds', str(min(seconds, 6 * 3600))]
+    if sample_name:
+        argv += ['--sample-name', sample_name] + (['--launcher'] if launcher else [])
+    if baseline:
+        argv += ['--baseline', str(baseline)]
     try:
-        return subprocess.Popen(
-            ['python3', '-I', pump_py, 'pump', '--socket', str(winsbx.telemetry_socket(VM_DOMAIN)),
-             '--out', str(out / 'telemetry.jsonl'), '--stats', str(out / 'telemetry-stats.json'), '--seconds', str(min(seconds, 6 * 3600))],
-            stdout=subprocess.DEVNULL, stderr=open(out / 'telemetry-pump.log', 'w'))
+        return subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=open(out / 'telemetry-pump.log', 'w'))
     except Exception:
         log.error('the telemetry pump did not start; the run goes on without the live channel', exc_info=True)
         return None
@@ -1896,13 +1925,38 @@ def telemetry_summary(out: Path, sysmon: list, enabled: bool, pumped: bool):
             'orchestrator_boot_lines': resumed, 'crosscheck': check, 'collector_log': collector}, live
 
 
-def replay_extra(sysmon: list, live: list, behaviour: dict) -> list:
+def replay_extra(sysmon: list, live: list, behaviour: dict, feed: list | None = None) -> list:
     """#4370: what the replay adds from the end-of-run export: with the live
     channel, only the events it missed; without it, the Sysmon tree as before."""
     tlm = _telemetry_module()
     if tlm and live and any(isinstance(e.get('rid'), int) for e in live):
-        return tlm.gap_events(sysmon, live)
+        return tlm.gap_events(sysmon, live, feed=feed)
     return winsbx.sysmon_events(behaviour['process_tree'], behaviour['files_written'])
+
+
+def scoped_export(events: list, sample_name: str, url_run: bool, baseline: Path | None):
+    """#4400: the export as feed events with their origin (guest_telemetry.Scope),
+    aligned with `events`; None without the live modules."""
+    tlm = _telemetry_module()
+    if not tlm or not hasattr(tlm, 'Scope'):
+        return None
+    scope = tlm.Scope(sample_name, url_run, tlm.load_baseline(baseline) if baseline else None)
+    return tlm.export_feed(events, scope)
+
+
+def sysmon_volume(events: list, out: Path) -> dict:
+    """#4370 (full capture): how many Sysmon events the run logged, by kind, and the export's size."""
+    by_id: dict = {}
+    for e in events:
+        key = str(e.get('id'))
+        by_id[key] = by_id.get(key, 0) + 1
+    sizes = {}
+    for name in ('sysmon-events.jsonl', 'sysmon.evtx', 'telemetry.jsonl'):
+        try:
+            sizes[name] = (out / name).stat().st_size
+        except OSError:
+            sizes[name] = -1
+    return {'events': len(events), 'by_event_id': dict(sorted(by_id.items(), key=lambda kv: -kv[1])), 'bytes': sizes}
 
 
 def live_feeds(out: Path, options: dict, guest_capture, url_run: bool, telemetry: bool = False) -> dict:

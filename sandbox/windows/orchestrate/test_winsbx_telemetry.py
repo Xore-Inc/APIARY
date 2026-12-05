@@ -60,7 +60,7 @@ class Orchestrator(unittest.TestCase):
 
     def test_collector_starts_at_every_logon_after_the_clear(self):
         t = self.text
-        self.assertLess(t.index("Build-Telemetry\n    TryStep \"sysmon_clear\""), t.index("\nStart-Telemetry\n"))
+        self.assertLess(t.index("Build-Telemetry\n    Set-SysmonConfig\n    TryStep \"sysmon_clear\""), t.index("\nStart-Telemetry\n"))
         self.assertIn("/r:System.Xml.dll", t)
         self.assertIn('"$analysisDir\\telemetry.cs"', t)
 
@@ -102,6 +102,109 @@ class ExportsTelemetry(unittest.TestCase):
             record = {"enabled": True, "delivered": True, "crosscheck": {"matched": 3}}
             (Path(tmp) / "extra.json").write_text(json.dumps({"telemetry": record}))
             self.assertEqual(export_result.merge_extra({}, Path(tmp))["telemetry"], record)
+
+
+
+class FullCaptureSysmon(unittest.TestCase):
+    """#4370 (full capture, 2026-12-05): the run's Sysmon configuration, staged and applied per run."""
+
+    def test_the_configuration_logs_everything_but_never_blocks(self):
+        import xml.etree.ElementTree as ET
+        root = ET.parse(HERE / "sysmon-full.xml").getroot()
+        self.assertEqual(root.get("schemaversion"), "4.90")
+        self.assertEqual(root.findtext("DnsLookup"), "False")
+        rules = {el.tag: el for el in root.iter() if el.get("onmatch")}
+        for tag in ("ProcessCreate", "ProcessTerminate", "NetworkConnect", "FileCreate", "RegistryEvent", "DnsQuery",
+                    "FileCreateStreamHash", "FileDeleteDetected", "PipeEvent", "WmiEvent", "CreateRemoteThread", "ProcessTampering"):
+            self.assertEqual((rules[tag].get("onmatch"), len(list(rules[tag]))), ("exclude", 0), tag)   # nothing excluded
+        for tag in ("FileBlockExecutable", "FileBlockShredding", "FileDelete", "ImageLoad", "ClipboardChange"):
+            self.assertEqual((rules[tag].get("onmatch"), len(list(rules[tag]))), ("include", 0), tag)   # nothing logged or blocked
+        self.assertIn("lsass.exe", ET.tostring(rules["ProcessAccess"], encoding="unicode"))
+
+    def test_the_job_carries_its_hash_and_the_orchestrator_checks_it(self):
+        job = winsbx.sysmon_job()
+        import hashlib
+        self.assertEqual(job["sha256"], hashlib.sha256((HERE / "sysmon-full.xml").read_bytes()).hexdigest())
+        self.assertEqual(job["config"], "C:\\Analysis\\sysmon-full.xml")
+        self.assertEqual(job["log_max_bytes"] % 65536, 0)
+        t = (HERE / "guest-orchestrator.ps1").read_text(encoding="utf-8")
+        self.assertIn('$sha -ne [string]$sysmonJob.sha256', t)
+        self.assertIn("-accepteula -c $cfgPath", t)
+        self.assertIn("wevtutil sl Microsoft-Windows-Sysmon/Operational /ms:$max", t)
+        self.assertIn('"--export `"$logs\\sysmon-events.jsonl`" --max $exportMax"', t)
+
+    def test_the_collector_paces_and_exports(self):
+        cs = (HERE / "guest-telemetry.cs").read_text(encoding="utf-8")
+        self.assertIn("const int MaxFramesPerSecond = 1000;", cs)
+        self.assertIn("Pace();\n                    Send(json);", cs)
+        self.assertIn('if (exportPath != null) return Export(exportPath, exportMax);', cs)
+        sys.path.insert(0, str(HERE.parent.parent / "live"))
+        import guest_telemetry
+        self.assertLess(1000, guest_telemetry.LINES_PER_SEC)
+
+    def test_the_sysmon_logs_have_their_own_copy_cap(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dest = Path(tmp) / "src", Path(tmp) / "dest"
+            src.mkdir()
+            (src / "sysmon-events.jsonl").write_bytes(b"x" * (winsbx.MAX_LOG_FILE + 10))
+            (src / "other.log").write_bytes(b"x" * (winsbx.MAX_LOG_FILE + 10))
+            stats = winsbx.safe_copy_tree(src, dest)
+            self.assertEqual((stats["copied"], stats["skipped_size"]), (1, 1))
+            self.assertTrue((dest / "sysmon-events.jsonl").exists())
+
+
+class SampleScope(unittest.TestCase):
+    """#4400: the behaviour, techniques and capped lists put the sample's tree first."""
+
+    def test_sample_first_and_techniques_from_the_tree_only(self):
+        run = "83fbc9b1d450bdf9.exe"
+        exe = "C:\\Users\\s\\Downloads\\" + run
+        events = [{"id": 13, "rid": i, "time": "t", "data": {"EventType": "SetValue", "Image": "C:\\Windows\\explorer.exe",
+                                                               "TargetObject": f"HKU\\S-1\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\noise{i}"}}
+                  for i in range(winsbx.MAX_LIST + 20)]
+        events.append({"id": 1, "rid": 9000, "time": "t", "data": {"ProcessId": "9", "ProcessGuid": "{9}", "Image": exe, "CommandLine": run}})
+        events.append({"id": 13, "rid": 9001, "time": "t", "data": {"ProcessId": "9", "ProcessGuid": "{9}", "Image": exe, "EventType": "SetValue",
+                                                                   "TargetObject": "HKU\\S-1\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Proof", "Details": "x"}})
+        origins = ["system"] * (winsbx.MAX_LIST + 20) + ["sample", "sample"]
+        b = winsbx.behaviour_from_sysmon(events, run, origins)
+        self.assertEqual(len(b["registry_changes"]), winsbx.MAX_LIST)
+        self.assertIn("Run\\Proof", b["registry_changes"][0])
+        self.assertEqual([t["id"] for t in b["behaviour"]["techniques"]], ["T1547.001"])
+        self.assertEqual(b["behaviour"]["tags"], ["persistence"])
+        self.assertEqual(b["process_tree"][0]["origin"], "sample")
+        # The same noise without the sample: no technique, no tag.
+        b2 = winsbx.behaviour_from_sysmon(events[:-2], run, origins[:-2])
+        self.assertEqual((b2["behaviour"]["techniques"], b2["behaviour"]["tags"]), ([], []))
+
+    def test_the_export_takes_the_samples_techniques(self):
+        import tempfile
+        import export_result
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "extra.json").write_text(json.dumps({"behaviour": {"techniques": [{"id": "T1547.001", "name": "Run keys", "evidence": "x"}]}}))
+            got = export_result.merge_extra({"techniques": [], "risk_score": 5, "risk_level": "low"}, Path(tmp))
+        self.assertEqual([t["id"] for t in got["techniques"]], ["T1547.001"])
+        self.assertEqual((got["risk_score"], got["risk_level"]), (30, "medium"))
+
+    def test_the_sandboxs_own_script_blocks_are_not_iocs(self):
+        import extract_iocs
+        self.assertTrue(extract_iocs.own_script("C:\\Analysis\\orchestrator.ps1", False))
+        self.assertTrue(extract_iocs.own_script("C:\\Users\\s\\Downloads\\open-link.ps1", True))
+        self.assertFalse(extract_iocs.own_script("C:\\Users\\s\\Downloads\\open-link.ps1", False))
+        self.assertFalse(extract_iocs.own_script("C:\\Users\\s\\Downloads\\e3b0c44298fc1c14.ps1", True))
+        self.assertFalse(extract_iocs.own_script("", True))
+
+    def test_iocs_read_the_json_export(self):
+        import tempfile
+        import extract_iocs
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sysmon-events.jsonl"
+            path.write_text("\n".join(json.dumps(e) for e in [
+                {"id": 22, "data": {"QueryName": "c2.example", "Image": "a.exe"}},
+                {"id": 3, "data": {"DestinationIp": "198.51.100.7", "DestinationPort": "443", "Image": "a.exe"}},
+                {"id": 3, "data": {"DestinationIp": "10.10.10.1", "Image": "a.exe"}}]) + "\nnot json\n")
+            got = extract_iocs.parse_sysmon_jsonl(path)
+        self.assertEqual((got["dns_domains"], got["remote_ips"]), (["c2.example"], ["198.51.100.7"]))
 
 
 if __name__ == "__main__":

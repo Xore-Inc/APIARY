@@ -118,9 +118,22 @@ def parse_sysmon_evtx(evtx_path: Path) -> dict:
     return iocs
 
 
-def parse_ps_scriptblock(evtx_path: Path) -> dict:
+# #4400: the sandbox's own PowerShell (the orchestrator and its automation in
+# C:\\Analysis, and a URL run's launcher, which holds the target URL and talks to
+# the browser's DevTools port) is not the sample: its script blocks are skipped
+# and counted, never read as download URLs or cradles.
+OWN_SCRIPT = re.compile(r'^[a-z]:\\analysis\\', re.IGNORECASE)
+LAUNCHER_SCRIPT = re.compile(r'\\downloads\\open-link\.ps1$', re.IGNORECASE)
+
+
+def own_script(path: str, url_run: bool) -> bool:
+    path = (path or '').strip()
+    return bool(OWN_SCRIPT.search(path)) or (url_run and bool(LAUNCHER_SCRIPT.search(path)))
+
+
+def parse_ps_scriptblock(evtx_path: Path, url_run: bool = False) -> dict:
     """Extract URLs and suspicious patterns from PowerShell ScriptBlock logs."""
-    iocs = {'ps_urls': [], 'ps_scripts': [], 'download_cradles': []}
+    iocs = {'ps_urls': [], 'ps_scripts': [], 'download_cradles': [], 'own_script_blocks': 0}
     try:
         from Evtx.Evtx import Evtx
         from Evtx.Views import evtx_file_xml_view
@@ -140,13 +153,17 @@ def parse_ps_scriptblock(evtx_path: Path) -> dict:
                 eid  = root.find('.//e:EventID', ns)
                 if eid is None or int(eid.text) != 4104:
                     continue
-                script = ''
+                script, path = '', ''
                 for d in root.findall('.//e:Data', ns):
                     if d.get('Name') == 'ScriptBlockText':
                         script = d.text or ''
-                        break
+                    elif d.get('Name') == 'Path':
+                        path = d.text or ''
 
                 if not script:
+                    continue
+                if own_script(path, url_run):
+                    iocs['own_script_blocks'] += 1
                     continue
 
                 urls = RE_URL.findall(script)
@@ -163,6 +180,48 @@ def parse_ps_scriptblock(evtx_path: Path) -> dict:
         log.warning(f'PS EVTX parse error: {e}')
 
     iocs['ps_urls'] = list(set(iocs['ps_urls']))
+    return iocs
+
+
+def parse_sysmon_jsonl(path: Path, limit: int = 2_000_000) -> dict:
+    """#4370: the same as parse_sysmon_evtx, from the end-of-run JSON export
+    (sysmon-events.jsonl): no EVTX parser, and fast on a full-capture run's log."""
+    iocs = {'dns_queries': [], 'network_connections': [], 'processes': [],
+            'dns_domains': set(), 'remote_ips': set()}
+    try:
+        handle = path.open('r', encoding='utf-8-sig', errors='replace')
+    except OSError:
+        return {**iocs, 'dns_domains': [], 'remote_ips': []}
+    with handle:
+        for n, line in enumerate(handle):
+            if n >= limit:
+                break
+            if len(line) > 65536:
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict) or not isinstance(event.get('data'), dict):
+                continue
+            eid, data = event.get('id'), event['data']
+            if eid == 22 and len(iocs['dns_queries']) < 5000:
+                domain = str(data.get('QueryName', ''))
+                iocs['dns_queries'].append({'domain': domain, 'process': data.get('Image', ''), 'pid': data.get('ProcessId', '')})
+                if domain:
+                    iocs['dns_domains'].add(domain)
+            elif eid == 3:
+                dst_ip = str(data.get('DestinationIp', ''))
+                if dst_ip and not PRIVATE.match(dst_ip) and len(iocs['network_connections']) < 5000:
+                    iocs['network_connections'].append({'dst_ip': dst_ip, 'dst_port': data.get('DestinationPort', ''),
+                                                        'process': data.get('Image', ''), 'protocol': data.get('Protocol', '')})
+                    iocs['remote_ips'].add(dst_ip)
+            elif eid == 1 and len(iocs['processes']) < 5000:
+                iocs['processes'].append({'utc_time': data.get('UtcTime', ''), 'image': data.get('Image', ''),
+                                          'cmdline': data.get('CommandLine', ''), 'parent': data.get('ParentImage', ''),
+                                          'hashes': data.get('Hashes', '')})
+    iocs['dns_domains'] = list(iocs['dns_domains'])
+    iocs['remote_ips'] = list(iocs['remote_ips'])
     return iocs
 
 
@@ -232,10 +291,15 @@ def extract_all(run_dir: Path, sample_path: Path = None) -> dict:
     ps_evtx     = run_dir / 'powershell_scriptblock.evtx'
     fakenet_log = run_dir / 'fakenet_log.txt'
 
-    if sysmon_evtx.exists():
+    sysmon_jsonl = run_dir / 'sysmon-events.jsonl'
+    # A URL run (the launcher's browser logs are there) has the sandbox's launcher script.
+    url_run = (run_dir / 'browser').is_dir()
+    if sysmon_jsonl.exists():
+        iocs['sysmon'] = parse_sysmon_jsonl(sysmon_jsonl)
+    elif sysmon_evtx.exists():
         iocs['sysmon'] = parse_sysmon_evtx(sysmon_evtx)
     if ps_evtx.exists():
-        iocs['powershell'] = parse_ps_scriptblock(ps_evtx)
+        iocs['powershell'] = parse_ps_scriptblock(ps_evtx, url_run)
     if fakenet_log.exists():
         iocs['fakenet'] = parse_fakenet_log(fakenet_log)
     if sample_path and sample_path.exists():
