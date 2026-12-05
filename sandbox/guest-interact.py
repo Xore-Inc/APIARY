@@ -278,6 +278,9 @@ KEY.update({"alt": 56, "f4": 62, "pagedown": 109, "home": 102})
 # Window titles and what a person does about them. First match wins.
 DIALOGS = [
     ("macro", r"security warning|macro"),
+    # Office-style gates in front of a document's content (protected view,
+    # "enable content/editing"): the affirmative button is the default one.
+    ("enable", r"protected view|enable (content|editing)|editing (is )?(disabled|restricted)"),
     # First-start and tip windows a person closes without reading.
     ("close", r"^(welcome to libreoffice|tip of the day|what's new)"),
     ("default", r"^(question|warning|information|confirm|open with|opening |run file|untrusted application|launch application)"),
@@ -372,11 +375,19 @@ class Desktop:
         self.start_delay = min(60, int(timing.get("start_delay_seconds", 0) or 0))
         self.log = open(result_path(out, "interaction.log"), "a", buffering=1)
         self.seen_titles, self.handled, self.opened = [], [], []
+        self.steps = []  # every action on the document, in order, for the run record
+        self.edited = set()
         self.downloads_seen = set(self._downloads())
         self.screen = (1280, 800)
 
     def note(self, action, **fields):
         self.log.write(json.dumps({"t": stamp(), "action": action, **fields}) + "\n")
+
+    def step(self, what, title, **fields):
+        """One action on a document or its prompts, logged and kept for the summary."""
+        entry = {"t": stamp(), "step": what, "window": title[:200], **fields}
+        self.steps.append(entry)
+        self.note("step", **{k: v for k, v in entry.items() if k != "t"})
 
     def alive(self):
         return time.time() < self.deadline and not STOP[0]
@@ -385,6 +396,24 @@ class Desktop:
         end = min(self.deadline, time.time() + self.rng.uniform(low, high))
         while time.time() < end and not STOP[0]:
             time.sleep(0.2)
+
+    def edit_read_only(self, wid, title):
+        """A document LibreOffice opened read-only shows "This document is open in
+        read-only mode" with an Edit Document button; a person clicks it to get at
+        the content. Edit > Edit Mode (Ctrl+Shift+M) is that button. LibreOffice
+        reloads the document for editing, so its macro prompt comes again."""
+        if wid in self.edited or not (self.click_dialogs or self.enable_macros):
+            return
+        self.edited.add(wid)
+        self.pause(1.0, 2.5)  # reading the infobar first
+        self.raise_window(wid, title)
+        self.kb.key(KEY["ctrl"], True)
+        self.kb.key(KEY["shift"], True)
+        self.kb.tap(KEY["m"])
+        self.kb.key(KEY["shift"], False)
+        self.kb.key(KEY["ctrl"], False)
+        self.step("edit document", title, how="Edit Mode (Ctrl+Shift+M)")
+        self.pause(2.0, 3.5)
 
     def env(self):
         return {"HOME": self.home, "USER": self.user, "LOGNAME": self.user, "DISPLAY": ":0",
@@ -453,6 +482,8 @@ class Desktop:
             if not self.click_dialogs and not self.enable_macros:
                 continue
             if self.re.search(APP_WINDOW, title):
+                if "(read-only)" in title and " — LibreOffice " in title:
+                    self.edit_read_only(wid, title)
                 continue
             kind = next((k for k, pattern in DIALOGS if self.re.search(pattern, title, self.re.I)), None)
             if kind is None or (wid, title) in self.handled:
@@ -474,9 +505,13 @@ class Desktop:
                     self.chord("alt", key)
                     how = "keyboard" if how == "keyboard" else "click, then keyboard"
                 self.note("dialog", title=title, answer=answer, how=how, at=[x, y, w, h])
+                self.step(answer, title, how=how)
             elif kind == "close":
                 self.kb.tap(KEY["esc"])
                 self.note("dialog", title=title, answer="closed")
+            elif kind == "enable":
+                self.kb.tap(KEY["enter"])
+                self.step("enable content", title, how="default button")
             elif self.click_dialogs:
                 self.kb.tap(KEY["enter"])
                 self.note("dialog", title=title, answer="default button")
@@ -610,7 +645,7 @@ def main_desktop(args):
     try:
         desk = Desktop(kb, ptr, args.out, random.Random(args.seed), deadline, args.user, automation)
         desk.run()
-        return finish(applied=True, keys_sent=kb.count, clicks=ptr.clicks, windows_seen=desk.seen_titles[:100],
+        return finish(applied=True, keys_sent=kb.count, clicks=ptr.clicks, windows_seen=desk.seen_titles[:100], steps=desk.steps[:50],
                       dialogs_answered=[t for _, t in desk.handled][:50], downloads_opened=desk.opened[:20])
     except Exception as error:  # a module fault must never stop the run
         return finish(reason=f"interaction stopped: {type(error).__name__}: {error}", keys_sent=kb.count,
