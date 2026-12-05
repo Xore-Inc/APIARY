@@ -262,6 +262,11 @@ class FeedAndCrosscheck(unittest.TestCase):
         self.assertEqual(check["missing_by_kind"], {"process created": 2})
         self.assertEqual(check["latency_seconds"]["p50"], 1.0)
         self.assertEqual(set(check["boots"]), {"1", "2"})
+        # Boot 2's collector started at 119; an event Sysmon logged at 110 is logon backfill, not lag.
+        live2 = live + [gt.normalize({"k": "hello", "boot": 2, "pid": 5, "since": 9}, 119.0, 2), gt.normalize(ev(10, 1, PROC, t=110.0), 121.0, 2)]
+        check2 = gt.crosscheck(live2, sysmon, {})
+        self.assertEqual(check2["boots"]["2"]["backfilled_at_start"], 1)
+        self.assertEqual(check2["live_latency_seconds"]["max"], 1.0)
         gaps = gt.gap_events(sysmon[:-1], live)
         self.assertEqual(sorted(e["rid"] for e in gaps), [3, 5])
         self.assertTrue(all(e["source"] == "sysmon" for e in gaps))

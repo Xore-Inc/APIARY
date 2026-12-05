@@ -552,15 +552,32 @@ def crosscheck(live: list[dict], sysmon: list[dict], pump_stats: dict | None = N
         export[rid] = e
     missing = sorted(set(export) - set(live_rids))
     extra = sorted(set(live_rids) - set(export))
-    lat = [e["ht"] - e["t"] for e in live_ev if isinstance(e.get("ht"), (int, float)) and isinstance(e.get("t"), (int, float)) and e["t"]]
+    def latency(e):
+        if isinstance(e.get("ht"), (int, float)) and isinstance(e.get("t"), (int, float)) and e["t"]:
+            return e["ht"] - e["t"]
+        return None
+    lat = [x for x in (latency(e) for e in live_ev) if x is not None]
+    starts = {e.get("boot"): e.get("t") for e in live if e.get("k") == "boot" and isinstance(e.get("t"), (int, float))}
     by_boot: dict = {}
+    boot_lat: dict = {}
     for e in live_ev:
-        b = by_boot.setdefault(str(e.get("boot", 0)), {"events": 0, "first_at": None, "last_at": None})
+        key = str(e.get("boot", 0))
+        b = by_boot.setdefault(key, {"events": 0, "first_at": None, "last_at": None, "backfilled_at_start": 0})
         b["events"] += 1
         at = e.get("ht")
         if isinstance(at, (int, float)):
             b["first_at"] = at if b["first_at"] is None else min(b["first_at"], at)
             b["last_at"] = at if b["last_at"] is None else max(b["last_at"], at)
+        # Events Sysmon logged before this boot's collector started (between boot
+        # and logon) arrive in a burst at logon: counted apart, not as lag.
+        start = starts.get(e.get("boot"))
+        if start and isinstance(e.get("t"), (int, float)) and e["t"] and e["t"] < start:
+            b["backfilled_at_start"] += 1
+        elif latency(e) is not None:
+            boot_lat.setdefault(key, []).append(latency(e))
+    for key, values in boot_lat.items():
+        by_boot[key]["latency_seconds"] = {"p50": _pct(values, 0.5), "p95": _pct(values, 0.95), "max": round(max(values), 3)}
+    live_only = [x for values in boot_lat.values() for x in values]
     missing_kinds: dict = {}
     for rid in missing:
         eid = num(export[rid].get("id"), 0)
@@ -574,6 +591,8 @@ def crosscheck(live: list[dict], sysmon: list[dict], pump_stats: dict | None = N
         "missing_sample": [{"rid": r, "id": num(export[r].get("id"), 0), "time": clean(export[r].get("time", ""), 40)} for r in missing[:25]],
         "live_not_in_export": len(extra), "live_not_in_export_sample": extra[:25],
         "latency_seconds": {"p50": _pct(lat, 0.5), "p95": _pct(lat, 0.95), "max": round(max(lat), 3) if lat else None},
+        # The same without the logon backfill: how far behind the guest the live view ran.
+        "live_latency_seconds": {"p50": _pct(live_only, 0.5), "p95": _pct(live_only, 0.95), "max": round(max(live_only), 3) if live_only else None},
         "boots": by_boot, "pump": pump_stats or {},
     }
 
