@@ -261,7 +261,10 @@ class FeedAndCrosscheck(unittest.TestCase):
         sysmon.append({"id": 1, "rid": 6, "time": "2024-12-05T06:00:00Z", "data": {"ProcessId": "4444", "Image": "C:\\x\\devsyncsvc.exe"}})
         check = gt.crosscheck(live, sysmon, {"dropped": {"rate": 0}})
         self.assertEqual(check["collector_own_not_sent"], 1)
-        self.assertEqual((check["matched"], check["missing_live"], check["live_not_in_export"]), (3, 2, 1))
+        # rid 9 came after the export's last record (6): the export's tail, not an injected frame.
+        self.assertEqual((check["matched"], check["missing_live"], check["live_not_in_export"], check["live_after_export"]), (3, 2, 0, 1))
+        injected = gt.crosscheck(live + [gt.normalize(ev(5, 1, PROC), 103.0, 1)], [e for e in sysmon if e["rid"] != 5], {})
+        self.assertEqual(injected["live_not_in_export"], 1)
         self.assertEqual(check["missing_by_kind"], {"process created": 2})
         self.assertEqual(check["latency_seconds"]["p50"], 1.0)
         self.assertEqual(set(check["boots"]), {"1", "2"})

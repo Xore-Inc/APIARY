@@ -752,7 +752,12 @@ def crosscheck(live: list[dict], sysmon: list[dict], pump_stats: dict | None = N
             continue
         export[rid] = e
     missing = sorted(set(export) - set(live_rids))
-    extra = sorted(set(live_rids) - set(export))
+    # Events Sysmon logged after the export was taken (the collection's own tail,
+    # the shutdown) reach the host live but cannot be in the export: counted
+    # apart, so "not in the export" keeps meaning a frame the guest never logged.
+    last_export = max((num(e.get("rid")) or 0 for e in sysmon), default=0)
+    after = sorted(r for r in set(live_rids) - set(export) if r > last_export)
+    extra = sorted(r for r in set(live_rids) - set(export) if r <= last_export)
     def latency(e):
         if isinstance(e.get("ht"), (int, float)) and isinstance(e.get("t"), (int, float)) and e["t"]:
             return e["ht"] - e["t"]
@@ -791,6 +796,7 @@ def crosscheck(live: list[dict], sysmon: list[dict], pump_stats: dict | None = N
         "missing_after_last_live": sum(1 for r in missing if r > last_live),
         "missing_sample": [{"rid": r, "id": num(export[r].get("id"), 0), "time": clean(export[r].get("time", ""), 40)} for r in missing[:25]],
         "live_not_in_export": len(extra), "live_not_in_export_sample": extra[:25],
+        "live_after_export": len(after),
         "latency_seconds": {"p50": _pct(lat, 0.5), "p95": _pct(lat, 0.95), "max": round(max(lat), 3) if lat else None},
         # The same without the logon backfill: how far behind the guest the live view ran.
         "live_latency_seconds": {"p50": _pct(live_only, 0.5), "p95": _pct(live_only, 0.95), "max": round(max(live_only), 3) if live_only else None},
