@@ -449,8 +449,8 @@ def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=Non
                     conn.settimeout(0.5)
                     conn.connect(str(sock_path))
                     p.connects += 1
-                    # One-way: nothing is ever sent to the guest.
-                    conn.shutdown(socket.SHUT_WR)
+                    # One-way: nothing is ever sent to the guest. (The write side
+                    # stays open: QEMU drops a client whose side reads EOF.)
                 except OSError:
                     if conn:
                         conn.close()
@@ -462,6 +462,7 @@ def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=Non
                     if not chunk:
                         conn.close()
                         conn = None
+                        time.sleep(0.5)       # the socket went away (domain stopped): no busy reconnect
                     else:
                         p.data(chunk)
                 except socket.timeout:
@@ -469,6 +470,7 @@ def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=Non
                 except OSError:
                     conn.close()
                     conn = None
+                    time.sleep(0.5)
             now = time.time()
             if now - last_stats >= STATS_EVERY:
                 last_stats = now

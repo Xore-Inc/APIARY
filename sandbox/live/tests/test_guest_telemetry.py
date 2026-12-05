@@ -199,9 +199,9 @@ class PumpSocket(unittest.TestCase):
                     conn.sendall(frame({"k": "hello", "boot": boot, "pid": 5, "since": 0}) + frame(ev(boot, 1, PROC)))
                     conn.settimeout(1.0)
                     try:
-                        heard.append(conn.recv(10))           # b"" once the pump shuts its write side
+                        heard.append(conn.recv(10))
                     except socket.timeout:
-                        heard.append(None)
+                        heard.append(None)                    # the pump never writes
                     conn.close()
                 time.sleep(0.5)
                 stop.set()
@@ -212,7 +212,7 @@ class PumpSocket(unittest.TestCase):
             srv.close()
             kinds = [json.loads(x)["k"] for x in out.read_text().splitlines()]
             self.assertEqual([k for k in kinds if k != "telemetry_host"], ["boot", "proc", "boot", "proc"])
-            self.assertEqual(heard, [b"", b""])
+            self.assertEqual(heard, [None, None])
             self.assertGreaterEqual(final["connects"], 2)
             self.assertEqual(json.loads(stats.read_text())["received"], 4)
 
