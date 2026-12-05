@@ -109,6 +109,9 @@ class Mapping(unittest.TestCase):
         r = gt.sysmon_to_feed(13, {"Image": "C:\\Windows\\System32\\svchost.exe", "EventType": "SetValue", "TargetObject": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree\\OneDrive Standalone Update Task-S-1-5-21\\Id"}, 1.0)
         other = gt.sysmon_to_feed(11, {"Image": "C:\\Windows\\System32\\svchost.exe", "TargetFilename": "C:\\Windows\\System32\\Tasks\\Updater"}, 1.0)
         self.assertEqual((f["tooling"], r["tooling"], other["tooling"]), (True, True, False))
+        compiled = gt.sysmon_to_feed(11, {"Image": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe", "TargetFilename": "C:\\ProgramData\\Microsoft\\DeviceSync\\devsyncsvc.exe"}, 1.0)
+        logs = gt.sysmon_to_feed(11, {"Image": "C:\\Windows\\System32\\svchost.exe", "TargetFilename": "C:\\Analysis\\Logs\\orchestrator.log"}, 1.0)
+        self.assertEqual((compiled["tooling"], logs["tooling"]), (True, True))
 
     def test_untrusted_shapes(self):
         data = {f"K{i}": "v" for i in range(200)}
@@ -262,6 +265,11 @@ class FeedAndCrosscheck(unittest.TestCase):
         self.assertEqual(check["missing_by_kind"], {"process created": 2})
         self.assertEqual(check["latency_seconds"]["p50"], 1.0)
         self.assertEqual(set(check["boots"]), {"1", "2"})
+        # Boot 2's collector started at 119; an event Sysmon logged at 110 is logon backfill, not lag.
+        live2 = live + [gt.normalize({"k": "hello", "boot": 2, "pid": 5, "since": 9}, 119.0, 2), gt.normalize(ev(10, 1, PROC, t=110.0), 121.0, 2)]
+        check2 = gt.crosscheck(live2, sysmon, {})
+        self.assertEqual(check2["boots"]["2"]["backfilled_at_start"], 1)
+        self.assertEqual(check2["live_latency_seconds"]["max"], 1.0)
         gaps = gt.gap_events(sysmon[:-1], live)
         self.assertEqual(sorted(e["rid"] for e in gaps), [3, 5])
         self.assertTrue(all(e["source"] == "sysmon" for e in gaps))
