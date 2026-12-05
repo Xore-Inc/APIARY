@@ -29,10 +29,11 @@ import json
 import re
 import sys
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "live"))
+if len(Path(__file__).resolve().parents) > 2:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "live"))
 
 MAX_PAGES = 12
 MAX_SNAPSHOT = 4 * 1024 * 1024
@@ -221,6 +222,11 @@ def verdict_of(dets: list[dict]) -> str:
     return "no-threats"
 
 
+# The browsers' own start and new-tab pages, which a URL run's fresh profile
+# fetches as top-level documents beside the target.
+START_PAGES = re.compile(r"^https://(www\.bing\.com/WS/Init|ntp\.msn\.com/|www\.msn\.com/[a-z-]+/feed|www\.google\.com/_/chrome/newtab)", re.I)
+
+
 def is_navigation(flow: dict) -> bool:
     h = flow.get("request_headers") or []
     dest = header(h, "sec-fetch-dest").lower()
@@ -280,12 +286,31 @@ def build(args) -> dict:
     # Pages: the top-level navigations the gateway saw, else what the browser's
     # log and DOM snapshots name; the first is always the target.
     navs = sorted((f for f in flows if is_navigation(f)), key=lambda f: f.get("ts_start") or 0)
+    all_navs = list(navs)
     # The browser's own start pages (a new-tab page fetch looks like any other
     # navigation) come before the target: pages start at the target's first one.
     target_host = (urlsplit(target).hostname or "").lower()
     anchor = next((f for f in navs if f["url"] == target or (urlsplit(f["url"]).hostname or "").lower() == target_host), None)
     if anchor:
-        navs = [f for f in navs if (f.get("ts_start") or 0) >= (anchor.get("ts_start") or 0)]
+        # The target's redirect chain (each 3xx's Location is the next hop), then
+        # only navigations the page itself started (Sec-Fetch-Site other than
+        # "none"): the browser's own new-tab fetches start from nothing.
+        later = [f for f in navs if (f.get("ts_start") or 0) >= (anchor.get("ts_start") or 0)]
+        chain, url = [], anchor["url"]
+        for _ in range(12):
+            hop = next((f for f in later if f["url"] == url and f not in chain), None)
+            if hop is None:
+                break
+            chain.append(hop)
+            location = header(hop.get("response_headers"), "location")
+            if not (300 <= int(hop.get("status") or 0) < 400) or not location:
+                break
+            url = urljoin(hop["url"], location)
+        navs = chain + [f for f in later if f not in chain and header(f.get("request_headers"), "sec-fetch-site").lower() not in ("", "none")]
+    else:
+        # The target's own hops were not seen (e.g. it was reached over HTTP/3, which
+        # the gateway does not intercept): every navigation but the browser's start pages.
+        navs = [f for f in navs if not START_PAGES.match(f["url"])]
     page_urls: list[tuple[str, float, dict | None]] = []
     seen = set()
     for f in navs:
@@ -302,6 +327,9 @@ def build(args) -> dict:
     if not page_urls:
         page_urls.append((browser.get("final_url") or target, 0.0, None))
     page_urls.sort(key=lambda p: p[1] or 0)
+
+    # Top-level documents that are not one of the pages (a new-tab page) belong to none of them.
+    foreign = {f["i"] for f in all_navs if f not in navs}
 
     redirects = []
     for f in sorted((f for f in navs if 300 <= int(f.get("status") or 0) < 400), key=lambda f: f.get("ts_start") or 0):
@@ -324,7 +352,7 @@ def build(args) -> dict:
         end = page_urls[index + 1][1] if index + 1 < len(page_urls) and page_urls[index + 1][1] else float("inf")
         parts = urlsplit(url)
         host = (parts.hostname or "").lower()
-        rows = [f for f in flows if start - 0.25 <= float(f.get("ts_start") or 0) < end] if start else list(flows)
+        rows = [f for f in flows if (start - 0.25 <= float(f.get("ts_start") or 0) < end if start else True) and f.get("i") not in foreign]
         content_rows = [f for f in rows if not system_request(f)] or rows
         page_snaps = [s for s in snaps if s["url"] == url or (s["url"] and urlsplit(s["url"]).hostname == host)]
         served = text_of(bodies.read(nav.get("response_body")), nav.get("content_type", "")) if nav else ""
@@ -348,9 +376,12 @@ def build(args) -> dict:
         a_records = list(dict.fromkeys((d["type"], d["value"]) for d in dns_rows))
         if nav and nav.get("server_ip") and ("A", nav["server_ip"]) not in a_records and ("AAAA", nav["server_ip"]) not in a_records:
             a_records.append(("A" if ":" not in nav["server_ip"] else "AAAA", nav["server_ip"]))
+        # A download is what the page handed the user as a file: an attachment, or
+        # a navigation (not a script's fetch) that answered with an executable or archive.
         downloads = [{"url": f["url"], "content_type": f.get("content_type", ""), "size": (f.get("response_body") or {}).get("size", 0)}
                      for f in content_rows if "attachment" in header(f.get("response_headers"), "content-disposition").lower()
-                     or re.search(r"application/(x-msdownload|x-dosexec|octet-stream|zip|x-7z|vnd\.ms-cab|x-msi)", str(f.get("content_type", "")), re.I)][:20]
+                     or (header(f.get("request_headers"), "sec-fetch-dest").lower() in ("document", "iframe")
+                         and re.search(r"application/(x-msdownload|x-dosexec|octet-stream|zip|x-7z|vnd\.ms-cab|x-msi)", str(f.get("content_type", "")), re.I))][:20]
         hosts = {(urlsplit(f["url"]).hostname or "").lower() for f in content_rows}
         hosts.discard("")
         ips = {f.get("server_ip", "") for f in content_rows if f.get("server_ip")}
