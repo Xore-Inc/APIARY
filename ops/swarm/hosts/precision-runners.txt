@@ -1,18 +1,15 @@
-# Self-hosted runner units on precision (2026-10-10), all enabled and running.
+# Self-hosted runner units on precision (re-read 2026-12-05, #4372), all enabled and running.
+# The six precision-dashboard-N runners (repo Xore-Inc/apiary-dashboard) were retired on 2026-12-05:
+# the dashboard's workflows are GitHub-hosted only (docs/CI-CD.md, "Runner fleet").
 # Re-create with scripts/github-ci-runner/install-ci-runner.sh; reuse the existing
 # registrations. Working directories live on the bind mount /var/lib/github-runners
 # (precision-fstab.fragment), so they must be mounted before these start.
 # unit                                                        user                       working directory
-actions.runner.Xore-APIARY.precision-ci.service               github-ci-runner           /var/lib/github-runners/github-ci-runner
-actions.runner.Xore-APIARY.precision-ci-2.service             github-ci-runner-2         /var/lib/github-runners/github-ci-runner-2
-actions.runner.Xore-APIARY.precision-ci-3.service             github-ci-runner-3         /var/lib/github-runners/github-ci-runner-3
+actions.runner.Xore-Inc-APIARY.precision-ci.service               github-ci-runner           /var/lib/github-runners/github-ci-runner
+actions.runner.Xore-Inc-APIARY.precision-ci-2.service             github-ci-runner-2         /var/lib/github-runners/github-ci-runner-2
+actions.runner.Xore-Inc-APIARY.precision-ci-3.service             github-ci-runner-3         /var/lib/github-runners/github-ci-runner-3
 actions.runner.Xore-Inc-APIARY.precision-ci-4.service         github-ci-runner-4         /var/lib/github-runners/github-ci-runner-4
-actions.runner.Xore-apiary-dashboard.precision-dashboard-1.service  github-dashboard-runner-1  /var/lib/github-runners/github-dashboard-runner-1
-actions.runner.Xore-apiary-dashboard.precision-dashboard-2.service  github-dashboard-runner-2  /var/lib/github-runners/github-dashboard-runner-2
-actions.runner.Xore-apiary-dashboard.precision-dashboard-3.service  github-dashboard-runner-3  /var/lib/github-runners/github-dashboard-runner-3
-actions.runner.Xore-apiary-dashboard.precision-dashboard-4.service  github-dashboard-runner-4  /var/lib/github-runners/github-dashboard-runner-4
-actions.runner.Xore-apiary-dashboard.precision-dashboard-5.service  github-dashboard-runner-5  /var/lib/github-runners/github-dashboard-runner-5
-actions.runner.Xore-apiary-dashboard.precision-dashboard-6.service  github-dashboard-runner-6  /var/lib/github-runners/github-dashboard-runner-6
+# Weekly hygiene: ci-runner-maintenance.timer (scripts/github-ci-runner/runner-maintenance.sh, installed by install-ci-runner.sh).
 # Registry mirror: ci-registry-mirror.service (scripts/github-ci-runner/install-registry-mirror.sh),
 # published on 172.16.0.1:5555 only, never on the LAN. precision's docker0 is
 # 172.17.0.1/16, so that address lives on the NetworkManager dummy interface

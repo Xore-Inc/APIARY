@@ -606,6 +606,38 @@ cat > "$unit_dropin_dir/job-started-hook.conf" <<EOF
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/github-ci-runner-helpers/job-started-hook.sh
 EOF
 
+# #4372: weekly hygiene (runner logs, update staging, docker builder cache) as a
+# root-owned helper plus a timer, one per host (the same files on every runner
+# instance). The helper never touches the checkouts, the per-user toolchains or
+# anything but dangling images, so it is safe on the homeserver's shared daemon.
+install -m 0755 -o root -g root \
+  "$here/github-ci-runner/runner-maintenance.sh" \
+  /opt/github-ci-runner-helpers/runner-maintenance.sh
+cat > /etc/systemd/system/ci-runner-maintenance.service <<'UNIT'
+[Unit]
+Description=Self-hosted runner hygiene (logs, update staging, docker builder cache)
+
+[Service]
+Type=oneshot
+ExecStart=/opt/github-ci-runner-helpers/runner-maintenance.sh
+Nice=10
+IOSchedulingClass=idle
+UNIT
+cat > /etc/systemd/system/ci-runner-maintenance.timer <<'UNIT'
+[Unit]
+Description=Weekly self-hosted runner hygiene
+
+[Timer]
+OnCalendar=Sun *-*-* 04:30:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now ci-runner-maintenance.timer
+
 # #3105: /var/buildx-cache is shared across every runner instance's user so
 # a docker/build-push-action cache-to/cache-from can be reused between them,
 # but the default UMask=0022 this unit ships with writes new cache files
