@@ -62,6 +62,7 @@ import datetime as dt
 import gzip
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import re
@@ -997,10 +998,48 @@ def cve_docs(index_path: str, version: str, kev: dict[str, dict], kev_version: s
             yield row["id"], doc
 
 
+def ioc_index_fields(row: dict) -> dict:
+    """The typed lookup keys of one indicator row (#4339 feeds-2): `network` (an
+    ip_range, the match field of the range enrich policy that tags events by
+    source address), `sha256`, `domain`, `ja3` and `cert_sha1`. A row without a
+    matchable value (md5, a URL with an IP host) simply carries none."""
+    t, v = row.get("type", ""), str(row.get("value", ""))
+    out: dict = {}
+    try:
+        if t in ("ip", "ip:port"):
+            ip = ipaddress.ip_address(v.rsplit(":", 1)[0] if t == "ip:port" and v.count(":") == 1 else v)
+            out["network"] = f"{ip}/{32 if ip.version == 4 else 128}"
+        elif t == "cidr":
+            out["network"] = str(ipaddress.ip_network(v, strict=False))
+    except ValueError:
+        pass
+    if t == "sha256" and SHA256_HEX.match(v.lower()):
+        out["sha256"] = v.lower()
+    elif t == "domain":
+        out["domain"] = v.lower().strip(".")
+    elif t == "url":
+        host = (urllib.parse.urlsplit(v).hostname or "").lower()
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            if host:
+                out["domain"] = host
+    elif t == "ja3" and re.fullmatch(r"[0-9a-f]{32}", v.lower()):
+        out["ja3"] = v.lower()
+    elif t == "cert_sha1" and re.fullmatch(r"[0-9a-f]{40}", v.lower()):
+        out["cert_sha1"] = v.lower()
+    return out
+
+
+# What a match on an abuse.ch export means for an event (the feeds-2 sources
+# carry their own `verdict` per row).
+ABUSECH_VERDICT = "malicious"
+
+
 def ioc_docs(rows: list[dict], source: str, version: str):
     for r in rows:
-        key = hashlib.sha256(f'{r["type"]}|{r["value"]}'.encode()).hexdigest()[:32]
-        yield f"{source}:{key}", {**r, "source": source, "ioc_version": version}
+        key = hashlib.sha256(f'{r["type"]}|{r["value"]}|{r.get("pulse_id", "")}'.encode()).hexdigest()[:32]
+        yield f"{source}:{key}", {"verdict": ABUSECH_VERDICT, **r, **ioc_index_fields(r), "source": source, "ioc_version": version}
 
 
 def require_indices(es: Es, indices=(ATTACK_INDEX, CVE_INDEX, META_INDEX)) -> None:
@@ -1123,7 +1162,7 @@ def load(root: str, es: Es, extra_status: list[str] | None = None, status_only: 
 
 
 STATUS_FIELDS = ("source", "status", "last_attempt_at", "synced_at", "last_error", "schedule", "stale_after_hours",
-                 "version", "upstream", "upstream_release", "upstream_published_at", "retrieved_at", "licence", "counts", "kind")
+                 "version", "upstream", "upstream_release", "upstream_published_at", "retrieved_at", "licence", "counts", "kind", "quota")
 
 
 def push_statuses(es: Es, statuses: dict[str, dict], report: dict) -> None:
@@ -1132,8 +1171,8 @@ def push_statuses(es: Es, statuses: dict[str, dict], report: dict) -> None:
     Sigma run, the VPS Suricata rules): merged into its meta row, so a failure
     shows next to the version still loaded."""
     for source, st in statuses.items():
-        if source in report:
-            continue
+        if source in report or st.get("owner") == "reputation":
+            continue  # the reputation feeds and lookup services load their own rows (upstream-reputation-feeds.py load)
         fields = {k: v for k, v in st.items() if k in STATUS_FIELDS}
         if source in STALE_AFTER_HOURS and "version" in fields:
             fields.pop("version")  # the loaded version is the manifest's, written by the data load
