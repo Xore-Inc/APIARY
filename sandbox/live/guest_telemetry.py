@@ -19,7 +19,8 @@ Everything that arrives is untrusted guest data (a sample with SYSTEM can open
 the port too, if it kills the collector first, and write anything):
 
   frame   "APIARYZ <crc32 hex> <base64 of raw-deflated JSON>", one per line; the
-          checksum is over the inflated JSON;
+          checksum is over the inflated JSON; one message, or (#4370 full
+          capture) an "evs" batch of up to MAX_BATCH events, each checked alone;
   bounds  line length (MAX_FRAME), inflated size (MAX_JSON), lines and bytes per
           second (token buckets), total output per run (MAX_OUTPUT); whatever is
           over a bound is dropped and counted by reason, never queued;
@@ -67,7 +68,7 @@ from pathlib import Path
 
 MAX_FRAME = 160 * 1024            # one encoded line, bytes
 MAX_JSON = 96 * 1024              # one inflated message, bytes
-MAX_OUTPUT = 96 * 1024 * 1024     # telemetry.jsonl per run
+MAX_OUTPUT = 512 * 1024 * 1024    # telemetry.jsonl per run (#4370 full capture: ~0.7 KiB an event)
 LINES_PER_SEC, LINES_BURST = 1500, 4000
 BYTES_PER_SEC, BYTES_BURST = 4 * 1024 * 1024, 8 * 1024 * 1024
 STATS_EVERY = 2.0
@@ -75,7 +76,8 @@ MAX_DATA_KEYS = 48
 MAX_VALUE = 8192
 FRAME = re.compile(rb"APIARYZ ([0-9a-f]{8}) ([A-Za-z0-9+/=]{4,%d})" % MAX_FRAME)
 KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
-MESSAGE_KINDS = ("hello", "ev", "tick", "note")
+MESSAGE_KINDS = ("hello", "ev", "evs", "tick", "note")
+MAX_BATCH = 500                   # events in one "evs" frame
 DROP_REASONS = ("noise", "too_long", "bad_frame", "bad_crc", "bad_json", "unknown", "rate", "cap")
 
 # The guest's own instrumentation: the orchestrator and everything it starts in
@@ -565,6 +567,20 @@ class Pump:
             return
         self.received += 1
         now = self.clock()
+        if msg["k"] == "evs":
+            batch = msg.get("e") if isinstance(msg.get("e"), list) else []
+            if len(batch) > MAX_BATCH:
+                self.dropped["too_long"] += 1
+                return
+            for one in batch:
+                if isinstance(one, dict) and one.get("k") == "ev":
+                    self.message(one, now)
+                else:
+                    self.dropped["unknown"] += 1
+            return
+        self.message(msg, now)
+
+    def message(self, msg: dict, now: float) -> None:
         if msg["k"] == "hello":
             self.boot = max(0, min(num(msg.get("boot"), 0) or 0, 99))
             pids = msg.get("tooling") if isinstance(msg.get("tooling"), list) else []

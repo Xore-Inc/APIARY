@@ -360,6 +360,18 @@ class Origin(unittest.TestCase):
             self.assertEqual(p.origins["sample"], 2)
             self.assertIsNone(gt.from_feed_line(b'{"k":"proc","pid":1,"origin":"evil"}').get("origin"))
 
+    def test_a_batch_frame_carries_many_events_each_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "telemetry.jsonl"
+            p = gt.Pump(out)
+            p.data(frame({"k": "evs", "e": [ev(1, 1, PROC), {"k": "hello", "boot": 5}, ev(2, 5, PROC), "junk"]})
+                   + frame({"k": "evs", "e": [ev(i, 13, {"Image": "x"}) for i in range(gt.MAX_BATCH + 1)]}))
+            p.flush()
+            p.close()
+            got = [gt.from_feed_line(line) for line in out.read_bytes().splitlines()]
+            self.assertEqual([e["k"] for e in got], ["proc", "proc_exit"])
+            self.assertEqual((p.dropped["unknown"], p.dropped["too_long"], p.boot), (2, 1, 0))
+
     def test_baseline_normalizes_what_changes_between_runs(self):
         b = gt.Baseline({"processes": [{"image": "C:\\Windows\\System32\\dllhost.exe", "cmd": "C:\\WINDOWS\\system32\\DllHost.exe /Processid:{3EB3C877-1F16-487C-9050-104DBCD66683}"},
                                       {"image": "C:\\Windows\\System32\\svchost.exe", "cmd": "*"}]})

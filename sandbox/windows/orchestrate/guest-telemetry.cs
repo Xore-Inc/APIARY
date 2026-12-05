@@ -16,6 +16,9 @@
 //   hello:   {"k":"hello","v":"1","boot":N,"pid":P,"since":RID,"port":"COM1","tooling":[PID]}  at every start
 //            ("tooling": the orchestrator's process, whose own start the cleared log no longer holds)
 //   event:   {"k":"ev","rid":RID,"id":EVENTID,"t":EPOCH,"d":{EventData}}
+//   events:  {"k":"evs","e":[event, event, ...]}  up to MaxBatch events or MaxBatchBytes
+//            of JSON in one frame (#4370 full capture: deflate over similar events
+//            carries several times more of them through the serial line)
 //   tick:    {"k":"tick","rid":LAST_SENT,"head":NEWEST_IN_LOG,"own":N,"err":N}  every 2 s
 //
 // Its own events (Sysmon records of its own process) are not sent: counted in
@@ -52,6 +55,8 @@ static class Collector {
     const int MaxValue = 8192;
     const int MaxJson = 90000;
     const int MaxFramesPerSecond = 1000;
+    const int MaxBatch = 200;
+    const int MaxBatchBytes = 60000;
     static int ownPid;
     static int boot = 1;
     static int toolingPid;
@@ -110,28 +115,53 @@ static class Collector {
         }
     }
 
-    // Every event after lastRid, oldest first; returns how many were handled.
+    // Every event after lastRid, oldest first, in batches; returns how many were handled.
     static int Drain() {
         int n = 0;
+        var batch = new StringBuilder(MaxBatchBytes + 4096);
+        int inBatch = 0, batchBytes = 0;
+        long batchRid = lastRid;
         var query = new EventLogQuery(LogName, PathType.LogName, "*[System[EventRecordID>" + lastRid + "]]");
         using (var reader = new EventLogReader(query)) {
             EventRecord r;
-            while (n < 2000 && (r = reader.ReadEvent()) != null) {
+            while (n < 4000 && (r = reader.ReadEvent()) != null) {
                 using (r) {
-                    long rid = r.RecordId.HasValue ? r.RecordId.Value : lastRid + 1;
+                    long rid = r.RecordId.HasValue ? r.RecordId.Value : batchRid + 1;
                     n++;
                     Dictionary<string, string> data = EventData(r);
-                    if (IsOwn(data)) { ownSkipped++; lastRid = rid; continue; }
+                    if (IsOwn(data)) { ownSkipped++; batchRid = rid; if (inBatch == 0) lastRid = rid; continue; }
                     double t = r.TimeCreated.HasValue ? (r.TimeCreated.Value.ToUniversalTime() - Epoch).TotalSeconds : 0;
                     string json = EventJson(rid, r.Id, t, data, MaxValue);
-                    if (Encoding.UTF8.GetByteCount(json) > MaxJson) json = EventJson(rid, r.Id, t, data, 1024);
-                    Pace();
-                    Send(json);
-                    lastRid = rid;
+                    int bytes = Encoding.UTF8.GetByteCount(json);
+                    if (bytes > MaxBatchBytes) { json = EventJson(rid, r.Id, t, data, 1024); bytes = Encoding.UTF8.GetByteCount(json); }
+                    if (bytes > MaxBatchBytes) { json = EventJson(rid, r.Id, t, data, 200); bytes = Encoding.UTF8.GetByteCount(json); }
+                    if (inBatch > 0 && batchBytes + bytes + 1 > MaxBatchBytes) {
+                        SendBatch(batch, inBatch);
+                        lastRid = batchRid;
+                        batch.Length = 0;
+                        inBatch = batchBytes = 0;
+                    }
+                    batch.Append(inBatch == 0 ? "" : ",").Append(json);
+                    batchBytes += bytes + 1;
+                    inBatch++;
+                    batchRid = rid;
+                    if (inBatch >= MaxBatch) {
+                        SendBatch(batch, inBatch);
+                        lastRid = batchRid;
+                        batch.Length = 0;
+                        inBatch = batchBytes = 0;
+                    }
                 }
             }
         }
+        if (inBatch > 0) SendBatch(batch, inBatch);
+        lastRid = batchRid;
         return n;
+    }
+
+    static void SendBatch(StringBuilder events, int count) {
+        Pace();
+        Send("{\"k\":\"evs\",\"e\":[" + events.ToString() + "]}");
     }
 
     // Waits until one more frame fits the rate (a token bucket, one second deep).

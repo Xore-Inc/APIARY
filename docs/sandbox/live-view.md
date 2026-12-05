@@ -221,7 +221,7 @@ keep up makes it lag (a tick every 2 s says how far), never drop.
 Host side: `live/guest_telemetry.py pump`, started by `run_sample.py` for the
 run's length when the domain has the port. Every byte is untrusted: frame,
 checksum and inflated size checked, 160 KiB per line, 96 KiB inflated,
-1500 lines and 4 MiB per second, 96 MiB per run; whatever is over a bound is
+1500 lines (frames) and 4 MiB per second, 512 MiB per run; whatever is over a bound is
 dropped and counted by reason (`noise`, `too_long`, `bad_frame`, `bad_crc`,
 `bad_json`, `unknown`, `rate`, `cap`), and only known fields are kept, each
 capped. It writes `telemetry.jsonl` (feed key `telemetry`): `proc`,

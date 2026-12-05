@@ -135,8 +135,12 @@ class FullCaptureSysmon(unittest.TestCase):
 
     def test_the_collector_paces_and_exports(self):
         cs = (HERE / "guest-telemetry.cs").read_text(encoding="utf-8")
+        sys.path.insert(0, str(HERE.parent.parent / "live"))
+        import guest_telemetry
         self.assertIn("const int MaxFramesPerSecond = 1000;", cs)
-        self.assertIn("Pace();\n                    Send(json);", cs)
+        self.assertIn("Pace();\n        Send(\"{\\\"k\\\":\\\"evs\\\",\\\"e\\\":[\" + events.ToString() + \"]}\");", cs)
+        self.assertIn("const int MaxBatchBytes = 60000;", cs)
+        self.assertLess(60000 + 4096, guest_telemetry.MAX_JSON)
         self.assertIn('if (exportPath != null) return Export(exportPath, exportMax);', cs)
         sys.path.insert(0, str(HERE.parent.parent / "live"))
         import guest_telemetry
