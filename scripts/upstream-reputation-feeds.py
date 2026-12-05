@@ -332,11 +332,10 @@ def lookupable(itype: str, value: str, own: set[str], domains: set[str]) -> bool
 def read_key(name: str, key_dir: str = KEY_DIR) -> str | None:
     """The key in /etc/apiary/<name>, or None. Refuses anything that is not one
     printable token (a newline or space would be header injection)."""
-    path = os.path.join(key_dir, name)
     try:
-        with open(path, encoding="utf-8") as f:  # operator-owned 0600 secret
+        with K.confined_open(key_dir, os.path.join(key_dir, os.path.basename(name))) as f:  # operator-owned 0600 secret, confined to the key directory
             key = f.read().strip()
-    except OSError:
+    except (OSError, ValueError):
         return None
     if not key or not re.fullmatch(r"[\x21-\x7e]{8,512}", key):
         return None
@@ -1028,7 +1027,8 @@ def cmd_validate(a) -> int:
         rate = f" rate={json.dumps(row['rate'], sort_keys=True)}" if row.get("rate") else ""
         print(f"{row['provider']:16s} {row['result']:13s} http={row.get('http', '-')}{rate}{quota} {row.get('detail', '')}".rstrip())
     if a.json:
-        with open(a.json, "w", encoding="utf-8") as f:  # operator-chosen output path
+        out = os.path.abspath(a.json)
+        with K.confined_open(os.path.dirname(out), out, "w") as f:  # operator-chosen evidence file
             json.dump({"checked_at": now_s(), "keys": rows}, f, indent=1, sort_keys=True)
     return 0
 
@@ -1058,18 +1058,25 @@ def day_of(ts: float) -> str:
 
 
 def used(db, source: str, window: str, ts: float) -> int:
-    days = [day_of(ts - i * 86400) for i in range(7 if window == "week" else 1)]
-    q = f"SELECT COALESCE(SUM(n), 0) FROM usage WHERE source=? AND day IN ({','.join('?' * len(days))})"
-    return int(db.execute(q, (source, *days)).fetchone()[0])
+    total = 0
+    for i in range(7 if window == "week" else 1):
+        row = db.execute("SELECT n FROM usage WHERE source=? AND day=?", (source, day_of(ts - i * 86400))).fetchone()
+        total += int(row[0]) if row else 0
+    return total
 
 
 def bump(db, source: str, ts: float) -> None:
     db.execute("INSERT INTO usage(source, day, n) VALUES(?,?,1) ON CONFLICT(source, day) DO UPDATE SET n=n+1", (source, day_of(ts)))
 
 
+STATE_COLUMNS = ("backoff_until", "fails", "key_fp", "key_status", "last_error", "last_ok", "last_pass", "exhausted_day", "rate", "lookups_total")
+
+
 def set_state(db, source: str, **kw) -> None:
     db.execute("INSERT OR IGNORE INTO state(source) VALUES(?)", (source,))
     for k, v in kw.items():
+        if k not in STATE_COLUMNS:
+            raise ValueError(f"no state column {k}")
         db.execute(f"UPDATE state SET {k}=? WHERE source=?", (v, source))
 
 
@@ -1080,7 +1087,7 @@ def get_state(db, source: str) -> dict:
 
 
 def read_candidates(path: str) -> list[dict]:
-    with open(path, encoding="utf-8") as f:  # the candidates step's own output
+    with K.confined_open(os.path.dirname(os.path.abspath(path)), os.path.abspath(path)) as f:  # the candidates step's own output
         data = json.load(f)
     return [c for c in data.get("candidates", []) if c.get("type") in ("ip", "sha256", "domain") and c.get("value")]
 
