@@ -289,9 +289,13 @@ def nft_set(values) -> str:
 
 
 def wg_endpoints() -> list[str]:
-    """Public endpoints of every WireGuard peer: our own infrastructure."""
+    """Public endpoints of every WireGuard peer: our own infrastructure.
+    Fails closed: when `wg` itself fails, the endpoints are unknown, and an
+    error is raised rather than an empty list taken for "no tunnels" (#4394)."""
     out = []
     proc = run(["wg", "show", "all", "endpoints"], check=False)
+    if proc.returncode != 0:
+        raise NetgwError(f"wg show all endpoints failed: {(proc.stderr or proc.stdout).strip()[:200]}")
     for line in proc.stdout.splitlines():
         parts = line.split()
         if len(parts) == 3 and re.match(r"^\d+\.\d+\.\d+\.\d+:\d+$", parts[2]):
@@ -891,8 +895,7 @@ def check_egress_layer(c: Checks, cfg: dict[str, str]) -> None:
     fwd = Path("/proc/sys/net/ipv4/ip_forward").read_text().strip()
     c.check(fwd == "1", "ip_forward is on (the guard, not forwarding, is the control)")
     ours = ours_addresses(cfg)
-    loaded = guard_loaded_text()
-    c.check(all(item.split("/")[0] in loaded for item in ours), f"own-infrastructure deny set holds the {len(ours)} WireGuard/extra addresses")
+    c.check(ours_covered(ours, loaded_ours()), f"own-infrastructure deny set holds the {len(ours)} WireGuard/extra addresses")
     c.check(not killed(), "kill switch is not engaged")
 
 
@@ -1040,7 +1043,15 @@ def make_plan(profile: Profile, mode: str, cfg: dict[str, str], *, tls_intercept
 
 
 def guard_apply(cfg: dict[str, str]) -> None:
-    ours = ours_addresses(cfg)
+    try:
+        ours = ours_addresses(cfg)
+    except NetgwError as error:
+        # The guard itself must load whatever happens (it is what keeps the egress
+        # bridge shut). With the WireGuard endpoints unknown the own-address check
+        # cannot pass, so the real-network modes stay refused until `guard refresh`
+        # (or a run start, or the readiness probe) computes the full set.
+        log(f"warning: {error}; own-address deny set loaded from SBX_DENY_EXTRA only, real-network modes stay refused until it can be refreshed")
+        ours = sorted(set(parse_cidrs(cfg.get("SBX_DENY_EXTRA", ""))))
     rules = render_host_guard(cfg, ours)
     run(["nft", "-c", "-f", "-"], input_text=rules)
     run(["nft", "delete", "table", "inet", GUARD_TABLE], check=False)
@@ -1054,11 +1065,57 @@ def guard_teardown() -> None:
 
 
 def refresh_ours(cfg: dict[str, str]) -> list[str]:
+    """Replaces the loaded own-address deny set with the freshly computed one
+    (#4394: at boot the guard can load before the WireGuard tunnels are up).
+
+    Fails closed. The new set is computed first, so an error there changes
+    nothing; the flush and the add go to nft as one transaction, so the set is
+    never empty in between and a failed add leaves the old set in place; the
+    loaded set is read back and an error is raised unless it covers every
+    address. It only ever writes the computed own addresses: never an
+    allow-list, never the armed set."""
     ours = ours_addresses(cfg)
-    run(["nft", "flush", "set", "inet", GUARD_TABLE, "ours4"])
+    batch = [f"flush set inet {GUARD_TABLE} ours4"]
     if ours:
-        run(["nft", "add", "element", "inet", GUARD_TABLE, "ours4", "{ " + nft_set(ours) + " }"])
+        batch.append(f"add element inet {GUARD_TABLE} ours4 {{ {nft_set(ours)} }}")
+    run(["nft", "-f", "-"], input_text="\n".join(batch) + "\n")
+    if not ours_covered(ours, loaded_ours()):
+        raise NetgwError(f"own-address deny set reload did not take: inet {GUARD_TABLE} ours4 does not hold the {len(ours)} addresses")
     return ours
+
+
+def loaded_ours() -> list[str]:
+    """The elements of the loaded ours4 set, as networks or a-b ranges."""
+    proc = run(["nft", "-j", "list", "set", "inet", GUARD_TABLE, "ours4"])
+    out: list[str] = []
+    for item in json.loads(proc.stdout).get("nftables", []):
+        for elem in (item.get("set") or {}).get("elem", []) or []:
+            if isinstance(elem, dict) and "elem" in elem:
+                elem = elem["elem"].get("val", elem["elem"])
+            if isinstance(elem, str):
+                out.append(f"{elem}/32" if "/" not in elem else elem)
+            elif isinstance(elem, dict) and "prefix" in elem:
+                out.append(f"{elem['prefix']['addr']}/{elem['prefix']['len']}")
+            elif isinstance(elem, dict) and "range" in elem:
+                out.append(f"{elem['range'][0]}-{elem['range'][1]}")
+    return out
+
+
+def ours_covered(wanted: list[str], loaded: list[str]) -> bool:
+    """True when every wanted network lies inside one loaded element."""
+    spans = []
+    for item in loaded:
+        if "-" in item:
+            low, high = (ipaddress.ip_address(x) for x in item.split("-", 1))
+        else:
+            net = ipaddress.ip_network(item, strict=False)
+            low, high = net.network_address, net.broadcast_address
+        spans.append((low, high))
+    for item in wanted:
+        net = ipaddress.ip_network(item, strict=False)
+        if not any(low <= net.network_address and net.broadcast_address <= high for low, high in spans):
+            return False
+    return True
 
 
 def arm(seconds: int) -> None:
@@ -1096,22 +1153,38 @@ def ensure_egress_network() -> None:
 
 TOR_CHECK = r'''
 import json, socket, ssl, struct, sys
-def socks(host, port):
+def socks(host, port, isolation):
+    # A distinct SOCKS username per attempt: Tor isolates streams by SOCKS auth
+    # (IsolateSOCKSAuth, on by default), so every attempt gets a fresh circuit
+    # and so, usually, another exit.
     s = socket.create_connection(("127.0.0.1", 9050), timeout=40)
-    s.sendall(b"\x05\x01\x00"); assert s.recv(2) == b"\x05\x00"
+    s.sendall(b"\x05\x01\x02"); assert s.recv(2) == b"\x05\x02"
+    u = isolation.encode(); s.sendall(b"\x01" + bytes([len(u)]) + u + b"\x01x"); assert s.recv(2) == b"\x01\x00"
     h = host.encode(); s.sendall(b"\x05\x01\x00\x03" + bytes([len(h)]) + h + struct.pack(">H", port))
     reply = s.recv(10)
     assert reply[1:2] == b"\x00", reply
     return s
+def fetch(host, isolation):
+    t = ssl.create_default_context().wrap_socket(socks(host, 443, isolation), server_hostname=host)
+    t.sendall(("GET /api/ip HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % host).encode())
+    data = b""
+    while True:
+        chunk = t.recv(4096)
+        if not chunk: break
+        data += chunk
+    return data
 host = "check.torproject.org"
-s = socks(host, 443)
-t = ssl.create_default_context().wrap_socket(s, server_hostname=host)
-t.sendall(("GET /api/ip HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % host).encode())
-data = b""
-while True:
-    chunk = t.recv(4096)
-    if not chunk: break
-    data += chunk
+# #4394: one stream through one exit can stall or be cut mid-handshake while Tor
+# itself works; a connection that failed is retried on a new circuit. An answer
+# is final: a retry never replaces an answer that says "not Tor".
+for attempt in range(1, 4):
+    try:
+        data = fetch(host, "netgw-selftest-%d" % attempt)
+        break
+    except (OSError, AssertionError) as error:
+        print("attempt %d: %r" % (attempt, error), file=sys.stderr)
+        if attempt == 3:
+            raise
 body = json.loads(data.split(b"\r\n\r\n", 1)[1].decode().strip().split("\n")[-1] if b"{" in data else "{}")
 ip = body.get("IP", "")
 cc = ""
@@ -1330,6 +1403,13 @@ def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept
         cap_max = cfg_int(cfg, "SBX_TIME_CAP_MAX_SECONDS", 60, 7200)
         if not 30 <= cap_seconds <= cap_max:
             raise NetgwError(f"cap_seconds must be between 30 and {cap_max}")
+    ours: list[str] = []
+    if mode in REAL_NET_MODES:
+        # The WireGuard endpoints can change after the guard was loaded (at boot
+        # it can load before the tunnels are up), so the own-address deny set is
+        # reloaded before the gate checks it, never after (#4394). Without the
+        # guard table the static check refuses anyway.
+        ours = refresh_ours(cfg) if guard_loaded_text() else ours_addresses(cfg)
     checks = verify_static(profile, mode, cfg, allow_unproven=allow_unproven)
     if checks.failures:
         raise NetgwError("gate failed, refusing to start the gateway: " + "; ".join(checks.failures))
@@ -1341,7 +1421,6 @@ def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept
             raise NetgwError(f"the egress gateway is in use by the {busy} sandbox (one real-network run at a time); try again when it ends")
     down(profile_name, quiet=True)
     out = Path(result_dir) / "netgw"
-    ours = refresh_ours(cfg) if mode in REAL_NET_MODES else []
     plan = make_plan(profile, mode, cfg, tls_intercept=tls_intercept, tor_country=tor_country, ours=ours)
     dirs = make_out_dirs(out, plan)
     state = {
@@ -1393,7 +1472,7 @@ def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept
             tor_log = dirs["tor"] / "tor.log"
             wait_for(lambda: tor_log.exists() and "Bootstrapped 100%" in tor_log.read_text(errors="replace"), 150, "Tor to bootstrap")
             wait_for(lambda: any(x.endswith(f":{TOR_TRANS_PORT}") for x in listeners(pid)), 20, "Tor's TransPort")
-            check = run(["docker", "exec", "-i", roles[-1], "/opt/mitm/bin/python", "-"], input_text=TOR_CHECK, check=False, timeout=90)
+            check = run(["docker", "exec", "-i", roles[-1], "/opt/mitm/bin/python", "-"], input_text=TOR_CHECK, check=False, timeout=300)
             try:
                 tor_state = json.loads(check.stdout.strip().splitlines()[-1])
             except (ValueError, IndexError):
@@ -1598,11 +1677,25 @@ def readiness() -> dict:
 def _readiness() -> dict:
     cfg = load_config()
     out: dict = {"killed": killed(), "provider": provider_summary(), "routes": {}}
+    # The probe runs every minute (analyzer-readiness.timer), so reloading the
+    # own-address deny set here means a reboot, or a WireGuard endpoint that
+    # changes, never leaves the real-network modes greyed out for longer than
+    # one probe (#4394). A reload that fails leaves the old set and turns every
+    # real-network mode off.
+    refresh_error = ""
+    if guard_loaded_text():
+        try:
+            refresh_ours(cfg)
+        except Exception as error:  # fail closed: the modes are not offered
+            refresh_error = f"own-address deny set could not be reloaded: {str(error)[:140]}"
     for pname in ("linux", "cape", "windows"):
         profile = PROFILES[pname]
         modes = {}
         gate_ok = run(list(profile.gate), check=False, timeout=60).returncode == 0
         for mode in MODES:
+            if refresh_error and mode in REAL_NET_MODES:
+                modes[mode] = {"ready": False, "reason": refresh_error}
+                continue
             try:
                 checks = verify_static(profile, mode, cfg, gate_ok=gate_ok)
                 reason = explain(checks.failures)
@@ -1679,7 +1772,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="netgw.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("install"); s.add_argument("--uplink")
-    g = sub.add_parser("guard"); g.add_argument("action", choices=("apply", "teardown", "counters", "counters-lines", "reset-counters", "verify", "show"))
+    g = sub.add_parser("guard"); g.add_argument("action", choices=("apply", "teardown", "counters", "counters-lines", "reset-counters", "verify", "show", "refresh"))
     u = sub.add_parser("up"); u.add_argument("profile", choices=PROFILES); u.add_argument("--mode", required=True, choices=MODES)
     u.add_argument("--job", required=True); u.add_argument("--result-dir", required=True)
     u.add_argument("--tls-intercept", action="store_true"); u.add_argument("--tor-country", default="any")
@@ -1711,6 +1804,10 @@ def main(argv: list[str] | None = None) -> int:
                 guard_teardown()
             elif args.action == "show":
                 print(guard_loaded_text(), end="")
+            elif args.action == "refresh":
+                if not guard_loaded_text():
+                    raise NetgwError(f"inet {GUARD_TABLE} is not loaded (netgw.py guard apply)")
+                log(f"own-address deny set reloaded: {len(refresh_ours(cfg))} addresses")
             elif args.action == "counters-lines":
                 print(guard_counters_lines(), end="")
             elif args.action == "verify":

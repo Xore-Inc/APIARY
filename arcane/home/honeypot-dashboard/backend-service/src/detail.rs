@@ -3,8 +3,9 @@
 //! - /api/v1/sandbox/{job} and /api/v1/ghidra/{sha} — one analysis doc.
 //! - /api/v1/attackers-graph?id= — hub/spoke/overflow node-edge list for
 //!   cytoscape, ported from attackers_graph.go (same 60-node cap).
-//! - /api/v1/attack-vectors?sensor= — the overview heatmap's per-sensor
-//!   companion panel (#471): ports + protocols the sensor saw in 24h.
+//! - /api/v1/attack-vectors?sensor=a,b — the overview's attack-vectors
+//!   panel (#471, dash#525): ports + protocols across the selected sensors
+//!   in the window (24h by default), each split by sensor.
 //! - POST /api/v1/ml-anomalies/ack — ack state keyed by the anomaly doc
 //!   _id in dashboard-ml-anomaly-ack-v1 (#913 contract).
 
@@ -645,15 +646,118 @@ pub async fn attackers_graph(
 
 #[derive(Deserialize)]
 pub struct VectorsQuery {
+    /// One sensor, or several joined by commas (dash#525).
     pub sensor: String,
+    /// `all`, or a duration such as `24h` or `7d`. `from`/`to` replace it.
+    /// None of the three reads the last 24 hours, as the panel always did.
+    #[serde(default)]
+    pub since: Option<String>,
+    /// RFC 3339, inclusive.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// RFC 3339, inclusive.
+    #[serde(default)]
+    pub to: Option<String>,
+}
+
+/// Most sensors one attack-vectors read takes: the fleet has about thirty.
+const MAX_VECTOR_SENSORS: usize = 64;
+/// Ports and protocols per answer, the panel's top rows.
+const VECTOR_ROWS: usize = 12;
+
+/// The sensors a `sensor` parameter names: trimmed, de-duplicated, in the
+/// order given. Refused when it names none, more than the cap, or one of
+/// the sensors that ship to their own index families (suricata and
+/// portbridge would read as a silent empty here, the Go handler's rule).
+fn vector_sensors(raw: &str) -> Result<Vec<String>, String> {
+    let mut sensors: Vec<String> = Vec::new();
+    for name in raw.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        if name == "suricata" || name == "portbridge" {
+            return Err(format!("{name} has no attack vectors here: it ships to its own index family"));
+        }
+        if !sensors.iter().any(|known| known == name) {
+            sensors.push(name.to_string());
+        }
+    }
+    if sensors.is_empty() {
+        return Err("a specific sensor is required".into());
+    }
+    if sensors.len() > MAX_VECTOR_SENSORS {
+        return Err(format!("at most {MAX_VECTOR_SENSORS} sensors per read"));
+    }
+    Ok(sensors)
+}
+
+/// One aggregation over the selected sensors and window: the top ports and
+/// protocols across all of them, each split by sensor so the panel can say
+/// which sensor contributed what. `window` is the `@timestamp` range clause,
+/// None for All time.
+fn vectors_body(sensors: &[String], window: Option<Value>) -> Value {
+    let mut filter = vec![json!({"terms": {"event.sensor": sensors}})];
+    filter.extend(window);
+    let by_sensor = json!({"by_sensor": {"terms": {"field": "event.sensor", "size": sensors.len()}}});
+    json!({
+        "size": 0,
+        "track_total_hits": true,
+        // #2145: probe docs carry the queried sensor name plus
+        // destination.port/network.protocol, so without this clause the
+        // fleet's healthchecks inflate the attack-vectors panel.
+        "query": {"bool": {"filter": filter, "must_not": [crate::es::internal_probe_exclusion()]}},
+        "aggs": {
+            "ports": {"terms": {"field": "destination.port", "size": VECTOR_ROWS}, "aggs": by_sensor.clone()},
+            "protocols": {"terms": {"field": "network.protocol", "size": VECTOR_ROWS}, "aggs": by_sensor}
+        }
+    })
+}
+
+/// A terms bucket's key as text: ports are numbers, protocols strings.
+fn bucket_key(bucket: &Value) -> Option<String> {
+    bucket["key"].as_str().map(String::from).or_else(|| bucket["key"].as_i64().map(|n| n.to_string()))
+}
+
+/// The rows of one aggregation: each key's count across the selection, the
+/// event-explorer drill-down for it, and its count on each sensor (busiest
+/// first, sensors that saw none left out) with that sensor's own drill-down.
+fn vector_rows(result: &Value, agg: &str, link_key: &str, sensors: &[String]) -> Vec<Value> {
+    let all = sensors.join(",");
+    result["aggregations"][agg]["buckets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|bucket| {
+            let key = bucket_key(bucket)?;
+            let by_sensor: Vec<Value> = bucket["by_sensor"]["buckets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|split| {
+                    let sensor = bucket_key(split)?;
+                    Some(json!({
+                        "sensor": sensor,
+                        "count": split["doc_count"],
+                        "link": format!("/events?sensor={sensor}&{link_key}={key}"),
+                    }))
+                })
+                .collect();
+            Some(json!({
+                "key": key,
+                "count": bucket["doc_count"],
+                "link": format!("/events?sensor={all}&{link_key}={key}"),
+                "by_sensor": by_sensor,
+            }))
+        })
+        .collect()
 }
 
 #[utoipa::path(
     get,
     path = "/api/v1/attack-vectors",
-    summary = "Attack vectors for one sensor.",
+    summary = "Attack vectors across one or more sensors.",
     params(
-        ("sensor" = inline(Option<String>), Query, description = "A specific sensor. Empty, suricata and portbridge are all rejected: those ship to their own index families."),
+        ("sensor" = inline(Option<String>), Query, description = "One sensor, or several joined by commas (at most 64). The top 12 ports and protocols are counted across all of them, and each row carries its count per sensor in `by_sensor`. Empty, suricata and portbridge are all rejected: those ship to their own index families."),
+        ("since" = inline(Option<String>), Query, description = "`all`, or a duration such as `24h` or `7d`. Without `since`, `from` and `to` the window is the last 24 hours."),
+        ("from" = inline(Option<String>), Query, description = "Window start, RFC 3339, inclusive. Replaces `since`."),
+        ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, inclusive. Replaces `since`."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -666,53 +770,26 @@ pub async fn attack_vectors(
     State(state): State<AppState>,
     Query(query): Query<VectorsQuery>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let sensor = query.sensor.trim();
-    // suricata/portbridge ship to their own index families — a query here
-    // would silently return empty (same rejection as the Go handler).
-    if sensor.is_empty() || sensor == "suricata" || sensor == "portbridge" {
-        return Err((StatusCode::BAD_REQUEST, "a specific sensor is required".into()));
-    }
-    let body = json!({
-        "size": 0,
-        "query": {"bool": {"filter": [
-            {"term": {"event.sensor": sensor}},
-            {"range": {"@timestamp": {"gte": "now-24h"}}}
-        // #2145: probe docs carry the queried sensor name plus
-        // destination.port/network.protocol, so without this clause the
-        // fleet's healthchecks inflate the attack-vectors panel.
-        ], "must_not": [crate::es::internal_probe_exclusion()]}},
-        "aggs": {
-            "ports": {"terms": {"field": "destination.port", "size": 12}},
-            "protocols": {"terms": {"field": "network.protocol", "size": 12}}
-        }
-    });
+    let sensors = vector_sensors(&query.sensor).map_err(|message| (StatusCode::BAD_REQUEST, message))?;
+    let windowed = [&query.since, &query.from, &query.to].iter().any(|value| value.as_deref().is_some_and(|text| !text.is_empty()));
+    let window = if windowed {
+        crate::store_window::window_clause("@timestamp", query.since.as_deref(), query.from.as_deref(), query.to.as_deref())
+            .map_err(|message| (StatusCode::BAD_REQUEST, message))?
+    } else {
+        Some(json!({"range": {"@timestamp": {"gte": "now-24h"}}}))
+    };
     let result = state
         .es
-        .search_index(&["honeypot-v2-*"], body)
+        .search_index(&["honeypot-v2-*"], vectors_body(&sensors, window))
         .await
         .map_err(bad_gateway)?;
-    let rows = |agg: &str, link_key: &str| -> Vec<Value> {
-        result["aggregations"][agg]["buckets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|bucket| {
-                let key = bucket["key"]
-                    .as_str()
-                    .map(String::from)
-                    .or_else(|| bucket["key"].as_i64().map(|n| n.to_string()))?;
-                Some(json!({
-                    "key": key,
-                    "count": bucket["doc_count"],
-                    "link": format!("/events?sensor={sensor}&{link_key}={key}"),
-                }))
-            })
-            .collect()
-    };
     Ok(Json(json!({
-        "sensor": sensor,
-        "ports": rows("ports", "port"),
-        "protocols": rows("protocols", "proto"),
+        // The one sensor as before, or the selection joined by commas.
+        "sensor": sensors.join(","),
+        "sensors": sensors,
+        "total": result["hits"]["total"]["value"].as_u64().unwrap_or(0),
+        "ports": vector_rows(&result, "ports", "port", &sensors),
+        "protocols": vector_rows(&result, "protocols", "proto", &sensors),
     })))
 }
 
@@ -1047,4 +1124,67 @@ mod sandbox_key_tests {
         assert_eq!(cape_config_map(&json!(null)), json!({}));
     }
 
+}
+
+#[cfg(test)]
+mod attack_vector_tests {
+    use super::{vector_rows, vector_sensors, vectors_body, MAX_VECTOR_SENSORS};
+    use serde_json::json;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn one_sensor_or_a_comma_list_trimmed_and_deduplicated() {
+        assert_eq!(vector_sensors("cowrie").unwrap(), names(&["cowrie"]));
+        assert_eq!(vector_sensors(" cowrie , dionaea,,cowrie ").unwrap(), names(&["cowrie", "dionaea"]));
+    }
+
+    #[test]
+    fn empty_own_index_families_and_too_many_are_refused() {
+        assert!(vector_sensors("").is_err());
+        assert!(vector_sensors(" , ").is_err());
+        assert!(vector_sensors("cowrie,suricata").is_err());
+        assert!(vector_sensors("portbridge").is_err());
+        let many: Vec<String> = (0..=MAX_VECTOR_SENSORS).map(|n| format!("s{n}")).collect();
+        assert!(vector_sensors(&many.join(",")).is_err());
+        assert!(vector_sensors(&many[..MAX_VECTOR_SENSORS].join(",")).is_ok());
+    }
+
+    #[test]
+    fn the_body_filters_on_the_set_and_window_and_splits_each_row_by_sensor() {
+        let sensors = names(&["cowrie", "dionaea"]);
+        let window = json!({"range": {"@timestamp": {"gte": "2026-12-01T00:00:00+00:00"}}});
+        let body = vectors_body(&sensors, Some(window.clone()));
+        let filter = body["query"]["bool"]["filter"].as_array().unwrap();
+        assert_eq!(filter[0], json!({"terms": {"event.sensor": ["cowrie", "dionaea"]}}));
+        assert_eq!(filter[1], window);
+        assert!(body["query"]["bool"]["must_not"].as_array().is_some_and(|clauses| !clauses.is_empty()));
+        for agg in ["ports", "protocols"] {
+            assert_eq!(body["aggs"][agg]["terms"]["size"], json!(12));
+            assert_eq!(body["aggs"][agg]["aggs"]["by_sensor"]["terms"], json!({"field": "event.sensor", "size": 2}));
+        }
+        // All time: no range clause at all.
+        assert_eq!(vectors_body(&sensors, None)["query"]["bool"]["filter"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn rows_carry_the_total_and_each_sensors_share() {
+        let sensors = names(&["cowrie", "dionaea"]);
+        let result = json!({"aggregations": {"ports": {"buckets": [
+            {"key": 22, "doc_count": 30, "by_sensor": {"buckets": [{"key": "cowrie", "doc_count": 25}, {"key": "dionaea", "doc_count": 5}]}},
+            {"key": 445, "doc_count": 7, "by_sensor": {"buckets": [{"key": "dionaea", "doc_count": 7}]}}
+        ]}}});
+        let rows = vector_rows(&result, "ports", "port", &sensors);
+        assert_eq!(rows[0]["key"], json!("22"));
+        assert_eq!(rows[0]["count"], json!(30));
+        assert_eq!(rows[0]["link"], json!("/events?sensor=cowrie,dionaea&port=22"));
+        assert_eq!(rows[0]["by_sensor"], json!([
+            {"sensor": "cowrie", "count": 25, "link": "/events?sensor=cowrie&port=22"},
+            {"sensor": "dionaea", "count": 5, "link": "/events?sensor=dionaea&port=22"}
+        ]));
+        assert_eq!(rows[1]["by_sensor"].as_array().unwrap().len(), 1);
+        assert!(vector_rows(&json!({}), "protocols", "proto", &sensors).is_empty());
+    }
 }

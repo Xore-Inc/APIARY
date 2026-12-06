@@ -57,6 +57,17 @@ uplink_args=()
 [[ -z ${SBX_UPLINK:-} ]] || uplink_args=(--uplink "$SBX_UPLINK")
 python3 -I "$target/netgw.py" install "${uplink_args[@]}"
 install -m 0644 -o root -g root "$src/honeypot-sandbox-netgw-guard.service" /etc/systemd/system/honeypot-sandbox-netgw-guard.service
+# #4394: the guard loads after this host's wg-quick tunnels, so their endpoints are in the
+# own-address deny set from boot. Regenerated on every install from the enabled instances.
+dropin=/etc/systemd/system/honeypot-sandbox-netgw-guard.service.d
+wg_units=$(find /etc/systemd/system -path '*.wants/wg-quick@*.service' -printf '%f\n' 2>/dev/null | sort -u | tr '\n' ' ')
+install -d -m 0755 -o root -g root "$dropin"
+if [[ -n ${wg_units// /} ]]; then
+  printf '[Unit]\n# Written by install-netgw.sh: the enabled wg-quick instances on this host.\nAfter=%s\n' "$wg_units" >"$dropin/10-wireguard.conf"
+  chmod 0644 "$dropin/10-wireguard.conf"
+else
+  rm -f "$dropin/10-wireguard.conf"
+fi
 systemctl daemon-reload
 systemctl enable honeypot-sandbox-netgw-guard.service
 python3 -I "$target/netgw.py" guard verify

@@ -266,13 +266,40 @@ def gateway_counters(profile):
     return netgw.nft_counters(json.loads(table.stdout)) if table.returncode == 0 else {}
 
 
-def public_ip_via(mode):
-    """The address the world sees for this namespace's traffic (check.torproject.org says)."""
-    out = ns(["curl", "-s", "-m", "45", "https://check.torproject.org/api/ip"], timeout=60).stdout
-    try:
-        return json.loads(out)
-    except ValueError:
-        return {}
+# Pauses before attempts 2..n. All requests from one client address share one Tor circuit for a
+# while, so retrying at once goes out through the same exit again; spaced out, Tor has moved on
+# (seen on 2026-12-05: the exit changed between requests 30 s apart, never between ones 0.3 s apart).
+PUBLIC_IP_PAUSES = (10, 20, 30, 40)
+
+
+def public_ip_via(mode, pauses=None):
+    """The address the world sees for this namespace's traffic (check.torproject.org says).
+
+    Only a request that got no answer at all is retried, up to 1 + len(PUBLIC_IP_PAUSES) times
+    with growing pauses (about 4 min at most). Through Tor a single circuit can fail for this
+    destination: in the windows/tor gates of 2026-12-01 and 2026-12-05 the TransPort accepted
+    the connection and took the TLS hello, then the stream stalled for 45 s or was closed 0.2 s
+    later, three times in a row on one circuit, while the gateway's own Tor self-test, DNS
+    through Tor and the guest's check all answered. Any answer is returned as it is, so a retry
+    can turn a failed circuit into an answer but never a non-Tor or own address into a pass
+    (the callers check IsTor and the address)."""
+    pauses = PUBLIC_IP_PAUSES if pauses is None else pauses
+    error = ""
+    attempts = 1 + len(pauses)
+    for attempt in range(1, attempts + 1):
+        if attempt > 1:
+            time.sleep(pauses[attempt - 2])
+        proc = ns(["curl", "-sS", "-m", "30", "https://check.torproject.org/api/ip"], timeout=45)
+        try:
+            info = json.loads(proc.stdout)
+        except ValueError:
+            info = None
+        if isinstance(info, dict) and info:
+            if attempt > 1:
+                info["attempt"] = attempt
+            return info
+        error = (proc.stderr.strip().splitlines() or [f"curl exit {proc.returncode}"])[-1][:160]
+    return {"error": error, "attempts": attempts}
 
 
 def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):

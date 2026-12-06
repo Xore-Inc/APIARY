@@ -967,6 +967,7 @@ chat template (Ollama 0.40.21 has `flint` and `muse-glimmer` architectures).
 | CyberBuddy Sleeper-Believer CloudSec 9B Q4_K_M (Apache-2.0) | 35.2 | 74.9 | 43.5 (tool calls valid 0.50) | 48.4 | 5.2 to 6.4 GB | 59 tok/s |
 | Flint-v1.1 UD-IQ3_XXS (Apache-2.0) | 0.0 (schema 0) | 26.1 (schema 0.02) | 70.1 | 18.9 | 14.3 to 15.1 GB | 97 tok/s |
 | Muse Glimmer 30B Q4_K_M (Apache-2.0 + Usage Policy) | 0.0 (schema 0) | 5.4 | 71.1 | 55.8 | 15.8 to 16.2 GB | 19 tok/s, 27 s events, 107 s rules |
+| **Qwen3.8-27B** general instruct, unsloth UD-Q4_K_M (Apache-2.0), thinking off | 93.9 | 82.8 | 71.6 (WannaCry 79.0; thinking off 70.7) | 90.5 | 15.2 GiB at 8k, 16.1 at 32k, 17.3 at 64k | 19.4 tok/s, 11.3 s events, 9.7 s rules |
 
 Everything fit fully on the GPU at 64k. Flint and Glimmer always reason and
 have no switch to turn it off (Flint's card asks for 32k output tokens; Glimmer
@@ -982,6 +983,47 @@ switch to recommend. The closest is Vex on Ghidra (80.7 against 90.5, at three
 times the VRAM), and Neuromancer on rules (66.3 against 100). Meta's Glimmer
 is a capable agent model but is a 19 tok/s dense reasoner on this card, which
 is the wrong shape for an always-on JSON pipeline.
+
+### Qwen3.8-27B general instruct (2026-12-05, Xore's request)
+
+`Qwen/Qwen3.8-27B` (Apache-2.0, released 2026-08-05) is one model with a
+thinking switch (`enable_thinking`, on by default). Qwen publishes no GGUF, so
+the file is `unsloth/Qwen3.8-27B-GGUF` `Qwen3.8-27B-UD-Q4_K_M.gguf`
+(16,564,259,744 B, Apache-2.0, SHA-256
+`1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529`, matches the
+Hugging Face LFS hash). The vision projector is not loaded. Imported into the
+one-off 0.40.21 instance with the `qwen3.5` renderer and parser (the
+`qwen3.8` name registers no tool or thinking capability). No MTP head, so it
+decodes at 19.4 tok/s. This is the same base as the `qwen3.8:27b` rows of
+section 9 (Ollama library Q4_K_M with projector, offloaded at 64k); the new
+file fits fully on the GPU at 64k and runs on the current harness and judges.
+
+| Suite | Qwen3.8-27B (thinking off) | Current pick | Qwen3.8-27B thinking on |
+|---|---|---|---|
+| Events (120) | 93.9, schema 1.00 | Nano 95.0 | 0.0, schema 0 (30 cases, 512 tokens all spent thinking) |
+| Ghidra (41 x both workflows) | 82.8, schema 1.00 | CyberBuddy-CyberOps-9B 90.5 | 0.0, schema 0 (10 cases) |
+| Rev·Deck @64k (6) | 71.6 (thinking off 70.7); WannaCry 79.0 | OrcaSAQ-2 98.5 | n/a, default is on |
+| Rules (19) | 90.5, compiles, schema 1.00 | Agentic-27B-V2 100 | 88.3 (6 cases, 52 s p50) |
+
+VRAM at q8_0 KV: 15,554 MiB at 8k, 16,480 at 32k, 17,728 at 64k (Rev·Deck run
+17,519 MiB loaded), fully on the GPU. Speed 19.4 tok/s (11.3 s p50 for an event
+answer, 5.1 s Ghidra, 9.7 s rules).
+
+The 512-token JSON contract of events and Ghidra needs thinking off; with it on
+the model spends the whole budget reasoning, as Flint and Glimmer do. Rev·Deck
+allows 4,096 tokens per turn, so the Ollama default (thinking on) works there
+and turning it off changes little. Rev·Deck on this run is far below the
+97.1 that the old 3-sample #3706 round recorded for the library build (a
+different harness version and file; not reconciled here): five of six samples
+end at the step budget or without a `next_steps` block.
+
+**Result: it beats no current pick on any suite** (closest: events, 1.1 points
+behind Nano at 1.5 times the latency; rules 9.5 behind). No switch is
+recommended. The GGUF was deleted after the run.
+
+Harness change: `LLMBENCH_THINK=true|false` overrides the suites' thinking
+switch for one run (unset by default). Per-run metrics:
+`docs/benchmarks/llm-bench-4245/qwen38-27b-summaries.json`.
 
 Harness changes in this section: `LLMBENCH_SYSTEM_SUFFIX` (per-run line appended
 to the system prompt, for models that need a reasoning-strength line; unset by

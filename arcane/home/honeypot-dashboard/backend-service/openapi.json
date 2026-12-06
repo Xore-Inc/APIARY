@@ -435,9 +435,36 @@
         "operationId": "get_api_v1_attack_vectors",
         "parameters": [
           {
-            "description": "A specific sensor. Empty, suricata and portbridge are all rejected: those ship to their own index families.",
+            "description": "One sensor, or several joined by commas (at most 64). The top 12 ports and protocols are counted across all of them, and each row carries its count per sensor in `by_sensor`. Empty, suricata and portbridge are all rejected: those ship to their own index families.",
             "in": "query",
             "name": "sensor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`all`, or a duration such as `24h` or `7d`. Without `since`, `from` and `to` the window is the last 24 hours.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window start, RFC 3339, inclusive. Replaces `since`.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Window end, RFC 3339, inclusive. Replaces `since`.",
+            "in": "query",
+            "name": "to",
             "required": false,
             "schema": {
               "type": "string"
@@ -493,7 +520,7 @@
             "serviceToken": []
           }
         ],
-        "summary": "Attack vectors for one sensor.",
+        "summary": "Attack vectors across one or more sensors.",
         "tags": [
           "investigate"
         ]
