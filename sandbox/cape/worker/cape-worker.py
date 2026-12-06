@@ -190,7 +190,13 @@ def now() -> str:
 #   command_line      -> option "arguments" (PE executables only, no commas)
 #   start_location    -> option "appdata=1" for AppData; others refused upstream
 #   interactivity     -> option "nohuman=1" when off; the human module is on by default
+#   control_mode      -> (#4370) manual/hybrid: option "apiary_control=<mode>", which
+#                        makes APIARY's auxiliary module in CAPE's analyzer
+#                        (apiary_hostkeys.py) pause and resume CAPE's human module
+#                        on the host's F13/F14 keys; manual starts it paused
 RUN_OPTIONS_VERSION = 1
+CONTROL_MODES = ("automatic", "manual", "hybrid")
+MAX_IDLE_FALLBACK = 3600
 CAPE_DEFAULT_TIMEOUT = int(os.environ.get("RUN_DURATION_CAPE_DEFAULT_SECONDS", "120"))
 CAPE_MAX_TIMEOUT = int(os.environ.get("RUN_DURATION_CAPE_MAX_SECONDS", "300"))
 
@@ -246,7 +252,22 @@ class RunPlan:
         if interactivity == "live" and not self.live_video:
             raise CapeError("interactivity live needs live_video")
         self.live_interactive = interactivity == "live"
-        if interactivity in ("off", "live"):
+        # #4370: who drives. Automatic keeps CAPE's own behaviour (its human module
+        # drives, or nobody with interactivity off, or the analyst for the whole
+        # run with interactivity live). Manual and hybrid hand the guest back and
+        # forth between the analyst and CAPE's human module.
+        self.control_mode = str(requested.get("control_mode") or "automatic")
+        if self.control_mode not in CONTROL_MODES:
+            raise CapeError(f"unknown control mode {self.control_mode!r}")
+        if self.control_mode != "automatic" and not (self.live_video and self.live_interactive):
+            raise CapeError(f"control mode {self.control_mode} needs live video with analyst control")
+        idle = requested.get("idle_fallback_seconds") or 120
+        if not isinstance(idle, int) or isinstance(idle, bool) or not 15 <= idle <= MAX_IDLE_FALLBACK:
+            raise CapeError(f"bad idle fallback {idle!r}")
+        self.idle_fallback = idle
+        if self.control_mode != "automatic":
+            parts.append(f"apiary_control={self.control_mode}")
+        elif interactivity in ("off", "live"):
             parts.append("nohuman=1")
         self.run_id = ""
         self.recording_expires_at = ""
@@ -290,6 +311,19 @@ class RunPlan:
         plan.recording_expires_at = expires if EXPIRY_RE.match(expires) else ""
         return plan
 
+    def who_drives(self) -> str:
+        if self.control_mode == "manual":
+            return ("the analyst from the start; CAPE's human module takes over after "
+                    f"{self.idle_fallback} s without analyst input")
+        if self.control_mode == "hybrid":
+            return "CAPE's human module; the analyst can take control and hand it back"
+        interactivity = str(self.requested.get("interactivity") or "automated")
+        if interactivity == "live":
+            return "the analyst for the whole run (CAPE's human module off)"
+        if interactivity == "off":
+            return "nobody (CAPE's human module off)"
+        return "CAPE's human module"
+
     def describe(self) -> dict:
         return {
             "version": RUN_OPTIONS_VERSION,
@@ -301,9 +335,14 @@ class RunPlan:
                 "pe_kind": "dll" if self.is_dll else "exe",
                 "arguments_applied": self.arguments_applied,
                 "appdata_applied": self.appdata_applied,
-                "human_module": self.requested.get("interactivity") not in ("off", "live"),
+                "human_module": self.requested.get("interactivity") not in ("off", "live") or self.control_mode != "automatic",
                 "live_video": self.live_video,
                 "analyst_control": self.live_interactive,
+                "control_mode": self.control_mode,
+                "who_drives": self.who_drives(),
+                "idle_fallback_seconds": self.idle_fallback if self.control_mode == "manual" else 0,
+                "automation_profile": ("not applied: CAPE's own human module drives a CAPE run; APIARY's automation profiles "
+                                       "drive the Windows and Linux sandboxes") if self.requested.get("automation_profile") else "",
                 "network_mode": self.network_mode,
                 "tls_intercept": self.tls_intercept,
                 "tor_exit_country": self.tor_exit_country,
@@ -566,12 +605,33 @@ def live_unit_name(job: str) -> str:
     return "apiary-live-" + re.sub(r"[^A-Za-z0-9_-]", "-", job)[:80]
 
 
-def live_start(plan: "RunPlan", sha: str, job: str) -> str:
+def live_feeds(task_id: int, run_dir: Path, ids_eve: str = "") -> dict:
+    """#4370: the running task's live sources, all on this host: CAPE's own
+    capture (its tcpdump writes it with -U), the monitor's per-process logs and
+    files.json, the Suricata pass's eve.json, the action log, the domain's
+    CPU and memory."""
+    task = CAPE_ANALYSES / str(task_id)
+    feeds = {"pcap": str(task / "dump.pcap"), "cape_logs": str(task / "logs"), "cape_files": str(task / "files.json"),
+             "actions": str(run_dir / "actions.jsonl"), "stats_domain": CAPE_DOMAIN,
+             "guest_net": CAPE_GUEST_IP.rsplit(".", 1)[0] + "."}
+    if ids_eve:
+        feeds["eve"] = ids_eve
+    return feeds
+
+
+def live_start(plan: "RunPlan", sha: str, job: str, task_id: int | None = None, run_dir: Path | None = None,
+               ids_eve: str = "") -> str:
     """Starts the task's live view + recording unit; returns its name, or "" when
-    it could not start (the analysis goes on without it)."""
+    it could not start (the analysis goes on without it). #4370: with the task
+    id, the live feed (behaviour, network, threats) and the control session."""
     unit = live_unit_name(job)
     args = ["--route", "cape", "--domain", CAPE_DOMAIN, "--job", job, "--out", str(RESULTS_DIR / f"{sha}.screen.webm"),
             "--max-seconds", str(int(plan.timeout) + 300), "--interactive", "1" if plan.live_interactive else "0"]
+    if plan.run_id and task_id is not None and run_dir is not None:
+        # The run directory is made by the root unit (this worker's view of it is read-only).
+        args += ["--feeds-json", json.dumps(live_feeds(task_id, run_dir, ids_eve)),
+                 "--control-mode", plan.control_mode, "--duration", str(int(plan.timeout)),
+                 "--idle-fallback", str(plan.idle_fallback), "--actions", str(run_dir / "actions.jsonl")]
     if plan.run_id:
         args += ["--run-id", plan.run_id]
     if plan.recording_expires_at:
@@ -711,6 +771,76 @@ def collect_netgw(sha: str, plan: "RunPlan", run_dir: Path, task_id: int) -> dic
     return out
 
 
+def ids_unit_name(job: str) -> str:
+    return "apiary-ids-" + re.sub(r"[^A-Za-z0-9_-]", "-", job)[:80]
+
+
+def ids_follow_start(task_id: int, job: str, timeout: int) -> str:
+    """#4370: Suricata follows CAPE's capture while the task runs (the live Threats
+    feed); stopped after the analysis, the same pass is the report's record (it
+    falls back to one offline pass itself when the live one failed). Returns the
+    eve.json path, or "" when it could not start (the offline pass runs instead)."""
+    if not Path(IDS_PY).is_file():
+        return ""
+    out = NETGW_RUNS / job / "ids"
+    pcap = CAPE_ANALYSES / str(task_id) / "dump.pcap"
+    script = 'mkdir -p "$IDS_LOGDIR" && exec /usr/bin/python3 -I "$0" "$@" >"$IDS_LOGDIR/$IDS_JOB.ids.log" 2>&1'
+    try:
+        done = subprocess.run(
+            ["systemd-run", "--quiet", "--collect", f"--unit={ids_unit_name(job)}", "--property=TimeoutStopSec=1800",
+             f"--setenv=IDS_LOGDIR={NETGW_RUNS}", f"--setenv=IDS_JOB={job}", "/bin/sh", "-c", script, IDS_PY,
+             "follow", "--pcap", str(pcap), "--out", str(out), "--home-net", CAPE_GUEST_IP, "--name", job, "--route", "cape",
+             "--max-seconds", str(int(timeout) + ANALYSIS_TIMEOUT)],
+            capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log(f"  [!] Suricata live pass for task {task_id} did not start: {exc}")
+        return ""
+    if done.returncode != 0:
+        log(f"  [!] Suricata live pass for task {task_id} did not start: {(done.stderr or done.stdout).strip()[:200]}")
+        return ""
+    log(f"  [+] Suricata follows task {task_id}'s capture ({ids_unit_name(job)})")
+    return str(out / "eve.json")
+
+
+def ids_follow_finish(task_id: int, job: str) -> dict | None:
+    """Stops the live pass (it reads the rest of the capture, finishes, writes its
+    summary) and returns the task's Suricata record, or None."""
+    try:
+        subprocess.run(["systemctl", "stop", ids_unit_name(job)], capture_output=True, text=True, timeout=1900, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log(f"  [!] stopping the Suricata pass of task {task_id} failed: {exc}")
+    try:
+        record = json.loads((NETGW_RUNS / job / "ids" / "summary.json").read_text()[:16 * 1024 * 1024])
+    except (OSError, ValueError):
+        log(f"  [!] the Suricata pass over task {task_id} wrote no summary (see {NETGW_RUNS / (job + '.ids.log')})")
+        return None
+    if not isinstance(record, dict):
+        return None
+    log(f"  [+] Suricata over task {task_id}: {record.get('status')} ({record.get('mode')}), {record.get('alerts_total', 0)} alert(s), "
+        f"ruleset {(record.get('ruleset') or {}).get('version', 'none')}")
+    return record
+
+
+def read_actions(path: Path, limit: int = 500) -> list:
+    """#4370: the task's action log (live_control.py): who drove, take/hand-back,
+    idle fallback, refusals; only known fields kept."""
+    out: list = []
+    try:
+        data = path.read_bytes()[:4 * 1024 * 1024]
+    except OSError:
+        return out
+    for line in data.decode("utf-8", "replace").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("action"), str):
+            out.append({k: entry[k] for k in ("seq", "t", "actor", "by", "action", "detail") if k in entry})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def ids_offline(task_id: int, job: str) -> dict | None:
     """#4369: the task's Suricata record (engine, ruleset release, every alert),
     from one pass over CAPE's capture once the analysis is done; None when the
@@ -750,6 +880,9 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
     gateway_up = False
     live_unit = ""
     recording = None
+    ids_eve = ""
+    task_id = None
+    reported = False
     try:
         if net_mode == "isolated":
             fresh_inetsim()
@@ -760,16 +893,22 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         # Without a plan the call is the one it always was (no run options).
         task_id = client.submit(sample, plan) if plan is not None else client.submit(sample)
         log(f"  [+] {sha}: submitted as CAPE task {task_id} (route={ROUTE}, network={net_mode})")
+        ids_eve = ids_follow_start(task_id, job, plan.timeout if plan is not None else CAPE_DEFAULT_TIMEOUT)
         if plan is not None and plan.live_video:
-            live_unit = live_start(plan, sha, job)
+            live_unit = live_start(plan, sha, job, task_id, run_dir, ids_eve)
         state = client.wait(task_id)
         if live_unit:
             recording = live_stop(live_unit, sha)
             live_unit = ""
         report = client.report(task_id)
+        reported = True
     finally:
         if live_unit:
             recording = live_stop(live_unit, sha)
+        if ids_eve and task_id is not None and not reported:
+            # The analysis failed: stop the live pass all the same.
+            ids_follow_finish(task_id, job)
+            ids_eve = ""
         if gateway_up:
             netgw_down(job, run_dir)
         if kvm_lock is not None:
@@ -808,10 +947,17 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         # dashboard/cape.go picks out what it needs from this.
         "report": bound_report(report) if isinstance(report, dict) else {},
     }
-    ids = ids_offline(task_id, job)
+    ids = ids_follow_finish(task_id, job) if ids_eve else ids_offline(task_id, job)
     if ids is not None:
         result["ids"] = ids
     if plan is not None:
+        # #4370: who drove the guest and what the analyst did (the report's Actions).
+        result["control_mode"] = plan.control_mode
+        if plan.requested.get("automation_profile"):
+            result["automation_profile"] = plan.requested.get("automation_profile")
+        actions = read_actions(run_dir / "actions.jsonl")
+        if actions:
+            result["actions"] = actions
         # #4102: what was asked and what CAPE was actually sent, so the run
         # record shows the options took effect (or did not).
         result["run_options"] = plan.describe()

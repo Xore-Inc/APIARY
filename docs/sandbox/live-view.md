@@ -118,13 +118,13 @@ token, never chosen by the guest):
 
 | Source | Windows | Linux | CAPE |
 |---|---|---|---|
-| Connections, DNS, plaintext HTTP, TLS server names, streams | guest tap capture `guest.pcap` (full frames) | bridge capture `network.pcap` | not live (CAPE's own PCAP after the run) |
+| Connections, DNS, plaintext HTTP, TLS server names, streams | guest tap capture `guest.pcap` (full frames) | bridge capture `network.pcap` | CAPE's own capture `storage/analyses/<task>/dump.pcap` (its tcpdump writes with `-U`, #4370) |
 | Decrypted HTTPS | mitm mode / TLS interception (`netgw/mitm/flows.jsonl`) | same | not live |
-| Processes, files | Sysmon over the guest's one-way serial line (`telemetry.jsonl`, #4370, below); after the run without the port | guest monitor on the serial console (`guest-monitor.py`) | after the run |
-| Registry, connections and DNS with their process, other Sysmon events | same serial line (#4370) | no | after the run |
-| Suricata alerts (every EVE field per alert) | Suricata reading `guest.pcap` as it grows (`ids/eve.json`, #4369, below) | same, over `network.pcap` | after the run (Suricata over CAPE's `dump.pcap`, in the report only) |
+| Processes, files | Sysmon over the guest's one-way serial line (`telemetry.jsonl`, #4370, below); after the run without the port | guest monitor on the serial console (`guest-monitor.py`) | capemon's per-process logs `logs/<pid>.bson` and `files.json` (#4370, below) |
+| Registry, connections and DNS with their process, other Sysmon events | same serial line (#4370) | no | capemon's logs: registry writes, connects, DNS lookups, remote-process writes and threads, services, mutexes, DLL loads |
+| Suricata alerts (every EVE field per alert) | Suricata reading `guest.pcap` as it grows (`ids/eve.json`, #4369, below) | same, over `network.pcap` | same, over CAPE's `dump.pcap` (the `follow` pass runs beside the task, #4370) |
 | CPU, memory | `virsh domstats` | same | same |
-| Actions | `actions.jsonl` (live_control.py) | same | none |
+| Actions | `actions.jsonl` (live_control.py) | same | same (with a fixed end) |
 
 **Suricata (#4369).** `sandbox/ids/sbx_ids.py follow` streams the run's own
 capture file into `suricata -r /dev/stdin` in a container with no network
@@ -145,6 +145,19 @@ files read incrementally. The bridge sends with blocking writes, so a slow
 reader slows the file reading; nothing queues without limit. The dashboard's
 relay (`/api/live-feed/...`) pauses the socket above 1 MiB buffered.
 
+**CAPE behaviour (#4370).** `sandbox/live/cape_monitor.py` follows the running
+task's `logs/<pid>.bson` (capemon sends every hooked call to CAPE's result
+server, which appends the raw BSON stream; CAPE itself reads it only after the
+analysis) with its own bounded BSON reader: 1 MiB per message (larger ones are
+skipped unread), a length outside 5 bytes..32 MiB gives the file up with a note,
+four levels of nesting, only the BSON types capemon writes, 4 MiB read per poll,
+512 processes, symlinks never followed. The calls that matter become the same
+events the Windows telemetry produces (`source: "cape"`, every argument in the
+raw view). capemon stamps calls in the guest's clock; the offset to this host's
+is measured from each file's last write. `files.json` adds every file CAPE
+uploads with its SHA-256. The worker starts the live unit after submitting the
+task (`live_session.py --feeds-json ... --control-mode ...`).
+
 ### Control modes (run option `control_mode`)
 
 - `automatic` (default): the automation drives; nothing is controllable.
@@ -155,8 +168,19 @@ relay (`/api/live-feed/...`) pauses the socket above 1 MiB buffered.
 Manual and hybrid need live video and analyst control. Their session ends on
 this host: the guest observes up to its cap (duration + `extend_max_seconds`
 + boot allowance) and stops when told. **Add time** extends the session up to
-the cap; **Stop** ends it now; collection runs as usual. CAPE has no control
-modes (its timer and human module are its own).
+the cap; **Stop** ends it now; collection runs as usual.
+
+CAPE (#4370) has manual and hybrid too, with a fixed end: its scheduler runs
+the analysis for the task timeout, so Add time and Stop are refused (by the
+backend and by `live_control.py --fixed-end`) and nothing is sent at the end.
+Who drives is handed over with the same F13/F14: APIARY's module in CAPE's
+analyzer (`sandbox/cape/capev2-overrides/analyzer/windows/modules/auxiliary/apiary_hostkeys.py`,
+enabled by `conf/auxiliary.conf.d/60-apiary-hostkeys.conf`, uploaded into the
+guest with every analysis) installs a low-level keyboard hook only when the
+task options carry `apiary_control=manual|hybrid`, ignores injected keys, and
+makes each of CAPE's human-module actions wait while the analyst has control
+(manual starts paused). CAPE's human module stays CAPE's own; APIARY's
+automation profiles do not apply on CAPE and the run records that.
 
 `POST /api/v1/workbench/runs/{id}/live/control` mints a single-use control
 token (kind `apiary-ctl`, one action: `take`, `release`, `extend` with
@@ -199,7 +223,10 @@ ends its job on a reboot by design, #4047); CAPE ignores it.
 The Windows guest runs the profile in its orchestrator; the Linux guest's
 automated user is the interaction module (`guest-interact.py`); CAPE keeps its
 human module. Every automation step lands in `interaction.log` and every
-control change in `actions.jsonl`; both go into the run report's Actions.
+control change in `actions.jsonl`; both go into the run result's `actions`
+(Windows, Linux and CAPE) and the run report's Actions page shows every entry
+with all its fields, who drove, the profile, and the Linux simulated user's
+record (#4370).
 
 ### Windows live telemetry (#4370)
 

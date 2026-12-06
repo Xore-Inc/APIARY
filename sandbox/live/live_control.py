@@ -24,6 +24,13 @@ Control modes (run option control_mode):
   automatic  the automation drives and nothing is controllable; the session
              end here is only an estimate (the guest keeps its own duration).
 
+With --fixed-end (#4370, CAPE) the guest's own scheduler owns the session
+end: CAPE runs the analysis for its task timeout, so Add time and Stop are
+refused with that reason, and at the end nothing is sent (no F15). Take and
+hand back work as above: CAPE's human module is paused and resumed by the
+APIARY auxiliary module in CAPE's analyzer (apiary_hostkeys.py), which reads
+the same F13/F14 from the keyboard.
+
 In manual and hybrid runs the session end is this host's: the guest observes
 up to its cap (duration + extend_max) and stops when told. The guest is told
 through key presses the analyst can never send (the bridge drops them):
@@ -84,12 +91,15 @@ class Control:
 
     def __init__(self, *, route: str, run_id: str, domain: str, control_mode: str, duration: int,
                  extend_max: int, idle_fallback: int, boot_allowance: int, actions: Path,
-                 now: float, sender=send_key, directory: Path | None = None):
+                 now: float, sender=send_key, directory: Path | None = None, fixed_end: bool = False):
         if control_mode not in CONTROL_MODES:
             raise ValueError(f"unknown control mode {control_mode}")
         self.route, self.run_id, self.domain = route, run_id, domain
         self.control_mode = control_mode
         self.controllable = control_mode in ("manual", "hybrid")
+        self.fixed_end = bool(fixed_end)
+        if self.fixed_end:
+            extend_max = 0
         self.idle_fallback = max(15, int(idle_fallback))
         self.started = now
         self.ends_by = now + boot_allowance + duration
@@ -111,11 +121,14 @@ class Control:
             requests.unlink()
         except FileNotFoundError:
             pass
-        self.action("system", "session", {
+        session = {
             "control_mode": control_mode, "duration": duration, "extend_max": extend_max if self.controllable else 0,
             "idle_fallback": self.idle_fallback if self.controllable else 0,
             "drives": self.mode,
-        }, now)
+        }
+        if self.fixed_end:
+            session["fixed_end"] = True
+        self.action("system", "session", session, now)
         self.write(now)
 
     # --- outputs ---------------------------------------------------------------------
@@ -126,7 +139,7 @@ class Control:
             "controllable": self.controllable, "mode": self.mode, "mode_since": int(self.mode_since),
             "started": int(self.started), "ends_by": int(self.ends_by), "cap_ends_by": int(self.cap_ends_by),
             "idle_fallback": self.idle_fallback if self.controllable else 0, "stopping": self.stopping,
-            "ended": self.ended, "updated_at": int(now), "actions": self.seq,
+            "ended": self.ended, "updated_at": int(now), "actions": self.seq, "fixed_end": self.fixed_end,
         }
 
     def write(self, now: float) -> None:
@@ -193,6 +206,9 @@ class Control:
         if self.stopping and what != "stop":
             self.action(actor, "refused", {"request": what, "reason": "the run is stopping"}, now)
             return
+        if self.fixed_end and what in ("extend", "stop"):
+            self.action(actor, "refused", {"request": what, "reason": "the sandbox keeps its own analysis timer (CAPE): no added time and no early stop"}, now)
+            return
         if what == "extend":
             seconds = int(request.get("seconds") or 0)
             before = self.ends_by
@@ -223,7 +239,7 @@ class Control:
                 sent = self.sender(self.domain, KEY_RESUME)
                 self.mode, self.mode_since = "automation", now
                 self.action("system", "idle-fallback", {"idle_seconds": self.idle_fallback, "signal_sent": sent}, now)
-            if now >= self.ends_by:
+            if now >= self.ends_by and not self.fixed_end:
                 self.stop("system", "time up", now)
         elif self.stopping and self.stop_resends < STOP_RESENDS and now - self.stop_sent_at >= STOP_RESEND_SECONDS:
             # A guest that missed the key (still booting its hook) gets it again.
@@ -241,7 +257,7 @@ class Control:
 def serve(args) -> int:
     ctl = Control(route=args.route, run_id=args.run_id, domain=args.domain, control_mode=args.control_mode,
                   duration=args.duration, extend_max=args.extend_max, idle_fallback=args.idle_fallback,
-                  boot_allowance=args.boot_allowance, actions=Path(args.actions), now=time.time())
+                  boot_allowance=args.boot_allowance, actions=Path(args.actions), now=time.time(), fixed_end=args.fixed_end)
     done = {"why": ""}
 
     def on_term(_sig, _frame):
@@ -279,6 +295,7 @@ def main(argv=None) -> int:
     s.add_argument("--idle-fallback", type=int, default=120)
     s.add_argument("--boot-allowance", type=int, default=0)
     s.add_argument("--actions", required=True)
+    s.add_argument("--fixed-end", action="store_true", help="the guest's scheduler owns the end (CAPE): no extend, no stop")
     args = parser.parse_args(argv)
     if not live_common.RUN_ID.match(args.run_id) or not live_common.DOMAIN.match(args.domain):
         parser.error("bad run id or domain")

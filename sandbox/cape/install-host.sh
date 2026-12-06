@@ -115,8 +115,13 @@ install -m 0644 -o cape -g cape "$overrides/conf/capekvm.conf" "$cape_root/conf/
 for dir in "$overrides"/conf/*.conf.d; do
   name=$(basename "$dir")
   install -d -m 0755 -o cape -g cape "$cape_root/conf/$name"
-  install -m 0644 -o cape -g cape "$dir/50-apiary.conf" "$cape_root/conf/$name/50-apiary.conf"
+  for conf in "$dir"/*.conf; do
+    install -m 0644 -o cape -g cape "$conf" "$cape_root/conf/$name/$(basename "$conf")"
+  done
 done
+# #4370: APIARY's analyzer module (the host pauses/resumes CAPE's human module).
+install -m 0644 -o cape -g cape "$overrides/analyzer/windows/modules/auxiliary/apiary_hostkeys.py" \
+  "$cape_root/analyzer/windows/modules/auxiliary/apiary_hostkeys.py"
 # CAPE's sniffer runs tcpdump as `cape`. A private copy with the two capture
 # capabilities, executable by the cape group only, instead of upstream's
 # setcap on the system tcpdump (which would let every local user sniff).
