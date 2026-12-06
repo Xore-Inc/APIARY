@@ -123,9 +123,13 @@ def test_helper_takes_no_arguments_and_keeps_the_token_out_of_argv():
         "the helper must ignore arguments; its sudoers grant names a bare path, "
         "so an argument could redirect the token read (#3312)"
     )
-    assert f"env_file={ROOT_ONLY_ENV}" in helper, (
-        f"the helper must read the token from {ROOT_ONLY_ENV}, the stack's real "
-        f"location (#3312)"
+    # #4422: no token file at all any more; the helper signs with the
+    # diagnostics service identity through the root-owned minter.
+    assert "/opt/github-ci-runner-helpers/mint-service-assertion.sh" in helper, (
+        "the helper must sign with the root-owned minter (#4422)"
+    )
+    assert "BACKEND_DIAGNOSTICS_TOKEN" not in helper.split("set -euo pipefail", 1)[1], (
+        "the helper must not fall back to the unsigned scoped bearer (#4422)"
     )
     assert re.search(r"curl\b[^\n]*-K\s+-(?:\s|$)", helper), (
         "the token must be passed to curl through stdin config (-K -), not argv (#3312)"
@@ -133,8 +137,8 @@ def test_helper_takes_no_arguments_and_keeps_the_token_out_of_argv():
     assert not re.search(r"curl\b[^\n]*\s-H\s", helper), (
         "curl -H would put the service token in the host's process list (#3312)"
     )
-    assert 'header = "X-Service-Token: %s"' in helper, (
-        "the helper must send the token as the backend's X-Service-Token header"
+    assert 'header = "X-Service-Assertion: %s"' in helper, (
+        "the helper must send its signed assertion as X-Service-Assertion (#4422)"
     )
 
 

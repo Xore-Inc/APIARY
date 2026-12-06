@@ -295,7 +295,7 @@ jobs:
             # The grant is in place and the helper ran, so this is the
             # pipeline's own answer and not a provisioning gap: the token is
             # wrong (401) or the backend is not answering.
-            alert fault "sensor -> Elasticsearch -> dashboard" "metrics unavailable: source-health unreachable or unauthorized (401 = wrong/missing BACKEND_DIAGNOSTICS_TOKEN, #4235)"
+            alert fault "sensor -> Elasticsearch -> dashboard" "metrics unavailable: source-health unreachable or unauthorized (401 = the diagnostics service identity is missing, revoked or unregistered, #4422)"
           fi
           report '```'
           report 'cluster_status: 1 green, 2 yellow, 3 red. sensor state ACTIVE means the feed'
