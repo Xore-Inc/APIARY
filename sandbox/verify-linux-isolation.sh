@@ -270,7 +270,9 @@ if $run_guest; then
   guest_args=()
   if [[ -n $guest_image ]]; then
     note "# guest image: $guest_image"
-    jq -n --arg image "$guest_image" '{options: {guest_image: $image, duration_seconds: 120}}' >"$probe_dir/run-options.json"
+    # The emulated arm64 guest needs the route's longest window for the probe.
+    window=120; [[ $guest_image == debian-arm64 ]] && window=200
+    jq -n --arg image "$guest_image" --argjson w "$window" '{options: {guest_image: $image, duration_seconds: $w}}' >"$probe_dir/run-options.json"
     guest_args=(--run-options "$probe_dir/run-options.json")
   fi
   [[ $guest_image == android14 ]] && guest_args+=(--netgw-probe)

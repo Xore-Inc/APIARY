@@ -792,7 +792,10 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     probe = probe_dir / "netgw-probe-guest.sh"
     probe.write_text(f"#!/bin/bash\nTARGETS={shlex.quote(target_arg(tlist, mode))}\n" + script.split("\n", 1)[1])
     probe.chmod(0o644)
-    options = {"options": {"duration_seconds": 90, "network_mode": mode, "tls_intercept": tls, "tor_exit_country": tor_country}, "capture_name": "", "source": ""}
+    # #4182: the emulated arm64 guest (TCG, every probe step under strace) needs the
+    # route's longest window for the same probe the desktop finishes in 90 s.
+    window = 200 if guest_image == "debian-arm64" else 90
+    options = {"options": {"duration_seconds": window, "network_mode": mode, "tls_intercept": tls, "tor_exit_country": tor_country}, "capture_name": "", "source": ""}
     if guest_image != "default":
         options["options"]["guest_image"] = guest_image
     opt_file = probe_dir / "options.json"
