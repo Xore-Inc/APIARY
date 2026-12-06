@@ -377,7 +377,9 @@ case "$kind" in
     runner=("$sample")
     # #4041: a non-x86 ELF runs through the base image's qemu-user binfmt
     # handler (still inside this VM, same uid, same strace). Say so.
-    if grep -qE 'x86-64|80386' "$result/file-type.txt"; then
+    # #4182: on the Debian ARM guest an aarch64 ELF is the native one.
+    if grep -qE 'x86-64|80386' "$result/file-type.txt" && [[ $(uname -m) == x86_64 ]] ||
+       grep -qE 'ARM aarch64' "$result/file-type.txt" && [[ $(uname -m) == aarch64 ]]; then
       printf 'linux-native\n' >"$result/execution-mode.txt"
     else
       printf 'linux-qemu-user\n' >"$result/execution-mode.txt"

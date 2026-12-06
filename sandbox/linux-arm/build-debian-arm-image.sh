@@ -176,7 +176,7 @@ WantedBy=multi-user.target
 stage_finish() {
   local disk="$build/stage-realism.qcow2" final="$build/debian-arm64.qcow2"
   rm -f -- "$final"
-  virt-sparsify --quiet --compress "$disk" "$final"
+  TMPDIR=$build virt-sparsify --quiet --check-tmpdir=continue --compress "$disk" "$final"
   sha256sum "$final" | awk '{print $1"  debian-arm64.qcow2"}' >"$final.sha256"
   log "finish: install into $base_dir"
   bash "$sandbox_dir/seal-linux-base.sh" unseal

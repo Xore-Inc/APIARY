@@ -59,6 +59,7 @@ check is `linux-desktop/antivm/antivm-check.sh` (25 checks).
 | win11 | 6 -> **2** | 19 -> **8** (of 39) |
 | win10 | 4 -> **3** | 18 -> **8** |
 | server2025 | 5 -> **2** | 17 -> **8** |
+| CAPE win11 | 7 -> **6** | (pafish only: CAPE keeps no start directory; the traced lines come from the NtWriteFile buffers in CAPE's behaviour log, `cape-antivm-run.sh`) |
 | Ubuntu desktop | (n/a) | 11 -> **7** (VGA head, as run) / 4 with no PCI display |
 
 "Before" is each image's domain as it was on 2026-12-06 (persona identity of
@@ -89,7 +90,9 @@ interaction module. Evidence: `evidence/images-4182-*/antivm/`.
   blacklisted (`blacklist-hypervisor.conf`); the disk grows to 120 GB
   (`grow-desktop-disk.sh`, new builds start at 120 GB).
 - **CAPE guest**: the CPUID hypervisor bit cleared and the same ACPI/SMBIOS/
-  topology fixes (`cape/win11-cape-kvm.xml`).
+  topology fixes (`cape/win11-cape-kvm.xml`). Its remaining click and dialog
+  checks belong to CAPE's own human module (the dialog watcher is in the Windows
+  sandbox's orchestrator, not in CAPE's analyzer): open.
 
 ### What cannot be fixed here, and why
 

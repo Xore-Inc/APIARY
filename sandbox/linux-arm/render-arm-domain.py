@@ -166,15 +166,16 @@ def render(persona: dict, args) -> str:
 
 
 def qemu_readable(path: str) -> None:
-    """0640 with QEMU's group (qemu on EL, libvirt-qemu on Debian): only root and QEMU read it."""
-    import grp
+    """Owned by QEMU's account (qemu on EL, libvirt-qemu on Debian), mode 0400:
+    only QEMU (and root) read it, nobody writes it."""
+    import pwd
     for name in ("qemu", "libvirt-qemu"):
         try:
-            os.chown(path, 0, grp.getgrnam(name).gr_gid)
+            os.chown(path, pwd.getpwnam(name).pw_uid, 0)
             break
         except (KeyError, PermissionError):
             continue
-    os.chmod(path, 0o640)
+    os.chmod(path, 0o400)
 
 
 def main(argv=None) -> int:
