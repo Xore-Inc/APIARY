@@ -602,26 +602,18 @@ def test_the_default_url_is_the_dashboards_export_route():
     )
 
 
-def test_compose_points_the_sidecar_at_the_same_route_without_the_service_token():
-    """The URL in docker-compose.yml overrides the script's default, so a
-    fixed default alone would change nothing on a deployed VPS."""
+def test_compose_no_longer_runs_the_bearer_sidecar_and_portbridge_still_reads_the_list():
+    """#4432 retired the sidecar that held the unsigned export bearer: the pull
+    runs on the host, signed (apiary-manual-blackhole-pull.timer). portbridge
+    still reads the same manual.txt from the same volume, and the VPS compose
+    file holds neither the export bearer nor the backend-wide token."""
     text = COMPOSE.read_text(encoding="utf-8")
-    service = text[text.index("  portbridge-manual-blackhole-refresh:") :]
-    service = service[: service.index("    profiles:")]
-    env = re.search(r"environment:\n((?:      - .*\n|      #.*\n)+)", service)
-    assert env, "the sidecar's environment block was not found in vps/docker-compose.yml"
-    entries = env.group(1)
-    url = next((ln for ln in entries.splitlines() if "MANUAL_BLACKHOLE_URL=" in ln), None)
-    assert url, "docker-compose.yml no longer sets MANUAL_BLACKHOLE_URL for the sidecar"
-    assert url.rstrip().endswith(EXPORT_ROUTE), f"compose must carry the dashboard's export route; got {url!r}"
-    assert "DASHBOARD_CANDIDATE_HOST" in url and "DASHBOARD_CANDIDATE_PORT" in url, (
-        f"compose must follow the configurable dashboard destination (#3648); got {url!r}"
-    )
-    assert f"{TOKEN_ENV}=${{{TOKEN_ENV}:-}}" in entries, f"compose must pass {TOKEN_ENV} through"
-    code = "\n".join(ln for ln in service.splitlines() if not ln.lstrip().startswith("#"))
-    assert SERVICE_TOKEN_ENV not in code, (
-        f"the sidecar must not receive {SERVICE_TOKEN_ENV}: the VPS holds the export token only (#3578)"
-    )
+    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    assert "portbridge-manual-blackhole-refresh:" not in code, "the bearer sidecar is still a compose service"
+    assert TOKEN_ENV not in code, f"compose still passes {TOKEN_ENV}"
+    assert SERVICE_TOKEN_ENV not in code
+    assert "BLACKHOLE_MANUAL_LIST=/blackhole/manual.txt" in code, "portbridge must keep reading the manual list"
+    assert "portbridge-blackhole:/blackhole:ro" in code
     assert OLD_BFF_PATH not in text, "the old /bff export URL is still configured in vps/docker-compose.yml"
 
 
@@ -670,32 +662,29 @@ def test_the_token_is_handed_to_curl_out_of_argv():
 
 
 def test_no_credential_is_committed_anywhere_it_touches():
-    """No hardcoded token, and the .env.example entry ships empty. A literal
-    here would be a live credential, in a public repository, forever.
-    Compose's own `${BLACKHOLE_EXPORT_TOKEN:-}` is the interpolation, not a
-    literal, and is the only shape allowed."""
+    """No hardcoded token. #4432: the VPS no longer holds the export bearer at
+    all, so .env.example does not ask for it, and never for the backend-wide
+    token."""
     for path, text in ((SCRIPT, _script_text()), (COMPOSE, COMPOSE.read_text(encoding="utf-8"))):
         assert not re.search(rf"{TOKEN_ENV}\s*=\s*(?!\$\{{|\$)\S", text), (
-            f"{path.name} assigns a literal value to {TOKEN_ENV}; it must be an "
-            "operator-supplied environment value, interpolated or empty"
+            f"{path.name} assigns a literal value to {TOKEN_ENV}"
         )
     example = VPS_ENV_EXAMPLE.read_text(encoding="utf-8")
-    assert f"{TOKEN_ENV}=\n" in example, (
-        f"vps/.env.example must document {TOKEN_ENV} with an empty value, the way every other secret here is documented"
-    )
+    assert f"\n{TOKEN_ENV}=" not in example, f"vps/.env.example must not ask for {TOKEN_ENV} any more (#4432)"
     assert f"\n{SERVICE_TOKEN_ENV}=" not in example, (
         f"vps/.env.example must not ask the VPS for {SERVICE_TOKEN_ENV} any more (#3578)"
     )
 
 
-def test_the_env_example_says_this_is_not_the_service_token():
-    """The point of the export-only token: this host never holds the
-    backend-wide secret. The documentation must say so where the value is set."""
+def test_the_env_example_says_the_pull_is_signed_now():
+    """Where the bearer used to be set, the file says what replaced it and
+    where the key lives (never in this file)."""
     example = VPS_ENV_EXAMPLE.read_text(encoding="utf-8")
-    section = example[example.index("Blocklist export token") : example.index(f"{TOKEN_ENV}=")]
-    assert "EXPORT_TOKEN" in section, "the entry must name the dashboard's EXPORT_TOKEN as the value to copy"
-    assert "NOT the dashboard's SERVICE_TOKEN" in section
-    assert "chmod 600" in section, "the entry must record that the file holding the token is 600 and never in the repository"
+    section = example[example.index("Blocklist export pull") :]
+    assert "4432" in section and "vps-export" in section
+    assert "/etc/apiary/service-identities" in section
+    assert "install-manual-blackhole-pull.sh" in section
+    assert "chmod 600" in section
 
 
 # ------------------------------------------- 5. the route itself is not changed ----

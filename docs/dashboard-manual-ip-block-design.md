@@ -207,6 +207,30 @@ decision on apiary-dashboard#246 is a second, narrower credential:
   service. Verify the export answers 200 with the export token and 401 with
   the service token.
 
+### #4432 (2026-12-06): the puller signs with its own service identity
+
+Follow-up to #4422/#4424 under Xore's anti-forgery criteria: no unsigned shared
+bearer reaches the export any more.
+
+- The VPS signs every pull with its own Ed25519 key, the `vps-export` service
+  identity (root 0600 in `/etc/apiary/service-identities` on the VPS, nowhere
+  else), and sends `X-Export-Assertion`: an EdDSA JWS with a kid, exactly the
+  claims `iss`/`sub`/`aud=apiary-dashboard:export`/`iat`/`nbf`/`exp` (60 s)/
+  `jti`/`htm`/`htu`, bound to `GET /export/portbridge-manual-blackhole.txt`.
+- The dashboard verifies it with the public key only
+  (`EXPORT_IDENTITIES_FILE`), refuses a replayed `jti`, a wrong audience, a
+  token for another route, `alg: none` and every other algorithm, and revokes
+  by kid or fingerprint through `EXPORT_IDENTITY_DENYLIST_FILE` without a
+  redeploy. The allow-list is in its code (`EXPORT_CALLERS`).
+- Because the key never enters a container, the pull moved from the
+  `portbridge-manual-blackhole-refresh` sidecar to a host timer,
+  `apiary-manual-blackhole-pull.timer`, running the same script in one-shot
+  mode with the same four checks and the same atomic write into the
+  `portbridge-blackhole` volume. The sidecar is gone from `vps/docker-compose.yml`.
+- Rollout was observe, then enforce (`EXPORT_IDENTITY_MODE` on the dashboard).
+  After enforcement the dashboard's `EXPORT_TOKEN` and the VPS's
+  `BLACKHOLE_EXPORT_TOKEN` are unset; a bearer-only pull is a 401.
+
 ## What "first step" deliberately leaves out
 
 - No CIDR blocking, no rate limit on how often an IP can be toggled — neither

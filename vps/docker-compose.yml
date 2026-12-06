@@ -558,7 +558,7 @@ services:
       # #914: operator-triggered manual blocks from the dashboard, unioned
       # with the maltrail feed above by blackhole.go. Same "missing file is a
       # no-op, not an error" posture as BLACKHOLE_LIST -- see
-      # portbridge-manual-blackhole-refresh.sh for what keeps it current.
+      # apiary-manual-blackhole-pull.timer (#4432) for what keeps it current.
       - BLACKHOLE_MANUAL_LIST=/blackhole/manual.txt
       # #1509: endlessh (tcp:2022, :pp -- endlessh-honeypot/proxyproto.go
       # parses PROXY protocol directly, same as citrix/cisco-asa/rdp/dnp3/
@@ -579,13 +579,12 @@ services:
       # only needs the socket file's own permission bits, which the kernel
       # checks independently of the mount's read-only flag.
       - p0f-api-socket:/run/p0f:ro
-      # #268/#914: read-only from portbridge's side -- only the two refresh
-      # sidecars below (portbridge-blackhole-refresh for the maltrail feed,
-      # portbridge-manual-blackhole-refresh for dashboard-triggered manual
-      # blocks) ever write here, each its own filename. Populated only if
-      # that sidecar's "blackhole" profile is active; see BLACKHOLE_LIST's
-      # comment above for why an empty/missing volume is a safe no-op, not
-      # an error.
+      # #268/#914: read-only from portbridge's side -- only the maltrail
+      # refresh sidecar below (portbridge-blackhole-refresh, mass_scanner.txt)
+      # and the host's signed manual pull (apiary-manual-blackhole-pull.timer,
+      # manual.txt, #4432) ever write here, each its own filename. See
+      # BLACKHOLE_LIST's comment above for why an empty/missing volume is a
+      # safe no-op, not an error.
       - portbridge-blackhole:/blackhole:ro
     depends_on:
       p0f:
@@ -612,46 +611,14 @@ services:
     deploy:
       resources: { limits: { cpus: "0.25", memory: 128M } }
 
-  # #914: keeps portbridge's manual (operator-triggered) blackhole list
-  # current, pulling from the dashboard over the WireGuard tunnel that
-  # already exists rather than the VPS accepting a new inbound write channel
-  # -- see docs/dashboard-manual-ip-block-design.md decision 4. Same
-  # opt-in-via-"blackhole"-profile posture as portbridge-blackhole-refresh
-  # above: portbridge itself needs no profile and no restart either way, it
-  # just polls BLACKHOLE_MANUAL_LIST on a timer (blackhole.go). Shares the
-  # same portbridge-blackhole volume as the maltrail refresh -- both write
-  # different filenames into the same directory portbridge reads both from.
-  #
-  # #3578 / apiary-dashboard#246: this sidecar holds an export-only token
-  # (BLACKHOLE_EXPORT_TOKEN), never the dashboard's SERVICE_TOKEN, which
-  # reaches the whole backend. It fetches the rewrite dashboard's own export
-  # route over the WireGuard tunnel; the host and port follow
-  # DASHBOARD_CANDIDATE_HOST/PORT, the same pair the staging bridge uses. An
-  # auth error or an outage keeps the last good list (see the script header).
-  # Enable only after the dashboard runs with EXPORT_TOKEN and this host's
-  # .env carries the same value.
-  portbridge-manual-blackhole-refresh:
-    image: ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84
-    container_name: hp-portbridge-manual-blackhole-refresh
-    restart: unless-stopped
-    user: root
-    entrypoint: ["/bin/sh", "/usr/local/bin/portbridge-manual-blackhole-refresh.sh"]
-    environment:
-      - BLACKHOLE_MANUAL_LIST=/blackhole/manual.txt
-      - MANUAL_BLACKHOLE_URL=http://${DASHBOARD_CANDIDATE_HOST:-10.8.0.2}:${DASHBOARD_CANDIDATE_PORT:-19092}/export/portbridge-manual-blackhole.txt
-      - MANUAL_REFRESH_INTERVAL_SECONDS=300
-      # The dashboard's EXPORT_TOKEN. Set it in vps/.env (git-ignored, chmod
-      # 600); it is never written to the list file and never printed. Passed
-      # with ${VAR:-} rather than ${VAR:?}: an unset value must not take down
-      # an unrelated compose profile, and the script's own [E-NO-EXPORT-TOKEN]
-      # refusal is the loud signal.
-      - BLACKHOLE_EXPORT_TOKEN=${BLACKHOLE_EXPORT_TOKEN:-}
-    volumes:
-      - ./portbridge-manual-blackhole-refresh.sh:/usr/local/bin/portbridge-manual-blackhole-refresh.sh:ro
-      - portbridge-blackhole:/blackhole
-    profiles: ["blackhole"]
-    deploy:
-      resources: { limits: { cpus: "0.25", memory: 128M } }
+  # #914/#4432: portbridge's manual (operator-triggered) blackhole list is kept
+  # current by a HOST timer, not a sidecar: apiary-manual-blackhole-pull.timer
+  # (vps/install-manual-blackhole-pull.sh) pulls the dashboard's export every 5
+  # minutes over WireGuard, signed with the VPS's own vps-export service
+  # identity (its key is root 0600 on the host and never enters a container),
+  # and writes manual.txt into the portbridge-blackhole volume, atomically.
+  # The portbridge-manual-blackhole-refresh sidecar that held the unsigned
+  # BLACKHOLE_EXPORT_TOKEN was retired with it (#4432).
 
   # Bounds the portbridge connection log (copytruncate: the writer keeps its
   # O_APPEND fd). The threshold is the home dashboard's tail-read cap (8 MiB),

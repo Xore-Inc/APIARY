@@ -1,0 +1,13 @@
+# #4432: every 5 minutes, like the sidecar it replaces (an operator block
+# should reach portbridge quickly).
+[Unit]
+Description=APIARY: signed pull of the dashboard's manual blackhole list every 5 minutes (#4432)
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
