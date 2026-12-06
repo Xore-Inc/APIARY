@@ -123,6 +123,7 @@ def test_with_a_private_work_dir_a_planted_symlink_is_replaced_never_followed(tm
     assert proc.returncode == 0, proc.stderr
     dest = tmp_path / "blackhole" / "manual.txt"
     assert not dest.is_symlink() and contents == LIST
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o644, "the list keeps the mode the sidecar wrote it with"
     assert victim.read_text() == "do not touch\n"
     assert list(work.iterdir()) == []
 

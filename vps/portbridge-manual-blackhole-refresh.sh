@@ -207,6 +207,9 @@ while true; do
       # is already proven to be a list, so a zero count is a fact to log,
       # not a failure to trip over.
       count=$(grep -cE "$address_re" "$tmp" || true)
+      # mktemp makes the staged file 0600; the list is not a secret, and
+      # portbridge (or anyone inspecting the volume) reads it as before.
+      chmod 0644 "$tmp"
       mv -f "$tmp" "$dest"
       echo "portbridge-manual-blackhole-refresh: updated $dest ($count addresses)" >&2
     fi
