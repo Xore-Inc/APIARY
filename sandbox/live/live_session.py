@@ -53,6 +53,8 @@ def start_control(args):
     if not script.is_file():
         return None
     try:
+        # The CAPE worker cannot write here (its unit is read-only); this root unit can.
+        Path(args.actions).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         log = open(Path(args.actions).with_name("live-control.log"), "w")
         return subprocess.Popen([sys.executable, "-I", str(script), "serve", "--route", args.route, "--run-id", args.run_id,
                                  "--domain", args.domain, "--control-mode", args.control_mode, "--duration", str(args.duration),

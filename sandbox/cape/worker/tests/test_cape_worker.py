@@ -489,7 +489,6 @@ def test_control_modes_live_feeds_and_the_live_suricata_pass():
         check(unit == "apiary-live-cape-job" and "--feeds-json" in argv and "--control-mode" in argv, "the live unit gets feeds and control")
         sent = json.loads(argv[argv.index("--feeds-json") + 1])
         check(sent["cape_logs"].endswith("/31/logs") and argv[argv.index("--idle-fallback") + 1] == "45", "feeds and idle fallback passed")
-        check((td / "runs" / "cape-job").is_dir(), "the run directory for the action log exists")
         ids_py = td / "sbx_ids.py"
         ids_py.write_text("")
         worker.IDS_PY = str(ids_py)

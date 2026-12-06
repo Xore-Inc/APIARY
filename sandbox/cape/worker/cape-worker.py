@@ -628,7 +628,7 @@ def live_start(plan: "RunPlan", sha: str, job: str, task_id: int | None = None, 
     args = ["--route", "cape", "--domain", CAPE_DOMAIN, "--job", job, "--out", str(RESULTS_DIR / f"{sha}.screen.webm"),
             "--max-seconds", str(int(plan.timeout) + 300), "--interactive", "1" if plan.live_interactive else "0"]
     if plan.run_id and task_id is not None and run_dir is not None:
-        run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # The run directory is made by the root unit (this worker's view of it is read-only).
         args += ["--feeds-json", json.dumps(live_feeds(task_id, run_dir, ids_eve)),
                  "--control-mode", plan.control_mode, "--duration", str(int(plan.timeout)),
                  "--idle-fallback", str(plan.idle_fallback), "--actions", str(run_dir / "actions.jsonl")]
