@@ -50,6 +50,12 @@ Not vendored: everything else in upstream's `src/` (`Ghosts.Client.Lite`,
 repo actually builds, matching #324's own original scope decision to skip
 GHOSTS' operator-facing tooling.
 
+Also not vendored (#3923): upstream's example `Ghosts.Api/docker-compose.yml`
+(postgres 16.8 + grafana + the API). Neither Dockerfile copies or reads it,
+nothing deploys it (`sandbox/ghosts/compose.yml` is this repository's GHOSTS
+stack), and the base-image scan was measuring its two unused images. Leave it
+out when re-copying a bumped pin.
+
 ## What's stripped at build time
 
 The vendored tree itself stays upstream-verbatim — but `ghosts-api` is not

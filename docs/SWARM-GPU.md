@@ -31,7 +31,6 @@ GPU consumers, all Compose, all reserving the card by UUID through
 | Compose file | Service | Swarm blockers besides the GPU |
 |---|---|---|
 | `analysis/ghidra/docker-compose.ghidra.gpu.yml` | `ollama` | consumers on the bridge `honeypot-llm` and the overlay `galah-broker_back` |
-| `analysis/ghidra/training/compose.yaml` | `train` | `ipc: host`, `memlock` ulimit; a run-to-completion job |
 | `arcane/home/rex86-eval/compose.yml` | `rex86-eval` | `shm_size: 16gb`; a run-to-completion job |
 | `docker-compose.arcane.gpu.yml` | `arcane` | the control plane (GPU panel only); never a stack |
 

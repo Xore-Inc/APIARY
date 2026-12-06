@@ -16,10 +16,11 @@
 # │ not the ./sandbox/results/current default below, which only applies  │
 # │ to a manual `docker compose up` run outside the orchestrator (#510).  │
 # │                                                                       │
-# │ INetSim and mitmproxy are NOT started automatically: in-guest         │
-# │ FakeNet-NG (started by the orchestrator inside the guest itself)      │
-# │ already supersedes INetSim's fake-internet job, and mitmproxy stays   │
-# │ opt-in (`--profile mitm`) as documented below. Only Zeek/Suricata/    │
+# │ INetSim is NOT started automatically: in-guest FakeNet-NG (started by │
+# │ the orchestrator inside the guest itself) already supersedes its      │
+# │ fake-internet job. TLS interception is the netgw `mitm` network mode  │
+# │ (sandbox/netgw, docs/sandbox/network-modes.md), not a service here    │
+# │ (#3923 removed the old opt-in mitmproxy profile). Only Zeek/Suricata/ │
 # │ tcpdump have no in-guest equivalent -- they see the host-side bridge, │
 # │ the only vantage point for traffic the guest sends to an address      │
 # │ nothing answers on.                                                  │
@@ -29,7 +30,6 @@
 #
 #   10.10.10.1    INetSim        the fake internet — DNS, HTTP/S, SMTP, FTP, IRC
 #   10.10.10.2    the guest      static DHCP lease pinned to its MAC
-#   10.10.10.3    mitmproxy      opt-in TLS interception (profile: mitm)
 #   10.10.10.254  the host       libvirt bridge address; no forwarding to WAN
 #
 # Zeek and Suricata are not on that subnet at all. They sniff the bridge from
@@ -92,45 +92,11 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # ===== MITMPROXY — opt-in, one sample at a time =====
-  # Off by default (`--profile mitm` to start it), because turning it on means
-  # editing dns_default_ip to 10.10.10.3 so HTTP/S lands here first — and that
-  # same change points SMTP, FTP and IRC at a proxy that does not speak them.
-  # Worth it when you need decrypted request bodies from a specific sample;
-  # a net loss as a standing default.
-  #
-  # The guest must trust the mitmproxy CA for TLS interception to be silent.
-  # Install it in the golden image before taking GOLDEN_READY — a certificate
-  # error is itself an evasion trigger for some families.
-  mitmproxy:
-    <<: *gateway-defaults
-    profiles: ["mitm"]
-    image: mitmproxy/mitmproxy:12.3.1@sha256:2711066c855659b5af8b1dbb84494ed3eff69b42ece439c60b4fe09a2db829d4
-    container_name: sbx-mitmproxy
-    networks:
-      sandbox:
-        ipv4_address: 10.10.10.3
-    command: >
-      mitmdump
-      --mode reverse:http://10.10.10.1
-      --listen-host 0.0.0.0
-      --listen-port 80
-      --set stream_large_bodies=10m
-      --save-stream-file /flows/mitmproxy_flows.bin
-    volumes:
-      - ${SANDBOX_RESULTS_DIR:-./sandbox/results/current}:/flows
-    cap_drop:
-      - ALL
-    cap_add:
-      - NET_BIND_SERVICE
-    security_opt:
-      - no-new-privileges:true
-
   # ===== ZEEK — protocol record of the whole detonation =====
   # host networking plus NET_ADMIN/NET_RAW because it needs the bridge device
   # itself, not a container interface. This is a genuine privilege grant and it
-  # is why only the two sniffers get it — INetSim and mitmproxy above run with
-  # ALL capabilities dropped.
+  # is why only the sniffers get it — INetSim above runs with ALL capabilities
+  # dropped except the three it needs.
   zeek:
     <<: *gateway-defaults
     image: ghcr.io/xore-inc/base-zeek:9.0.2@sha256:62400a6edd1005b1ef30dbc9312f1e3827fcea4a422fd782d9eb429c9da859ca

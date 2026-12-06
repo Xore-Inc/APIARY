@@ -52,17 +52,14 @@ part of `docker-compose.yml` and must never be merged into it.
   side with `network_mode: host` and `NET_ADMIN`/`NET_RAW`. That vantage
   point is the only one that sees traffic addressed to something nothing
   answers on. It is also a genuine privilege grant, which is why only these
-  three sniffers have it — INetSim and mitmproxy run with all capabilities
-  dropped.
+  three sniffers have it — INetSim runs with all capabilities dropped except
+  the three it needs.
 - **tcpdump** writes `network.pcap`. Zeek's logs are derived evidence; the pcap
   is the primary record and the one thing you cannot reconstruct if a parser
   turns out to have been wrong about a protocol.
-- **mitmproxy** is opt-in (`--profile mitm`) and off by default. Enabling it
-  means pointing `dns_default_ip` at `10.10.10.3`, which also aims SMTP, FTP and
-  IRC at a proxy that does not speak them. Worth it for decrypted bodies from
-  one specific sample; a net loss as a standing default. The guest must trust
-  its CA before `GOLDEN_READY` is taken — a certificate error is itself an
-  evasion trigger for some families.
+- **TLS interception** is not part of this compose file any more (#3923). It is
+  the `mitm` network mode of the per-run gateway (`sandbox/netgw`, see
+  `docs/sandbox/network-modes.md`), which serves the Windows bridge too.
 
 ### 1.2 Linux / Wine runner
 
