@@ -289,7 +289,9 @@ def sigma_rules(base: str, model: str, payload: dict, ref: str, asker=ask_model,
     # A rejected rule is never offered: only its title and why are kept.
     rejected = [{"title": r.get("title") or "", "errors": r.get("errors") or []} for r in rules if not r.get("ok")]
     return {"model": model, "prompt_version": SIGMA_PROMPT_VERSION, "rules": offered, "rejected": rejected,
-            "offered": len(offered), "linter": checked.get("linter") or {}, "evidence_cut": cut,
+            # Not "offered": rules-yara's result maps that as a boolean on the
+            # same index (dynamic mapping), and a count there fails the write.
+            "rules_offered": len(offered), "linter": checked.get("linter") or {}, "evidence_cut": cut,
             "attempts": attempts}
 
 

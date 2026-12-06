@@ -93,7 +93,8 @@ def test_sigma_offers_only_what_passed():
                        {"evidence": EVIDENCE, "kind": "cape", "platform": ""}, "sha", asker=asker, linter=linter)
     check(len(calls) == 1 and calls[0][0] == report_llm.SIGMA_MODEL, "one call with the rules pick when a rule passed")
     check("registry_set" in calls[0][1], "a CAPE run is written for Windows log sources")
-    check(r["offered"] == 1 and [x["title"] for x in r["rules"]] == ["Run key"], "the rule that passed is offered")
+    check(r["rules_offered"] == 1 and [x["title"] for x in r["rules"]] == ["Run key"], "the rule that passed is offered")
+    check("offered" not in r, "no 'offered' key: rules-yara maps result.offered as a boolean on the same index")
     check(r["rejected"] == [{"title": "Broken", "errors": ["Unknown modifier 'containz'"]}]
           and "secret" not in json.dumps(r), "a rejected rule is never offered: only its title and the reasons are kept")
 
@@ -110,10 +111,10 @@ def test_sigma_retries_with_the_findings():
                                asker=asker, linter=lambda *a: next(answers))
     check(len(users) == 2 and "failed the Sigma linter" in users[1] and "containz" in users[1],
           "when nothing passed the model is asked again with the linter's findings")
-    check(r["offered"] == 1 and len(r["attempts"]) == 2, "and the fixed rule is offered")
+    check(r["rules_offered"] == 1 and len(r["attempts"]) == 2, "and the fixed rule is offered")
     none = report_llm.sigma_rules("http://x", "m", {"evidence": {}, "platform": "Linux"}, "job",
                                   asker=asker, linter=lambda *a: {"rules": [BAD]})
-    check(none["offered"] == 0 and none["rules"] == [] and len(none["attempts"]) == 2,
+    check(none["rules_offered"] == 0 and none["rules"] == [] and len(none["attempts"]) == 2,
           "two failed attempts offer nothing")
 
 
@@ -188,13 +189,13 @@ def test_drainer_runs_a_report_job():
 
     def fake_run(job_type, base, model, payload, ref):
         ran.update(job_type=job_type, base=base, model=model, ref=ref)
-        return {"offered": 1, "rejected": [], "rules": [GOOD]}
+        return {"rules_offered": 1, "rejected": [], "rules": [GOOD]}
     drain.report_llm.run = fake_run
     rc = drain.main()
     check(rc == 0 and ran == {"job_type": "sandbox-report-sigma", "base": "http://127.0.0.1:11434",
                               "model": "apiary/agentic-27b-v2:iq4_xs", "ref": "windows-1-abc"},
           "the drainer runs the job on the local Ollama with the model recorded on the job")
-    check("running" in writes and writes.get("completed", (None, {}))[1]["offered"] == 1,
+    check("running" in writes and writes.get("completed", (None, {}))[1]["rules_offered"] == 1,
           "and puts the result on the queue document")
 
 
