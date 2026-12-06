@@ -198,6 +198,18 @@ services:
       # is no dev access. Never a rotation slot of the production values.
       - DEV_SERVICE_TOKEN=${DEV_SERVICE_TOKEN:-}
       - DEV_ACTOR_ASSERTION_PUBLIC_KEY=${DEV_ACTOR_ASSERTION_PUBLIC_KEY:-}
+      # #4422: verified identities. IDENTITY_MODE observe (default) logs what
+      # enforce refuses: an admin-only read with no verified admin assertion,
+      # a user assertion without iss/nbf/jti or replayed, an unsigned scoped
+      # bearer. enforce needs ACTOR_ASSERTION_MODE=enforce. The two files are
+      # public data (no secrets), mounted read-only from
+      # /etc/apiary/backend-identities and re-read when they change:
+      # SERVICE_IDENTITIES_FILE lists `kid caller public-key` lines,
+      # IDENTITY_DENYLIST_FILE revoked key ids / key fingerprints.
+      # Runbook: docs/BACKEND-TRUST-BOUNDARY.md "Service identities".
+      - IDENTITY_MODE=${IDENTITY_MODE:-observe}
+      - SERVICE_IDENTITIES_FILE=${SERVICE_IDENTITIES_FILE:-}
+      - IDENTITY_DENYLIST_FILE=${IDENTITY_DENYLIST_FILE:-}
       # #4235: the diagnostics workflow's own scoped token (x-service-token):
       # GET /api/v1/source-health and nothing else, no actor, redacted as a
       # viewer. Only this instance answers the diagnostics helper. Unset: the
@@ -283,6 +295,9 @@ services:
     volumes:
       # #3981: the APIARY CA that ELASTICSEARCH_CA_CERT names.
       - /etc/apiary/es-ca:/etc/apiary/es-ca:ro
+      # #4422: service identity registry and denylist (public keys and key
+      # ids only, no secrets), re-read on change.
+      - /etc/apiary/backend-identities:/etc/apiary/backend-identities:ro
       - dashboard-state:/state
       - services-adapter-socket:/run/services-adapter
       - dionaea-lib:/dionaea-lib:ro

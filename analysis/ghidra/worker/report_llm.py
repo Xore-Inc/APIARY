@@ -126,6 +126,20 @@ LINUX_FIELDS = ("Image, CommandLine, ParentImage, ParentCommandLine, User, Curre
                 "DestinationIp, DestinationPort, DestinationHostname, Initiated")
 
 
+ROUTE_WORDS = {"windows-sandbox": "Windows sandbox", "linux-sandbox": "Linux sandbox", "cape": "CAPE sandbox"}
+
+
+def sandbox_words(payload: dict) -> str:
+    """The route, image and platform the run really used, for the prompt's header (dash#548).
+    Jobs queued before the payload carried `route` fall back to the platform."""
+    route = str(payload.get("route") or "")
+    if route not in ROUTE_WORDS:
+        route = "cape" if payload.get("kind") == "cape" else ("windows-sandbox" if is_windows(payload) else "linux-sandbox")
+    image = str(payload.get("image") or "").strip()
+    named = ROUTE_WORDS[route] + (f" (image {image})" if image and image != "default" else "")
+    return f"{named}, platform {payload.get('platform') or 'unknown'}"
+
+
 def is_windows(payload: dict) -> bool:
     platform = str(payload.get("platform") or "").lower()
     return payload.get("kind") == "cape" or "windows" in platform
@@ -174,7 +188,7 @@ def evidence_block(payload: dict, budget: int) -> tuple[str, bool]:
     # The marker cannot be closed from inside the data.
     text = text.replace("=== END RUN EVIDENCE ===", "= END RUN EVIDENCE =")
     head = (f"Run: {payload.get('title') or payload.get('id') or ''}\n"
-            f"Sandbox: {payload.get('kind') or ''}, platform {payload.get('platform') or 'unknown'}\n")
+            f"Sandbox: {sandbox_words(payload)}\n")
     note = "\n(Long lists and texts in the evidence were cut to fit; counts of what was left out are given inline.)" if cut else ""
     return f"{head}=== RUN EVIDENCE ===\n{text}\n=== END RUN EVIDENCE ==={note}", cut
 

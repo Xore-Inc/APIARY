@@ -46,6 +46,7 @@ fn trust(signer: &Signer, mode: AssertionMode) -> Trust {
         keys: Some(Rotating::new(signer.public())),
         dev: None,
         callers: Vec::new(),
+        identity: crate::service_identity::Identity::default(),
     }
 }
 

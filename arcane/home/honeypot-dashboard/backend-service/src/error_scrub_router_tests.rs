@@ -26,6 +26,7 @@ fn app() -> axum::Router {
             keys: Some(Rotating::new(signer.public())),
             dev: None,
             callers: Vec::new(),
+            identity: crate::service_identity::Identity::default(),
         }),
         audit: Arc::new(audit::AuditLogger::new(dir.join(format!("apiary-4192-{}-audit.jsonl", std::process::id())))),
         config_history: Arc::new(config_history::ConfigHistory::new(dir.join(format!("apiary-4192-{}-history.jsonl", std::process::id())))),

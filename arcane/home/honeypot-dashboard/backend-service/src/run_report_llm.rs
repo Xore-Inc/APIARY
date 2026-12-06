@@ -290,8 +290,29 @@ pub async fn get(
     Ok(Json(json!({"kind": kind, "id": id, "summary": summary, "sigma": sigma})))
 }
 
-/// The run's evidence, title and platform, read from its own index.
-async fn run_evidence(state: &AppState, kind: &str, id: &str) -> Result<(Value, String, String), (StatusCode, String)> {
+/// The sandbox route and guest image a stored run really used, in the words the
+/// prompt names (dash#548): never a fixed "Linux". The route follows the run's
+/// platform (the Windows runner writes `Windows`), the image is its `guest_image`.
+pub fn sandbox_route(doc: &Value) -> (&'static str, String) {
+    let platform = doc["sandbox"]["platform"].as_str().or(doc["platform"].as_str()).unwrap_or("");
+    let image = doc["sandbox"]["guest_image"].as_str().or(doc["guest_image"].as_str()).unwrap_or("").trim().to_string();
+    if platform.to_ascii_lowercase().contains("windows") {
+        ("windows-sandbox", image)
+    } else {
+        ("linux-sandbox", image)
+    }
+}
+
+/// The run's evidence and the words that name it, read from its own index.
+struct RunContext {
+    evidence: Value,
+    title: String,
+    platform: String,
+    route: String,
+    image: String,
+}
+
+async fn run_evidence(state: &AppState, kind: &str, id: &str) -> Result<RunContext, (StatusCode, String)> {
     if kind == "cape" {
         let doc = state
             .es
@@ -302,7 +323,8 @@ async fn run_evidence(state: &AppState, kind: &str, id: &str) -> Result<(Value, 
         let cape = &doc["cape"];
         let name = cape["report"]["target"]["file"]["name"].as_str().unwrap_or("").to_string();
         let title = if name.is_empty() { format!("CAPE run of {}", &id[..12]) } else { format!("CAPE run of {name}") };
-        return Ok((cape_evidence(cape), title, "Windows".into()));
+        let image = cape["report"]["info"]["machine"]["label"].as_str().unwrap_or("").to_string();
+        return Ok(RunContext { evidence: cape_evidence(cape), title, platform: "Windows".into(), route: "cape".into(), image });
     }
     let result = state
         .es
@@ -322,8 +344,10 @@ async fn run_evidence(state: &AppState, kind: &str, id: &str) -> Result<(Value, 
         .ok_or((StatusCode::NOT_FOUND, "no such run".to_string()))?;
     let platform = doc["sandbox"]["platform"].as_str().or(doc["platform"].as_str()).unwrap_or("").to_string();
     let name = doc["sandbox"]["capture_name"].as_str().unwrap_or("").to_string();
-    let title = if name.is_empty() { format!("Sandbox run {id}") } else { format!("Sandbox run {id} of {name}") };
-    Ok((sandbox_evidence(&doc), title, platform))
+    let (route, image) = sandbox_route(&doc);
+    let label = if route == "windows-sandbox" { "Windows sandbox" } else { "Linux sandbox" };
+    let title = if name.is_empty() { format!("{label} run {id}") } else { format!("{label} run {id} of {name}") };
+    Ok(RunContext { evidence: sandbox_evidence(&doc), title, platform, route: route.into(), image })
 }
 
 #[utoipa::path(
@@ -358,7 +382,7 @@ pub async fn request(
             return Ok(Json(json!({"reused": true, "job": view(&existing)})));
         }
     }
-    let (evidence, title, platform) = run_evidence(&state, &kind, &id).await?;
+    let RunContext { evidence, title, platform, route, image } = run_evidence(&state, &kind, &id).await?;
     let doc = json!({
         "job_id": doc_id,
         "job_type": task.job_type,
@@ -373,7 +397,7 @@ pub async fn request(
         "error": null,
         "attempts": 0,
         "result": null,
-        "payload": {"kind": kind, "id": id, "title": title, "platform": platform, "evidence": evidence},
+        "payload": {"kind": kind, "id": id, "title": title, "platform": platform, "route": route, "image": image, "evidence": evidence},
     });
     state.es.index_doc(QUEUE_INDEX, &doc_id, doc.clone()).await.map_err(bad_gateway)?;
     Ok(Json(json!({"reused": false, "job": view(&doc)})))
@@ -405,6 +429,16 @@ mod tests {
         assert_eq!(sigma.job_type, "sandbox-report-sigma");
         assert!(task("yara").is_none());
         assert_eq!(job_id(sigma.job_type, "sandbox", "linux-1"), "sandbox-report-sigma-sandbox-linux-1");
+    }
+
+    #[test]
+    fn the_prompt_names_the_route_and_image_the_run_used() {
+        let windows = json!({"sandbox": {"platform": "Windows", "guest_image": "win11"}});
+        assert_eq!(sandbox_route(&windows), ("windows-sandbox", "win11".to_string()));
+        let linux = json!({"sandbox": {"platform": "Linux", "guest_image": null}});
+        assert_eq!(sandbox_route(&linux), ("linux-sandbox", String::new()));
+        let old = json!({"platform": "windows server", "guest_image": "server2025"});
+        assert_eq!(sandbox_route(&old), ("windows-sandbox", "server2025".to_string()));
     }
 
     #[test]
