@@ -1563,15 +1563,14 @@ mod tests {
 
     #[test]
     fn single_image_routes_accept_only_the_default_image() {
-        for route in [CAPE_ROUTE] {
-            let out = normalize(route, true, RunOptions::default()).unwrap();
-            assert_eq!(out.guest_image, "default", "{route}");
-            let explicit = RunOptions { guest_image: "default".into(), ..Default::default() };
-            assert!(normalize(route, true, explicit).is_ok(), "{route}");
-            let windows = RunOptions { guest_image: "win11".into(), ..Default::default() };
-            let err = normalize(route, true, windows).unwrap_err();
-            assert!(err.contains("one guest image"), "{route}: {err}");
-        }
+        let route = CAPE_ROUTE;
+        let out = normalize(route, true, RunOptions::default()).unwrap();
+        assert_eq!(out.guest_image, "default", "{route}");
+        let explicit = RunOptions { guest_image: "default".into(), ..Default::default() };
+        assert!(normalize(route, true, explicit).is_ok(), "{route}");
+        let windows = RunOptions { guest_image: "win11".into(), ..Default::default() };
+        let err = normalize(route, true, windows).unwrap_err();
+        assert!(err.contains("one guest image"), "{route}: {err}");
         // A route without run options still refuses any image value.
         let raw = RunOptions { guest_image: "win11".into(), ..Default::default() };
         assert!(normalize("deterministic", false, raw).is_err());

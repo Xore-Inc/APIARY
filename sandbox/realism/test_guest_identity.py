@@ -79,10 +79,9 @@ class Renderers(unittest.TestCase):
         self.assertIn("<domain type='qemu'", xml)
         self.assertIn("arch='aarch64' machine='virt'", xml)
         self.assertIn("<model fallback='forbid'>neoverse-n1</model>", xml)
-        self.assertIn("bus='sata'", xml)
+        self.assertIn("bus='virtio'", xml)   # ArmVirtQemu has no AHCI driver
         self.assertIn("model type='e1000e'", xml)
         self.assertIn("honeypot-sandbox-strict", xml)
-        self.assertNotIn("virtio", xml)
 
 
 class Personas(unittest.TestCase):

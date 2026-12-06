@@ -54,7 +54,7 @@ def script(p: dict) -> str:
         kind = 1 if m["type"] == "inbox" else 2
         cmd = (f"content insert --uri content://sms --bind address:s:{q(m['address'])} --bind body:s:{q(m['body'])} "
                f"--bind date:l:{ms(m['date'])} --bind date_sent:l:{ms(m['date'])} --bind type:i:{kind} --bind read:i:1 --bind seen:i:1")
-        lines.append(f"step su shell -c {q(cmd)}")
+        lines.append(f"step su shell sh -c {q(cmd)}")  # toybox su has no -c; it execs its arguments
     lines.append("step appops set com.android.shell WRITE_SMS default")
     kinds = {"incoming": 1, "outgoing": 2, "missed": 3}
     for c in p["calls"]:

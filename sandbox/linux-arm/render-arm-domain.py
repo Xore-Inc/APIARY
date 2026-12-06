@@ -12,9 +12,9 @@ build-qemu-aarch64.sh installs. The persona's hardware: an Ampere Altra server
 (Neoverse N1 cores, one socket), its SMBIOS system/baseboard/chassis strings,
 type 0 as a binary table (QEMU's own type 0 sets the "virtual machine" BIOS
 characteristic), type 4/17 with the persona's processor and memory, ACPI OEM
-ids of the vendor, a SATA disk (AHCI) with the persona's model and serial, an
+ids of the vendor, a virtio-blk disk with the persona's serial (the arm64 UEFI firmware has no AHCI driver), an
 e1000e NIC with a Dell OUI on the detonation bridge with the same nwfilter as
-the x86 guests. No graphics, no balloon, no RNG, no virtio device; the PL011
+the x86 guests. No graphics, no balloon, no RNG; the PL011
 UART writes the console log. UEFI firmware is Rocky's edk2-aarch64.
 
 --plain renders the same guest with QEMU's defaults (no SMBIOS, virtio disk and
@@ -94,9 +94,11 @@ def render(persona: dict, args) -> str:
     uuid = "" if plain else f"\n  <uuid>{x(s['uuid'])}</uuid>"
     smbios = "" if plain else "\n    <smbios mode='sysinfo'/>"
     model = "max" if plain else cpu.get("model", "neoverse-n1")
-    disk_bus, disk_dev = ("virtio", "vda") if plain else ("sata", "sda")
-    serial = "" if plain else f"\n      <serial>{x(hw['disk']['serial'])}</serial>"
-    sata = "" if plain else "\n    <controller type='sata' index='0'/>"
+    # The arm64 UEFI firmware (ArmVirtQemu) has no AHCI driver: the disk is
+    # virtio-blk, the arm64 virt board's own disk, with the persona's serial.
+    disk_bus, disk_dev = "virtio", "vda"
+    serial = "" if plain else f"\n      <serial>{x(hw['disk']['serial'][:20])}</serial>"
+    sata = ""
     nic = ""
     if args.network != "none":
         filterref = f"\n      <filterref filter='{x(args.filterref)}'/>" if args.filterref else ""
@@ -117,8 +119,7 @@ def render(persona: dict, args) -> str:
     if not plain:
         oem, table = OEM_IDS.get(b["vendor"], ("GBT", "GBTUACPI"))
         serial_seed = hashlib.sha256(s["uuid"].encode()).hexdigest().upper()
-        extra = ["-global", f"driver=ide-hd,property=model,value={hw['disk']['model']}",
-                 "-machine", f"x-oem-id={qarg(oem.ljust(6))},x-oem-table-id={qarg(table.ljust(8))}",
+        extra = ["-machine", f"x-oem-id={qarg(oem.ljust(6))},x-oem-table-id={qarg(table.ljust(8))}",
                  "-smbios", "type=4,sock_pfx=CPU,manufacturer=" + qarg(cpu.get("manufacturer", "Ampere(R)"))
                  + ",version=" + qarg(cpu.get("version", "Ampere(R) Altra(R) Processor")),
                  "-smbios", f"type=17,loc_pfx=DIMM,bank=BANK,manufacturer=Samsung,part=M393A1K43DB2-CWE,serial={serial_seed[:8]},asset=Not Specified,speed=3200"]
@@ -164,6 +165,18 @@ def render(persona: dict, args) -> str:
 """
 
 
+def qemu_readable(path: str) -> None:
+    """0640 with QEMU's group (qemu on EL, libvirt-qemu on Debian): only root and QEMU read it."""
+    import grp
+    for name in ("qemu", "libvirt-qemu"):
+        try:
+            os.chown(path, 0, grp.getgrnam(name).gr_gid)
+            break
+        except (KeyError, PermissionError):
+            continue
+    os.chmod(path, 0o640)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--persona", required=True)
@@ -201,7 +214,7 @@ def main(argv=None) -> int:
             tmp = f"{args.type0_file}.{os.getpid()}.tmp"
             with open(tmp, "wb") as handle:
                 handle.write(blob)
-            os.chmod(tmp, 0o644)
+            qemu_readable(tmp)
             os.replace(tmp, args.type0_file)
     sys.stdout.write(render(persona, args))
     return 0

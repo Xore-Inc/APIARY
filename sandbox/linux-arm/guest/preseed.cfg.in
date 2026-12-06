@@ -46,6 +46,6 @@ d-i finish-install/reboot_in_progress note
 d-i debian-installer/exit/poweroff boolean true
 # Serial console on the PL011 (the runner's console log); no DHCP client at
 # boot (the runner sets 198.18.0.2 itself; a DHCP DISCOVER on the detonation
-# bridge counts as an isolation alert, #4406); AHCI in the initramfs (the
-# runtime disk is SATA, the installer's virtio); no timers that phone out.
+# bridge counts as an isolation alert, #4406); AHCI and e1000e in the initramfs (the
+# NIC is e1000e); no timers that phone out.
 d-i preseed/late_command string in-target sh -c 'sed -i -E "s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=1/; s/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT=\"quiet\"/; s/^GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyAMA0,115200\"/" /etc/default/grub && update-grub && printf "auto lo\niface lo inet loopback\n" > /etc/network/interfaces && printf "ahci\nlibahci\ne1000e\n" >> /etc/initramfs-tools/modules && update-initramfs -u -k all && systemctl disable apt-daily.timer apt-daily-upgrade.timer systemd-timesyncd.service 2>/dev/null; apt-get clean; true'

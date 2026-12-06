@@ -125,7 +125,7 @@ realism_boot() {  # disk stage rtc-base
   log "realism: boot $stage at $rtc"
   timeout 40m "$qemu" -M virt,gic-version=3 -cpu neoverse-n1 -smp 4 -m 4096 -accel tcg,thread=multi \
     -drive if=pflash,format=raw,readonly=on,file="$fw_code" -drive if=pflash,format=raw,file="$vars" \
-    -drive if=none,id=hd,file="$disk",format=qcow2,cache=unsafe -device ich9-ahci,id=ahci -device ide-hd,drive=hd,bus=ahci.0 \
+    -drive if=none,id=hd,file="$disk",format=qcow2,cache=unsafe -device virtio-blk-pci,drive=hd \
     -rtc base="$rtc",clock=vm -nic none -display none -serial file:"$build/realism-$stage-console.log" -monitor none -no-reboot
   rm -f -- "$vars"
 }
@@ -136,6 +136,13 @@ stage_realism() {
   installed=$(jq -r .installed_at "$p")
   user=$(jq -r .user.username "$p")
   virt-tar-in -a "$disk" "$build/persona/rootfs.tar" /
+  # Each boot starts from blank UEFI variables (the installer's boot entry names
+  # the install-time virtio disk). Shim's fallback (EFI/BOOT/fbaa64.efi) would
+  # then re-create entries and reset; without it the removable path
+  # (EFI/BOOT/BOOTAA64.EFI, shim) boots GRUB directly.
+  local esp
+  esp=$(virt-filesystems -a "$disk" --filesystems --long | awk '$3 == "vfat" {print $1; exit}')
+  [[ $esp == /dev/* ]] && guestfish -a "$disk" run : mount "$esp" / : rm-f /EFI/BOOT/fbaa64.efi
   # The HTTPS MITM mode's interception CA (netgw.py ca init), trusted from the
   # first byte like on the other Linux guests (install-guest-ca.sh); the
   # realism boot runs update-ca-certificates. Only the certificate goes in.

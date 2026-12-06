@@ -239,6 +239,18 @@ def render(persona: dict, args) -> str:
 """
 
 
+def qemu_readable(path: str) -> None:
+    """0640 with QEMU's group (qemu on EL, libvirt-qemu on Debian): only root and QEMU read it."""
+    import grp
+    for name in ("qemu", "libvirt-qemu"):
+        try:
+            os.chown(path, 0, grp.getgrnam(name).gr_gid)
+            break
+        except (KeyError, PermissionError):
+            continue
+    os.chmod(path, 0o640)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--persona", required=True)
@@ -280,7 +292,7 @@ def main(argv=None) -> int:
             tmp = f"{args.type0_file}.{os.getpid()}.tmp"
             with open(tmp, "wb") as handle:
                 handle.write(blob)
-            os.chmod(tmp, 0o644)
+            qemu_readable(tmp)
             os.replace(tmp, args.type0_file)
     sys.stdout.write(render(persona, args))
     return 0
