@@ -136,6 +136,25 @@ REVDECK_WORKFLOW=program_triage
 #GPU_QUEUE_RULES_MODEL=apiary/agentic-27b-v2:iq4_xs
 #GPU_QUEUE_RULES_ESTIMATED_VRAM_MIB=15800
 #GPU_QUEUE_RULES_NUM_CTX=16384
+# The run report's summary and Sigma rules (#4146, report_llm.py). The backend
+# records the model on each job (REPORT_*_MODEL in the backend's .env); these
+# are the fallbacks, the context, the time and token limits and how much of
+# the run's evidence each prompt carries. Sigma rules are linted in the
+# apiary-sigma image named in GPU_QUEUE_SIGMA_IMAGE_FILE (scripts/
+# install-upstream-feeds.sh), offline, with the knowledge sync's MITRE ATT&CK
+# release for the tag check.
+#GPU_QUEUE_REPORT_SUMMARY_MODEL=apiary/orcasaq-2-27b:64k
+#GPU_QUEUE_REPORT_SUMMARY_NUM_CTX=65536
+#GPU_QUEUE_REPORT_SUMMARY_TIMEOUT=900
+#GPU_QUEUE_REPORT_SUMMARY_NUM_PREDICT=6144
+#GPU_QUEUE_REPORT_SUMMARY_EVIDENCE_CHARS=120000
+#GPU_QUEUE_REPORT_SIGMA_MODEL=apiary/agentic-27b-v2:iq4_xs
+#GPU_QUEUE_REPORT_SIGMA_NUM_CTX=16384
+#GPU_QUEUE_REPORT_SIGMA_TIMEOUT=600
+#GPU_QUEUE_REPORT_SIGMA_NUM_PREDICT=3072
+#GPU_QUEUE_REPORT_SIGMA_EVIDENCE_CHARS=36000
+#GPU_QUEUE_SIGMA_IMAGE_FILE=/usr/local/libexec/apiary-feeds/sigma-image
+#GPU_QUEUE_SIGMA_ATTACK_DIR=/var/lib/apiary/knowledge/upstream/mitre-attack/current
 # Seconds the drainer waits for the card to show the freed VRAM after that unload.
 #GPU_QUEUE_UNLOAD_WAIT=90
 

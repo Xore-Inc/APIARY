@@ -157,6 +157,13 @@ services:
       - LLM_MODEL=${LLM_MODEL:-apiary/orcacyber-nano:mix-13g}
       - VAULT_RAG_ESTIMATED_VRAM_MIB=${VAULT_RAG_ESTIMATED_VRAM_MIB:-15200}
       - LLM_KEEP_ALIVE=${LLM_KEEP_ALIVE:-5m}
+      # #4146: the run report's local-LLM summary and Sigma rules, queued on
+      # the GPU queue (models and estimates from docs/llm-benchmark.md section
+      # 10; the drainer and the Sigma linter run on the analysis host).
+      - REPORT_SUMMARY_MODEL=${REPORT_SUMMARY_MODEL:-apiary/orcasaq-2-27b:64k}
+      - REPORT_SUMMARY_ESTIMATED_VRAM_MIB=${REPORT_SUMMARY_ESTIMATED_VRAM_MIB:-18600}
+      - REPORT_SIGMA_MODEL=${REPORT_SIGMA_MODEL:-apiary/agentic-27b-v2:iq4_xs}
+      - REPORT_SIGMA_ESTIMATED_VRAM_MIB=${REPORT_SIGMA_ESTIMATED_VRAM_MIB:-15800}
       # #1677: addresses belonging to this fleet, excluded from the
       # dashboard's attacker aggregations. Suricata records `source.ip` as
       # whichever end it saw as the source, so our own hosts appear as

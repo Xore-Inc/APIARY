@@ -457,7 +457,7 @@ fn tag_for(path: &str) -> &'static str {
         "config" | "preferences" | "users" | "audit" => "configuration",
         "attackers" | "campaigns" | "clusters" | "alerts" | "recordings" | "payloads"
         | "ml-anomalies" | "store" => "stores",
-        "reports" | "workbench" => "reports",
+        "reports" | "run-reports" | "workbench" => "reports",
         "sandbox" | "ghidra" | "ghidra-callgraph" | "revdeck" | "cape" | "github-analysis"
         | "artifacts" => "analysis",
         "export" => "export",

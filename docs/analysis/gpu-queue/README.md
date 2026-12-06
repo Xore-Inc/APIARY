@@ -109,6 +109,36 @@ queued, as before. `GHIDRA_REVDECK_ESTIMATED_VRAM_MIB` (default 14500) is a
 spool and results and the sample store's parent (see
 [the Ghidra docs](../ghidra/README.md#where-a-sample-is-analysed-from)).
 
+**Run report summary and Sigma rules (#4146).** The run report's Results menu
+queues `sandbox-report-summary` (a written summary with recommendations, by
+`apiary/orcasaq-2-27b:64k`, estimate 18,600 MiB) and `sandbox-report-sigma`
+(Sigma rules, by `apiary/agentic-27b-v2:iq4_xs`, 15,800 MiB) through
+`POST /api/v1/run-reports/{kind}/{id}/llm/{summary|sigma}`
+(`backend-service/src/run_report_llm.rs`; administrators only, viewers are
+read-only). The job id is `<job_type>-<kind>-<id>`, the `ref` is the run's key
+(a sandbox job id, or a CAPE SHA-256 for kind `cape`), and `payload.evidence`
+is the run's document as the backend read it, with the guest's pre-run state,
+the hypervisor log and the API-call trace left out and long lists cut, so the
+drainer reads nothing else. A job already queued or running is reused; a
+finished one is replaced (regenerate). The drainer runs
+`analysis/ghidra/worker/report_llm.py` on the local Ollama (same
+`endpoint_is_local()` rule, same lease yield and headroom/unload path as every
+other job), cuts the evidence to each model's context, and writes the answer to
+the queue document's `result`, which `GET /api/v1/run-reports/{kind}/{id}/llm`
+returns to any signed-in reader. Sigma rules are checked before they are
+offered: `sigma_lint.py` runs in the apiary-sigma image (pySigma 2.2, no
+network, read-only) and makes the checks `sigma check` makes (parse with every
+error collected, every installed validator, ATT&CK tags against the knowledge
+sync's local MITRE release) plus a Lucene conversion; id, date, author and
+status are set there, never taken from the model. A rule with a parse error, a
+medium/high validator issue or a failed conversion is not offered (only its
+title and the reasons are kept), and when nothing passes the model is asked
+once more with the findings. Staleness bounds: summary
+`GPU_QUEUE_REPORT_SUMMARY_TIMEOUT` (900 s) + 600, Sigma twice
+(`GPU_QUEUE_REPORT_SIGMA_TIMEOUT` 600 s + the linter's 120 s) + 600. Like
+`vault-rag`, the call is not streamed, so an abort lands before the job starts
+or not at all.
+
 **Dashboard** (`arcane/home/honeypot-dashboard/backend-service/src/gpu_queue.rs`,
 routes `/api/v1/gpu-queue` and `/api/v1/gpu-queue/{job_id}/abort`): the payload
 workbench's "GPU queue" section lists every job (ES-only `search_index` against
