@@ -14,6 +14,10 @@ done
 install -d -m 0755 -o root -g root "$target/linux-desktop"
 install -m 0755 -o root -g root "$script_dir/linux-desktop/render-linux-domain.py" "$target/linux-desktop/render-linux-domain.py"
 install -m 0644 -o root -g root "$script_dir/linux-desktop/linux-runner.service" "$target/linux-desktop/linux-runner.service"
+install -m 0644 -o root -g root "$script_dir/linux-desktop/guest/files/blacklist-hypervisor.conf" "$target/linux-desktop/blacklist-hypervisor.conf"
+install -d -m 0755 -o root -g root "$target/linux-arm" "$target/linux-android"
+install -m 0755 -o root -g root "$script_dir/linux-arm/render-arm-domain.py" "$target/linux-arm/render-arm-domain.py"
+install -m 0755 -o root -g root "$script_dir/linux-android/android-guest.sh" "$target/linux-android/android-guest.sh"
 install -m 0644 -o root -g root "$script_dir/isolation-lib.sh" "$target/isolation-lib.sh"
 install -m 0644 -o root -g root "$script_dir/honeypot-sandbox-base.mount" "$target/honeypot-sandbox-base.mount"
 # #4048: the Windows bridges' tables sit next to bridge-isolation.sh.

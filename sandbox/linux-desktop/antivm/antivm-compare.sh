@@ -20,12 +20,17 @@ trap 'rm -rf -- "$work"' EXIT
 setfacl -m u:qemu:x "$work"  # QEMU reaches the overlays, nothing else here
 install -d -m 0700 "$out"
 export LIBGUESTFS_BACKEND=${LIBGUESTFS_BACKEND:-direct}
-for identity in plain persona; do
+# #4182: "persona" is the identity the runner gives a run (render-linux-domain.py
+# with the SMBIOS type 0 table and the module blacklist); ANTIVM_IDENTITIES adds
+# "persona-ramfb" (no PCI display adapter) to try that variant.
+type0=/usr/local/share/apiary-sandbox/smbios/ubuntu-desktop-type0.bin
+for identity in ${ANTIVM_IDENTITIES:-plain persona}; do
   disk="$work/$identity.qcow2"
   qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$disk"
   virt-customize -q -a "$disk" ${SANDBOX_UBUNTU_MIRROR:+--run-command "sed -i -E 's#https?://(archive|security)\\.ubuntu\\.com/#http://${SANDBOX_UBUNTU_MIRROR}/#g' /etc/apt/sources.list.d/ubuntu.sources"} \
     --run-command 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq virt-what dmidecode pciutils cpuid >/dev/null' \
     --copy-in "$here/antivm-check.sh:/usr/local/sbin" \
+    $([[ $identity == plain ]] || printf '%s' "--copy-in $here/../guest/files/blacklist-hypervisor.conf:/etc/modprobe.d") \
     --write '/etc/systemd/system/antivm.service:[Unit]
 After=graphical.target
 [Service]
@@ -36,8 +41,13 @@ WantedBy=graphical.target
 ' --run-command 'ln -sf /etc/systemd/system/antivm.service /etc/systemd/system/graphical.target.wants/antivm.service'
   chown root:qemu "$disk"; setfacl -m u:qemu:rw "$disk" 2>/dev/null || true
   name="lsbx-antivm-$identity-$$"
-  args=(--persona "$persona" --name "$name" --disk "$disk" --network none --memory-mib 4096)
-  [[ $identity == plain ]] && args+=(--plain)
+  args=(--persona "$persona" --name "$name" --disk "$disk" --network none --memory-mib 8192)
+  case $identity in
+    plain) args+=(--plain) ;;
+    persona) args+=(--type0-file "$type0") ;;
+    persona-ramfb) args+=(--type0-file "$type0" --video ramfb) ;;
+    *) echo "unknown identity $identity" >&2; exit 2 ;;
+  esac
   python3 -I "$render" "${args[@]}" >"$work/$identity.xml"
   cp "$work/$identity.xml" "$out/domain-$identity.xml"
   virsh create "$work/$identity.xml" >/dev/null

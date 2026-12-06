@@ -23,6 +23,15 @@ desktop=false
 sbx_user=sandbox
 sbx_uid=1500
 sbx_home=/home/sandbox
+# #4182: a headless persona image (the Debian ARM server) names its user in
+# /etc/honeypot-sandbox-user (written by the host per run); the sample runs as
+# that account instead of a "sandbox" user.
+persona_user=$(head -n 1 /etc/honeypot-sandbox-user 2>/dev/null | tr -cd 'a-z0-9_-')
+if [[ -n $persona_user ]] && id -u "$persona_user" >/dev/null 2>&1; then
+  sbx_user=$persona_user
+  sbx_uid=$(id -u "$persona_user")
+  sbx_home=$(getent passwd "$persona_user" | cut -d: -f6)
+fi
 autologin=$(sed -n 's/^autologin-user=//p' /etc/lightdm/lightdm.conf.d/*.conf 2>/dev/null | head -n 1)
 if [[ -n $autologin ]] && id -u "$autologin" >/dev/null 2>&1; then
   desktop=true
@@ -368,7 +377,9 @@ case "$kind" in
     runner=("$sample")
     # #4041: a non-x86 ELF runs through the base image's qemu-user binfmt
     # handler (still inside this VM, same uid, same strace). Say so.
-    if grep -qE 'x86-64|80386' "$result/file-type.txt"; then
+    # #4182: on the Debian ARM guest an aarch64 ELF is the native one.
+    if grep -qE 'x86-64|80386' "$result/file-type.txt" && [[ $(uname -m) == x86_64 ]] ||
+       grep -qE 'ARM aarch64' "$result/file-type.txt" && [[ $(uname -m) == aarch64 ]]; then
       printf 'linux-native\n' >"$result/execution-mode.txt"
     else
       printf 'linux-qemu-user\n' >"$result/execution-mode.txt"

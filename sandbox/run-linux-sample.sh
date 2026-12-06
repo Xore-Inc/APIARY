@@ -41,8 +41,32 @@ if [[ $guest_kind == auto ]]; then
   [[ -r $desktop_base && -r $desktop_persona ]] && guest_kind=desktop
 fi
 [[ $guest_kind == desktop || $guest_kind == headless ]] || { echo "SANDBOX_LINUX_GUEST must be auto, desktop or headless" >&2; exit 1; }
+# #4182: the run's guest_image picks another guest of this route: the Debian ARM
+# server (linux-arm/build-debian-arm-image.sh), emulated by QEMU's aarch64 TCG.
+arm_base=${SANDBOX_LINUX_ARM_BASE:-$root_dir/base/debian-arm64.qcow2}
+arm_persona=${arm_base%.qcow2}.persona.json
+android_dir=${SANDBOX_ANDROID_DIR:-$root_dir/android}
+guest_image=
+[[ -n $run_options_file ]] && guest_image=$(jq -r '.options.guest_image // ""' "$run_options_file")
+case $guest_image in
+  ""|default) guest_image=default ;;
+  debian-arm64)
+    [[ -r $arm_base && -r $arm_persona ]] || { echo "the Debian ARM image is not installed (linux-arm/build-debian-arm-image.sh)" >&2; exit 1; }
+    guest_kind=arm64 ;;
+  android14)
+    # #4182: Google's AOSP Android 14 emulator image under the official emulator
+    # (linux-android/android-guest.sh), its sealed AVD under $android_dir/golden.
+    [[ ! -e $android_dir/UNAVAILABLE ]] || { echo "the Android guest is unavailable on this host: $(head -c 300 "$android_dir/UNAVAILABLE")" >&2; exit 1; }
+    [[ -r $android_dir/golden/android14.avd/SHA256SUMS && -r $android_dir/android14.persona.json ]] || { echo "the Android image is not built (linux-android/android-guest.sh build)" >&2; exit 1; }
+    guest_kind=android ;;
+  *) echo "unknown Linux guest image $guest_image" >&2; exit 1 ;;
+esac
 if [[ $guest_kind == desktop ]]; then
   base=$desktop_base
+elif [[ $guest_kind == arm64 ]]; then
+  base=$arm_base
+elif [[ $guest_kind == android ]]; then
+  base=$android_dir/golden/android14.avd/userdata-qemu.img
 else
   base=${SANDBOX_LINUX_BASE:-$root_dir/base/ubuntu-noble.qcow2}
 fi
@@ -50,7 +74,11 @@ kernel=${SANDBOX_LINUX_KERNEL:-$root_dir/base/boot/vmlinuz}
 initrd=${SANDBOX_LINUX_INITRD:-$root_dir/base/boot/initrd.img}
 windows_mode=${SANDBOX_WINDOWS_MODE:-wine}
 network_mode=${SANDBOX_NETWORK_MODE:-isolated}
-memory_mb=${SANDBOX_VM_MEMORY_MB:-$([[ $guest_kind == desktop ]] && echo 4096 || echo 3072)}
+# #4182: the desktop has 8 GiB like the office PC it plays (a sandbox check
+# looks for less); the console image keeps 3 GiB.
+memory_mb=${SANDBOX_VM_MEMORY_MB:-$([[ $guest_kind == desktop || $guest_kind == arm64 ]] && echo 8192 || echo 3072)}
+# #4182: no Wine for arm64; Windows files are classified statically there.
+[[ $guest_kind == arm64 ]] && windows_mode=static
 [[ $windows_mode == static || $windows_mode == wine ]] || {
   echo "SANDBOX_WINDOWS_MODE must be static or wine" >&2
   exit 1
@@ -152,7 +180,7 @@ if [[ -n $run_options_file ]]; then
   case $target_kind in
     file) ;;
     url)
-      [[ $guest_kind == desktop ]] || { echo "URL runs need the desktop guest image" >&2; exit 1; }
+      [[ $guest_kind == desktop ]] || { echo "URL runs need the desktop guest image (the $guest_image guest has no browser)" >&2; exit 1; }
       target_url=$(jq -r '.options.target.url // ""' "$run_options_file")
       [[ $target_url =~ ^https?://[^[:space:][:cntrl:]]{1,2040}$ ]] || { echo "bad target URL" >&2; exit 1; }
       browser=$(jq -r '.options.browser // "firefox"' "$run_options_file")
@@ -160,6 +188,17 @@ if [[ -n $run_options_file ]]; then
       ;;
     *) echo "unknown target kind $target_kind" >&2; exit 1 ;;
   esac
+  # #4182: the Debian ARM guest is a headless server: no display for live video.
+  if [[ $guest_kind == arm64 ]] && [[ $live_video == true ]]; then
+    echo "live video needs a display; the Debian ARM guest is a headless server" >&2
+    exit 1
+  fi
+  # #4182: the Android guest takes an APK and runs it as an app (same reasons as the backend).
+  if [[ $guest_kind == android ]]; then
+    [[ $live_video == false ]] || { echo "live video is not wired on the Android guest yet (the emulator runs headless)" >&2; exit 1; }
+    [[ $elevate != true ]] || { echo "the Android guest installs the APK as an ordinary app; elevate does not apply" >&2; exit 1; }
+    [[ $run_net == isolated ]] || $netgw_probe || { echo "the Android guest runs in the isolated mode only" >&2; exit 1; }
+  fi
   run_id=$(jq -r '.options.run_id // ""' "$run_options_file")
   [[ -z $run_id || $run_id =~ ^run_[0-9a-f]{8,64}$ ]] || { echo "bad run id" >&2; exit 1; }
   recording_expires_at=$(jq -r '.options.recording_expires_at // ""' "$run_options_file")
@@ -205,7 +244,17 @@ if [[ -n $run_options_file ]] && [[ $(jq -r '(.options.tools // []) | length' "$
     install -m 0644 "$tools_dir/$tool_sha" "$tools_stage/tools/$tool_name"
     [[ $(sha256sum "$tools_stage/tools/$tool_name" | awk '{print $1}') == "$tool_sha" ]] || { echo "tool $tool_name does not match its hash" >&2; exit 1; }
   done
-  tools_args=(--copy-in "$tools_stage/tools:/opt/honeypot" --run-command 'chown -R sandbox:sandbox /opt/honeypot/tools')
+  if [[ $guest_kind == arm64 ]]; then
+    # #4182: nothing runs inside the arm64 image on the host; guestfs-native ops only.
+    arm_uid=$(jq -r '.user.uid // 1000' "$arm_persona")
+    [[ $arm_uid =~ ^[0-9]+$ ]] || arm_uid=1000
+    tools_args=(--copy-in "$tools_stage/tools:/opt/honeypot" --chown "$arm_uid:$arm_uid:/opt/honeypot/tools")
+    for ((i = 0; i < tools_count; i++)); do
+      tools_args+=(--chown "$arm_uid:$arm_uid:/opt/honeypot/tools/$(jq -r ".options.tools[$i].name" "$run_options_file")")
+    done
+  else
+    tools_args=(--copy-in "$tools_stage/tools:/opt/honeypot" --run-command 'chown -R sandbox:sandbox /opt/honeypot/tools')
+  fi
 fi
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -256,6 +305,9 @@ bash "$script_dir/linux-isolation.sh" "$gate" >/dev/null || {
 # that is not sealed so a rebuild cannot silently stay writable.
 base_mount_opts=$(findmnt -n -o OPTIONS -T "$base" 2>/dev/null || true)
 base_meta=$(stat -c '%u %a' -- "$base")
+# #4182: the Android golden AVD is root 0444 in a root 0555 directory (each run
+# works on a reflink copy); it has no read-only mount of its own.
+[[ $guest_kind == android && $(stat -c '%u %a' -- "$(dirname -- "$base")") == "0 555" ]] && base_mount_opts=ro
 if [[ ,$base_mount_opts, != *,ro,* || $base_meta != "0 444" ]]; then
   echo "base image $base is not sealed read-only (mount: ${base_mount_opts:-unknown}; uid/mode: $base_meta); run sandbox/seal-linux-base.sh seal" >&2
   exit 1
@@ -288,8 +340,19 @@ result="$root_dir/results/$job"
 vm="hpsbx-${hash:0:12}-${stamp//[^0-9]/}"
 mac="52:54:00:${hash:0:2}:${hash:2:2}:${hash:4:2}"
 # #4182: the desktop guest's NIC carries the persona's vendor OUI (Dell).
-if [[ $guest_kind == desktop ]]; then
-  oui=$(jq -r '.hardware.nic_oui // "00:1a:a0"' "$desktop_persona")
+android_probe_args=()
+if [[ $guest_kind == android ]]; then
+  # The verifiers' benign shell probe (--netgw-probe only) runs as the guest's shell user instead of an APK.
+  if $netgw_probe && [[ $(head -c 16 -- "$sample") == '#!/system/bin/sh' ]]; then
+    android_probe_args=(--probe)
+  else
+    [[ $(head -c 4 -- "$sample" | od -An -tx1 | tr -d ' ') == 504b0304 ]] || { echo "the Android guest takes APK files (a zip); this sample is not one" >&2; exit 1; }
+  fi
+  mac="3c:28:6d:${hash:0:2}:${hash:2:2}:${hash:4:2}"   # Google's OUI, on the namespace's bridge port only
+  android_short=$(printf '%s' "$job" | sha256sum | cut -c1-8)
+fi
+if [[ $guest_kind == desktop || $guest_kind == arm64 ]]; then
+  oui=$(jq -r '.hardware.nic_oui // "00:1a:a0"' "$([[ $guest_kind == arm64 ]] && echo "$arm_persona" || echo "$desktop_persona")")
   [[ $oui =~ ^[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}$ ]] || oui=00:1a:a0
   mac="$oui:${hash:0:2}:${hash:2:2}:${hash:4:2}"
 fi
@@ -396,6 +459,12 @@ cleanup() {
   stop_gateway
   stop_inetsim
   stop_ids
+  if [[ -n ${android_pid:-} ]]; then
+    kill -TERM "$android_pid" >/dev/null 2>&1 || true
+    wait "$android_pid" 2>/dev/null || true
+    ip link del "hpv$android_short" 2>/dev/null || true
+    ip netns del "hpand-$android_short" 2>/dev/null || true
+  fi
   virsh destroy "$vm" >/dev/null 2>&1 || true
   virsh undefine "$vm" --nvram >/dev/null 2>&1 || virsh undefine "$vm" >/dev/null 2>&1 || true
   rm -f -- "$overlay" "/var/lib/libvirt/qemu/nvram/${vm}_VARS.fd" "${domain_xml:-/nonexistent}"
@@ -434,12 +503,56 @@ if [[ $guest_kind == desktop ]]; then
   [[ -f $runner_unit ]] || runner_unit="$script_dir/linux-runner-desktop.service"
   runner_target=graphical.target
   [[ -f $runner_unit ]] || { echo "desktop runner unit is not installed" >&2; exit 1; }
+  # #4182: no VMware VMCI/vsock modules in lsmod (blacklist-hypervisor.conf).
+  blacklist="$script_dir/linux-desktop/blacklist-hypervisor.conf"
+  [[ -f $blacklist ]] && live_args+=(--copy-in "$blacklist:/etc/modprobe.d")
 fi
+if [[ $guest_kind == android ]]; then
+  : # #4182: no overlay; android-guest.sh copies the golden AVD itself (below).
+else
 qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$overlay"
 # libguestfs' libvirt backend runs the appliance as the qemu account, which
 # needs the same narrow grant on the fresh overlay before customization
 # (#4041); without it virt-customize cannot open the overlay at all.
 setfacl -m "u:${qemu_user}:rw" "$overlay"
+if [[ $guest_kind == arm64 ]]; then
+  # #4182: the arm64 guest's own binaries cannot run in libguestfs' x86_64
+  # appliance, so the same files go in with guestfs-native operations only
+  # (move, chmod, link, write, truncate); the runner's user is the persona's.
+  arm_user=$(jq -r '.user.username' "$arm_persona")
+  [[ $arm_user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "bad persona user" >&2; exit 1; }
+  arm_window=$(( (${duration:-120} > live_window ? ${duration:-120} : live_window) + 120 ))
+  virt-customize -a "$overlay" --no-network \
+    --mkdir /opt/honeypot/input \
+    --copy-in "$sample:/opt/honeypot/input" \
+    --move "/opt/honeypot/input/$(basename "$sample"):/opt/honeypot/input/sample" \
+    --copy-in "$script_dir/guest-runner.sh:/usr/local/sbin" \
+    --move /usr/local/sbin/guest-runner.sh:/usr/local/sbin/honeypot-guest-runner \
+    --chmod 0700:/usr/local/sbin/honeypot-guest-runner \
+    --copy-in "$script_dir/guest-pe-forensics.py:/usr/local/sbin" \
+    --move /usr/local/sbin/guest-pe-forensics.py:/usr/local/sbin/honeypot-pe-forensics \
+    --chmod 0500:/usr/local/sbin/honeypot-pe-forensics \
+    --copy-in "$script_dir/guest-payload-classifier.py:/usr/local/sbin" \
+    --move /usr/local/sbin/guest-payload-classifier.py:/usr/local/sbin/honeypot-payload-classifier \
+    --chmod 0500:/usr/local/sbin/honeypot-payload-classifier \
+    --copy-in "$script_dir/guest-clean-strings.py:/usr/local/sbin" \
+    --move /usr/local/sbin/guest-clean-strings.py:/usr/local/sbin/honeypot-clean-strings \
+    --chmod 0500:/usr/local/sbin/honeypot-clean-strings \
+    --copy-in "$script_dir/guest-interact.py:/usr/local/sbin" \
+    --move /usr/local/sbin/guest-interact.py:/usr/local/sbin/honeypot-interact \
+    --chmod 0500:/usr/local/sbin/honeypot-interact \
+    --copy-in "$runner_unit:/etc/systemd/system" \
+    --link /etc/systemd/system/linux-runner.service:/etc/systemd/system/multi-user.target.wants/linux-runner.service \
+    --mkdir /etc/systemd/system/linux-runner.service.d \
+    --write "/etc/systemd/system/linux-runner.service.d/session.conf:[Service]
+TimeoutStartSec=$arm_window" \
+    --write "/etc/honeypot-sandbox-user:$arm_user" \
+    --write "/etc/honeypot-sandbox-windows-mode:$windows_mode" \
+    --write "/etc/honeypot-sandbox-network-mode:$network_mode" \
+    "${run_config_args[@]}" \
+    "${tools_args[@]}" \
+    --truncate /etc/machine-id
+else
 virt-customize -a "$overlay" \
   --mkdir /opt/honeypot/input \
   --copy-in "$sample:/opt/honeypot/input" \
@@ -463,11 +576,13 @@ virt-customize -a "$overlay" \
   --run-command "ln -sf /etc/systemd/system/linux-runner.service /etc/systemd/system/$runner_target.wants/linux-runner.service" \
   --run-command 'rm -f /etc/machine-id && touch /etc/machine-id' \
   --run-command 'rm -rf /var/lib/cloud/instance /var/lib/cloud/instances'
+fi
 
 # libguestfs may replace the overlay inode during customization, so explicitly
 # restore the narrow per-file ACL after it finishes instead of relying only on
 # the overlay directory's default ACL.
 setfacl -m "u:${qemu_user}:rw" "$overlay"
+fi
 touch "$result/console.log"
 setfacl -m "u:${qemu_user}:rwx" "$result"
 setfacl -m "u:${qemu_user}:rw" "$result/console.log"
@@ -547,6 +662,15 @@ if [[ $guest_kind == desktop ]]; then
   ((${duration:-120} + 180 > host_window)) && host_window=$((${duration:-120} + 180))
   ((live_window + 180 > host_window)) && host_window=$((live_window + 180))
 fi
+# #4182: TCG (no KVM for arm64) boots the firmware, kernel and systemd in about
+# two minutes before the window starts.
+if [[ $guest_kind == arm64 ]]; then
+  ((${duration:-120} + 300 > host_window)) && host_window=$((${duration:-120} + 300))
+fi
+# #4182: the Android guest boots in about a minute; install and collection add two.
+if [[ $guest_kind == android ]]; then
+  ((${duration:-120} + 300 > host_window)) && host_window=$((${duration:-120} + 300))
+fi
 graphics_args=(--graphics none --video none)
 $live_video && graphics_args=(--graphics "vnc,listen=127.0.0.1" --video vga)
 printf 'starting-guest\n' >"$result/host-phase.txt"
@@ -558,12 +682,32 @@ if [[ $guest_kind == desktop ]]; then
   # control. Same network, nwfilter, serial log and watchdog as below.
   render="$script_dir/linux-desktop/render-linux-domain.py"
   [[ -f $render ]] || render="$script_dir/render-linux-domain.py"
+  # #4182: SMBIOS type 0 as a binary table (no "virtual machine" BIOS bit), in
+  # a usr_t directory QEMU may read.
   render_args=(--persona "$desktop_persona" --name "$vm" --disk "$overlay" --mac "$mac" --network honeypot-sandbox
-    --filterref honeypot-sandbox-strict --console "$result/console.log" --memory-mib "$memory_mb")
+    --filterref honeypot-sandbox-strict --console "$result/console.log" --memory-mib "$memory_mb"
+    --type0-file /usr/local/share/apiary-sandbox/smbios/ubuntu-desktop-type0.bin)
   $live_video && render_args+=(--vnc)
   ((live_interactive)) && render_args+=(--tablet)
   domain_xml=$(mktemp /run/honeypot-sandbox-domain.XXXXXX.xml)
   python3 -I "$render" "${render_args[@]}" >"$domain_xml"
+  cp -- "$domain_xml" "$result/domain-rendered.xml"
+  virsh create "$domain_xml" >/dev/null
+elif [[ $guest_kind == android ]]; then
+  # #4182: the emulator in its own network namespace, whose only link is a
+  # veth port on this bridge with the guest's address and this job's MAC.
+  bash "$script_dir/linux-android/android-guest.sh" run --job "$job" --mac "$mac" --sample "$sample" --result "$result" \
+    --duration "${duration:-120}" --interactivity "${interactivity:-default}" "${android_probe_args[@]}" >"$result/android-guest.log" 2>&1 &
+  android_pid=$!
+  for _ in $(seq 1 30); do ip -o link show "hpv$android_short" >/dev/null 2>&1 && break; sleep 1; done
+elif [[ $guest_kind == arm64 ]]; then
+  # #4182: the persona's Ampere Altra identity, SATA disk, e1000e with the
+  # persona's OUI on the same network and nwfilter, PL011 console log.
+  render="$script_dir/linux-arm/render-arm-domain.py"
+  domain_xml=$(mktemp /run/honeypot-sandbox-domain.XXXXXX.xml)
+  python3 -I "$render" --persona "$arm_persona" --name "$vm" --disk "$overlay" --mac "$mac" --network honeypot-sandbox \
+    --filterref honeypot-sandbox-strict --console "$result/console.log" --memory-mib "$memory_mb" \
+    --type0-file /usr/local/share/apiary-sandbox/smbios/debian-arm64-type0.bin >"$domain_xml"
   cp -- "$domain_xml" "$result/domain-rendered.xml"
   virsh create "$domain_xml" >/dev/null
 else
@@ -589,6 +733,7 @@ fi
 # set -e would end the job right here.
 iflist=$(virsh domiflist "$vm" 2>/dev/null || true)
 guest_tap=$(awk '$3 == "honeypot-sandbox" {print $1; exit}' <<<"$iflist")
+[[ $guest_kind == android ]] && guest_tap="hpv$android_short"
 ip -o link show >"$result/interfaces-at-boot.txt" 2>/dev/null || true
 
 if $live_video && [[ -f $live_dir/recorder.py ]]; then
@@ -623,10 +768,22 @@ fi
 
 printf 'waiting-for-guest\n' >"$result/host-phase.txt"
 deadline=$((SECONDS + host_window))
-while virsh domstate "$vm" >/dev/null 2>&1 && (( SECONDS < deadline )); do
+guest_alive() {
+  if [[ $guest_kind == android ]]; then kill -0 "$android_pid" 2>/dev/null; else virsh domstate "$vm" >/dev/null 2>&1; fi
+}
+while guest_alive && (( SECONDS < deadline )); do
   sleep 2
 done
-if virsh domstate "$vm" >/dev/null 2>&1; then
+if [[ $guest_kind == android ]] && guest_alive; then
+  echo "Android guest exceeded host deadline; stopping it" >"$result/host-timeout.txt"
+  printf 'host-timeout\n' >"$result/host-phase.txt"
+  kill -TERM "$android_pid" 2>/dev/null || true
+  wait "$android_pid" 2>/dev/null || true
+elif [[ $guest_kind == android ]]; then
+  wait "$android_pid" 2>/dev/null || true
+fi
+android_pid=
+if [[ $guest_kind != android ]] && virsh domstate "$vm" >/dev/null 2>&1; then
   echo "VM exceeded host deadline; forcing shutdown" >"$result/host-timeout.txt"
   virsh domstate "$vm" --reason >"$result/domain-state.txt" 2>&1 || true
   virsh dominfo "$vm" >"$result/domain-info.txt" 2>&1 || true
@@ -667,9 +824,11 @@ if command -v docker >/dev/null 2>&1 && [[ -s $result/network.pcap ]]; then
     local >"$result/zeek.log" 2>&1 || echo "zeek offline processing failed" >&2
 fi
 
+if [[ $guest_kind != android ]]; then
 virt-copy-out -a "$overlay" /var/lib/honeypot-result "$result"
 mv "$result/honeypot-result"/* "$result"/ 2>/dev/null || true
 rmdir "$result/honeypot-result" 2>/dev/null || true
+fi
 printf '%s  %s\n' "$hash" "$(basename "$sample")" >"$result/submitted.sha256"
 jq -n \
   --arg job "$job" --arg sha256 "$hash" --arg sample "$(basename "$sample")" \
@@ -677,7 +836,7 @@ jq -n \
   --arg exit_status "$(if [[ -f $result/host-timeout.txt ]]; then printf host-timeout; else cat "$result/exit-status.txt" 2>/dev/null || printf guest-no-result; fi)" \
   --arg network "$network_mode" --arg fake_internet "$fake_internet" --arg run_net "$run_net" --arg guest_kind "$guest_kind" \
   --slurpfile egress "$result/egress-summary.json" \
-  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,network_mode:$run_net,fake_internet:$fake_internet,guest_image:(if $guest_kind == "desktop" then "ubuntu-desktop" else "ubuntu-noble" end),overlay_destroyed:true,egress:$egress[0]}' \
+  '{version:1,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,network_mode:$run_net,fake_internet:$fake_internet,guest_image:(if $guest_kind == "desktop" then "ubuntu-desktop" elif $guest_kind == "arm64" then "debian-arm64" elif $guest_kind == "android" then "android14" else "ubuntu-noble" end),overlay_destroyed:true,egress:$egress[0]}' \
   >"$result/report.json"
 setfacl -b "$result" "$result/console.log" 2>/dev/null || true
 chmod -R go-rwx "$result"
