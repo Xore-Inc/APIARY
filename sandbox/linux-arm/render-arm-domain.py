@@ -18,7 +18,7 @@ the x86 guests. No graphics, no balloon, no RNG; the PL011
 UART writes the console log. UEFI firmware is Rocky's edk2-aarch64.
 
 --plain renders the same guest with QEMU's defaults (no SMBIOS, virtio disk and
-NIC, QEMU's "max" CPU): the "before" side of the anti-VM comparison.
+NIC; same CPU model): the "before" side of the anti-VM comparison.
 """
 
 import argparse
@@ -93,7 +93,8 @@ def render(persona: dict, args) -> str:
   </sysinfo>"""
     uuid = "" if plain else f"\n  <uuid>{x(s['uuid'])}</uuid>"
     smbios = "" if plain else "\n    <smbios mode='sysinfo'/>"
-    model = "max" if plain else cpu.get("model", "neoverse-n1")
+    # --plain keeps the Neoverse N1 model: with QEMU's "max" CPU the firmware never hands over to the OS under TCG
+    model = cpu.get("model", "neoverse-n1")
     # The arm64 UEFI firmware (ArmVirtQemu) has no AHCI driver: the disk is
     # virtio-blk, the arm64 virt board's own disk, with the persona's serial.
     disk_bus, disk_dev = "virtio", "vda"

@@ -288,6 +288,16 @@ pub fn linux_guest_refusal(image: &str, options: &RunOptions, url_run: bool) -> 
     }
 }
 
+/// #4182: the Linux guest an APK needs, and the payloads the Android guest takes.
+pub fn linux_guest_payload_refusal(guest_image: &str, payload_code: &str) -> Option<String> {
+    match (guest_image, payload_code) {
+        ("android14", "apk") => None,
+        ("android14", _) => Some("the Android guest takes APK files; pick another Linux guest for this sample".into()),
+        (_, "apk") => Some("an APK runs on the Android 14 guest; pick Android 14 as the operating system".into()),
+        _ => None,
+    }
+}
+
 /// The single image of a route that has only one.
 fn single_image() -> Vec<Choice> {
     vec![choice("default", "Route image", true, "")]
@@ -1574,6 +1584,14 @@ mod tests {
         // A route without run options still refuses any image value.
         let raw = RunOptions { guest_image: "win11".into(), ..Default::default() };
         assert!(normalize("deterministic", false, raw).is_err());
+    }
+
+    #[test]
+    fn apks_go_to_the_android_guest_only() {
+        assert!(linux_guest_payload_refusal("android14", "apk").is_none());
+        assert!(linux_guest_payload_refusal("android14", "elf-exe").unwrap().contains("APK files"));
+        assert!(linux_guest_payload_refusal("default", "apk").unwrap().contains("Android 14"));
+        assert!(linux_guest_payload_refusal("debian-arm64", "elf-exe").is_none());
     }
 
     #[test]

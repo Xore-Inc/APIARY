@@ -26,6 +26,13 @@ the read-only `/var/dockge/sandbox/golden-images`, the Android AVD in a root 055
 directory) with a `.sha256`/`SHA256SUMS` beside them. Every run boots a disposable
 copy (qcow2 overlay, or a reflink copy for the Android AVD).
 
+## Isolation and detonation proofs of the new guests (2026-12-06)
+
+| Guest | Isolation proof (bridge gate + in-guest probe) | Detonation proof |
+|---|---|---|
+| Debian arm64 | `verify-linux-isolation.sh --guest --guest-image debian-arm64`: PASS, 0 packets off the bridge | `benign-elf-arm64` through the runner: ran natively as the persona user (`uname`: aarch64), marker file, `id`/`uname` children, HTTP 200 from INetSim for `cdn-update.example.net`, egress 0 |
+| Android 14 | `verify-linux-isolation.sh --guest --guest-image android14`: PASS (119 checks), 0 packets off the bridge | `apiary-test.apk` through the runner: installed, launched, `APIARY-TEST` in logcat, marker in its data directory, DNS + HTTP 200 from INetSim, egress 0 |
+
 ## Rebuild and renewal cadence
 
 | Image | Expires | Renewal | Cadence |
@@ -61,6 +68,13 @@ check is `linux-desktop/antivm/antivm-check.sh` (25 checks).
 | server2025 | 5 -> **2** | 17 -> **8** |
 | CAPE win11 | 7 -> **6** | (pafish only: CAPE keeps no start directory; the traced lines come from the NtWriteFile buffers in CAPE's behaviour log, `cape-antivm-run.sh`) |
 | Ubuntu desktop | (n/a) | 11 -> **7** (VGA head, as run) / 4 with no PCI display |
+| Debian arm64 | (n/a) | 8 -> **4** (QEMU's defaults vs the persona, `linux-arm/antivm-arm.sh`) |
+| Android 14 | (n/a) | not measured: the emulator image's identity is not changed (see below) |
+
+Debian arm64, still traced with the persona: the arm64 `virt` board's Red Hat PCIe host
+bridge and root ports (1b36), the QEMU PCI subsystem ids, the virtio_blk/virtio_mmio
+modules (the arm64 firmware has no AHCI driver) and uptime; hidden: systemd-detect-virt,
+DMI/dmidecode strings and the ACPI `BOCHS` OEM id.
 
 "Before" is each image's domain as it was on 2026-12-06 (persona identity of
 #4272/#4355, the interaction module of #4338); "after" is the domain rendered by

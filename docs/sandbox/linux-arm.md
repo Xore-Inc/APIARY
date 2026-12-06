@@ -64,6 +64,16 @@ refuses the same.
   `build-proof-samples.sh` (benign: a marker file, `id`, `uname -a`, one HTTP
   request to `cdn-update.example.net`, which the fake internet answers).
 
+## Anti-VM state
+
+`sandbox/linux-arm/antivm-arm.sh OUT_DIR` boots the sealed image twice without a NIC
+(QEMU's defaults, then the persona's identity) with `antivm-check.sh` as a oneshot
+unit: **8 traced -> 4**. Hidden: systemd-detect-virt (`qemu`), DMI/dmidecode strings,
+the ACPI `BOCHS` OEM id, VMware's vsock module. Still traced: the `virt` board's Red Hat
+PCIe host bridge/root ports and QEMU subsystem ids, the virtio_blk/virtio_mmio modules,
+uptime. QEMU's `max` CPU never hands over to the OS under this firmware, so both runs
+use the Neoverse N1 model.
+
 ## Rebuild cadence
 
 At each Debian point release (about every two months) and at least quarterly, with
