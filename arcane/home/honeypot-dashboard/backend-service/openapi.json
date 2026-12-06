@@ -2,7 +2,7 @@
   "components": {
     "securitySchemes": {
       "actorAssertion": {
-        "description": "The operator behind a BFF request (#3577): a compact JWS, alg EdDSA, signed with an Ed25519 key that is not the service token. Claims sub, username, role (admin or viewer), aud=apiary-backend, iat and exp (at most 300 s apart, 30 s clock skew), and htm/htu, the method and path it was minted for. Never sufficient on its own: it rides alongside serviceToken. Whether it is required depends on ACTOR_ASSERTION_MODE: off (the default) ignores it; log verifies it and only logs; enforce requires a valid one on every mutation and on any request that names an actor (X-Actor-Username, X-Actor-Role, or an actor field in the query or body), answers 401 without one and 403 to a verified viewer on any mutation (viewers are read-only), and replaces every client-named actor field with the asserted identity. A request on the dev token (#3866) is verified against the dev public key only, never the production one, and the verified subject and username are recorded with a dev: prefix. See docs/BACKEND-TRUST-BOUNDARY.md.",
+        "description": "The operator behind a BFF request (#3577): a compact JWS, alg EdDSA, signed with an Ed25519 key that is not the service token. Claims sub, username, role (admin or viewer), aud=apiary-backend, iat and exp (at most 300 s apart, 30 s clock skew), and htm/htu, the method and path it was minted for. Never sufficient on its own: it rides alongside serviceToken. Whether it is required depends on ACTOR_ASSERTION_MODE: off (the default) ignores it; log verifies it and only logs; enforce requires a valid one on every mutation and on any request that names an actor (X-Actor-Username, X-Actor-Role, or an actor field in the query or body), answers 401 without one and 403 to a verified viewer on any mutation (viewers are read-only), and replaces every client-named actor field with the asserted identity. A request on the dev token (#3866) is verified against the dev public key only, never the production one, and the verified subject and username are recorded with a dev: prefix. Since #4422 it also carries iss=apiary-dashboard, nbf and a jti accepted once; an admin-only read needs a verified admin assertion (401 without one, 403 to a viewer). IDENTITY_MODE observe logs these checks, enforce refuses them. See docs/BACKEND-TRUST-BOUNDARY.md.",
         "in": "header",
         "name": "X-Actor-Assertion",
         "type": "apiKey"
@@ -11,6 +11,12 @@
         "description": "The export-only credential (EXPORT_TOKEN, #3577) the VPS blocklist pull presents. It reaches exactly one operation, GET /api/v1/ip-block-export, which lists it as an alternative to serviceToken; every other /api/v1 operation answers 403 to it, whatever else the request carries. Only counted in this header, never as X-Service-Token.",
         "in": "header",
         "name": "X-Export-Token",
+        "type": "apiKey"
+      },
+      "serviceAssertion": {
+        "description": "A machine caller's own signed identity (#4422): a compact JWS, alg EdDSA, header kid naming a key in the backend's SERVICE_IDENTITIES_FILE. Claims iss (the caller), sub=service:<caller>, aud=apiary-backend, iat, nbf, exp (at most 300 s), a jti accepted once, and htm/htu, the one request it was minted for; nothing else. Sent alone, never with a token or an actor header. It reaches only the reads its caller's allow-list names (here: the operations that list it), never an admin-only one, and its answers are redacted as a viewer's. A key id or key fingerprint on IDENTITY_DENYLIST_FILE verifies nothing.",
+        "in": "header",
+        "name": "X-Service-Assertion",
         "type": "apiKey"
       },
       "serviceToken": {
@@ -12283,6 +12289,9 @@
           {
             "actorAssertion": [],
             "serviceToken": []
+          },
+          {
+            "serviceAssertion": []
           }
         ],
         "summary": "Per-source ingestion health, the page behind \"Source & pipeline health\".",

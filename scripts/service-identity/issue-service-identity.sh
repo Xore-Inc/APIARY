@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Issue a signed service identity for one machine caller of the Rust backend
+# (#4422, docs/BACKEND-TRUST-BOUNDARY.md "Service identities").
+#
+# Run as root on the host where the caller runs. It generates an Ed25519 key
+# pair, keeps the private key root 0600 in $SERVICE_IDENTITY_DIR (never in a
+# container, an env file, a log or a command line), points <caller>.kid at
+# the new key id, and prints only public data: the registry line the backend
+# needs and the key's fingerprint (what a denylist line revokes it by).
+#
+#   issue-service-identity.sh <caller> [--registry FILE]
+#
+# --registry appends the line to the backend's SERVICE_IDENTITIES_FILE on this
+# host; the backend picks it up within seconds, no redeploy. Rotation: issue a
+# new one (the old key stays until you remove its line or denylist its kid).
+set -euo pipefail
+
+dir=${SERVICE_IDENTITY_DIR:-/etc/apiary/service-identities}
+caller=${1:-}
+registry=
+if [[ "${2:-}" == "--registry" ]]; then
+  registry=${3:?--registry needs a file}
+fi
+case "$caller" in
+  diagnostics) ;;
+  *) echo "usage: $0 <caller> [--registry FILE]; known callers: diagnostics (trust::Caller)" >&2; exit 2 ;;
+esac
+if [[ $(id -u) -ne 0 && -z "${SERVICE_IDENTITY_ALLOW_NONROOT:-}" ]]; then
+  echo "run as root: the private key must be root 0600" >&2
+  exit 2
+fi
+
+umask 077
+install -d -m 0700 "$dir"
+kid="$caller-$(date -u +%Y%m%d)-$(openssl rand -hex 3)"
+key="$dir/$kid.key"
+openssl genpkey -algorithm ed25519 -out "$key" 2>/dev/null
+chmod 0600 "$key"
+public=$(openssl pkey -in "$key" -pubout -outform DER | base64 -w0)
+print=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | cut -c1-22)
+printf '%s\n' "$kid" > "$dir/$caller.kid.tmp"
+chmod 0600 "$dir/$caller.kid.tmp"
+mv -f "$dir/$caller.kid.tmp" "$dir/$caller.kid"
+
+line="$kid $caller $public"
+if [[ -n "$registry" ]]; then
+  install -d -m 0755 "$(dirname "$registry")"
+  tmp=$(mktemp "$registry.XXXXXX")
+  { [[ -f "$registry" ]] && cat "$registry"; printf '%s\n' "$line"; } > "$tmp"
+  chmod 0644 "$tmp"
+  mv -f "$tmp" "$registry"
+  echo "registered $kid in $registry"
+fi
+echo "kid: $kid"
+echo "fingerprint: ed25519:$print"
+echo "registry line: $line"

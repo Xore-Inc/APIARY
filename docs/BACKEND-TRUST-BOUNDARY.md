@@ -28,7 +28,8 @@ what a connection may do.
 | `EXPORT_TOKEN` | `x-export-token` | `GET /api/v1/ip-block-export` only; 403 everywhere else | the VPS blocklist pull |
 | actor assertion key | `x-actor-assertion` | proves the operator behind a BFF request | private half: the BFF; public half: the backend |
 | `DEV_SERVICE_TOKEN` + `DEV_ACTOR_ASSERTION_PUBLIC_KEY` (optional, #3866) | `x-service-token` + `x-actor-assertion` | what a BFF reaches, bound to its own key and marked `dev` | a local dev dashboard on a workstation |
-| `DIAGNOSTICS_TOKEN` (#4235) | `x-service-token` | `GET /api/v1/source-health` only, no actor, answer redacted as a viewer's; 403 everywhere else | the diagnostics workflow's root helper (`dashboard-source-health.sh`) |
+| service identity (#4422) | `x-service-assertion` | its caller's allow-list in code (`trust::Caller`), never an admin-only read, no actor, answer redacted as a viewer's; 403 everywhere else | private key: the caller's host only (root 0600); public key: the backend's `SERVICE_IDENTITIES_FILE` |
+| `DIAGNOSTICS_TOKEN` (#4235, deprecated by #4422) | `x-service-token` | `GET /api/v1/source-health` only; refused under `IDENTITY_MODE=enforce` | nobody: the helper signs with the diagnostics service identity instead |
 | none (#4235) | none | nothing: `BACKEND_ROLE=worker` serves no `/api/v1` | the loop-only workers (`hp-apiary-worker`, `-importer`, `-enrichment`, `-payload-inventory`) |
 | `HOST_GATEWAY_TOKEN` | `x-host-gateway-token` | the host gateway's `/host/v1` only, never `/api/v1` (#3582) | the gateway and the two HTTP services, once they run off the sensor host |
 
@@ -113,15 +114,147 @@ do not hold the BFF token.
     without `SERVICE_TOKEN`;
   - rotates on its own `_PREVIOUS`/`_PREVIOUS_UNTIL` slot.
 
-| Caller | Token (`.env` of `honeypot-dashboard-backend`) | Reaches |
+| Caller | Credential | Reaches |
 |---|---|---|
-| dashboard BFF | `DASHBOARD_SERVICE_TOKEN` (+ actor assertion key) | every route, as the asserted operator |
-| diagnostics workflow | `BACKEND_DIAGNOSTICS_TOKEN` | `GET /api/v1/source-health` |
+| dashboard BFF | `DASHBOARD_SERVICE_TOKEN` (+ actor assertion key) | every route, as the asserted operator; admin-only reads only as a verified admin (#4422) |
+| diagnostics workflow | service identity `diagnostics` (#4422; was `BACKEND_DIAGNOSTICS_TOKEN`) | `GET /api/v1/source-health` |
 | VPS blocklist pull | `BACKEND_EXPORT_TOKEN` (header `x-export-token`) | `GET /api/v1/ip-block-export` |
 | loop-only workers | none | nothing |
 
 A new caller is a new `trust::Caller` variant with its routes, reviewed next
 to that table, plus a unit test of what it may and may not reach.
+
+## Verified identities and service identities (#4422)
+
+Decided by Xore on 2026-12-06 (APIARY#4422, after Xore-Inc/apiary-dashboard#546):
+admin-only reads need a verified identity, internal callers included, and
+neither service identities nor user assertions may be forgeable. Code:
+`service_identity.rs`, applied in `lib.rs::require_service_token`.
+
+### What changed
+
+- **Admin-only reads need a verified admin.** `ADMIN_READ_ROUTES`,
+  `ADMIN_READ_STORES` and the secret-indicator pivots no longer pass on the
+  bearer alone. No assertion gets a 401 and a verified viewer gets a 403
+  (unchanged). A service identity never reaches them.
+- **User assertions carry `iss`, `nbf` and `jti`.** The dashboard mints
+  `iss=apiary-dashboard`, `nbf=iat` and a random 128-bit `jti`. The backend
+  accepts a `jti` once per signing key until `exp` plus skew (per process;
+  each backend instance keeps its own cache, bounded at 200,000 entries,
+  failing closed with a 503 when full). The checks that already held stay as
+  they were: `alg` pinned to `EdDSA`, Ed25519 public key only, `aud`,
+  lifetime at most 300 s, 30 s skew, and `htm`/`htu`.
+- **Service identities.** A machine caller signs its own short-lived JWS
+  (`x-service-assertion`):
+  - header `{"alg":"EdDSA","typ":"JWT","kid":...}`;
+  - claims, exactly these: `iss` (the caller), `sub=service:<caller>`,
+    `aud=apiary-backend`, `iat`, `nbf`, `exp` (lifetime at most 300 s; the
+    minter uses 60), `jti`, `htm`, `htu`.
+
+  The backend verifies in this order: `alg`, then that the `kid` is
+  registered and not denylisted, then the signature against *that* key only,
+  then the claim set, `iss`/`sub` against the kid's caller, `aud`, time,
+  request binding and replay. These are refused, so a service identity never
+  acts as a user or an admin:
+  - any other claim (`role`, `username`, ...);
+  - an operator header or user assertion alongside it (403);
+  - a bearer alongside it (401).
+
+  What it may reach is `trust::Caller::routes` in code; the registry only
+  binds a key id to an existing caller. Its answers are redacted as a
+  viewer's.
+- **Revocation without a redeploy.** `IDENTITY_DENYLIST_FILE` lists key ids
+  and key fingerprints (`ed25519:` plus 22 base64url characters of SHA-256
+  over the raw key). A listed key verifies nothing, in every mode. That
+  includes the user assertion keys: their fingerprints are in the boot log
+  (`assertion_key_fingerprints=[...]`). Both files are re-read within two
+  seconds of a change. If the registry stops parsing, it empties, so every
+  service identity is refused until it is fixed; if the denylist stops
+  parsing, the last good copy is kept.
+- **Every refusal is logged** as `[E-IDENTITY] refused: <reason>`, with:
+  - the method and route;
+  - the credential class (`none`, `bff`, `dev`, `export`, `service:<caller>`,
+    or the scoped caller's name);
+  - the request id from the span.
+
+  The reasons are fixed texts: no token, claim value or header value is ever
+  logged or echoed back.
+- **No trust from the network or headers.** There is no IP allow-list and
+  no trusted `X-Forwarded-*`/`X-User`/"internal" header. The dashboard strips
+  incoming identity headers from every browser request before any handler
+  runs (Xore-Inc/apiary-dashboard `src/server/stripIdentityHeaders.ts`).
+
+### `IDENTITY_MODE`
+
+Four kinds of request predate #4422: an admin-only read on the bearer alone,
+an assertion without `iss`/`nbf`/`jti`, a replayed `jti`, and an unsigned
+scoped bearer.
+
+| Mode | What happens to them |
+|---|---|
+| `observe` (default) | let through and logged as `[E-IDENTITY] observe mode: enforce would refuse this request: <reason>` |
+| `enforce` | refused with 401 |
+
+`enforce` needs `ACTOR_ASSERTION_MODE=enforce`, or the backend refuses to
+boot. Service assertions and the denylist work the same in both modes, since
+no older caller depends on them.
+
+The backend also refuses to boot when:
+- a configured registry or denylist file is missing or does not parse;
+- a registry is configured on an instance without `SERVICE_TOKEN`;
+- a service key equals a user assertion key or the dev key.
+
+### Files (homeserver)
+
+| Path | Holds | Mode |
+|---|---|---|
+| `/etc/apiary/backend-identities/registry` (`SERVICE_IDENTITIES_FILE`) | `kid caller public-key` lines | root 0644, mounted read-only into both backends |
+| `/etc/apiary/backend-identities/denylist` (`IDENTITY_DENYLIST_FILE`) | revoked kids and fingerprints | root 0644, mounted read-only into both backends |
+| `/etc/apiary/service-identities/<kid>.key` | a caller's private key | root 0600, never mounted anywhere |
+| `/etc/apiary/service-identities/<caller>.kid` | the caller's current kid | root 0600 |
+
+### Issue, rotate, revoke
+
+- **Issue:** on the caller's host, as root, run
+  `scripts/service-identity/issue-service-identity.sh <caller> --registry /etc/apiary/backend-identities/registry`.
+  It generates the key pair and prints only the kid, the fingerprint and the
+  registry line. The backend picks the line up within seconds. A new caller
+  needs a new `trust::Caller` variant with its routes and tests first, as
+  for #4235.
+- **Mint:** `scripts/service-identity/mint-service-assertion.sh <caller> <METHOD> <PATH>`
+  prints one assertion for one request. Hand it to curl through its stdin
+  config (`-K -`), never `-H`.
+- **Rotate:** issue a new identity. The old kid keeps working until you act
+  on it. Once the caller uses the new kid (`<caller>.kid` already points at
+  it), denylist or remove the old line and delete the old key.
+- **Revoke:** add the kid (or fingerprint) to the denylist; it takes effect
+  within seconds. For a leaked user assertion key:
+  1. Denylist its fingerprint. Every assertion it signed is a 401 at once.
+  2. Rotate the key as in "Actor assertion key" below.
+  3. Remove the denylist line once the old key is gone.
+
+### Rollout and rollback
+
+1. Ship the backend with `IDENTITY_MODE=observe`. Nothing changes; the log
+   shows what `enforce` would refuse.
+2. Ship the dashboard that mints `iss`/`nbf`/`jti` and strips identity
+   headers.
+3. Issue the diagnostics identity, install the helper and minter
+   (`install-deploy-runner.sh --helpers-only`), and unset
+   `BACKEND_DIAGNOSTICS_TOKEN`.
+4. Watch `[E-IDENTITY] observe mode` until a full cycle of every periodic job
+   and the live checks shows none from a legitimate caller.
+5. Set `IDENTITY_MODE=enforce` in both backend project envs and redeploy the
+   backends.
+
+To roll back, set `IDENTITY_MODE=observe` (or redeploy the previous image) and
+redeploy the backends. Do this before rolling the dashboard back to a build
+that does not mint `iss`/`nbf`/`jti`.
+
+Known limit: each backend instance keeps its own replay cache. An assertion
+captured on its way to one backend could be replayed once against the
+*other* instance, on the same method and path, inside its 60-second lifetime.
+Both listeners are reachable only over the internal network.
 
 ## Dev credential pair
 
@@ -217,6 +350,12 @@ compact JWS (a JWT) signed with Ed25519.
   | `iat`, `exp` | Unix seconds; `exp - iat` between 1 and 300 |
   | `htm` | the request method, e.g. `POST` |
   | `htu` | the request path without the query, exactly as sent, e.g. `/api/v1/services/cowrie/restart` |
+  | `iss` (#4422) | `apiary-dashboard` |
+  | `nbf` (#4422) | Unix seconds; the BFF sets it to `iat` |
+  | `jti` (#4422) | 16 to 128 printable characters, random per call; accepted once |
+
+  The three #4422 claims are required under `IDENTITY_MODE=enforce` and
+  logged when missing under `observe`.
 
 - The BFF mints one per call with `exp = iat + 60`. The backend allows 30
   seconds of clock skew. `htm`/`htu` bind the assertion to one request, so
@@ -268,8 +407,9 @@ Under `enforce`, for requests on the BFF credential:
   passwords), `/api/v1/cred-reuse`, raw EML (`/api/v1/mail/{id}`), run
   artifacts (`/api/v1/artifacts/...`), `/api/v1/config/history`, and the
   `dead-letters` and `problem-reports` stores. The list is `ADMIN_READ_ROUTES`
-  and `ADMIN_READ_STORES` in `trust.rs`. A machine read with no assertion is
-  not an operator and is not affected.
+  and `ADMIN_READ_STORES` in `trust.rs`. Since #4422 a read with no
+  assertion is refused there too (401 under `IDENTITY_MODE=enforce`), and no
+  service identity reaches them.
 - Every other read a viewer keeps carries **accounts, never passwords**
   (`credential_view.rs`). Indicator reads that name a password in their path
   or query are a 403 too: `/api/v1/ioc/{credential|password}/{value}`, an
@@ -539,7 +679,12 @@ Where the values go:
   The VPS job then fails closed and keeps its last good list
   (`portbridge-manual-blackhole-refresh.sh`, #3403).
 
-### Diagnostics token (#4235)
+### Diagnostics token (#4235, deprecated by #4422)
+
+Since #4422 the helper signs with the diagnostics service identity (see
+"Verified identities and service identities" above), and the backend refuses
+this bearer under `IDENTITY_MODE=enforce`. Leave `BACKEND_DIAGNOSTICS_TOKEN`
+empty. The text below is kept for the rollback window.
 
 - **Install:** generate (`openssl rand -hex 32`, written straight into the
   file, never printed), set `BACKEND_DIAGNOSTICS_TOKEN` in

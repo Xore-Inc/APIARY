@@ -233,8 +233,32 @@ fn render(document: &mut Value) {
                          request on the dev token (#3866) is verified \
                          against the dev public key only, never the \
                          production one, and the verified subject and \
-                         username are recorded with a dev: prefix. See \
+                         username are recorded with a dev: prefix. Since \
+                         #4422 it also carries iss=apiary-dashboard, nbf and \
+                         a jti accepted once; an admin-only read needs a \
+                         verified admin assertion (401 without one, 403 to a \
+                         viewer). IDENTITY_MODE observe logs these checks, \
+                         enforce refuses them. See \
                          docs/BACKEND-TRUST-BOUNDARY.md."
+                },
+                "serviceAssertion": {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": "X-Service-Assertion",
+                    "description":
+                        "A machine caller's own signed identity (#4422): a \
+                         compact JWS, alg EdDSA, header kid naming a key in \
+                         the backend's SERVICE_IDENTITIES_FILE. Claims iss \
+                         (the caller), sub=service:<caller>, \
+                         aud=apiary-backend, iat, nbf, exp (at most 300 s), \
+                         a jti accepted once, and htm/htu, the one request \
+                         it was minted for; nothing else. Sent alone, never \
+                         with a token or an actor header. It reaches only \
+                         the reads its caller's allow-list names (here: the \
+                         operations that list it), never an admin-only one, \
+                         and its answers are redacted as a viewer's. A key \
+                         id or key fingerprint on IDENTITY_DENYLIST_FILE \
+                         verifies nothing."
                 }
             }
         }),
@@ -341,6 +365,15 @@ fn render(document: &mut Value) {
                     && !alternatives.contains(&with_assertion)
                 {
                     alternatives.push(with_assertion);
+                }
+                // #4422: a scoped machine caller's own signed assertion,
+                // on the reads its allow-list names and nowhere else.
+                let service = json!({"serviceAssertion": []});
+                let listed = crate::trust::Caller::ALL
+                    .iter()
+                    .any(|caller| caller.routes().contains(&path.as_str()));
+                if listed && (method == "get" || method == "head") && !alternatives.contains(&service) {
+                    alternatives.push(service);
                 }
             }
 

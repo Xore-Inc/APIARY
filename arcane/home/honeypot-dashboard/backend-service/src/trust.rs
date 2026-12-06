@@ -63,6 +63,16 @@
 //!    worker containers hold no credential at all: they serve no `/api/v1`
 //!    (`BACKEND_ROLE=worker`, `lib.rs`) and call none.
 //!
+//! 8. **Verified identities** (#4422, `service_identity.rs`). Admin-only
+//!    reads need a verified admin assertion: the bearer alone no longer
+//!    reaches them. User assertions also carry `iss`, `nbf` and a `jti` that
+//!    is accepted once. Machine callers sign their own short-lived
+//!    `x-service-assertion` with their own Ed25519 key, bound by key id to a
+//!    [`Caller`] and its allow-list. A key id or key fingerprint on the
+//!    denylist file verifies nothing, without a redeploy. `IDENTITY_MODE`
+//!    (`observe`, the default, or `enforce`) decides whether what predates
+//!    this is logged or refused.
+//!
 //! Every secret can be given as `NAME` or as `NAME_FILE` (the swarm secret
 //! convention from #3590), never both.
 //!
@@ -278,6 +288,18 @@ pub struct Trust {
     pub dev: Option<DevCredential>,
     /// Scoped machine callers (#4235), each with its own rotating token.
     pub callers: Vec<(Caller, Rotating<String>)>,
+    /// Service identities, the denylist, the replay cache and the rollout
+    /// mode (#4422).
+    pub identity: crate::service_identity::Identity,
+}
+
+/// What [`Trust::evaluate_full`] concluded, plus the checks `IDENTITY_MODE`
+/// `observe` let through that `enforce` would refuse (#4422). Fixed reason
+/// texts, never a token value.
+#[derive(Debug)]
+pub struct Evaluation {
+    pub verdict: Verdict,
+    pub would_refuse: Vec<&'static str>,
 }
 
 /// A dev service token and the one public key its assertions must verify
@@ -299,7 +321,15 @@ impl Trust {
     /// The pre-#3577 posture: one token, nothing else. What tests and the
     /// default configuration amount to.
     pub fn bff_only(token: Option<String>) -> Self {
-        Self { bff: token.map(Rotating::new), export: None, mode: AssertionMode::Off, keys: None, dev: None, callers: Vec::new() }
+        Self {
+            bff: token.map(Rotating::new),
+            export: None,
+            mode: AssertionMode::Off,
+            keys: None,
+            dev: None,
+            callers: Vec::new(),
+            identity: crate::service_identity::Identity::default(),
+        }
     }
 
     /// A worker role's trust (#4235): no credential at all, and nothing a
@@ -361,6 +391,21 @@ impl Trust {
         headers: &HeaderMap,
         now: DateTime<Utc>,
     ) -> Verdict {
+        self.evaluate_full(principal, method, path, headers, now).verdict
+    }
+
+    /// [`Trust::evaluate`] plus what `IDENTITY_MODE=observe` let through
+    /// (#4422): an assertion without `iss`/`nbf`/`jti`, or a replayed one.
+    /// Under `enforce` those are a 401 in the verdict itself.
+    pub fn evaluate_full(
+        &self,
+        principal: Principal,
+        method: &Method,
+        path: &str,
+        headers: &HeaderMap,
+        now: DateTime<Utc>,
+    ) -> Evaluation {
+        let deny = |status, reason: String| Evaluation { verdict: Verdict::Deny(status, reason), would_refuse: Vec::new() };
         let mutation = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
         let Some(raw) = headers.get(ASSERTION_HEADER) else {
             let claims_actor = headers.contains_key(ACTOR_USERNAME_HEADER)
@@ -370,33 +415,34 @@ impl Trust {
             // access itself (a signed-in viewer the BFF names, or the link's
             // access code). It passes on the service token alone, like a read.
             if !claims_actor && *method == Method::POST && is_share_open(path) {
-                return Verdict::Anonymous;
+                return Evaluation { verdict: Verdict::Anonymous, would_refuse: Vec::new() };
             }
             if mutation || claims_actor {
-                return Verdict::Deny(
+                return deny(
                     StatusCode::UNAUTHORIZED,
                     "actor assertion required: send x-actor-assertion signed by the BFF".into(),
                 );
             }
-            return Verdict::Anonymous;
+            return Evaluation { verdict: Verdict::Anonymous, would_refuse: Vec::new() };
         };
-        let actor = match raw
+        let (actor, soft) = match raw
             .to_str()
             .map_err(|_| "not ASCII".to_string())
-            .and_then(|token| self.verify(principal, token, method, path, now))
+            .and_then(|token| self.verify_full(principal, token, method, path, now))
         {
-            Ok(actor) => actor,
-            Err(reason) => {
-                return Verdict::Deny(
-                    StatusCode::UNAUTHORIZED,
-                    format!("actor assertion rejected: {reason}"),
-                )
-            }
+            Ok(verified) => verified,
+            Err(reason) => return deny(StatusCode::UNAUTHORIZED, format!("actor assertion rejected: {reason}")),
         };
-        if mutation && actor.role != Role::Admin {
-            return Verdict::Deny(StatusCode::FORBIDDEN, "administrator role required".into());
+        let would_refuse: Vec<&'static str> = soft.iter().map(|failure| failure.reason()).collect();
+        if let Some(first) = would_refuse.first() {
+            if self.identity.mode == crate::service_identity::IdentityMode::Enforce {
+                return deny(StatusCode::UNAUTHORIZED, format!("actor assertion rejected: {first}"));
+            }
         }
-        Verdict::Actor(actor)
+        if mutation && actor.role != Role::Admin {
+            return deny(StatusCode::FORBIDDEN, "administrator role required".into());
+        }
+        Evaluation { verdict: Verdict::Actor(actor), would_refuse }
     }
 
     /// Verify one assertion for one request. The signature is checked
@@ -411,6 +457,26 @@ impl Trust {
         path: &str,
         now: DateTime<Utc>,
     ) -> Result<VerifiedActor, String> {
+        let (actor, soft) = self.verify_full(principal, token, method, path, now)?;
+        match soft.first() {
+            Some(first) if self.identity.mode == crate::service_identity::IdentityMode::Enforce => Err(first.reason().to_string()),
+            _ => Ok(actor),
+        }
+    }
+
+    /// [`Trust::verify`], returning the #4422 checks (`iss`, `nbf`, `jti`,
+    /// replay) separately so `observe` can log them and `enforce` refuse
+    /// them. A key on the denylist is skipped, so an assertion it signed does
+    /// not verify. Reasons are fixed texts: no claim or header value is
+    /// quoted, since they end up in logs.
+    pub fn verify_full(
+        &self,
+        principal: Principal,
+        token: &str,
+        method: &Method,
+        path: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(VerifiedActor, Vec<crate::service_identity::UserSoftFailure>), String> {
         let keys = match principal {
             Principal::Dev => self.dev.as_ref().map(|dev| &dev.key),
             Principal::Bff => self.keys.as_ref(),
@@ -431,23 +497,25 @@ impl Trust {
         else {
             return Err("not a compact JWS (header.payload.signature)".into());
         };
-        let header: JwsHeader = decode_json(head).map_err(|e| format!("header: {e}"))?;
+        let header: JwsHeader = decode_json(head).map_err(|_| "header is not a JWS header".to_string())?;
         if header.alg != "EdDSA" {
-            return Err(format!("alg {:?} is not EdDSA", header.alg));
+            return Err("alg is not EdDSA".into());
         }
-        let signature = b64url(signature).map_err(|e| format!("signature: {e}"))?;
+        let signature = b64url(signature).map_err(|_| "signature is not base64url".to_string())?;
         let signed = &token.as_bytes()[..head.len() + 1 + body.len()];
-        let verified = keys.live(now).any(|key| {
-            aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ED25519, key)
-                .verify(signed, &signature)
-                .is_ok()
+        let denylist = self.identity.denylist.get();
+        let verified_by = keys.live(now).find(|key| {
+            !denylist.denies(None, key)
+                && aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ED25519, key)
+                    .verify(signed, &signature)
+                    .is_ok()
         });
-        if !verified {
+        let Some(verified_by) = verified_by else {
             return Err("signature does not verify against a configured key".into());
-        }
-        let claims: Claims = decode_json(body).map_err(|e| format!("claims: {e}"))?;
+        };
+        let claims: Claims = decode_json(body).map_err(|_| "claims are not the expected set".to_string())?;
         if claims.aud != AUDIENCE {
-            return Err(format!("aud {:?} is not {AUDIENCE:?}", claims.aud));
+            return Err(format!("aud is not {AUDIENCE:?}"));
         }
         if claims.exp <= claims.iat || claims.exp - claims.iat > MAX_LIFETIME_SECS {
             return Err(format!("lifetime must be 1..={MAX_LIFETIME_SECS}s"));
@@ -465,7 +533,7 @@ impl Trust {
         let role = match claims.role.as_str() {
             "admin" => Role::Admin,
             "viewer" => Role::Viewer,
-            other => return Err(format!("unknown role {other:?}")),
+            _ => return Err("unknown role".into()),
         };
         let subject = identity(&claims.sub).ok_or("sub is empty or not printable")?;
         let username = identity(&claims.username).ok_or("username is empty or not printable")?;
@@ -478,7 +546,16 @@ impl Trust {
             }
             _ => (subject, username),
         };
-        Ok(VerifiedActor { subject, username, role })
+        let soft = crate::service_identity::user_soft_checks(
+            &self.identity,
+            verified_by,
+            claims.iss.as_deref(),
+            claims.nbf,
+            claims.jti.as_deref(),
+            claims.exp,
+            now,
+        );
+        Ok((VerifiedActor { subject, username, role }, soft))
     }
 
     /// One boot-log line saying what is configured. Names, never values.
@@ -499,14 +576,25 @@ impl Trust {
                 rotation(&format!("{}_token", caller.name()), &token)
             })
             .collect();
+        // #4422: the public fingerprints of the user assertion keys, the
+        // names a denylist line revokes one by. Not secret.
+        let prints: Vec<String> = self
+            .keys
+            .iter()
+            .flat_map(Rotating::current_and_previous)
+            .chain(self.dev.iter().flat_map(|dev| dev.key.current_and_previous()))
+            .map(crate::service_identity::fingerprint)
+            .collect();
         format!(
-            "{} {} {} dev_credential={} {} actor_assertion_mode={}",
+            "{} {} {} dev_credential={} {} actor_assertion_mode={} {} assertion_key_fingerprints=[{}]",
             rotation("service_token", &self.bff),
             rotation("export_token", &self.export),
             rotation("assertion_key", &self.keys),
             if self.dev.is_some() { "set" } else { "unset" },
             callers.join(" "),
             self.mode.as_str(),
+            self.identity.describe(),
+            prints.join(","),
         )
     }
 }
@@ -732,8 +820,8 @@ pub fn secret_pivot_read(method: &Method, matched: Option<&str>, path: &str, que
 }
 
 /// The refusal for a verified non-administrator on an admin-only read, under
-/// `enforce`. A request with no assertion (a machine read the BFF makes with
-/// no caller) is not an operator and is left alone, as every other read is.
+/// `enforce`. A request with no verified assertion is [`unverified_admin_read`]
+/// (#4422), decided by `IDENTITY_MODE`.
 pub fn admin_read_refusal(method: &Method, matched: Option<&str>, path: &str, verdict: &Verdict) -> Option<(StatusCode, String)> {
     admin_read_refusal_with_query(method, matched, path, "", verdict)
 }
@@ -756,6 +844,16 @@ pub fn admin_read_refusal_with_query(
         }
         _ => None,
     }
+}
+
+/// #4422: an admin-only read (or secret pivot) with no verified operator
+/// behind it: the bearer alone, a share-link open, anything that is not a
+/// verified assertion. A service identity never gets here: its own gate
+/// refuses every admin-only read. Under `IDENTITY_MODE=enforce` this is a
+/// 401; under `observe` it is logged.
+pub fn unverified_admin_read(method: &Method, matched: Option<&str>, path: &str, query: &str, verdict: &Verdict) -> bool {
+    !matches!(verdict, Verdict::Actor(_))
+        && (admin_only_read(method, matched, path) || secret_pivot_read(method, matched, path, query))
 }
 
 fn percent_decode(text: &str) -> String {
@@ -832,6 +930,14 @@ struct Claims {
     exp: i64,
     htm: String,
     htu: String,
+    /// #4422: required under `IDENTITY_MODE=enforce`, logged when missing
+    /// under `observe`.
+    #[serde(default)]
+    iss: Option<String>,
+    #[serde(default)]
+    nbf: Option<i64>,
+    #[serde(default)]
+    jti: Option<String>,
 }
 
 fn b64url(part: &str) -> Result<Vec<u8>, String> {
@@ -993,7 +1099,47 @@ pub fn from_env(
     }
     let dev = dev_credential(env, read, mode, bff.as_ref(), export.as_ref(), keys.as_ref())?;
     let callers = callers(env, read, bff.as_ref(), export.as_ref(), dev.as_ref())?;
-    Ok(Trust { bff, export, mode, keys, dev, callers })
+    let identity = identity_config(env, read, mode, bff.as_ref(), keys.as_ref(), dev.as_ref())?;
+    Ok(Trust { bff, export, mode, keys, dev, callers, identity })
+}
+
+/// #4422: `IDENTITY_MODE`, `SERVICE_IDENTITIES_FILE` and
+/// `IDENTITY_DENYLIST_FILE`. `enforce` needs `ACTOR_ASSERTION_MODE=enforce`
+/// (there is no verified operator to require otherwise); a registry needs
+/// `SERVICE_TOKEN` (without it every request is let in as the BFF); and no
+/// service identity may share a key with the user assertion or dev key.
+fn identity_config(
+    env: &dyn Fn(&str) -> Option<String>,
+    read: &dyn Fn(&str) -> std::io::Result<String>,
+    mode: AssertionMode,
+    bff: Option<&Rotating<String>>,
+    keys: Option<&Rotating<[u8; 32]>>,
+    dev: Option<&DevCredential>,
+) -> Result<crate::service_identity::Identity, TrustRefusal> {
+    let identity = crate::service_identity::Identity::from_env(env, read).map_err(TrustRefusal)?;
+    if identity.mode == crate::service_identity::IdentityMode::Enforce && mode != AssertionMode::Enforce {
+        return Err(TrustRefusal(format!(
+            "IDENTITY_MODE=enforce needs ACTOR_ASSERTION_MODE=enforce (it is {}): without verified assertions there is no identity to require",
+            mode.as_str()
+        )));
+    }
+    let registry = identity.registry.get();
+    if !registry.keys.is_empty() && bff.is_none() {
+        return Err(TrustRefusal(
+            "SERVICE_IDENTITIES_FILE lists identities but SERVICE_TOKEN is not set; without it every request is let in as the BFF".into(),
+        ));
+    }
+    let user_keys: Vec<&[u8; 32]> = keys
+        .into_iter()
+        .flat_map(Rotating::current_and_previous)
+        .chain(dev.into_iter().flat_map(|dev| dev.key.current_and_previous()))
+        .collect();
+    if registry.keys.iter().any(|k| user_keys.contains(&&k.key)) {
+        return Err(TrustRefusal(
+            "a service identity uses a user assertion key (ACTOR_ASSERTION_PUBLIC_KEY or the dev key); each signer needs its own key".into(),
+        ));
+    }
+    Ok(identity)
 }
 
 /// The optional dev pair (#3866): `DEV_SERVICE_TOKEN` and
@@ -1177,6 +1323,19 @@ pub(crate) mod testkit {
             format!("{input}.{}", enc.encode(signature.as_ref()))
         }
 
+        /// What the dashboard mints since #4422: [`Signer::mint`] plus
+        /// `iss`, `nbf` and a fresh random `jti`.
+        pub fn mint_full(&self, role: &str, method: &str, path: &str, iat: i64) -> String {
+            let mut jti = [0u8; 16];
+            aws_lc_rs::rand::fill(&mut jti).expect("rng");
+            self.sign_claims(&serde_json::json!({
+                "sub": "sub-alice", "username": "alice", "role": role, "aud": AUDIENCE,
+                "iat": iat, "exp": iat + 60, "htm": method, "htu": path,
+                "iss": crate::service_identity::USER_ISSUER, "nbf": iat,
+                "jti": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(jti),
+            }))
+        }
+
         /// A well-formed assertion for `method path` issued at `iat`.
         pub fn mint(&self, role: &str, method: &str, path: &str, iat: i64) -> String {
             self.sign_claims(&serde_json::json!({
@@ -1268,6 +1427,7 @@ mod tests {
             keys: Some(Rotating::new(signer.public())),
             dev: None,
             callers: Vec::new(),
+            identity: crate::service_identity::Identity::default(),
         }
     }
 
@@ -1538,6 +1698,143 @@ mod tests {
             verdict(&trust, Method::GET, "/api/v1/preferences", &[("x-actor-assertion", &token)]),
             Verdict::Actor(VerifiedActor { role: Role::Viewer, .. })
         ));
+    }
+
+    // ---- #4422: verified identities -----------------------------------------
+
+    use crate::service_identity::{Denylist, Identity, IdentityMode, Registry};
+
+    fn strict(signer: &Signer, deny: &[String]) -> Trust {
+        Trust {
+            identity: Identity::fixed(IdentityMode::Enforce, Registry::default(), Denylist { entries: deny.iter().cloned().collect() }),
+            ..trust_with(signer, AssertionMode::Enforce)
+        }
+    }
+
+    #[test]
+    fn enforce_requires_iss_nbf_and_jti_and_observe_only_reports_them() {
+        let signer = Signer::generate();
+        let legacy = signer.mint("admin", "GET", "/api/v1/events", NOW);
+        let strict_trust = strict(&signer, &[]);
+        assert!(rejected(&strict_trust, &legacy, Method::GET, "/api/v1/events").contains("no iss"));
+        let full = signer.mint_full("admin", "GET", "/api/v1/events", NOW);
+        assert!(matches!(verdict(&strict_trust, Method::GET, "/api/v1/events", &[("x-actor-assertion", &full)]), Verdict::Actor(_)));
+        // Observe: the same legacy assertion passes, and says why enforce would not.
+        let observe = trust_with(&signer, AssertionMode::Enforce);
+        let legacy = signer.mint("admin", "GET", "/api/v1/events", NOW);
+        let evaluation = observe.evaluate_full(Principal::Bff, &Method::GET, "/api/v1/events", &headers(&[("x-actor-assertion", &legacy)]), at(NOW));
+        assert!(matches!(evaluation.verdict, Verdict::Actor(_)));
+        assert_eq!(evaluation.would_refuse, vec!["actor assertion has no iss", "actor assertion has no nbf", "actor assertion has no jti"]);
+    }
+
+    #[test]
+    fn a_replayed_user_assertion_is_refused_under_enforce() {
+        let signer = Signer::generate();
+        let trust = strict(&signer, &[]);
+        let token = signer.mint_full("viewer", "GET", "/api/v1/events", NOW);
+        assert!(matches!(verdict(&trust, Method::GET, "/api/v1/events", &[("x-actor-assertion", &token)]), Verdict::Actor(_)));
+        assert!(rejected(&trust, &token, Method::GET, "/api/v1/events").contains("already used"));
+        // Observe lets the replay through but reports it.
+        let observe = trust_with(&signer, AssertionMode::Enforce);
+        let token = signer.mint_full("viewer", "GET", "/api/v1/events", NOW);
+        let first = observe.evaluate_full(Principal::Bff, &Method::GET, "/api/v1/events", &headers(&[("x-actor-assertion", &token)]), at(NOW));
+        assert!(first.would_refuse.is_empty());
+        let second = observe.evaluate_full(Principal::Bff, &Method::GET, "/api/v1/events", &headers(&[("x-actor-assertion", &token)]), at(NOW));
+        assert!(matches!(second.verdict, Verdict::Actor(_)));
+        assert_eq!(second.would_refuse, vec!["actor assertion jti was already used"]);
+    }
+
+    #[test]
+    fn a_wrong_issuer_or_future_nbf_is_refused_under_enforce() {
+        let signer = Signer::generate();
+        let trust = strict(&signer, &[]);
+        let claims = |iss: &str, nbf: i64, jti: &str| serde_json::json!({
+            "sub": "s", "username": "alice", "role": "admin", "aud": AUDIENCE,
+            "iat": NOW, "exp": NOW + 60, "htm": "GET", "htu": "/api/v1/events", "iss": iss, "nbf": nbf, "jti": jti,
+        });
+        let token = signer.sign_claims(&claims("someone-else", NOW, "jti-wrong-issuer-0001"));
+        assert!(rejected(&trust, &token, Method::GET, "/api/v1/events").contains("iss"));
+        let token = signer.sign_claims(&claims(crate::service_identity::USER_ISSUER, NOW + 31, "jti-future-nbf-000001"));
+        assert!(rejected(&trust, &token, Method::GET, "/api/v1/events").contains("nbf"));
+        let token = signer.sign_claims(&claims(crate::service_identity::USER_ISSUER, NOW, "short"));
+        assert!(rejected(&trust, &token, Method::GET, "/api/v1/events").contains("jti"));
+    }
+
+    #[test]
+    fn a_denylisted_user_key_verifies_nothing_in_either_mode() {
+        let signer = Signer::generate();
+        let print = crate::service_identity::fingerprint(&signer.public());
+        let revoked = strict(&signer, std::slice::from_ref(&print));
+        let token = signer.mint_full("admin", "GET", "/api/v1/events", NOW);
+        assert!(rejected(&revoked, &token, Method::GET, "/api/v1/events").contains("signature"));
+        let observe = Trust {
+            identity: Identity::fixed(IdentityMode::Observe, Registry::default(), Denylist { entries: [print].into_iter().collect() }),
+            ..trust_with(&signer, AssertionMode::Enforce)
+        };
+        let token = signer.mint_full("admin", "GET", "/api/v1/events", NOW);
+        assert!(rejected(&observe, &token, Method::GET, "/api/v1/events").contains("signature"));
+        // During a rotation the other key still works.
+        let next = Signer::generate();
+        let rotating = Trust {
+            keys: Some(Rotating { current: next.public(), previous: Some((signer.public(), at(NOW + 600))) }),
+            ..revoked
+        };
+        let token = next.mint_full("admin", "GET", "/api/v1/events", NOW);
+        assert!(matches!(verdict(&rotating, Method::GET, "/api/v1/events", &[("x-actor-assertion", &token)]), Verdict::Actor(_)));
+    }
+
+    #[test]
+    fn an_admin_only_read_without_a_verified_operator_is_flagged() {
+        let get = Method::GET;
+        let viewer = Verdict::Actor(VerifiedActor { subject: "v".into(), username: "v".into(), role: Role::Viewer });
+        let admin = Verdict::Actor(VerifiedActor { subject: "a".into(), username: "a".into(), role: Role::Admin });
+        for route in ADMIN_READ_ROUTES {
+            assert!(unverified_admin_read(&get, Some(route), route, "", &Verdict::Anonymous), "{route}");
+            assert!(!unverified_admin_read(&get, Some(route), route, "", &admin), "{route}");
+            // A viewer is refused by admin_read_refusal instead (403).
+            assert!(!unverified_admin_read(&get, Some(route), route, "", &viewer), "{route}");
+        }
+        let store = Some("/api/v1/store/{name}");
+        assert!(unverified_admin_read(&get, store, "/api/v1/store/problem-reports", "", &Verdict::Anonymous));
+        assert!(!unverified_admin_read(&get, store, "/api/v1/store/ml-anomalies", "", &Verdict::Anonymous));
+        assert!(unverified_admin_read(&get, Some("/api/v1/ioc/{kind}/{value}"), "/api/v1/ioc/password/x", "", &Verdict::Anonymous));
+        assert!(!unverified_admin_read(&get, Some("/api/v1/events"), "/api/v1/events", "", &Verdict::Anonymous));
+    }
+
+    #[test]
+    fn identity_enforce_needs_assertion_enforce_and_service_keys_are_their_own() {
+        let signer = Signer::generate();
+        let pem = signer.public_pem();
+        assert!(refusal(&[("ACTOR_ASSERTION_MODE", "log"), ("ACTOR_ASSERTION_PUBLIC_KEY", &pem), ("IDENTITY_MODE", "enforce")]).contains("IDENTITY_MODE=enforce needs"));
+        assert!(refusal(&[("IDENTITY_MODE", "strict")]).contains("observe or enforce"));
+        assert!(config(&[("ACTOR_ASSERTION_MODE", "enforce"), ("ACTOR_ASSERTION_PUBLIC_KEY", &pem), ("IDENTITY_MODE", "enforce")]).is_ok());
+        assert!(refusal(&[("SERVICE_IDENTITIES_FILE", "/nonexistent/registry")]).contains("cannot be read"));
+        assert!(refusal(&[("IDENTITY_DENYLIST_FILE", "/nonexistent/denylist")]).contains("cannot be read"));
+        let line = |pem: &str| {
+            let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+            format!("diag-1 diagnostics {body}\n")
+        };
+        let path = std::env::temp_dir().join(format!("apiary-4422-registry-{}", std::process::id()));
+        let registry = path.to_str().unwrap().to_string();
+        let real = |pairs: &[(&str, &str)]| {
+            let env: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            from_env(&|key| env.get(key).cloned(), &|path| std::fs::read_to_string(path), Some("bff-token".into()))
+        };
+        std::fs::write(&path, line(&pem)).unwrap();
+        let base = [("ACTOR_ASSERTION_MODE", "enforce"), ("ACTOR_ASSERTION_PUBLIC_KEY", pem.as_str()), ("SERVICE_IDENTITIES_FILE", registry.as_str())];
+        let shared = real(&base).unwrap_err().to_string();
+        assert!(shared.contains("user assertion key"), "{shared}");
+        let own = Signer::generate();
+        std::fs::write(&path, line(&own.public_pem())).unwrap();
+        let trust = real(&base).unwrap();
+        assert_eq!(trust.identity.registry.get().keys.len(), 1);
+        assert!(trust.describe().contains("service_identities=1"));
+        assert!(trust.describe().contains(&crate::service_identity::fingerprint(&signer.public())));
+        // A registry with no SERVICE_TOKEN behind it is refused.
+        let env: HashMap<String, String> = base.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let open = from_env(&|key| env.get(key).cloned(), &|path| std::fs::read_to_string(path), None).unwrap_err().to_string();
+        assert!(open.contains("SERVICE_TOKEN is not set"), "{open}");
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

@@ -138,6 +138,14 @@ install_root_helpers() {
     "$(dirname "$(readlink -f "$0")")/dashboard-source-health.sh" \
     /opt/github-ci-runner-helpers/dashboard-source-health.sh
   echo "installed /opt/github-ci-runner-helpers/dashboard-source-health.sh"
+  # #4422: the helper signs its request with the diagnostics service
+  # identity; the minter is root-owned next to it so the grant runs only
+  # reviewed code. The key itself is issued once, separately
+  # (scripts/service-identity/issue-service-identity.sh diagnostics).
+  install -m 0755 -o root -g root \
+    "$(dirname "$(readlink -f "$0")")/../service-identity/mint-service-assertion.sh" \
+    /opt/github-ci-runner-helpers/mint-service-assertion.sh
+  echo "installed /opt/github-ci-runner-helpers/mint-service-assertion.sh"
   # #4321: the doc-count watch's collect step and the script it runs. The
   # script is copied too, so the grant runs root-owned code, never the
   # runner's checkout. The helper creates its state directory itself.
@@ -161,7 +169,8 @@ $RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/iptables -S FORWARD
 $RUNNER_USER ALL=(root) NOPASSWD: /usr/bin/ss -tlnp
 $RUNNER_USER ALL=(root) NOPASSWD: /usr/sbin/aa-status
 # #3312: Diagnostics' source-health read. Takes no arguments; the helper
-# reads the dashboard service token as root and returns only the JSON.
+# signs with the diagnostics service identity as root (#4422) and returns
+# only the JSON.
 $RUNNER_USER ALL=(root) NOPASSWD: /opt/github-ci-runner-helpers/dashboard-source-health.sh
 # #4321: the doc-count watch's collect step. Takes no arguments; the helper
 # reads the watch's ES credential as root and returns only the JSON report.

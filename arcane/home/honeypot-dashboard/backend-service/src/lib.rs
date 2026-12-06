@@ -128,6 +128,7 @@ pub mod sandbox_submit;
 pub mod sensors;
 pub mod search;
 pub mod secrets_boundary;
+pub mod service_identity;
 pub mod services_control;
 pub mod session;
 pub mod store_window;
@@ -142,6 +143,8 @@ pub mod trust;
 mod error_scrub_router_tests;
 #[cfg(test)]
 mod trust_router_tests;
+#[cfg(test)]
+mod identity_router_tests;
 pub mod webhook_delivery;
 pub mod webhook_url;
 pub mod zeek_proxy_attribution;
@@ -575,8 +578,15 @@ async fn require_service_token(
     next: Next,
 ) -> Response {
     let now = chrono::Utc::now();
+    // #4422: a machine caller's own signed assertion is a credential on its
+    // own and is never combined with a bearer.
+    if request.headers().contains_key(service_identity::SERVICE_ASSERTION_HEADER) {
+        return service_gate(&state, now, request, next).await;
+    }
     let Some(principal) = state.trust.principal(request.headers(), now) else {
-        return (StatusCode::UNAUTHORIZED, "service token required").into_response();
+        let method = request.method().clone();
+        let route = matched_route(&request);
+        return refuse(StatusCode::UNAUTHORIZED, "service token required".into(), "none", &method, &route);
     };
     if principal != trust::Principal::Dev {
         return gate(&state, principal, now, request, next).await;
@@ -585,6 +595,90 @@ async fn require_service_token(
     let mut response = gate(&state, principal, now, request, next).await;
     response.extensions_mut().insert(trust::DevRequest);
     response
+}
+
+/// The route template a request matched, or its path when none did. Used
+/// in log lines only: never a query string, header or body.
+fn matched_route(request: &axum::extract::Request) -> String {
+    request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|path| path.as_str().to_string())
+        .unwrap_or_else(|| request.uri().path().to_string())
+}
+
+/// #4422: every refusal of the credential and identity gates is logged, with
+/// a fixed reason, the credential class, method and route (the request id
+/// comes from the enclosing span). Never the token or any header value.
+fn refuse(status: StatusCode, reason: String, credential: &str, method: &axum::http::Method, route: &str) -> Response {
+    tracing::warn!(
+        %method, route, credential, status = status.as_u16(),
+        "[E-IDENTITY] refused: {reason}"
+    );
+    (status, reason).into_response()
+}
+
+/// #4422: what `IDENTITY_MODE=observe` lets through and `enforce` refuses.
+fn would_refuse(reason: &str, credential: &str, method: &axum::http::Method, route: &str) {
+    tracing::warn!(
+        %method, route, credential,
+        "[E-IDENTITY] observe mode: enforce would refuse this request: {reason}"
+    );
+}
+
+/// #4422: a machine caller's own signed assertion (`x-service-assertion`),
+/// in every assertion mode. It must come alone: with a bearer it is a 401
+/// (one credential per request), with any operator header or assertion a
+/// 403 (a service identity never acts as a user). The assertion is verified
+/// against the one key its `kid` names (`service_identity::verify_service`),
+/// then the caller's allow-list in code decides the route, which never
+/// includes an admin-only read. Its answer is redacted as a viewer's.
+async fn service_gate(
+    state: &AppState,
+    now: chrono::DateTime<chrono::Utc>,
+    mut request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    let method = request.method().clone();
+    let route = matched_route(&request);
+    let matched = request.extensions().get::<axum::extract::MatchedPath>().map(|p| p.as_str().to_string());
+    let path = request.uri().path().to_string();
+    let query = request.uri().query().unwrap_or("").to_string();
+    let headers = request.headers();
+    if headers.contains_key(trust::SERVICE_TOKEN_HEADER) || headers.contains_key(trust::EXPORT_TOKEN_HEADER) {
+        return refuse(StatusCode::UNAUTHORIZED, "send one credential: a service assertion or a token, not both".into(), "service", &method, &route);
+    }
+    if service_identity::carries_actor(headers) {
+        return refuse(StatusCode::FORBIDDEN, "a service identity carries no actor".into(), "service", &method, &route);
+    }
+    if state.trust.bff.is_none() {
+        // An APIARY_ALLOW_UNAUTH_DEV instance has no boundary to verify
+        // against; a service assertion there proves nothing.
+        return refuse(StatusCode::UNAUTHORIZED, "this instance verifies no service identities".into(), "service", &method, &route);
+    }
+    let token = headers.get(service_identity::SERVICE_ASSERTION_HEADER).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let identity = match state.trust.identity.verify_service(token, &method, &path, now.timestamp()) {
+        Ok(identity) => identity,
+        Err(refusal) => return refuse(refusal.status(), refusal.reason().into(), "service", &method, &route),
+    };
+    let credential = format!("service:{}", identity.caller.name());
+    if !trust::caller_may(identity.caller, &method, matched.as_deref(), &path, &query) {
+        tracing::warn!(kid = %identity.kid, "[E-IDENTITY] service identity off its allow-list");
+        return refuse(
+            StatusCode::FORBIDDEN,
+            format!("the {} identity only reads {}", identity.caller.name(), identity.caller.routes().join(", ")),
+            &credential,
+            &method,
+            &route,
+        );
+    }
+    tracing::Span::current().record("credential", credential.as_str());
+    tracing::debug!(kid = %identity.kid, %method, route, "service identity verified");
+    request
+        .extensions_mut()
+        .insert(trust::ActorBinding::new(trust::AssertionMode::Enforce, None, false, format!("{method} {route}")));
+    let response = credential_view::scope(true, next.run(request)).await;
+    credential_view::redact_response(response).await
 }
 
 /// Steps 2 to 4 above, for a request whose credential is already known.
@@ -603,15 +697,26 @@ async fn gate(
     let method = request.method().clone();
     if principal == trust::Principal::Export {
         if !trust::export_may(&method, matched.as_deref()) {
-            return (
+            let route = matched.clone().unwrap_or_else(|| request.uri().path().to_string());
+            return refuse(
                 StatusCode::FORBIDDEN,
-                "the export credential only reads GET /api/v1/ip-block-export",
-            )
-                .into_response();
+                "the export credential only reads GET /api/v1/ip-block-export".into(),
+                "export",
+                &method,
+                &route,
+            );
         }
         return next.run(request).await;
     }
     if let trust::Principal::Caller(caller) = principal {
+        // #4422: a scoped bearer is unsigned; its caller moves to a service
+        // identity (`x-service-assertion`).
+        let route = matched.clone().unwrap_or_else(|| request.uri().path().to_string());
+        let reason = "unsigned scoped caller token; use a service identity (x-service-assertion)";
+        if trust.identity.mode == service_identity::IdentityMode::Enforce {
+            return refuse(StatusCode::UNAUTHORIZED, reason.into(), caller.name(), &method, &route);
+        }
+        would_refuse(reason, caller.name(), &method, &route);
         return caller_gate(caller, matched.as_deref(), request, next).await;
     }
     if trust.mode == trust::AssertionMode::Off {
@@ -620,7 +725,23 @@ async fn gate(
     }
     let path = request.uri().path().to_string();
     let route = format!("{method} {}", matched.as_deref().unwrap_or(path.as_str()));
-    let verdict = trust.evaluate(principal, &method, &path, request.headers(), now);
+    let log_route = matched.as_deref().unwrap_or(path.as_str()).to_string();
+    let credential = if principal == trust::Principal::Dev { "dev" } else { "bff" };
+    let query = request.uri().query().unwrap_or("").to_string();
+    let trust::Evaluation { verdict, would_refuse: soft } = trust.evaluate_full(principal, &method, &path, request.headers(), now);
+    // #4422: what IDENTITY_MODE=observe let through (enforce already turned
+    // these into a Deny above).
+    for reason in &soft {
+        would_refuse(reason, credential, &method, &log_route);
+    }
+    // #4422: an admin-only read needs a verified operator. Under log mode
+    // nothing is refused, so it is reported like every other log-mode line.
+    let unverified_admin = trust::unverified_admin_read(&method, matched.as_deref(), &path, &query, &verdict)
+        && !matches!(verdict, trust::Verdict::Deny(..));
+    let admin_reason = "verified identity required: admin-only read without a verified admin assertion";
+    if unverified_admin && (trust.mode == trust::AssertionMode::Log || trust.identity.mode == service_identity::IdentityMode::Observe) {
+        would_refuse(admin_reason, credential, &method, &log_route);
+    }
     if trust.mode == trust::AssertionMode::Log {
         match &verdict {
             trust::Verdict::Deny(status, reason) => tracing::warn!(
@@ -656,10 +777,17 @@ async fn gate(
         request.extensions_mut().insert(trust::ActorBinding::new(trust.mode, actor, refused, route));
         return next.run(request).await;
     }
+    if let trust::Verdict::Deny(status, reason) = &verdict {
+        return refuse(*status, reason.clone(), credential, &method, &log_route);
+    }
+    // #4422: under IDENTITY_MODE=enforce, an admin-only read with no
+    // verified operator is refused.
+    if unverified_admin && trust.identity.mode == service_identity::IdentityMode::Enforce {
+        return refuse(StatusCode::UNAUTHORIZED, admin_reason.into(), credential, &method, &log_route);
+    }
     // #3976: the admin-only reads, refused to a verified viewer.
-    let query = request.uri().query().unwrap_or("").to_string();
     if let Some((status, reason)) = trust::admin_read_refusal_with_query(&method, matched.as_deref(), &path, &query, &verdict) {
-        return (status, reason).into_response();
+        return refuse(status, reason, credential, &method, &log_route);
     }
     // #3976: a verified viewer (and a share-link open, which has no operator
     // behind it) sees accounts only: no password and no username/password
@@ -719,18 +847,18 @@ async fn caller_gate(
     let path = request.uri().path().to_string();
     let query = request.uri().query().unwrap_or("").to_string();
     let headers = request.headers();
-    if [trust::ASSERTION_HEADER, trust::ACTOR_USERNAME_HEADER, trust::ACTOR_ROLE_HEADER]
-        .iter()
-        .any(|name| headers.contains_key(*name))
-    {
-        return (StatusCode::FORBIDDEN, format!("the {} credential carries no actor", caller.name())).into_response();
+    let route = matched.unwrap_or(path.as_str()).to_string();
+    if service_identity::carries_actor(headers) {
+        return refuse(StatusCode::FORBIDDEN, format!("the {} credential carries no actor", caller.name()), caller.name(), &method, &route);
     }
     if !trust::caller_may(caller, &method, matched, &path, &query) {
-        return (
+        return refuse(
             StatusCode::FORBIDDEN,
             format!("the {} credential only reads {}", caller.name(), caller.routes().join(", ")),
-        )
-            .into_response();
+            caller.name(),
+            &method,
+            &route,
+        );
     }
     tracing::Span::current().record("credential", caller.name());
     let route = format!("{method} {}", matched.unwrap_or(path.as_str()));
