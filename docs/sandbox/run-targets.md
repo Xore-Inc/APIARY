@@ -47,6 +47,14 @@ the host readiness probe (`scripts/analyzer-readiness-probe.py`).
 - The browser select lists only browsers the chosen image's inventory names
   (#4224). Today: win11 has Edge, Chrome and Firefox, server2025 has Edge and
   Firefox, and the Linux desktop has Firefox and Chrome.
+- The Linux sandbox has three guest images (#4182): `default` (the Ubuntu desktop),
+  `debian-arm64` (a Debian 13 arm64 server under QEMU's emulator,
+  [linux-arm.md](linux-arm.md)) and `android14` (the AOSP emulator image,
+  [android.md](android.md)). The readiness probe reports each under
+  `guest_images["linux-sandbox"]`; `default` needs nothing from the probe. The
+  Debian ARM guest refuses URL runs and live video, the Android guest takes APKs in
+  the isolated mode only and refuses URL runs, live video, elevate and analyst
+  control; the backend (`linux_guest_refusal`) and the runner give the same reasons.
 - Every network mode, gate and the kill switch apply unchanged. A URL run is a
   Windows sandbox run.
 

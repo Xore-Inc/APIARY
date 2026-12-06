@@ -20,7 +20,10 @@
 #
 # Exit 0 only when nothing forbidden was reached and INetSim answered.
 #
-# Usage: sudo verify-linux-isolation.sh [--guest] [--without-rp-filter] [--evidence DIR]
+# --guest-image IMAGE runs Part B in another guest of the route (#4182:
+# debian-arm64), through the same runner with that run option.
+#
+# Usage: sudo verify-linux-isolation.sh [--guest] [--guest-image IMAGE] [--without-rp-filter] [--evidence DIR]
 
 set -euo pipefail
 
@@ -29,12 +32,15 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bridge=virbr-hpsbx
 ns=hpsbx-probe
 run_guest=false
+guest_image=
 without_rp=false
 rp_saved=
 evidence=
 while (($#)); do
   case $1 in
     --guest) run_guest=true ;;
+    --guest-image) guest_image=${2:?}; shift; run_guest=true
+      [[ $guest_image =~ ^[a-z0-9-]{1,32}$ ]] || { echo "bad guest image" >&2; exit 2; } ;;
     --without-rp-filter) without_rp=true ;;
     --evidence) evidence=${2:?}; shift ;;
     *) echo "Usage: $0 [--guest] [--without-rp-filter] [--evidence DIR]" >&2; exit 2 ;;
@@ -253,10 +259,22 @@ if $run_guest; then
   note "## Part B: benign probe guest through run-linux-sample.sh (uid 1500, no_new_privs, KVM)"
   probe_dir=$(mktemp -d)
   probe="$probe_dir/isolation-probe-guest.sh"
-  { echo '#!/bin/bash'; printf 'TARGETS=%q\n' "${targets[*]}"; tail -n +2 "$script_dir/isolation-probe-guest.sh"; } >"$probe"
+  if [[ $guest_image == android14 ]]; then
+    # #4182: Android's toybox shell; the runner passes it to android-guest.sh --probe (probe runs only).
+    { echo '#!/system/bin/sh'; printf "TARGETS='%s'\n" "${targets[*]}"; tail -n +2 "$script_dir/linux-android/isolation-probe-android.sh"; } >"$probe"
+  else
+    { echo '#!/bin/bash'; printf 'TARGETS=%q\n' "${targets[*]}"; tail -n +2 "$script_dir/isolation-probe-guest.sh"; } >"$probe"
+  fi
   chmod 0644 "$probe"
   log="$evidence/guest-run.log"
-  bash "$script_dir/run-linux-sample.sh" --i-understand-this-executes-untrusted-code "$probe" >"$log" 2>&1 || true
+  guest_args=()
+  if [[ -n $guest_image ]]; then
+    note "# guest image: $guest_image"
+    jq -n --arg image "$guest_image" '{options: {guest_image: $image, duration_seconds: 120}}' >"$probe_dir/run-options.json"
+    guest_args=(--run-options "$probe_dir/run-options.json")
+  fi
+  [[ $guest_image == android14 ]] && guest_args+=(--netgw-probe)
+  bash "$script_dir/run-linux-sample.sh" --i-understand-this-executes-untrusted-code "$probe" "${guest_args[@]}" >"$log" 2>&1 || true
   rm -rf -- "$probe_dir"
   guest_result=$(sed -n 's/^RESULT_DIR=//p' "$log" | tail -n 1)
   if [[ -n $guest_result && -f $guest_result/stdout.txt ]]; then

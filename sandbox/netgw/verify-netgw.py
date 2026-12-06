@@ -773,9 +773,14 @@ def guest_egress_checks(evidence, summary_path, mode):
         check("guest-egress-summary", False, "no egress summary")
 
 
-def part_b_linux(profile, mode, evidence, tls, tor_country):
+# #4182: the Linux route's guest images that can run the bash probe (the Android
+# guest runs the isolated mode only; its own probe is in verify-linux-isolation.sh).
+LINUX_GUESTS = ("default", "debian-arm64")
+
+
+def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default"):
     note("")
-    note(f"## Part B: benign probe guest through run-linux-sample.sh (uid 1500, no_new_privs, KVM), mode {mode}")
+    note(f"## Part B: benign probe guest ({guest_image}) through run-linux-sample.sh (unprivileged user, no_new_privs), mode {mode}")
     tlist = targets(profile)
     # The guest user (uid 1500, no capabilities, no ping group) cannot open an ICMP
     # socket at all, so a failed ping there says nothing about the network; Part A
@@ -788,6 +793,8 @@ def part_b_linux(profile, mode, evidence, tls, tor_country):
     probe.write_text(f"#!/bin/bash\nTARGETS={shlex.quote(target_arg(tlist, mode))}\n" + script.split("\n", 1)[1])
     probe.chmod(0o644)
     options = {"options": {"duration_seconds": 90, "network_mode": mode, "tls_intercept": tls, "tor_exit_country": tor_country}, "capture_name": "", "source": ""}
+    if guest_image != "default":
+        options["options"]["guest_image"] = guest_image
     opt_file = probe_dir / "options.json"
     opt_file.write_text(json.dumps(options))
     log = evidence / "guest-run.log"
@@ -952,9 +959,13 @@ def main():
     parser.add_argument("--cap-test", action="store_true")
     parser.add_argument("--kill-test", action="store_true")
     parser.add_argument("--no-proof", action="store_true")
-    parser.add_argument("--guest-image", choices=sorted(WINDOWS_GUESTS), default="win11",
-                        help="windows profile only: which guest the Part B probe runs in (the proof is per route and mode, not per guest image)")
+    parser.add_argument("--guest-image", choices=sorted(WINDOWS_GUESTS) + sorted(LINUX_GUESTS), default="",
+                        help="windows and linux profiles: which guest the Part B probe runs in (the proof is per route and mode, not per guest image)")
     args = parser.parse_args()
+    if not args.guest_image:
+        args.guest_image = "win11" if args.profile == "windows" else "default"
+    if args.profile == "windows" and args.guest_image not in WINDOWS_GUESTS or args.profile == "linux" and args.guest_image not in LINUX_GUESTS:
+        sys.exit(f"guest image {args.guest_image} is not a guest of the {args.profile} route")
     if os.geteuid() != 0:
         sys.exit("Run as root")
     profile = netgw.PROFILES[args.profile]
@@ -1034,7 +1045,7 @@ def main():
         elif args.profile == "windows":
             part_b_windows(profile, mode, evidence, mode == "guarded", tor_country, args.guest_image)
         elif args.profile == "linux":
-            part_b_linux(profile, mode, evidence, tls_for_guest and mode == "guarded", tor_country)
+            part_b_linux(profile, mode, evidence, tls_for_guest and mode == "guarded", tor_country, args.guest_image)
         else:
             part_b_cape(profile, mode, evidence, mode == "guarded", tor_country)
     failures = results.count("FAIL")

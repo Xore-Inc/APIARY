@@ -246,6 +246,48 @@ pub const WINDOWS_GUEST_IMAGES: &[(&str, &str)] = &[
     ("server2025", "Windows Server 2025 (evaluation)"),
 ];
 
+/// Guest images of the Linux sandbox, default first (#4182). The host's probe
+/// reports each one's readiness under `guest_images["linux-sandbox"]`: the
+/// Ubuntu desktop (or the older console image) as `default`, the Debian ARM
+/// server (QEMU aarch64, emulated) and Android 14 (the AOSP emulator image).
+pub const LINUX_GUEST_IMAGES: &[(&str, &str)] = &[
+    ("default", LINUX_IMAGE_LABEL),
+    ("debian-arm64", "Debian 13 ARM64 server (emulated arm64, headless)"),
+    ("android14", "Android 14 (AOSP emulator image, x86_64)"),
+];
+
+/// What a Linux guest image other than the desktop cannot do (#4182). The
+/// host runner refuses the same options with the same reasons.
+pub fn linux_guest_refusal(image: &str, options: &RunOptions, url_run: bool) -> Option<String> {
+    match image {
+        "debian-arm64" => {
+            if url_run {
+                Some("the Debian ARM guest is a headless server with no browser; URL runs need the desktop image".into())
+            } else if options.live_video {
+                Some("the Debian ARM guest is a headless server: there is no display for live video".into())
+            } else {
+                None
+            }
+        }
+        "android14" => {
+            if url_run {
+                Some("URL runs are not wired on the Android guest yet; submit an APK".into())
+            } else if options.live_video {
+                Some("live video is not wired on the Android guest yet (the emulator runs headless)".into())
+            } else if options.elevate {
+                Some("the Android guest installs the APK as an ordinary app; elevate does not apply".into())
+            } else if options.interactivity == "live" {
+                Some("analyst control needs live video, which the Android guest does not have yet".into())
+            } else if !options.network_mode.is_empty() && options.network_mode != "isolated" {
+                Some("the Android guest runs in the isolated mode only; the other network modes are proven per guest and its proofs are not written yet".into())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// The single image of a route that has only one.
 fn single_image() -> Vec<Choice> {
     vec![choice("default", "Route image", true, "")]
@@ -254,7 +296,7 @@ fn single_image() -> Vec<Choice> {
 /// True when the route has more than its single default image, so each
 /// image's readiness comes from the host probe.
 fn has_guest_images(route: &str) -> bool {
-    route == WINDOWS_ROUTE || route == BROWSER_ROUTE
+    route == WINDOWS_ROUTE || route == BROWSER_ROUTE || route == LINUX_ROUTE
 }
 
 /// Exit countries the tor mode accepts. The host (netgw.py TOR_COUNTRIES) keeps
@@ -369,7 +411,7 @@ pub fn route_spec(route: &str) -> Option<RouteSpec> {
             command_line_pe_only: false,
             network_modes: network_choices(true, ""),
             tor_countries: tor_country_choices(),
-            guest_images: vec![choice("default", LINUX_IMAGE_LABEL, true, "")],
+            guest_images: LINUX_GUEST_IMAGES.iter().map(|(id, label)| choice(id, label, true, "")).collect(),
             targets: vec!["file", "url"],
             browsers: browser_choices(true, ""),
             software_sets: default_set(),
@@ -575,6 +617,11 @@ pub fn guest_image_status(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), String> {
     if !has_guest_images(route) {
+        return Ok(());
+    }
+    // #4182: the Linux route's default image needs nothing from the probe, as
+    // before the route had other images; the Debian ARM and Android guests do.
+    if route == LINUX_ROUTE && image == "default" {
         return Ok(());
     }
     let Some(report) = report else {
@@ -1081,6 +1128,11 @@ pub fn normalize_target(route: &str, pe_executable: bool, url_run: bool, raw: Ru
         }
         None => return Err(format!("unknown guest image {} on {route}", options.guest_image)),
     }
+    if route == LINUX_ROUTE {
+        if let Some(reason) = linux_guest_refusal(&options.guest_image, &options, url_run) {
+            return Err(reason);
+        }
+    }
     Ok(options)
 }
 
@@ -1511,7 +1563,7 @@ mod tests {
 
     #[test]
     fn single_image_routes_accept_only_the_default_image() {
-        for route in [LINUX_ROUTE, CAPE_ROUTE] {
+        for route in [CAPE_ROUTE] {
             let out = normalize(route, true, RunOptions::default()).unwrap();
             assert_eq!(out.guest_image, "default", "{route}");
             let explicit = RunOptions { guest_image: "default".into(), ..Default::default() };
@@ -1523,6 +1575,38 @@ mod tests {
         // A route without run options still refuses any image value.
         let raw = RunOptions { guest_image: "win11".into(), ..Default::default() };
         assert!(normalize("deterministic", false, raw).is_err());
+    }
+
+    #[test]
+    fn the_linux_route_offers_its_other_guests_with_their_limits() {
+        let spec = route_spec(LINUX_ROUTE).unwrap();
+        let ids: Vec<&str> = spec.guest_images.iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["default", "debian-arm64", "android14"]);
+        assert_eq!(normalize(LINUX_ROUTE, false, RunOptions::default()).unwrap().guest_image, "default");
+        let arm = RunOptions { guest_image: "debian-arm64".into(), ..Default::default() };
+        assert_eq!(normalize(LINUX_ROUTE, false, arm.clone()).unwrap().guest_image, "debian-arm64");
+        let arm_live = RunOptions { live_video: true, ..arm.clone() };
+        assert!(normalize(LINUX_ROUTE, false, arm_live).unwrap_err().contains("headless"));
+        assert!(normalize_target(LINUX_ROUTE, false, true, arm).unwrap_err().contains("no browser"));
+        let android = RunOptions { guest_image: "android14".into(), elevate: true, ..Default::default() };
+        assert!(normalize(LINUX_ROUTE, false, android).unwrap_err().contains("elevate"));
+        let android_tor = RunOptions { guest_image: "android14".into(), network_mode: "tor".into(), ..Default::default() };
+        assert!(normalize(LINUX_ROUTE, false, android_tor).unwrap_err().contains("isolated mode only"));
+        let windows = RunOptions { guest_image: "win11".into(), ..Default::default() };
+        assert!(normalize(LINUX_ROUTE, false, windows).unwrap_err().contains("unknown guest image"));
+        // the default image needs no probe; the others do
+        assert!(guest_image_status(LINUX_ROUTE, "default", None, at(30)).is_ok());
+        assert!(guest_image_status(LINUX_ROUTE, "debian-arm64", None, at(30)).is_err());
+        let mut report = report_with_images(&[]);
+        report.guest_images.insert(
+            LINUX_ROUTE.to_string(),
+            [("debian-arm64".to_string(), crate::analyzer_readiness::RouteProbe { ready: true, reason: String::new() }),
+             ("android14".to_string(), crate::analyzer_readiness::RouteProbe { ready: false, reason: "no KVM".into() })]
+                .into_iter()
+                .collect(),
+        );
+        assert!(guest_image_status(LINUX_ROUTE, "debian-arm64", Some(&report), at(30)).is_ok());
+        assert_eq!(guest_image_status(LINUX_ROUTE, "android14", Some(&report), at(30)), Err("no KVM".into()));
     }
 
     #[test]

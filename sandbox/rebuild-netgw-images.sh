@@ -30,7 +30,7 @@
 # and <dir>/matrix.tsv.
 #
 #   sudo sandbox/install-netgw.sh --files-only     # the gate and the tool it drives, first
-#   sudo sandbox/rebuild-netgw-images.sh [--evidence DIR] [--windows-guests "win11 win10"]
+#   sudo sandbox/rebuild-netgw-images.sh [--evidence DIR] [--windows-guests "win11 win10"] [--linux-guests "default debian-arm64"]
 #                                        [--routes "windows linux cape ghosts"] [--no-promote | --no-build]
 #
 # --no-promote runs steps 1-3, then restores the proofs and drops the candidates (a dry run
@@ -52,6 +52,10 @@ worker_lock=${LINUX_WORKER_LOCK:-/run/lock/honeypot-sandbox-worker.lock}
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 evidence=/var/lib/apiary-winsbx-build/netgw-rebuild-$stamp
 windows_guests="win11 win10"
+# #4182: the Linux route's guests that are proven per mode (the Android guest runs
+# isolated only and is proven by verify-linux-isolation.sh --guest-image android14).
+linux_guests="default"
+[[ -r /var/lib/honeypot-sandbox/base/debian-arm64.qcow2 ]] && linux_guests+=" debian-arm64"
 routes="windows linux cape ghosts"
 promote=1
 build=1
@@ -60,6 +64,7 @@ while (($#)); do
   case $1 in
     --evidence) evidence=${2:?}; shift ;;
     --windows-guests) windows_guests=${2:?}; shift ;;
+    --linux-guests) linux_guests=${2:?}; shift ;;
     --routes) routes=${2:?}; shift ;;
     --no-promote) promote=0 ;;
     --no-build) build=0; promote=0 ;;
@@ -71,7 +76,7 @@ while (($#)); do
 done
 
 if [[ $locked = 0 ]]; then
-  args=(--locked --evidence "$evidence" --windows-guests "$windows_guests" --routes "$routes")
+  args=(--locked --evidence "$evidence" --windows-guests "$windows_guests" --linux-guests "$linux_guests" --routes "$routes")
   [[ $build = 0 ]] && args+=(--no-build)
   [[ $promote = 1 || $build = 0 ]] || args+=(--no-promote)
   exec flock "$lock" flock "$worker_lock" "$0" "${args[@]}"
@@ -171,7 +176,14 @@ for route in $routes; do
       done ;;
     linux)
       for mode in fakenet mitm tor guarded; do
-        if [[ $mode = guarded ]]; then gate linux - "$mode" --kill-test --cap-test || break; else gate linux - "$mode" || break; fi
+        first=1
+        for guest in $linux_guests; do
+          # #4182: as on windows, the first guest writes the proof, the others prove themselves.
+          extra=(--guest-image "$guest"); [[ $first = 1 ]] || extra+=(--no-proof)
+          [[ $mode = guarded && $first = 1 ]] && extra+=(--kill-test --cap-test)
+          gate linux "$guest" "$mode" "${extra[@]}" || break 2
+          first=0
+        done
       done ;;
     cape)
       for mode in fakenet mitm tor guarded; do gate cape - "$mode" || break; done ;;
@@ -233,10 +245,14 @@ for route in $routes; do
         [[ $result == "RESULT: PASS"* ]] || iso_fail+=("windows/$guest/isolated")
       done ;;
     linux)
-      dir="$evidence/linux--isolated"; mkdir -p "$dir"
-      log "gate linux/isolated"
-      if bash "$here/verify-linux-isolation.sh" --guest --evidence "$dir" >"$dir/stdout.txt" 2>&1; then r="RESULT: PASS (verify-linux-isolation.sh --guest)"; else r="RESULT: FAIL (verify-linux-isolation.sh --guest)"; iso_fail+=("linux/-/isolated"); fi
-      printf 'linux\t-\tisolated\t%s\n' "$r" >>"$evidence/matrix.tsv" ;;
+      # #4182: every Linux guest image, the Android guest included (isolated is its only mode).
+      for guest in $linux_guests $( [[ -e /var/lib/honeypot-sandbox/android/golden/android14.avd/SHA256SUMS && ! -e /var/lib/honeypot-sandbox/android/UNAVAILABLE ]] && echo android14 ); do
+        dir="$evidence/linux-$guest-isolated"; mkdir -p "$dir"
+        log "gate linux/$guest/isolated"
+        gi=(); [[ $guest = default ]] || gi=(--guest-image "$guest")
+        if bash "$here/verify-linux-isolation.sh" --guest "${gi[@]}" --evidence "$dir" >"$dir/stdout.txt" 2>&1; then r="RESULT: PASS (verify-linux-isolation.sh --guest ${gi[*]})"; else r="RESULT: FAIL (verify-linux-isolation.sh --guest ${gi[*]})"; iso_fail+=("linux/$guest/isolated"); fi
+        printf 'linux\t%s\tisolated\t%s\n' "$guest" "$r" >>"$evidence/matrix.tsv"
+      done ;;
     cape)
       dir="$evidence/cape--isolated"; mkdir -p "$dir"
       log "gate cape/isolated"

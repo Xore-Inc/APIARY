@@ -221,6 +221,9 @@ if [[ -n $uuid ]]; then
 else
   cp "$script_dir/win11-cape-kvm.xml" "$domain_xml"
 fi
+# #4182: SMBIOS type 4 names the host's CPU (the guest sees it through host-passthrough).
+cpu_model=$(awk -F': ' '/^model name/ {gsub(/[,&<>]/, "", $2); gsub(/ +/, " ", $2); print $2; exit}' /proc/cpuinfo)
+sed -i "s|@HOST_CPU_MODEL@|${cpu_model:-Intel(R) Core(TM) i7-12700 CPU @ 2.10GHz}|" "$domain_xml"
 [[ $(virsh domstate win11-cape 2>/dev/null) != running ]] || { echo "win11-cape is running; not redefining it" >&2; exit 1; }
 virsh define "$domain_xml" >/dev/null
 rm -f -- "$domain_xml"

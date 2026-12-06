@@ -282,6 +282,7 @@ KNOWN_IMAGES = (
     ("cape", "default", GOLDEN / "win11-cape.qcow2"),
     ("linux-sandbox", "default", Path("/var/lib/honeypot-sandbox/base/ubuntu-desktop.qcow2")),
     ("linux-sandbox", "default", Path("/var/lib/honeypot-sandbox/base/ubuntu-noble.qcow2")),
+    ("linux-sandbox", "debian-arm64", Path("/var/lib/honeypot-sandbox/base/debian-arm64.qcow2")),
 )
 
 

@@ -39,4 +39,11 @@ check kernel-modules "$(lsmod 2>/dev/null | awk '{print $1}' | grep -E '^(virtio
 check sys-hypervisor "$(cat /sys/hypervisor/type 2>/dev/null)"
 check scsi-proc "$(cat /proc/scsi/scsi 2>/dev/null | grep -i -E 'qemu|vbox|vmware')"
 check gpu-drm "$(cat /sys/class/drm/card*/device/vendor 2>/dev/null | grep -i -E '0x1234|0x1af4|0x1b36|0x15ad|0x80ee')"
+# #4182: the sizes and times a sandbox check compares with an office PC.
+cpus=$(nproc --all 2>/dev/null || echo 0); ((cpus < 4)) && check cpu-count "$cpus CPUs" || check cpu-count ""
+mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo); ((mem_kb < 7500000)) && check ram-size "$((mem_kb / 1024)) MiB" || check ram-size ""
+disk_gb=$(lsblk -bdno SIZE,TYPE 2>/dev/null | awk '$2 == "disk" {s += $1} END {printf "%d", s / 1e9}'); ((disk_gb < 100)) && check disk-size "${disk_gb} GB of disks" || check disk-size ""
+up=$(cut -d. -f1 /proc/uptime); ((up < 1800)) && check uptime "$((up / 60)) minutes" || check uptime ""
+modes=$(cat /sys/class/drm/card*-*/modes 2>/dev/null | head -1)
+printf 'info hardware: %s CPUs, %s MiB RAM, %s GB disks, first display mode %s, drm %s\n' "$cpus" "$((mem_kb / 1024))" "$disk_gb" "${modes:-none}" "$(ls /sys/class/drm 2>/dev/null | tr '\n' ' ')"
 printf 'SUMMARY traced=%s\n' "$traced"

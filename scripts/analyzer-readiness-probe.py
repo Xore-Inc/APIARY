@@ -156,8 +156,74 @@ def guest_image_probe(image, now=None):
     return {"ready": not problems, "reason": "; ".join(problems)}
 
 
+# #4182: the Linux sandbox's other guests. "default" (the desktop or console
+# image) is the route itself; the Debian ARM server needs its sealed image,
+# persona, the aarch64 emulator and firmware; Android 14 its sealed AVD image,
+# the emulator and /dev/kvm (linux-android/), or it says why not.
+LINUX_BASE = "/var/lib/honeypot-sandbox/base"
+ARM_QEMU = "/opt/apiary-qemu-aarch64/bin/qemu-system-aarch64"
+ARM_FIRMWARE = ("/usr/share/edk2/aarch64/QEMU_EFI-silent-pflash.raw", "/usr/share/edk2/aarch64/vars-template-pflash.raw")
+ANDROID_DIR = "/var/lib/honeypot-sandbox/android"
+ANDROID_UNAVAILABLE = ANDROID_DIR + "/UNAVAILABLE"
+
+
+def sealed_problems(path):
+    problems = []
+    name = os.path.basename(path)
+    if not os.path.isfile(path):
+        return [f"{name} is not built"]
+    if not os.path.isfile(path + ".sha256"):
+        problems.append(f"{name} has no .sha256")
+    try:
+        st = os.stat(path)
+        if st.st_uid != 0 or st.st_mode & 0o222:
+            problems.append(f"{name} is not root-owned read-only")
+    except OSError:
+        problems.append(f"{name} cannot be read")
+    return problems
+
+
+def linux_guest_probe(image):
+    problems = []
+    if image == "debian-arm64":
+        disk = os.path.join(LINUX_BASE, "debian-arm64.qcow2")
+        problems += sealed_problems(disk)
+        if not os.path.isfile(disk[:-len(".qcow2")] + ".persona.json"):
+            problems.append("debian-arm64.persona.json is missing")
+        if not os.access(ARM_QEMU, os.X_OK):
+            problems.append("the aarch64 emulator is not installed (linux-arm/build-qemu-aarch64.sh)")
+        problems += [f"firmware {os.path.basename(f)} is missing (edk2-aarch64)" for f in ARM_FIRMWARE if not os.path.isfile(f)]
+    elif image == "android14":
+        try:
+            with open(ANDROID_UNAVAILABLE, encoding="utf-8") as handle:
+                problems.append(handle.read().strip()[:300] or "the Android guest is marked unavailable")
+        except OSError:
+            pass
+        if not problems:
+            golden = os.path.join(ANDROID_DIR, "golden", "android14.avd")
+            if not os.path.isfile(os.path.join(golden, "SHA256SUMS")) or not os.path.isfile(os.path.join(golden, "userdata-qemu.img")):
+                problems.append("the golden AVD is not built (linux-android/android-guest.sh build)")
+            else:
+                try:
+                    st = os.stat(os.path.join(golden, "userdata-qemu.img"))
+                    if st.st_uid != 0 or st.st_mode & 0o222:
+                        problems.append("the golden AVD is not root-owned read-only")
+                except OSError:
+                    problems.append("the golden AVD cannot be read")
+            for need in ("sdk/emulator/emulator", "sdk/system-images/android-34/default/x86_64/system.img", "android14.persona.json"):
+                if not os.path.exists(os.path.join(ANDROID_DIR, need)):
+                    problems.append(f"{need} is missing (linux-android/build-android-image.sh)")
+            if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+                problems.append("/dev/kvm is not usable")
+    return {"ready": not problems, "reason": "; ".join(problems)}
+
+
 def guest_images_report(now=None):
-    return {"windows-sandbox": {image: guest_image_probe(image, now) for image in WINDOWS_IMAGES}}
+    return {
+        "windows-sandbox": {image: guest_image_probe(image, now) for image in WINDOWS_IMAGES},
+        "linux-sandbox": {"default": {"ready": True, "reason": ""},
+                          **{image: linux_guest_probe(image) for image in ("debian-arm64", "android14")}},
+    }
 
 LIBEXEC = "/usr/local/libexec/honeypot-sandbox"
 

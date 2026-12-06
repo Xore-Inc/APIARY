@@ -112,14 +112,14 @@ stage_fetch() {
 }
 
 stage_packages() {
-  log "packages: 40 GiB disk from the verified cloud image"
+  log "packages: 120 GiB (thin) disk from the verified cloud image"
   local disk="$build/stage-packages.qcow2" part
   rm -f -- "$disk"
   part=$(virt-filesystems --filesystems --long -a "$build/dl/$image_name" |
     awk 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "Size") c = i; next} $2 == "filesystem" && $3 == "ext4" && c {print $c, $1}' |
     sort -nr | awk 'NR == 1 {print $2}')
   [[ $part == /dev/* ]] || { echo "no root filesystem found" >&2; exit 1; }
-  qemu-img create -q -f qcow2 "$disk" 40G
+  qemu-img create -q -f qcow2 "$disk" 120G  # #4182: an office PC disk is >= 100 GB (thin)
   virt-resize --quiet --expand "$part" "$build/dl/$image_name" "$disk"
 
   local mirror_cmd=()
@@ -176,6 +176,7 @@ stage_packages() {
     --mkdir /etc/opt/chrome/policies/managed --copy-in "$files/chrome-policies.json:/etc/opt/chrome/policies/managed" \
     --copy-in "$files/libreoffice-site.xcd:/usr/lib/libreoffice/share/registry" \
     --mkdir /etc/X11/xorg.conf.d --copy-in "$files/10-display.conf:/etc/X11/xorg.conf.d" \
+    --copy-in "$files/blacklist-hypervisor.conf:/etc/modprobe.d" \
     --copy-in "$files/01-network-manager-all.yaml:/etc/netplan" \
     --run-command 'rm -f /etc/netplan/50-cloud-init.yaml /etc/cloud -r; chmod 0600 /etc/netplan/01-network-manager-all.yaml' \
     --copy-in "$files/Wired connection 1.nmconnection:/etc/NetworkManager/system-connections" \
