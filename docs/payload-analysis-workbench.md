@@ -228,7 +228,7 @@ Routes are registered in `backend-service/src/main.rs:456-468`. The hash is a **
 | `GET /api/v1/workbench/analyzers?hash=…` | server-derived registry, applicability, external-publication notice, and advisory model health |
 | `GET /api/v1/workbench/recipes` | visible private/shared recipe revisions |
 | `POST /api/v1/workbench/recipes` | append an immutable recipe revision |
-| `GET /api/v1/workbench/runs?hash=…&limit=…` | recent parent runs for the caller and payload |
+| `GET /api/v1/workbench/runs?hash=…&limit=…` | recent parent runs for the caller and payload (every account's for a verified administrator). With `paging=cursor&after=…` (apiary-dashboard#554) it walks them newest first on one point-in-time snapshot, `limit` being the page size (at most 100), and answers `total` and `next` (a full page always carries a cursor; `total` says whether anything is left). An expired cursor is 410, a cursor from another list 400. |
 | `POST /api/v1/workbench/runs` | submit a saved revision or typed one-off selection |
 | `GET /api/v1/workbench/runs/{id}` | reconcile and return one parent run |
 | `POST /api/v1/workbench/runs/{id}/children/{analyzer_id}/{action}` | bounded deliberate retry, or cancel an exact pending marker when supported (`action` ∈ `retry`\|`cancel`) |
