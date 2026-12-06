@@ -865,9 +865,10 @@ Details in [#3712](https://github.com/Xore-Inc/APIARY/issues/3712).
    honeypot-init one-shots with status 0. Compare to the pre-incident list.
 2. **End-to-end gate.**
    ```bash
-   DASHBOARD_SERVICE_TOKEN=<from the honeypot-dashboard-backend .env> \
-     python3 /var/dockge/stacks/apiary/analysis/verify-stack.py
+   sudo python3 /var/dockge/stacks/apiary/analysis/verify-stack.py
    ```
+   It signs with the `diagnostics` service identity (#4424), never the
+   dashboard's token.
    Exit 0 with `failures: []` means Elasticsearch is green, ingest and
    Filebeat are healthy, YARA has no errors, and every required sensor is
    ACTIVE. A "dashboard sensor has never logged: <list>" failure on a fresh

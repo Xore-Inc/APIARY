@@ -7,14 +7,8 @@
         "name": "X-Actor-Assertion",
         "type": "apiKey"
       },
-      "exportToken": {
-        "description": "The export-only credential (EXPORT_TOKEN, #3577) the VPS blocklist pull presents. It reaches exactly one operation, GET /api/v1/ip-block-export, which lists it as an alternative to serviceToken; every other /api/v1 operation answers 403 to it, whatever else the request carries. Only counted in this header, never as X-Service-Token.",
-        "in": "header",
-        "name": "X-Export-Token",
-        "type": "apiKey"
-      },
       "serviceAssertion": {
-        "description": "A machine caller's own signed identity (#4422): a compact JWS, alg EdDSA, header kid naming a key in the backend's SERVICE_IDENTITIES_FILE. Claims iss (the caller), sub=service:<caller>, aud=apiary-backend, iat, nbf, exp (at most 300 s), a jti accepted once, and htm/htu, the one request it was minted for; nothing else. Sent alone, never with a token or an actor header. It reaches only the reads its caller's allow-list names (here: the operations that list it), never an admin-only one, and its answers are redacted as a viewer's. A key id or key fingerprint on IDENTITY_DENYLIST_FILE verifies nothing.",
+        "description": "A machine caller's own signed identity (#4422, #4424): a compact JWS, alg EdDSA, header kid naming a key in the backend's SERVICE_IDENTITIES_FILE. Claims iss (the caller), sub=service:<caller>, aud (this instance's IDENTITY_AUDIENCE; the generic apiary-backend is refused under IDENTITY_MODE=strict), iat, nbf, exp (at most 300 s), a jti accepted once, and htm/htu, the one request it was minted for; nothing else. Sent alone, never with a token or an actor header. It reaches only the method and route pairs its caller's allow-list names (here: the operations that list it), never an admin-only read, and its answers are redacted as a viewer's. A key id or key fingerprint on IDENTITY_DENYLIST_FILE verifies nothing.",
         "in": "header",
         "name": "X-Service-Assertion",
         "type": "apiKey"
@@ -7647,11 +7641,11 @@
             "serviceToken": []
           },
           {
-            "exportToken": []
-          },
-          {
             "actorAssertion": [],
             "serviceToken": []
+          },
+          {
+            "serviceAssertion": []
           }
         ],
         "summary": "The whole block list, for backup or review.",
@@ -7760,6 +7754,9 @@
           {
             "actorAssertion": [],
             "serviceToken": []
+          },
+          {
+            "serviceAssertion": []
           }
         ],
         "summary": "Server-sent event source: the explorer tailing contract.",
@@ -15478,6 +15475,9 @@
           {
             "actorAssertion": [],
             "serviceToken": []
+          },
+          {
+            "serviceAssertion": []
           }
         ],
         "summary": "Open a share link (#4102): a signed-in viewer, or a code holder with the link's access code. Logs the attempt; wrong codes lock the link for code holders after five tries. Answers the redacted report.",

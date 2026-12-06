@@ -1057,9 +1057,25 @@ const OPEN_RETRIES: usize = 5;
 )]
 pub async fn open_run_share(
     State(state): State<AppState>,
+    verified: Option<Extension<VerifiedActor>>,
+    service: Option<Extension<crate::service_identity::ServiceIdentity>>,
     Path((id, share_id)): Path<(String, String)>,
     Json(body): Json<OpenShareBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    // #4424: who is opening. A verified operator is the viewer, whatever the
+    // body says. A service identity (the BFF for a code holder) never names
+    // one: that would be the service acting as a user, so it is a 403. A
+    // request on the bearer alone keeps the body's viewer, as before; under
+    // IDENTITY_MODE=strict it never gets here.
+    let body_viewer = body.viewer.trim();
+    let viewer_name = match (&verified, &service) {
+        (Some(Extension(actor)), _) => actor.username.clone(),
+        (None, Some(Extension(identity))) if !body_viewer.is_empty() => {
+            tracing::warn!(kid = %identity.kid, "[E-IDENTITY] refused: a service identity named a share-link viewer");
+            return Err(error(StatusCode::FORBIDDEN, "a service identity carries no viewer"));
+        }
+        _ => body_viewer.to_string(),
+    };
     use crate::run_share_access::{self as access_mod, Opened, ShareAccess};
     use crate::es::WriteError;
     let not_found = || error(StatusCode::NOT_FOUND, "shared report not found");
@@ -1078,7 +1094,7 @@ pub async fn open_run_share(
     if !crate::run_shares::share_is_live(share, now) {
         return Err(not_found());
     }
-    let viewer = Some(body.viewer.as_str()).filter(|v| !v.trim().is_empty());
+    let viewer = Some(viewer_name.as_str()).filter(|v| !v.trim().is_empty());
     let code = Some(body.code.as_str()).filter(|c| !c.trim().is_empty());
     let stamp = now.to_rfc3339();
     for _ in 0..OPEN_RETRIES {

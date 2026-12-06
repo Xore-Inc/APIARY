@@ -19,7 +19,11 @@ set -euo pipefail
 
 container=hp-apiary-backend
 minter=/opt/github-ci-runner-helpers/mint-service-assertion.sh
-assertion=$("$minter" diagnostics GET /api/v1/source-health) || {
+# #4424: addressed to this instance's own audience, so the assertion is no
+# good at the other backend instance. Unset there: the generic audience.
+aud=$(docker exec "$container" printenv IDENTITY_AUDIENCE 2>/dev/null || true)
+aud=${aud:-apiary-backend}
+assertion=$("$minter" diagnostics GET /api/v1/source-health --aud "$aud") || {
   echo "cannot mint the diagnostics service assertion (issue one: scripts/service-identity/issue-service-identity.sh diagnostics; see docs/BACKEND-TRUST-BOUNDARY.md, #4422)" >&2
   exit 2
 }

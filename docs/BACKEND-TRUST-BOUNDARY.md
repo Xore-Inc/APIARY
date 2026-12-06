@@ -25,25 +25,26 @@ what a connection may do.
 | Credential | Header | Reaches | Held by |
 |---|---|---|---|
 | `SERVICE_TOKEN` | `x-service-token` | every `/api/v1` route | the BFF (dashboard) only |
-| `EXPORT_TOKEN` | `x-export-token` | `GET /api/v1/ip-block-export` only; 403 everywhere else | the VPS blocklist pull |
+| `EXPORT_TOKEN` (retired, #4424) | `x-export-token` | nothing: a plain 401; a backend with it set refuses to boot | nobody: the VPS pulls the export through the dashboard, which reads it with its service identity |
 | actor assertion key | `x-actor-assertion` | proves the operator behind a BFF request | private half: the BFF; public half: the backend |
 | `DEV_SERVICE_TOKEN` + `DEV_ACTOR_ASSERTION_PUBLIC_KEY` (optional, #3866) | `x-service-token` + `x-actor-assertion` | what a BFF reaches, bound to its own key and marked `dev` | a local dev dashboard on a workstation |
-| service identity (#4422) | `x-service-assertion` | its caller's allow-list in code (`trust::Caller`), never an admin-only read, no actor, answer redacted as a viewer's; 403 everywhere else | private key: the caller's host only (root 0600); public key: the backend's `SERVICE_IDENTITIES_FILE` |
+| service identity (#4422, #4424) | `x-service-assertion` | its caller's allow-list in code (`trust::Caller`, method and route), never an admin-only read, no actor, answer redacted as a viewer's; 403 everywhere else | private key: the caller's host (root 0600), plus a read-only copy in the dashboard's secrets mount for the `dashboard` identity, which signs inside that container; public key: the backend's `SERVICE_IDENTITIES_FILE` |
 | `DIAGNOSTICS_TOKEN` (#4235, deprecated by #4422) | `x-service-token` | `GET /api/v1/source-health` only; refused under `IDENTITY_MODE=enforce` | nobody: the helper signs with the diagnostics service identity instead |
 | none (#4235) | none | nothing: `BACKEND_ROLE=worker` serves no `/api/v1` | the loop-only workers (`hp-apiary-worker`, `-importer`, `-enrichment`, `-payload-inventory`) |
 | `HOST_GATEWAY_TOKEN` | `x-host-gateway-token` | the host gateway's `/host/v1` only, never `/api/v1` (#3582) | the gateway and the two HTTP services, once they run off the sensor host |
 
 - No accepted credential is a 401, as before #3577.
-- The export credential is refused (403) by
-  `POST /api/v1/services/{name}/{action}`, every actor-sensitive route and
-  every other read, whatever actor headers or assertion ride along. It must
-  differ from every `SERVICE_TOKEN` value: the backend refuses to boot
-  otherwise. Unset means there is no export credential.
-- Each value only counts in its own header: the export token sent as
-  `x-service-token` is no credential at all.
+- Since #4424 (`IDENTITY_MODE=strict`) the BFF token is never enough on its
+  own: every request on it carries a verified user assertion, and the BFF's
+  calls with no operator behind them carry its own service identity instead
+  (see "Strict identities" below).
+- The export credential is retired (#4424). An `x-export-token` header is no
+  credential, and `EXPORT_TOKEN`, `EXPORT_TOKEN_FILE`, `EXPORT_TOKEN_PREVIOUS`
+  (`_FILE`, `_UNTIL`) set to anything refuses the boot with
+  `[E-TRUST-CONFIG]`, so a leftover value cannot look as if it did something.
 - The dev pair (below) must differ from every other token: the backend also
-  refuses to boot if `DEV_SERVICE_TOKEN` equals `SERVICE_TOKEN`, its
-  `_PREVIOUS` or `EXPORT_TOKEN`.
+  refuses to boot if `DEV_SERVICE_TOKEN` equals `SERVICE_TOKEN` or its
+  `_PREVIOUS`.
 - Every secret can be given as `NAME` or `NAME_FILE` (the swarm secret
   convention from #3590: the variable names a file under `/run/secrets/`).
   Setting both refuses to boot. Either form has surrounding whitespace
@@ -68,15 +69,14 @@ what a connection may do.
   naming an unreadable or empty file, disables that client and logs
   `[E-HONEYFS-IMPLANT-TOKEN]` instead of sending requests without a token.
 
-The export credential is the backend side of the export-only decision in
-Xore-Inc/apiary-dashboard#246. The VPS job sends `X-Export-Token:
-$BLACKHOLE_EXPORT_TOKEN` to the rewrite dashboard's
-`/export/portbridge-manual-blackhole.txt` (#3578), which checks its own
+The VPS blocklist job sends `X-Export-Token: $BLACKHOLE_EXPORT_TOKEN` to the
+dashboard's `/export/portbridge-manual-blackhole.txt` (#3578,
+Xore-Inc/apiary-dashboard#246), which checks the dashboard's own
 `EXPORT_TOKEN`; the dashboard no longer accepts `SERVICE_TOKEN` on that route.
-A job that pulled the backend directly over the overlay would send the same
-header to `/api/v1/ip-block-export` with the backend's export token. Use a
-separate value for each so either can be revoked alone. The VPS never holds
-`DASHBOARD_SERVICE_TOKEN`.
+The dashboard then reads `GET /api/v1/ip-block-export` with its `dashboard`
+service identity (#4424). The backend's own export bearer, meant for a job
+that pulled the backend directly, was never used and is retired. The VPS
+never holds `DASHBOARD_SERVICE_TOKEN`.
 
 ## Machine callers and the worker role (#4235)
 
@@ -92,8 +92,8 @@ do not hold the BFF token.
   serves only `/livez`, `/healthz`, `/readyz` and `/metrics` (the image
   healthcheck probes `/livez`). No `/api/v1` route exists on its listener, so
   it needs no credential, and it refuses to boot with `[E-WORKER-ROLE]` if
-  any API credential is set (`SERVICE_TOKEN`, `EXPORT_TOKEN`,
-  `DEV_SERVICE_TOKEN`, `DIAGNOSTICS_TOKEN`, their `_PREVIOUS` and `_FILE`
+  any API credential is set (`SERVICE_TOKEN`, `DEV_SERVICE_TOKEN`,
+  `DIAGNOSTICS_TOKEN`, their `_PREVIOUS` and `_FILE`
   forms) or `WORKER_LOOPS` is empty. `BACKEND_ROLE` unset or `api` is the
   serving role, unchanged. `scripts/check-backend-boot-contract.py` fails CI
   if a `BACKEND_ROLE=worker` service forwards any of them.
@@ -109,16 +109,17 @@ do not hold the BFF token.
     even if listed, and its answers are redacted as a viewer's
     (`credential_view`);
   - must be at least 32 characters and differ from every other credential
-    (BFF, export, dev, other callers, and their `_PREVIOUS`); the backend
+    (BFF, dev, other callers, and their `_PREVIOUS`); the backend
     refuses to boot otherwise, and refuses a caller token on an instance
     without `SERVICE_TOKEN`;
   - rotates on its own `_PREVIOUS`/`_PREVIOUS_UNTIL` slot.
 
 | Caller | Credential | Reaches |
 |---|---|---|
-| dashboard BFF | `DASHBOARD_SERVICE_TOKEN` (+ actor assertion key) | every route, as the asserted operator; admin-only reads only as a verified admin (#4422) |
-| diagnostics workflow | service identity `diagnostics` (#4422; was `BACKEND_DIAGNOSTICS_TOKEN`) | `GET /api/v1/source-health` |
-| VPS blocklist pull | `BACKEND_EXPORT_TOKEN` (header `x-export-token`) | `GET /api/v1/ip-block-export` |
+| dashboard BFF, for an operator | `DASHBOARD_SERVICE_TOKEN` + the operator's actor assertion | every route, as the asserted operator; admin-only reads only as a verified admin (#4422) |
+| dashboard BFF, no operator behind the call | service identity `dashboard` (#4424) | `GET /api/v1/live`, `GET /api/v1/ip-block-export`, `POST /api/v1/workbench/runs/{id}/shares/{share_id}/open` (a code holder's open, naming no viewer) |
+| diagnostics workflow and `analysis/verify-stack.py` | service identity `diagnostics` (#4422; was `BACKEND_DIAGNOSTICS_TOKEN`) | `GET /api/v1/source-health` |
+| VPS blocklist pull | none on the backend: it pulls the dashboard's export route | nothing (the export bearer is retired, #4424) |
 | loop-only workers | none | nothing |
 
 A new caller is a new `trust::Caller` variant with its routes, reviewed next
@@ -148,7 +149,8 @@ neither service identities nor user assertions may be forgeable. Code:
   (`x-service-assertion`):
   - header `{"alg":"EdDSA","typ":"JWT","kid":...}`;
   - claims, exactly these: `iss` (the caller), `sub=service:<caller>`,
-    `aud=apiary-backend`, `iat`, `nbf`, `exp` (lifetime at most 300 s; the
+    `aud` (the instance's `IDENTITY_AUDIENCE` since #4424, else
+    `apiary-backend`), `iat`, `nbf`, `exp` (lifetime at most 300 s; the
     minter uses 60), `jti`, `htm`, `htu`.
 
   The backend verifies in this order: `alg`, then that the `kid` is
@@ -173,7 +175,7 @@ neither service identities nor user assertions may be forgeable. Code:
   parsing, the last good copy is kept.
 - **Every refusal is logged** as `[E-IDENTITY] refused: <reason>`, with:
   - the method and route;
-  - the credential class (`none`, `bff`, `dev`, `export`, `service:<caller>`,
+  - the credential class (`none`, `bff`, `dev`, `service:<caller>`,
     or the scoped caller's name);
   - the request id from the span.
 
@@ -194,9 +196,10 @@ scoped bearer.
 |---|---|
 | `observe` (default) | let through and logged as `[E-IDENTITY] observe mode: enforce would refuse this request: <reason>` |
 | `enforce` | refused with 401 |
+| `strict` (#4424) | refused with 401, and so are a bearer-only request and an assertion for the generic audience (see "Strict identities") |
 
-`enforce` needs `ACTOR_ASSERTION_MODE=enforce`, or the backend refuses to
-boot. Service assertions and the denylist work the same in both modes, since
+`enforce` and `strict` need `ACTOR_ASSERTION_MODE=enforce`, or the backend
+refuses to boot. Service assertions and the denylist work the same in both modes, since
 no older caller depends on them.
 
 The backend also refuses to boot when:
@@ -225,7 +228,7 @@ The backend also refuses to boot when:
   so the caller never signs with a key the backend does not know yet. A new caller
   needs a new `trust::Caller` variant with its routes and tests first, as
   for #4235.
-- **Mint:** `scripts/service-identity/mint-service-assertion.sh <caller> <METHOD> <PATH>`
+- **Mint:** `scripts/service-identity/mint-service-assertion.sh <caller> <METHOD> <PATH> --aud <IDENTITY_AUDIENCE>`
   prints one assertion for one request. Hand it to curl through its stdin
   config (`-K -`), never `-H`.
 - **Rotate:** issue a new identity. The old kid keeps working until you act
@@ -261,10 +264,129 @@ To roll back, set `IDENTITY_MODE=observe` (or redeploy the previous image) and
 redeploy the backends. Do this before rolling the dashboard back to a build
 that does not mint `iss`/`nbf`/`jti`.
 
-Known limit: each backend instance keeps its own replay cache. An assertion
-captured on its way to one backend could be replayed once against the
-*other* instance, on the same method and path, inside its 60-second lifetime.
-Both listeners are reachable only over the internal network.
+Known limit until #4424: each backend instance keeps its own replay cache, so
+an assertion captured on its way to one backend could be replayed once
+against the *other* instance, on the same method and path, inside its
+60-second lifetime. #4424 closes that with a per-instance audience (next
+section).
+
+## Strict identities (#4424)
+
+What #4422 left open: the BFF token alone still reached the non-admin reads,
+the export bearer was still an unsigned credential, `analysis/verify-stack.py`
+held the BFF token, and an assertion could be replayed once at the other
+backend instance. Code: `service_identity.rs` (`IdentityMode::Strict`,
+`AudienceMatch`), `trust::Caller::Dashboard`, `lib.rs::gate`.
+
+### The dashboard's service identity
+
+The BFF signs its calls with no operator behind them with its own Ed25519
+key, the `dashboard` caller:
+
+- `GET /api/v1/live`: the live event stream, when it is opened outside a
+  request scope;
+- `GET /api/v1/ip-block-export`: the blocklist export the VPS pulls through
+  the dashboard;
+- `POST /api/v1/workbench/runs/{id}/shares/{share_id}/open`: a code holder's
+  share-link open. This is the one POST any service identity may make. A
+  service identity that names a `viewer` in the body is refused with 403,
+  since that would be the service acting as a user. A signed-in user's open
+  carries that user's own assertion instead, and the backend takes the viewer
+  from it, not from the body; a verified viewer may make this one POST.
+
+The allow-list is `trust::Caller::Dashboard` (method and route template); the
+dashboard keeps a mirror (`src/server/serviceAssertion.ts`) only to decide
+what to sign. A call with an operator always carries the operator's
+assertion. A call off the list keeps the bearer, which `strict` refuses.
+
+Keys:
+
+- The key is separate from the user-assertion key. The dashboard refuses to
+  boot when the two are the same (`[E-SERVICE-ASSERTION-KEY]`), and the
+  backend refuses a registry line whose key equals a user or dev key.
+- The master copy is root 0600 in `/etc/apiary/service-identities/<kid>.key`
+  (`issue-service-identity.sh dashboard --registry
+  /etc/apiary/backend-identities/registry`).
+- The dashboard is the signer, so it holds the only other copy: a read-only
+  file in its secrets mount, `/var/dockge/stacks/apiary-dashboard/secrets/service-assertion.key`.
+  It is `0440 root:deploy-runner`, the same as the actor key next to it,
+  inside the `0750 root:deploy-runner` directory, and the container reads it
+  through its `group_add`. A literal 0400 would need the container's uid
+  1000, which on the homeserver is an interactive login.
+- It is named by `SERVICE_ASSERTION_PRIVATE_KEY_FILE=/run/dashboard-secrets/service-assertion.key`,
+  with `SERVICE_ASSERTION_KID=<kid>` in the dashboard's `.env`.
+
+Rotate: issue a new kid with `--registry`, copy the new key into the secrets
+mount under the same name, set the new `SERVICE_ASSERTION_KID`, and redeploy
+the dashboard. Then denylist the old kid and delete its key.
+
+Revoke: denylist the kid; the dashboard's no-operator calls then fail
+(live stream, code holders' share links, the VPS export pull, which keeps its
+last good list).
+
+### Per-instance audience
+
+Each backend instance has its own `IDENTITY_AUDIENCE`: `apiary-backend:api`
+for `backend-service` (`honeypot-dashboard-backend`) and
+`apiary-backend:mounted` for `backend-service-mounted` (`honeypot-dashboard`).
+
+- The dashboard mints `aud` for the instance a call goes to:
+  `BACKEND_AUDIENCE` for `BACKEND_URL`, and `BACKEND_MOUNTED_AUDIENCE` for
+  `BACKEND_MOUNTED_URL`. A mounted call that falls back to `BACKEND_URL`
+  takes the regular one. Two different URLs with the same audience refuse
+  the dashboard's boot (`[E-BACKEND-AUDIENCE]`).
+- The diagnostics minter takes `--aud`. The helper and `verify-stack.py` read
+  it from the container they ask (`printenv IDENTITY_AUDIENCE`).
+- An assertion for another instance is refused in every mode (`aud does not
+  name this instance`).
+- The generic `apiary-backend` is accepted on an instance with its own
+  audience only below `strict`, where it is logged.
+- An instance without `IDENTITY_AUDIENCE` accepts only the generic audience,
+  as before. `strict` requires the variable, or the backend refuses to boot.
+
+The replay cache stays per process, which is enough with one process per
+audience. Running two replicas of one instance, as a swarm service could,
+needs a shared replay store first.
+
+### `IDENTITY_MODE=strict`
+
+Under `observe` and `enforce`, these are logged as
+`[E-IDENTITY] <mode> mode: strict would refuse this request: <reason>`.
+`strict` refuses them with 401:
+
+- **a bearer-only request:** the BFF or dev token with no verified user
+  assertion, whatever the route;
+- **an assertion for the generic audience** on an instance with its own,
+  whether a user assertion or a service assertion.
+
+`strict` needs `ACTOR_ASSERTION_MODE=enforce` and `IDENTITY_AUDIENCE`.
+
+A local dev dashboard (the dev pair) has no service identity, so its calls
+with no operator are refused under `strict`. Calls made as the signed-in
+developer keep working.
+
+### Rollout and rollback (#4424)
+
+1. Ship the backend, with `IDENTITY_AUDIENCE` set in both backend project
+   envs and `IDENTITY_MODE` left at `enforce`. Nothing new is refused. The
+   log shows `enforce mode: strict would refuse` for every bearer-only call
+   and every generic-audience assertion.
+2. Issue the `dashboard` identity, place the signer's copy, and set
+   `SERVICE_ASSERTION_PRIVATE_KEY_FILE`, `SERVICE_ASSERTION_KID`,
+   `BACKEND_AUDIENCE` and `BACKEND_MOUNTED_AUDIENCE` in the dashboard's env.
+   Then ship and redeploy the dashboard that signs them.
+3. Install the minter and helper that pass `--aud`
+   (`install-deploy-runner.sh --helpers-only`).
+4. Watch `strict would refuse` across a full cycle of every periodic caller:
+   the VPS export pull every 5 minutes, the live stream, share links, the
+   diagnostics workflow, workers, the drainer, feeds and the live checks. The
+   window ends when no legitimate caller has logged one.
+5. Set `IDENTITY_MODE=strict` in both backend project envs and redeploy the
+   backends.
+
+Rollback: set `IDENTITY_MODE=enforce` and redeploy the backends. Do this
+before rolling the dashboard back to a build that does not sign as a service
+or mint per-instance audiences.
 
 ## Dev credential pair
 
@@ -285,7 +407,7 @@ same two values go into each project's `.env`:
 
 - **Both or neither.** Either one alone refuses to boot with
   `[E-TRUST-CONFIG]`. So does a dev token equal to `SERVICE_TOKEN`, its
-  `_PREVIOUS`, `EXPORT_TOKEN` or its `_PREVIOUS`, or (when
+  `_PREVIOUS`, or (when
   `HOST_GATEWAY_URL` or `SERVICES_ADAPTER_URL` is set, which is the only
   time the host-gateway client check runs) `HOST_GATEWAY_TOKEN`; a dev token
   shorter than 32 characters; a dev key equal to an `ACTOR_ASSERTION_PUBLIC_KEY`
@@ -399,11 +521,12 @@ Under `enforce`, for requests on the BFF credential:
 
 - An assertion that does not verify (signature, key, `alg`, `aud`, expiry,
   lifetime, `htm`/`htu`, role) is a 401.
-- A mutation (anything but GET/HEAD/OPTIONS) without an assertion is a 401. One exception: `POST /api/v1/workbench/runs/{id}/shares/{share_id}/open` (opening a share link, #4102) passes on the service token alone. It is a POST only because it records the attempt on the link; it takes no actor from headers and decides access itself (the signed-in viewer the BFF names, or the link's access code, five wrong codes lock the link).
+- A mutation (anything but GET/HEAD/OPTIONS) without an assertion is a 401. One exception: `POST /api/v1/workbench/runs/{id}/shares/{share_id}/open` (opening a share link, #4102) passed on the service token alone until #4424. It is a POST only because it records the attempt on the link and decides access itself (a signed-in operator, or the link's access code; five wrong codes lock the link). Since #4424 a signed-in operator's open carries their own assertion (a verified viewer may make this one POST, and the viewer is taken from the assertion, not the body), a code holder's open carries the dashboard's service identity, and the bearer alone is refused under `IDENTITY_MODE=strict`.
   So is any request that claims an actor through plain `x-actor-username`
   or `x-actor-role` without one.
 - A plain read with no actor claim passes on the bearer token alone
-  (machine reads such as diagnostics and the source-health check).
+  under `enforce`; `IDENTITY_MODE=strict` (#4424) refuses it, and machine
+  reads sign their own service identity instead.
 - A verified `viewer` is strictly read-only (#3857): every mutation needs
   `admin`, 403 to a viewer whatever `x-actor-role` says. There is no
   per-route allow-list for viewers; a new mutation is admin-only by
@@ -621,7 +744,7 @@ listener, in every mode. Decision:
 On the host that owns the secret, never in git or a ticket:
 
 ```bash
-# bearer credentials (SERVICE_TOKEN, EXPORT_TOKEN, DEV_SERVICE_TOKEN, DIAGNOSTICS_TOKEN): 256 bits, URL-safe
+# bearer credentials (SERVICE_TOKEN, DEV_SERVICE_TOKEN, DIAGNOSTICS_TOKEN): 256 bits, URL-safe
 openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' > token-value
 
 # actor assertion key pair
@@ -640,21 +763,20 @@ Rotation has an overlap window: the predecessor value is set as
 `<NAME>_PREVIOUS` with `<NAME>_PREVIOUS_UNTIL` (RFC 3339). It is accepted
 strictly before that instant and refused from then on, even if nobody
 removes it. `_PREVIOUS` without `_UNTIL` refuses to boot. This applies to
-`SERVICE_TOKEN`, `EXPORT_TOKEN`, `DIAGNOSTICS_TOKEN` and
-`ACTOR_ASSERTION_PUBLIC_KEY`.
+`SERVICE_TOKEN`, `DIAGNOSTICS_TOKEN` and `ACTOR_ASSERTION_PUBLIC_KEY`.
 
 Where the values go:
 
 - **Compose stacks (today):** `honeypot-dashboard-backend` (`backend-service`,
-  all variables) and `honeypot-dashboard` (`backend-service-mounted`, all but
-  the export ones), through the Arcane project env. Edit the live env
+  all variables) and `honeypot-dashboard` (`backend-service-mounted`),
+  through the Arcane project env. Edit the live env
   surgically; never overwrite it from `.env.example`. Variable names are in
   both stacks' `.env.example` (`DASHBOARD_SERVICE_TOKEN[_PREVIOUS[_UNTIL]]`,
-  `BACKEND_EXPORT_TOKEN[...]`, `ACTOR_ASSERTION_*`).
+  `ACTOR_ASSERTION_*`, `IDENTITY_*`).
 - **Swarm stacks (#3592):** one external secret per value, versioned
   `<base>_vN` (`ops/swarm/stackctl.py secret create`), mounted under
   `/run/secrets/` and named by `SERVICE_TOKEN_FILE`,
-  `SERVICE_TOKEN_PREVIOUS_FILE`, `EXPORT_TOKEN_FILE`,
+  `SERVICE_TOKEN_PREVIOUS_FILE`,
   `ACTOR_ASSERTION_PUBLIC_KEY_FILE`, `HONEYFS_IMPLANT_TOKEN_FILE`,
   `HONEYPOT_SELF_IPS_FILE` and so on. The `_UNTIL` instants and the
   mode are plain environment. Follow `ops/swarm/README.md` for secret
@@ -677,17 +799,11 @@ Where the values go:
   (`SERVICE_TOKEN=<old>`, `_PREVIOUS=<new>`) on the backend and redeploy;
   BFFs on either value keep working.
 
-### Export token
+### Export token (retired, #4424)
 
-- **Install:** generate, set `BACKEND_EXPORT_TOKEN` on `backend-service`
-  only, redeploy, then give the same value to the VPS job (`BLACKHOLE_EXPORT_TOKEN`, if it pulls the backend directly) and re-enable it.
-  Check: `GET /api/v1/ip-block-export` with `x-export-token` is 200, and the
-  same header on any other route is 403.
-- **Rotate:** as the service token, with `BACKEND_EXPORT_TOKEN_PREVIOUS` and
-  `_UNTIL`; the VPS job switches inside the window.
-- **Revoke:** unset `BACKEND_EXPORT_TOKEN` (and `_PREVIOUS`) and redeploy.
-  The VPS job then fails closed and keeps its last good list
-  (`portbridge-manual-blackhole-refresh.sh`, #3403).
+There is none. Leave `BACKEND_EXPORT_TOKEN` unset: the backend refuses to boot
+with any `EXPORT_TOKEN*` variable set. The VPS pull goes through the
+dashboard's export route and the dashboard's service identity (above).
 
 ### Diagnostics token (#4235, deprecated by #4422)
 

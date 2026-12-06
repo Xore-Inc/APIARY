@@ -729,11 +729,15 @@ def test_the_export_routes_own_contract_is_unchanged():
         "the export must stay credential gated -- an empty security alternative "
         f"would make it reachable unauthenticated. Got {security}"
     )
-    # #3577 added the export-only credential beside the service token; the
-    # service-token alternative is what the sidecar's 307 check relies on.
-    assert {"serviceToken": []} in security and {"exportToken": []} in security, (
-        "the export must accept the service token and the export-only token. "
+    # The service-token alternative is what the sidecar's 307 check relies
+    # on. #4424 retired the export-only bearer #3577 added and lets the
+    # dashboard's own service identity read the export instead.
+    assert {"serviceToken": []} in security and {"serviceAssertion": []} in security, (
+        "the export must accept the service token and the dashboard's service identity. "
         f"Got {security}"
+    )
+    assert {"exportToken": []} not in security, (
+        f"the export-only bearer was retired in #4424. Got {security}"
     )
 
 
