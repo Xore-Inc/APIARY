@@ -551,9 +551,10 @@ pub fn allow_unauth_dev_from_env(raw: Option<&str>) -> bool {
 ///
 /// 1. No accepted credential: 401, as before. `x-service-token` carries the
 ///    BFF credential (current, or the previous one inside its rotation
-///    window); `x-export-token` carries the export-only one.
-/// 2. The export credential reaches `GET /api/v1/ip-block-export` and
-///    nothing else: every other route is a 403, before any handler runs.
+///    window). A machine caller's `x-service-assertion` goes to
+///    `service_gate` instead (#4422).
+/// 2. (Retired in #4424: the export-only `x-export-token` credential. The
+///    header is no credential any more.)
 /// 3. The BFF credential then meets the actor gate, per
 ///    `ACTOR_ASSERTION_MODE`: `off` changes nothing (the pre-#3577
 ///    behaviour), `log` warns with `[E-ACTOR-ASSERTION]` about every request
@@ -622,11 +623,15 @@ fn refuse(status: StatusCode, reason: String, credential: &str, method: &axum::h
     (status, reason).into_response()
 }
 
-/// #4422: what `IDENTITY_MODE=observe` lets through and `enforce` refuses.
-fn would_refuse(reason: &str, credential: &str, method: &axum::http::Method, route: &str) {
+/// #4422/#4424: what the current `IDENTITY_MODE` lets through and a higher
+/// one (`level`: `enforce` or `strict`) refuses. Under observe the line reads
+/// `[E-IDENTITY] observe mode: enforce would refuse ...`, under enforce
+/// `[E-IDENTITY] enforce mode: strict would refuse ...`.
+fn would_refuse(mode: service_identity::IdentityMode, level: &str, reason: &str, credential: &str, method: &axum::http::Method, route: &str) {
     tracing::warn!(
         %method, route, credential,
-        "[E-IDENTITY] observe mode: enforce would refuse this request: {reason}"
+        "[E-IDENTITY] {} mode: {level} would refuse this request: {reason}",
+        mode.as_str()
     );
 }
 
@@ -635,8 +640,10 @@ fn would_refuse(reason: &str, credential: &str, method: &axum::http::Method, rou
 /// (one credential per request), with any operator header or assertion a
 /// 403 (a service identity never acts as a user). The assertion is verified
 /// against the one key its `kid` names (`service_identity::verify_service`),
-/// then the caller's allow-list in code decides the route, which never
-/// includes an admin-only read. Its answer is redacted as a viewer's.
+/// then the caller's allow-list in code decides the method and route, which
+/// never includes an admin-only read. Its answer is redacted as a viewer's.
+/// The verified `ServiceIdentity` rides on the request, so a handler can
+/// refuse an operator named in a body (the share-link open, #4424).
 async fn service_gate(
     state: &AppState,
     now: chrono::DateTime<chrono::Utc>,
@@ -666,11 +673,18 @@ async fn service_gate(
         Err(refusal) => return refuse(refusal.status(), refusal.reason().into(), "service", &method, &route),
     };
     let credential = format!("service:{}", identity.caller.name());
+    if identity.generic_audience {
+        let mode = state.trust.identity.mode;
+        if mode.strict() {
+            return refuse(StatusCode::UNAUTHORIZED, service_identity::GENERIC_AUDIENCE_REASON.into(), &credential, &method, &route);
+        }
+        would_refuse(mode, "strict", service_identity::GENERIC_AUDIENCE_REASON, &credential, &method, &route);
+    }
     if !trust::caller_may(identity.caller, &method, matched.as_deref(), &path, &query) {
         tracing::warn!(kid = %identity.kid, "[E-IDENTITY] service identity off its allow-list");
         return refuse(
             StatusCode::FORBIDDEN,
-            format!("the {} identity only reads {}", identity.caller.name(), identity.caller.routes().join(", ")),
+            format!("the {} identity only calls {}", identity.caller.name(), identity.caller.describe_routes()),
             &credential,
             &method,
             &route,
@@ -681,6 +695,7 @@ async fn service_gate(
     request
         .extensions_mut()
         .insert(trust::ActorBinding::new(trust::AssertionMode::Enforce, None, false, format!("{method} {route}")));
+    request.extensions_mut().insert(identity);
     let response = credential_view::scope(true, next.run(request)).await;
     credential_view::redact_response(response).await
 }
@@ -699,28 +714,16 @@ async fn gate(
         .get::<axum::extract::MatchedPath>()
         .map(|path| path.as_str().to_string());
     let method = request.method().clone();
-    if principal == trust::Principal::Export {
-        if !trust::export_may(&method, matched.as_deref()) {
-            let route = matched.clone().unwrap_or_else(|| UNMATCHED_ROUTE.to_string());
-            return refuse(
-                StatusCode::FORBIDDEN,
-                "the export credential only reads GET /api/v1/ip-block-export".into(),
-                "export",
-                &method,
-                &route,
-            );
-        }
-        return next.run(request).await;
-    }
+    let identity_mode = trust.identity.mode;
     if let trust::Principal::Caller(caller) = principal {
         // #4422: a scoped bearer is unsigned; its caller moves to a service
         // identity (`x-service-assertion`).
         let route = matched.clone().unwrap_or_else(|| UNMATCHED_ROUTE.to_string());
         let reason = "unsigned scoped caller token; use a service identity (x-service-assertion)";
-        if trust.identity.mode == service_identity::IdentityMode::Enforce {
+        if identity_mode.enforces() {
             return refuse(StatusCode::UNAUTHORIZED, reason.into(), caller.name(), &method, &route);
         }
-        would_refuse(reason, caller.name(), &method, &route);
+        would_refuse(identity_mode, "enforce", reason, caller.name(), &method, &route);
         return caller_gate(caller, matched.as_deref(), request, next).await;
     }
     if trust.mode == trust::AssertionMode::Off {
@@ -733,18 +736,25 @@ async fn gate(
     let credential = if principal == trust::Principal::Dev { "dev" } else { "bff" };
     let query = request.uri().query().unwrap_or("").to_string();
     let trust::Evaluation { verdict, would_refuse: soft } = trust.evaluate_full(principal, &method, &path, request.headers(), now);
-    // #4422: what IDENTITY_MODE=observe let through (enforce already turned
-    // these into a Deny above).
-    for reason in &soft {
-        would_refuse(reason, credential, &method, &log_route);
+    // #4422/#4424: what the current IDENTITY_MODE let through (a higher one
+    // already turned these into a Deny above).
+    for soft in &soft {
+        would_refuse(identity_mode, soft.level, soft.reason, credential, &method, &log_route);
     }
     // #4422: an admin-only read needs a verified operator. Under log mode
     // nothing is refused, so it is reported like every other log-mode line.
     let unverified_admin = trust::unverified_admin_read(&method, matched.as_deref(), &path, &query, &verdict)
         && !matches!(verdict, trust::Verdict::Deny(..));
     let admin_reason = "verified identity required: admin-only read without a verified admin assertion";
-    if unverified_admin && (trust.mode == trust::AssertionMode::Log || trust.identity.mode == service_identity::IdentityMode::Observe) {
-        would_refuse(admin_reason, credential, &method, &log_route);
+    if unverified_admin && (trust.mode == trust::AssertionMode::Log || !identity_mode.enforces()) {
+        would_refuse(identity_mode, "enforce", admin_reason, credential, &method, &log_route);
+    }
+    // #4424: a request on the bearer alone (no verified user assertion; a
+    // machine call signs its own service identity instead). `strict` refuses
+    // it below; every lower mode logs it, which is the observe window.
+    let bearer_only = matches!(verdict, trust::Verdict::Anonymous);
+    if bearer_only && (trust.mode == trust::AssertionMode::Log || !identity_mode.strict()) {
+        would_refuse(identity_mode, "strict", service_identity::BEARER_ONLY_REASON, credential, &method, &log_route);
     }
     if trust.mode == trust::AssertionMode::Log {
         match &verdict {
@@ -786,8 +796,12 @@ async fn gate(
     }
     // #4422: under IDENTITY_MODE=enforce, an admin-only read with no
     // verified operator is refused.
-    if unverified_admin && trust.identity.mode == service_identity::IdentityMode::Enforce {
+    if unverified_admin && identity_mode.enforces() {
         return refuse(StatusCode::UNAUTHORIZED, admin_reason.into(), credential, &method, &log_route);
+    }
+    // #4424: under IDENTITY_MODE=strict, nothing passes on the bearer alone.
+    if bearer_only && identity_mode.strict() {
+        return refuse(StatusCode::UNAUTHORIZED, service_identity::BEARER_ONLY_REASON.into(), credential, &method, &log_route);
     }
     // #3976: the admin-only reads, refused to a verified viewer.
     if let Some((status, reason)) = trust::admin_read_refusal_with_query(&method, matched.as_deref(), &path, &query, &verdict) {
@@ -796,9 +810,12 @@ async fn gate(
     // #3976: a verified viewer (and a share-link open, which has no operator
     // behind it) sees accounts only: no password and no username/password
     // pair, at the source and on the way out (`credential_view`).
+    let share_open = method == axum::http::Method::POST && trust::is_share_open(&path);
     let accounts_only = match &verdict {
-        trust::Verdict::Actor(actor) => actor.role != trust::Role::Admin,
-        trust::Verdict::Anonymous => method == axum::http::Method::POST && trust::is_share_open(&path),
+        // A share link answers its redacted view whoever opens it (#4424:
+        // a signed-in admin's open now carries the admin's assertion).
+        trust::Verdict::Actor(actor) => actor.role != trust::Role::Admin || share_open,
+        trust::Verdict::Anonymous => share_open,
         trust::Verdict::Deny(..) => false,
     };
     let headers = request.headers_mut();
@@ -858,7 +875,7 @@ async fn caller_gate(
     if !trust::caller_may(caller, &method, matched, &path, &query) {
         return refuse(
             StatusCode::FORBIDDEN,
-            format!("the {} credential only reads {}", caller.name(), caller.routes().join(", ")),
+            format!("the {} credential only calls {}", caller.name(), caller.describe_routes()),
             caller.name(),
             &method,
             &route,
@@ -891,6 +908,8 @@ pub enum BackendRole {
 pub const WORKER_FORBIDDEN_CREDENTIALS: &[&str] = &[
     "SERVICE_TOKEN",
     "SERVICE_TOKEN_PREVIOUS",
+    // Retired in #4424 (an API listener refuses to boot with it), and still
+    // never something a worker may hold.
     "EXPORT_TOKEN",
     "EXPORT_TOKEN_PREVIOUS",
     "DEV_SERVICE_TOKEN",

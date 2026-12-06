@@ -63,8 +63,17 @@ services:
       HOST_GATEWAY_URL: http://host-gateway:8083
       SERVICES_ADAPTER_URL: http://host-gateway:8083
       HOST_GATEWAY_TOKEN_FILE: /run/secrets/host_gateway_token
-      ACTOR_ASSERTION_MODE: log
+      ACTOR_ASSERTION_MODE: enforce
       ACTOR_ASSERTION_PUBLIC_KEY_FILE: /run/secrets/actor_assertion_public_key
+      # #4422/#4424: verified identities, as on the homeserver backends.
+      # strict refuses a bearer-only request and an assertion for another
+      # instance; the registry and denylist are the homeserver's
+      # /etc/apiary/backend-identities, copied to this node and mounted
+      # read-only (README: "Identities"), re-read when they change.
+      IDENTITY_MODE: strict
+      IDENTITY_AUDIENCE: apiary-backend:api
+      SERVICE_IDENTITIES_FILE: /etc/apiary/backend-identities/registry
+      IDENTITY_DENYLIST_FILE: /etc/apiary/backend-identities/denylist
       # The fleet's own public addresses, kept out of the attacker views
       # (#1677). Real addresses, so a secret rather than a literal (#3790).
       HONEYPOT_SELF_IPS_FILE: /run/secrets/honeypot_self_ips
@@ -92,6 +101,9 @@ services:
     volumes:
       - {type: volume, source: backend-state, target: /backend-state}
       - {type: tmpfs, target: /tmp, tmpfs: {size: 67108864, mode: 01777}}
+      # #4422/#4424: public keys and revocations only, read-only; a bind of
+      # the directory, so an edited file is seen without a redeploy.
+      - {type: bind, source: /etc/apiary/backend-identities, target: /etc/apiary/backend-identities, read_only: true}
     networks:
       bff:
         aliases: [backend-api]
@@ -124,8 +136,13 @@ services:
       SERVICE_TOKEN_FILE: /run/secrets/service_token
       HOST_GATEWAY_URL: http://host-gateway:8083
       HOST_GATEWAY_TOKEN_FILE: /run/secrets/host_gateway_token
-      ACTOR_ASSERTION_MODE: log
+      ACTOR_ASSERTION_MODE: enforce
       ACTOR_ASSERTION_PUBLIC_KEY_FILE: /run/secrets/actor_assertion_public_key
+      # #4422/#4424: as `api`, with this instance's own audience.
+      IDENTITY_MODE: strict
+      IDENTITY_AUDIENCE: apiary-backend:mounted
+      SERVICE_IDENTITIES_FILE: /etc/apiary/backend-identities/registry
+      IDENTITY_DENYLIST_FILE: /etc/apiary/backend-identities/denylist
       # The fleet's own public addresses, kept out of the attacker views
       # (#1677). Real addresses, so a secret rather than a literal (#3790).
       HONEYPOT_SELF_IPS_FILE: /run/secrets/honeypot_self_ips
@@ -156,6 +173,9 @@ services:
     volumes:
       - {type: volume, source: backend-state, target: /backend-state}
       - {type: tmpfs, target: /tmp, tmpfs: {size: 67108864, mode: 01777}}
+      # #4422/#4424: public keys and revocations only, read-only; a bind of
+      # the directory, so an edited file is seen without a redeploy.
+      - {type: bind, source: /etc/apiary/backend-identities, target: /etc/apiary/backend-identities, read_only: true}
     networks:
       bff:
         aliases: [backend-api-mounted]

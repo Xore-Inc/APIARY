@@ -449,10 +449,11 @@ needs (shared resources, enrichment directories, GeoIP profiles, backend ACLs,
 `/var/image-sbom`, the `xore-zeek:local` image, GHCR credentials, CI-runner
 re-registration) are in that runbook, not here.
 
-Verify with `analysis/verify-stack.py` — `DASHBOARD_SERVICE_TOKEN` from the
-`honeypot-dashboard-backend` `.env`; it asks the backend's source-health
-directly (`docker exec` into `hp-apiary-backend`, or `--backend-url`) and
-exits nonzero when anything is wrong.
+Verify with `sudo python3 analysis/verify-stack.py`. It signs with the `diagnostics`
+service identity (#4424; the key is root 0600 under
+`/etc/apiary/service-identities`, restored with the essentials), asks the
+backend's source-health directly (`docker exec` into `hp-apiary-backend`, or
+`--backend-url`) and exits nonzero when anything is wrong. It needs no token.
 
 ## The on-host copy
 

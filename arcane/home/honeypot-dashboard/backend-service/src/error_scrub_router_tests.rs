@@ -21,7 +21,6 @@ fn app() -> axum::Router {
         es: Arc::new(es::Es::connect("http://127.0.0.1:9").expect("client")),
         trust: Arc::new(Trust {
             bff: Some(Rotating::new(BFF.into())),
-            export: None,
             mode: AssertionMode::Off,
             keys: Some(Rotating::new(signer.public())),
             dev: None,
