@@ -53,6 +53,20 @@ def test_fit_evidence():
     check(block.count("=== END RUN EVIDENCE ===") == 1, "the data cannot close the evidence block early")
 
 
+def test_prompt_names_the_route_and_image():
+    """dash#548: the prompt header names the route, image and platform the run really used."""
+    def head(payload):
+        return report_llm.evidence_block({"evidence": {}, "title": "t", **payload}, 1000)[0].split("\n")[1]
+    check(head({"kind": "sandbox", "route": "windows-sandbox", "image": "win11", "platform": "Windows"})
+          == "Sandbox: Windows sandbox (image win11), platform Windows", "a Windows run says Windows sandbox and its image")
+    check(head({"kind": "sandbox", "route": "linux-sandbox", "image": "", "platform": "Linux"})
+          == "Sandbox: Linux sandbox, platform Linux", "a Linux run says Linux sandbox")
+    check(head({"kind": "cape", "route": "cape", "image": "win10", "platform": "Windows"})
+          == "Sandbox: CAPE sandbox (image win10), platform Windows", "a CAPE run says CAPE")
+    check(head({"kind": "sandbox", "platform": "Windows"}).startswith("Sandbox: Windows sandbox,"),
+          "a job queued before the route was recorded falls back to its platform")
+
+
 def test_summary():
     seen = {}
 
@@ -201,6 +215,7 @@ def test_drainer_runs_a_report_job():
 
 if __name__ == "__main__":
     test_fit_evidence()
+    test_prompt_names_the_route_and_image()
     test_summary()
     test_sigma_offers_only_what_passed()
     test_sigma_retries_with_the_findings()
