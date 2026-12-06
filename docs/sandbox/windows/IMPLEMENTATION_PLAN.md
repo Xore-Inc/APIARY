@@ -625,8 +625,9 @@ called from `detonate_inguest()`), pointed at that sample's own result
 directory via `SANDBOX_RESULTS_DIR` so pcap/logs land where
 `generate_report.py` already reads them instead of colliding in the compose
 file's static `./sandbox/results/current` default. `inetsim` is not started
-automatically — in-guest FakeNet-NG already supersedes its job — and
-`mitmproxy` stays manual/opt-in (`--profile mitm`) as before.
+automatically — in-guest FakeNet-NG already supersedes its job. The old
+opt-in `mitmproxy` profile was removed (#3923); TLS interception is the netgw
+`mitm` network mode (`docs/sandbox/network-modes.md`).
 
 ---
 
