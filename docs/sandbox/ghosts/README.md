@@ -99,7 +99,7 @@ sandbox/ghosts/install-host.sh --skip-enroll-test   # containers only
 
 ### Postgres major upgrade (16 -> 18, #3720)
 
-`ghosts-postgres` runs `postgres:18.6-bookworm` (Keycloak's database moved to 18.7 on 2026-11-17; this sandbox pin follows separately, its findings are tracked on #3923, with no exemption).
+`ghosts-postgres` runs the derived `ghcr.io/xore-inc/base-postgres:18.7-bookworm`, the same image and digest as Keycloak's database (#3923; the derived-image loop re-pins both).
 18's image mounts the parent `/var/lib/postgresql` and keeps
 `PGDATA` at `/var/lib/postgresql/18/docker`, and 16's on-disk format cannot be
 opened by 18, so the stack uses a new volume, `ghosts_ghosts-postgres18-data`.

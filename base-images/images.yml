@@ -81,3 +81,7 @@ images:
     name: arkime
     tag: "v6.9.2"
     upstream: ghcr.io/arkime/arkime/arkime:v6.9.2
+  - dir: dionaea-0.11.0
+    name: dionaea
+    tag: "0.11.0"
+    upstream: dinotools/dionaea:latest
