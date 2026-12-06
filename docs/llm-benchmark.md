@@ -30,7 +30,7 @@ one loaded model, one slot, keep-alive 30 m).
 | HTTP honeypot responses | `galah` sensor via `galah-broker` | `qwen2.5:7b-instruct-q4_K_M` (pinned, Qwen3 unsuitable for galah) | `/api/chat` | galah's JSON response format | small | always on, ~3 model loads/day observed | attacker-facing: seconds |
 | Prompt-injection canary | `honeypot-llm-injection-suite.timer` (weekly) | the session model | as session analysis | as session analysis | as above | weekly | none |
 | Embeddings | `llm-worker`, `vault-worker`, backend `llm-search` | `nomic-embed-text` | `/api/embed` | 768-d vector | short | per analysis / query | – (not generative, out of scope) |
-| Sandbox report summary + Sigma | planned (#4146): job types `sandbox-report-summary`, `sandbox-report-sigma` | – | – | summary text; Sigma linted before it is offered | CAPE behaviour summary | per sandbox run | – |
+| Sandbox report summary + Sigma (#4146) | backend `run_report_llm.rs` queues `sandbox-report-summary` / `sandbox-report-sigma`; drainer `report_llm.py` | summary `apiary/orcasaq-2-27b:64k`, Sigma `apiary/agentic-27b-v2:iq4_xs` (section 10 picks) | `/api/chat`, think off, temp 0, seed 4146; summary `num_ctx` 65,536 / `num_predict` 6,144, Sigma 16,384 / 3,072 | Markdown summary with recommendations; Sigma YAML, each rule linted (pySigma `sigma check` validators + Lucene conversion) before it is offered | evidence ≤ 120,000 chars (summary) / 36,000 (Sigma) of the run document | on demand, per run (admin) | 900 s / 600 s per call |
 | YARA/Sigma rule generation | not built; #4141 ships the static YARA/ClamAV/capa/FLOSS scan of exported samples, no LLM | – | – | – | – | – | – |
 
 Not calling a model: `model-drift` (`/api/tags` only), the GHOSTS vendor tree
@@ -603,7 +603,10 @@ rules-v2 prompt (§9) for one rule built from that sample's Ghidra evidence,
 retries once with the compiler error, and stores the rule on the queue
 document only after the host's `yara` compiled it, it matched the sample
 (when the file is on the host) and it hit none of ~600 benign system ELFs.
-Sigma generation needs sandbox telemetry and a linter and stays with #4146.
+Sigma generation needs sandbox telemetry and a linter: it is the run report's
+`sandbox-report-sigma` job (#4146, same model, the run's evidence instead of
+Ghidra's, every rule linted in the apiary-sigma image before it is offered;
+see `docs/analysis/gpu-queue/README.md`).
 
 **Governance.** `analysis/ghidra/models/approved-models.json` now names the
 new artifacts for the `sessions` and `revdeck` slots, with

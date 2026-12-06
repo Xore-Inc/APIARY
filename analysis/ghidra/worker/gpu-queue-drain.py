@@ -35,6 +35,14 @@ needs more VRAM than is free, the shared Ollama model is unloaded first
 (keep_alive 0 on whatever /api/ps lists) rather than refusing the job while a
 resident instance idles on the card.
 
+A `sandbox-report-summary` or `sandbox-report-sigma` job (#4146, enqueued by
+backend-service/src/run_report_llm.rs from the run report's Results menu) is
+one run report's summary with recommendations, or its Sigma rules; the ref is
+the run's job id or CAPE SHA-256 and the payload carries the run's evidence, so
+nothing else is read. Both answers land on the queue document under `result`,
+where the run report reads them back (report_llm.py; Sigma rules only after the
+linter accepted them).
+
 A `vault-rag` job (enqueued by backend-service/src/vault_rag.rs when
 Ollama's /api/ps shows no headroom) has no result file to patch: its
 answer lands on the queue document itself, under `result`, where
@@ -61,6 +69,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gpu_queue  # noqa: E402
 import llm_rules  # noqa: E402
+import report_llm  # noqa: E402
 
 ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
 
@@ -91,6 +100,10 @@ STALE_BOUNDS = {
     "revdeck": REVDECK_RUN_TIMEOUT + 600,
     # #4245 phase 3: at most two model calls, then yara checks.
     llm_rules.RULES_JOB_TYPE: 2 * llm_rules.RULES_TIMEOUT + 900,
+    # #4146: the run report's summary is one model call; its Sigma rules are at
+    # most two, each followed by the linter (seconds, in the apiary-sigma image).
+    report_llm.SUMMARY_JOB_TYPE: report_llm.SUMMARY_TIMEOUT + 600,
+    report_llm.SIGMA_JOB_TYPE: 2 * (report_llm.SIGMA_TIMEOUT + report_llm.LINT_TIMEOUT) + 600,
 }
 
 # A GPU lease (#4245, gpu_queue.create_lease) heartbeats every minute or so
@@ -507,6 +520,14 @@ def main() -> int:
             print(f"[gpu-queue-drain] {job_id} ({ref}): rules completed (compiles={result.get('compiles')}, "
                   f"matches_sample={result.get('matches_sample')}, benign_hits={result.get('benign_hits')}, "
                   f"offered={result.get('offered')})")
+            return 0
+        if job_type in report_llm.JOB_TYPES:
+            result = report_llm.run(job_type, worker.TRIAGE_RUNTIME_BASE, job.get("model"), payload, ref)
+            gpu_queue.update_status(ES_HOST, job_id, "completed", result=result)
+            detail = (f"{len(result['summary'])} characters, {result.get('seconds')} s"
+                      if job_type == report_llm.SUMMARY_JOB_TYPE
+                      else f"{result['offered']} rule(s) passed the linter, {len(result['rejected'])} rejected")
+            print(f"[gpu-queue-drain] {job_id} ({ref}): {job_type} completed ({detail})")
             return 0
         if job_type == "vault-rag":
             result = run_vault_rag(worker.TRIAGE_RUNTIME_BASE, job.get("model") or worker.TRIAGE_MODEL,

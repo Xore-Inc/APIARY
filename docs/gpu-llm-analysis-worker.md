@@ -240,6 +240,10 @@ answer there. The drainer needs `LLM_EMBEDDING_MODEL` in
 `/etc/default/honeypot-ghidra` to match the backend's, and its stale-running
 sweep bounds a `vault-rag` job by `GPU_QUEUE_VAULT_RAG_TIMEOUT` (120s) instead
 of the ghidra triage bound.
+The run report's summary and Sigma rules (#4146) are two more drainer job
+types, `sandbox-report-summary` and `sandbox-report-sigma`, queued by
+`/api/v1/run-reports/{kind}/{id}/llm/{task}` with the run's evidence on the job
+and answered on the queue document (`docs/analysis/gpu-queue/README.md`).
 A queued `revdeck` job (#4078) is the third type this drainer runs: all
 Rev·Deck automation (the embedded triage after a Ghidra analysis and the
 standalone spool) is queued rather than run inside the worker, so the drainer

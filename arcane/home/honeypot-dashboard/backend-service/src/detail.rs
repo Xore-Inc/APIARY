@@ -543,7 +543,7 @@ fn cape_config_map(configs: &Value) -> Value {
     Value::Object(flat)
 }
 
-fn summarize_cape_report(report: &Value) -> Value {
+pub(crate) fn summarize_cape_report(report: &Value) -> Value {
     if !report.is_object() {
         return Value::Null;
     }

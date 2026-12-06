@@ -343,6 +343,10 @@ install -m 0755 -o root -g root "$here/worker/gpu-queue-drain.py" "$target/worke
 install -m 0644 -o root -g root "$here/worker/revdeck_followup.py" "$target/worker/revdeck_followup.py"
 # #4245 phase 3: local-LLM YARA rule generation; gpu-queue-drain.py imports it as a sibling.
 install -m 0644 -o root -g root "$here/worker/llm_rules.py" "$target/worker/llm_rules.py"
+# #4146: the run report's summary and Sigma jobs (gpu-queue-drain.py imports
+# report_llm.py); sigma_lint.py runs inside the apiary-sigma image.
+install -m 0644 -o root -g root "$here/worker/report_llm.py" "$target/worker/report_llm.py"
+install -m 0644 -o root -g root "$here/worker/sigma_lint.py" "$target/worker/sigma_lint.py"
 # #4338 part C: Rev·Deck profiles; ghidra-worker.py imports it as a sibling.
 install -m 0644 -o root -g root "$here/worker/revdeck_profiles.py" "$target/worker/revdeck_profiles.py"
 # ghidra-worker.py's generate_report() imports this as a local sibling

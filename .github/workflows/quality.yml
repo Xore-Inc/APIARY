@@ -1188,6 +1188,13 @@ jobs:
               # retry on a compile error, what is offered; yara checks skip
               # when the CLI is missing.
               python analysis/ghidra/worker/tests/test_llm_rules.py
+              # Run report summary and Sigma jobs (#4146): evidence budget,
+              # only linter-approved rules offered, the retry with the
+              # linter's findings, the drainer end to end (stubbed); the
+              # linter itself, with deliberately broken rules, needs pySigma
+              # and skips here (it runs in the apiary-sigma image).
+              python analysis/ghidra/worker/tests/test_report_llm.py
+              python analysis/ghidra/worker/tests/test_sigma_lint.py
               # Rev·Deck profiles and the embedded payload digest (#4338 C).
               python analysis/ghidra/worker/tests/test_revdeck_profiles.py
               # Interactive Rev·Deck actions and follow-up modes (#4338 C).

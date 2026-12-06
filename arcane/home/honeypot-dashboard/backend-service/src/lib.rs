@@ -97,6 +97,7 @@ pub mod payload_static_analysis;
 pub mod mail_upload;
 pub mod payload_upload;
 pub mod run_options;
+pub mod run_report_llm;
 pub mod run_presets;
 pub mod run_purge;
 pub mod run_target;
@@ -978,6 +979,9 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(detail::revdeck_run))
         .routes(utoipa_axum::routes!(detail::cape_run))
         .routes(utoipa_axum::routes!(detail::cape_raw))
+        // #4146: the run report's local-LLM summary and Sigma rules (GPU queue jobs).
+        .routes(utoipa_axum::routes!(run_report_llm::get))
+        .routes(utoipa_axum::routes!(run_report_llm::request))
         .routes(utoipa_axum::routes!(detail::github_analysis_run))
         .routes(utoipa_axum::routes!(detail::attackers_graph))
         .routes(utoipa_axum::routes!(detail::attack_vectors))
