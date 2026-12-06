@@ -287,9 +287,67 @@ pub async fn list_runs_in_scope(
         .collect())
 }
 
+/// One page of the run list (apiary-dashboard#554): the runs, the full match
+/// count, and the cursor of the next page (None once the list has ended).
+#[derive(Debug)]
+pub struct RunPage {
+    pub runs: Vec<WorkbenchRun>,
+    pub total: u64,
+    pub next: Option<String>,
+}
+
+/// The most runs one cursor page answers.
+pub const RUN_PAGE_MAX: usize = 100;
+
+/// The query and sort of every page of a run-list walk: the scope (an
+/// operator's own runs, or all for a verified administrator), the payload and
+/// the window, newest first with the snapshot's tiebreak.
+fn runs_page_body(scope: RunScope<'_>, hash: &str, window: Option<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({
+        "query": {"bool": {"filter": runs_filter(scope, hash, window)}},
+        "sort": crate::store_window::cursor_sort("created_at", "date"),
+        "track_total_hits": true,
+    })
+}
+
+/// [`list_runs_in_scope`] as a cursor walk (`paging=cursor`, store_window.rs):
+/// newest first on one point-in-time snapshot, so every run in the scope is
+/// reachable however many there are, and a page never repeats or skips one
+/// written meanwhile. The scope and window are the query of every page.
+pub async fn list_runs_page(
+    es: &Es,
+    scope: RunScope<'_>,
+    hash: &str,
+    size: usize,
+    window: Option<serde_json::Value>,
+    after: Option<&str>,
+) -> anyhow::Result<RunPage> {
+    let size = size.clamp(1, RUN_PAGE_MAX);
+    let body = runs_page_body(scope, hash, window);
+    let page = es.search_cursor(&[RUNS_INDEX], body, size as u64, after).await?;
+    let runs = page
+        .hits
+        .iter()
+        .filter_map(|hit| serde_json::from_value::<WorkbenchRun>(hit["_source"].clone()).ok())
+        .filter(|run| run.schema_version == crate::workbench_domain::SCHEMA_VERSION && crate::workbench_domain::valid_run_id(&run.id))
+        .collect();
+    Ok(RunPage { runs, total: page.total, next: page.next })
+}
+
 #[cfg(test)]
 mod scope_tests {
     use super::*;
+
+    #[test]
+    fn a_run_page_keeps_the_scope_on_every_page_and_sorts_newest_first() {
+        let own = runs_page_body(RunScope::Owner("vera"), "", None);
+        assert!(has_owner_term(own["query"]["bool"]["filter"].as_array().unwrap()), "a viewer's page is scoped to the viewer");
+        let all = runs_page_body(RunScope::AllAccounts, "", None);
+        assert!(!has_owner_term(all["query"]["bool"]["filter"].as_array().unwrap()));
+        assert_eq!(all["sort"], crate::store_window::cursor_sort("created_at", "date"));
+        assert_eq!(all["track_total_hits"], true);
+        assert!(all.get("size").is_none() && all.get("from").is_none(), "search_cursor sets the size and position");
+    }
 
     fn has_owner_term(filter: &[serde_json::Value]) -> bool {
         filter
