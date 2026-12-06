@@ -114,7 +114,7 @@ secrets:
     # Created out of band on a manager, never in git:
     #   ops/swarm/stackctl.py secret create host_gateway_token_v1 < value-file
     # The HTTP services read the same secret (backend-api). It must differ
-    # from SERVICE_TOKEN and EXPORT_TOKEN; the gateway refuses to boot otherwise.
+    # from SERVICE_TOKEN (and DEV_SERVICE_TOKEN); the gateway refuses to boot otherwise.
     external: true
     name: host_gateway_token_v1
 

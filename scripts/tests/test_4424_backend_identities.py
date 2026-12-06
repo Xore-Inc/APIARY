@@ -107,6 +107,16 @@ class VerifyStackSignsWithTheDiagnosticsIdentity(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.mod.mint(str(minter), "bad audience")
 
+    def test_a_backend_url_needs_an_audience(self):
+        with mock.patch.object(sys, "argv", ["verify-stack.py", "--backend-url", "http://backend-api:8081"]), \
+                mock.patch.object(self.mod, "mint") as mint, mock.patch("sys.stdout"):
+            self.assertEqual(self.mod.main(), 2)
+        mint.assert_not_called()
+
+    def test_a_backend_url_must_be_http(self):
+        with self.assertRaises(ValueError):
+            self.mod.get("file:///etc/passwd", "h.c.s")
+
     def test_the_audience_comes_from_the_container(self):
         with mock.patch.object(self.mod.subprocess, "run") as run:
             run.return_value = subprocess.CompletedProcess([], 0, stdout="apiary-backend:api\n", stderr="")

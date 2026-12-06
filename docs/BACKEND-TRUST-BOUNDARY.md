@@ -149,7 +149,8 @@ neither service identities nor user assertions may be forgeable. Code:
   (`x-service-assertion`):
   - header `{"alg":"EdDSA","typ":"JWT","kid":...}`;
   - claims, exactly these: `iss` (the caller), `sub=service:<caller>`,
-    `aud=apiary-backend`, `iat`, `nbf`, `exp` (lifetime at most 300 s; the
+    `aud` (the instance's `IDENTITY_AUDIENCE` since #4424, else
+    `apiary-backend`), `iat`, `nbf`, `exp` (lifetime at most 300 s; the
     minter uses 60), `jti`, `htm`, `htu`.
 
   The backend verifies in this order: `alg`, then that the `kid` is
@@ -227,7 +228,7 @@ The backend also refuses to boot when:
   so the caller never signs with a key the backend does not know yet. A new caller
   needs a new `trust::Caller` variant with its routes and tests first, as
   for #4235.
-- **Mint:** `scripts/service-identity/mint-service-assertion.sh <caller> <METHOD> <PATH>`
+- **Mint:** `scripts/service-identity/mint-service-assertion.sh <caller> <METHOD> <PATH> --aud <IDENTITY_AUDIENCE>`
   prints one assertion for one request. Hand it to curl through its stdin
   config (`-K -`), never `-H`.
 - **Rotate:** issue a new identity. The old kid keeps working until you act

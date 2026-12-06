@@ -52,13 +52,13 @@ async fn call(app: Router, method: &str, uri: &str, headers: &[(&str, &str)]) ->
     let response = app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
     let status = response.status();
     // A let-in on the live stream (#4424) is an endless SSE body: the status
-    // is all a test needs, so the body is read for a short while only.
-    let body = tokio::time::timeout(std::time::Duration::from_secs(2), axum::body::to_bytes(response.into_body(), 1 << 20)).await;
-    let text = match body {
-        Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
-        _ => String::new(),
-    };
-    (status, text)
+    // is all a test needs there. Every other body is read in full.
+    let stream = response.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/event-stream"));
+    if stream {
+        return (status, String::new());
+    }
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn let_in(status: StatusCode) -> bool {

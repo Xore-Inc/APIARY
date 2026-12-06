@@ -48,7 +48,7 @@ On a replacement host:
 3. Create the named volumes with `docker compose -f compose.yml create`, keep all
    services stopped, and restore each matching volume archive using a temporary
    networkless BusyBox container.
-4. Start setup jobs and sensors, then run `sudo analysis/verify-stack.py`. It
+4. Start setup jobs and sensors, then run `sudo python3 analysis/verify-stack.py`. It
    signs with the `diagnostics` service identity (#4424, root-only key under
    `/etc/apiary/service-identities`), reads the backend's source-health
    directly (`docker exec` into `hp-apiary-backend`) and exits nonzero on any

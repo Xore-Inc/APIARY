@@ -551,9 +551,10 @@ pub fn allow_unauth_dev_from_env(raw: Option<&str>) -> bool {
 ///
 /// 1. No accepted credential: 401, as before. `x-service-token` carries the
 ///    BFF credential (current, or the previous one inside its rotation
-///    window); `x-export-token` carries the export-only one.
-/// 2. The export credential reaches `GET /api/v1/ip-block-export` and
-///    nothing else: every other route is a 403, before any handler runs.
+///    window). A machine caller's `x-service-assertion` goes to
+///    `service_gate` instead (#4422).
+/// 2. (Retired in #4424: the export-only `x-export-token` credential. The
+///    header is no credential any more.)
 /// 3. The BFF credential then meets the actor gate, per
 ///    `ACTOR_ASSERTION_MODE`: `off` changes nothing (the pre-#3577
 ///    behaviour), `log` warns with `[E-ACTOR-ASSERTION]` about every request

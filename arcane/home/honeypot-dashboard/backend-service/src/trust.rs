@@ -126,7 +126,9 @@ pub const EXPORT_ROUTE: &str = "/api/v1/ip-block-export";
 
 // A `viewer` is strictly read-only (#3857): under `enforce`, every request
 // that is not GET/HEAD/OPTIONS needs `admin`. There is no per-route
-// allow-list for viewers; a new mutation is admin-only by default. The
+// allow-list for viewers; a new mutation is admin-only by default. The one
+// exception (#4424) is opening a share link, which records the attempt and
+// decides access itself (`is_share_open`). The
 // dashboard's own policy (apiary-dashboard `src/server/authorize.ts`)
 // refuses the same requests before they get here.
 //
@@ -466,8 +468,10 @@ impl Trust {
         };
         let mode = self.identity.mode;
         if let Some(first) = soft.iter().find(|failure| failure.refused_under(mode)) {
-            // A full replay cache is this server's problem, not the caller's.
-            let status = if *first == crate::service_identity::UserSoftFailure::ReplayFull {
+            // A full replay cache is this server's problem, not the caller's,
+            // whatever else the assertion lacks.
+            let full = soft.iter().any(|failure| *failure == crate::service_identity::UserSoftFailure::ReplayFull && failure.refused_under(mode));
+            let status = if full {
                 StatusCode::SERVICE_UNAVAILABLE
             } else {
                 StatusCode::UNAUTHORIZED
@@ -611,8 +615,11 @@ impl Trust {
                 }
             }
         }
+        // Only the callers that ever had a bearer: the dashboard's identity
+        // (#4424) is signed only, so "dashboard_token=unset" would mislead.
         let callers: Vec<String> = Caller::ALL
             .iter()
+            .filter(|caller| caller.env().is_some())
             .map(|caller| {
                 let token = self.callers.iter().find(|(c, _)| c == caller).map(|(_, t)| t.clone());
                 rotation(&format!("{}_token", caller.name()), &token)

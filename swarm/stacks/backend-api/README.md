@@ -59,7 +59,12 @@ Not carried over:
      to boot.
 4. **Identities** (#4422/#4424, on precision, before the first deploy). Both
    services run `ACTOR_ASSERTION_MODE=enforce` and `IDENTITY_MODE=strict`,
-   like the homeserver backends since #4424:
+   like the homeserver backends since #4424. Strict has no observe window of
+   its own here: deploy this stack only after the homeserver's strict window
+   has closed (docs/BACKEND-TRUST-BOUNDARY.md "Strict identities"), when no
+   legitimate caller sends a bearer-only or generic-audience request any more.
+   Otherwise set `IDENTITY_MODE: enforce` for the first deploy and watch the
+   `strict would refuse` lines first.
    - Copy the homeserver's `/etc/apiary/backend-identities/registry` and
      `denylist` to the same path on precision: root 0755 directory, files
      0644. They hold only public keys and revoked key ids, never a private key.

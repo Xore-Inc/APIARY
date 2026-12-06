@@ -178,11 +178,16 @@ def main():
     parser.add_argument(
         "--audience",
         default="",
-        help="the backend instance's IDENTITY_AUDIENCE (default: read from --backend-container, "
-        "or the generic apiary-backend with --backend-url)",
+        help="the backend instance's IDENTITY_AUDIENCE (default: read from --backend-container; "
+        "required with --backend-url)",
     )
     args = parser.parse_args()
 
+    if args.backend_url and not args.audience:
+        # A strict backend refuses the generic audience (#4424), and a URL
+        # does not say which instance it is: the operator names it.
+        print(json.dumps({"failures": ["--backend-url needs --audience (the instance's IDENTITY_AUDIENCE, e.g. apiary-backend:api)"]}, indent=2))
+        return 2
     failures = []
     try:
         audience = args.audience or (
