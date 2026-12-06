@@ -30,19 +30,24 @@ e.g. over the swarm overlay:
     IngestState == "stale"              ingest.state == "stale"
     YARA disabled or errors             yara.enabled false, yara.errors > 0
 
-The route requires the backend's service token: pass --token or export
-DASHBOARD_SERVICE_TOKEN (the backend stack's .env name). With neither set the
-request goes out unauthenticated and fails with 401 rather than pretending to
-verify. On the docker-exec path the token reaches curl on stdin, never on a
-command line.
+The route needs a credential. Since #4424 the gate signs one with the
+``diagnostics`` service identity, exactly as the diagnostics workflow's helper
+does: ``scripts/service-identity/mint-service-assertion.sh`` (run as root; the
+private key stays root 0600 in /etc/apiary/service-identities and is never read
+by this script) mints one short-lived assertion for GET /api/v1/source-health,
+addressed to the backend instance's own audience. The gate no longer holds or
+asks for the dashboard's service token. On the docker-exec path the assertion
+reaches curl on stdin, never on a command line.
 """
 
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # Core decoys as they are actually named in event.sensor today. The old
@@ -52,6 +57,12 @@ import urllib.request
 DEFAULT_REQUIRE = "cowrie,dionaea,multipot,http-honeypot,conpot,suricata"
 
 SOURCE_HEALTH_PATH = "/api/v1/source-health"
+GENERIC_AUDIENCE = "apiary-backend"
+DEFAULT_MINTER = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "scripts", "service-identity", "mint-service-assertion.sh",
+)
+AUDIENCE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 
 
 class HTTPStatusError(Exception):
@@ -60,10 +71,45 @@ class HTTPStatusError(Exception):
         self.code = code
 
 
-def get(url, token):
-    request = urllib.request.Request(url)
-    if token:
-        request.add_header("X-Service-Token", token)
+def mint(minter, audience):
+    """One diagnostics assertion for GET source-health at ``audience``.
+
+    The minter reads the root-only key itself; only the public JWS comes
+    back, and it is never printed or put on a command line.
+    """
+    if not AUDIENCE.match(audience):
+        raise ValueError("audience must be 1..64 of [A-Za-z0-9._:-]")
+    result = subprocess.run(
+        [minter, "diagnostics", "GET", SOURCE_HEALTH_PATH, "--aud", audience],
+        capture_output=True, text=True, timeout=30,
+    )
+    if result.returncode != 0:
+        raise OSError(
+            "cannot mint the diagnostics service assertion (run as root; issue one with "
+            "scripts/service-identity/issue-service-identity.sh diagnostics): "
+            + result.stderr.strip()[-300:]
+        )
+    return result.stdout.strip()
+
+
+def container_audience(container):
+    """The backend container's own IDENTITY_AUDIENCE, or the generic one."""
+    result = subprocess.run(
+        ["docker", "exec", container, "printenv", "IDENTITY_AUDIENCE"],
+        capture_output=True, text=True, timeout=30,
+    )
+    value = result.stdout.strip() if result.returncode == 0 else ""
+    return value or GENERIC_AUDIENCE
+
+
+def get(url, assertion):
+    # The operator's own --backend-url: only http(s), never file: or ftp:,
+    # so the assertion goes to a listener and nowhere else.
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise ValueError("--backend-url must be http:// or https://")
+    request = urllib.request.Request(url)  # noqa: S310 - scheme checked above
+    if assertion:
+        request.add_header("X-Service-Assertion", assertion)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
@@ -74,13 +120,15 @@ def get(url, token):
 def exec_curl_command(container):
     """argv for one source-health request inside the backend container.
 
-    The port comes from the container's own LISTEN_ADDR (the image's
-    HEALTHCHECK trick), and the header arrives on stdin as a curl config
-    line, so the token is never in this argv or the container's.
+    The address is the container's own LISTEN_ADDR (since #4129 the backend
+    binds only its honeynet address, so 127.0.0.1 is refused; a wildcard
+    bind is asked on loopback), and the header arrives on stdin as a curl
+    config line, so the assertion is never in this argv or the container's.
     """
     script = (
+        'host=${LISTEN_ADDR%:*}; case "$host" in ""|0.0.0.0|"[::]") host=127.0.0.1 ;; esac; '
         'curl -sS --max-time 30 -K - -w "\\n%{http_code}" '
-        '"http://127.0.0.1:${LISTEN_ADDR##*:}' + SOURCE_HEALTH_PATH + '"'
+        '"http://$host:${LISTEN_ADDR##*:}' + SOURCE_HEALTH_PATH + '"'
     )
     return ["docker", "exec", "-i", container, "sh", "-c", script]
 
@@ -95,8 +143,8 @@ def parse_exec_output(stdout):
     return json.loads(body)
 
 
-def get_via_exec(container, token):
-    config = f'header = "X-Service-Token: {token}"\n' if token else ""
+def get_via_exec(container, assertion):
+    config = f'header = "X-Service-Assertion: {assertion}"\n' if assertion else ""
     result = subprocess.run(
         exec_curl_command(container), input=config, capture_output=True, text=True, timeout=60
     )
@@ -123,22 +171,32 @@ def main():
         help="comma-separated event.sensor names that must have fed recently",
     )
     parser.add_argument(
-        "--token",
-        default=os.environ.get("SERVICE_TOKEN") or os.environ.get("DASHBOARD_SERVICE_TOKEN", ""),
-        help="backend service token (default: $SERVICE_TOKEN or $DASHBOARD_SERVICE_TOKEN)",
+        "--minter",
+        default=DEFAULT_MINTER,
+        help="mint-service-assertion.sh to sign the diagnostics identity with (run as root)",
+    )
+    parser.add_argument(
+        "--audience",
+        default="",
+        help="the backend instance's IDENTITY_AUDIENCE (default: read from --backend-container, "
+        "or the generic apiary-backend with --backend-url)",
     )
     args = parser.parse_args()
 
     failures = []
     try:
+        audience = args.audience or (
+            GENERIC_AUDIENCE if args.backend_url else container_audience(args.backend_container)
+        )
+        assertion = mint(args.minter, audience)
         if args.backend_url:
-            health = get(args.backend_url.rstrip("/") + SOURCE_HEALTH_PATH, args.token)
+            health = get(args.backend_url.rstrip("/") + SOURCE_HEALTH_PATH, assertion)
         else:
-            health = get_via_exec(args.backend_container, args.token)
+            health = get_via_exec(args.backend_container, assertion)
     except HTTPStatusError as error:
         detail = f"source-health unreachable: HTTP {error.code}"
         if error.code == 401:
-            detail += " (service token required: --token or $DASHBOARD_SERVICE_TOKEN)"
+            detail += " (the diagnostics service identity is missing, revoked or for another instance, #4424)"
         print(json.dumps({"failures": [detail]}, indent=2))
         return 1
     except (urllib.error.URLError, OSError, ValueError, subprocess.TimeoutExpired) as error:

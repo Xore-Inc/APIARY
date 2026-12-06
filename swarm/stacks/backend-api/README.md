@@ -34,8 +34,9 @@ The two bold rows are Xore's decision on #3582 (2026-11-06):
 
 Not carried over:
 
-- `EXPORT_TOKEN` is not set: it is empty on the live Compose service as well.
-  The VPS blackhole export reads from its own sidecar (#3578).
+- `EXPORT_TOKEN` is not set. The export bearer was retired in #4424, and a
+  backend that still has it set refuses to boot. The VPS blackhole export
+  goes through the dashboard, which reads it with its own service identity.
 
 ## Prerequisites (in this order)
 
@@ -56,7 +57,28 @@ Not carried over:
    - `honeypot_self_ips_v1`: the live Compose backend's `HONEYPOT_SELF_IPS`
      list (#3790), commas or one address per line. An empty secret refuses
      to boot.
-4. **D3 seed** (on precision, before the first deploy):
+4. **Identities** (#4422/#4424, on precision, before the first deploy). Both
+   services run `ACTOR_ASSERTION_MODE=enforce` and `IDENTITY_MODE=strict`,
+   like the homeserver backends since #4424:
+   - Copy the homeserver's `/etc/apiary/backend-identities/registry` and
+     `denylist` to the same path on precision: root 0755 directory, files
+     0644. They hold only public keys and revoked key ids, never a private key.
+     The stack mounts the directory read-only, and the backends re-read an
+     edited file within seconds. A revocation on the homeserver has to be
+     copied here too, until both backends move (keep the two files in step).
+   - Each service has its own `IDENTITY_AUDIENCE`: `apiary-backend:api` and
+     `apiary-backend:mounted`. Before the switch, set the dashboard's
+     `BACKEND_AUDIENCE` and `BACKEND_MOUNTED_AUDIENCE` to the same two
+     values; otherwise every signed call is refused as being for another
+     instance.
+   - `replicas: 1` per service. A second replica of one service would share
+     its audience, so an assertion could be replayed once against the other
+     replica inside its 60 s lifetime. Scaling past one replica needs a
+     shared replay store first.
+   - The diagnostics helper reads the audience from the container it asks
+     (`printenv IDENTITY_AUDIENCE`); point it at the swarm task when the
+     switch is made.
+5. **D3 seed** (on precision, before the first deploy):
    - Create the volume, copy `dashboard-audit.jsonl` (+`.1`) and
      `dashboard-config-history.jsonl` from the homeserver's `dashboard-state`,
      and `chown 65534:65534` them (the image runs as `nobody`).

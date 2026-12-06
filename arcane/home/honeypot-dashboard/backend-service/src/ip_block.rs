@@ -149,7 +149,7 @@ pub async fn get_block(
         (status = 200, description = "The blocked addresses, one per line.", body = inline(serde_json::Value), content_type = "text/plain"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
     ),
-    security(("serviceToken" = []), ("exportToken" = [])),
+    security(("serviceToken" = [])),
 )]
 /// Plain text list of actively blocked IPs, sorted — byte-compatible
 /// with the legacy /export/portbridge-manual-blackhole.txt body.

@@ -184,11 +184,6 @@ services:
       # Runbook: docs/BACKEND-TRUST-BOUNDARY.md.
       - SERVICE_TOKEN_PREVIOUS=${DASHBOARD_SERVICE_TOKEN_PREVIOUS:-}
       - SERVICE_TOKEN_PREVIOUS_UNTIL=${DASHBOARD_SERVICE_TOKEN_PREVIOUS_UNTIL:-}
-      # Export-only credential (x-export-token): GET /api/v1/ip-block-export
-      # and nothing else. Only this instance serves the blocklist pull.
-      - EXPORT_TOKEN=${BACKEND_EXPORT_TOKEN:-}
-      - EXPORT_TOKEN_PREVIOUS=${BACKEND_EXPORT_TOKEN_PREVIOUS:-}
-      - EXPORT_TOKEN_PREVIOUS_UNTIL=${BACKEND_EXPORT_TOKEN_PREVIOUS_UNTIL:-}
       - ACTOR_ASSERTION_MODE=${ACTOR_ASSERTION_MODE:-off}
       - ACTOR_ASSERTION_PUBLIC_KEY=${ACTOR_ASSERTION_PUBLIC_KEY:-}
       - ACTOR_ASSERTION_PUBLIC_KEY_PREVIOUS=${ACTOR_ASSERTION_PUBLIC_KEY_PREVIOUS:-}
@@ -207,7 +202,11 @@ services:
       # SERVICE_IDENTITIES_FILE lists `kid caller public-key` lines,
       # IDENTITY_DENYLIST_FILE revoked key ids / key fingerprints.
       # Runbook: docs/BACKEND-TRUST-BOUNDARY.md "Service identities".
+      # #4424: strict also refuses a bearer-only request and an assertion
+      # for the generic audience; IDENTITY_AUDIENCE is this instance's own
+      # (apiary-backend:api), so an assertion for the other instance is refused.
       - IDENTITY_MODE=${IDENTITY_MODE:-observe}
+      - IDENTITY_AUDIENCE=${IDENTITY_AUDIENCE:-}
       - SERVICE_IDENTITIES_FILE=${SERVICE_IDENTITIES_FILE:-}
       - IDENTITY_DENYLIST_FILE=${IDENTITY_DENYLIST_FILE:-}
       # #4235: the diagnostics workflow's own scoped token (x-service-token):

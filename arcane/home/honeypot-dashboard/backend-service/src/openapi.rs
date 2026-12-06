@@ -58,8 +58,8 @@
 //!    description is dropped here rather than published as a second,
 //!    differently-worded summary of the same route.
 //! 5. **The document-level literals** -- `info`'s title, version, summary
-//!    and description, `servers`, the `serviceToken`, `exportToken` and
-//!    `actorAssertion` security schemes (#3577), and the tag list. `OpenApiRouter::default()` starts empty on purpose
+//!    and description, `servers`, the `serviceToken`, `actorAssertion` and
+//!    `serviceAssertion` security schemes (#3577, #4422), and the tag list. `OpenApiRouter::default()` starts empty on purpose
 //!    (`new()` would fill `info` in from utoipa's own Cargo.toml), and
 //!    `utoipa`'s `Info` does not model `summary` at all. These are prose
 //!    about the service, not facts about any one route, so they stay here
@@ -72,8 +72,10 @@
 //!    `x-actor-assertion` on every BFF route before any handler runs, so
 //!    every operation that accepts `serviceToken` is given the alternative
 //!    `serviceToken` + `actorAssertion` here rather than in 140
-//!    annotations. The export credential is the opposite case: it reaches
-//!    one route, so that route's own annotation lists `exportToken`.
+//!    annotations. A service identity is the opposite case: it reaches only
+//!    its caller's allow-list (`trust::Caller::routes`), so only those
+//!    operations list `serviceAssertion`. (The export bearer that once had
+//!    its own scheme was retired in #4424.)
 //!
 //! Every one of the four document-level facts the fuzz job checks -- the
 //! auth tier, the request parameters, the declared statuses, and the
@@ -196,19 +198,6 @@ fn render(document: &mut Value) {
                          carries no actor, and its answers are redacted as a \
                          viewer's. Anything else is a 403."
                 },
-                "exportToken": {
-                    "type": "apiKey",
-                    "in": "header",
-                    "name": "X-Export-Token",
-                    "description":
-                        "The export-only credential (EXPORT_TOKEN, #3577) the \
-                         VPS blocklist pull presents. It reaches exactly one \
-                         operation, GET /api/v1/ip-block-export, which lists \
-                         it as an alternative to serviceToken; every other \
-                         /api/v1 operation answers 403 to it, whatever else \
-                         the request carries. Only counted in this header, \
-                         never as X-Service-Token."
-                },
                 "actorAssertion": {
                     "type": "apiKey",
                     "in": "header",
@@ -246,16 +235,18 @@ fn render(document: &mut Value) {
                     "in": "header",
                     "name": "X-Service-Assertion",
                     "description":
-                        "A machine caller's own signed identity (#4422): a \
-                         compact JWS, alg EdDSA, header kid naming a key in \
-                         the backend's SERVICE_IDENTITIES_FILE. Claims iss \
-                         (the caller), sub=service:<caller>, \
-                         aud=apiary-backend, iat, nbf, exp (at most 300 s), \
-                         a jti accepted once, and htm/htu, the one request \
-                         it was minted for; nothing else. Sent alone, never \
-                         with a token or an actor header. It reaches only \
-                         the reads its caller's allow-list names (here: the \
-                         operations that list it), never an admin-only one, \
+                        "A machine caller's own signed identity (#4422, \
+                         #4424): a compact JWS, alg EdDSA, header kid naming \
+                         a key in the backend's SERVICE_IDENTITIES_FILE. \
+                         Claims iss (the caller), sub=service:<caller>, aud \
+                         (this instance's IDENTITY_AUDIENCE; the generic \
+                         apiary-backend is refused under IDENTITY_MODE=strict), \
+                         iat, nbf, exp (at most 300 s), a jti accepted once, \
+                         and htm/htu, the one request it was minted for; \
+                         nothing else. Sent alone, never with a token or an \
+                         actor header. It reaches only the method and route \
+                         pairs its caller's allow-list names (here: the \
+                         operations that list it), never an admin-only read, \
                          and its answers are redacted as a viewer's. A key \
                          id or key fingerprint on IDENTITY_DENYLIST_FILE \
                          verifies nothing."
@@ -369,10 +360,14 @@ fn render(document: &mut Value) {
                 // #4422: a scoped machine caller's own signed assertion,
                 // on the reads its allow-list names and nowhere else.
                 let service = json!({"serviceAssertion": []});
-                let listed = crate::trust::Caller::ALL
-                    .iter()
-                    .any(|caller| caller.routes().contains(&path.as_str()));
-                if listed && (method == "get" || method == "head") && !alternatives.contains(&service) {
+                let listed = crate::trust::Caller::ALL.iter().any(|caller| {
+                    caller.routes().iter().any(|(allowed, route)| {
+                        *route == path.as_str()
+                            && (allowed.eq_ignore_ascii_case(method)
+                                || (*allowed == "GET" && method == "head"))
+                    })
+                });
+                if listed && !alternatives.contains(&service) {
                     alternatives.push(service);
                 }
             }
@@ -682,11 +677,8 @@ mod tests {
             document["components"]["securitySchemes"]["serviceToken"]["name"],
             json!("X-Service-Token"),
         );
-        // #3577: the export-only credential and the actor assertion.
-        assert_eq!(
-            document["components"]["securitySchemes"]["exportToken"]["name"],
-            json!("X-Export-Token"),
-        );
+        // #4424: the export bearer is retired; the actor assertion stays.
+        assert!(document["components"]["securitySchemes"].get("exportToken").is_none());
         assert_eq!(
             document["components"]["securitySchemes"]["actorAssertion"]["name"],
             json!("X-Actor-Assertion"),
@@ -744,12 +736,9 @@ mod tests {
                             && alternatives.contains(&json!({"serviceToken": [], "actorAssertion": []})),
                         "{method} {path}: security must offer serviceToken alone and with actorAssertion: {alternatives:?}"
                     );
-                    let export = alternatives.contains(&json!({"exportToken": []}));
-                    assert_eq!(
-                        export,
-                        method == "get" && path == crate::trust::EXPORT_ROUTE,
-                        "{method} {path}: the export credential reaches GET {} and nothing else",
-                        crate::trust::EXPORT_ROUTE,
+                    assert!(
+                        !alternatives.contains(&json!({"exportToken": []})),
+                        "{method} {path}: the export bearer was retired (#4424)"
                     );
                     assert!(
                         alternatives.iter().all(|alternative| alternative.get("actorAssertion").is_none()

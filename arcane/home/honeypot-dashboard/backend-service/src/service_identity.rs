@@ -23,7 +23,13 @@
 //!    without `iss`/`nbf`/`jti`, a replayed one, an admin-only read with no
 //!    verified identity, an unsigned scoped bearer) and lets them through;
 //!    `enforce` refuses them. A service assertion is new, so it is verified
-//!    strictly in both modes.
+//!    strictly in every mode.
+//! 5. **Strict** (#4424). `IDENTITY_MODE=strict` also refuses what `enforce`
+//!    still lets through and logs as `strict would refuse`: a request on a
+//!    bearer alone (no verified user assertion, no service identity), and an
+//!    assertion addressed to the generic audience instead of this instance's
+//!    own (`IDENTITY_AUDIENCE`), which closes a replay against the other
+//!    backend instance.
 //!
 //! Every reason string here is a fixed class: no claim value, header value
 //! or token fragment ever reaches a log line or a response.
@@ -62,7 +68,11 @@ pub enum IdentityMode {
     /// Log what `enforce` would refuse; refuse nothing new.
     #[default]
     Observe,
+    /// Refuse the #4422 failures; log what `strict` would refuse.
     Enforce,
+    /// `enforce`, and refuse the #4424 failures too: a bearer-only request
+    /// and an assertion addressed to the generic audience.
+    Strict,
 }
 
 impl IdentityMode {
@@ -70,6 +80,7 @@ impl IdentityMode {
         match self {
             IdentityMode::Observe => "observe",
             IdentityMode::Enforce => "enforce",
+            IdentityMode::Strict => "strict",
         }
     }
 
@@ -77,10 +88,47 @@ impl IdentityMode {
         match raw.map(str::trim) {
             None | Some("") | Some("observe") => Ok(IdentityMode::Observe),
             Some("enforce") => Ok(IdentityMode::Enforce),
-            Some(_) => Err("IDENTITY_MODE must be observe or enforce".into()),
+            Some("strict") => Ok(IdentityMode::Strict),
+            Some(_) => Err("IDENTITY_MODE must be observe, enforce or strict".into()),
         }
     }
+
+    /// The #4422 checks are refused, not only logged.
+    pub fn enforces(self) -> bool {
+        matches!(self, IdentityMode::Enforce | IdentityMode::Strict)
+    }
+
+    /// The #4424 checks are refused, not only logged.
+    pub fn strict(self) -> bool {
+        self == IdentityMode::Strict
+    }
 }
+
+/// Whether an audience names this instance (#4424).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudienceMatch {
+    /// This instance's own `IDENTITY_AUDIENCE`, or the generic one on an
+    /// instance that has none configured.
+    Instance,
+    /// The generic `apiary-backend` on an instance with its own audience:
+    /// a strict-level failure, since any instance would accept it.
+    Generic,
+    /// Neither: refused in every mode.
+    Wrong,
+}
+
+/// A valid `IDENTITY_AUDIENCE`: 1..64 of `[A-Za-z0-9._:-]`, and not the
+/// generic audience itself (that would close nothing).
+pub fn valid_audience(aud: &str) -> bool {
+    (1..=64).contains(&aud.len())
+        && aud != AUDIENCE
+        && aud.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+
+/// The reason logged and answered for a generic-audience assertion.
+pub const GENERIC_AUDIENCE_REASON: &str = "assertion aud is the generic apiary-backend, not this instance's audience";
+/// The reason logged and answered for a request on a bearer alone.
+pub const BEARER_ONLY_REASON: &str = "bearer-only request: no verified actor assertion and no service identity";
 
 /// The public, non-secret name of an Ed25519 public key: `ed25519:` plus the
 /// first 22 base64url characters (132 bits) of SHA-256 over the 32 raw key
@@ -382,6 +430,9 @@ pub struct Identity {
     /// them, at boot or after a reload, verifies nothing: each signer has
     /// its own key.
     pub user_keys: Arc<Vec<[u8; 32]>>,
+    /// This instance's own audience (`IDENTITY_AUDIENCE`, #4424). None: only
+    /// the generic `apiary-backend` is accepted, as before.
+    pub audience: Option<String>,
 }
 
 impl Default for Identity {
@@ -392,21 +443,42 @@ impl Default for Identity {
             denylist: Arc::new(Watched::fixed(Denylist::default())),
             replay: Arc::new(ReplayCache::default()),
             user_keys: Arc::new(Vec::new()),
+            audience: None,
         }
     }
 }
 
 impl Identity {
     pub fn fixed(mode: IdentityMode, registry: Registry, denylist: Denylist) -> Self {
-        Self { mode, registry: Arc::new(Watched::fixed(registry)), denylist: Arc::new(Watched::fixed(denylist)), replay: Arc::new(ReplayCache::default()), user_keys: Arc::new(Vec::new()) }
+        Self { mode, registry: Arc::new(Watched::fixed(registry)), denylist: Arc::new(Watched::fixed(denylist)), replay: Arc::new(ReplayCache::default()), user_keys: Arc::new(Vec::new()), audience: None }
     }
 
-    /// From `IDENTITY_MODE`, `SERVICE_IDENTITIES_FILE` and
-    /// `IDENTITY_DENYLIST_FILE`. A configured file that is missing or does
-    /// not parse refuses to boot; at runtime a broken registry empties and a
-    /// broken denylist keeps its last good copy.
+    /// Whether `aud` addresses this instance (#4424).
+    pub fn audience_match(&self, aud: &str) -> AudienceMatch {
+        match &self.audience {
+            Some(own) if aud == own => AudienceMatch::Instance,
+            Some(_) if aud == AUDIENCE => AudienceMatch::Generic,
+            None if aud == AUDIENCE => AudienceMatch::Instance,
+            _ => AudienceMatch::Wrong,
+        }
+    }
+
+    /// From `IDENTITY_MODE`, `IDENTITY_AUDIENCE`, `SERVICE_IDENTITIES_FILE`
+    /// and `IDENTITY_DENYLIST_FILE`. A configured file that is missing or
+    /// does not parse refuses to boot; at runtime a broken registry empties
+    /// and a broken denylist keeps its last good copy. `strict` needs an
+    /// instance audience: without one there is no replay across instances to
+    /// close, and the generic audience would have to stay accepted.
     pub fn from_env(env: &dyn Fn(&str) -> Option<String>, read: &dyn Fn(&str) -> std::io::Result<String>) -> Result<Self, String> {
         let mode = IdentityMode::parse(env("IDENTITY_MODE").as_deref())?;
+        let audience = match env("IDENTITY_AUDIENCE").map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+            None => None,
+            Some(aud) if valid_audience(&aud) => Some(aud),
+            Some(_) => return Err("IDENTITY_AUDIENCE must be 1..64 of [A-Za-z0-9._:-] and not the generic apiary-backend".into()),
+        };
+        if mode.strict() && audience.is_none() {
+            return Err("IDENTITY_MODE=strict needs IDENTITY_AUDIENCE (this instance's own audience, e.g. apiary-backend:api)".into());
+        }
         let file = |name: &str| env(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let registry = match file("SERVICE_IDENTITIES_FILE") {
             None => Watched::fixed(Registry::default()),
@@ -422,13 +494,14 @@ impl Identity {
                 Watched::load("identity denylist", PathBuf::from(path), &text, Denylist::parse, OnError::KeepLast)?
             }
         };
-        Ok(Self { mode, registry: Arc::new(registry), denylist: Arc::new(denylist), replay: Arc::new(ReplayCache::default()), user_keys: Arc::new(Vec::new()) })
+        Ok(Self { mode, registry: Arc::new(registry), denylist: Arc::new(denylist), replay: Arc::new(ReplayCache::default()), user_keys: Arc::new(Vec::new()), audience })
     }
 
     pub fn describe(&self) -> String {
         format!(
-            "identity_mode={} service_identities={} identity_denylist={}",
+            "identity_mode={} identity_audience={} service_identities={} identity_denylist={}",
             self.mode.as_str(),
+            self.audience.as_deref().unwrap_or(AUDIENCE),
             self.registry.get().keys.len(),
             self.denylist.get().entries.len()
         )
@@ -469,7 +542,8 @@ impl Identity {
         if claims.iss != caller.name() || claims.sub != format!("{SERVICE_SUBJECT_PREFIX}{}", caller.name()) {
             return Err(Issuer);
         }
-        if claims.aud != AUDIENCE {
+        let audience = self.audience_match(&claims.aud);
+        if audience == AudienceMatch::Wrong {
             return Err(Audience);
         }
         // checked_sub: a wrapped difference must not pass the cap.
@@ -494,7 +568,7 @@ impl Identity {
             Err(ReplayRefusal::Replayed) => return Err(Replayed),
             Err(ReplayRefusal::Full) => return Err(ReplayFull),
         }
-        Ok(ServiceIdentity { caller, kid })
+        Ok(ServiceIdentity { caller, kid, generic_audience: audience == AudienceMatch::Generic })
     }
 }
 
@@ -507,6 +581,9 @@ pub fn valid_jti(jti: &str) -> bool {
 pub struct ServiceIdentity {
     pub caller: Caller,
     pub kid: String,
+    /// It named the generic audience on an instance with its own (#4424):
+    /// logged below `strict`, refused under it by `lib.rs::service_gate`.
+    pub generic_audience: bool,
 }
 
 /// Why a service assertion was refused. Fixed classes only, so a log line
@@ -539,7 +616,7 @@ impl ServiceRefusal {
             ServiceRefusal::Signature => "service assertion signature does not verify",
             ServiceRefusal::Claims => "service assertion claims are not the expected set",
             ServiceRefusal::Issuer => "service assertion iss/sub do not name the kid's caller",
-            ServiceRefusal::Audience => "service assertion aud is not apiary-backend",
+            ServiceRefusal::Audience => "service assertion aud does not name this instance",
             ServiceRefusal::Lifetime => "service assertion lifetime is out of range",
             ServiceRefusal::NotYetValid => "service assertion is not valid yet",
             ServiceRefusal::Expired => "service assertion expired",
@@ -569,9 +646,28 @@ pub enum UserSoftFailure {
     MalformedJti,
     Replayed,
     ReplayFull,
+    /// #4424: the generic audience on an instance with its own. Refused only
+    /// under `strict`; every other failure here is refused under `enforce`.
+    GenericAudience,
 }
 
 impl UserSoftFailure {
+    /// Refused under `mode` (otherwise logged as what it would refuse).
+    pub fn refused_under(self, mode: IdentityMode) -> bool {
+        match self {
+            UserSoftFailure::GenericAudience => mode.strict(),
+            _ => mode.enforces(),
+        }
+    }
+
+    /// The level that refuses it, for the log line: `enforce` or `strict`.
+    pub fn level(self) -> &'static str {
+        match self {
+            UserSoftFailure::GenericAudience => "strict",
+            _ => "enforce",
+        }
+    }
+
     pub fn reason(self) -> &'static str {
         match self {
             UserSoftFailure::MissingIssuer => "actor assertion has no iss",
@@ -582,6 +678,7 @@ impl UserSoftFailure {
             UserSoftFailure::MalformedJti => "actor assertion jti is malformed",
             UserSoftFailure::Replayed => "actor assertion jti was already used",
             UserSoftFailure::ReplayFull => "replay cache is full",
+            UserSoftFailure::GenericAudience => GENERIC_AUDIENCE_REASON,
         }
     }
 }
@@ -710,6 +807,13 @@ pub(crate) mod testkit {
         pub fn mint(&self, method: &str, path: &str, iat: i64, jti: &str) -> String {
             self.sign_raw(&self.header(), &self.claims(method, path, iat, jti))
         }
+
+        /// [`ServiceSigner::mint`] addressed to one instance's audience (#4424).
+        pub fn mint_for(&self, aud: &str, method: &str, path: &str, iat: i64, jti: &str) -> String {
+            let mut claims = self.claims(method, path, iat, jti);
+            claims["aud"] = serde_json::json!(aud);
+            self.sign_raw(&self.header(), &claims)
+        }
     }
 }
 
@@ -739,7 +843,7 @@ mod tests {
         let signer = ServiceSigner::generate("diag-1", Caller::Diagnostics);
         let id = identity(&[&signer], &[]);
         let ok = verify(&id, &signer.mint("GET", PATH, NOW, JTI)).unwrap();
-        assert_eq!(ok, ServiceIdentity { caller: Caller::Diagnostics, kid: "diag-1".into() });
+        assert_eq!(ok, ServiceIdentity { caller: Caller::Diagnostics, kid: "diag-1".into(), generic_audience: false });
     }
 
     #[test]

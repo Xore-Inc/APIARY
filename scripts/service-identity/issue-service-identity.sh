@@ -17,6 +17,11 @@
 # register the printed line on the backend first, then --activate the kid, so
 # the caller never signs with a key the backend does not know. Rotation: issue
 # a new one (the old key stays until you remove its line or denylist its kid).
+#
+# The dashboard (#4424) signs inside its own container, so it is the one
+# caller whose key leaves this directory: a read-only copy goes into the
+# dashboard's secrets mount (docs/BACKEND-TRUST-BOUNDARY.md, "The dashboard's
+# service identity"), and its kid into the dashboard's SERVICE_ASSERTION_KID.
 set -euo pipefail
 
 dir=${SERVICE_IDENTITY_DIR:-/etc/apiary/service-identities}
@@ -30,8 +35,8 @@ case "${2:-}" in
   *) echo "unknown option ${2}" >&2; exit 2 ;;
 esac
 case "$caller" in
-  diagnostics) ;;
-  *) echo "usage: $0 <caller> [--registry FILE]; known callers: diagnostics (trust::Caller)" >&2; exit 2 ;;
+  diagnostics|dashboard) ;;
+  *) echo "usage: $0 <caller> [--registry FILE]; known callers: diagnostics, dashboard (trust::Caller)" >&2; exit 2 ;;
 esac
 if [[ $(id -u) -ne 0 && -z "${SERVICE_IDENTITY_ALLOW_NONROOT:-}" ]]; then
   echo "run as root: the private key must be root 0600" >&2

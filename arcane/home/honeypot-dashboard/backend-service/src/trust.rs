@@ -14,10 +14,11 @@
 //! # What this module decides
 //!
 //! 1. **Scoped credentials.** `SERVICE_TOKEN` is the BFF credential and
-//!    reaches every route. `EXPORT_TOKEN` (header `x-export-token`) reaches
-//!    exactly `GET /api/v1/ip-block-export` and nothing else: every other
-//!    route, the service actions and every actor-sensitive route included,
-//!    answers 403 to it. The two must differ.
+//!    reaches every route. The export-only bearer `EXPORT_TOKEN` (header
+//!    `x-export-token`) that once reached `GET /api/v1/ip-block-export` was
+//!    retired in #4424: nothing used it, the export is read through the
+//!    dashboard's service identity, and a backend that still has it set
+//!    refuses to boot.
 //! 2. **Verified actor assertions.** The BFF signs a short-lived JWT
 //!    (`x-actor-assertion`, alg `EdDSA`) with an Ed25519 private key that is
 //!    not the bearer token. The backend holds only the public half, so
@@ -86,6 +87,9 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 pub const SERVICE_TOKEN_HEADER: &str = "x-service-token";
+/// The retired export bearer's header (#4424). Never a credential any more:
+/// a request carrying it next to a service assertion is refused as two
+/// credentials, and on its own it is a plain 401.
 pub const EXPORT_TOKEN_HEADER: &str = "x-export-token";
 pub const ASSERTION_HEADER: &str = "x-actor-assertion";
 pub const ACTOR_USERNAME_HEADER: &str = "x-actor-username";
@@ -116,7 +120,8 @@ pub const DEV_ACTOR_PREFIX: &str = "dev:";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DevRequest;
 
-/// The one route the export credential may call.
+/// The blocklist export route, which the dashboard's service identity reads
+/// for the VPS pull (#4424).
 pub const EXPORT_ROUTE: &str = "/api/v1/ip-block-export";
 
 // A `viewer` is strictly read-only (#3857): under `enforce`, every request
@@ -185,8 +190,6 @@ pub enum Principal {
     /// The BFF credential, or anyone at all on an APIARY_ALLOW_UNAUTH_DEV
     /// instance.
     Bff,
-    /// The export-only credential.
-    Export,
     /// The dev credential pair (#3866): a BFF request from a local dev
     /// dashboard, verified against the dev key only.
     Dev,
@@ -195,44 +198,71 @@ pub enum Principal {
     Caller(Caller),
 }
 
-/// The machine callers that hold a scoped token (#4235), each with the env
-/// var its token is read from and the only reads it may make. The route set
-/// lives here rather than in configuration on purpose: an operator can issue
-/// or revoke a caller's token, never widen what it reaches. A new caller is
-/// a new variant, with its routes reviewed next to this table.
+/// The machine callers (#4235, #4422, #4424), each with the fixed set of
+/// requests it may make. The allow-list lives here rather than in
+/// configuration on purpose: an operator can issue or revoke a caller's
+/// identity, never widen what it reaches. A new caller is a new variant, with
+/// its routes reviewed next to this table.
 ///
 /// The worker roles are not here: their loops call no backend route, so they
-/// hold no token at all (`BACKEND_ROLE=worker` in `lib.rs`).
+/// hold no credential at all (`BACKEND_ROLE=worker` in `lib.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Caller {
     /// The diagnostics workflow's root helper
-    /// (`scripts/github-ci-runner/dashboard-source-health.sh`): the pipeline
-    /// summary on the source-health card, and nothing else.
+    /// (`scripts/github-ci-runner/dashboard-source-health.sh`) and the
+    /// manual gate `analysis/verify-stack.py`: the pipeline summary on the
+    /// source-health card, and nothing else.
     Diagnostics,
+    /// The dashboard BFF's calls with no operator behind them (#4424): the
+    /// live event stream opened outside a request scope, a code holder's
+    /// share-link open, and the blocklist export the VPS pulls through the
+    /// dashboard. Signed with its own key, never the user-assertion key.
+    Dashboard,
 }
 
+/// One entry of a caller's allow-list: a method and a route template.
+pub type CallerRoute = (&'static str, &'static str);
+
+/// The one non-read any service identity may make: opening a share link
+/// records the attempt, and decides access itself (the link's code).
+pub const SHARE_OPEN_ROUTE: &str = "/api/v1/workbench/runs/{id}/shares/{share_id}/open";
+
 impl Caller {
-    pub const ALL: &'static [Caller] = &[Caller::Diagnostics];
+    pub const ALL: &'static [Caller] = &[Caller::Diagnostics, Caller::Dashboard];
 
     pub fn name(self) -> &'static str {
         match self {
             Caller::Diagnostics => "diagnostics",
+            Caller::Dashboard => "dashboard",
         }
     }
 
-    /// The env var (or `_FILE`) its token is read from.
-    pub fn env(self) -> &'static str {
+    /// The env var (or `_FILE`) its unsigned scoped bearer is read from
+    /// (#4235). None: the caller only ever had a signed identity.
+    pub fn env(self) -> Option<&'static str> {
         match self {
-            Caller::Diagnostics => "DIAGNOSTICS_TOKEN",
+            Caller::Diagnostics => Some("DIAGNOSTICS_TOKEN"),
+            Caller::Dashboard => None,
         }
     }
 
-    /// The route templates it may GET (or HEAD). Reads only, never an
-    /// admin-only one (a unit test holds every entry to that).
-    pub fn routes(self) -> &'static [&'static str] {
+    /// What it may call: `GET` entries also allow `HEAD`. Never an
+    /// admin-only read, and no mutation but the share-link open (unit tests
+    /// hold every entry to both).
+    pub fn routes(self) -> &'static [CallerRoute] {
         match self {
-            Caller::Diagnostics => &["/api/v1/source-health"],
+            Caller::Diagnostics => &[("GET", "/api/v1/source-health")],
+            Caller::Dashboard => &[
+                ("GET", "/api/v1/live"),
+                ("GET", EXPORT_ROUTE),
+                ("POST", SHARE_OPEN_ROUTE),
+            ],
         }
+    }
+
+    /// The allow-list as text for a refusal: `GET /a, POST /b`.
+    pub fn describe_routes(self) -> String {
+        self.routes().iter().map(|(method, route)| format!("{method} {route}")).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -281,7 +311,6 @@ pub struct Trust {
     /// None only on an APIARY_ALLOW_UNAUTH_DEV instance, where every
     /// request is let in as the BFF (#2183).
     pub bff: Option<Rotating<String>>,
-    pub export: Option<Rotating<String>>,
     pub mode: AssertionMode,
     pub keys: Option<Rotating<[u8; 32]>>,
     /// The optional dev pair (#3866). Never a rotation slot of `bff`/`keys`.
@@ -299,7 +328,15 @@ pub struct Trust {
 #[derive(Debug)]
 pub struct Evaluation {
     pub verdict: Verdict,
-    pub would_refuse: Vec<&'static str>,
+    pub would_refuse: Vec<SoftReason>,
+}
+
+/// A check a lower `IDENTITY_MODE` let through: the level that would refuse
+/// it (`enforce` or `strict`) and its fixed reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SoftReason {
+    pub level: &'static str,
+    pub reason: &'static str,
 }
 
 /// A dev service token and the one public key its assertions must verify
@@ -323,7 +360,6 @@ impl Trust {
     pub fn bff_only(token: Option<String>) -> Self {
         Self {
             bff: token.map(Rotating::new),
-            export: None,
             mode: AssertionMode::Off,
             keys: None,
             dev: None,
@@ -358,11 +394,6 @@ impl Trust {
         for (caller, token) in &self.callers {
             if matches_any(token, presented, now) {
                 return Some(Principal::Caller(*caller));
-            }
-        }
-        if let Some(export) = &self.export {
-            if matches_any(export, header(headers, EXPORT_TOKEN_HEADER), now) {
-                return Some(Principal::Export);
             }
         }
         None
@@ -433,19 +464,22 @@ impl Trust {
             Ok(verified) => verified,
             Err(reason) => return deny(StatusCode::UNAUTHORIZED, format!("actor assertion rejected: {reason}")),
         };
-        let would_refuse: Vec<&'static str> = soft.iter().map(|failure| failure.reason()).collect();
-        if let Some(first) = soft.first() {
-            if self.identity.mode == crate::service_identity::IdentityMode::Enforce {
-                // A full replay cache is this server's problem, not the caller's.
-                let status = if soft.contains(&crate::service_identity::UserSoftFailure::ReplayFull) {
-                    StatusCode::SERVICE_UNAVAILABLE
-                } else {
-                    StatusCode::UNAUTHORIZED
-                };
-                return deny(status, format!("actor assertion rejected: {}", first.reason()));
-            }
+        let mode = self.identity.mode;
+        if let Some(first) = soft.iter().find(|failure| failure.refused_under(mode)) {
+            // A full replay cache is this server's problem, not the caller's.
+            let status = if *first == crate::service_identity::UserSoftFailure::ReplayFull {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::UNAUTHORIZED
+            };
+            return deny(status, format!("actor assertion rejected: {}", first.reason()));
         }
-        if mutation && actor.role != Role::Admin {
+        let would_refuse: Vec<SoftReason> = soft.iter().map(|failure| SoftReason { level: failure.level(), reason: failure.reason() }).collect();
+        // #4424: opening a share link is the one POST a verified viewer may
+        // make. It records the attempt and decides access itself; the
+        // handler takes the viewer from this verified actor.
+        let share_open = *method == Method::POST && is_share_open(path);
+        if mutation && actor.role != Role::Admin && !share_open {
             return deny(StatusCode::FORBIDDEN, "administrator role required".into());
         }
         Evaluation { verdict: Verdict::Actor(actor), would_refuse }
@@ -464,9 +498,9 @@ impl Trust {
         now: DateTime<Utc>,
     ) -> Result<VerifiedActor, String> {
         let (actor, soft) = self.verify_full(principal, token, method, path, now)?;
-        match soft.first() {
-            Some(first) if self.identity.mode == crate::service_identity::IdentityMode::Enforce => Err(first.reason().to_string()),
-            _ => Ok(actor),
+        match soft.iter().find(|failure| failure.refused_under(self.identity.mode)) {
+            Some(first) => Err(first.reason().to_string()),
+            None => Ok(actor),
         }
     }
 
@@ -486,9 +520,6 @@ impl Trust {
         let keys = match principal {
             Principal::Dev => self.dev.as_ref().map(|dev| &dev.key),
             Principal::Bff => self.keys.as_ref(),
-            // The export credential carries no actor; fail closed rather
-            // than verify against some other credential's key.
-            Principal::Export => return Err("the export credential carries no actor assertion".into()),
             Principal::Caller(caller) => {
                 return Err(format!("the {} credential carries no actor assertion", caller.name()))
             }
@@ -520,8 +551,9 @@ impl Trust {
             return Err("signature does not verify against a configured key".into());
         };
         let claims: Claims = decode_json(body).map_err(|_| "claims are not the expected set".to_string())?;
-        if claims.aud != AUDIENCE {
-            return Err(format!("aud is not {AUDIENCE:?}"));
+        let audience = self.identity.audience_match(&claims.aud);
+        if audience == crate::service_identity::AudienceMatch::Wrong {
+            return Err("aud does not name this instance".into());
         }
         // checked_sub: a wrapped difference must not pass the cap (#4422).
         if !claims.exp.checked_sub(claims.iat).is_some_and(|d| (1..=MAX_LIFETIME_SECS).contains(&d)) {
@@ -553,7 +585,7 @@ impl Trust {
             }
             _ => (subject, username),
         };
-        let soft = crate::service_identity::user_soft_checks(
+        let mut soft = crate::service_identity::user_soft_checks(
             &self.identity,
             verified_by,
             claims.iss.as_deref(),
@@ -562,6 +594,9 @@ impl Trust {
             claims.exp,
             now,
         );
+        if audience == crate::service_identity::AudienceMatch::Generic {
+            soft.push(crate::service_identity::UserSoftFailure::GenericAudience);
+        }
         Ok((VerifiedActor { subject, username, role }, soft))
     }
 
@@ -593,9 +628,8 @@ impl Trust {
             .map(crate::service_identity::fingerprint)
             .collect();
         format!(
-            "{} {} {} dev_credential={} {} actor_assertion_mode={} {} assertion_key_fingerprints=[{}]",
+            "{} {} dev_credential={} {} actor_assertion_mode={} {} assertion_key_fingerprints=[{}]",
             rotation("service_token", &self.bff),
-            rotation("export_token", &self.export),
             rotation("assertion_key", &self.keys),
             if self.dev.is_some() { "set" } else { "unset" },
             callers.join(" "),
@@ -882,19 +916,19 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A scoped caller's whole surface (#4235): a GET or HEAD of one of its
-/// routes, and never an admin-only or secret-pivot read even if a route were
-/// listed by mistake. Anything else is a 403 before a handler runs.
+/// A machine caller's whole surface (#4235, #4424): one of its allow-listed
+/// method and route pairs (a `GET` entry also allows `HEAD`), and never an
+/// admin-only or secret-pivot read even if a route were listed by mistake.
+/// Anything else is a 403 before a handler runs.
 pub fn caller_may(caller: Caller, method: &Method, matched: Option<&str>, path: &str, query: &str) -> bool {
-    matches!(*method, Method::GET | Method::HEAD)
-        && matched.is_some_and(|matched| caller.routes().contains(&matched))
-        && !admin_only_read(method, matched, path)
-        && !secret_pivot_read(method, matched, path, query)
-}
-
-/// The export credential's whole surface.
-pub fn export_may(method: &Method, matched: Option<&str>) -> bool {
-    *method == Method::GET && matched == Some(EXPORT_ROUTE)
+    let Some(matched) = matched else {
+        return false;
+    };
+    let listed = caller.routes().iter().any(|(allowed, route)| {
+        *route == matched
+            && (method.as_str() == *allowed || (*allowed == "GET" && *method == Method::HEAD))
+    });
+    listed && !admin_only_read(method, Some(matched), path) && !secret_pivot_read(method, Some(matched), path, query)
 }
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
@@ -1066,15 +1100,7 @@ pub fn from_env(
     service_token: Option<String>,
 ) -> Result<Trust, TrustRefusal> {
     let bff = rotating(env, read, "SERVICE_TOKEN", service_token)?;
-    let export = rotating(env, read, "EXPORT_TOKEN", secret(env, read, "EXPORT_TOKEN")?)?;
-    if let (Some(bff), Some(export)) = (&bff, &export) {
-        let bff_values: Vec<&String> = bff.current_and_previous().collect();
-        if export.current_and_previous().any(|value| bff_values.contains(&value)) {
-            return Err(TrustRefusal(
-                "EXPORT_TOKEN (or its _PREVIOUS) equals a SERVICE_TOKEN value; the export credential must be its own secret".into(),
-            ));
-        }
-    }
+    refuse_retired_export_token(env)?;
     let mode = match env("ACTOR_ASSERTION_MODE").as_deref().map(str::trim) {
         None | Some("") | Some("off") => AssertionMode::Off,
         Some("log") => AssertionMode::Log,
@@ -1104,10 +1130,31 @@ pub fn from_env(
             mode.as_str()
         )));
     }
-    let dev = dev_credential(env, read, mode, bff.as_ref(), export.as_ref(), keys.as_ref())?;
-    let callers = callers(env, read, bff.as_ref(), export.as_ref(), dev.as_ref())?;
+    let dev = dev_credential(env, read, mode, bff.as_ref(), keys.as_ref())?;
+    let callers = callers(env, read, bff.as_ref(), dev.as_ref())?;
     let identity = identity_config(env, read, mode, bff.as_ref(), keys.as_ref(), dev.as_ref())?;
-    Ok(Trust { bff, export, mode, keys, dev, callers, identity })
+    Ok(Trust { bff, mode, keys, dev, callers, identity })
+}
+
+/// The export bearer's variables, retired in #4424. Any of them set refuses
+/// the boot rather than being silently ignored: an operator who still sets
+/// one expects it to do something, and the VPS pull reads the export through
+/// the dashboard instead.
+pub const RETIRED_EXPORT_VARS: &[&str] = &[
+    "EXPORT_TOKEN",
+    "EXPORT_TOKEN_FILE",
+    "EXPORT_TOKEN_PREVIOUS",
+    "EXPORT_TOKEN_PREVIOUS_FILE",
+    "EXPORT_TOKEN_PREVIOUS_UNTIL",
+];
+
+fn refuse_retired_export_token(env: &dyn Fn(&str) -> Option<String>) -> Result<(), TrustRefusal> {
+    match RETIRED_EXPORT_VARS.iter().find(|name| env(name).is_some_and(|v| !v.trim().is_empty())) {
+        Some(name) => Err(TrustRefusal(format!(
+            "{name} is set, but the export bearer was retired (#4424): the blocklist export is read through the dashboard's service identity; unset it"
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// #4422: `IDENTITY_MODE`, `SERVICE_IDENTITIES_FILE` and
@@ -1124,9 +1171,10 @@ fn identity_config(
     dev: Option<&DevCredential>,
 ) -> Result<crate::service_identity::Identity, TrustRefusal> {
     let identity = crate::service_identity::Identity::from_env(env, read).map_err(TrustRefusal)?;
-    if identity.mode == crate::service_identity::IdentityMode::Enforce && mode != AssertionMode::Enforce {
+    if identity.mode.enforces() && mode != AssertionMode::Enforce {
         return Err(TrustRefusal(format!(
-            "IDENTITY_MODE=enforce needs ACTOR_ASSERTION_MODE=enforce (it is {}): without verified assertions there is no identity to require",
+            "IDENTITY_MODE={} needs ACTOR_ASSERTION_MODE=enforce (it is {}): without verified assertions there is no identity to require",
+            identity.mode.as_str(),
             mode.as_str()
         )));
     }
@@ -1166,7 +1214,6 @@ fn dev_credential(
     read: &dyn Fn(&str) -> std::io::Result<String>,
     mode: AssertionMode,
     bff: Option<&Rotating<String>>,
-    export: Option<&Rotating<String>>,
     keys: Option<&Rotating<[u8; 32]>>,
 ) -> Result<Option<DevCredential>, TrustRefusal> {
     let token = secret(env, read, "DEV_SERVICE_TOKEN")?;
@@ -1193,9 +1240,9 @@ fn dev_credential(
     let Some(bff) = bff else {
         return Err(TrustRefusal("DEV_SERVICE_TOKEN is set but SERVICE_TOKEN is not; the dev pair adds to the BFF credential, it does not replace it".into()));
     };
-    if bff.current_and_previous().chain(export.into_iter().flat_map(Rotating::current_and_previous)).any(|value| *value == token) {
+    if bff.current_and_previous().any(|value| *value == token) {
         return Err(TrustRefusal(
-            "DEV_SERVICE_TOKEN equals a SERVICE_TOKEN or EXPORT_TOKEN value (or a _PREVIOUS of one); the dev credential must be its own secret".into(),
+            "DEV_SERVICE_TOKEN equals a SERVICE_TOKEN value (or its _PREVIOUS); the dev credential must be its own secret".into(),
         ));
     }
     let key = parse_public_key(&key).map_err(|e| TrustRefusal(format!("DEV_ACTOR_ASSERTION_PUBLIC_KEY: {e}")))?;
@@ -1223,19 +1270,19 @@ fn callers(
     env: &dyn Fn(&str) -> Option<String>,
     read: &dyn Fn(&str) -> std::io::Result<String>,
     bff: Option<&Rotating<String>>,
-    export: Option<&Rotating<String>>,
     dev: Option<&DevCredential>,
 ) -> Result<Vec<(Caller, Rotating<String>)>, TrustRefusal> {
     let mut taken: Vec<String> = bff
         .into_iter()
-        .chain(export)
         .chain(dev.map(|dev| &dev.token))
         .flat_map(Rotating::current_and_previous)
         .cloned()
         .collect();
     let mut out = Vec::new();
     for &caller in Caller::ALL {
-        let name = caller.env();
+        let Some(name) = caller.env() else {
+            continue;
+        };
         let Some(token) = rotating(env, read, name, secret(env, read, name)?)? else {
             continue;
         };
@@ -1253,7 +1300,7 @@ fn callers(
             }
             if taken.contains(value) {
                 return Err(TrustRefusal(format!(
-                    "{name} (or its _PREVIOUS) equals another credential's value (SERVICE_TOKEN, EXPORT_TOKEN, DEV_SERVICE_TOKEN or another caller's); each caller token must be its own secret"
+                    "{name} (or its _PREVIOUS) equals another credential's value (SERVICE_TOKEN, DEV_SERVICE_TOKEN or another caller's); each caller token must be its own secret"
                 )));
             }
         }
@@ -1268,8 +1315,8 @@ fn callers(
 pub const DEV_TOKEN_MIN_LEN: usize = 32;
 
 /// The bearer values this process holds, which `HOST_GATEWAY_TOKEN` must not
-/// equal: `SERVICE_TOKEN` (already resolved by `main`), `EXPORT_TOKEN`,
-/// `DEV_SERVICE_TOKEN` and every scoped caller token (#4235).
+/// equal: `SERVICE_TOKEN` (already resolved by `main`), `DEV_SERVICE_TOKEN`
+/// and every scoped caller token (#4235).
 pub fn bearer_values(
     env: &dyn Fn(&str) -> Option<String>,
     read: &dyn Fn(&str) -> std::io::Result<String>,
@@ -1278,11 +1325,10 @@ pub fn bearer_values(
     let mut values: Vec<String> = service_token
         .map(str::to_string)
         .into_iter()
-        .chain(secret(env, read, "EXPORT_TOKEN")?)
         .chain(secret(env, read, "DEV_SERVICE_TOKEN")?)
         .collect();
-    for caller in Caller::ALL {
-        values.extend(secret(env, read, caller.env())?);
+    for name in Caller::ALL.iter().filter_map(|caller| caller.env()) {
+        values.extend(secret(env, read, name)?);
     }
     Ok(values)
 }
@@ -1339,6 +1385,18 @@ pub(crate) mod testkit {
             aws_lc_rs::rand::fill(&mut jti).expect("rng");
             self.sign_claims(&serde_json::json!({
                 "sub": "sub-alice", "username": "alice", "role": role, "aud": AUDIENCE,
+                "iat": iat, "exp": iat + 60, "htm": method, "htu": path,
+                "iss": crate::service_identity::USER_ISSUER, "nbf": iat,
+                "jti": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(jti),
+            }))
+        }
+
+        /// [`Signer::mint_full`] addressed to one instance's audience (#4424).
+        pub fn mint_for(&self, aud: &str, role: &str, method: &str, path: &str, iat: i64) -> String {
+            let mut jti = [0u8; 16];
+            aws_lc_rs::rand::fill(&mut jti).expect("rng");
+            self.sign_claims(&serde_json::json!({
+                "sub": "sub-alice", "username": "alice", "role": role, "aud": aud,
                 "iat": iat, "exp": iat + 60, "htm": method, "htu": path,
                 "iss": crate::service_identity::USER_ISSUER, "nbf": iat,
                 "jti": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(jti),
@@ -1431,7 +1489,6 @@ mod tests {
     fn trust_with(signer: &Signer, mode: AssertionMode) -> Trust {
         Trust {
             bff: Some(Rotating::new("bff-token".into())),
-            export: Some(Rotating::new("export-token".into())),
             mode,
             keys: Some(Rotating::new(signer.public())),
             dev: None,
@@ -1466,22 +1523,23 @@ mod tests {
         let trust = trust_with(&Signer::generate(), AssertionMode::Off);
         let now = at(NOW);
         assert_eq!(trust.principal(&headers(&[("x-service-token", "bff-token")]), now), Some(Principal::Bff));
-        assert_eq!(trust.principal(&headers(&[("x-export-token", "export-token")]), now), Some(Principal::Export));
-        // Each value only counts in its own header: the export token as a
-        // service token is no credential at all, and vice versa.
-        assert_eq!(trust.principal(&headers(&[("x-service-token", "export-token")]), now), None);
+        // #4424: the retired export header is no credential at all, not even
+        // with the BFF token in it.
+        assert_eq!(trust.principal(&headers(&[("x-export-token", "export-token")]), now), None);
         assert_eq!(trust.principal(&headers(&[("x-export-token", "bff-token")]), now), None);
         assert_eq!(trust.principal(&headers(&[("x-service-token", "bff-token-")]), now), None);
         assert_eq!(trust.principal(&HeaderMap::new(), now), None);
     }
 
     #[test]
-    fn the_export_credential_reaches_one_route() {
-        assert!(export_may(&Method::GET, Some(EXPORT_ROUTE)));
-        assert!(!export_may(&Method::POST, Some(EXPORT_ROUTE)));
-        assert!(!export_may(&Method::POST, Some("/api/v1/services/{name}/{action}")));
-        assert!(!export_may(&Method::GET, Some("/api/v1/workbench/runs")));
-        assert!(!export_may(&Method::GET, None));
+    fn the_retired_export_token_refuses_to_boot() {
+        for name in RETIRED_EXPORT_VARS {
+            let message = refusal(&[("SERVICE_TOKEN", "bff"), (name, "anything")]);
+            assert!(message.contains("E-TRUST-CONFIG") && message.contains(name) && message.contains("#4424"), "{message}");
+            assert!(!message.contains("anything"), "the value is never echoed: {message}");
+        }
+        // Empty is unset, as with every other variable here.
+        assert!(config(&[("SERVICE_TOKEN", "bff"), ("EXPORT_TOKEN", "  ")]).is_ok());
     }
 
     #[test]
@@ -1733,7 +1791,7 @@ mod tests {
         let legacy = signer.mint("admin", "GET", "/api/v1/events", NOW);
         let evaluation = observe.evaluate_full(Principal::Bff, &Method::GET, "/api/v1/events", &headers(&[("x-actor-assertion", &legacy)]), at(NOW));
         assert!(matches!(evaluation.verdict, Verdict::Actor(_)));
-        assert_eq!(evaluation.would_refuse, vec!["actor assertion has no iss", "actor assertion has no nbf", "actor assertion has no jti"]);
+        assert_eq!(evaluation.would_refuse.iter().map(|r| r.reason).collect::<Vec<_>>(), vec!["actor assertion has no iss", "actor assertion has no nbf", "actor assertion has no jti"]);
     }
 
     #[test]
@@ -1750,7 +1808,7 @@ mod tests {
         assert!(first.would_refuse.is_empty());
         let second = observe.evaluate_full(Principal::Bff, &Method::GET, "/api/v1/events", &headers(&[("x-actor-assertion", &token)]), at(NOW));
         assert!(matches!(second.verdict, Verdict::Actor(_)));
-        assert_eq!(second.would_refuse, vec!["actor assertion jti was already used"]);
+        assert_eq!(second.would_refuse.iter().map(|r| r.reason).collect::<Vec<_>>(), vec!["actor assertion jti was already used"]);
     }
 
     #[test]
@@ -1837,8 +1895,22 @@ mod tests {
         let signer = Signer::generate();
         let pem = signer.public_pem();
         assert!(refusal(&[("ACTOR_ASSERTION_MODE", "log"), ("ACTOR_ASSERTION_PUBLIC_KEY", &pem), ("IDENTITY_MODE", "enforce")]).contains("IDENTITY_MODE=enforce needs"));
-        assert!(refusal(&[("IDENTITY_MODE", "strict")]).contains("observe or enforce"));
+        assert!(refusal(&[("IDENTITY_MODE", "lax")]).contains("observe, enforce or strict"));
         assert!(config(&[("ACTOR_ASSERTION_MODE", "enforce"), ("ACTOR_ASSERTION_PUBLIC_KEY", &pem), ("IDENTITY_MODE", "enforce")]).is_ok());
+        // #4424: strict needs enforce assertions and this instance's own audience.
+        let enforce = [("SERVICE_TOKEN", "bff"), ("ACTOR_ASSERTION_MODE", "enforce"), ("ACTOR_ASSERTION_PUBLIC_KEY", pem.as_str())];
+        let with = |extra: &[(&'static str, &'static str)]| [enforce.as_slice(), extra].concat();
+        assert!(refusal(&with(&[("IDENTITY_MODE", "strict")])).contains("needs IDENTITY_AUDIENCE"));
+        assert!(refusal(&[("ACTOR_ASSERTION_MODE", "log"), ("ACTOR_ASSERTION_PUBLIC_KEY", &pem), ("IDENTITY_MODE", "strict"), ("IDENTITY_AUDIENCE", "apiary-backend:api")]).contains("IDENTITY_MODE=strict needs ACTOR_ASSERTION_MODE=enforce"));
+        for bad in ["apiary-backend", "has space", "quote\"", &"a".repeat(65)] {
+            let bad: &'static str = Box::leak(bad.to_string().into_boxed_str());
+            assert!(refusal(&with(&[("IDENTITY_AUDIENCE", bad)])).contains("IDENTITY_AUDIENCE must be"), "{bad}");
+        }
+        let strict = config(&with(&[("IDENTITY_MODE", "strict"), ("IDENTITY_AUDIENCE", "apiary-backend:api")])).unwrap();
+        assert!(strict.identity.mode.strict() && strict.identity.mode.enforces());
+        assert!(strict.describe().contains("identity_mode=strict identity_audience=apiary-backend:api"), "{}", strict.describe());
+        // An audience under enforce is fine: the generic one is then logged.
+        assert!(config(&with(&[("IDENTITY_MODE", "enforce"), ("IDENTITY_AUDIENCE", "apiary-backend:mounted")])).is_ok());
         assert!(refusal(&[("SERVICE_IDENTITIES_FILE", "/nonexistent/registry")]).contains("cannot be read"));
         assert!(refusal(&[("IDENTITY_DENYLIST_FILE", "/nonexistent/denylist")]).contains("cannot be read"));
         let line = |pem: &str| {
@@ -1986,34 +2058,24 @@ mod tests {
     fn the_default_configuration_is_the_old_behaviour() {
         let trust = config(&[("SERVICE_TOKEN", "bff")]).unwrap();
         assert_eq!(trust.mode, AssertionMode::Off);
-        assert!(trust.export.is_none() && trust.keys.is_none() && trust.dev.is_none());
+        assert!(trust.keys.is_none() && trust.dev.is_none());
         assert_eq!(trust.bff, Some(Rotating::new("bff".into())));
     }
 
     #[test]
     fn secrets_can_come_from_files() {
-        let trust = config(&[("SERVICE_TOKEN", "bff"), ("EXPORT_TOKEN_FILE", "/run/secrets/export")]).unwrap();
-        assert_eq!(trust.export, Some(Rotating::new("export-from-file".into())));
-        assert!(refusal(&[("SERVICE_TOKEN", "bff"), ("EXPORT_TOKEN_FILE", "/run/secrets/missing")]).contains("cannot be read"));
-        assert!(refusal(&[("SERVICE_TOKEN", "bff"), ("EXPORT_TOKEN_FILE", "/run/secrets/empty")]).contains("empty"));
-        assert!(refusal(&[("SERVICE_TOKEN", "bff"), ("EXPORT_TOKEN", "x"), ("EXPORT_TOKEN_FILE", "/run/secrets/export")]).contains("both"));
-    }
-
-    #[test]
-    fn the_export_token_must_not_be_a_service_token() {
-        let message = refusal(&[("SERVICE_TOKEN", "same"), ("EXPORT_TOKEN", "same")]);
-        assert!(message.contains("E-TRUST-CONFIG") && message.contains("own secret"), "{message}");
-        assert!(refusal(&[
-            ("SERVICE_TOKEN", "new"), ("SERVICE_TOKEN_PREVIOUS", "old"),
-            ("SERVICE_TOKEN_PREVIOUS_UNTIL", "2030-01-01T00:00:00Z"), ("EXPORT_TOKEN", "old"),
-        ]).contains("own secret"));
+        let trust = config(&[("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN_FILE", "/run/secrets/diagnostics")]).unwrap();
+        assert_eq!(trust.callers, vec![(Caller::Diagnostics, Rotating::new("diagnostics-token-from-a-file-0123456789".into()))]);
+        assert!(refusal(&[("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN_FILE", "/run/secrets/missing")]).contains("cannot be read"));
+        assert!(refusal(&[("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN_FILE", "/run/secrets/empty")]).contains("empty"));
+        assert!(refusal(&[("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN", "x"), ("DIAGNOSTICS_TOKEN_FILE", "/run/secrets/diagnostics")]).contains("both"));
     }
 
     #[test]
     fn a_previous_value_needs_an_end_to_its_window() {
         assert!(refusal(&[("SERVICE_TOKEN", "new"), ("SERVICE_TOKEN_PREVIOUS", "old")]).contains("SERVICE_TOKEN_PREVIOUS_UNTIL"));
         assert!(refusal(&[("SERVICE_TOKEN", "new"), ("SERVICE_TOKEN_PREVIOUS", "old"), ("SERVICE_TOKEN_PREVIOUS_UNTIL", "tomorrow")]).contains("RFC 3339"));
-        assert!(refusal(&[("SERVICE_TOKEN", "bff"), ("EXPORT_TOKEN_PREVIOUS", "old"), ("EXPORT_TOKEN_PREVIOUS_UNTIL", "2030-01-01T00:00:00Z")]).contains("EXPORT_TOKEN is not"));
+        assert!(refusal(&[("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN_PREVIOUS", DIAG), ("DIAGNOSTICS_TOKEN_PREVIOUS_UNTIL", "2030-01-01T00:00:00Z")]).contains("DIAGNOSTICS_TOKEN is not"));
         let trust = config(&[("SERVICE_TOKEN", "new"), ("SERVICE_TOKEN_PREVIOUS", "old"), ("SERVICE_TOKEN_PREVIOUS_UNTIL", "2030-01-01T00:00:00+02:00")]).unwrap();
         assert_eq!(trust.bff.unwrap().previous, Some(("old".into(), at(1_893_448_800))));
     }
@@ -2046,10 +2108,11 @@ mod tests {
 
     #[test]
     fn describe_names_no_values() {
-        let trust = config(&[("SERVICE_TOKEN", "s3cret-bff"), ("EXPORT_TOKEN", "s3cret-export")]).unwrap();
+        let trust = config(&[("SERVICE_TOKEN", "s3cret-bff"), ("DIAGNOSTICS_TOKEN", "s3cret-diagnostics-0123456789abcdef0123")]).unwrap();
         let line = trust.describe();
         assert!(!line.contains("s3cret"), "{line}");
-        assert!(line.contains("export_token=set") && line.contains("actor_assertion_mode=off"), "{line}");
+        assert!(line.contains("diagnostics_token=set") && line.contains("actor_assertion_mode=off"), "{line}");
+        assert!(!line.contains("export_token"), "the export bearer is retired: {line}");
         assert!(line.contains("dev_credential=unset"), "{line}");
         let (prod, dev) = (Signer::generate().public_pem(), Signer::generate().public_pem());
         let line = config(&[
@@ -2292,16 +2355,10 @@ mod tests {
             dev_refusal(&prod, &pairs)
         };
         let until = ("SERVICE_TOKEN_PREVIOUS_UNTIL", "2030-01-01T00:00:00Z");
-        for message in [
-            // dev_config already sets SERVICE_TOKEN=bff, so these override it
-            // through a different channel: the previous slots and the export token.
-            with(&[("SERVICE_TOKEN_PREVIOUS", LONG_DEV), until], LONG_DEV),
-            with(&[("EXPORT_TOKEN", LONG_DEV)], LONG_DEV),
-            // EXPORT_TOKEN_PREVIOUS, even though it has not expired.
-            with(&[("EXPORT_TOKEN", "export-current-0123456789-0123456789"), ("EXPORT_TOKEN_PREVIOUS", LONG_DEV), ("EXPORT_TOKEN_PREVIOUS_UNTIL", "2030-01-01T00:00:00Z")], LONG_DEV),
-        ] {
-            assert!(message.contains("E-TRUST-CONFIG") && message.contains("own secret"), "{message}");
-        }
+        // dev_config already sets SERVICE_TOKEN=bff, so this overrides it
+        // through a different channel: the previous slot.
+        let message = with(&[("SERVICE_TOKEN_PREVIOUS", LONG_DEV), until], LONG_DEV);
+        assert!(message.contains("E-TRUST-CONFIG") && message.contains("own secret"), "{message}");
         // The current service token, spelled out (a long one).
         let message = refusal(&[
             ("SERVICE_TOKEN", LONG_DEV), ("ACTOR_ASSERTION_MODE", "enforce"), ("ACTOR_ASSERTION_PUBLIC_KEY", &prod),
@@ -2423,14 +2480,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_export_credential_verifies_no_assertion() {
-        let (prod, dev) = (Signer::generate(), Signer::generate());
-        let trust = trust_with_dev(&prod, &dev, AssertionMode::Enforce);
-        let token = prod.mint("admin", "GET", "/api/v1/events", NOW);
-        assert!(trust.verify(Principal::Export, &token, &Method::GET, "/api/v1/events", at(NOW)).is_err());
-    }
-
     // ---- scoped machine callers (#4235) -------------------------------------
 
     const DIAG: &str = "diagnostics-token-0123456789abcdef0123";
@@ -2444,11 +2493,9 @@ mod tests {
         assert!(config(&[("SERVICE_TOKEN", "bff")]).unwrap().callers.is_empty(), "unset is no caller");
 
         let long_bff = "bff-token-long-enough-0123456789abcdef";
-        let long_export = "export-token-long-enough-0123456789abcd";
         for (pairs, needle) in [
             (vec![("SERVICE_TOKEN", "bff"), ("DIAGNOSTICS_TOKEN", "short")], "shorter than"),
             (vec![("SERVICE_TOKEN", long_bff), ("DIAGNOSTICS_TOKEN", long_bff)], "own secret"),
-            (vec![("SERVICE_TOKEN", "bff"), ("EXPORT_TOKEN", long_export), ("DIAGNOSTICS_TOKEN", long_export)], "own secret"),
             (vec![
                 ("SERVICE_TOKEN", "bff"), ("SERVICE_TOKEN_PREVIOUS", DIAG),
                 ("SERVICE_TOKEN_PREVIOUS_UNTIL", "2030-01-01T00:00:00Z"), ("DIAGNOSTICS_TOKEN", DIAG),
@@ -2460,7 +2507,7 @@ mod tests {
         ] {
             let message = refusal(&pairs);
             assert!(message.contains(needle), "{pairs:?}: {message}");
-            assert!(!message.contains(DIAG) && !message.contains(long_bff) && !message.contains(long_export), "a value leaked: {message}");
+            assert!(!message.contains(DIAG) && !message.contains(long_bff) && !message.contains("s3cret"), "a value leaked: {message}");
         }
         // The dev token may not double as one either.
         let signer = Signer::generate();
@@ -2506,17 +2553,49 @@ mod tests {
             assert!(!caller_may(Caller::Diagnostics, &get, Some(route), route, ""), "{route}");
         }
         // No caller's table may list an admin-only read, a secret pivot or
-        // anything outside /api/v1.
+        // anything outside /api/v1, and the only non-read is the share-link
+        // open (#4424).
         for &caller in Caller::ALL {
             assert!(!caller.routes().is_empty(), "{caller:?} has no routes; drop the variant instead");
-            for route in caller.routes() {
+            for (method, route) in caller.routes() {
                 assert!(route.starts_with("/api/v1/"), "{caller:?}: {route}");
+                assert!(*method == "GET" || (*method == "POST" && *route == SHARE_OPEN_ROUTE), "{caller:?}: {method} {route} is a mutation");
                 assert!(!admin_only_read(&get, Some(route), route), "{caller:?} lists the admin-only read {route}");
                 assert!(!route.contains("/store/") && !route.contains("/ioc/") && !route.contains("/entities/"),
                     "{caller:?}: {route} can reach admin-only or secret data by parameter");
             }
-            assert!(caller.env().ends_with("_TOKEN"), "{caller:?}");
+            assert!(caller.env().is_none_or(|env| env.ends_with("_TOKEN")), "{caller:?}");
         }
+        assert!(is_share_open("/api/v1/workbench/runs/r/shares/s/open"));
+    }
+
+    #[test]
+    fn the_dashboard_identity_reaches_its_three_calls_only() {
+        let dash = Caller::Dashboard;
+        assert!(caller_may(dash, &Method::GET, Some("/api/v1/live"), "/api/v1/live", ""));
+        assert!(caller_may(dash, &Method::HEAD, Some("/api/v1/live"), "/api/v1/live", ""));
+        assert!(caller_may(dash, &Method::GET, Some(EXPORT_ROUTE), EXPORT_ROUTE, ""));
+        let open = "/api/v1/workbench/runs/r1/shares/s1/open";
+        assert!(caller_may(dash, &Method::POST, Some(SHARE_OPEN_ROUTE), open, ""));
+        // Not GET on the share route, not POST on the reads.
+        assert!(!caller_may(dash, &Method::GET, Some(SHARE_OPEN_ROUTE), open, ""));
+        assert!(!caller_may(dash, &Method::POST, Some("/api/v1/live"), "/api/v1/live", ""));
+        assert!(!caller_may(dash, &Method::DELETE, Some(SHARE_OPEN_ROUTE), open, ""));
+        // Nothing else: a mutation, an analytics read, the diagnostics read,
+        // and every admin-only read.
+        for (method, route) in [
+            (Method::POST, "/api/v1/workbench/runs"),
+            (Method::GET, "/api/v1/events"),
+            (Method::GET, "/api/v1/source-health"),
+            (Method::POST, "/api/v1/services/{name}/{action}"),
+        ] {
+            assert!(!caller_may(dash, &method, Some(route), route, ""), "{method} {route}");
+        }
+        for route in ADMIN_READ_ROUTES {
+            assert!(!caller_may(dash, &Method::GET, Some(route), route, ""), "{route}");
+        }
+        // And the diagnostics identity cannot open a share link.
+        assert!(!caller_may(Caller::Diagnostics, &Method::POST, Some(SHARE_OPEN_ROUTE), open, ""));
     }
 
     #[test]
@@ -2530,8 +2609,8 @@ mod tests {
 
     #[test]
     fn caller_tokens_are_bearer_values_the_gateway_token_must_avoid() {
-        let env: HashMap<&str, &str> = [("EXPORT_TOKEN", "e"), ("DIAGNOSTICS_TOKEN", DIAG)].into();
+        let env: HashMap<&str, &str> = [("DEV_SERVICE_TOKEN", "d"), ("DIAGNOSTICS_TOKEN", DIAG)].into();
         let values = bearer_values(&|key| env.get(key).map(|v| v.to_string()), &|_| Err(std::io::Error::other("none")), Some("bff")).unwrap();
-        assert_eq!(values, vec!["bff".to_string(), "e".to_string(), DIAG.to_string()]);
+        assert_eq!(values, vec!["bff".to_string(), "d".to_string(), DIAG.to_string()]);
     }
 }

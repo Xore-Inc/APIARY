@@ -32,7 +32,6 @@ fn state(trust: Trust) -> AppState {
 fn trust(user: &Signer, mode: IdentityMode, services: &[&ServiceSigner], deny: &[&str]) -> Trust {
     Trust {
         bff: Some(Rotating::new(BFF.into())),
-        export: None,
         mode: AssertionMode::Enforce,
         keys: Some(Rotating::new(user.public())),
         dev: None,
@@ -52,8 +51,14 @@ async fn call(app: Router, method: &str, uri: &str, headers: &[(&str, &str)]) ->
     }
     let response = app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
     let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
-    (status, String::from_utf8_lossy(&bytes).into_owned())
+    // A let-in on the live stream (#4424) is an endless SSE body: the status
+    // is all a test needs, so the body is read for a short while only.
+    let body = tokio::time::timeout(std::time::Duration::from_secs(2), axum::body::to_bytes(response.into_body(), 1 << 20)).await;
+    let text = match body {
+        Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+        _ => String::new(),
+    };
+    (status, text)
 }
 
 fn let_in(status: StatusCode) -> bool {
@@ -299,4 +304,203 @@ async fn every_refusal_is_logged_without_the_token() {
     for secret in [forged.as_str(), parts[2], off_list.as_str(), off_list.rsplit('.').next().unwrap(), BFF, DIAGNOSTICS, "wrong-bearer-value-123"] {
         assert!(!log.contains(secret), "a token value reached the log");
     }
+}
+
+// ---- #4424: strict mode, the dashboard identity, per-instance audience -------
+
+const API_AUD: &str = "apiary-backend:api";
+const MOUNTED_AUD: &str = "apiary-backend:mounted";
+const SHARE_OPEN: &str = "/api/v1/workbench/runs/run_4424/shares/share_4424/open";
+
+/// [`trust`] with this instance's own audience.
+fn trust_at(user: &Signer, mode: IdentityMode, services: &[&ServiceSigner], audience: &str) -> Trust {
+    let mut trust = trust(user, mode, services, &[]);
+    trust.identity.audience = Some(audience.to_string());
+    trust
+}
+
+async fn call_json(app: Router, method: &str, uri: &str, headers: &[(&str, &str)], body: serde_json::Value) -> (StatusCode, String) {
+    let mut request = Request::builder().method(method).uri(uri).header("content-type", "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = app.oneshot(request.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Every route the BFF reached on its bearer alone before #4424.
+const FORMER_BEARER_ONLY: &[(&str, &str)] = &[
+    ("GET", "/api/v1/live"),
+    ("GET", "/api/v1/ip-block-export"),
+    ("GET", "/api/v1/events"),
+    ("GET", "/api/v1/source-health"),
+    ("GET", "/api/v1/overview/summary"),
+    ("GET", "/api/v1/sources"),
+];
+
+#[tokio::test]
+async fn strict_refuses_the_bearer_alone_on_every_former_bearer_only_route() {
+    let user = Signer::generate();
+    let strict = crate::router(state(trust_at(&user, IdentityMode::Strict, &[], API_AUD)));
+    let enforce = crate::router(state(trust_at(&user, IdentityMode::Enforce, &[], API_AUD)));
+    for (method, path) in FORMER_BEARER_ONLY {
+        let (status, body) = call(strict.clone(), method, path, &[("x-service-token", BFF)]).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "strict: the bearer alone reached {method} {path}: {body}");
+        assert!(body.contains("bearer-only"), "{body}");
+        // Enforce still lets it through (it is logged as strict would refuse).
+        let (status, body) = call(enforce.clone(), method, path, &[("x-service-token", BFF)]).await;
+        assert!(let_in(status), "enforce refused {method} {path} with {status}: {body}");
+        // With the user's own assertion for this instance it passes under strict.
+        let admin = user.mint_for(API_AUD, "admin", method, path, now());
+        let (status, body) = call(strict.clone(), method, path, &[("x-service-token", BFF), ("x-actor-assertion", &admin)]).await;
+        assert!(let_in(status), "strict refused a verified admin on {method} {path} with {status}: {body}");
+    }
+    // The share-link open on the bearer alone, as the BFF sent it before.
+    let (status, _) = call_json(strict.clone(), "POST", SHARE_OPEN, &[("x-service-token", BFF)], serde_json::json!({"code": "123456"})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "strict: bearer-only share open");
+}
+
+#[tokio::test]
+async fn an_assertion_for_one_instance_is_refused_at_the_other() {
+    let user = Signer::generate();
+    let dash = ServiceSigner::generate("dashboard-test-1", Caller::Dashboard);
+    for mode in [IdentityMode::Enforce, IdentityMode::Strict] {
+        let api = crate::router(state(trust_at(&user, mode, &[&dash], API_AUD)));
+        let mounted = crate::router(state(trust_at(&user, mode, &[&dash], MOUNTED_AUD)));
+        let path = "/api/v1/events";
+        // A user assertion minted for the api instance, replayed at mounted.
+        let for_api = user.mint_for(API_AUD, "admin", "GET", path, now());
+        let (status, body) = call(mounted.clone(), "GET", path, &[("x-service-token", BFF), ("x-actor-assertion", &for_api)]).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{mode:?}: a cross-instance replay got in: {body}");
+        assert!(body.contains("aud does not name this instance"), "{body}");
+        let (status, body) = call(api.clone(), "GET", path, &[("x-service-token", BFF), ("x-actor-assertion", &for_api)]).await;
+        assert!(let_in(status), "{mode:?}: the right instance refused it with {status}: {body}");
+        // The same for a service assertion.
+        let live = dash.mint_for(API_AUD, "GET", "/api/v1/live", now(), &jti());
+        let (status, _) = call(mounted.clone(), "GET", "/api/v1/live", &[("x-service-assertion", &live)]).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{mode:?}: a cross-instance service replay got in");
+        // The generic audience: logged under enforce, refused under strict.
+        let generic = user.mint_full("admin", "GET", path, now());
+        let (status, _) = call(api.clone(), "GET", path, &[("x-service-token", BFF), ("x-actor-assertion", &generic)]).await;
+        assert_eq!(let_in(status), mode == IdentityMode::Enforce, "{mode:?}: generic user audience gave {status}");
+        let generic = dash.mint("GET", "/api/v1/live", now(), &jti());
+        let (status, _) = call(api.clone(), "GET", "/api/v1/live", &[("x-service-assertion", &generic)]).await;
+        assert_eq!(let_in(status), mode == IdentityMode::Enforce, "{mode:?}: generic service audience gave {status}");
+    }
+}
+
+#[tokio::test]
+async fn the_dashboard_identity_reaches_its_calls_and_never_an_admin_read_a_mutation_or_a_user() {
+    let user = Signer::generate();
+    let dash = ServiceSigner::generate("dashboard-test-1", Caller::Dashboard);
+    let app = crate::router(state(trust_at(&user, IdentityMode::Strict, &[&dash], API_AUD)));
+    let mint = |method: &str, path: &str| dash.mint_for(API_AUD, method, path, now(), &jti());
+    for path in ["/api/v1/live", "/api/v1/ip-block-export"] {
+        let (status, body) = call(app.clone(), "GET", path, &[("x-service-assertion", &mint("GET", path))]).await;
+        assert!(let_in(status), "the dashboard identity was refused {path} with {status}: {body}");
+    }
+    // A code holder's share-link open: allowed, with no viewer named.
+    let (status, body) = call_json(app.clone(), "POST", SHARE_OPEN, &[("x-service-assertion", &mint("POST", SHARE_OPEN))],
+        serde_json::json!({"viewer": "", "code": "123456", "client": "198.51.100.0/24", "user_agent": "t"})).await;
+    assert!(let_in(status), "a code holder's open was refused with {status}: {body}");
+    // Naming a viewer would be the service acting as a user.
+    let (status, body) = call_json(app.clone(), "POST", SHARE_OPEN, &[("x-service-assertion", &mint("POST", SHARE_OPEN))],
+        serde_json::json!({"viewer": "admin", "code": ""})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a service identity named a viewer: {body}");
+    // Every admin-only read, a mutation and an ordinary read off its list.
+    for (method, path) in ADMIN_READS.iter().map(|p| ("GET", *p)).chain([
+        ("POST", "/api/v1/workbench/runs"),
+        ("POST", "/api/v1/services/cowrie/restart"),
+        ("GET", "/api/v1/events"),
+        ("GET", "/api/v1/source-health"),
+    ]) {
+        let (status, body) = call(app.clone(), method, path, &[("x-service-assertion", &mint(method, path))]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "the dashboard identity reached {method} {path}: {body}");
+    }
+    // Never a user, never with the bearer.
+    let admin = user.mint_for(API_AUD, "admin", "GET", "/api/v1/live", now());
+    for extra in [("x-actor-assertion", admin.as_str()), ("x-actor-role", "admin"), ("x-actor-username", "root")] {
+        let (status, _) = call(app.clone(), "GET", "/api/v1/live", &[("x-service-assertion", &mint("GET", "/api/v1/live")), extra]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{} rode along", extra.0);
+    }
+    let (status, _) = call(app.clone(), "GET", "/api/v1/live", &[("x-service-assertion", &mint("GET", "/api/v1/live")), ("x-service-token", BFF)]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "assertion plus bearer");
+    // The retired export bearer next to it is two credentials too.
+    let (status, _) = call(app.clone(), "GET", "/api/v1/ip-block-export", &[("x-service-assertion", &mint("GET", "/api/v1/ip-block-export")), ("x-export-token", "x")]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "assertion plus export header");
+}
+
+#[tokio::test]
+async fn forged_alg_none_expired_and_wrong_key_dashboard_assertions_are_refused() {
+    use base64::Engine;
+    let enc = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let user = Signer::generate();
+    let dash = ServiceSigner::generate("dashboard-test-1", Caller::Dashboard);
+    let app = crate::router(state(trust_at(&user, IdentityMode::Strict, &[&dash], API_AUD)));
+    let path = "/api/v1/live";
+    let send = |token: String| {
+        let app = app.clone();
+        async move { call(app, "GET", path, &[("x-service-assertion", &token)]).await.0 }
+    };
+    let good = dash.mint_for(API_AUD, "GET", path, now(), &jti());
+    let (input, _) = good.rsplit_once('.').unwrap();
+    assert_eq!(send(format!("{input}.{}", enc.encode([3u8; 64]))).await, StatusCode::UNAUTHORIZED, "forged signature");
+    let impostor = ServiceSigner::generate("dashboard-test-1", Caller::Dashboard);
+    assert_eq!(send(impostor.mint_for(API_AUD, "GET", path, now(), &jti())).await, StatusCode::UNAUTHORIZED, "wrong key, same kid");
+    let mut claims = dash.claims("GET", path, now(), &jti());
+    claims["aud"] = API_AUD.into();
+    assert_eq!(send(format!("{}.{}.", enc.encode(r#"{"alg":"none","typ":"JWT","kid":"dashboard-test-1"}"#), enc.encode(claims.to_string()))).await, StatusCode::UNAUTHORIZED, "alg none");
+    assert_eq!(send(dash.sign_raw(&serde_json::json!({"alg": "HS256", "typ": "JWT", "kid": "dashboard-test-1"}), &claims)).await, StatusCode::UNAUTHORIZED, "alg switch");
+    assert_eq!(send(dash.mint_for(API_AUD, "GET", path, now() - 200, &jti())).await, StatusCode::UNAUTHORIZED, "expired");
+    // Signed by the user-assertion key under the dashboard's kid.
+    let mut as_user = claims.clone();
+    as_user["jti"] = jti().into();
+    let header = enc.encode(r#"{"alg":"EdDSA","typ":"JWT","kid":"dashboard-test-1"}"#);
+    let input = format!("{header}.{}", enc.encode(as_user.to_string()));
+    let user_signed = user.sign_raw(r#"{"alg":"EdDSA","typ":"JWT","kid":"dashboard-test-1"}"#, &as_user);
+    assert!(user_signed.starts_with(&input));
+    assert_eq!(send(user_signed).await, StatusCode::UNAUTHORIZED, "signed with the user key");
+    // A good one still works, once.
+    assert!(let_in(send(good.clone()).await));
+    assert_eq!(send(good).await, StatusCode::UNAUTHORIZED, "replayed");
+}
+
+#[tokio::test]
+async fn a_verified_viewer_may_open_a_share_link_under_strict() {
+    let user = Signer::generate();
+    let app = crate::router(state(trust_at(&user, IdentityMode::Strict, &[], API_AUD)));
+    let viewer = user.mint_for(API_AUD, "viewer", "POST", SHARE_OPEN, now());
+    let (status, body) = call_json(app.clone(), "POST", SHARE_OPEN, &[("x-service-token", BFF), ("x-actor-assertion", &viewer)],
+        serde_json::json!({"viewer": "someone-else", "code": ""})).await;
+    assert!(let_in(status), "a verified viewer's share open was refused with {status}: {body}");
+    // Still not any other POST.
+    let other = "/api/v1/workbench/runs/run_4424/shares";
+    let viewer = user.mint_for(API_AUD, "viewer", "POST", other, now());
+    let (status, _) = call_json(app, "POST", other, &[("x-service-token", BFF), ("x-actor-assertion", &viewer)], serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a viewer created a share");
+}
+
+#[tokio::test]
+async fn enforce_logs_what_strict_would_refuse_without_the_token() {
+    let captured = captured();
+    let user = Signer::generate();
+    let app = crate::router(state(trust_at(&user, IdentityMode::Enforce, &[], API_AUD)));
+    let id = format!("test-4424-observe-{}", std::process::id());
+    let (status, _) = call(app.clone(), "GET", "/api/v1/live", &[("x-service-token", BFF), ("x-request-id", &id)]).await;
+    assert!(let_in(status));
+    let generic = user.mint_full("admin", "GET", "/api/v1/events", now());
+    let id2 = format!("test-4424-observe-aud-{}", std::process::id());
+    let (status, _) = call(app.clone(), "GET", "/api/v1/events", &[("x-service-token", BFF), ("x-actor-assertion", &generic), ("x-request-id", &id2)]).await;
+    assert!(let_in(status));
+    let strict = crate::router(state(trust_at(&user, IdentityMode::Strict, &[], API_AUD)));
+    let id3 = format!("test-4424-strict-{}", std::process::id());
+    let (status, _) = call(strict, "GET", "/api/v1/live", &[("x-service-token", BFF), ("x-request-id", &id3)]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let log = String::from_utf8_lossy(&captured.0.lock().unwrap()).into_owned();
+    assert!(log.lines().any(|l| l.contains(&id) && l.contains("[E-IDENTITY] enforce mode: strict would refuse this request: bearer-only")), "no observe line for the bearer");
+    assert!(log.lines().any(|l| l.contains(&id2) && l.contains("strict would refuse this request: assertion aud is the generic")), "no observe line for the audience");
+    assert!(log.lines().any(|l| l.contains(&id3) && l.contains("[E-IDENTITY] refused: bearer-only")), "no refusal line under strict");
+    assert!(!log.contains(BFF) && !log.contains(generic.as_str()) && !log.contains(generic.rsplit('.').next().unwrap()), "a token reached the log");
 }

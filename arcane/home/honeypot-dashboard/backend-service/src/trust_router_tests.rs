@@ -41,7 +41,6 @@ fn state(trust: Trust, audit_file: PathBuf) -> AppState {
 fn trust(signer: &Signer, mode: AssertionMode) -> Trust {
     Trust {
         bff: Some(Rotating::new(BFF.into())),
-        export: Some(Rotating::new(EXPORT.into())),
         mode,
         keys: Some(Rotating::new(signer.public())),
         dev: None,
@@ -71,38 +70,24 @@ fn now() -> i64 {
 
 const SERVICES: &str = "/api/v1/services/cowrie/restart";
 
-// ---- the export credential -----------------------------------------------
+// ---- the retired export credential (#4424) -------------------------------
 
 #[tokio::test]
-async fn the_export_credential_reads_the_export_and_nothing_else() {
+async fn the_retired_export_header_is_no_credential_anywhere() {
     let signer = Signer::generate();
     for mode in [AssertionMode::Off, AssertionMode::Log, AssertionMode::Enforce] {
         let app = crate::router(state(trust(&signer, mode), audit_path("export")));
         let export = [("x-export-token", EXPORT)];
-        let (status, _) = call(app.clone(), "GET", "/api/v1/ip-block-export", &export).await;
-        assert!(let_in(status), "{mode:?}: export read refused with {status}");
-
-        // A service action, also with an assertion and forged headers riding
-        // along: the credential decides first and none of that is read.
-        let token = signer.mint("admin", "POST", SERVICES, now());
-        let (status, body) = call(app.clone(), "POST", SERVICES,
-            &[("x-export-token", EXPORT), ("x-actor-assertion", &token), ("x-actor-role", "admin")]).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{mode:?}: {body}");
-
         for (method, uri) in [
-            ("GET", "/api/v1/workbench/runs"),
-            ("POST", "/api/v1/workbench/runs"),
-            ("PUT", "/api/v1/preferences"),
-            ("POST", "/api/v1/ip-block"),
-            ("POST", "/api/v1/credentials"),
-            ("PUT", "/api/v1/config/behavior"),
+            ("GET", "/api/v1/ip-block-export"),
+            ("POST", SERVICES),
             ("GET", "/api/v1/events"),
-            ("GET", "/api/v1/ip-block/192.0.2.1"),
+            ("GET", "/api/v1/credentials"),
         ] {
-            let (status, _) = call(app.clone(), method, uri, &export).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{mode:?}: export credential reached {method} {uri}");
+            let (status, body) = call(app.clone(), method, uri, &export).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{mode:?}: the export bearer reached {method} {uri}: {body}");
         }
-        // And it is no service token: in the BFF header it is no credential.
+        // Not in the BFF header either.
         let (status, _) = call(app.clone(), "GET", "/api/v1/ip-block-export", &[("x-service-token", EXPORT)]).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{mode:?}");
     }
@@ -803,7 +788,7 @@ async fn unsetting_the_dev_pair_revokes_it_and_touches_nothing_else() {
     let (status, body) = d.send("unset-prod", "GET", "/api/v1/events", &[("x-service-token", BFF), ("x-actor-assertion", &prod)]).await;
     assert!(let_in(status), "production after the dev pair is gone: {status} {body}");
     let (status, _) = d.send("unset-export", "GET", "/api/v1/ip-block-export", &[("x-export-token", EXPORT)]).await;
-    assert!(let_in(status), "{status}");
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "the export bearer is retired (#4424)");
 }
 
 #[tokio::test]

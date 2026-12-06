@@ -48,10 +48,11 @@ On a replacement host:
 3. Create the named volumes with `docker compose -f compose.yml create`, keep all
    services stopped, and restore each matching volume archive using a temporary
    networkless BusyBox container.
-4. Start setup jobs and sensors, then run `analysis/verify-stack.py` — with
-   `DASHBOARD_SERVICE_TOKEN` from the restored `honeypot-dashboard-backend`
-   `.env` exported; it reads the backend's source-health directly (`docker
-   exec` into `hp-apiary-backend`) and exits nonzero on any failure.
+4. Start setup jobs and sensors, then run `sudo analysis/verify-stack.py`. It
+   signs with the `diagnostics` service identity (#4424, root-only key under
+   `/etc/apiary/service-identities`), reads the backend's source-health
+   directly (`docker exec` into `hp-apiary-backend`) and exits nonzero on any
+   failure.
 
 Never restore a volume archive into a running container. Captured malware must
 remain encrypted at rest outside the analysis host and must not be unpacked on a
