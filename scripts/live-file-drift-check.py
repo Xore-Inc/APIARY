@@ -26,6 +26,11 @@ Content, byte for byte, as sha256:
 does not depend on which worktree is on which branch, and a checkout that is
 behind cannot hide drift.
 
+* host files (#4418): every row of `scripts/host-files.manifest` (live path on a
+  host, repo path on main): the installed workers, libexec scripts, sandbox host
+  files and systemd units. The sandbox and drainer files drifted unnoticed
+  before; this reads them with the same sha256 comparison and grace.
+
 Merged is not deployed
 ----------------------
 Merging to `main` does not deploy (docs/ARCANE-GIT-SYNC.md), so a file that
@@ -138,6 +143,35 @@ def static_watches(repo: str) -> list[Watch]:
             required=True,
         )
     ]
+
+
+MANIFEST_PATH = "scripts/host-files.manifest"
+
+
+def parse_manifest(text: str, repo: str, default_host: str = HOMESERVER_HOST) -> list[Watch]:
+    """Rows of `host<TAB>live path<TAB>repo path`; `#` lines and blanks are comments.
+    A row names the host by role (`homeserver`, `vps`) so the aliases stay in one place."""
+    hosts = {"homeserver": HOMESERVER_HOST, "vps": VPS_HOST}
+    watches = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.rstrip("\n").split("\t")
+        if len(parts) != 3 or parts[0] not in hosts or not parts[1].startswith("/") or not parts[2] or ".." in parts[2]:
+            raise ValueError(f"{MANIFEST_PATH}:{number}: expected 'homeserver|vps<TAB>/live/path<TAB>repo/path'")
+        watches.append(Watch(host=hosts[parts[0]], name=parts[1], live_path=parts[1], repo=repo, repo_path=parts[2], required=True))
+    return watches
+
+
+def host_file_watches(repo: str, branch: str = "main") -> list[Watch]:
+    """The manifest, read from the repo on GitHub like every other repo side."""
+    done = subprocess.run(
+        ["gh", "api", "-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/{MANIFEST_PATH}?ref={branch}"],
+        capture_output=True, timeout=60,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"{MANIFEST_PATH} could not be read on {repo}@{branch}")
+    return parse_manifest(done.stdout.decode(), repo)
 
 
 def repo_slug(url: str, fallback: str) -> str:
@@ -323,7 +357,9 @@ def sweep(watches: list[Watch], grace_hours: float, now: datetime) -> list[Resul
         for watch in group:
             live = digests.get(watch.name)
             repo_bytes = repo_file(watch)
-            changed = repo_last_change(watch) if repo_bytes is not None else None
+            # The commit date only matters for a file that differs: skip the API call for the identical ones.
+            differs = repo_bytes is not None and live is not None and sha256(repo_bytes) != live[0]
+            changed = repo_last_change(watch) if differs else None
             result = classify(watch, live, repo_bytes, changed, now, grace_hours)
             if result.state in ("drift", "pending"):
                 text = live_text(watch)
@@ -444,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--grace-hours", type=float, default=float(os.environ.get("LIVE_DRIFT_GRACE_HOURS", "24")))
     ap.add_argument("--dry-run", action="store_true", help="print the report, write nothing to GitHub")
     ap.add_argument("--vps-only", action="store_true", help="skip the homeserver stacks (no Arcane key needed)")
+    ap.add_argument("--no-host-files", action="store_true", help=f"skip the installed host files ({MANIFEST_PATH})")
     ap.add_argument("--ignore", default=os.environ.get("LIVE_DRIFT_IGNORE", ""),
                     help="comma-separated watch names to skip (a known, accepted difference)")
     args = ap.parse_args(argv)
@@ -457,6 +494,12 @@ def main(argv: list[str] | None = None) -> int:
             # Still check the VPS; a run that could not see the homeserver
             # stacks says so and exits non-zero rather than reading as healthy.
             print(f"homeserver stacks not checked: {error}", file=sys.stderr)
+            blind = True
+    if not args.vps_only and not args.no_host_files:
+        try:
+            watches += host_file_watches(args.repo)
+        except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            print(f"host files not checked: {error}", file=sys.stderr)
             blind = True
     ignored = {n.strip() for n in args.ignore.split(",") if n.strip()}
     watches = [w for w in watches if w.name not in ignored]

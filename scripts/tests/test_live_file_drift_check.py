@@ -75,6 +75,28 @@ class WatchListTest(unittest.TestCase):
         self.assertEqual(ldc.repo_slug("", "f/f"), "f/f")
 
 
+class HostFileManifestTest(unittest.TestCase):
+    """#4418: the installed host files are watched from scripts/host-files.manifest."""
+
+    def test_rows_become_required_watches_on_their_host(self) -> None:
+        got = ldc.parse_manifest("# c\n\nhomeserver\t/opt/x/a.py\tanalysis/a.py\nvps\t/etc/b.service\tvps/b.service\n", "Xore-Inc/APIARY")
+        self.assertEqual([(w.host, w.name, w.repo_path, w.required) for w in got],
+                         [(ldc.HOMESERVER_HOST, "/opt/x/a.py", "analysis/a.py", True), (ldc.VPS_HOST, "/etc/b.service", "vps/b.service", True)])
+
+    def test_a_malformed_row_is_refused_not_skipped(self) -> None:
+        for bad in ("homeserver\t/opt/a.py", "elsewhere\t/opt/a.py\ta.py", "homeserver\topt/a.py\ta.py", "homeserver\t/opt/a.py\t../a.py"):
+            with self.assertRaises(ValueError):
+                ldc.parse_manifest(bad, "Xore-Inc/APIARY")
+
+    def test_the_shipped_manifest_names_files_that_exist_and_no_duplicates(self) -> None:
+        text = (ROOT / "scripts" / "host-files.manifest").read_text()
+        rows = ldc.parse_manifest(text, "Xore-Inc/APIARY")
+        self.assertGreater(len(rows), 100)
+        self.assertEqual(len({(w.host, w.live_path) for w in rows}), len(rows))
+        for w in rows:
+            self.assertTrue((ROOT / w.repo_path).is_file(), w.repo_path)
+
+
 class ClassifyTest(unittest.TestCase):
     old = NOW - timedelta(days=3)
     recent = NOW - timedelta(hours=2)
@@ -144,7 +166,7 @@ class MainTest(unittest.TestCase):
         patches = [mock.patch.object(ldc, "sweep", return_value=results)]
         if syncs_error:
             patches.append(mock.patch.object(ldc, "fetch_syncs", side_effect=RuntimeError("no key")))
-        with patches[0], mock.patch("builtins.print"):
+        with patches[0], mock.patch("builtins.print"), mock.patch.object(ldc, "host_file_watches", return_value=[]):
             if syncs_error:
                 with patches[1]:
                     return ldc.main(list(argv))
