@@ -178,7 +178,11 @@ services:
   # been wrong about a protocol.
   tcpdump:
     <<: *gateway-defaults
-    image: nicolaka/netshoot:v0.17@sha256:7c6d613e96cbd29bc74f2d1d35035eeb2ec5e7b1cfbbc3277bd697bc3db7b40a
+    # #3923: built here (sandbox/windows/gateway/tcpdump) on the derived Alpine
+    # base instead of pulling nicolaka/netshoot for its tcpdump binary.
+    build:
+      context: ./sandbox/windows/gateway/tcpdump
+    image: honeypot-sandbox-tcpdump:local
     container_name: sbx-tcpdump
     network_mode: host
     cap_drop:

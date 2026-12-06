@@ -242,6 +242,9 @@ jobs:
           - image: inetsim
             context: sandbox/windows/gateway/inetsim
             scoped: true
+          - image: sandbox-tcpdump
+            context: sandbox/windows/gateway/tcpdump
+            scoped: true
           - image: mailoney
             context: arcane/home/honeypot-mailoney/mailoney
             scoped: true

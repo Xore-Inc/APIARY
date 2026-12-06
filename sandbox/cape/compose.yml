@@ -43,7 +43,10 @@ services:
     # audit trail. Dependabot covers nothing in /sandbox (#2316), so patch
     # releases of mongo:7.0 will NOT arrive automatically -- bump by repinning
     # a freshly observed digest.
-    image: mongo:7.0@sha256:c53852c00c23ca9f23fc39690350ffa9a80e3642fe8f96879726d8da0abe80a7
+    # #3923 (2026-12-06): moved to 7.0's current digest (7.0.48); 80 -> 37
+    # fixable CRITICAL/HIGH. The rest is upstream's (Go stdlib in gosu, x/net
+    # in the database tools, js-yaml 3.13.1), tracked on #3923.
+    image: mongo:7.0@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
     volumes:
       - cape-mongo-data:/data/db
     networks:
