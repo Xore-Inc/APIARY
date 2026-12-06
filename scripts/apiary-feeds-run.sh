@@ -173,12 +173,17 @@ case "$mode" in
     step rep_load --mode status
     ;;
   sigma-run)
+    # The VPS refreshes the ET Open rules every 6 h but the daily run copied the
+    # outcome only once a day, so the 18 h window lapsed before every copy (#4403).
+    # This 15 min run copies it too, and load --status-only below publishes it.
+    step suricata_status
     if [ -e "$rules/sigma/current" ]; then
       step es_run apiary-sigma-runner -v "$rules:$rules" -v "$bin:/opt/feeds:ro" "$sigma_image" \
         /opt/feeds/upstream-rule-feeds.py sigma-run --root "$rules"
       step load --status-only
     else
       log "no active Sigma release yet (the weekly run builds one)"
+      step load --status-only
     fi
     ;;
   reputation)

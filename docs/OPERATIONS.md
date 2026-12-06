@@ -536,8 +536,9 @@ show it.
 **Suricata ET Open** runs on the VPS only (the homeserver has no Suricata):
 `hp-suricata-rules-refresh` runs `suricata-update` every 6 h and live-reloads
 Suricata (SIGUSR2; its limit is 1536M for the reload), and writes
-`logs/suricata/feeds/rules-refresh.json`, which the daily run turns into the
-`suricata-et-open` freshness row.
+`logs/suricata/feeds/rules-refresh.json`, which the daily, weekly and 15 min
+Sigma runs turn into the `suricata-et-open` freshness row (the daily copy alone
+let the row age past its 18 h window every day, #4403).
 
 **Freshness.** Every source writes `status/<source>.json` (`synced_at` moves on
 success only, `status`, `last_error`, its own `stale_after_hours`: 36 h for the
