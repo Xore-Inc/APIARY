@@ -450,6 +450,11 @@ fn submit_child(
             if !url_run && (classification.platform == "Windows" || !classification.dynamic) {
                 return Err("payload is not compatible with the Linux sandbox".into());
             }
+            // #4182: an APK runs only on the Android guest, and the Android guest only runs APKs.
+            let guest = child.run_options.as_ref().map(|o| o.guest_image.as_str()).unwrap_or("default");
+            if let Some(reason) = crate::run_options::linux_guest_payload_refusal(guest, &classification.code) {
+                return Err(reason);
+            }
             create_marker_with_body(sandbox_request_root("linux"), hash, &run_body("linux-sandbox"))
                 .map_err(|e| format!("Linux sandbox request spool unavailable: {e}"))?;
             child.state = "queued".into();

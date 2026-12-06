@@ -142,6 +142,13 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 /// #4182: "odf" when the ZIP's stored first entry is ODF's `mimetype`,
 /// "ooxml" when it carries `[Content_Types].xml` and a word/, xl/ or ppt/
 /// part (both within the first 256 KiB, where every producer puts them).
+/// #4182: a ZIP whose entries include AndroidManifest.xml and classes.dex or
+/// resources.arsc (the entry names stand in the local file headers).
+fn android_package(data: &[u8]) -> bool {
+    let head = &data[..data.len().min(262_144)];
+    contains(head, b"AndroidManifest.xml") && (contains(head, b"classes.dex") || contains(head, b"resources.arsc"))
+}
+
 fn office_package(data: &[u8]) -> Option<&'static str> {
     let head = &data[..data.len().min(262_144)];
     if head.len() > 38 && &head[30..38] == b"mimetype" && contains(&head[38..head.len().min(120)], b"application/vnd.oasis.opendocument.") {
@@ -439,6 +446,11 @@ pub fn classify_payload(data: &[u8]) -> PayloadClassification {
     if data.len() >= 4 && data[..4] == [b'P', b'K', 3, 4] {
         // #4182: an OpenDocument or Office Open XML package opens in
         // LibreOffice on the Linux desktop guest; any other ZIP stays static.
+        // #4182: an Android package (AndroidManifest.xml and its dex or resources)
+        // installs and runs on the Linux sandbox's Android 14 guest.
+        if android_package(data) {
+            return kind("apk", "Android application package (APK)", "Android", "mobile-app", "Installed and run on the Android 14 guest", true);
+        }
         if let Some(code) = office_package(data) {
             let label = if code == "odf" { "OpenDocument file" } else { "Office Open XML document" };
             return kind(code, label, "Cross-platform", "document", "Opened in LibreOffice on the Linux desktop guest", true);
@@ -641,6 +653,16 @@ mod tests {
         let plain = zip_entry("readme.txt", b"hello");
         let c = classify_payload(&plain);
         assert_eq!((c.code.as_str(), c.dynamic), ("zip", false));
+    }
+
+    #[test]
+    fn android_packages_are_dynamic_apps() {
+        let mut apk = zip_entry("AndroidManifest.xml", b"\x03\x00\x08\x00");
+        apk.extend(zip_entry("classes.dex", b"dex\n035\0"));
+        let c = classify_payload(&apk);
+        assert_eq!((c.code.as_str(), c.platform.as_str(), c.category.as_str(), c.dynamic), ("apk", "Android", "mobile-app", true));
+        let manifest_only = zip_entry("AndroidManifest.xml", b"<manifest/>");
+        assert_eq!(classify_payload(&manifest_only).code, "zip");
     }
 
     /// #2118 regression: U+4E00 encodes to 3 bytes, so character boundaries

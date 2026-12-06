@@ -67,7 +67,10 @@ The SDK packages are under the Android Software Development Kit License Agreemen
   files with hashes, new files on shared storage and the sockets before and after
   are collected into the run's result (`android/`), with the Linux runner's usual
   files (`stdout.txt`, `processes-*.txt`, `sockets-*.txt`, `exit-status.txt`).
-- Only APKs (a zip) are accepted. The isolated network mode only: the other modes
+- Only APKs are accepted: the backend classifies a ZIP with `AndroidManifest.xml` and
+  `classes.dex`/`resources.arsc` as `apk` (platform Android, dynamic), offers the Linux
+  sandbox for it, and refuses an APK on the other Linux guests and anything but an
+  APK on this one (`linux_guest_payload_refusal`); the runner checks the ZIP magic again. The isolated network mode only: the other modes
   are proven per guest, and the Android guest's per-mode proofs are not written yet.
   URL runs, live video, elevate and analyst control are refused with their reasons
   (the backend refuses the same).
