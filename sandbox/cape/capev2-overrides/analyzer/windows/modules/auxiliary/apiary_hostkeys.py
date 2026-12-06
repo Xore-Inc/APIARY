@@ -37,6 +37,19 @@ from lib.common.abstracts import Auxiliary
 log = logging.getLogger(__name__)
 
 VK_F13, VK_F14, VK_F15 = 0x7C, 0x7D, 0x7E
+# QEMU's keyboard sends F13..F15 as set-1 scan codes 0x64..0x66 or 0x5D..0x5F depending on the
+# device, and Windows does not always map those to VK_F13..VK_F15 (seen live on win11-cape: the
+# keys arrived with another virtual key). Matched by scan code too, as the Windows sandbox's
+# orchestrator does (windows/orchestrate/guest-orchestrator.ps1).
+HOST_KEYS = {"pause": (VK_F13, (0x64, 0x5D)), "resume": (VK_F14, (0x65, 0x5E)), "stop": (VK_F15, (0x66, 0x5F))}
+
+
+def host_key(vk: int, scan: int) -> str:
+    """'pause', 'resume', 'stop' or '' for one key down."""
+    for name, (code, scans) in HOST_KEYS.items():
+        if vk == code or scan in scans:
+            return name
+    return ""
 WH_KEYBOARD_LL = 13
 WM_KEYDOWN, WM_SYSKEYDOWN, WM_QUIT = 0x0100, 0x0104, 0x0012
 LLKHF_LOWER_IL_INJECTED, LLKHF_INJECTED = 0x02, 0x10
@@ -112,14 +125,16 @@ class ApiaryHostKeys(Auxiliary, Thread):
         try:
             if code == 0 and wparam in (WM_KEYDOWN, WM_SYSKEYDOWN):
                 info = KBDLLHOOKSTRUCT.from_address(lparam)
-                if info.vkCode in (VK_F13, VK_F14, VK_F15):
-                    if not info.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED):
-                        if info.vkCode == VK_F13 and not PAUSED.is_set():
-                            PAUSED.set()
-                            log.info("apiary: the analyst has control; the human module is paused (F13)")
-                        elif info.vkCode == VK_F14 and PAUSED.is_set():
-                            PAUSED.clear()
-                            log.info("apiary: the automation drives again; the human module resumes (F14)")
+                which = host_key(info.vkCode, info.scanCode)
+                if which:
+                    if info.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED):
+                        log.info("apiary: ignored an injected %s key (not from the host)", which)
+                    elif which == "pause" and not PAUSED.is_set():
+                        PAUSED.set()
+                        log.info("apiary: the analyst has control; the human module is paused (F13)")
+                    elif which == "resume" and PAUSED.is_set():
+                        PAUSED.clear()
+                        log.info("apiary: the automation drives again; the human module resumes (F14)")
                     return 1
         except Exception as exc:
             log.warning("apiary: key hook error: %s", exc)
@@ -150,9 +165,14 @@ class ApiaryHostKeys(Auxiliary, Thread):
                 PAUSED.clear()
                 return False
             self.thread_id = kernel32.GetCurrentThreadId()
+            log.info("apiary: keyboard hook installed (thread %d)", self.thread_id)
             msg = wintypes.MSG()
-            while not STOPPING.is_set() and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                pass
+            got = 1
+            while not STOPPING.is_set():
+                got = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if got <= 0:
+                    break
+            log.info("apiary: keyboard hook loop ended (%s)", "stopping" if STOPPING.is_set() else f"GetMessageW returned {got}, error {ctypes.get_last_error()}")
             user32.UnhookWindowsHookEx(hook)
         except Exception as exc:
             log.warning("apiary: host key thread failed: %s", exc)
