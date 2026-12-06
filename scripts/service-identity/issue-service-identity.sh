@@ -18,6 +18,11 @@
 # the caller never signs with a key the backend does not know. Rotation: issue
 # a new one (the old key stays until you remove its line or denylist its kid).
 #
+# vps-export (#4432) is the VPS pull of the dashboard's blocklist export. Run
+# this on the VPS without --registry: the public line goes into the
+# dashboard's EXPORT_IDENTITIES_FILE on the homeserver (the dashboard, not the
+# backend, verifies it), then --activate the kid here.
+#
 # The dashboard (#4424) signs inside its own container, so it is the one
 # caller whose key leaves this directory: a read-only copy goes into the
 # dashboard's secrets mount (docs/BACKEND-TRUST-BOUNDARY.md, "The dashboard's
@@ -35,8 +40,8 @@ case "${2:-}" in
   *) echo "unknown option ${2}" >&2; exit 2 ;;
 esac
 case "$caller" in
-  diagnostics|dashboard) ;;
-  *) echo "usage: $0 <caller> [--registry FILE]; known callers: diagnostics, dashboard (trust::Caller)" >&2; exit 2 ;;
+  diagnostics|dashboard|vps-export) ;;
+  *) echo "usage: $0 <caller> [--registry FILE]; known callers: diagnostics, dashboard (trust::Caller), vps-export (the dashboard's EXPORT_CALLERS)" >&2; exit 2 ;;
 esac
 if [[ $(id -u) -ne 0 && -z "${SERVICE_IDENTITY_ALLOW_NONROOT:-}" ]]; then
   echo "run as root: the private key must be root 0600" >&2
@@ -73,6 +78,8 @@ if [[ -n "$registry" ]]; then
   echo "registered $kid in $registry"
   point_at "$kid"
   echo "activated $kid"
+elif [[ "$caller" == vps-export ]]; then
+  echo "not active yet: add the line below to the dashboard's EXPORT_IDENTITIES_FILE (not the backend registry), then run: $0 $caller --activate $kid"
 else
   echo "not active yet: register the line below on the backend, then run: $0 $caller --activate $kid"
 fi

@@ -26,8 +26,9 @@
 // BLACKHOLE_MANUAL_LIST (#914) names a second, independently-refreshed file
 // in the same format, holding operator-triggered blocks from the dashboard
 // (see docs/dashboard-manual-ip-block-design.md) — kept fresh by
-// vps/portbridge-manual-blackhole-refresh.sh, a separate sidecar from the
-// maltrail one above. The two lists are deliberately two files, not one:
+// vps/portbridge-manual-blackhole-refresh.sh, run on the host by
+// apiary-manual-blackhole-pull.timer and signed with the VPS's own service
+// identity (#4432), separate from the maltrail sidecar above. The two lists are deliberately two files, not one:
 // each is independently owned and independently refreshed (maltrail on a
 // ~24h cadence from GitHub, manual blocks on demand from the dashboard), so
 // neither refresh can ever silently wipe the other's entries by overwriting

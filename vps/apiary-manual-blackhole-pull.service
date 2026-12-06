@@ -1,0 +1,43 @@
+# #4432: pulls the dashboard's manual blackhole list for portbridge, signed with
+# the VPS's own vps-export service identity. Replaces the
+# portbridge-manual-blackhole-refresh sidecar, which held the retired unsigned
+# bearer. Runs on the host because the private key (root 0600,
+# /etc/apiary/service-identities) is never mounted into a container. Installed
+# by vps/install-manual-blackhole-pull.sh; started by its timer every 5 minutes.
+[Unit]
+Description=APIARY: signed pull of the dashboard's manual blackhole list (#4432)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=MANUAL_REFRESH_ONCE=1
+Environment=EXPORT_SIGNER=/usr/local/libexec/apiary/mint-service-assertion.sh
+Environment=EXPORT_SIGNER_CALLER=vps-export
+Environment=EXPORT_AUDIENCE=apiary-dashboard:export
+Environment=SERVICE_IDENTITY_DIR=/etc/apiary/service-identities
+# MANUAL_BLACKHOLE_URL and BLACKHOLE_MANUAL_LIST (the portbridge-blackhole
+# volume's manual.txt on this host), written by the installer.
+EnvironmentFile=/etc/apiary/manual-blackhole-pull.env
+# Staging directory for the download: root 0700, on the same filesystem as
+# the volume (see the script on why not the shared volume).
+StateDirectory=apiary-manual-blackhole
+StateDirectoryMode=0700
+Environment=MANUAL_WORK_DIR=/var/lib/apiary-manual-blackhole
+ExecStart=/bin/sh /usr/local/libexec/apiary/portbridge-manual-blackhole-refresh.sh
+# Writable: the state directory above and the volume directory only (the
+# installer adds the volume path in a drop-in, ReadWritePaths=).
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=128M
+CPUQuota=25%
+TimeoutStartSec=90

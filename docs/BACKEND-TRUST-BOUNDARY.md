@@ -69,10 +69,11 @@ what a connection may do.
   naming an unreadable or empty file, disables that client and logs
   `[E-HONEYFS-IMPLANT-TOKEN]` instead of sending requests without a token.
 
-The VPS blocklist job sends `X-Export-Token: $BLACKHOLE_EXPORT_TOKEN` to the
-dashboard's `/export/portbridge-manual-blackhole.txt` (#3578,
-Xore-Inc/apiary-dashboard#246), which checks the dashboard's own
-`EXPORT_TOKEN`; the dashboard no longer accepts `SERVICE_TOKEN` on that route.
+The VPS blocklist job signs its pull of the dashboard's
+`/export/portbridge-manual-blackhole.txt` with its own `vps-export` service
+identity (`X-Export-Assertion`, #4432, "The VPS export pull's identity"
+below); the unsigned `X-Export-Token` (#3578, Xore-Inc/apiary-dashboard#246)
+is retired, and the dashboard never accepts `SERVICE_TOKEN` on that route.
 The dashboard then reads `GET /api/v1/ip-block-export` with its `dashboard`
 service identity (#4424). The backend's own export bearer, meant for a job
 that pulled the backend directly, was never used and is retired. The VPS
@@ -387,6 +388,75 @@ developer keep working.
 Rollback: set `IDENTITY_MODE=enforce` and redeploy the backends. Do this
 before rolling the dashboard back to a build that does not sign as a service
 or mint per-instance audiences.
+
+## The VPS export pull's identity (#4432)
+
+The VPS pulls the manual blocklist from the **dashboard's** export route
+(`GET /export/portbridge-manual-blackhole.txt`), and the dashboard reads it
+from the backend with its own service identity (above). The VPS-to-dashboard
+hop used the dashboard's `EXPORT_TOKEN`, an unsigned shared bearer. It now
+follows the same rules as a backend service identity, but the dashboard is
+the verifier (Xore-Inc/apiary-dashboard `src/server/exportIdentity.ts`):
+
+- **Caller** `vps-export`, its own Ed25519 key, issued on the VPS with
+  `issue-service-identity.sh vps-export` (no `--registry`: the registry is on
+  the homeserver). The private key is root 0600 in
+  `/etc/apiary/service-identities/` on the VPS and is never mounted into a
+  container, written to an env file, put on a command line or logged.
+- **Assertion** `X-Export-Assertion`, minted per pull by
+  `mint-service-assertion.sh vps-export GET /export/portbridge-manual-blackhole.txt --aud apiary-dashboard:export`
+  and handed to curl through its stdin config:
+  - header `{"alg":"EdDSA","typ":"JWT","kid":...}`;
+  - claims, exactly these: `iss=vps-export`, `sub=service:vps-export`,
+    `aud=apiary-dashboard:export`, `iat`, `nbf`, `exp` (60 s), `jti`,
+    `htm=GET`, `htu=/export/portbridge-manual-blackhole.txt`.
+- **Verification**, in this order: `alg` (EdDSA only; `none`, HS/RS/ES and
+  `jwk`/`jku`/`x5u`/`crit` headers refused), kid registered and not
+  denylisted, the signature against that kid's key, the exact claim set,
+  `iss`/`sub` against the kid's caller, `aud`, time (lifetime at most 300 s,
+  30 s skew, `nbf`), `htm`/`htu` against the request, the allow-list in code
+  (`EXPORT_CALLERS`: `vps-export` → that one route), and a one-time `jti`
+  (per process; the dashboard is one container; bounded, fails closed). An
+  assertion sent with `X-Export-Token` is refused. No other route reads the
+  header. There is no IP allow-list.
+- **Files (homeserver, dashboard secrets mount, read-only in the container):**
+  `/var/dockge/stacks/apiary-dashboard/secrets/export-identities`
+  (`EXPORT_IDENTITIES_FILE`, `kid caller public-key`) and
+  `.../export-identity-denylist` (`EXPORT_IDENTITY_DENYLIST_FILE`, kids or
+  `ed25519:` fingerprints), both `0440 root:deploy-runner` like the keys next
+  to them. Re-read within two seconds of a change.
+- **Logs:** `export_identity_ok` (kid), `export_identity_refused` and
+  `export_identity_would_refuse` (fixed reason), as dashboard named events.
+  No token value is ever logged.
+- **Where it runs on the VPS:** `apiary-manual-blackhole-pull.timer` (every
+  5 minutes) starts `apiary-manual-blackhole-pull.service`, which runs
+  `vps/portbridge-manual-blackhole-refresh.sh` once with `EXPORT_SIGNER` set.
+  The script keeps all its checks (HTTP 200, non-empty, `text/plain`, every
+  line an address) and writes `manual.txt` into the `portbridge-blackhole`
+  volume atomically. Install it with `vps/install-manual-blackhole-pull.sh`.
+  The `portbridge-manual-blackhole-refresh` sidecar is retired.
+
+**Rotate:** issue a new kid on the VPS (`issue-service-identity.sh vps-export`),
+add its printed line to `export-identities`, run
+`issue-service-identity.sh vps-export --activate <kid>`, check one good pull
+(`export_identity_ok` with the new kid), then denylist or remove the old line
+and delete the old key.
+
+**Revoke:** add the kid or fingerprint to `export-identity-denylist`. The next
+pull is a 401 and the VPS keeps its last good list.
+
+**`EXPORT_IDENTITY_MODE`** (dashboard): `observe` (default) still lets the
+retired bearer through and logs `export_identity_would_refuse`; `enforce`
+refuses it with 401. Rollout: dashboard in `observe` with the two files, then
+issue and register the identity, install the timer and stop the sidecar in the
+same step, watch several real pulls with zero `would_refuse` and zero
+refusals, then set `enforce` and unset `EXPORT_TOKEN` on the dashboard and
+`BLACKHOLE_EXPORT_TOKEN` on the VPS.
+
+**Rollback:** set `EXPORT_IDENTITY_MODE=observe` and restore `EXPORT_TOKEN` from
+the dashboard `.env` backup, redeploy the dashboard; on the VPS disable the
+timer, restore the compose and `.env` backups and bring the sidecar back with
+`docker compose --profile blackhole up -d portbridge-manual-blackhole-refresh`.
 
 ## Dev credential pair
 
@@ -803,7 +873,8 @@ Where the values go:
 
 There is none. Leave `BACKEND_EXPORT_TOKEN` unset: the backend refuses to boot
 with any `EXPORT_TOKEN*` variable set. The VPS pull goes through the
-dashboard's export route and the dashboard's service identity (above).
+dashboard's export route and the dashboard's service identity (above). Since #4432 the VPS signs that pull with its own
+identity too ("The VPS export pull's identity").
 
 ### Diagnostics token (#4235, deprecated by #4422)
 

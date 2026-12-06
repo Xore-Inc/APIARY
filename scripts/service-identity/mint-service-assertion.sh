@@ -9,6 +9,11 @@
 # the assertion. Without it the generic apiary-backend, which an instance with
 # its own audience logs and, under IDENTITY_MODE=strict, refuses.
 #
+# #4432: the VPS export pull (caller vps-export) signs for the dashboard's own
+# export route instead: PATH /export/portbridge-manual-blackhole.txt with
+# --aud apiary-dashboard:export, verified by the dashboard
+# (src/server/exportIdentity.ts), not the backend.
+#
 # Reads the caller's current key id from $SERVICE_IDENTITY_DIR/<caller>.kid and
 # its private key from $SERVICE_IDENTITY_DIR/<kid>.key (root 0600, made by
 # issue-service-identity.sh). The JWS is EdDSA with a kid, claims iss, sub,
@@ -30,7 +35,7 @@ esac
 [[ "$aud" =~ ^[A-Za-z0-9._:-]{1,64}$ ]] || { echo "bad audience" >&2; exit 2; }
 [[ "$caller" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || { echo "bad caller name" >&2; exit 2; }
 [[ "$method" =~ ^(GET|HEAD|POST|PUT|PATCH|DELETE)$ ]] || { echo "bad method" >&2; exit 2; }
-[[ "$path" =~ ^/api/v1/[A-Za-z0-9._~%/-]*$ ]] || { echo "bad path (no query, no quotes)" >&2; exit 2; }
+[[ "$path" =~ ^/api/v1/[A-Za-z0-9._~%/-]*$ || "$path" =~ ^/export/[A-Za-z0-9._-]+$ ]] || { echo "bad path (no query, no quotes)" >&2; exit 2; }
 kid=$(head -1 "$dir/$caller.kid" 2>/dev/null || true)
 [[ "$kid" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "no service identity for $caller in $dir (run issue-service-identity.sh)" >&2; exit 2; }
 key="$dir/$kid.key"
