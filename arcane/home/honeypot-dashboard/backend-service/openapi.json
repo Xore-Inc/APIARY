@@ -14154,6 +14154,24 @@
             }
           },
           {
+            "description": "`cursor` pages the list by search_after on one point-in-time snapshot, newest first (`limit` is then the page size, at most 100); the answer carries `total` and `next` (apiary-dashboard#554).",
+            "in": "query",
+            "name": "paging",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next` cursor of the page before (with paging=cursor). A cursor older than two minutes is answered 410.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Operator identity the BFF forwards; workbench_api.rs's require_actor rejects a missing or blank value with a JSON 401. A verified administrator (the actor assertion) lists every account's runs; any other caller lists its own.",
             "in": "header",
             "name": "X-Actor-Username",
@@ -14194,6 +14212,14 @@
               }
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The cursor has expired; start the list again."
           },
           "502": {
             "content": {

@@ -268,6 +268,13 @@ pub struct ListRunsQuery {
     from: Option<String>,
     #[serde(default)]
     to: Option<String>,
+    /// `cursor` pages the list (apiary-dashboard#554); the answer then
+    /// carries `total` and `next`.
+    #[serde(default)]
+    paging: Option<String>,
+    /// The `next` cursor of the page before, with `paging=cursor`.
+    #[serde(default)]
+    after: Option<String>,
 }
 
 #[utoipa::path(
@@ -280,12 +287,15 @@ pub struct ListRunsQuery {
         ("since" = inline(Option<String>), Query, description = "Window of the runs' created_at: `all`, or a duration such as `24h` or `7d`. from/to replace it."),
         ("from" = inline(Option<String>), Query, description = "Window start, RFC 3339, inclusive. Replaces since."),
         ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, inclusive. Replaces since."),
+        ("paging" = inline(Option<String>), Query, description = "`cursor` pages the list by search_after on one point-in-time snapshot, newest first (`limit` is then the page size, at most 100); the answer carries `total` and `next` (apiary-dashboard#554)."),
+        ("after" = inline(Option<String>), Query, description = "The `next` cursor of the page before (with paging=cursor). A cursor older than two minutes is answered 410."),
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards; workbench_api.rs's require_actor rejects a missing or blank value with a JSON 401. A verified administrator (the actor assertion) lists every account's runs; any other caller lists its own."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
         (status = 401, description = "No valid service token (or, on the Workbench, no actor identity).", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 410, description = "The cursor has expired; start the list again.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = inline(serde_json::Value), content_type = "application/json"),
     ),
     security(("serviceToken" = [])),
@@ -305,6 +315,26 @@ pub async fn list_runs(
     )
     .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
     let scope = run_list_scope(verified.as_ref().map(|Extension(v)| v), &actor);
+    if query.paging.as_deref() == Some("cursor") {
+        let after = query.after.as_deref().filter(|text| !text.is_empty());
+        if let Some(after) = after {
+            crate::store_window::check_cursor_shape(after).map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+        }
+        let size = if query.limit == 0 { workbench_es::RUN_PAGE_MAX } else { query.limit };
+        let page = workbench_es::list_runs_page(&state.es, scope, &query.hash, size, window, after)
+            .await
+            .map_err(|err| {
+                let text = err.to_string();
+                if text == crate::store_window::CURSOR_EXPIRED {
+                    error(StatusCode::GONE, text)
+                } else if text == crate::store_window::CURSOR_FOREIGN {
+                    error(StatusCode::BAD_REQUEST, text)
+                } else {
+                    error(StatusCode::BAD_GATEWAY, text)
+                }
+            })?;
+        return Ok(Json(json!({"runs": page.runs, "total": page.total, "next": page.next})));
+    }
     let runs = workbench_es::list_runs_in_scope(&state.es, scope, &query.hash, query.limit, window)
         .await
         .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?;
