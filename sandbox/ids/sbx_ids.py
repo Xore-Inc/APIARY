@@ -95,7 +95,7 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def write_json(path: Path, data, mode: int = 0o644) -> None:
+def write_json(path: Path, data, mode: int = 0o640) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     with os.fdopen(fd, "w") as handle:
         json.dump(data, handle, indent=1, sort_keys=True)
@@ -139,6 +139,13 @@ def docker_base(name: str = "") -> list:
     return argv
 
 
+def readable_by_detector(path: Path, mode: int) -> None:
+    """Root-owned, group 65534 (the detection container's user): it reads the
+    ruleset and nobody else on the host needs to."""
+    os.chown(path, 0, UID)
+    os.chmod(path, mode)
+
+
 def image_uid(user: str) -> int:
     done = subprocess.run([DOCKER, "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--log-driver", "none",
                            "--entrypoint", "id", IMAGE, "-u", user], capture_output=True, text=True, timeout=120)
@@ -149,8 +156,8 @@ def image_uid(user: str) -> int:
 
 def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> dict:
     """Fetch, test and activate a ruleset release; record the outcome in the status row."""
-    root.mkdir(mode=0o755, parents=True, exist_ok=True)
-    (root / "releases").mkdir(mode=0o755, exist_ok=True)
+    root.mkdir(mode=0o750, parents=True, exist_ok=True)
+    (root / "releases").mkdir(mode=0o750, exist_ok=True)
     attempted = now_iso()
     status = {"source": "suricata-sandbox", "kind": "ids-rules",
               "upstream": "Suricata ET Open + the VPS's enabled sources and our sandbox rules (suricata-update on the homeserver, for the sandbox runs)",
@@ -168,7 +175,7 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
         # suricata-update reads the image's /etc/suricata (owned by its suricata user,
         # 0640), so the fetch runs as that user, not as root.
         owner = image_uid("suricata")
-        os.chmod(staging, 0o755)
+        os.chmod(staging, 0o750)
         os.chown(staging, owner, owner)
         script = "set -e; suricata-update update-sources; " + " ".join(f"suricata-update enable-source {s};" for s in SOURCES) + \
             " suricata-update --suricata-conf /cfg/suricata.yaml --local /local/sandbox.rules --disable-conf /local/disable.conf --no-test --no-reload;" \
@@ -188,13 +195,13 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
         built = staging / "rules"
         if not (built / "classification.config").is_file():
             raise RuntimeError("the release has no classification.config")
-        # Written by the fetch's user with its umask; the detection user reads them.
-        os.chmod(built, 0o755)
+        # Written by the fetch's user; from here on root's, readable by the detection user.
+        readable_by_detector(built, 0o750)
         for path in built.iterdir():
             if path.is_file() and not path.is_symlink():
-                os.chmod(path, 0o644)
+                readable_by_detector(path, 0o640)
         (built / "threshold.config").write_text("# no thresholds: every alert of a run is kept\n")
-        os.chmod(built / "threshold.config", 0o644)
+        readable_by_detector(built / "threshold.config", 0o640)
         # Load the release in the detection container before anything uses it.
         test = subprocess.run(docker_base() + ["-v", f"{built}:/rules:ro", "-v", f"{CONFIG}:/cfg/suricata.yaml:ro",
                                                "--entrypoint", "suricata", IMAGE, "-T", "-c", "/cfg/suricata.yaml", "-l", "/tmp"],
@@ -212,15 +219,16 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             version = f"{stamp}-{digest[:12]}"
             target = root / "releases" / version
-            target.mkdir(mode=0o755)
+            target.mkdir(mode=0o750)
+            readable_by_detector(target, 0o750)
             for name in ("suricata.rules", "classification.config", "reference.config"):
                 if (built / name).is_file():
                     shutil.copyfile(built / name, target / name)
-                    os.chmod(target / name, 0o644)
+                    readable_by_detector(target / name, 0o640)
             shutil.copyfile(LOCAL_RULES, target / "sandbox.rules")
             (target / "threshold.config").write_text("# no thresholds: every alert of a run is kept\n")
             for name in ("sandbox.rules", "threshold.config"):
-                os.chmod(target / name, 0o644)
+                readable_by_detector(target / name, 0o640)
             sources = {}
             for path in sorted((staging / "update" / "cache").glob("*")):
                 if path.is_file() and path.name != "index.yaml":
@@ -265,11 +273,10 @@ def prune(root: Path, keep_version: str) -> None:
 
 
 def prepare_out(out: Path) -> None:
-    """The container's only writable mount. Readable by the host's readers (the
-    run directory above it keeps its own, tighter, permissions)."""
-    out.mkdir(mode=0o755, parents=True, exist_ok=True)
+    """The container's only writable mount; the host side reads it as root."""
+    out.mkdir(mode=0o750, parents=True, exist_ok=True)
     os.chown(out, UID, UID)
-    os.chmod(out, 0o755)
+    os.chmod(out, 0o750)
 
 
 def detect_argv(release: dict, out: Path, home_net: str, name: str) -> list:
