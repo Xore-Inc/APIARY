@@ -526,7 +526,7 @@ def main() -> int:
             gpu_queue.update_status(ES_HOST, job_id, "completed", result=result)
             detail = (f"{len(result['summary'])} characters, {result.get('seconds')} s"
                       if job_type == report_llm.SUMMARY_JOB_TYPE
-                      else f"{result['offered']} rule(s) passed the linter, {len(result['rejected'])} rejected")
+                      else f"{result['rules_offered']} rule(s) passed the linter, {len(result['rejected'])} rejected")
             print(f"[gpu-queue-drain] {job_id} ({ref}): {job_type} completed ({detail})")
             return 0
         if job_type == "vault-rag":
