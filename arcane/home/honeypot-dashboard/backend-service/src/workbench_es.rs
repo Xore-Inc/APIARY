@@ -459,6 +459,22 @@ pub async fn update_run<F>(
     es: &Es,
     id: &str,
     owner: &str,
+    mutate: F,
+) -> Result<WorkbenchRun, UpdateRunError>
+where
+    F: FnMut(&mut WorkbenchRun) -> Result<bool, String>,
+{
+    update_run_in_scope(es, id, RunScope::Owner(owner), mutate).await
+}
+
+/// `update_run` for a run whose owner is in `scope` (dash#557). Only the
+/// share-link routes pass `RunScope::AllAccounts`, and only for a verified
+/// administrator (`workbench_api::run_list_scope`); a run outside the scope
+/// answers `NotFound`, exactly like a run that does not exist.
+pub async fn update_run_in_scope<F>(
+    es: &Es,
+    id: &str,
+    scope: RunScope<'_>,
     mut mutate: F,
 ) -> Result<WorkbenchRun, UpdateRunError>
 where
@@ -477,7 +493,7 @@ where
         };
         let mut run: WorkbenchRun =
             serde_json::from_value(doc).map_err(|error| UpdateRunError::Storage(error.into()))?;
-        if run.id != id || run.owner != owner {
+        if run.id != id || !scope.includes(&run.owner) {
             return Err(UpdateRunError::NotFound);
         }
         let changed = mutate(&mut run).map_err(UpdateRunError::Mutate)?;

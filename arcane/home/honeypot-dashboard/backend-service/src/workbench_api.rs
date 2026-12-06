@@ -66,6 +66,18 @@ pub fn run_list_scope<'a>(verified: Option<&VerifiedActor>, actor: &'a str) -> R
     }
 }
 
+/// Which runs a share-link write (create, revoke) may change (dash#557). Only
+/// a verified production administrator reaches every account's run. A
+/// developer on the dev credential pair (#3866) keeps the admin role in its
+/// assertion, but its actor is `dev:`-prefixed and it writes to its own runs
+/// only: the dev key must never open a path into production records.
+pub fn share_write_scope<'a>(verified: Option<&VerifiedActor>, actor: &'a str) -> RunScope<'a> {
+    match verified {
+        Some(verified) if verified.role == Role::Admin && !verified.username.starts_with(crate::trust::DEV_ACTOR_PREFIX) => RunScope::AllAccounts,
+        _ => RunScope::Owner(actor),
+    }
+}
+
 #[derive(Deserialize)]
 pub struct AnalyzersQuery {
     #[serde(default)]
@@ -187,7 +199,7 @@ pub async fn create_run(
             // The live-link cap applies as on the report.
             let mut shares = Vec::new();
             for link in &share_links {
-                match issue_share(&state, &run.id, &actor, link.expires_in_days, &link.label).await {
+                match issue_share(&state, &run.id, &actor, RunScope::Owner(&actor), link.expires_in_days, &link.label).await {
                     Ok(issued) => shares.push(issued),
                     Err((_, Json(err))) => shares.push(json!({"label": link.label, "error": err["error"]})),
                 }
@@ -464,7 +476,7 @@ pub async fn save_recipe(
 
 #[cfg(test)]
 mod tests {
-    use super::{require_actor, run_list_scope, CreateRunBody, SaveRecipeBody};
+    use super::{require_actor, run_list_scope, share_write_scope, CreateRunBody, SaveRecipeBody};
     use crate::trust::{Role, VerifiedActor};
     use crate::workbench_es::RunScope;
     use axum::http::{HeaderMap, StatusCode};
@@ -559,6 +571,36 @@ mod tests {
         ]))
         .expect("must accept");
         assert_eq!(run_list_scope(None, &actor), RunScope::Owner("root"));
+    }
+
+    #[test]
+    fn share_writes_reach_another_accounts_run_only_for_a_verified_production_admin() {
+        // dash#557: a verified admin reaches any owner's run; a viewer, an
+        // admin role that is only a header, or the dev pair's admin
+        // (`dev:`-prefixed actor, #3866) reaches its own run and nothing else.
+        let admin = verified(Role::Admin);
+        assert_eq!(share_write_scope(Some(&admin), "root"), RunScope::AllAccounts);
+        assert!(share_write_scope(Some(&admin), "root").includes("operator-b"));
+        let viewer = verified(Role::Viewer);
+        assert!(share_write_scope(Some(&viewer), "analyst").includes("analyst"));
+        assert!(!share_write_scope(Some(&viewer), "analyst").includes("operator-b"));
+        let actor = require_actor(&headers(&[("x-actor-username", "root"), ("x-actor-role", "admin")])).expect("must accept");
+        assert!(!share_write_scope(None, &actor).includes("operator-b"));
+        let dev = VerifiedActor { subject: "dev:sub-x".into(), username: "dev:alice".into(), role: Role::Admin };
+        assert_eq!(share_write_scope(Some(&dev), "dev:alice"), RunScope::Owner("dev:alice"));
+        assert!(!share_write_scope(Some(&dev), "dev:alice").includes("operator-b"));
+    }
+
+    #[test]
+    fn a_revoked_by_field_round_trips_and_stays_off_older_records() {
+        // dash#557: an administrator's revoke is recorded on the link; a
+        // record written before the field existed still parses.
+        let old: crate::workbench_domain::RunShare = serde_json::from_value(serde_json::json!({
+            "id": "share_1", "created_by": "alice", "created_at": "t", "expires_at": "t", "revoked_at": ""
+        }))
+        .expect("an older record parses");
+        assert_eq!(old.revoked_by, "");
+        assert!(serde_json::to_value(&old).expect("serializes").get("revoked_by").is_none());
     }
 
     #[test]
@@ -884,45 +926,63 @@ pub struct CreateShareBody {
 #[utoipa::path(
     post,
     path = "/api/v1/workbench/runs/{id}/shares",
-    summary = "Create a read-only share link for one of the caller's runs (#4102). The answer carries the link's access code once; only its hash is kept.",
+    summary = "Create a read-only share link on one of the caller's runs, or on any account's run for a verified administrator (#4102, dash#557). The link records its creator; the answer carries the link's access code once and only its hash is kept.",
     params(("id" = inline(String), Path, description = "Run id.")),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
-        (status = 400, description = "Rejected: the expiry is out of bounds, or the run is not the caller's.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the expiry is out of bounds, or the run already has the maximum of live links.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
-        (status = 404, description = "No such run.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run in the caller's scope: another account's run reads as absent unless the caller is a verified administrator.", body = inline(serde_json::Value), content_type = "application/json"),
     ),
     security(("serviceToken" = [])),
 )]
 pub async fn create_run_share(
     State(state): State<AppState>,
     headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
     Path(id): Path<String>,
     Json(body): Json<CreateShareBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
-    issue_share(&state, &id, &actor, body.expires_in_days, &body.label).await.map(Json)
+    // dash#557: a verified administrator may share any account's run. The
+    // admin is the signed assertion's role, never a header or body field.
+    let scope = share_write_scope(verified.as_ref().map(|Extension(v)| v), &actor);
+    issue_share(&state, &id, &actor, scope, body.expires_in_days, &body.label).await.map(Json)
 }
 
-/// One new share link on the caller's run, with its access record; the answer
-/// carries the code once (#4102, #4228).
-async fn issue_share(state: &AppState, id: &str, actor: &str, expires_in_days: u32, label: &str) -> Result<Value, (StatusCode, Json<Value>)> {
+/// One new share link on a run in `scope`, with its access record; the answer
+/// carries the code once (#4102, #4228). `actor` is recorded as the link's
+/// creator, which for an administrator may differ from the run's owner
+/// (dash#557).
+async fn issue_share(
+    state: &AppState,
+    id: &str,
+    actor: &str,
+    scope: RunScope<'_>,
+    expires_in_days: u32,
+    label: &str,
+) -> Result<Value, (StatusCode, Json<Value>)> {
     let now = chrono::Utc::now();
     let share = crate::run_shares::new_share(actor, expires_in_days, label, now)
         .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
     let stored = share.clone();
-    match workbench_es::update_run(&state.es, id, actor, |run| {
+    match workbench_es::update_run_in_scope(&state.es, id, scope, |run| {
+        // The cap is per run, whoever made the links (the owner or an
+        // administrator), so the message says so.
         let live = run.shares.iter().filter(|s| crate::run_shares::share_is_live(s, now)).count();
         if live >= crate::run_shares::MAX_LIVE_SHARES {
-            return Err(format!("this run already has {live} live share links; revoke one first"));
+            return Err(format!("this run already has {live} live share links (by its owner and administrators together); revoke one first"));
         }
         run.shares.push(stored.clone());
         Ok(true)
     })
     .await
     {
+        Ok(run) if run.owner != actor => {
+            tracing::info!(run = %id, share = %share.id, creator = %actor, "share link created on another account's run by an administrator");
+        }
         Ok(_) => {}
-        Err(UpdateRunError::NotFound) => return Err(error(StatusCode::NOT_FOUND, "workbench record not found")),
+        Err(UpdateRunError::NotFound) => return Err(error(StatusCode::NOT_FOUND, "run not found, or not yours to share")),
         Err(UpdateRunError::Mutate(message)) => return Err(error(StatusCode::BAD_REQUEST, message)),
         Err(UpdateRunError::Storage(err)) => return Err(error(StatusCode::BAD_GATEWAY, err.to_string())),
     }
@@ -944,7 +1004,7 @@ async fn issue_share(state: &AppState, id: &str, actor: &str, expires_in_days: u
 #[utoipa::path(
     delete,
     path = "/api/v1/workbench/runs/{id}/shares/{share_id}",
-    summary = "Revoke one share link on the caller's run (#4102). The next view refuses it.",
+    summary = "Revoke one share link on the caller's run, or on any account's run for a verified administrator (#4102, dash#557). The next view refuses it.",
     params(
         ("id" = inline(String), Path, description = "Run id."),
         ("share_id" = inline(String), Path, description = "Share id."),
@@ -953,17 +1013,22 @@ async fn issue_share(state: &AppState, id: &str, actor: &str, expires_in_days: u
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: no such share on this run.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run in the caller's scope.", body = inline(serde_json::Value), content_type = "application/json"),
     ),
     security(("serviceToken" = [])),
 )]
 pub async fn revoke_run_share(
     State(state): State<AppState>,
     headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
     Path((id, share_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let actor = require_actor(&headers)?;
+    // dash#557: whoever may create a link on a run may also revoke links on it.
+    let scope = share_write_scope(verified.as_ref().map(|Extension(v)| v), &actor);
     let now = chrono::Utc::now().to_rfc3339();
-    match workbench_es::update_run(&state.es, &id, &actor, |run| {
+    match workbench_es::update_run_in_scope(&state.es, &id, scope, |run| {
+        let owner = run.owner.clone();
         let share = run
             .shares
             .iter_mut()
@@ -973,12 +1038,20 @@ pub async fn revoke_run_share(
             return Ok(false);
         }
         share.revoked_at = now.clone();
+        if owner != actor {
+            share.revoked_by = actor.clone();
+        }
         Ok(true)
     })
     .await
     {
-        Ok(_) => Ok(Json(json!({"revoked": share_id}))),
-        Err(UpdateRunError::NotFound) => Err(error(StatusCode::NOT_FOUND, "workbench record not found")),
+        Ok(run) => {
+            if run.owner != actor {
+                tracing::info!(run = %id, share = %share_id, revoker = %actor, "share link revoked on another account's run by an administrator");
+            }
+            Ok(Json(json!({"revoked": share_id})))
+        }
+        Err(UpdateRunError::NotFound) => Err(error(StatusCode::NOT_FOUND, "run not found, or not yours to change")),
         Err(UpdateRunError::Mutate(message)) => Err(error(StatusCode::BAD_REQUEST, message)),
         Err(UpdateRunError::Storage(err)) => Err(error(StatusCode::BAD_GATEWAY, err.to_string())),
     }

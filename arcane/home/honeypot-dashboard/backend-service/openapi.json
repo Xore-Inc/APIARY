@@ -15127,7 +15127,7 @@
                 "schema": {}
               }
             },
-            "description": "Rejected: the expiry is out of bounds, or the run is not the caller's."
+            "description": "Rejected: the expiry is out of bounds, or the run already has the maximum of live links."
           },
           "401": {
             "content": {
@@ -15148,7 +15148,7 @@
                 "schema": {}
               }
             },
-            "description": "No such run."
+            "description": "No such run in the caller's scope: another account's run reads as absent unless the caller is a verified administrator."
           }
         },
         "security": [
@@ -15160,7 +15160,7 @@
             "serviceToken": []
           }
         ],
-        "summary": "Create a read-only share link for one of the caller's runs (#4102). The answer carries the link's access code once; only its hash is kept.",
+        "summary": "Create a read-only share link on one of the caller's runs, or on any account's run for a verified administrator (#4102, dash#557). The link records its creator; the answer carries the link's access code once and only its hash is kept.",
         "tags": [
           "reports"
         ]
@@ -15218,6 +15218,14 @@
               }
             },
             "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such run in the caller's scope."
           }
         },
         "security": [
@@ -15229,7 +15237,7 @@
             "serviceToken": []
           }
         ],
-        "summary": "Revoke one share link on the caller's run (#4102). The next view refuses it.",
+        "summary": "Revoke one share link on the caller's run, or on any account's run for a verified administrator (#4102, dash#557). The next view refuses it.",
         "tags": [
           "reports"
         ]
