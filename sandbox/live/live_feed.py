@@ -775,6 +775,26 @@ def mitm_events(line: bytes, n: int):
 
 
 SEVERITY = {1: "high", 2: "medium", 3: "low", 4: "info"}
+# #4369: the alert's whole EVE record rides along for the Threats tab's detail view;
+# above this size its packet and body fields are dropped (and named in `_dropped`).
+EVE_RAW_MAX = 96 * 1024
+EVE_BULK = (("packet",), ("payload",), ("payload_printable",), ("http", "http_response_body"), ("http", "http_response_body_printable"),
+            ("http", "http_request_body"), ("http", "http_request_body_printable"))
+
+
+def eve_raw(ev: dict, size: int) -> dict:
+    if size <= EVE_RAW_MAX:
+        return ev
+    dropped = []
+    for path in EVE_BULK:
+        node = ev
+        for part in path[:-1]:
+            node = node.get(part) if isinstance(node, dict) else None
+        if isinstance(node, dict) and path[-1] in node:
+            del node[path[-1]]
+            dropped.append(".".join(path))
+    ev["_dropped"] = dropped
+    return ev
 
 
 def eve_event(line: bytes):
@@ -790,7 +810,7 @@ def eve_event(line: bytes):
             "dst": f"{clean(ev.get('dest_ip', ''), 64)}:{ev.get('dest_port', '')}", "proto": clean(ev.get("proto", ""), 16),
             "sid": alert.get("signature_id"), "signature": clean(alert.get("signature", ""), 512), "category": clean(alert.get("category", ""), 256),
             "severity": sev, "level": SEVERITY.get(sev, "low"), "action": clean(alert.get("action", ""), 16),
-            "app_proto": clean(ev.get("app_proto", ""), 32)}
+            "app_proto": clean(ev.get("app_proto", ""), 32), "raw": eve_raw(ev, len(line))}
 
 
 GUEST_KINDS = {"proc", "proc_exit", "file", "note", "control"}
@@ -911,7 +931,8 @@ def sources_of(state: dict) -> dict:
         "network": entry(network, reasons.get("network", "This run has no live capture on the sandbox host."),
                          "Plaintext HTTP is reassembled from the capture; HTTPS bodies need the mitm mode or TLS interception." if network and not feeds.get("mitm") else ""),
         "http_decrypted": entry(bool(feeds.get("mitm")), "HTTPS is not decrypted in this run (choose the mitm network mode or TLS interception)."),
-        "threats": entry(bool(feeds.get("eve")), "No Suricata sensor watches this run's guest, so there are no live alerts. The PCAP download can be run through a sensor offline."),
+        "threats": entry(bool(feeds.get("eve")), "No Suricata pass reads this run's capture, so there are no live alerts.",
+                         "Suricata reads the guest's capture as it is written; alerts appear once its rules are loaded (about half a minute after the run starts, packets from before are not lost). The report has the complete pass." if feeds.get("eve") else ""),
         "processes": entry(bool(feeds.get("console") or feeds.get("telemetry")), reasons.get("processes", "This run has no live guest monitor."),
                            "From the guest's Sysmon log over its one-way serial line, as each event is written; the end-of-run Sysmon export is the full record." if feeds.get("telemetry") else ""),
         "files": entry(bool(feeds.get("console") or feeds.get("telemetry")), reasons.get("files", "This run has no live guest monitor.")),

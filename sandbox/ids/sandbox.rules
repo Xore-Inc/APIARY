@@ -1,0 +1,12 @@
+# Our own Suricata rules for the sandbox runs (#4369), added to every ruleset
+# release by `sbx_ids.py update-rules` next to ET Open and the other sources.
+# SIDs 9436900-9436999 are this file's.
+#
+# The self-test rules fire on a DNS query or an HTTP request for the decoy test
+# host. It is under example.com (reserved by IANA, nothing to reach), so a run can
+# prove the sensor end to end with a benign sample that only looks the name up.
+alert dns $HOME_NET any -> any any (msg:"APIARY sandbox IDS self-test: DNS query for the decoy test domain"; dns.query; content:"apiary-ids-selftest.example.com"; nocase; endswith; classtype:misc-activity; sid:9436901; rev:1; metadata:apiary_issue 4369, created_at 2026_12_06;)
+alert http $HOME_NET any -> any any (msg:"APIARY sandbox IDS self-test: HTTP request to the decoy test host"; flow:established,to_server; http.host; content:"apiary-ids-selftest.example.com"; endswith; classtype:misc-activity; sid:9436902; rev:1; metadata:apiary_issue 4369, created_at 2026_12_06;)
+# The EICAR anti-virus test file in any stream the guest receives or sends.
+alert tcp any any -> $HOME_NET any (msg:"APIARY sandbox: EICAR test file delivered to the guest"; flow:established; content:"EICAR-STANDARD-ANTIVIRUS-TEST-FILE"; classtype:misc-activity; sid:9436903; rev:1; metadata:apiary_issue 4369, created_at 2026_12_06;)
+alert tcp $HOME_NET any -> any any (msg:"APIARY sandbox: EICAR test file sent by the guest"; flow:established; content:"EICAR-STANDARD-ANTIVIRUS-TEST-FILE"; classtype:misc-activity; sid:9436904; rev:1; metadata:apiary_issue 4369, created_at 2026_12_06;)

@@ -533,7 +533,18 @@ panel; lookup services have a 6 h window, so a pass that stops running trips the
 sources list, the IOC catalog (hash and domain rows), the source (IP) pages and the IOC pages
 show it.
 
-**Suricata ET Open** runs on the VPS only (the homeserver has no Suricata):
+**Sandbox Suricata (#4369).** The homeserver runs Suricata only over the
+sandbox runs' own captures (`sandbox/ids/sbx_ids.py`, the same pinned
+`base-suricata` image as the VPS, no network, no capabilities; see
+`docs/sandbox/README.md`, "Suricata over the run capture"). Its ruleset is
+`suricata-update` with the VPS's sources plus `sandbox/ids/sandbox.rules`, run by
+the daily feeds run (`sandbox_ids_rules`), tested with `suricata -T` and activated
+as `/var/lib/apiary/rules/suricata-sandbox/releases/<UTC stamp>-<sha12>`
+(`current` points at it; five kept); its freshness row is `suricata-sandbox`
+(36 h). Each run's `ids.ruleset.version` names the release that produced its
+alerts. By hand: `sudo python3 -I /usr/local/libexec/honeypot-sandbox/ids/sbx_ids.py update-rules`.
+
+**Suricata ET Open** on the honeypot traffic runs on the VPS only:
 `hp-suricata-rules-refresh` runs `suricata-update` every 6 h and live-reloads
 Suricata (SIGUSR2; its limit is 1536M for the reload), and writes
 `logs/suricata/feeds/rules-refresh.json`, which the daily, weekly and 15 min

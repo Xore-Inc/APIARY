@@ -276,6 +276,10 @@ class FeedOverPcap(unittest.TestCase):
         live = live_feed.Feed({"route": "windows-sandbox", "run_id": "run_x", "feeds": {"telemetry": "/nonexistent.jsonl"}}).hello()["sources"]
         self.assertTrue(live["processes"]["live"] and live["files"]["live"] and live["registry"]["live"] and live["guest_network"]["live"])
         self.assertIn("serial line", live["processes"]["note"])
+        # #4369: with the run's Suricata log the Threats tab is live.
+        eve = live_feed.Feed({"route": "linux-sandbox", "run_id": "run_x", "feeds": {"eve": "/nonexistent/eve.json"}}).hello()["sources"]
+        self.assertTrue(eve["threats"]["live"])
+        self.assertIn("rules are loaded", eve["threats"]["note"])
 
     def test_stats_from_domstats(self):
         values = iter([{"cpu.time": "1000000000", "vcpu.current": "2", "balloon.rss": "2048"},
@@ -307,6 +311,15 @@ class LineSources(unittest.TestCase):
         alert = live_feed.eve_event(json.dumps({"event_type": "alert", "src_ip": "10.10.10.2", "src_port": 4000, "dest_ip": "1.2.3.4",
                                                 "dest_port": 80, "proto": "TCP", "alert": {"signature": "ET MALWARE x", "severity": 1, "signature_id": 7}}).encode())
         self.assertEqual((alert["level"], alert["sid"]), ("high", 7))
+        # #4369: the whole EVE record rides along for the detail view.
+        self.assertEqual(alert["raw"]["alert"]["signature"], "ET MALWARE x")
+        self.assertEqual(alert["raw"]["dest_port"], 80)
+        big = live_feed.eve_event(json.dumps({"event_type": "alert", "src_ip": "10.10.10.2", "dest_ip": "1.2.3.4", "payload": "A" * 200000,
+                                              "packet": "B" * 10, "http": {"hostname": "x.example", "http_response_body": "C" * 10},
+                                              "alert": {"signature": "big", "severity": 2}}).encode())
+        self.assertNotIn("payload", big["raw"])
+        self.assertEqual(big["raw"]["http"], {"hostname": "x.example"})
+        self.assertEqual(big["raw"]["_dropped"], ["packet", "payload", "http.http_response_body"])
         self.assertIsNone(live_feed.eve_event(b'{"event_type": "flow"}'))
         flow = live_feed.mitm_events(json.dumps({"kind": "http", "method": "GET", "url": "https://x.example/a", "status": 200,
                                                  "request_headers": [["Host", "x.example"]], "response_body": {"size": 3, "preview_b64": "YWJj"}}).encode(), 1)

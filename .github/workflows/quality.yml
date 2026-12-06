@@ -1487,6 +1487,10 @@ jobs:
             home: true
             run: python3 -m unittest discover -s sandbox/netgw -p 'test_*.py' -v
 
+          - name: Sandbox Suricata over the run capture, its container and ruleset (#4369)
+            home: true
+            run: python3 -m unittest discover -s sandbox/ids -p 'test_*.py' -v
+
           # #4363: the two gateway images are rebuilt on the host after every base-image re-pin,
           # and the per-mode proofs are tied to their IDs. A rebuild that changes behaviour (the
           # INetSim DNS patch left a zombie per query and the resolver died after ~220 queries,
