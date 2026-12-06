@@ -604,8 +604,12 @@ fn matched_route(request: &axum::extract::Request) -> String {
         .extensions()
         .get::<axum::extract::MatchedPath>()
         .map(|path| path.as_str().to_string())
-        .unwrap_or_else(|| request.uri().path().to_string())
+        .unwrap_or_else(|| UNMATCHED_ROUTE.to_string())
 }
+
+/// What a log line names instead of a path no route matched: the raw path
+/// is caller-chosen text.
+const UNMATCHED_ROUTE: &str = "(no route)";
 
 /// #4422: every refusal of the credential and identity gates is logged, with
 /// a fixed reason, the credential class, method and route (the request id
@@ -697,7 +701,7 @@ async fn gate(
     let method = request.method().clone();
     if principal == trust::Principal::Export {
         if !trust::export_may(&method, matched.as_deref()) {
-            let route = matched.clone().unwrap_or_else(|| request.uri().path().to_string());
+            let route = matched.clone().unwrap_or_else(|| UNMATCHED_ROUTE.to_string());
             return refuse(
                 StatusCode::FORBIDDEN,
                 "the export credential only reads GET /api/v1/ip-block-export".into(),
@@ -711,7 +715,7 @@ async fn gate(
     if let trust::Principal::Caller(caller) = principal {
         // #4422: a scoped bearer is unsigned; its caller moves to a service
         // identity (`x-service-assertion`).
-        let route = matched.clone().unwrap_or_else(|| request.uri().path().to_string());
+        let route = matched.clone().unwrap_or_else(|| UNMATCHED_ROUTE.to_string());
         let reason = "unsigned scoped caller token; use a service identity (x-service-assertion)";
         if trust.identity.mode == service_identity::IdentityMode::Enforce {
             return refuse(StatusCode::UNAUTHORIZED, reason.into(), caller.name(), &method, &route);
@@ -725,7 +729,7 @@ async fn gate(
     }
     let path = request.uri().path().to_string();
     let route = format!("{method} {}", matched.as_deref().unwrap_or(path.as_str()));
-    let log_route = matched.as_deref().unwrap_or(path.as_str()).to_string();
+    let log_route = matched.as_deref().unwrap_or(UNMATCHED_ROUTE).to_string();
     let credential = if principal == trust::Principal::Dev { "dev" } else { "bff" };
     let query = request.uri().query().unwrap_or("").to_string();
     let trust::Evaluation { verdict, would_refuse: soft } = trust.evaluate_full(principal, &method, &path, request.headers(), now);
@@ -847,7 +851,7 @@ async fn caller_gate(
     let path = request.uri().path().to_string();
     let query = request.uri().query().unwrap_or("").to_string();
     let headers = request.headers();
-    let route = matched.unwrap_or(path.as_str()).to_string();
+    let route = matched.unwrap_or(UNMATCHED_ROUTE).to_string();
     if service_identity::carries_actor(headers) {
         return refuse(StatusCode::FORBIDDEN, format!("the {} credential carries no actor", caller.name()), caller.name(), &method, &route);
     }

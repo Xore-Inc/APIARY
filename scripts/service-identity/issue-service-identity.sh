@@ -9,18 +9,26 @@
 # needs and the key's fingerprint (what a denylist line revokes it by).
 #
 #   issue-service-identity.sh <caller> [--registry FILE]
+#   issue-service-identity.sh <caller> --activate <kid>
 #
 # --registry appends the line to the backend's SERVICE_IDENTITIES_FILE on this
-# host; the backend picks it up within seconds, no redeploy. Rotation: issue a
-# new one (the old key stays until you remove its line or denylist its kid).
+# host (the backend picks it up within seconds, no redeploy) and makes the new
+# kid the one the minter signs with. Without it the new key is not used yet:
+# register the printed line on the backend first, then --activate the kid, so
+# the caller never signs with a key the backend does not know. Rotation: issue
+# a new one (the old key stays until you remove its line or denylist its kid).
 set -euo pipefail
 
 dir=${SERVICE_IDENTITY_DIR:-/etc/apiary/service-identities}
 caller=${1:-}
 registry=
-if [[ "${2:-}" == "--registry" ]]; then
-  registry=${3:?--registry needs a file}
-fi
+activate=
+case "${2:-}" in
+  --registry) registry=${3:?--registry needs a file} ;;
+  --activate) activate=${3:?--activate needs a kid} ;;
+  "") ;;
+  *) echo "unknown option ${2}" >&2; exit 2 ;;
+esac
 case "$caller" in
   diagnostics) ;;
   *) echo "usage: $0 <caller> [--registry FILE]; known callers: diagnostics (trust::Caller)" >&2; exit 2 ;;
@@ -32,15 +40,23 @@ fi
 
 umask 077
 install -d -m 0700 "$dir"
+point_at() {
+  printf '%s\n' "$1" > "$dir/$caller.kid.tmp"
+  chmod 0600 "$dir/$caller.kid.tmp"
+  mv -f "$dir/$caller.kid.tmp" "$dir/$caller.kid"
+}
+if [[ -n "$activate" ]]; then
+  [[ "$activate" =~ ^$caller-[0-9]{8}-[0-9a-f]{6}$ && -f "$dir/$activate.key" ]] || { echo "no key $activate for $caller in $dir" >&2; exit 2; }
+  point_at "$activate"
+  echo "activated $activate: the minter now signs with it"
+  exit 0
+fi
 kid="$caller-$(date -u +%Y%m%d)-$(openssl rand -hex 3)"
 key="$dir/$kid.key"
 openssl genpkey -algorithm ed25519 -out "$key" 2>/dev/null
 chmod 0600 "$key"
 public=$(openssl pkey -in "$key" -pubout -outform DER | base64 -w0)
 print=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | cut -c1-22)
-printf '%s\n' "$kid" > "$dir/$caller.kid.tmp"
-chmod 0600 "$dir/$caller.kid.tmp"
-mv -f "$dir/$caller.kid.tmp" "$dir/$caller.kid"
 
 line="$kid $caller $public"
 if [[ -n "$registry" ]]; then
@@ -50,6 +66,10 @@ if [[ -n "$registry" ]]; then
   chmod 0644 "$tmp"
   mv -f "$tmp" "$registry"
   echo "registered $kid in $registry"
+  point_at "$kid"
+  echo "activated $kid"
+else
+  echo "not active yet: register the line below on the backend, then run: $0 $caller --activate $kid"
 fi
 echo "kid: $kid"
 echo "fingerprint: ed25519:$print"

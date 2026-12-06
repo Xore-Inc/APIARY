@@ -31,7 +31,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use axum::http::{HeaderMap, Method, StatusCode};
 use base64::Engine;
@@ -98,21 +98,19 @@ pub fn fingerprint(key: &[u8; 32]) -> String {
 
 // ---- watched files -------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Stamp {
-    modified: Option<SystemTime>,
-    len: u64,
-}
+/// What a watched file held when it was last read: its SHA-256, or None when
+/// it was absent. Compared by content, not mtime and size, so an edit that
+/// keeps the length inside one timestamp tick is still seen.
+type Stamp = Option<[u8; 32]>;
 
-fn stamp(path: &PathBuf) -> std::io::Result<Stamp> {
-    let meta = std::fs::metadata(path)?;
-    Ok(Stamp { modified: meta.modified().ok(), len: meta.len() })
+fn digest(text: &str) -> [u8; 32] {
+    Sha256::digest(text.as_bytes()).into()
 }
 
 #[derive(Debug)]
 struct WatchState<T> {
     value: Arc<T>,
-    stamp: Option<Stamp>,
+    stamp: Stamp,
     checked: Instant,
 }
 
@@ -158,7 +156,9 @@ impl<T: Default> Watched<T> {
         on_error: OnError,
     ) -> Result<Self, String> {
         let value = parse(contents).map_err(|e| format!("{name}: {e}"))?;
-        let stamp = stamp(&path).ok();
+        // The digest of exactly what was parsed: a change that lands after
+        // the boot read is seen on the first check.
+        let stamp = Some(digest(contents));
         Ok(Self {
             path: Some(path),
             state: RwLock::new(WatchState { value: Arc::new(value), stamp, checked: Instant::now() }),
@@ -184,20 +184,21 @@ impl<T: Default> Watched<T> {
             return state.value.clone();
         }
         state.checked = Instant::now();
-        let current = match stamp(path) {
-            Ok(current) => Some(current),
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => Some(text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => {
-                tracing::error!(file = self.name, "[E-IDENTITY] cannot stat the {} file; keeping what was loaded", self.name);
+                tracing::error!(file = self.name, "[E-IDENTITY] cannot read the {} file; keeping what was loaded", self.name);
                 return state.value.clone();
             }
         };
+        let current = text.as_deref().map(digest);
         if current == state.stamp {
             return state.value.clone();
         }
-        let next = match &current {
+        let next = match &text {
             None => Err("the file is gone".to_string()),
-            Some(_) => std::fs::read_to_string(path).map_err(|_| "unreadable".to_string()).and_then(|text| (self.parse)(&text)),
+            Some(text) => (self.parse)(text),
         };
         state.stamp = current;
         match next {
@@ -322,6 +323,9 @@ impl Denylist {
 pub struct ReplayCache {
     seen: Mutex<HashMap<String, i64>>,
     capacity: Option<usize>,
+    /// When a full cache was last pruned (Unix seconds): at most once a
+    /// second, so a full cache does not scan every entry on every request.
+    pruned: Mutex<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -332,7 +336,7 @@ pub enum ReplayRefusal {
 
 impl ReplayCache {
     pub fn with_capacity(capacity: usize) -> Self {
-        Self { seen: Mutex::new(HashMap::new()), capacity: Some(capacity) }
+        Self { seen: Mutex::new(HashMap::new()), capacity: Some(capacity), pruned: Mutex::new(i64::MIN) }
     }
 
     /// Records `jti` for `signer` until `expires`; refuses one already seen.
@@ -344,12 +348,16 @@ impl ReplayCache {
             return Err(ReplayRefusal::Replayed);
         }
         if seen.len() >= capacity {
-            seen.retain(|_, until| *until > now);
+            let mut pruned = self.pruned.lock().unwrap_or_else(|p| p.into_inner());
+            if *pruned != now {
+                *pruned = now;
+                seen.retain(|_, until| *until > now);
+            }
             if seen.len() >= capacity {
                 return Err(ReplayRefusal::Full);
             }
         }
-        seen.insert(key, expires + CLOCK_SKEW_SECS);
+        seen.insert(key, expires.saturating_add(CLOCK_SKEW_SECS));
         Ok(())
     }
 
@@ -370,6 +378,10 @@ pub struct Identity {
     pub registry: Arc<Watched<Registry>>,
     pub denylist: Arc<Watched<Denylist>>,
     pub replay: Arc<ReplayCache>,
+    /// The user assertion and dev keys. A registry line that names one of
+    /// them, at boot or after a reload, verifies nothing: each signer has
+    /// its own key.
+    pub user_keys: Arc<Vec<[u8; 32]>>,
 }
 
 impl Default for Identity {
@@ -379,13 +391,14 @@ impl Default for Identity {
             registry: Arc::new(Watched::fixed(Registry::default())),
             denylist: Arc::new(Watched::fixed(Denylist::default())),
             replay: Arc::new(ReplayCache::default()),
+            user_keys: Arc::new(Vec::new()),
         }
     }
 }
 
 impl Identity {
     pub fn fixed(mode: IdentityMode, registry: Registry, denylist: Denylist) -> Self {
-        Self { mode, registry: Arc::new(Watched::fixed(registry)), denylist: Arc::new(Watched::fixed(denylist)), replay: Arc::new(ReplayCache::default()) }
+        Self { mode, registry: Arc::new(Watched::fixed(registry)), denylist: Arc::new(Watched::fixed(denylist)), replay: Arc::new(ReplayCache::default()), user_keys: Arc::new(Vec::new()) }
     }
 
     /// From `IDENTITY_MODE`, `SERVICE_IDENTITIES_FILE` and
@@ -409,7 +422,7 @@ impl Identity {
                 Watched::load("identity denylist", PathBuf::from(path), &text, Denylist::parse, OnError::KeepLast)?
             }
         };
-        Ok(Self { mode, registry: Arc::new(registry), denylist: Arc::new(denylist), replay: Arc::new(ReplayCache::default()) })
+        Ok(Self { mode, registry: Arc::new(registry), denylist: Arc::new(denylist), replay: Arc::new(ReplayCache::default()), user_keys: Arc::new(Vec::new()) })
     }
 
     pub fn describe(&self) -> String {
@@ -443,7 +456,7 @@ impl Identity {
         let kid = header.kid.filter(|kid| valid_kid(kid)).ok_or(UnknownKid)?;
         let registry = self.registry.get();
         let registered = registry.find(&kid).ok_or(UnknownKid)?;
-        if self.denylist.get().denies(Some(&kid), &registered.key) {
+        if self.denylist.get().denies(Some(&kid), &registered.key) || self.user_keys.contains(&registered.key) {
             return Err(Revoked);
         }
         let signature = b64url(signature).ok_or(Malformed)?;
@@ -459,13 +472,15 @@ impl Identity {
         if claims.aud != AUDIENCE {
             return Err(Audience);
         }
-        if claims.exp <= claims.iat || claims.exp - claims.iat > MAX_LIFETIME_SECS || claims.nbf < claims.iat || claims.nbf > claims.exp {
+        // checked_sub: a wrapped difference must not pass the cap.
+        let lifetime = claims.exp.checked_sub(claims.iat);
+        if !lifetime.is_some_and(|d| (1..=MAX_LIFETIME_SECS).contains(&d)) || claims.nbf < claims.iat || claims.nbf > claims.exp {
             return Err(Lifetime);
         }
         if claims.iat > now + CLOCK_SKEW_SECS || claims.nbf > now + CLOCK_SKEW_SECS {
             return Err(NotYetValid);
         }
-        if now >= claims.exp + CLOCK_SKEW_SECS {
+        if now >= claims.exp.saturating_add(CLOCK_SKEW_SECS) {
             return Err(Expired);
         }
         if claims.htm != method.as_str() || claims.htu != path {
@@ -961,6 +976,42 @@ mod tests {
         assert_eq!(verified.caller, Caller::Diagnostics);
         assert_eq!(id.verify_service(&token, &Method::GET, "/api/v1/source-health", now), Err(ServiceRefusal::Replayed));
         assert!(id.verify_service(&mint(), &Method::GET, "/api/v1/source-health", now).is_ok(), "a fresh jti each time");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_wrapping_lifetime_never_passes_the_cap() {
+        let signer = ServiceSigner::generate("diag-1", Caller::Diagnostics);
+        let id = identity(&[&signer], &[]);
+        let mut claims = signer.claims("GET", PATH, NOW, "wrap-jti-00000000001");
+        claims["iat"] = serde_json::json!(-100);
+        claims["nbf"] = serde_json::json!(-100);
+        claims["exp"] = serde_json::json!(i64::MAX - 30);
+        assert_eq!(verify(&id, &signer.sign_raw(&signer.header(), &claims)), Err(ServiceRefusal::Lifetime));
+        claims["iat"] = serde_json::json!(i64::MIN);
+        claims["nbf"] = serde_json::json!(i64::MIN);
+        claims["exp"] = serde_json::json!(i64::MAX);
+        assert_eq!(verify(&id, &signer.sign_raw(&signer.header(), &claims)), Err(ServiceRefusal::Lifetime));
+    }
+
+    #[test]
+    fn a_registry_line_with_a_user_key_verifies_nothing_even_after_a_reload() {
+        let signer = ServiceSigner::generate("diag-1", Caller::Diagnostics);
+        let mut id = identity(&[&signer], &[]);
+        id.user_keys = Arc::new(vec![signer.public()]);
+        assert_eq!(verify(&id, &signer.mint("GET", PATH, NOW, JTI)), Err(ServiceRefusal::Revoked));
+    }
+
+    #[test]
+    fn a_same_length_denylist_edit_is_still_seen() {
+        let dir = std::env::temp_dir().join(format!("identity-samelen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("denylist");
+        std::fs::write(&path, "diag-20261206-aaaaaa\n").unwrap();
+        let watched = Watched::load("identity denylist", path.clone(), "diag-20261206-aaaaaa\n", Denylist::parse, OnError::KeepLast).unwrap();
+        std::fs::write(&path, "diag-20261206-bbbbbb\n").unwrap();
+        watched.state.write().unwrap().checked = Instant::now() - RELOAD_INTERVAL * 2;
+        assert!(watched.get().entries.contains("diag-20261206-bbbbbb"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

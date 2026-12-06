@@ -434,9 +434,15 @@ impl Trust {
             Err(reason) => return deny(StatusCode::UNAUTHORIZED, format!("actor assertion rejected: {reason}")),
         };
         let would_refuse: Vec<&'static str> = soft.iter().map(|failure| failure.reason()).collect();
-        if let Some(first) = would_refuse.first() {
+        if let Some(first) = soft.first() {
             if self.identity.mode == crate::service_identity::IdentityMode::Enforce {
-                return deny(StatusCode::UNAUTHORIZED, format!("actor assertion rejected: {first}"));
+                // A full replay cache is this server's problem, not the caller's.
+                let status = if soft.contains(&crate::service_identity::UserSoftFailure::ReplayFull) {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    StatusCode::UNAUTHORIZED
+                };
+                return deny(status, format!("actor assertion rejected: {}", first.reason()));
             }
         }
         if mutation && actor.role != Role::Admin {
@@ -517,14 +523,15 @@ impl Trust {
         if claims.aud != AUDIENCE {
             return Err(format!("aud is not {AUDIENCE:?}"));
         }
-        if claims.exp <= claims.iat || claims.exp - claims.iat > MAX_LIFETIME_SECS {
+        // checked_sub: a wrapped difference must not pass the cap (#4422).
+        if !claims.exp.checked_sub(claims.iat).is_some_and(|d| (1..=MAX_LIFETIME_SECS).contains(&d)) {
             return Err(format!("lifetime must be 1..={MAX_LIFETIME_SECS}s"));
         }
         let now = now.timestamp();
         if claims.iat > now + CLOCK_SKEW_SECS {
             return Err("issued in the future".into());
         }
-        if now >= claims.exp + CLOCK_SKEW_SECS {
+        if now >= claims.exp.saturating_add(CLOCK_SKEW_SECS) {
             return Err("expired".into());
         }
         if claims.htm != method.as_str() || claims.htu != path {
@@ -1139,7 +1146,9 @@ fn identity_config(
             "a service identity uses a user assertion key (ACTOR_ASSERTION_PUBLIC_KEY or the dev key); each signer needs its own key".into(),
         ));
     }
-    Ok(identity)
+    // A reloaded registry is held to the same rule on every verification.
+    let user_keys: Vec<[u8; 32]> = user_keys.into_iter().copied().collect();
+    Ok(crate::service_identity::Identity { user_keys: std::sync::Arc::new(user_keys), ..identity })
 }
 
 /// The optional dev pair (#3866): `DEV_SERVICE_TOKEN` and
@@ -1781,6 +1790,28 @@ mod tests {
         };
         let token = next.mint_full("admin", "GET", "/api/v1/events", NOW);
         assert!(matches!(verdict(&rotating, Method::GET, "/api/v1/events", &[("x-actor-assertion", &token)]), Verdict::Actor(_)));
+    }
+
+    #[test]
+    fn a_wrapping_user_assertion_lifetime_is_refused() {
+        let signer = Signer::generate();
+        let trust = trust_with(&signer, AssertionMode::Enforce);
+        let token = signer.sign_claims(&serde_json::json!({
+            "sub": "s", "username": "alice", "role": "admin", "aud": AUDIENCE,
+            "iat": -100, "exp": i64::MAX - 30, "htm": "GET", "htu": "/api/v1/events",
+        }));
+        assert!(rejected(&trust, &token, Method::GET, "/api/v1/events").contains("lifetime"));
+    }
+
+    #[test]
+    fn a_full_replay_cache_is_a_503_under_enforce() {
+        let signer = Signer::generate();
+        let mut trust = strict(&signer, &[]);
+        trust.identity.replay = std::sync::Arc::new(crate::service_identity::ReplayCache::with_capacity(1));
+        let first = signer.mint_full("admin", "GET", "/api/v1/events", NOW);
+        assert!(matches!(verdict(&trust, Method::GET, "/api/v1/events", &[("x-actor-assertion", &first)]), Verdict::Actor(_)));
+        let second = signer.mint_full("admin", "GET", "/api/v1/events", NOW);
+        assert!(matches!(verdict(&trust, Method::GET, "/api/v1/events", &[("x-actor-assertion", &second)]), Verdict::Deny(StatusCode::SERVICE_UNAVAILABLE, _)));
     }
 
     #[test]

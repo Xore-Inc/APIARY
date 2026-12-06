@@ -141,7 +141,7 @@ neither service identities nor user assertions may be forgeable. Code:
   `iss=apiary-dashboard`, `nbf=iat` and a random 128-bit `jti`. The backend
   accepts a `jti` once per signing key until `exp` plus skew (per process;
   each backend instance keeps its own cache, bounded at 200,000 entries,
-  failing closed with a 503 when full). The checks that already held stay as
+  failing closed with a 503 when full, pruned at most once a second). The checks that already held stay as
   they were: `alg` pinned to `EdDSA`, Ed25519 public key only, `aud`,
   lifetime at most 300 s, 30 s skew, and `htm`/`htu`.
 - **Service identities.** A machine caller signs its own short-lived JWS
@@ -168,7 +168,7 @@ neither service identities nor user assertions may be forgeable. Code:
   over the raw key). A listed key verifies nothing, in every mode. That
   includes the user assertion keys: their fingerprints are in the boot log
   (`assertion_key_fingerprints=[...]`). Both files are re-read within two
-  seconds of a change. If the registry stops parsing, it empties, so every
+  seconds of a change (compared by content). If the registry stops parsing, it empties, so every
   service identity is refused until it is fixed; if the denylist stops
   parsing, the last good copy is kept.
 - **Every refusal is logged** as `[E-IDENTITY] refused: <reason>`, with:
@@ -202,7 +202,8 @@ no older caller depends on them.
 The backend also refuses to boot when:
 - a configured registry or denylist file is missing or does not parse;
 - a registry is configured on an instance without `SERVICE_TOKEN`;
-- a service key equals a user assertion key or the dev key.
+- a service key equals a user assertion key or the dev key (a registry line
+  added later with such a key verifies nothing).
 
 ### Files (homeserver)
 
@@ -218,7 +219,10 @@ The backend also refuses to boot when:
 - **Issue:** on the caller's host, as root, run
   `scripts/service-identity/issue-service-identity.sh <caller> --registry /etc/apiary/backend-identities/registry`.
   It generates the key pair and prints only the kid, the fingerprint and the
-  registry line. The backend picks the line up within seconds. A new caller
+  registry line. The backend picks the line up within seconds. When the
+  registry lives on another host, leave out `--registry`: register the
+  printed line there, then run `issue-service-identity.sh <caller> --activate <kid>`,
+  so the caller never signs with a key the backend does not know yet. A new caller
   needs a new `trust::Caller` variant with its routes and tests first, as
   for #4235.
 - **Mint:** `scripts/service-identity/mint-service-assertion.sh <caller> <METHOD> <PATH>`
@@ -235,11 +239,17 @@ The backend also refuses to boot when:
 
 ### Rollout and rollback
 
-1. Ship the backend with `IDENTITY_MODE=observe`. Nothing changes; the log
-   shows what `enforce` would refuse.
+1. Ship the backend with `IDENTITY_MODE=observe`, and set
+   `SERVICE_IDENTITIES_FILE` and `IDENTITY_DENYLIST_FILE` in both backend
+   project envs (create the two files first; the registry may be empty).
+   Nothing changes, and the log shows what `enforce` would refuse. Observe
+   lines need `ACTOR_ASSERTION_MODE` `log` or `enforce`: under `off` nothing is
+   verified, so nothing is reported. A file variable is read at boot, so set
+   it before this redeploy; after that, edits to the files need none.
 2. Ship the dashboard that mints `iss`/`nbf`/`jti` and strips identity
    headers.
-3. Issue the diagnostics identity, install the helper and minter
+3. Issue the diagnostics identity with `--registry` (so it is registered
+   before the minter uses it), install the helper and minter
    (`install-deploy-runner.sh --helpers-only`), and unset
    `BACKEND_DIAGNOSTICS_TOKEN`.
 4. Watch `[E-IDENTITY] observe mode` until a full cycle of every periodic job
