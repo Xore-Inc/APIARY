@@ -84,10 +84,10 @@ tests/test_es_consume.py # root-relative test path; the consuming doc predates t
 tests/test_claims.py # root-relative test path in docs/benchmarks/claim-pools; actual at analysis/ghidra/benchmarks/tests/test_claims.py
 tests/test_claims.py::ReviewQueueFreshnessTest # era class reference; same source as above
 
-# --- round-7 training tree, created by #3080 (epic #3079); the plan doc
-#     names where the toolchain record and the scripts will land ---
-analysis/ghidra/training # training tree the round-7 plan creates in #3080; not tracked yet
-analysis/ghidra/training/TOOLCHAIN.md # resolved-version record #3080 writes into that tree; not tracked yet
+# --- round-7 training tree (#3080, epic #3079, dropped); the plan doc names
+#     the trainer files #3923 removed with the Unsloth image ---
+analysis/ghidra/training # training tree of the dropped round 7; only corpus/ and export_to_ollama.sh remain
+analysis/ghidra/training/TOOLCHAIN.md # Unsloth trainer record, removed in #3923 with the dropped round 7
 
 # --- upstream JustVugg/colibri clone, pinned at ce370e8 in
 #     docs/local-llm-model-evaluation.md (#3199) ---
@@ -129,3 +129,7 @@ scripts/sync-theme.sh # removed in #3834 with the vendored theme gate; docs/rese
 
 # --- on-demand GitHub analysis (#4141) retired the analyze.yml collector; dated audit cites it ---
 analysis/github/collect-results.py # removed in #4141 (collect-artifacts.py replaces it); docs/research/2891-gitspawn.md is a dated audit
+
+# --- vendored GHOSTS example compose, trimmed from the vendored copy in #3923;
+#     docs/ARCANE-GIT-SYNC.md's restart-policy audit table cites it as it was ---
+sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/docker-compose.yml:85 # era record in the restart-policy audit; file trimmed in #3923
