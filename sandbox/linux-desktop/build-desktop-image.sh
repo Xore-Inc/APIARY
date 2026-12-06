@@ -269,7 +269,8 @@ stage_finish() {
   installed=$(jq -r .installed_at "$build/persona/persona.json")
   log "finish: remove the build's traces, date the install to $installed"
   # #4182: no mDNS/printer browsing and no DHCP (NetworkManager loads the
-  # static profile only when root owns it; without it it falls back to DHCP):
+  # static profile only when root owns it; without it it falls back to DHCP).
+  # #4406: nor does the initramfs run a DHCP client (dracut's networkd module):
   # their broadcast/multicast reaches the host's
   # virbr-hpsbx input hook, where the isolation table drops and counts it,
   # and a counted drop is an isolation alert (analyzer-readiness-probe.py).
@@ -284,6 +285,16 @@ stage_finish() {
     --write '/etc/NetworkManager/conf.d/no-auto-default.conf:[main]
 no-auto-default=*
 ' \
+    --write '/etc/dracut.conf.d/10-apiary-no-network.conf:# #4406: the initramfs carries no network stack. Ubuntu 26.04 builds its
+# initramfs with dracut, whose systemd-networkd module ships a catch-all
+# DHCP=yes profile; networkd is socket-activated by the first link event, so
+# at boot (intermittently, depending on how fast the root disk shows up) the
+# initramfs sent one DHCP DISCOVER on the sandbox NIC before the persona
+# profile existed. Same module list as dracut'"'"'s own no-network profile.
+omit_dracutmodules+=" net-lib systemd-networkd "
+' \
+    --run-command 'update-initramfs -u -k all' \
+    --run-command 'set -e; n=0; for i in /boot/initrd.img-*; do [ -f "$i" ] || continue; n=$((n+1)); if lsinitrd "$i" | grep -q -e systemd-networkd -e dracut-default.network -e net-lib.sh; then echo "initramfs $i still carries a network stack (#4406)" >&2; exit 1; fi; done; [ "$n" -gt 0 ]' \
     --run-command 'rm -f /etc/systemd/system/graphical.target.wants/realism.service /etc/systemd/system/realism.service /usr/local/sbin/realism-boot.sh; rm -rf /var/lib/realism' \
     --run-command "touch -d '$installed' /var/log/installer 2>/dev/null; true" \
     --run-command "find /etc /usr /opt /var/lib/dpkg /var/cache/debconf /boot -xdev -newermt '$installed' ! -newermt '$(date -u -d '-2 days' +%FT%TZ)' -exec touch -h -d '$installed' {} + 2>/dev/null; true" \
