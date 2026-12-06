@@ -107,6 +107,10 @@ pub struct RunShare {
     /// The creator's note for whom the link is (e.g. "for vendor X"); may be empty.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// Who revoked the link, when it was not the run's owner (dash#557: an
+    /// administrator may revoke links on any account's run). Empty otherwise.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub revoked_by: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

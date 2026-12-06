@@ -36,6 +36,7 @@ pub fn new_share(created_by: &str, days: u32, label: &str, now: DateTime<Utc>) -
         expires_at: (now + chrono::Duration::days(i64::from(days))).to_rfc3339(),
         revoked_at: String::new(),
         created_by: created_by.to_string(),
+        revoked_by: String::new(),
     })
 }
 
