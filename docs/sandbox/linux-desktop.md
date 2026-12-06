@@ -17,7 +17,7 @@ only when the desktop image is missing or `SANDBOX_LINUX_GUEST=headless` is set 
 | Browsers | Firefox from Mozilla's APT repository (`packages.mozilla.org`, key `35BA A0B3 3E9E B396 F59C A838 C0BA 5CE6 DC63 15A3`, pinned above Ubuntu's snap wrapper); Google Chrome from Google's APT repository (key `EB4C 1BFD 4F04 2F6D DDCC EC91 7721 F63B D38B 4796`). |
 | Mail | Thunderbird from Mozilla's release tarball (Ubuntu ships it only as a snap; snapd is kept out of the image): `SHA512SUMS` checked against Mozilla's release key `14F2 6682 D091 6CDD 81E3 7B6D 61B7 B526 D98F 0353`, the tarball against `SHA512SUMS`. |
 | Analysis tooling | strace, tcpdump, lsof, qemu-user-binfmt (ARM/MIPS ELF), Wine, Node.js, PHP, exiftool, pefile, xdotool/wmctrl (the interaction module finds windows with them; input goes through uinput). |
-| Network | NetworkManager's "Wired connection 1": 198.18.0.2/24, gateway and DNS 198.18.0.1 (the route's INetSim or netgw gateway), IPv6 off. |
+| Network | NetworkManager's "Wired connection 1": 198.18.0.2/24, gateway and DNS 198.18.0.1 (the route's INetSim or netgw gateway), IPv6 off. No DHCP client runs: the initramfs is built without dracut's `systemd-networkd` module (#4406), because its catch-all `DHCP=yes` profile sent one DISCOVER on the NIC at boot, which the host table drops and counts as an isolation alert. |
 | Firmware | UEFI (OVMF), GRUB `quiet splash`, the cloud image's root label and serial console removed. |
 
 The image is read-only: root `0444` on the read-only bind mount of
