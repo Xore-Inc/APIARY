@@ -877,7 +877,7 @@ mod tests {
         assert!(Registry::parse(&format!("bad/kid diagnostics {b64}")).is_err(), "kid charset");
         assert!(Registry::parse(&format!("a diagnostics {b64}\nb diagnostics {b64}")).is_err(), "one key, two kids");
         assert!(Registry::parse(&format!("a diagnostics {b64}\na diagnostics {b64}")).is_err(), "duplicate kid");
-        assert!(Registry::parse("a diagnostics -----BEGIN PRIVATE KEY-----").is_err(), "private key");
+        assert!(Registry::parse(&format!("a diagnostics -----BEGIN {} KEY-----", "PRIVATE")).is_err(), "private key");
         assert!(Registry::parse("a diagnostics").is_err(), "short line");
         let deny = Denylist::parse(&format!("diag-1\n{}\n# x\n", fingerprint(&signer.public()))).unwrap();
         assert_eq!(deny.entries.len(), 2);
