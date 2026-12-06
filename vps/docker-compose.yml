@@ -1210,7 +1210,7 @@ services:
   # still 403 through it -- same check honeypot-utilities' own comment
   # documents having done for that instance.
   docker-socket-proxy:
-    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:aac7f5a644a03f242325798f6a86c854fac2918c9997df35d22a85d79e7871e3
+    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:7c884a23ffce5c39bb3dfd9ae305454b9f8d5e59cdf5871a476d3a37405358ac
     container_name: docker-socket-proxy
     restart: unless-stopped
     environment:
