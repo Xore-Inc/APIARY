@@ -95,7 +95,7 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def write_json(path: Path, data, mode: int = 0o640) -> None:
+def write_json(path: Path, data, mode: int = 0o600) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     with os.fdopen(fd, "w") as handle:
         json.dump(data, handle, indent=1, sort_keys=True)
@@ -175,7 +175,7 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
         # suricata-update reads the image's /etc/suricata (owned by its suricata user,
         # 0640), so the fetch runs as that user, not as root.
         owner = image_uid("suricata")
-        os.chmod(staging, 0o750)
+        os.chmod(staging, 0o700)
         os.chown(staging, owner, owner)
         script = "set -e; suricata-update update-sources; " + " ".join(f"suricata-update enable-source {s};" for s in SOURCES) + \
             " suricata-update --suricata-conf /cfg/suricata.yaml --local /local/sandbox.rules --disable-conf /local/disable.conf --no-test --no-reload;" \
@@ -274,9 +274,9 @@ def prune(root: Path, keep_version: str) -> None:
 
 def prepare_out(out: Path) -> None:
     """The container's only writable mount; the host side reads it as root."""
-    out.mkdir(mode=0o750, parents=True, exist_ok=True)
+    out.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chown(out, UID, UID)
-    os.chmod(out, 0o750)
+    os.chmod(out, 0o700)
 
 
 def detect_argv(release: dict, out: Path, home_net: str, name: str) -> list:
