@@ -221,7 +221,7 @@ keep up makes it lag (a tick every 2 s says how far), never drop.
 Host side: `live/guest_telemetry.py pump`, started by `run_sample.py` for the
 run's length when the domain has the port. Every byte is untrusted: frame,
 checksum and inflated size checked, 160 KiB per line, 96 KiB inflated,
-1500 lines and 4 MiB per second, 96 MiB per run; whatever is over a bound is
+1500 lines (frames) and 4 MiB per second, 512 MiB per run; whatever is over a bound is
 dropped and counted by reason (`noise`, `too_long`, `bad_frame`, `bad_crc`,
 `bad_json`, `unknown`, `rate`, `cap`), and only known fields are kept, each
 capped. It writes `telemetry.jsonl` (feed key `telemetry`): `proc`,
@@ -238,6 +238,64 @@ kind, and how many came after the last live one), events seen live but not in
 the export (an injected frame shows up here), arrival latency (p50/p95/max),
 events per boot, the parser's drops. The recorded replay takes the live events
 and adds only what the channel missed (source `sysmon`).
+
+**Full-capture Sysmon (#4370, decided 2026-12-05).** The golden images keep
+the SwiftOnSecurity configuration they were built with (pinned in
+`packer/scripts/04-tools.ps1`); it skips most network connections (Edge,
+svchost) and ordinary file and registry writes, so a sample's own changes could
+be invisible live and in the export alike. Each run now applies
+`windows/orchestrate/sysmon-full.xml` instead, without rebuilding an image:
+`run_sample.py` stages it into `C:\Analysis` with the job (`job.sysmon`: path,
+SHA-256, log size, export cap), and the orchestrator, before it clears the log
+and starts the sample, checks its hash and runs the image's own
+`Sysmon64.exe -accepteula -c` (output and the active rules in
+`sysmon-config-apply.txt` / `sysmon-config-active.txt`), then sets the Sysmon
+log's maximum size (`SYSMON_LOG_MAX_BYTES`, 1 GiB) so a run never wraps it.
+Only this boot's running configuration changes; the disk is the run's overlay.
+The configuration logs every process start and end, network connection, file
+creation, stream and deletion (FileDeleteDetected, no archive copies), registry
+key and value change, DNS query, pipe, WMI subscription, driver, remote thread,
+raw disk read, process tampering and executable written to disk; process access
+only to lsass.exe and full-access opens; no image loads, no clipboard, never a
+block. `DnsLookup` and `CheckRevocation` are off (no lookups of the sandbox's
+own on the guest network). Nothing is excluded in Sysmon: the sandbox's own
+tooling and Windows' background are tagged (origins, below), never dropped.
+`WINDOWS_SANDBOX_SYSMON_FULL=0` keeps the image's configuration.
+
+The end-of-run export (`sysmon-events.jsonl`) is now written by the compiled
+collector (`devsyncsvc.exe --export`, the whole log, up to 2,000,000 events),
+not by `Get-WinEvent | ConvertTo-Json` capped at 20,000; the host copies the
+Sysmon log and its export with their own cap (1 GiB each). The collector paces
+the live channel at 1000 frames a second, below the host parser's 1500 lines a
+second, so a burst (a full-capture run logs every registry write) makes it lag
+behind the log rather than the host drop frames. `extra.json`
+`telemetry.volume` records the event count by event id and the file sizes.
+
+**Origins (#4400).** `guest_telemetry.Scope` gives every event, live and in the
+export, an `origin`:
+
+- `sample`: the detonated sample's process tree, followed by Sysmon's
+  ProcessGuid (a reused pid never inherits another process's origin): the
+  process named like the sample and everything it starts, and any process that
+  runs a file the tree wrote (a Run key's command at the next boot, a task). For
+  a URL run the launcher (`open-link.ps1`) is tooling and the browser it starts
+  (or, in download mode, the file it saved) is the sample.
+- `tooling`: the orchestrator, the collector, the launcher, their helpers
+  (Add-Type's compiler, conhost, taskkill), the before/after snapshots and the
+  Sysmon/wevtutil export, and the launcher's browser net log.
+- `baseline`: a process the guest image starts on its own, from the per-image
+  baseline `windows/orchestrate/baseline/<image>.json` (`make_baseline.py`,
+  measured from benign full-capture runs: normalized image and command line).
+- `system`: everything else.
+
+Behaviour tags and key findings count only `sample`: in the live workspace
+(`behaviourTags`, the dashboard), and in `extra.json` `behaviour` (techniques and
+tags from the sample's process creation, registry and file events), which the
+exported result adds to its techniques. Every capped list in `extra.json` puts
+the sample's entries first. The sandbox's own PowerShell (`C:\Analysis`, a URL
+run's launcher) is no longer read for download URLs or cradles. The Processes
+tab's "Only important" hides `tooling` and `baseline` and keeps the sample's
+tree; every process stays listed with it off (#4373).
 
 A sample can open COM1 too if it first kills the collector (which holds the
 port open), and write frames: they pass the checks like any guest data and are

@@ -27,6 +27,7 @@ only JSON is parsed, names are sanitised.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import random
@@ -73,6 +74,8 @@ MAX_LOG_FILE = 64 * 1024 * 1024      # one guest log file
 MAX_LOG_TOTAL = 512 * 1024 * 1024    # the whole Logs directory
 MAX_LOG_FILES = 2000
 MAX_SYSMON_LINE = 64 * 1024
+MAX_SYSMON_EXPORT = 1024 * 1024 * 1024   # sysmon-events.jsonl / sysmon.evtx of a full-capture run (#4370)
+SYSMON_LOG_FILES = ('sysmon.evtx', 'sysmon-events.jsonl')
 MAX_LIST = 500
 
 # Extensions by detected type, for change_extension / hide_source.
@@ -102,6 +105,15 @@ TELEMETRY_EXE = 'C:\\ProgramData\\Microsoft\\DeviceSync\\devsyncsvc.exe'
 TELEMETRY_PORT = 'COM1'
 TELEMETRY_SOCKET = '/var/lib/libvirt/qemu/apiary-telemetry-{name}.sock'
 REBOOT_ALLOWANCE_SECONDS = 120   # shutdown, boot and logon of the automation's reboot
+# #4370 (full capture, 2026-12-05): the run's Sysmon configuration, staged with
+# the job and applied in the guest before the sample (golden images untouched).
+SYSMON_CONFIG = Path(__file__).resolve().parent / 'sysmon-full.xml'
+SYSMON_CONFIG_GUEST = 'C:\\Analysis\\sysmon-full.xml'
+# Large enough that no run wraps the log (measured: see docs/sandbox/live-view.md).
+SYSMON_LOG_MAX_BYTES = 1024 * 1024 * 1024
+SYSMON_EXPORT_MAX = 2_000_000    # events in the end-of-run JSON export
+# #4400: the guest image's benign background processes, measured from benign runs.
+BASELINE_DIR = Path(__file__).resolve().parent / 'baseline'
 
 
 def normalize_automation(raw) -> dict | None:
@@ -975,7 +987,11 @@ def safe_copy_tree(src: Path, dest: Path) -> dict:
             if not stat.S_ISREG(st.st_mode):
                 stats['skipped_special'] += 1
                 continue
-            if st.st_size > MAX_LOG_FILE or total + st.st_size > MAX_LOG_TOTAL or stats['copied'] >= MAX_LOG_FILES:
+            # #4370: a full-capture run's Sysmon log and its export may be larger
+            # than any other log; they are the run's record, so they get their own cap.
+            big = not rel.parts and name in SYSMON_LOG_FILES
+            limit, budget = (MAX_SYSMON_EXPORT, MAX_LOG_TOTAL + 2 * MAX_SYSMON_EXPORT) if big else (MAX_LOG_FILE, MAX_LOG_TOTAL)
+            if st.st_size > limit or total + st.st_size > budget or stats['copied'] >= MAX_LOG_FILES:
                 stats['skipped_size'] += 1
                 continue
             safe_rel = Path(*[re.sub(r'[^A-Za-z0-9._ -]', '_', p).lstrip('.') or '_' for p in rel.parts])
@@ -1000,11 +1016,29 @@ def safe_copy_tree(src: Path, dest: Path) -> dict:
 
 # --- sysmon -> process tree, files, registry -----------------------------------------------------
 
-def read_sysmon(path: Path, limit: int = 20000) -> list[dict]:
+def baseline_path(image: str) -> Path | None:
+    """#4400: baseline/<image>.json, or None for an image without one."""
+    if image not in IMAGES:
+        return None
+    path = BASELINE_DIR / f'{image}.json'
+    return path if path.is_file() else None
+
+
+def sysmon_job() -> dict | None:
+    """#4370: job.json's `sysmon` block (the full-capture configuration), or None
+    when the configuration is not installed or switched off."""
+    if os.environ.get('WINDOWS_SANDBOX_SYSMON_FULL', '1') == '0' or not SYSMON_CONFIG.is_file():
+        return None
+    digest = hashlib.sha256(SYSMON_CONFIG.read_bytes()).hexdigest()
+    return {'config': SYSMON_CONFIG_GUEST, 'sha256': digest, 'log_max_bytes': SYSMON_LOG_MAX_BYTES,
+            'export_max': SYSMON_EXPORT_MAX}
+
+
+def read_sysmon(path: Path, limit: int = SYSMON_EXPORT_MAX) -> list[dict]:
     events = []
     try:
         with path.open('rb') as handle:
-            raw = handle.read(MAX_LOG_FILE)
+            raw = handle.read(MAX_SYSMON_EXPORT)
     except OSError:
         return events
     text = raw.decode('utf-8-sig', 'replace') if raw[:2] not in (b'\xff\xfe', b'\xfe\xff') else raw.decode('utf-16', 'replace')
@@ -1025,10 +1059,74 @@ def read_sysmon(path: Path, limit: int = 20000) -> list[dict]:
 
 ORCHESTRATION_IMAGES = ('\\analysis\\', 'autorunsc', 'wevtutil.exe', 'sysmon64.exe', '\\devicesync\\devsyncsvc.exe')
 
+# #4400: techniques the sample's own tree shows (Sysmon process creation, file and
+# registry events), the same rules the dashboard's live workspace applies.
+SAMPLE_TECHNIQUES_CMD = (
+    ('T1053.005', 'Scheduled Task', re.compile(r'\bschtasks(\.exe)?\b.*/create', re.I), 'persistence'),
+    ('T1547.001', 'Registry Run Keys / Startup Folder', re.compile(r'\breg(\.exe)?\s+add\b.*\\(Run|RunOnce)\b', re.I), 'persistence'),
+    ('T1543.003', 'Windows Service', re.compile(r'\bsc(\.exe)?\s+create\b', re.I), 'persistence'),
+    ('T1105', 'Ingress Tool Transfer', re.compile(r'certutil(\.exe)?.*-urlcache|bitsadmin(\.exe)?.*/transfer|DownloadFile|DownloadString|Invoke-WebRequest|Start-BitsTransfer|\b(curl|wget)(\.exe)?\s+\S*https?://', re.I), 'network tools'),
+    ('T1490', 'Inhibit System Recovery', re.compile(r'vssadmin(\.exe)?\s+delete\s+shadows|wmic(\.exe)?\s+shadowcopy\s+delete|bcdedit(\.exe)?.*(recoveryenabled\s+no|ignoreallfailures)', re.I), ''),
+    ('T1070.001', 'Clear Windows Event Logs', re.compile(r'wevtutil(\.exe)?\s+cl\b|Clear-EventLog', re.I), ''),
+)
+SAMPLE_TECHNIQUES_REG = (
+    ('T1547.001', 'Registry Run Keys / Startup Folder', re.compile(r'\\CurrentVersion\\(Run|RunOnce|RunServices|Policies\\Explorer\\Run)\\', re.I), 'persistence'),
+    ('T1543.003', 'Windows Service', re.compile(r'\\CurrentControlSet\\Services\\[^\\]+\\(ImagePath|ServiceDll)$', re.I), 'persistence'),
+    ('T1547.004', 'Winlogon Helper DLL', re.compile(r'\\Winlogon\\(Shell|Userinit|Notify)', re.I), 'persistence'),
+    ('T1546.012', 'Image File Execution Options Injection', re.compile(r'\\Image File Execution Options\\[^\\]+\\(Debugger|GlobalFlag)$', re.I), 'persistence'),
+)
+SAMPLE_TECHNIQUES_FILE = (
+    ('T1547.001', 'Registry Run Keys / Startup Folder', re.compile(r'\\Start Menu\\Programs\\Startup\\', re.I), 'persistence'),
+    ('T1053.005', 'Scheduled Task', re.compile(r'\\Windows\\System32\\Tasks\\', re.I), 'persistence'),
+)
 
-def behaviour_from_sysmon(events: list[dict], run_name: str) -> dict:
-    procs, files, registry, dns, net = {}, [], [], [], []
-    for event in events:
+
+def sample_behaviour(events: list[dict], origins: list) -> dict:
+    """#4400: techniques and tags from the sample's own tree only (origin
+    "sample"); the OS baseline and the sandbox's tooling never count."""
+    techniques, tags = [], []
+
+    def add(tid, name, evidence, tag):
+        if not any(t['id'] == tid for t in techniques):
+            techniques.append({'id': tid, 'name': name, 'evidence': evidence[:256]})
+        if tag and tag not in tags:
+            tags.append(tag)
+    for event, origin in zip(events, origins):
+        if origin != 'sample':
+            continue
+        eid, data = event.get('id'), event['data']
+        image = str(data.get('Image', ''))
+        who = image.rsplit('\\', 1)[-1] or 'a process'
+        if eid == 1:
+            cmd = str(data.get('CommandLine', ''))
+            for tid, name, rule, tag in SAMPLE_TECHNIQUES_CMD:
+                if rule.search(cmd):
+                    add(tid, name, f'{who}: {cmd[:200]}', tag)
+        elif eid in (12, 13, 14) and str(data.get('EventType', '')) not in ('DeleteKey', 'DeleteValue'):
+            key = str(data.get('TargetObject', ''))
+            for tid, name, rule, tag in SAMPLE_TECHNIQUES_REG:
+                if rule.search(key):
+                    add(tid, name, f"{who} sets {key[:200]} = {str(data.get('Details', ''))[:80]}", tag)
+        elif eid in (11, 15):
+            path = str(data.get('TargetFilename', ''))
+            for tid, name, rule, tag in SAMPLE_TECHNIQUES_FILE:
+                if rule.search(path):
+                    add(tid, name, f'{who} writes {path[:200]}', tag)
+    return {'techniques': techniques, 'tags': tags}
+
+
+def behaviour_from_sysmon(events: list[dict], run_name: str, origins: list | None = None) -> dict:
+    """The run's process tree, files, registry, DNS and connections from the
+    end-of-run Sysmon export. #4400: with `origins` (guest_telemetry.Scope over
+    the same events, aligned), the sample's tree comes first everywhere and every
+    entry says where it came from; the lists are capped (MAX_LIST), so a
+    full-capture run's background noise never pushes the sample's own events out."""
+    scoped = origins is not None and len(origins) == len(events)
+    if not scoped:
+        origins = [''] * len(events)
+    procs, order_seen = {}, []
+    files, registry, dns, net = [], [], [], []
+    for event, origin in zip(events, origins):
         eid, data, at = event.get('id'), event['data'], str(event.get('time', ''))
         if eid == 1:
             pid = _int(data.get('ProcessId'))
@@ -1038,35 +1136,84 @@ def behaviour_from_sysmon(events: list[dict], run_name: str) -> dict:
                 'integrity': str(data.get('IntegrityLevel', ''))[:32], 'started_at': at,
                 'parent_image': str(data.get('ParentImage', ''))[:512],
             }
-        elif eid in (11, 23, 26) and len(files) < MAX_LIST:
-            files.append({'path': str(data.get('TargetFilename', ''))[:1024], 'process': str(data.get('Image', ''))[:512],
-                          'at': at, 'op': 'create' if eid == 11 else 'delete'})
-        elif eid in (12, 13, 14) and len(registry) < MAX_LIST:
+            if scoped:
+                procs[pid]['origin'] = origin
+                order_seen.append(procs[pid])
+        elif eid in (11, 23, 26):
+            files.append(({'path': str(data.get('TargetFilename', ''))[:1024], 'process': str(data.get('Image', ''))[:512],
+                           'at': at, 'op': 'create' if eid == 11 else 'delete'}, origin))
+        elif eid in (12, 13, 14):
             detail = f" = {str(data.get('Details', ''))[:256]}" if eid == 13 else ''
-            registry.append(f"{data.get('EventType', '')} {str(data.get('TargetObject', ''))[:512]}{detail} ({str(data.get('Image', '')).rsplit(chr(92), 1)[-1]})")
-        elif eid == 22 and len(dns) < MAX_LIST:
-            dns.append(str(data.get('QueryName', ''))[:253])
-        elif eid == 3 and len(net) < MAX_LIST:
-            net.append(f"{str(data.get('Image', '')).rsplit(chr(92), 1)[-1]} {data.get('Protocol', '')} {data.get('DestinationIp', '')}:{data.get('DestinationPort', '')}")
-    # The tree that matters: the sample and everything below it, then the rest
-    # of what started during the window, without the orchestration itself.
-    lname = run_name.lower()
-    roots = [p for p in procs.values() if p['image'].lower().endswith('\\' + lname) or lname in p['command_line'].lower()]
-    keep, order = set(), []
+            registry.append((f"{data.get('EventType', '')} {str(data.get('TargetObject', ''))[:512]}{detail} ({str(data.get('Image', '')).rsplit(chr(92), 1)[-1]})", origin))
+        elif eid == 22:
+            dns.append((str(data.get('QueryName', ''))[:253], origin))
+        elif eid == 3:
+            net.append((f"{str(data.get('Image', '')).rsplit(chr(92), 1)[-1]} {data.get('Protocol', '')} {data.get('DestinationIp', '')}:{data.get('DestinationPort', '')}", origin))
 
-    def walk(pid):
-        if pid in keep:
-            return
-        keep.add(pid)
-        order.append(procs[pid])
-        for child in sorted((c for c in procs.values() if c['ppid'] == pid), key=lambda c: c['started_at']):
-            walk(child['pid'])
-    for root in sorted(roots, key=lambda p: p['started_at']):
-        walk(root['pid'])
-    rest = [p for p in sorted(procs.values(), key=lambda p: p['started_at'])
-            if p['pid'] not in keep and not any(m in (p['image'] + ' ' + p['command_line']).lower() for m in ORCHESTRATION_IMAGES)]
-    return {'process_tree': (order + rest)[:MAX_LIST], 'files_written': files, 'registry_changes': registry,
-            'sysmon_dns': list(dict.fromkeys(dns)), 'sysmon_connections': net, 'sample_process_found': bool(roots)}
+    def ranked(items, with_origin):
+        """The sample's entries first, then the rest, the image's baseline and the
+        tooling last, each group in order; capped, so the sample's are never cut."""
+        rank = {'sample': 0, '': 1, 'system': 1, 'baseline': 2, 'tooling': 3}
+        picked = sorted(enumerate(items), key=lambda pair: (rank.get(pair[1][1], 1), pair[0]))[:MAX_LIST]
+        out = []
+        for _, (item, origin) in picked:
+            if with_origin and isinstance(item, dict):
+                item = dict(item, origin=origin) if scoped else item
+            out.append(item)
+        return out
+    if scoped:
+        # The sample's tree in tree order, then everything else that started, the tooling left out.
+        sample = [p for p in order_seen if p.get('origin') == 'sample']
+        keep, order = set(), []
+        by_parent = {}
+        for p in sample:
+            by_parent.setdefault(p['ppid'], []).append(p)
+
+        def walk(p):
+            if id(p) in keep:
+                return
+            keep.add(id(p))
+            order.append(p)
+            for child in by_parent.get(p['pid'], []):
+                walk(child)
+        pids = {p['pid'] for p in sample}
+        for p in sample:
+            if p['ppid'] not in pids:
+                walk(p)
+        for p in sample:
+            walk(p)
+        rest = [p for p in order_seen if p.get('origin') not in ('sample', 'tooling')]
+        tree = order + rest
+        found = bool(sample)
+        sample_files = sum(1 for _, o in files if o == 'sample')
+        sample_reg = sum(1 for _, o in registry if o == 'sample')
+        extra = sample_behaviour(events, origins)
+        extra.update({'scoped': True, 'sample_processes': len(sample), 'sample_files': sample_files, 'sample_registry': sample_reg,
+                      'origins': {o: sum(1 for x in origins if x == o) for o in ('sample', 'tooling', 'baseline', 'system')}})
+    else:
+        # The tree that matters: the sample and everything below it, then the rest
+        # of what started during the window, without the orchestration itself.
+        lname = run_name.lower()
+        roots = [p for p in procs.values() if p['image'].lower().endswith('\\' + lname) or lname in p['command_line'].lower()]
+        keep, order = set(), []
+
+        def walk_pid(pid):
+            if pid in keep:
+                return
+            keep.add(pid)
+            order.append(procs[pid])
+            for child in sorted((c for c in procs.values() if c['ppid'] == pid), key=lambda c: c['started_at']):
+                walk_pid(child['pid'])
+        for root in sorted(roots, key=lambda p: p['started_at']):
+            walk_pid(root['pid'])
+        rest = [p for p in sorted(procs.values(), key=lambda p: p['started_at'])
+                if p['pid'] not in keep and not any(m in (p['image'] + ' ' + p['command_line']).lower() for m in ORCHESTRATION_IMAGES)]
+        tree = order + rest
+        found = bool(roots)
+        extra = {'scoped': False, 'techniques': [], 'tags': []}
+    return {'process_tree': tree[:MAX_LIST], 'files_written': ranked(files, True), 'registry_changes': ranked(registry, False),
+            'sysmon_dns': list(dict.fromkeys(ranked(dns, False))), 'sysmon_connections': ranked(net, False),
+            'sample_process_found': found, 'behaviour': extra}
 
 
 def _int(value) -> int:

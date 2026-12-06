@@ -22,6 +22,12 @@
 #     staged beside this file, compiled once per run with the in-box .NET
 #     Framework compiler) at every logon. It writes the Sysmon log to COM1, a
 #     one-way serial line the host reads; it never reads from it.
+#   * #4370 (full capture, 2026-12-05): job.sysmon applies the run's Sysmon
+#     configuration (sysmon-full.xml, staged beside this file) with the image's
+#     own Sysmon64.exe -c before the log is cleared, and sizes the log so a run
+#     cannot wrap it. The golden image keeps its configuration on disk; only this
+#     boot's running configuration changes. The end-of-run export is written by
+#     the compiled collector (--export) when it exists, else by Get-WinEvent.
 #   * #4370: job.automation.reboot restarts the guest once, reboot_after_seconds
 #     after the sample started (while the automation drives). This script then
 #     runs again at the next logon, finds resume.json and resumes: the collector
@@ -102,9 +108,36 @@ function Start-Telemetry {
     }
 }
 
+# ---- the run's Sysmon configuration (#4370 full capture) -------------------------------
+$sysmonJob = $job.sysmon
+function Set-SysmonConfig {
+    if (-not ($sysmonJob -and $sysmonJob.config)) { Step "sysmon_config : the image's own configuration"; return }
+    TryStep "sysmon_config" {
+        $cfgPath = [string]$sysmonJob.config
+        if (-not (Test-Path -LiteralPath $cfgPath)) { throw "the staged configuration $cfgPath is missing" }
+        $sha = (Get-FileHash -LiteralPath $cfgPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($sysmonJob.sha256 -and $sha -ne [string]$sysmonJob.sha256) { throw "the staged configuration's hash $sha is not the host's" }
+        $exe = "$env:WINDIR\Sysmon64.exe"
+        if (-not (Test-Path -LiteralPath $exe)) { $exe = "C:\Tools\SysinternalsSuite\Sysmon64.exe" }
+        $msg = & $exe -accepteula -c $cfgPath 2>&1
+        $rc = $LASTEXITCODE
+        ($msg | Out-String) | Out-File "$logs\sysmon-config-apply.txt" -Encoding UTF8
+        if ($rc -ne 0) { throw "Sysmon64.exe -c exited $rc" }
+        # What the driver runs now, for the record (the rules as Sysmon reads them back).
+        & $exe -c 2>&1 | Out-File "$logs\sysmon-config-active.txt" -Encoding UTF8
+        Step "sysmon config applied: $cfgPath sha256=$sha"
+    }
+    $max = [long]$sysmonJob.log_max_bytes
+    if ($max -gt 0) {
+        # Large enough that a run never wraps it (the export is the authoritative record).
+        TryStep "sysmon_log_size" { wevtutil sl Microsoft-Windows-Sysmon/Operational /ms:$max; Step "sysmon log max $max bytes" }
+    }
+}
+
 if (-not $resume) {
     # Compiled before the log is cleared, so the compiler's own events are gone with it.
     Build-Telemetry
+    Set-SysmonConfig
     TryStep "sysmon_clear" { wevtutil cl Microsoft-Windows-Sysmon/Operational }
     TryStep "powershell_log_clear" { wevtutil cl Microsoft-Windows-PowerShell/Operational }
 }
@@ -567,17 +600,33 @@ TryStep "startdir_files" {
         Select-Object -First 20 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$logs\startdir\" -Force }
 }
 TryStep "sysmon_evtx_export" { wevtutil epl Microsoft-Windows-Sysmon/Operational "$logs\sysmon.evtx" }
-# The same events as JSON lines (event id, UTC time, EventData), so the host
-# needs no EVTX parser; capped at 20000 events.
-TryStep "sysmon_jsonl_export" {
-    $out = New-Object System.Collections.Generic.List[string]
-    Get-WinEvent -LogName Microsoft-Windows-Sysmon/Operational -MaxEvents 20000 -Oldest -ErrorAction Stop | ForEach-Object {
-        $x = [xml]$_.ToXml()
-        $data = @{}
-        foreach ($d in $x.Event.EventData.Data) { $data[$d.Name] = [string]$d.'#text' }
-        $out.Add((@{ id = $_.Id; rid = $_.RecordId; time = $_.TimeCreated.ToUniversalTime().ToString("o"); data = $data } | ConvertTo-Json -Compress -Depth 3))
+# The same events as JSON lines (event id, record id, UTC time, EventData), so
+# the host needs no EVTX parser. #4370: written by the compiled collector (the
+# whole log, fast); without it, by Get-WinEvent, capped at 20000 events.
+$exportMax = if ($sysmonJob -and $sysmonJob.export_max) { [long]$sysmonJob.export_max } else { 20000 }
+$exportExe = if ($tlm -and $tlm.exe) { [string]$tlm.exe } else { "" }
+$exported = $false
+if ($exportExe -and (Test-Path -LiteralPath $exportExe)) {
+    TryStep "sysmon_jsonl_export" {
+        $t0 = Get-Date
+        $p = Start-Process -FilePath $exportExe -ArgumentList "--export `"$logs\sysmon-events.jsonl`" --max $exportMax" -PassThru -WindowStyle Hidden
+        if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; throw "the export did not finish in 600 s" }
+        if ($p.ExitCode -ne 0) { throw "the collector's export exited $($p.ExitCode)" }
+        Step "sysmon export by the collector in $([int]((Get-Date) - $t0).TotalSeconds)s (max $exportMax)"
     }
-    [IO.File]::WriteAllLines("$logs\sysmon-events.jsonl", $out)
+    $exported = Test-Path -LiteralPath "$logs\sysmon-events.jsonl"
+}
+if (-not $exported) {
+    TryStep "sysmon_jsonl_export" {
+        $out = New-Object System.Collections.Generic.List[string]
+        Get-WinEvent -LogName Microsoft-Windows-Sysmon/Operational -MaxEvents ([Math]::Min($exportMax, 20000)) -Oldest -ErrorAction Stop | ForEach-Object {
+            $x = [xml]$_.ToXml()
+            $data = @{}
+            foreach ($d in $x.Event.EventData.Data) { $data[$d.Name] = [string]$d.'#text' }
+            $out.Add((@{ id = $_.Id; rid = $_.RecordId; time = $_.TimeCreated.ToUniversalTime().ToString("o"); data = $data } | ConvertTo-Json -Compress -Depth 3))
+        }
+        [IO.File]::WriteAllLines("$logs\sysmon-events.jsonl", $out)
+    }
 }
 TryStep "powershell_evtx_export" { wevtutil epl Microsoft-Windows-PowerShell/Operational "$logs\powershell_scriptblock.evtx" }
 TryStep "security_evtx_export" { wevtutil epl Security "$logs\security.evtx" "/q:*[System[TimeCreated[timediff(@SystemTime) <= $([int](((Get-Date) - $started).TotalMilliseconds) + 60000)]]]" }

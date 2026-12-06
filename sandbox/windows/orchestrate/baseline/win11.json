@@ -1,0 +1,627 @@
+{
+ "image": "win11",
+ "version": 1,
+ "generated_at": "2026-12-05T21:52:32Z",
+ "generated_from": [
+  "windows-20261205T205749-5c6cad397ad0",
+  "windows-20261205T210842-746996de96c4",
+  "windows-20261205T212504-83fbc9b1d450",
+  "windows-20261205T081616-5c6cad397ad0",
+  "windows-20261205T094827-746996de96c4",
+  "windows-20261205T072512-8198d1bac40a",
+  "windows-20261205T071738-746996de96c4"
+ ],
+ "note": "Benign background processes of this guest image (#4400); make_baseline.py.",
+ "processes": [
+  {
+   "image": "c:\\program files (x0)\\common files\\adobe\\arm\\0.0\\armsvc.exe",
+   "cmd": "\"c:\\program files (x0)\\common files\\adobe\\arm\\0.0\\armsvc.exe\"",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0,0x0c,0x0c0,0x0,0x0c0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0b0,0x0bc,0x0c0,0x0,0x0c0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0b0,0x0bc,0x0c0,0x0b0,0x0c0,0x#,0x#,0x#",
+   "seen": 16
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0b0,0x0bc,0x0c0,0xf0,0x0c0,0x#,0x#,0x#",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0c,0xf0,0xf0,0x0,0xf0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0c0,0x0c0,0x0c0,0x0bc,0x0cc,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0c0,0x0c0,0x0cc,0x0c0,0x0d0,0x#,0x#,0x#",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0x0c0,0x0cc,0x0d0,0x0c0,0x0d0,0x#,0x#,0x#",
+   "seen": 3
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0xe0,0xe0,0xf0,0xfc,0x0c0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0xe0,0xf0,0x0c0,0x0c,0x0c0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0xf0,0xfc,0x0,0xf0,0x0c0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0xf0,0xfc,0xf0,0xf0,0x0c0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --crash-handler --system \"--database=c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\crashpad\" --url=https://clients0.google.com/cr/report --annotation=prod=update0 --annotation=ver=0.0.#.0 \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater.log\" \"--attachment=c:\\program files (x0)\\google\\googleupdater\\updater_history.jsonl\" --initial-client-data=0xfc,0xf0,0xf0,0xf0,0x0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --system --windows-service --service=update",
+   "seen": 11
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --system --windows-service --service=update-internal",
+   "seen": 11
+  },
+  {
+   "image": "c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe",
+   "cmd": "\"c:\\program files (x0)\\google\\googleupdater\\0.0.#.0\\updater.exe\" --wake --system",
+   "seen": 10
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft onedrive\\0.0.#.#\\onedriveupdaterservice.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft onedrive\\0.0.#.#\\onedriveupdaterservice.exe\"",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft onedrive\\onedrive.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft onedrive\\onedrive.exe\" /background",
+   "seen": 8
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\0.0.#.0\\elevation_service.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\0.0.#.0\\elevation_service.exe\"",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\0.0.#.0\\identity_helper.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\0.0.#.0\\identity_helper.exe\" --type=utility --utility-sub-type=winrt_app_id.mojom.winrtappidservice --lang=en-us --service-sandbox-type=windows_package_identity --skip-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --single-argument http://www.msftconnecttest.com/redirect",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=crashpad-handler \"--user-data-dir=c:\\users\\*\\appdata\\local\\microsoft\\edge\\user data\" /prefetch:0 --monitor-self-annotation=ptype=crashpad-handler \"--database=c:\\users\\*\\appdata\\local\\microsoft\\edge\\user data\\crashpad\" --annotation=isofficialbuild=0 --annotation=channel= --annotation=chromium-version=0.0.#.0 \"--annotation=exe=c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --annotation=plat=win0 --annotation=prod=edge --annotation=ver=0.0.#.0 --initial-client-data=0x0f0,0x0f0,0x0f0,0x0c0,0x0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=gpu-process --disable-gpu-sandbox --gpu-vendor-id=# --gpu-device-id=0 --gpu-sub-system-id=0 --gpu-revision=0 --gpu-driver-version=0.0.#.# --gpu-preferences=waaaaaaaaadoaaaeaaaaaaaaaaaaagaaqaaaaaaaaaaaaaaaaaaaadgaaaaaaaaaaaaaaaaaaabcaaaaaaaaaaaaaaaaaaaakaaaaaaaaaaoaaaaaaaaaagaaaaaaaaadaaaaaeaaaaaaaaaaaaaaagaaaaaaaaacaaaaaaaaaa= --use-gl=angle --use-angle=#-warp-webgl --ssd-no-pressure-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 5
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=gpu-process --gpu-preferences=waaaaaaaaadgaaaeaaaaaaaaaaaaagaaqaaaaaaaaaadaaaaaaaaadgaaaaaaaaaaaaaaaaaaaacaaaaaaaaaaaaaaaaaaaakaaaaaaaaaaoaaaaaaaaaagaaaaaaaaaeaaaaaiaaaabaaaaaaaaaagaaaaaaaaacaaaaaaaaaa= --startup-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=renderer --pdf-upsell-enabled --video-capture-use-gpu-memory-buffer --lang=en-us --js-flags --device-scale-factor=0 --num-raster-threads=0 --renderer-client-id=0 --launch-time-ticks=# --skip-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=renderer --pdf-upsell-enabled --video-capture-use-gpu-memory-buffer --lang=en-us --js-flags --device-scale-factor=0 --num-raster-threads=0 --renderer-client-id=0 --launch-time-ticks=# --ssd-no-pressure-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=utility --utility-sub-type=chrome.mojom.utilwin --lang=en-us --service-sandbox-type=none --message-loop-type-ui --skip-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 6
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=utility --utility-sub-type=edge_search_indexer.mojom.searchindexerinterfacebroker --lang=en-us --service-sandbox-type=search_indexer --message-loop-type-ui --ssd-no-pressure-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 6
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=utility --utility-sub-type=entity_extraction_service.mojom.extractor --lang=en-us --service-sandbox-type=entity_extraction --onnx-enabled-for-ee --skip-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=utility --utility-sub-type=network.mojom.networkservice --lang=en-us --service-sandbox-type=none --startup-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=utility --utility-sub-type=on_device_model.mojom.ondevicemodelservice --lang=en-us --service-sandbox-type=on_device_model_execution --ssd-no-pressure-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edge\\application\\msedge.exe\" --type=utility --utility-sub-type=storage.mojom.storageservice --lang=en-us --service-sandbox-type=service --startup-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe\" /c",
+   "seen": 9
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe\" /ping p#wwgdmvyc0lvbj0ims0wiiblbmnvzgluzz0ivvrgltgipz0cmvxdwvzdcbwcm#nvbd0imy0wiib0cgrhdgvypsjpbwfoysigdxbkyxrlcnzlcnnp#ijeumy0ynjuunyigc0hlbgxfdmvyc0lvbj0ims0zlji0ns0iibpc0hy0hpbmu0ijeiihnlc0npb0pzd0ie0zdnzqyndk0ltzeqzmtndrdny0nuuxlujdqtdbq0e0rkrfn0iihvzzxjpzd0i#meu0nduyltc0qjmtndu0ny0cotk0ltjcodiwounbnui0oh0iigluc0rhbgxzb0vyy0u0imnvcmuiihjlcxvlc0rpzd0iezndrey0qzkzlty0qzktndrcns0crkexluq0odhcqjk0qtqzqn0iigrlzhvwpsjjciigzg0tywluam0pbmvkpsiwij0ahcgbg0nawnhbf0jchvzpsiyiibwahlzbwvtb0j0psixniigzglz#xblpsiyiibzc0u0ijeiihnzzti0ijeiihnzztm0ijeiihnzc0uzpsixiibzc0u0mt0imsigc0nlndi0ijeiig#imsivpjxvcybwbgf0zm0ybt0id0luiib0zxjzaw0upsixmc0wlji0mzawljk0ntciihnwpsiiigfyy0g0ing0ncigchjvzhvj#xblpsi0ocigaxnfd0lwpsiwiibpc0pbl0sb0nrzg0bl0tb0rlpsiwii0-pg0lbsbwcm0kdwn0x0hbnvmywn0dxjlcj0irgvsbcbjbmmuiibwcm0kdwn0x0hbwu0ik0wdglqbgv0idcwmjailz0zxhwigv0ywc0iiivpjxhchagyxbwawq0intgm0m0rkuwmc0frkq0ltqwm0itotu0os0zothbmjbgmujbnef0iib0zxjzaw0upsixljmumjy0ljciig0lehr0zxjza",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe\" /ping p#wwgdmvyc0lvbj0ims0wiiblbmnvzgluzz0ivvrgltgipz0cmvxdwvzdcbwcm#nvbd0imy0wiib0cgrhdgvypsjpbwfoysigdxbkyxrlcnzlcnnp#ijeumy0ynjuunyigc0hlbgxfdmvyc0lvbj0ims0zlji0ns0iibpc0hy0hpbmu0ijeiihnlc0npb0pzd0iezreqzuymtdeluvgruetnei0mc0bqzkyltk0mjmzmjvdqky0rh0iihvzzxjpzd0i#meu0nduyltc0qjmtndu0ny0cotk0ltjcodiwounbnui0oh0iigluc0rhbgxzb0vyy0u0imnvcmuiihjlcxvlc0rpzd0ie0iwmjg0mzgwlundmdatndi0os0njkxlty0qju0q0vfqzldmx0iigrlzhvwpsjjciigzg0tywluam0pbmvkpsiwij0ahcgbg0nawnhbf0jchvzpsiyiibwahlzbwvtb0j0psixniigzglz#xblpsiyiibzc0u0ijeiihnzzti0ijeiihnzztm0ijeiihnzc0uzpsixiibzc0u0mt0imsigc0nlndi0ijeiig#imsivpjxvcybwbgf0zm0ybt0id0luiib0zxjzaw0upsixmc0wlji0mzawljk0ntciihnwpsiiigfyy0g0ing0ncigchjvzhvj#xblpsi0ocigaxnfd0lwpsiwiibpc0pbl0sb0nrzg0bl0tb0rlpsiwii0-pg0lbsbwcm0kdwn0x0hbnvmywn0dxjlcj0irgvsbcbjbmmuiibwcm0kdwn0x0hbwu0ik0wdglqbgv0idcwmjailz0zxhwigv0ywc0iiivpjxhchagyxbwawq0intgm0m0rkuwmc0frkq0ltqwm0itotu0os0zothbmjbgmujbnef0iib0zxjzaw0upsixljmumjy0ljciig0lehr0zxjz",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe\" /svc",
+   "seen": 9
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgeupdate\\microsoftedgeupdate.exe\" /ua /installsource core",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --embedded-browser-webview=0 --webview-exe-name=searchhost.exe --webview-exe-version=#.#.0.0 --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.cbs_cw0n0h0txyewy\\localstate\\ebwebview\" --noerrdialogs --disable-features=mssmartscreenprotection --edge-webview-enable-mojo-ipcz --enable-features=msedgefluentoverlayscrollbar --user-agent=\"mozilla/0.0 (windows nt 0.0; win0; x0; cortana 0.0.0.#; 0.0.0.0.#.#) applewebkit/0.0 (khtml, like gecko) chrome/0.0.#.0 safari/0.0 edge/0.# iswebview0/true (webview0version 0.0.#.0)\" --lang=en-us --mojo-named-platform-channel-pipe=#.#.# /pfhostedapp:#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --embedded-browser-webview=0 --webview-exe-name=widgets.exe --webview-exe-version=0.#.0.0 --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.webexperience_cw0n0h0txyewy\\localstate\\ebwebview\" --noerrdialogs --disk-cache-size=# --edge-webview-is-background --lang=en-us --mojo-named-platform-channel-pipe=#.#.# /pfhostedapp:#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=crashpad-handler --user-data-dir=c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.cbs_cw0n0h0txyewy\\localstate\\ebwebview /prefetch:0 /pfhostedapp:# --monitor-self-annotation=ptype=crashpad-handler --database=c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.cbs_cw0n0h0txyewy\\localstate\\ebwebview\\crashpad --annotation=isofficialbuild=0 --annotation=channel= --annotation=chromium-version=0.0.#.0 \"--annotation=exe=c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --annotation=plat=win0 \"--annotation=prod=edge webview0\" --annotation=ver=0.0.#.0 --initial-client-data=0x0c,0x0,0x0,0x0,0x0c,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=crashpad-handler --user-data-dir=c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.webexperience_cw0n0h0txyewy\\localstate\\ebwebview /prefetch:0 /pfhostedapp:# --monitor-self-annotation=ptype=crashpad-handler --database=c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.webexperience_cw0n0h0txyewy\\localstate\\ebwebview\\crashpad --annotation=isofficialbuild=0 --annotation=channel= --annotation=chromium-version=0.0.#.0 \"--annotation=exe=c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --annotation=plat=win0 \"--annotation=prod=edge webview0\" --annotation=ver=0.0.#.0 --initial-client-data=0x0,0x0,0x0,0x0c,0x0,0x#,0x#,0x#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=gpu-process --disable-gpu-sandbox --gpu-vendor-id=# --gpu-device-id=0 --gpu-sub-system-id=0 --gpu-revision=0 --gpu-driver-version=0.0.#.# --noerrdialogs --user-agent=\"mozilla/0.0 (windows nt 0.0; win0; x0; cortana 0.0.0.#; 0.0.0.0.#.#) applewebkit/0.0 (khtml, like gecko) chrome/0.0.#.0 safari/0.0 edge/0.# iswebview0/true (webview0version 0.0.#.0)\" --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.cbs_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=searchhost.exe --webview-exe-version=#.#.0.0 --embedded-browser-webview=0 --gpu-preferences=waaaaaaaaadoaaaeaaaaaaaaaaaaagaaqaaaaaaaaaaaaaaaaaaaadgaaaaaaaaaaaaaaaaaaabcaaaaaaaaaaaaaaaaaaaakaaaaaaaaaaoaaaaaaaaaagaaaaaaaaadaaaaaeaaaaaaaaaaaaaaagaaaaaaaaacaaaaaaaaaa= --use-gl=angle --use-angle=#-warp-webgl --always-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --enable-features=msedgefluentoverlayscrollbar --disable",
+   "seen": 3
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=gpu-process --noerrdialogs --user-agent=\"mozilla/0.0 (windows nt 0.0; win0; x0; cortana 0.0.0.#; 0.0.0.0.#.#) applewebkit/0.0 (khtml, like gecko) chrome/0.0.#.0 safari/0.0 edge/0.# iswebview0/true (webview0version 0.0.#.0)\" --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.cbs_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=searchhost.exe --webview-exe-version=#.#.0.0 --embedded-browser-webview=0 --gpu-preferences=waaaaaaaaadgaaaeaaaaaaaaaaaaagaaqaaaaaaaaaadaaaaaaaaadgaaaaaaaaaaaaaaaaaaaacaaaaaaaaaaaaaaaaaaaakaaaaaaaaaaoaaaaaaaaaagaaaaaaaaaeaaaaaiaaaabaaaaaaaaaagaaaaaaaaacaaaaaaaaaa= --always-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --enable-features=msedgefluentoverlayscrollbar --disable-features=mssmartscreenprotection --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /pr",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=gpu-process --noerrdialogs --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.webexperience_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=widgets.exe --webview-exe-version=0.#.0.0 --embedded-browser-webview=0 --gpu-preferences=waaaaaaaaadgaaaeaaaaaaaaaaaaagaaqaaaaaaaaaadaaaaaaaaadgaaaaaaaaaaaaaaaaaaaacaaaaaaaaaaaaaaaaaaaakaaaaaaaaaaoaaaaaaaaaagaaaaaaaaaeaaaaaiaaaabaaaaaaaaaagaaaaaaaaacaaaaaaaaaa= --startup-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0 /pfhostedapp:#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=renderer --noerrdialogs --user-agent=\"mozilla/0.0 (windows nt 0.0; win0; x0; cortana 0.0.0.#; 0.0.0.0.#.#) applewebkit/0.0 (khtml, like gecko) chrome/0.0.#.0 safari/0.0 edge/0.# iswebview0/true (webview0version 0.0.#.0)\" --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.cbs_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=searchhost.exe --webview-exe-version=#.#.0.0 --embedded-browser-webview=0 --disable-gpu-compositing --video-capture-use-gpu-memory-buffer --lang=en-us --js-flags --device-scale-factor=0 --num-raster-threads=0 --renderer-client-id=0 --launch-time-ticks=# --always-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --enable-features=msedgefluentoverlayscrollbar --disable-features=mssmartscreenprotection --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /pfhostedapp:# /p",
+   "seen": 2
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=renderer --noerrdialogs --user-agent=\"mozilla/0.0 (windows nt 0.0; win0; x0; cortana 0.0.0.#; 0.0.0.0.#.#) applewebkit/0.0 (khtml, like gecko) chrome/0.0.#.0 safari/0.0 edge/0.# iswebview0/true (webview0version 0.0.#.0)\" --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.cbs_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=searchhost.exe --webview-exe-version=#.#.0.0 --embedded-browser-webview=0 --video-capture-use-gpu-memory-buffer --lang=en-us --js-flags --device-scale-factor=0 --num-raster-threads=0 --renderer-client-id=0 --launch-time-ticks=# --always-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --enable-features=msedgefluentoverlayscrollbar --disable-features=mssmartscreenprotection --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /pfhostedapp:# /prefetch:0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=renderer --noerrdialogs --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.webexperience_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=widgets.exe --webview-exe-version=0.#.0.0 --embedded-browser-webview=0 --disable-gpu-compositing --video-capture-use-gpu-memory-buffer --lang=en-us --js-flags --device-scale-factor=0 --num-raster-threads=0 --renderer-client-id=0 --launch-time-ticks=# --ssd-no-pressure-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /pfhostedapp:# /prefetch:0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=utility --utility-sub-type=network.mojom.networkservice --lang=en-us --service-sandbox-type=none --noerrdialogs --user-agent=\"mozilla/0.0 (windows nt 0.0; win0; x0; cortana 0.0.0.#; 0.0.0.0.#.#) applewebkit/0.0 (khtml, like gecko) chrome/0.0.#.0 safari/0.0 edge/0.# iswebview0/true (webview0version 0.0.#.0)\" --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.cbs_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=searchhost.exe --webview-exe-version=#.#.0.0 --embedded-browser-webview=0 --always-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --enable-features=msedgefluentoverlayscrollbar --disable-features=mssmartscreenprotection --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0 /pfhostedapp:#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=utility --utility-sub-type=network.mojom.networkservice --lang=en-us --service-sandbox-type=none --noerrdialogs --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.webexperience_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=widgets.exe --webview-exe-version=0.#.0.0 --embedded-browser-webview=0 --startup-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0 /pfhostedapp:#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=utility --utility-sub-type=storage.mojom.storageservice --lang=en-us --service-sandbox-type=service --noerrdialogs --user-agent=\"mozilla/0.0 (windows nt 0.0; win0; x0; cortana 0.0.0.#; 0.0.0.0.#.#) applewebkit/0.0 (khtml, like gecko) chrome/0.0.#.0 safari/0.0 edge/0.# iswebview0/true (webview0version 0.0.#.0)\" --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.cbs_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=searchhost.exe --webview-exe-version=#.#.0.0 --embedded-browser-webview=0 --always-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --enable-features=msedgefluentoverlayscrollbar --disable-features=mssmartscreenprotection --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0 /pfhostedapp:#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=utility --utility-sub-type=storage.mojom.storageservice --lang=en-us --service-sandbox-type=service --noerrdialogs --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.webexperience_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=widgets.exe --webview-exe-version=0.#.0.0 --embedded-browser-webview=0 --startup-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0 /pfhostedapp:#",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe",
+   "cmd": "\"c:\\program files (x0)\\microsoft\\edgewebview\\application\\0.0.#.0\\msedgewebview0.exe\" --type=utility --utility-sub-type=unzip.mojom.unzipper --lang=en-us --service-sandbox-type=service --noerrdialogs --user-agent=\"mozilla/0.0 (windows nt 0.0; win0; x0; cortana 0.0.0.#; 0.0.0.0.#.#) applewebkit/0.0 (khtml, like gecko) chrome/0.0.#.0 safari/0.0 edge/0.# iswebview0/true (webview0version 0.0.#.0)\" --user-data-dir=\"c:\\users\\*\\appdata\\local\\packages\\microsoftwindows.client.cbs_cw0n0h0txyewy\\localstate\\ebwebview\" --webview-exe-name=searchhost.exe --webview-exe-version=#.#.0.0 --embedded-browser-webview=0 --always-read-main-dll --metrics-shmem-handle=#,i,#,#,# --field-trial-handle=#,i,#,#,# --enable-features=msedgefluentoverlayscrollbar --disable-features=mssmartscreenprotection --variations-seed-version --pseudonymization-salt-handle=#,i,#,#,0 --trace-process-track-uuid=# --mojo-platform-channel-handle=# /prefetch:0 /pfhostedapp:#",
+   "seen": 5
+  },
+  {
+   "image": "c:\\program files\\common files\\microsoft shared\\clicktorun\\officeclicktorun.exe",
+   "cmd": "\"c:\\program files\\common files\\microsoft shared\\clicktorun\\officeclicktorun.exe\" /service",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files\\windows defender\\mpcmdrun.exe",
+   "cmd": "\"c:\\program files\\windows defender\\mpcmdrun.exe\" -idletask -taskname wdverification",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files\\windows defender\\mpcmdrun.exe",
+   "cmd": "\"c:\\program files\\windows defender\\mpcmdrun.exe\" signaturesupdateservice -schedulejob -httpdownload -restrictprivileges",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files\\windows defender\\mpcmdrun.exe",
+   "cmd": "\"c:\\program files\\windows defender\\mpcmdrun.exe\" signaturesupdateservice -schedulejob -unmanagedupdate",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files\\windows defender\\mpcmdrun.exe",
+   "cmd": "\"c:\\program files\\windows defender\\mpcmdrun.exe\" signatureupdate -schedulejob -restrictprivileges",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files\\windows defender\\mpdefendercoreservice.exe",
+   "cmd": "\"c:\\program files\\windows defender\\mpdefendercoreservice.exe\"",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files\\windows defender\\msmpeng.exe",
+   "cmd": "\"c:\\program files\\windows defender\\msmpeng.exe\"",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files\\windows defender\\nissrv.exe",
+   "cmd": "\"c:\\program files\\windows defender\\nissrv.exe\"",
+   "seen": 1
+  },
+  {
+   "image": "c:\\program files\\windowsapps\\microsoft.windowsterminal_0.0.#.0_x0__0weky#we\\openconsole.exe",
+   "cmd": "\"c:\\program files\\windowsapps\\microsoft.windowsterminal_0.0.#.0_x0__0weky#we\\openconsole.exe\" -embedding",
+   "seen": 5
+  },
+  {
+   "image": "c:\\program files\\windowsapps\\microsoft.windowsterminal_0.0.#.0_x0__0weky#we\\windowsterminal.exe",
+   "cmd": "\"c:\\program files\\windowsapps\\microsoft.windowsterminal_0.0.#.0_x0__0weky#we\\windowsterminal.exe\" -embedding",
+   "seen": 5
+  },
+  {
+   "image": "c:\\program files\\windowsapps\\microsoftwindows.client.webexperience_0.#.0.0_x0__cw0n0h0txyewy\\dashboard\\widgets.exe",
+   "cmd": "\"c:\\program files\\windowsapps\\microsoftwindows.client.webexperience_0.#.0.0_x0__cw0n0h0txyewy\\dashboard\\widgets.exe\" -servername:microsoft.windows.dashboardserver",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\explorer.exe",
+   "cmd": "c:\\windows\\explorer.exe",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\appidcertstorecheck.exe",
+   "cmd": "\"c:\\windows\\system0\\appidcertstorecheck.exe\"",
+   "seen": 4
+  },
+  {
+   "image": "c:\\windows\\system0\\appidpolicyconverter.exe",
+   "cmd": "\"c:\\windows\\system0\\appidpolicyconverter.exe\"",
+   "seen": 8
+  },
+  {
+   "image": "c:\\windows\\system0\\autochk.exe",
+   "cmd": "\\??\\c:\\windows\\system0\\autochk.exe *",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\backgroundtaskhost.exe",
+   "cmd": "\"c:\\windows\\system0\\backgroundtaskhost.exe\" -servername:app.appxapskvk0gk#kch0g0qxh0vxccved.mca",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\backgroundtaskhost.exe",
+   "cmd": "\"c:\\windows\\system0\\backgroundtaskhost.exe\" -servername:app.appxmtcan0h0tfbfy0k0kn0hbxb0dmzz0zh0.mca",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\backgroundtaskhost.exe",
+   "cmd": "\"c:\\windows\\system0\\backgroundtaskhost.exe\" -servername:backgroundtaskhost.webaccountprovider",
+   "seen": 3
+  },
+  {
+   "image": "c:\\windows\\system0\\backgroundtaskhost.exe",
+   "cmd": "\"c:\\windows\\system0\\backgroundtaskhost.exe\" -servername:settingsuxhostapp.appxbcemfss0fnwzwnsjec0qzh0c0jnkn0x0.mca",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\cliprenew.exe",
+   "cmd": "\"c:\\windows\\system0\\cliprenew.exe\" -e",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\conhost.exe",
+   "cmd": "\\??\\c:\\windows\\system0\\conhost.exe 0xffffffff -forcev0",
+   "seen": 9
+  },
+  {
+   "image": "c:\\windows\\system0\\csrss.exe",
+   "cmd": "%%systemroot%%\\system0\\csrss.exe objectdirectory=\\windows sharedsection=#,#,0 windows=on subsystemtype=windows serverdll=basesrv,0 serverdll=winsrv:userserverdllinitialization,0 serverdll=sxssrv,0 profilecontrol=off maxrequestthreads=0",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\ctfmon.exe",
+   "cmd": "/quitinfo:#;#;",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\dllhost.exe",
+   "cmd": "c:\\windows\\system0\\dllhost.exe /processid:{guid}",
+   "seen": 18
+  },
+  {
+   "image": "c:\\windows\\system0\\dwm.exe",
+   "cmd": "\"dwm.exe\"",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\dxgiadaptercache.exe",
+   "cmd": "\"c:\\windows\\system0\\dxgiadaptercache.exe\"",
+   "seen": 9
+  },
+  {
+   "image": "c:\\windows\\system0\\fontdrvhost.exe",
+   "cmd": "\"fontdrvhost.exe\"",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\logonui.exe",
+   "cmd": "\"logonui.exe\" /flags:0x0 /state0:0x# /state0:0x#",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\lsass.exe",
+   "cmd": "c:\\windows\\system0\\lsass.exe",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\microsoft.data.usageandqualityinsights.maintenancetask.exe",
+   "cmd": "\"c:\\windows\\system0\\microsoft.data.usageandqualityinsights.maintenancetask.exe\"",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\mobsync.exe",
+   "cmd": "c:\\windows\\system0\\mobsync.exe -embedding",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\rundll0.exe",
+   "cmd": "\"c:\\windows\\system0\\rundll0.exe\" c:\\windows\\system0\\pcasvc.dll,pcapatchsdbtask",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\rundll0.exe",
+   "cmd": "c:\\windows\\system0\\rundll0.exe c:\\windows\\system0\\appxdeploymentextensions.onecore.dll,shellrefresh",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\runtimebroker.exe",
+   "cmd": "c:\\windows\\system0\\runtimebroker.exe -embedding",
+   "seen": 11
+  },
+  {
+   "image": "c:\\windows\\system0\\sc.exe",
+   "cmd": "\"c:\\windows\\system0\\sc.exe\" start pushtoinstall registration",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\searchindexer.exe",
+   "cmd": "c:\\windows\\system0\\searchindexer.exe /embedding",
+   "seen": 4
+  },
+  {
+   "image": "c:\\windows\\system0\\searchprotocolhost.exe",
+   "cmd": "\"c:\\windows\\system0\\searchprotocolhost.exe\" global\\usgthrfltpipemssgthrpipe0_ global\\usgthrctrlfltpipemssgthrpipe0 0 -# \"software\\microsoft\\windows search\" \"mozilla/0.0 (compatible; msie 0.0; windows nt; ms search 0.0 robot)\" \"c:\\programdata\\microsoft\\search\\data\\temp\\usgthrsvc\" \"downleveldaemon\"",
+   "seen": 4
+  },
+  {
+   "image": "c:\\windows\\system0\\searchprotocolhost.exe",
+   "cmd": "\"c:\\windows\\system0\\searchprotocolhost.exe\" global\\usgthrfltpipemssgthrpipe_s-0-0-0-#-#-#-#_ global\\usgthrctrlfltpipemssgthrpipe_s-0-0-0-#-#-#-# 0 -# \"software\\microsoft\\windows search\" \"mozilla/0.0 (compatible; msie 0.0; windows nt; ms search 0.0 robot)\" \"c:\\programdata\\microsoft\\search\\data\\temp\\usgthrsvc\" \"downleveldaemon\" \"0\"",
+   "seen": 4
+  },
+  {
+   "image": "c:\\windows\\system0\\securityhealthsystray.exe",
+   "cmd": "\"c:\\windows\\system0\\securityhealthsystray.exe\"",
+   "seen": 8
+  },
+  {
+   "image": "c:\\windows\\system0\\services.exe",
+   "cmd": "c:\\windows\\system0\\services.exe",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\shellhost.exe",
+   "cmd": "\"c:\\windows\\system0\\shellhost.exe\"",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\sihost.exe",
+   "cmd": "sihost.exe",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\smartscreen.exe",
+   "cmd": "c:\\windows\\system0\\smartscreen.exe -embedding",
+   "seen": 8
+  },
+  {
+   "image": "c:\\windows\\system0\\smss.exe",
+   "cmd": "\\systemroot\\system0\\smss.exe",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\smss.exe",
+   "cmd": "\\systemroot\\system0\\smss.exe # #",
+   "seen": 2
+  },
+  {
+   "image": "c:\\windows\\system0\\spoolsv.exe",
+   "cmd": "c:\\windows\\system0\\spoolsv.exe",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\sppsvc.exe",
+   "cmd": "c:\\windows\\system0\\sppsvc.exe",
+   "seen": 4
+  },
+  {
+   "image": "c:\\windows\\system0\\svchost.exe",
+   "cmd": "*",
+   "seen": 123
+  },
+  {
+   "image": "c:\\windows\\system0\\taskhostw.exe",
+   "cmd": "*",
+   "seen": 31
+  },
+  {
+   "image": "c:\\windows\\system0\\upfc.exe",
+   "cmd": "c:\\windows\\system0\\upfc.exe /launchtype boot /cv jiny0gls0mhiqvga0zdmw.0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\userinit.exe",
+   "cmd": "c:\\windows\\system0\\userinit.exe",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\usoclient.exe",
+   "cmd": "\"c:\\windows\\system0\\usoclient.exe\" startscan",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\verclsid.exe",
+   "cmd": "\"c:\\windows\\system0\\verclsid.exe\" /s /c {guid} /i {guid} /x 0x0",
+   "seen": 7
+  },
+  {
+   "image": "c:\\windows\\system0\\wbem\\unsecapp.exe",
+   "cmd": "c:\\windows\\system0\\wbem\\unsecapp.exe -embedding",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\wbem\\wmiadap.exe",
+   "cmd": "wmiadap.exe /f /t /r",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\wbem\\wmiprvse.exe",
+   "cmd": "c:\\windows\\system0\\wbem\\wmiprvse.exe -embedding",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\wbem\\wmiprvse.exe",
+   "cmd": "c:\\windows\\system0\\wbem\\wmiprvse.exe -secured -embedding",
+   "seen": 4
+  },
+  {
+   "image": "c:\\windows\\system0\\wermgr.exe",
+   "cmd": "\"c:\\windows\\system0\\wermgr.exe\" -upload",
+   "seen": 7
+  },
+  {
+   "image": "c:\\windows\\system0\\wininit.exe",
+   "cmd": "wininit.exe",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\winlogon.exe",
+   "cmd": "winlogon.exe",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\system0\\wlrmdr.exe",
+   "cmd": "-c -s 0 -f 0 -t empty -m empty -a 0 -u empty",
+   "seen": 7
+  },
+  {
+   "image": "c:\\windows\\system0\\wsqmcons.exe",
+   "cmd": "\"c:\\windows\\system0\\wsqmcons.exe\"",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\systemapps\\microsoft.windows.startmenuexperiencehost_cw0n0h0txyewy\\startmenuexperiencehost.exe",
+   "cmd": "\"c:\\windows\\systemapps\\microsoft.windows.startmenuexperiencehost_cw0n0h0txyewy\\startmenuexperiencehost.exe\" -servername:fulltrustapp.appxykjsy#z0annt0djke0trg0stn.mca",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\systemapps\\microsoftwindows.client.cbs_cw0n0h0txyewy\\crossdeviceresume.exe",
+   "cmd": "\"c:\\windows\\systemapps\\microsoftwindows.client.cbs_cw0n0h0txyewy\\crossdeviceresume.exe\" /tileid microsoftwindows.client.cbs_cw0n0h0txyewy!crossdeviceresumeapp",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\systemapps\\microsoftwindows.client.cbs_cw0n0h0txyewy\\searchhost.exe",
+   "cmd": "\"c:\\windows\\systemapps\\microsoftwindows.client.cbs_cw0n0h0txyewy\\searchhost.exe\" -servername:cortanaui.appxstmw#q0s0y0tp0apqz#vwv0.mca",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\systemapps\\microsoftwindows.client.cbs_cw0n0h0txyewy\\softlandingtask\\softlandingtask.exe",
+   "cmd": "\"c:\\windows\\systemapps\\microsoftwindows.client.cbs_cw0n0h0txyewy\\softlandingtask\\softlandingtask.exe\" -embedding",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\systemapps\\shellexperiencehost_cw0n0h0txyewy\\shellexperiencehost.exe",
+   "cmd": "\"c:\\windows\\systemapps\\shellexperiencehost_cw0n0h0txyewy\\shellexperiencehost.exe\" -servername:app.appxtk0tbx#qsex0s0tw0hfxa0xb0t.mca",
+   "seen": 3
+  },
+  {
+   "image": "c:\\windows\\uus\\amd0\\monotificationux.exe",
+   "cmd": "c:\\windows\\uus\\amd0\\monotificationux.exe /clearactivenotifications /cv wohdwaxaakixgeor.0.0.0",
+   "seen": 1
+  },
+  {
+   "image": "c:\\windows\\uus\\amd0\\mousocoreworker.exe",
+   "cmd": "\"c:\\windows\\uus\\amd0\\mousocoreworker.exe\" useprivatenamespaces",
+   "seen": 1
+  }
+ ]
+}

@@ -349,7 +349,9 @@ EXTRA_KEYS = ('guest_image', 'network', 'run_options', 'process_tree', 'files_wr
               # the workbench run the result belongs to (from the request marker)
               'run_id',
               # #4370: the live telemetry channel's record (per boot, cross-check, drops).
-              'telemetry')
+              'telemetry',
+              # #4400: techniques and tags from the sample's own process tree, origins.
+              'behaviour')
 
 
 def merge_extra(result: dict, out_dir: Path) -> dict:
@@ -384,6 +386,23 @@ def merge_extra(result: dict, out_dir: Path) -> dict:
             result[key] = extra[key]
     if extra.get('orchestrator_log'):
         result['runner_log'] = extra['orchestrator_log'][:32768]
+    # #4400: what the sample's own tree did (Run keys, tasks, services, downloads
+    # through a tool), from Sysmon with the OS baseline and the sandbox's tooling
+    # left out; added to the techniques the diffs found.
+    behaviour = extra.get('behaviour') if isinstance(extra.get('behaviour'), dict) else {}
+    have = {t.get('id') for t in result.get('techniques') or []}
+    scored = bool(have & {'T1547', 'T1543.003'})
+    for t in (behaviour.get('techniques') or [])[:50]:
+        if isinstance(t, dict) and isinstance(t.get('id'), str) and t['id'] not in have:
+            have.add(t['id'])
+            result.setdefault('techniques', []).append({'id': t['id'][:16], 'name': str(t.get('name', ''))[:128],
+                                                        'evidence': str(t.get('evidence', ''))[:256]})
+    # The score's persistence step (as build_result's T1547/T1543.003) for persistence the sample's tree set up.
+    persist = ('T1547', 'T1543.003', 'T1547.001', 'T1547.004', 'T1053.005', 'T1546.012')
+    if not scored and any(t.get('id') in persist for t in result.get('techniques') or []) and isinstance(result.get('risk_score'), int):
+        result['risk_score'] = min(100, result['risk_score'] + 25)
+        score = result['risk_score']
+        result['risk_level'] = 'critical' if score >= 75 else 'high' if score >= 50 else 'medium' if score >= 25 else 'low'
     # A run is "dynamic behaviour seen" only when the sample's process showed up.
     return result
 
