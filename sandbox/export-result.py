@@ -30,6 +30,8 @@ BUNDLE_FILES = (
     "zeek_logs/conn.log", "zeek_logs/dns.log", "zeek_logs/http.log",
     "zeek_logs/ssl.log", "zeek_logs/files.log", "zeek_logs/weird.log",
     "zeek_logs/notice.log",
+    # #4369: the run's Suricata pass (sandbox/ids/sbx_ids.py).
+    "ids/suricata.log", "ids/facts.json", "ids-follow.log",
 )
 
 
@@ -569,6 +571,19 @@ def netgw_summary(result: Path, report: dict, run_options):
     return out
 
 
+def ids_summary(result: Path):
+    """#4369: the run's Suricata record (sandbox/ids/sbx_ids.py): engine, the
+    ruleset release that produced the alerts, how it ran, every alert as
+    Suricata wrote it; the runner adds how long starting it took."""
+    record = json_object(result / "ids" / "summary.json", 16 * 1024 * 1024)
+    if not record:
+        return None
+    overhead = text(result / "ids-start-overhead-ms.txt", 32).strip()
+    if overhead.isdigit():
+        record["start_overhead_ms"] = int(overhead)
+    return record
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--request", required=True)
@@ -783,6 +798,9 @@ def main():
     if written:
         payload["files_written"] = written
     payload["network_summary"]["connections"] = connections(result / "network.pcap")
+    ids = ids_summary(result)
+    if ids:
+        payload["ids"] = ids
     target_url = text(result / "target-url.txt", 4096).strip()
     if target_url:
         payload["target"] = {"kind": "url", "url": target_url, "browser": str(applied.get("browser", ""))[:32]}

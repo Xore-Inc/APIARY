@@ -17,7 +17,10 @@
 #   * #4338: the guest runner and monitor, the Linux export, and the Windows
 #     version 3 guest orchestrator (live workspace, automation profiles);
 #   * #4338 addendum 2: the web-page analysis (webpage.py, webpage_mitm.py,
-#     webtech.py); its fingerprints come from install-webtech.sh.
+#     webtech.py); its fingerprints come from install-webtech.sh;
+#   * #4369: sandbox/ids (Suricata over each run's capture) and, when none is
+#     active yet, its first ruleset release (the daily update is
+#     scripts/apiary-feeds-run.sh).
 # Does not touch firewalld, networks, the base image seal or any guest image.
 # `--check` compares the installed copies with this checkout.
 set -euo pipefail
@@ -36,6 +39,8 @@ pairs=(
   "$here/windows/orchestrate/winsbx.py:$libexec/windows/orchestrate/winsbx.py"
   "$here/windows/orchestrate/run_sample.py:$libexec/windows/orchestrate/run_sample.py"
   "$here/windows/orchestrate/export_result.py:$libexec/windows/orchestrate/export_result.py"
+  # #4369: report.html's Suricata section reads the run's ids/eve.json.
+  "$here/windows/orchestrate/generate_report.py:$libexec/windows/orchestrate/generate_report.py"
   # #4338 addendum 2: the web-page analysis of URL runs (webpage_mitm.py runs inside the gateway image).
   "$here/windows/orchestrate/webpage.py:$libexec/windows/orchestrate/webpage.py"
   "$here/windows/orchestrate/webpage_mitm.py:$libexec/windows/orchestrate/webpage_mitm.py"
@@ -65,6 +70,11 @@ pairs=(
   "$here/seal-linux-base.sh:$libexec/seal-linux-base.sh"
   "$here/linux-desktop/render-linux-domain.py:$libexec/linux-desktop/render-linux-domain.py"
   "$here/linux-desktop/linux-runner.service:$libexec/linux-desktop/linux-runner.service"
+  # #4369: Suricata over each run's capture (live Threats tab + report) and its daily ruleset.
+  "$here/ids/sbx_ids.py:$libexec/ids/sbx_ids.py"
+  "$here/ids/suricata-sandbox.yaml:$libexec/ids/suricata-sandbox.yaml"
+  "$here/ids/sandbox.rules:$libexec/ids/sandbox.rules"
+  "$here/ids/disable.conf:$libexec/ids/disable.conf"
 )
 units=(honeypot-sandbox-purge.service windows/honeypot-windows-golden-image-status.service)
 
@@ -129,6 +139,12 @@ if [[ -d /opt/CAPEv2/conf ]] && ! cmp -s "$here/cape/capev2-overrides/conf/api.c
   install -d -m 0755 -o cape -g cape /opt/CAPEv2/conf/api.conf.d
   install -m 0644 -o cape -g cape "$here/cape/capev2-overrides/conf/api.conf.d/50-apiary.conf" "$cape_conf"
   systemctl try-restart cape-web.service
+fi
+# #4369: the sandbox Suricata's first ruleset release, when none is active yet
+# (later ones come from the daily feeds run). A failure leaves runs without an
+# IDS pass (their ids record says no-ruleset); it does not fail the install.
+if ! python3 -I "$libexec/ids/sbx_ids.py" ruleset | grep -q '"version"'; then
+  python3 -I "$libexec/ids/sbx_ids.py" update-rules || echo "warning: no sandbox Suricata ruleset yet; rerun: python3 -I $libexec/ids/sbx_ids.py update-rules" >&2
 fi
 command -v restorecon >/dev/null && restorecon -R "$libexec" /usr/local/sbin/honeypot-sandbox-submit /etc/systemd/system/honeypot-sandbox-purge.service 2>/dev/null || true
 systemctl daemon-reload

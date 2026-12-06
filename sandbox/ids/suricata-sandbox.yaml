@@ -1,0 +1,165 @@
+%YAML 1.1
+---
+# Suricata for the sandbox runs (#4369), read by sbx_ids.py.
+#
+# Suricata reads the run's own packet capture (the tcpdump on the guest's tap or
+# the bridge), streamed into it while the guest runs and read again in full at the
+# end; it never opens a network interface. The container has no network at all
+# (--network none, no capabilities), so no rule action can put a packet anywhere.
+#
+# HOME_NET is the guest's own address, set per route on the command line
+# (--set vars.address-groups.HOME_NET=...): everything else, the fake internet on
+# the sandbox subnet included, is EXTERNAL_NET, so outbound rules fire on what the
+# guest sends to the gateway too.
+vars:
+  address-groups:
+    HOME_NET: "[10.10.10.2]"
+    EXTERNAL_NET: "!$HOME_NET"
+    # The server groups stay on HOME_NET as in Suricata's own default: ET rules
+    # combine them with HOME_NET ([$HOME_NET,$HTTP_SERVERS]), which a negated
+    # group would empty. Outbound rules use EXTERNAL_NET, which is what matters
+    # for a guest that is the client.
+    HTTP_SERVERS: "$HOME_NET"
+    SMTP_SERVERS: "$HOME_NET"
+    SQL_SERVERS: "$HOME_NET"
+    DNS_SERVERS: "$HOME_NET"
+    TELNET_SERVERS: "$HOME_NET"
+    AIM_SERVERS: "$EXTERNAL_NET"
+    DC_SERVERS: "$HOME_NET"
+    DNP3_SERVER: "$HOME_NET"
+    DNP3_CLIENT: "$HOME_NET"
+    MODBUS_CLIENT: "$HOME_NET"
+    MODBUS_SERVER: "$HOME_NET"
+    ENIP_CLIENT: "$HOME_NET"
+    ENIP_SERVER: "$HOME_NET"
+  port-groups:
+    HTTP_PORTS: "[80,8080,8000,8008,8888]"
+    SHELLCODE_PORTS: "!80"
+    ORACLE_PORTS: 1521
+    SSH_PORTS: 22
+    DNP3_PORTS: 20000
+    MODBUS_PORTS: 502
+    FILE_DATA_PORTS: "[$HTTP_PORTS,110,143]"
+    FTP_PORTS: 21
+    GENEVE_PORTS: 6081
+    VXLAN_PORTS: 4789
+    TEREDO_PORTS: 3544
+    SIP_PORTS: "[5060,5061]"
+
+default-log-dir: /out
+
+# One packet thread: a run's capture is small, and the autofp default starts a
+# worker per host CPU (48 on the homeserver) with memory to match.
+runmode: single
+
+stats:
+  enabled: no
+
+outputs:
+  # Every alert with everything Suricata knows about it: the rule's metadata, the
+  # packet and payload (base64 and printable), the app-layer record (HTTP, DNS,
+  # TLS, SMB, ...) and the flow, so the report and the live Threats tab show the
+  # full record.
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: eve.json
+      community-id: true
+      community-id-seed: 0
+      types:
+        - alert:
+            payload: yes
+            payload-printable: yes
+            payload-length: yes
+            packet: yes
+            metadata: yes
+            http-body: yes
+            http-body-printable: yes
+            tagged-packets: yes
+            verdict: no
+  - fast:
+      enabled: no
+  - stats:
+      enabled: no
+
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+    - file:
+        enabled: yes
+        level: info
+        filename: suricata.log
+    - syslog:
+        enabled: no
+
+# The capture comes off a virtio tap: checksums are offloaded and often still
+# partial in the capture, so they are not validated (a "bad" checksum would
+# otherwise drop the packet from the stream engine).
+pcap-file:
+  checksum-checks: no
+
+stream:
+  memcap: 256mb
+  checksum-validation: no
+  reassembly:
+    memcap: 512mb
+    depth: 4mb
+
+unix-command:
+  enabled: no
+
+app-layer:
+  protocols:
+    telnet: { enabled: yes }
+    rfb: { enabled: yes }
+    mqtt: { enabled: yes }
+    krb5: { enabled: yes }
+    bittorrent-dht: { enabled: yes }
+    snmp: { enabled: yes }
+    ike: { enabled: yes }
+    tls:
+      enabled: yes
+      detection-ports:
+        dp: 443
+    pgsql: { enabled: yes }
+    dcerpc: { enabled: yes }
+    ftp: { enabled: yes }
+    websocket: { enabled: yes }
+    rdp: { enabled: yes }
+    ssh: { enabled: yes }
+    doh2: { enabled: yes }
+    http2: { enabled: yes }
+    smtp: { enabled: yes }
+    imap: { enabled: yes }
+    pop3: { enabled: yes }
+    smb: { enabled: yes }
+    nfs: { enabled: yes }
+    tftp: { enabled: yes }
+    dns:
+      tcp: { enabled: yes }
+      udp: { enabled: yes }
+    http: { enabled: yes }
+    modbus:
+      enabled: yes
+      detection-ports:
+        dp: 502
+    dnp3:
+      enabled: yes
+      detection-ports:
+        dp: 20000
+    enip: { enabled: yes }
+    ntp: { enabled: yes }
+    quic: { enabled: yes }
+    dhcp: { enabled: yes }
+    sip: { enabled: yes }
+    ldap: { enabled: yes }
+    mdns: { enabled: yes }
+
+default-rule-path: /rules
+rule-files:
+  - suricata.rules
+classification-file: /rules/classification.config
+reference-config-file: /rules/reference.config
+threshold-file: /rules/threshold.config

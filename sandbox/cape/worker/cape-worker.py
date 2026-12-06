@@ -159,6 +159,11 @@ CAPE_DOMAIN = os.environ.get("CAPE_VM_DOMAIN", "win11-cape")
 RUN_ID_RE = re.compile(r"^run_[0-9a-f]{8,64}$")
 EXPIRY_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$")
 CAPE_ANALYSES = Path(os.environ.get("CAPE_ANALYSES_DIR", "/opt/CAPEv2/storage/analyses"))
+# #4369: Suricata over the task's capture (sandbox/ids/sbx_ids.py offline), run
+# as a transient root unit like netgw.py: CAPE's dump.pcap belongs to CAPE and
+# the pass runs a container. The guest's address is conf/kvm.conf's [cuckoo1] ip.
+IDS_PY = os.environ.get("CAPE_IDS_PY", "/usr/local/libexec/honeypot-sandbox/ids/sbx_ids.py")
+CAPE_GUEST_IP = os.environ.get("CAPE_GUEST_IP", "10.40.50.50")
 NETWORK_MODES = ("isolated", "fakenet", "mitm", "tor", "guarded", "proxy")
 TOR_COUNTRY_RE = re.compile(r"^(any|[a-z]{2})$")
 MAX_MITM_FLOWS = 300
@@ -706,6 +711,35 @@ def collect_netgw(sha: str, plan: "RunPlan", run_dir: Path, task_id: int) -> dic
     return out
 
 
+def ids_offline(task_id: int, job: str) -> dict | None:
+    """#4369: the task's Suricata record (engine, ruleset release, every alert),
+    from one pass over CAPE's capture once the analysis is done; None when the
+    IDS or the capture is not there. Never fails the analysis."""
+    pcap = CAPE_ANALYSES / str(task_id) / "dump.pcap"
+    if not Path(IDS_PY).is_file() or not pcap.is_file():
+        return None
+    out = NETGW_RUNS / job / "ids"
+    script = 'mkdir -p "$IDS_LOGDIR" && exec /usr/bin/python3 -I "$0" "$@" >"$IDS_LOGDIR/$IDS_JOB.ids.log" 2>&1'
+    try:
+        subprocess.run(["systemd-run", "--quiet", "--wait", "--collect", "--property=TimeoutStartSec=1800",
+                        f"--setenv=IDS_LOGDIR={NETGW_RUNS}", f"--setenv=IDS_JOB={job}", "/bin/sh", "-c", script, IDS_PY,
+                        "offline", "--pcap", str(pcap), "--out", str(out), "--home-net", CAPE_GUEST_IP, "--name", job, "--route", "cape"],
+                       capture_output=True, text=True, timeout=2000, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log(f"  [!] Suricata pass over task {task_id} did not run: {exc}")
+        return None
+    try:
+        record = json.loads((out / "summary.json").read_text()[:16 * 1024 * 1024])
+    except (OSError, ValueError):
+        log(f"  [!] Suricata pass over task {task_id} wrote no summary (see {NETGW_RUNS / (job + '.ids.log')})")
+        return None
+    if not isinstance(record, dict):
+        return None
+    log(f"  [+] Suricata over task {task_id}: {record.get('status')}, {record.get('alerts_total', 0)} alert(s), "
+        f"ruleset {(record.get('ruleset') or {}).get('version', 'none')}")
+    return record
+
+
 def analyse_one(client: CapeClient, sha: str, sample: Path,
                  requested_at: str, plan: "RunPlan | None" = None) -> dict:
     started_at = now()
@@ -774,6 +808,9 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         # dashboard/cape.go picks out what it needs from this.
         "report": bound_report(report) if isinstance(report, dict) else {},
     }
+    ids = ids_offline(task_id, job)
+    if ids is not None:
+        result["ids"] = ids
     if plan is not None:
         # #4102: what was asked and what CAPE was actually sent, so the run
         # record shows the options took effect (or did not).

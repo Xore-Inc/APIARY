@@ -468,6 +468,61 @@ During a detonation, real egress shows up (if it ever did) in
 `nft list table inet honeypot_linux_sandbox`; both should show nothing but
 dropped attempts.
 
+### Suricata over the run capture (#4369)
+
+Every Windows and Linux run (gate probes included) gets a Suricata pass over the
+capture the runner already takes: the Windows guest's tap (`guest.pcap`, full
+frames, now taken on every run, not only live ones) and the Linux bridge capture
+filtered to the guest's MAC (`network.pcap`). CAPE's capture (`dump.pcap`) is read
+once when its analysis is done.
+
+| | Windows | Linux | CAPE |
+|---|---|---|---|
+| Capture read | `guest.pcap` (tcpdump on the guest tap) | `network.pcap` (tcpdump on `virbr-hpsbx`, guest MAC) | CAPE's `dump.pcap` |
+| HOME_NET | `10.10.10.2` | `198.18.0.2` | `10.40.50.50` |
+| Live (Threats tab) | yes, `ids/eve.json` as the `eve` feed | yes | no (CAPE has no live network feed, #4370) |
+| Report | `ids` in the result (complete pass at the end) | same | same, after the analysis |
+| Started by | `winsbx.Ids` before `virsh start` | `run-linux-sample.sh` after the capture starts | `cape-worker.py` (transient root unit) |
+
+**How it attaches.** `sandbox/ids/sbx_ids.py follow` (root, on the host) streams
+the growing capture file into `suricata -r /dev/stdin` running in the pinned
+`ghcr.io/xore-inc/base-suricata` image (the VPS's, digest-pinned and scanned by
+`base-images.yml`). The container has `--network none` (loopback only),
+`--cap-drop ALL`, `no-new-privileges`, a read-only root, uid 65534, read-only
+mounts of the ruleset and `sandbox/ids/suricata-sandbox.yaml`, and one writable
+mount, the run's `ids/` directory. Suricata never opens an interface: there is no
+af-packet socket, no IPS or inline mode, and with no interface no rule action
+(reject, drop) can emit a packet. A guest that exploited a Suricata parser bug
+would be in a container with nowhere to go. Nothing is added to the host's
+network either (no interface, mirror, tc or nft rule), so the netgw gate's egress
+evidence is unchanged; the gate's probe runs go through the runners and carry the
+same Suricata pass.
+
+**Timing.** Starting it is one process spawn in the runner (a few ms, recorded as
+`ids.start_overhead_ms`). Suricata loads its rules (about 35 s for ~65k rules,
+~550 MiB) while the guest boots; it reads the file, so nothing sent before it was
+ready is missed, only shown later (`ids.ready_seconds`).
+
+**End of run.** The runner stops tcpdump first, then the follower: the rest of the
+file goes in, Suricata finishes, and `ids/summary.json` is the run's record:
+engine and image, the ruleset release (`ids.ruleset.version`, `sha256`, rule
+count, sources), mode (`live`, or `offline-after-live` when the live pass failed
+and the file was read again), and every alert as Suricata wrote it, decoded app
+layer included (at most 1000 records and 6 MiB; a record over 256 KiB loses its
+packet and body fields, named in `_dropped`; `alerts_total` always counts all).
+`SANDBOX_IDS=0` switches it off for a runner.
+
+**Rules.** `sbx_ids.py update-rules` (daily, from `scripts/apiary-feeds-run.sh`;
+the installer makes the first release) runs `suricata-update` in the same image
+with the VPS's sources (ET Open, OISF TrafficID, abuse.ch SSLBL and JA3, etnetera
+aggressive, tgreen hunting) plus `sandbox/ids/sandbox.rules` (our rules, SIDs
+9436900-9436999: the self-test DNS and HTTP rules for
+`apiary-ids-selftest.example.com` and EICAR in a stream), with
+`sandbox/ids/disable.conf` (stream events only), tests the result with
+`suricata -T` in the no-network container and activates it as a release named
+after its UTC time and the sha256 of `suricata.rules`. Install and check:
+`sudo sandbox/install-run-targets.sh` / `--check`.
+
 ## Required operating controls
 
 - Reserve at most 4 vCPU and 8 GiB RAM per analysis VM; run one job initially.

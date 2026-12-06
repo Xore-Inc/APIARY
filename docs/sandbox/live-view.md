@@ -122,9 +122,22 @@ token, never chosen by the guest):
 | Decrypted HTTPS | mitm mode / TLS interception (`netgw/mitm/flows.jsonl`) | same | not live |
 | Processes, files | Sysmon over the guest's one-way serial line (`telemetry.jsonl`, #4370, below); after the run without the port | guest monitor on the serial console (`guest-monitor.py`) | after the run |
 | Registry, connections and DNS with their process, other Sysmon events | same serial line (#4370) | no | after the run |
-| Suricata alerts | no sensor on the sandbox bridge yet | same | same |
+| Suricata alerts (every EVE field per alert) | Suricata reading `guest.pcap` as it grows (`ids/eve.json`, #4369, below) | same, over `network.pcap` | after the run (Suricata over CAPE's `dump.pcap`, in the report only) |
 | CPU, memory | `virsh domstats` | same | same |
 | Actions | `actions.jsonl` (live_control.py) | same | none |
+
+**Suricata (#4369).** `sandbox/ids/sbx_ids.py follow` streams the run's own
+capture file into `suricata -r /dev/stdin` in a container with no network
+(loopback only), no capabilities, a read-only root and uid 65534; it never opens
+an interface, so nothing can reach the tap, the bridge, the host or the internet
+from it and no rule action can emit a packet. It starts before the guest boots
+(one process spawn; Suricata loads its ~65k rules in about 35 s while the guest
+boots, and since it reads the file, packets from before it was ready are not
+lost). Each alert's whole EVE record goes to the Threats tab (records over 96 KiB
+lose their packet and body fields, named in `_dropped`). When the run ends the
+runner stops the capture first, then the follower, which sends the rest of the
+file and waits for Suricata, so the same `eve.json` is the complete pass the
+report shows (`ids` in the result); a failed live pass is redone offline.
 
 Bounds: per-connection stream buffers (512 KiB in the feed, 4 MiB in the
 stream viewer), 4000 connections, 200,000 events per session, 256 KiB per line,

@@ -333,7 +333,20 @@ def build_result(out_dir: Path) -> dict:
         'techniques': techniques,
         'truncated': True,
     }
-    return merge_extra(result, out_dir)
+    return merge_ids(merge_extra(result, out_dir), out_dir)
+
+
+def merge_ids(result: dict, out_dir: Path) -> dict:
+    """#4369: the run's Suricata record (sandbox/ids/sbx_ids.py summary): the
+    engine, the ruleset release that produced the alerts, how it ran, and every
+    alert as Suricata wrote it. Absent when the run had no IDS pass."""
+    try:
+        ids = json.loads((out_dir / 'ids' / 'summary.json').read_text()[:16 * 1024 * 1024])
+    except (OSError, ValueError):
+        return result
+    if isinstance(ids, dict):
+        result['ids'] = ids
+    return result
 
 
 # #4227: what run_sample.py derived from the run (process tree from Sysmon,

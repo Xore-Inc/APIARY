@@ -3,7 +3,8 @@
 # that scripts/install-upstream-feeds.sh installs on the homeserver.
 #
 #   daily      KEV, EPSS, MITRE release check, abuse.ch IOC exports, YARA-Forge;
-#              YARA build + activate; load into Elasticsearch
+#              YARA build + activate; the sandbox Suricata ruleset (#4369);
+#              load into Elasticsearch
 #   weekly     cvelistV5, NVD CVSS for the CVEs seen, Elastic / signature-base /
 #              ReversingLabs YARA, SigmaHQ; Sigma build + activate; YARA build +
 #              activate; load
@@ -149,12 +150,24 @@ os.replace(tmp, dst)
 PY
 }
 
+sandbox_ids_rules() {
+  # #4369: the sandbox runs' Suricata ruleset. suricata-update in the pinned
+  # Suricata image with the VPS's sources and our sandbox rules, tested with
+  # `suricata -T` (no network) before it is activated as a versioned release;
+  # writes $rules/status/suricata-sandbox.json, which `load` publishes. Each run
+  # records the release it used (sandbox/ids/sbx_ids.py).
+  local ids=/usr/local/libexec/honeypot-sandbox/ids/sbx_ids.py
+  [ -f "$ids" ] || { log "sandbox IDS not installed (sandbox/install-run-targets.sh), skipping"; return 0; }
+  SANDBOX_IDS_RULES="$rules/suricata-sandbox" APIARY_RULES_ROOT="$rules" timeout 2400 python3 -I "$ids" update-rules
+}
+
 case "$mode" in
   daily)
     step uks fetch --root "$knowledge" --sources cisa-kev,epss,mitre-attack,urlhaus,threatfox,malwarebazaar --attack-version latest
     step urf yara-fetch --root "$rules" --sources yara-forge
     step yara_build
     step suricata_status
+    step sandbox_ids_rules
     step urp fetch --root "$knowledge" --sources all
     step load
     step rep_load --mode feeds

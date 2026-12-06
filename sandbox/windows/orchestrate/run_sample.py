@@ -1656,6 +1656,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     capture = shots = None
     recording = live = None
     guest_capture = control = None
+    ids = None
     stop_stats = None
     pump = None
     tap = ''
@@ -1668,6 +1669,9 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
                             allow_unproven=allow_unproven)
             gateway = True
         capture = winsbx.Capture(out, real)
+        # #4369: Suricata loads its rules while the guest boots; it reads guest.pcap
+        # (the tap capture below) and has no network of its own.
+        ids = winsbx.Ids(out, out / 'guest.pcap', job or f'windows-{sha[:12]}')
         shots = winsbx.Screenshots(VM_DOMAIN, out)
         virsh(['start', VM_DOMAIN])
         if telemetry:
@@ -1676,10 +1680,12 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         tap = winsbx.guest_tap(VM_DOMAIN)
         capture.snapshot('running')
         shots.start()
-        if options.get('live_video') and not probe:
+        # #4369: the tap's full frames whenever Suricata reads them, not only for live video.
+        if ids.proc or (options.get('live_video') and not probe):
             guest_capture = winsbx.GuestCapture(out, tap)
+        if options.get('live_video') and not probe:
             recording, live, control = start_live(options, job or f'windows-{sha[:12]}', staged_obs, out=out,
-                                                  feeds=live_feeds(out, options, guest_capture, url_run, bool(pump)))
+                                                  feeds=live_feeds(out, options, guest_capture, url_run, bool(pump), ids.eve))
             # #4338 add. 2: the guest's CPU and memory over the run, for the replay.
             stop_stats = winsbx.start_stats_log(VM_DOMAIN, out / 'stats.jsonl')
         log.info(f'{VM_DOMAIN} booted with job staged ({mode}); observing for up to {staged_obs + WATCHDOG_BUFFER_SECS}s')
@@ -1707,6 +1713,11 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
             guest_capture.stop()
         if gateway:
             winsbx.netgw_down(out)
+        # #4369: after the capture has stopped, so Suricata reads all of it.
+        if ids:
+            ids_record = ids.stop()
+            log.info(f"ids: {ids_record.get('status')} ({ids_record.get('mode', '')}), {ids_record.get('alerts_total', 0)} alert(s), "
+                     f"start overhead {ids_record.get('start_overhead_ms')} ms, rules ready after {ids_record.get('ready_seconds')} s")
 
     meta = json.loads((out / 'metadata.json').read_text())
     meta['run_status'] = 'completed' if completed else 'watchdog_timeout'
@@ -1749,7 +1760,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
     # beside the recording), and a URL run's web-page analysis.
     replay = webpages = None
     if guest_capture and job and not probe and options.get('live_video'):
-        feeds = live_feeds(out, options, guest_capture, url_run, bool(pump))
+        feeds = live_feeds(out, options, guest_capture, url_run, bool(pump), ids.eve if ids else '')
         feeds.pop('stats_domain', None)
         feeds['pcap'] = str(guest_capture.pcap)
         feeds['stats_log'] = str(out / 'stats.jsonl')
@@ -1959,9 +1970,12 @@ def sysmon_volume(events: list, out: Path) -> dict:
     return {'events': len(events), 'by_event_id': dict(sorted(by_id.items(), key=lambda kv: -kv[1])), 'bytes': sizes}
 
 
-def live_feeds(out: Path, options: dict, guest_capture, url_run: bool, telemetry: bool = False) -> dict:
-    """#4338: the files live_feed.py reads while this run is live."""
+def live_feeds(out: Path, options: dict, guest_capture, url_run: bool, telemetry: bool = False, eve: str = '') -> dict:
+    """#4338: the files live_feed.py reads while this run is live. #4369: `eve`,
+    the run's Suricata log, when Suricata reads the tap capture."""
     feeds = {'actions': str(out / 'actions.jsonl'), 'stats_domain': VM_DOMAIN, 'guest_net': '10.10.10.'}
+    if eve:
+        feeds['eve'] = eve
     if telemetry:
         feeds['telemetry'] = str(out / 'telemetry.jsonl')
     if guest_capture and guest_capture.proc:

@@ -48,6 +48,9 @@ from pathlib import Path
 LIBEXEC = Path(os.environ.get('SANDBOX_LIBEXEC', '/usr/local/libexec/honeypot-sandbox'))
 NETGW_PY = Path(os.environ.get('NETGW_PY', str(LIBEXEC / 'netgw.py')))
 EGRESS_SUMMARY = Path(os.environ.get('EGRESS_SUMMARY', str(LIBEXEC / 'egress-summary.py')))
+# #4369: Suricata over the guest tap's capture (sandbox/ids, install-run-targets.sh).
+IDS_PY = Path(os.environ.get('SANDBOX_IDS_PY', str(LIBEXEC / 'ids' / 'sbx_ids.py')))
+GUEST_IP = '10.10.10.2'
 GOLDEN_DIR = Path(os.environ.get('WINDOWS_GOLDEN_DIR', '/var/dockge/sandbox/golden-images'))
 VMS_DIR = Path(os.environ.get('WINDOWS_VMS_DIR', '/var/dockge/sandbox/vms'))
 GATEWAY_SERVICE = 'honeypot-windows-gateway.service'
@@ -673,6 +676,63 @@ class GuestCapture:
             self.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+
+
+class Ids:
+    """#4369: Suricata over this run's guest capture (sbx_ids.py follow). It is
+    started before the guest boots so its rules are loaded by the time the guest
+    sends anything; it streams guest.pcap into a container with no network and no
+    capabilities and writes ids/eve.json, the live `eve` feed. stop() comes after
+    the capture has stopped: the rest of the file goes in, Suricata finishes, and
+    ids/summary.json is the run's complete alert record (an offline pass when the
+    live one failed). Starting it is one process spawn; it never fails the run."""
+
+    def __init__(self, work: Path, pcap: Path, name: str, route: str = 'windows-sandbox'):
+        self.out = work / 'ids'
+        self.proc = None
+        self.spawn_ms = 0.0
+        self.reason = ''
+        if os.environ.get('SANDBOX_IDS', '1') == '0':
+            self.reason = 'switched off (SANDBOX_IDS=0)'
+            return
+        if not IDS_PY.is_file():
+            self.reason = f'{IDS_PY} is not installed'
+            return
+        name = re.sub(r'[^A-Za-z0-9_.-]', '-', name)[:96] or 'run'
+        started = time.monotonic()
+        try:
+            with open(work / 'ids-follow.json', 'w') as stdout, open(work / 'ids-follow.log', 'w') as stderr:
+                self.proc = subprocess.Popen(['python3', '-I', str(IDS_PY), 'follow', '--pcap', str(pcap), '--out', str(self.out),
+                                              '--home-net', GUEST_IP, '--name', name, '--route', route], stdout=stdout, stderr=stderr)
+        except OSError as exc:
+            self.reason = f'could not start: {exc}'[:300]
+        self.spawn_ms = round((time.monotonic() - started) * 1000, 1)
+
+    @property
+    def eve(self) -> str:
+        return str(self.out / 'eve.json') if self.proc else ''
+
+    def stop(self, timeout: int = 900) -> dict:
+        """The run's ids record (summary.json), with how long the start took."""
+        if not self.proc:
+            return {'status': 'off', 'error': self.reason, 'alerts_total': 0, 'alerts': []}
+        if self.proc.poll() is None:
+            self.proc.terminate()
+        try:
+            self.proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(timeout=30)
+        try:
+            record = json.loads((self.out / 'summary.json').read_text())
+        except (OSError, ValueError):
+            record = {'status': 'failed', 'error': 'sbx_ids.py wrote no summary (ids-follow.log)', 'alerts_total': 0, 'alerts': []}
+        record['start_overhead_ms'] = self.spawn_ms
+        try:
+            (self.out / 'summary.json').write_text(json.dumps(record))
+        except OSError:
+            pass
+        return record
 
 
 def interaction_actions(path: Path, limit: int = 500) -> list[dict]:

@@ -221,7 +221,12 @@ def alerts_section(run_dir: Path) -> str:
     """Suricata on the bridge. Signature hits are a starting point, not a
     verdict — the traffic they fired on was answered by a simulator."""
     rows = []
-    for entry in read_jsonl(run_dir / "suricata_alerts.json"):
+    # #4369: the run's own Suricata pass over the tap capture (ids/eve.json);
+    # suricata_alerts.json is the old gateway sniffer's file.
+    source = run_dir / "ids" / "eve.json"
+    if not source.exists():
+        source = run_dir / "suricata_alerts.json"
+    for entry in read_jsonl(source):
         if entry.get("event_type") != "alert":
             continue
         alert = entry.get("alert", {})
@@ -235,7 +240,7 @@ def alerts_section(run_dir: Path) -> str:
     return section(
         "Suricata alerts",
         table(["timestamp", "signature", "category", "severity", "flow"], rows,
-              "suricata_alerts.json"),
+              str(source.relative_to(run_dir))),
     )
 
 

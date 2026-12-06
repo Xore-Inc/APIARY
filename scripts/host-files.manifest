@@ -61,6 +61,7 @@ homeserver	/etc/systemd/system/honeypot-windows-sandbox-web-requests.service	san
 homeserver	/etc/systemd/system/honeypot-windows-sandbox-worker.path	sandbox/windows/honeypot-windows-sandbox-worker.path
 homeserver	/etc/systemd/system/honeypot-windows-sandbox-worker.service	sandbox/windows/honeypot-windows-sandbox-worker.service
 homeserver	/etc/systemd/system/honeypot-windows-vnc-bridge.service	sandbox/windows/vnc-bridge/honeypot-windows-vnc-bridge.service
+homeserver	/opt/honeypot-cape/worker/cape-worker.py	sandbox/cape/worker/cape-worker.py
 homeserver	/opt/honeypot-ghidra/report/generate_report.py	analysis/ghidra/report/generate_report.py
 homeserver	/opt/honeypot-ghidra/worker/ghidra-worker.py	analysis/ghidra/worker/ghidra-worker.py
 homeserver	/opt/honeypot-ghidra/worker/gpu-queue-drain.py	analysis/ghidra/worker/gpu-queue-drain.py
@@ -73,6 +74,7 @@ homeserver	/opt/honeypot-ghidra/worker/sigma_lint.py	analysis/ghidra/worker/sigm
 homeserver	/usr/local/libexec/apiary-analyzer-readiness-probe.py	scripts/analyzer-readiness-probe.py
 homeserver	/usr/local/libexec/apiary-backup-honeypot.sh	analysis/backup-honeypot.sh
 homeserver	/usr/local/libexec/apiary-es-operator-state-backup.py	scripts/es-operator-state-backup.py
+homeserver	/usr/local/libexec/apiary-feeds/apiary-feeds-run.sh	scripts/apiary-feeds-run.sh
 homeserver	/usr/local/libexec/apiary-feeds/sigma_feeds.py	scripts/sigma_feeds.py
 homeserver	/usr/local/libexec/apiary-feeds/upstream-knowledge-sync.py	scripts/upstream-knowledge-sync.py
 homeserver	/usr/local/libexec/apiary-feeds/upstream-reputation-feeds.py	scripts/upstream-reputation-feeds.py
@@ -104,6 +106,7 @@ homeserver	/usr/local/libexec/honeypot-sandbox/cleanup.sh	sandbox/cleanup.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/dns-burst.pl	sandbox/netgw/dns-burst.pl
 homeserver	/usr/local/libexec/honeypot-sandbox/egress-summary.py	sandbox/egress-summary.py
 homeserver	/usr/local/libexec/honeypot-sandbox/egress-verdict.py	sandbox/netgw/egress-verdict.py
+homeserver	/usr/local/libexec/honeypot-sandbox/export-result.py	sandbox/export-result.py
 homeserver	/usr/local/libexec/honeypot-sandbox/ghosts-isolation.nft	sandbox/ghosts/ghosts-isolation.nft
 homeserver	/usr/local/libexec/honeypot-sandbox/guest-clean-strings.py	sandbox/guest-clean-strings.py
 homeserver	/usr/local/libexec/honeypot-sandbox/guest-interact.py	sandbox/guest-interact.py
@@ -112,6 +115,10 @@ homeserver	/usr/local/libexec/honeypot-sandbox/guest-payload-classifier.py	sandb
 homeserver	/usr/local/libexec/honeypot-sandbox/guest-pe-forensics.py	sandbox/guest-pe-forensics.py
 homeserver	/usr/local/libexec/honeypot-sandbox/guest-runner.sh	sandbox/guest-runner.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/honeypot-sandbox-purge.py	sandbox/honeypot-sandbox-purge.py
+homeserver	/usr/local/libexec/honeypot-sandbox/ids/disable.conf	sandbox/ids/disable.conf
+homeserver	/usr/local/libexec/honeypot-sandbox/ids/sandbox.rules	sandbox/ids/sandbox.rules
+homeserver	/usr/local/libexec/honeypot-sandbox/ids/sbx_ids.py	sandbox/ids/sbx_ids.py
+homeserver	/usr/local/libexec/honeypot-sandbox/ids/suricata-sandbox.yaml	sandbox/ids/suricata-sandbox.yaml
 homeserver	/usr/local/libexec/honeypot-sandbox/image-inventory.py	sandbox/image-inventory.py
 homeserver	/usr/local/libexec/honeypot-sandbox/image-smoke.sh	sandbox/netgw/image-smoke.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/install-guest-ca.sh	sandbox/install-guest-ca.sh
@@ -127,12 +134,14 @@ homeserver	/usr/local/libexec/honeypot-sandbox/live/guest_telemetry.py	sandbox/l
 homeserver	/usr/local/libexec/honeypot-sandbox/live/live_bridge.py	sandbox/live/live_bridge.py
 homeserver	/usr/local/libexec/honeypot-sandbox/live/live_common.py	sandbox/live/live_common.py
 homeserver	/usr/local/libexec/honeypot-sandbox/live/live_control.py	sandbox/live/live_control.py
+homeserver	/usr/local/libexec/honeypot-sandbox/live/live_feed.py	sandbox/live/live_feed.py
 homeserver	/usr/local/libexec/honeypot-sandbox/live/live_session.py	sandbox/live/live_session.py
 homeserver	/usr/local/libexec/honeypot-sandbox/live/recorder.py	sandbox/live/recorder.py
 homeserver	/usr/local/libexec/honeypot-sandbox/live/recordings_purge.py	sandbox/live/recordings_purge.py
 homeserver	/usr/local/libexec/honeypot-sandbox/netgw.py	sandbox/netgw/netgw.py
 homeserver	/usr/local/libexec/honeypot-sandbox/process-web-requests.sh	sandbox/process-web-requests.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/rebuild-netgw-images.sh	sandbox/rebuild-netgw-images.sh
+homeserver	/usr/local/libexec/honeypot-sandbox/run-linux-sample.sh	sandbox/run-linux-sample.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/seal-linux-base.sh	sandbox/seal-linux-base.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/status-export.py	sandbox/status-export.py
 homeserver	/usr/local/libexec/honeypot-sandbox/verify-cape-isolation.py	sandbox/cape/verify-cape-isolation.py
@@ -145,10 +154,13 @@ homeserver	/usr/local/libexec/honeypot-sandbox/windows/golden-image-status.sh	sa
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/baseline/server2025.json	sandbox/windows/orchestrate/baseline/server2025.json
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/baseline/win10.json	sandbox/windows/orchestrate/baseline/win10.json
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/baseline/win11.json	sandbox/windows/orchestrate/baseline/win11.json
+homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/export_result.py	sandbox/windows/orchestrate/export_result.py
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/extract_iocs.py	sandbox/windows/orchestrate/extract_iocs.py
+homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/generate_report.py	sandbox/windows/orchestrate/generate_report.py
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/guest-orchestrator.ps1	sandbox/windows/orchestrate/guest-orchestrator.ps1
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/guest-telemetry.cs	sandbox/windows/orchestrate/guest-telemetry.cs
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/make_baseline.py	sandbox/windows/orchestrate/make_baseline.py
+homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/run_sample.py	sandbox/windows/orchestrate/run_sample.py
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/sysmon-full.xml	sandbox/windows/orchestrate/sysmon-full.xml
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/test_extract_iocs.py	sandbox/windows/orchestrate/test_extract_iocs.py
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/test_fakenet_packet_capture.py	sandbox/windows/orchestrate/test_fakenet_packet_capture.py
@@ -159,6 +171,7 @@ homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/verify_vm_det
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/webpage.py	sandbox/windows/orchestrate/webpage.py
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/webpage_mitm.py	sandbox/windows/orchestrate/webpage_mitm.py
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/webtech.py	sandbox/windows/orchestrate/webtech.py
+homeserver	/usr/local/libexec/honeypot-sandbox/windows/orchestrate/winsbx.py	sandbox/windows/orchestrate/winsbx.py
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/process-windows-web-requests.sh	sandbox/windows/process-windows-web-requests.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/run_pending.sh	sandbox/windows/run_pending.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/windows/setup/host-paths.sh	sandbox/windows/setup/host-paths.sh

@@ -297,6 +297,8 @@ pcap_pid=
 egress_pid=
 guest_tap=
 egress_cap=200000
+ids_pid=
+ids_spawn_ms=
 
 stop_capture() {
   local pid
@@ -307,6 +309,17 @@ stop_capture() {
   done
   pcap_pid=
   egress_pid=
+}
+
+# #4369: Suricata over network.pcap (sandbox/ids/sbx_ids.py follow). Stopped
+# after the capture: the rest of the file goes in, Suricata finishes, and
+# ids/summary.json is the run's complete alert record for export-result.py.
+stop_ids() {
+  [[ -n ${ids_pid:-} ]] || return 0
+  kill -TERM "$ids_pid" >/dev/null 2>&1 || true
+  wait "$ids_pid" 2>/dev/null || true
+  ids_pid=
+  [[ -n $ids_spawn_ms ]] && printf '%s\n' "$ids_spawn_ms" >"$result/ids-start-overhead-ms.txt"
 }
 
 # Packets per interface in the -i any capture. The guest's own tap and the
@@ -382,6 +395,7 @@ cleanup() {
   stop_capture
   stop_gateway
   stop_inetsim
+  stop_ids
   virsh destroy "$vm" >/dev/null 2>&1 || true
   virsh undefine "$vm" --nvram >/dev/null 2>&1 || virsh undefine "$vm" >/dev/null 2>&1 || true
   rm -f -- "$overlay" "/var/lib/libvirt/qemu/nvram/${vm}_VARS.fd" "${domain_xml:-/nonexistent}"
@@ -472,6 +486,16 @@ egress_cap=200000
 tcpdump -i any -U -n -s 256 -c "$egress_cap" -w "$result/egress-any.pcap" "$egress_filter" \
   >"$result/tcpdump-egress.log" 2>&1 &
 egress_pid=$!
+# #4369: Suricata reads network.pcap as it grows, in a container with no network
+# and no capabilities (sbx_ids.py says why it never opens an interface). Started
+# here so its rules are loaded while INetSim, the gateway and the guest come up.
+if [[ ${SANDBOX_IDS:-1} != 0 && -f $script_dir/ids/sbx_ids.py ]]; then
+  ids_t0=$(date +%s%N)
+  python3 -I "$script_dir/ids/sbx_ids.py" follow --pcap "$result/network.pcap" --out "$result/ids" \
+    --home-net 198.18.0.2 --name "$job" --route linux-sandbox >"$result/ids-follow.json" 2>"$result/ids-follow.log" &
+  ids_pid=$!
+  ids_spawn_ms=$(( ($(date +%s%N) - ids_t0) / 1000000 ))
+fi
 sleep 1
 kill -0 "$pcap_pid" 2>/dev/null || { cat "$result/tcpdump.log" >&2; exit 1; }
 kill -0 "$egress_pid" 2>/dev/null || { cat "$result/tcpdump-egress.log" >&2; exit 1; }
@@ -577,8 +601,8 @@ if $live_video && [[ -f $live_dir/recorder.py ]]; then
     mitm_flows=
     [[ $run_net == mitm || $run_tls == true ]] && mitm_flows="$result/netgw/mitm/flows.jsonl"
     feeds_json=$(jq -cn --arg pcap "$result/network.pcap" --arg console "$result/console.log" --arg mitm "$mitm_flows" \
-      --arg actions "$result/actions.jsonl" --arg domain "$vm" \
-      '{pcap: $pcap, console: $console, mitm: $mitm, actions: $actions, stats_domain: $domain, guest_net: "198.18.0.2"}')
+      --arg actions "$result/actions.jsonl" --arg domain "$vm" --arg eve "${ids_pid:+$result/ids/eve.json}" \
+      '{pcap: $pcap, console: $console, mitm: $mitm, actions: $actions, stats_domain: $domain, guest_net: "198.18.0.2", eve: $eve}')
     control_json=$(jq -cn --arg mode "$control_mode" --argjson duration "$duration" --argjson extend "$extend_max" \
       --argjson idle "$idle_fallback" --argjson boot "$boot_allowance" --argjson started "$(date +%s)" \
       '{control_mode: $mode, duration: $duration, extend_max: $extend, idle_fallback: $idle, boot_allowance: $boot, started: $started}')
@@ -615,6 +639,7 @@ stop_live
 stop_capture
 stop_gateway
 stop_inetsim
+stop_ids
 summarize_egress
 
 if [[ -f /var/log/libvirt/qemu/$vm.log ]]; then
