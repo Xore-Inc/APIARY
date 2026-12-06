@@ -58,6 +58,12 @@
       <entry name='product'>0KRC95</entry>
       <entry name='version'>A01</entry>
     </baseBoard>
+    <chassis>
+      <entry name='manufacturer'>Dell Inc.</entry>
+      <entry name='version'>Not Specified</entry>
+      <entry name='serial'>9WM2LR3</entry>
+      <entry name='asset'>Not Specified</entry>
+    </chassis>
   </sysinfo>
 
   <os>
@@ -80,7 +86,13 @@
     <vmport state='off'/>
   </features>
 
-  <cpu mode='host-passthrough' check='none' migratable='off'/>
+  <!-- #4182: one socket with 8 cores (Windows 11 uses at most two sockets, so
+       eight single-core sockets showed as 2 CPUs) and the CPUID hypervisor bit
+       cleared, as on the Windows sandbox images. -->
+  <cpu mode='host-passthrough' check='none' migratable='off'>
+    <topology sockets='1' dies='1' clusters='1' cores='8' threads='1'/>
+    <feature policy='disable' name='hypervisor'/>
+  </cpu>
 
   <clock offset='localtime'>
     <timer name='rtc' tickpolicy='catchup'/>
@@ -162,5 +174,15 @@
     <qemu:arg value='driver=ide-hd,property=model,value=WDC WD10JPVX-75J'/>
     <qemu:arg value='-global'/>
     <qemu:arg value='driver=ide-cd,property=model,value=DVDR   TS-H653F'/>
+    <!-- #4182: ACPI OEM ids of the AMI firmware (space-padded like real tables;
+         QEMU's own BOCHS/BXPC showed as SystemBiosVersion "BOCHS - 1"), SMBIOS
+         type 4 and 17 without RHEL QEMU's "Red Hat"/"CPU 0". install-host.sh
+         fills @HOST_CPU_MODEL@ from /proc/cpuinfo (host-passthrough CPUID). -->
+    <qemu:arg value='-machine'/>
+    <qemu:arg value='x-oem-id=ALASKA,x-oem-table-id=A M I   '/>
+    <qemu:arg value='-smbios'/>
+    <qemu:arg value='type=4,sock_pfx=SOCKET,manufacturer=Intel(R) Corporation,version=@HOST_CPU_MODEL@'/>
+    <qemu:arg value='-smbios'/>
+    <qemu:arg value='type=17,loc_pfx=DIMM,bank=BANK,manufacturer=SK Hynix,part=HMA82GU6CJR8N-XN,serial=3A1C77E2,asset=Not Specified,speed=3200'/>
   </qemu:commandline>
 </domain>

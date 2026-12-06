@@ -31,21 +31,26 @@ bound to that hardware identity.
 
 ## What cannot be faked (known limits)
 
+The current list, with the fixes of 2026-12-06 (ACPI OEM ids, SMBIOS type 0/4/17, one
+CPU socket, no optical drive, the dialog watcher and idle clicks), is in
+[../guest-images.md](../guest-images.md). In short:
+
 - **Uptime.** Every run cold-boots a fresh overlay, so `GetTickCount64` reports
   a few minutes. A memory snapshot taken after a long idle period would fix
   it, but the host-passthrough CPU with `migratable='off'` blocks libvirt
-  memory snapshots (#358). Samples that refuse to run below N minutes of
-  uptime need a longer `duration_seconds` and still see a fresh boot.
-- **ACPI table OEM IDs** (`BOCHS`/`BXPC`) and the firmware vendor string are
-  QEMU's; libvirt has no per-domain override on this host's QEMU.
+  memory snapshots (#358).
+- **rdtsc VM-exit timing**: no KVM setting hides the cost of a forced exit.
+- **The display adapter and the chipset's PCI subsystem ids** (1234:1111, 1AF4:1100)
+  are QEMU's; the Red Hat PCIe root ports and qemu-xhci (1B36) could move to Intel/NEC
+  models only with a golden re-bake (the NIC would re-enumerate).
+- **The UEFI firmware vendor** (`EDK II` in SystemBiosVersion).
+- **Install date and USB history**: the OS install date is the build date and no USB
+  storage was ever attached (open: a golden patch can set both).
 - **Event-log record times** for the simulated history are real records
   written while the clock was set back; the event-log file's own creation
   time is the build date.
 - **Browser cache** holds only what the build's first-run created; history,
   cookies and bookmarks are generated, cached page bodies are not.
-- **Device names** that Windows derives from QEMU's emulated chipset (for
-  example the ICH9 SATA controller and the "Microsoft Basic Display Adapter")
-  stay; renaming PnP devices risks breaking the drivers.
 
 ## Anti-VM test (before/after)
 
@@ -61,4 +66,7 @@ checks and a traced count, and compares two runs:
 2. **after**: the real `win11-sandbox` domain.
 
 The results of the current image are in the evidence of the build that made
-it and summarised in docs/sandbox/windows/golden-image-rebuild.md.
+it and summarised in docs/sandbox/windows/golden-image-rebuild.md. Since #4182's
+second round the check is `sandbox/realism/antivm/windows-antivm-run.sh`: pafish
+plus `windows-antivm-check.ps1` (39 al-khaser-style checks) in one run through the
+route, per image; the before/after table is in [../guest-images.md](../guest-images.md).

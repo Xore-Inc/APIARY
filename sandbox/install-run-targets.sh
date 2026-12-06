@@ -74,6 +74,10 @@ pairs=(
   "$here/seal-linux-base.sh:$libexec/seal-linux-base.sh"
   "$here/linux-desktop/render-linux-domain.py:$libexec/linux-desktop/render-linux-domain.py"
   "$here/linux-desktop/linux-runner.service:$libexec/linux-desktop/linux-runner.service"
+  "$here/linux-desktop/guest/files/blacklist-hypervisor.conf:$libexec/linux-desktop/blacklist-hypervisor.conf"
+  # #4182: the Linux route's Debian ARM (QEMU aarch64) and Android 14 (AOSP emulator) guests.
+  "$here/linux-arm/render-arm-domain.py:$libexec/linux-arm/render-arm-domain.py"
+  "$here/linux-android/android-guest.sh:$libexec/linux-android/android-guest.sh"
   # #4369: Suricata over each run's capture (live Threats tab + report) and its daily ruleset.
   "$here/ids/sbx_ids.py:$libexec/ids/sbx_ids.py"
   "$here/ids/suricata-sandbox.yaml:$libexec/ids/suricata-sandbox.yaml"

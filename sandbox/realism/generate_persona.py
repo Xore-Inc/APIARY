@@ -575,10 +575,10 @@ def build_ubuntu(seed: int, out: Path) -> dict:
             "bios": {"vendor": "Dell Inc.", "version": model[3], "date": bios_date.strftime("%m/%d/%Y")},
             "baseboard": {"manufacturer": "Dell Inc.", "product": model[2], "version": "A0" + str(g.r.randrange(0, 4)), "serial": f"/{g.alnum(7)}/CNWS{g.digits(4)}{g.alnum(4)}/"},
             "chassis": {"manufacturer": "Dell Inc.", "type": "desktop"},
-            "disk": {"model": disk[0], "serial": g.fill(disk[1]), "size_gb": 40, "bus": "sata"},
+            "disk": {"model": disk[0], "serial": g.fill(disk[1]), "size_gb": 120, "bus": "sata"},
             # The NIC's OUI is Dell's (00:1A:A0); the runner derives the last three octets per run.
             "nic_oui": "00:1a:a0", "nic_model": "e1000e",
-            "memory_gib": 4, "vcpus": 2, "screen": "1280x800",
+            "memory_gib": 8, "vcpus": 4, "screen": "1280x800",
         },
     }
     payload = out / "payload"
@@ -677,23 +677,248 @@ def build_ubuntu(seed: int, out: Path) -> dict:
     return persona
 
 
+# --- Debian ARM server (#4182) ----------------------------------------------------------------
+
+ARM_SERVERS = [  # system product, baseboard, BIOS version, family (Ampere Altra servers)
+    ("R152-P31-00", "MP32-AR1-00", "F31", "Server"), ("R272-P31-00", "MP32-AR2-00", "F17", "Server"),
+    ("G242-P33-00", "MP32-AR1-00", "F29", "Server")]
+ARM_ROLES = [("build", "CI build runner and artifact cache"), ("nas", "file shares and nightly backups"),
+             ("mon", "monitoring and log collection")]
+
+
+def _tar_add(tar, path: str, data: bytes, mtime: datetime, uid: int = 0, gid: int = 0, mode: int = 0o644):
+    import tarfile
+    info = tarfile.TarInfo(path.lstrip("/"))
+    info.size, info.mtime, info.uid, info.gid, info.mode = len(data), int(mtime.timestamp()), uid, gid, mode
+    info.uname = info.gname = ""
+    tar.addfile(info, io.BytesIO(data))
+
+
+def _tar_dir(tar, path: str, mtime: datetime, uid: int = 0, gid: int = 0, mode: int = 0o755):
+    import tarfile
+    info = tarfile.TarInfo(path.lstrip("/"))
+    info.type, info.mtime, info.uid, info.gid, info.mode = tarfile.DIRTYPE, int(mtime.timestamp()), uid, gid, mode
+    info.uname = info.gname = ""
+    tar.addfile(info)
+
+
+def build_debian_arm(seed: int, out: Path) -> dict:
+    """An arm64 Debian server someone administers: an Ampere Altra box in a small
+    company's rack (SMBIOS/ACPI identity for render-arm-domain.py), its admin
+    account with shell history, scripts, notes and cron jobs, a web root and a
+    backup log. DIR/persona.json plus DIR/rootfs.tar (numeric owners, backdated
+    mtimes), unpacked over / by build-debian-arm-image.sh with virt-tar-in."""
+    import tarfile
+    g = Gen(seed, "debian-arm64")
+    first, last = g.pick(GIVEN), g.pick(FAMILY)
+    org, dom, short = g.pick(ORGS)
+    role, role_text = g.pick(ARM_ROLES)
+    username = f"{first[0]}{last}".lower()
+    hostname = f"{short.lower()}-{role}{g.digits(2)}"
+    install_age = g.r.randrange(90, 400)
+    installed = REFERENCE - timedelta(days=install_age)
+    model = g.pick(ARM_SERVERS)
+    bios_date = REFERENCE - timedelta(days=g.r.randrange(300, 800))
+    uid = 1000
+    persona = {
+        "seed": seed, "os": "debian-arm64", "reference_time": iso(REFERENCE),
+        "user": {"first_name": first, "last_name": last, "display_name": f"{first} {last}", "username": username,
+                 "email": f"{first.lower()}.{last.lower()}@{dom}", "title": "Systems Administrator", "uid": uid},
+        "organisation": {"name": org, "domain": dom, "short": short},
+        "hostname": hostname, "role": role_text, "locale": "en-US", "timezone": g.pick(LINUX_TIMEZONES),
+        "install_age_days": install_age, "installed_at": iso(installed),
+        "hardware": {
+            "system": {"manufacturer": "GIGABYTE", "product": model[0], "family": model[3], "version": "0100",
+                       "serial": f"GIG{g.alnum(9)}", "sku": "01234567890123456789AB",
+                       "uuid": f"{g.hexs(8)}-{g.hexs(4)}-{g.hexs(4)}-{g.hexs(4)}-{g.hexs(12)}".lower()},
+            "bios": {"vendor": "GIGABYTE", "version": model[2], "date": bios_date.strftime("%m/%d/%Y")},
+            "baseboard": {"manufacturer": "GIGABYTE", "product": model[1], "version": "01000100", "serial": f"{g.alnum(14)}"},
+            "chassis": {"manufacturer": "GIGABYTE", "type": "rack"},
+            "cpu": {"model": "neoverse-n1", "manufacturer": "Ampere(R)", "version": "Ampere(R) Altra(R) Processor"},
+            "disk": {"model": g.pick(["SAMSUNG MZ7L3960HCJR-00A07", "Micron_5400_MTFDDAK960TGA", "INTEL SSDSC2KG960G8"]),
+                     "serial": g.alnum(14), "size_gb": 480, "bus": "sata"},
+            "nic_oui": "00:1a:a0", "nic_model": "e1000e",
+            "memory_gib": 8, "vcpus": 4,
+        },
+    }
+    home = f"/home/{username}"
+    tar = tarfile.open(out / "rootfs.tar", "w", format=tarfile.GNU_FORMAT)
+
+    def when(days_back_max=install_age - 2):
+        return g.work_time(REFERENCE - timedelta(days=days_back_max), REFERENCE)
+
+    for d, mode in [(home, 0o750), (f"{home}/bin", 0o755), (f"{home}/notes", 0o755), (f"{home}/.ssh", 0o700),
+                    (f"{home}/.config", 0o755), (f"{home}/projects", 0o755), (f"{home}/projects/infra", 0o755)]:
+        _tar_dir(tar, d, installed + timedelta(hours=2), uid, uid, mode)
+    hosts = [f"{short.lower()}-{n}" for n in ("fw01", "sw-core", "nas02", "build03", "mon01", "dc01")]
+    history = []
+    cmds = ["sudo apt update && sudo apt upgrade", "df -h", "free -m", "uptime", "journalctl -u nginx --since today",
+            "sudo systemctl status cron", "htop", "ls -la /srv/backup", "tail -n 100 /var/log/syslog", "ip a",
+            "git -C ~/projects/infra pull", "vim ~/notes/todo.md", "sudo du -sh /var/lib/* | sort -h | tail",
+            "rsync -avh --delete /srv/www/ backup@{h}:/srv/mirror/www/", "ping -c 3 {h}", "ssh {h}",
+            "sudo tail -f /var/log/nginx/access.log", "~/bin/rotate-logs.sh", "crontab -l", "sudo smartctl -a /dev/sda",
+            "systemctl list-timers", "lscpu", "sudo apt autoremove", "cat /proc/loadavg", "docker ps 2>/dev/null || true",
+            "python3 ~/projects/infra/check_certs.py", "openssl s_client -connect intranet.{dom}:443 </dev/null | head"]
+    for _ in range(g.r.randrange(350, 600)):
+        history.append(g.pick(cmds).replace("{h}", g.pick(hosts)).replace("{dom}", dom))
+    _tar_add(tar, f"{home}/.bash_history", ("\n".join(history) + "\n").encode(), REFERENCE - timedelta(hours=g.r.randrange(2, 30)), uid, uid, 0o600)
+    _tar_add(tar, f"{home}/.gitconfig", f"[user]\n\tname = {first} {last}\n\temail = {first.lower()}.{last.lower()}@{dom}\n[pull]\n\trebase = true\n".encode(),
+             installed + timedelta(days=1), uid, uid)
+    known = "".join(f"{h},10.{g.r.randrange(10, 60)}.{g.r.randrange(0, 9)}.{g.r.randrange(2, 250)} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI{g.alnum(43)}\n" for h in hosts)
+    _tar_add(tar, f"{home}/.ssh/known_hosts", known.encode(), when(), uid, uid, 0o600)
+    _tar_add(tar, f"{home}/bin/rotate-logs.sh", b"#!/bin/sh\n# keep 30 days of app logs\nfind /srv/www/logs -name '*.log' -mtime +30 -delete\n",
+             when(), uid, uid, 0o755)
+    _tar_add(tar, f"{home}/bin/backup-www.sh", f"#!/bin/sh\nset -e\nstamp=$(date +%F)\ntar -czf /srv/backup/www-$stamp.tar.gz -C /srv www\nfind /srv/backup -name 'www-*.tar.gz' -mtime +14 -delete\necho \"$stamp ok\" >> /srv/backup/backup.log\n".encode(),
+             when(), uid, uid, 0o755)
+    todo = [f"- [ ] renew intranet.{dom} certificate before {(REFERENCE + timedelta(days=g.r.randrange(10, 60))).strftime('%b %d')}",
+            "- [x] move nightly backup to 01:30", f"- [ ] ask {g.pick(GIVEN)} about the {g.pick(['UPS', 'switch firmware', 'rack PDU'])} replacement",
+            "- [ ] upgrade to the next Debian point release", "- [x] add disk alerts to monitoring"]
+    _tar_add(tar, f"{home}/notes/todo.md", ("# todo\n\n" + "\n".join(todo) + "\n").encode(), when(20), uid, uid)
+    _tar_add(tar, f"{home}/notes/{role}-runbook.md", f"# {hostname} runbook\n\nRole: {role_text}.\nOwner: {first} {last} ({org}).\nPatch window: Sunday 06:00.\n".encode(),
+             installed + timedelta(days=3), uid, uid)
+    _tar_add(tar, f"{home}/projects/infra/check_certs.py", b"#!/usr/bin/env python3\nimport ssl, socket, sys\nfor host in sys.argv[1:]:\n    print(host, ssl.get_server_certificate((host, 443))[:40])\n",
+             when(), uid, uid, 0o755)
+    _tar_add(tar, f"{home}/projects/infra/README.md", f"Ansible-free notes for the {short} rack.\n".encode(), when(), uid, uid)
+    cron = f"# m h dom mon dow command\n30 1 * * * /home/{username}/bin/backup-www.sh\n15 4 * * 0 /home/{username}/bin/rotate-logs.sh\n"
+    # group "crontab" has no fixed gid; the realism boot sets it (realism-boot-arm.sh)
+    _tar_add(tar, f"/var/spool/cron/crontabs/{username}", cron.encode(), installed + timedelta(days=4), uid, 0, 0o600)
+    _tar_dir(tar, "/srv/www", installed + timedelta(days=2))
+    _tar_dir(tar, "/srv/www/logs", installed + timedelta(days=2))
+    _tar_dir(tar, "/srv/backup", installed + timedelta(days=2))
+    _tar_add(tar, "/srv/www/index.html", f"<!doctype html><title>{short} {role}</title><h1>{org}</h1><p>{role_text}</p>\n".encode(), installed + timedelta(days=2))
+    log, day = [], installed + timedelta(days=5)
+    while day < REFERENCE:
+        log.append(f"{day.strftime('%Y-%m-%d')} ok")
+        day += timedelta(days=1)
+    _tar_add(tar, "/srv/backup/backup.log", ("\n".join(log) + "\n").encode(), REFERENCE - timedelta(hours=15))
+    _tar_add(tar, "/etc/motd", f"\n{hostname}: {role_text}\nAdmin: {first} {last} <{first.lower()}.{last.lower()}@{dom}>\n\n".encode(), installed + timedelta(days=1))
+    tar.close()
+    (out / "persona.json").write_text(json.dumps(persona, indent=2), encoding="utf-8")
+    return persona
+
+
+# --- Android 14 phone (#4182) ------------------------------------------------------------------
+
+def png_bytes(width: int, height: int, seed: int) -> bytes:
+    """A small screenshot-like PNG (flat bands of colour), stdlib only."""
+    import struct
+    import zlib
+    r = random.Random(seed)
+    bands = [(r.randrange(40, 250), r.randrange(40, 250), r.randrange(40, 250)) for _ in range(r.randrange(3, 7))]
+    rows = []
+    for y in range(height):
+        c = bands[min(len(bands) - 1, y * len(bands) // height)]
+        rows.append(b"\0" + bytes(c) * width)
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
+
+
+def build_android(seed: int, out: Path) -> dict:
+    """An Android 14 phone someone has used for months: owner and device name,
+    contacts, SMS threads, a call log, calendar events, saved Wi-Fi networks,
+    screenshots and downloads. DIR/persona.json (applied over adb by
+    linux-android/build-android-image.sh) plus DIR/media/ (pushed to /sdcard)."""
+    g = Gen(seed, "android14")
+    first, last = g.pick(GIVEN), g.pick(FAMILY)
+    org, dom, short = g.pick(ORGS)
+    install_age = g.r.randrange(60, 300)
+    installed = REFERENCE - timedelta(days=install_age)
+    area = g.pick(["212", "312", "415", "617", "206", "303", "512", "646"])
+
+    def phone():
+        return f"+1{g.pick(['212', '312', '415', '617', '206', '303', '512', '646', area, area])}{g.digits(7)}"
+
+    contacts, seen = [], set()
+    for _ in range(g.r.randrange(30, 60)):
+        cf, cl = g.pick(GIVEN), g.pick(FAMILY)
+        if (cf, cl) in seen or (cf, cl) == (first, last):
+            continue
+        seen.add((cf, cl))
+        email = f"{cf.lower()}.{cl.lower()}@{g.pick([dom, 'mail.example', 'inbox.example'])}" if g.r.random() < 0.6 else ""
+        contacts.append({"name": f"{cf} {cl}", "phone": phone(), "email": email})
+    for label in ["Mom", "Dentist", f"{short} Front Desk", "Pizza Palace", "Car Service", "Dad"]:
+        contacts.append({"name": label, "phone": phone(), "email": ""})
+    texts = ["Running 10 min late", "Can you send me the file?", "Sounds good!", "Call me when you can",
+             "Lunch tomorrow?", "Thanks!", "Got it", "Are we still on for Friday?", "Happy birthday!!",
+             "Meeting moved to 3", "On my way", "Did you see the email from finance?", "ok", "See you there",
+             "Your appointment is confirmed for Tue 10:30. Reply C to confirm.", "Your verification code is " + g.digits(6)]
+    sms = []
+    for c in g.r.sample(contacts, min(14, len(contacts))):
+        when = g.work_time(installed, REFERENCE)
+        for _ in range(g.r.randrange(2, 9)):
+            sms.append({"address": c["phone"], "body": g.pick(texts), "date": iso(when),
+                        "type": g.pick(["inbox", "inbox", "sent"])})
+            when = min(when + timedelta(minutes=g.r.randrange(1, 300)), REFERENCE)
+    calls = []
+    for _ in range(g.r.randrange(80, 180)):
+        c = g.pick(contacts)
+        calls.append({"number": c["phone"], "name": c["name"], "date": iso(g.work_time(installed, REFERENCE)),
+                      "duration": g.r.randrange(0, 900), "type": g.pick(["incoming", "outgoing", "outgoing", "missed"])})
+    events = []
+    for _ in range(g.r.randrange(15, 30)):
+        start = g.work_time(REFERENCE - timedelta(days=40), REFERENCE + timedelta(days=30))
+        events.append({"title": g.pick(["Team sync", "Dentist", "1:1", "Quarterly review", "Gym", "Pick up kids",
+                                        "Vendor call", "Flight to Denver", "Birthday dinner", "Budget deadline"]),
+                       "start": iso(start), "minutes": g.pick([30, 30, 60, 60, 90])})
+    model = g.pick([("Pixel 7", "panther"), ("Pixel 7a", "lynx"), ("Pixel 8", "shiba")])
+    persona = {
+        "seed": seed, "os": "android14", "reference_time": iso(REFERENCE),
+        "user": {"first_name": first, "last_name": last, "display_name": f"{first} {last}",
+                 "username": f"{first.lower()}.{last.lower()}", "email": f"{first.lower()}.{last.lower()}@{dom}", "uid": 10000},
+        "organisation": {"name": org, "domain": dom, "short": short},
+        "hostname": f"{first}'s {model[0]}", "device_name": f"{first}'s {model[0]}", "model_label": model[0],
+        "locale": "en-US", "timezone": g.pick(LINUX_TIMEZONES),
+        "install_age_days": install_age, "installed_at": iso(installed),
+        "wifi_ssids": [s.replace("{org}", short).replace("{n}", g.digits(2)).replace("{hex}", g.hexs(4)) for s in g.r.sample(SSIDS, 4)],
+        "contacts": contacts, "sms": sorted(sms, key=lambda m: m["date"]), "calls": sorted(calls, key=lambda c: c["date"]),
+        "calendar": sorted(events, key=lambda e: e["start"]),
+        "hardware": {"display": "1080x2400", "density": 420, "memory_gib": 6, "vcpus": 4, "data_gb": 32},
+    }
+    media = out / "media"
+    manifest = []
+    for i in range(g.r.randrange(8, 16)):
+        when = g.work_time(installed, REFERENCE)
+        name = f"Pictures/Screenshots/Screenshot_{when.strftime('%Y%m%d-%H%M%S')}.png"
+        (media / name).parent.mkdir(parents=True, exist_ok=True)
+        (media / name).write_bytes(png_bytes(270, 600, seed * 100 + i))
+        manifest.append({"path": name, "modified": iso(when)})
+    for title in ["Boarding pass", "Lease renewal", "Benefits summary 2027", "Receipt"]:
+        when = g.work_time(installed, REFERENCE)
+        name = f"Download/{title}.pdf"
+        (media / name).parent.mkdir(parents=True, exist_ok=True)
+        (media / name).write_bytes(pdf_bytes([title, f"{first} {last}", org, when.strftime("%B %d, %Y")]))
+        manifest.append({"path": name, "modified": iso(when)})
+    persona["media"] = manifest
+    (out / "persona.json").write_text(json.dumps(persona, indent=2), encoding="utf-8")
+    return persona
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--os", required=True, choices=("win11", "win10", "server2025", "ubuntu"))
+    parser.add_argument("--os", required=True, choices=("win11", "win10", "server2025", "ubuntu", "debian-arm64", "android14"))
     parser.add_argument("--out", required=True)
     parser.add_argument("--reference", default="", help="ubuntu only: the persona's 'now' (UTC ISO); the build passes yesterday")
     args = parser.parse_args(argv)
     if args.reference:
-        if args.os != "ubuntu":
-            parser.error("--reference applies to --os ubuntu")
+        if args.os not in ("ubuntu", "debian-arm64", "android14"):
+            parser.error("--reference applies to --os ubuntu, debian-arm64 and android14")
         global REFERENCE
         REFERENCE = datetime.fromisoformat(args.reference.replace("Z", "+00:00")).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
     out = Path(args.out)
     if out.exists() and any(out.iterdir()):
         parser.error(f"{out} is not empty")
     out.mkdir(parents=True, exist_ok=True)
-    persona = build_ubuntu(args.seed, out) if args.os == "ubuntu" else build(args.seed, args.os, out)
+    if args.os == "ubuntu":
+        persona = build_ubuntu(args.seed, out)
+    elif args.os == "debian-arm64":
+        persona = build_debian_arm(args.seed, out)
+    elif args.os == "android14":
+        persona = build_android(args.seed, out)
+    else:
+        persona = build(args.seed, args.os, out)
     blob = json.dumps(persona).lower()
     bad = [w for w in FORBIDDEN if w in blob]
     if bad:

@@ -433,6 +433,8 @@ Live view and screen recordings (APIARY#4220): [live-view.md](live-view.md).
 URL targets, the Browser-only check, uploads, the tools collection, share links at queue time, auto-delete across analyzers, statictools alone and the image inventory (APIARY#4221 to #4226, #4228): [run-targets.md](run-targets.md).
 The Linux sandbox guest is an Ubuntu desktop (XFCE, LibreOffice, Firefox, Chrome, Thunderbird; persona, hardware identity, anti-VM check, documents and URL runs, rebuild cadence; APIARY#4182): [linux-desktop.md](linux-desktop.md).
 
+The Linux sandbox's other guests (APIARY#4182): a Debian 13 arm64 server under QEMU's aarch64 emulator, [linux-arm.md](linux-arm.md), and Android 14 from the AOSP emulator image, [android.md](android.md). Every guest image's media, licence, renewal cadence and anti-VM state (before/after, what cannot be fixed): [guest-images.md](guest-images.md).
+
 ### Re-verify the isolation
 
 Run this after any change to the host firewall, firewalld, Docker, libvirt or

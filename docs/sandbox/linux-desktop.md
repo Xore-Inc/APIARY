@@ -67,13 +67,22 @@ kernel's hypervisor line, clocksource, paravirt modules, `/sys/hypervisor`,
 `/proc/scsi`, the DRM card vendor.
 
 Measured on image `ef0cf4dd` (2026-12-04): QEMU's plain identity **14 traced**, the
-persona's **7 traced**. Hidden: the CPUID hypervisor bit and KVM vendor leaf, the
-kernel's "Hypervisor detected"/kvm-clock lines, DMI/dmidecode strings, the disk model
-in sysfs and `/proc/scsi`, the clocksource. Still traceable: `systemd-detect-virt`
-(`vm-other`, from the SMBIOS "virtual machine" characteristic QEMU sets in type 0, which
-libvirt cannot clear), `virt-what` (`redhat`, from the PCI ids), the VGA adapter
-(1234:1111, `bochs` DRM driver), the q35 chipset's QEMU PCI subsystem ids, the ACPI
-tables' `BOCHS` OEM id, and the VMware vsock modules the kernel autoloads.
+persona's **7 traced**.
+
+Remaining tells (#4182, 2026-12-06), measured with the 25-check `antivm-check.sh`
+(which now also checks CPU count, RAM, disk size and uptime) on the current image:
+**11 traced -> 7** in a run's identity. Fixed: `systemd-detect-virt` (`vm-other`:
+SMBIOS type 0 is now a binary table without the "virtual machine" characteristic,
+`--type0-file`), `virt-what` (`redhat`: SMBIOS type 4/17 carried RHEL QEMU's "Red Hat"
+manufacturer), the ACPI `BOCHS` OEM id (`x-oem-id` of the vendor), the VMware
+VMCI/vsock modules (`guest/files/blacklist-hypervisor.conf`, installed per run and in
+new builds), 2 -> 4 vCPUs (one socket) and 4 -> 8 GiB in runs. Still traceable: the VGA
+adapter (1234:1111, the `bochs` DRM driver and card vendor) and the chipset's QEMU PCI
+subsystem ids, which this QEMU cannot change, uptime (cold boot per run) and the disk
+size until the image is grown (`grow-desktop-disk.sh`, 120 GB; new builds start
+there). `--video ramfb` removes the PCI display adapter entirely (4 traced) but OVMF
+then gives 800x600 only, a worse tell, so runs keep the VGA head. Details and the
+cross-image table: [guest-images.md](guest-images.md).
 
 ## How a run uses it
 

@@ -23,6 +23,15 @@ desktop=false
 sbx_user=sandbox
 sbx_uid=1500
 sbx_home=/home/sandbox
+# #4182: a headless persona image (the Debian ARM server) names its user in
+# /etc/honeypot-sandbox-user (written by the host per run); the sample runs as
+# that account instead of a "sandbox" user.
+persona_user=$(head -n 1 /etc/honeypot-sandbox-user 2>/dev/null | tr -cd 'a-z0-9_-')
+if [[ -n $persona_user ]] && id -u "$persona_user" >/dev/null 2>&1; then
+  sbx_user=$persona_user
+  sbx_uid=$(id -u "$persona_user")
+  sbx_home=$(getent passwd "$persona_user" | cut -d: -f6)
+fi
 autologin=$(sed -n 's/^autologin-user=//p' /etc/lightdm/lightdm.conf.d/*.conf 2>/dev/null | head -n 1)
 if [[ -n $autologin ]] && id -u "$autologin" >/dev/null 2>&1; then
   desktop=true

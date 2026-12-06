@@ -319,9 +319,11 @@ if ($job.interactivity -ne "off" -or $control) {
         # desktop root showed this job three nameless windows (#4338).
         Add-Type -TypeDefinition @"
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 public static class ApiaryWin {
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
@@ -364,28 +366,146 @@ public static class ApiaryWin {
         }, IntPtr.Zero);
         return done;
     }
+    // #4182: a fast watcher for dialogs that wait only a few seconds (pafish's
+    // reverse Turing tests give 3 s and check that the cursor is inside the
+    // window when the button fires). Every 200 ms it looks for a new visible
+    // top-level window with an affirmative button, moves the cursor there in
+    // small steps and presses the left button with real input, like a hand.
+    // The main loop's BM_CLICK stays the fallback for buttons this misses.
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(int f, int dx, int dy, int d, int e);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    public static volatile bool Paused;
+    public static volatile bool Busy;
+    public static volatile bool Running = true;
+    public static ConcurrentQueue<string> Clicked = new ConcurrentQueue<string>();
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    // Idle clicks: a person clicks every second or two (focus, selection); a
+    // sandbox that never clicks fails the "mouse click"/"double click" checks.
+    // Only where a click does nothing harmful: the desktop, or the left part of
+    // the foreground window's title bar.
+    static void IdleClick(Random rnd, bool dbl) {
+        POINT p; GetCursorPos(out p);
+        IntPtr root = GetAncestor(WindowFromPoint(p), 2);
+        string cls = root == IntPtr.Zero ? "" : Cls(root);
+        int x = p.X, y = p.Y;
+        if (cls != "Progman" && cls != "WorkerW") {
+            IntPtr fg = GetForegroundWindow(); RECT r;
+            if (fg == IntPtr.Zero || !GetWindowRect(fg, out r) || r.R - r.L < 200) return;
+            x = r.L + (r.R - r.L) / 4 + rnd.Next(-20, 21); y = Math.Max(r.T, 0) + 10 + rnd.Next(0, 4);
+            POINT at; at.X = x; at.Y = y;
+            if (GetAncestor(WindowFromPoint(at), 2) != fg) return;
+            // in small steps, never a jump (pafish's "mouse speed" check)
+            int steps = Math.Max(6, (Math.Abs(x - p.X) + Math.Abs(y - p.Y)) / 120);
+            for (int i = 1; i <= steps; i++) {
+                SetCursorPos(p.X + (x - p.X) * i / steps + rnd.Next(-2, 3), p.Y + (y - p.Y) * i / steps + rnd.Next(-2, 3));
+                Thread.Sleep(rnd.Next(12, 30));
+            }
+            SetCursorPos(x, y); Thread.Sleep(rnd.Next(40, 90));
+        }
+        mouse_event(0x0002, 0, 0, 0, 0); Thread.Sleep(rnd.Next(45, 95)); mouse_event(0x0004, 0, 0, 0, 0);
+        if (dbl) { Thread.Sleep(rnd.Next(70, 150)); mouse_event(0x0002, 0, 0, 0, 0); Thread.Sleep(rnd.Next(45, 95)); mouse_event(0x0004, 0, 0, 0, 0); }
+        Interlocked.Increment(ref IdleClicks);
+    }
+    public static int IdleClicks;
+    public static void StartWatcher(string[] labels, int intervalMs, bool idleClicks) {
+        Thread t = new Thread(() => {
+            var rnd = new Random();
+            var done = new HashSet<IntPtr>();
+            DateTime nextIdle = DateTime.UtcNow.AddMilliseconds(rnd.Next(600, 1800));
+            int idleCount = 0;
+            while (Running) {
+                Thread.Sleep(intervalMs);
+                if (Paused) continue;
+                if (idleClicks && DateTime.UtcNow >= nextIdle) {
+                    nextIdle = DateTime.UtcNow.AddMilliseconds(rnd.Next(700, 2200));
+                    Busy = true;
+                    try { IdleClick(rnd, ++idleCount % 3 == 0); } catch { } finally { Busy = false; }
+                }
+                try {
+                    IntPtr btn = IntPtr.Zero, top = IntPtr.Zero; string what = null;
+                    EnumWindows((h, l) => {
+                        if (!IsWindowVisible(h)) return true;
+                        string title = Text(h);
+                        if (title.Length == 0) return true;
+                        EnumChildWindows(h, (c, l2) => {
+                            if (done.Contains(c) || !IsWindowVisible(c) || !IsWindowEnabled(c)) return true;
+                            if (Cls(c).IndexOf("BUTTON", StringComparison.OrdinalIgnoreCase) < 0) return true;
+                            string bt = Text(c).Replace("&", "").Trim();
+                            foreach (string want in labels) {
+                                if (string.Equals(bt, want, StringComparison.OrdinalIgnoreCase)) { btn = c; top = h; what = bt + "|" + title; return false; }
+                            }
+                            return true;
+                        }, IntPtr.Zero);
+                        return btn == IntPtr.Zero;
+                    }, IntPtr.Zero);
+                    if (btn == IntPtr.Zero) continue;
+                    done.Add(btn);
+                    SetForegroundWindow(top);
+                    RECT r; if (!GetWindowRect(btn, out r)) continue;
+                    int tx = (r.L + r.R) / 2 + rnd.Next(-3, 4), ty = (r.T + r.B) / 2 + rnd.Next(-2, 3);
+                    Busy = true;
+                    try {
+                        POINT p; GetCursorPos(out p);
+                        int steps = Math.Max(6 + rnd.Next(0, 5), (Math.Abs(tx - p.X) + Math.Abs(ty - p.Y)) / 120);
+                        for (int i = 1; i <= steps; i++) {
+                            SetCursorPos(p.X + (tx - p.X) * i / steps + rnd.Next(-2, 3), p.Y + (ty - p.Y) * i / steps + rnd.Next(-2, 3));
+                            Thread.Sleep(rnd.Next(12, 35));
+                        }
+                        SetCursorPos(tx, ty);
+                        Thread.Sleep(rnd.Next(60, 140));
+                        POINT at; at.X = tx; at.Y = ty;
+                        IntPtr hit = WindowFromPoint(at);
+                        if (hit == btn || GetAncestor(hit, 2) == top) {
+                            mouse_event(0x0002, 0, 0, 0, 0); Thread.Sleep(rnd.Next(50, 110)); mouse_event(0x0004, 0, 0, 0, 0);
+                            Clicked.Enqueue(what + "|mouse");
+                        } else {
+                            SendMessage(btn, 0x00F5, IntPtr.Zero, IntPtr.Zero);  // covered: BM_CLICK
+                            Clicked.Enqueue(what + "|covered, BM_CLICK");
+                        }
+                    } finally { Busy = false; }
+                } catch { }
+            }
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
 }
 "@
         $rand = New-Object System.Random
         $labels = @("OK", "Yes", "Run", "Allow", "Open", "Next", "Next >", "Install", "I Agree", "I accept", "Accept", "Continue", "Finish")
         if ($cfg.enable_macros) { $labels += @("Enable Content", "Enable Editing", "Enable Macros", "Enable") } else { $labels += @("Enable Content", "Enable Editing") }
         $labels += @($cfg.extra_labels | ForEach-Object { [string]$_ })
+        if ($cfg.click_dialogs -or $cfg.move_mouse) {
+            [ApiaryWin]::StartWatcher([string[]]$(if ($cfg.click_dialogs) { $labels } else { @() }), 200, [bool]$cfg.move_mouse)
+            Act "dialog watcher running (200 ms, dialogs $($cfg.click_dialogs), idle clicks $($cfg.move_mouse))"
+        }
         $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
         $x = [int]($screen.Width / 2); $y = [int]($screen.Height / 2)
         if ($cfg.start_delay -gt 0) { Start-Sleep -Seconds $cfg.start_delay }
         $wasPaused = $false
         $docsDone = $false; $browsed = 0; $typed = $false; $moves = 0; $scan = 0; $scanErrors = 0
         while ((Get-Date) -lt $deadline -and -not (Test-Path $stopFlag)) {
+            $hitW = $null
+            while ([ApiaryWin]::Clicked.TryDequeue([ref]$hitW)) { $parts = $hitW -split "\|", 3; Act "clicked '$($parts[0])' in '$($parts[1])' ($($parts[2]))" }
             if (Test-Path $pauseFlag) {
+                [ApiaryWin]::Paused = $true
                 if (-not $wasPaused) { Act "paused (the analyst drives)"; $wasPaused = $true }
                 Start-Sleep -Milliseconds 500; continue
             }
+            [ApiaryWin]::Paused = $false
             if ($wasPaused) { Act "resumed (the automation drives)"; $wasPaused = $false }
             if ($cfg.move_mouse) {
                 # A few small steps toward a random point, like a hand on a mouse.
                 $tx = $rand.Next(50, $screen.Width - 50); $ty = $rand.Next(50, $screen.Height - 50)
                 for ($i = 0; $i -lt 12; $i++) {
                     $x += [int](($tx - $x) / (12 - $i)) + $rand.Next(-3, 4); $y += [int](($ty - $y) / (12 - $i)) + $rand.Next(-3, 4)
+                    while ([ApiaryWin]::Busy) { Start-Sleep -Milliseconds 50 }
                     [Apiary.Mouse]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds $rand.Next(15, 60)
                 }
                 $moves++
@@ -471,6 +591,10 @@ public static class ApiaryWin {
             }
             Start-Sleep -Milliseconds $rand.Next($cfg.interval_min, $cfg.interval_max)
         }
+        [ApiaryWin]::Running = $false
+        Act "idle clicks: $([ApiaryWin]::IdleClicks)"
+        $hitW = $null
+        while ([ApiaryWin]::Clicked.TryDequeue([ref]$hitW)) { $parts = $hitW -split "\|", 3; Act "clicked '$($parts[0])' in '$($parts[1])' ($($parts[2]))" }
         Act "interaction ended"
     }
     $cfg.profile = if ($auto -and $auto.name) { [string]$auto.name } else { "default" }

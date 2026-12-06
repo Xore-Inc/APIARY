@@ -188,6 +188,14 @@ sudo unshare -m --propagation private sh -c 'mount -o remount,bind,rw /var/dockg
 
 Never write to a golden afterwards; runs use CoW overlays in `/var/dockge/sandbox/vms/`.
 
+## Renewal cadence
+
+Per image, with the evaluation expiry dates and the anti-VM state:
+[../guest-images.md](../guest-images.md#rebuild-and-renewal-cadence). After a
+rebuild, re-render the domain (`render-domain.py --persona ... --type0-file
+/usr/local/share/apiary-sandbox/smbios/<name>-type0.bin`), check activation in the
+`windows-antivm-run.sh` report (`info licence`), and rerun the anti-VM check.
+
 ## Current images (2026-12-04)
 
 - win11: candidate `win11-sandbox-20261201T213915Z`, persona seed 4182
