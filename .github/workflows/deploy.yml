@@ -309,6 +309,11 @@ jobs:
           # (#2469) removed its forwarder rule from this file.
           ssh "${ssh_options[@]}" "${VPS_USER:-root}@${VPS_HOST}" \
             'cd /root/vps && { test ! -f .env || chmod 600 .env; } && docker compose -f docker-compose.yml config --quiet && docker compose -f docker-compose.yml up -d --build --remove-orphans'
+          # #4432: the signed manual-blackhole pull runs copies in
+          # /usr/local/libexec/apiary; refresh them from what was just synced.
+          # Only where the timer is installed (the key is issued by hand).
+          ssh "${ssh_options[@]}" "${VPS_USER:-root}@${VPS_HOST}" \
+            'test ! -f /etc/apiary/manual-blackhole-pull.env || bash /root/vps/install-manual-blackhole-pull.sh --refresh'
 
       - name: Deploy Traefik dynamic config with the real domain substituted
         shell: bash

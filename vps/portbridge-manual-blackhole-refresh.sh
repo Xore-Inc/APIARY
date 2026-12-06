@@ -11,9 +11,8 @@ set -eu
 # docs/CGNAT-DEPLOYMENT.md) -- no new inbound channel to the VPS, which is
 # deliberately the more exposed, internet-facing box.
 #
-# Opt-in via the same "blackhole" compose profile portbridge-blackhole-
-# refresh.sh already uses -- a deployment that doesn't run that profile is
-# unaffected, exactly as before this addition.
+# Since #4432 it runs on the HOST, from apiary-manual-blackhole-pull.timer
+# (see below); it used to be a sidecar in the "blackhole" compose profile.
 #
 # Downloads atomically (temp file + rename) so portbridge's own mtime-based
 # reload (blackhole.go's readOne, which reads a source file only after Stat
@@ -68,11 +67,43 @@ set -eu
 # A refusal is loud but never fatal: this is a 5-minute loop, so a homeserver
 # that is briefly down (or restarting) must cost one skipped refresh, not a
 # sidecar that never runs again.
+#
+# #4432: the unsigned bearer is retired. The pull now signs every request with
+# the VPS's own Ed25519 service identity (caller vps-export), and runs on the
+# HOST, from apiary-manual-blackhole-pull.timer every 5 minutes, because the
+# private key is root 0600 in /etc/apiary/service-identities and is never
+# mounted into a container. EXPORT_SIGNER names the minter
+# (scripts/service-identity/mint-service-assertion.sh, installed by
+# vps/install-manual-blackhole-pull.sh); it prints one short-lived JWS bound to
+# this method and path, for the dashboard's audience, and the script hands it
+# to curl as X-Export-Assertion through the same stdin config (-K -). One
+# assertion per request: the dashboard refuses a replayed jti. With a signer
+# set, BLACKHOLE_EXPORT_TOKEN is never sent (the dashboard refuses the two
+# together). MANUAL_REFRESH_ONCE=1 runs one pull and exits, for the timer:
+# exit 0 when the list was written or the export was empty, 1 on any other
+# refusal, so `systemctl status` shows a failed pull.
 
 url="${MANUAL_BLACKHOLE_URL:-http://10.8.0.2:19092/export/portbridge-manual-blackhole.txt}"
 dest="${BLACKHOLE_MANUAL_LIST:-/blackhole/manual.txt}"
 interval="${MANUAL_REFRESH_INTERVAL_SECONDS:-300}"  # 5m -- an operator block should take effect quickly, unlike the mostly-static maltrail feed
 token="${BLACKHOLE_EXPORT_TOKEN:-}"
+signer="${EXPORT_SIGNER:-}"
+signer_caller="${EXPORT_SIGNER_CALLER:-vps-export}"
+audience="${EXPORT_AUDIENCE:-apiary-dashboard:export}"
+once="${MANUAL_REFRESH_ONCE:-}"
+# #4432: where the download is staged. On the host this is a root-only
+# directory (the unit's StateDirectory) on the same filesystem as $dest, NOT
+# the shared volume: the maltrail sidecar can write into that volume as root,
+# so a predictable temp name there could be a planted symlink that root on the
+# host would follow. The staged file is renamed over $dest (rename(2) replaces
+# a symlink named manual.txt, it never follows one). Unset keeps the old
+# in-directory temp file (a container writer, same trust as its neighbours).
+work="${MANUAL_WORK_DIR:-}"
+# The path the assertion is bound to (htu): the URL without scheme, host and
+# query.
+rest="${url#*://}"
+path="/${rest#*/}"
+path="${path%%\?*}"
 
 # A line blackhole.go's readOne would actually consume: blank, a '#'
 # comment, or an address as its first field (mass_scanner.txt's "<ip> #
@@ -92,6 +123,13 @@ valid_line_re='^[[:space:]]*(#.*)?$|^[[:space:]]*[0-9A-Fa-f:.]+([[:space:]]|#|$)
 address_re='^[[:space:]]*[0-9A-Fa-f:.]+([[:space:]]|#|$)'
 
 mkdir -p "$(dirname "$dest")"
+if [ -n "$work" ]; then
+  # Same device, or the rename would be a copy that follows links.
+  if [ "$(stat -c %d "$work")" != "$(stat -c %d "$(dirname "$dest")")" ]; then
+    echo "portbridge-manual-blackhole-refresh: [E-WORK-DIR] $work and $(dirname "$dest") are on different filesystems; the list is only ever replaced by an atomic rename" >&2
+    exit 1
+  fi
+fi
 
 # Every refusal path funnels through here: drop the temp file, then say what
 # was wrong and that the existing list was kept. $dest is written in exactly
@@ -106,19 +144,53 @@ mkdir -p "$(dirname "$dest")"
 refuse() {
   rm -f "$tmp"
   echo "portbridge-manual-blackhole-refresh: [$1] $2" >&2
-  echo "portbridge-manual-blackhole-refresh: keeping existing $dest; will retry in ${interval}s" >&2
+  if [ -n "$once" ]; then
+    echo "portbridge-manual-blackhole-refresh: keeping existing $dest; the next timer run retries" >&2
+  else
+    echo "portbridge-manual-blackhole-refresh: keeping existing $dest; will retry in ${interval}s" >&2
+  fi
+  [ "$1" = "E-EMPTY-BODY" ] || failed=1
+}
+
+# The curl config line carrying this pull's credential, on stdout; never in
+# argv, never logged. A signer wins over the bearer, and the two are never
+# sent together.
+credential() {
+  if [ -n "$signer" ]; then
+    # The minter's own reason (never key material) goes to the journal.
+    errf=$(mktemp "${work:-${TMPDIR:-/tmp}}/signer.XXXXXX") || return 1
+    if ! assertion=$("$signer" "$signer_caller" GET "$path" --aud "$audience" 2>"$errf"); then
+      sed -n 1p "$errf" | sed 's/^/portbridge-manual-blackhole-refresh: signer: /' >&2
+      rm -f "$errf"
+      return 1
+    fi
+    rm -f "$errf"
+    case "$assertion" in
+      *[!A-Za-z0-9._-]*|"") return 1 ;;
+    esac
+    printf 'header = "X-Export-Assertion: %s"\n' "$assertion"
+  else
+    printf 'header = "X-Export-Token: %s"\n' "$token"
+  fi
 }
 
 while true; do
-  tmp="${dest}.tmp.$$"
-  if [ -z "$token" ]; then
-    refuse E-NO-EXPORT-TOKEN "BLACKHOLE_EXPORT_TOKEN is unset or empty, and $url is auth-gated: an unauthenticated request answers 401 or 307 to /auth/login, not the export. Set it in vps/.env to the dashboard stack's EXPORT_TOKEN (not SERVICE_TOKEN)."
-  elif meta=$(printf 'header = "X-Export-Token: %s"\n' "$token" \
+  if [ -n "$work" ]; then
+    tmp=$(mktemp "$work/manual.XXXXXX")
+  else
+    tmp="${dest}.tmp.$$"
+  fi
+  failed=0
+  if [ -z "$signer" ] && [ -z "$token" ]; then
+    refuse E-NO-EXPORT-TOKEN "neither EXPORT_SIGNER (the signed vps-export identity, #4432) nor BLACKHOLE_EXPORT_TOKEN is set, and $url is auth-gated: an unauthenticated request answers 401 or 307 to /auth/login, not the export. Install the signed pull with vps/install-manual-blackhole-pull.sh."
+  elif ! config=$(credential); then
+    refuse E-SIGN-FAILED "could not mint the $signer_caller assertion with $signer (no identity issued or activated in the service identity directory, or the key is unreadable). Nothing was requested."
+  elif meta=$(printf '%s\n' "$config" \
       | curl -sS --max-time 30 -o "$tmp" -w '%{http_code} %{content_type}' -K - "$url"); then
     code="${meta%% *}"
     ctype="${meta#* }"
     if [ "$code" != "200" ]; then
-      refuse E-EXPORT-STATUS "$url answered HTTP $code, not 200. 401 or 307 means the token was refused or missing (a login page, or SERVICE_TOKEN sent by mistake); 404 means the route is not served here any more. Neither is a blocklist."
+      refuse E-EXPORT-STATUS "$url answered HTTP $code, not 200. 401 or 307 means the credential was refused or missing (an assertion that did not verify, a revoked kid, a retired bearer, a login page, or SERVICE_TOKEN sent by mistake); 404 means the route is not served here any more. Neither is a blocklist."
     elif [ ! -s "$tmp" ]; then
       refuse E-EMPTY-BODY "$url answered 200 with a 0-byte body. A genuinely empty export is 0 bytes too, which is exactly the ambiguity that hid #3403, so it is not written -- see this script's header."
     elif [ "${ctype%%;*}" != "text/plain" ]; then
@@ -135,11 +207,17 @@ while true; do
       # is already proven to be a list, so a zero count is a fact to log,
       # not a failure to trip over.
       count=$(grep -cE "$address_re" "$tmp" || true)
+      # mktemp makes the staged file 0600; the list is not a secret, and
+      # portbridge (or anyone inspecting the volume) reads it as before.
+      chmod 0644 "$tmp"
       mv -f "$tmp" "$dest"
       echo "portbridge-manual-blackhole-refresh: updated $dest ($count addresses)" >&2
     fi
   else
     refuse E-DOWNLOAD-FAILED "could not fetch $url (curl exit $?). The tunnel is down or the homeserver is restarting -- not a reason to empty the list."
+  fi
+  if [ -n "$once" ]; then
+    exit "$failed"
   fi
   sleep "$interval"
 done

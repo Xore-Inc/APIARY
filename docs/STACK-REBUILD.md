@@ -314,9 +314,13 @@ once they age out — is what `portbridge-log-maintenance` does now, per that
 script's own header. A stop or start naming it fails on a container that does
 not exist, which in a reset runbook is a step that silently does nothing.
 
-The list also omits `portbridge-manual-blackhole-refresh` on purpose: it is
-the manual counterpart to the scheduled `portbridge-blackhole-refresh` and
-should not be brought up by a reset. `suricata-update` is covered separately,
+The manual blocklist is not a compose service any more (#4432): it is pulled
+by the host timer `apiary-manual-blackhole-pull.timer`, signed with the VPS's
+`vps-export` identity, and a reset leaves it alone. On a clean rebuild, issue
+the identity (`issue-service-identity.sh vps-export`), add its line to the
+dashboard's `export-identities`, `--activate` it, then run
+`vps/install-manual-blackhole-pull.sh` (docs/BACKEND-TRUST-BOUNDARY.md, "The
+VPS export pull's identity"). `suricata-update` is covered separately,
 just below.
 
 `suricata` depends on `suricata-update` (`condition: service_completed_successfully`)
