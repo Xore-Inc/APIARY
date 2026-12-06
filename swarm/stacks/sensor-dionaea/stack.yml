@@ -52,7 +52,7 @@
 # on public udp 69 via portbridge -> 10.8.0.2:1069 -> hp-tftp-relay.
 services:
   dionaea:
-    image: ghcr.io/xore-inc/honeypot-dionaea@sha256:6b3ca9cc0fdfd153a83fb7423a146ba0c41d203bd794efcf07cdcc8125723671
+    image: ghcr.io/xore-inc/honeypot-dionaea@sha256:71ff02cbae5dc7cc8daf2c6a314bcd52eb734b8a541c6c9887220587f39e4d22
     entrypoint:
       - /bin/sh
       - -c
