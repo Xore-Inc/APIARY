@@ -364,7 +364,10 @@ EXTRA_KEYS = ('guest_image', 'network', 'run_options', 'process_tree', 'files_wr
               # #4370: the live telemetry channel's record (per boot, cross-check, drops).
               'telemetry',
               # #4400: techniques and tags from the sample's own process tree, origins.
-              'behaviour')
+              'behaviour',
+              # #4370: who drove the guest and every analyst and automation action
+              # (the report's Actions page); the automation profile the run applied.
+              'actions', 'control_mode', 'automation_profile')
 
 
 def merge_extra(result: dict, out_dir: Path) -> dict:

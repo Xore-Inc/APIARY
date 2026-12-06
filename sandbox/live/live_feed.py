@@ -29,6 +29,12 @@ in a token and never chosen by the guest:
            (#4370), checked and normalized by guest_telemetry.py's pump on this
            host (processes, files, registry, connections, DNS with the asking
            process, and the rest of Sysmon);
+  cape_logs CAPE's per-process monitor logs of the running task
+           (storage/analyses/<task>/logs/<pid>.bson, #4370), read by
+           cape_monitor.py's bounded BSON reader: processes, files, registry,
+           connections, DNS and other notable calls, each with its process;
+  cape_files CAPE's files.json of the task: every file the monitor uploads
+           (dropped files, process dumps, payloads) with its SHA-256;
   actions  the run's action log (live_control.py);
   plus the control state (live_control.py) and the domain's CPU and memory
   (virsh domstats).
@@ -84,10 +90,19 @@ ROUTE_REASONS = {
         "registry": "This run has no live telemetry channel from the guest: registry changes come from Sysmon and the hive diff, read when the run ends.",
     },
     "cape": {
-        "processes": "CAPE reports behaviour when its analysis finishes; there is no live process feed from a CAPE guest.",
-        "files": "CAPE lists dropped files when its analysis finishes.",
-        "network": "CAPE captures the guest's traffic itself; its PCAP is read when the analysis finishes.",
+        "processes": "This CAPE task has no live behaviour feed (started without live video, or before CAPE's task directory existed): CAPE reports its processes when the analysis finishes.",
+        "files": "This CAPE task has no live behaviour feed: CAPE lists dropped files when the analysis finishes.",
+        "registry": "This CAPE task has no live behaviour feed: CAPE reports registry activity when the analysis finishes.",
+        "network": "This CAPE task has no live capture feed: CAPE's PCAP is read when the analysis finishes.",
+        "guest_network": "This CAPE task has no live behaviour feed: CAPE names the process behind a connection in its report.",
     },
+}
+
+CAPE_NOTES = {
+    "processes": "From CAPE's monitor inside each process of the sample's tree (its per-process API log on this host), as CAPE's result server writes it. CAPE's report is the full record.",
+    "files": "Files the sample's processes create, write, delete, move or copy (CAPE's monitor), and every file CAPE uploads (dropped files, process dumps, payloads) with its SHA-256.",
+    "registry": "Registry keys and values the sample's processes create, set or delete (CAPE's monitor); reads are left out.",
+    "guest_network": "Connections, HTTP connects and DNS lookups as the sample's processes made them (CAPE's monitor), each with its process.",
 }
 
 
@@ -910,6 +925,15 @@ def _geo():
     return _GEO[0]
 
 
+def _cape_module():
+    """cape_monitor.py beside this file (#4370); None without it."""
+    try:
+        import cape_monitor
+        return cape_monitor
+    except ImportError:
+        return None
+
+
 def _telemetry_module():
     """guest_telemetry.py beside this file (#4370); None without it."""
     try:
@@ -927,18 +951,23 @@ def sources_of(state: dict) -> dict:
     def entry(available: bool, why: str = "", note: str = ""):
         return {"live": available, "reason": "" if available else why, "note": note}
     network = bool(feeds.get("pcap"))
+    cape = bool(feeds.get("cape_logs"))
     return {
         "network": entry(network, reasons.get("network", "This run has no live capture on the sandbox host."),
                          "Plaintext HTTP is reassembled from the capture; HTTPS bodies need the mitm mode or TLS interception." if network and not feeds.get("mitm") else ""),
         "http_decrypted": entry(bool(feeds.get("mitm")), "HTTPS is not decrypted in this run (choose the mitm network mode or TLS interception)."),
         "threats": entry(bool(feeds.get("eve")), "No Suricata pass reads this run's capture, so there are no live alerts.",
                          "Suricata reads the guest's capture as it is written; alerts appear once its rules are loaded (about half a minute after the run starts, packets from before are not lost). The report has the complete pass." if feeds.get("eve") else ""),
-        "processes": entry(bool(feeds.get("console") or feeds.get("telemetry")), reasons.get("processes", "This run has no live guest monitor."),
-                           "From the guest's Sysmon log over its one-way serial line, as each event is written; the end-of-run Sysmon export is the full record." if feeds.get("telemetry") else ""),
-        "files": entry(bool(feeds.get("console") or feeds.get("telemetry")), reasons.get("files", "This run has no live guest monitor.")),
-        "registry": entry(bool(feeds.get("telemetry")), reasons.get("registry", "Only the Windows guest reports registry changes.")),
-        "guest_network": entry(bool(feeds.get("telemetry")), "Only the Windows guest names the process behind a connection or DNS query.",
-                               "Sysmon's network connections and DNS queries, each with the process that made it." if feeds.get("telemetry") else ""),
+        "processes": entry(bool(feeds.get("console") or feeds.get("telemetry") or cape), reasons.get("processes", "This run has no live guest monitor."),
+                           "From the guest's Sysmon log over its one-way serial line, as each event is written; the end-of-run Sysmon export is the full record." if feeds.get("telemetry")
+                           else CAPE_NOTES["processes"] if cape else ""),
+        "files": entry(bool(feeds.get("console") or feeds.get("telemetry") or cape or feeds.get("cape_files")), reasons.get("files", "This run has no live guest monitor."),
+                       CAPE_NOTES["files"] if cape or feeds.get("cape_files") else ""),
+        "registry": entry(bool(feeds.get("telemetry") or cape), reasons.get("registry", "Only the Windows guests report registry changes."),
+                          CAPE_NOTES["registry"] if cape else ""),
+        "guest_network": entry(bool(feeds.get("telemetry") or cape), reasons.get("guest_network", "Only the Windows guests name the process behind a connection or DNS query."),
+                               "Sysmon's network connections and DNS queries, each with the process that made it." if feeds.get("telemetry")
+                               else CAPE_NOTES["guest_network"] if cape else ""),
         "stats": entry(bool(feeds.get("stats_domain") or feeds.get("stats_log")), "No domain statistics for this run."),
         "actions": entry(bool(feeds.get("actions")), "This run keeps no action log."),
         "browser": entry(network and bool(feeds.get("browser_dir")), "Not a browser run, or no live capture.",
@@ -962,6 +991,10 @@ class Feed:
         self.telemetry = LineFollower(Path(feeds["telemetry"])) if feeds.get("telemetry") else None
         self.tlm = _telemetry_module() if self.telemetry else None
         self.actions = LineFollower(Path(feeds["actions"])) if feeds.get("actions") else None
+        # #4370: a running CAPE task's monitor logs and uploaded-files list.
+        cape_mod = _cape_module() if (feeds.get("cape_logs") or feeds.get("cape_files")) else None
+        self.cape = cape_mod.CapeMonitor(Path(feeds["cape_logs"]) if feeds.get("cape_logs") else None,
+                                         Path(feeds["cape_files"]) if feeds.get("cape_files") else None) if cape_mod else None
         self.stats = Stats(feeds["stats_domain"], stats_reader) if feeds.get("stats_domain") else None
         # #4338 add. 2: the samples the runner logged while the guest ran (stats_logger),
         # read back when the run is recorded for replay.
@@ -1004,6 +1037,8 @@ class Feed:
             out += [ev for ev in (guest_event(line) for line in self.console.lines()) if ev]
         if self.telemetry and self.tlm:
             out += [ev for ev in (self.tlm.from_feed_line(line) for line in self.telemetry.lines()) if ev]
+        if self.cape:
+            out += self.cape.poll(now)
         if self.actions:
             for line in self.actions.lines():
                 try:
@@ -1037,6 +1072,8 @@ class Feed:
     def close(self):
         if self.pcap:
             self.pcap.close()
+        if self.cape:
+            self.cape.close()
 
 
 # --- recorded runs (#4338 addendum 2) ---------------------------------------------------

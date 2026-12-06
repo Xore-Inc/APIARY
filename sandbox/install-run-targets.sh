@@ -65,6 +65,10 @@ pairs=(
   "$here/live/guest_telemetry.py:$libexec/live/guest_telemetry.py"
   "$here/live/live_feed.py:$libexec/live/live_feed.py"
   "$here/live/live_common.py:$libexec/live/live_common.py"
+  # #4370: the CAPE task's live behaviour feed, its live session and control.
+  "$here/live/cape_monitor.py:$libexec/live/cape_monitor.py"
+  "$here/live/live_session.py:$libexec/live/live_session.py"
+  "$here/live/live_control.py:$libexec/live/live_control.py"
   # #4182: the Linux desktop guest (documents, URL runs, the persona's hardware).
   "$here/guest-payload-classifier.py:$libexec/guest-payload-classifier.py"
   "$here/seal-linux-base.sh:$libexec/seal-linux-base.sh"
@@ -77,6 +81,12 @@ pairs=(
   "$here/ids/disable.conf:$libexec/ids/disable.conf"
 )
 units=(honeypot-sandbox-purge.service windows/honeypot-windows-golden-image-status.service)
+# #4370: APIARY's module in CAPE's analyzer (the host pauses/resumes CAPE's human
+# module in manual and hybrid runs) and the conf that enables it, when CAPE is here.
+cape_pairs=(
+  "$here/cape/capev2-overrides/analyzer/windows/modules/auxiliary/apiary_hostkeys.py:/opt/CAPEv2/analyzer/windows/modules/auxiliary/apiary_hostkeys.py"
+  "$here/cape/capev2-overrides/conf/auxiliary.conf.d/60-apiary-hostkeys.conf:/opt/CAPEv2/conf/auxiliary.conf.d/60-apiary-hostkeys.conf"
+)
 
 check() {
   local rc=0 pair src dst
@@ -93,6 +103,10 @@ check() {
   [[ -d /var/lib/apiary-image-inventory ]] && echo "/var/lib/apiary-image-inventory present" || { echo "inventory dir missing"; rc=1; }
   if [[ -d /opt/CAPEv2/conf ]]; then
     cmp -s "$here/cape/capev2-overrides/conf/api.conf.d/50-apiary.conf" /opt/CAPEv2/conf/api.conf.d/50-apiary.conf && echo "CAPE taskdelete override current" || { echo "CAPE taskdelete override differs"; rc=1; }
+    for pair in "${cape_pairs[@]}"; do
+      src=${pair%%:*}; dst=${pair#*:}
+      cmp -s "$src" "$dst" && echo "$dst current" || { echo "$dst differs or missing"; rc=1; }
+    done
   fi
   return $rc
 }
@@ -139,6 +153,26 @@ if [[ -d /opt/CAPEv2/conf ]] && ! cmp -s "$here/cape/capev2-overrides/conf/api.c
   install -d -m 0755 -o cape -g cape /opt/CAPEv2/conf/api.conf.d
   install -m 0644 -o cape -g cape "$here/cape/capev2-overrides/conf/api.conf.d/50-apiary.conf" "$cape_conf"
   systemctl try-restart cape-web.service
+fi
+# #4370: CAPE's analyzer is uploaded into the guest with every analysis and the
+# conf is read when CAPE's scheduler starts, so the scheduler restarts only when
+# the conf changed and no task is running (else on the next idle install).
+if [[ -d /opt/CAPEv2/analyzer/windows/modules/auxiliary ]]; then
+  conf_changed=0
+  for pair in "${cape_pairs[@]}"; do
+    src=${pair%%:*}; dst=${pair#*:}
+    cmp -s "$src" "$dst" && continue
+    [[ -f $dst ]] && cp -a "$dst" "$dst.bak-runtargets-$stamp"
+    install -m 0644 -o cape -g cape "$src" "$dst"
+    [[ $dst == *.conf ]] && conf_changed=1
+  done
+  if ((conf_changed)); then
+    if pgrep -f "[c]ape-worker.py" >/dev/null || virsh -c qemu:///system domstate win11-cape 2>/dev/null | grep -q running; then
+      echo "warning: CAPE is analysing; restart cape.service when idle to load the new auxiliary conf" >&2
+    else
+      systemctl try-restart cape.service
+    fi
+  fi
 fi
 # #4369: the sandbox Suricata's first ruleset release, when none is active yet
 # (later ones come from the daily feeds run). A failure leaves runs without an

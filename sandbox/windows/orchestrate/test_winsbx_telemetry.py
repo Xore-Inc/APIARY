@@ -103,6 +103,18 @@ class ExportsTelemetry(unittest.TestCase):
             (Path(tmp) / "extra.json").write_text(json.dumps({"telemetry": record}))
             self.assertEqual(export_result.merge_extra({}, Path(tmp))["telemetry"], record)
 
+    def test_the_result_carries_the_actions_and_who_drove(self):
+        """#4370: the report's Actions page reads them from the stored result."""
+        import tempfile
+        import export_result  # noqa: E402
+        with tempfile.TemporaryDirectory() as tmp:
+            actions = [{"seq": 1, "t": 1.0, "actor": "system", "by": "system", "action": "session", "detail": {"drives": "automation"}},
+                       {"seq": 2, "t": 9.0, "actor": "rachel", "by": "analyst", "action": "take-control", "detail": {"signal_sent": True}}]
+            profile = {"name": "Installer", "actions": {"click_dialogs": True}}
+            (Path(tmp) / "extra.json").write_text(json.dumps({"actions": actions, "control_mode": "hybrid", "automation_profile": profile}))
+            got = export_result.merge_extra({}, Path(tmp))
+            self.assertEqual((got["actions"], got["control_mode"], got["automation_profile"]), (actions, "hybrid", profile))
+
 
 
 class FullCaptureSysmon(unittest.TestCase):

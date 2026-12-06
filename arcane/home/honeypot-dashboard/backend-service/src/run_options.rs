@@ -110,13 +110,26 @@ pub const CONTROL_MODES: &[(&str, &str)] = &[
 const IDLE_FALLBACK_DEFAULT: u32 = 120;
 
 /// #4338: the most a manual or hybrid run of `route` may be extended by, and
-/// why a route has no control modes.
+/// why a route has no control modes. #4370: CAPE hands the guest between the
+/// analyst and its own human module (paused and resumed by APIARY's module in
+/// CAPE's analyzer), but its scheduler owns the analysis timer: nothing can be
+/// added and the analysis cannot be stopped early.
 pub fn control_bounds(route: &str) -> Result<u32, &'static str> {
     match route {
         WINDOWS_ROUTE | BROWSER_ROUTE => Ok(600),
         LINUX_ROUTE => Ok(300),
-        CAPE_ROUTE => Err("CAPE keeps its own analysis timer and human module; it has no live hand-over or added time."),
+        CAPE_ROUTE => Ok(0),
         _ => Err("This route has no live control."),
+    }
+}
+
+/// #4370: why a route's live session has a fixed end (no added time, no early
+/// stop), or "" when the analyst may add time and stop.
+pub fn fixed_end_reason(route: &str) -> &'static str {
+    if route == CAPE_ROUTE {
+        "CAPE keeps its own analysis timer: the analysis runs for the chosen duration, with no added time and no early stop."
+    } else {
+        ""
     }
 }
 
@@ -132,7 +145,9 @@ pub fn control_json(route: &str) -> Value {
         .map(|(id, label)| choice(id, label, *id == "automatic" || bounds.is_ok(), if *id == "automatic" { "" } else { reason }))
         .collect();
     json!({"control_modes": modes, "extend_max_seconds": max_extend, "idle_fallback_default_seconds": IDLE_FALLBACK_DEFAULT,
-           "automation_profiles": true, "reboot_reason": crate::automation_profiles::reboot_reason(route)})
+           "automation_profiles": route != CAPE_ROUTE, "reboot_reason": crate::automation_profiles::reboot_reason(route),
+           "fixed_end_reason": fixed_end_reason(route),
+           "automation_reason": if route == CAPE_ROUTE { "CAPE's own human module is the automation on this route; APIARY's automation profiles drive the Windows and Linux sandboxes." } else { "" }})
 }
 
 fn with_control(route: &str, mut spec: Value) -> Value {
@@ -1574,6 +1589,22 @@ mod tests {
         let linux = normalize(LINUX_ROUTE, false, RunOptions::default()).unwrap();
         assert_eq!(linux.interactivity, "default");
         assert!(!linux.live_video);
+    }
+
+    #[test]
+    fn cape_offers_manual_and_hybrid_with_a_fixed_end() {
+        // #4370: the host pauses and resumes CAPE's human module; CAPE's timer stays.
+        let control = control_json(CAPE_ROUTE);
+        assert!(control["control_modes"].as_array().unwrap().iter().all(|m| m["supported"] == true));
+        assert_eq!(control["extend_max_seconds"], 0);
+        assert!(control["fixed_end_reason"].as_str().unwrap().contains("CAPE"));
+        assert_eq!(control["automation_profiles"], false);
+        let live = RunOptions { live_video: true, interactivity: "live".into(), ..Default::default() };
+        let hybrid = normalize(CAPE_ROUTE, true, RunOptions { control_mode: "hybrid".into(), ..live.clone() }).unwrap();
+        assert_eq!((hybrid.control_mode.as_str(), hybrid.idle_fallback_seconds), ("hybrid", IDLE_FALLBACK_DEFAULT));
+        let err = normalize(CAPE_ROUTE, true, RunOptions { control_mode: "manual".into(), extend_max_seconds: 60, ..live }).unwrap_err();
+        assert!(err.contains("at most 0"), "{err}");
+        assert_eq!(fixed_end_reason(WINDOWS_ROUTE), "");
     }
 
     #[test]

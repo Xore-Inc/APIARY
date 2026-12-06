@@ -61,6 +61,8 @@ homeserver	/etc/systemd/system/honeypot-windows-sandbox-web-requests.service	san
 homeserver	/etc/systemd/system/honeypot-windows-sandbox-worker.path	sandbox/windows/honeypot-windows-sandbox-worker.path
 homeserver	/etc/systemd/system/honeypot-windows-sandbox-worker.service	sandbox/windows/honeypot-windows-sandbox-worker.service
 homeserver	/etc/systemd/system/honeypot-windows-vnc-bridge.service	sandbox/windows/vnc-bridge/honeypot-windows-vnc-bridge.service
+homeserver	/opt/CAPEv2/analyzer/windows/modules/auxiliary/apiary_hostkeys.py	sandbox/cape/capev2-overrides/analyzer/windows/modules/auxiliary/apiary_hostkeys.py
+homeserver	/opt/CAPEv2/conf/auxiliary.conf.d/60-apiary-hostkeys.conf	sandbox/cape/capev2-overrides/conf/auxiliary.conf.d/60-apiary-hostkeys.conf
 homeserver	/opt/honeypot-cape/worker/cape-worker.py	sandbox/cape/worker/cape-worker.py
 homeserver	/opt/honeypot-ghidra/report/generate_report.py	analysis/ghidra/report/generate_report.py
 homeserver	/opt/honeypot-ghidra/worker/ghidra-worker.py	analysis/ghidra/worker/ghidra-worker.py
@@ -129,6 +131,7 @@ homeserver	/usr/local/libexec/honeypot-sandbox/linux-inetsim.conf	sandbox/linux-
 homeserver	/usr/local/libexec/honeypot-sandbox/linux-isolation.nft	sandbox/linux-isolation.nft
 homeserver	/usr/local/libexec/honeypot-sandbox/linux-isolation.sh	sandbox/linux-isolation.sh
 homeserver	/usr/local/libexec/honeypot-sandbox/linux-runner.service	sandbox/linux-runner.service
+homeserver	/usr/local/libexec/honeypot-sandbox/live/cape_monitor.py	sandbox/live/cape_monitor.py
 homeserver	/usr/local/libexec/honeypot-sandbox/live/geo_mmdb.py	sandbox/live/geo_mmdb.py
 homeserver	/usr/local/libexec/honeypot-sandbox/live/guest_telemetry.py	sandbox/live/guest_telemetry.py
 homeserver	/usr/local/libexec/honeypot-sandbox/live/live_bridge.py	sandbox/live/live_bridge.py

@@ -158,6 +158,10 @@ pub fn control_payload(
     if !matches!(options.control_mode.as_str(), "manual" | "hybrid") {
         return Err("this run is automatic; only manual and hybrid runs can be controlled live".into());
     }
+    let fixed_end = crate::run_options::fixed_end_reason(&child.analyzer_id);
+    if !fixed_end.is_empty() && matches!(action, "extend" | "stop") {
+        return Err(fixed_end.into());
+    }
     let seconds = match action {
         "extend" => {
             if seconds == 0 || seconds > options.extend_max_seconds.min(600) {
@@ -734,6 +738,12 @@ mod tests {
         assert!(control_payload(&automatic, &automatic.children[0], "alice", "stop", 0, 1000, "ab").unwrap_err().contains("automatic"));
         let done = run_with("completed", controlled("manual"));
         assert!(control_payload(&done, &done.children[0], "alice", "stop", 0, 1000, "ab").is_err());
+        // #4370: CAPE hands control over, but its timer is its own.
+        let mut cape = run_with("running", controlled("hybrid"));
+        cape.children[0].analyzer_id = CAPE_ROUTE.into();
+        assert!(control_payload(&cape, &cape.children[0], "alice", "take", 0, 1000, "ab").is_ok());
+        assert!(control_payload(&cape, &cape.children[0], "alice", "stop", 0, 1000, "ab").unwrap_err().contains("timer"));
+        assert!(control_payload(&cape, &cape.children[0], "alice", "extend", 60, 1000, "ab").unwrap_err().contains("timer"));
     }
 
     #[test]

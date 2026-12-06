@@ -228,7 +228,9 @@ def read_active(route: str, directory: Path | None = None) -> dict | None:
     return state
 
 
-FEED_KEYS = ("pcap", "console", "telemetry", "mitm", "eve", "actions", "stats_domain", "guest_net", "browser_dir")
+FEED_KEYS = ("pcap", "console", "telemetry", "mitm", "eve", "actions", "stats_domain", "guest_net", "browser_dir",
+             # #4370: a running CAPE task's monitor logs (a directory) and its files.json.
+             "cape_logs", "cape_files")
 
 
 def check_feeds(feeds: dict) -> dict:

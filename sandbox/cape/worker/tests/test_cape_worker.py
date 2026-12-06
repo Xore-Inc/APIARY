@@ -442,6 +442,72 @@ def test_live_video_options_and_marker_meta():
         check(worker.live_unit_name("cape-abc/../x y") == "apiary-live-cape-abc----x-y", "unit name is sanitised")
 
 
+def test_control_modes_live_feeds_and_the_live_suricata_pass():
+    """#4370: manual/hybrid hand the guest between the analyst and CAPE's human
+    module (apiary_control, no nohuman); the live unit gets the task's feeds and
+    the control session; Suricata follows the capture and is stopped after."""
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        worker = load_worker(td, td)
+        sample = td / "s.bin"
+        sample.write_bytes(b"MZ" + b"\0" * 100)
+        live = {"live_video": True, "interactivity": "live"}
+        hybrid = worker.RunPlan({**live, "control_mode": "hybrid"}, sample)
+        check("apiary_control=hybrid" in hybrid.options and "nohuman=1" not in hybrid.options, f"hybrid options: {hybrid.options}")
+        manual = worker.RunPlan({**live, "control_mode": "manual", "idle_fallback_seconds": 45}, sample)
+        applied = manual.describe()["applied"]
+        check(applied["control_mode"] == "manual" and applied["idle_fallback_seconds"] == 45 and "45 s" in applied["who_drives"],
+              f"manual record: {applied['who_drives']}")
+        check(applied["human_module"] is True, "manual keeps CAPE's human module (paused until the fallback)")
+        auto = worker.RunPlan(live, sample)
+        check(auto.control_mode == "automatic" and "nohuman=1" in auto.options and "analyst for the whole run" in auto.who_drives(),
+              "automatic with interactivity live keeps CAPE's behaviour (human module off)")
+        for bad in ({"control_mode": "hybrid"}, {**live, "control_mode": "remote"}, {**live, "control_mode": "manual", "idle_fallback_seconds": 3}):
+            try:
+                worker.RunPlan(bad, sample)
+                check(False, f"refused {bad}")
+            except worker.CapeError:
+                check(True, f"refused {bad}")
+        profile = worker.RunPlan({"automation_profile": "auto"}, sample).describe()["applied"]["automation_profile"]
+        check(profile.startswith("not applied"), "an automation profile is recorded as not applied on CAPE")
+
+        worker.NETGW_RUNS = td / "runs"
+        worker.CAPE_ANALYSES = td / "analyses"
+        feeds = worker.live_feeds(31, td / "runs" / "job", "/x/eve.json")
+        check(feeds["pcap"].endswith("/31/dump.pcap") and feeds["cape_logs"].endswith("/31/logs") and feeds["cape_files"].endswith("/31/files.json"),
+              "the feeds are the task's own files")
+        check(feeds["guest_net"] == "10.40.50." and feeds["eve"] == "/x/eve.json" and feeds["actions"].endswith("job/actions.jsonl"), f"feeds: {feeds}")
+        calls = []
+
+        class Done:
+            returncode, stdout, stderr = 0, "", ""
+
+        worker.subprocess.run = lambda argv, **kw: calls.append(argv) or Done()
+        manual.run_id = "run_0123abcd"
+        unit = worker.live_start(manual, "ab" * 32, "cape-job", 31, td / "runs" / "cape-job", "/x/eve.json")
+        argv = calls[-1]
+        check(unit == "apiary-live-cape-job" and "--feeds-json" in argv and "--control-mode" in argv, "the live unit gets feeds and control")
+        sent = json.loads(argv[argv.index("--feeds-json") + 1])
+        check(sent["cape_logs"].endswith("/31/logs") and argv[argv.index("--idle-fallback") + 1] == "45", "feeds and idle fallback passed")
+        check((td / "runs" / "cape-job").is_dir(), "the run directory for the action log exists")
+        ids_py = td / "sbx_ids.py"
+        ids_py.write_text("")
+        worker.IDS_PY = str(ids_py)
+        eve = worker.ids_follow_start(31, "cape-job", 120)
+        follow = calls[-1]
+        check(eve.endswith("cape-job/ids/eve.json") and "follow" in follow and "--unit=apiary-ids-cape-job" in follow, f"follow: {follow[:6]}")
+        check(follow[follow.index("--pcap") + 1].endswith("/31/dump.pcap") and "--wait" not in follow, "follow reads CAPE's capture and runs beside the task")
+        (td / "runs" / "cape-job" / "ids").mkdir(parents=True)
+        (td / "runs" / "cape-job" / "ids" / "summary.json").write_text(json.dumps({"status": "ok", "mode": "live", "alerts_total": 2}))
+        record = worker.ids_follow_finish(31, "cape-job")
+        check(calls[-1][:2] == ["systemctl", "stop"] and record["mode"] == "live", "finish stops the unit and reads the record")
+        actions = td / "a.jsonl"
+        actions.write_text('{"seq":1,"t":1.5,"actor":"system","by":"system","action":"session","detail":{"drives":"automation"},"x":1}\nnot json\n')
+        got = worker.read_actions(actions)
+        check(got == [{"seq": 1, "t": 1.5, "actor": "system", "by": "system", "action": "session", "detail": {"drives": "automation"}}],
+              f"actions: {got}")
+
+
 def main():
     test_drain_refuses_to_submit_when_isolation_fails()
     test_missing_gate_is_a_problem_not_a_pass()
@@ -457,6 +523,7 @@ def main():
     test_network_mode_options_are_validated_and_start_the_gateway()
     test_a_huge_report_is_bounded_before_it_is_stored()
     test_live_video_options_and_marker_meta()
+    test_control_modes_live_feeds_and_the_live_suricata_pass()
     if fails:
         print(f"\n{len(fails)} FAILURE(S):")
         for f in fails:
