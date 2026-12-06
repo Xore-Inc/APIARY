@@ -764,9 +764,10 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         # either -- every relay process it spawns is one-shot per
         # connection); 55 since #3923 added the `scoped: true` geoipupdate and
         # technitium rows (own source builds, neither long-lived dashboard
-        # services). If this fails, the matrix moved: check the new row
-        # before bumping it.
-        self.assertEqual(len(rows), 55, "the build matrix changed size")
+        # services); 56 since #3923 added the `scoped: true` sandbox-tcpdump
+        # row (a per-detonation sniffer, not a dashboard service). If this
+        # fails, the matrix moved: check the new row before bumping it.
+        self.assertEqual(len(rows), 56, "the build matrix changed size")
         smoked = {name for name, lines in rows.items() if "boot_smoke: true" in lines}
         self.assertEqual(smoked, {"backend-service"})
 
