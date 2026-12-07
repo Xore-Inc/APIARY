@@ -52,7 +52,7 @@ def refs_in(path: Path) -> list[tuple[int, str]]:
             if stripped.startswith(fence):
                 fence = None
             continue
-        if stripped.startswith("```") or stripped.startswith("~~~"):
+        if stripped.startswith(("```", "~~~")):
             fence = stripped[:3]
             continue
         for m in LINK.finditer(line):

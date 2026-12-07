@@ -75,7 +75,7 @@ class CapeKVM(LibVirtMachinery):
         super()._initialize_check()
 
     def _get_interface(self, label):
-        xml = ET.fromstring(self._lookup(label).XMLDesc())
+        xml = ET.fromstring(self._lookup(label).XMLDesc())  # noqa: S314 - libvirt's own domain XML
         elem = xml.find("./devices/interface[@type='network']")
         if elem is None:
             return None
@@ -176,7 +176,7 @@ class CapeKVM(LibVirtMachinery):
             log.info("Reverted %s to a fresh overlay on %s", label, golden_image)
 
     def store_vnc_port(self, label: str, task_id: int):
-        xml = ET.fromstring(self._lookup(label).XMLDesc())
+        xml = ET.fromstring(self._lookup(label).XMLDesc())  # noqa: S314 - libvirt's own domain XML
         graphics = xml.find("./devices/graphics")
         if graphics is not None:
             port = int(graphics.get("port", -1))

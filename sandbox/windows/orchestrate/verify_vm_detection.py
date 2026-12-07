@@ -116,7 +116,7 @@ def winrm_run(ps_command: str, timeout: int = 300) -> dict:
             f'on the guest (e.g. waiting on stdin). The underlying thread is '
             f'abandoned, not killed; the guest-side process may still be '
             f'running and should be checked/killed separately.'
-        )
+        ) from None
     return {
         'stdout': result.std_out.decode('utf-8', errors='replace'),
         'stderr': result.std_err.decode('utf-8', errors='replace'),

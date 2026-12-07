@@ -56,7 +56,7 @@ CHUNK = 1 << 20
 
 
 def hash_file(path):
-    h256, h5 = hashlib.sha256(), hashlib.md5()
+    h256, h5 = hashlib.sha256(), hashlib.md5(usedforsecurity=False)
     size = 0
     with open(path, "rb") as f:
         while True:

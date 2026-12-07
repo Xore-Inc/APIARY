@@ -603,7 +603,7 @@ def positive_int(name: str, default: int) -> int:
     try:
         value = int(raw)
     except ValueError:
-        raise SystemExit(f"{name}={raw!r} is not an integer")
+        raise SystemExit(f"{name}={raw!r} is not an integer") from None
     if value <= 0:
         raise SystemExit(f"{name}={raw!r} must be positive")
     return value

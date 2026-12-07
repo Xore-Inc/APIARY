@@ -103,7 +103,7 @@ int main(int argc, char **argv) {{
 
 def _persistence(variant: int) -> tuple[str, str]:
     name = f"synth_config_persist_v{variant}"
-    fname = f"/tmp/.synth_cfg_{variant}"
+    fname = f"/tmp/.synth_cfg_{variant}"  # noqa: S108 - a path inside generated C sample source
     src = TEMPLATE_HEADER + f"""
 static void {name}(const char *payload) {{
     FILE *f = fopen("{fname}", "ab");
@@ -233,7 +233,7 @@ def demo() -> None:
         assert len(records) >= 60, len(records)
         names = [Path(r.source_path).stem for r in records]
         assert len(names) == len(set(names)), "duplicate program names"
-        assert len(set(r.family for r in records)) == len(FAMILIES)
+        assert len({r.family for r in records}) == len(FAMILIES)
         for r in records:
             assert (Path(td) / r.source_path).exists()
     print(f"generate_s3.py demo: ok ({len(records)} programs, {len(FAMILIES)} families)")

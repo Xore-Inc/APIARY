@@ -44,8 +44,8 @@ class FakeDocker(oa.Docker):
         self.anchor_fails = False
 
     def add(self, name, nets, running=False, error="", policy="unless-stopped", compose=True):
-        self.containers[name] = dict(running=running, error=error, policy=policy,
-                                     nets=list(nets), compose=compose)
+        self.containers[name] = {"running": running, "error": error, "policy": policy,
+                                     "nets": list(nets), "compose": compose}
 
     def run(self, *args, timeout=120):
         self.calls.append(args)

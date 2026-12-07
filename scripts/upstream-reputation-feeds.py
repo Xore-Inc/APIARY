@@ -375,7 +375,7 @@ def net_row(token: str, **extra) -> dict | None:
 def parse_iplist(text: str) -> list[dict]:
     rows = []
     for line in _clean_lines(text):
-        row = net_row(re.split(r"[\s;,#]", line, 1)[0])
+        row = net_row(re.split(r"[\s;,#]", line, maxsplit=1)[0])
         if row:
             rows.append(row)
     return rows
@@ -1076,7 +1076,7 @@ def set_state(db, source: str, **kw) -> None:
     for k, v in kw.items():
         if k not in STATE_COLUMNS:
             raise ValueError(f"no state column {k}")
-        db.execute(f"UPDATE state SET {k}=? WHERE source=?", (v, source))
+        db.execute(f"UPDATE state SET {k}=? WHERE source=?", (v, source))  # noqa: S608 - k is checked against STATE_COLUMNS above
 
 
 def get_state(db, source: str) -> dict:

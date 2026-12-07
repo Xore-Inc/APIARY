@@ -116,10 +116,10 @@ class Arcane:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")[:400]
             if exc.code == 401:
-                raise Abort("Arcane answered 401: the API key is not accepted. Get a fresh key; do not debug the header.")
+                raise Abort("Arcane answered 401: the API key is not accepted. Get a fresh key; do not debug the header.") from exc
             if exc.code == 404:
-                raise NotFound(f"{method} {path} -> 404: {detail}")
-            raise Abort(f"{method} {path} -> HTTP {exc.code}: {detail}")
+                raise NotFound(f"{method} {path} -> 404: {detail}") from exc
+            raise Abort(f"{method} {path} -> HTTP {exc.code}: {detail}") from exc
         return json.loads(raw) if raw else {}
 
     def paged(self, path: str) -> list[dict]:

@@ -30,7 +30,7 @@ CTIME = time.mktime((2024, 6, 30, 3, 12, 0, 0, 0, 0))
 
 def owner_for(path):
     """Guess a plausible uid/gid from the path."""
-    if path.startswith("/home/deploy") or path.startswith("/opt/nexusai-inference"):
+    if path.startswith(("/home/deploy", "/opt/nexusai-inference")):
         return 1000, 1000
     if path.startswith("/home/mwagner"):
         return 1001, 1001
@@ -138,7 +138,7 @@ def main():
     # Load existing pickle or bootstrap a fresh root if the file doesn't exist yet.
     if os.path.exists(fs_path):
         with open(fs_path, "rb") as fh:
-            root = pickle.load(fh)
+            root = pickle.load(fh)  # noqa: S301 - cowrie's own fs.pickle from this image build
         if root[A_CONTENTS] is None:
             root[A_CONTENTS] = []
         # Back up the original once.

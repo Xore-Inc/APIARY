@@ -81,10 +81,10 @@ def normalise_row(hit: dict[str, Any], redact_reason: bool = True) -> dict[str, 
     if source.get("status") not in CLOSED_STATUSES:
         raise CorpusError(f"corpus hit {hit['_id']} is not a closed disposition")
     row = {"_id": hit["_id"]}
-    for field in EXPORT_FIELDS:
-        value = source_value(source, field)
+    for name in EXPORT_FIELDS:
+        value = source_value(source, name)
         if value is not None:
-            row[field] = deepcopy(value)
+            row[name] = deepcopy(value)
     if redact_reason and "disposition_reason" in row:
         row["disposition_reason"] = REASON_REDACTION
     return row
@@ -133,8 +133,8 @@ def census_from_hits(hits: Any, redact_reason: bool = True) -> Census:
 
 
 def _range(rows: list[dict[str, Any]]) -> dict[str, str | None] | None:
-    for field in ("@timestamp", "disposed_at"):
-        values = [str(row[field]) for row in rows if present(row.get(field))]
+    for name in ("@timestamp", "disposed_at"):
+        values = [str(row[name]) for row in rows if present(row.get(name))]
         if values:
             return {"min": min(values), "max": max(values)}
     return None

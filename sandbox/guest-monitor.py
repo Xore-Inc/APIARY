@@ -214,7 +214,7 @@ def keyboards() -> list[str]:
         if not node.startswith("event"):
             continue
         name = read_text(f"/sys/class/input/{node}/device/name", 256).strip()
-        if name.startswith("AT Translated") or name.startswith("AT Raw"):
+        if name.startswith(("AT Translated", "AT Raw")):
             out.append(f"/dev/input/{node}")
     return out
 

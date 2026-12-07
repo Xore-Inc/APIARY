@@ -10,7 +10,7 @@ from pathlib import Path
 
 BENCH = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BENCH))
-from claude_code_cli import (
+from claude_code_cli import (  # noqa: E402 - after the sys.path setup
     ClaudeCodeCLI,
     _cli_conversation,
     _has_expected_prompt,

@@ -631,7 +631,7 @@ def render_gateway(plan: GwPlan) -> str:
             add(
                 f'    oifname "{e}" limit rate over {plan.mbps} mbytes/second counter drop comment "out-bps"'
             )
-            ups = nft_set(plan.dns_upstreams) if plan.dns_upstreams else "0.0.0.0"
+            ups = nft_set(plan.dns_upstreams) if plan.dns_upstreams else "0.0.0.0"  # noqa: S104 - nft placeholder when no DNS upstream is set
             add(
                 f'    oifname "{out_if}" meta skuid {UID_DNS} ip daddr {{ {ups} }} meta l4proto {{ tcp, udp }} th dport 53 accept'
             )
@@ -760,11 +760,6 @@ def container_exists(name: str) -> bool:
     return docker("inspect", "-f", "{{.Id}}", name, check=False).returncode == 0
 
 
-def container_running(name: str) -> bool:
-    proc = docker("inspect", "-f", "{{.State.Running}}", name, check=False)
-    return proc.returncode == 0 and proc.stdout.strip() == "true"
-
-
 def container_pid(name: str) -> int:
     pid = int(docker("inspect", "-f", "{{.State.Pid}}", name).stdout.strip() or "0")
     if pid <= 0:
@@ -823,7 +818,7 @@ def common_flags(name: str, *, user: str, mem: str = "512m", pids: int = 256) ->
         "no-new-privileges:true",
         "--read-only",
         "--tmpfs",
-        "/tmp:rw,size=64m",
+        "/tmp:rw,size=64m",  # noqa: S108 - tmpfs mount inside the container
         "--pids-limit",
         str(pids),
         "--memory",
@@ -1853,7 +1848,7 @@ def start_collectors(
 
 
 def capture_dir(profile: Profile) -> Path:
-    return Path("/tmp") / f"sbx-capture-{profile.name}"
+    return Path("/tmp") / f"sbx-capture-{profile.name}"  # noqa: S108 - predictable path, tracked in #4462
 
 
 def bring_back_captures(profile: Profile, out: Path | None) -> None:
@@ -2107,7 +2102,7 @@ def start_mitm(holder: str, plan: GwPlan, dirs: dict[str, Path], profile: Profil
         "--mode",
         "transparent",
         "--listen-host",
-        "0.0.0.0",
+        "0.0.0.0",  # noqa: S104 - mitmdump listens inside the gateway namespace
         "--listen-port",
         str(MITM_PORT),
         "--set",

@@ -121,7 +121,8 @@ class TestBoundedRetrain:
         es = MagicMock()
         # 3 pages of 4 hits each; max_total=5 should stop after page 2 (8
         # collected, trimmed to 5) without ever requesting page 3.
-        page = lambda n: {"_scroll_id": "sid", "hits": {"hits": [{"_id": str(i)} for i in range(n)]}}
+        def page(n):
+            return {"_scroll_id": "sid", "hits": {"hits": [{"_id": str(i)} for i in range(n)]}}
         es.search.return_value = page(4)
         es.scroll.side_effect = [page(4), page(4)]
 

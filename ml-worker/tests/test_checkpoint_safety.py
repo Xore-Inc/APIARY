@@ -48,7 +48,8 @@ class TestFetchNewEventsEqualTimestampSafety:
 
     def test_fetch_uses_inclusive_range_not_exclusive(self):
         es = MagicMock()
-        page = lambda hits: {"_scroll_id": "sid", "hits": {"hits": hits}}
+        def page(hits):
+            return {"_scroll_id": "sid", "hits": {"hits": hits}}
         es.search.return_value = page([])
         worker.fetch_new_events(es, "honeypot-v2-*", "2026-08-01T10:00:00Z")  # returns (events, ok); ok=True unused here
         query = es.search.call_args.kwargs["body"]

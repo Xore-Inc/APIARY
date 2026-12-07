@@ -191,7 +191,8 @@ class Elasticsearch:
 
 
 def window_query(start: float, end: float, extra_filter: list, must_not: list) -> dict:
-    iso = lambda t: dt.datetime.fromtimestamp(t, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    def iso(t):
+        return dt.datetime.fromtimestamp(t, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"bool": {"filter": [{"range": {"@timestamp": {"gte": iso(start), "lt": iso(end)}}}] + extra_filter,
                      "must_not": must_not}}
 

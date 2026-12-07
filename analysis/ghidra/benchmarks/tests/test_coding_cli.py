@@ -14,8 +14,8 @@ from pathlib import Path
 
 BENCH = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BENCH))
-from coding_cli import CodingCLI, _to_backend_messages, _to_cli_calls
-from transcripts import Reproducibility, RunMetadata, SlotRecorder, TranscriptWriter
+from coding_cli import CodingCLI, _to_backend_messages, _to_cli_calls  # noqa: E402 - after the sys.path setup
+from transcripts import Reproducibility, RunMetadata, SlotRecorder, TranscriptWriter  # noqa: E402 - after the sys.path setup
 
 spec = importlib.util.spec_from_file_location("cli_evaluator", BENCH / "evaluate-models.py")
 ev = importlib.util.module_from_spec(spec)

@@ -27,8 +27,8 @@ SECRET_LIVE = "services:\n  a:\n    image: x:1\n    environment:\n      TOKEN: h
 
 
 def watch(**kw) -> ldc.Watch:
-    base = dict(host="vps", name="docker-compose.yml", live_path="/root/vps/docker-compose.yml",
-                repo="Xore-Inc/APIARY", repo_path="vps/docker-compose.yml")
+    base = {"host": "vps", "name": "docker-compose.yml", "live_path": "/root/vps/docker-compose.yml",
+                "repo": "Xore-Inc/APIARY", "repo_path": "vps/docker-compose.yml"}
     base.update(kw)
     return ldc.Watch(**base)
 

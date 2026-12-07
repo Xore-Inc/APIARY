@@ -295,8 +295,8 @@ class PlanSyncsTest(unittest.TestCase):
 
 class CommitRaceTest(unittest.TestCase):
     def test_deploy_reports_a_different_synced_commit_as_failure(self):
-        sync = dict(id="s1", targetType="swarm_stack", projectName="probe", branch="main",
-                    composePath="swarm/stacks/probe/stack.yml", lastSyncCommit="newer")
+        sync = {"id": "s1", "targetType": "swarm_stack", "projectName": "probe", "branch": "main",
+                    "composePath": "swarm/stacks/probe/stack.yml", "lastSyncCommit": "newer"}
         api = FakeArcane({})
         api.syncs_rows = [sync]
         with mock.patch.object(stackctl, "fetch_ref", return_value="expected"), \
@@ -309,7 +309,7 @@ class CommitRaceTest(unittest.TestCase):
 
     def test_ensure_reports_a_different_initial_commit_as_failure(self):
         api = FakeArcane({})
-        sync = dict(id="s1", targetType="swarm_stack", projectName="probe", lastSyncCommit="newer")
+        sync = {"id": "s1", "targetType": "swarm_stack", "projectName": "probe", "lastSyncCommit": "newer"}
         with mock.patch.object(stackctl, "repo_stacks", return_value={"probe": "swarm/stacks/probe/stack.yml"}), \
              mock.patch.object(stackctl, "resolve_repository", return_value="repo"), \
              mock.patch.object(stackctl, "fetch_ref", return_value="expected"), \
@@ -344,8 +344,8 @@ class FakeArcane:
 
     def stack_services(self, stack):
         self.script(self)
-        return [dict(id=sid, name=s["name"], replicas=s["replicas"], runningReplicas=s["running"],
-                     mode=s.get("mode", "replicated"), labels=s.get("labels", {}))
+        return [{"id": sid, "name": s["name"], "replicas": s["replicas"], "runningReplicas": s["running"],
+                     "mode": s.get("mode", "replicated"), "labels": s.get("labels", {})}
                 for sid, s in self.services.items()]
 
     def service(self, sid):
@@ -509,7 +509,8 @@ class PauseTest(unittest.TestCase):
         with self.assertRaises(stackctl.Abort):
             stackctl.cmd_deploy(api, mock.Mock(stack="probe"))
         (self.state / stackctl.INVENTORY).unlink()
-        busy = lambda host, script: mock.Mock(stdout="123 bash coldrun.sh\n", returncode=0)
+        def busy(host, script):
+            return mock.Mock(stdout="123 bash coldrun.sh\n", returncode=0)
         with self.assertRaises(stackctl.Abort):
             stackctl.cmd_pause(api, mock.Mock(stacks=["probe"]), runner=busy)
 
@@ -568,13 +569,15 @@ class ConfigsTest(unittest.TestCase):
             "apiary.stack": "probe", "apiary.config.base": "index", "apiary.config.version": str(v)}}}
                        for v in (2, 3, 5, 6, 7, 8)]
         prior = json.dumps({"TaskTemplate": {"ContainerSpec": {"Configs": [{"ConfigName": "index_v5"}]}}})
-        runner = lambda host, script: mock.Mock(returncode=0, stdout=prior, stderr="")
+        def runner(host, script):
+            return mock.Mock(returncode=0, stdout=prior, stderr="")
         with mock.patch.object(stackctl, "log"):
             self.assertEqual(stackctl.cmd_prune(api, argparse.Namespace(stack="probe", keep=2), runner=runner), 0)
         removed = [path.rsplit("/", 1)[-1] for method, path, _ in api.calls if method == "DELETE"]
         self.assertEqual(removed, ["id2"])
         api.calls.clear()
-        broken = lambda host, script: mock.Mock(returncode=1, stdout="", stderr="manager unavailable")
+        def broken(host, script):
+            return mock.Mock(returncode=1, stdout="", stderr="manager unavailable")
         with self.assertRaisesRegex(stackctl.Abort, "manager unavailable"):
             stackctl.cmd_prune(api, argparse.Namespace(stack="probe", keep=2), runner=broken)
         self.assertFalse(any(method == "DELETE" for method, _, _ in api.calls))

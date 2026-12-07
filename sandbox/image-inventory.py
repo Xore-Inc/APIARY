@@ -64,7 +64,7 @@ def run(argv: list[str], timeout: int = 1800) -> str:
 
 def inspect(disk: Path) -> ET.Element:
     xml = run(["virt-inspector", "--no-icon", "--format=qcow2", "-a", str(disk)])
-    root = ET.fromstring(xml)
+    root = ET.fromstring(xml)  # noqa: S314 - virt-inspector output for our own image
     os_el = root.find("operatingsystem")
     if os_el is None:
         raise RuntimeError("virt-inspector found no operating system")

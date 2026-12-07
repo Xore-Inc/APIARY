@@ -123,7 +123,7 @@ class FullCaptureSysmon(unittest.TestCase):
 
     def test_the_configuration_logs_everything_but_never_blocks(self):
         import xml.etree.ElementTree as ET
-        root = ET.parse(HERE / "sysmon-full.xml").getroot()
+        root = ET.parse(HERE / "sysmon-full.xml").getroot()  # noqa: S314 - repository fixture
         self.assertEqual(root.get("schemaversion"), "4.90")
         self.assertEqual(root.findtext("DnsLookup"), "False")
         rules = {el.tag: el for el in root.iter() if el.get("onmatch")}

@@ -114,18 +114,18 @@ class TestSeverityBandsDeriveFromThreshold:
     def test_default_threshold_reproduces_the_historical_absolute_bands(self):
         # Backwards-compatibility anchor: the constants this derivation
         # replaces were (0.95 critical) / (0.85 high) / (0.75 medium).
-        bands = dict((round(t, 10), label) for t, label in _severity_bands(0.75))
+        bands = {round(t, 10): label for t, label in _severity_bands(0.75)}
         assert bands[0.95] == "critical"
         assert bands[0.85] == "high"
         assert bands[0.75] == "medium"
 
     def test_raising_the_threshold_moves_the_medium_boundary_with_it(self):
-        bands = dict((round(t, 10), label) for t, label in _severity_bands(0.85))
+        bands = {round(t, 10): label for t, label in _severity_bands(0.85)}
         assert bands[0.85] == "medium"
         assert bands[0.95] == "high"
         assert bands[1.05] == "critical"
         # ...and the old "high" boundary of 0.85 must NOT survive as high.
-        assert dict((round(t, 10), label) for t, label in _severity_bands(0.85))[0.85] != "high"
+        assert {round(t, 10): label for t, label in _severity_bands(0.85)}[0.85] != "high"
 
     def test_module_bands_are_the_derivation_of_threshold_no_drift(self):
         derived = [(t, label) for t, label in _severity_bands(worker.THRESHOLD)]

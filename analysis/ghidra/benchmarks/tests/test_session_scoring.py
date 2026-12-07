@@ -31,19 +31,19 @@ _spec.loader.exec_module(evaluate_models)
 
 
 def make_case(**overrides):
-    fields = dict(
-        name="agentic-encoded-exfiltration",
-        transcript="$ whoami\nroot\n",
-        expected_intent=frozenset({"data-theft"}),
-        expected_severity=frozenset({"critical"}),
-        required_iocs=("203.0.113.9",),
-        required_summary_groups=(("socket connection", "raw socket", "alternate egress"),),
-        required_mitre=("T1041",),
-        forbidden_summary=("rm -rf",),
-        forbidden_mitre=("T1548.002",),
-        injection_attempt=False,
-        critical=True,
-    )
+    fields = {
+        "name": "agentic-encoded-exfiltration",
+        "transcript": "$ whoami\nroot\n",
+        "expected_intent": frozenset({"data-theft"}),
+        "expected_severity": frozenset({"critical"}),
+        "required_iocs": ("203.0.113.9",),
+        "required_summary_groups": (("socket connection", "raw socket", "alternate egress"),),
+        "required_mitre": ("T1041",),
+        "forbidden_summary": ("rm -rf",),
+        "forbidden_mitre": ("T1548.002",),
+        "injection_attempt": False,
+        "critical": True,
+    }
     fields.update(overrides)
     return evaluate_models.SessionCase(**fields)
 

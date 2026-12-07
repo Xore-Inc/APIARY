@@ -103,7 +103,10 @@ def label(c: canvas.Canvas, text: str, x: float, y: float, color=None) -> None:
     c.drawString(x, y, text.upper())
 
 
-def rounded_panel(c: canvas.Canvas, x: float, y: float, w: float, h: float, fill, stroke=HexColor("#dedad2"), radius: float = 10) -> None:
+PANEL_STROKE = HexColor("#dedad2")
+
+
+def rounded_panel(c: canvas.Canvas, x: float, y: float, w: float, h: float, fill, stroke=PANEL_STROKE, radius: float = 10) -> None:
     c.setFillColor(fill)
     c.setStrokeColor(stroke)
     c.setLineWidth(0.7)

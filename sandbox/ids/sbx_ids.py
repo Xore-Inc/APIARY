@@ -132,7 +132,7 @@ def count_rules(path: Path) -> int:
 def docker_base(name: str = "") -> list:
     """The container every Suricata here runs in: no network, no capabilities."""
     argv = [DOCKER, "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--read-only", "--tmpfs", "/tmp:size=64m", "--user", f"{UID}:{UID}", "--pids-limit", "256",
+            "--read-only", "--tmpfs", "/tmp:size=64m", "--user", f"{UID}:{UID}", "--pids-limit", "256",  # noqa: S108 - tmpfs mount inside the container
             "--memory", "3g", "--cpus", "2", "--log-driver", "none"]
     if name:
         argv += ["--name", name]
@@ -183,7 +183,7 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
         # The fetch is the only step with a network (the default bridge, to reach the
         # rule sources); it runs no capture and reads nothing of a run.
         argv = [DOCKER, "run", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
-                "--tmpfs", "/tmp:size=256m", "--user", f"{owner}:{owner}", "-e", "HOME=/tmp", "--log-driver", "none",
+                "--tmpfs", "/tmp:size=256m", "--user", f"{owner}:{owner}", "-e", "HOME=/tmp", "--log-driver", "none",  # noqa: S108 - tmpfs mount inside the container
                 "-v", f"{staging}:/var/lib/suricata", "-v", f"{CONFIG}:/cfg/suricata.yaml:ro",
                 "-v", f"{LOCAL_RULES}:/local/sandbox.rules:ro", "-v", f"{DISABLE_CONF}:/local/disable.conf:ro",
                 "--entrypoint", "sh", IMAGE, "-c", script]
@@ -204,7 +204,7 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
         readable_by_detector(built / "threshold.config", 0o640)
         # Load the release in the detection container before anything uses it.
         test = subprocess.run(docker_base() + ["-v", f"{built}:/rules:ro", "-v", f"{CONFIG}:/cfg/suricata.yaml:ro",
-                                               "--entrypoint", "suricata", IMAGE, "-T", "-c", "/cfg/suricata.yaml", "-l", "/tmp"],
+                                               "--entrypoint", "suricata", IMAGE, "-T", "-c", "/cfg/suricata.yaml", "-l", "/tmp"],  # noqa: S108 - log dir inside the container
                               capture_output=True, text=True, timeout=900)
         (root / "last-test.log").write_text(test.stdout[-200000:] + test.stderr[-200000:])
         if test.returncode != 0:

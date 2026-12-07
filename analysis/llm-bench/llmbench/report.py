@@ -78,7 +78,7 @@ def render(paths: list[Path]) -> str:
         for m in models:
             est = next((best[(m, k)]["est"] for k in kvs if (m, k) in best), None)
             def cell(k):
-                b = best.get((m, k)) or {}
+                b = best.get((m, k)) or {}  # noqa: B023 - cell() is called within this iteration
                 v = _fmt(b.get("max_ctx"))
                 return f"{v} (native cap)" if b.get("native_cap") and b.get("max_ctx") == b.get("native_cap") else v
             out.append("| " + " | ".join([short(m), _fmt(est), *[cell(k) for k in kvs],

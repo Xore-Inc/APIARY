@@ -553,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     port = 9091
-    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)  # noqa: S104 - listens inside its container
     logging.info("statictools listening on :%d", port)
     try:
         server.serve_forever()

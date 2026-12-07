@@ -35,7 +35,7 @@ from loguru import logger
 # pin this process to one thread rather than tune it to match "2.0".
 torch.set_num_threads(1)
 
-from models.isolation_forest import (
+from models.isolation_forest import (  # noqa: E402 - after torch's thread pin
     HOLDOUT_FRACTION,
     HOLDOUT_MIN,
     MAX_CMD_COUNT,
@@ -51,13 +51,13 @@ from models.isolation_forest import (
 
 # _symlink comes from lifecycle directly since #2230 (it moved there so
 # rollback.py can share it); previously re-imported via isolation_forest.
-from models.lifecycle import (
+from models.lifecycle import (  # noqa: E402 - after torch's thread pin
     _symlink,
     prune_old_versions,
     staged_rollback_version,
     write_version_metadata,
 )
-from models.session_features import compute_batch_session_features
+from models.session_features import compute_batch_session_features  # noqa: E402 - after torch's thread pin
 
 SEQ_LEN   = 15    # sliding window length (events per sequence)
 INPUT_DIM = 6     # features per timestep (see §5.2 in plan)

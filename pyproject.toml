@@ -57,6 +57,11 @@ ignore = [
     # Non-cryptographic randomness is used for jitter, sampling and persona
     # realism. Secrets and tokens come from `secrets`/os.urandom.
     "S311",
+    # try/except/pass and try/except/continue: the swallowing is deliberate at
+    # every current site (best-effort cleanup, optional probes, guest-side
+    # collectors that must not die). flake8-bandit rates both low severity.
+    "S110",
+    "S112",
     # printf-style formatting is not a defect, and ruff's rewrite of it is an
     # unsafe fix: several patch scripts build source templates with `%` where
     # str.format/f-strings would need every literal brace escaped.
@@ -64,7 +69,19 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# Tests: fixture credentials and /tmp paths are fake by construction.
-"**/tests/**" = ["S105", "S106", "S108"]
-"**/test_*.py" = ["S105", "S106", "S108"]
-"**/*_test.py" = ["S105", "S106", "S108"]
+# Tests: fixture credentials, /tmp paths and 0.0.0.0 literals are fake by
+# construction, and the patch tests exec() the patch text they verify.
+"**/tests/**" = ["S102", "S104", "S105", "S106", "S108"]
+"**/test_*.py" = ["S102", "S104", "S105", "S106", "S108"]
+"**/*_test.py" = ["S102", "S104", "S105", "S106", "S108"]
+# The Linux sandbox guest agents run inside the disposable guest VM and watch
+# /tmp, /var/tmp and /dev/shm on purpose: that is where droppers write.
+"sandbox/guest-*.py" = ["S108"]
+# subTest closures that run inside their own loop iteration.
+"analysis/ghidra/benchmarks/tests/test_coding_cli.py" = ["B023"]
+# Hex dumps inside string literals keep their trailing spaces; stripping them
+# would change the reference data.
+"analysis/ghidra/benchmarks/evaluate-models.py" = ["W291"]
+# Embedded C source (libemu) keeps its upstream tab indentation in strings.
+"arcane/home/honeypot-dionaea/dionaea/libemu_patch.py" = ["E101"]
+"arcane/home/honeypot-dionaea/dionaea/tests/test_libemu_patch.py" = ["E101"]

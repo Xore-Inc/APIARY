@@ -123,7 +123,8 @@ def main() -> None:
             body["tools"] = tools
         return body
 
-    msgs2 = lambda s, u: [{"role": "system", "content": s}, {"role": "user", "content": u}]
+    def msgs2(s, u):
+        return [{"role": "system", "content": s}, {"role": "user", "content": u}]
 
     probes = [
         # -- sessions: the schema-shaped format that 400s today.

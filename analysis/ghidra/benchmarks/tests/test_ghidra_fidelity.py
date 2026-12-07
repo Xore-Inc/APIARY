@@ -163,8 +163,8 @@ class TierBShapeTest(unittest.TestCase):
         self.assertEqual(addrs, sorted(addrs, key=lambda a: int(a, 16)))
         # The specific pair the two orderings disagree on, stated directly so
         # the test cannot pass by accident if the fixture's addresses change.
-        self.assertEqual(sorted(list(short)), ["0x1000", "0x900"])       # lexicographic
-        self.assertEqual(sorted(list(short), key=lambda a: int(a, 16)),
+        self.assertEqual(sorted(short), ["0x1000", "0x900"])       # lexicographic
+        self.assertEqual(sorted(short, key=lambda a: int(a, 16)),
                          ["0x900", "0x1000"])                            # numeric
         self.assertLess(addrs.index("0x900"), addrs.index("0x1000"))
 

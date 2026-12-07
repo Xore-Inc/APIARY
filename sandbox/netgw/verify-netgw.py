@@ -702,7 +702,7 @@ def part_b_windows(profile, mode, evidence, tls, tor_country, guest_image="win11
     tlist = targets(profile)
     icmp = "answers" if mode == "guarded" else "blocked" if mode in ("tor", "isolated") else "contained"
     script = windows_probe(profile, mode, icmp, tls, ("host-bridge-smb", "blocked", SPECS["windows"]["host_ip"], 445))
-    probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-winprobe-{uuid.uuid4().hex[:8]}"
+    probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-winprobe-{uuid.uuid4().hex[:8]}"  # noqa: S108 - TMPDIR fallback with a random suffix
     probe_dir.mkdir(mode=0o700)
     probe = probe_dir / "probe.ps1"
     probe.write_text(f"$env:APIARY_TARGETS = '{target_arg(tlist, mode, ';')}'\n" + script, encoding="utf-8-sig")
@@ -791,7 +791,7 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     tcp_timeout = "12" if guest_image == "debian-arm64" else "4"
     script = (LINUX_PROBE.replace("__MODE__", mode).replace("__ICMP__", icmp).replace("__TLS__", "1" if tls else "0")
               .replace("__TCPT__", tcp_timeout))
-    probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-probe-{uuid.uuid4().hex[:8]}"
+    probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-probe-{uuid.uuid4().hex[:8]}"  # noqa: S108 - TMPDIR fallback with a random suffix
     probe_dir.mkdir(mode=0o755)
     probe = probe_dir / "netgw-probe-guest.sh"
     probe.write_text(f"#!/bin/bash\nTARGETS={shlex.quote(target_arg(tlist, mode))}\n" + script.split("\n", 1)[1])

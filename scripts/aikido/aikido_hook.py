@@ -576,7 +576,7 @@ def _mcp_scan(tools, headdir, files, repo):
                         "fp": (f, line_fp(headdir, f, i["issue_start_line"]))})
         return out
     except (ValueError, KeyError) as e:
-        raise ToolUnavailable("MCP answer unreadable: %s" % e)
+        raise ToolUnavailable("MCP answer unreadable: %s" % e) from e
     finally:
         kill_group(proc)
 

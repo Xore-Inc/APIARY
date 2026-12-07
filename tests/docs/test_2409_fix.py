@@ -60,7 +60,7 @@ def _ollama_service_block(text: str) -> str:
     assert start is not None, f"no top-level `  ollama:` service found in {COMPOSE_PATH}"
     block = [lines[start]]
     for line in lines[start + 1:]:
-        if line.strip() == "" or line.startswith("    ") or line.startswith("\t"):
+        if line.strip() == "" or line.startswith(("    ", "\t")):
             block.append(line)
             continue
         break

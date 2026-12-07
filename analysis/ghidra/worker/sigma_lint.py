@@ -133,7 +133,7 @@ def main() -> int:
     attack = sorted(glob.glob(f"{ATTACK_DIR}/enterprise-attack*.json"))
     if attack:
         from sigma.data import mitre_attack
-        mitre_attack.set_cache_dir("/tmp/pysigma-attack")
+        mitre_attack.set_cache_dir("/tmp/pysigma-attack")  # noqa: S108 - the worker unit runs with PrivateTmp=true
         mitre_attack.set_url(attack[-1])
     else:
         skipped["attacktag"] = "no local MITRE ATT&CK release mounted"

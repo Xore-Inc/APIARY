@@ -243,7 +243,7 @@ def _ollama_url_accepts(raw: str):
     try:
         url = urllib.parse.urlsplit(raw)
         host = (url.hostname or "").lower()
-        url.port  # raises ValueError on an unparseable port
+        url.port  # raises ValueError on an unparseable port  # noqa: B018 - the attribute access is the check
     except ValueError:
         return None
     if url.scheme != "http" or url.username or url.query:

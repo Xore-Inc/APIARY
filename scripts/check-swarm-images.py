@@ -56,7 +56,7 @@ try:
     import yaml
 except ImportError:  # pragma: no cover - exercised only on a bare interpreter
     sys.stderr.write("check-swarm-images.py needs PyYAML: python3 -m pip install pyyaml\n")
-    raise SystemExit(2)
+    raise SystemExit(2) from None
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/containers.yml"

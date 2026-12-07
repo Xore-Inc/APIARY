@@ -93,7 +93,8 @@ def test_purge_survives_a_clean_runner_under_pipefail(tmp_path):
 
     repo = tmp_path / "clean"
     repo.mkdir()
-    run = lambda *a: subprocess.run(a, cwd=repo, check=True, capture_output=True, text=True)
+    def run(*a):
+        return subprocess.run(a, cwd=repo, check=True, capture_output=True, text=True)
     run("git", "init", "-q", "-b", "main")
     (repo / "f.txt").write_text("x\n", encoding="utf-8")
     run("git", "add", "-A")
@@ -159,7 +160,8 @@ def test_purge_is_idempotent_and_safe_on_a_clean_clone(tmp_path):
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    run = lambda *a: subprocess.run(a, cwd=repo, check=True, capture_output=True, text=True)
+    def run(*a):
+        return subprocess.run(a, cwd=repo, check=True, capture_output=True, text=True)
     run("git", "init", "-q", "-b", "main")
     (repo / "f.txt").write_text("x\n", encoding="utf-8")
     run("git", "add", "-A")

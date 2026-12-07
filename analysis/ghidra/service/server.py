@@ -1563,7 +1563,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def main() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=worker_loop, daemon=True).start()
-    server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)  # noqa: S104 - listens inside its container
     server.serve_forever()
 
 

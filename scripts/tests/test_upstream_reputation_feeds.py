@@ -317,7 +317,8 @@ def test_validate_reports_each_key_without_printing_it():
 
 def test_provider_parsers_map_to_the_four_verdicts():
     R = urf.Resp
-    j = lambda o, s=200: R(s, {}, json.dumps(o).encode())
+    def j(o, s=200):
+        return R(s, {}, json.dumps(o).encode())
     assert urf.p_greynoise("ip", "1.2.3.4", j({"noise": True, "riot": False, "classification": "malicious"}))["verdict"] == "malicious"
     assert urf.p_greynoise("ip", "1.2.3.4", j({"noise": False, "riot": True, "classification": "benign", "name": "Google"}))["verdict"] == "benign"
     assert urf.p_greynoise("ip", "1.2.3.4", j({}, 404))["found"] is False

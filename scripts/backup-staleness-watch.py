@@ -119,7 +119,7 @@ def newest_archive_age_hours(path: Path) -> float | None:
     try:
         newest = float(result)
     except ValueError:
-        raise CouldNotCheck(f"unexpected helper output: {result!r}")
+        raise CouldNotCheck(f"unexpected helper output: {result!r}") from None
     return (time.time() - newest) / 3600
 
 

@@ -325,7 +325,7 @@ def load_checkpoint(es: Elasticsearch, index_pattern: str) -> "tuple[dict | None
     """
     try:
         doc = es.get(index=STATE_INDEX,
-                     id=hashlib.md5(index_pattern.encode()).hexdigest())
+                     id=hashlib.md5(index_pattern.encode(), usedforsecurity=False).hexdigest())
         source = doc["_source"]
         checkpoint = {
             "last_timestamp": source["last_timestamp"],
@@ -357,7 +357,7 @@ def load_checkpoint(es: Elasticsearch, index_pattern: str) -> "tuple[dict | None
 
 
 def save_checkpoint(es: Elasticsearch, index_pattern: str, last_timestamp: str, seen_ids: list) -> None:
-    doc_id = hashlib.md5(index_pattern.encode()).hexdigest()
+    doc_id = hashlib.md5(index_pattern.encode(), usedforsecurity=False).hexdigest()
     es.index(index=STATE_INDEX, id=doc_id,
              document={
                  "index_pattern": index_pattern,
@@ -840,7 +840,7 @@ def anomaly_doc_id(source_index: "str | None", source_event_id: "str | None") ->
     alone) because that ID is only unique within its own source index --
     honeypot-v2-* and suricata-v2-* auto-generated IDs are not guaranteed
     disjoint from each other."""
-    return hashlib.md5(f"{source_index or ''}|{source_event_id or ''}".encode()).hexdigest()
+    return hashlib.md5(f"{source_index or ''}|{source_event_id or ''}".encode(), usedforsecurity=False).hexdigest()
 
 
 def build_ilm_policy(retention_days: int) -> dict:

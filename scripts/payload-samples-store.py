@@ -235,7 +235,7 @@ def main(argv=None):
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-            on_disk[sha] = {"path": path, "md5": hashlib.md5(data).hexdigest(), "size": len(data),
+            on_disk[sha] = {"path": path, "md5": hashlib.md5(data, usedforsecurity=False).hexdigest(), "size": len(data),
                             "source": "es-bytes", "copies": 1}
             recovered.append(sha)
             del data

@@ -20,21 +20,21 @@ from worker import (  # noqa: E402
 
 
 def _config(**overrides) -> Config:
-    base = dict(
-        es_host="http://es:9200",
-        enabled=True,
-        dry_run=False,
-        allow_captured_data=True,
-        output_dir=Path("/vault"),
-        poll_interval=900,
-        max_docs_per_cycle=10,
-        max_text_chars=1000,
-        max_list_items=10,
-        embedding_enabled=False,
-        ollama_url="http://ollama:11434",
-        embedding_model="nomic-embed-text:latest",
-        embedding_expected_digest="",
-    )
+    base = {
+        "es_host": "http://es:9200",
+        "enabled": True,
+        "dry_run": False,
+        "allow_captured_data": True,
+        "output_dir": Path("/vault"),
+        "poll_interval": 900,
+        "max_docs_per_cycle": 10,
+        "max_text_chars": 1000,
+        "max_list_items": 10,
+        "embedding_enabled": False,
+        "ollama_url": "http://ollama:11434",
+        "embedding_model": "nomic-embed-text:latest",
+        "embedding_expected_digest": "",
+    }
     base.update(overrides)
     return Config(**base)
 

@@ -671,7 +671,7 @@ def regenerate_registry_baseline():
     edit_domain = f'{VM_DOMAIN}-baseline-regen'
     nvram_src = Path(f'/var/lib/libvirt/qemu/nvram/{VM_DOMAIN}_VARS.qcow2')
     nvram_dst = Path(f'/var/lib/libvirt/qemu/nvram/{edit_domain}_VARS.qcow2')
-    xml_tmp = Path(f'/tmp/{edit_domain}.xml')
+    xml_tmp = Path(f'/tmp/{edit_domain}.xml')  # noqa: S108 - predictable path, tracked in #4462
     clone_disk = VM_DISK.with_name(f'{edit_domain}.qcow2')
 
     require_bridge_isolation()
@@ -836,7 +836,7 @@ def winrm_run(ps_command: str, timeout: int = 60) -> dict:
             f'WinRM command did not return within {timeout}s -- likely hung '
             f'on the guest or mid-connect. The underlying thread is '
             f'abandoned, not killed.'
-        )
+        ) from None
     return {
         'stdout': result.std_out.decode('utf-8', errors='replace'),
         'stderr': result.std_err.decode('utf-8', errors='replace'),

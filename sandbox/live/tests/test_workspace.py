@@ -153,9 +153,9 @@ class ControlMachine(unittest.TestCase):
         self.tmp.cleanup()
 
     def make(self, mode="hybrid", now=1000.0, **kw):
-        args = dict(route="linux-sandbox", run_id="run_" + "b" * 16, domain="d1", control_mode=mode, duration=120,
-                    extend_max=300, idle_fallback=60, boot_allowance=20, actions=self.dir / "actions.jsonl", now=now,
-                    sender=lambda d, k: self.keys.append(k) or True, directory=self.dir)
+        args = {"route": "linux-sandbox", "run_id": "run_" + "b" * 16, "domain": "d1", "control_mode": mode, "duration": 120,
+                    "extend_max": 300, "idle_fallback": 60, "boot_allowance": 20, "actions": self.dir / "actions.jsonl", "now": now,
+                    "sender": lambda d, k: self.keys.append(k) or True, "directory": self.dir}
         args.update(kw)
         return live_control.Control(**args)
 

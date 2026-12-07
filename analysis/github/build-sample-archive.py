@@ -36,7 +36,7 @@ from pathlib import Path
 # The research convention every public sample archive uses (payloads/README.md). It is not a
 # secret, but it is read from the environment like the Honeypot workflow's own
 # PAYLOAD_ARCHIVE_PASSWORD, so no literal password lives in code.
-ARCHIVE_PASSWORD_ENV = "PAYLOAD_ARCHIVE_PASSWORD"
+ARCHIVE_PASSWORD_ENV = "PAYLOAD_ARCHIVE_PASSWORD"  # noqa: S105 - the name of an env var, not its value
 DEFAULT_STORE = "/mnt/usb-recovery/apiary-payload-samples"
 DEFAULT_PASSFILE = "/etc/apiary-payload-store.pass"
 CHUNK = 1 << 20

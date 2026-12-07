@@ -2029,7 +2029,7 @@ int main(void) {
     return 0;
 }
 """,
-        (('file', 'write', 'fopen', 'persist'), ('fixed filename', 'hardcoded filename', 'fixed name', 'constant filename', 'not attacker-controlled'), ('directory', 'caller-supplied', 'parameter', 'path'), ('error', 'failure', 'check', 'fails', 'bounds'), ('marker', '/tmp', 'semantic-check')),
+        (('file', 'write', 'fopen', 'persist'), ('fixed filename', 'hardcoded filename', 'fixed name', 'constant filename', 'not attacker-controlled'), ('directory', 'caller-supplied', 'parameter', 'path'), ('error', 'failure', 'check', 'fails', 'bounds'), ('marker', '/tmp', 'semantic-check')),  # noqa: S108 - rubric match terms, not a file
         (),
     ),
 

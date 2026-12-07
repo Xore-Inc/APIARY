@@ -373,7 +373,7 @@ def sweep(watches: list[Watch], grace_hours: float, now: datetime) -> list[Resul
 def drift_set(results: list[Result]) -> str:
     keys = sorted(f"{r.watch.host}/{r.watch.name}:{r.state}:{r.live_sha[:12]}:{r.repo_sha[:12]}"
                   for r in results if r.state in ("drift", "unreadable"))
-    return hashlib.sha1("\n".join(keys).encode()).hexdigest()[:16]
+    return hashlib.sha1("\n".join(keys).encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def render(results: list[Result], grace_hours: float, host: str) -> str:

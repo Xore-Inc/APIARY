@@ -127,7 +127,7 @@ def ip6(raw: bytes) -> str:
 
 def conn_id(proto: str, client: tuple, server: tuple, first: float) -> str:
     raw = f"{proto}|{client[0]}|{client[1]}|{server[0]}|{server[1]}|{int(first * 1_000_000)}"
-    return f"{proto}-{hashlib.sha1(raw.encode()).hexdigest()[:14]}"
+    return f"{proto}-{hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()[:14]}"
 
 
 # --- pcap ------------------------------------------------------------------------------

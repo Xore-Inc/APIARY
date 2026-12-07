@@ -161,7 +161,7 @@ def resolve_vnc_port() -> int:
 # ---------------------------------------------------------------------------
 
 def ws_accept_key(client_key: str) -> str:
-    digest = hashlib.sha1((client_key.strip() + WS_MAGIC.decode()).encode()).digest()
+    digest = hashlib.sha1((client_key.strip() + WS_MAGIC.decode()).encode(), usedforsecurity=False).digest()
     return base64.b64encode(digest).decode()
 
 

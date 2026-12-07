@@ -27,7 +27,7 @@ import sys
 from typing import Any
 
 # Result strings GitHub Actions reports for a job.
-PASS = "success"
+PASS = "success"  # noqa: S105 - a job result string, not a secret
 FAIL = "failure"
 SKIP = "skipped"
 CANCEL = "cancelled"

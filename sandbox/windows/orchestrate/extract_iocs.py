@@ -73,7 +73,7 @@ def parse_sysmon_evtx(evtx_path: Path) -> dict:
 
         with Evtx(str(evtx_path)) as log_file:
             for xml_str, _ in evtx_file_xml_view(log_file):
-                root = ET.fromstring(xml_str)
+                root = ET.fromstring(xml_str)  # noqa: S314 - ElementTree resolves no external entities; expat caps entity expansion
                 ns   = {'e': 'http://schemas.microsoft.com/win/2004/08/events/event'}
                 eid  = root.find('.//e:EventID', ns)
                 if eid is None:
@@ -149,7 +149,7 @@ def parse_ps_scriptblock(evtx_path: Path, url_run: bool = False) -> dict:
 
         with Evtx(str(evtx_path)) as lf:
             for xml_str, _ in evtx_file_xml_view(lf):
-                root = ET.fromstring(xml_str)
+                root = ET.fromstring(xml_str)  # noqa: S314 - ElementTree resolves no external entities; expat caps entity expansion
                 ns   = {'e': 'http://schemas.microsoft.com/win/2004/08/events/event'}
                 eid  = root.find('.//e:EventID', ns)
                 if eid is None or int(eid.text) != 4104:
