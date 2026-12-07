@@ -2520,3 +2520,13 @@ uv tool install ruff==<version from .github/python-tools/requirements.txt>
 ruff check .          # add --fix for the safe autofixes
 ruff format .
 ```
+
+## Python packages in CI come from uv (#4460)
+
+Quality's Python steps build their 3.15.2 venv with `uv venv --seed` and
+install with `uv pip install` (`VIRTUAL_ENV` points at the venv). The same
+pins and `--require-hashes` files as before; only the installer changed.
+The ml-worker row passes `--index-strategy unsafe-best-match`, which is
+pip's behaviour across the PyTorch CPU index and PyPI. Measured on hermes:
+ml-worker requirements 79 s with pip, 27 s with uv on a cold cache (the same
+package set); llm-worker 6.2 s against 2.0 s cold, 0.1 s warm.

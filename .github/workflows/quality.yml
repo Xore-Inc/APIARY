@@ -139,18 +139,21 @@ jobs:
         run: |
           set -euo pipefail
           uv python install 3.15.2
-          # uv's builds are marked externally managed (PEP 668), so pip refuses
-          # to install into them. A venv from the same interpreter keeps the
-          # exact patch and gives later steps a writable pip.
+          # uv's builds are marked externally managed (PEP 668), so nothing
+          # installs into them directly. A venv from the same interpreter keeps
+          # the exact patch; VIRTUAL_ENV points `uv pip install` at it (#4460:
+          # uv replaced pip here). --seed keeps a pip inside for test scripts
+          # that still call it themselves.
           base="$(uv python find 3.15.2)"
           venv="$RUNNER_TEMP/python-3.15.2-venv"
           rm -rf "$venv"
-          "$base" -m venv "$venv"
+          uv venv --quiet --seed --python "$base" "$venv"
           echo "$venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$venv" >> "$GITHUB_ENV"
           PATH="$venv/bin:$PATH"
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
-          python -m pip --version
+          uv --version
       - run: python scripts/check-public-leaks.py
       - run: python scripts/validate-oidc-redirects.py
       - run: bash scripts/check-ghosts-vendored-egress.sh
@@ -181,18 +184,21 @@ jobs:
         run: |
           set -euo pipefail
           uv python install 3.15.2
-          # uv's builds are marked externally managed (PEP 668), so pip refuses
-          # to install into them. A venv from the same interpreter keeps the
-          # exact patch and gives later steps a writable pip.
+          # uv's builds are marked externally managed (PEP 668), so nothing
+          # installs into them directly. A venv from the same interpreter keeps
+          # the exact patch; VIRTUAL_ENV points `uv pip install` at it (#4460:
+          # uv replaced pip here). --seed keeps a pip inside for test scripts
+          # that still call it themselves.
           base="$(uv python find 3.15.2)"
           venv="$RUNNER_TEMP/python-3.15.2-venv"
           rm -rf "$venv"
-          "$base" -m venv "$venv"
+          uv venv --quiet --seed --python "$base" "$venv"
           echo "$venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$venv" >> "$GITHUB_ENV"
           PATH="$venv/bin:$PATH"
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
-          python -m pip --version
+          uv --version
       - run: python scripts/check-public-leaks.py
       - run: python scripts/validate-oidc-redirects.py
       - run: bash scripts/check-ghosts-vendored-egress.sh
@@ -840,14 +846,14 @@ jobs:
           - name: Python lint (ruff)
             home: true
             run: |
-              python -m pip install -q --require-hashes -r .github/python-tools/requirements.txt
+              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
               ruff --version
               ruff check --output-format=github .
 
           - name: Python format (ruff)
             home: true
             run: |
-              python -m pip install -q --require-hashes -r .github/python-tools/requirements.txt
+              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
               ruff --version
               ruff format --check --diff .
 
@@ -1009,7 +1015,7 @@ jobs:
           - name: Healthcheck/autoheal label pairing (#2051)
             home: true
             run: |
-              python -m pip install -q pyyaml
+              uv pip install -q pyyaml
               python scripts/check-autoheal-labels.py
 
           # #2320: every WORKER_LOOPS consumer boots through the same
@@ -1080,7 +1086,7 @@ jobs:
           - name: GHCR image coverage and swarm stack pinning (#3597)
             home: true
             run: |
-              python3 -m pip install -q pyyaml
+              uv pip install -q pyyaml
               python3 scripts/check-swarm-images.py all
 
           # #2458: the pointer-rot family (#2352, #2353, #2356/#2453, #2455,
@@ -1143,7 +1149,7 @@ jobs:
           - name: Docs regression tests (#2576)
             home: true
             run: |
-              python -m pip install pytest
+              uv pip install pytest
               python -m pytest tests/docs/ -v
 
           - name: "Dionaea SMB exploit-signature incidents (#622, #1775)"
@@ -1431,7 +1437,7 @@ jobs:
               # of that Dockerfile, so the tested pin and the shipped pin
               # cannot diverge.
               LIEF_PIN=$(grep -om1 'lief==[0-9.]*' analysis/ghidra/statictools/Dockerfile | cut -d '=' -f3)
-              python -m pip install -q "lief==${LIEF_PIN}"
+              uv pip install -q "lief==${LIEF_PIN}"
               python analysis/ghidra/statictools/tests/test_lief_parse.py
               # Embedded payload carving (#4338 C): pure Python, no lief needed.
               python analysis/ghidra/statictools/tests/test_embedded.py
@@ -1439,7 +1445,7 @@ jobs:
           - name: Guarded LLM worker contracts
             home: true
             run: |
-              python -m pip install -r llm-worker/requirements.txt
+              uv pip install -r llm-worker/requirements.txt
               python -m unittest discover -s llm-worker/tests -v
               python llm-worker/worker.py --selftest
 
@@ -1461,7 +1467,9 @@ jobs:
           - name: ml-worker anomaly pipeline contracts
             home: true
             run: |
-              python -m pip install -r ml-worker/requirements.txt pytest
+              # pip's resolution across the PyTorch CPU index and PyPI: uv
+              # otherwise takes each package from the first index that has it.
+              uv pip install --index-strategy unsafe-best-match -r ml-worker/requirements.txt pytest
               mkdir -p .ci-artifacts
               python -m pytest ml-worker/tests/ -v --junitxml=.ci-artifacts/ml-worker-junit.xml
 
@@ -1474,7 +1482,7 @@ jobs:
           - name: auth-events-worker Keycloak pagination contracts
             home: true
             run: |
-              python -m pip install -r auth-events-worker/requirements.txt pytest
+              uv pip install -r auth-events-worker/requirements.txt pytest
               mkdir -p .ci-artifacts
               python -m pytest auth-events-worker/tests/ -v \
                 --junitxml=.ci-artifacts/auth-events-worker-junit.xml
@@ -1482,7 +1490,7 @@ jobs:
           - name: es-results-importer chunked-upload and dedup contracts
             home: true
             run: |
-              python -m pip install -r arcane/home/honeypot-dashboard/analysis/es-results-importer/requirements.txt
+              uv pip install -r arcane/home/honeypot-dashboard/analysis/es-results-importer/requirements.txt
               python -m unittest discover -s arcane/home/honeypot-dashboard/analysis/es-results-importer/tests -v
 
           - name: Persona application is idempotent
@@ -1504,7 +1512,7 @@ jobs:
           - name: Sandbox Linux guest interaction module (#4227)
             home: true
             run: |
-              python3 -m pip install pytest
+              uv pip install pytest
               python3 -m pytest sandbox/test_guest_interact.py -q
 
           - name: Sandbox network modes, egress verdict and readiness (#4102 phase 3)
@@ -1752,7 +1760,7 @@ jobs:
               # the docs row has none. This row does, so this is the only place
               # they actually execute in CI; without it the suite would skip
               # forever and quietly stop guarding the gate (#2981's shape).
-              python -m pip install pytest
+              uv pip install pytest
               python -m pytest tests/docs/test_3501_secret_scan_allowlist.py -q
 
           - name: Shell syntax and high-severity ShellCheck
@@ -1985,7 +1993,7 @@ jobs:
               # real corpus through the worker's own correlate-then-score call
               # sequence, proving the pipeline wiring itself is correct, not
               # just each module independently.
-              python3 -m pip install -r arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/requirements.txt
+              uv pip install -r arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/requirements.txt
               python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_worker.py -v
 
           - name: Sandbox VNC bridge read-only enforcement (#805)
@@ -2133,7 +2141,7 @@ jobs:
           - name: scripts/tests suite
             home: true
             run: |
-              python3 -m pip install pytest pyyaml
+              uv pip install pytest pyyaml
               # #3970: pytest, not unittest discover. Three files in this
               # directory are pytest-style (plain test_ functions, no
               # TestCase), and unittest discovery collected zero tests from
@@ -2163,18 +2171,21 @@ jobs:
         run: |
           set -euo pipefail
           uv python install 3.15.2
-          # uv's builds are marked externally managed (PEP 668), so pip refuses
-          # to install into them. A venv from the same interpreter keeps the
-          # exact patch and gives later steps a writable pip.
+          # uv's builds are marked externally managed (PEP 668), so nothing
+          # installs into them directly. A venv from the same interpreter keeps
+          # the exact patch; VIRTUAL_ENV points `uv pip install` at it (#4460:
+          # uv replaced pip here). --seed keeps a pip inside for test scripts
+          # that still call it themselves.
           base="$(uv python find 3.15.2)"
           venv="$RUNNER_TEMP/python-3.15.2-venv"
           rm -rf "$venv"
-          "$base" -m venv "$venv"
+          uv venv --quiet --seed --python "$base" "$venv"
           echo "$venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$venv" >> "$GITHUB_ENV"
           PATH="$venv/bin:$PATH"
           python -c 'import sys; assert tuple(sys.version_info[:3]) == (3, 15, 2), sys.version'
           python --version
-          python -m pip --version
+          uv --version
       # Needed below by the two dashboard-binary Keycloak integration tests
       # (`go run .` against the real dashboard) -- same version floor as the
       # go-test job, see that job's own go-version comment. Every matrix
