@@ -26,7 +26,7 @@ joblib==1.6.0
 # both reverted). Those breaks were a joint-pin problem, which is why the
 # ignore rule exists. See #61/#62 for the original verification.
 numpy==2.5.5
-pandas==3.1.1
+pandas==3.1.2
 
 # Deep learning (CPU-only PyTorch)
 torch==2.15.0+cpu
