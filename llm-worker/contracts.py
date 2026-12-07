@@ -12,12 +12,11 @@ import hashlib
 import ipaddress
 import json
 import re
-from dataclasses import dataclass
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Annotated, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
-
 
 SCHEMA_VERSION = "2"
 SESSION_PROMPT_VERSION = "session-v5"

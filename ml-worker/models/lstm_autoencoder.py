@@ -7,11 +7,11 @@ Anomaly = reconstruction loss above threshold.
 Based on: CNN-BiLSTM-AE architecture (Park et al., MDPI 2025)
 See docs/ml-worker-plan.md §4.2 and §5.2.
 """
+import collections
 import copy
 import json
 import os
 import time
-import collections
 from dataclasses import asdict
 from datetime import datetime
 from typing import Optional
@@ -37,14 +37,28 @@ from loguru import logger
 torch.set_num_threads(1)
 
 from models.isolation_forest import (
-    _get_ip, _get_port, _get_transport_proto, _proto_enc, _ts_to_hour,
-    _accept_decision, _percentile_normalize, HOLDOUT_FRACTION, HOLDOUT_MIN, MAX_CMD_COUNT,
+    HOLDOUT_FRACTION,
+    HOLDOUT_MIN,
+    MAX_CMD_COUNT,
     RetrainResult,
+    _accept_decision,
+    _get_ip,
+    _get_port,
+    _get_transport_proto,
+    _percentile_normalize,
+    _proto_enc,
+    _ts_to_hour,
 )
-from models.session_features import compute_batch_session_features
+
 # _symlink comes from lifecycle directly since #2230 (it moved there so
 # rollback.py can share it); previously re-imported via isolation_forest.
-from models.lifecycle import prune_old_versions, staged_rollback_version, write_version_metadata, _symlink
+from models.lifecycle import (
+    _symlink,
+    prune_old_versions,
+    staged_rollback_version,
+    write_version_metadata,
+)
+from models.session_features import compute_batch_session_features
 
 SEQ_LEN   = 15    # sliding window length (events per sequence)
 INPUT_DIM = 6     # features per timestep (see §5.2 in plan)

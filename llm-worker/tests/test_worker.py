@@ -9,8 +9,8 @@ import tempfile
 import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import timedelta, timezone
 from datetime import datetime as dt
+from datetime import timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch

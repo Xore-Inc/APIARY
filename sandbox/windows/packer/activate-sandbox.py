@@ -31,8 +31,8 @@ Never prints a product key (ospp /dstatus shows only the last five characters).
 import argparse
 import importlib.util
 import json
-import re
 import os
+import re
 import shlex
 import shutil
 import subprocess

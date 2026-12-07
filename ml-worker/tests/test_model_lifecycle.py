@@ -10,7 +10,7 @@ import math
 import os
 import random
 import sys
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -25,9 +25,9 @@ import fixtures  # noqa: E402
 import models.isolation_forest as iso_mod  # noqa: E402
 import models.lstm_autoencoder as lstm_mod  # noqa: E402
 import worker  # noqa: E402
-from models.isolation_forest import CONTAMINATION, IsoForestModel, RetrainResult  # noqa: E402
-from models.lstm_autoencoder import LSTMAEModel, SEQ_LEN  # noqa: E402
 from models import lifecycle  # noqa: E402
+from models.isolation_forest import CONTAMINATION, IsoForestModel, RetrainResult  # noqa: E402
+from models.lstm_autoencoder import SEQ_LEN, LSTMAEModel  # noqa: E402
 
 
 def _lstm_sources(n=140):

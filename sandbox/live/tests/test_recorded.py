@@ -12,7 +12,18 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_workspace import GUEST, SERVER, Pcap, dns_query, eth, http_exchange, ipv4, live_feed, load, udp  # noqa: E402
+from test_workspace import (  # noqa: E402
+    GUEST,
+    SERVER,
+    Pcap,
+    dns_query,
+    eth,
+    http_exchange,
+    ipv4,
+    live_feed,
+    load,
+    udp,
+)
 
 geo_mmdb = load("geo_mmdb")
 

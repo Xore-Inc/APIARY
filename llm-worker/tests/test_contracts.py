@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import sys
 import json
+import sys
 import unittest
 from pathlib import Path
 
@@ -19,8 +19,8 @@ from contracts import (  # noqa: E402
     postprocess_annotation,
     sanitize_commands,
     sanitize_text,
-    session_prompt,
     session_contract_fingerprints,
+    session_prompt,
 )
 
 

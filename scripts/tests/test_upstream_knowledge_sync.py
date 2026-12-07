@@ -137,7 +137,9 @@ def test_a_current_link_outside_its_source_is_refused(tmp_path):
 
 
 def test_a_missing_knowledge_index_stops_the_load():
-    import pytest, urllib.error
+    import urllib.error
+
+    import pytest
 
     class FakeEs:
         def req(self, method, path, body=None, **kw):

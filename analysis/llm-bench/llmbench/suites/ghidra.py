@@ -264,7 +264,11 @@ def score_pair(case: dict, triage_text: str, behavior_text: str) -> dict:
 
 def run_model(mod, suite: dict, client, lease, model: str, out_dir: Path, worker, num_ctx: int,
               log=print, limit: int | None = None) -> dict:
-    from ..runner import Session, latency_summary, slug  # local import: runner imports suites lazily
+    from ..runner import (  # local import: runner imports suites lazily
+        Session,
+        latency_summary,
+        slug,
+    )
     cases = suite["cases"][:limit] if limit else suite["cases"]
     out_dir.mkdir(parents=True, exist_ok=True)
     results, metrics = [], []

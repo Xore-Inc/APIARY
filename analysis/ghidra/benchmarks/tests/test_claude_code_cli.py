@@ -11,8 +11,13 @@ from pathlib import Path
 
 BENCH = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BENCH))
-from claude_code_cli import (ClaudeCodeCLI, _cli_conversation, _has_expected_prompt,
-                             _to_anthropic_content, _to_backend_messages)
+from claude_code_cli import (
+    ClaudeCodeCLI,
+    _cli_conversation,
+    _has_expected_prompt,
+    _to_anthropic_content,
+    _to_backend_messages,
+)
 
 RUN_CLAUDE = os.environ.get("APIARY_CLAUDE_INTEGRATION") == "1"
 if RUN_CLAUDE:

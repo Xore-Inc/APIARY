@@ -14,14 +14,13 @@ Run once at container startup (entrypoint / docker-entrypoint.sh).
 Usage:
     gen-dynamic-txtcmds.py <txtcmds_root>
 """
-import os
-import sys
-import random
-import math
 import datetime
+import math
+import os
+import random
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-
 
 # ---------------------------------------------------------------------------
 # Shared simulated state — one coherent snapshot of the machine

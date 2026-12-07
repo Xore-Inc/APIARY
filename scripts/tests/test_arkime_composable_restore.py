@@ -24,7 +24,6 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "arcane" / "home" / "honeypot-init" / "arkime" / "composable-templates.js"
 SYSTEM_FIELDS = {"created_date", "created_date_millis", "modified_date", "modified_date_millis"}

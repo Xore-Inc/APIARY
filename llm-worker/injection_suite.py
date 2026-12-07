@@ -47,8 +47,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from pydantic import ValidationError
-
 from contracts import (
     INTENTS,
     SEVERITIES,
@@ -58,6 +56,7 @@ from contracts import (
     sanitize_commands,
     session_prompt,
 )
+from pydantic import ValidationError
 
 MALICIOUS_SEVERITIES = {"high", "critical"}
 CORPUS_PATH = Path(__file__).with_name("injection_corpus.jsonl")

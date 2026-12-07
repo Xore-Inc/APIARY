@@ -43,16 +43,16 @@ Env vars (shared with run_sample.py):
   VM_HOST, VM_USER, VM_PASS, LIBVIRT_URI, VM_DOMAIN, GOLDEN_IMAGE, VM_DISK
 """
 
+import argparse
 import base64
+import logging
 import os
 import re
+import subprocess
 import sys
 import time
-import argparse
-import logging
-import subprocess
-from pathlib import Path
 from datetime import datetime, timezone
+from pathlib import Path
 
 try:
     import winrm

@@ -33,7 +33,6 @@ from sklearn.decomposition import PCA
 from sklearn.ensemble import IsolationForest
 from sklearn.metrics import average_precision_score, roc_auc_score
 
-
 BENCHMARK_VERSION = "apiary-ml-worker-beth-tier2-v1"
 REPORT_VERSION = 1
 DEFAULT_SEEDS = (1, 2, 3, 4, 5)
@@ -753,16 +752,20 @@ def _run_disposition_command(args: argparse.Namespace) -> int:
     try:
         from benchmarks.disposition_tier2 import (
             DispositionError,
-            print_report as print_disposition_report,
             run_disposition,
+        )
+        from benchmarks.disposition_tier2 import (
+            print_report as print_disposition_report,
         )
     except ImportError:
         # Already the __main__ copy: import the sibling module directly rather
         # than instantiating a second copy of this harness.
         from disposition_tier2 import (  # type: ignore[no-redef]
             DispositionError,
-            print_report as print_disposition_report,
             run_disposition,
+        )
+        from disposition_tier2 import (
+            print_report as print_disposition_report,
         )
 
     try:
@@ -793,14 +796,18 @@ def _run_alerting_trust_command(args: argparse.Namespace) -> int:
     try:
         from benchmarks.alerting_trust import (
             AlertingTrustError,
-            print_report as print_trust_report,
             run_alerting_trust,
+        )
+        from benchmarks.alerting_trust import (
+            print_report as print_trust_report,
         )
     except ImportError:
         from alerting_trust import (  # type: ignore[no-redef]
             AlertingTrustError,
-            print_report as print_trust_report,
             run_alerting_trust,
+        )
+        from alerting_trust import (
+            print_report as print_trust_report,
         )
 
     try:

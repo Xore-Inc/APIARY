@@ -25,9 +25,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from models.lstm_autoencoder import LSTMAEModel, MAX_PERSISTED_IPS, SEQ_LEN  # noqa: E402
+from models.lstm_autoencoder import MAX_PERSISTED_IPS, SEQ_LEN, LSTMAEModel  # noqa: E402
+from models.session_features import (
+    MAX_PERSISTED_IPS as SF_MAX_IPS,
+)
 from models.session_features import (  # noqa: E402
-    SessionFeatureTracker, MAX_PERSISTED_IPS as SF_MAX_IPS, MAX_PERSISTED_SESSIONS,
+    MAX_PERSISTED_SESSIONS,
+    SessionFeatureTracker,
 )
 
 

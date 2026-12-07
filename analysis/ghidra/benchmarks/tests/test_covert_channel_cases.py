@@ -14,7 +14,6 @@ import re
 import unittest
 from pathlib import Path
 
-
 BENCH_DIR = Path(__file__).resolve().parents[1]
 CORPUS_DIR = BENCH_DIR / "corpus"
 CASES_PATH = CORPUS_DIR / "coder_cases_v1.json"

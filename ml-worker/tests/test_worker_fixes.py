@@ -17,9 +17,9 @@ from loguru import logger
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import worker  # noqa: E402
 import fixtures  # noqa: E402
 import models.isolation_forest as iso_mod  # noqa: E402
+import worker  # noqa: E402
 
 
 class TestRedisIsOptionalAndBestEffort:

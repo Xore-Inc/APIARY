@@ -30,8 +30,8 @@ import glob
 import json
 import os
 import pathlib
-import re
 import queue
+import re
 import shutil
 import signal
 import socket

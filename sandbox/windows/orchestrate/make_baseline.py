@@ -35,6 +35,7 @@ for candidate in (HERE.parent.parent / 'live', Path('/usr/local/libexec/honeypot
         sys.path.insert(0, str(candidate))
         break
 import guest_telemetry as gt  # noqa: E402
+
 sys.path.insert(0, str(HERE))
 import winsbx  # noqa: E402
 

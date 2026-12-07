@@ -42,14 +42,15 @@ every prior file's chunks), plus an aggregate reduction figure.
 
 import argparse
 import hashlib
-import sys
-from pathlib import Path
 
 # Gear hash table: 256 random-looking 64-bit values, one per possible byte.
 # Standard FastCDC construction -- a precomputed table, not derived from
 # input data, so it's identical (and thus produces identical chunk
 # boundaries) for any input this script ever processes.
 import random as _random
+import sys
+from pathlib import Path
+
 _rng = _random.Random(1337)  # fixed seed: deterministic table, not a secret
 GEAR = [_rng.getrandbits(64) for _ in range(256)]
 

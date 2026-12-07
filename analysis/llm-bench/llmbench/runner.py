@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import gpu
-from .ollama import Client, ChatResult, Stopped
+from .ollama import ChatResult, Client, Stopped
 
 
 def slug(model: str) -> str:

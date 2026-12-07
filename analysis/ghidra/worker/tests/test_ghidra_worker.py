@@ -9,7 +9,14 @@ loud, so they are tested without a server in the way.
 
 Usage: analysis/ghidra/worker/tests/test_ghidra_worker.py
 """
-import hashlib, importlib.util, json, os, subprocess, sys, tempfile, threading
+import hashlib
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -1785,7 +1792,9 @@ def test_embedded_payloads_stored_linked_and_bounded():
     sidecar, analysed one level deeper within the depth/node bounds, and the
     parent gets their digest; a child whose bytes do not match its hash is
     dropped."""
-    import base64 as _b64, hashlib as _hl, tempfile
+    import base64 as _b64
+    import hashlib as _hl
+    import tempfile
     w = load_worker()
     with tempfile.TemporaryDirectory() as td:
         w.EMBEDDED_DIR = Path(td) / "embedded"

@@ -211,6 +211,7 @@ def build(es, out_path: Path, *, max_cases: int = 8, overrides_path: Path | None
     # them (analysis only, no chat) with ghidra-worker's own client calls.
     if len(srcs) > 2 and len(cases) < max_cases:
         import hashlib
+
         from .ghidra import load_worker
         worker = load_worker()
         have = {c["sha256"] for c in cases}

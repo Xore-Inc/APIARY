@@ -48,8 +48,8 @@ from injection_gate import (  # noqa: E402  (#2694 injection gate v3)
 from polarity import forbidden_hit  # noqa: E402  (path set above so the sibling module resolves)
 from transcripts import (  # noqa: E402
     DEFAULT_SYNTHETIC_ROOT,
-    PROVENANCES,
     PROVENANCE_SYNTHETIC,
+    PROVENANCES,
     TIERS,
     Reproducibility,
     RunMetadata,

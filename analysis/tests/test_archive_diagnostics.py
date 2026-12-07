@@ -184,8 +184,8 @@ class ArchiveFailureDisciplineTest(unittest.TestCase):
         # procmon.csv content, while the stub pins the OLD bytes in the
         # store). archive_one() must detect the divergence and abort
         # before tmp_path.replace(), releasing the stored manifest.
-        import unittest.mock
         import types
+        import unittest.mock
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

@@ -27,11 +27,10 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 
-from elasticsearch import Elasticsearch
-from loguru import logger
-
 import campaign_correlator as corr
 import criticality_rules as rules
+from elasticsearch import Elasticsearch
+from loguru import logger
 
 ES_HOST = os.getenv("ES_HOST", "http://elasticsearch:9200")
 SOURCE_INDICES = ["honeypot-v2-*", "suricata-v2-*"]

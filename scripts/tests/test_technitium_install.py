@@ -10,12 +10,11 @@ installer depends on (LAN-bind-only ports, healthcheck, no dnscrypt sidecar).
 from __future__ import annotations
 
 import os
-from pathlib import Path
-from typing import Any
 import subprocess
 import tempfile
 import unittest
-
+from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "technitium" / "compose.yml"

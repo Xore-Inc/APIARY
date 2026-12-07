@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
-
 BENCHMARK_VERSION = "apiary-ml-worker-disposition-corpus-v1"
 INDEX = "ml-anomalies"
 STATUSES = ("open", "true_positive", "false_positive", "benign_known")

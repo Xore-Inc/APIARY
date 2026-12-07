@@ -16,10 +16,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from elasticsearch import NotFoundError  # noqa: E402
-
 import worker  # noqa: E402
-
+from elasticsearch import NotFoundError  # noqa: E402
 
 SCORES = {"isolation_forest": 1.0, "lstm_ae": 1.0, "hbos": 1.0}  # composite well above THRESHOLD
 

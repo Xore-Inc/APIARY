@@ -105,10 +105,11 @@ def verify_chain(chain, server_name: str, at: float) -> dict:
     """The chain checked against the Mozilla roots for `server_name` at the
     time of the exchange: {valid, error}. Never raises."""
     try:
+        import ipaddress
+
         import certifi
         from cryptography import x509
         from cryptography.x509.verification import PolicyBuilder, Store
-        import ipaddress
         with open(certifi.where(), "rb") as handle:
             roots = x509.load_pem_x509_certificates(handle.read())
         certs = [c.to_cryptography() for c in chain]

@@ -11,9 +11,9 @@ Run: python3 -m pytest ml-worker/tests/test_worker_audit.py -v
 (needs the packages in requirements.txt; see README note on the numpy/pyod
 conflict below before trying to install them together)
 """
-import tempfile
 import os
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -23,10 +23,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import worker  # noqa: E402
-from worker import contributing_detectors  # noqa: E402
 from models.isolation_forest import IsoForestModel, RetrainResult  # noqa: E402
-from models.lstm_autoencoder import LSTMAEModel, SEQ_LEN  # noqa: E402
-
+from models.lstm_autoencoder import SEQ_LEN, LSTMAEModel  # noqa: E402
+from worker import contributing_detectors  # noqa: E402
 
 # #1609: these model_dir values are placeholders -- most tests using them never
 # write. But `/tmp/does-not-matter*` is a SHARED path, and CI now runs seven
@@ -145,6 +144,7 @@ class TestLSTMTrainInferenceSkew:
 
     def test_score_and_retrain_now_share_one_featuriser(self):
         import inspect
+
         from models import lstm_autoencoder
 
         score_src = inspect.getsource(LSTMAEModel.score)

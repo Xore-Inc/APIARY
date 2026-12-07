@@ -11,20 +11,25 @@ Feature engineering is designed for events from:
 See docs/ml-worker-plan.md §4 and §5 for full feature list.
 """
 import ipaddress
-import os
 import math
+import os
 import time
-import joblib
-import numpy as np
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
+import joblib
+import numpy as np
 from loguru import logger
-from sklearn.ensemble import IsolationForest
 from pyod.models.hbos import HBOS
+from sklearn.ensemble import IsolationForest
 
-from models.lifecycle import prune_old_versions, staged_rollback_version, write_version_metadata, _symlink
+from models.lifecycle import (
+    _symlink,
+    prune_old_versions,
+    staged_rollback_version,
+    write_version_metadata,
+)
 
 # ------------------------------------------------------------------
 # Constants

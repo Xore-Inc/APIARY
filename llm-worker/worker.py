@@ -20,24 +20,23 @@ import stat
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from collections.abc import Callable, Iterator
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
+import gpu_queue
+import injection_suite
 import requests
-from elasticsearch import ApiError, Elasticsearch, NotFoundError
-from pydantic import ValidationError
-
 from contracts import (
-    DailyReport,
     PAYLOAD_PROMPT_VERSION,
     REPORT_PROMPT_VERSION,
     SCHEMA_VERSION,
     SESSION_PROMPT_VERSION,
     SYSTEM_PROMPT,
+    DailyReport,
     PayloadAnalysis,
     SanitizedText,
     SessionAnalysis,
@@ -48,13 +47,12 @@ from contracts import (
     postprocess_annotation,
     report_prompt,
     sanitize_commands,
-    transcript_key,
     sanitize_text,
     session_prompt,
+    transcript_key,
 )
-import gpu_queue
-import injection_suite
-
+from elasticsearch import ApiError, Elasticsearch, NotFoundError
+from pydantic import ValidationError
 
 WORKER_VERSION = "0.4.0"
 ANALYSIS_INDEX = "llm-analysis"

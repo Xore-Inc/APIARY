@@ -5,7 +5,6 @@ import json
 import unittest
 from pathlib import Path
 
-
 CORPUS = Path(__file__).resolve().parents[1] / "corpus" / "coder_cases_v1.json"
 
 EXPECTED_CASES = {

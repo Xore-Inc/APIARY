@@ -21,8 +21,8 @@ import hashlib
 import importlib.util
 import json
 import os
-import sys
 import re
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Iterator

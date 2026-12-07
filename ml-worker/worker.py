@@ -8,23 +8,13 @@ unsupervised models, and writes scored anomalies back to ES index
 
 See docs/ml-worker-plan.md for full architecture and roadmap.
 """
+import hashlib
+import json
 import os
 import time
-import json
-import hashlib
 from collections import deque
-from datetime import datetime, time as dt_time, timezone, timedelta
-
-import numpy as np
-import redis
-from elasticsearch import Elasticsearch, NotFoundError
-from loguru import logger
-
-from models.isolation_forest import (IsoForestModel, MAX_TRAIN_SAMPLES, _get_ip, _get_port,
-                                     _get_dst_ip, _get_src_port, _get_transport_proto,
-                                     is_our_own_address)
-from models.lstm_autoencoder import LSTMAEModel
-from models.session_features import SessionFeatureTracker, compute_batch_session_features
+from datetime import datetime, timedelta, timezone
+from datetime import time as dt_time
 
 # #1971: the poll/checkpoint mechanics below (#168 boundary semantics,
 # #188 failure-vs-empty shape, #190 batch caps) are the reference
@@ -35,6 +25,22 @@ from models.session_features import SessionFeatureTracker, compute_batch_session
 # advance_checkpoint()/fetch_new_events() stay as thin wrappers so every
 # call site and test keeps its exact signature and log text.
 import es_consume  # noqa: E402
+import numpy as np
+import redis
+from elasticsearch import Elasticsearch, NotFoundError
+from loguru import logger
+from models.isolation_forest import (
+    MAX_TRAIN_SAMPLES,
+    IsoForestModel,
+    _get_dst_ip,
+    _get_ip,
+    _get_port,
+    _get_src_port,
+    _get_transport_proto,
+    is_our_own_address,
+)
+from models.lstm_autoencoder import LSTMAEModel
+from models.session_features import SessionFeatureTracker, compute_batch_session_features
 
 # ---------------------------------------------------------------------------
 # Configuration (all overridable via env vars)

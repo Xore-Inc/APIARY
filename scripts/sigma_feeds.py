@@ -116,8 +116,11 @@ def pipeline_for(target: dict):
     (or prefixes, for raw zeek logs) the rest."""
     from sigma.processing.conditions import ExcludeFieldCondition
     from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
-    from sigma.processing.transformations import (AddFieldnamePrefixTransformation, DetectionItemFailureTransformation,
-                                                  FieldMappingTransformation)
+    from sigma.processing.transformations import (
+        AddFieldnamePrefixTransformation,
+        DetectionItemFailureTransformation,
+        FieldMappingTransformation,
+    )
     items = []
     if target.get("fields"):
         items.append(ProcessingItem(
@@ -501,7 +504,14 @@ def sigma_run(root: str, es: Es, lookback_min: int = 1440, lag_s: int = 60, over
 # --------------------------------------------------------------------------
 
 def _match_value(value, sval) -> bool:
-    from sigma.types import SigmaCIDRExpression, SigmaCompareExpression, SigmaNull, SigmaNumber, SigmaRegularExpression, SigmaString
+    from sigma.types import (
+        SigmaCIDRExpression,
+        SigmaCompareExpression,
+        SigmaNull,
+        SigmaNumber,
+        SigmaRegularExpression,
+        SigmaString,
+    )
     if isinstance(sval, SigmaNull):
         return value in (None, "")
     if value is None:
@@ -542,8 +552,13 @@ def _match_value(value, sval) -> bool:
 
 
 def _eval(node, event: dict) -> bool:
-    from sigma.conditions import (ConditionAND, ConditionFieldEqualsValueExpression, ConditionNOT, ConditionOR,
-                                  ConditionValueExpression)
+    from sigma.conditions import (
+        ConditionAND,
+        ConditionFieldEqualsValueExpression,
+        ConditionNOT,
+        ConditionOR,
+        ConditionValueExpression,
+    )
     if isinstance(node, ConditionAND):
         return all(_eval(a, event) for a in node.args)
     if isinstance(node, ConditionOR):

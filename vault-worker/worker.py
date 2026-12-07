@@ -50,7 +50,6 @@ from typing import Any
 import requests
 import yaml
 from elasticsearch import Elasticsearch, NotFoundError
-
 from sanitize import sanitize_list, sanitize_text
 
 STATE_INDEX = "knowledge-vault-state-v1"

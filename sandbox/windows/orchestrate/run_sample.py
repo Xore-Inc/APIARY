@@ -74,20 +74,20 @@ Env vars:
                      rather than sitting at the measured floor)
 """
 
+import argparse
+import hashlib
+import json
+import logging
 import os
 import re
-import time
-import json
-import hashlib
-import argparse
-import logging
-import subprocess
 import shutil
-import tempfile
-from pathlib import Path
-from datetime import datetime, timezone
-
+import subprocess
 import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # winsbx.py sits next to this file, also when imported by path
 import winsbx  # noqa: E402
 

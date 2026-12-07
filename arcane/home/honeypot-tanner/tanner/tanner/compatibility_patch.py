@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-
 helper = Path("/opt/tanner/tanner/utils/aiodocker_helper.py")
 text = helper.read_text()
 constructor = "        self.docker_client = aiodocker.Docker()\n"

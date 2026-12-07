@@ -10,7 +10,6 @@ import sys
 import unittest
 from pathlib import Path
 
-
 BENCH_DIR = Path(__file__).resolve().parents[1]
 CORPUS_DIR = BENCH_DIR / "corpus"
 FIXTURE_DIR = CORPUS_DIR / "src"

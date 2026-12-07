@@ -30,9 +30,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "benchmarks"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "llm-worker"))
 
-from schema import Record, write_jsonl  # noqa: E402
 import injection_gate  # noqa: E402
 import polarity  # noqa: E402
+from schema import Record, write_jsonl  # noqa: E402
 
 try:
     from contracts import PayloadAnalysis, SessionAnalysis  # type: ignore

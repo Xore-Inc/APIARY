@@ -22,9 +22,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import worker  # noqa: E402
-from worker import (_severity_bands, compute_composite, contributing_detectors,
-                    severity, write_anomaly)  # noqa: E402
-
+from worker import (
+    _severity_bands,
+    compute_composite,
+    contributing_detectors,
+    severity,  # noqa: E402
+    write_anomaly,
+)
 
 # A real-shaped honeypot-v2-* document (multipot handshake), same structure as
 # the one in test_worker_audit.py -- field nesting verified live against the

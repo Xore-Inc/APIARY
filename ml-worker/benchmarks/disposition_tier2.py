@@ -60,8 +60,8 @@ from sklearn.linear_model import LogisticRegression
 # disposition ...` and as `benchmarks.evaluate_accuracy` under the tests.
 try:
     from benchmarks.evaluate_accuracy import (
-        BethError,
         BannedMetricError,
+        BethError,
         _inside_repository,
         _md5,
         _summary,
@@ -72,8 +72,8 @@ try:
     )
 except ImportError:  # executed as a script, with benchmarks/ on sys.path
     from evaluate_accuracy import (  # type: ignore[no-redef]
-        BethError,
         BannedMetricError,
+        BethError,
         _inside_repository,
         _md5,
         _summary,

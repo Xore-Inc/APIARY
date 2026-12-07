@@ -73,6 +73,7 @@ def build_cpt_shards(records: list[Record], out_dir: Path, *, shard_chars: int =
 
 def demo() -> None:
     import tempfile
+
     from slices import NotBuiltHereError
 
     good = [

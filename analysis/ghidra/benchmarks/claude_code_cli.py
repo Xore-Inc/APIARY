@@ -12,8 +12,8 @@ import http.client
 import json
 import os
 import select
-import signal
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -24,7 +24,6 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-
 
 # #3706 cause 3. The gateway used to answer a streaming Claude Code request only
 # once the whole backend answer existed, so the CLI saw no byte at all for as

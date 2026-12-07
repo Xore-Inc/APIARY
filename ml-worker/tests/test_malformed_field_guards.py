@@ -30,7 +30,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from models.isolation_forest import (  # noqa: E402
-    _get_port, _get_src_port, _parse_port,
+    _get_port,
+    _get_src_port,
+    _parse_port,
 )
 from models.session_features import compute_batch_session_features  # noqa: E402
 

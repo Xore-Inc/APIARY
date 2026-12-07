@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Test conpot/persona_patch.py (#4119, TOML port) against a fixture tree
 shaped like the real conpot v1.0.0 templates directory."""
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
-import tempfile
 
 MODULE_PATH = Path(__file__).resolve().parent.parent / "persona_patch.py"
 

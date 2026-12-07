@@ -11,9 +11,9 @@ and models/session_features.py's module docstring for why.
 
 Run: python3 -m pytest ml-worker/tests/test_session_features.py -v
 """
-import tempfile
 import os
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -23,12 +23,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import fixtures  # noqa: E402
 import worker  # noqa: E402
-from models.isolation_forest import IsoForestModel, MAX_CMD_COUNT  # noqa: E402
+from models.isolation_forest import MAX_CMD_COUNT, IsoForestModel  # noqa: E402
 from models.lstm_autoencoder import LSTMAEModel  # noqa: E402
 from models.session_features import (  # noqa: E402
-    SessionFeatureTracker, compute_batch_session_features,
+    SessionFeatureTracker,
+    compute_batch_session_features,
 )
-
 
 # #1609: these model_dir values are placeholders -- most tests using them never
 # write. But `/tmp/does-not-matter*` is a SHARED path, and CI now runs seven

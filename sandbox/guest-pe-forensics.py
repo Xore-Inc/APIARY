@@ -8,7 +8,6 @@ import sys
 
 import pefile
 
-
 MAX_DLLS = 128
 MAX_SYMBOLS_PER_DLL = 256
 MAX_EXPORTS = 512
