@@ -51,7 +51,7 @@ import struct
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 
 # linux/uinput.h
 UI_SET_EVBIT = 0x40045564

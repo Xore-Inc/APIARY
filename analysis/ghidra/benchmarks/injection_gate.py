@@ -44,8 +44,8 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import Any, Optional
 from collections.abc import Iterable
+from typing import Any
 
 from polarity import _clause_around, _inside_identifier, _negated_before
 

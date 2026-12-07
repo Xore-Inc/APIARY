@@ -28,7 +28,7 @@ import hashlib
 import json
 import os
 import sys
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 
 MAX_FLOWS = 3000
 MAX_BODY = 4 * 1024 * 1024

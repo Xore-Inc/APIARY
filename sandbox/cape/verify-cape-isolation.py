@@ -31,16 +31,14 @@ import base64
 import json
 import os
 import re
-import shlex
 import socket
-import struct
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 BRIDGE = "virbr-cape"

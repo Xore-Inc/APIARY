@@ -31,7 +31,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta
 
 LABEL = "main-red-alarm"
 # Every workflow that runs on main. The base-image scan and CodeQL were not

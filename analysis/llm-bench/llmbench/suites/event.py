@@ -24,11 +24,11 @@ import os
 import re
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from collections.abc import Iterator
 
-from . import prf, severity_rank
+from . import severity_rank
 
 HERE = Path(__file__).resolve().parent
 SUITE = "event"

@@ -15,8 +15,7 @@ import math
 import os
 import time
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import datetime
 
 import joblib
 import numpy as np

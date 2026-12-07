@@ -74,7 +74,7 @@ design already relies on).
 
 import hashlib
 import sqlite3
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROW_SEPARATOR = b"\r\n"

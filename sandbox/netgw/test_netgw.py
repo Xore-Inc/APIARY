@@ -11,7 +11,6 @@ exactly what a mode forbids.
 import importlib.util
 import json
 import os
-import stat
 import struct
 import sys
 import tempfile

@@ -58,7 +58,7 @@ import os
 import subprocess
 import sys
 import urllib.request
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 ARCANE_URL = os.environ.get("ARCANE_URL", "http://10.8.0.2:3552")

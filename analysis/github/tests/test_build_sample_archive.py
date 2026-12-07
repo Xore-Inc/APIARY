@@ -8,7 +8,6 @@ import hashlib
 import importlib.util
 import os
 import shutil
-import stat
 import subprocess
 import tempfile
 import unittest

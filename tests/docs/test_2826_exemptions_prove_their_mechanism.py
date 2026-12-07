@@ -29,8 +29,6 @@ import shutil
 import subprocess
 import sys
 
-import pytest
-
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "check-json-sink-retention-parity.py"
 STACKS = REPO_ROOT / "arcane" / "home"

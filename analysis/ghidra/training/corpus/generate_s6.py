@@ -15,11 +15,10 @@ from __future__ import annotations
 import hashlib
 import sys
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from schema import Record, write_jsonl  # noqa: E402
-from slices import SLICES_BY_ID, guard_not_built_here  # noqa: E402
+from slices import guard_not_built_here  # noqa: E402
 
 
 def extract_text(record: Record) -> str | None:

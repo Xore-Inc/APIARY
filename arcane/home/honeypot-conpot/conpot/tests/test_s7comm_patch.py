@@ -4,7 +4,6 @@
 behaviour against a short-lived, non-blocking real socket pair (the
 MSG_WAITALL replacement is the whole point of the patch, so the helper
 itself is exercised, not just the text substitution)."""
-import importlib.util
 import socket
 import tempfile
 import threading

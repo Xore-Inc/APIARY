@@ -66,9 +66,8 @@ import os
 import shlex
 import subprocess
 import sys
-import time
-from dataclasses import dataclass, field
-from datetime import datetime, timezone, UTC
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 LABEL = "live-file-drift-alarm"

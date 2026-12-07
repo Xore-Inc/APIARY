@@ -59,7 +59,7 @@ import os
 import subprocess
 import time
 import urllib.request
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 try:

@@ -7,9 +7,9 @@ import re
 import statistics
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable
 
 from . import gpu
 from .ollama import ChatResult, Client, Stopped

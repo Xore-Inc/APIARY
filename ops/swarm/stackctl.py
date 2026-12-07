@@ -56,9 +56,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STACKS_DIR = "swarm/stacks"

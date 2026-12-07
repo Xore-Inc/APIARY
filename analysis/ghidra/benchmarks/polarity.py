@@ -55,7 +55,6 @@ is not reproducible on a workstation, so the list stays until it is measured.
 """
 
 import re
-from typing import Optional
 from collections.abc import Callable, Iterable
 
 # The cue list scoped in issue #1946, widened by #2393 with the gerund and past

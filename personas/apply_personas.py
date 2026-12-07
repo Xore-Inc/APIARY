@@ -6,7 +6,7 @@ import json
 import os
 import runpy
 import shutil
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 

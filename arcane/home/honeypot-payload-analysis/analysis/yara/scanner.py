@@ -22,7 +22,7 @@ import re
 import subprocess
 import tempfile
 import time
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 HASH_NAME = re.compile(r"^[0-9a-fA-F]{32,64}$")

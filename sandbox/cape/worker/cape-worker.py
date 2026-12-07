@@ -74,7 +74,7 @@ import traceback
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")

@@ -5,7 +5,7 @@ import argparse
 import json
 import os
 import tempfile
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path("/var/lib/honeypot-sandbox")

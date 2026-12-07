@@ -20,7 +20,7 @@ service behind them) and pin four behaviors:
    incompletely-drained one, so the checkpoint can never sprint past a gap.
 """
 import sys
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest

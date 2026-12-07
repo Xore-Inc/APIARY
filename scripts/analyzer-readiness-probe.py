@@ -61,7 +61,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 
 DEFAULT_OUT = "/var/lib/docker/volumes/dashboard-state/_data/analyzer-readiness.json"
 DEFAULT_DEFAULTS = "/etc/default/honeypot-ghidra"

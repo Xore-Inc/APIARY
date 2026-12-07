@@ -13,8 +13,8 @@ import json
 import os
 import time
 from collections import deque
-from datetime import datetime, timedelta, timezone
-from datetime import time as dt_time, UTC
+from datetime import UTC, datetime, timedelta
+from datetime import time as dt_time
 
 # #1971: the poll/checkpoint mechanics below (#168 boundary semantics,
 # #188 failure-vs-empty shape, #190 batch caps) are the reference

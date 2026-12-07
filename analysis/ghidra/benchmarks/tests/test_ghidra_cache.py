@@ -8,7 +8,6 @@ changes, and that the injection assertion reports honestly.
 
 import contextlib
 import io
-import json
 import os
 import sys
 import unittest

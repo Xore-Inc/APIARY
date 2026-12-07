@@ -15,12 +15,11 @@ Outputs:
 Requires: pip install python-evtx lxml
 """
 
-import csv
 import json
 import logging
 import re
 import sys
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 log = logging.getLogger(__name__)

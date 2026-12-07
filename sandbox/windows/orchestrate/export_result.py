@@ -33,7 +33,7 @@ Known gaps, deliberately not solved here (see #53's PR/issue thread):
 
 import json
 import zipfile
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 MAX_TEXT = 32768

@@ -25,7 +25,7 @@ import dataclasses
 import hashlib
 import os
 import time
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta
 
 import campaign_correlator as corr
 import criticality_rules as rules

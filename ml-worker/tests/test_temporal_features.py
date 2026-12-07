@@ -11,7 +11,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -19,7 +18,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fixtures  # noqa: E402
 import worker  # noqa: E402
 from models.lstm_autoencoder import (  # noqa: E402
-    MAX_TRAIN_WINDOWS,
     SEQ_LEN,
     LSTMAEModel,
     featurise_temporal,

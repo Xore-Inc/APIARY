@@ -63,7 +63,7 @@ import socket
 import sys
 import time
 import zlib
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 MAX_FRAME = 160 * 1024            # one encoded line, bytes

@@ -49,7 +49,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 CORPUS_DIR = Path(__file__).resolve().parent

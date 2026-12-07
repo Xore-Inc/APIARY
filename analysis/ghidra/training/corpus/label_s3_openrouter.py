@@ -26,9 +26,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
-from typing import Optional
 from collections.abc import Callable
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from schema import Record, iter_jsonl, write_jsonl  # noqa: E402

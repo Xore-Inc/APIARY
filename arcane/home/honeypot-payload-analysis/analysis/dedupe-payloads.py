@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import time
-from datetime import date, datetime, timezone, UTC
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 

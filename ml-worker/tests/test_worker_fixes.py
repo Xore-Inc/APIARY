@@ -6,7 +6,7 @@ regression back to the old behavior fails loudly here rather than silently
 un-fixing something the audit already flagged.
 """
 import sys
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 

@@ -81,8 +81,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 
 # -- the join rule; keep in step with backend-service ip_enrichment/viamap.rs
 TUNNEL_PEER_IP = "10.8.0.1"

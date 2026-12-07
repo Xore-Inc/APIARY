@@ -355,7 +355,7 @@ def test_homeserver_disables_every_modular_driver_unit():
             "libvirtd and take the socket down (#3312)"
         )
     for suffix in (".socket", "-ro.socket", "-admin.socket", ".service"):
-        assert f'"$drv$sfx"' in homeserver, f"the unit sweep must cover {suffix} (#3312)"
+        assert '"$drv$sfx"' in homeserver, f"the unit sweep must cover {suffix} (#3312)"
     assert "systemctl enable --now libvirtd.socket" in homeserver, (
         "the monolithic branch must enable libvirtd.socket explicitly, not only "
         "disable the modular units (#3312)"

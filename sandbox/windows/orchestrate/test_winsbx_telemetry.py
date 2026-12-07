@@ -5,7 +5,6 @@ orchestrator's collector start, resume step and record ids in the export."""
 
 import importlib.util
 import json
-import re
 import sys
 import unittest
 from pathlib import Path

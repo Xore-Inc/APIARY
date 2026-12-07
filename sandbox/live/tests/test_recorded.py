@@ -4,7 +4,6 @@ stream as its own file; the stats log; and the MaxMind DB reader. Real files,
 no mocks."""
 
 import json
-import struct
 import sys
 import tempfile
 import threading

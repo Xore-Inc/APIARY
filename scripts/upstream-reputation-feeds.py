@@ -58,7 +58,6 @@ import csv
 import datetime as dt
 import hashlib
 import importlib.util
-import io
 import ipaddress
 import json
 import os
@@ -437,7 +436,7 @@ def parse_sslbl(ja3: str, certs: str, ips: str) -> list[dict]:
                          "reference": f"https://sslbl.abuse.ch/ssl-certificates/sha1/{r[1].lower()}/"})
     for r in csv.reader(_clean_lines(ips), skipinitialspace=True):
         if len(r) >= 3:
-            row = net_row(r[1], first_seen=r[0], threat="botnet C2", tags=[f"port:{r[2]}"], reference=f"https://sslbl.abuse.ch/ssl-certificates/")
+            row = net_row(r[1], first_seen=r[0], threat="botnet C2", tags=[f"port:{r[2]}"], reference="https://sslbl.abuse.ch/ssl-certificates/")
             if row:
                 rows.append(row)
     return rows

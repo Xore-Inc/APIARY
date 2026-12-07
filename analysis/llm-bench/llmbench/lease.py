@@ -25,8 +25,8 @@ import sys
 import threading
 import time
 import urllib.request
-from pathlib import Path
 from collections.abc import Callable
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 

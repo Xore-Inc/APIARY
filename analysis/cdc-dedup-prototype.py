@@ -48,7 +48,6 @@ import hashlib
 # input data, so it's identical (and thus produces identical chunk
 # boundaries) for any input this script ever processes.
 import random as _random
-import sys
 from pathlib import Path
 
 _rng = _random.Random(1337)  # fixed seed: deterministic table, not a secret

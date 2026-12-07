@@ -10,10 +10,10 @@ import subprocess
 import threading
 import time
 import urllib.error
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable
 
 
 def _text(content: Any) -> str:

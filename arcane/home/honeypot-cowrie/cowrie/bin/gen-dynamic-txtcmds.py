@@ -16,7 +16,6 @@ Usage:
 """
 import datetime
 import math
-import os
 import random
 import sys
 from dataclasses import dataclass, field
@@ -473,7 +472,7 @@ def gen_lastlog(out_dir: Path, s: SimState) -> None:
         "nobody", "systemd-network", "systemd-resolve", "messagebus",
         "syslog", "_apt", "tss", "uuidd", "tcpdump", "postfix",
     ]
-    lines = [f"Username         Port     From             Latest"]
+    lines = ["Username         Port     From             Latest"]
     lines.append(f"root             pts/0    {s.mgmt_ip:<15}  {ts}")
     for acct in system_accounts:
         lines.append(f"{acct:<25}                   **Never logged in**")

@@ -15,8 +15,8 @@ import importlib.util
 import os
 import tempfile
 import unittest
-from pathlib import Path
 from datetime import UTC
+from pathlib import Path
 
 MODULE_PATH = Path(__file__).resolve().parent.parent / "json_log_rotation_patch.py"
 SPEC = importlib.util.spec_from_file_location("json_log_rotation_patch", MODULE_PATH)
@@ -55,7 +55,6 @@ class ApplyPatchTest(unittest.TestCase):
         patched JsonLogger against a fixture package layout and confirm it
         actually closes/renames/reopens once max_bytes is exceeded, rather
         than just checking the patch applies syntactically."""
-        import shutil
         import sys
 
         with tempfile.TemporaryDirectory() as d:
@@ -86,7 +85,7 @@ class ApplyPatchTest(unittest.TestCase):
                 os.environ["CONPOT_JSON_LOG_MAX_BYTES"] = "50"
                 try:
                     logger = JsonLogger(logfile, "sensor1", None)
-                    from datetime import datetime, timezone
+                    from datetime import datetime
 
                     for i in range(10):
                         logger.log({

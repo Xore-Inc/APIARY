@@ -46,7 +46,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 STALL_MINUTES = int(os.environ.get("CI_QUEUE_STALL_MINUTES", "60"))

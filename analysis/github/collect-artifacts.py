@@ -25,7 +25,7 @@ import sys
 import urllib.error
 import urllib.request
 import zipfile
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent

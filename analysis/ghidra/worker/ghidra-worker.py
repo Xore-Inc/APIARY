@@ -53,7 +53,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -4114,9 +4114,9 @@ def selftest() -> int:
         # a real bounded LLM conversation on shared infrastructure, not a
         # cheap contract probe like the three calls above it. revdeck_state()
         # already reports reachability/readiness without spending that.
-        print(f"  revdeck        : configured but skipped here - see REVDECK "
-              f"line above; revdeck_triage() itself is exercised by an "
-              f"actual analysis, not --selftest")
+        print("  revdeck        : configured but skipped here - see REVDECK "
+              "line above; revdeck_triage() itself is exercised by an "
+              "actual analysis, not --selftest")
     print("\ncontract OK")
     return 0
 

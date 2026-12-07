@@ -28,7 +28,6 @@ Usage: python arcane/home/honeypot-cowrie/cowrie/tests/test_txtcmds_priority_pat
 """
 import importlib.util
 import re
-import sys
 import tempfile
 import unittest
 from pathlib import Path

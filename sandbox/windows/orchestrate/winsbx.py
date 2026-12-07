@@ -42,7 +42,7 @@ import threading
 import time
 import zipfile
 import zlib
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 LIBEXEC = Path(os.environ.get('SANDBOX_LIBEXEC', '/usr/local/libexec/honeypot-sandbox'))

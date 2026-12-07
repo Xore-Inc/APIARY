@@ -73,10 +73,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable, Iterable
 
 BENCHMARKS_DIR = Path(__file__).resolve().parent
 CORPUS_DIR = BENCHMARKS_DIR / "corpus"

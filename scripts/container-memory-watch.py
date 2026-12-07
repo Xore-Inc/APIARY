@@ -33,7 +33,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 LABEL = "container-memory-alarm"

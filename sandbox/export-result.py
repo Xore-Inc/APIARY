@@ -7,7 +7,7 @@ import json
 import re
 import subprocess
 import zipfile
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 MAX_TEXT = 32768

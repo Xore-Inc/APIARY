@@ -35,7 +35,6 @@ evaluate_models = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("evaluate_models", evaluate_models)
 _spec.loader.exec_module(evaluate_models)
 
-import transcripts  # noqa: E402
 from transcripts import (  # noqa: E402
     PROVENANCE_SYNTHETIC,
     Reproducibility,

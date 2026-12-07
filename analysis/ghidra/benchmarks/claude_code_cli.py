@@ -21,10 +21,10 @@ import threading
 import time
 import urllib.error
 import uuid
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable
 
 # #3706 cause 3. The gateway used to answer a streaming Claude Code request only
 # once the whole backend answer existed, so the CLI saw no byte at all for as

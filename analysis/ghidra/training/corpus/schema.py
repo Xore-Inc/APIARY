@@ -20,10 +20,10 @@ Every generator in this package writes records through `write_jsonl` /
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Optional
-from collections.abc import Iterator
+from typing import Any
 
 SCHEMA_VERSION = "corpus-v1-record-1"
 

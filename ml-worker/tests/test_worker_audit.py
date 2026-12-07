@@ -145,7 +145,6 @@ class TestLSTMTrainInferenceSkew:
     def test_score_and_retrain_now_share_one_featuriser(self):
         import inspect
 
-        from models import lstm_autoencoder
 
         score_src = inspect.getsource(LSTMAEModel.score)
         retrain_src = inspect.getsource(LSTMAEModel.retrain)

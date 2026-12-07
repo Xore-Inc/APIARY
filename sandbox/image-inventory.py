@@ -38,7 +38,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 OUT = Path(os.environ.get("IMAGE_INVENTORY_DIR", "/var/lib/apiary-image-inventory"))

@@ -29,7 +29,6 @@ import os
 import shutil
 import subprocess
 import sys
-from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location(

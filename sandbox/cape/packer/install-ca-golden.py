@@ -22,7 +22,6 @@ Stdlib only. Run as root with win11-cape shut off.
 import argparse
 import base64
 import importlib.util
-import json
 import os
 import shlex
 import shutil

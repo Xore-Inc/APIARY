@@ -62,7 +62,7 @@ import json
 import os
 import sys
 import zipfile
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))

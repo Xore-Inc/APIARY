@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .ghidra import FACTS, label_for
+from .ghidra import FACTS
 
 HERE = Path(__file__).resolve().parent
 SUITE = "revdeck"

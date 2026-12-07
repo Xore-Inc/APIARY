@@ -8,7 +8,6 @@ for the container runtime: it records its argv and copies stdin into eve.json.""
 import json
 import os
 import stat
-import subprocess
 import sys
 import tempfile
 import threading

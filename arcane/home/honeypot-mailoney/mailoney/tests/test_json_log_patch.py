@@ -31,9 +31,9 @@ import os
 import re
 import tempfile
 import unittest
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
-from time import gmtime, strftime, tzset
+from time import strftime, tzset
 
 HERE = Path(__file__).resolve().parent
 PATCH = HERE.parent / "json_log_patch.py"

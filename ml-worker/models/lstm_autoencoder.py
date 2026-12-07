@@ -14,7 +14,6 @@ import os
 import time
 from dataclasses import asdict
 from datetime import datetime
-from typing import Optional
 
 import numpy as np
 import torch
@@ -343,7 +342,7 @@ class LSTMAEModel:
                 inter = (ts - last_ts) if (last_ts is not None and ts >= last_ts) else 60.0
                 vecs.append(featurise_temporal(src, inter, cmd_count=cmd_count))
                 last_ts = ts
-            for i in range(0, len(vecs) - SEQ_LEN + 1):
+            for i in range(len(vecs) - SEQ_LEN + 1):
                 sequences.append(np.array(vecs[i:i + SEQ_LEN], dtype=np.float32))
 
         if len(sequences) > MAX_TRAIN_WINDOWS:

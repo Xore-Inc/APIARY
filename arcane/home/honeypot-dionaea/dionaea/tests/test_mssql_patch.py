@@ -139,7 +139,7 @@ class ShortLengthNoLongerSpins(unittest.TestCase):
                 self.assertTrue(parser.runaway)
 
     def test_patched_loop_returns_for_every_short_length(self):
-        for length in range(0, 8):
+        for length in range(8):
             with self.subTest(length=length):
                 handler, parser = handler_for(patched_loop())
                 consumed = handler.handle_io_in(header(length))

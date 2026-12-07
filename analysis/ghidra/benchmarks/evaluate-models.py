@@ -22,10 +22,10 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable, Sequence
 
 # Running this as a script puts its own directory on sys.path, but
 # analysis/ghidra/worker/tests/test_ghidra_worker.py loads it through an
@@ -70,7 +70,6 @@ from serving import (
 # this module exactly as before.
 from transcripts import (  # noqa: E402
     DEFAULT_SYNTHETIC_ROOT,
-    DEGENERATE_REPETITION_RATIO,
     OUTCOME_OK,
     PROVENANCE_SYNTHETIC,
     PROVENANCES,

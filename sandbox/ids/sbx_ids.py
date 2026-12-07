@@ -54,7 +54,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent

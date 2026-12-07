@@ -8,7 +8,7 @@ import importlib.util
 import subprocess
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 MODULE_PATH = Path(__file__).with_name("run_sample.py")
 SPEC = importlib.util.spec_from_file_location("ghosts_run_sample", MODULE_PATH)

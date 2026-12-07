@@ -41,7 +41,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 ES_URL = os.environ.get("ELASTICSEARCH_URL", "https://elasticsearch:9243").rstrip("/")

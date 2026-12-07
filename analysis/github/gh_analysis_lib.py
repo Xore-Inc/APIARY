@@ -28,7 +28,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO = os.environ.get("GITHUB_REPO", "Xore/Honeypot")

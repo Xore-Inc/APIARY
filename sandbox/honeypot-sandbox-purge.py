@@ -37,7 +37,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 PENDING = Path(os.environ.get("SANDBOX_PURGE_PENDING", "/var/lib/honeypot-sandbox/requests/pending"))

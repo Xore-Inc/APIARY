@@ -1,6 +1,5 @@
 """Claude Code protocol bridge and optional real-CLI integration checks."""
 
-import json
 import os
 import shutil
 import subprocess
