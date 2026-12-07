@@ -83,6 +83,18 @@ derived. On 2026-10-10 #3589 verified the WireGuard interface MTUs with `ping -M
 | homeserver ↔ precision, must survive fibre failover | 1390 (LAN fallback path) |
 | any path through the VPS hub | 1310 |
 
+**Encryption key (#3890).** Docker's overlay driver turns on IPsec only for the
+option `encrypted` (`--opt encrypted`, or `driver_opts: {encrypted: "true"}` in a
+stack file; the driver checks that the key is present, not its value). Until
+2026-12-07 the stack files used `com.docker.network.driver.overlay.encrypt: "true"`.
+The driver ignores that key, so those overlays carried plain VXLAN inside
+WireGuard. A capture on `wg-fibre` between two test containers proved it: with
+the long key there were 0 ESP packets, plain UDP 4789 traffic, and the payload
+marker visible 5 of 5 times. With `encrypted` there was ESP, 4 xfrm states, and
+the marker never showed. `scripts/check-swarm-stacks.py` now rejects the long key.
+An existing overlay's options cannot change in place: the network has to be
+removed and created again, one stack at a time.
+
 An overlay must be sized for the smallest path it can ever take, including the
 fallback path. Otherwise a fibre failure turns into a PMTU black hole, not a
 failover. ICMP stays open in the swarm zone so PMTU discovery keeps working.

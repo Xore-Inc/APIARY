@@ -72,6 +72,10 @@ Per network (#3763):
     and no two stacks share one. Since the 2026-10-19 force-new-cluster the
     allocator hands out 10.0.x despite the configured pool, and 10.0.0.0/8
     runs into the 10.8.x tunnels.
+  - no overlay uses `driver_opts: com.docker.network.driver.overlay.encrypt`
+    (#3890): Docker's overlay driver enables IPsec only for the key
+    `encrypted` (moby daemon/libnetwork/drivers/overlay, `secureOption`), so
+    the long key silently left every stack overlay unencrypted.
 
 Usage:
   python3 scripts/check-swarm-stacks.py [--root DIR] [FILE...]
@@ -195,6 +199,11 @@ def network_subnets(doc: dict) -> tuple[dict[str, str], list[str]]:
         net = net or {}
         if net.get("external") or net.get("driver", "overlay") != "overlay":
             continue
+        opts = net.get("driver_opts") or {}
+        if "com.docker.network.driver.overlay.encrypt" in opts:
+            problems.append(
+                f"network {name}: `com.docker.network.driver.overlay.encrypt` is ignored by the overlay "
+                "driver, which only reads `encrypted` (#3890); use `driver_opts: {encrypted: \"true\"}`")
         subs = [c.get("subnet") for c in ((net.get("ipam") or {}).get("config") or []) if isinstance(c, dict)]
         if len(subs) != 1 or not subs[0]:
             problems.append(f"network {name}: pin exactly one `ipam.config` subnet inside {FLEET_POOL} (#3763)")

@@ -50,7 +50,7 @@ class StoreStackMixin:
         net = self.stack["networks"]["store"]
         self.assertTrue(net["internal"])
         self.assertTrue(net["attachable"], "the Compose relay attaches to it")
-        self.assertEqual(net["driver_opts"]["com.docker.network.driver.overlay.encrypt"], "true")
+        self.assertIn("encrypted", net["driver_opts"], "#3890: the overlay driver only reads `encrypted`")
 
     def test_hardened(self) -> None:
         self.assertTrue(self.svc["read_only"])

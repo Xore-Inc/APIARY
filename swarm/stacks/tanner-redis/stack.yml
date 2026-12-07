@@ -111,5 +111,5 @@ networks:
       config:
         - subnet: 10.200.36.0/24
     driver_opts:
-      com.docker.network.driver.overlay.encrypt: "true"
+      encrypted: "true"
       com.docker.network.driver.mtu: "1310"
