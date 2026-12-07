@@ -566,6 +566,49 @@ services:
           cpus: "2.0"
           memory: 1G
 
+  # #4072: completion sentinel. Arcane's redeploy (and `docker compose up
+  # --wait`, the same docker/compose code) waits for every service to be
+  # running or healthy, except a service that another service in this file
+  # depends on with `condition: service_completed_successfully`. The four
+  # DAG leaves above (log-init, honeypot-kibana-setup, arkime-init,
+  # snare-clone) had no such dependent, so their clean exit(0) ended every
+  # sync with `container hp-snare-clone exited (0)` (#2714/#2854). This
+  # service is that dependent: it starts only after all four completed
+  # successfully, then idles. A sync therefore ends green exactly when every
+  # job exited 0, and a job that exits non-zero still fails it ("service
+  # ... didn't complete successfully"). Verified with docker compose v5.8.1
+  # on the homeserver, the same code path Arcane runs. It needs no network,
+  # no writable filesystem and no capabilities.
+  init-complete:
+    <<: *runtime-defaults
+    image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    container_name: hp-init-complete
+    restart: unless-stopped
+    depends_on:
+      log-init:
+        condition: service_completed_successfully
+      honeypot-kibana-setup:
+        condition: service_completed_successfully
+      arkime-init:
+        condition: service_completed_successfully
+      snare-clone:
+        condition: service_completed_successfully
+    user: "65534:65534"
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    stop_grace_period: 5s
+    command:
+      - sh
+      - -c
+      - trap 'exit 0' TERM INT; while :; do sleep 86400 & wait $$!; done
+    deploy:
+      resources:
+        limits:
+          cpus: "0.05"
+          memory: 16M
+
   # #123: not actually a bootstrap job -- unlike everything else in this
   # file, geoipupdate is long-running (restart: unless-stopped, loops
   # internally on GEOIPUPDATE_FREQUENCY) and nothing depends on it

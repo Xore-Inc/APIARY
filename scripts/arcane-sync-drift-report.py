@@ -69,14 +69,12 @@ ARCANE_URL = os.environ.get("ARCANE_URL", "http://10.8.0.2:3552")
 # regardless of fleet state carries no information and gets ignored, so the
 # known-permanent cases are named, exempted, and still printed -- not silenced.
 # Anything reporting `failed` that is NOT named here still fails the run.
-KNOWN_STRUCTURAL_FAILURES = {
-    "honeypot-init": (
-        "#2854: Arcane reads a `restart: no` one-shot's clean exit(0) as a deploy "
-        "failure and never rewrites the record, so this project reports `failed` on "
-        "deploys that in fact completed. Deploy it with "
-        "scripts/arcane-deploy-honeypot-init.sh --apply and judge it by its "
-        "containers, not by this field."
-    ),
+KNOWN_STRUCTURAL_FAILURES: dict[str, str] = {
+    # #4072: `honeypot-init` was exempt here (#2854) because its leaf one-shots'
+    # clean exit(0) ended every redeploy `failed`. Its compose file now carries the
+    # `init-complete` sentinel that depends on those leaves with
+    # `service_completed_successfully`, so a redeploy ends green when every job
+    # exited 0, and a `failed` record there is a real failure again.
 }
 
 

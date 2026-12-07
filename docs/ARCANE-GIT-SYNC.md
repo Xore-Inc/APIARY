@@ -511,7 +511,11 @@ Behaviour notes, measured on v3.2.0:
   state markers written) despite the sync reporting `"failed"`. Verify the
   real container exit code (`docker inspect <container> --format
   '{{.State.ExitCode}}'`) before treating a one-shot-job stack's failed
-  sync status as a real incident.
+  sync status as a real incident. Since #4072, `honeypot-init` no longer
+  has this shape: its `init-complete` sentinel depends on every leaf job
+  with `service_completed_successfully` (the pattern `honeypot-elk` already
+  uses for `arkime-pcap-init`), so a clean run ends green and only a job
+  that exits non-zero fails the sync.
 - **Rollback**: point the sync's `branch` back at the previously-known-good
   ref (or revert the offending commit on the tracked branch) and trigger a
   manual sync. There is no dedicated "rollback" API call — a directory sync
@@ -899,6 +903,11 @@ usually owned by a different user and can't be `git fetch`ed from an
 interactive session), and exits non-zero if any record is stale past the
 threshold (default 3 days), or reports `lastSyncStatus: failed` **and is
 not named in the script's `KNOWN_STRUCTURAL_FAILURES` table**.
+
+**Update (#4072, 2026-12-07):** `KNOWN_STRUCTURAL_FAILURES` is now empty.
+`honeypot-init`'s compose file carries the `init-complete` sentinel, so its
+redeploy ends green on a clean run and a `failed` record there fails the
+report like any other. The rest of this section is the historical rationale.
 
 That exemption is load-bearing, not a softening. `honeypot-init` reports
 `failed` on every deploy for a structural reason Arcane never rewrites

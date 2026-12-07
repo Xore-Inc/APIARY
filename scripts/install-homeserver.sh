@@ -1764,13 +1764,15 @@ step_start_init() {
   # paths/ES templates/persona state already exist. geoipupdate (and
   # threat-cidrs-refresh, same shape) are deliberately long-running
   # (restart: unless-stopped) and excluded from this check -- them still
-  # running is the success case, not something to wait out.
+  # running is the success case, not something to wait out. So is the
+  # init-complete sentinel (#4072): it only starts after every leaf job
+  # exited 0, and then idles.
   local waited=0
   while (( waited < 120 )); do
     local running
     running=$(docker compose -f /var/dockge/stacks/honeypot-init/compose.yml ps --status running -q 2>/dev/null \
       | xargs -r docker inspect --format '{{.Name}}' 2>/dev/null \
-      | grep -vE '/hp-(geoipupdate|threat-cidrs-refresh)$' | wc -l)
+      | grep -vE '/hp-(geoipupdate|threat-cidrs-refresh|init-complete)$' | wc -l)
     (( running == 0 )) && return 0
     sleep 5
     waited=$(( waited + 5 ))

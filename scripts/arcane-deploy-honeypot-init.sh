@@ -30,6 +30,14 @@
 # upstream feature request (getarcaneapp/arcane#3305, "Treat successful
 # one-shot Compose services as completed").
 #
+# #4072 (2026-12-07): the compose file now carries an `init-complete` sentinel
+# that depends on the four leaves (log-init, honeypot-kibana-setup,
+# arkime-init, snare-clone) with `condition: service_completed_successfully`
+# and then idles. That gives every leaf the same-file dependent described
+# above without inventing an ordering between jobs, so a clean redeploy now
+# ends `{"done":true}` and takes the first PASS branch below. The exited(0)
+# override stays as a fallback for a compose file without the sentinel.
+#
 # So per this issue's own item 2: treat the specific shape
 # `container <name> exited (0)` as success in OUR tooling, but only after
 # verifying against real container state that every one-shot job actually
