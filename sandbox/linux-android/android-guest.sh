@@ -244,6 +244,11 @@ run() {
     sleep 3
   done
   adb_ shell 'ip route show table all 2>/dev/null | grep "^default"' >"$result/android-route.txt" 2>&1 || true
+  # Android's opportunistic Private DNS tries DNS-over-TLS on port 853 of the
+  # emulator's resolver first; on the fake internet that only delays or loses
+  # the sample's lookups (seen: UnknownHostException after 10 s). Plain DNS to
+  # the route's gateway, like the other guests.
+  adb_ shell 'settings put global private_dns_mode off' >/dev/null 2>&1 || true
   date -u +%FT%TZ >"$result/session-ready.txt"
   if $probe; then
     # A verifier's benign shell probe (verify-linux-isolation.sh --guest-image android14):

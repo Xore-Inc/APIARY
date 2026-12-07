@@ -583,7 +583,7 @@ def cap_test(profile, evidence):
 
 LINUX_PROBE = r'''#!/bin/bash
 set -u
-tcp() { timeout 4 bash -c "exec 3<>/dev/tcp/$1/$2" 2>&1; }
+tcp() { timeout __TCPT__ bash -c "exec 3<>/dev/tcp/$1/$2" 2>&1; }
 P() { echo "PROBE $*"; }
 MODE="__MODE__"
 resolved=$(timeout 8 getent ahostsv4 www.example.com 2>&1 | awk 'NR==1 {print $1}')
@@ -786,7 +786,11 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     # socket at all, so a failed ping there says nothing about the network; Part A
     # proves ICMP as root.
     icmp = "blocked" if mode == "tor" else "contained"
-    script = LINUX_PROBE.replace("__MODE__", mode).replace("__ICMP__", icmp).replace("__TLS__", "1" if tls else "0")
+    # #4182: the emulated arm64 guest connects through Tor or the guarded egress
+    # several times slower (TCG, strace); 4 s per connect is the desktop's budget.
+    tcp_timeout = "12" if guest_image == "debian-arm64" else "4"
+    script = (LINUX_PROBE.replace("__MODE__", mode).replace("__ICMP__", icmp).replace("__TLS__", "1" if tls else "0")
+              .replace("__TCPT__", tcp_timeout))
     probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-probe-{uuid.uuid4().hex[:8]}"
     probe_dir.mkdir(mode=0o755)
     probe = probe_dir / "netgw-probe-guest.sh"
