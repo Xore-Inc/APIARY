@@ -234,7 +234,7 @@ networks:
       config:
         - subnet: 10.200.32.0/24
     driver_opts:
-      com.docker.network.driver.overlay.encrypt: "true"
+      encrypted: "true"
       com.docker.network.driver.mtu: "1310"
   egress:
     driver: overlay
@@ -242,7 +242,7 @@ networks:
       config:
         - subnet: 10.200.33.0/24
     driver_opts:
-      com.docker.network.driver.overlay.encrypt: "true"
+      encrypted: "true"
       com.docker.network.driver.mtu: "1310"
 volumes:
   # The Compose volume, reused in place (never copied).

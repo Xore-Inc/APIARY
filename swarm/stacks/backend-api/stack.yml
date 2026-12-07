@@ -232,7 +232,7 @@ networks:
         - subnet: 10.200.102.0/24
     internal: true
     driver_opts:
-      com.docker.network.driver.overlay.encrypt: "true"
+      encrypted: "true"
       com.docker.network.driver.mtu: "1310"
   host:
     # The gateway's overlay, owned by the host-gateway stack.

@@ -239,6 +239,14 @@ class LintTest(unittest.TestCase):
         self.assertEqual(self.errors(good_stack(top=ok)), [])
         self.assertEqual(self.errors(good_stack(top="networks:\n  x: {external: true, name: y}\n")), [])
 
+    def test_overlay_long_encrypt_key_rejected(self):
+        # #3890: the overlay driver only reads `encrypted`; the long key is ignored.
+        net = "networks:\n  n:\n    driver: overlay\n    ipam: {config: [{subnet: 10.200.9.0/24}]}\n"
+        long_key = net + "    driver_opts: {com.docker.network.driver.overlay.encrypt: \"true\"}\n"
+        self.assertFlags(good_stack(top=long_key), "only reads `encrypted`")
+        ok = net + "    driver_opts: {encrypted: \"true\"}\n"
+        self.assertEqual(self.errors(good_stack(top=ok)), [])
+
     def test_overlay_subnets_unique_across_stacks(self):
         ok = "networks:\n  n:\n    driver: overlay\n    ipam: {config: [{subnet: 10.200.9.0/24}]}\n"
         root, _ = self.write(good_stack(top=ok), name="one")
