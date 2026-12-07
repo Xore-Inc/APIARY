@@ -50,6 +50,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -297,7 +298,7 @@ class Attacher:
         return False
 
     # -- passes ------------------------------------------------------------
-    def reconcile(self, forced: set[str] = frozenset()) -> bool:
+    def reconcile(self, forced: AbstractSet[str] = frozenset()) -> bool:
         state = self.docker.swarm_state()
         if state != "active":
             self.say_once("swarm", f"swarm state {state!r}; waiting")
@@ -325,7 +326,7 @@ class Attacher:
         self,
         window: int = BOOT_WINDOW,
         interval: int = FAST_INTERVAL,
-        forced: set[str] = frozenset(),
+        forced: AbstractSet[str] = frozenset(),
         sleep=time.sleep,
         clock=time.monotonic,
     ) -> bool:

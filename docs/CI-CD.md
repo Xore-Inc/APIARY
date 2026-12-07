@@ -2521,6 +2521,23 @@ ruff check .          # add --fix for the safe autofixes
 ruff format .
 ```
 
+## Python type checking (ty, #4460)
+
+[ty](https://github.com/astral-sh/ty) (Astral, MIT; 1.0 released 2026-12-01)
+checks Python types. No type checker ran before it (no mypy, no pyright).
+
+- **Config:** `[tool.ty]` in the root `pyproject.toml`: Python 3.11 (same
+  floor as ruff), same exclusions as ruff.
+- **Blocking** (`Python types (ty, blocking)` row of **Scripts and Compose**):
+  `auth-events-worker`, `vault-worker`, `ops`, checked with their own
+  requirements installed so third-party imports resolve.
+- **Advisory** (`Python types (ty, advisory)`): the whole repository, with a
+  per-directory count in the job summary. It fails only if ty itself fails.
+- A package moves to the blocking row once `ty check <dir>` is clean with its
+  requirements installed. Fix real errors; `# ty: ignore[rule]` needs a reason
+  like any `noqa`.
+- **Version:** pinned with ruff in `.github/python-tools/requirements.txt`.
+
 ## Python packages in CI come from uv (#4460)
 
 Quality's Python steps build their 3.15.2 venv with `uv venv --seed` and

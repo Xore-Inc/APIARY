@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -66,7 +67,7 @@ def sanitize_text(value: object, max_chars: int) -> SanitizedText:
     return SanitizedText(cleaned, truncated, digest)
 
 
-def sanitize_list(values: list[object], max_chars: int, max_items: int) -> list[str]:
+def sanitize_list(values: Sequence[object], max_chars: int, max_items: int) -> list[str]:
     """Bound a list of untrusted short strings (e.g. IOCs), item-wise."""
     out = []
     for v in list(values or [])[:max_items]:

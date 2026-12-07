@@ -857,6 +857,44 @@ jobs:
               ruff --version
               ruff format --check --diff .
 
+          # #4460: ty (Astral's type checker). Blocking for the packages that
+          # are clean, with their own requirements installed so imports
+          # resolve; advisory for the rest, with per-package counts in the
+          # job summary. A package joins the blocking list once it is clean.
+          - name: Python types (ty, blocking)
+            home: true
+            run: |
+              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
+              uv pip install -q pytest pyyaml \
+                -r auth-events-worker/requirements.txt -r vault-worker/requirements.txt
+              ty --version
+              ty check --python "$(python -c 'import sys; print(sys.prefix)')" \
+                --output-format github auth-events-worker vault-worker ops
+
+          - name: Python types (ty, advisory)
+            home: true
+            run: |
+              uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
+              ty --version
+              out="$RUNNER_TEMP/ty.txt"
+              rc=0
+              ty check --output-format concise . > "$out" 2>&1 || rc=$?
+              # 0 clean, 1 diagnostics (advisory), anything else is ty failing.
+              if [[ "$rc" -gt 1 ]]; then cat "$out"; exit "$rc"; fi
+              {
+                echo "### ty diagnostics per top-level directory (advisory, #4460)"
+                echo
+                echo "Third-party imports are unresolved here; the blocking row installs them."
+                echo
+                echo "| directory | diagnostics |"
+                echo "|---|---|"
+                grep -E '^[^ :]+\.py:[0-9]+:[0-9]+: ' "$out" | cut -d/ -f1 | sort | uniq -c \
+                  | awk '{printf "| %s | %s |\n", $2, $1}'
+                echo
+                echo "$(tail -n 1 "$out")"
+              } >> "$GITHUB_STEP_SUMMARY"
+              tail -n 1 "$out"
+
           - name: Dionaea log rotation patch (#1389)
             home: true
             run: |

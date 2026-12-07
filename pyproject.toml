@@ -85,3 +85,17 @@ ignore = [
 # Embedded C source (libemu) keeps its upstream tab indentation in strings.
 "arcane/home/honeypot-dionaea/dionaea/libemu_patch.py" = ["E101"]
 "arcane/home/honeypot-dionaea/dionaea/tests/test_libemu_patch.py" = ["E101"]
+
+[tool.ty.environment]
+# Same floor as ruff's target-version above.
+python-version = "3.11"
+
+[tool.ty.src]
+# Same exclusions as ruff: vendored trees and the Jython post-scripts.
+exclude = [
+    "sandbox/ghosts/vendor",
+    "sandbox/cape/packer/agent/agent.py",
+    "analysis/ghidra/service/export_json.py",
+    "analysis/ghidra/scripts/export_imports.py",
+    "graphify-out",
+]

@@ -523,7 +523,10 @@ def cmd_list(api: Arcane, args) -> int:
     stacks = repo_stacks()
     syncs = [s for s in api.syncs() if s.get("targetType") == "swarm_stack"]
     live = {s.get("name"): s.get("services") for s in api.stacks()}
-    names = sorted(set(stacks) | {s.get("projectName") for s in syncs} | set(live))
+    # A sync row without projectName or a live stack without a name has no
+    # stack to list under; None would also break sorted() and the f-string.
+    candidates = set(stacks) | {s.get("projectName") for s in syncs} | set(live)
+    names = sorted(n for n in candidates if n)
     print(f"{'stack':24} {'repo':5} {'sync':40} {'last':8} {'commit':9} services")
     for n in names:
         s = next((x for x in syncs if x.get("projectName") == n), None)
@@ -801,7 +804,7 @@ def cmd_pause(api: Arcane, args, runner: Callable = ssh_run) -> int:
             "sync": sync["id"] if sync else None,
             "autoSync": bool(sync and sync.get("autoSync")),
         }
-        if gate["autoSync"]:
+        if sync and gate["autoSync"]:
             api.call("PATCH", f"/agents/{{env}}/gitops/syncs/{sync['id']}", {"autoSync": False})
             log(f"GATE: autoSync off for {sync['name']} (an auto-sync would redeploy the replicas)")
         entries.append(gate)
@@ -1046,7 +1049,8 @@ def open_tunnel() -> tuple[str, subprocess.Popen]:
     )
     for _ in range(100):
         if proc.poll() is not None:
-            raise Abort(f"ssh forward to {TUNNEL_HOST} failed: {proc.stderr.read().decode()[:300]}")
+            err = proc.stderr.read().decode()[:300] if proc.stderr else ""
+            raise Abort(f"ssh forward to {TUNNEL_HOST} failed: {err}")
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.2):
                 return f"http://127.0.0.1:{port}/api", proc

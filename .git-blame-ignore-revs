@@ -1,0 +1,5 @@
+# Commits git blame skips (git config blame.ignoreRevsFile .git-blame-ignore-revs).
+# GitHub honours this file automatically.
+
+# ruff format over the whole repository (#4460, #4464)
+dd9b7665f5179f462ea96fa18263150fd9b2f0fb
