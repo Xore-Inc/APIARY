@@ -29,6 +29,7 @@ Two modes, so the Elasticsearch credential and the GitHub token never meet:
 A run that cannot read Elasticsearch exits 2 and leaves the state alone, so
 the next run still compares against the last good counts.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -111,14 +112,21 @@ def snapshot(stats: dict, explain: dict, ages: dict[str, int]) -> dict[str, dict
     return out
 
 
-def compare(previous: dict[str, dict], current: dict[str, dict], now_ms: int) -> tuple[list[dict], list[dict]]:
+def compare(
+    previous: dict[str, dict], current: dict[str, dict], now_ms: int
+) -> tuple[list[dict], list[dict]]:
     """(findings, retention): what was lost unexpectedly, and what ILM removed on schedule."""
     findings, retention = [], []
     for index, before in sorted(previous.items()):
         after = current.get(index)
         if after is None:
             due = before.get("delete_due_ms")
-            entry = {"index": index, "family": family(index), "docs_before": before["docs"], "policy": before.get("policy")}
+            entry = {
+                "index": index,
+                "family": family(index),
+                "docs_before": before["docs"],
+                "policy": before.get("policy"),
+            }
             if due is not None and now_ms >= due:
                 retention.append(entry)
             else:
@@ -131,13 +139,15 @@ def compare(previous: dict[str, dict], current: dict[str, dict], now_ms: int) ->
                     entry["delete_due"] = datetime.fromtimestamp(due / 1000, UTC).strftime("%FT%TZ")
                 findings.append(entry)
         elif after["docs"] < before["docs"]:
-            findings.append({
-                "index": index,
-                "family": family(index),
-                "docs_before": before["docs"],
-                "docs_after": after["docs"],
-                "reason": f"{before['docs'] - after['docs']} document(s) fewer than the last run",
-            })
+            findings.append(
+                {
+                    "index": index,
+                    "family": family(index),
+                    "docs_before": before["docs"],
+                    "docs_after": after["docs"],
+                    "reason": f"{before['docs'] - after['docs']} document(s) fewer than the last run",
+                }
+            )
     return findings, retention
 
 
@@ -204,13 +214,17 @@ def refuse_es_decoy(url):
         return
     version = doc.get("version") if isinstance(doc, dict) else None
     number = version.get("number") if isinstance(version, dict) else None
-    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+    if number == "7.17.9" or (
+        isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"
+    ):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
             "reached through the shim, https://elasticsearch:9243, with credentials "
             "(docs/elasticsearch-security.md)."
         )
+
+
 # --- end es decoy guard ---
 
 
@@ -219,20 +233,28 @@ def collect(state_dir: Path) -> int:
     targets = ",".join(FAMILIES)
     now = datetime.now(UTC)
     try:
-        stats = es_get(f"/{targets}/_stats/docs?level=indices&expand_wildcards=open,hidden&ignore_unavailable=true&allow_no_indices=true")
-        explain = es_get(f"/{targets}/_ilm/explain?expand_wildcards=open,hidden&filter_path=indices.*.managed,indices.*.policy,indices.*.lifecycle_date_millis")
+        stats = es_get(
+            f"/{targets}/_stats/docs?level=indices&expand_wildcards=open,hidden&ignore_unavailable=true&allow_no_indices=true"
+        )
+        explain = es_get(
+            f"/{targets}/_ilm/explain?expand_wildcards=open,hidden&filter_path=indices.*.managed,indices.*.policy,indices.*.lifecycle_date_millis"
+        )
         policies = es_get("/_ilm/policy?filter_path=*.policy.phases.delete")
     except Exception as exc:  # noqa: BLE001 -- never a clean run on an unread cluster
         print(json.dumps({"error": f"cannot read Elasticsearch: {exc}"}))
         return 2
     current = snapshot(stats, explain, delete_ages(policies))
     if not current:
-        print(json.dumps({"error": "no telemetry index answered; refusing to record an empty state"}))
+        print(
+            json.dumps({"error": "no telemetry index answered; refusing to record an empty state"})
+        )
         return 2
     state_path = state_dir / "state.json"
     previous_doc = json.loads(state_path.read_text()) if state_path.is_file() else None
-    findings, retention = ([], []) if previous_doc is None else compare(
-        previous_doc.get("indices", {}), current, int(now.timestamp() * 1000)
+    findings, retention = (
+        ([], [])
+        if previous_doc is None
+        else compare(previous_doc.get("indices", {}), current, int(now.timestamp() * 1000))
     )
     report = {
         "checked_at": now.strftime("%FT%TZ"),
@@ -245,7 +267,9 @@ def collect(state_dir: Path) -> int:
     }
     state_dir.mkdir(parents=True, exist_ok=True)
     tmp = state_path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"taken_at": report["checked_at"], "indices": current}, sort_keys=True))
+    tmp.write_text(
+        json.dumps({"taken_at": report["checked_at"], "indices": current}, sort_keys=True)
+    )
     tmp.replace(state_path)
     print(json.dumps(report, sort_keys=True))
     return 0
@@ -264,13 +288,16 @@ def issue_body(report: dict) -> str:
         why = f["reason"] + (f" (due {f['delete_due']})" if f.get("delete_due") else "")
         lines.append(f"| `{f['index']}` | {f['family']} | {f['docs_before']:,} | {after} | {why} |")
     if report.get("retention"):
-        lines += ["", f"Removed on schedule by ILM this run (not findings): {len(report['retention'])} index(es)."]
+        lines += [
+            "",
+            f"Removed on schedule by ILM this run (not findings): {len(report['retention'])} index(es).",
+        ]
     lines += [
         "",
         "Check LOG.md for a planned purge or dedupe at that time (each takes a snapshot first). "
         "Otherwise look at `.tasks` for a delete-by-query, ilm-history for a delete step, and the "
         "SLM snapshots (`_cat/snapshots/honeypot-fs`) for the last copy. Runbook: "
-        "docs/CI-CD.md \"Doc-count watch\" (#4321).",
+        'docs/CI-CD.md "Doc-count watch" (#4321).',
     ]
     return "\n".join(lines) + "\n"
 
@@ -304,20 +331,53 @@ def report_mode(input_path: Path, dry_run: bool) -> int:
         fh.write(issue_body(report))
         body_path = Path(fh.name)
     subprocess.run(
-        ["gh", "label", "create", LABEL, "-R", REPO, "-d",
-         "Telemetry index lost documents outside ILM retention (scripts/es-doc-count-watch.py)",
-         "--color", "B60205"],
-        capture_output=True, text=True,
+        [
+            "gh",
+            "label",
+            "create",
+            LABEL,
+            "-R",
+            REPO,
+            "-d",
+            "Telemetry index lost documents outside ILM retention (scripts/es-doc-count-watch.py)",
+            "--color",
+            "B60205",
+        ],
+        capture_output=True,
+        text=True,
     )
-    open_issue = run("gh", "issue", "list", "-R", REPO, "--state", "open", "--label", LABEL,
-                     "--json", "number", "--jq", ".[0].number // \"\"").strip()
+    open_issue = run(
+        "gh",
+        "issue",
+        "list",
+        "-R",
+        REPO,
+        "--state",
+        "open",
+        "--label",
+        LABEL,
+        "--json",
+        "number",
+        "--jq",
+        '.[0].number // ""',
+    ).strip()
     if open_issue:
         run("gh", "issue", "comment", open_issue, "-R", REPO, "--body-file", str(body_path))
         print(f"appended to {LABEL} issue #{open_issue}")
     else:
-        run("gh", "issue", "create", "-R", REPO, "--title",
+        run(
+            "gh",
+            "issue",
+            "create",
+            "-R",
+            REPO,
+            "--title",
             "ops: telemetry documents dropped outside ILM retention (#4321 doc-count watch)",
-            "--label", LABEL, "--body-file", str(body_path))
+            "--label",
+            LABEL,
+            "--body-file",
+            str(body_path),
+        )
         print(f"opened {LABEL} issue")
     body_path.unlink(missing_ok=True)
     return 0

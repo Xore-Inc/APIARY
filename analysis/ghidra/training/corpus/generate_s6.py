@@ -29,7 +29,9 @@ def extract_text(record: Record) -> str | None:
     return "\n".join(parts)
 
 
-def build_cpt_shards(records: list[Record], out_dir: Path, *, shard_chars: int = 100_000) -> list[Record]:
+def build_cpt_shards(
+    records: list[Record], out_dir: Path, *, shard_chars: int = 100_000
+) -> list[Record]:
     out_dir.mkdir(parents=True, exist_ok=True)
     shards: list[Record] = []
     buf: list[str] = []
@@ -44,14 +46,21 @@ def build_cpt_shards(records: list[Record], out_dir: Path, *, shard_chars: int =
         text = "\n\n".join(buf)
         path = out_dir / f"s6_shard_{shard_index:04d}.txt"
         path.write_text(text)
-        shards.append(Record(
-            id=f"s6-shard-{shard_index}",
-            slice="S6",
-            family="cpt-text",
-            source_path=str(path.relative_to(out_dir.parent)) if out_dir.parent in path.parents else str(path),
-            meta={"source_ids": list(buf_ids), "char_count": len(text),
-                  "sha256": hashlib.sha256(text.encode()).hexdigest()},
-        ))
+        shards.append(
+            Record(
+                id=f"s6-shard-{shard_index}",
+                slice="S6",
+                family="cpt-text",
+                source_path=str(path.relative_to(out_dir.parent))
+                if out_dir.parent in path.parents
+                else str(path),
+                meta={
+                    "source_ids": list(buf_ids),
+                    "char_count": len(text),
+                    "sha256": hashlib.sha256(text.encode()).hexdigest(),
+                },
+            )
+        )
         shard_index += 1
         buf, buf_ids, buf_len = [], [], 0
 
@@ -76,17 +85,33 @@ def demo() -> None:
     from slices import NotBuiltHereError
 
     good = [
-        Record(id="s3-a", slice="S3", family="dispatch-table", source_path="a.c",
-               prompt="decompiled text of a", completion="handler dispatch summary"),
-        Record(id="s4-b", slice="S4", family="qa", source_path="rex86.zip",
-               prompt="what does xor do", completion="zeroes the register"),
+        Record(
+            id="s3-a",
+            slice="S3",
+            family="dispatch-table",
+            source_path="a.c",
+            prompt="decompiled text of a",
+            completion="handler dispatch summary",
+        ),
+        Record(
+            id="s4-b",
+            slice="S4",
+            family="qa",
+            source_path="rex86.zip",
+            prompt="what does xor do",
+            completion="zeroes the register",
+        ),
     ]
     with tempfile.TemporaryDirectory() as td:
         shards = build_cpt_shards(good, Path(td))
         assert len(shards) == 1, shards
         assert (Path(td) / "s6_shard_0000.txt").exists()
 
-    bad = [Record(id="s1-x", slice="S1", family="session", source_path="x", prompt="captured session text")]
+    bad = [
+        Record(
+            id="s1-x", slice="S1", family="session", source_path="x", prompt="captured session text"
+        )
+    ]
     try:
         with tempfile.TemporaryDirectory() as td:
             build_cpt_shards(bad, Path(td))

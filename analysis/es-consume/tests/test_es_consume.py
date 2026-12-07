@@ -26,6 +26,7 @@ Three layers are checked here:
 
 Usage: python3 analysis/es-consume/tests/test_es_consume.py
 """
+
 import json
 import sys
 from pathlib import Path
@@ -61,6 +62,7 @@ def hit(id_, timestamp):
 
 # ---------------------------------------------------------------- layer 1
 
+
 def test_vendored_copies_match_canonical():
     canonical = (ROOT / "analysis/es-consume/es_consume.py").read_bytes()
     for rel in es_consume.VENDORED_COPY_REGISTRY:
@@ -72,6 +74,7 @@ def test_vendored_copies_match_canonical():
 
 
 # ---------------------------------------------------------------- layer 2
+
 
 def load_fixture():
     return json.loads((HERE / ".." / "fixtures" / "es-consume-parity.json").read_text())
@@ -91,8 +94,7 @@ def make_transport(pages):
         if not page["ok"]:
             raise _InjectableFailure(page.get("error", "injected failure"))
         state["index"] += 1
-        return {"_scroll_id": f"scroll-{state['index']}",
-                "hits": {"hits": page["hits"]}}
+        return {"_scroll_id": f"scroll-{state['index']}", "hits": {"hits": page["hits"]}}
 
     def search(_query):
         state["index"] = -1
@@ -113,7 +115,9 @@ def run_case(case):
     pages = case["pages"]
     transport = make_transport(pages)
     events, ok = es_consume.fetch_events_since(
-        transport[0], transport[1], transport[2],
+        transport[0],
+        transport[1],
+        transport[2],
         initial["last_timestamp"],
         max_total=case["max_total"],
         exclude_ids=set(initial["seen_ids"]),
@@ -138,20 +142,27 @@ def test_parity_fixtures():
 
 def test_empty_batch_keeps_previous_checkpoint_identity():
     previous = {"last_timestamp": "2026-08-01T10:00:00Z", "seen_ids": ["k"]}
-    check(es_consume.advance_checkpoint([], previous) is previous,
-          "advance over an empty batch returns the caller's own checkpoint object")
+    check(
+        es_consume.advance_checkpoint([], previous) is previous,
+        "advance over an empty batch returns the caller's own checkpoint object",
+    )
 
 
 # ---------------------------------------------------------------- layer 3
 
+
 def test_query_shape_is_inclusive_ascending_bounded():
     query = es_consume.build_since_query("2026-08-01T10:00:00Z", page_size=123)
     rng = query["query"]["range"]["@timestamp"]
-    check("gte" in rng and "gt" not in rng,
-          "range filter is inclusive gte -- exclusive gt re-skips nothing and loses equal-timestamp siblings (#168)")
+    check(
+        "gte" in rng and "gt" not in rng,
+        "range filter is inclusive gte -- exclusive gt re-skips nothing and loses equal-timestamp siblings (#168)",
+    )
     check(rng["gte"] == "2026-08-01T10:00:00Z", "since passes through verbatim")
-    check(query["sort"] == [{"@timestamp": {"order": "asc"}}],
-          "ascending @timestamp sort -- the ordering every safety argument depends on")
+    check(
+        query["sort"] == [{"@timestamp": {"order": "asc"}}],
+        "ascending @timestamp sort -- the ordering every safety argument depends on",
+    )
     check(query["size"] == 123, "page size honoured")
 
 

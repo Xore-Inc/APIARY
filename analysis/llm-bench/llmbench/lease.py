@@ -33,7 +33,9 @@ HERE = Path(__file__).resolve().parent
 
 def load_gpu_queue():
     """The canonical analysis/gpu-queue/gpu_queue.py (stdlib only)."""
-    path = Path(os.environ.get("LLMBENCH_GPU_QUEUE", HERE.parent.parent / "gpu-queue" / "gpu_queue.py"))
+    path = Path(
+        os.environ.get("LLMBENCH_GPU_QUEUE", HERE.parent.parent / "gpu-queue" / "gpu_queue.py")
+    )
     spec = importlib.util.spec_from_file_location("gpu_queue", path)
     mod = importlib.util.module_from_spec(spec)
     if spec is None or spec.loader is None:
@@ -47,8 +49,13 @@ def load_gpu_queue():
         # call (those time out under load and made the lease yield for no
         # reason). Same user (the GPU queue's curl config), CA and SNI.
         from .es import _Direct
-        mod._request = _Direct(direct, os.environ.get(
-            "GPU_QUEUE_ES_CURL_CONFIG", "/etc/apiary/es-clients/apiary-gpu-queue.curlrc"))._request
+
+        mod._request = _Direct(
+            direct,
+            os.environ.get(
+                "GPU_QUEUE_ES_CURL_CONFIG", "/etc/apiary/es-clients/apiary-gpu-queue.curlrc"
+            ),
+        )._request
         mod._llmbench_direct = True
     return mod
 
@@ -70,8 +77,11 @@ def unload_live(live_base: str, names: list[str]) -> None:
     """keep_alive 0 on the live Ollama: frees VRAM, never touches model files."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for name in names:
-        req = urllib.request.Request(f"{live_base.rstrip('/')}/api/generate", method="POST",
-                                     data=json.dumps({"model": name, "keep_alive": 0}).encode())
+        req = urllib.request.Request(
+            f"{live_base.rstrip('/')}/api/generate",
+            method="POST",
+            data=json.dumps({"model": name, "keep_alive": 0}).encode(),
+        )
         req.add_header("Content-Type", "application/json")
         try:
             with opener.open(req, timeout=60) as r:
@@ -81,16 +91,34 @@ def unload_live(live_base: str, names: list[str]) -> None:
 
 
 class Lease:
-    def __init__(self, es_host: str, run_id: str, *, queue=None, live_base: str = "",
-                 window_s: int = 1800, gap_s: int = 600, heartbeat_s: int = 60, poll_s: int = 10,
-                 needed_mib: int = 18000, log: Callable[[str], None] = print,
-                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
-                 resident: Callable[[str], list[str]] = live_resident,
-                 unload: Callable[[str, list[str]], None] = unload_live, settle_quiet_s: float = 75):
+    def __init__(
+        self,
+        es_host: str,
+        run_id: str,
+        *,
+        queue=None,
+        live_base: str = "",
+        window_s: int = 1800,
+        gap_s: int = 600,
+        heartbeat_s: int = 60,
+        poll_s: int = 10,
+        needed_mib: int = 18000,
+        log: Callable[[str], None] = print,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        resident: Callable[[str], list[str]] = live_resident,
+        unload: Callable[[str, list[str]], None] = unload_live,
+        settle_quiet_s: float = 75,
+    ):
         self.es_host, self.run_id = es_host, run_id
         self.q = queue or load_gpu_queue()
         self.live_base = live_base
-        self.window_s, self.gap_s, self.heartbeat_s, self.poll_s = window_s, gap_s, heartbeat_s, poll_s
+        self.window_s, self.gap_s, self.heartbeat_s, self.poll_s = (
+            window_s,
+            gap_s,
+            heartbeat_s,
+            poll_s,
+        )
         self.needed_mib = needed_mib
         self.log, self.clock, self.sleep = log, clock, sleep
         self.resident, self.unload = resident, unload
@@ -111,8 +139,11 @@ class Lease:
         if queued:
             j = queued[0]
             return f"queued {j.get('job_type')} job {j.get('_id')}"
-        others = [j for j in self.q.list_queue(self.es_host, status="running", size=20)
-                  if j.get("_id") != self.job_id]
+        others = [
+            j
+            for j in self.q.list_queue(self.es_host, status="running", size=20)
+            if j.get("_id") != self.job_id
+        ]
         if others:
             j = others[0]
             return f"running {j.get('job_type')} job {j.get('_id')}"
@@ -130,7 +161,9 @@ class Lease:
             return True
         deadline = self.clock() + max_wait_s
         while True:
-            gap_left = 0.0 if self.released_at is None else self.gap_s - (self.clock() - self.released_at)
+            gap_left = (
+                0.0 if self.released_at is None else self.gap_s - (self.clock() - self.released_at)
+            )
             demand = None
             if gap_left <= 0:
                 try:
@@ -142,10 +175,17 @@ class Lease:
             if self.clock() >= deadline:
                 self.log(f"[lease] gave up waiting for an idle GPU queue ({demand or 'gap'})")
                 return False
-            self.sleep(max(1.0, min(self.poll_s * 3, gap_left if gap_left > 0 else self.poll_s * 3)))
-        self.job_id = self.q.create_lease(self.es_host, f"llm-bench:{self.run_id}", self.needed_mib,
-                                          ttl_seconds=self.window_s, model=model,
-                                          payload={"run_id": self.run_id})
+            self.sleep(
+                max(1.0, min(self.poll_s * 3, gap_left if gap_left > 0 else self.poll_s * 3))
+            )
+        self.job_id = self.q.create_lease(
+            self.es_host,
+            f"llm-bench:{self.run_id}",
+            self.needed_mib,
+            ttl_seconds=self.window_s,
+            model=model,
+            payload={"run_id": self.run_id},
+        )
         self.acquired_at = self._beat_at = self._checked_at = self.clock()
         self._yield_reason = None
         self.windows += 1
@@ -226,12 +266,17 @@ class Lease:
             return
         status = "aborted" if reason.startswith("abort") else "completed"
         try:
-            self.q.update_status(self.es_host, self.job_id, status,
-                                 error=(f"yielded: {reason}" if reason else None))
+            self.q.update_status(
+                self.es_host, self.job_id, status, error=(f"yielded: {reason}" if reason else None)
+            )
         except Exception as exc:  # noqa: BLE001 - the drainer's sweep releases it anyway
-            self.log(f"[lease] release write failed ({type(exc).__name__}); the stale sweep will release it")
-        self.log(f"[lease] released {self.job_id} after {int(self.clock() - self.acquired_at)}s"
-                 + (f" ({reason})" if reason else ""))
+            self.log(
+                f"[lease] release write failed ({type(exc).__name__}); the stale sweep will release it"
+            )
+        self.log(
+            f"[lease] released {self.job_id} after {int(self.clock() - self.acquired_at)}s"
+            + (f" ({reason})" if reason else "")
+        )
         if reason:
             self.yields.append(reason)
         self.job_id = None

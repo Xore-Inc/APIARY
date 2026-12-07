@@ -82,6 +82,7 @@ Env:
   ES_MAX_INDEX_BYTES   per-index cap; a page that
                        crosses it is dropped whole   (default 33554432)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -103,44 +104,48 @@ from typing import Any
 # dashboard-*-v1 indices" is a claim the repo can re-verify rather than
 # re-litigate.
 LEDGER: tuple[tuple[str, str], ...] = (
-    ("dashboard-config-v1",
-     "admin configuration singleton; only written by an admin save"),
-    ("dashboard-users-v1",
-     "user projections and per-user preferences; only written by a user"),
-    ("dashboard-alert-state-v1",
-     "operator acknowledgements and cooldowns; no ILM, so nothing prunes it"),
-    ("dashboard-canarytokens-v1",
-     "deployed decoy token definitions created through the canarytokens page"),
-    ("dashboard-credentials-v1",
-     "bait credentials provisioned into honeypot filesystems, with their ids"),
-    ("dashboard-ip-block-v1",
-     "the manual IP block list the VPS firewall puller consumes every 5 minutes"),
-    ("dashboard-reports-definitions-v1",
-     "report definitions singleton, operator-authored alongside config"),
-    ("dashboard-workbench-recipes-v1",
-     "analysis recipes, one immutable document per id:revision"),
-    ("dashboard-ml-anomaly-ack-v1",
-     "operator acknowledgements and notes on ML anomalies"),
-    ("dashboard-problem-reports-v1",
-     "operator-submitted problem reports; append-only, no ILM"),
+    ("dashboard-config-v1", "admin configuration singleton; only written by an admin save"),
+    ("dashboard-users-v1", "user projections and per-user preferences; only written by a user"),
+    (
+        "dashboard-alert-state-v1",
+        "operator acknowledgements and cooldowns; no ILM, so nothing prunes it",
+    ),
+    (
+        "dashboard-canarytokens-v1",
+        "deployed decoy token definitions created through the canarytokens page",
+    ),
+    (
+        "dashboard-credentials-v1",
+        "bait credentials provisioned into honeypot filesystems, with their ids",
+    ),
+    (
+        "dashboard-ip-block-v1",
+        "the manual IP block list the VPS firewall puller consumes every 5 minutes",
+    ),
+    (
+        "dashboard-reports-definitions-v1",
+        "report definitions singleton, operator-authored alongside config",
+    ),
+    ("dashboard-workbench-recipes-v1", "analysis recipes, one immutable document per id:revision"),
+    ("dashboard-ml-anomaly-ack-v1", "operator acknowledgements and notes on ML anomalies"),
+    ("dashboard-problem-reports-v1", "operator-submitted problem reports; append-only, no ILM"),
 )
 
 # The other dashboard-owned indices, and why they stay out.
 DERIVED: tuple[tuple[str, str], ...] = (
-    ("dashboard-payload-inventory-v1",
-     "rescanned from the payload stores by payload-inventory-worker"),
-    ("dashboard-payload-bytes-v1",
-     "byte accounting derived from the same scan"),
-    ("dashboard-static-analysis-v1",
-     "a pure function of a payload's bytes, content-hash keyed"),
-    ("dashboard-generated-reports-v1",
-     "produced by the reporter from a report definition"),
-    ("dashboard-workbench-runs-v1",
-     "the result of running a recipe; re-runnable once the recipe is back"),
-    ("dashboard-bff-v1-*",
-     "auth/session telemetry, written per request"),
-    ("dashboard-intelligence-archive-v1",
-     "derived from the upstream intel feeds"),
+    (
+        "dashboard-payload-inventory-v1",
+        "rescanned from the payload stores by payload-inventory-worker",
+    ),
+    ("dashboard-payload-bytes-v1", "byte accounting derived from the same scan"),
+    ("dashboard-static-analysis-v1", "a pure function of a payload's bytes, content-hash keyed"),
+    ("dashboard-generated-reports-v1", "produced by the reporter from a report definition"),
+    (
+        "dashboard-workbench-runs-v1",
+        "the result of running a recipe; re-runnable once the recipe is back",
+    ),
+    ("dashboard-bff-v1-*", "auth/session telemetry, written per request"),
+    ("dashboard-intelligence-archive-v1", "derived from the upstream intel feeds"),
 )
 
 LEDGER_INDEXES = tuple(name for name, _ in LEDGER)
@@ -170,8 +175,11 @@ class Response:
 
     @property
     def absent(self) -> bool:
-        return self.status == 404 and isinstance(self.document.get("error"), dict) \
+        return (
+            self.status == 404
+            and isinstance(self.document.get("error"), dict)
             and self.document["error"].get("type") == "index_not_found_exception"
+        )
 
 
 STATUS_MARK = b"\n@@apiary-es-status@@"
@@ -195,14 +203,27 @@ class Es:
         self.command = command
         self.timeout = timeout
 
-    def request(self, method: str, path: str, *, body: bytes | None = None,
-                content_type: str = JSON_CT,
-                body_file: Path | None = None) -> Response:
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        content_type: str = JSON_CT,
+        body_file: Path | None = None,
+    ) -> Response:
         if body_file is not None:
             body = body_file.read_bytes()
         argv = list(self.command) + [
-            "-sS", "-X", method, "--max-time", str(self.timeout),
-            "-o", "-", "-w", STATUS_MARK.decode() + "%{http_code}",
+            "-sS",
+            "-X",
+            method,
+            "--max-time",
+            str(self.timeout),
+            "-o",
+            "-",
+            "-w",
+            STATUS_MARK.decode() + "%{http_code}",
         ]
         if body is not None:
             argv += ["-H", f"Content-Type: {content_type}", "--data-binary", "@-"]
@@ -225,12 +246,14 @@ class Es:
         except ValueError as exc:
             raise TransportError(
                 f"{method} {path}: no HTTP status from the client "
-                f"(stdout tail {proc.stdout[-80:]!r})") from exc
+                f"(stdout tail {proc.stdout[-80:]!r})"
+            ) from exc
         return Response(status, _decode(method, path, status, payload))
 
     def json_request(self, method: str, path: str, body: dict | None = None) -> Response:
-        return self.request(method, path,
-                            body=json.dumps(body).encode() if body is not None else None)
+        return self.request(
+            method, path, body=json.dumps(body).encode() if body is not None else None
+        )
 
     def file_request(self, method: str, path: str, body_file: Path) -> Response:
         return self.request(method, path, body_file=body_file, content_type=NDJSON)
@@ -247,8 +270,10 @@ class Es:
         if response.status == 404:
             return False
         if response.status >= 400 or response.document.get("error"):
-            raise EsError(f"GET /{index}/_mapping: HTTP {response.status}: "
-                          f"{_brief(response.document.get('error'))}")
+            raise EsError(
+                f"GET /{index}/_mapping: HTTP {response.status}: "
+                f"{_brief(response.document.get('error'))}"
+            )
         return True
 
     def maybe_exists(self, index: str) -> bool:
@@ -290,21 +315,22 @@ def _brief(error: object) -> str:
 @dataclass
 class IndexResult:
     index: str
-    status: str          # "ok" | "truncated" | "empty" | "absent" | "failed"
+    status: str  # "ok" | "truncated" | "empty" | "absent" | "failed"
     documents: int = 0
     size: int = 0
     detail: str = ""
 
 
-def export_index(es: Es, index: str, dest: Path, page_size: int,
-                 max_bytes: int) -> IndexResult:
+def export_index(es: Es, index: str, dest: Path, page_size: int, max_bytes: int) -> IndexResult:
     """Mapping plus every document, as a `_bulk` body for that one index."""
     response = es.json_request("GET", f"/{index}/_mapping")
     if response.absent:
         return IndexResult(index, ABSENT, detail="index does not exist on this cluster")
     if response.status >= 400 or response.document.get("error"):
-        raise EsError(f"GET /{index}/_mapping: HTTP {response.status}: "
-                      f"{_brief(response.document.get('error'))}")
+        raise EsError(
+            f"GET /{index}/_mapping: HTTP {response.status}: "
+            f"{_brief(response.document.get('error'))}"
+        )
 
     # Unwrap the single `{index: {...}}` envelope and keep only `mappings`;
     # see the module docstring for why settings are dropped.
@@ -313,7 +339,8 @@ def export_index(es: Es, index: str, dest: Path, page_size: int,
     if not isinstance(mappings, dict):
         raise EsError(f"GET /{index}/_mapping: no mappings block")
     (dest / f"{index}.mapping.json").write_bytes(
-        json.dumps({"mappings": mappings}, indent=2, sort_keys=True).encode() + b"\n")
+        json.dumps({"mappings": mappings}, indent=2, sort_keys=True).encode() + b"\n"
+    )
 
     docs = dest / f"{index}.docs.ndjson"
     total = 0
@@ -326,14 +353,16 @@ def export_index(es: Es, index: str, dest: Path, page_size: int,
                 page = es.json_request(
                     "POST",
                     f"/{index}/_search?scroll={SCROLL_KEEPALIVE}&size={page_size}",
-                    {"query": {"match_all": {}}})
+                    {"query": {"match_all": {}}},
+                )
             else:
                 page = es.json_request(
-                    "POST", "/_search/scroll",
-                    {"scroll": SCROLL_KEEPALIVE, "scroll_id": scroll_id})
+                    "POST", "/_search/scroll", {"scroll": SCROLL_KEEPALIVE, "scroll_id": scroll_id}
+                )
             if page.status >= 400 or page.document.get("error"):
-                raise EsError(f"scrolling {index}: HTTP {page.status}: "
-                              f"{_brief(page.document.get('error'))}")
+                raise EsError(
+                    f"scrolling {index}: HTTP {page.status}: {_brief(page.document.get('error'))}"
+                )
             scroll_id = page.document.get("_scroll_id") or scroll_id
             hits = (page.document.get("hits") or {}).get("hits") or []
             if not hits:
@@ -344,10 +373,10 @@ def export_index(es: Es, index: str, dest: Path, page_size: int,
                 # exactly what `--restore` and the runbook do. Putting the
                 # name in the file as well would make it ambiguous which
                 # of a mismatching path or a mismatching line wins.
-                action = json.dumps({"index": {"_id": hit["_id"]}},
-                                    separators=(",", ":")).encode()
-                source = json.dumps(hit.get("_source") or {},
-                                    separators=(",", ":"), sort_keys=True).encode()
+                action = json.dumps({"index": {"_id": hit["_id"]}}, separators=(",", ":")).encode()
+                source = json.dumps(
+                    hit.get("_source") or {}, separators=(",", ":"), sort_keys=True
+                ).encode()
                 out.write(action + b"\n" + source + b"\n")
                 total += 1
                 written += len(action) + 2 + len(source) + 2
@@ -373,12 +402,13 @@ def export_index(es: Es, index: str, dest: Path, page_size: int,
     return IndexResult(index, "truncated" if truncated else "ok", total, written)
 
 
-def run_export(es: Es, dest: Path, indexes: tuple[str, ...], page_size: int,
-               max_bytes: int) -> int:
+def run_export(es: Es, dest: Path, indexes: tuple[str, ...], page_size: int, max_bytes: int) -> int:
     dest.mkdir(parents=True, exist_ok=True)
     if not es.alive():
-        print(f"es-operator-state: Elasticsearch is not reachable at {es.base} "
-              f"-- nothing exported", file=sys.stderr)
+        print(
+            f"es-operator-state: Elasticsearch is not reachable at {es.base} -- nothing exported",
+            file=sys.stderr,
+        )
         return 3
 
     # A document indexed microseconds before the read is invisible to
@@ -423,9 +453,12 @@ def _report(result: IndexResult, max_bytes: int) -> None:
     if result.status == "ok":
         print(f"  {result.index}: {result.documents} document(s), {_human(result.size)}")
     elif result.status == "truncated":
-        print(f"  {result.index}: {result.documents} document(s), "
-              f"{_human(result.size)} -- TRUNCATED at the {max_bytes}-byte "
-              f"per-index cap", file=sys.stderr)
+        print(
+            f"  {result.index}: {result.documents} document(s), "
+            f"{_human(result.size)} -- TRUNCATED at the {max_bytes}-byte "
+            f"per-index cap",
+            file=sys.stderr,
+        )
     elif result.status in (ABSENT, "empty"):
         print(f"  {result.index}: {result.detail}")
     else:
@@ -449,8 +482,9 @@ def _write_manifest(dest: Path, results: list[IndexResult], source: str) -> None
     for result in results:
         count = f"{result.documents} doc" + ("" if result.documents == 1 else "s")
         detail = f"   # {result.detail}" if result.detail else ""
-        lines.append(f"{result.status:<10} {result.index:<34} {count:>9} "
-                     f"{_human(result.size):>10}{detail}")
+        lines.append(
+            f"{result.status:<10} {result.index:<34} {count:>9} {_human(result.size):>10}{detail}"
+        )
     kept = [r for r in results if r.status in ("ok", "truncated")]
     lines += [
         "#",
@@ -458,8 +492,10 @@ def _write_manifest(dest: Path, results: list[IndexResult], source: str) -> None
         f"{_human(sum(r.size for r in kept))} of documents.",
     ]
     if any(r.status == "truncated" for r in results):
-        lines.append("# TRUNCATED: raise ES_MAX_INDEX_BYTES and re-run -- this "
-                     "archive is incomplete for the indices marked so.")
+        lines.append(
+            "# TRUNCATED: raise ES_MAX_INDEX_BYTES and re-run -- this "
+            "archive is incomplete for the indices marked so."
+        )
     if any(r.status == "failed" for r in results):
         lines.append("# FAILED: these indices are missing from this archive.")
     (dest / "MANIFEST.txt").write_text("\n".join(lines) + "\n")
@@ -471,8 +507,9 @@ def _write_manifest(dest: Path, results: list[IndexResult], source: str) -> None
 def parse_bulk(text: str) -> list[tuple[str, dict]]:
     lines = [line for line in text.splitlines() if line.strip()]
     if len(lines) % 2:
-        raise ValueError(f"bulk body has {len(lines)} lines -- not whole "
-                         f"action/document pairs (truncated file?)")
+        raise ValueError(
+            f"bulk body has {len(lines)} lines -- not whole action/document pairs (truncated file?)"
+        )
     pairs = []
     for action, source in zip(lines[0::2], lines[1::2], strict=False):
         parsed = json.loads(action)
@@ -500,16 +537,31 @@ def restore_one(es: Es, index: str, source: Path, template: str) -> tuple[str, i
         if created.status not in (200, 201) and not es.index_exists(target):
             # 400 with the target already present is the normal "restoring
             # over a live index" case; anything else has to be loud.
-            return target, 0, (f"could not create {target}: HTTP {created.status}: "
-                               f"{_brief(created.document.get('error'))}")
+            return (
+                target,
+                0,
+                (
+                    f"could not create {target}: HTTP {created.status}: "
+                    f"{_brief(created.document.get('error'))}"
+                ),
+            )
 
     response = es.file_request("POST", f"/{target}/_bulk", docs)
     if response.status >= 400:
-        return target, 0, (f"bulk index into {target} failed: HTTP "
-                           f"{response.status}: {_brief(response.document.get('error'))}")
+        return (
+            target,
+            0,
+            (
+                f"bulk index into {target} failed: HTTP "
+                f"{response.status}: {_brief(response.document.get('error'))}"
+            ),
+        )
     if response.document.get("errors"):
-        return target, 0, f"bulk index into {target} reported failures: " \
-                          f"{_bulk_failure(response.document)}"
+        return (
+            target,
+            0,
+            f"bulk index into {target} reported failures: {_bulk_failure(response.document)}",
+        )
     es.json_request("POST", f"/{target}/_refresh")
     return target, len(pairs), ""
 
@@ -529,12 +581,13 @@ def run_restore(es: Es, source: Path, template: str, only: tuple[str, ...]) -> i
         print(f"es-operator-state: {source} is not a directory", file=sys.stderr)
         return 2
     if not es.alive():
-        print(f"es-operator-state: Elasticsearch is not reachable at {es.base} "
-              f"-- nothing restored", file=sys.stderr)
+        print(
+            f"es-operator-state: Elasticsearch is not reachable at {es.base} -- nothing restored",
+            file=sys.stderr,
+        )
         return 3
 
-    found = sorted(path.name[: -len(".docs.ndjson")]
-                   for path in source.glob("*.docs.ndjson"))
+    found = sorted(path.name[: -len(".docs.ndjson")] for path in source.glob("*.docs.ndjson"))
     if only:
         found = [name for name in found if name in only]
     if not found:
@@ -584,8 +637,14 @@ def default_transport(base: str = "") -> list[str]:
         if ca:
             argv += ["--cacert", ca]
         return argv
-    argv = ["docker", "run", "--rm", "-i", "--network",
-            os.environ.get("ES_NETWORK", "apiary-es-clients")]
+    argv = [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--network",
+        os.environ.get("ES_NETWORK", "apiary-es-clients"),
+    ]
     tail: list[str] = []
     if config:
         argv += ["--user", "0:0", "-v", f"{config}:/run/apiary-es.curlrc:ro"]
@@ -638,34 +697,45 @@ def refuse_es_decoy(url):
         return
     version = doc.get("version") if isinstance(doc, dict) else None
     number = version.get("number") if isinstance(version, dict) else None
-    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+    if number == "7.17.9" or (
+        isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"
+    ):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
             "reached through the shim, https://elasticsearch:9243, with credentials "
             "(docs/elasticsearch-security.md)."
         )
+
+
 # --- end es decoy guard ---
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="es-operator-state-backup.py",
-        description="Export or restore the dashboard's operator-authored "
-                    "Elasticsearch state.",
+        description="Export or restore the dashboard's operator-authored Elasticsearch state.",
     )
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--dest", type=Path, metavar="DIR",
-                      help="export the ledger's indices into DIR")
-    mode.add_argument("--restore", type=Path, metavar="DIR",
-                      help="restore the documents exported into DIR")
-    mode.add_argument("--list", action="store_true",
-                      help="print the ledger and the deliberate exclusions")
-    parser.add_argument("--into", default="{index}", metavar="TEMPLATE",
-                        help="target index name for --restore; {index} expands "
-                             "to the exported name (default: %(default)s)")
-    parser.add_argument("--index", action="append", default=[], metavar="NAME",
-                        help="restrict to NAME; repeatable")
+    mode.add_argument(
+        "--dest", type=Path, metavar="DIR", help="export the ledger's indices into DIR"
+    )
+    mode.add_argument(
+        "--restore", type=Path, metavar="DIR", help="restore the documents exported into DIR"
+    )
+    mode.add_argument(
+        "--list", action="store_true", help="print the ledger and the deliberate exclusions"
+    )
+    parser.add_argument(
+        "--into",
+        default="{index}",
+        metavar="TEMPLATE",
+        help="target index name for --restore; {index} expands "
+        "to the exported name (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--index", action="append", default=[], metavar="NAME", help="restrict to NAME; repeatable"
+    )
     args = parser.parse_args(argv)
 
     if args.list:
@@ -686,13 +756,19 @@ def main(argv: list[str] | None = None) -> int:
     indexes = tuple(args.index) or LEDGER_INDEXES
     unknown = [name for name in indexes if name not in LEDGER_INDEXES]
     if unknown:
-        print(f"es-operator-state: not in the ledger: {', '.join(unknown)} -- "
-              f"either add it with a reason or accept it is never backed up",
-              file=sys.stderr)
+        print(
+            f"es-operator-state: not in the ledger: {', '.join(unknown)} -- "
+            f"either add it with a reason or accept it is never backed up",
+            file=sys.stderr,
+        )
         return 2
-    return run_export(es, args.dest, indexes,
-                      positive_int("ES_PAGE_SIZE", 500),
-                      positive_int("ES_MAX_INDEX_BYTES", 32 * 1024 * 1024))
+    return run_export(
+        es,
+        args.dest,
+        indexes,
+        positive_int("ES_PAGE_SIZE", 500),
+        positive_int("ES_MAX_INDEX_BYTES", 32 * 1024 * 1024),
+    )
 
 
 if __name__ == "__main__":

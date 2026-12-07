@@ -30,7 +30,9 @@ class GpuQueueCounts(unittest.TestCase):
             self.assertEqual(worker.gpu_queue_counts("http://es:9200"), (2, 1))
 
     def test_an_unreadable_queue_fails_open_to_zero(self) -> None:
-        with unittest.mock.patch.object(worker.gpu_queue, "list_queue", side_effect=OSError("down")):
+        with unittest.mock.patch.object(
+            worker.gpu_queue, "list_queue", side_effect=OSError("down")
+        ):
             self.assertEqual(worker.gpu_queue_counts("http://es:9200"), (0, 0))
 
 
@@ -43,7 +45,9 @@ class UnloadOllamaModel(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["json"], {"model": "qwen3:14b", "keep_alive": 0})
 
     def test_a_failed_unload_is_not_fatal(self) -> None:
-        with unittest.mock.patch.object(worker.requests, "post", side_effect=requests.ConnectionError("no route")):
+        with unittest.mock.patch.object(
+            worker.requests, "post", side_effect=requests.ConnectionError("no route")
+        ):
             worker.unload_ollama_model("http://ollama:11434", "qwen3:14b")
 
 

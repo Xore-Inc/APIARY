@@ -64,6 +64,7 @@ Three defects in the original version of this file, fixed here:
    that outlived the freeze. The layout-root assertion that went with them
    moved to test_2619_fix.py, retargeted at the 3.12 root.
 """
+
 import pathlib
 import re
 import shlex
@@ -194,6 +195,7 @@ CONPOT_DOCKERFILE = f"{CONPOT_DIR}/Dockerfile"
 
 # --- helpers --------------------------------------------------------------
 
+
 def _tracked_files():
     """Repo-tracked paths, relative to REPO_ROOT.
 
@@ -205,7 +207,9 @@ def _tracked_files():
     try:
         out = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "ls-files", "-z"],
-            capture_output=True, check=True, text=True,
+            capture_output=True,
+            check=True,
+            text=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError) as exc:  # pragma: no cover
         pytest.skip(f"git ls-files unavailable: {exc}")
@@ -263,6 +267,7 @@ def _copy_sources(instructions):
 
 
 # --- golang:1.26-alpine bump ---------------------------------------------
+
 
 @pytest.mark.parametrize("name,relpath", sorted(GOLANG_DOCKERFILES.items()))
 def test_golang_dockerfile_exists(name, relpath):
@@ -329,6 +334,7 @@ def test_golang_pins_are_consistent_across_the_whole_repo():
 
 # --- same-version digest refreshes ---------------------------------------
 
+
 @pytest.mark.parametrize("image,spec", sorted(SAME_VERSION_REFRESHES.items()))
 def test_same_version_refresh_applied(image, spec):
     for relpath in spec["files"]:
@@ -353,9 +359,9 @@ def test_same_version_refresh_applied(image, spec):
         # holds is that a file naming the tag pins it by digest, and that none
         # of the stale digests above is present.
         if f"{image}:" in text or f"{image}@" in text:
-            assert re.search(re.escape(image) + r"@sha256:[0-9a-f]{64}", text) or image not in text, (
-                f"{relpath} names {image} without a digest pin -- #2314"
-            )
+            assert (
+                re.search(re.escape(image) + r"@sha256:[0-9a-f]{64}", text) or image not in text
+            ), f"{relpath} names {image} without a digest pin -- #2314"
 
 
 def test_no_stale_digest_pins_remain_anywhere():
@@ -373,8 +379,7 @@ def test_no_stale_digest_pins_remain_anywhere():
         if relpath == SELF_RELPATH:
             continue
         name = pathlib.PurePosixPath(relpath).name
-        if not (name.startswith("Dockerfile")
-                or name.endswith((".yml", ".yaml", ".sh"))):
+        if not (name.startswith("Dockerfile") or name.endswith((".yml", ".yaml", ".sh"))):
             continue
         path = REPO_ROOT / relpath
         if not path.is_file():
@@ -400,6 +405,7 @@ def test_no_stale_digest_pins_remain_anywhere():
 # old pin from instructions, and requires the 3.12 root in all six
 # scripts. What stays below is version-agnostic.
 
+
 def test_conpot_copied_files_exist_in_the_build_context():
     """Every COPY source must exist. The 24.04.1 failure was a build-time
     missing path; a COPY naming a file that isn't there is the same class
@@ -410,8 +416,7 @@ def test_conpot_copied_files_exist_in_the_build_context():
     assert sources, f"{CONPOT_DOCKERFILE} has no COPY instructions to check"
     missing = [s for s in sources if not (REPO_ROOT / CONPOT_DIR / s).is_file()]
     assert not missing, (
-        f"{CONPOT_DOCKERFILE} COPYs files absent from the build context "
-        f"({CONPOT_DIR}/): {missing}"
+        f"{CONPOT_DOCKERFILE} COPYs files absent from the build context ({CONPOT_DIR}/): {missing}"
     )
 
 
@@ -432,7 +437,8 @@ def test_conpot_run_executes_every_copied_patch_script():
     assert patches, f"{CONPOT_DOCKERFILE} COPYs no *_patch.py scripts"
     run_text = " ".join(ln for ln in instructions if re.match(r"^RUN\s", ln, re.IGNORECASE))
     never_run = [
-        src for src, dest in patches
+        src
+        for src, dest in patches
         if not re.search(rf"python[0-9.]*\s+{re.escape(dest)}(?:\s|$)", run_text)
     ]
     assert not never_run, (

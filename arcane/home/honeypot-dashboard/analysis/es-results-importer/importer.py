@@ -52,6 +52,7 @@ artifact kinds sharing one index. `binary` sources carrying `id_suffix`/
 callgraph for one sample coexist in ghidra-report-artifacts-v1 without
 colliding.
 """
+
 import base64
 import hashlib
 import json
@@ -72,7 +73,9 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
 SHARD_COUNT = int(os.getenv("SHARD_COUNT", "1"))
 _hostname_shard = re.search(r"-(\d+)$", os.getenv("HOSTNAME", ""))
-SHARD_INDEX = int(os.getenv("SHARD_INDEX", _hostname_shard.group(1) if _hostname_shard else "0")) % max(SHARD_COUNT, 1)
+SHARD_INDEX = int(
+    os.getenv("SHARD_INDEX", _hostname_shard.group(1) if _hostname_shard else "0")
+) % max(SHARD_COUNT, 1)
 
 # (env var, source label, ES index, id field(s) in the JSON, namespace field
 # in the ES document). id_fields is a tuple tried in order -- the first
@@ -233,7 +236,11 @@ SOURCES = [
 # ghidra_callgraph_svg above, which stayed as two explicit dicts
 # specifically because they *aren't* interchangeable copies of each
 # other) would just be noise here.
-_SANDBOX_RESULT_ENV_VARS = ("SANDBOX_RESULTS_DIR", "WINDOWS_SANDBOX_RESULTS_DIR", "GHOSTS_SANDBOX_RESULTS_DIR")
+_SANDBOX_RESULT_ENV_VARS = (
+    "SANDBOX_RESULTS_DIR",
+    "WINDOWS_SANDBOX_RESULTS_DIR",
+    "GHOSTS_SANDBOX_RESULTS_DIR",
+)
 _SANDBOX_EXPORT_KINDS = (
     (".host.pcap", "host_pcap", "application/vnd.tcpdump.pcap"),
     (".guest.pcap", "guest_pcap", "application/vnd.tcpdump.pcap"),
@@ -241,16 +248,18 @@ _SANDBOX_EXPORT_KINDS = (
 )
 for _env in _SANDBOX_RESULT_ENV_VARS:
     for _suffix, _kind, _content_type in _SANDBOX_EXPORT_KINDS:
-        SOURCES.append({
-            "env": _env,
-            "label": f"sandbox_export_{_kind}",
-            "index": "sandbox-export-artifacts-v1",
-            "glob": f"*{_suffix}",
-            "chunked": True,
-            "id_suffix": _suffix,
-            "artifact_kind": _kind,
-            "content_type": _content_type,
-        })
+        SOURCES.append(
+            {
+                "env": _env,
+                "label": f"sandbox_export_{_kind}",
+                "index": "sandbox-export-artifacts-v1",
+                "glob": f"*{_suffix}",
+                "chunked": True,
+                "id_suffix": _suffix,
+                "artifact_kind": _kind,
+                "content_type": _content_type,
+            }
+        )
 
 # A cowrie session left connected for hours (an attacker idling, or a stuck
 # shell) can produce a ttylog well beyond a normal few-KB/MB session. Rather
@@ -394,12 +403,16 @@ def merge_verdict_fragments(prev: dict, label: str, fragments: list) -> dict:
 
 def contributing_analyses(body: dict) -> list:
     """Which analyses currently have something to say about this hash."""
-    return sorted(name for name, present in [
-        ("ghidra", body["ghidra_family"]),
-        ("github_analysis", body["github_family"]),
-        ("revdeck", body["revdeck_status"] or body["revdeck_answer"]),
-        ("sandbox", body["sandbox_risk_level"]),
-    ] if present)
+    return sorted(
+        name
+        for name, present in [
+            ("ghidra", body["ghidra_family"]),
+            ("github_analysis", body["github_family"]),
+            ("revdeck", body["revdeck_status"] or body["revdeck_answer"]),
+            ("sandbox", body["sandbox_risk_level"]),
+        ]
+        if present
+    )
 
 
 def verdict_docs_for(existing: dict, label: str, touched: list, now: str) -> list:
@@ -413,17 +426,19 @@ def verdict_docs_for(existing: dict, label: str, touched: list, now: str) -> lis
     actions = []
     for sha, fragments in sorted(by_sha.items()):
         body = merge_verdict_fragments(existing.get(sha) or {}, label, fragments)
-        actions.append({
-            "_op_type": "index",
-            "_index": IOC_VERDICTS_INDEX,
-            "_id": sha,
-            "_source": dict(
-                body,
-                sha256=sha,
-                contributing_analyses=contributing_analyses(body),
-                updated=now,
-            ),
-        })
+        actions.append(
+            {
+                "_op_type": "index",
+                "_index": IOC_VERDICTS_INDEX,
+                "_id": sha,
+                "_source": dict(
+                    body,
+                    sha256=sha,
+                    contributing_analyses=contributing_analyses(body),
+                    updated=now,
+                ),
+            }
+        )
     return actions
 
 
@@ -444,7 +459,9 @@ def write_verdict_docs(es, label: str, touched: list) -> int:
         bulk(es, actions, stats_only=False, raise_on_error=False)
         return len(actions)
     except Exception as exc:
-        logger.warning(f"{label}: ioc-verdicts projection update failed (side-write, ignored): {exc}")
+        logger.warning(
+            f"{label}: ioc-verdicts projection update failed (side-write, ignored): {exc}"
+        )
         return 0
 
 
@@ -582,7 +599,9 @@ def scan_source(source: dict, root: Path, state: dict) -> list:
             if size == 0:
                 continue
             if size > MAX_CHUNKED_ARTIFACT_BYTES:
-                logger.warning(f"{source['label']}: skipping {path} ({size} bytes, over the {MAX_CHUNKED_ARTIFACT_BYTES}-byte sanity cap)")
+                logger.warning(
+                    f"{source['label']}: skipping {path} ({size} bytes, over the {MAX_CHUNKED_ARTIFACT_BYTES}-byte sanity cap)"
+                )
                 continue
             try:
                 data = path.read_bytes()
@@ -594,7 +613,7 @@ def scan_source(source: dict, root: Path, state: dict) -> list:
             total_chunks = (len(data) + CHUNK_BYTES - 1) // CHUNK_BYTES
             now = datetime.now(UTC).isoformat()
             for index in range(total_chunks):
-                chunk = data[index * CHUNK_BYTES: (index + 1) * CHUNK_BYTES]
+                chunk = data[index * CHUNK_BYTES : (index + 1) * CHUNK_BYTES]
                 action = {
                     "_op_type": "index",
                     "_index": source["index"],
@@ -623,7 +642,9 @@ def scan_source(source: dict, root: Path, state: dict) -> list:
         if binary:
             size = path.stat().st_size
             if size > MAX_TTYLOG_BYTES:
-                logger.warning(f"{source['label']}: skipping {path} ({size} bytes, over the {MAX_TTYLOG_BYTES}-byte cap)")
+                logger.warning(
+                    f"{source['label']}: skipping {path} ({size} bytes, over the {MAX_TTYLOG_BYTES}-byte cap)"
+                )
                 continue
             try:
                 raw = path.read_bytes()
@@ -745,7 +766,9 @@ def run_pass(es: Elasticsearch, state: dict) -> int:
         ok, errors = dispatch_bulk(es, pending, source)
         failed_ids = {e.get("index", {}).get("_id") for e in errors}
         if failed_ids:
-            logger.warning(f"{source['label']}: {len(failed_ids)} document(s) failed to index, will retry next pass")
+            logger.warning(
+                f"{source['label']}: {len(failed_ids)} document(s) failed to index, will retry next pass"
+            )
         advance_state_after_bulk(pending, failed_ids, state)
         total += ok
         logger.info(f"{source['label']}: indexed {ok} document(s)")

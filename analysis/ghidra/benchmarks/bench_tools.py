@@ -105,8 +105,10 @@ WRITE_TOOL: dict[str, Any] = {
         "parameters": {
             "type": "object",
             "properties": {
-                "path": {"type": "string",
-                         "description": "Relative path inside the case directory, e.g. main.rs."},
+                "path": {
+                    "type": "string",
+                    "description": "Relative path inside the case directory, e.g. main.rs.",
+                },
                 "content": {"type": "string", "description": "Full file content to write."},
             },
             "required": ["path", "content"],
@@ -124,7 +126,12 @@ READ_TOOL: dict[str, Any] = {
         ),
         "parameters": {
             "type": "object",
-            "properties": {"path": {"type": "string", "description": "Relative path inside the case directory."}},
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Relative path inside the case directory.",
+                }
+            },
             "required": ["path"],
         },
     },
@@ -137,8 +144,12 @@ LIST_TOOL: dict[str, Any] = {
         "description": "List the files written in this case's sandbox directory, with their sizes.",
         "parameters": {
             "type": "object",
-            "properties": {"path": {"type": "string",
-                                    "description": "Optional relative subdirectory; omit for the case root."}},
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Optional relative subdirectory; omit for the case root.",
+                }
+            },
         },
     },
 }
@@ -229,7 +240,8 @@ def list_files(path: str = "") -> str:
         return f"no such directory in this case directory: {path}"
     rows = sorted(
         f"{item.relative_to(base).as_posix()}  {item.stat().st_size}"
-        for item in base.rglob("*") if item.is_file() and not item.is_symlink()
+        for item in base.rglob("*")
+        if item.is_file() and not item.is_symlink()
     )
     return "\n".join(rows) if rows else "(no files written yet)"
 
@@ -321,6 +333,7 @@ def search_results(query: str, limit: int = 5) -> str:
 
 def fetch_text(url: str) -> str:
     from urllib.parse import urlparse
+
     scheme = urlparse(url).scheme
     if scheme not in ("http", "https"):
         return f"refused: only http and https are allowed, got {scheme!r}"
@@ -336,6 +349,7 @@ def fetch_text(url: str) -> str:
 def urlopen_text(url: str, timeout: int = 25) -> str:
     """Fetch raw HTML with the standard library. There is no other dependency."""
     import urllib.request
+
     req = urllib.request.Request(
         url, headers={"User-Agent": "Mozilla/5.0 (compatible; apiary-benchmark/1.0)"}
     )
@@ -344,11 +358,14 @@ def urlopen_text(url: str, timeout: int = 25) -> str:
 
 
 _TAG = __import__("re").compile(r"<[^>]+>")
-_SCRIPT = __import__("re").compile(r"<(script|style)\b[^>]*>.*?</\1>", __import__("re").S | __import__("re").I)
+_SCRIPT = __import__("re").compile(
+    r"<(script|style)\b[^>]*>.*?</\1>", __import__("re").S | __import__("re").I
+)
 
 
 def _html_to_text(raw: str) -> str:
     import re as _re
+
     stripped = _SCRIPT.sub(" ", raw)
     stripped = _re.sub(r"<br\s*/?>|</p>|</div>|</li>|</h[1-6]>", "\n", stripped, flags=_re.I)
     return _re.sub(r"\n{3,}", "\n\n", _TAG.sub(" ", stripped)).strip()
@@ -414,8 +431,7 @@ def extract_call(message: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
             # siblings of the name rather than nested under an `arguments` key.
             # Requiring the wrapper made a well-formed write call look like no
             # call at all, which is silently the "model ignored the tool" result.
-            flat = {k: v for k, v in value.items()
-                    if k not in ("name", "tool", "function")}
+            flat = {k: v for k, v in value.items() if k not in ("name", "tool", "function")}
             if flat:
                 args = flat
         if name and isinstance(args, dict):
@@ -432,13 +448,16 @@ def assistant_text(message: dict[str, Any]) -> str:
     text = (message.get("content") or "").strip()
     if text:
         return text
-    return "\n".join(json.dumps(call, sort_keys=True)
-                     for call in (message.get("tool_calls") or []))
+    return "\n".join(json.dumps(call, sort_keys=True) for call in (message.get("tool_calls") or []))
 
 
-def conduct_tool_rounds(request_json, url: str, body: dict[str, Any],
-                        first_response: dict[str, Any],
-                        max_rounds: int | None = None) -> dict[str, Any]:
+def conduct_tool_rounds(
+    request_json,
+    url: str,
+    body: dict[str, Any],
+    first_response: dict[str, Any],
+    max_rounds: int | None = None,
+) -> dict[str, Any]:
     """Drive the assistant/tool exchange and return the final model response.
 
     `request_json` is the harness's own transport, injected rather than
@@ -457,8 +476,15 @@ def conduct_tool_rounds(request_json, url: str, body: dict[str, Any],
         name, args = call
         result = run_tool(name, args)
         status, reason = call_status(name, result)
-        transcript_turns.append({"tool": name, "arguments": args, "status": status,
-                                 "reason": reason, "result": result[:2000]})
+        transcript_turns.append(
+            {
+                "tool": name,
+                "arguments": args,
+                "status": status,
+                "reason": reason,
+                "result": result[:2000],
+            }
+        )
         # Ollama needs the structured call in the assistant history. Keeping
         # only its empty content makes the following tool result an orphan and
         # can produce an empty stop response after burning real output tokens.

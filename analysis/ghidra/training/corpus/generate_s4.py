@@ -37,19 +37,21 @@ def convert_entries(entries: list[dict]) -> list[Record]:
         completion = entry.get("output") or entry.get("answer") or entry.get("comment")
         if prompt is None or completion is None:
             raise ValueError(f"entry {i}: missing prompt/completion for task {task!r}")
-        records.append(Record(
-            id=f"s4-{entry.get('id', i)}",
-            slice="S4",
-            family=task,
-            source_path=entry.get("source_path", "rex86.zip"),
-            prompt=prompt,
-            completion=completion,
-            meta={
-                "rex86_internal_split": entry.get("split"),  # #847: verify before use
-                "license": "CC-BY-4.0",
-                "zenodo": "15420461",
-            },
-        ))
+        records.append(
+            Record(
+                id=f"s4-{entry.get('id', i)}",
+                slice="S4",
+                family=task,
+                source_path=entry.get("source_path", "rex86.zip"),
+                prompt=prompt,
+                completion=completion,
+                meta={
+                    "rex86_internal_split": entry.get("split"),  # #847: verify before use
+                    "license": "CC-BY-4.0",
+                    "zenodo": "15420461",
+                },
+            )
+        )
     return records
 
 
@@ -58,9 +60,21 @@ def demo() -> None:
 
     fixture = [
         {"id": "1", "task": "intent", "input": "mov eax, ebx", "output": "copy ebx into eax"},
-        {"id": "2", "task": "qa", "question": "what does xor eax,eax do?", "answer": "zeroes eax", "split": "train"},
+        {
+            "id": "2",
+            "task": "qa",
+            "question": "what does xor eax,eax do?",
+            "answer": "zeroes eax",
+            "split": "train",
+        },
         {"id": "3", "task": "complete_code", "code": "push ebp\n???", "output": "mov ebp, esp"},
-        {"id": "4", "task": "comment", "input": "call malloc", "comment": "heap allocation", "split": "test"},
+        {
+            "id": "4",
+            "task": "comment",
+            "input": "call malloc",
+            "comment": "heap allocation",
+            "split": "test",
+        },
     ]
     records = convert_entries(fixture)
     assert len(records) == 4

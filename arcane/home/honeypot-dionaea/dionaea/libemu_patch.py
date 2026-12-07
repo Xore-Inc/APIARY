@@ -48,6 +48,7 @@ The fixes, applied to the libemu source tree before it is built:
 Usage: libemu_patch.py <libemu source dir>   (the build stage in the
 Dockerfile). Idempotent.
 """
+
 import sys
 from pathlib import Path
 
@@ -86,7 +87,9 @@ def patch_file(path, old, new, label):
     if MARKER in text:
         return f"libemu_patch: {label} already patched, skipping"
     if text.count(old) != 1:
-        raise SystemExit(f"libemu_patch: unexpected layout in {path} ({label}): expected exactly one match")
+        raise SystemExit(
+            f"libemu_patch: unexpected layout in {path} ({label}): expected exactly one match"
+        )
     path.write_text(text.replace(old, new, 1))
     return f"libemu_patch: patched {label}"
 
@@ -94,7 +97,9 @@ def patch_file(path, old, new, label):
 def apply_patch(src):
     src = Path(src)
     return [
-        patch_file(src / "src" / "emu_hashtable.c", HASHTABLE_OLD, HASHTABLE_NEW, "emu_hashtable_new"),
+        patch_file(
+            src / "src" / "emu_hashtable.c", HASHTABLE_OLD, HASHTABLE_NEW, "emu_hashtable_new"
+        ),
         patch_file(src / "src" / "functions" / "idiv.c", IDIV_OLD, IDIV_NEW, "idiv"),
     ]
 

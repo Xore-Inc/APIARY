@@ -30,14 +30,54 @@ geo_mmdb = load("geo_mmdb")
 def finished_run(tmp: Path) -> dict:
     pcap = Pcap(tmp / "guest.pcap")
     pcap.add(eth(ipv4(GUEST, SERVER, 17, udp(5353, 53, dns_query("evil.example")))))
-    pcap.add(eth(ipv4(SERVER, GUEST, 17, udp(53, 5353, dns_query("evil.example", response=True, answer="198.18.0.1")))))
+    pcap.add(
+        eth(
+            ipv4(
+                SERVER,
+                GUEST,
+                17,
+                udp(53, 5353, dns_query("evil.example", response=True, answer="198.18.0.1")),
+            )
+        )
+    )
     http_exchange(pcap)
     pcap.close()
-    (tmp / "actions.jsonl").write_text(json.dumps({"seq": 1, "t": 1_700_000_000.5, "actor": "alice", "by": "analyst", "action": "take", "detail": {}}) + "\n")
-    (tmp / "stats.jsonl").write_text("\n".join(json.dumps({"t": 1_700_000_000 + i, "cpu_pct": 10.0 * i, "rss_kib": 1000 + i, "evil": "x"}) for i in range(3)) + "\nnot json\n")
-    return {"version": 1, "route": "windows-sandbox", "run_id": "run_" + "a" * 16, "job": "windows-x", "published_at": 1_700_000_000,
-            "feeds": {"pcap": str(tmp / "guest.pcap"), "actions": str(tmp / "actions.jsonl"), "stats_log": str(tmp / "stats.jsonl"),
-                      "guest_net": GUEST, "stats_domain": "never-read"}}
+    (tmp / "actions.jsonl").write_text(
+        json.dumps(
+            {
+                "seq": 1,
+                "t": 1_700_000_000.5,
+                "actor": "alice",
+                "by": "analyst",
+                "action": "take",
+                "detail": {},
+            }
+        )
+        + "\n"
+    )
+    (tmp / "stats.jsonl").write_text(
+        "\n".join(
+            json.dumps(
+                {"t": 1_700_000_000 + i, "cpu_pct": 10.0 * i, "rss_kib": 1000 + i, "evil": "x"}
+            )
+            for i in range(3)
+        )
+        + "\nnot json\n"
+    )
+    return {
+        "version": 1,
+        "route": "windows-sandbox",
+        "run_id": "run_" + "a" * 16,
+        "job": "windows-x",
+        "published_at": 1_700_000_000,
+        "feeds": {
+            "pcap": str(tmp / "guest.pcap"),
+            "actions": str(tmp / "actions.jsonl"),
+            "stats_log": str(tmp / "stats.jsonl"),
+            "guest_net": GUEST,
+            "stats_domain": "never-read",
+        },
+    }
 
 
 class RecordedFeed(unittest.TestCase):
@@ -63,7 +103,16 @@ class RecordedFeed(unittest.TestCase):
     def test_sysmon_events_are_merged_by_time(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            extra = [{"k": "proc", "t": 1_700_000_000.02, "pid": 7, "name": "cmd.exe", "source": "sysmon"}, {"k": "bogus", "t": 1}]
+            extra = [
+                {
+                    "k": "proc",
+                    "t": 1_700_000_000.02,
+                    "pid": 7,
+                    "name": "cmd.exe",
+                    "source": "sysmon",
+                },
+                {"k": "bogus", "t": 1},
+            ]
             live_feed.record_feed(finished_run(tmp), tmp / "feed.jsonl", extra=extra)
             lines = [json.loads(line) for line in (tmp / "feed.jsonl").read_text().splitlines()]
             self.assertTrue(lines[0]["sources"]["processes"]["live"])
@@ -97,9 +146,13 @@ class RecordedFeed(unittest.TestCase):
             self.assertEqual((facts["files"], len(files)), (1, 1))
             stream = json.loads(files[0].read_text())
             self.assertEqual([m["dir"] for m in stream["messages"]], ["out", "in"])
-            none = live_feed.dump_streams(Path(state["feeds"]["pcap"]), out, "windows-y", GUEST, max_conns=0)
+            none = live_feed.dump_streams(
+                Path(state["feeds"]["pcap"]), out, "windows-y", GUEST, max_conns=0
+            )
             self.assertEqual(none["files"], 0)
-            self.assertEqual(live_feed.dump_streams(Path(state["feeds"]["pcap"]), out, "../x", GUEST)["files"], 0)
+            self.assertEqual(
+                live_feed.dump_streams(Path(state["feeds"]["pcap"]), out, "../x", GUEST)["files"], 0
+            )
 
     def test_stats_logger_writes_until_stopped(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -111,7 +164,11 @@ class RecordedFeed(unittest.TestCase):
                 calls.append(domain)
                 if len(calls) >= 3:
                     stop.set()
-                return {"cpu.time": str(len(calls) * 10**9), "vcpu.current": "1", "balloon.rss": "2048"}
+                return {
+                    "cpu.time": str(len(calls) * 10**9),
+                    "vcpu.current": "1",
+                    "balloon.rss": "2048",
+                }
 
             live_feed.stats_logger("dom", path, stop, every=0.01, reader=reader)
             rows = [json.loads(line) for line in path.read_text().splitlines()]
@@ -141,8 +198,18 @@ def mmdb(path: Path) -> None:
         return bytes([0xE0 | n])
 
     data = m(1) + s("country") + m(1) + s("iso_code") + s("DE")
-    meta = m(4) + s("node_count") + bytes([0xC1]) + bytes([node_count]) + s("record_size") + bytes([0xC1, 24]) \
-        + s("ip_version") + bytes([0xA1, 4]) + s("database_type") + s("Test")
+    meta = (
+        m(4)
+        + s("node_count")
+        + bytes([0xC1])
+        + bytes([node_count])
+        + s("record_size")
+        + bytes([0xC1, 24])
+        + s("ip_version")
+        + bytes([0xA1, 4])
+        + s("database_type")
+        + s("Test")
+    )
     path.write_bytes(nodes + b"\0" * 16 + data + geo_mmdb.META_MARKER + meta)
 
 

@@ -27,8 +27,13 @@ report = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(report)
 
 
-def record(name: str, *, last_sync_at: str | None = "2026-09-04T00:00:00Z",
-           status: str = "success", commit: str = "a" * 40) -> dict:
+def record(
+    name: str,
+    *,
+    last_sync_at: str | None = "2026-09-04T00:00:00Z",
+    status: str = "success",
+    commit: str = "a" * 40,
+) -> dict:
     return {
         "name": name,
         "lastSyncStatus": status,
@@ -47,7 +52,9 @@ class DriftReportExitCodeTest(unittest.TestCase):
         orig_run = report.subprocess.run
         report.fetch_syncs = lambda api_key: recs
         report.commits_behind = lambda commit, repo_root, fetched: 0
-        report.subprocess.run = lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "0", "stderr": ""})()
+        report.subprocess.run = lambda *a, **k: type(
+            "R", (), {"returncode": 0, "stdout": "0", "stderr": ""}
+        )()
         report.os.environ["ARCANE_API_KEY"] = "fixture-key"
         sys.argv = ["arcane-sync-drift-report.py"] + (argv or [])
         out, err = io.StringIO(), io.StringIO()
@@ -64,8 +71,9 @@ class DriftReportExitCodeTest(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def test_healthy_fleet_exits_zero(self) -> None:
-        rc, _, _ = self.run_main([record("honeypot-elk"), record("honeypot-keycloak")],
-                                 argv=["--behind-days", "3650"])
+        rc, _, _ = self.run_main(
+            [record("honeypot-elk"), record("honeypot-keycloak")], argv=["--behind-days", "3650"]
+        )
         self.assertEqual(rc, 0)
 
     def test_never_synced_record_does_not_crash_and_fails_the_run(self) -> None:
@@ -81,20 +89,29 @@ class DriftReportExitCodeTest(unittest.TestCase):
 
     def test_absent_and_unparseable_last_sync_at_also_fail(self) -> None:
         for label, rec in (
-            ("key absent", {"name": "no-key", "lastSyncStatus": "success",
-                            "lastSyncCommit": "b" * 40, "autoSync": False}),
+            (
+                "key absent",
+                {
+                    "name": "no-key",
+                    "lastSyncStatus": "success",
+                    "lastSyncCommit": "b" * 40,
+                    "autoSync": False,
+                },
+            ),
             ("unparseable", record("garbage-ts", last_sync_at="not-a-timestamp")),
         ):
             with self.subTest(label):
-                rc, _, err = self.run_main([record("honeypot-elk"), rec],
-                                           argv=["--behind-days", "3650"])
+                rc, _, err = self.run_main(
+                    [record("honeypot-elk"), rec], argv=["--behind-days", "3650"]
+                )
                 self.assertEqual(rc, 1)
                 self.assertIn("NO READABLE lastSyncAt", err)
 
     def test_structural_failure_is_exempt_but_still_printed(self) -> None:
         recs = [record("honeypot-elk"), record("fixture-structural", status="failed")]
-        with mock.patch.dict(report.KNOWN_STRUCTURAL_FAILURES,
-                             {"fixture-structural": "fixture reason"}):
+        with mock.patch.dict(
+            report.KNOWN_STRUCTURAL_FAILURES, {"fixture-structural": "fixture reason"}
+        ):
             rc, out, err = self.run_main(recs, argv=["--behind-days", "3650"])
         self.assertEqual(rc, 0, "a named structural `failed` must not fail the run")
         self.assertIn("EXEMPT", out)
@@ -102,9 +119,13 @@ class DriftReportExitCodeTest(unittest.TestCase):
         self.assertNotIn("FAILED:", err)
 
     def test_unexempt_failure_fails_the_run(self) -> None:
-        recs = [record("fixture-structural", status="failed"), record("honeypot-elk", status="failed")]
-        with mock.patch.dict(report.KNOWN_STRUCTURAL_FAILURES,
-                             {"fixture-structural": "fixture reason"}):
+        recs = [
+            record("fixture-structural", status="failed"),
+            record("honeypot-elk", status="failed"),
+        ]
+        with mock.patch.dict(
+            report.KNOWN_STRUCTURAL_FAILURES, {"fixture-structural": "fixture reason"}
+        ):
             rc, _, err = self.run_main(recs, argv=["--behind-days", "3650"])
         self.assertEqual(rc, 1)
         self.assertIn("FAILED: honeypot-elk", err)

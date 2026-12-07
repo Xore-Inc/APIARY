@@ -28,6 +28,7 @@ scope: no sensor in this stack's real ingest pipeline (docs/ml-worker-plan.md
 §5.3, tests/fixtures.py) emits a raw-payload byte field at all, so there is
 nothing to aggregate yet. Still hardcoded neutral in extract_features().
 """
+
 import collections
 import json
 import os
@@ -183,7 +184,9 @@ class SessionFeatureTracker:
         self._load()
 
     @staticmethod
-    def _touch(last_seen: collections.OrderedDict, key: str, now_ts: float, cap: int, *keyed_dicts) -> None:
+    def _touch(
+        last_seen: collections.OrderedDict, key: str, now_ts: float, cap: int, *keyed_dicts
+    ) -> None:
         """Record key as just-active (moving it to the most-recent end of
         last_seen) and evict the least-recently-active key -- from
         last_seen and every dict in keyed_dicts -- once len(last_seen)
@@ -203,11 +206,22 @@ class SessionFeatureTracker:
         ip = _get_ip(src) or ""
         session = _get_session_id(src)
         if ip:
-            self._touch(self._ip_last_seen, ip, now_ts, MAX_PERSISTED_IPS,
-                        self._state.ip_ports, self._state.ip_failed_logins)
+            self._touch(
+                self._ip_last_seen,
+                ip,
+                now_ts,
+                MAX_PERSISTED_IPS,
+                self._state.ip_ports,
+                self._state.ip_failed_logins,
+            )
         if session:
-            self._touch(self._session_last_seen, session, now_ts, MAX_PERSISTED_SESSIONS,
-                        self._state.session_counts)
+            self._touch(
+                self._session_last_seen,
+                session,
+                now_ts,
+                MAX_PERSISTED_SESSIONS,
+                self._state.session_counts,
+            )
         return _step(self._state, src, now_ts)
 
     # ------------------------------------------------------------------
@@ -220,16 +234,28 @@ class SessionFeatureTracker:
 
     def save(self) -> None:
         kept_ips = {
-            ip for ip, _ in sorted(self._ip_last_seen.items(), key=lambda kv: kv[1], reverse=True)[:MAX_PERSISTED_IPS]
+            ip
+            for ip, _ in sorted(self._ip_last_seen.items(), key=lambda kv: kv[1], reverse=True)[
+                :MAX_PERSISTED_IPS
+            ]
         }
         kept_sessions = {
-            s for s, _ in sorted(self._session_last_seen.items(), key=lambda kv: kv[1], reverse=True)[:MAX_PERSISTED_SESSIONS]
+            s
+            for s, _ in sorted(self._session_last_seen.items(), key=lambda kv: kv[1], reverse=True)[
+                :MAX_PERSISTED_SESSIONS
+            ]
         }
         payload = {
-            "session_counts": {s: c for s, c in self._state.session_counts.items() if s in kept_sessions},
-            "ip_ports": {ip: list(self._state.ip_ports[ip]) for ip in kept_ips if ip in self._state.ip_ports},
+            "session_counts": {
+                s: c for s, c in self._state.session_counts.items() if s in kept_sessions
+            },
+            "ip_ports": {
+                ip: list(self._state.ip_ports[ip]) for ip in kept_ips if ip in self._state.ip_ports
+            },
             "ip_failed_logins": {
-                ip: list(self._state.ip_failed_logins[ip]) for ip in kept_ips if ip in self._state.ip_failed_logins
+                ip: list(self._state.ip_failed_logins[ip])
+                for ip in kept_ips
+                if ip in self._state.ip_failed_logins
             },
             "ip_last_seen": {ip: self._ip_last_seen[ip] for ip in kept_ips},
             "session_last_seen": {s: self._session_last_seen[s] for s in kept_sessions},
@@ -249,7 +275,9 @@ class SessionFeatureTracker:
             with open(path) as handle:
                 payload = json.load(handle)
         except (OSError, ValueError) as exc:
-            logger.warning(f"Failed to load persisted session-feature state (non-fatal, starting cold): {exc}")
+            logger.warning(
+                f"Failed to load persisted session-feature state (non-fatal, starting cold): {exc}"
+            )
             return
         self._state.session_counts.update(payload.get("session_counts", {}))
         for ip, entries in payload.get("ip_ports", {}).items():
@@ -266,5 +294,7 @@ class SessionFeatureTracker:
         # fix shape as LSTMAEModel._load_buffers().
         for ip, ts in sorted(payload.get("ip_last_seen", {}).items(), key=lambda kv: kv[1]):
             self._ip_last_seen[ip] = ts
-        for session, ts in sorted(payload.get("session_last_seen", {}).items(), key=lambda kv: kv[1]):
+        for session, ts in sorted(
+            payload.get("session_last_seen", {}).items(), key=lambda kv: kv[1]
+        ):
             self._session_last_seen[session] = ts

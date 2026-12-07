@@ -7,6 +7,7 @@ Compose app that stays behind, the relay that keeps the store's old name on
 the app's bridge plus the apiary-overlay-attach `start` line that brings the
 relay up after a dockerd restart.
 """
+
 from __future__ import annotations
 
 import unittest
@@ -17,6 +18,7 @@ ATTACH = ROOT / "ops/swarm/hosts/homeserver-overlay-attach.txt"
 
 try:
     import yaml
+
     HAVE_YAML = True
 except ImportError:  # pragma: no cover - CI installs PyYAML
     HAVE_YAML = False
@@ -50,7 +52,9 @@ class StoreStackMixin:
         net = self.stack["networks"]["store"]
         self.assertTrue(net["internal"])
         self.assertTrue(net["attachable"], "the Compose relay attaches to it")
-        self.assertIn("encrypted", net["driver_opts"], "#3890: the overlay driver only reads `encrypted`")
+        self.assertIn(
+            "encrypted", net["driver_opts"], "#3890: the overlay driver only reads `encrypted`"
+        )
 
     def test_hardened(self) -> None:
         self.assertTrue(self.svc["read_only"])
@@ -87,6 +91,7 @@ class DashboardSessionsTest(StoreStackMixin, unittest.TestCase):
 
 class RelayMixin:
     """A Compose relay that keeps the store's old name on the app's bridge."""
+
     compose_rel: str
     relay_service: str
     bridge: str
@@ -101,7 +106,9 @@ class RelayMixin:
         self.assertEqual(relay["container_name"], self.relay_container)
         self.assertEqual(relay["networks"][self.bridge]["aliases"], [self.alias])
         (overlay_key,) = [k for k in relay["networks"] if k != self.bridge]
-        self.assertEqual(doc["networks"][overlay_key], {"name": f"{self.stack_name}_store", "external": True})
+        self.assertEqual(
+            doc["networks"][overlay_key], {"name": f"{self.stack_name}_store", "external": True}
+        )
         self.assertIn(f"TCP4:{self.stack_name}_{self.service}:6379", " ".join(relay["command"]))
         self.assertTrue(relay["read_only"])
         self.assertEqual(relay["cap_drop"], ["ALL"])
@@ -109,20 +116,28 @@ class RelayMixin:
 
     def test_only_the_relay_joins_the_overlay(self) -> None:
         doc, _ = self.relay()
-        overlay_keys = {k for k, v in doc["networks"].items()
-                        if isinstance(v, dict) and v.get("name") == f"{self.stack_name}_store"}
+        overlay_keys = {
+            k
+            for k, v in doc["networks"].items()
+            if isinstance(v, dict) and v.get("name") == f"{self.stack_name}_store"
+        }
         for name, svc in doc["services"].items():
             nets = svc.get("networks") or []
             if name != self.relay_service:
-                self.assertFalse(overlay_keys & set(nets), f"{name} must not join the store overlay (#3837)")
+                self.assertFalse(
+                    overlay_keys & set(nets), f"{name} must not join the store overlay (#3837)"
+                )
 
     def test_compose_store_is_legacy_and_nothing_hard_depends_on_it(self) -> None:
         doc, _ = self.relay()
         store = doc["services"][self.compose_store]
         self.assertEqual(store.get("profiles"), ["legacy"])
         if "image" in store:  # a built store compares its Dockerfile base instead
-            self.assertEqual(store["image"].split("@")[1], self.svc["image"].split("@")[1],
-                             "same digest on both sides of the rollback")
+            self.assertEqual(
+                store["image"].split("@")[1],
+                self.svc["image"].split("@")[1],
+                "same digest on both sides of the rollback",
+            )
         for name, svc in doc["services"].items():
             deps = svc.get("depends_on") or {}
             if isinstance(deps, list):
@@ -144,19 +159,28 @@ class CanarytokensRedisTest(StoreStackMixin, RelayMixin, unittest.TestCase):
     alias = "canarytokens-redis"
 
     def test_reuses_the_compose_volume_with_the_same_persistence(self) -> None:
-        self.assertEqual(self.stack["volumes"]["data"],
-                         {"external": True, "name": "honeypot-canarytokens_canarytokens-redis-data"})
-        self.assertEqual(self.svc["volumes"], [{"type": "volume", "source": "data", "target": "/data"}])
+        self.assertEqual(
+            self.stack["volumes"]["data"],
+            {"external": True, "name": "honeypot-canarytokens_canarytokens-redis-data"},
+        )
+        self.assertEqual(
+            self.svc["volumes"], [{"type": "volume", "source": "data", "target": "/data"}]
+        )
         doc, _ = self.relay()
-        self.assertEqual(doc["volumes"]["canarytokens-redis-data"],
-                         {"name": "honeypot-canarytokens_canarytokens-redis-data", "external": True})
+        self.assertEqual(
+            doc["volumes"]["canarytokens-redis-data"],
+            {"name": "honeypot-canarytokens_canarytokens-redis-data", "external": True},
+        )
         compose_cmd = doc["services"]["canarytokens-redis"]["command"].split()
         self.assertEqual(self.svc["command"], compose_cmd)
         self.assertEqual(self.svc["stop_grace_period"], "30s")
 
     def test_installer_skips_the_relay_without_the_stack(self) -> None:
         text = (ROOT / "scripts/install-homeserver.sh").read_text()
-        self.assertIn("honeypot-canarytokens) store_service=canarytokens-redis_redis relay=canarytokens-redis-relay", text)
+        self.assertIn(
+            "honeypot-canarytokens) store_service=canarytokens-redis_redis relay=canarytokens-redis-relay",
+            text,
+        )
 
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
@@ -177,7 +201,9 @@ class TannerRedisTest(StoreStackMixin, RelayMixin, unittest.TestCase):
         self.assertEqual(self.svc["image"], base)
         self.assertEqual(self.svc["user"], "redis")
         conf = {}
-        for line in (ROOT / "arcane/home/honeypot-tanner/tanner/redis/redis.conf").read_text().splitlines():
+        for line in (
+            (ROOT / "arcane/home/honeypot-tanner/tanner/redis/redis.conf").read_text().splitlines()
+        ):
             line = line.strip()
             if line and not line.startswith("#"):
                 key, _, value = line.partition(" ")
@@ -192,12 +218,16 @@ class TannerRedisTest(StoreStackMixin, RelayMixin, unittest.TestCase):
         self.assertNotIn("volumes", self.stack)
 
     def test_consumers_keep_the_name(self) -> None:
-        cfg = yaml.safe_load((ROOT / "arcane/home/honeypot-tanner/tanner/tanner/config.yaml").read_text())
+        cfg = yaml.safe_load(
+            (ROOT / "arcane/home/honeypot-tanner/tanner/tanner/config.yaml").read_text()
+        )
         self.assertEqual(cfg["REDIS"]["host"], self.alias)
 
     def test_installer_skips_the_relay_without_the_stack(self) -> None:
         text = (ROOT / "scripts/install-homeserver.sh").read_text()
-        self.assertIn("honeypot-tanner) store_service=tanner-redis_redis relay=tanner_redis_relay", text)
+        self.assertIn(
+            "honeypot-tanner) store_service=tanner-redis_redis relay=tanner_redis_relay", text
+        )
 
 
 if __name__ == "__main__":

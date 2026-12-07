@@ -41,8 +41,22 @@ import struct
 import time
 import zlib
 
-WATCH_DIRS = ["/tmp", "/var/tmp", "/dev/shm", "/home", "/root", "/etc/cron.d", "/etc/cron.daily", "/etc/cron.hourly",
-              "/etc/systemd/system", "/etc/init.d", "/etc/profile.d", "/var/spool/cron", "/usr/local/bin", "/opt"]
+WATCH_DIRS = [
+    "/tmp",
+    "/var/tmp",
+    "/dev/shm",
+    "/home",
+    "/root",
+    "/etc/cron.d",
+    "/etc/cron.daily",
+    "/etc/cron.hourly",
+    "/etc/systemd/system",
+    "/etc/init.d",
+    "/etc/profile.d",
+    "/var/spool/cron",
+    "/usr/local/bin",
+    "/opt",
+]
 MAX_WATCHES = 400
 HASH_MAX = 8 * 1024 * 1024
 LINES_PER_SEC = 120
@@ -103,8 +117,8 @@ def proc_info(pid: int) -> dict | None:
     stat = read_text(f"/proc/{pid}/stat", 1024)
     if not stat or ")" not in stat:
         return None
-    name = stat[stat.find("(") + 1:stat.rfind(")")]
-    fields = stat[stat.rfind(")") + 2:].split()
+    name = stat[stat.find("(") + 1 : stat.rfind(")")]
+    fields = stat[stat.rfind(")") + 2 :].split()
     try:
         ppid = int(fields[1])
     except (IndexError, ValueError):
@@ -128,8 +142,16 @@ def proc_info(pid: int) -> dict | None:
         cwd = os.readlink(f"/proc/{pid}/cwd")
     except OSError:
         cwd = ""
-    return {"k": "proc", "pid": pid, "ppid": ppid, "uid": uid, "name": name[:256], "cmd": cmd[:4096] or f"[{name}]",
-            "exe": exe[:1024], "cwd": cwd[:1024]}
+    return {
+        "k": "proc",
+        "pid": pid,
+        "ppid": ppid,
+        "uid": uid,
+        "name": name[:256],
+        "cmd": cmd[:4096] or f"[{name}]",
+        "exe": exe[:1024],
+        "cwd": cwd[:1024],
+    }
 
 
 def pids() -> set:
@@ -144,7 +166,12 @@ class Inotify:
         self.watches: dict[int, str] = {}
 
     def add(self, path: str) -> None:
-        if self.fd < 0 or len(self.watches) >= MAX_WATCHES or not os.path.isdir(path) or os.path.islink(path):
+        if (
+            self.fd < 0
+            or len(self.watches) >= MAX_WATCHES
+            or not os.path.isdir(path)
+            or os.path.islink(path)
+        ):
             return
         wd = self.libc.inotify_add_watch(self.fd, path.encode(), MASK)
         if wd >= 0:
@@ -169,8 +196,8 @@ class Inotify:
             return
         pos = 0
         while pos + 16 <= len(data):
-            wd, mask, _cookie, length = struct.unpack("iIII", data[pos:pos + 16])
-            name = data[pos + 16:pos + 16 + length].rstrip(b"\0").decode("utf-8", "replace")
+            wd, mask, _cookie, length = struct.unpack("iIII", data[pos : pos + 16])
+            name = data[pos + 16 : pos + 16 + length].rstrip(b"\0").decode("utf-8", "replace")
             pos += 16 + length
             base = self.watches.get(wd)
             if base:
@@ -194,8 +221,16 @@ def sha256_of(path: str):
 
 
 def magic_of(head: bytes) -> str:
-    for sig, name in ((b"\x7fELF", "elf"), (b"MZ", "pe"), (b"#!", "script"), (b"PK\x03\x04", "zip"), (b"\x1f\x8b", "gzip"),
-                      (b"BZh", "bzip2"), (b"\xfd7zXZ", "xz"), (b"%PDF", "pdf")):
+    for sig, name in (
+        (b"\x7fELF", "elf"),
+        (b"MZ", "pe"),
+        (b"#!", "script"),
+        (b"PK\x03\x04", "zip"),
+        (b"\x1f\x8b", "gzip"),
+        (b"BZh", "bzip2"),
+        (b"\xfd7zXZ", "xz"),
+        (b"%PDF", "pdf"),
+    ):
         if head.startswith(sig):
             return name
     if head and all(32 <= b < 127 or b in (9, 10, 13) for b in head):
@@ -246,7 +281,13 @@ def main(argv=None) -> int:
         info = proc_info(pid)
         if info:
             known[pid] = info
-    out.emit({"k": "note", "msg": f"monitor started: {len(known)} processes already running", "state": "baseline"})
+    out.emit(
+        {
+            "k": "note",
+            "msg": f"monitor started: {len(known)} processes already running",
+            "state": "baseline",
+        }
+    )
     inotify = Inotify()
     for path in WATCH_DIRS:
         inotify.add_tree(path, 3 if path in ("/home", "/tmp", "/root") else 1)
@@ -256,10 +297,21 @@ def main(argv=None) -> int:
             keys.append(os.open(node, os.O_RDONLY | os.O_NONBLOCK))
         except OSError:
             pass
-    out.emit({"k": "note", "msg": f"watching {len(inotify.watches)} directories, {len(keys)} control keyboard(s)"})
+    out.emit(
+        {
+            "k": "note",
+            "msg": f"watching {len(inotify.watches)} directories, {len(keys)} control keyboard(s)",
+        }
+    )
     paused = args.start_paused
     if paused:
-        out.emit({"k": "control", "state": "analyst", "msg": "analyst drives from the start (manual mode)"})
+        out.emit(
+            {
+                "k": "control",
+                "state": "analyst",
+                "msg": "analyst drives from the start (manual mode)",
+            }
+        )
     stopping = {"flag": False}
     signal.signal(signal.SIGTERM, lambda *_: stopping.__setitem__("flag", True))
     last_scan = 0.0
@@ -285,7 +337,12 @@ def main(argv=None) -> int:
                     record({"k": "file", "op": "delete", "path": path})
                 elif mask & (IN_CLOSE_WRITE | IN_MOVED_TO):
                     facts = sha256_of(path)
-                    ev = {"k": "file", "op": "write" if mask & IN_CLOSE_WRITE else "moved-in", "path": path, "size": facts[0]}
+                    ev = {
+                        "k": "file",
+                        "op": "write" if mask & IN_CLOSE_WRITE else "moved-in",
+                        "path": path,
+                        "size": facts[0],
+                    }
                     if len(facts) == 3:
                         ev["sha256"], ev["magic"] = facts[1], magic_of(facts[2])
                     record(ev)
@@ -306,19 +363,33 @@ def main(argv=None) -> int:
             except OSError:
                 continue
             for i in range(0, len(data) - EV_SIZE + 1, EV_SIZE):
-                _s, _u, etype, code, value = struct.unpack(EV_FORMAT, data[i:i + EV_SIZE])
+                _s, _u, etype, code, value = struct.unpack(EV_FORMAT, data[i : i + EV_SIZE])
                 if etype != 1 or value != 1:
                     continue
                 if code == KEY_F13 and not paused:
                     paused = True
                     n = signal_named("honeypot-interact", signal.SIGSTOP)
-                    record({"k": "control", "state": "analyst", "msg": f"analyst drives; interaction paused ({n})"})
+                    record(
+                        {
+                            "k": "control",
+                            "state": "analyst",
+                            "msg": f"analyst drives; interaction paused ({n})",
+                        }
+                    )
                 elif code == KEY_F14 and paused:
                     paused = False
                     n = signal_named("honeypot-interact", signal.SIGCONT)
-                    record({"k": "control", "state": "automation", "msg": f"automation drives; interaction resumed ({n})"})
+                    record(
+                        {
+                            "k": "control",
+                            "state": "automation",
+                            "msg": f"automation drives; interaction resumed ({n})",
+                        }
+                    )
                 elif code == KEY_F15:
-                    pid_text = read_text(args.sample_pid_file, 32).strip() if args.sample_pid_file else ""
+                    pid_text = (
+                        read_text(args.sample_pid_file, 32).strip() if args.sample_pid_file else ""
+                    )
                     stopped = False
                     if pid_text.isdigit():
                         try:
@@ -326,7 +397,13 @@ def main(argv=None) -> int:
                             stopped = True
                         except OSError:
                             pass
-                    record({"k": "control", "state": "stopping", "msg": f"stop signal from the host; sample window ended: {stopped}"})
+                    record(
+                        {
+                            "k": "control",
+                            "state": "stopping",
+                            "msg": f"stop signal from the host; sample window ended: {stopped}",
+                        }
+                    )
         now = time.monotonic()
         if now - last_scan >= 1.0:
             last_scan = now

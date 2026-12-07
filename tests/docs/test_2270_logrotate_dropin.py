@@ -20,6 +20,7 @@ USR1 would look plausible, pass a casual read, and still leave dnsmasq
 writing to the rotated-away (deleted) inode forever, silently defeating the
 fix while `logrotate` reports success.
 """
+
 import pathlib
 import re
 import shutil
@@ -60,8 +61,7 @@ def test_dropin_covers_both_log_trees():
         "logrotate drop-in must glob the dnsmasq query-log tree"
     )
     assert "/var/log/honeypot-sandbox/proxy/*.log" in text, (
-        "logrotate drop-in must glob the squid tree (access.log and "
-        "cache.log both live there)"
+        "logrotate drop-in must glob the squid tree (access.log and cache.log both live there)"
     )
 
 
@@ -134,8 +134,7 @@ def test_dnsmasq_conf_log_path_matches_dropin_glob():
 def test_installer_deploys_the_dropin():
     text = INSTALLER.read_text(encoding="utf-8")
     assert f'"$script_dir/forensic-egress-logrotate.conf" {DROPIN_DEST}' in text, (
-        "install-forensic-egress.sh must install forensic-egress-logrotate.conf "
-        f"to {DROPIN_DEST}"
+        f"install-forensic-egress.sh must install forensic-egress-logrotate.conf to {DROPIN_DEST}"
     )
 
 
@@ -150,7 +149,11 @@ def test_installer_validates_the_dropin_before_finishing():
 def test_installer_installs_logrotate_package():
     text = INSTALLER.read_text(encoding="utf-8")
     apt_line = next(
-        (line for line in text.splitlines() if line.strip().startswith("DEBIAN_FRONTEND=noninteractive apt-get install")),
+        (
+            line
+            for line in text.splitlines()
+            if line.strip().startswith("DEBIAN_FRONTEND=noninteractive apt-get install")
+        ),
         None,
     )
     assert apt_line, "no apt-get install line found in installer"

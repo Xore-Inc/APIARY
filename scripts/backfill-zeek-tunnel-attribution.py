@@ -148,24 +148,35 @@ class Elasticsearch:
             sys.exit(f"--es must be an http(s) URL, got {url!r}")
         self.url = url.rstrip("/")
 
-    def request(self, method: str, path: str, body=None, timeout: int = 600, raw: bytes | None = None) -> dict:
+    def request(
+        self, method: str, path: str, body=None, timeout: int = 600, raw: bytes | None = None
+    ) -> dict:
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
         ctype = "application/x-ndjson" if raw is not None else "application/json"
-        req = urllib.request.Request(f"{self.url}{path}", data=data, method=method, headers={"Content-Type": ctype})
+        req = urllib.request.Request(
+            f"{self.url}{path}", data=data, method=method, headers={"Content-Type": ctype}
+        )
         try:
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 return json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as e:
-            sys.exit(f"elasticsearch {method} {path} -> {e.code}: {e.read().decode(errors='replace')[:600]}")
+            sys.exit(
+                f"elasticsearch {method} {path} -> {e.code}: {e.read().decode(errors='replace')[:600]}"
+            )
 
     def scan(self, index: str, query: dict, source: list[str], page: int = 5000) -> Iterator[dict]:
         pit = self.request("POST", f"/{index}/_pit?keep_alive=5m&ignore_unavailable=true")["id"]
         after = None
         try:
             while True:
-                body = {"size": page, "query": query, "_source": source,
-                        "pit": {"id": pit, "keep_alive": "5m"}, "sort": [{"_shard_doc": "asc"}],
-                        "track_total_hits": False}
+                body = {
+                    "size": page,
+                    "query": query,
+                    "_source": source,
+                    "pit": {"id": pit, "keep_alive": "5m"},
+                    "sort": [{"_shard_doc": "asc"}],
+                    "track_total_hits": False,
+                }
                 if after is not None:
                     body["search_after"] = after
                 result = self.request("POST", "/_search", body)
@@ -184,28 +195,59 @@ class Elasticsearch:
             return 0
         lines = []
         for index, doc_id, doc in ops:
-            lines.append(json.dumps({"update": {"_index": index, "_id": doc_id, "retry_on_conflict": 3}}))
+            lines.append(
+                json.dumps({"update": {"_index": index, "_id": doc_id, "retry_on_conflict": 3}})
+            )
             lines.append(json.dumps({"doc": doc}))
         result = self.request("POST", "/_bulk", raw=("\n".join(lines) + "\n").encode())
-        return sum(1 for item in result.get("items", []) if not 200 <= item["update"].get("status", 500) < 300)
+        return sum(
+            1
+            for item in result.get("items", [])
+            if not 200 <= item["update"].get("status", 500) < 300
+        )
 
 
 def window_query(start: float, end: float, extra_filter: list, must_not: list) -> dict:
     def iso(t):
         return dt.datetime.fromtimestamp(t, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"bool": {"filter": [{"range": {"@timestamp": {"gte": iso(start), "lt": iso(end)}}}] + extra_filter,
-                     "must_not": must_not}}
+
+    return {
+        "bool": {
+            "filter": [{"range": {"@timestamp": {"gte": iso(start), "lt": iso(end)}}}]
+            + extra_filter,
+            "must_not": must_not,
+        }
+    }
 
 
-UNATTRIBUTED = [{"exists": {"field": "source.ip"}}, {"exists": {"field": "network.relay_ip"}},
-                {"exists": {"field": "network.relay_unresolved"}}]
-FLOW_SOURCE = ["@timestamp", "zeek.ts", "zeek.uid", "zeek.conn_uids", "zeek.id.orig_h",
-               "network.community_id", "network.transport", "source.port", "destination.port"]
+UNATTRIBUTED = [
+    {"exists": {"field": "source.ip"}},
+    {"exists": {"field": "network.relay_ip"}},
+    {"exists": {"field": "network.relay_unresolved"}},
+]
+FLOW_SOURCE = [
+    "@timestamp",
+    "zeek.ts",
+    "zeek.uid",
+    "zeek.conn_uids",
+    "zeek.id.orig_h",
+    "network.community_id",
+    "network.transport",
+    "source.port",
+    "destination.port",
+]
 
 
-def run(es: Elasticsearch, since: float, until: float, apply: bool, rps: float, batch: int,
-        log=lambda message: print(message, flush=True),
-        unmatched_ports: Counter | None = None) -> Counter:
+def run(
+    es: Elasticsearch,
+    since: float,
+    until: float,
+    apply: bool,
+    rps: float,
+    batch: int,
+    log=lambda message: print(message, flush=True),
+    unmatched_ports: Counter | None = None,
+) -> Counter:
     stats: Counter = Counter()
     unmatched_ports = unmatched_ports if unmatched_ports is not None else Counter()
     sent_at = time.monotonic()
@@ -214,7 +256,7 @@ def run(es: Elasticsearch, since: float, until: float, apply: bool, rps: float, 
     def flush(pending: list) -> None:
         nonlocal sent_at, sent
         for i in range(0, len(pending), batch):
-            chunk = pending[i:i + batch]
+            chunk = pending[i : i + batch]
             stats["write_failed"] += es.bulk_update(chunk)
             sent += len(chunk)
             # throttle: never faster than rps on average
@@ -226,33 +268,61 @@ def run(es: Elasticsearch, since: float, until: float, apply: bool, rps: float, 
     while start < until:
         end = min(start + WINDOW_SECONDS, until)
         dials = Dials()
-        for hit in es.scan("portbridge-v2-*", window_query(start - DIAL_PREROLL_SECONDS, end + 600, [], []),
-                           ["@timestamp", "portbridge.time", "portbridge.via_port", "portbridge.target",
-                            "portbridge.src_ip", "portbridge.proto", "portbridge.community_id",
-                            "portbridge.event"]):
+        for hit in es.scan(
+            "portbridge-v2-*",
+            window_query(start - DIAL_PREROLL_SECONDS, end + 600, [], []),
+            [
+                "@timestamp",
+                "portbridge.time",
+                "portbridge.via_port",
+                "portbridge.target",
+                "portbridge.src_ip",
+                "portbridge.proto",
+                "portbridge.community_id",
+                "portbridge.event",
+            ],
+        ):
             dials.add(hit["_source"])
         dials.finish()
 
         conn_attr: dict[tuple, dict] = {}
         writes: list = []
         protocol: list = []
-        for hit in es.scan(FLOW_INDICES, window_query(start, end, [{"term": {"zeek.id.orig_h": TUNNEL_PEER_IP}}],
-                                                      UNATTRIBUTED), FLOW_SOURCE):
+        for hit in es.scan(
+            FLOW_INDICES,
+            window_query(start, end, [{"term": {"zeek.id.orig_h": TUNNEL_PEER_IP}}], UNATTRIBUTED),
+            FLOW_SOURCE,
+        ):
             s = hit["_source"]
             zeek = s.get("zeek") or {}
             family = family_of(hit["_index"])
             if not (s.get("network") or {}).get("community_id"):
-                protocol.append((hit["_index"], hit["_id"], family, uid_of(zeek), zeek.get("id.orig_h", TUNNEL_PEER_IP)))
+                protocol.append(
+                    (
+                        hit["_index"],
+                        hit["_id"],
+                        family,
+                        uid_of(zeek),
+                        zeek.get("id.orig_h", TUNNEL_PEER_IP),
+                    )
+                )
                 continue
             stats["conn_candidates"] += 1
             flow_at = int(float(zeek.get("ts") or parse_time(s.get("@timestamp"))))
-            found = dials.lookup(int((s.get("source") or {}).get("port") or 0),
-                                 int((s.get("destination") or {}).get("port") or 0),
-                                 str((s.get("network") or {}).get("transport") or "tcp").lower(), flow_at)
+            found = dials.lookup(
+                int((s.get("source") or {}).get("port") or 0),
+                int((s.get("destination") or {}).get("port") or 0),
+                str((s.get("network") or {}).get("transport") or "tcp").lower(),
+                flow_at,
+            )
             if found is None:
                 stats["conn_unmatched"] += 1
-                unmatched_ports[(str((s.get("network") or {}).get("transport") or "?"),
-                                 int((s.get("destination") or {}).get("port") or 0))] += 1
+                unmatched_ports[
+                    (
+                        str((s.get("network") or {}).get("transport") or "?"),
+                        int((s.get("destination") or {}).get("port") or 0),
+                    )
+                ] += 1
                 continue
             stats["conn_attributed"] += 1
             observed = zeek.get("id.orig_h", TUNNEL_PEER_IP)
@@ -260,19 +330,34 @@ def run(es: Elasticsearch, since: float, until: float, apply: bool, rps: float, 
             writes.append((hit["_index"], hit["_id"], update_doc(found, observed)))
 
         # connections attributed earlier (by the live loop or an earlier window)
-        wanted = {(family, uid) for _, _, family, uid, _ in protocol if uid and (family, uid) not in conn_attr}
+        wanted = {
+            (family, uid)
+            for _, _, family, uid, _ in protocol
+            if uid and (family, uid) not in conn_attr
+        }
         for family in ("zeek-proxy", "zeek"):
             uids = [uid for fam, uid in wanted if fam == family]
             for i in range(0, len(uids), 1000):
                 pattern = "zeek-proxy-v1-conn-*" if family == "zeek-proxy" else "zeek-v1-conn-*"
-                for hit in es.scan(pattern, {"bool": {"filter": [
-                        {"terms": {"zeek.uid": uids[i:i + 1000]}}, {"exists": {"field": "source.ip"}},
-                        {"exists": {"field": "network.relay_ip"}}]}},
-                        ["zeek.uid", "source.ip", "network.relay_ip", "network.community_id_attacker"]):
+                for hit in es.scan(
+                    pattern,
+                    {
+                        "bool": {
+                            "filter": [
+                                {"terms": {"zeek.uid": uids[i : i + 1000]}},
+                                {"exists": {"field": "source.ip"}},
+                                {"exists": {"field": "network.relay_ip"}},
+                            ]
+                        }
+                    },
+                    ["zeek.uid", "source.ip", "network.relay_ip", "network.community_id_attacker"],
+                ):
                     s = hit["_source"]
                     conn_attr[(family, s["zeek"]["uid"])] = {
-                        "attacker": s["source"]["ip"], "key": (s.get("network") or {}).get("community_id_attacker", ""),
-                        "observed": s["network"]["relay_ip"]}
+                        "attacker": s["source"]["ip"],
+                        "key": (s.get("network") or {}).get("community_id_attacker", ""),
+                        "observed": s["network"]["relay_ip"],
+                    }
 
         for index, doc_id, family, uid, observed in protocol:
             stats["protocol_candidates"] += 1
@@ -287,10 +372,12 @@ def run(es: Elasticsearch, since: float, until: float, apply: bool, rps: float, 
             flush(writes)
             if writes:
                 es.request("POST", f"/{FLOW_INDICES}/_refresh?ignore_unavailable=true")
-        log(f"{dt.datetime.fromtimestamp(start, dt.UTC):%Y-%m-%dT%H:%MZ} "
+        log(
+            f"{dt.datetime.fromtimestamp(start, dt.UTC):%Y-%m-%dT%H:%MZ} "
             f"conn {stats['conn_attributed']}/{stats['conn_candidates']} "
             f"protocol {stats['protocol_attributed']}/{stats['protocol_candidates']} "
-            f"writes_total={sent} failed={stats['write_failed']}")
+            f"writes_total={sent} failed={stats['write_failed']}"
+        )
         start = end
     return stats
 
@@ -298,14 +385,17 @@ def run(es: Elasticsearch, since: float, until: float, apply: bool, rps: float, 
 def render(stats: Counter, apply: bool) -> str:
     def pct(a, b):
         return f"{100.0 * stats[a] / stats[b]:.1f}%" if stats[b] else "n/a"
-    return "\n".join([
-        ("APPLIED" if apply else "DRY RUN (nothing written)"),
-        f"conn      candidates {stats['conn_candidates']:>10}  attributed {stats['conn_attributed']:>10}  "
-        f"unmatched {stats['conn_unmatched']:>10}  match rate {pct('conn_attributed', 'conn_candidates')}",
-        f"protocol  candidates {stats['protocol_candidates']:>10}  attributed {stats['protocol_attributed']:>10}  "
-        f"no connection {stats['protocol_no_connection']:>10}  match rate {pct('protocol_attributed', 'protocol_candidates')}",
-        f"write failures {stats['write_failed']}",
-    ])
+
+    return "\n".join(
+        [
+            ("APPLIED" if apply else "DRY RUN (nothing written)"),
+            f"conn      candidates {stats['conn_candidates']:>10}  attributed {stats['conn_attributed']:>10}  "
+            f"unmatched {stats['conn_unmatched']:>10}  match rate {pct('conn_attributed', 'conn_candidates')}",
+            f"protocol  candidates {stats['protocol_candidates']:>10}  attributed {stats['protocol_attributed']:>10}  "
+            f"no connection {stats['protocol_no_connection']:>10}  match rate {pct('protocol_attributed', 'protocol_candidates')}",
+            f"write failures {stats['write_failed']}",
+        ]
+    )
 
 
 # --- es decoy guard (#4012) ---
@@ -337,13 +427,17 @@ def refuse_es_decoy(url):
         return
     version = doc.get("version") if isinstance(doc, dict) else None
     number = version.get("number") if isinstance(version, dict) else None
-    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+    if number == "7.17.9" or (
+        isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"
+    ):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
             "reached through the shim, https://elasticsearch:9243, with credentials "
             "(docs/elasticsearch-security.md)."
         )
+
+
 # --- end es decoy guard ---
 
 
@@ -353,19 +447,30 @@ def main(argv: Iterable[str] | None = None) -> int:
     ap.add_argument("--since", required=True, help="UTC date or datetime, inclusive")
     ap.add_argument("--until", help="UTC date or datetime, exclusive (default: 3 minutes ago)")
     ap.add_argument("--apply", action="store_true", help="write (default: dry run)")
-    ap.add_argument("--rps", type=float, default=1500.0, help="update throttle, documents per second")
+    ap.add_argument(
+        "--rps", type=float, default=1500.0, help="update throttle, documents per second"
+    )
     ap.add_argument("--batch", type=int, default=500)
     args = ap.parse_args(list(argv) if argv is not None else None)
     since = parse_time(args.since if "T" in args.since else args.since + "T00:00:00Z")
-    until = parse_time(args.until if args.until and "T" in args.until else (args.until + "T00:00:00Z" if args.until else None)) \
+    until = (
+        parse_time(
+            args.until
+            if args.until and "T" in args.until
+            else (args.until + "T00:00:00Z" if args.until else None)
+        )
         or time.time() - 180
+    )
     refuse_es_decoy(args.es)
     es = Elasticsearch(args.es)
     if args.apply:
         # keyword mapping for the marker on indices that predate the template
         for pattern in ("zeek-v1-*", "zeek-proxy-v1-*"):
-            es.request("PUT", f"/{pattern}/_mapping?ignore_unavailable=true",
-                       {"properties": {"source": {"properties": {"ip_recovered": {"type": "keyword"}}}}})
+            es.request(
+                "PUT",
+                f"/{pattern}/_mapping?ignore_unavailable=true",
+                {"properties": {"source": {"properties": {"ip_recovered": {"type": "keyword"}}}}},
+            )
     unmatched_ports: Counter = Counter()
     stats = run(es, since, until, args.apply, args.rps, args.batch, unmatched_ports=unmatched_ports)
     print(render(stats, args.apply))

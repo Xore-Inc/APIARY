@@ -49,8 +49,12 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
 
-OEM_IDS = {"Dell Inc.": ("DELL", "CBX3"), "American Megatrends Inc.": ("ALASKA", "A M I"),
-           "LENOVO": ("LENOVO", "CB-01"), "HP": ("HPQOEM", "SLIC-BPC")}
+OEM_IDS = {
+    "Dell Inc.": ("DELL", "CBX3"),
+    "American Megatrends Inc.": ("ALASKA", "A M I"),
+    "LENOVO": ("LENOVO", "CB-01"),
+    "HP": ("HPQOEM", "SLIC-BPC"),
+}
 MIN_VCPUS = 4
 
 
@@ -81,9 +85,29 @@ def smbios_type0(bios: dict) -> bytes:
     nums = [int(n) for n in re.findall(r"\d+", bios.get("version", ""))[:2]]
     major, minor = (nums + [0xFF, 0xFF])[:2] if nums else (0xFF, 0xFF)
     chars = sum(1 << bit for bit in (7, 9, 11, 12, 15, 16, 19, 26, 27, 28, 29, 30))
-    head = struct.pack("<BBHBBHBBQBBBBBBH", 0, 0x1A, 0, 1, 2, 0xE800, 3, 0xFF, chars,
-                       0x03, 0x0D, min(major, 0xFF), min(minor, 0xFF), 0xFF, 0xFF, 0x0020)
-    strings = b"".join(str(v).encode("ascii", "replace") + b"\0" for v in (bios["vendor"], bios["version"], bios["date"]))
+    head = struct.pack(
+        "<BBHBBHBBQBBBBBBH",
+        0,
+        0x1A,
+        0,
+        1,
+        2,
+        0xE800,
+        3,
+        0xFF,
+        chars,
+        0x03,
+        0x0D,
+        min(major, 0xFF),
+        min(minor, 0xFF),
+        0xFF,
+        0xFF,
+        0x0020,
+    )
+    strings = b"".join(
+        str(v).encode("ascii", "replace") + b"\0"
+        for v in (bios["vendor"], bios["version"], bios["date"])
+    )
     return head + strings + b"\0"
 
 
@@ -93,9 +117,12 @@ def identity_args(hw: dict, type0_file: str) -> list:
     seed = hashlib.sha256(hw["system"]["uuid"].encode()).hexdigest().upper()
     args = [
         # space-padded like real firmware (QEMU pads a shorter value with NULs)
-        "-machine", f"x-oem-id={qarg(oem.ljust(6))},x-oem-table-id={qarg(table.ljust(8))}",
-        "-smbios", f"type=4,sock_pfx=SOCKET,manufacturer={qarg(maker)},version={qarg(model)}",
-        "-smbios", f"type=17,loc_pfx=DIMM,bank=BANK,manufacturer=SK Hynix,part=HMA82GU6CJR8N-XN,serial={seed[:8]},asset=Not Specified,speed=3200",
+        "-machine",
+        f"x-oem-id={qarg(oem.ljust(6))},x-oem-table-id={qarg(table.ljust(8))}",
+        "-smbios",
+        f"type=4,sock_pfx=SOCKET,manufacturer={qarg(maker)},version={qarg(model)}",
+        "-smbios",
+        f"type=17,loc_pfx=DIMM,bank=BANK,manufacturer=SK Hynix,part=HMA82GU6CJR8N-XN,serial={seed[:8]},asset=Not Specified,speed=3200",
     ]
     if type0_file:
         args += ["-smbios", f"file={qarg(type0_file)}"]
@@ -109,53 +136,71 @@ def render(persona: dict, args) -> str:
     vcpus = int(hw.get("vcpus", 2)) if plain else max(int(hw.get("vcpus", 2)), MIN_VCPUS)
     s, b, bb = hw["system"], hw["bios"], hw["baseboard"]
     type0 = "" if plain else args.type0_file
-    bios_block = "" if type0 else f"""
+    bios_block = (
+        ""
+        if type0
+        else f"""
     <bios>
-      <entry name='vendor'>{x(b['vendor'])}</entry>
-      <entry name='version'>{x(b['version'])}</entry>
-      <entry name='date'>{x(b['date'])}</entry>
+      <entry name='vendor'>{x(b["vendor"])}</entry>
+      <entry name='version'>{x(b["version"])}</entry>
+      <entry name='date'>{x(b["date"])}</entry>
     </bios>"""
-    sysinfo = "" if plain else f"""
+    )
+    sysinfo = (
+        ""
+        if plain
+        else f"""
   <sysinfo type='smbios'>{bios_block}
     <system>
-      <entry name='manufacturer'>{x(s['manufacturer'])}</entry>
-      <entry name='product'>{x(s['product'])}</entry>
-      <entry name='version'>{x(s.get('version', 'Not Specified'))}</entry>
-      <entry name='serial'>{x(s['serial'])}</entry>
-      <entry name='uuid'>{x(s['uuid'])}</entry>
-      <entry name='sku'>{x(s.get('sku', ''))}</entry>
-      <entry name='family'>{x(s['family'])}</entry>
+      <entry name='manufacturer'>{x(s["manufacturer"])}</entry>
+      <entry name='product'>{x(s["product"])}</entry>
+      <entry name='version'>{x(s.get("version", "Not Specified"))}</entry>
+      <entry name='serial'>{x(s["serial"])}</entry>
+      <entry name='uuid'>{x(s["uuid"])}</entry>
+      <entry name='sku'>{x(s.get("sku", ""))}</entry>
+      <entry name='family'>{x(s["family"])}</entry>
     </system>
     <baseBoard>
-      <entry name='manufacturer'>{x(bb['manufacturer'])}</entry>
-      <entry name='product'>{x(bb['product'])}</entry>
-      <entry name='version'>{x(bb['version'])}</entry>
-      <entry name='serial'>{x(bb['serial'])}</entry>
+      <entry name='manufacturer'>{x(bb["manufacturer"])}</entry>
+      <entry name='product'>{x(bb["product"])}</entry>
+      <entry name='version'>{x(bb["version"])}</entry>
+      <entry name='serial'>{x(bb["serial"])}</entry>
     </baseBoard>
     <chassis>
-      <entry name='manufacturer'>{x(hw['chassis']['manufacturer'])}</entry>
+      <entry name='manufacturer'>{x(hw["chassis"]["manufacturer"])}</entry>
       <entry name='version'>Not Specified</entry>
-      <entry name='serial'>{x(s['serial'])}</entry>
+      <entry name='serial'>{x(s["serial"])}</entry>
       <entry name='asset'>Not Specified</entry>
     </chassis>
   </sysinfo>"""
+    )
     uuid = "" if plain else f"\n  <uuid>{x(s['uuid'])}</uuid>"
     smbios = "" if plain else "\n    <smbios mode='sysinfo'/>"
     kvm = "" if plain else "\n    <kvm>\n      <hidden state='on'/>\n    </kvm>"
-    cpu = ("<cpu mode='host-passthrough' check='none' migratable='off'>\n    <feature policy='disable' name='vmx'/>\n  </cpu>" if plain else
-           "<cpu mode='host-passthrough' check='none' migratable='off'>\n"
-           f"    <topology sockets='1' dies='1' clusters='1' cores='{vcpus}' threads='1'/>\n"
-           "    <feature policy='disable' name='vmx'/>\n"
-           "    <feature policy='disable' name='hypervisor'/>\n  </cpu>")
+    cpu = (
+        "<cpu mode='host-passthrough' check='none' migratable='off'>\n    <feature policy='disable' name='vmx'/>\n  </cpu>"
+        if plain
+        else "<cpu mode='host-passthrough' check='none' migratable='off'>\n"
+        f"    <topology sockets='1' dies='1' clusters='1' cores='{vcpus}' threads='1'/>\n"
+        "    <feature policy='disable' name='vmx'/>\n"
+        "    <feature policy='disable' name='hypervisor'/>\n  </cpu>"
+    )
     serial = "" if plain else f"\n      <serial>{x(hw['disk']['serial'])}</serial>"
     extra = "".join(f"\n    <qemu:arg value='{x(a)}'/>" for a in identity_args(hw, type0))
-    qemu_args = "" if plain else f"""
+    qemu_args = (
+        ""
+        if plain
+        else f"""
   <qemu:commandline>
     <qemu:arg value='-global'/>
-    <qemu:arg value='driver=ide-hd,property=model,value={x(hw['disk']['model'])}'/>{extra}
+    <qemu:arg value='driver=ide-hd,property=model,value={x(hw["disk"]["model"])}'/>{extra}
   </qemu:commandline>"""
-    clock = (f"<clock offset='variable' adjustment='{int(args.clock_offset)}' basis='utc'>" if args.clock_offset
-             else "<clock offset='utc'>")
+    )
+    clock = (
+        f"<clock offset='variable' adjustment='{int(args.clock_offset)}' basis='utc'>"
+        if args.clock_offset
+        else "<clock offset='utc'>"
+    )
     nic = ""
     if args.network != "none":
         model = "virtio" if plain else hw.get("nic_model", "e1000e")
@@ -166,17 +211,28 @@ def render(persona: dict, args) -> str:
       <source network='{x(args.network)}'/>
       <model type='{model}'/>{filterref}
     </interface>"""
-    console = (f"""
+    console = (
+        f"""
     <serial type='file'>
       <source path='{x(args.console)}'/>
       <target port='0'/>
-    </serial>""" if args.console else "")
-    graphics = """
+    </serial>"""
+        if args.console
+        else ""
+    )
+    graphics = (
+        """
     <graphics type='vnc' port='-1' autoport='yes' listen='127.0.0.1'>
       <listen type='address' address='127.0.0.1'/>
-    </graphics>""" if args.vnc else ""
-    usb = ("<controller type='usb' index='0' model='qemu-xhci' ports='4'/>\n    <input type='tablet' bus='usb'/>" if args.tablet
-           else "<controller type='usb' index='0' model='none'/>")
+    </graphics>"""
+        if args.vnc
+        else ""
+    )
+    usb = (
+        "<controller type='usb' index='0' model='qemu-xhci' ports='4'/>\n    <input type='tablet' bus='usb'/>"
+        if args.tablet
+        else "<controller type='usb' index='0' model='none'/>"
+    )
     width, height = (int(v) for v in hw.get("screen", "1280x800").split("x"))
     if args.video == "ramfb" and not plain:
         video = """<video>
@@ -190,7 +246,7 @@ def render(persona: dict, args) -> str:
     </video>"""
     return f"""<domain type='kvm' xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'>
   <name>{x(args.name)}</name>{uuid}
-  <description>Linux desktop sandbox guest, persona seed {persona['seed']}{' (plain identity, anti-VM baseline)' if plain else ''}. Rendered by sandbox/linux-desktop/render-linux-domain.py.</description>
+  <description>Linux desktop sandbox guest, persona seed {persona["seed"]}{" (plain identity, anti-VM baseline)" if plain else ""}. Rendered by sandbox/linux-desktop/render-linux-domain.py.</description>
   <memory unit='MiB'>{mem_mib}</memory>
   <currentMemory unit='MiB'>{mem_mib}</currentMemory>
   <vcpu placement='static'>{vcpus}</vcpu>{sysinfo}
@@ -243,6 +299,7 @@ def qemu_readable(path: str) -> None:
     """Owned by QEMU's account (qemu on EL, libvirt-qemu on Debian), mode 0400:
     only QEMU (and root) read it, nobody writes it."""
     import pwd
+
     for name in ("qemu", "libvirt-qemu"):
         try:
             os.chown(path, pwd.getpwnam(name).pw_uid, 0)
@@ -266,7 +323,11 @@ def main(argv=None) -> int:
     ap.add_argument("--clock-offset", type=int, default=0)
     ap.add_argument("--memory-mib", type=int, default=0)
     ap.add_argument("--plain", action="store_true")
-    ap.add_argument("--type0-file", default="", help="write SMBIOS type 0 here (readable by QEMU) and pass it as a binary table")
+    ap.add_argument(
+        "--type0-file",
+        default="",
+        help="write SMBIOS type 0 here (readable by QEMU) and pass it as a binary table",
+    )
     ap.add_argument("--video", choices=("vga", "ramfb"), default="vga")
     args = ap.parse_args(argv)
     if not NAME_RE.match(args.name):

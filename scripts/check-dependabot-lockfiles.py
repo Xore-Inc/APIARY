@@ -24,6 +24,7 @@ Run inside a checkout that holds both commits. Prints one line per moved
 package and exits 0; exits 2 when git or a lockfile cannot be read, so the
 caller fails closed instead of arming auto-merge on an unreadable lockfile.
 """
+
 from __future__ import annotations
 
 import fnmatch
@@ -104,7 +105,9 @@ def moved(base: dict[str, set[str]], head: dict[str, set[str]]) -> list[str]:
         old = {minor_line(v) for v in base[name] if minor_line(v).startswith("0.")}
         new = {minor_line(v) for v in head[name] if minor_line(v).startswith("0.")}
         if old != new:
-            report.append(f"{name} {','.join(sorted(base[name]))} -> {','.join(sorted(head[name]))}")
+            report.append(
+                f"{name} {','.join(sorted(base[name]))} -> {','.join(sorted(head[name]))}"
+            )
     return report
 
 

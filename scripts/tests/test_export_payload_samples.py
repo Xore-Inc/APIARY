@@ -1,4 +1,5 @@
 """Tests for scripts/export-payload-samples.py using synthetic files only (no real samples)."""
+
 import csv
 import hashlib
 import importlib.util
@@ -27,7 +28,7 @@ def pe_bytes(dll):
     data[0x3C:0x40] = (0x80).to_bytes(4, "little")
     data[0x80:0x84] = b"PE\0\0"
     characteristics = 0x2102 if dll else 0x0102
-    data[0x80 + 22:0x80 + 24] = characteristics.to_bytes(2, "little")
+    data[0x80 + 22 : 0x80 + 24] = characteristics.to_bytes(2, "little")
     data[0x100:0x1FF] = os.urandom(0xFF)
     return bytes(data)
 
@@ -92,17 +93,27 @@ class ExportPayloadSamplesTest(unittest.TestCase):
     def run_export(self):
         import contextlib
         import io
+
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = self.mod.main([
-                "--inventory", str(self.inventory),
-                "--store", f"dionaea={self.store}",
-                "--exclude-sha", str(self.exclude),
-                "--repo", str(self.repo),
-                "--evidence", str(self.evidence),
-                "--staging", str(self.staging),
-                "--password", "infected",
-            ])
+            rc = self.mod.main(
+                [
+                    "--inventory",
+                    str(self.inventory),
+                    "--store",
+                    f"dionaea={self.store}",
+                    "--exclude-sha",
+                    str(self.exclude),
+                    "--repo",
+                    str(self.repo),
+                    "--evidence",
+                    str(self.evidence),
+                    "--staging",
+                    str(self.staging),
+                    "--password",
+                    "infected",
+                ]
+            )
         self.assertEqual(rc, 0)
         return json.loads(buf.getvalue())
 
@@ -123,21 +134,28 @@ class ExportPayloadSamplesTest(unittest.TestCase):
         self.assertEqual(by_sha[self.hashes["exe"]]["kind"], "exe")
         self.assertEqual(by_sha[self.hashes["dll"]]["platform"], "windows")
         self.assertEqual(by_sha[self.hashes["dll"]]["first_seen"], "2026-11-05")
-        self.assertTrue(by_sha[self.hashes["dll"]]["member"].startswith("windows/dll/unknown/2026-11/"))
+        self.assertTrue(
+            by_sha[self.hashes["dll"]]["member"].startswith("windows/dll/unknown/2026-11/")
+        )
 
         # Every archive opens with the documented password and holds the indexed members.
         archives = {r["archive"] for r in rows}
         extracted = self.tmp / "extract"
         for archive in archives:
-            subprocess.run(["7za", "x", "-pinfected", "-y", f"-o{extracted}", str(self.repo / archive)],
-                           check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(
+                ["7za", "x", "-pinfected", "-y", f"-o{extracted}", str(self.repo / archive)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
         for row in rows:
             member = extracted / row["member"]
             self.assertTrue(member.exists(), row["member"])
             self.assertEqual(sha(member.read_bytes()), row["sha256"])
 
         for row in rows:
-            self.assertEqual(row["archive"], f"{row['archive'].rsplit('/', 1)[0]}/{row['sha256']}.7z")
+            self.assertEqual(
+                row["archive"], f"{row['archive'].rsplit('/', 1)[0]}/{row['sha256']}.7z"
+            )
             self.assertTrue((self.repo / row["archive"]).exists())
             self.assertEqual(sum(1 for r in rows if r["archive"] == row["archive"]), 1)
 

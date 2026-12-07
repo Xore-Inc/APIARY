@@ -49,6 +49,7 @@ file is the other half of that bargain -- it is what lets the default stand.
 Dependency-free on purpose: quality.yml's tests/docs row installs only pytest,
 so filebeat.yml is read as text, not parsed as YAML.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -107,7 +108,7 @@ def routing_rules(text: str) -> list[tuple[str, str | None]]:
     for match in re.finditer(r'^\s*- index:\s*"([^"]+)"\s*$', block, re.M):
         # The logset is the `when.equals` guard of this same list item, i.e.
         # whatever precedes the next `- index:` line.
-        tail = block[match.end():]
+        tail = block[match.end() :]
         nxt = re.search(r"^\s*- index:", tail, re.M)
         item = tail[: nxt.start()] if nxt else tail
         logset = re.search(r'logset:\s*"([^"]+)"', item)
@@ -128,9 +129,13 @@ def cadence(pattern: str) -> str:
     """
     # #3921: Zeek's routing takes its date from the record's own time, carried
     # in @metadata.zeek_day / @metadata.zeek_month, rather than from +yyyy.
-    if re.search(r"%\{\+yyyy\.MM\}\.01$", pattern) or re.search(r"%\{\[@metadata\.zeek_month\]\}\.01$", pattern):
+    if re.search(r"%\{\+yyyy\.MM\}\.01$", pattern) or re.search(
+        r"%\{\[@metadata\.zeek_month\]\}\.01$", pattern
+    ):
         return "monthly"
-    if re.search(r"%\{\+yyyy\.MM\.dd\}$", pattern) or re.search(r"%\{\[@metadata\.zeek_day\]\}$", pattern):
+    if re.search(r"%\{\+yyyy\.MM\.dd\}$", pattern) or re.search(
+        r"%\{\[@metadata\.zeek_day\]\}$", pattern
+    ):
         return "daily"
     if re.search(r"%\{\+yyyy", pattern):
         return "unknown"
@@ -168,13 +173,17 @@ def suricata_event_types(text: str) -> int:
     """The event types Suricata's eve-log is configured to emit."""
     lines = text.splitlines()
     start = next(
-        (i for i, line in enumerate(lines) if line.strip() == "types:" and "eve-log" in "\n".join(lines[max(0, i - 60):i])),
+        (
+            i
+            for i, line in enumerate(lines)
+            if line.strip() == "types:" and "eve-log" in "\n".join(lines[max(0, i - 60) : i])
+        ),
         None,
     )
     assert start is not None, "no eve-log types: block in vps/suricata/suricata.yaml"
     indent = len(lines[start]) - len(lines[start].lstrip())
     found = []
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if not line.strip():
             continue
         pad = len(line) - len(line.lstrip())
@@ -210,12 +219,14 @@ def templates(text: str) -> list[tuple[str, tuple[str, ...], str | None, int]]:
             continue
         lifecycle = re.search(r'"index\.lifecycle\.name":\s*"([^"]+)"', chunk[:3000])
         priority = re.search(r'"priority":\s*(\d+)', chunk[:3000])
-        out.append((
-            name,
-            tuple(re.findall(r'"([^"]+)"', patterns.group(1))),
-            lifecycle.group(1) if lifecycle else None,
-            int(priority.group(1)) if priority else 0,
-        ))
+        out.append(
+            (
+                name,
+                tuple(re.findall(r'"([^"]+)"', patterns.group(1))),
+                lifecycle.group(1) if lifecycle else None,
+                int(priority.group(1)) if priority else 0,
+            )
+        )
     assert out, "no index templates parsed out of elasticsearch-setup.sh"
     return out
 
@@ -235,7 +246,9 @@ def policy_ages(text: str, retention_days: int) -> dict[str, int]:
         ages[name] = _evaluate_age(expr, retention_days)
     # honeypot-30d is defined outside the loop because its hot phase is a real
     # rollover rather than delete-only. Its delete age is still the knob.
-    rollover = re.search(r'_ilm/policy/honeypot-30d.*?\\"min_age\\":\\"\$(\{retention_days\})d\\"', text, re.S)
+    rollover = re.search(
+        r'_ilm/policy/honeypot-30d.*?\\"min_age\\":\\"\$(\{retention_days\})d\\"', text, re.S
+    )
     assert rollover, "honeypot-30d's delete.min_age is no longer the retention knob"
     ages["honeypot-30d"] = _evaluate_age("${retention_days}d", retention_days)
     return ages
@@ -334,7 +347,8 @@ def project(retention_days: int, filebeat_text: str | None = None) -> dict:
     # Fixed-name families: the singleton indices this repo installs. Each is one
     # index for the life of the stack, so one shard each.
     singletons = sum(
-        1 for _name, patterns, _lc, _prio in tpls
+        1
+        for _name, patterns, _lc, _prio in tpls
         if not any("*" in p for p in patterns) and not any("dead-letter" in p for p in patterns)
     )
     # The families this repo does not own and cannot bound: Kibana's saved
@@ -396,7 +410,9 @@ def test_no_routing_rule_writes_to_a_dateless_index():
     So a dateless rule is a routing mistake either way, and neither the shard
     budget nor the delete-phase check can see it. This can.
     """
-    dateless = [p for p, _ in routing_rules(FILEBEAT.read_text(encoding="utf-8")) if cadence(p) == "none"]
+    dateless = [
+        p for p, _ in routing_rules(FILEBEAT.read_text(encoding="utf-8")) if cadence(p) == "none"
+    ]
     assert not dateless, (
         f"routing rules writing to a dateless index: {dateless}. Every family "
         "here is date-partitioned; a name with no date token stops matching its "
@@ -462,13 +478,17 @@ def test_the_steady_state_fits_under_the_default_shard_ceiling():
     # with the knob unset must set it (see shipped_retention_values()).
     budget = project(max(shipped_retention_values()))
     assert not budget["unbounded"], f"unbudgeted routing rules: {budget['unbounded']}"
-    assert not budget["unresolved"], f"routing families with no deletable policy: {budget['unresolved']}"
+    assert not budget["unresolved"], (
+        f"routing families with no deletable policy: {budget['unresolved']}"
+    )
     limit = int(CEILING * BUDGET_FRACTION)
     assert budget["total"] <= limit, (
         f"projected steady state is {budget['total']:.0f} primary shards against a "
         f"{limit} budget ({BUDGET_FRACTION:.0%} of cluster.max_shards_per_node's "
         f"{CEILING} default). Per family: "
-        + ", ".join(f"{k}={v:.0f}" for k, v in sorted(budget["per_family"].items(), key=lambda kv: -kv[1]))
+        + ", ".join(
+            f"{k}={v:.0f}" for k, v in sorted(budget["per_family"].items(), key=lambda kv: -kv[1])
+        )
         + f", singletons={budget['singletons']}, platform={budget['platform']}. "
         "On the 2026-09-21 live cluster this is what filled the node and turned "
         "every new index creation into a dead-letter (#3283)."
@@ -548,7 +568,9 @@ def test_the_budget_check_rejects_the_pre_3283_cadence():
     """
     monthly = FILEBEAT.read_text(encoding="utf-8")
     pre_fix = monthly.replace("%{+yyyy.MM}.01", "%{+yyyy.MM.dd}")
-    assert pre_fix != monthly, "the Zeek monthly cadence is gone; this test no longer proves anything"
+    assert pre_fix != monthly, (
+        "the Zeek monthly cadence is gone; this test no longer proves anything"
+    )
 
     limit = int(CEILING * BUDGET_FRACTION)
     # The same project() and the same arithmetic, fed the pre-fix routing text

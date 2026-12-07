@@ -41,10 +41,18 @@ BANDS = ("critical", "high", "medium", "low")
 BAND_THRESHOLDS = (("critical", 80.0), ("high", 40.0), ("medium", 20.0), ("low", 0.0))
 
 CATEGORIES = (
-    "attack_surface", "memory_safety", "format_string", "command_execution",
-    "filesystem_loading", "integer_allocation", "auth_privilege",
-    "crypto_verification", "indirect_call", "coverage_uncertainty",
-    "anti_analysis", "mitigation",
+    "attack_surface",
+    "memory_safety",
+    "format_string",
+    "command_execution",
+    "filesystem_loading",
+    "integer_allocation",
+    "auth_privilege",
+    "crypto_verification",
+    "indirect_call",
+    "coverage_uncertainty",
+    "anti_analysis",
+    "mitigation",
 )
 
 # Known-dangerous imported-symbol taxonomy. Matched case-insensitively
@@ -75,11 +83,30 @@ _DANGEROUS_IMPORTS = {
     "execlp": ("command_execution", _HIGH, "high", "calls execlp(), replacing the process image"),
     "execvp": ("command_execution", _HIGH, "high", "calls execvp(), replacing the process image"),
     "winexec": ("command_execution", _HIGH, "high", "calls WinExec() to launch a program"),
-    "shellexecutea": ("command_execution", _HIGH, "high", "calls ShellExecuteA() to launch a program/document"),
-    "shellexecutew": ("command_execution", _HIGH, "high", "calls ShellExecuteW() to launch a program/document"),
-    "createprocessa": ("command_execution", _HIGH, "high", "calls CreateProcessA() to launch a program"),
-    "createprocessw": ("command_execution", _HIGH, "high", "calls CreateProcessW() to launch a program"),
-
+    "shellexecutea": (
+        "command_execution",
+        _HIGH,
+        "high",
+        "calls ShellExecuteA() to launch a program/document",
+    ),
+    "shellexecutew": (
+        "command_execution",
+        _HIGH,
+        "high",
+        "calls ShellExecuteW() to launch a program/document",
+    ),
+    "createprocessa": (
+        "command_execution",
+        _HIGH,
+        "high",
+        "calls CreateProcessA() to launch a program",
+    ),
+    "createprocessw": (
+        "command_execution",
+        _HIGH,
+        "high",
+        "calls CreateProcessW() to launch a program",
+    ),
     # memory_safety -- classic unbounded C string/buffer operations.
     "strcpy": ("memory_safety", _MED, "medium", "calls strcpy(), an unbounded copy"),
     "strcat": ("memory_safety", _MED, "medium", "calls strcat(), an unbounded concatenation"),
@@ -87,47 +114,171 @@ _DANGEROUS_IMPORTS = {
     "sprintf": ("memory_safety", _MED, "medium", "calls sprintf(), an unbounded formatted write"),
     "vsprintf": ("memory_safety", _MED, "medium", "calls vsprintf(), an unbounded formatted write"),
     "wcscpy": ("memory_safety", _MED, "medium", "calls wcscpy(), an unbounded wide-char copy"),
-    "wcscat": ("memory_safety", _MED, "medium", "calls wcscat(), an unbounded wide-char concatenation"),
-    "strncpy": ("memory_safety", _LOW, "low", "calls strncpy(), bounded but not guaranteed NUL-terminated"),
-    "memcpy": ("memory_safety", _LOW, "low", "calls memcpy() -- flagged only for the length argument to be reviewed"),
-    "alloca": ("memory_safety", _LOW, "low", "calls alloca(), a stack allocation with no overflow check"),
-
+    "wcscat": (
+        "memory_safety",
+        _MED,
+        "medium",
+        "calls wcscat(), an unbounded wide-char concatenation",
+    ),
+    "strncpy": (
+        "memory_safety",
+        _LOW,
+        "low",
+        "calls strncpy(), bounded but not guaranteed NUL-terminated",
+    ),
+    "memcpy": (
+        "memory_safety",
+        _LOW,
+        "low",
+        "calls memcpy() -- flagged only for the length argument to be reviewed",
+    ),
+    "alloca": (
+        "memory_safety",
+        _LOW,
+        "low",
+        "calls alloca(), a stack allocation with no overflow check",
+    ),
     # format_string -- caller-controlled format string risk.
-    "printf": ("format_string", _LOW, "low", "calls printf() -- flagged only if the format argument is not a literal"),
-    "fprintf": ("format_string", _LOW, "low", "calls fprintf() -- flagged only if the format argument is not a literal"),
-    "syslog": ("format_string", _LOW, "low", "calls syslog() -- flagged only if the format argument is not a literal"),
-
+    "printf": (
+        "format_string",
+        _LOW,
+        "low",
+        "calls printf() -- flagged only if the format argument is not a literal",
+    ),
+    "fprintf": (
+        "format_string",
+        _LOW,
+        "low",
+        "calls fprintf() -- flagged only if the format argument is not a literal",
+    ),
+    "syslog": (
+        "format_string",
+        _LOW,
+        "low",
+        "calls syslog() -- flagged only if the format argument is not a literal",
+    ),
     # filesystem_loading -- dynamic module loading, a common sideload vector.
-    "loadlibrarya": ("filesystem_loading", _MED, "medium", "calls LoadLibraryA() to load a module at runtime"),
-    "loadlibraryw": ("filesystem_loading", _MED, "medium", "calls LoadLibraryW() to load a module at runtime"),
-    "loadlibraryexa": ("filesystem_loading", _MED, "medium", "calls LoadLibraryExA() to load a module at runtime"),
-    "loadlibraryexw": ("filesystem_loading", _MED, "medium", "calls LoadLibraryExW() to load a module at runtime"),
+    "loadlibrarya": (
+        "filesystem_loading",
+        _MED,
+        "medium",
+        "calls LoadLibraryA() to load a module at runtime",
+    ),
+    "loadlibraryw": (
+        "filesystem_loading",
+        _MED,
+        "medium",
+        "calls LoadLibraryW() to load a module at runtime",
+    ),
+    "loadlibraryexa": (
+        "filesystem_loading",
+        _MED,
+        "medium",
+        "calls LoadLibraryExA() to load a module at runtime",
+    ),
+    "loadlibraryexw": (
+        "filesystem_loading",
+        _MED,
+        "medium",
+        "calls LoadLibraryExW() to load a module at runtime",
+    ),
     "dlopen": ("filesystem_loading", _MED, "medium", "calls dlopen() to load a module at runtime"),
-
     # integer_allocation -- allocation size is a common overflow input.
-    "malloc": ("integer_allocation", _LOW, "low", "calls malloc() -- flagged only for the size argument to be reviewed"),
-    "calloc": ("integer_allocation", _LOW, "low", "calls calloc() -- flagged only for the size arguments to be reviewed"),
-    "realloc": ("integer_allocation", _LOW, "low", "calls realloc() -- flagged only for the size argument to be reviewed"),
-    "virtualalloc": ("integer_allocation", _LOW, "low", "calls VirtualAlloc() -- flagged only for the size argument to be reviewed"),
-    "heapalloc": ("integer_allocation", _LOW, "low", "calls HeapAlloc() -- flagged only for the size argument to be reviewed"),
-
+    "malloc": (
+        "integer_allocation",
+        _LOW,
+        "low",
+        "calls malloc() -- flagged only for the size argument to be reviewed",
+    ),
+    "calloc": (
+        "integer_allocation",
+        _LOW,
+        "low",
+        "calls calloc() -- flagged only for the size arguments to be reviewed",
+    ),
+    "realloc": (
+        "integer_allocation",
+        _LOW,
+        "low",
+        "calls realloc() -- flagged only for the size argument to be reviewed",
+    ),
+    "virtualalloc": (
+        "integer_allocation",
+        _LOW,
+        "low",
+        "calls VirtualAlloc() -- flagged only for the size argument to be reviewed",
+    ),
+    "heapalloc": (
+        "integer_allocation",
+        _LOW,
+        "low",
+        "calls HeapAlloc() -- flagged only for the size argument to be reviewed",
+    ),
     # auth_privilege -- privilege/credential-sensitive APIs.
-    "setuid": ("auth_privilege", _MED, "medium", "calls setuid(), changing the process's effective user"),
-    "seteuid": ("auth_privilege", _MED, "medium", "calls seteuid(), changing the process's effective user"),
-    "adjusttokenprivileges": ("auth_privilege", _MED, "medium", "calls AdjustTokenPrivileges() to alter its own privilege set"),
-    "impersonateloggedonuser": ("auth_privilege", _MED, "medium", "calls ImpersonateLoggedOnUser()"),
-
+    "setuid": (
+        "auth_privilege",
+        _MED,
+        "medium",
+        "calls setuid(), changing the process's effective user",
+    ),
+    "seteuid": (
+        "auth_privilege",
+        _MED,
+        "medium",
+        "calls seteuid(), changing the process's effective user",
+    ),
+    "adjusttokenprivileges": (
+        "auth_privilege",
+        _MED,
+        "medium",
+        "calls AdjustTokenPrivileges() to alter its own privilege set",
+    ),
+    "impersonateloggedonuser": (
+        "auth_privilege",
+        _MED,
+        "medium",
+        "calls ImpersonateLoggedOnUser()",
+    ),
     # crypto_verification -- weak/broken primitives, or a policy-relevant
     # crypto call worth a second look regardless of strength.
-    "md5init": ("crypto_verification", _LOW, "low", "uses MD5, a broken hash for integrity/authenticity purposes"),
-    "des": ("crypto_verification", _LOW, "low", "references DES, a broken cipher for confidentiality purposes"),
+    "md5init": (
+        "crypto_verification",
+        _LOW,
+        "low",
+        "uses MD5, a broken hash for integrity/authenticity purposes",
+    ),
+    "des": (
+        "crypto_verification",
+        _LOW,
+        "low",
+        "references DES, a broken cipher for confidentiality purposes",
+    ),
     "rc4": ("crypto_verification", _LOW, "low", "references RC4, a broken stream cipher"),
-
     # anti_analysis -- debugger/VM detection, common in evasive samples.
-    "isdebuggerpresent": ("anti_analysis", _MED, "medium", "calls IsDebuggerPresent(), a debugger-detection check"),
-    "checkremotedebuggerpresent": ("anti_analysis", _MED, "medium", "calls CheckRemoteDebuggerPresent()"),
-    "ptrace": ("anti_analysis", _MED, "medium", "calls ptrace(), commonly used for anti-debugging on Linux"),
-    "outputdebugstringa": ("anti_analysis", _LOW, "low", "calls OutputDebugStringA(), sometimes used as a timing-based debugger check"),
+    "isdebuggerpresent": (
+        "anti_analysis",
+        _MED,
+        "medium",
+        "calls IsDebuggerPresent(), a debugger-detection check",
+    ),
+    "checkremotedebuggerpresent": (
+        "anti_analysis",
+        _MED,
+        "medium",
+        "calls CheckRemoteDebuggerPresent()",
+    ),
+    "ptrace": (
+        "anti_analysis",
+        _MED,
+        "medium",
+        "calls ptrace(), commonly used for anti-debugging on Linux",
+    ),
+    "outputdebugstringa": (
+        "anti_analysis",
+        _LOW,
+        "low",
+        "calls OutputDebugStringA(), sometimes used as a timing-based debugger check",
+    ),
 }
 
 
@@ -227,7 +378,8 @@ def _decompile_coverage(total_functions, max_decompile_functions, decompiled_dat
             denominator = total_functions
         if denominator > 0:
             succeeded = sum(
-                1 for entry in decompiled_data["functions"].values()
+                1
+                for entry in decompiled_data["functions"].values()
                 if isinstance(entry, dict) and "error" not in entry
             )
             return min(1.0, succeeded / float(denominator))
@@ -237,8 +389,14 @@ def _decompile_coverage(total_functions, max_decompile_functions, decompiled_dat
     return coverage
 
 
-def build_security_index(functions, imports, xrefs, max_decompile_functions=None,
-                         decompiled_data=None, functions_total=None):
+def build_security_index(
+    functions,
+    imports,
+    xrefs,
+    max_decompile_functions=None,
+    decompiled_data=None,
+    functions_total=None,
+):
     """Build the full security index from a job's own already-exported
     artifacts (functions.json's "functions" list, imports.json, xrefs.json,
     and -- for the coverage block (#2068) -- decompiled.json plus the
@@ -247,7 +405,9 @@ def build_security_index(functions, imports, xrefs, max_decompile_functions=None
     "metadata": {...}} -- server.py's routes slice/paginate/look up by addr
     from "scored" and pass "summary"/"coverage"/"metadata" straight through
     into the /security/summary response shape."""
-    import_names_lower = {str(i.get("name") or "").strip().lower() for i in (imports or []) if isinstance(i, dict)}
+    import_names_lower = {
+        str(i.get("name") or "").strip().lower() for i in (imports or []) if isinstance(i, dict)
+    }
 
     scored = []
     for fn in functions or []:
@@ -272,18 +432,21 @@ def build_security_index(functions, imports, xrefs, max_decompile_functions=None
 
     total_functions = len(functions or [])
     decompile_coverage = _decompile_coverage(
-        total_functions, max_decompile_functions, decompiled_data)
+        total_functions, max_decompile_functions, decompiled_data
+    )
     # Truncation flags from the artifacts themselves (#2068), not constants:
     # functions.json's envelope "total" is the uncapped census, so the
     # exporter capped its list whenever that exceeds what it exported;
     # decompiled.json's own truncated flag is the cap cutting the decompile
     # budget short. edges/strings have no truncating caps upstream today.
     functions_truncated = bool(
-        isinstance(functions_total, int) and not isinstance(functions_total, bool)
+        isinstance(functions_total, int)
+        and not isinstance(functions_total, bool)
         and functions_total > total_functions
     )
     decompile_truncated = bool(
-        isinstance(decompiled_data, dict) and decompiled_data.get("truncated"))
+        isinstance(decompiled_data, dict) and decompiled_data.get("truncated")
+    )
 
     return {
         "scored": scored,

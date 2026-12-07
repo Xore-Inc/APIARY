@@ -77,6 +77,7 @@ grepping `arcane/home/*` (which would also miss the manifest's six
 self-contained, non-`arcane/home/`-nested entries: `auth-events-worker`,
 `llm-worker`, `ml-worker`, `ghidra`, `ghosts`, `pihole`).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -100,7 +101,9 @@ PERSISTENT_RESTART_POLICIES = {"unless-stopped", "always", "on-failure"}
 # location), but resolving relative to the script keeps this correct
 # whether it's invoked from the repo root (the CI workflow's case) or from
 # some other cwd.
-MANIFEST_PATH = Path(__file__).resolve().parent.parent / "arcane" / "manifests" / "home-production.json"
+MANIFEST_PATH = (
+    Path(__file__).resolve().parent.parent / "arcane" / "manifests" / "home-production.json"
+)
 # Live directories under the stacks root that are never in the manifest by
 # design, not by omission -- confirmed against docs/ARCANE-GIT-SYNC.md and
 # live inspection, not guessed:
@@ -166,8 +169,18 @@ def swarm_service_state(swarm_service: str) -> bool | None:
     answer (docker missing, not a manager, daemon error)."""
     try:
         out = subprocess.run(
-            ["docker", "service", "ls", "--filter", f"name={swarm_service}", "--format", "{{.Name}} {{.Replicas}}"],
-            capture_output=True, text=True, timeout=30,
+            [
+                "docker",
+                "service",
+                "ls",
+                "--filter",
+                f"name={swarm_service}",
+                "--format",
+                "{{.Name}} {{.Replicas}}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -243,7 +256,9 @@ def project_dirs(stacks_root: Path) -> list[Path]:
         if has_compose:
             dirs.append(d)
     if not dirs:
-        fail(f"no compose.yml found under {stacks_root} -- refusing to read this as a healthy fleet")
+        fail(
+            f"no compose.yml found under {stacks_root} -- refusing to read this as a healthy fleet"
+        )
     return dirs
 
 
@@ -289,7 +304,11 @@ def retired_projects(stacks_root: Path, known_names: set[str]) -> list[str]:
         # llm-worker/auth-events-worker/ml-worker are all 0700 root-owned
         # AND all three are known manifest entries, so this short-circuits
         # before the is_file() below would otherwise crash (REVIEW-A).
-        if d.name in known_names or d.name in KNOWN_NON_PROJECT_DIRS or d.name in KNOWN_ONDEMAND_STACKS:
+        if (
+            d.name in known_names
+            or d.name in KNOWN_NON_PROJECT_DIRS
+            or d.name in KNOWN_ONDEMAND_STACKS
+        ):
             continue
         try:
             if not is_regular_file(d / "compose.yml"):
@@ -360,7 +379,9 @@ def _resolved_config(project: Path, compose_file: str = "compose.yml") -> dict |
     try:
         out = subprocess.run(
             ["docker", "compose", "-f", compose_file, "config", "--format", "json"],
-            cwd=project, capture_output=True, text=True,
+            cwd=project,
+            capture_output=True,
+            text=True,
         )
     except OSError:
         # REVIEW-A/#3040: a 0700 root-owned project dir (llm-worker,
@@ -382,10 +403,7 @@ def resolved_services(project: Path, compose_file: str = "compose.yml") -> dict[
     data = _resolved_config(project, compose_file)
     if data is None:
         return None
-    return {
-        name: (svc.get("restart") or "")
-        for name, svc in data.get("services", {}).items()
-    }
+    return {name: (svc.get("restart") or "") for name, svc in data.get("services", {}).items()}
 
 
 def resolved_limits(project: Path, compose_file: str = "compose.yml") -> dict[str, tuple] | None:
@@ -410,7 +428,9 @@ def actual_containers(project: Path, compose_file: str = "compose.yml") -> list[
     try:
         out = subprocess.run(
             ["docker", "compose", "-f", compose_file, "ps", "-a", "--format", "json"],
-            cwd=project, capture_output=True, text=True,
+            cwd=project,
+            capture_output=True,
+            text=True,
         )
     except OSError:
         # Same 0700-dir chdir failure as resolved_services() above.
@@ -440,7 +460,7 @@ def _warn_limits_schema_skew() -> None:
     print(
         "warning: deployed compose-project-state.py has no 'limits' field -- "
         "resource-limit drift checks against every privileged-fallback stack "
-        "are silently reporting \"nothing declared\" instead of running; "
+        'are silently reporting "nothing declared" instead of running; '
         "refresh /opt/github-ci-runner-helpers/compose-project-state.py from this branch",
         file=sys.stderr,
     )
@@ -472,7 +492,8 @@ def privileged_project_state(
     """
     out = subprocess.run(
         ["sudo", "-n", "/usr/bin/python3", PRIVILEGED_HELPER, str(project), compose_file],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     if out.returncode != 0:
         return None
@@ -496,14 +517,21 @@ def privileged_project_state(
         limits_raw = {}
     else:
         limits_raw = data.get("limits")
-    limits = {
-        name: (v.get("cpus"), v.get("memory"))
-        for name, v in limits_raw.items() if isinstance(v, dict)
-    } if isinstance(limits_raw, dict) else {}
+    limits = (
+        {
+            name: (v.get("cpus"), v.get("memory"))
+            for name, v in limits_raw.items()
+            if isinstance(v, dict)
+        }
+        if isinstance(limits_raw, dict)
+        else {}
+    )
     return services, containers, limits
 
 
-def project_state(project: Path, compose_file: str = "compose.yml") -> tuple[dict[str, str], list[dict]] | None:
+def project_state(
+    project: Path, compose_file: str = "compose.yml"
+) -> tuple[dict[str, str], list[dict]] | None:
     """(resolved services, existing containers), or None if this project
     can't be resolved at all. Tries unprivileged first and only reaches for
     the root helper when either half fails -- so an ordinary run stays
@@ -615,7 +643,9 @@ def stack_targets(stacks_root: Path, entries: list[dict]) -> list[tuple[Path, st
     return deduped
 
 
-def sweep(stacks_root: Path, entries: list[dict], retired: set[str] | None) -> tuple[list[dict], list[str]]:
+def sweep(
+    stacks_root: Path, entries: list[dict], retired: set[str] | None
+) -> tuple[list[dict], list[str]]:
     """Returns (drift findings, project names that failed to resolve).
 
     `retired` is the same set retired_projects() computes: live directories
@@ -639,13 +669,10 @@ def sweep(stacks_root: Path, entries: list[dict], retired: set[str] | None) -> t
         services, containers = state
 
         has_any_container = {c["Service"] for c in containers}
-        has_running_container = {
-            c["Service"] for c in containers if c.get("State") == "running"
-        }
+        has_running_container = {c["Service"] for c in containers if c.get("State") == "running"}
 
         expected_persistent = {
-            svc for svc, restart in services.items()
-            if restart in PERSISTENT_RESTART_POLICIES
+            svc for svc, restart in services.items() if restart in PERSISTENT_RESTART_POLICIES
         }
         missing = expected_persistent - has_any_container
         missing = {svc for svc in missing if not swarm_migrated_ok(name, svc)}
@@ -688,11 +715,13 @@ def sweep(stacks_root: Path, entries: list[dict], retired: set[str] | None) -> t
                 continue
 
         for svc in sorted(missing):
-            findings.append({
-                "project": name,
-                "service": svc,
-                "siblings_running": sorted(siblings_running),
-            })
+            findings.append(
+                {
+                    "project": name,
+                    "service": svc,
+                    "siblings_running": sorted(siblings_running),
+                }
+            )
 
     return findings, unresolved
 
@@ -724,7 +753,9 @@ FAILING_STREAK_DURATION_THRESHOLD_S = int(
 # each write explicitly since the setgid bit only fixes new files' group
 # ownership, not their permission bits.
 FAILING_STREAK_STATE_FILE = Path(
-    os.environ.get("FAILING_STREAK_STATE_FILE", "/var/lib/compose-drift-watch/failing-streak-state.json")
+    os.environ.get(
+        "FAILING_STREAK_STATE_FILE", "/var/lib/compose-drift-watch/failing-streak-state.json"
+    )
 )
 
 
@@ -750,7 +781,9 @@ def _save_streak_state(state_file: Path, state: dict[str, float]) -> None:
         # so, since a silently-unwritable state dir (REVIEW-A: not deployed
         # on the live host) makes #3030's duration threshold silently dead
         # rather than merely degraded.
-        print(f"warning: could not persist failing-streak state to {state_file}: {e}", file=sys.stderr)
+        print(
+            f"warning: could not persist failing-streak state to {state_file}: {e}", file=sys.stderr
+        )
         return
     try:
         # Explicit group-write: a runner user's umask (typically 022) would
@@ -812,12 +845,14 @@ def failing_streak_findings(
         still_failing[name] = first_seen
         duration = now - first_seen
         if duration >= threshold_seconds:
-            findings.append({
-                "name": name,
-                "failing_streak": streak,
-                "status": health.get("Status", ""),
-                "unhealthy_for_seconds": int(duration),
-            })
+            findings.append(
+                {
+                    "name": name,
+                    "failing_streak": streak,
+                    "status": health.get("Status", ""),
+                    "unhealthy_for_seconds": int(duration),
+                }
+            )
     _save_streak_state(state_file, still_failing)
     return findings
 
@@ -877,8 +912,15 @@ def resource_limit_findings(stacks_root: Path, entries: list[dict] | None = None
             if not name:
                 continue
             inspect = subprocess.run(
-                ["docker", "inspect", name, "--format", "{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}"],
-                capture_output=True, text=True,
+                [
+                    "docker",
+                    "inspect",
+                    name,
+                    "--format",
+                    "{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}",
+                ],
+                capture_output=True,
+                text=True,
             )
             if inspect.returncode != 0:
                 continue
@@ -890,24 +932,46 @@ def resource_limit_findings(stacks_root: Path, entries: list[dict] | None = None
             if repo_cpus is not None:
                 want = round(float(repo_cpus) * 1_000_000_000)
                 if int(live_nanocpus) != want:
-                    findings.append({
-                        "project": project.name, "service": service, "container": name,
-                        "field": "cpus", "repo": repo_cpus, "live": int(live_nanocpus) / 1_000_000_000,
-                    })
+                    findings.append(
+                        {
+                            "project": project.name,
+                            "service": service,
+                            "container": name,
+                            "field": "cpus",
+                            "repo": repo_cpus,
+                            "live": int(live_nanocpus) / 1_000_000_000,
+                        }
+                    )
             if repo_memory is not None:
                 want_bytes = _compose_memory_bytes(repo_memory)
                 if want_bytes is not None and int(live_memory) != want_bytes:
-                    findings.append({
-                        "project": project.name, "service": service, "container": name,
-                        "field": "memory", "repo": want_bytes, "live": int(live_memory),
-                    })
+                    findings.append(
+                        {
+                            "project": project.name,
+                            "service": service,
+                            "container": name,
+                            "field": "memory",
+                            "repo": want_bytes,
+                            "live": int(live_memory),
+                        }
+                    )
     return findings
 
 
 def open_alarm_issue() -> str:
     out = gh(
-        "issue", "list", "-R", REPO, "--state", "open",
-        "--label", LABEL, "--json", "number", "--jq", ".[0].number // \"\"",
+        "issue",
+        "list",
+        "-R",
+        REPO,
+        "--state",
+        "open",
+        "--label",
+        LABEL,
+        "--json",
+        "number",
+        "--jq",
+        '.[0].number // ""',
     ).strip()
     return out or ""
 
@@ -941,8 +1005,11 @@ def main() -> int:
     arcane_drift = arcane_image_drift(stacks_root)
     bad_streaks = failing_streak_findings(FAILING_STREAK_DURATION_THRESHOLD_S)
     if bad_streaks is None:
-        print("note: could not run docker ps/inspect -- skipping the "
-              "failing-healthcheck-streak check this sweep", file=sys.stderr)
+        print(
+            "note: could not run docker ps/inspect -- skipping the "
+            "failing-healthcheck-streak check this sweep",
+            file=sys.stderr,
+        )
         bad_streaks = []
     resource_drift = resource_limit_findings(stacks_root, entries or [])
 
@@ -954,12 +1021,14 @@ def main() -> int:
         )
 
     if not findings and not retired and not arcane_drift and not bad_streaks and not resource_drift:
-        print(f"healthy on {host}: no always-on service is missing all its containers, "
-              "no live stack directory is missing from the repo manifest, "
-              "honeypot-arcane's deployed image matches the repo, no "
-              "container has had a healthcheck failing streak for at least "
-              f"{_fmt_duration(FAILING_STREAK_DURATION_THRESHOLD_S)}, and no "
-              "running container's cpus/memory limit diverges from its repo-declared value")
+        print(
+            f"healthy on {host}: no always-on service is missing all its containers, "
+            "no live stack directory is missing from the repo manifest, "
+            "honeypot-arcane's deployed image matches the repo, no "
+            "container has had a healthcheck failing streak for at least "
+            f"{_fmt_duration(FAILING_STREAK_DURATION_THRESHOLD_S)}, and no "
+            "running container's cpus/memory limit diverges from its repo-declared value"
+        )
         if args.dry_run:
             return 0
         if not REPO:
@@ -968,7 +1037,11 @@ def main() -> int:
         if open_issue:
             now = datetime.now(UTC).strftime("%FT%TZ")
             gh(
-                "issue", "close", open_issue, "-R", REPO,
+                "issue",
+                "close",
+                open_issue,
+                "-R",
+                REPO,
                 "--comment",
                 f"Recovered as of {now}: sweep on {host} found no drifted "
                 "service. Closing; the next sweep that finds drift reopens.",
@@ -976,19 +1049,26 @@ def main() -> int:
             print(f"closed compose-drift-alarm issue #{open_issue} (recovered)")
         return 0
 
-    print(f"DRIFT: {len(findings)} service(s) missing all containers, "
-          f"{len(retired or ())} live stack(s) retired from the repo, "
-          f"{'1' if arcane_drift else '0'} honeypot-arcane image mismatch, "
-          f"{len(bad_streaks)} container(s) over the failing-streak threshold, "
-          f"{len(resource_drift)} container(s) with a resource-limit mismatch")
+    print(
+        f"DRIFT: {len(findings)} service(s) missing all containers, "
+        f"{len(retired or ())} live stack(s) retired from the repo, "
+        f"{'1' if arcane_drift else '0'} honeypot-arcane image mismatch, "
+        f"{len(bad_streaks)} container(s) over the failing-streak threshold, "
+        f"{len(resource_drift)} container(s) with a resource-limit mismatch"
+    )
     lines = [
-        (f"- `{f['project']}` / **{f['service']}** — zero containers "
-         f"(running siblings: {', '.join(f['siblings_running'])})")
-        if f['siblings_running'] else
-        f"- `{f['project']}` / **{f['service']}** — zero containers, no siblings running either"
+        (
+            f"- `{f['project']}` / **{f['service']}** — zero containers "
+            f"(running siblings: {', '.join(f['siblings_running'])})"
+        )
+        if f["siblings_running"]
+        else f"- `{f['project']}` / **{f['service']}** — zero containers, no siblings running either"
         for f in findings
     ]
-    retired_lines = [f"- `{name}` — still deployed, no matching entry in the manifest" for name in sorted(retired or ())]
+    retired_lines = [
+        f"- `{name}` — still deployed, no matching entry in the manifest"
+        for name in sorted(retired or ())
+    ]
     streak_lines = [
         f"- `{s['name']}` — unhealthy for {_fmt_duration(s['unhealthy_for_seconds'])} "
         f"({s['failing_streak']} consecutive healthcheck failures, status: {s['status']})"
@@ -999,7 +1079,15 @@ def main() -> int:
         f"is {r['live']}, repo declares {r['repo']}"
         for r in resource_drift
     ]
-    print("\n".join(lines + retired_lines + streak_lines + resource_lines + ([arcane_drift] if arcane_drift else [])))
+    print(
+        "\n".join(
+            lines
+            + retired_lines
+            + streak_lines
+            + resource_lines
+            + ([arcane_drift] if arcane_drift else [])
+        )
+    )
 
     now = datetime.now(UTC).strftime("%FT%TZ")
     body_sections = [
@@ -1023,8 +1111,8 @@ def main() -> int:
             "with no alarm anywhere. #3040 extended this to also alarm on "
             "a single-service project with no sibling to compare against "
             "(the shape that let hp-llm-worker sit with zero containers "
-            "for 11 hours, #3023) — a line above with \"no siblings "
-            "running either\" is that case, not a false positive. Bring "
+            'for 11 hours, #3023) — a line above with "no siblings '
+            'running either" is that case, not a false positive. Bring '
             "the missing service up against its **existing** data volume "
             "(`docker compose -f compose.yml up -d <service>`, run from the "
             "project directory) — never `docker volume prune`/`rm`, and "
@@ -1043,7 +1131,7 @@ def main() -> int:
             "(or manifest entry, for one of the six self-contained stacks) "
             "was removed from the repo, but never torn down on this host. "
             "Deleting the repo source does nothing to what is already "
-            "deployed (`docs/ARCANE-GIT-SYNC.md`'s \"Retirement procedure\" "
+            'deployed (`docs/ARCANE-GIT-SYNC.md`\'s "Retirement procedure" '
             "section). Confirm the retirement was intentional, then stop "
             "and remove the live containers (`docker compose -f compose.yml "
             "down` in the stack's own directory) and delete the "
@@ -1062,7 +1150,7 @@ def main() -> int:
             "thing that has to already be running before any sync can happen "
             "is a bootstrap loop), so nothing re-copies "
             "`docker-compose.arcane.yml` after the initial install unless "
-            "deploy.yml's \"Synchronize honeypot-arcane\" step is actually "
+            'deploy.yml\'s "Synchronize honeypot-arcane" step is actually '
             "run. Fix: run that step (`workflow_dispatch` on deploy.yml, "
             "target home) or re-run `scripts/install-homeserver.sh`'s "
             "`step_arcane_install`, then confirm `docker inspect hp-arcane "
@@ -1114,8 +1202,7 @@ def main() -> int:
         ]
     if unresolved:
         body_sections.append(
-            f"Also unresolved this sweep (skipped, not counted as "
-            f"healthy): {', '.join(unresolved)}"
+            f"Also unresolved this sweep (skipped, not counted as healthy): {', '.join(unresolved)}"
         )
     body = "\n".join(body_sections).strip() + "\n"
 
@@ -1130,10 +1217,20 @@ def main() -> int:
         body_path = Path(fh.name)
 
     subprocess.run(
-        ["gh", "label", "create", LABEL, "-R", REPO,
-         "-d", "Compose-defined service missing all containers while a sibling runs (scripts/compose-drift-watch.py)",
-         "--color", "D93F0B"],
-        capture_output=True, text=True,
+        [
+            "gh",
+            "label",
+            "create",
+            LABEL,
+            "-R",
+            REPO,
+            "-d",
+            "Compose-defined service missing all containers while a sibling runs (scripts/compose-drift-watch.py)",
+            "--color",
+            "D93F0B",
+        ],
+        capture_output=True,
+        text=True,
     )
     open_issue = open_alarm_issue()
     if open_issue:
@@ -1143,8 +1240,8 @@ def main() -> int:
         title = (
             f"ops: {len(findings)} compose service(s) drifted out of existence, "
             f"{len(retired)} stack(s) retired from the repo but still deployed (#2747/#2855 watch)"
-            if retired else
-            f"ops: {len(findings)} compose service(s) drifted out of existence (#2747 watch)"
+            if retired
+            else f"ops: {len(findings)} compose service(s) drifted out of existence (#2747 watch)"
         )
         if arcane_drift:
             title += " + honeypot-arcane image mismatch (#3048 watch)"
@@ -1153,8 +1250,16 @@ def main() -> int:
         if resource_drift:
             title += f" + {len(resource_drift)} resource-limit mismatch(es) (#3028 watch)"
         gh(
-            "issue", "create", "-R", REPO, "--title", title,
-            "--label", LABEL, "--body-file", str(body_path),
+            "issue",
+            "create",
+            "-R",
+            REPO,
+            "--title",
+            title,
+            "--label",
+            LABEL,
+            "--body-file",
+            str(body_path),
         )
         print("opened compose-drift-alarm issue")
     body_path.unlink(missing_ok=True)

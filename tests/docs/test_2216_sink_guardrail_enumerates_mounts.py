@@ -20,6 +20,7 @@ symlinks so the real tree is never mutated:
 3. a glob attached to the wrong directory's find line fails, naming the
    directory left with no pruner.
 """
+
 import pathlib
 import shutil
 import subprocess
@@ -53,8 +54,12 @@ NEW_STACK_COMPOSE = """services:
 """
 
 
-def build_root(tmp_path: pathlib.Path, *, maintenance_text: str | None = None,
-               extra_stack: dict[str, str] | None = None) -> pathlib.Path:
+def build_root(
+    tmp_path: pathlib.Path,
+    *,
+    maintenance_text: str | None = None,
+    extra_stack: dict[str, str] | None = None,
+) -> pathlib.Path:
     """A throwaway repo root the checker can resolve itself against.
 
     Every real stack is symlinked in rather than copied, so the enumeration
@@ -89,7 +94,9 @@ def build_root(tmp_path: pathlib.Path, *, maintenance_text: str | None = None,
 def run(root: pathlib.Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(root / "scripts" / SCRIPT.name)],
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -102,10 +109,13 @@ def test_the_real_tree_passes(tmp_path):
 def test_a_new_stack_with_an_uncovered_sink_fails(tmp_path):
     # The reviewer's constructed case, verbatim: compose bind mount, a
     # writer that never rotates, no pruner line, no ledger row.
-    root = build_root(tmp_path, extra_stack={
-        "honeypot-newsink/compose.yml": NEW_STACK_COMPOSE,
-        "honeypot-newsink/newsink/main.go": UNROTATED_WRITER,
-    })
+    root = build_root(
+        tmp_path,
+        extra_stack={
+            "honeypot-newsink/compose.yml": NEW_STACK_COMPOSE,
+            "honeypot-newsink/newsink/main.go": UNROTATED_WRITER,
+        },
+    )
     result = run(root)
 
     assert result.returncode == 1, result.stdout

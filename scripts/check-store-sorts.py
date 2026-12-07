@@ -99,7 +99,11 @@ def main() -> int:
                     f"{name}: sort field {field!r} is not in the mapping -- "
                     "every hit sorts as null and the list is unordered"
                 )
-            elif actual != kind and (actual, kind) not in {("float", "double"), ("integer", "long"), ("half_float", "double")}:
+            elif actual != kind and (actual, kind) not in {
+                ("float", "double"),
+                ("integer", "long"),
+                ("half_float", "double"),
+            }:
                 problems.append(
                     f"{name}: sort field {field!r} is mapped as {actual!r} but "
                     f"declared as {kind!r} -- unmapped_type must match the real type"

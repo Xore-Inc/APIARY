@@ -61,8 +61,17 @@ def lint_one(text: str, model: str, validators, backend) -> dict:
     from sigma.exceptions import SigmaError
     from sigma.validators.base import SigmaValidationIssueSeverity
 
-    result = {"title": "", "ok": False, "errors": [], "warnings": [], "rule": "", "query": [],
-              "level": "", "logsource": {}, "tags": []}
+    result = {
+        "title": "",
+        "ok": False,
+        "errors": [],
+        "warnings": [],
+        "rule": "",
+        "query": [],
+        "level": "",
+        "logsource": {},
+        "tags": [],
+    }
     try:
         doc = yaml.safe_load(text)
     except yaml.YAMLError as e:
@@ -94,8 +103,15 @@ def lint_one(text: str, model: str, validators, backend) -> dict:
         return result
     rule = rules[0]
     result["level"] = rule.level.name.lower() if rule.level else ""
-    result["logsource"] = {k: v for k, v in (("product", rule.logsource.product), ("category", rule.logsource.category),
-                                             ("service", rule.logsource.service)) if v}
+    result["logsource"] = {
+        k: v
+        for k, v in (
+            ("product", rule.logsource.product),
+            ("category", rule.logsource.category),
+            ("service", rule.logsource.service),
+        )
+        if v
+    }
     result["tags"] = [str(t) for t in rule.tags]
     if any(t.lower().startswith("d3fend.") for t in result["tags"]):
         result["errors"].append("d3fend tags cannot be checked on this host (no local D3FEND data)")
@@ -106,7 +122,10 @@ def lint_one(text: str, model: str, validators, backend) -> dict:
         result["errors"].append(f"validator failed: {e}"[:300])
     for issue in issues:
         line = f"{type(issue).__name__}: {issue.description}"[:300]
-        if issue.severity in (SigmaValidationIssueSeverity.MEDIUM, SigmaValidationIssueSeverity.HIGH):
+        if issue.severity in (
+            SigmaValidationIssueSeverity.MEDIUM,
+            SigmaValidationIssueSeverity.HIGH,
+        ):
             result["errors"].append(line)
         else:
             result["warnings"].append(line)
@@ -133,6 +152,7 @@ def main() -> int:
     attack = sorted(glob.glob(f"{ATTACK_DIR}/enterprise-attack*.json"))
     if attack:
         from sigma.data import mitre_attack
+
         mitre_attack.set_cache_dir("/tmp/pysigma-attack")  # noqa: S108 - the worker unit runs with PrivateTmp=true
         mitre_attack.set_url(attack[-1])
     else:
@@ -142,16 +162,34 @@ def main() -> int:
     backend = LuceneBackend()
     docs = split_documents(request.get("yaml") or "")
     limit = int(request.get("max_rules") or 5)
-    rules = [lint_one(d, str(request.get("model") or ""), validators, backend) for d in docs[:limit]]
+    rules = [
+        lint_one(d, str(request.get("model") or ""), validators, backend) for d in docs[:limit]
+    ]
     for _extra in docs[limit:]:
-        rules.append({"title": "", "ok": False, "errors": [f"more than {limit} rules; the rest are not checked"],
-                      "warnings": [], "rule": ""})
-    print(json.dumps({
-        "linter": {"tool": "pySigma (sigma check validators + Lucene conversion)", "pysigma": md.version("pysigma"),
-                   "validators": sorted(used), "skipped": skipped,
-                   "attack_data": attack[-1].rsplit("/", 1)[-1] if attack else "", "fail_on": "any parse error, medium/high validator issue, failed conversion"},
-        "rules": rules,
-    }))
+        rules.append(
+            {
+                "title": "",
+                "ok": False,
+                "errors": [f"more than {limit} rules; the rest are not checked"],
+                "warnings": [],
+                "rule": "",
+            }
+        )
+    print(
+        json.dumps(
+            {
+                "linter": {
+                    "tool": "pySigma (sigma check validators + Lucene conversion)",
+                    "pysigma": md.version("pysigma"),
+                    "validators": sorted(used),
+                    "skipped": skipped,
+                    "attack_data": attack[-1].rsplit("/", 1)[-1] if attack else "",
+                    "fail_on": "any parse error, medium/high validator issue, failed conversion",
+                },
+                "rules": rules,
+            }
+        )
+    )
     return 0
 
 

@@ -13,6 +13,7 @@ ends instead of hanging the test run.
 
 Usage: dionaea/tests/test_mssql_patch.py
 """
+
 import importlib.util
 import struct
 import tempfile
@@ -29,7 +30,7 @@ RUNAWAY_BOUND = 10000
 
 # The receive loop as upstream ships it, up to the point where a complete
 # message is handed on. The patch's OLD block sits inside it verbatim.
-UPSTREAM_LOOP = f'''
+UPSTREAM_LOOP = f"""
 class Handler:
     def __init__(self):
         self.buf = b''
@@ -70,7 +71,7 @@ class Handler:
 
             return l
         return l
-'''
+"""
 
 
 class Logger:

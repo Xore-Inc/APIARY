@@ -34,6 +34,7 @@ The tests/docs/ CI row installs pytest and nothing else (see quality.yml),
 so every PyYAML-backed assertion is paired with a dependency-free text
 check, the same harness test_2639_fix.py established.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -58,9 +59,7 @@ def _load(path: pathlib.Path) -> dict:
 def _buildkit_step() -> dict:
     workflow = _load(CONTAINERS)
     matches = [s for s in workflow["jobs"]["build"]["steps"] if s.get("id") == "buildkit"]
-    assert len(matches) == 1, (
-        f"expected exactly one `id: buildkit` step, found {len(matches)}"
-    )
+    assert len(matches) == 1, f"expected exactly one `id: buildkit` step, found {len(matches)}"
     return matches[0]
 
 
@@ -120,8 +119,7 @@ def test_the_written_config_is_keyed_to_the_verdict_not_the_variable():
         "unreachable mirror is still written into it (#3380)"
     )
     assert 'mirrors = [\\"$mirror\\"]' in run, (
-        "the buildkitd config must interpolate the probed/verified mirror "
-        "value (#3380)"
+        "the buildkitd config must interpolate the probed/verified mirror value (#3380)"
     )
     # ...and that value is only ever assigned from the variable on a 200.
     assignments = re.findall(r'^\s*mirror="([^"]*)"$', run, re.M)
@@ -192,7 +190,7 @@ def test_a_dead_mirror_does_not_fail_the_build():
     #3380 reports, and would contradict ci-router.yml's documented fail-safe
     ("routing can degrade CI's speed, never its pass/fail correctness")."""
     run = _run()
-    dead_mirror_branch = run[run.index('::warning') : run.index("fi", run.index('::warning'))]
+    dead_mirror_branch = run[run.index("::warning") : run.index("fi", run.index("::warning"))]
     assert not re.search(r"exit\s+1", dead_mirror_branch), (
         "the dead-mirror path must not exit non-zero (#3380); a missing "
         "accelerator must degrade CI's speed, not its pass/fail correctness"
@@ -212,8 +210,7 @@ def test_the_homeserver_routing_gate_is_preserved():
     env = _buildkit_step().get("env", {})
     mirror_expr = str(env.get("MIRROR", ""))
     assert "needs.ci-target.outputs.homeserver == 'true'" in mirror_expr, (
-        "MIRROR must stay gated on the ci-target router (#2819); got "
-        f"{mirror_expr!r}"
+        f"MIRROR must stay gated on the ci-target router (#2819); got {mirror_expr!r}"
     )
     assert "vars.CI_REGISTRY_MIRROR" in mirror_expr, (
         f"MIRROR must still come from vars.CI_REGISTRY_MIRROR (#2819); got {mirror_expr!r}"
@@ -231,8 +228,7 @@ def test_the_config_file_is_always_written_and_always_advertised():
     for branch in re.findall(r'>\s*"\$cfg"', run):
         assert branch == '>"$cfg"'
     assert run.count('>"$cfg"') >= 2, (
-        "both the mirror config and the no-mirror config must be written to "
-        "$cfg (#3380)"
+        "both the mirror config and the no-mirror config must be written to $cfg (#3380)"
     )
 
 
@@ -243,7 +239,8 @@ def test_the_no_mirror_config_is_still_honest_about_which_case_it_is():
     run = _run()
     assert re.search(
         r'echo .# no registry mirror[^\n]*>\s*"\$cfg"'
-        r'[\s\S]{0,200}?CI_REGISTRY_MIRROR is unset', run
+        r"[\s\S]{0,200}?CI_REGISTRY_MIRROR is unset",
+        run,
     ), (
         "the empty config must record whether the variable is unset or was "
         "verified dead (#3380) -- the two mean different things to whoever "

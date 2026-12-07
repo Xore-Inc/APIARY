@@ -9,6 +9,7 @@ three outcomes are checked without touching GitHub:
 - CLOSED without merge: nothing is dispatched;
 - still open at the deadline: nothing is dispatched and the exit is 0.
 """
+
 from __future__ import annotations
 
 import os
@@ -32,7 +33,9 @@ esac
 """
 
 
-def run(tmp_path: Path, state: str, timeout: str = "5") -> tuple[subprocess.CompletedProcess, list[str]]:
+def run(
+    tmp_path: Path, state: str, timeout: str = "5"
+) -> tuple[subprocess.CompletedProcess, list[str]]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     gh = bin_dir / "gh"
@@ -47,7 +50,9 @@ def run(tmp_path: Path, state: str, timeout: str = "5") -> tuple[subprocess.Comp
         "TIMEOUT_SECONDS": timeout,
         "POLL_SECONDS": "0",
     }
-    proc = subprocess.run(["bash", str(SCRIPT), "3999"], env=env, capture_output=True, text=True, timeout=60)
+    proc = subprocess.run(
+        ["bash", str(SCRIPT), "3999"], env=env, capture_output=True, text=True, timeout=60
+    )
     calls = log.read_text().splitlines() if log.exists() else []
     return proc, calls
 

@@ -27,6 +27,7 @@ step mocked, and assert on the document that actually lands on disk:
 Nothing here talks to a VM: WINDOWS_SANDBOX_LEGACY_WINRM=1 needs a live guest
 by definition, which is exactly why this path rots unnoticed.
 """
+
 import importlib.util
 import json
 import sys
@@ -48,9 +49,17 @@ SPEC.loader.exec_module(MODULE)
 # Every guest-touching step of the legacy sequence, in order. All are patched
 # to no-ops; individual tests re-patch one of them to raise.
 GUEST_STEPS = (
-    "revert_to_golden", "wait_for_winrm", "start_fakenet", "start_procmon",
-    "regshot_before", "autoruns_before", "execute_sample",
-    "capture_memory_dump", "regshot_after", "autoruns_after", "stop_procmon",
+    "revert_to_golden",
+    "wait_for_winrm",
+    "start_fakenet",
+    "start_procmon",
+    "regshot_before",
+    "autoruns_before",
+    "execute_sample",
+    "capture_memory_dump",
+    "regshot_after",
+    "autoruns_after",
+    "stop_procmon",
     "collect_artifacts",
 )
 
@@ -77,8 +86,7 @@ class LegacyWinrmResultTests(unittest.TestCase):
             patch.object(MODULE, "copy_sample_to_vm", return_value="C:\\Inbox\\x.exe"),
             patch.object(MODULE, "observe_with_early_stop", return_value=MODULE.OBS_SECS),
         ]
-        patches += [patch.object(MODULE, name, **overrides.get(name, {}))
-                    for name in GUEST_STEPS]
+        patches += [patch.object(MODULE, name, **overrides.get(name, {})) for name in GUEST_STEPS]
         raised = None
         with self._nested(patches):
             try:
@@ -95,8 +103,7 @@ class LegacyWinrmResultTests(unittest.TestCase):
 
     def document(self):
         written = sorted(self.results.glob("windows-*.json"))
-        self.assertEqual(len(written), 1,
-                         f"exactly one result document expected, got {written}")
+        self.assertEqual(len(written), 1, f"exactly one result document expected, got {written}")
         return json.loads(written[0].read_text())
 
     def test_a_successful_run_stamps_completed(self):
@@ -109,8 +116,9 @@ class LegacyWinrmResultTests(unittest.TestCase):
         self.assertEqual(doc["capture_name"], "sample.exe")
 
     def test_a_wait_for_winrm_failure_still_writes_a_failed_document(self):
-        raised = self.run_detonation(wait_for_winrm={
-            "side_effect": TimeoutError("WinRM never became reachable within 600s")})
+        raised = self.run_detonation(
+            wait_for_winrm={"side_effect": TimeoutError("WinRM never became reachable within 600s")}
+        )
         self.assertIsInstance(raised, TimeoutError)
         doc = self.document()
         self.assertEqual(doc["run_status"], "failed")
@@ -123,8 +131,11 @@ class LegacyWinrmResultTests(unittest.TestCase):
         self.assertEqual(doc["capture_name"], "sample.exe")
 
     def test_a_collect_artifacts_failure_still_writes_a_failed_document(self):
-        raised = self.run_detonation(collect_artifacts={
-            "side_effect": RuntimeError("#2252 delivery check: smbclient get returned 1")})
+        raised = self.run_detonation(
+            collect_artifacts={
+                "side_effect": RuntimeError("#2252 delivery check: smbclient get returned 1")
+            }
+        )
         self.assertIsInstance(raised, RuntimeError)
         doc = self.document()
         self.assertEqual(doc["run_status"], "failed")
@@ -149,23 +160,30 @@ class LegacyWinrmResultTests(unittest.TestCase):
         # detonate()'s finally-block revert is what keeps a guest that has run
         # untrusted code from surviving into the next sample. The new
         # try/except must not consume the exception that gets it there.
-        with patch.object(MODULE, "LEGACY_WINRM_MODE", True), \
-             patch.object(MODULE, "ARTIFACT_DIR", self.results), \
-             patch.object(MODULE, "WORK_DIR", self.results.parent / "runs"), \
-             patch.object(MODULE, "copy_sample_to_vm", return_value="C:\\Inbox\\x.exe"), \
-             patch.object(MODULE, "observe_with_early_stop", return_value=MODULE.OBS_SECS), \
-             patch.object(MODULE, "revert_to_golden") as revert, \
-             patch.object(MODULE, "wait_for_winrm", side_effect=TimeoutError("boom")), \
-             patch.multiple(MODULE, **{name: unittest.mock.DEFAULT for name in GUEST_STEPS
-                                       if name not in ("revert_to_golden", "wait_for_winrm")}):
+        with (
+            patch.object(MODULE, "LEGACY_WINRM_MODE", True),
+            patch.object(MODULE, "ARTIFACT_DIR", self.results),
+            patch.object(MODULE, "WORK_DIR", self.results.parent / "runs"),
+            patch.object(MODULE, "copy_sample_to_vm", return_value="C:\\Inbox\\x.exe"),
+            patch.object(MODULE, "observe_with_early_stop", return_value=MODULE.OBS_SECS),
+            patch.object(MODULE, "revert_to_golden") as revert,
+            patch.object(MODULE, "wait_for_winrm", side_effect=TimeoutError("boom")),
+            patch.multiple(
+                MODULE,
+                **{
+                    name: unittest.mock.DEFAULT
+                    for name in GUEST_STEPS
+                    if name not in ("revert_to_golden", "wait_for_winrm")
+                },
+            ),
+        ):
             with self.assertRaises(TimeoutError):
                 MODULE.detonate(self.sample, results_dir=self.results)
         # Once at the start of the sequence, once in detonate()'s cleanup.
         self.assertEqual(revert.call_count, 2)
 
     def test_failure_reason_is_capped(self):
-        raised = self.run_detonation(wait_for_winrm={
-            "side_effect": RuntimeError("x" * 5000)})
+        raised = self.run_detonation(wait_for_winrm={"side_effect": RuntimeError("x" * 5000)})
         self.assertIsInstance(raised, RuntimeError)
         reason = self.document()["failure_reason"]
         self.assertEqual(len(reason), 512)

@@ -17,7 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "arcane-retry-failed-sync.sh"
 
 
-def run_case(*, syncs: list[dict], target: str, dry_run: int, curl_response: str = "") -> subprocess.CompletedProcess:
+def run_case(
+    *, syncs: list[dict], target: str, dry_run: int, curl_response: str = ""
+) -> subprocess.CompletedProcess:
     """Source the script, stub arcane_api()/curl(), call process_target
     directly, and report its stdout plus exit code."""
     syncs_json = json.dumps({"data": syncs})
@@ -111,7 +113,9 @@ class FindSyncTest(unittest.TestCase):
 class ProcessTargetTest(unittest.TestCase):
     def test_healthy_sync_is_a_noop_even_with_apply(self) -> None:
         result = run_case(
-            syncs=[{"id": "1", "name": "ml-worker", "lastSyncStatus": "success", "projectId": "p1"}],
+            syncs=[
+                {"id": "1", "name": "ml-worker", "lastSyncStatus": "success", "projectId": "p1"}
+            ],
             target="ml-worker",
             dry_run=0,
         )
@@ -144,7 +148,9 @@ class ProcessTargetTest(unittest.TestCase):
             dry_run=0,
             curl_response='{"title":"Internal Server Error","status":500}',
         )
-        self.assertIn("FAIL  ghidra: redeploy stream ended without a done:true frame", result.stdout)
+        self.assertIn(
+            "FAIL  ghidra: redeploy stream ended without a done:true frame", result.stdout
+        )
         self.assertIn("EXIT:1", result.stdout)
 
     def test_unknown_target_fails(self) -> None:

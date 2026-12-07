@@ -226,7 +226,9 @@ class SanitizedText:
 
 
 def _redact_secrets(value: str) -> str:
-    value = _SECRET_ASSIGNMENT_RE.sub(lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]", value)
+    value = _SECRET_ASSIGNMENT_RE.sub(
+        lambda match: f"{match.group(1)}{match.group(2)}[REDACTED]", value
+    )
     value = _CREDENTIAL_URL_RE.sub(r"\1[REDACTED]@", value)
     return _CHPASSWD_CREDENTIAL_RE.sub(
         lambda match: (
@@ -252,7 +254,9 @@ def sanitize_text(value: object, max_chars: int) -> SanitizedText:
     return SanitizedText(cleaned, truncated, digest)
 
 
-def sanitize_commands(commands: Sequence[object], max_chars: int, max_commands: int = 200) -> tuple[SanitizedText, int]:
+def sanitize_commands(
+    commands: Sequence[object], max_chars: int, max_commands: int = 200
+) -> tuple[SanitizedText, int]:
     # Sequence, not list: callers pass accumulator.command lists (list[str])
     # and literal case tables alike, and a list parameter is invariant so a
     # typed caller of the former is rejected for a type that is not wrong.
@@ -262,7 +266,11 @@ def sanitize_commands(commands: Sequence[object], max_chars: int, max_commands: 
     command_elision = original_count > max_commands
     if command_elision:
         half = max_commands // 2
-        values = values[:half] + [f"[... {original_count - max_commands} COMMANDS ELIDED ...]"] + values[-half:]
+        values = (
+            values[:half]
+            + [f"[... {original_count - max_commands} COMMANDS ELIDED ...]"]
+            + values[-half:]
+        )
     sanitized = sanitize_text("\n".join(values), max_chars)
     return SanitizedText(
         sanitized.text,
@@ -323,7 +331,9 @@ def deterministic_flags(text: str) -> list[str]:
 def _correct_password_cracking_summary(summary: str) -> str:
     """Replace an unsupported cracking sentence without changing its polarity."""
     sentences = _SENTENCE_BOUNDARY_RE.split(summary.strip())
-    grounded = [sentence for sentence in sentences if not _PASSWORD_CRACKING_CLAIM_RE.search(sentence)]
+    grounded = [
+        sentence for sentence in sentences if not _PASSWORD_CRACKING_CLAIM_RE.search(sentence)
+    ]
     grounded.append(
         "A captured chpasswd/passwd command changes an account credential; "
         "no password-cracking tool is present."
@@ -361,7 +371,11 @@ def postprocess_annotation(annotation: AnnotationT, evidence: str) -> tuple[Anno
             updates["mitre_attack"] = grounded_mitre[:20]
         if corrected_mitre:
             flags.append("corrected_ungrounded_mitre")
-    if persistence_evidence and hasattr(annotation, "severity") and annotation.severity in {"low", "medium"}:
+    if (
+        persistence_evidence
+        and hasattr(annotation, "severity")
+        and annotation.severity in {"low", "medium"}
+    ):
         updates["severity"] = "high"
     if (
         "account_credential_change" in flags
@@ -377,7 +391,9 @@ def postprocess_annotation(annotation: AnnotationT, evidence: str) -> tuple[Anno
     return annotation.model_copy(update=updates), flags
 
 
-def session_prompt(transcript: SanitizedText, duration_seconds: float, command_count: int, auth_success: bool) -> str:
+def session_prompt(
+    transcript: SanitizedText, duration_seconds: float, command_count: int, auth_success: bool
+) -> str:
     return f"""Analyze this captured SSH honeypot session.
 
 Session metadata: duration={max(0.0, duration_seconds):.1f}s, commands={max(0, command_count)}, auth_success={str(auth_success).lower()}
@@ -403,11 +419,11 @@ Put every supported ATT&CK ID in mitre_attack rather than mentioning it only in 
 Return JSON with exactly these keys:
 {{
   "summary": "string, max 3 sentences",
-  "intent": "one of: {'|'.join(INTENTS)}",
+  "intent": "one of: {"|".join(INTENTS)}",
   "mitre_attack": ["T####", "..."],
   "iocs": ["IPs, domains, URLs, or hashes literally present"],
-  "severity": "one of: {'|'.join(SEVERITIES)}",
-  "confidence": "one of: {'|'.join(CONFIDENCES)}"
+  "severity": "one of: {"|".join(SEVERITIES)}",
+  "confidence": "one of: {"|".join(CONFIDENCES)}"
 }}"""
 
 
@@ -426,15 +442,23 @@ def normalized_commands(commands: Sequence[object]) -> list[str]:
     return out
 
 
-def transcript_key(commands: Sequence[object], auth_success: bool, prompt_version: str, model_digest: str) -> str:
+def transcript_key(
+    commands: Sequence[object], auth_success: bool, prompt_version: str, model_digest: str
+) -> str:
     """Cache key for a session verdict (#4252): the normalised transcript plus
     everything else that shapes the answer -- the prompt contract, the exact
     model weights and whether the login succeeded. Session duration is left
     out on purpose: it only varies with network timing."""
     material = json.dumps(
-        {"prompt": prompt_version, "model": model_digest, "auth": bool(auth_success),
-         "commands": normalized_commands(commands)},
-        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        {
+            "prompt": prompt_version,
+            "model": model_digest,
+            "auth": bool(auth_success),
+            "commands": normalized_commands(commands),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
@@ -469,8 +493,8 @@ Return JSON with exactly these keys:
   "behaviors": ["concrete evidence-grounded behavior"],
   "mitre_attack": ["T####", "..."],
   "iocs": ["IPs, domains, URLs, or hashes literally present"],
-  "severity": "one of: {'|'.join(SEVERITIES)}",
-  "confidence": "one of: {'|'.join(CONFIDENCES)}"
+  "severity": "one of: {"|".join(SEVERITIES)}",
+  "confidence": "one of: {"|".join(CONFIDENCES)}"
 }}"""
 
 
@@ -487,6 +511,6 @@ Return JSON with exactly these keys:
   "highlights": ["evidence-grounded item"],
   "trends": ["carefully qualified trend"],
   "recommended_checks": ["manual defensive verification step"],
-  "severity": "one of: {'|'.join(SEVERITIES)}",
-  "confidence": "one of: {'|'.join(CONFIDENCES)}"
+  "severity": "one of: {"|".join(SEVERITIES)}",
+  "confidence": "one of: {"|".join(CONFIDENCES)}"
 }}"""

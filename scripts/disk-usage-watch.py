@@ -32,6 +32,7 @@ Usage:
   scripts/disk-usage-watch.py [--dry-run] [--path /var] [--warn-percent 90]
   --dry-run prints the would-be action and exits (no issue writes).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -67,7 +68,8 @@ def disk_usage(path: str) -> tuple[int, str, str]:
     """
     out = subprocess.run(
         ["df", "-h", "--output=pcent,size,avail", path],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     if out.returncode != 0:
         fail(f"df {path} failed: {out.stderr.strip()}")
@@ -82,8 +84,18 @@ def disk_usage(path: str) -> tuple[int, str, str]:
 
 def open_alarm_issue() -> str:
     out = gh(
-        "issue", "list", "-R", REPO, "--state", "open",
-        "--label", LABEL, "--json", "number", "--jq", ".[0].number // \"\"",
+        "issue",
+        "list",
+        "-R",
+        REPO,
+        "--state",
+        "open",
+        "--label",
+        LABEL,
+        "--json",
+        "number",
+        "--jq",
+        '.[0].number // ""',
     ).strip()
     return out or ""
 
@@ -109,7 +121,11 @@ def main() -> int:
         if open_issue:
             now = datetime.now(UTC).strftime("%FT%TZ")
             gh(
-                "issue", "close", open_issue, "-R", REPO,
+                "issue",
+                "close",
+                open_issue,
+                "-R",
+                REPO,
                 "--comment",
                 f"Recovered as of {now}: {args.path} on {host} is now "
                 f"{used_pct}% used ({avail} available), below the "
@@ -147,10 +163,20 @@ def main() -> int:
         body_path = Path(fh.name)
 
     subprocess.run(
-        ["gh", "label", "create", LABEL, "-R", REPO,
-         "-d", "Runner-host disk usage alarm (scripts/disk-usage-watch.py)",
-         "--color", "D93F0B"],
-        capture_output=True, text=True,
+        [
+            "gh",
+            "label",
+            "create",
+            LABEL,
+            "-R",
+            REPO,
+            "-d",
+            "Runner-host disk usage alarm (scripts/disk-usage-watch.py)",
+            "--color",
+            "D93F0B",
+        ],
+        capture_output=True,
+        text=True,
     )
     open_issue = open_alarm_issue()
     if open_issue:
@@ -158,9 +184,16 @@ def main() -> int:
         print(f"appended to disk-usage-alarm issue #{open_issue}")
     else:
         gh(
-            "issue", "create", "-R", REPO, "--title",
+            "issue",
+            "create",
+            "-R",
+            REPO,
+            "--title",
             f"ops: {args.path} on the homeserver at or above {args.warn_percent}% (#2743 watch)",
-            "--label", LABEL, "--body-file", str(body_path),
+            "--label",
+            LABEL,
+            "--body-file",
+            str(body_path),
         )
         print("opened disk-usage-alarm issue")
     body_path.unlink(missing_ok=True)

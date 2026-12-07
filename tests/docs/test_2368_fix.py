@@ -49,6 +49,7 @@ clients" counting mismatch. Whole-file substring checks are avoided
 deliberately: `kibana` occurs throughout the document, so `"kibana" in text`
 is true no matter what the enumeration says.
 """
+
 import pathlib
 import re
 
@@ -83,7 +84,7 @@ NON_GATEWAY_PROVISIONERS = {
 # The rows that rotted, as (map key, map value). Both gateway services are
 # gone from vps/docker-compose.yml; neither pair may come back.
 DECOMMISSIONED_ROWS = {
-    "dockge": "oidc-dockge",            # #1185 replaced Dockge with Arcane
+    "dockge": "oidc-dockge",  # #1185 replaced Dockge with Arcane
     "apiary-dashboard": "oidc-dashboard",  # #1026 follow-up: native OIDC
 }
 
@@ -104,9 +105,7 @@ def _client_containers() -> dict:
         re.DOTALL | re.MULTILINE,
     )
     assert block, "could not find `declare -A CLIENT_CONTAINERS=(...)` in the script"
-    rows = re.findall(
-        r"^\s*\[([^\]]+)\]=(\S+)", block.group(1), re.MULTILINE
-    )
+    rows = re.findall(r"^\s*\[([^\]]+)\]=(\S+)", block.group(1), re.MULTILINE)
     mapping = dict(rows)
     assert len(mapping) == len(rows), f"duplicate CLIENT_CONTAINERS keys: {rows!r}"
     return mapping
@@ -126,7 +125,9 @@ def _compose_services() -> dict:
     )
     assert block, "could not find the top-level `services:` block in vps/docker-compose.yml"
     body = block.group(1)
-    starts = [(m.group(1), m.start()) for m in re.finditer(r"^  ([\w.-]+):\s*$", body, re.MULTILINE)]
+    starts = [
+        (m.group(1), m.start()) for m in re.finditer(r"^  ([\w.-]+):\s*$", body, re.MULTILINE)
+    ]
     services = {}
     for i, (name, pos) in enumerate(starts):
         end = starts[i + 1][1] if i + 1 < len(starts) else len(body)
@@ -152,7 +153,7 @@ def _markdown_table_after(heading_regex: str) -> list:
     assert anchor, f"could not locate {heading_regex!r} in the runbook"
     table = re.search(
         r"^\|.*\|\s*\n\|[-|\s]+\|\s*\n((?:\|.*\|\s*\n)+)",
-        RUNBOOK_TEXT[anchor.start():],
+        RUNBOOK_TEXT[anchor.start() :],
         re.MULTILINE,
     )
     assert table, f"no markdown table follows {heading_regex!r}"
@@ -235,9 +236,7 @@ def test_client_id_matches_the_gateways_secret_mount_and_oauth2_proxy_client(cli
     """
     service = CLIENT_CONTAINERS[client]
     body = _compose_services()[service]
-    assert re.search(
-        rf"OIDC_SECRETS_DIR[^\n]*\}}/{re.escape(client)}:/run/oidc-secrets", body
-    ), (
+    assert re.search(rf"OIDC_SECRETS_DIR[^\n]*\}}/{re.escape(client)}:/run/oidc-secrets", body), (
         f"{service} does not mount ${{OIDC_SECRETS_DIR}}/{client} -- the path "
         f"sync-client-secrets.sh writes for client {client!r} is not the path "
         f"this gateway reads."
@@ -278,9 +277,7 @@ def test_preflight_realm_check_aborts_before_any_write():
 def test_recreate_is_limited_to_gateways_actually_synced():
     """#2195's other half, which #2368's fix relies on: recreate the
     containers that changed hands this run, never the full static list."""
-    recreate = re.search(
-        r"docker compose up -d --force-recreate ([^\"']+)", SCRIPT_TEXT
-    )
+    recreate = re.search(r"docker compose up -d --force-recreate ([^\"']+)", SCRIPT_TEXT)
     assert recreate, "could not find the compose recreate invocation"
     arg = recreate.group(1).strip()
     assert arg == "${synced_containers[*]}", (
@@ -288,8 +285,7 @@ def test_recreate_is_limited_to_gateways_actually_synced():
         f"whose secret was actually synced this run -- #2195/#2368"
     )
     assert "no secrets synced; skipping gateway recreation" in SCRIPT_TEXT, (
-        "an empty synced set must be reported, not passed to compose as a "
-        "zero-service command line"
+        "an empty synced set must be reported, not passed to compose as a zero-service command line"
     )
 
 
@@ -299,8 +295,7 @@ def test_non_gateway_client_is_documented_and_its_provisioner_exists(client, pro
     preamble next to the script that does rotate them -- and that script has
     to be a real file, or the note is a dead end at the next rebuild."""
     assert client not in CLIENT_CONTAINERS, (
-        f"{client!r} has no VPS oauth2-proxy gateway and must not be in "
-        f"CLIENT_CONTAINERS -- #2368"
+        f"{client!r} has no VPS oauth2-proxy gateway and must not be in CLIENT_CONTAINERS -- #2368"
     )
     assert client in SCRIPT_TEXT, (
         f"the preamble must name non-gateway client {client!r} so a reader "
@@ -350,12 +345,9 @@ def test_runbook_non_gateway_table_lists_every_client_with_real_provisioners():
         link = re.search(r"\]\(([^)]+)\)", provisioner_cell)
         assert link, f"the {client!r} row must link its provisioner script"
         target = (RUNBOOK.parent / link.group(1)).resolve()
-        assert target.is_file(), (
-            f"the {client!r} row links {link.group(1)}, which does not exist"
-        )
+        assert target.is_file(), f"the {client!r} row links {link.group(1)}, which does not exist"
         assert target.name == NON_GATEWAY_PROVISIONERS[client], (
-            f"the {client!r} row links {target.name}, expected "
-            f"{NON_GATEWAY_PROVISIONERS[client]}"
+            f"the {client!r} row links {target.name}, expected {NON_GATEWAY_PROVISIONERS[client]}"
         )
 
 
@@ -391,4 +383,5 @@ def test_runbook_never_names_dockge_as_a_client():
 
 if __name__ == "__main__":
     import sys
+
     sys.exit(pytest.main([__file__, "-v"]))

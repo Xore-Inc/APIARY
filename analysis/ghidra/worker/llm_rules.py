@@ -38,8 +38,13 @@ RULES_ESTIMATED_VRAM_MIB = int(os.environ.get("GPU_QUEUE_RULES_ESTIMATED_VRAM_MI
 RULES_NUM_CTX = int(os.environ.get("GPU_QUEUE_RULES_NUM_CTX", "16384"))
 RULES_TIMEOUT = int(os.environ.get("GPU_QUEUE_RULES_TIMEOUT", "300"))
 YARA_BIN = os.environ.get("GPU_QUEUE_RULES_YARA", "yara")
-BENIGN_DIRS = tuple(p for p in os.environ.get(
-    "GPU_QUEUE_RULES_BENIGN_DIRS", "/usr/bin:/usr/sbin:/usr/lib64").split(":") if p)
+BENIGN_DIRS = tuple(
+    p
+    for p in os.environ.get("GPU_QUEUE_RULES_BENIGN_DIRS", "/usr/bin:/usr/sbin:/usr/lib64").split(
+        ":"
+    )
+    if p
+)
 BENIGN_LIMIT = 600
 
 SYSTEM = (
@@ -53,8 +58,9 @@ SYSTEM = (
     "and require several strings (for example `3 of them`);\n"
     "- keep the whole rule under 40 lines and close every brace.\n"
     "Reply with only this, filled in:\n"
-    "```yara\nrule <name> {\n  meta:\n    description = \"<one line>\"\n  strings:\n    $s1 = \"<string>\"\n"
-    "    ...\n  condition:\n    <file type check> and <n> of them\n}\n```")
+    '```yara\nrule <name> {\n  meta:\n    description = "<one line>"\n  strings:\n    $s1 = "<string>"\n'
+    "    ...\n  condition:\n    <file type check> and <n> of them\n}\n```"
+)
 
 
 def extract_rule(text: str) -> str:
@@ -90,44 +96,73 @@ def validate(rule: str, sample: str | None, benign: list[str], yara_bin: str = Y
     with tempfile.TemporaryDirectory() as td:
         rp = Path(td) / "rule.yar"
         rp.write_text(rule)
-        comp = subprocess.run([yara_bin, "-w", str(rp), "/dev/null"], capture_output=True, text=True, timeout=60)
+        comp = subprocess.run(
+            [yara_bin, "-w", str(rp), "/dev/null"], capture_output=True, text=True, timeout=60
+        )
         if comp.returncode != 0:
-            return {"compiles": False, "matches_sample": None, "benign_hits": None,
-                    "error": comp.stderr.strip()[:500]}
+            return {
+                "compiles": False,
+                "matches_sample": None,
+                "benign_hits": None,
+                "error": comp.stderr.strip()[:500],
+            }
         matches = None
         if sample and Path(sample).is_file():
-            m = subprocess.run([yara_bin, "-w", str(rp), sample], capture_output=True, text=True, timeout=60)
+            m = subprocess.run(
+                [yara_bin, "-w", str(rp), sample], capture_output=True, text=True, timeout=60
+            )
             matches = bool(m.stdout.strip())
         hits: list[str] = []
         if benign:
             lst = Path(td) / "benign.txt"
             lst.write_text("\n".join(benign))
-            fp = subprocess.run([yara_bin, "-w", "--scan-list", str(rp), str(lst)],
-                                capture_output=True, text=True, timeout=600)
+            fp = subprocess.run(
+                [yara_bin, "-w", "--scan-list", str(rp), str(lst)],
+                capture_output=True,
+                text=True,
+                timeout=600,
+            )
             hits = [ln.split(" ", 1)[1] for ln in fp.stdout.splitlines() if " " in ln]
-        return {"compiles": True, "matches_sample": matches, "benign_hits": len(hits),
-                "benign_examples": hits[:3], "benign_checked": len(benign)}
+        return {
+            "compiles": True,
+            "matches_sample": matches,
+            "benign_hits": len(hits),
+            "benign_examples": hits[:3],
+            "benign_checked": len(benign),
+        }
 
 
-def ask_model(base: str, model: str, evidence: str, note: str = "", timeout: int = RULES_TIMEOUT) -> tuple[str, dict]:
+def ask_model(
+    base: str, model: str, evidence: str, note: str = "", timeout: int = RULES_TIMEOUT
+) -> tuple[str, dict]:
     user = f"=== EVIDENCE ===\n{evidence}\n=== END EVIDENCE ==="
     if note:
         user += f"\n\n{note}"
-    body = {"model": model, "stream": False, "think": False, "keep_alive": "5m",
-            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
-            "options": {"temperature": 0, "seed": 144, "num_ctx": RULES_NUM_CTX, "num_predict": 2048}}
+    body = {
+        "model": model,
+        "stream": False,
+        "think": False,
+        "keep_alive": "5m",
+        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}],
+        "options": {"temperature": 0, "seed": 144, "num_ctx": RULES_NUM_CTX, "num_predict": 2048},
+    }
     # The drainer only calls this with TRIAGE_RUNTIME_BASE after
     # endpoint_is_local() accepted it; refuse any non-HTTP scheme here too, so
     # the module on its own can never be pointed at file:// or similar.
     if urllib.parse.urlparse(base).scheme not in ("http", "https"):
         raise ValueError(f"rules model endpoint must be http(s), got {base!r}")
-    req = urllib.request.Request(f"{base.rstrip('/')}/api/chat", data=json.dumps(body).encode(), method="POST")
+    req = urllib.request.Request(
+        f"{base.rstrip('/')}/api/chat", data=json.dumps(body).encode(), method="POST"
+    )
     req.add_header("Content-Type", "application/json")
     with urllib.request.urlopen(req, timeout=timeout) as r:
         resp = json.loads(r.read())
     content = (resp.get("message") or {}).get("content") or ""
-    return content, {"prompt_tokens": resp.get("prompt_eval_count"), "output_tokens": resp.get("eval_count"),
-                     "done_reason": resp.get("done_reason")}
+    return content, {
+        "prompt_tokens": resp.get("prompt_eval_count"),
+        "output_tokens": resp.get("eval_count"),
+        "done_reason": resp.get("done_reason"),
+    }
 
 
 # #4339: custom rules only for gaps. The active upstream YARA set is built on
@@ -136,12 +171,15 @@ def ask_model(base: str, model: str, evidence: str, note: str = "", timeout: int
 # rule is linked and nothing is generated. A rule that passes every check is
 # written to apiary/custom (the feed's gate: compiles, matches its sample, no
 # benign hit, not an active rule's logic) with its provenance.
-RULE_FEEDS = os.environ.get("APIARY_RULE_FEEDS", "/usr/local/libexec/apiary-feeds/upstream-rule-feeds.py")
+RULE_FEEDS = os.environ.get(
+    "APIARY_RULE_FEEDS", "/usr/local/libexec/apiary-feeds/upstream-rule-feeds.py"
+)
 RULES_ROOT = os.environ.get("APIARY_RULES_ROOT", "/var/lib/apiary/rules")
 
 
 def rule_feeds():
     import importlib.util
+
     if not os.path.isfile(RULE_FEEDS):
         return None
     spec = importlib.util.spec_from_file_location("upstream_rule_feeds", RULE_FEEDS)
@@ -162,16 +200,32 @@ def coverage(sample: str | None, feeds=None) -> dict:
         return {"covered": None, "reason": f"coverage check failed: {e}"[:300]}
 
 
-def generate(base: str, model: str, evidence: str, sample: str | None,
-             asker=ask_model, validator=validate, benign: list[str] | None = None, feeds=None) -> dict:
+def generate(
+    base: str,
+    model: str,
+    evidence: str,
+    sample: str | None,
+    asker=ask_model,
+    validator=validate,
+    benign: list[str] | None = None,
+    feeds=None,
+) -> dict:
     """Check upstream coverage first; then ask once, and if the rule does not
     compile, ask once more with the error. The result says exactly which
     checks passed; nothing is offered silently."""
     cov = coverage(sample, feeds)
     if cov.get("covered"):
-        return {"model": model, "prompt_version": RULES_PROMPT_VERSION, "rule": "", "offered": False, "created": False,
-                "reason": "covered by upstream", "covered_by": cov.get("upstream", [])[:10], "coverage_release": cov.get("release"),
-                "attempts": []}
+        return {
+            "model": model,
+            "prompt_version": RULES_PROMPT_VERSION,
+            "rule": "",
+            "offered": False,
+            "created": False,
+            "reason": "covered by upstream",
+            "covered_by": cov.get("upstream", [])[:10],
+            "coverage_release": cov.get("release"),
+            "attempts": [],
+        }
     benign = benign_files() if benign is None else benign
     attempts = []
     note = ""
@@ -179,19 +233,49 @@ def generate(base: str, model: str, evidence: str, sample: str | None,
         content, meta = asker(base, model, evidence, note)
         rule = extract_rule(content)
         check = validator(rule, sample, benign)
-        attempts.append({"attempt": attempt + 1, **meta, **{k: v for k, v in check.items() if k != "benign_examples"}})
+        attempts.append(
+            {
+                "attempt": attempt + 1,
+                **meta,
+                **{k: v for k, v in check.items() if k != "benign_examples"},
+            }
+        )
         if check.get("compiles"):
             break
-        note = (f"Your previous rule did not compile: {check.get('error', '')[:300]}\n"
-                "Write it again, fixed, in the same format.")
-    offered = bool(check.get("compiles")) and check.get("matches_sample") is not False and not check.get("benign_hits")
+        note = (
+            f"Your previous rule did not compile: {check.get('error', '')[:300]}\n"
+            "Write it again, fixed, in the same format."
+        )
+    offered = (
+        bool(check.get("compiles"))
+        and check.get("matches_sample") is not False
+        and not check.get("benign_hits")
+    )
     custom = {"created": False, "reason": cov.get("reason") or "not offered"}
     if offered and cov.get("covered") is False:
         f = feeds if feeds is not None else rule_feeds()
         try:
-            custom = f.write_custom_yara(RULES_ROOT, rule, {"generated_by": model, "prompt_version": RULES_PROMPT_VERSION,
-                                                           "author": "APIARY local LLM rule generation"}, sample, benign, YARA_BIN)
+            custom = f.write_custom_yara(
+                RULES_ROOT,
+                rule,
+                {
+                    "generated_by": model,
+                    "prompt_version": RULES_PROMPT_VERSION,
+                    "author": "APIARY local LLM rule generation",
+                },
+                sample,
+                benign,
+                YARA_BIN,
+            )
         except (OSError, RuntimeError, ValueError, KeyError, AttributeError) as e:
             custom = {"created": False, "reason": f"custom gate failed: {e}"[:300]}
-    return {"model": model, "prompt_version": RULES_PROMPT_VERSION, "rule": rule[:8000], "offered": offered,
-            **check, "attempts": attempts, "coverage": {k: cov.get(k) for k in ("covered", "release", "reason")}, "custom": custom}
+    return {
+        "model": model,
+        "prompt_version": RULES_PROMPT_VERSION,
+        "rule": rule[:8000],
+        "offered": offered,
+        **check,
+        "attempts": attempts,
+        "coverage": {k: cov.get(k) for k in ("covered", "release", "reason")},
+        "custom": custom,
+    }

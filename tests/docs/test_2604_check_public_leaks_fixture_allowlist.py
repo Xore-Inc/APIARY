@@ -21,6 +21,7 @@ This test asserts:
     would still be flagged),
   - files NOT in the allowlist are still scanned for the literals.
 """
+
 import importlib.util
 import pathlib
 import subprocess
@@ -52,12 +53,8 @@ def _init_repo(path: pathlib.Path) -> None:
     tracked_files() returns something. Mirrors _init_repo from
     test_2285_public_leaks_no_self_harbor.py."""
     subprocess.run(["git", "init", "-q"], cwd=path, check=True)
-    subprocess.run(
-        ["git", "config", "user.email", "ci@example.invalid"], cwd=path, check=True
-    )
-    subprocess.run(
-        ["git", "config", "user.name", "ci"], cwd=path, check=True
-    )
+    subprocess.run(["git", "config", "user.email", "ci@example.invalid"], cwd=path, check=True)
+    subprocess.run(["git", "config", "user.name", "ci"], cwd=path, check=True)
     (path / "README").write_text("init\n", encoding="utf-8")
     subprocess.run(["git", "add", "README"], cwd=path, check=True)
     subprocess.run(
@@ -90,9 +87,7 @@ def test_allowlist_is_an_explicit_set(checker):
         "ALLOWED_LITERAL_FIXTURE_FILES set must exist on the checker"
     )
     files = checker.ALLOWED_LITERAL_FIXTURE_FILES
-    assert isinstance(files, set), (
-        f"ALLOWED_LITERAL_FIXTURE_FILES must be a set, got {type(files)}"
-    )
+    assert isinstance(files, set), f"ALLOWED_LITERAL_FIXTURE_FILES must be a set, got {type(files)}"
     # Every entry must be a real tests/docs/ file (no arbitrary path
     # sneaking in).
     for entry in files:
@@ -103,9 +98,7 @@ def test_allowlist_is_an_explicit_set(checker):
         assert posix.startswith("tests/docs/"), (
             f"allowlist entries must be under tests/docs/ (got {posix!r})"
         )
-        assert posix.endswith(".py"), (
-            f"allowlist entries must be .py (got {posix!r})"
-        )
+        assert posix.endswith(".py"), f"allowlist entries must be .py (got {posix!r})"
 
 
 def test_allowlist_contains_the_2285_fixture(checker):

@@ -13,6 +13,7 @@ sample has none. The result records that as not applicable, so nothing is skippe
 The benign reference set is drawn from files already on the build box (system binaries and
 text), never from the samples. Plaintext samples stay in the caller's work dir.
 """
+
 from __future__ import annotations
 
 import os
@@ -104,7 +105,7 @@ def select_strings(sample: bytes, kind: str, benign_paths: list) -> tuple:
         b_wide |= w
     cands_a = sorted((s for s in s_ascii - b_ascii if _usable(s)), key=lambda s: (-len(s), s))
     cands_w = sorted((s for s in s_wide - b_wide if _usable(s)), key=lambda s: (-len(s), s))
-    picked_a = cands_a[: MAX_STRINGS]
+    picked_a = cands_a[:MAX_STRINGS]
     picked_w = cands_w[: max(0, MAX_STRINGS - len(picked_a))]
     return picked_a, picked_w
 
@@ -116,10 +117,12 @@ def _usable(s: str) -> bool:
     return alnum / len(s) >= 0.5 and "\\" not in s[:1]
 
 
-def build_text(sha256: str, family: str, kind: str, size: int, picked_a: list, picked_w: list) -> str:
+def build_text(
+    sha256: str, family: str, kind: str, size: int, picked_a: list, picked_w: list
+) -> str:
     short = sha256[:12]
     lines = [
-        "import \"hash\"",
+        'import "hash"',
         "",
         f"/* Generated for payload {sha256} (family: {family}).",
         " * Strings rule: sample strings that no file in the benign reference set contains.",
@@ -128,7 +131,10 @@ def build_text(sha256: str, family: str, kind: str, size: int, picked_a: list, p
     ]
     strings_ok = len(picked_a) + len(picked_w) >= MIN_STRINGS
     if strings_ok:
-        magic = {"elf": f"uint32(0) == 0x{ELF_MAGIC:08x}", "pe": f"uint16(0) == 0x{PE_MAGIC:04x}"}.get(kind)
+        magic = {
+            "elf": f"uint32(0) == 0x{ELF_MAGIC:08x}",
+            "pe": f"uint16(0) == 0x{PE_MAGIC:04x}",
+        }.get(kind)
         bound = max(size * 2, 1024 * 1024)
         decls = [f'        $a{i} = "{yara_escape(s)}" ascii' for i, s in enumerate(picked_a)]
         decls += [f'        $w{i} = "{yara_escape(s)}" wide' for i, s in enumerate(picked_w)]
@@ -173,7 +179,9 @@ def validate(text: str, sample: Path, sha256: str, benign_paths: list) -> dict:
         raise StepError("rules: compile", str(exc)[:300]) from exc
     short = sha256[:12]
     sample_hits = sorted({m.rule for m in rules.match(str(sample), timeout=120)})
-    expected = {f"apiary_{short}_hash"} | ({f"apiary_{short}_strings"} if f"rule apiary_{short}_strings" in text else set())
+    expected = {f"apiary_{short}_hash"} | (
+        {f"apiary_{short}_strings"} if f"rule apiary_{short}_strings" in text else set()
+    )
     missing = expected - set(sample_hits)
     if missing:
         raise StepError("rules: sample match", f"rules did not match the sample: {sorted(missing)}")
@@ -191,7 +199,9 @@ def validate(text: str, sample: Path, sha256: str, benign_paths: list) -> dict:
             except yara.Error:
                 continue
         if benign_hits:
-            raise StepError("rules: false positive", f"strings rule hit {len(benign_hits)} benign file(s)")
+            raise StepError(
+                "rules: false positive", f"strings rule hit {len(benign_hits)} benign file(s)"
+            )
     return {
         "compiled": True,
         "sample_matches": sample_hits,
@@ -217,13 +227,16 @@ def _only_rule(text: str, name: str) -> str:
 # Elastic, signature-base, ReversingLabs) is built on this host by
 # scripts/upstream-rule-feeds.py; before a rule is generated, the sample is
 # checked against it, and a rule is only created when no upstream rule matches.
-RULE_FEEDS = os.environ.get("APIARY_RULE_FEEDS", "/usr/local/libexec/apiary-feeds/upstream-rule-feeds.py")
+RULE_FEEDS = os.environ.get(
+    "APIARY_RULE_FEEDS", "/usr/local/libexec/apiary-feeds/upstream-rule-feeds.py"
+)
 RULES_ROOT = os.environ.get("APIARY_RULES_ROOT", "/var/lib/apiary/rules")
 
 
 def rule_feeds():
     """scripts/upstream-rule-feeds.py as a module (installed copy), or None."""
     import importlib.util
+
     if not os.path.isfile(RULE_FEEDS):
         return None
     spec = importlib.util.spec_from_file_location("upstream_rule_feeds", RULE_FEEDS)
@@ -254,9 +267,17 @@ def save_custom(text: str, sha256: str, sample: Path, benign: list) -> dict:
     if f"rule {name} " not in text:
         return {"created": False, "reason": "no strings rule"}
     try:
-        return urf.write_custom_yara(RULES_ROOT, _only_rule(text, name), {
-            "sample_sha256": sha256, "generated_by": "gh_rules (#4141, deterministic strings)",
-            "author": "APIARY #4141 export"}, str(sample), [str(b) for b in benign])
+        return urf.write_custom_yara(
+            RULES_ROOT,
+            _only_rule(text, name),
+            {
+                "sample_sha256": sha256,
+                "generated_by": "gh_rules (#4141, deterministic strings)",
+                "author": "APIARY #4141 export",
+            },
+            str(sample),
+            [str(b) for b in benign],
+        )
     except (OSError, RuntimeError, ValueError, KeyError) as e:
         return {"created": False, "reason": f"custom gate failed: {e}"[:300]}
 
@@ -280,8 +301,10 @@ def generate_and_validate(sample: Path, sha256: str, family: str, out_path: Path
         "methods": methods,
         "string_count": len(picked_a) + len(picked_w),
         "rule_file_bytes": out_path.stat().st_size,
-        "sigma": {"status": "not_applicable",
-                  "reason": "no process or log telemetry for a stored ELF/PE/text sample"},
+        "sigma": {
+            "status": "not_applicable",
+            "reason": "no process or log telemetry for a stored ELF/PE/text sample",
+        },
         "llm": {"used": False},
         **report,
     }

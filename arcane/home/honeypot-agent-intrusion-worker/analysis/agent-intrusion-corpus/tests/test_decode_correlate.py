@@ -13,6 +13,7 @@ Two groups:
    fixtures built specifically to exercise it. This is the corpus's own
    "ground truth" contract (see its README) being cashed in for real.
 """
+
 import base64
 import gzip
 import json
@@ -126,6 +127,7 @@ class TestBoundedDecode(unittest.TestCase):
         blob = base64.b64encode(gzip.compress(payload))
         result = dc.bounded_decode(blob)
         import hashlib
+
         self.assertEqual(result.chain[0].input_sha256, hashlib.sha256(blob).hexdigest())
         self.assertEqual(result.chain[-1].output_sha256, hashlib.sha256(payload).hexdigest())
 
@@ -154,6 +156,7 @@ class TestBoundedDecompressionMemory(unittest.TestCase):
 
     def _peak_during_decode(self, blob: bytes):
         import tracemalloc
+
         tracemalloc.start()
         try:
             result = dc.bounded_decode(blob)
@@ -212,7 +215,9 @@ class TestDecompressionFramingParity(unittest.TestCase):
         blob = gzip.compress(b"hello") + b"junk"
         result = dc.bounded_decode(blob)
         self.assertIsInstance(result, dc.DecodeResult)
-        self.assertFalse(result.ok, "gzip's own BadGzipFile on trailing junk maps to 'not gzip', not a crash")
+        self.assertFalse(
+            result.ok, "gzip's own BadGzipFile on trailing junk maps to 'not gzip', not a crash"
+        )
 
     def test_zlib_stream_with_trailing_bytes_still_decodes(self):
         # Payload deliberately isn't pure base64 alphabet (the space), so

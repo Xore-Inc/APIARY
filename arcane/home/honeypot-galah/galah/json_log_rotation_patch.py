@@ -31,12 +31,13 @@ Applied at Docker build time to the git-cloned copy the same way
 timeout_patch.py already patches this repo's server.go -- see this
 directory's Dockerfile for the RUN order.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: event log self-rotation patch (#2892)"
 TARGET = Path("/build/internal/logger/logger.go")
 
-OLD_IMPORTS = '''import (
+OLD_IMPORTS = """import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -53,9 +54,9 @@ OLD_IMPORTS = '''import (
 	"github.com/0x4d31/galah/pkg/suricata"
 	cblog "github.com/charmbracelet/log"
 	"github.com/google/uuid"
-)'''
+)"""
 
-NEW_IMPORTS = '''import (
+NEW_IMPORTS = """import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -73,9 +74,9 @@ NEW_IMPORTS = '''import (
 	"github.com/0x4d31/galah/pkg/suricata"
 	cblog "github.com/charmbracelet/log"
 	"github.com/google/uuid"
-)'''.replace("__MARKER__", MARKER)
+)""".replace("__MARKER__", MARKER)
 
-OLD_NEW_FUNC = '''// New creates a new Logger instance with the specified configuration.
+OLD_NEW_FUNC = """// New creates a new Logger instance with the specified configuration.
 func New(eventLogFile string, modelConfig llm.Config, eCache *enrich.Enricher, sessionizer *Sessionizer, l *cblog.Logger) (*Logger, error) {
 	eventLogger := cblog.NewWithOptions(nil, cblog.Options{Formatter: cblog.JSONFormatter, TimeFormat: time.RFC3339Nano})
 	evFile, err := os.OpenFile(eventLogFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
@@ -92,9 +93,9 @@ func New(eventLogFile string, modelConfig llm.Config, eCache *enrich.Enricher, s
 		LLMConfig:   modelConfig,
 		Logger:      l,
 	}, nil
-}'''
+}"""
 
-NEW_NEW_FUNC = '''// --- __MARKER__ ---
+NEW_NEW_FUNC = """// --- __MARKER__ ---
 // rotatingWriter closes, renames aside with a timestamp suffix, and
 // reopens fresh at path once size would exceed max -- same pattern
 // dionaea/log_rotation_patch.py, mailoney/json_log_patch.py and
@@ -176,7 +177,7 @@ func New(eventLogFile string, modelConfig llm.Config, eCache *enrich.Enricher, s
 	}
 	eventLogger.SetOutput(newRotatingWriter(eventLogFile, evFile, logger))
 	return logger, nil
-}'''.replace("__MARKER__", MARKER)
+}""".replace("__MARKER__", MARKER)
 
 
 def apply_patch(target: Path = TARGET) -> str:

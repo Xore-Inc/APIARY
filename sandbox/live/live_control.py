@@ -71,8 +71,12 @@ MAX_REQUEST_BYTES = 64 * 1024
 
 def send_key(domain: str, key: str) -> bool:
     try:
-        subprocess.run([VIRSH, "-c", LIBVIRT_URI, "send-key", domain, "--codeset", "linux", key],
-                       capture_output=True, timeout=15, check=True)
+        subprocess.run(
+            [VIRSH, "-c", LIBVIRT_URI, "send-key", domain, "--codeset", "linux", key],
+            capture_output=True,
+            timeout=15,
+            check=True,
+        )
         return True
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
         return False
@@ -80,7 +84,12 @@ def send_key(domain: str, key: str) -> bool:
 
 def domain_running(domain: str) -> bool:
     try:
-        out = subprocess.run([VIRSH, "-c", LIBVIRT_URI, "domstate", domain], capture_output=True, text=True, timeout=15)
+        out = subprocess.run(
+            [VIRSH, "-c", LIBVIRT_URI, "domstate", domain],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
     except (subprocess.TimeoutExpired, OSError):
         return True  # unknown: keep the session; the runner ends us when it is done
     return out.returncode == 0 and out.stdout.strip() in ("running", "paused", "in shutdown")
@@ -89,9 +98,23 @@ def domain_running(domain: str) -> bool:
 class Control:
     """The control state machine; `now` and the key sender are injectable for tests."""
 
-    def __init__(self, *, route: str, run_id: str, domain: str, control_mode: str, duration: int,
-                 extend_max: int, idle_fallback: int, boot_allowance: int, actions: Path,
-                 now: float, sender=send_key, directory: Path | None = None, fixed_end: bool = False):
+    def __init__(
+        self,
+        *,
+        route: str,
+        run_id: str,
+        domain: str,
+        control_mode: str,
+        duration: int,
+        extend_max: int,
+        idle_fallback: int,
+        boot_allowance: int,
+        actions: Path,
+        now: float,
+        sender=send_key,
+        directory: Path | None = None,
+        fixed_end: bool = False,
+    ):
         if control_mode not in CONTROL_MODES:
             raise ValueError(f"unknown control mode {control_mode}")
         self.route, self.run_id, self.domain = route, run_id, domain
@@ -122,7 +145,9 @@ class Control:
         except FileNotFoundError:
             pass
         session = {
-            "control_mode": control_mode, "duration": duration, "extend_max": extend_max if self.controllable else 0,
+            "control_mode": control_mode,
+            "duration": duration,
+            "extend_max": extend_max if self.controllable else 0,
             "idle_fallback": self.idle_fallback if self.controllable else 0,
             "drives": self.mode,
         }
@@ -135,20 +160,39 @@ class Control:
 
     def state(self, now: float) -> dict:
         return {
-            "version": 1, "route": self.route, "run_id": self.run_id, "control_mode": self.control_mode,
-            "controllable": self.controllable, "mode": self.mode, "mode_since": int(self.mode_since),
-            "started": int(self.started), "ends_by": int(self.ends_by), "cap_ends_by": int(self.cap_ends_by),
-            "idle_fallback": self.idle_fallback if self.controllable else 0, "stopping": self.stopping,
-            "ended": self.ended, "updated_at": int(now), "actions": self.seq, "fixed_end": self.fixed_end,
+            "version": 1,
+            "route": self.route,
+            "run_id": self.run_id,
+            "control_mode": self.control_mode,
+            "controllable": self.controllable,
+            "mode": self.mode,
+            "mode_since": int(self.mode_since),
+            "started": int(self.started),
+            "ends_by": int(self.ends_by),
+            "cap_ends_by": int(self.cap_ends_by),
+            "idle_fallback": self.idle_fallback if self.controllable else 0,
+            "stopping": self.stopping,
+            "ended": self.ended,
+            "updated_at": int(now),
+            "actions": self.seq,
+            "fixed_end": self.fixed_end,
         }
 
     def write(self, now: float) -> None:
-        live_common.write_json_atomic(live_common.control_path(self.route, "state.json", self.directory), self.state(now))
+        live_common.write_json_atomic(
+            live_common.control_path(self.route, "state.json", self.directory), self.state(now)
+        )
 
     def action(self, actor: str, action: str, detail: dict, now: float) -> None:
         self.seq += 1
-        entry = {"seq": self.seq, "t": round(now, 3), "actor": actor, "action": action, "detail": detail,
-                 "by": "analyst" if actor not in ("system", "automation") else actor}
+        entry = {
+            "seq": self.seq,
+            "t": round(now, 3),
+            "actor": actor,
+            "action": action,
+            "detail": detail,
+            "by": "analyst" if actor not in ("system", "automation") else actor,
+        }
         try:
             self.actions.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(self.actions, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -201,23 +245,49 @@ class Control:
         actor = str(request.get("actor", ""))[:128] or "unknown"
         what = request.get("action")
         if not self.controllable:
-            self.action(actor, "refused", {"request": what, "reason": "this run is not controllable (automatic mode)"}, now)
+            self.action(
+                actor,
+                "refused",
+                {"request": what, "reason": "this run is not controllable (automatic mode)"},
+                now,
+            )
             return
         if self.stopping and what != "stop":
             self.action(actor, "refused", {"request": what, "reason": "the run is stopping"}, now)
             return
         if self.fixed_end and what in ("extend", "stop"):
-            self.action(actor, "refused", {"request": what, "reason": "the sandbox keeps its own analysis timer (CAPE): no added time and no early stop"}, now)
+            self.action(
+                actor,
+                "refused",
+                {
+                    "request": what,
+                    "reason": "the sandbox keeps its own analysis timer (CAPE): no added time and no early stop",
+                },
+                now,
+            )
             return
         if what == "extend":
             seconds = int(request.get("seconds") or 0)
             before = self.ends_by
             self.ends_by = min(self.cap_ends_by, self.ends_by + max(0, seconds))
             if self.ends_by == before:
-                self.action(actor, "refused", {"request": "extend", "reason": "the time cap is reached"}, now)
+                self.action(
+                    actor,
+                    "refused",
+                    {"request": "extend", "reason": "the time cap is reached"},
+                    now,
+                )
             else:
-                self.action(actor, "extend", {"seconds": int(self.ends_by - before), "ends_by": int(self.ends_by),
-                                              "cap_ends_by": int(self.cap_ends_by)}, now)
+                self.action(
+                    actor,
+                    "extend",
+                    {
+                        "seconds": int(self.ends_by - before),
+                        "ends_by": int(self.ends_by),
+                        "cap_ends_by": int(self.cap_ends_by),
+                    },
+                    now,
+                )
         elif what == "stop":
             self.stop(actor, "stopped by the analyst", now)
         elif what == "take":
@@ -235,13 +305,25 @@ class Control:
         for request in self.new_requests():
             self.apply(request, now)
         if self.controllable and not self.stopping:
-            if self.mode == "analyst" and now - max(self.last_input(), self.mode_since) >= self.idle_fallback:
+            if (
+                self.mode == "analyst"
+                and now - max(self.last_input(), self.mode_since) >= self.idle_fallback
+            ):
                 sent = self.sender(self.domain, KEY_RESUME)
                 self.mode, self.mode_since = "automation", now
-                self.action("system", "idle-fallback", {"idle_seconds": self.idle_fallback, "signal_sent": sent}, now)
+                self.action(
+                    "system",
+                    "idle-fallback",
+                    {"idle_seconds": self.idle_fallback, "signal_sent": sent},
+                    now,
+                )
             if now >= self.ends_by and not self.fixed_end:
                 self.stop("system", "time up", now)
-        elif self.stopping and self.stop_resends < STOP_RESENDS and now - self.stop_sent_at >= STOP_RESEND_SECONDS:
+        elif (
+            self.stopping
+            and self.stop_resends < STOP_RESENDS
+            and now - self.stop_sent_at >= STOP_RESEND_SECONDS
+        ):
             # A guest that missed the key (still booting its hook) gets it again.
             self.stop_resends += 1
             self.stop_sent_at = now
@@ -255,9 +337,19 @@ class Control:
 
 
 def serve(args) -> int:
-    ctl = Control(route=args.route, run_id=args.run_id, domain=args.domain, control_mode=args.control_mode,
-                  duration=args.duration, extend_max=args.extend_max, idle_fallback=args.idle_fallback,
-                  boot_allowance=args.boot_allowance, actions=Path(args.actions), now=time.time(), fixed_end=args.fixed_end)
+    ctl = Control(
+        route=args.route,
+        run_id=args.run_id,
+        domain=args.domain,
+        control_mode=args.control_mode,
+        duration=args.duration,
+        extend_max=args.extend_max,
+        idle_fallback=args.idle_fallback,
+        boot_allowance=args.boot_allowance,
+        actions=Path(args.actions),
+        now=time.time(),
+        fixed_end=args.fixed_end,
+    )
     done = {"why": ""}
 
     def on_term(_sig, _frame):
@@ -295,7 +387,11 @@ def main(argv=None) -> int:
     s.add_argument("--idle-fallback", type=int, default=120)
     s.add_argument("--boot-allowance", type=int, default=0)
     s.add_argument("--actions", required=True)
-    s.add_argument("--fixed-end", action="store_true", help="the guest's scheduler owns the end (CAPE): no extend, no stop")
+    s.add_argument(
+        "--fixed-end",
+        action="store_true",
+        help="the guest's scheduler owns the end (CAPE): no extend, no stop",
+    )
     args = parser.parse_args(argv)
     if not live_common.RUN_ID.match(args.run_id) or not live_common.DOMAIN.match(args.domain):
         parser.error("bad run id or domain")

@@ -9,13 +9,20 @@ check on that path (a real admin-role requirement does exist elsewhere, on
 the Workbench "cape" analyzer entry that triggers a detonation, which is a
 different gate from viewing an existing result).
 """
+
 import pathlib
 import re
 import sys
 
 import pytest
 
-DOC_PATH = pathlib.Path(__file__).resolve().parents[2] / "docs" / "sandbox" / "cape" / "IMPLEMENTATION_PLAN.md"
+DOC_PATH = (
+    pathlib.Path(__file__).resolve().parents[2]
+    / "docs"
+    / "sandbox"
+    / "cape"
+    / "IMPLEMENTATION_PLAN.md"
+)
 
 # Catches "admin-gated", "admin gated", "admin-only", "admin-restricted" and
 # reflowed/adjacent variants -- not just the one exact phrase this doc used
@@ -51,8 +58,7 @@ def test_cape_doc_describes_service_token_gated_for_cape():
     lines = DOC_PATH.read_text(encoding="utf-8").splitlines()
     detail_rows = [line for line in lines if DETAIL_ROW_RE.match(line)]
     assert detail_rows, (
-        f"no wiring-table 'Detail page' row found in {DOC_PATH} -- "
-        "has the table been restructured?"
+        f"no wiring-table 'Detail page' row found in {DOC_PATH} -- has the table been restructured?"
     )
     assert len(detail_rows) == 1, (
         f"expected exactly one 'Detail page' row in {DOC_PATH}, found {len(detail_rows)}"

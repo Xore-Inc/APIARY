@@ -35,7 +35,14 @@ MANIFESTS = {"main": REPO + "repository2-3.xml", "sysimg": REPO + "sys-img/andro
 PACKAGES = [  # path, manifest, url prefix, revision, unpack dir under DIR, final name of the archive's top dir
     ("emulator", "main", REPO, "37.3.10", "", "emulator"),
     ("platform-tools", "main", REPO, "37.0.3", "", "platform-tools"),
-    ("system-images;android-34;default;x86_64", "sysimg", REPO + "sys-img/android/", "4", "system-images/android-34/default", "x86_64"),
+    (
+        "system-images;android-34;default;x86_64",
+        "sysimg",
+        REPO + "sys-img/android/",
+        "4",
+        "system-images/android-34/default",
+        "x86_64",
+    ),
     ("build-tools;35.0.0", "main", REPO, "35.0.0", "build-tools", "35.0.0"),
     ("platforms;android-34", "main", REPO, "3", "platforms", "android-34"),
 ]
@@ -58,7 +65,9 @@ def revision(body: str) -> str:
 
 def entry(manifest: str, path: str, want: str) -> dict:
     found = []
-    for m in re.finditer(r'<remotePackage path="%s">(.*?)</remotePackage>' % re.escape(path), manifest, re.S):
+    for m in re.finditer(
+        r'<remotePackage path="%s">(.*?)</remotePackage>' % re.escape(path), manifest, re.S
+    ):
         body = m.group(1)
         chan = re.search(r'<channelRef ref="(channel-\d)"', body)
         if chan and chan.group(1) != "channel-0":
@@ -67,12 +76,21 @@ def entry(manifest: str, path: str, want: str) -> dict:
             host = re.search(r"<host-os>(\w+)</host-os>", arc)
             if host and host.group(1) != "linux":
                 continue
-            found.append({"revision": revision(body), "size": int(re.search(r"<size>(\d+)</size>", arc).group(1)),
-                          "sha1": re.search(r'<checksum type="sha1">([0-9a-f]{40})</checksum>', arc).group(1),
-                          "url": re.search(r"<url>([^<]+)</url>", arc).group(1)})
+            found.append(
+                {
+                    "revision": revision(body),
+                    "size": int(re.search(r"<size>(\d+)</size>", arc).group(1)),
+                    "sha1": re.search(
+                        r'<checksum type="sha1">([0-9a-f]{40})</checksum>', arc
+                    ).group(1),
+                    "url": re.search(r"<url>([^<]+)</url>", arc).group(1),
+                }
+            )
     match = [f for f in found if f["revision"] == want]
     if not match:
-        raise SystemExit(f"{path} revision {want} is not in Google's manifest (stable: {[f['revision'] for f in found]})")
+        raise SystemExit(
+            f"{path} revision {want} is not in Google's manifest (stable: {[f['revision'] for f in found]})"
+        )
     newer = sorted({f["revision"] for f in found} - {want})
     return {**match[0], "newer_in_manifest": newer}
 
@@ -112,7 +130,9 @@ def main(argv=None) -> int:
                     raise SystemExit(f"{path}: unsafe path in archive: {info.filename}")
                 tops.add(name.parts[0])
         if len(tops) != 1:
-            raise SystemExit(f"{path}: expected one top directory in the archive, found {sorted(tops)}")
+            raise SystemExit(
+                f"{path}: expected one top directory in the archive, found {sorted(tops)}"
+            )
         top = tops.pop()
         if (dest / final).exists():
             shutil.rmtree(dest / final)
@@ -120,12 +140,23 @@ def main(argv=None) -> int:
         subprocess.run(["unzip", "-q", "-o", str(target), "-d", str(dest)], check=True)
         if top != final:
             (dest / top).rename(dest / final)
-        record.append({"package": path, "revision": e["revision"], "url": prefix + e["url"], "size": e["size"],
-                       "sha1_manifest": e["sha1"], "sha1_checked": True, "sha256": sha256,
-                       "newer_in_manifest": e["newer_in_manifest"]})
+        record.append(
+            {
+                "package": path,
+                "revision": e["revision"],
+                "url": prefix + e["url"],
+                "size": e["size"],
+                "sha1_manifest": e["sha1"],
+                "sha1_checked": True,
+                "sha256": sha256,
+                "newer_in_manifest": e["newer_in_manifest"],
+            }
+        )
         print(f"{path} {e['revision']}: SHA-1 matches Google's manifest, sha256 {sha256[:16]}")
     if args.provenance:
-        args.provenance.write_text(json.dumps({"manifests": MANIFESTS, "packages": record}, indent=1) + "\n")
+        args.provenance.write_text(
+            json.dumps({"manifests": MANIFESTS, "packages": record}, indent=1) + "\n"
+        )
     return 0
 
 

@@ -76,8 +76,14 @@ def packets_by_ifindex(path):
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("pcap")
-    parser.add_argument("--allowed", required=True, help="comma-separated interface names where sandbox traffic belongs")
-    parser.add_argument("--links", action="append", default=[], help="`ip -o link` snapshot (repeatable)")
+    parser.add_argument(
+        "--allowed",
+        required=True,
+        help="comma-separated interface names where sandbox traffic belongs",
+    )
+    parser.add_argument(
+        "--links", action="append", default=[], help="`ip -o link` snapshot (repeatable)"
+    )
     parser.add_argument("--cap", type=int, default=0, help="packet cap the capture ran with")
     parser.add_argument("--filter", default="")
     args = parser.parse_args(argv)

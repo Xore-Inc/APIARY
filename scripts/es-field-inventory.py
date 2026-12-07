@@ -20,6 +20,7 @@ credential is ever in argv or in the output).
 
 `--fixture` writes the value-free copy the dashboard commits.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -35,30 +36,94 @@ CA = "/usr/share/elasticsearch/config/certs/ca.crt"
 
 # The families the dashboard's event reads cover (backend es.rs EVENT_INDICES)
 # plus the enrichment and record stores its other pages render.
-EVENT_FAMILIES = ["honeypot-v2", "suricata-v2", "portbridge-v2", "zeek-v1", "zeek-proxy-v1", "huginn-v1", "traefik-v1"]
-RECORD_STORES = [
-    "dionaea-incidents-v1", "mailoney-mail-v1", "cowrie-ttylog-v1", "extracted-files-v1", "llm-analysis",
-    "ml-anomalies", "sandbox-analysis-v1", "cape-analysis-v1", "ghidra-analysis-v1", "yara-analysis-v1",
-    "revdeck-analysis-v1", "github-analysis-v1", "attackers-v1", "campaigns-v1", "attacker-clusters-v1",
-    "dashboard-payload-inventory-v1", "apiary-detections-v1", "auth-failure-events", "agent-intrusion-campaigns",
-    "flow-links-v1", "cred-reuse-v1", "dashboard-workbench-runs-v1",
+EVENT_FAMILIES = [
+    "honeypot-v2",
+    "suricata-v2",
+    "portbridge-v2",
+    "zeek-v1",
+    "zeek-proxy-v1",
+    "huginn-v1",
+    "traefik-v1",
 ]
-SKIP_META = {"_id", "_index", "_source", "_seq_no", "_version", "_routing", "_ignored", "_doc_count",
-             "_field_names", "_feature", "_tier", "_data_stream_timestamp", "_nested_path", "_primary_term"}
+RECORD_STORES = [
+    "dionaea-incidents-v1",
+    "mailoney-mail-v1",
+    "cowrie-ttylog-v1",
+    "extracted-files-v1",
+    "llm-analysis",
+    "ml-anomalies",
+    "sandbox-analysis-v1",
+    "cape-analysis-v1",
+    "ghidra-analysis-v1",
+    "yara-analysis-v1",
+    "revdeck-analysis-v1",
+    "github-analysis-v1",
+    "attackers-v1",
+    "campaigns-v1",
+    "attacker-clusters-v1",
+    "dashboard-payload-inventory-v1",
+    "apiary-detections-v1",
+    "auth-failure-events",
+    "agent-intrusion-campaigns",
+    "flow-links-v1",
+    "cred-reuse-v1",
+    "dashboard-workbench-runs-v1",
+]
+SKIP_META = {
+    "_id",
+    "_index",
+    "_source",
+    "_seq_no",
+    "_version",
+    "_routing",
+    "_ignored",
+    "_doc_count",
+    "_field_names",
+    "_feature",
+    "_tier",
+    "_data_stream_timestamp",
+    "_nested_path",
+    "_primary_term",
+}
 
 
 def es(method: str, path: str, body: dict | None = None) -> dict:
-    es_id = subprocess.run(["docker", "ps", "-q", "-f", "name=elasticsearch_es"], capture_output=True, text=True,
-                           check=True).stdout.split()[0]
-    rc = subprocess.run(["sudo", "-n", "cat", CURLRC], capture_output=True, text=True, check=True).stdout
+    es_id = subprocess.run(
+        ["docker", "ps", "-q", "-f", "name=elasticsearch_es"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()[0]
+    rc = subprocess.run(
+        ["sudo", "-n", "cat", CURLRC], capture_output=True, text=True, check=True
+    ).stdout
     cfg = rc
     if body is not None:
         # The body rides the same stdin as the curl config: curl reads
         # `data = "..."` from a config file, so the JSON is quoted into it.
         payload = json.dumps(body).replace("\\", "\\\\").replace('"', '\\"')
         cfg += f'\nheader = "Content-Type: application/json"\ndata = "{payload}"\n'
-    out = subprocess.run(["docker", "exec", "-i", es_id, "curl", "-s", "-K", "-", "--cacert", CA, "-X", method,
-                          f"https://localhost:9200{path}"], input=cfg, capture_output=True, text=True, check=True)
+    out = subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            es_id,
+            "curl",
+            "-s",
+            "-K",
+            "-",
+            "--cacert",
+            CA,
+            "-X",
+            method,
+            f"https://localhost:9200{path}",
+        ],
+        input=cfg,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     return json.loads(out.stdout or "{}")
 
 
@@ -81,7 +146,9 @@ def leaf_paths(node, prefix="", into=None):
 
 
 def field_caps(pattern: str) -> dict[str, str]:
-    caps = es("GET", f"/{pattern}/_field_caps?fields=*&ignore_unavailable=true&allow_no_indices=true")
+    caps = es(
+        "GET", f"/{pattern}/_field_caps?fields=*&ignore_unavailable=true&allow_no_indices=true"
+    )
     out = {}
     for name, types in (caps.get("fields") or {}).items():
         if name in SKIP_META or name.startswith("_"):
@@ -97,12 +164,28 @@ def field_caps(pattern: str) -> dict[str, str]:
 
 
 def sample(pattern: str, query: dict, size: int) -> list[dict]:
-    newest = es("POST", f"/{pattern}/_search?ignore_unavailable=true",
-                {"size": size, "query": query, "sort": [{"@timestamp": {"order": "desc", "unmapped_type": "date"}}]})
-    rnd = es("POST", f"/{pattern}/_search?ignore_unavailable=true",
-             {"size": size, "query": {"function_score": {"query": query,
-                                                          "random_score": {"seed": random.randint(1, 10**9),
-                                                                           "field": "_seq_no"}}}})
+    newest = es(
+        "POST",
+        f"/{pattern}/_search?ignore_unavailable=true",
+        {
+            "size": size,
+            "query": query,
+            "sort": [{"@timestamp": {"order": "desc", "unmapped_type": "date"}}],
+        },
+    )
+    rnd = es(
+        "POST",
+        f"/{pattern}/_search?ignore_unavailable=true",
+        {
+            "size": size,
+            "query": {
+                "function_score": {
+                    "query": query,
+                    "random_score": {"seed": random.randint(1, 10**9), "field": "_seq_no"},
+                }
+            },
+        },
+    )
     hits = (newest.get("hits") or {}).get("hits", []) + (rnd.get("hits") or {}).get("hits", [])
     seen, docs = set(), []
     for hit in hits:
@@ -114,23 +197,44 @@ def sample(pattern: str, query: dict, size: int) -> list[dict]:
 
 
 def count(pattern: str, query: dict) -> int:
-    return int(es("POST", f"/{pattern}/_count?ignore_unavailable=true", {"query": query}).get("count", 0))
+    return int(
+        es("POST", f"/{pattern}/_count?ignore_unavailable=true", {"query": query}).get("count", 0)
+    )
 
 
 def families(indices: list[str]) -> list[tuple[str, str, dict]]:
     """(family id, index pattern, query) for every family and subtype."""
     out: list[tuple[str, str, dict]] = []
-    sensors = es("POST", "/honeypot-v2-*/_search",
-                 {"size": 0, "aggs": {"s": {"terms": {"field": "event.sensor", "size": 200}}}})
+    sensors = es(
+        "POST",
+        "/honeypot-v2-*/_search",
+        {"size": 0, "aggs": {"s": {"terms": {"field": "event.sensor", "size": 200}}}},
+    )
     for bucket in sensors["aggregations"]["s"]["buckets"]:
-        out.append((f"honeypot-v2/{bucket['key']}", "honeypot-v2-*", {"term": {"event.sensor": bucket["key"]}}))
-    out.append(("honeypot-v2/(no sensor)", "honeypot-v2-*", {"bool": {"must_not": {"exists": {"field": "event.sensor"}}}}))
+        out.append(
+            (
+                f"honeypot-v2/{bucket['key']}",
+                "honeypot-v2-*",
+                {"term": {"event.sensor": bucket["key"]}},
+            )
+        )
+    out.append(
+        (
+            "honeypot-v2/(no sensor)",
+            "honeypot-v2-*",
+            {"bool": {"must_not": {"exists": {"field": "event.sensor"}}}},
+        )
+    )
     sub = defaultdict(set)
     for name in indices:
         for fam in ("suricata-v2", "zeek-proxy-v1", "zeek-v1"):
             if name.startswith(fam + "-"):
-                rest = name[len(fam) + 1:]
-                log = rest.rsplit("-", 1)[0] if rest[-10:-6].isdigit() or rest[-7:-3].isdigit() else rest
+                rest = name[len(fam) + 1 :]
+                log = (
+                    rest.rsplit("-", 1)[0]
+                    if rest[-10:-6].isdigit() or rest[-7:-3].isdigit()
+                    else rest
+                )
                 sub[fam].add(log)
                 break
     for fam in ("suricata-v2", "zeek-v1", "zeek-proxy-v1"):
@@ -150,8 +254,11 @@ def main() -> int:
     ap.add_argument("--size", type=int, default=300)
     args = ap.parse_args()
 
-    indices = [row["index"] for row in es("GET", "/_cat/indices?format=json&h=index&expand_wildcards=open")
-               if not row["index"].startswith(".")]
+    indices = [
+        row["index"]
+        for row in es("GET", "/_cat/indices?format=json&h=index&expand_wildcards=open")
+        if not row["index"].startswith(".")
+    ]
     report = {"generated": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "families": {}}
     caps_cache: dict[str, dict[str, str]] = {}
     for fam_id, pattern, query in families(indices):
@@ -174,21 +281,37 @@ def main() -> int:
         # mapping across 28 sensors).
         fields = {}
         for p in sorted(seen):
-            fields[p] = {"type": caps.get(p, kinds[p]), "fill": round(seen[p] / max(len(docs), 1), 3)}
+            fields[p] = {
+                "type": caps.get(p, kinds[p]),
+                "fill": round(seen[p] / max(len(docs), 1), 3),
+            }
         if "/" not in fam_id or fam_id.startswith(("suricata", "zeek", "store")):
             for p, t in caps.items():
                 if p not in fields and not any(p.startswith(q + ".") for q in fields):
                     fields[p] = {"type": t, "fill": 0.0, "mapped_only": True}
-        report["families"][fam_id] = {"pattern": pattern, "query": query, "docs": total, "sampled": len(docs),
-                                      "fields": fields}
+        report["families"][fam_id] = {
+            "pattern": pattern,
+            "query": query,
+            "docs": total,
+            "sampled": len(docs),
+            "fields": fields,
+        }
         print(f"{fam_id}: {total} docs, {len(docs)} sampled, {len(fields)} fields", file=sys.stderr)
     with open(args.out, "w") as fh:
         json.dump(report, fh, indent=1, sort_keys=True)
     if args.fixture:
-        fixture = {"generated": report["generated"],
-                   "families": {k: {"docs": v["docs"], "fields": {p: f["type"] for p, f in v["fields"].items()
-                                                                  if not f.get("mapped_only")}}
-                                for k, v in report["families"].items()}}
+        fixture = {
+            "generated": report["generated"],
+            "families": {
+                k: {
+                    "docs": v["docs"],
+                    "fields": {
+                        p: f["type"] for p, f in v["fields"].items() if not f.get("mapped_only")
+                    },
+                }
+                for k, v in report["families"].items()
+            },
+        }
         with open(args.fixture, "w") as fh:
             json.dump(fixture, fh, indent=1, sort_keys=True)
     return 0

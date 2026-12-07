@@ -29,13 +29,18 @@ def build(output: Path) -> None:
 
     shutil.copytree(BRAND / "assets", output / "assets")
     (output / "downloads").mkdir()
-    shutil.copy2(BRAND / "pdf" / "APIARY-brand-guide.pdf", output / "downloads" / "APIARY-brand-guide.pdf")
+    shutil.copy2(
+        BRAND / "pdf" / "APIARY-brand-guide.pdf", output / "downloads" / "APIARY-brand-guide.pdf"
+    )
 
     html = (TEMPLATE / "index.html").read_text(encoding="utf-8")
     html = html.replace("../../assets/", "assets/")
     html = html.replace("../../README.md", "https://github.com/Xore/APIARY/tree/main/branding")
     html = html.replace("../../pdf/APIARY-brand-guide.pdf", "downloads/APIARY-brand-guide.pdf")
-    html = html.replace("../../../docs/CGNAT-DEPLOYMENT.md", "https://github.com/Xore/APIARY/blob/main/docs/CGNAT-DEPLOYMENT.md")
+    html = html.replace(
+        "../../../docs/CGNAT-DEPLOYMENT.md",
+        "https://github.com/Xore/APIARY/blob/main/docs/CGNAT-DEPLOYMENT.md",
+    )
     (output / "index.html").write_text(html, encoding="utf-8", newline="\n")
 
     css = (TEMPLATE / "apiary-theme.css").read_text(encoding="utf-8")
@@ -47,8 +52,8 @@ def build(output: Path) -> None:
     (output / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        '  <url><loc>https://xore.github.io/APIARY/</loc></url>\n'
-        '</urlset>\n',
+        "  <url><loc>https://xore.github.io/APIARY/</loc></url>\n"
+        "</urlset>\n",
         encoding="utf-8",
         newline="\n",
     )

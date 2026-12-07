@@ -23,6 +23,7 @@ calls) has something real to answer from:
 
 Usage: scripts/tests/test_check_json_sink_retention_parity.py
 """
+
 import importlib.util
 import py_compile
 import subprocess

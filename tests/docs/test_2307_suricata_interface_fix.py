@@ -14,6 +14,7 @@ The fix moves the filter onto the `default` stanza, which matches
 whatever interface `-i` names by construction, and removes the named
 stanza so there is no interface-specific pin left to drift.
 """
+
 import pathlib
 import re
 import sys
@@ -33,7 +34,7 @@ def _af_packet_block(text):
     start = next((i for i, line in enumerate(lines) if line.rstrip() == "af-packet:"), None)
     assert start is not None, f"no top-level `af-packet:` key found in {SURICATA_YAML}"
     block = [lines[start]]
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if line.strip() == "" or line.startswith((" ", "\t")):
             block.append(line)
             continue

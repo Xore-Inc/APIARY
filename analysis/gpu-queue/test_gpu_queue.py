@@ -31,6 +31,7 @@ vendored copies too by failing on any byte drift between them.
 
 Usage: analysis/gpu-queue/test_gpu_queue.py
 """
+
 import contextlib
 import importlib.util
 import json
@@ -66,12 +67,18 @@ def test_list_queue_filters_use_keyword_subfield():
 
     filters = captured["body"]["query"]["bool"]["filter"]
     fields = {list(f["term"].keys())[0] for f in filters}
-    check(fields == {"status.keyword", "job_type.keyword"},
-          f"list_queue's term filters target the .keyword sub-fields, got {sorted(fields)}")
-    check({"status.keyword": "queued"} in [f["term"] for f in filters],
-          "status filter value is unaffected by the .keyword fix")
-    check({"job_type.keyword": "ghidra-triage"} in [f["term"] for f in filters],
-          "job_type filter still carries the hyphenated value verbatim")
+    check(
+        fields == {"status.keyword", "job_type.keyword"},
+        f"list_queue's term filters target the .keyword sub-fields, got {sorted(fields)}",
+    )
+    check(
+        {"status.keyword": "queued"} in [f["term"] for f in filters],
+        "status filter value is unaffected by the .keyword fix",
+    )
+    check(
+        {"job_type.keyword": "ghidra-triage"} in [f["term"] for f in filters],
+        "job_type filter still carries the hyphenated value verbatim",
+    )
 
 
 def test_ensure_index_mapping_resolves_every_queried_path():
@@ -94,18 +101,24 @@ def test_ensure_index_mapping_resolves_every_queried_path():
     # to reproduce exactly what dynamic mapping produces.
     for field in ("status", "job_type"):
         spec = properties[field]
-        check(spec.get("type") == "text",
-              f"{field} maps as analyzed text, matching what dynamic mapping produces")
+        check(
+            spec.get("type") == "text",
+            f"{field} maps as analyzed text, matching what dynamic mapping produces",
+        )
         keyword = spec.get("fields", {}).get("keyword", {})
-        check(keyword.get("type") == "keyword" and keyword.get("ignore_above") == 256,
-              f"{field} declares a .keyword multi-field exactly like dynamic mapping's "
-              f"(type=keyword, ignore_above=256); got {keyword}")
+        check(
+            keyword.get("type") == "keyword" and keyword.get("ignore_above") == 256,
+            f"{field} declares a .keyword multi-field exactly like dynamic mapping's "
+            f"(type=keyword, ignore_above=256); got {keyword}",
+        )
 
     query_paths = _list_queue_query_field_paths()
     unresolved = sorted(p for p in query_paths if p not in mapped_paths)
-    check(not unresolved,
-          f"every field path list_queue queries ({sorted(query_paths)}) resolves in "
-          f"ensure_index's own mapping; unresolved: {unresolved}")
+    check(
+        not unresolved,
+        f"every field path list_queue queries ({sorted(query_paths)}) resolves in "
+        f"ensure_index's own mapping; unresolved: {unresolved}",
+    )
 
 
 def _ensure_index_mapping_payload():
@@ -128,8 +141,10 @@ def _ensure_index_mapping_payload():
     finally:
         gpu_queue._raw_request, gpu_queue._request = original_raw, original_request
 
-    check(captured["method"] == "PUT" and captured["path"] == "/gpu-job-queue",
-          f"ensure_index PUTs the index mapping (got {captured['method']} {captured['path']})")
+    check(
+        captured["method"] == "PUT" and captured["path"] == "/gpu-job-queue",
+        f"ensure_index PUTs the index mapping (got {captured['method']} {captured['path']})",
+    )
     return captured["body"]["mappings"]["properties"]
 
 
@@ -165,9 +180,11 @@ def _list_queue_query_field_paths():
         gpu_queue._request = original_request
 
     body = captured["body"]
-    clause_fields = {next(iter(clause["term"]))
-                     for clause in body["query"].get("bool", {}).get("filter", [])
-                     if "term" in clause}
+    clause_fields = {
+        next(iter(clause["term"]))
+        for clause in body["query"].get("bool", {}).get("filter", [])
+        if "term" in clause
+    }
     sort_fields = {key for entry in body["sort"] for key in entry}
     return clause_fields | sort_fields
 
@@ -182,8 +199,10 @@ def test_list_queue_omits_filters_that_were_not_requested():
     gpu_queue._request = fake_request
     gpu_queue.list_queue("http://es.invalid:9200")
 
-    check(captured["body"]["query"] == {"match_all": {}},
-          "no status/job_type given -> match_all, not an empty filter list")
+    check(
+        captured["body"]["query"] == {"match_all": {}},
+        "no status/job_type given -> match_all, not an empty filter list",
+    )
 
 
 def test_requeue_clears_started_at_and_keeps_attempts():
@@ -200,10 +219,14 @@ def test_requeue_clears_started_at_and_keeps_attempts():
     gpu_queue._request = fake_request
     gpu_queue.requeue("http://es.invalid:9200", "job-1")
 
-    check("/gpu-job-queue/_update/job-1" in captured["path"],
-          "requeue targets the job's update endpoint")
-    check(captured["body"] == {"doc": {"status": "queued", "started_at": None}},
-          "requeue resets status and started_at, touching nothing else")
+    check(
+        "/gpu-job-queue/_update/job-1" in captured["path"],
+        "requeue targets the job's update endpoint",
+    )
+    check(
+        captured["body"] == {"doc": {"status": "queued", "started_at": None}},
+        "requeue resets status and started_at, touching nothing else",
+    )
 
 
 def test_transport_direct_reaches_a_local_endpoint_without_docker():
@@ -223,19 +246,25 @@ def test_transport_direct_reaches_a_local_endpoint_without_docker():
         with _patched_environ({"GPU_QUEUE_TRANSPORT": "direct"}):
             status, body = gpu_queue._raw_request(
                 f"http://127.0.0.1:{srv.server_port}",
-                "PUT", "/gpu-job-queue/_doc/test-job?refresh=true",
+                "PUT",
+                "/gpu-job-queue/_doc/test-job?refresh=true",
                 json.dumps({"probe": "payload"}).encode(),
             )
     finally:
         srv.shutdown()
 
     check(status == 200, f"a reachable endpoint returns its status (got {status})")
-    check(json.loads(body) == {"acknowledged": True},
-          f"the response body is returned whole (got {body!r})")
-    check(_CaptureHandler.seen[-1][0] == "/gpu-job-queue/_doc/test-job?refresh=true",
-          "the path arrives verbatim")
-    check(_CaptureHandler.seen[-1][1] == '{"probe": "payload"}',
-          "the request body arrives verbatim")
+    check(
+        json.loads(body) == {"acknowledged": True},
+        f"the response body is returned whole (got {body!r})",
+    )
+    check(
+        _CaptureHandler.seen[-1][0] == "/gpu-job-queue/_doc/test-job?refresh=true",
+        "the path arrives verbatim",
+    )
+    check(
+        _CaptureHandler.seen[-1][1] == '{"probe": "payload"}', "the request body arrives verbatim"
+    )
 
 
 class _CaptureHandler(BaseHTTPRequestHandler):
@@ -243,11 +272,13 @@ class _CaptureHandler(BaseHTTPRequestHandler):
 
     seen: list[tuple[str, str]] = []
 
-    def log_message(self, *a): pass
+    def log_message(self, *a):
+        pass
 
     def _respond(self):
-        self.seen.append((self.path,
-                          self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()))
+        self.seen.append(
+            (self.path, self.rfile.read(int(self.headers.get("Content-Length", 0))).decode())
+        )
         payload = b'{"acknowledged": true}'
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

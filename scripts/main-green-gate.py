@@ -23,6 +23,7 @@ newest completed run of each gated workflow on main decides):
 
 Needs gh and GITHUB_REPOSITORY.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -41,7 +42,9 @@ LABEL = "fixes-main"
 GATE_WORKFLOWS = ("quality.yml", "containers.yml", "security.yml")
 GATE_WORKFLOW = "main-green.yml"
 
-_spec = importlib.util.spec_from_file_location("main_health_watch", Path(__file__).resolve().parent / "main-health-watch.py")
+_spec = importlib.util.spec_from_file_location(
+    "main_health_watch", Path(__file__).resolve().parent / "main-health-watch.py"
+)
 mhw = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mhw)
 
@@ -78,9 +81,11 @@ def check(repo: str, pr: int) -> int:
     print(f"::error::main is red; #{pr} does not merge until it is green again")
     print("\n".join(lines))
     print()
-    print("Fix main first (a PR that repairs it carries the label "
-          f"`{LABEL}`), or re-run the failed main run once if it was a flake. "
-          "When main is green again this check re-runs on its own.")
+    print(
+        "Fix main first (a PR that repairs it carries the label "
+        f"`{LABEL}`), or re-run the failed main run once if it was a flake. "
+        "When main is green again this check re-runs on its own."
+    )
     return 1
 
 
@@ -90,12 +95,36 @@ def verdict(red: dict[str, dict], labels: set[str]) -> str:
 
 def rerun(repo: str) -> int:
     red = red_workflows(repo)
-    prs = mhw.gh_json("pr", "list", "-R", repo, "--state", "open", "--limit", "100",
-                      "--json", "number,headRefOid,labels")
+    prs = mhw.gh_json(
+        "pr",
+        "list",
+        "-R",
+        repo,
+        "--state",
+        "open",
+        "--limit",
+        "100",
+        "--json",
+        "number,headRefOid,labels",
+    )
     flipped = 0
     for pr in prs:
-        runs = mhw.gh_json("run", "list", "-R", repo, "--workflow", GATE_WORKFLOW, "--commit", pr["headRefOid"],
-                           "--event", "pull_request", "--limit", "1", "--json", "databaseId,conclusion,status")
+        runs = mhw.gh_json(
+            "run",
+            "list",
+            "-R",
+            repo,
+            "--workflow",
+            GATE_WORKFLOW,
+            "--commit",
+            pr["headRefOid"],
+            "--event",
+            "pull_request",
+            "--limit",
+            "1",
+            "--json",
+            "databaseId,conclusion,status",
+        )
         if not runs or runs[0]["status"] != "completed":
             continue  # never ran (a fresh push starts its own) or still running (it reads main when it runs)
         labels = {label["name"] for label in pr["labels"]}

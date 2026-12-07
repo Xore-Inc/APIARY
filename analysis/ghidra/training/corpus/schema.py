@@ -66,7 +66,9 @@ def demo() -> None:
 
     recs = [
         Record(id="a-1", slice="S3", family="xor-like", source_path="a.c", meta={"opt": "O0"}),
-        Record(id="a-2", slice="S3", family="dispatch", source_path="b.c", prompt="p", completion="c"),
+        Record(
+            id="a-2", slice="S3", family="dispatch", source_path="b.c", prompt="p", completion="c"
+        ),
     ]
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "sample.jsonl"

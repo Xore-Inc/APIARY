@@ -5,6 +5,7 @@ scaffold -- these tests characterize the corrected behavior instead, so a
 regression back to the old behavior fails loudly here rather than silently
 un-fixing something the audit already flagged.
 """
+
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -29,8 +30,16 @@ class TestRedisIsOptionalAndBestEffort:
 
     def test_write_anomaly_succeeds_with_no_redis_client(self):
         es = MagicMock()
-        event = {"_id": "1", "_index": "honeypot-v2-test", "_source": {"@timestamp": "2026-07-31T00:00:00Z"}}
-        scores = {"isolation_forest": 1.0, "lstm_ae": 1.0, "hbos": 1.0}  # composite well above THRESHOLD
+        event = {
+            "_id": "1",
+            "_index": "honeypot-v2-test",
+            "_source": {"@timestamp": "2026-07-31T00:00:00Z"},
+        }
+        scores = {
+            "isolation_forest": 1.0,
+            "lstm_ae": 1.0,
+            "hbos": 1.0,
+        }  # composite well above THRESHOLD
 
         worker.write_anomaly(es, None, event, scores, "test explanation")
 
@@ -41,7 +50,11 @@ class TestRedisIsOptionalAndBestEffort:
         es = MagicMock()
         rdb = MagicMock()
         rdb.publish.side_effect = ConnectionError("redis is not there")
-        event = {"_id": "2", "_index": "honeypot-v2-test", "_source": {"@timestamp": "2026-07-31T00:00:00Z"}}
+        event = {
+            "_id": "2",
+            "_index": "honeypot-v2-test",
+            "_source": {"@timestamp": "2026-07-31T00:00:00Z"},
+        }
         scores = {"isolation_forest": 1.0, "lstm_ae": 1.0, "hbos": 1.0}
 
         # Must not raise: the ES write already committed by the time
@@ -56,7 +69,11 @@ class TestRedisIsOptionalAndBestEffort:
         es = MagicMock()
         rdb = MagicMock()
         event = {"_id": "3", "_index": "honeypot-v2-test", "_source": {}}
-        scores = {"isolation_forest": 0.1, "hbos": 0.1, "lstm_ae": 0.0}  # composite well below THRESHOLD
+        scores = {
+            "isolation_forest": 0.1,
+            "hbos": 0.1,
+            "lstm_ae": 0.0,
+        }  # composite well below THRESHOLD
 
         worker.write_anomaly(es, rdb, event, scores, "should not fire")
 
@@ -73,7 +90,11 @@ class TestWriteAnomalyReadsTheRealSchema:
 
     def test_anomaly_document_gets_the_real_src_ip_and_port(self):
         es = MagicMock()
-        event = {"_id": "1", "_index": "honeypot-v2-test", "_source": fixtures.COWRIE_LOGIN_FAILED["_source"]}
+        event = {
+            "_id": "1",
+            "_index": "honeypot-v2-test",
+            "_source": fixtures.COWRIE_LOGIN_FAILED["_source"],
+        }
         scores = {"isolation_forest": 1.0, "lstm_ae": 1.0, "hbos": 1.0}
 
         worker.write_anomaly(es, None, event, scores, "test explanation")
@@ -113,24 +134,33 @@ class TestBoundedRetrain:
         monkeypatch.setattr(iso_mod.IsolationForest, "fit", spy_fit)
         result = model.retrain(sources)
 
-        assert fit_sample_counts == [4], "IsolationForest.fit() must only see the train split (5 capped - 1 holdout)"
-        assert result.train_samples + result.holdout_samples == 5, \
+        assert fit_sample_counts == [4], (
+            "IsolationForest.fit() must only see the train split (5 capped - 1 holdout)"
+        )
+        assert result.train_samples + result.holdout_samples == 5, (
             "MAX_TRAIN_SAMPLES must still bound the total (train + holdout) considered"
+        )
 
     def test_fetch_new_events_stops_scrolling_once_max_total_is_reached(self):
         es = MagicMock()
+
         # 3 pages of 4 hits each; max_total=5 should stop after page 2 (8
         # collected, trimmed to 5) without ever requesting page 3.
         def page(n):
             return {"_scroll_id": "sid", "hits": {"hits": [{"_id": str(i)} for i in range(n)]}}
+
         es.search.return_value = page(4)
         es.scroll.side_effect = [page(4), page(4)]
 
-        events, ok = worker.fetch_new_events(es, "honeypot-v2-*", "2026-07-31T00:00:00Z", page_size=4, max_total=5)
+        events, ok = worker.fetch_new_events(
+            es, "honeypot-v2-*", "2026-07-31T00:00:00Z", page_size=4, max_total=5
+        )
 
         assert ok is True
         assert len(events) == 5
-        assert es.scroll.call_count == 1, "must stop after the first scroll page already exceeds max_total, not fetch a third page"
+        assert es.scroll.call_count == 1, (
+            "must stop after the first scroll page already exceeds max_total, not fetch a third page"
+        )
 
 
 class _WarnCapture:
@@ -175,8 +205,7 @@ class TestCheckpointReadsSurviveElasticsearchFailures:
             warn.stop()
 
         assert ok is True, "ES flapping must degrade to last-known-position, not fail"
-        assert checkpoint == cached, \
-            f"must continue from the in-memory copy, got {checkpoint}"
+        assert checkpoint == cached, f"must continue from the in-memory copy, got {checkpoint}"
         assert checkpoint is not cached, "must hand back a copy the loop can't alias-mutate"
         assert warn.has("in-memory copy"), "degraded fallback must be logged loudly"
 
@@ -190,9 +219,10 @@ class TestCheckpointReadsSurviveElasticsearchFailures:
         finally:
             warn.stop()
 
-        assert (checkpoint, ok) == (None, False), \
-            "with nothing to stand in for the position, the cycle must fail (#188) " \
+        assert (checkpoint, ok) == (None, False), (
+            "with nothing to stand in for the position, the cycle must fail (#188) "
             "instead of silently restarting from one hour ago"
+        )
         assert warn.has("#188"), "failure must reference the sustained-outage path it feeds"
 
     def test_only_genuine_notfound_bootstraps_one_hour_default(self):
@@ -200,10 +230,12 @@ class TestCheckpointReadsSurviveElasticsearchFailures:
         try:
             es = MagicMock()
             # es-py 8.x ApiError signature: (message, meta, body).
-            not_found_meta = ApiResponseMeta(status=404, http_version="1.1",
-                                             headers={}, duration=0.0, node=None)
-            es.get.side_effect = NotFoundError("index_not_found_exception",
-                                               not_found_meta, {"found": False})
+            not_found_meta = ApiResponseMeta(
+                status=404, http_version="1.1", headers={}, duration=0.0, node=None
+            )
+            es.get.side_effect = NotFoundError(
+                "index_not_found_exception", not_found_meta, {"found": False}
+            )
 
             checkpoint, ok = worker.load_checkpoint(es, "honeypot-v2-*")
         finally:
@@ -212,8 +244,9 @@ class TestCheckpointReadsSurviveElasticsearchFailures:
         assert ok is True
         parsed = datetime.fromisoformat(checkpoint["last_timestamp"])
         expected = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
-        assert abs(parsed.replace(tzinfo=None) - expected) < timedelta(minutes=5), \
+        assert abs(parsed.replace(tzinfo=None) - expected) < timedelta(minutes=5), (
             f"bootstrap default should be ~now-1h, got {checkpoint['last_timestamp']}"
+        )
         assert checkpoint["seen_ids"] == []
 
     def test_regressed_stored_checkpoint_is_loud_but_honored(self):
@@ -221,14 +254,18 @@ class TestCheckpointReadsSurviveElasticsearchFailures:
         # acted on: keep honoring ES as source of truth (the stored doc may
         # be exactly right after an operator restored it) but say so.
         worker._LAST_GOOD_CHECKPOINT["honeypot-v2-*"] = {
-            "last_timestamp": "2026-08-02T00:00:00+00:00", "seen_ids": []}
+            "last_timestamp": "2026-08-02T00:00:00+00:00",
+            "seen_ids": [],
+        }
         warn = _WarnCapture()
         try:
             es = MagicMock()
-            es.get.return_value = {"_source": {
-                "last_timestamp": "2026-08-01T00:00:00Z",
-                "seen_ids": ["old"],
-            }}
+            es.get.return_value = {
+                "_source": {
+                    "last_timestamp": "2026-08-01T00:00:00Z",
+                    "seen_ids": ["old"],
+                }
+            }
 
             checkpoint, ok = worker.load_checkpoint(es, "honeypot-v2-*")
         finally:
@@ -271,5 +308,7 @@ class TestPersistenceWritesAreBestEffort:
             seen_args.extend(args)
             return None
 
-        assert worker._persist_best_effort("save_checkpoint(hp)", write, "es", "hp", "ts", []) is True
+        assert (
+            worker._persist_best_effort("save_checkpoint(hp)", write, "es", "hp", "ts", []) is True
+        )
         assert seen_args == ["es", "hp", "ts", []]

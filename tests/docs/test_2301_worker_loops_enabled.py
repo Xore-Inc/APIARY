@@ -24,6 +24,7 @@ honeypot-dashboard/compose.yml's own history comment on that incident).
 Each loop must stay wired in exactly one place — not zero, and not two or
 more.
 """
+
 import pathlib
 import re
 import sys
@@ -130,8 +131,7 @@ def test_match_arm_dispatches_to_loop_fn(loop_name, fn_name):
     text = WORKER_RS.read_text(encoding="utf-8")
     window = _window_after(text, f'"{loop_name}" => {{', "worker.rs")
     assert fn_name in window, (
-        f"the {loop_name!r} match arm in spawn_enabled no longer spawns "
-        f"{fn_name}"
+        f"the {loop_name!r} match arm in spawn_enabled no longer spawns {fn_name}"
     )
 
 
@@ -161,9 +161,7 @@ def test_loop_fn_wraps_tick_in_isolate_cycle(fn_name, pair):
 
 def test_reports_scheduler_tick_isolates_each_definition():
     text = WORKER_RS.read_text(encoding="utf-8")
-    window = _window_after(
-        text, "async fn reports_scheduler_tick(state: &AppState) {", "worker.rs"
-    )
+    window = _window_after(text, "async fn reports_scheduler_tick(state: &AppState) {", "worker.rs")
     assert "crate::isolate::item(" in window, (
         "reports_scheduler_tick no longer isolates each definition's render "
         "individually -- one poisoned definition could block every sibling "

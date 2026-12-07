@@ -14,7 +14,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-_spec = importlib.util.spec_from_file_location("backfill_zeek", ROOT / "scripts" / "backfill-zeek-tunnel-attribution.py")
+_spec = importlib.util.spec_from_file_location(
+    "backfill_zeek", ROOT / "scripts" / "backfill-zeek-tunnel-attribution.py"
+)
 bz = importlib.util.module_from_spec(_spec)
 sys.modules["backfill_zeek"] = bz
 _spec.loader.exec_module(bz)
@@ -25,13 +27,23 @@ ATTACKER = "203.0.113.9"
 
 def iso(epoch: int) -> str:
     import datetime as dt
+
     return dt.datetime.fromtimestamp(epoch, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def dial(at, ip=ATTACKER, via=51000, target="10.8.0.2:19023", proto="tcp", event="connect"):
-    return {"@timestamp": iso(at + 3), "portbridge": {"time": iso(at), "via_port": via, "target": target,
-                                                      "src_ip": ip, "proto": proto, "event": event,
-                                                      "community_id": "1:attacker="}}
+    return {
+        "@timestamp": iso(at + 3),
+        "portbridge": {
+            "time": iso(at),
+            "via_port": via,
+            "target": target,
+            "src_ip": ip,
+            "proto": proto,
+            "event": event,
+            "community_id": "1:attacker=",
+        },
+    }
 
 
 def dials_of(*sources):
@@ -62,7 +74,9 @@ class JoinRule(unittest.TestCase):
     def test_target_and_transport_must_match(self):
         d = dials_of(dial(T))
         self.assertIsNone(d.lookup(51000, 5060, "tcp", T), "another sensor")
-        self.assertIsNone(d.lookup(51000, 19023, "udp", T), "TCP and UDP ports are separate namespaces")
+        self.assertIsNone(
+            d.lookup(51000, 19023, "udp", T), "TCP and UDP ports are separate namespaces"
+        )
         self.assertIsNone(d.lookup(51001, 19023, "tcp", T), "another port")
 
     def test_the_newest_of_several_dials_wins(self):
@@ -100,14 +114,33 @@ class FakeES:
         if index == "portbridge-v2-*":
             yield {"_source": dial(T)}
         elif index == bz.FLOW_INDICES:
-            yield {"_index": "zeek-v1-conn-2026.11.30", "_id": "c1", "_source": {
-                "@timestamp": iso(T + 5), "zeek": {"ts": T + 0.5, "uid": "Cuid", "id.orig_h": "10.8.0.1"},
-                "network": {"community_id": "1:relayed=", "transport": "tcp"},
-                "source": {"port": 51000}, "destination": {"port": 19023}}}
-            yield {"_index": "zeek-v1-ssh-2026.11.01", "_id": "s1", "_source": {
-                "@timestamp": iso(T + 4), "zeek": {"uid": "Cuid", "id.orig_h": "10.8.0.1"}}}
-            yield {"_index": "zeek-v1-ssh-2026.11.01", "_id": "s2", "_source": {
-                "@timestamp": iso(T + 4), "zeek": {"uid": "Cother", "id.orig_h": "10.8.0.1"}}}
+            yield {
+                "_index": "zeek-v1-conn-2026.11.30",
+                "_id": "c1",
+                "_source": {
+                    "@timestamp": iso(T + 5),
+                    "zeek": {"ts": T + 0.5, "uid": "Cuid", "id.orig_h": "10.8.0.1"},
+                    "network": {"community_id": "1:relayed=", "transport": "tcp"},
+                    "source": {"port": 51000},
+                    "destination": {"port": 19023},
+                },
+            }
+            yield {
+                "_index": "zeek-v1-ssh-2026.11.01",
+                "_id": "s1",
+                "_source": {
+                    "@timestamp": iso(T + 4),
+                    "zeek": {"uid": "Cuid", "id.orig_h": "10.8.0.1"},
+                },
+            }
+            yield {
+                "_index": "zeek-v1-ssh-2026.11.01",
+                "_id": "s2",
+                "_source": {
+                    "@timestamp": iso(T + 4),
+                    "zeek": {"uid": "Cother", "id.orig_h": "10.8.0.1"},
+                },
+            }
         return
 
     def bulk_update(self, ops):

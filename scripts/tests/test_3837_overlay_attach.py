@@ -6,6 +6,7 @@ ops/swarm/overlay-attach.py finishes the restore from one config file. These
 tests run it against a fake docker, and tie the config to the compose files and
 the unit to the boot-ordering rules from #3839.
 """
+
 from __future__ import annotations
 
 import configparser
@@ -29,7 +30,9 @@ oa = importlib.util.module_from_spec(spec)
 sys.modules["overlay_attach"] = oa  # dataclasses look the module up
 spec.loader.exec_module(oa)
 
-NETWORK_ERROR = "failed to set up container networking: could not find a network matching network mode {}"
+NETWORK_ERROR = (
+    "failed to set up container networking: could not find a network matching network mode {}"
+)
 
 
 class FakeDocker(oa.Docker):
@@ -44,8 +47,13 @@ class FakeDocker(oa.Docker):
         self.anchor_fails = False
 
     def add(self, name, nets, running=False, error="", policy="unless-stopped", compose=True):
-        self.containers[name] = {"running": running, "error": error, "policy": policy,
-                                     "nets": list(nets), "compose": compose}
+        self.containers[name] = {
+            "running": running,
+            "error": error,
+            "policy": policy,
+            "nets": list(nets),
+            "compose": compose,
+        }
 
     def run(self, *args, timeout=120):
         self.calls.append(args)
@@ -57,13 +65,24 @@ class FakeDocker(oa.Docker):
             if c is None:
                 return 1, "[]", "No such container"
             labels = {"com.docker.compose.project": "p"} if c["compose"] else {}
-            return 0, json.dumps([{
-                "State": {"Running": c["running"], "Status": "running" if c["running"] else "exited",
-                          "Error": c["error"]},
-                "HostConfig": {"RestartPolicy": {"Name": c["policy"]}},
-                "NetworkSettings": {"Networks": {n: {} for n in c["nets"]}},
-                "Config": {"Labels": labels},
-            }]), ""
+            return (
+                0,
+                json.dumps(
+                    [
+                        {
+                            "State": {
+                                "Running": c["running"],
+                                "Status": "running" if c["running"] else "exited",
+                                "Error": c["error"],
+                            },
+                            "HostConfig": {"RestartPolicy": {"Name": c["policy"]}},
+                            "NetworkSettings": {"Networks": {n: {} for n in c["nets"]}},
+                            "Config": {"Labels": labels},
+                        }
+                    ]
+                ),
+                "",
+            )
         if cmd == "start":
             c = self.containers[args[1]]
             missing = [n for n in c["nets"] if n in self.overlays and not self.overlays[n]]
@@ -85,8 +104,13 @@ class FakeDocker(oa.Docker):
         if cmd == "ps":
             if "-aq" in args:
                 return 0, "\n".join(self.anchors), ""
-            return 0, "\n".join(n for n, c in self.containers.items()
-                                if c["compose"] and not c["running"]), ""
+            return (
+                0,
+                "\n".join(
+                    n for n, c in self.containers.items() if c["compose"] and not c["running"]
+                ),
+                "",
+            )
         if cmd == "network" and args[1] == "inspect":
             return (0, "id\n", "") if args[-1] in self.overlays else (1, "", "not found")
         if cmd == "network" and args[1] == "connect":
@@ -124,24 +148,37 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.targets["hp-elasticsearch"].connect, {"apiary-es": ["elasticsearch"]})
 
     def test_rejects_bad_lines(self):
-        for bad in ("start hp-tanner", "start a b c", "attach a b", "connect a", "start a n\nstart a n"):
+        for bad in (
+            "start hp-tanner",
+            "start a b c",
+            "attach a b",
+            "connect a",
+            "start a n\nstart a n",
+        ):
             with self.assertRaises(ValueError, msg=bad):
                 oa.parse_config(bad)
 
 
 class ReconcileTest(unittest.TestCase):
     def overlays(self, **local):
-        base = {"sensor-snare_decoy": False, "galah-broker_front": False,
-                "galah-broker_back": False, "apiary-es": False}
+        base = {
+            "sensor-snare_decoy": False,
+            "galah-broker_front": False,
+            "galah-broker_back": False,
+            "apiary-es": False,
+        }
         base.update(local)
         return base
 
     def test_restore_failure_is_finished_and_stopped_containers_stay_down(self):
         d = FakeDocker(self.overlays(**{"sensor-snare_decoy": True}))
-        d.add("hp-tanner", ["sensor-snare_decoy", "tanner_local"],
-              error=NETWORK_ERROR.format("sensor-snare_decoy"))
-        d.add("hp-galah", ["galah-broker_front"])            # docker stop: no Error
-        d.add("ghidra-ollama-1", ["galah-broker_back"])      # stopped for the benchmark
+        d.add(
+            "hp-tanner",
+            ["sensor-snare_decoy", "tanner_local"],
+            error=NETWORK_ERROR.format("sensor-snare_decoy"),
+        )
+        d.add("hp-galah", ["galah-broker_front"])  # docker stop: no Error
+        d.add("ghidra-ollama-1", ["galah-broker_back"])  # stopped for the benchmark
         d.add("hp-elasticsearch", ["honeynet"], running=True)
         a, logs = attacher(CFG.replace("connect", "#"), d)
         self.assertTrue(a.reconcile())
@@ -182,8 +219,9 @@ class ReconcileTest(unittest.TestCase):
         d.add("hp-tanner", ["sensor-snare_decoy"], error="x")
         a, logs = attacher("start hp-tanner sensor-snare_decoy", d)
         t = [0.0]
-        ok = a.until_settled(window=30, interval=10, sleep=lambda s: t.__setitem__(0, t[0] + s),
-                             clock=lambda: t[0])
+        ok = a.until_settled(
+            window=30, interval=10, sleep=lambda s: t.__setitem__(0, t[0] + s), clock=lambda: t[0]
+        )
         self.assertFalse(ok)
         self.assertEqual(sum(1 for c in d.calls if c == ("start", "hp-tanner")), 8)
         self.assertEqual(sum("still not startable" in ln for ln in logs), 1, logs)
@@ -196,7 +234,10 @@ class ReconcileTest(unittest.TestCase):
         d.add("hp-elasticsearch", ["honeynet"], running=True)
         a, _ = attacher("connect hp-elasticsearch apiary-es elasticsearch", d)
         self.assertTrue(a.reconcile())
-        self.assertIn(("network", "connect", "--alias", "elasticsearch", "apiary-es", "hp-elasticsearch"), d.calls)
+        self.assertIn(
+            ("network", "connect", "--alias", "elasticsearch", "apiary-es", "hp-elasticsearch"),
+            d.calls,
+        )
         n = len(d.calls)
         self.assertTrue(a.reconcile())  # idempotent
         self.assertFalse([c for c in d.calls[n:] if c[:2] == ("network", "connect")])
@@ -235,7 +276,9 @@ class ReconcileTest(unittest.TestCase):
         a, logs = attacher("start hp-tanner sensor-snare_decoy", d)
         self.assertFalse(a.reconcile())
         self.assertFalse(a.reconcile())
-        self.assertEqual(sum("ERROR hp-tanner: running without sensor-snare_decoy" in ln for ln in logs), 1, logs)
+        self.assertEqual(
+            sum("ERROR hp-tanner: running without sensor-snare_decoy" in ln for ln in logs), 1, logs
+        )
         self.assertFalse([c for c in d.calls if c[:2] == ("network", "connect")])
         d.containers["hp-tanner"]["nets"].append("sensor-snare_decoy")  # recreated
         self.assertTrue(a.reconcile())
@@ -263,8 +306,11 @@ def swarm_overlays() -> set[str]:
 
 def compose_overlay_users(overlays: set[str]):
     """(compose file, container name or None, overlay) for every Compose service on one."""
-    files = [p for p in ROOT.glob("**/*compose*.yml")
-             if not any(part in {"swarm", "node_modules", ".git", "graphify-out"} for part in p.parts)]
+    files = [
+        p
+        for p in ROOT.glob("**/*compose*.yml")
+        if not any(part in {"swarm", "node_modules", ".git", "graphify-out"} for part in p.parts)
+    ]
     for path in files:
         try:
             doc = yaml.safe_load(path.read_text()) or {}
@@ -272,8 +318,11 @@ def compose_overlay_users(overlays: set[str]):
             continue
         if not isinstance(doc, dict):
             continue
-        nets = {k: (v or {}).get("name", k) for k, v in (doc.get("networks") or {}).items()
-                if isinstance(v, dict) and v.get("external")}
+        nets = {
+            k: (v or {}).get("name", k)
+            for k, v in (doc.get("networks") or {}).items()
+            if isinstance(v, dict) and v.get("external")
+        }
         for _svc_name, svc in (doc.get("services") or {}).items():
             svc_nets = (svc or {}).get("networks") or []
             keys = svc_nets if isinstance(svc_nets, list) else list(svc_nets)
@@ -290,14 +339,24 @@ class RepoTest(unittest.TestCase):
     def test_every_compose_service_on_a_swarm_overlay_is_listed(self):
         """vps/ compose runs on the VPS; every other compose file on the homeserver."""
         found = list(compose_overlay_users(swarm_overlays()))
-        self.assertTrue(found, "expected tanner, tftp-relay, galah, ghidra ollama and the VPS OIDC proxies")
+        self.assertTrue(
+            found, "expected tanner, tftp-relay, galah, ghidra ollama and the VPS OIDC proxies"
+        )
         for path, container, net in found:
             cfg, cfg_path = (self.vps, VPS_CONFIG) if path.parts[0] == "vps" else (self.cfg, CONFIG)
             listed = {(n, x) for n, t in cfg.targets.items() for x in t.start_nets}
             if container:
-                self.assertIn((container, net), listed, f"{path}: add 'start {container} {net}' to {cfg_path.name}")
+                self.assertIn(
+                    (container, net),
+                    listed,
+                    f"{path}: add 'start {container} {net}' to {cfg_path.name}",
+                )
             else:
-                self.assertIn(net, {x for _, x in listed}, f"{path}: list the container on {net} in {cfg_path.name}")
+                self.assertIn(
+                    net,
+                    {x for _, x in listed},
+                    f"{path}: list the container on {net} in {cfg_path.name}",
+                )
 
     def test_listed_networks_are_swarm_overlays_or_d2(self):
         overlays = swarm_overlays() | {"apiary-es"}
@@ -310,8 +369,10 @@ class RepoTest(unittest.TestCase):
         # side reaches it through hp-elasticsearch-shim, the only Compose
         # member of the overlay. The D2 connect line is retired.
         lines = CONFIG.read_text().splitlines()
-        self.assertEqual([ln for ln in lines if "apiary-es" in ln and not ln.startswith("#")],
-                         ["start hp-elasticsearch-shim apiary-es"])
+        self.assertEqual(
+            [ln for ln in lines if "apiary-es" in ln and not ln.startswith("#")],
+            ["start hp-elasticsearch-shim apiary-es"],
+        )
         self.assertNotIn("hp-elasticsearch", self.cfg.targets)
         compose = yaml.safe_load((ROOT / "arcane/home/honeypot-elk/compose.yml").read_text())
         on_es = [n for n, svc in compose["services"].items() if "es" in (svc.get("networks") or {})]
@@ -344,9 +405,11 @@ class UnitTest(unittest.TestCase):
 
     def test_readme_install_matches(self):
         text = README.read_text()
-        for line in ("ops/swarm/overlay-attach.py /usr/local/libexec/apiary-overlay-attach",
-                     "ops/swarm/hosts/homeserver-overlay-attach.txt /etc/apiary/overlay-attach.txt",
-                     "ops/swarm/apiary-overlay-attach.service /etc/systemd/system/"):
+        for line in (
+            "ops/swarm/overlay-attach.py /usr/local/libexec/apiary-overlay-attach",
+            "ops/swarm/hosts/homeserver-overlay-attach.txt /etc/apiary/overlay-attach.txt",
+            "ops/swarm/apiary-overlay-attach.service /etc/systemd/system/",
+        ):
             self.assertIn(line, text)
 
 

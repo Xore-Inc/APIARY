@@ -6,6 +6,7 @@ HTTP endpoint (ml-worker has no control surface, deliberately).
 
 Run: python3 -m pytest ml-worker/tests/test_rollback.py -v
 """
+
 import os
 import sys
 from pathlib import Path
@@ -43,8 +44,9 @@ class TestRollback:
         rc = rollback.main(["rollback.py", "isoforest", "999"])
 
         assert rc == 1
-        assert os.path.realpath(current) == str(model_dir / "isoforest_200.joblib"), \
+        assert os.path.realpath(current) == str(model_dir / "isoforest_200.joblib"), (
             "a rollback to a version that doesn't exist must not change the active symlink"
+        )
 
     def test_unknown_model_name_is_rejected(self, model_dir):
         rc = rollback.main(["rollback.py", "not-a-real-model", "100"])
@@ -66,4 +68,6 @@ class TestRollback:
         (model_dir / "lstm_ae_100.pt").write_text("old")
         rc = rollback.main(["rollback.py", "lstm_ae", "100"])
         assert rc == 0
-        assert os.path.realpath(model_dir / "current_lstm_ae.pt") == str(model_dir / "lstm_ae_100.pt")
+        assert os.path.realpath(model_dir / "current_lstm_ae.pt") == str(
+            model_dir / "lstm_ae_100.pt"
+        )

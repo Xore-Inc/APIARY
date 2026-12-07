@@ -15,6 +15,7 @@ The four cases in the #3964 "Done when" are the first four tests. The
 findings are trivy `--format json` shaped fixtures, so nothing is pulled.
 There is also a guard that no exemption list exists anywhere in the gate.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -41,11 +42,22 @@ NEW = "sha256:" + "b" * 64
 
 def report(*rows):
     """A trivy JSON report: each row is (CVE, severity, fixed_version)."""
-    return {"Results": [{"Vulnerabilities": [
-        {"VulnerabilityID": cve, "Severity": sev, "PkgName": "pkg",
-         "InstalledVersion": "1.0", "FixedVersion": fixed}
-        for cve, sev, fixed in rows
-    ]}]}
+    return {
+        "Results": [
+            {
+                "Vulnerabilities": [
+                    {
+                        "VulnerabilityID": cve,
+                        "Severity": sev,
+                        "PkgName": "pkg",
+                        "InstalledVersion": "1.0",
+                        "FixedVersion": fixed,
+                    }
+                    for cve, sev, fixed in rows
+                ]
+            }
+        ]
+    }
 
 
 def scanned(ref, *rows):
@@ -59,6 +71,7 @@ CRIT_X = ("CVE-2026-0100", "CRITICAL", "2.0")
 
 
 # --- the four cases from the issue -----------------------------------------
+
 
 def test_improving_digest_passes():
     old = scanned(f"img:1@{OLD}", HIGH_A, HIGH_B, HIGH_C)
@@ -90,6 +103,7 @@ def test_new_clean_reference_passes():
 
 # --- the comparison is by CVE ID for CRITICAL -------------------------------
 
+
 def test_new_critical_fails_even_with_fewer_findings():
     old = scanned(f"img:1@{OLD}", HIGH_A, HIGH_B)
     new = scanned(f"img:1@{NEW}", CRIT_X)
@@ -113,6 +127,7 @@ def test_critical_count_is_compared_by_id_not_by_number():
 
 
 # --- unmeasured images fail a PR ------------------------------------------
+
 
 def test_unmeasured_new_reference_fails():
     ok, _ = gate.verdict(gate.unmeasured("img:3", "reference did not resolve"), None)
@@ -138,15 +153,17 @@ def test_full_scan_fails_on_any_fixable_finding():
 
 # --- only fixable CRITICAL/HIGH rows count ----------------------------------
 
+
 def test_unfixed_and_low_rows_are_not_findings():
-    result = scanned(f"img:1@{OLD}",
-                     ("CVE-2026-0400", "HIGH", ""),
-                     ("CVE-2026-0401", "MEDIUM", "9"))
+    result = scanned(
+        f"img:1@{OLD}", ("CVE-2026-0400", "HIGH", ""), ("CVE-2026-0401", "MEDIUM", "9")
+    )
     assert result.count == 0
     assert gate.verdict(result, None)[0]
 
 
 # --- pairing ----------------------------------------------------------------
+
 
 def test_same_repository_is_a_change_and_tag_is_preferred():
     base = [f"node:22@{OLD}", f"node:26@{OLD}"]
@@ -170,18 +187,26 @@ def test_new_repository_is_added():
 
 
 def test_split_reference_handles_registry_port_and_digest():
-    assert gate.split_reference("reg.local:5000/app:v2@sha256:" + "c" * 64) == ("reg.local:5000/app", "v2")
+    assert gate.split_reference("reg.local:5000/app:v2@sha256:" + "c" * 64) == (
+        "reg.local:5000/app",
+        "v2",
+    )
     assert gate.split_reference("alpine@sha256:" + "c" * 64) == ("alpine", None)
 
 
 # --- guards -----------------------------------------------------------------
 
+
 def test_no_exemption_list_is_left_anywhere():
     # Text check, not an import: the lister needs PyYAML, which the docs job
     # does not install, and the point is what the files say, not what loads.
     assert not hasattr(gate, "ACCEPTED_CVES")
-    for rel in ("scripts/list-docker-base-images.py", "scripts/check-base-image-gate.py",
-                ".github/workflows/image-security-scan.yml", "docs/CI-CD.md"):
+    for rel in (
+        "scripts/list-docker-base-images.py",
+        "scripts/check-base-image-gate.py",
+        ".github/workflows/image-security-scan.yml",
+        "docs/CI-CD.md",
+    ):
         text = (REPO / rel).read_text()
         assert "ACCEPTED_CVES" not in text, rel
         assert "allow_cve_findings" not in text, rel

@@ -39,6 +39,7 @@ class ScanSourceBinaryTest(unittest.TestCase):
         self.assertNotIn("id_suffix", source)
 
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / SHA).write_bytes(b"ttylog bytes")
@@ -49,9 +50,7 @@ class ScanSourceBinaryTest(unittest.TestCase):
         self.assertEqual(action["_id"], SHA)
         self.assertEqual(action["_index"], "cowrie-ttylog-v1")
         self.assertEqual(action["_source"]["shasum"], SHA)
-        self.assertEqual(
-            base64.b64decode(action["_source"]["ttylog_base64"]), b"ttylog bytes"
-        )
+        self.assertEqual(base64.b64decode(action["_source"]["ttylog_base64"]), b"ttylog bytes")
         self.assertNotIn("sha256", action["_source"])
         self.assertNotIn("kind", action["_source"])
 
@@ -60,6 +59,7 @@ class ScanSourceBinaryTest(unittest.TestCase):
         self.assertEqual(source["index"], "ghidra-report-artifacts-v1")
 
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / f"{SHA}_ghidra_report.html").write_bytes(b"<h1>report</h1>")
@@ -73,14 +73,13 @@ class ScanSourceBinaryTest(unittest.TestCase):
         self.assertEqual(action["_source"]["kind"], "report")
         self.assertEqual(action["_source"]["content_type"], "text/html")
         self.assertEqual(action["_source"]["filename"], f"{SHA}_ghidra_report.html")
-        self.assertEqual(
-            base64.b64decode(action["_source"]["data_base64"]), b"<h1>report</h1>"
-        )
+        self.assertEqual(base64.b64decode(action["_source"]["data_base64"]), b"<h1>report</h1>")
 
     def test_ghidra_callgraph_svg_source_derives_sha_and_kind_from_filename(self):
         source = next(s for s in MODULE.SOURCES if s["label"] == "ghidra_callgraph_svg")
 
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / f"{SHA}_callgraph.svg").write_bytes(b"<svg/>")
@@ -101,6 +100,7 @@ class ScanSourceBinaryTest(unittest.TestCase):
         callgraph_source = next(s for s in MODULE.SOURCES if s["label"] == "ghidra_callgraph_svg")
 
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / f"{SHA}_ghidra_report.html").write_bytes(b"report")
@@ -134,6 +134,7 @@ class ScanSourceBinaryTest(unittest.TestCase):
         json_source = next(s for s in MODULE.SOURCES if s["label"] == "ghidra")
 
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / f"{SHA}_ghidra_report.html").write_bytes(b"report")
@@ -157,16 +158,26 @@ class ScanSourceBinaryTest(unittest.TestCase):
 
         sha_b = "b" * 64
         report = {
-            "version": 1, "scanner": "YARA", "updated_at": "2026-08-11T00:00:00Z",
-            "rules_sha256": "deadbeef", "samples": {
+            "version": 1,
+            "scanner": "YARA",
+            "updated_at": "2026-08-11T00:00:00Z",
+            "rules_sha256": "deadbeef",
+            "samples": {
                 SHA: {"sha256": SHA, "matches": ["susp_string"], "source": "dionaea", "size": 123},
-                sha_b: {"sha256": sha_b, "matches": [], "error": "", "source": "cowrie", "size": 45},
+                sha_b: {
+                    "sha256": sha_b,
+                    "matches": [],
+                    "error": "",
+                    "source": "cowrie",
+                    "size": 45,
+                },
             },
             "errors": [],
         }
 
         import json as jsonlib
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "results.json").write_text(jsonlib.dumps(report))
@@ -177,13 +188,19 @@ class ScanSourceBinaryTest(unittest.TestCase):
         self.assertEqual(ids, {f"yara:{SHA}", f"yara:{sha_b}"})
 
         keys = {key for key, _, _ in pending}
-        self.assertEqual(len(keys), 1, "both samples must share one (key, mtime) -- same source file")
+        self.assertEqual(
+            len(keys), 1, "both samples must share one (key, mtime) -- same source file"
+        )
 
         matched = next(a for _, _, a in pending if a["_id"] == f"yara:{SHA}")
         self.assertEqual(matched["_source"]["yara"]["matches"], ["susp_string"])
         self.assertEqual(matched["_source"]["file"]["hash"]["sha256"], SHA)
         self.assertEqual(matched["_source"]["report"]["rules_sha256"], "deadbeef")
-        self.assertNotIn("samples", matched["_source"]["report"], "report context must exclude the (large) samples dict itself")
+        self.assertNotIn(
+            "samples",
+            matched["_source"]["report"],
+            "report context must exclude the (large) samples dict itself",
+        )
 
     def test_oversized_artifact_is_skipped_not_indexed(self):
         source = next(s for s in MODULE.SOURCES if s["label"] == "ghidra_report_html")
@@ -191,6 +208,7 @@ class ScanSourceBinaryTest(unittest.TestCase):
         MODULE.MAX_TTYLOG_BYTES = 10
         try:
             import tempfile
+
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / f"{SHA}_ghidra_report.html").write_bytes(b"x" * 100)
@@ -202,6 +220,7 @@ class ScanSourceBinaryTest(unittest.TestCase):
     def test_unchanged_mtime_is_not_rescanned(self):
         source = next(s for s in MODULE.SOURCES if s["label"] == "ghidra_report_html")
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / f"{SHA}_ghidra_report.html"
@@ -217,7 +236,8 @@ JOB = "linux-20260807T000000Z-0123456789ab"
 class ScanSourceChunkedTest(unittest.TestCase):
     def _host_pcap_source(self):
         return next(
-            s for s in MODULE.SOURCES
+            s
+            for s in MODULE.SOURCES
             if s["env"] == "SANDBOX_RESULTS_DIR" and s["label"] == "sandbox_export_host_pcap"
         )
 
@@ -227,13 +247,17 @@ class ScanSourceChunkedTest(unittest.TestCase):
         chunked_sources = [s for s in MODULE.SOURCES if s.get("chunked")]
         self.assertEqual(len(chunked_sources), 9)
         envs = {s["env"] for s in chunked_sources}
-        self.assertEqual(envs, {"SANDBOX_RESULTS_DIR", "WINDOWS_SANDBOX_RESULTS_DIR", "GHOSTS_SANDBOX_RESULTS_DIR"})
+        self.assertEqual(
+            envs,
+            {"SANDBOX_RESULTS_DIR", "WINDOWS_SANDBOX_RESULTS_DIR", "GHOSTS_SANDBOX_RESULTS_DIR"},
+        )
         kinds = {s["artifact_kind"] for s in chunked_sources}
         self.assertEqual(kinds, {"host_pcap", "guest_pcap", "diagnostics"})
 
     def test_small_file_produces_one_chunk_that_is_also_the_manifest(self):
         source = self._host_pcap_source()
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / f"{JOB}.host.pcap").write_bytes(b"tiny pcap")
@@ -254,6 +278,7 @@ class ScanSourceChunkedTest(unittest.TestCase):
         try:
             data = bytes(range(256)) * 3  # 768 bytes -> 8 chunks at 100 bytes each
             import tempfile
+
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / f"{JOB}.host.pcap").write_bytes(data)
@@ -280,6 +305,7 @@ class ScanSourceChunkedTest(unittest.TestCase):
         MODULE.CHUNK_BYTES = 10
         try:
             import tempfile
+
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 path = root / f"{JOB}.host.pcap"
@@ -297,6 +323,7 @@ class ScanSourceChunkedTest(unittest.TestCase):
     def test_empty_file_is_skipped(self):
         source = self._host_pcap_source()
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / f"{JOB}.host.pcap").write_bytes(b"")
@@ -309,6 +336,7 @@ class ScanSourceChunkedTest(unittest.TestCase):
         MODULE.MAX_CHUNKED_ARTIFACT_BYTES = 10
         try:
             import tempfile
+
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 (root / f"{JOB}.host.pcap").write_bytes(b"x" * 100)
@@ -378,7 +406,8 @@ class DispatchBulkTest(unittest.TestCase):
         import tempfile
 
         source = next(
-            s for s in MODULE.SOURCES
+            s
+            for s in MODULE.SOURCES
             if s["env"] == "SANDBOX_RESULTS_DIR" and s["label"] == "sandbox_export_host_pcap"
         )
         chunk = bytes(range(256)) * (MODULE.CHUNK_BYTES // 256 + 1)
@@ -489,7 +518,9 @@ class ScanSourceSameMtimeRaceTest(unittest.TestCase):
             self.assertEqual(f.stat().st_mtime, state[key])
 
             skipped = MODULE.scan_source(source, root, state)
-            self.assertEqual(skipped, [], "equal-mtime rewrite is invisible to the scan (the characterized race)")
+            self.assertEqual(
+                skipped, [], "equal-mtime rewrite is invisible to the scan (the characterized race)"
+            )
 
             # Any later write that actually moves mtime heals the mirror:
             # current bytes get indexed under the same deterministic _id.
@@ -534,7 +565,9 @@ class VerdictProjectionTest(unittest.TestCase):
                 "revdeck": {"status": "completed", "answer": "credential stealer"},
             },
         )
-        self.assertEqual(revdeck, (SHA, {"revdeck_status": "completed", "revdeck_answer": "credential stealer"}))
+        self.assertEqual(
+            revdeck, (SHA, {"revdeck_status": "completed", "revdeck_answer": "credential stealer"})
+        )
 
         sandbox = MODULE.extract_verdict_sample(
             "sandbox",
@@ -551,12 +584,27 @@ class VerdictProjectionTest(unittest.TestCase):
         self.assertIsNone(MODULE.extract_verdict_sample("cowrie_ttylog", {"shasum": "x"}))
         # A ghidra document without a resolvable hash can't speak for a
         # sample -- drop it rather than guessing.
-        self.assertIsNone(MODULE.extract_verdict_sample("ghidra", {"ghidra": {"ai_triage": {"family_guess": "f"}}}))
+        self.assertIsNone(
+            MODULE.extract_verdict_sample(
+                "ghidra", {"ghidra": {"ai_triage": {"family_guess": "f"}}}
+            )
+        )
 
     def test_failed_documents_never_reach_the_projection(self):
         pending = [
-            ("a_ghidra.json", 1.0, {"_id": f"ghidra:{SHA}", "_source": self.ghidra_body("win.lumma")}),
-            ("b_ghidra.json", 2.0, {"_id": "ghidra:" + "b" * 64, "_source": self.ghidra_body("win.redux", sha="b" * 64)}),
+            (
+                "a_ghidra.json",
+                1.0,
+                {"_id": f"ghidra:{SHA}", "_source": self.ghidra_body("win.lumma")},
+            ),
+            (
+                "b_ghidra.json",
+                2.0,
+                {
+                    "_id": "ghidra:" + "b" * 64,
+                    "_source": self.ghidra_body("win.redux", sha="b" * 64),
+                },
+            ),
         ]
         touched = MODULE.verdict_touched("ghidra", pending, failed_ids={f"ghidra:{SHA}"})
         self.assertEqual(len(touched), 1)
@@ -584,15 +632,21 @@ class VerdictProjectionTest(unittest.TestCase):
         merged = MODULE.merge_verdict_fragments(prev, "sandbox", [(SHA, {"_sandbox_level": "low"})])
         self.assertEqual(merged["sandbox_risk_level"], "critical")
 
-        fresh_best = MODULE.merge_verdict_fragments({}, "sandbox", [
-            (SHA, {"_sandbox_level": "informational"}),
-            (SHA, {"_sandbox_level": "critical"}),
-        ])
+        fresh_best = MODULE.merge_verdict_fragments(
+            {},
+            "sandbox",
+            [
+                (SHA, {"_sandbox_level": "informational"}),
+                (SHA, {"_sandbox_level": "critical"}),
+            ],
+        )
         self.assertEqual(fresh_best["sandbox_risk_level"], "critical")
 
         # Sub-threshold-only runs stay out of the projection entirely --
         # real data, but not verdicts (same bar the Rust reader applies).
-        quiet = MODULE.merge_verdict_fragments({}, "sandbox", [(SHA, {"_sandbox_level": "informational"})])
+        quiet = MODULE.merge_verdict_fragments(
+            {}, "sandbox", [(SHA, {"_sandbox_level": "informational"})]
+        )
         self.assertEqual(quiet["sandbox_risk_level"], "")
 
     def test_contributing_analyses_lists_present_sources_sorted(self):
@@ -603,7 +657,9 @@ class VerdictProjectionTest(unittest.TestCase):
             "revdeck_answer": "stealer",
             "sandbox_risk_level": "high",
         }
-        self.assertEqual(MODULE.contributing_analyses(body), ["github_analysis", "revdeck", "sandbox"])
+        self.assertEqual(
+            MODULE.contributing_analyses(body), ["github_analysis", "revdeck", "sandbox"]
+        )
 
     def test_verdict_docs_for_groups_by_sha_and_merges_prior_state(self):
         existing = {
@@ -619,7 +675,10 @@ class VerdictProjectionTest(unittest.TestCase):
             }
         }
         actions = MODULE.verdict_docs_for(
-            existing, "ghidra", [(SHA, {"ghidra_family": "win.lumma"})], now="2026-08-26T12:00:00+00:00"
+            existing,
+            "ghidra",
+            [(SHA, {"ghidra_family": "win.lumma"})],
+            now="2026-08-26T12:00:00+00:00",
         )
         self.assertEqual(len(actions), 1)
         action = actions[0]

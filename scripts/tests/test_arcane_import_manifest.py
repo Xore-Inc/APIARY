@@ -55,9 +55,13 @@ arcane_api() {
 """
 
 
-def run_import(existing_repos: list[dict]) -> tuple[subprocess.CompletedProcess, list[dict], list[dict]]:
+def run_import(
+    existing_repos: list[dict],
+) -> tuple[subprocess.CompletedProcess, list[dict], list[dict]]:
     text = INSTALLER.read_text()
-    functions = function_source(text, "arcane_repo_id") + function_source(text, "step_arcane_import_stacks")
+    functions = function_source(text, "arcane_repo_id") + function_source(
+        text, "step_arcane_import_stacks"
+    )
     with tempfile.TemporaryDirectory() as temp:
         state = Path(temp)
         (state / "stacks").mkdir()
@@ -88,7 +92,9 @@ def syncs(calls: list[dict]) -> dict[str, dict]:
 
 class ArcaneImportManifestTest(unittest.TestCase):
     def test_manifest_lists_the_standalone_dashboard(self) -> None:
-        entry = next(e for e in json.loads(MANIFEST.read_text()) if e["syncName"] == "apiary-dashboard")
+        entry = next(
+            e for e in json.loads(MANIFEST.read_text()) if e["syncName"] == "apiary-dashboard"
+        )
         self.assertEqual(entry["gitRepo"], "apiary-dashboard")
         self.assertEqual(entry["branch"], "main")
         self.assertEqual(entry["dockerComposePath"], "arcane/home/apiary-dashboard/compose.yml")
@@ -122,7 +128,9 @@ class ArcaneImportManifestTest(unittest.TestCase):
         proc, calls, repos = run_import(existing)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(len(repos), 2)
-        self.assertFalse([c for c in calls if c["method"] == "POST" and c["path"] == "/gitops/repositories"])
+        self.assertFalse(
+            [c for c in calls if c["method"] == "POST" and c["path"] == "/gitops/repositories"]
+        )
         self.assertEqual(syncs(calls)["apiary-dashboard"]["repositoryId"], "d")
 
     def test_registration_with_the_wrong_url_fails_closed(self) -> None:

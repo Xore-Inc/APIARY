@@ -11,6 +11,7 @@ patch itself.
 
 Usage: conpot/tests/test_json_log_rotation_patch.py
 """
+
 import importlib.util
 import os
 import tempfile
@@ -64,9 +65,7 @@ class ApplyPatchTest(unittest.TestCase):
             (pkg_root / "conpot" / "__init__.py").touch()
             (pkg_root / "conpot" / "core" / "__init__.py").touch()
             (loggers_dir / "__init__.py").touch()
-            (loggers_dir / "helpers.py").write_text(
-                "def json_default(o):\n    return str(o)\n"
-            )
+            (loggers_dir / "helpers.py").write_text("def json_default(o):\n    return str(o)\n")
             target = loggers_dir / "json_log.py"
             make_fixture(target)
             MODULE.apply_patch(target)
@@ -88,20 +87,23 @@ class ApplyPatchTest(unittest.TestCase):
                     from datetime import datetime
 
                     for i in range(10):
-                        logger.log({
-                            "timestamp": datetime.now(UTC),
-                            "id": str(i),
-                            "remote": ("1.2.3.4", 1111),
-                            "local": ("5.6.7.8", 22),
-                            "data_type": "test",
-                            "data": {"request": "x", "response": "y"},
-                        })
+                        logger.log(
+                            {
+                                "timestamp": datetime.now(UTC),
+                                "id": str(i),
+                                "remote": ("1.2.3.4", 1111),
+                                "local": ("5.6.7.8", 22),
+                                "data_type": "test",
+                                "data": {"request": "x", "response": "y"},
+                            }
+                        )
                 finally:
                     del os.environ["CONPOT_JSON_LOG_MAX_BYTES"]
 
                 generations = sorted(pkg_root.glob("conpot.json.*"))
                 self.assertGreater(
-                    len(generations), 0,
+                    len(generations),
+                    0,
                     "expected at least one rotated generation once max_bytes "
                     "was exceeded, found none -- rotation did not fire",
                 )

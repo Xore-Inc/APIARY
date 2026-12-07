@@ -4,6 +4,8 @@
 behaviour against a short-lived, non-blocking real socket pair (the
 MSG_WAITALL replacement is the whole point of the patch, so the helper
 itself is exercised, not just the text substitution)."""
+
+import re
 import socket
 import tempfile
 import threading
@@ -17,10 +19,15 @@ def _run_module(target: Path):
     """s7comm_patch.py runs its logic at import time against its own
     module-level TARGET; point TARGET at the fixture before each exec."""
     src = MODULE_PATH.read_text()
-    src = src.replace(
-        'TARGET = Path(\n    "/usr/local/lib/python3.15/site-packages/conpot/protocols/s7comm/s7_server.py"\n)',
-        f"TARGET = Path({str(target)!r})",
+    # Matches the assignment however the formatter wraps it.
+    src, count = re.subn(
+        r"^TARGET = Path\(\s*\"[^\"]+\"\s*\)$",
+        lambda _: f"TARGET = Path({str(target)!r})",
+        src,
+        count=1,
+        flags=re.MULTILINE,
     )
+    assert count == 1, "TARGET assignment not found in s7comm_patch.py"
     ns = {"__name__": "s7comm_patch_under_test"}
     exec(compile(src, str(MODULE_PATH), "exec"), ns)
     return ns
@@ -84,9 +91,11 @@ class RecvExactTest(unittest.TestCase):
     def test_accumulates_across_trickled_writes(self):
         a, b = socket.socketpair()
         try:
+
             def trickle():
                 for chunk in (b"\x03\x00", b"\x00", b"\x06"):
                     a.sendall(chunk)
+
             threading.Thread(target=trickle).start()
             result = self._recv_exact(b, 4)
             self.assertEqual(result, b"\x03\x00\x00\x06")

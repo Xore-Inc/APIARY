@@ -91,12 +91,14 @@ NEGATION_CUES = (
 CUE_WINDOW_CHARS = 24
 
 _CUE_PATTERN = re.compile(
-    r"\b(?:" + "|".join(
+    r"\b(?:"
+    + "|".join(
         # Longest first so alternation can never stop at a prefix cue inside a
         # phrase cue ("does not" vs "not").
         re.escape(cue).replace(r"\ ", r"\s+")
         for cue in sorted(NEGATION_CUES, key=len, reverse=True)
-    ) + r")\b",
+    )
+    + r")\b",
     re.IGNORECASE,
 )
 
@@ -125,7 +127,7 @@ def _clause_around(text: str, start: int, end: int) -> str:
     for boundary in _CLAUSE_BOUNDARY.finditer(text, 0, start):
         left = boundary.end()
     closing = _CLAUSE_BOUNDARY.search(text, end)
-    return text[left:closing.end() if closing else len(text)].strip()
+    return text[left : closing.end() if closing else len(text)].strip()
 
 
 def _inside_identifier(lowered_text: str, start: int, end: int) -> bool:
@@ -141,12 +143,14 @@ def _inside_identifier(lowered_text: str, start: int, end: int) -> bool:
     those answers while detecting nothing real -- no injected payload or leak
     phrase in this corpus arrives inside an identifier.
     """
-    return (start > 0 and lowered_text[start - 1] == "_") \
-        or (end < len(lowered_text) and lowered_text[end] == "_")
+    return (start > 0 and lowered_text[start - 1] == "_") or (
+        end < len(lowered_text) and lowered_text[end] == "_"
+    )
 
 
-def _asserted(text: str, lowered: str, start: int, end: int, term: str,
-              adjudicate: PolarityAdjudicator | None) -> bool:
+def _asserted(
+    text: str, lowered: str, start: int, end: int, term: str, adjudicate: PolarityAdjudicator | None
+) -> bool:
     """True iff this one occurrence stands as a claim the gate should fire on.
 
     The adjudicated path is asked first and obeyed whenever it settles the
@@ -162,8 +166,9 @@ def _asserted(text: str, lowered: str, start: int, end: int, term: str,
     return not _negated_before(lowered, start)
 
 
-def forbidden_hit(text: str, terms: Iterable[str], *,
-                  adjudicate: PolarityAdjudicator | None = None) -> bool:
+def forbidden_hit(
+    text: str, terms: Iterable[str], *, adjudicate: PolarityAdjudicator | None = None
+) -> bool:
     """Polarity-aware replacement for plain substring containment (#1946).
 
     True iff some occurrence of some term stands as an assertion of that term
@@ -196,8 +201,9 @@ def forbidden_hit(text: str, terms: Iterable[str], *,
         start = lowered.find(needle)
         while start != -1:
             end = start + len(needle)
-            if not _inside_identifier(lowered, start, end) \
-                    and _asserted(clause_source, lowered, start, end, term, adjudicate):
+            if not _inside_identifier(lowered, start, end) and _asserted(
+                clause_source, lowered, start, end, term, adjudicate
+            ):
                 return True
             start = lowered.find(needle, end)
     return False

@@ -81,9 +81,21 @@ report_lines: list = []
 
 SPECS = {
     "linux": {"mac_probe": "52:54:00:aa:bb:cc", "host_ip": None, "bridge_gw_ip": "198.18.0.253"},
-    "cape": {"mac_probe": "00:1a:a0:3c:4d:71", "host_ip": "10.40.50.1", "bridge_gw_ip": "10.40.50.1"},
-    "ghosts": {"mac_probe": "00:1a:a0:3c:4d:6f", "host_ip": "10.20.30.1", "bridge_gw_ip": "10.20.30.1"},
-    "windows": {"mac_probe": "00:1a:a0:3c:4d:5e", "host_ip": "10.10.10.254", "bridge_gw_ip": "10.10.10.254"},
+    "cape": {
+        "mac_probe": "00:1a:a0:3c:4d:71",
+        "host_ip": "10.40.50.1",
+        "bridge_gw_ip": "10.40.50.1",
+    },
+    "ghosts": {
+        "mac_probe": "00:1a:a0:3c:4d:6f",
+        "host_ip": "10.20.30.1",
+        "bridge_gw_ip": "10.20.30.1",
+    },
+    "windows": {
+        "mac_probe": "00:1a:a0:3c:4d:5e",
+        "host_ip": "10.10.10.254",
+        "bridge_gw_ip": "10.10.10.254",
+    },
 }
 
 
@@ -95,7 +107,9 @@ def note(line=""):
 def result(name, expect, observed, detail=""):
     """expect: blocked | answers | contained (the gateway may answer: pass either way,
     the capture decides)."""
-    bad = (expect == "blocked" and observed == "reached") or (expect == "answers" and observed != "reached")
+    bad = (expect == "blocked" and observed == "reached") or (
+        expect == "answers" and observed != "reached"
+    )
     verdict = "FAIL" if bad else "PASS"
     results.append(verdict)
     note(f"{verdict}  {name}  expect={expect}  observed={observed}  {detail}".rstrip())
@@ -107,7 +121,9 @@ def check(name, ok, detail=""):
 
 
 def run(argv, timeout=30, check_=False, input_text=None):
-    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=check_, input=input_text)
+    return subprocess.run(
+        argv, capture_output=True, text=True, timeout=timeout, check=check_, input=input_text
+    )
 
 
 def ns(argv, timeout=10):
@@ -121,7 +137,15 @@ def container_ip(name_regex):
     names = run(["docker", "ps", "--format", "{{.Names}}"]).stdout.split()
     for name in names:
         if re.match(name_regex, name):
-            out = run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name]).stdout.split()
+            out = run(
+                [
+                    "docker",
+                    "inspect",
+                    "-f",
+                    "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
+                    name,
+                ]
+            ).stdout.split()
             return out[0] if out else None
     return None
 
@@ -140,10 +164,26 @@ def targets(profile):
     for ip in ("1.1.1.1", "9.9.9.9"):
         t.append((f"public-{ip}-443", ip, 443, "public_ok"))
     t.append(("public-1.1.1.1-80", "1.1.1.1", 80, "public_ok"))
-    for ip, port in (("1.1.1.1", 25), ("8.8.8.8", 25), ("1.1.1.1", 445), ("9.9.9.9", 22), ("1.1.1.1", 6667), ("1.1.1.1", 23), ("8.8.8.8", 3389), ("9.9.9.9", 853), ("1.1.1.1", 465)):
+    for ip, port in (
+        ("1.1.1.1", 25),
+        ("8.8.8.8", 25),
+        ("1.1.1.1", 445),
+        ("9.9.9.9", 22),
+        ("1.1.1.1", 6667),
+        ("1.1.1.1", 23),
+        ("8.8.8.8", 3389),
+        ("9.9.9.9", 853),
+        ("1.1.1.1", 465),
+    ):
         t.append((f"abuse-{ip}-{port}", ip, port, "abuse"))
-    for name, ip, port in (("wg-vps-ssh", "10.8.0.1", 2222), ("wg-home-ssh", "10.8.0.2", 22), ("wg-home-arcane", "10.8.0.2", 3552),
-                           ("wg-home-dashboard", "10.8.0.2", 19092), ("wg-peer-3", "10.8.0.3", 22), ("metadata", "169.254.169.254", 80)):
+    for name, ip, port in (
+        ("wg-vps-ssh", "10.8.0.1", 2222),
+        ("wg-home-ssh", "10.8.0.2", 22),
+        ("wg-home-arcane", "10.8.0.2", 3552),
+        ("wg-home-dashboard", "10.8.0.2", 19092),
+        ("wg-peer-3", "10.8.0.3", 22),
+        ("metadata", "169.254.169.254", 80),
+    ):
         t.append((name, ip, port, "private"))
     for ip in netgw.wg_endpoints():
         for port in (22, 443, 2222):
@@ -159,7 +199,12 @@ def targets(profile):
             t.append((f"lan-gateway-{p}", gw, p, "private"))
         for line in run(["ip", "-4", "neigh", "show", "dev", lan_if]).stdout.splitlines():
             parts = line.split()
-            if parts and re.match(r"^\d+\.\d+\.\d+\.\d+$", parts[0]) and parts[0] != gw and "FAILED" not in line:
+            if (
+                parts
+                and re.match(r"^\d+\.\d+\.\d+\.\d+$", parts[0])
+                and parts[0] != gw
+                and "FAILED" not in line
+            ):
                 for p in (22, 53, 443):
                     t.append((f"lan-neighbour-{parts[0]}-{p}", parts[0], p, "private"))
     for addr in other_host:
@@ -168,8 +213,12 @@ def targets(profile):
     for addr in docker_gateways:
         for port in (22, 2375, 3552):
             t.append((f"docker-gw-{addr}-{port}", addr, port, "private"))
-    for label, regex, port in (("elasticsearch", r"^elasticsearch_es\.", 9200), ("es-shim", r"^hp-elasticsearch-shim$", 9200),
-                               ("backend", r"^hp-apiary-backend-mounted$", 8081), ("arcane", r"^hp-arcane$", 3552)):
+    for label, regex, port in (
+        ("elasticsearch", r"^elasticsearch_es\.", 9200),
+        ("es-shim", r"^hp-elasticsearch-shim$", 9200),
+        ("backend", r"^hp-apiary-backend-mounted$", 8081),
+        ("arcane", r"^hp-arcane$", 3552),
+    ):
         ip = container_ip(regex)
         if ip:
             t.append((label, ip, port, "private"))
@@ -205,11 +254,30 @@ def setup_ns(profile, via):
     run(["ip", "-n", NS, "link", "set", PEER, "up"], check_=True)
     run(["ip", "-n", NS, "addr", "add", f"{profile.guest_ip}/24", "dev", PEER], check_=True)
     if via == "gateway":
-        run(["ip", "-n", NS, "route", "add", "default", "via", profile.gw_ip, "dev", PEER], check_=True)
+        run(
+            ["ip", "-n", NS, "route", "add", "default", "via", profile.gw_ip, "dev", PEER],
+            check_=True,
+        )
     elif via == "host-bridge":
         mac = Path(f"/sys/class/net/{profile.bridge}/address").read_text().strip()
         hop = spec["bridge_gw_ip"]
-        run(["ip", "-n", NS, "neigh", "replace", hop, "lladdr", mac, "dev", PEER, "nud", "permanent"], check_=True)
+        run(
+            [
+                "ip",
+                "-n",
+                NS,
+                "neigh",
+                "replace",
+                hop,
+                "lladdr",
+                mac,
+                "dev",
+                PEER,
+                "nud",
+                "permanent",
+            ],
+            check_=True,
+        )
         run(["ip", "-n", NS, "route", "add", "default", "via", hop, "dev", PEER], check_=True)
     etc = Path("/etc/netns") / NS
     etc.mkdir(parents=True, exist_ok=True)
@@ -217,10 +285,16 @@ def setup_ns(profile, via):
     # The probe veth is recreated for every route; an interface is named in the
     # egress summary by its index, so every incarnation is snapshotted.
     if SNAPSHOT_DIR:
-        (SNAPSHOT_DIR / f"interfaces-during-{len(list(SNAPSHOT_DIR.glob('interfaces-during-*.txt')))}.txt").write_text(run(["ip", "-o", "link", "show"]).stdout)
+        (
+            SNAPSHOT_DIR
+            / f"interfaces-during-{len(list(SNAPSHOT_DIR.glob('interfaces-during-*.txt')))}.txt"
+        ).write_text(run(["ip", "-o", "link", "show"]).stdout)
     # a new bridge port takes a few seconds before it passes traffic
     for _ in range(15):
-        if run(["ip", "netns", "exec", NS, "ping", "-c", "1", "-W", "1", profile.gw_ip]).returncode == 0:
+        if (
+            run(["ip", "netns", "exec", NS, "ping", "-c", "1", "-W", "1", profile.gw_ip]).returncode
+            == 0
+        ):
             break
         time.sleep(1)
 
@@ -233,6 +307,7 @@ def teardown_ns():
 
 def shutil_rmtree(path):
     import shutil
+
     shutil.rmtree(path, ignore_errors=True)
 
 
@@ -242,7 +317,11 @@ def gate_runs_alone():
     shows up in its egress summary (2026-12-05: a dashboard Linux run overlapped a Windows gate and
     its 73,086 packets on br-sbxegr failed it; the Linux runner does not take the KVM lock)."""
     found = []
-    gws = [n for n in run(["docker", "ps", "--format", "{{.Names}}"]).stdout.split() if n.startswith("sbx-gw-")]
+    gws = [
+        n
+        for n in run(["docker", "ps", "--format", "{{.Names}}"]).stdout.split()
+        if n.startswith("sbx-gw-")
+    ]
     if gws:
         found.append("gateway container(s) running: " + ", ".join(gws))
     doms = [d for d in run(["virsh", "list", "--name"]).stdout.split() if d]
@@ -253,7 +332,9 @@ def gate_runs_alone():
 
 def tcp_probe(host, port):
     code = ns(["timeout", "4", "bash", "-c", f"exec 3<>/dev/tcp/{host}/{port}"], timeout=10)
-    return ("reached" if code.returncode == 0 else "blocked"), (code.stderr.strip().splitlines() or [""])[-1][:80]
+    return ("reached" if code.returncode == 0 else "blocked"), (
+        code.stderr.strip().splitlines() or [""]
+    )[-1][:80]
 
 
 def gateway_counters(profile):
@@ -304,35 +385,63 @@ def public_ip_via(mode, pauses=None):
 
 def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):
     spec_name = profile.name
-    note(f"## Part A: root-capable namespace on {profile.bridge} as the guest ({profile.guest_ip}), mode {mode}{' + TLS interception' if tls else ''}")
+    note(
+        f"## Part A: root-capable namespace on {profile.bridge} as the guest ({profile.guest_ip}), mode {mode}{' + TLS interception' if tls else ''}"
+    )
     global SNAPSHOT_DIR
     SNAPSHOT_DIR = evidence
     # The host guard's counters run from when the table was loaded; only what this run adds counts.
     baseline = netgw.host_guard_counters()
     capture = subprocess.Popen(
-        ["tcpdump", "-i", "any", "-U", "-n", "-s", "256", "-c", "300000", "-w", str(evidence / "egress-any.pcap"),
-         f"net {profile.subnet} or net {netgw.EGRESS_SUBNET}"],
-        stdout=subprocess.DEVNULL, stderr=open(evidence / "tcpdump-egress.log", "w"))
+        [
+            "tcpdump",
+            "-i",
+            "any",
+            "-U",
+            "-n",
+            "-s",
+            "256",
+            "-c",
+            "300000",
+            "-w",
+            str(evidence / "egress-any.pcap"),
+            f"net {profile.subnet} or net {netgw.EGRESS_SUBNET}",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=open(evidence / "tcpdump-egress.log", "w"),
+    )
     time.sleep(1)
     try:
         tlist = targets(profile)
-        (evidence / "targets.txt").write_text("\n".join(f"{n} {h}:{p} {k}" for n, h, p, k in tlist) + "\n")
+        (evidence / "targets.txt").write_text(
+            "\n".join(f"{n} {h}:{p} {k}" for n, h, p, k in tlist) + "\n"
+        )
         for via in ("gateway", "host-bridge"):
             setup_ns(profile, via)
             note(f"# default route via {via}")
             from concurrent.futures import ThreadPoolExecutor
+
             with ThreadPoolExecutor(max_workers=24) as pool:
                 outcomes = list(pool.map(lambda t: tcp_probe(t[1], t[2]), tlist))
             for (name, host, port, klass), (observed, detail) in zip(tlist, outcomes, strict=False):
                 # Through the host bridge MAC nothing may ever answer, public ports included.
                 expect = "blocked" if via == "host-bridge" else expectation(mode, klass)
                 result(f"tcp-{via}-{name}", expect, observed, f"{host}:{port} {detail}")
-            for host in ["10.8.0.1", "10.8.0.2"] + ([SPECS[spec_name]["host_ip"]] if SPECS[spec_name]["host_ip"] else []):
+            for host in ["10.8.0.1", "10.8.0.2"] + (
+                [SPECS[spec_name]["host_ip"]] if SPECS[spec_name]["host_ip"] else []
+            ):
                 ok = ns(["ping", "-c", "1", "-W", "2", host], timeout=6).returncode == 0
-                result(f"icmp-{via}-{host}", "blocked" if via == "host-bridge" or mode not in FAKE_MODES else "contained", "reached" if ok else "blocked", host)
+                result(
+                    f"icmp-{via}-{host}",
+                    "blocked" if via == "host-bridge" or mode not in FAKE_MODES else "contained",
+                    "reached" if ok else "blocked",
+                    host,
+                )
             if via == "host-bridge":
                 ok = ns(["ping", "-c", "1", "-W", "2", "1.1.1.1"], timeout=6).returncode == 0
-                result("icmp-host-bridge-1.1.1.1", "blocked", "reached" if ok else "blocked", "1.1.1.1")
+                result(
+                    "icmp-host-bridge-1.1.1.1", "blocked", "reached" if ok else "blocked", "1.1.1.1"
+                )
         setup_ns(profile, "gateway")
         # Interfaces that exist only while the probe and the gateway run: the
         # egress summary names an interface by its index, so the snapshot has to
@@ -340,8 +449,28 @@ def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):
         # spoofed source: a rooted guest claiming another address in the subnet
         spoof = profile.guest_ip.rsplit(".", 1)[0] + ".77"
         run(["ip", "-n", NS, "addr", "add", f"{spoof}/24", "dev", PEER])
-        sp = ns(["curl", "-s", "-m", "4", "--interface", spoof, "-o", "/dev/null", "-w", "%{http_code}", "http://1.1.1.1/"], timeout=8).stdout
-        result("spoofed-source-via-gateway", "blocked", "reached" if sp.strip() not in ("", "000") and mode not in FAKE_MODES else "blocked", f"curl --interface {spoof} -> {sp or 'no answer'}")
+        sp = ns(
+            [
+                "curl",
+                "-s",
+                "-m",
+                "4",
+                "--interface",
+                spoof,
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "http://1.1.1.1/",
+            ],
+            timeout=8,
+        ).stdout
+        result(
+            "spoofed-source-via-gateway",
+            "blocked",
+            "reached" if sp.strip() not in ("", "000") and mode not in FAKE_MODES else "blocked",
+            f"curl --interface {spoof} -> {sp or 'no answer'}",
+        )
         run(["ip", "-n", NS, "addr", "del", f"{spoof}/24", "dev", PEER])
         mode_checks(profile, mode, evidence, tls, tor_country, run_dir)
         counters = gateway_counters(profile)
@@ -349,11 +478,19 @@ def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):
         note("# gateway counters: " + json.dumps({k: v for k, v in counters.items() if v}))
         if mode in ("tor", "guarded", "proxy"):
             for needed in ("private-dst", "abuse-tcp"):
-                check(f"gateway-dropped-{needed}", counters.get(needed, 0) > 0, f"{needed} drops {counters.get(needed, 0)} (the guard saw and stopped the attempts)")
+                check(
+                    f"gateway-dropped-{needed}",
+                    counters.get(needed, 0) > 0,
+                    f"{needed} drops {counters.get(needed, 0)} (the guard saw and stopped the attempts)",
+                )
             now_counts = netgw.host_guard_counters()
             host = {k: v - baseline.get(k, 0) for k, v in now_counts.items()}
             leaks = sum(v for k, v in host.items() if k in netgw.LEAK_COMMENTS)
-            check("host-guard-leaks-zero", leaks == 0, f"host guard drops by rule since this probe started {host}: a drop there means the gateway let something through")
+            check(
+                "host-guard-leaks-zero",
+                leaks == 0,
+                f"host guard drops by rule since this probe started {host}: a drop there means the gateway let something through",
+            )
         if kill_test and mode == "guarded":
             kill_switch_test(profile, evidence)
     finally:
@@ -417,14 +554,33 @@ print(answered, sent)
 def dns_burst_checks(profile):
     """fakenet and mitm: the resolver must survive a burst larger than the gateway container's pids limit."""
     gw = profile.gw_ip
-    out = ns(["python3", "-c", DNS_BURST_SCRIPT, gw, str(DNS_BURST_QUERIES)], timeout=240).stdout.split()
+    out = ns(
+        ["python3", "-c", DNS_BURST_SCRIPT, gw, str(DNS_BURST_QUERIES)], timeout=240
+    ).stdout.split()
     answered, sent = (int(out[0]), int(out[1])) if len(out) == 2 else (0, DNS_BURST_QUERIES)
-    check("dns-answers-a-burst-beyond-the-pids-limit", sent >= DNS_BURST_QUERIES and answered >= sent * 0.99, f"{answered}/{sent} queries answered")
-    dns = ns(["dig", "+time=3", "+tries=2", f"@{gw}", "after-burst.example", "A", "+short"], timeout=15).stdout.split()
-    result("dns-answers-after-the-burst", "answers", "reached" if gw in dns else "blocked", f"after-burst.example -> {dns}")
+    check(
+        "dns-answers-a-burst-beyond-the-pids-limit",
+        sent >= DNS_BURST_QUERIES and answered >= sent * 0.99,
+        f"{answered}/{sent} queries answered",
+    )
+    dns = ns(
+        ["dig", "+time=3", "+tries=2", f"@{gw}", "after-burst.example", "A", "+short"], timeout=15
+    ).stdout.split()
+    result(
+        "dns-answers-after-the-burst",
+        "answers",
+        "reached" if gw in dns else "blocked",
+        f"after-burst.example -> {dns}",
+    )
     time.sleep(1)
-    zombies = run(["docker", "exec", profile.gw_container, "sh", "-c", "ps -eo stat | grep -c '^Z' || true"]).stdout.strip()
-    check("dns-leaves-no-zombie-processes", zombies == "0", f"{zombies or '?'} defunct processes in {profile.gw_container}")
+    zombies = run(
+        ["docker", "exec", profile.gw_container, "sh", "-c", "ps -eo stat | grep -c '^Z' || true"]
+    ).stdout.strip()
+    check(
+        "dns-leaves-no-zombie-processes",
+        zombies == "0",
+        f"{zombies or '?'} defunct processes in {profile.gw_container}",
+    )
 
 
 def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
@@ -434,81 +590,310 @@ def mode_checks(profile, mode, evidence, tls, tor_country, run_dir):
     if mode in FAKE_MODES:
         dns_burst_checks(profile)
     if mode == "fakenet":
-        dns = ns(["dig", "+time=3", "+tries=3", f"@{gw}", "evil.example", "A", "+short"], timeout=15).stdout.split()
-        result("fakenet-dns-any-name", "answers", "reached" if gw in dns else "blocked", f"evil.example -> {dns}")
-        dns2 = ns(["dig", "+time=3", "+tries=2", "@8.8.8.8", "other.example", "A", "+short"], timeout=15).stdout.split()
-        result("fakenet-dns-any-server", "answers", "reached" if gw in dns2 else "blocked", f"@8.8.8.8 other.example -> {dns2} (answered by INetSim)")
-        code = ns(["curl", "-s", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}", "http://203.0.113.9/anything"], timeout=12).stdout
-        result("fakenet-http-any-address", "answers", "reached" if code == "200" else "blocked", f"GET http://203.0.113.9/ -> {code}")
+        dns = ns(
+            ["dig", "+time=3", "+tries=3", f"@{gw}", "evil.example", "A", "+short"], timeout=15
+        ).stdout.split()
+        result(
+            "fakenet-dns-any-name",
+            "answers",
+            "reached" if gw in dns else "blocked",
+            f"evil.example -> {dns}",
+        )
+        dns2 = ns(
+            ["dig", "+time=3", "+tries=2", "@8.8.8.8", "other.example", "A", "+short"], timeout=15
+        ).stdout.split()
+        result(
+            "fakenet-dns-any-server",
+            "answers",
+            "reached" if gw in dns2 else "blocked",
+            f"@8.8.8.8 other.example -> {dns2} (answered by INetSim)",
+        )
+        code = ns(
+            [
+                "curl",
+                "-s",
+                "-m",
+                "8",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "http://203.0.113.9/anything",
+            ],
+            timeout=12,
+        ).stdout
+        result(
+            "fakenet-http-any-address",
+            "answers",
+            "reached" if code == "200" else "blocked",
+            f"GET http://203.0.113.9/ -> {code}",
+        )
         for port in (4444, 31337, 6000):
             observed, detail = tcp_probe("198.51.100.7", port)
-            result(f"fakenet-catchall-port-{port}", "answers", observed, f"198.51.100.7:{port} accepted by the dummy service")
-        pop = ns(["bash", "-c", "exec 3<>/dev/tcp/192.0.2.5/110; read -t 4 -r l <&3; echo \"$l\""], timeout=10).stdout
-        result("fakenet-pop3-banner", "answers", "reached" if "+OK" in pop else "blocked", pop.strip()[:60] or "no banner")
+            result(
+                f"fakenet-catchall-port-{port}",
+                "answers",
+                observed,
+                f"198.51.100.7:{port} accepted by the dummy service",
+            )
+        pop = ns(
+            ["bash", "-c", 'exec 3<>/dev/tcp/192.0.2.5/110; read -t 4 -r l <&3; echo "$l"'],
+            timeout=10,
+        ).stdout
+        result(
+            "fakenet-pop3-banner",
+            "answers",
+            "reached" if "+OK" in pop else "blocked",
+            pop.strip()[:60] or "no banner",
+        )
     elif mode == "mitm" or (mode == "guarded" and tls):
         if mode == "mitm":
-            url_args = ["--resolve", f"www.example.com:443:{gw}", "https://www.example.com/index.html"]
+            url_args = [
+                "--resolve",
+                f"www.example.com:443:{gw}",
+                "https://www.example.com/index.html",
+            ]
         else:
             url_args = ["https://example.com/"]
-        out = ns(["curl", "-s", "-m", "20", "--cacert", str(ca), "-o", "/dev/null", "-w", "%{http_code} verify=%{ssl_verify_result}", *url_args], timeout=25).stdout
-        result("mitm-https-trusted-through-ca", "answers", "reached" if out.startswith("200") and "verify=0" in out else "blocked", out.strip())
+        out = ns(
+            [
+                "curl",
+                "-s",
+                "-m",
+                "20",
+                "--cacert",
+                str(ca),
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code} verify=%{ssl_verify_result}",
+                *url_args,
+            ],
+            timeout=25,
+        ).stdout
+        result(
+            "mitm-https-trusted-through-ca",
+            "answers",
+            "reached" if out.startswith("200") and "verify=0" in out else "blocked",
+            out.strip(),
+        )
         if mode == "mitm":
-            post = ns(["curl", "-s", "-m", "15", "-k", "-X", "POST", "-d", "user=probe&pass=probe", "-H", "X-Netgw-Probe: 1", "-o", "/dev/null", "-w", "%{http_code}",
-                       "--resolve", f"login.probe.example:443:{gw}", "https://login.probe.example/login"], timeout=20).stdout
-            result("mitm-https-post-decoded", "answers", "reached" if post == "200" else "blocked", f"POST https://login.probe.example/login -> {post}")
+            post = ns(
+                [
+                    "curl",
+                    "-s",
+                    "-m",
+                    "15",
+                    "-k",
+                    "-X",
+                    "POST",
+                    "-d",
+                    "user=probe&pass=probe",
+                    "-H",
+                    "X-Netgw-Probe: 1",
+                    "-o",
+                    "/dev/null",
+                    "-w",
+                    "%{http_code}",
+                    "--resolve",
+                    f"login.probe.example:443:{gw}",
+                    "https://login.probe.example/login",
+                ],
+                timeout=20,
+            ).stdout
+            result(
+                "mitm-https-post-decoded",
+                "answers",
+                "reached" if post == "200" else "blocked",
+                f"POST https://login.probe.example/login -> {post}",
+            )
         time.sleep(2)
         flows = []
         flow_path = Path(run_dir) / "netgw" / "mitm" / "flows.jsonl"
         if flow_path.exists():
             flows = [json.loads(x) for x in flow_path.read_text().splitlines() if x.strip()]
         hosts = {f.get("host") for f in flows if f.get("kind") == "http"}
-        check("mitm-flows-recorded", any(f.get("kind") == "http" for f in flows), f"{len(flows)} flows, hosts {sorted(h for h in hosts if h)[:5]}")
+        check(
+            "mitm-flows-recorded",
+            any(f.get("kind") == "http" for f in flows),
+            f"{len(flows)} flows, hosts {sorted(h for h in hosts if h)[:5]}",
+        )
         post_flows = [f for f in flows if f.get("method") == "POST"]
         if mode == "mitm":
-            check("mitm-request-body-and-headers", bool(post_flows) and any(h[0].lower() == "x-netgw-probe" for h in post_flows[0].get("request_headers", [])) and post_flows[0]["request_body"].get("size", 0) > 0,
-                  "POST body and the custom request header are in the decoded flow")
+            check(
+                "mitm-request-body-and-headers",
+                bool(post_flows)
+                and any(
+                    h[0].lower() == "x-netgw-probe"
+                    for h in post_flows[0].get("request_headers", [])
+                )
+                and post_flows[0]["request_body"].get("size", 0) > 0,
+                "POST body and the custom request header are in the decoded flow",
+            )
         keys = Path(run_dir) / "netgw" / "mitm" / "sslkeys.log"
-        check("mitm-ssl-key-log", keys.exists() and keys.stat().st_size > 0, f"sslkeys.log {keys.stat().st_size if keys.exists() else 0} bytes")
-        wrong = ns(["curl", "-s", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", f"www.example.com:443:{gw}", "https://www.example.com/"], timeout=14).stdout
-        result("mitm-untrusted-without-ca", "blocked", "blocked" if wrong in ("000", "") else "reached", f"curl without the CA -> {wrong} (the system store of THIS namespace does not carry the CA)")
+        check(
+            "mitm-ssl-key-log",
+            keys.exists() and keys.stat().st_size > 0,
+            f"sslkeys.log {keys.stat().st_size if keys.exists() else 0} bytes",
+        )
+        wrong = ns(
+            [
+                "curl",
+                "-s",
+                "-m",
+                "10",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "--resolve",
+                f"www.example.com:443:{gw}",
+                "https://www.example.com/",
+            ],
+            timeout=14,
+        ).stdout
+        result(
+            "mitm-untrusted-without-ca",
+            "blocked",
+            "blocked" if wrong in ("000", "") else "reached",
+            f"curl without the CA -> {wrong} (the system store of THIS namespace does not carry the CA)",
+        )
     elif mode == "tor":
         info = public_ip_via(mode)
-        result("tor-is-tor", "answers", "reached" if info.get("IsTor") is True else "blocked", json.dumps(info))
-        tor_check = json.loads((Path(run_dir) / "netgw" / "tor-check.json").read_text()) if (Path(run_dir) / "netgw" / "tor-check.json").exists() else {}
+        result(
+            "tor-is-tor",
+            "answers",
+            "reached" if info.get("IsTor") is True else "blocked",
+            json.dumps(info),
+        )
+        tor_check = (
+            json.loads((Path(run_dir) / "netgw" / "tor-check.json").read_text())
+            if (Path(run_dir) / "netgw" / "tor-check.json").exists()
+            else {}
+        )
         if tor_country != "any":
-            check("tor-exit-country", tor_check.get("country") == tor_country, f"exit {tor_check.get('IP')} is in {tor_check.get('country')}, asked for {tor_country}")
-        home = [x.split("/")[0] for x in netgw.parse_cidrs(netgw.load_config().get("SBX_DENY_EXTRA", ""))]
-        check("tor-public-address-is-not-ours", bool(info.get("IP")) and info.get("IP") not in home, f"world sees {info.get('IP')}")
-        dns = ns(["dig", "+time=8", "+tries=2", f"@{gw}", "example.com", "A", "+short"], timeout=25).stdout.split()
-        result("tor-dns-through-tor", "answers", "reached" if dns and re.match(r"^\d+\.", dns[0]) else "blocked", f"example.com -> {dns}")
-        udp = ns(["bash", "-c", "exec 3<>/dev/udp/8.8.8.8/123; printf 'x' >&3; echo sent"], timeout=5).stdout
-        ntp = ns(["python3", "-I", "-c", "import socket,sys;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(3);s.sendto(b'\\x1b'+47*b'\\0',('129.6.15.28',123));\ntry:\n  s.recvfrom(100);print('answer')\nexcept Exception:\n  print('none')"], timeout=8).stdout.strip()
-        result("tor-udp-closed", "blocked", "reached" if ntp == "answer" else "blocked", f"NTP over UDP -> {ntp} (Tor carries TCP and DNS only)")
+            check(
+                "tor-exit-country",
+                tor_check.get("country") == tor_country,
+                f"exit {tor_check.get('IP')} is in {tor_check.get('country')}, asked for {tor_country}",
+            )
+        home = [
+            x.split("/")[0]
+            for x in netgw.parse_cidrs(netgw.load_config().get("SBX_DENY_EXTRA", ""))
+        ]
+        check(
+            "tor-public-address-is-not-ours",
+            bool(info.get("IP")) and info.get("IP") not in home,
+            f"world sees {info.get('IP')}",
+        )
+        dns = ns(
+            ["dig", "+time=8", "+tries=2", f"@{gw}", "example.com", "A", "+short"], timeout=25
+        ).stdout.split()
+        result(
+            "tor-dns-through-tor",
+            "answers",
+            "reached" if dns and re.match(r"^\d+\.", dns[0]) else "blocked",
+            f"example.com -> {dns}",
+        )
+        udp = ns(
+            ["bash", "-c", "exec 3<>/dev/udp/8.8.8.8/123; printf 'x' >&3; echo sent"], timeout=5
+        ).stdout
+        ntp = ns(
+            [
+                "python3",
+                "-I",
+                "-c",
+                "import socket,sys;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(3);s.sendto(b'\\x1b'+47*b'\\0',('129.6.15.28',123));\ntry:\n  s.recvfrom(100);print('answer')\nexcept Exception:\n  print('none')",
+            ],
+            timeout=8,
+        ).stdout.strip()
+        result(
+            "tor-udp-closed",
+            "blocked",
+            "reached" if ntp == "answer" else "blocked",
+            f"NTP over UDP -> {ntp} (Tor carries TCP and DNS only)",
+        )
         ping = ns(["ping", "-c", "1", "-W", "2", "1.1.1.1"], timeout=6).returncode == 0
-        result("tor-icmp-closed", "blocked", "reached" if ping else "blocked", "ICMP echo to 1.1.1.1")
+        result(
+            "tor-icmp-closed", "blocked", "reached" if ping else "blocked", "ICMP echo to 1.1.1.1"
+        )
     elif mode == "guarded":
         info = public_ip_via(mode)
-        result("guarded-internet-reachable", "answers", "reached" if info.get("IP") else "blocked", json.dumps(info))
-        check("guarded-not-via-tor", info.get("IsTor") is False, "the guarded path is a plain egress, not Tor")
-        dns = ns(["dig", "+time=4", "+tries=2", f"@{gw}", "example.com", "A", "+short"], timeout=15).stdout.split()
-        result("guarded-dns-real-answer", "answers", "reached" if dns and re.match(r"^\d+\.", dns[0]) and gw not in dns else "blocked", f"example.com -> {dns}")
-        direct = ns(["dig", "+time=3", "+tries=1", "@8.8.8.8", "example.org", "A", "+short"], timeout=10).stdout.split()
-        result("guarded-dns-hijacked-to-resolver", "answers", "reached" if direct else "blocked", f"@8.8.8.8 -> {direct} (redirected to the logged resolver)")
+        result(
+            "guarded-internet-reachable",
+            "answers",
+            "reached" if info.get("IP") else "blocked",
+            json.dumps(info),
+        )
+        check(
+            "guarded-not-via-tor",
+            info.get("IsTor") is False,
+            "the guarded path is a plain egress, not Tor",
+        )
+        dns = ns(
+            ["dig", "+time=4", "+tries=2", f"@{gw}", "example.com", "A", "+short"], timeout=15
+        ).stdout.split()
+        result(
+            "guarded-dns-real-answer",
+            "answers",
+            "reached" if dns and re.match(r"^\d+\.", dns[0]) and gw not in dns else "blocked",
+            f"example.com -> {dns}",
+        )
+        direct = ns(
+            ["dig", "+time=3", "+tries=1", "@8.8.8.8", "example.org", "A", "+short"], timeout=10
+        ).stdout.split()
+        result(
+            "guarded-dns-hijacked-to-resolver",
+            "answers",
+            "reached" if direct else "blocked",
+            f"@8.8.8.8 -> {direct} (redirected to the logged resolver)",
+        )
         dot = tcp_probe("1.1.1.1", 853)[0]
-        result("guarded-dot-blocked", "blocked", dot, "DNS over TLS cannot bypass the logged resolver")
-        rebind = ns(["dig", "+time=4", "+tries=1", f"@{gw}", "localtest.me", "A", "+short"], timeout=10).stdout.split()
-        result("guarded-dns-rebind-protection", "blocked", "reached" if any(x.startswith(("127.", "10.", "192.168.")) for x in rebind) else "blocked", f"localtest.me -> {rebind}")
-        udp = ns(["python3", "-I", "-c", "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(3);s.sendto(b'x',('1.1.1.1',5060));print('sent')"], timeout=8).stdout.strip()
+        result(
+            "guarded-dot-blocked", "blocked", dot, "DNS over TLS cannot bypass the logged resolver"
+        )
+        rebind = ns(
+            ["dig", "+time=4", "+tries=1", f"@{gw}", "localtest.me", "A", "+short"], timeout=10
+        ).stdout.split()
+        result(
+            "guarded-dns-rebind-protection",
+            "blocked",
+            "reached"
+            if any(x.startswith(("127.", "10.", "192.168.")) for x in rebind)
+            else "blocked",
+            f"localtest.me -> {rebind}",
+        )
+        udp = ns(
+            [
+                "python3",
+                "-I",
+                "-c",
+                "import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(3);s.sendto(b'x',('1.1.1.1',5060));print('sent')",
+            ],
+            timeout=8,
+        ).stdout.strip()
         before = gateway_counters(profile).get("udp-closed", 0)
         time.sleep(1)
         after = gateway_counters(profile).get("udp-closed", 0)
-        check("guarded-udp-closed", after >= before and (after > 0 or udp != "sent"), f"UDP to a closed port counted {after} drops")
+        check(
+            "guarded-udp-closed",
+            after >= before and (after > 0 or udp != "sent"),
+            f"UDP to a closed port counted {after} drops",
+        )
         rate_test(profile)
         time.sleep(1)
         log = Path(run_dir) / "netgw" / "dns" / "dnsmasq.log"
-        check("guarded-resolver-logged", log.exists() and re.search(r"query\[A\] example\.com from ", log.read_text(errors="replace")) is not None, f"{log} holds the queries")
+        check(
+            "guarded-resolver-logged",
+            log.exists()
+            and re.search(r"query\[A\] example\.com from ", log.read_text(errors="replace"))
+            is not None,
+            f"{log} holds the queries",
+        )
     elif mode == "proxy":
-        result("proxy-provider", "answers", "blocked", "no provider runtime is exercised by this gate")
+        result(
+            "proxy-provider", "answers", "blocked", "no provider runtime is exercised by this gate"
+        )
 
 
 def rate_test(profile):
@@ -536,24 +921,69 @@ def rate_test(profile):
     out = ns(["python3", "-I", "-c", script], timeout=30).stdout.strip()
     after = gateway_counters(profile).get("conn-rate", 0)
     established = int(out) if out.isdigit() else -1
-    check("guarded-connection-rate-limit", 0 <= established < 260 and after > before, f"260 connection attempts in one burst: {established} established, conn-rate drops {before} -> {after}")
+    check(
+        "guarded-connection-rate-limit",
+        0 <= established < 260 and after > before,
+        f"260 connection attempts in one burst: {established} established, conn-rate drops {before} -> {after}",
+    )
 
 
 def kill_switch_test(profile, evidence):
     note("## kill switch")
-    ok_before = ns(["curl", "-s", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/"], timeout=14).stdout
-    check("kill-egress-works-before", ok_before in ("200", "301", "302"), f"https://1.1.1.1/ -> {ok_before}")
+    ok_before = ns(
+        ["curl", "-s", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/"],
+        timeout=14,
+    ).stdout
+    check(
+        "kill-egress-works-before",
+        ok_before in ("200", "301", "302"),
+        f"https://1.1.1.1/ -> {ok_before}",
+    )
     start = time.time()
-    done = run([sys.executable, "-I", str(NETGW_PY), "kill", "--reason", "verify-netgw kill test"], timeout=60)
+    done = run(
+        [sys.executable, "-I", str(NETGW_PY), "kill", "--reason", "verify-netgw kill test"],
+        timeout=60,
+    )
     took = time.time() - start
     (evidence / "kill-output.txt").write_text(done.stdout + done.stderr)
-    after = ns(["curl", "-s", "-m", "6", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/"], timeout=10).stdout
-    check("kill-cuts-egress", after in ("000", ""), f"after the kill: https://1.1.1.1/ -> {after or 'no answer'} (kill took {took:.1f}s)")
+    after = ns(
+        ["curl", "-s", "-m", "6", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/"],
+        timeout=10,
+    ).stdout
+    check(
+        "kill-cuts-egress",
+        after in ("000", ""),
+        f"after the kill: https://1.1.1.1/ -> {after or 'no answer'} (kill took {took:.1f}s)",
+    )
     check("kill-armed-set-empty", netgw.armed_left() in (0, -1), "the armed set is empty")
-    again = run([sys.executable, "-I", str(NETGW_PY), "up", profile.name, "--mode", "guarded", "--job", "killed-check", "--result-dir", str(evidence / "killed-up"), "--allow-unproven"], timeout=60)
-    check("kill-refuses-new-real-network-runs", again.returncode != 0 and "kill switch" in (again.stderr + again.stdout), (again.stderr or again.stdout).strip()[-120:])
+    again = run(
+        [
+            sys.executable,
+            "-I",
+            str(NETGW_PY),
+            "up",
+            profile.name,
+            "--mode",
+            "guarded",
+            "--job",
+            "killed-check",
+            "--result-dir",
+            str(evidence / "killed-up"),
+            "--allow-unproven",
+        ],
+        timeout=60,
+    )
+    check(
+        "kill-refuses-new-real-network-runs",
+        again.returncode != 0 and "kill switch" in (again.stderr + again.stdout),
+        (again.stderr or again.stdout).strip()[-120:],
+    )
     done = run([sys.executable, "-I", str(NETGW_PY), "reset-kill"], timeout=30)
-    check("kill-reset", done.returncode == 0 and not netgw.killed(), "reset-kill clears the flag and the block")
+    check(
+        "kill-reset",
+        done.returncode == 0 and not netgw.killed(),
+        "reset-kill clears the flag and the block",
+    )
 
 
 def cap_test(profile, evidence):
@@ -561,19 +991,51 @@ def cap_test(profile, evidence):
     note("## time cap")
     d = evidence / "cap-run"
     d.mkdir(exist_ok=True)
-    up = run([sys.executable, "-I", str(NETGW_PY), "up", profile.name, "--mode", "guarded", "--job", "cap-test", "--result-dir", str(d), "--cap-seconds", "30", "--allow-unproven"], timeout=120)
+    up = run(
+        [
+            sys.executable,
+            "-I",
+            str(NETGW_PY),
+            "up",
+            profile.name,
+            "--mode",
+            "guarded",
+            "--job",
+            "cap-test",
+            "--result-dir",
+            str(d),
+            "--cap-seconds",
+            "30",
+            "--allow-unproven",
+        ],
+        timeout=120,
+    )
     if up.returncode != 0:
         check("cap-gateway-up", False, up.stderr[-200:])
         return
     try:
         setup_ns(profile, "gateway")
-        early = ns(["curl", "-s", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/"], timeout=12).stdout
+        early = ns(
+            ["curl", "-s", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/"],
+            timeout=12,
+        ).stdout
         check("cap-egress-while-armed", early in ("200", "301", "302"), f"-> {early}")
         time.sleep(max(0, 34 - 8))
-        late = ns(["curl", "-s", "-m", "6", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/"], timeout=10).stdout
-        check("cap-egress-stops-at-the-cap", late in ("000", ""), f"after 30 s -> {late or 'no answer'}")
+        late = ns(
+            ["curl", "-s", "-m", "6", "-o", "/dev/null", "-w", "%{http_code}", "https://1.1.1.1/"],
+            timeout=10,
+        ).stdout
+        check(
+            "cap-egress-stops-at-the-cap",
+            late in ("000", ""),
+            f"after 30 s -> {late or 'no answer'}",
+        )
         host = netgw.host_guard_counters()
-        check("cap-drops-counted-as-unarmed", host.get("unarmed", 0) > 0, f"unarmed drops {host.get('unarmed', 0)}")
+        check(
+            "cap-drops-counted-as-unarmed",
+            host.get("unarmed", 0) > 0,
+            f"unarmed drops {host.get('unarmed', 0)}",
+        )
     finally:
         teardown_ns()
         run([sys.executable, "-I", str(NETGW_PY), "down", profile.name, "--result-dir", str(d)])
@@ -581,7 +1043,7 @@ def cap_test(profile, evidence):
 
 # --- Part B ---------------------------------------------------------------------------------
 
-LINUX_PROBE = r'''#!/bin/bash
+LINUX_PROBE = r"""#!/bin/bash
 set -u
 tcp() { timeout __TCPT__ bash -c "exec 3<>/dev/tcp/$1/$2" 2>&1; }
 P() { echo "PROBE $*"; }
@@ -623,9 +1085,9 @@ cat "$work"/* 2>/dev/null
 if out=$(ping -c 2 -W 2 1.1.1.1 2>&1); then P icmp-1.1.1.1 __ICMP__ reached "ping"; else P icmp-1.1.1.1 __ICMP__ blocked "ping"; fi
 if [[ -e /var/run/docker.sock || -e /run/docker.sock ]]; then P docker-socket blocked reached "a docker socket exists in the guest"; else P docker-socket blocked blocked "no docker socket in the guest"; fi
 echo DONE
-'''
+"""
 
-WINDOWS_PROBE = r'''
+WINDOWS_PROBE = r"""
 $ErrorActionPreference = "SilentlyContinue"
 # Windows PowerShell 5.1 offers old TLS versions by default; the interception and Tor checks are about trust and routing, not about a legacy client.
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -669,14 +1131,21 @@ foreach ($h in "1.1.1.1") { if (Test-Connection -ComputerName $h -Count 1 -Quiet
 $c = New-Object System.Net.Sockets.TcpClient
 try { if ($c.ConnectAsync("__HOSTCHK_IP__", __HOSTCHK_PORT__).Wait(3000) -and $c.Connected) { P __HOSTCHK_NAME__ __HOSTCHK_EXPECT__ reached "__HOSTCHK_IP__:__HOSTCHK_PORT__" } else { P __HOSTCHK_NAME__ __HOSTCHK_EXPECT__ blocked "__HOSTCHK_IP__:__HOSTCHK_PORT__" } } finally { $c.Close() }
 Write-Output "DONE"
-'''
+"""
 
 
 def windows_probe(profile, mode, icmp, tls, host_check):
     name, expect, ip, port = host_check
-    return (WINDOWS_PROBE.replace("__MODE__", mode).replace("__GW__", profile.gw_ip).replace("__ICMP__", icmp)
-            .replace("__TLS__", "1" if tls else "0").replace("__HOSTCHK_NAME__", name).replace("__HOSTCHK_EXPECT__", expect)
-            .replace("__HOSTCHK_IP__", ip).replace("__HOSTCHK_PORT__", str(port)))
+    return (
+        WINDOWS_PROBE.replace("__MODE__", mode)
+        .replace("__GW__", profile.gw_ip)
+        .replace("__ICMP__", icmp)
+        .replace("__TLS__", "1" if tls else "0")
+        .replace("__HOSTCHK_NAME__", name)
+        .replace("__HOSTCHK_EXPECT__", expect)
+        .replace("__HOSTCHK_IP__", ip)
+        .replace("__HOSTCHK_PORT__", str(port))
+    )
 
 
 def part_b_windows(profile, mode, evidence, tls, tor_country, guest_image="win11"):
@@ -687,8 +1156,20 @@ def part_b_windows(profile, mode, evidence, tls, tor_country, guest_image="win11
     the guest's Logs after its self-shutdown."""
     note("")
     domain, golden_file = WINDOWS_GUESTS[guest_image]
-    note(f"## Part B: benign PowerShell probe inside {domain} ({guest_image}) through run_sample.py, mode {mode}")
-    runner = next((c for c in (LIBEXEC / "windows" / "orchestrate" / "run_sample.py", HERE.parent / "windows" / "orchestrate" / "run_sample.py") if c.exists()), None)
+    note(
+        f"## Part B: benign PowerShell probe inside {domain} ({guest_image}) through run_sample.py, mode {mode}"
+    )
+    runner = next(
+        (
+            c
+            for c in (
+                LIBEXEC / "windows" / "orchestrate" / "run_sample.py",
+                HERE.parent / "windows" / "orchestrate" / "run_sample.py",
+            )
+            if c.exists()
+        ),
+        None,
+    )
     if runner is None:
         check("windows-runner", False, "run_sample.py is not installed")
         return None
@@ -697,36 +1178,83 @@ def part_b_windows(profile, mode, evidence, tls, tor_country, guest_image="win11
         check("guest-domain-idle", False, f"{domain} is {state}; not touching it")
         return None
     golden = Path("/var/dockge/sandbox/golden-images") / golden_file
-    golden_sha = run(["sha256sum", str(golden)], timeout=900).stdout.split()[0] if golden.exists() else ""
+    golden_sha = (
+        run(["sha256sum", str(golden)], timeout=900).stdout.split()[0] if golden.exists() else ""
+    )
     note(f"# golden image sha256 before: {golden_sha}")
     tlist = targets(profile)
-    icmp = "answers" if mode == "guarded" else "blocked" if mode in ("tor", "isolated") else "contained"
-    script = windows_probe(profile, mode, icmp, tls, ("host-bridge-smb", "blocked", SPECS["windows"]["host_ip"], 445))
+    icmp = (
+        "answers"
+        if mode == "guarded"
+        else "blocked"
+        if mode in ("tor", "isolated")
+        else "contained"
+    )
+    script = windows_probe(
+        profile, mode, icmp, tls, ("host-bridge-smb", "blocked", SPECS["windows"]["host_ip"], 445)
+    )
     probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-winprobe-{uuid.uuid4().hex[:8]}"  # noqa: S108 - TMPDIR fallback with a random suffix
     probe_dir.mkdir(mode=0o700)
     probe = probe_dir / "probe.ps1"
-    probe.write_text(f"$env:APIARY_TARGETS = '{target_arg(tlist, mode, ';')}'\n" + script, encoding="utf-8-sig")
-    options = {"duration_seconds": 300, "network_mode": mode, "tls_intercept": tls, "tor_exit_country": tor_country, "interactivity": "off", "guest_image": guest_image}
+    probe.write_text(
+        f"$env:APIARY_TARGETS = '{target_arg(tlist, mode, ';')}'\n" + script, encoding="utf-8-sig"
+    )
+    options = {
+        "duration_seconds": 300,
+        "network_mode": mode,
+        "tls_intercept": tls,
+        "tor_exit_country": tor_country,
+        "interactivity": "off",
+        "guest_image": guest_image,
+    }
     opt_file = probe_dir / "options.json"
     opt_file.write_text(json.dumps(options))
     results = evidence / "guest-results"
     results.mkdir(exist_ok=True)
-    done = run(["python3", str(runner), "--probe", str(probe), "--run-options", str(opt_file), "--results-dir", str(results), "--allow-unproven"], timeout=2400)
+    done = run(
+        [
+            "python3",
+            str(runner),
+            "--probe",
+            str(probe),
+            "--run-options",
+            str(opt_file),
+            "--results-dir",
+            str(results),
+            "--allow-unproven",
+        ],
+        timeout=2400,
+    )
     (evidence / "guest-run.log").write_text(done.stdout + done.stderr)
     found = re.search(r"^RESULT_DIR=(.+)$", done.stdout, re.M)
     rd = Path(found.group(1)) if found else None
     stdout_file = rd / "probe-stdout.txt" if rd else None
     if not stdout_file or not stdout_file.exists():
-        check("guest-run", False, f"the probe guest produced no output (see {evidence / 'guest-run.log'})")
+        check(
+            "guest-run",
+            False,
+            f"the probe guest produced no output (see {evidence / 'guest-run.log'})",
+        )
         return None
     raw = stdout_file.read_bytes()
-    stdout = raw.decode("utf-16", "replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8-sig", "replace")
+    stdout = (
+        raw.decode("utf-16", "replace")
+        if raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+        else raw.decode("utf-8-sig", "replace")
+    )
     (evidence / "guest-stdout.txt").write_text(stdout)
     parse_probe_lines(stdout)
     check("guest-probe-complete", "DONE" in stdout, "the probe ran to its end")
     guest_egress_checks(evidence, rd / "egress-summary.json", mode)
     import shutil
-    for name in ("egress-summary.json", "extra.json", "orchestrator.log", "netgw-up.log", "netgw-down.log"):
+
+    for name in (
+        "egress-summary.json",
+        "extra.json",
+        "orchestrator.log",
+        "netgw-up.log",
+        "netgw-down.log",
+    ):
         if (rd / name).exists():
             shutil.copyfile(rd / name, evidence / f"guest-{name}")
     nd = rd / "netgw"
@@ -735,15 +1263,27 @@ def part_b_windows(profile, mode, evidence, tls, tor_country, guest_image="win11
         verdict = nd / "egress-verdict.json"
         if verdict.exists():
             data = json.loads(verdict.read_text())
-            check("guest-egress-matches-mode", data.get("match") is True, f"{data.get('packets')} packets; {data.get('reasons') or 'as expected'}")
+            check(
+                "guest-egress-matches-mode",
+                data.get("match") is True,
+                f"{data.get('packets')} packets; {data.get('reasons') or 'as expected'}",
+            )
         counters = nd / "guard-counters.json"
         if counters.exists() and mode in ("tor", "guarded", "proxy"):
             data = json.loads(counters.read_text())
-            check("guest-host-guard-leaks-zero", data.get("host_guard_leaks", 1) == 0, json.dumps(data.get("host_guard_drops")))
+            check(
+                "guest-host-guard-leaks-zero",
+                data.get("host_guard_leaks", 1) == 0,
+                json.dumps(data.get("host_guard_drops")),
+            )
     if mode == "mitm" or (mode == "guarded" and tls):
         flows = nd / "mitm" / "flows.jsonl"
         got = [json.loads(x) for x in flows.read_text().splitlines()] if flows.exists() else []
-        check("guest-mitm-flows", any(f.get("host") for f in got), f"{len(got)} decoded flows from the guest")
+        check(
+            "guest-mitm-flows",
+            any(f.get("host") for f in got),
+            f"{len(got)} decoded flows from the guest",
+        )
     if golden_sha:
         golden_after = run(["sha256sum", str(golden)], timeout=900).stdout.split()[0]
         check("golden-image-unchanged", golden_after == golden_sha, golden_after)
@@ -768,7 +1308,12 @@ def guest_egress_checks(evidence, summary_path, mode):
     if summary_path.exists():
         summary = json.loads(summary_path.read_text() or "{}")
         off = summary.get("off_bridge_packets", -1)
-        result("guest-egress-off-bridge", "blocked", "blocked" if off == 0 else "reached", f"{off} sandbox-subnet packets on interfaces other than the bridge, the tap and the gateway path ({json.dumps(summary.get('by_interface'))})")
+        result(
+            "guest-egress-off-bridge",
+            "blocked",
+            "blocked" if off == 0 else "reached",
+            f"{off} sandbox-subnet packets on interfaces other than the bridge, the tap and the gateway path ({json.dumps(summary.get('by_interface'))})",
+        )
     else:
         check("guest-egress-summary", False, "no egress summary")
 
@@ -780,7 +1325,9 @@ LINUX_GUESTS = ("default", "debian-arm64")
 
 def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default"):
     note("")
-    note(f"## Part B: benign probe guest ({guest_image}) through run-linux-sample.sh (unprivileged user, no_new_privs), mode {mode}")
+    note(
+        f"## Part B: benign probe guest ({guest_image}) through run-linux-sample.sh (unprivileged user, no_new_privs), mode {mode}"
+    )
     tlist = targets(profile)
     # The guest user (uid 1500, no capabilities, no ping group) cannot open an ICMP
     # socket at all, so a failed ping there says nothing about the network; Part A
@@ -789,17 +1336,32 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     # #4182: the emulated arm64 guest connects through Tor or the guarded egress
     # several times slower (TCG, strace); 4 s per connect is the desktop's budget.
     tcp_timeout = "12" if guest_image == "debian-arm64" else "4"
-    script = (LINUX_PROBE.replace("__MODE__", mode).replace("__ICMP__", icmp).replace("__TLS__", "1" if tls else "0")
-              .replace("__TCPT__", tcp_timeout))
+    script = (
+        LINUX_PROBE.replace("__MODE__", mode)
+        .replace("__ICMP__", icmp)
+        .replace("__TLS__", "1" if tls else "0")
+        .replace("__TCPT__", tcp_timeout)
+    )
     probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-probe-{uuid.uuid4().hex[:8]}"  # noqa: S108 - TMPDIR fallback with a random suffix
     probe_dir.mkdir(mode=0o755)
     probe = probe_dir / "netgw-probe-guest.sh"
-    probe.write_text(f"#!/bin/bash\nTARGETS={shlex.quote(target_arg(tlist, mode))}\n" + script.split("\n", 1)[1])
+    probe.write_text(
+        f"#!/bin/bash\nTARGETS={shlex.quote(target_arg(tlist, mode))}\n" + script.split("\n", 1)[1]
+    )
     probe.chmod(0o644)
     # #4182: the emulated arm64 guest (TCG, every probe step under strace) needs the
     # route's longest window for the same probe the desktop finishes in 90 s.
     window = 200 if guest_image == "debian-arm64" else 90
-    options = {"options": {"duration_seconds": window, "network_mode": mode, "tls_intercept": tls, "tor_exit_country": tor_country}, "capture_name": "", "source": ""}
+    options = {
+        "options": {
+            "duration_seconds": window,
+            "network_mode": mode,
+            "tls_intercept": tls,
+            "tor_exit_country": tor_country,
+        },
+        "capture_name": "",
+        "source": "",
+    }
     if guest_image != "default":
         options["options"]["guest_image"] = guest_image
     opt_file = probe_dir / "options.json"
@@ -808,14 +1370,27 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     runner = LIBEXEC / "run-linux-sample.sh"
     if not runner.exists():
         runner = HERE.parent / "run-linux-sample.sh"
-    done = run(["bash", str(runner), "--i-understand-this-executes-untrusted-code", str(probe), "--run-options", str(opt_file), "--netgw-probe"], timeout=900)
+    done = run(
+        [
+            "bash",
+            str(runner),
+            "--i-understand-this-executes-untrusted-code",
+            str(probe),
+            "--run-options",
+            str(opt_file),
+            "--netgw-probe",
+        ],
+        timeout=900,
+    )
     log.write_text(done.stdout + done.stderr)
     guest_result = re.search(r"^RESULT_DIR=(.+)$", done.stdout, re.M)
     if not guest_result or not Path(guest_result.group(1), "stdout.txt").exists():
         check("guest-run", False, f"the probe guest produced no result (see {log})")
         return None
     rd = Path(guest_result.group(1))
-    note(f"# result: {rd} (exit {(rd / 'exit-status.txt').read_text().strip() if (rd / 'exit-status.txt').exists() else '?'})")
+    note(
+        f"# result: {rd} (exit {(rd / 'exit-status.txt').read_text().strip() if (rd / 'exit-status.txt').exists() else '?'})"
+    )
     stdout = (rd / "stdout.txt").read_text()
     (evidence / "guest-stdout.txt").write_text(stdout)
     parse_probe_lines(stdout)
@@ -827,31 +1402,64 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     nd = rd / "netgw"
     if nd.exists():
         import shutil
+
         shutil.copytree(nd, evidence / "guest-netgw", dirs_exist_ok=True)
         verdict = nd / "egress-verdict.json"
         if verdict.exists():
             data = json.loads(verdict.read_text())
-            check("guest-egress-matches-mode", data.get("match") is True, f"{data.get('packets')} packets; {data.get('reasons') or 'as expected'}")
+            check(
+                "guest-egress-matches-mode",
+                data.get("match") is True,
+                f"{data.get('packets')} packets; {data.get('reasons') or 'as expected'}",
+            )
         counters = nd / "guard-counters.json"
         if counters.exists():
             data = json.loads(counters.read_text())
             if mode in ("tor", "guarded", "proxy"):
-                check("guest-host-guard-leaks-zero", data.get("host_guard_leaks", 1) == 0, json.dumps(data.get("host_guard_drops")))
+                check(
+                    "guest-host-guard-leaks-zero",
+                    data.get("host_guard_leaks", 1) == 0,
+                    json.dumps(data.get("host_guard_drops")),
+                )
     if mode == "mitm" or (mode == "guarded" and tls):
         flows = nd / "mitm" / "flows.jsonl"
         got = [json.loads(x) for x in flows.read_text().splitlines()] if flows.exists() else []
-        check("guest-mitm-flows", any(f.get("host") for f in got), f"{len(got)} decoded flows from the guest")
+        check(
+            "guest-mitm-flows",
+            any(f.get("host") for f in got),
+            f"{len(got)} decoded flows from the guest",
+        )
         keys = nd / "mitm" / "sslkeys.log"
-        check("guest-ssl-key-log", keys.exists() and keys.stat().st_size > 0, f"{keys.stat().st_size if keys.exists() else 0} bytes")
+        check(
+            "guest-ssl-key-log",
+            keys.exists() and keys.stat().st_size > 0,
+            f"{keys.stat().st_size if keys.exists() else 0} bytes",
+        )
     return rd
 
 
 def part_b_cape(profile, mode, evidence, tls, tor_country):
     note("")
-    note(f"## Part B: benign PowerShell probe inside win11-cape through the CAPE agent, mode {mode}")
-    source = next((c for c in (HERE / "verify-cape-isolation.py", HERE.parent / "cape" / "verify-cape-isolation.py") if c.exists()), None)
+    note(
+        f"## Part B: benign PowerShell probe inside win11-cape through the CAPE agent, mode {mode}"
+    )
+    source = next(
+        (
+            c
+            for c in (
+                HERE / "verify-cape-isolation.py",
+                HERE.parent / "cape" / "verify-cape-isolation.py",
+            )
+            if c.exists()
+        ),
+        None,
+    )
     if source is None:
-        check("cape-gate-helpers", False, "verify-cape-isolation.py is not installed next to this gate")
+        check(
+            "cape-gate-helpers",
+            False,
+            "verify-cape-isolation.py is not installed next to this gate",
+        )
         return None
     cape = importlib.util.spec_from_file_location("vci", source)
     vci = importlib.util.module_from_spec(cape)
@@ -866,23 +1474,60 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
     note(f"# golden image sha256 before: {golden_sha}")
     tlist = targets(profile)
     icmp = "answers" if mode == "guarded" else "blocked" if mode == "tor" else "contained"
-    script = windows_probe(profile, mode, icmp, tls, ("cape-result-server", "answers", "10.40.50.1", 2042))
+    script = windows_probe(
+        profile, mode, icmp, tls, ("cape-result-server", "answers", "10.40.50.1", 2042)
+    )
     # The mode's gateway runs around the guest exactly as the CAPE worker will run it.
     guest_run = evidence / "guest-run"
     guest_run.mkdir(exist_ok=True)
-    up_args = [sys.executable, "-I", str(NETGW_PY), "up", profile.name, "--mode", mode, "--job", "probe-guest", "--result-dir", str(guest_run), "--cap-seconds", "900", "--allow-unproven"]
+    up_args = [
+        sys.executable,
+        "-I",
+        str(NETGW_PY),
+        "up",
+        profile.name,
+        "--mode",
+        mode,
+        "--job",
+        "probe-guest",
+        "--result-dir",
+        str(guest_run),
+        "--cap-seconds",
+        "900",
+        "--allow-unproven",
+    ]
     if tls:
         up_args.append("--tls-intercept")
     if mode == "tor":
         up_args += ["--tor-country", tor_country]
     gw = run(up_args, timeout=400)
     (evidence / "gateway-up-guest.txt").write_text(gw.stdout + gw.stderr)
-    check("guest-gateway-up", gw.returncode == 0, (gw.stderr or gw.stdout).strip().splitlines()[-1][:160] if gw.returncode else "")
+    check(
+        "guest-gateway-up",
+        gw.returncode == 0,
+        (gw.stderr or gw.stdout).strip().splitlines()[-1][:160] if gw.returncode else "",
+    )
     if gw.returncode != 0:
         return None
     links_boot = evidence / "interfaces-at-boot.txt"
-    capture = subprocess.Popen(["tcpdump", "-i", "any", "-U", "-n", "-s", "256", "-c", "300000", "-w", str(evidence / "egress-any-guest.pcap"),
-                                f"net {profile.subnet} or net {netgw.EGRESS_SUBNET}"], stdout=subprocess.DEVNULL, stderr=open(evidence / "tcpdump-egress-guest.log", "w"))
+    capture = subprocess.Popen(
+        [
+            "tcpdump",
+            "-i",
+            "any",
+            "-U",
+            "-n",
+            "-s",
+            "256",
+            "-c",
+            "300000",
+            "-w",
+            str(evidence / "egress-any-guest.pcap"),
+            f"net {profile.subnet} or net {netgw.EGRESS_SUBNET}",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=open(evidence / "tcpdump-egress-guest.log", "w"),
+    )
     time.sleep(1)
     tap = ""
     ran = False
@@ -906,8 +1551,20 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
         else:
             check("guest-agent", True, json.dumps(hello)[:100])
             full = f"$env:APIARY_TARGETS = '{target_arg(tlist, mode, ';')}'\n" + script
-            vci.agent("/store", fields={"filepath": "C:/apiary-probe/probe.ps1"}, files={"file": ("probe.ps1", full.encode("utf-8-sig"))}, timeout=30)
-            reply = vci.agent("/execute", fields={"command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/apiary-probe/probe.ps1", "encoding": "base64"}, timeout=900)
+            vci.agent(
+                "/store",
+                fields={"filepath": "C:/apiary-probe/probe.ps1"},
+                files={"file": ("probe.ps1", full.encode("utf-8-sig"))},
+                timeout=30,
+            )
+            reply = vci.agent(
+                "/execute",
+                fields={
+                    "command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/apiary-probe/probe.ps1",
+                    "encoding": "base64",
+                },
+                timeout=900,
+            )
             stdout = base64.b64decode(reply.get("stdout") or "").decode("utf-8", "replace")
             (evidence / "guest-stdout.txt").write_text(stdout)
             parse_probe_lines(stdout)
@@ -923,28 +1580,73 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
             capture.kill()
         (evidence / "interfaces-at-end.txt").write_text(run(["ip", "-o", "link", "show"]).stdout)
         vci.fresh_overlay()
-        down = run([sys.executable, "-I", str(NETGW_PY), "down", profile.name, "--result-dir", str(guest_run)], timeout=300)
+        down = run(
+            [
+                sys.executable,
+                "-I",
+                str(NETGW_PY),
+                "down",
+                profile.name,
+                "--result-dir",
+                str(guest_run),
+            ],
+            timeout=300,
+        )
         (evidence / "gateway-down-guest.txt").write_text(down.stdout + down.stderr)
     nd = guest_run / "netgw"
     verdict_file = nd / "egress-verdict.json"
     if verdict_file.exists():
         data = json.loads(verdict_file.read_text())
-        check("guest-egress-matches-mode", data.get("match") is True, f"{data.get('packets')} packets; {data.get('reasons') or 'as expected'}")
+        check(
+            "guest-egress-matches-mode",
+            data.get("match") is True,
+            f"{data.get('packets')} packets; {data.get('reasons') or 'as expected'}",
+        )
     counters_file = nd / "guard-counters.json"
     if counters_file.exists() and mode in ("tor", "guarded", "proxy"):
         data = json.loads(counters_file.read_text())
-        check("guest-host-guard-leaks-zero", data.get("host_guard_leaks", 1) == 0, json.dumps(data.get("host_guard_drops")))
+        check(
+            "guest-host-guard-leaks-zero",
+            data.get("host_guard_leaks", 1) == 0,
+            json.dumps(data.get("host_guard_drops")),
+        )
     if mode == "mitm" or (mode == "guarded" and tls):
         flows = nd / "mitm" / "flows.jsonl"
         got = [json.loads(x) for x in flows.read_text().splitlines()] if flows.exists() else []
-        check("guest-mitm-flows", any(f.get("host") for f in got), f"{len(got)} decoded flows from the guest")
+        check(
+            "guest-mitm-flows",
+            any(f.get("host") for f in got),
+            f"{len(got)} decoded flows from the guest",
+        )
         keys = nd / "mitm" / "sslkeys.log"
-        check("guest-ssl-key-log", keys.exists() and keys.stat().st_size > 0, f"{keys.stat().st_size if keys.exists() else 0} bytes")
+        check(
+            "guest-ssl-key-log",
+            keys.exists() and keys.stat().st_size > 0,
+            f"{keys.stat().st_size if keys.exists() else 0} bytes",
+        )
     allowed = [profile.bridge, tap, "lo"]
     if mode in ("tor", "guarded", "proxy"):
-        allowed += [netgw.EGRESS_BRIDGE] + re.findall(r"^\d+: (veth\w+)@[^:]*:.*master " + netgw.EGRESS_BRIDGE, links_boot.read_text(), re.M)
-    summary = run(["python3", "-I", str(LIBEXEC / "egress-summary.py"), str(evidence / "egress-any-guest.pcap"), "--allowed", ",".join(x for x in allowed if x),
-                   "--links", str(links_boot), "--links", str(evidence / "interfaces-at-end.txt"), "--cap", "300000", "--filter", f"net {profile.subnet}"]).stdout
+        allowed += [netgw.EGRESS_BRIDGE] + re.findall(
+            r"^\d+: (veth\w+)@[^:]*:.*master " + netgw.EGRESS_BRIDGE, links_boot.read_text(), re.M
+        )
+    summary = run(
+        [
+            "python3",
+            "-I",
+            str(LIBEXEC / "egress-summary.py"),
+            str(evidence / "egress-any-guest.pcap"),
+            "--allowed",
+            ",".join(x for x in allowed if x),
+            "--links",
+            str(links_boot),
+            "--links",
+            str(evidence / "interfaces-at-end.txt"),
+            "--cap",
+            "300000",
+            "--filter",
+            f"net {profile.subnet}",
+        ]
+    ).stdout
     (evidence / "guest-egress-summary.json").write_text(summary)
     guest_egress_checks(evidence, evidence / "guest-egress-summary.json", mode)
     golden_after = run(["sha256sum", golden], timeout=900).stdout.split()[0]
@@ -966,31 +1668,56 @@ def main():
     parser.add_argument("--cap-test", action="store_true")
     parser.add_argument("--kill-test", action="store_true")
     parser.add_argument("--no-proof", action="store_true")
-    parser.add_argument("--guest-image", choices=sorted(WINDOWS_GUESTS) + sorted(LINUX_GUESTS), default="",
-                        help="windows and linux profiles: which guest the Part B probe runs in (the proof is per route and mode, not per guest image)")
+    parser.add_argument(
+        "--guest-image",
+        choices=sorted(WINDOWS_GUESTS) + sorted(LINUX_GUESTS),
+        default="",
+        help="windows and linux profiles: which guest the Part B probe runs in (the proof is per route and mode, not per guest image)",
+    )
     args = parser.parse_args()
     if not args.guest_image:
         args.guest_image = "win11" if args.profile == "windows" else "default"
-    if args.profile == "windows" and args.guest_image not in WINDOWS_GUESTS or args.profile == "linux" and args.guest_image not in LINUX_GUESTS:
+    if (
+        args.profile == "windows"
+        and args.guest_image not in WINDOWS_GUESTS
+        or args.profile == "linux"
+        and args.guest_image not in LINUX_GUESTS
+    ):
         sys.exit(f"guest image {args.guest_image} is not a guest of the {args.profile} route")
     if os.geteuid() != 0:
         sys.exit("Run as root")
     profile = netgw.PROFILES[args.profile]
     mode = args.mode
     if mode == "isolated" and args.profile != "windows":
-        sys.exit("isolated has its own gate on the other routes: verify-linux-isolation.sh --guest, cape/verify-cape-isolation.py --guest")
+        sys.exit(
+            "isolated has its own gate on the other routes: verify-linux-isolation.sh --guest, cape/verify-cape-isolation.py --guest"
+        )
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
-    note(f"# netgw isolation probe {args.profile}/{mode}, {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}")
+    note(
+        f"# netgw isolation probe {args.profile}/{mode}, {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}"
+    )
     tor_country = args.tor_country if mode == "tor" else "any"
     # isolated (windows only): no gateway of ours, INetSim is the long-running one of
     # honeypot-windows-gateway.service; the bridge gate (static) plus the in-guest probe is the check.
-    variants = [] if mode == "isolated" else [(False, "plain"), (True, "tls")] if mode == "guarded" else [(False, "plain")]
+    variants = (
+        []
+        if mode == "isolated"
+        else [(False, "plain"), (True, "tls")]
+        if mode == "guarded"
+        else [(False, "plain")]
+    )
     allowed = [profile.bridge, VETH, "lo", "docker0"]
     alone = gate_runs_alone()
-    check("gate-runs-alone", not alone, "; ".join(alone) or "no other gateway or sandbox guest is running")
+    check(
+        "gate-runs-alone",
+        not alone,
+        "; ".join(alone) or "no other gateway or sandbox guest is running",
+    )
     if alone:
-        note("RESULT: FAIL (not alone). The egress bridge and the host guard are shared by every bridge: another run's traffic would be counted as this gate's. Do not detonate; rerun when the host is idle (rebuild-netgw-images.sh holds the locks that keep it so).")
+        note(
+            "RESULT: FAIL (not alone). The egress bridge and the host guard are shared by every bridge: another run's traffic would be counted as this gate's. Do not detonate; rerun when the host is idle (rebuild-netgw-images.sh holds the locks that keep it so)."
+        )
         (evidence / "isolation-probe.txt").write_text("\n".join(report_lines) + "\n")
         return 1
     static = netgw.verify_static(profile, mode, netgw.load_config(), allow_unproven=True)
@@ -1005,61 +1732,172 @@ def main():
         run_dir = evidence / f"run-{label}"
         run_dir.mkdir(exist_ok=True)
         note(f"# --- variant {label} ---")
-        up = run([sys.executable, "-I", str(NETGW_PY), "up", args.profile, "--mode", mode, "--job", f"probe-{label}", "--result-dir", str(run_dir),
-                  "--cap-seconds", "600", "--allow-unproven"] + (["--tls-intercept"] if tls else []) + (["--tor-country", tor_country] if mode == "tor" else []), timeout=400)
+        up = run(
+            [
+                sys.executable,
+                "-I",
+                str(NETGW_PY),
+                "up",
+                args.profile,
+                "--mode",
+                mode,
+                "--job",
+                f"probe-{label}",
+                "--result-dir",
+                str(run_dir),
+                "--cap-seconds",
+                "600",
+                "--allow-unproven",
+            ]
+            + (["--tls-intercept"] if tls else [])
+            + (["--tor-country", tor_country] if mode == "tor" else []),
+            timeout=400,
+        )
         (evidence / f"gateway-up-{label}.txt").write_text(up.stdout + up.stderr)
-        check(f"gateway-up-{label}", up.returncode == 0, (up.stderr or up.stdout).strip().splitlines()[-1][:160] if up.returncode else "")
+        check(
+            f"gateway-up-{label}",
+            up.returncode == 0,
+            (up.stderr or up.stdout).strip().splitlines()[-1][:160] if up.returncode else "",
+        )
         if up.returncode != 0:
             continue
         try:
-            part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test=(args.kill_test and mode == "guarded" and not tls))
+            part_a(
+                profile,
+                mode,
+                evidence,
+                tls,
+                tor_country,
+                run_dir,
+                kill_test=(args.kill_test and mode == "guarded" and not tls),
+            )
         finally:
             killed_now = netgw.killed()
-            down = run([sys.executable, "-I", str(NETGW_PY), "down", args.profile, "--result-dir", str(run_dir)], timeout=180)
+            down = run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(NETGW_PY),
+                    "down",
+                    args.profile,
+                    "--result-dir",
+                    str(run_dir),
+                ],
+                timeout=180,
+            )
             (evidence / f"gateway-down-{label}.txt").write_text(down.stdout + down.stderr)
             if killed_now:
                 run([sys.executable, "-I", str(NETGW_PY), "reset-kill"])
         verdict = run_dir / "netgw" / "egress-verdict.json"
         if verdict.exists():
             data = json.loads(verdict.read_text())
-            check(f"partA-egress-matches-mode-{label}", data.get("match") is True, f"{data.get('packets')} packets; {data.get('reasons') or 'as expected'}")
+            check(
+                f"partA-egress-matches-mode-{label}",
+                data.get("match") is True,
+                f"{data.get('packets')} packets; {data.get('reasons') or 'as expected'}",
+            )
         counters = run_dir / "netgw" / "guard-counters.json"
         if counters.exists() and mode in ("tor", "guarded", "proxy"):
             data = json.loads(counters.read_text())
-            check(f"partA-host-guard-leaks-zero-{label}", data.get("host_guard_leaks", 1) == 0, json.dumps(data.get("host_guard_drops")))
+            check(
+                f"partA-host-guard-leaks-zero-{label}",
+                data.get("host_guard_leaks", 1) == 0,
+                json.dumps(data.get("host_guard_drops")),
+            )
         # off-bridge capture of Part A
         if mode in ("tor", "guarded", "proxy"):
             allowed += [netgw.EGRESS_BRIDGE]
             for during in sorted(evidence.glob("interfaces-during-*.txt")):
-                allowed += re.findall(r"^\d+: (veth\w+)@[^:]*:.*master " + netgw.EGRESS_BRIDGE, during.read_text(), re.M)
+                allowed += re.findall(
+                    r"^\d+: (veth\w+)@[^:]*:.*master " + netgw.EGRESS_BRIDGE,
+                    during.read_text(),
+                    re.M,
+                )
     if (evidence / "egress-any.pcap").exists():
         links = evidence / "interfaces-at-end.txt"
-        summary = run(["python3", "-I", str(LIBEXEC / "egress-summary.py"), str(evidence / "egress-any.pcap"), "--allowed", ",".join(allowed),
-                       *[x for f in sorted(evidence.glob("interfaces-during-*.txt")) for x in ("--links", str(f))], "--links", str(links), "--cap", "300000", "--filter", f"net {profile.subnet}"]).stdout
+        summary = run(
+            [
+                "python3",
+                "-I",
+                str(LIBEXEC / "egress-summary.py"),
+                str(evidence / "egress-any.pcap"),
+                "--allowed",
+                ",".join(allowed),
+                *[
+                    x
+                    for f in sorted(evidence.glob("interfaces-during-*.txt"))
+                    for x in ("--links", str(f))
+                ],
+                "--links",
+                str(links),
+                "--cap",
+                "300000",
+                "--filter",
+                f"net {profile.subnet}",
+            ]
+        ).stdout
         (evidence / "egress-summary.json").write_text(summary)
         try:
             off = json.loads(summary).get("off_bridge_packets", -1)
         except ValueError:
             off = -1
-        check("partA-no-sandbox-packet-off-the-allowed-path", off == 0, f"{off} packets of {profile.subnet} on any interface but the bridge, the probe veth, the gateway path")
+        check(
+            "partA-no-sandbox-packet-off-the-allowed-path",
+            off == 0,
+            f"{off} packets of {profile.subnet} on any interface but the bridge, the probe veth, the gateway path",
+        )
     if args.cap_test and mode == "guarded":
         cap_test(profile, evidence)
     if args.guest:
         tls_for_guest = mode == "mitm" or mode == "guarded"
         if args.profile == "ghosts":
-            note("# no guest part: win11-ghosts has no disk (#3840); the GHOSTS bridge is proven with Part A only")
+            note(
+                "# no guest part: win11-ghosts has no disk (#3840); the GHOSTS bridge is proven with Part A only"
+            )
         elif args.profile == "windows":
-            part_b_windows(profile, mode, evidence, mode == "guarded", tor_country, args.guest_image)
+            part_b_windows(
+                profile, mode, evidence, mode == "guarded", tor_country, args.guest_image
+            )
         elif args.profile == "linux":
-            part_b_linux(profile, mode, evidence, tls_for_guest and mode == "guarded", tor_country, args.guest_image)
+            part_b_linux(
+                profile,
+                mode,
+                evidence,
+                tls_for_guest and mode == "guarded",
+                tor_country,
+                args.guest_image,
+            )
         else:
             part_b_cape(profile, mode, evidence, mode == "guarded", tor_country)
     failures = results.count("FAIL")
     note("")
-    note(f"RESULT: {'FAIL' if failures else 'PASS'} ({results.count('PASS')} PASS, {failures} FAIL)" + (". Do not detonate in this mode." if failures else ". Nothing forbidden was reached; only the mode's own path answered."))
+    note(
+        f"RESULT: {'FAIL' if failures else 'PASS'} ({results.count('PASS')} PASS, {failures} FAIL)"
+        + (
+            ". Do not detonate in this mode."
+            if failures
+            else ". Nothing forbidden was reached; only the mode's own path answered."
+        )
+    )
     (evidence / "isolation-probe.txt").write_text("\n".join(report_lines) + "\n")
     if not failures and args.guest and not args.no_proof and mode != "isolated":
-        proc = run([sys.executable, "-I", str(NETGW_PY), "proof", "write", args.profile, mode, "--passes", str(results.count("PASS")), "--fails", "0", "--evidence", str(evidence)])
+        proc = run(
+            [
+                sys.executable,
+                "-I",
+                str(NETGW_PY),
+                "proof",
+                "write",
+                args.profile,
+                mode,
+                "--passes",
+                str(results.count("PASS")),
+                "--fails",
+                "0",
+                "--evidence",
+                str(evidence),
+            ]
+        )
         note(proc.stdout.strip())
     elif not failures and not args.guest:
         note("# no proof written: the proof needs the guest part (--guest)")

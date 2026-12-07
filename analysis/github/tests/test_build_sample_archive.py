@@ -3,6 +3,7 @@
 Needs gpg and 7za (p7zip) on PATH; skipped otherwise. The store, passphrase and archive all
 live in a temp dir.
 """
+
 import csv
 import hashlib
 import importlib.util
@@ -48,9 +49,24 @@ class BuildSampleArchiveTest(unittest.TestCase):
         enc_path.parent.mkdir(parents=True)
         self.plain = self.tmp / "plain.bin"
         self.plain.write_bytes(self.sample)
-        subprocess.run(["gpg", "--batch", "--yes", "--quiet", "--no-tty", "--symmetric",
-                        "--cipher-algo", "AES256", "--passphrase-file", str(self.pass_file),
-                        "--output", str(enc_path), str(self.plain)], check=True)
+        subprocess.run(
+            [
+                "gpg",
+                "--batch",
+                "--yes",
+                "--quiet",
+                "--no-tty",
+                "--symmetric",
+                "--cipher-algo",
+                "AES256",
+                "--passphrase-file",
+                str(self.pass_file),
+                "--output",
+                str(enc_path),
+                str(self.plain),
+            ],
+            check=True,
+        )
         self.write_index(enc_sha=self.mod.sha256_file(enc_path), size=len(self.sample))
 
     def tearDown(self):
@@ -61,8 +77,14 @@ class BuildSampleArchiveTest(unittest.TestCase):
         with open(index, "w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=["sha256", "size_bytes", "store_path", "enc_sha256"])
             w.writeheader()
-            w.writerow({"sha256": sha or self.sha, "size_bytes": size,
-                        "store_path": self.rel, "enc_sha256": enc_sha})
+            w.writerow(
+                {
+                    "sha256": sha or self.sha,
+                    "size_bytes": size,
+                    "store_path": self.rel,
+                    "enc_sha256": enc_sha,
+                }
+            )
 
     def run_build(self):
         return self.mod.build(self.store, self.sha, self.out, self.pass_file, self.sevenz)
@@ -74,12 +96,14 @@ class BuildSampleArchiveTest(unittest.TestCase):
         self.assertEqual(result["member"], f"{self.sha}.bin")
         self.assertEqual(result["sample_bytes"], len(self.sample))
         # extracts to the exact sample bytes with the documented password
-        extracted = subprocess.run([self.sevenz, "x", "-so", "-p" + os.environ["PAYLOAD_ARCHIVE_PASSWORD"], str(archive)],
-                                   stdout=subprocess.PIPE, check=True).stdout
+        extracted = subprocess.run(
+            [self.sevenz, "x", "-so", "-p" + os.environ["PAYLOAD_ARCHIVE_PASSWORD"], str(archive)],
+            stdout=subprocess.PIPE,
+            check=True,
+        ).stdout
         self.assertEqual(hashlib.sha256(extracted).hexdigest(), self.sha)
         # headers are encrypted: the member name is not visible without the password
-        listing = subprocess.run([self.sevenz, "l", "-p-wrong", str(archive)],
-                                 capture_output=True)
+        listing = subprocess.run([self.sevenz, "l", "-p-wrong", str(archive)], capture_output=True)
         self.assertNotIn(f"{self.sha}.bin".encode(), listing.stdout)
         # no plaintext and no temp file left behind
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), [f"{self.sha}.7z"])

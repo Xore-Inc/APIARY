@@ -273,8 +273,9 @@ def assert_recall_not_requested(metrics: Iterable[str]) -> None:
     runs first: recall is rejected here for a different reason than a banned
     metric, and that reason is the one an operator needs to read.
     """
-    if any(metric.lower().replace("-", "_") in {"recall", "sensitivity", "tpr"}
-           for metric in metrics):
+    if any(
+        metric.lower().replace("-", "_") in {"recall", "sensitivity", "tpr"} for metric in metrics
+    ):
         raise AlertingTrustError(
             f"recall is not computable from the {PRECISION_ONLY} It is reported as "
             f"{UNMEASURED} with a reason; this is not a banned-metric refusal, it has "
@@ -290,11 +291,7 @@ def wilson_interval(successes: int, total: int) -> tuple[float, float] | None:
     phat = successes / total
     denominator = 1.0 + _Z_95**2 / total
     centre = (phat + _Z_95**2 / (2 * total)) / denominator
-    margin = (
-        _Z_95
-        * math.sqrt(phat * (1 - phat) / total + _Z_95**2 / (4 * total**2))
-        / denominator
-    )
+    margin = _Z_95 * math.sqrt(phat * (1 - phat) / total + _Z_95**2 / (4 * total**2)) / denominator
     return (max(0.0, centre - margin), min(1.0, centre + margin))
 
 
@@ -443,9 +440,15 @@ def load_census(path: str | Path) -> dict[str, Any] | None:
     return value
 
 
-def make_report(rows: Sequence[LabelledRow], *, source: dict[str, Any],
-                census: dict[str, Any] | None, snapshot_sha256: str,
-                elapsed_seconds: float, started_at: str) -> dict[str, Any]:
+def make_report(
+    rows: Sequence[LabelledRow],
+    *,
+    source: dict[str, Any],
+    census: dict[str, Any] | None,
+    snapshot_sha256: str,
+    elapsed_seconds: float,
+    started_at: str,
+) -> dict[str, Any]:
     legs = {
         "precision": precision_leg(rows),
         "recall": recall_leg(),
@@ -517,26 +520,34 @@ def _headline(records: dict[str, dict[str, Any]]) -> str:
 def print_report(report: dict[str, Any]) -> None:
     records = report["legs"]
     print(f"Alerting trust (issue #{report['issue']}): {report['question']}")
-    print(f"Corpus: {report['corpus'].get('kind', 'snapshot')} "
-          f"sha256 {report['corpus']['sha256'][:12]}; "
-          f"labelled alerts {report['census']['labelled_rows']}; "
-          f"by status {json.dumps(report['census']['by_status'], sort_keys=True)}")
-    print(f"benign_known: scored as {report['benign_known']['scored_as']}, "
-          f"in denominator={report['benign_known']['in_denominator']}")
+    print(
+        f"Corpus: {report['corpus'].get('kind', 'snapshot')} "
+        f"sha256 {report['corpus']['sha256'][:12]}; "
+        f"labelled alerts {report['census']['labelled_rows']}; "
+        f"by status {json.dumps(report['census']['by_status'], sort_keys=True)}"
+    )
+    print(
+        f"benign_known: scored as {report['benign_known']['scored_as']}, "
+        f"in denominator={report['benign_known']['in_denominator']}"
+    )
     precision = records["precision"]
     if precision["status"] == UNMEASURED:
         print(f"precision: {UNMEASURED} -- {precision['reason']}")
     else:
         interval = precision.get("wilson_95")
         bounds = f" 95% CI [{interval[0]:.3f}, {interval[1]:.3f}]" if interval else ""
-        print(f"precision: {precision['value']:.4f}{bounds} "
-              f"(TP {precision['true_positive']}, FP {precision['false_positive']}, "
-              f"benign_known {precision['benign_known']}, "
-              f"n={precision['labelled_alerts']})")
+        print(
+            f"precision: {precision['value']:.4f}{bounds} "
+            f"(TP {precision['true_positive']}, FP {precision['false_positive']}, "
+            f"benign_known {precision['benign_known']}, "
+            f"n={precision['labelled_alerts']})"
+        )
         if precision.get("precision_if_benign_known_excluded") is not None:
-            print(f"  counterfactual, benign_known excluded: "
-                  f"{precision['precision_if_benign_known_excluded']:.4f} "
-                  f"(inflated; not the headline)")
+            print(
+                f"  counterfactual, benign_known excluded: "
+                f"{precision['precision_if_benign_known_excluded']:.4f} "
+                f"(inflated; not the headline)"
+            )
         if precision.get("caveat"):
             print(f"  caveat: {precision['caveat']}")
     recall = records["recall"]
@@ -545,14 +556,17 @@ def print_report(report: dict[str, Any]) -> None:
     if unlabelled["status"] == UNMEASURED:
         print(f"unlabelled alerts: {UNMEASURED} -- {unlabelled['reason']}")
     else:
-        print(f"unlabelled alerts: {unlabelled['value']} "
-              f"(open {unlabelled['open_alerts']}, no status "
-              f"{unlabelled['missing_status']}, of {unlabelled['total_alerts']} total)")
+        print(
+            f"unlabelled alerts: {unlabelled['value']} "
+            f"(open {unlabelled['open_alerts']}, no status "
+            f"{unlabelled['missing_status']}, of {unlabelled['total_alerts']} total)"
+        )
     print(report["reporting_rule"])
 
 
-def run_alerting_trust(snapshot_path: str | Path | None, census_path: str | Path | None,
-                       output: str | Path) -> tuple[dict[str, Any], str]:
+def run_alerting_trust(
+    snapshot_path: str | Path | None, census_path: str | Path | None, output: str | Path
+) -> tuple[dict[str, Any], str]:
     """Produce the #3451 record. A missing snapshot yields UNMEASURED, not a zero.
 
     The snapshot is optional so that a box with no Elasticsearch can still emit

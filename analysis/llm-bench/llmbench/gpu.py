@@ -11,7 +11,10 @@ def nvidia_used_total_mib() -> tuple[int, int] | None:
     try:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
-            check=True, capture_output=True, text=True, timeout=10,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
         ).stdout.splitlines()[0]
         used, total = (int(x.strip()) for x in out.split(","))
         return used, total
@@ -72,8 +75,13 @@ def placement(ps_models: list[dict], model: str) -> dict:
                 "fully_on_gpu": bool(size) and vram >= size,
                 "context_length": m.get("context_length"),
             }
-    return {"loaded_mib": None, "vram_mib": None, "gpu_fraction": None, "fully_on_gpu": False,
-            "context_length": None}
+    return {
+        "loaded_mib": None,
+        "vram_mib": None,
+        "gpu_fraction": None,
+        "fully_on_gpu": False,
+        "context_length": None,
+    }
 
 
 def wait_free(min_free_mib: int, timeout_s: float = 120, probe=nvidia_used_total_mib) -> bool:

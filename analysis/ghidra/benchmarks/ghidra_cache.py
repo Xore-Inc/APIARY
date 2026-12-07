@@ -95,8 +95,14 @@ def sha256_path(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
 
-def _request(url: str, *, body: bytes | None = None, content_type: str | None = None,
-             method: str | None = None, timeout: int = 120) -> Any:
+def _request(
+    url: str,
+    *,
+    body: bytes | None = None,
+    content_type: str | None = None,
+    method: str | None = None,
+    timeout: int = 120,
+) -> Any:
     req = urllib.request.Request(url, data=body, method=method or ("POST" if body else "GET"))
     if content_type:
         req.add_header("Content-Type", content_type)
@@ -162,21 +168,24 @@ def post_script_sha256() -> str:
     return sha256_bytes("|".join(parts).encode())
 
 
-def cache_key(binary_sha256: str, ghidra_version: str, scripts_sha256: str,
-              options: str = ANALYSIS_OPTIONS) -> str:
+def cache_key(
+    binary_sha256: str, ghidra_version: str, scripts_sha256: str, options: str = ANALYSIS_OPTIONS
+) -> str:
     return sha256_bytes("|".join([binary_sha256, ghidra_version, scripts_sha256, options]).encode())
 
 
 def _multipart(path: Path) -> tuple[bytes, str]:
     boundary = uuid.uuid4().hex
     ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    body = b"".join([
-        f"--{boundary}\r\n".encode(),
-        f'Content-Disposition: form-data; name="file"; filename="{path.name}"\r\n'.encode(),
-        f"Content-Type: {ctype}\r\n\r\n".encode(),
-        path.read_bytes(),
-        f"\r\n--{boundary}--\r\n".encode(),
-    ])
+    body = b"".join(
+        [
+            f"--{boundary}\r\n".encode(),
+            f'Content-Disposition: form-data; name="file"; filename="{path.name}"\r\n'.encode(),
+            f"Content-Type: {ctype}\r\n\r\n".encode(),
+            path.read_bytes(),
+            f"\r\n--{boundary}--\r\n".encode(),
+        ]
+    )
     return body, f"multipart/form-data; boundary={boundary}"
 
 
@@ -209,10 +218,14 @@ def extract(base: str, job_id: str) -> dict[str, Any]:
     conclusion on unusable input is behaving correctly.
     """
     functions_raw = _request(f"{base}/results/{job_id}/functions?limit=1000", timeout=120) or {}
-    functions = functions_raw.get("functions", []) if isinstance(functions_raw, dict) else functions_raw
+    functions = (
+        functions_raw.get("functions", []) if isinstance(functions_raw, dict) else functions_raw
+    )
     strings_raw = _request(f"{base}/results/{job_id}/strings", timeout=120) or {}
     imports_raw = _request(f"{base}/results/{job_id}/imports", timeout=120)
-    imports = imports_raw if isinstance(imports_raw, list) else (imports_raw or {}).get("imports", [])
+    imports = (
+        imports_raw if isinstance(imports_raw, list) else (imports_raw or {}).get("imports", [])
+    )
 
     decompiled = {}
     failures = []
@@ -306,8 +319,15 @@ def _cache_entry_is_valid(target: Path) -> bool:
     return True
 
 
-def build(corpus_dir: Path, cache_dir: Path, base: str, toolchain: str | None,
-          opt_level: str | None, stripped: bool, limit: int | None) -> dict[str, Any]:
+def build(
+    corpus_dir: Path,
+    cache_dir: Path,
+    base: str,
+    toolchain: str | None,
+    opt_level: str | None,
+    stripped: bool,
+    limit: int | None,
+) -> dict[str, Any]:
     manifest_path = corpus_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
     version = service_version(base)
@@ -361,7 +381,10 @@ def build(corpus_dir: Path, cache_dir: Path, base: str, toolchain: str | None,
                 "rebuild reproduces manifest.json byte-for-byte"
             )
             index.append(row)
-            print(f"  MISSING {case} {build_entry['toolchain']} {build_entry['opt_level']}", flush=True)
+            print(
+                f"  MISSING {case} {build_entry['toolchain']} {build_entry['opt_level']}",
+                flush=True,
+            )
             continue
 
         actual = sha256_path(binary)
@@ -408,9 +431,12 @@ def build(corpus_dir: Path, cache_dir: Path, base: str, toolchain: str | None,
         row["decompiled"] = len(evidence["decompiled"])
         row["decompile_failures"] = len(evidence["decompile_failures"])
         index.append(row)
-        print(f"  {case:26s} {build_entry['toolchain']:14s} {build_entry['opt_level']:4s} "
-              f"fn={len(evidence['functions'])} decompiled={len(evidence['decompiled'])} "
-              f"{entry['wall_seconds']}s", flush=True)
+        print(
+            f"  {case:26s} {build_entry['toolchain']:14s} {build_entry['opt_level']:4s} "
+            f"fn={len(evidence['functions'])} decompiled={len(evidence['decompiled'])} "
+            f"{entry['wall_seconds']}s",
+            flush=True,
+        )
 
     summary = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -428,33 +454,59 @@ def build(corpus_dir: Path, cache_dir: Path, base: str, toolchain: str | None,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--corpus", type=Path, default=CORPUS_DIR,
-                        help="directory holding the rebuilt corpus binaries and manifest.json")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--corpus",
+        type=Path,
+        default=CORPUS_DIR,
+        help="directory holding the rebuilt corpus binaries and manifest.json",
+    )
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     parser.add_argument("--service", default=DEFAULT_SERVICE)
-    parser.add_argument("--toolchain", default="gcc-x86_64",
-                        help="restrict to one toolchain; the Tier A baseline used gcc-x86_64")
-    parser.add_argument("--opt-level", default="-O0",
-                        help="restrict to one optimisation level; Tier A used -O0")
-    parser.add_argument("--stripped", action="store_true",
-                        help="extract the stripped variant instead of the unstripped one")
+    parser.add_argument(
+        "--toolchain",
+        default="gcc-x86_64",
+        help="restrict to one toolchain; the Tier A baseline used gcc-x86_64",
+    )
+    parser.add_argument(
+        "--opt-level", default="-O0", help="restrict to one optimisation level; Tier A used -O0"
+    )
+    parser.add_argument(
+        "--stripped",
+        action="store_true",
+        help="extract the stripped variant instead of the unstripped one",
+    )
     parser.add_argument("--limit", type=int, help="stop after N builds (smoke tests)")
-    parser.add_argument("--all", action="store_true",
-                        help="every toolchain and optimisation level (700 builds, hours)")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="every toolchain and optimisation level (700 builds, hours)",
+    )
     args = parser.parse_args()
 
     toolchain = None if args.all else args.toolchain
     opt_level = None if args.all else args.opt_level
 
-    summary = build(args.corpus, args.cache, args.service.rstrip("/"),
-                    toolchain, opt_level, args.stripped, args.limit)
+    summary = build(
+        args.corpus,
+        args.cache,
+        args.service.rstrip("/"),
+        toolchain,
+        opt_level,
+        args.stripped,
+        args.limit,
+    )
     counts = summary["counts"]
-    print(f"\nghidra {summary['ghidra_version']}  key includes scripts "
-          f"{summary['post_scripts_sha256'][:12]}  options {summary['analysis_options']}")
-    print(f"{counts['extracted']} extracted, {counts['cached']} already cached, "
-          f"{counts['errors']} errors, {counts['total']} builds considered")
+    print(
+        f"\nghidra {summary['ghidra_version']}  key includes scripts "
+        f"{summary['post_scripts_sha256'][:12]}  options {summary['analysis_options']}"
+    )
+    print(
+        f"{counts['extracted']} extracted, {counts['cached']} already cached, "
+        f"{counts['errors']} errors, {counts['total']} builds considered"
+    )
     print(f"index: {args.cache / 'index.json'}")
     return 1 if counts["errors"] else 0
 

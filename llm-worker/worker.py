@@ -128,7 +128,6 @@ DEFAULT_ENGAGEMENT_CORPUS = (
 )
 
 
-
 def es_auth_kwargs(env=None) -> dict:
     """#3981: this worker's own Elasticsearch user and the APIARY CA.
 
@@ -154,6 +153,7 @@ def es_auth_kwargs(env=None) -> dict:
     if ca:
         kwargs["ca_certs"] = ca
     return kwargs
+
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
@@ -309,7 +309,9 @@ class Config:
             # genuinely is -- same convention LLM_MODEL's own default
             # ("qwen3:14b") already follows for exactly this reason.
             embedding_model=os.getenv("LLM_EMBEDDING_MODEL", "nomic-embed-text:latest").strip(),
-            embedding_expected_digest=os.getenv("LLM_EMBEDDING_EXPECTED_DIGEST", "").strip().lower(),
+            embedding_expected_digest=os.getenv("LLM_EMBEDDING_EXPECTED_DIGEST", "")
+            .strip()
+            .lower(),
             poll_interval=env_int("POLL_INTERVAL", 60, 5, 3600),
             max_content_chars=env_int("MAX_CONTENT_CHARS", 12000, 1000, 24000),
             max_payload_bytes=env_int("MAX_PAYLOAD_BYTES", 1 << 20, 1024, 4 << 20),
@@ -350,7 +352,9 @@ class Config:
             raise ValueError("LLM_EXPECTED_MODEL_DIGEST must be an exact lowercase SHA-256")
         if not self.embedding_model or len(self.embedding_model) > 160:
             raise ValueError("LLM_EMBEDDING_MODEL must be a non-empty bounded tag")
-        if self.embedding_expected_digest and not MODEL_DIGEST_RE.fullmatch(self.embedding_expected_digest):
+        if self.embedding_expected_digest and not MODEL_DIGEST_RE.fullmatch(
+            self.embedding_expected_digest
+        ):
             raise ValueError("LLM_EMBEDDING_EXPECTED_DIGEST must be an exact lowercase SHA-256")
         keep_alive_seconds(self.keep_alive)
         if self.dry_run:
@@ -367,7 +371,9 @@ class Config:
         if not endpoint_is_local(self.es_host, {"elasticsearch"}):
             raise ValueError("ES_HOST must be an uncredentialed local/internal HTTP endpoint")
         if not endpoint_is_local(self.ollama_url, ollama_service_names()):
-            raise ValueError("OLLAMA_URL must be an uncredentialed local/internal or OLLAMA_ALLOWED_HOSTS endpoint")
+            raise ValueError(
+                "OLLAMA_URL must be an uncredentialed local/internal or OLLAMA_ALLOWED_HOSTS endpoint"
+            )
         if not self.expected_model_digest:
             raise ValueError("captured-data mode requires LLM_EXPECTED_MODEL_DIGEST")
 
@@ -378,9 +384,13 @@ class Config:
         if self.allow_captured_data:
             raise ValueError("synthetic canary requires LLM_ALLOW_CAPTURED_DATA=false")
         if self.session_enabled or self.payload_enabled or self.daily_report_enabled:
-            raise ValueError("synthetic canary requires every captured-data job flag to remain false")
+            raise ValueError(
+                "synthetic canary requires every captured-data job flag to remain false"
+            )
         if not endpoint_is_local(self.ollama_url, ollama_service_names()):
-            raise ValueError("OLLAMA_URL must be an uncredentialed local/internal or OLLAMA_ALLOWED_HOSTS endpoint")
+            raise ValueError(
+                "OLLAMA_URL must be an uncredentialed local/internal or OLLAMA_ALLOWED_HOSTS endpoint"
+            )
         if not self.expected_model_digest:
             raise ValueError("synthetic canary requires LLM_EXPECTED_MODEL_DIGEST")
 
@@ -390,7 +400,9 @@ class Config:
         if self.dry_run or not self.session_enabled:
             raise ValueError("production session canary requires captured U1 mode")
         if self.payload_enabled or self.daily_report_enabled:
-            raise ValueError("production session canary requires U2 and daily reports to remain disabled")
+            raise ValueError(
+                "production session canary requires U2 and daily reports to remain disabled"
+            )
         if self.max_jobs_per_cycle != 1:
             raise ValueError("production session canary requires MAX_JOBS_PER_CYCLE=1")
 
@@ -434,7 +446,9 @@ class OllamaClient:
                     if not MODEL_DIGEST_RE.fullmatch(digest):
                         raise ModelRequestError(f"Ollama returned an invalid {error_label} digest")
                     if configured_digest and digest != configured_digest:
-                        raise ModelRequestError(f"configured {error_label} digest does not match the installed model")
+                        raise ModelRequestError(
+                            f"configured {error_label} digest does not match the installed model"
+                        )
                     return digest
         except (requests.RequestException, ValueError, TypeError) as exc:
             raise ModelRequestError(f"Ollama {error_label} metadata unavailable") from exc
@@ -490,7 +504,9 @@ class OllamaClient:
         except (requests.RequestException, ValueError, TypeError) as exc:
             raise ModelRequestError("Ollama embed request failed") from exc
 
-    def analyze(self, prompt: str, annotation_type: type[AnnotationT]) -> tuple[AnnotationT, dict[str, Any]]:
+    def analyze(
+        self, prompt: str, annotation_type: type[AnnotationT]
+    ) -> tuple[AnnotationT, dict[str, Any]]:
         last_error: Exception | None = None
         last_reason = "unknown"
         for attempt in range(2):
@@ -524,8 +540,13 @@ class OllamaClient:
                 response.raise_for_status()
                 payload = response.json()
                 content = payload.get("message", {}).get("content", "")
-                if not isinstance(content, str) or len(content.encode("utf-8", "replace")) > MODEL_RESPONSE_CAP:
-                    raise ModelResponseError("model response is missing or exceeds the response cap")
+                if (
+                    not isinstance(content, str)
+                    or len(content.encode("utf-8", "replace")) > MODEL_RESPONSE_CAP
+                ):
+                    raise ModelResponseError(
+                        "model response is missing or exceeds the response cap"
+                    )
                 content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
                 annotation = annotation_type.model_validate_json(content)
                 prompt_tokens = payload.get("prompt_eval_count")
@@ -536,7 +557,14 @@ class OllamaClient:
                     "output_tokens": payload.get("eval_count"),
                     "done_reason": str(payload.get("done_reason") or "")[:80],
                 }
-            except (requests.RequestException, ValueError, TypeError, ValidationError, ModelRequestError, ModelResponseError) as exc:
+            except (
+                requests.RequestException,
+                ValueError,
+                TypeError,
+                ValidationError,
+                ModelRequestError,
+                ModelResponseError,
+            ) as exc:
                 last_error = exc
                 if isinstance(exc, ValidationError):
                     details = [
@@ -552,7 +580,9 @@ class OllamaClient:
                     last_reason = str(exc)[:200]
                 else:
                     last_reason = type(exc).__name__
-        raise ModelResponseError(f"model returned no valid bounded annotation ({last_reason})") from last_error
+        raise ModelResponseError(
+            f"model returned no valid bounded annotation ({last_reason})"
+        ) from last_error
 
     def loaded_models(self) -> list[str]:
         try:
@@ -645,13 +675,23 @@ def add_engagement_session(
         raise ValueError("invalid terminal observation")
     if capture_coverage not in CAPTURE_COVERAGE_VALUES:
         raise ValueError("invalid capture coverage")
-    if terminal_observation == TERMINAL_OBSERVATION_IDLE and capture_coverage == CAPTURE_COVERAGE_OBSERVED:
+    if (
+        terminal_observation == TERMINAL_OBSERVATION_IDLE
+        and capture_coverage == CAPTURE_COVERAGE_OBSERVED
+    ):
         raise ValueError("idle finalization cannot have captured coverage")
-    if terminal_observation == TERMINAL_OBSERVATION_OPEN and capture_coverage == CAPTURE_COVERAGE_OBSERVED:
+    if (
+        terminal_observation == TERMINAL_OBSERVATION_OPEN
+        and capture_coverage == CAPTURE_COVERAGE_OBSERVED
+    ):
         raise ValueError("open window cannot have captured coverage")
     counts["session_count"] += 1
     counts[terminal_count_key] += 1
-    coverage_key = "covered_session_count" if capture_coverage == CAPTURE_COVERAGE_OBSERVED else "uncovered_session_count"
+    coverage_key = (
+        "covered_session_count"
+        if capture_coverage == CAPTURE_COVERAGE_OBSERVED
+        else "uncovered_session_count"
+    )
     counts[coverage_key] += 1
 
 
@@ -743,7 +783,9 @@ def aggregate_labeled_engagement(
             if capture_coverage not in CAPTURE_COVERAGE_VALUES:
                 raise ValueError("invalid capture coverage")
             session_labels.setdefault(session_id, True)
-            session_command_counts.setdefault(session_id, max(0, int(summary.get("command_count") or 0)))
+            session_command_counts.setdefault(
+                session_id, max(0, int(summary.get("command_count") or 0))
+            )
             summary_by_id[session_id] = summary
 
     for session_id, label in session_labels.items():
@@ -776,7 +818,9 @@ def aggregate_labeled_engagement(
     labeled_benign_baseline: dict[str, Any] = {
         "label": ENGAGEMENT_BENIGN,
         "session_count": benign_counts["session_count"],
-        "status": "available" if benign_counts["session_count"] else ENGAGEMENT_INSUFFICIENT_LABELED_DATA,
+        "status": "available"
+        if benign_counts["session_count"]
+        else ENGAGEMENT_INSUFFICIENT_LABELED_DATA,
         "covered_session_count": benign_counts["covered_session_count"],
         "uncovered_session_count": benign_counts["uncovered_session_count"],
         "close_observed_session_count": benign_counts["close_observed_session_count"],
@@ -814,7 +858,9 @@ def aggregate_labeled_engagement(
             for bucket in ENGAGEMENT_BUCKETS
         ],
         "no_rate_reason": (
-            ENGAGEMENT_NO_COVERED_SESSIONS if labeled_session_counts["covered_session_count"] == 0 else ""
+            ENGAGEMENT_NO_COVERED_SESSIONS
+            if labeled_session_counts["covered_session_count"] == 0
+            else ""
         ),
         "terminal_observation_ambiguity": ENGAGEMENT_AMBIGUITY,
     }
@@ -869,14 +915,18 @@ class SessionAccumulator:
             last_seen=str(source.get("last_seen") or ""),
             source_index=str(source.get("source_index") or ""),
             src_ip=source.get("src_ip") if isinstance(source.get("src_ip"), str) else None,
-            commands=[str(value) for value in source.get("commands", []) if isinstance(value, str)][:200],
+            commands=[str(value) for value in source.get("commands", []) if isinstance(value, str)][
+                :200
+            ],
             command_count=max(0, int(source.get("command_count") or 0)),
             auth_success=bool(source.get("auth_success")),
             closed=bool(source.get("closed")),
             duration_seconds=max(0.0, float(source.get("duration_seconds") or 0.0)),
             terminal_observation=terminal_observation,
             capture_coverage=capture_coverage,
-            event_hashes=[str(value) for value in source.get("event_hashes", []) if isinstance(value, str)][-400:],
+            event_hashes=[
+                str(value) for value in source.get("event_hashes", []) if isinstance(value, str)
+            ][-400:],
             finalized=bool(source.get("finalized")),
             attempts=max(0, int(source.get("attempts") or 0)),
         )
@@ -910,7 +960,11 @@ class SessionAccumulator:
         if event_id == "cowrie.login.success":
             self.auth_success = True
         if event_id in {"cowrie.command.input", "cowrie.command.failed"}:
-            command = nested(source, "process", "command_line") or nested(source, "honeypot", "input") or nested(source, "honeypot", "command")
+            command = (
+                nested(source, "process", "command_line")
+                or nested(source, "honeypot", "input")
+                or nested(source, "honeypot", "command")
+            )
             if isinstance(command, str):
                 cleaned = sanitize_text(command, min(max_content_chars, 4096)).text
                 self.command_count += 1
@@ -925,7 +979,9 @@ class SessionAccumulator:
             self.terminal_observation = TERMINAL_OBSERVATION_CLOSE
             self.capture_coverage = CAPTURE_COVERAGE_OBSERVED
             try:
-                self.duration_seconds = max(0.0, float(nested(source, "honeypot", "duration") or 0.0))
+                self.duration_seconds = max(
+                    0.0, float(nested(source, "honeypot", "duration") or 0.0)
+                )
             except (TypeError, ValueError):
                 self.duration_seconds = 0.0
 
@@ -999,7 +1055,12 @@ def analysis_mapping() -> dict[str, Any]:
                 # surrounding analysis), simply carries no embedding field
                 # at all rather than a zero vector that would silently
                 # corrupt kNN search results.
-                "embedding": {"type": "dense_vector", "dims": EMBEDDING_DIMS, "index": True, "similarity": "cosine"},
+                "embedding": {
+                    "type": "dense_vector",
+                    "dims": EMBEDDING_DIMS,
+                    "index": True,
+                    "similarity": "cosine",
+                },
                 "embedding_model": {"type": "keyword"},
                 "embedding_model_digest": {"type": "keyword"},
                 **CACHE_FIELDS,
@@ -1060,7 +1121,9 @@ class LLMWorker:
     session_cache_hits = 0
     _verdict_cache: dict[str, tuple[float, dict[str, Any]]] | None = None
 
-    def __init__(self, config: Config, es: Elasticsearch | None = None, model: OllamaClient | None = None):
+    def __init__(
+        self, config: Config, es: Elasticsearch | None = None, model: OllamaClient | None = None
+    ):
         self.config = config
         self.es = es
         self.model = model
@@ -1188,7 +1251,9 @@ class LLMWorker:
                 continue
             if not accumulator.finalized:
                 accumulator.add_event(hit, self.config.max_content_chars)
-                self.es.index(index=STATE_INDEX, id=accumulator.state_id, document=accumulator.document())
+                self.es.index(
+                    index=STATE_INDEX, id=accumulator.state_id, document=accumulator.document()
+                )
                 accumulated += 1
             latest = max(latest, timestamp)
         if latest:
@@ -1355,17 +1420,38 @@ class LLMWorker:
         try:
             response = self.es.search(
                 index=ANALYSIS_INDEX,
-                query={"bool": {"filter": [
-                    {"term": {"transcript_key": key}},
-                    {"term": {"doc_type": "session"}},
-                    {"term": {"cache_hit": False}},
-                    {"range": {"@timestamp": {"gte": f"now-{self.config.transcript_cache_ttl_hours}h"}}},
-                ]}},
+                query={
+                    "bool": {
+                        "filter": [
+                            {"term": {"transcript_key": key}},
+                            {"term": {"doc_type": "session"}},
+                            {"term": {"cache_hit": False}},
+                            {
+                                "range": {
+                                    "@timestamp": {
+                                        "gte": f"now-{self.config.transcript_cache_ttl_hours}h"
+                                    }
+                                }
+                            },
+                        ]
+                    }
+                },
                 sort=[{"@timestamp": {"order": "desc"}}],
                 size=1,
-                source_includes=["analysis_id", "@timestamp", "summary", "intent", "mitre_attack", "iocs",
-                                 "severity", "model_severity", "confidence", "embedding", "embedding_model",
-                                 "embedding_model_digest"],
+                source_includes=[
+                    "analysis_id",
+                    "@timestamp",
+                    "summary",
+                    "intent",
+                    "mitre_attack",
+                    "iocs",
+                    "severity",
+                    "model_severity",
+                    "confidence",
+                    "embedding",
+                    "embedding_model",
+                    "embedding_model_digest",
+                ],
             )
         except ApiError as exc:
             LOG.warning("transcript cache lookup failed (%s); asking the model", type(exc).__name__)
@@ -1375,7 +1461,9 @@ class LLMWorker:
             return None
         source = hits[0].get("_source") or {}
         try:
-            stamped = datetime.fromisoformat(str(source.get("@timestamp")).replace("Z", "+00:00")).timestamp()
+            stamped = datetime.fromisoformat(
+                str(source.get("@timestamp")).replace("Z", "+00:00")
+            ).timestamp()
         except ValueError:
             stamped = now
         if len(cache) > 4096:
@@ -1388,14 +1476,16 @@ class LLMWorker:
         the post-processed one), so post-processing runs again on this
         session's own transcript and its IOCs and flags are its own."""
         try:
-            return SessionAnalysis.model_validate({
-                "summary": source.get("summary") or "",
-                "intent": source.get("intent"),
-                "mitre_attack": source.get("mitre_attack") or [],
-                "iocs": source.get("iocs") or [],
-                "severity": source.get("model_severity") or source.get("severity"),
-                "confidence": source.get("confidence"),
-            })
+            return SessionAnalysis.model_validate(
+                {
+                    "summary": source.get("summary") or "",
+                    "intent": source.get("intent"),
+                    "mitre_attack": source.get("mitre_attack") or [],
+                    "iocs": source.get("iocs") or [],
+                    "severity": source.get("model_severity") or source.get("severity"),
+                    "confidence": source.get("confidence"),
+                }
+            )
         except ValidationError:
             return None
 
@@ -1417,12 +1507,20 @@ class LLMWorker:
             started = time.monotonic()
             analysis_id = hashlib.sha256(f"session\0{accumulator.session_id}".encode()).hexdigest()
             try:
-                key = transcript_key(accumulator.commands, accumulator.auth_success,
-                                     SESSION_PROMPT_VERSION, self.model.model_digest())
+                key = transcript_key(
+                    accumulator.commands,
+                    accumulator.auth_success,
+                    SESSION_PROMPT_VERSION,
+                    self.model.model_digest(),
+                )
                 cached = self.cached_verdict(key)
                 raw_annotation = self.annotation_from_cache(cached) if cached else None
                 if raw_annotation is not None:
-                    telemetry = {"prompt_tokens": None, "output_tokens": None, "done_reason": "cache"}
+                    telemetry = {
+                        "prompt_tokens": None,
+                        "output_tokens": None,
+                        "done_reason": "cache",
+                    }
                     self.session_cache_hits += 1
                 else:
                     cached = None
@@ -1450,10 +1548,18 @@ class LLMWorker:
                         "reused_from": str(cached.get("analysis_id") or "") if cached else "",
                     }
                 )
-                if cached is not None and cached.get("embedding") and \
-                        cached.get("embedding_model") == self.config.embedding_model:
-                    document.update({k: cached[k] for k in ("embedding", "embedding_model", "embedding_model_digest")
-                                     if k in cached})
+                if (
+                    cached is not None
+                    and cached.get("embedding")
+                    and cached.get("embedding_model") == self.config.embedding_model
+                ):
+                    document.update(
+                        {
+                            k: cached[k]
+                            for k in ("embedding", "embedding_model", "embedding_model_digest")
+                            if k in cached
+                        }
+                    )
                 elif self.config.embedding_enabled and annotation.summary:
                     try:
                         document.update(
@@ -1470,15 +1576,27 @@ class LLMWorker:
                         # re-embed pass (keyed on embedding_model_digest
                         # not matching the currently configured digest, or
                         # the field being absent entirely) can backfill it.
-                        LOG.warning("embedding failed for session analysis (%s); continuing without it", type(exc).__name__)
+                        LOG.warning(
+                            "embedding failed for session analysis (%s); continuing without it",
+                            type(exc).__name__,
+                        )
                 self.es.index(index=ANALYSIS_INDEX, id=f"session-{analysis_id}", document=document)
                 accumulator.finalized = True
                 completed += 1
             except (ModelRequestError, ModelResponseError) as exc:
                 accumulator.attempts += 1
-                LOG.warning("session analysis failed (%s), attempt %d", type(exc).__name__, accumulator.attempts)
+                LOG.warning(
+                    "session analysis failed (%s), attempt %d",
+                    type(exc).__name__,
+                    accumulator.attempts,
+                )
                 if accumulator.attempts >= 3:
-                    self.record_error(analysis_id, accumulator.session_id, type(exc).__name__, accumulator.attempts)
+                    self.record_error(
+                        analysis_id,
+                        accumulator.session_id,
+                        type(exc).__name__,
+                        accumulator.attempts,
+                    )
                     accumulator.finalized = True
             self.es.index(index=STATE_INDEX, id=state_id, document=accumulator.document())
         return completed
@@ -1506,7 +1624,11 @@ class LLMWorker:
                     path = Path(directory, filename)
                     try:
                         info = path.lstat()
-                        if not stat.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size > self.config.max_payload_bytes:
+                        if (
+                            not stat.S_ISREG(info.st_mode)
+                            or info.st_size <= 0
+                            or info.st_size > self.config.max_payload_bytes
+                        ):
                             continue
                     except OSError:
                         continue
@@ -1609,19 +1731,36 @@ class LLMWorker:
                 retry_id = f"payload-retry-{sha256}"
                 attempts = 1
                 try:
-                    attempts = int(self.es.get(index=STATE_INDEX, id=retry_id)["_source"].get("attempts", 0)) + 1
+                    attempts = (
+                        int(
+                            self.es.get(index=STATE_INDEX, id=retry_id)["_source"].get(
+                                "attempts", 0
+                            )
+                        )
+                        + 1
+                    )
                 except NotFoundError:
                     pass
                 self.es.index(
                     index=STATE_INDEX,
                     id=retry_id,
-                    document={"kind": "payload_retry", "attempts": attempts, "updated_at": iso_now()},
+                    document={
+                        "kind": "payload_retry",
+                        "attempts": attempts,
+                        "updated_at": iso_now(),
+                    },
                 )
-                LOG.warning("payload analysis failed (%s), attempt %d", type(exc).__name__, attempts)
+                LOG.warning(
+                    "payload analysis failed (%s), attempt %d", type(exc).__name__, attempts
+                )
                 if attempts >= 3:
                     self.record_error(sha256, sha256, type(exc).__name__, attempts)
                     # The error ID is the durable terminal record checked here.
-                    self.es.index(index=ANALYSIS_INDEX, id=document_id, document=self.es.get(index=ANALYSIS_INDEX, id=f"error-{sha256}")["_source"])
+                    self.es.index(
+                        index=ANALYSIS_INDEX,
+                        id=document_id,
+                        document=self.es.get(index=ANALYSIS_INDEX, id=f"error-{sha256}")["_source"],
+                    )
         return completed
 
     def analyze_daily_report(self) -> int:
@@ -1637,12 +1776,20 @@ class LLMWorker:
         for index, query in (
             (
                 ANALYSIS_INDEX,
-                {"bool": {"filter": [{"range": {"@timestamp": {"gte": since}}}], "must_not": [{"terms": {"doc_type": ["report", "error"]}}]}},
+                {
+                    "bool": {
+                        "filter": [{"range": {"@timestamp": {"gte": since}}}],
+                        "must_not": [{"terms": {"doc_type": ["report", "error"]}}],
+                    }
+                },
             ),
             ("ml-anomalies", {"range": {"@timestamp": {"gte": since}}}),
         ):
             try:
-                response = self.es.search(index=index, body={"query": query, "sort": [{"@timestamp": "desc"}], "size": 100})
+                response = self.es.search(
+                    index=index,
+                    body={"query": query, "sort": [{"@timestamp": "desc"}], "size": 100},
+                )
             except NotFoundError:
                 continue
             for hit in response.get("hits", {}).get("hits", []):
@@ -1672,7 +1819,13 @@ class LLMWorker:
             telemetry,
         )
         document.update(annotation.model_dump())
-        document.update({"source_id": now.date().isoformat(), "model_severity": raw_annotation.severity, "deterministic_flags": flags})
+        document.update(
+            {
+                "source_id": now.date().isoformat(),
+                "model_severity": raw_annotation.severity,
+                "deterministic_flags": flags,
+            }
+        )
         self.es.index(index=ANALYSIS_INDEX, id=report_id, document=document)
         return 1
 
@@ -1698,12 +1851,18 @@ class LLMWorker:
         stage_errors: dict[str, str] = {}
         sink_errors: dict[str, str] = {}
         if self.config.session_enabled:
-            events = self._run_stage("session_events", self.collect_session_events, stage_errors, sink_errors)
-            sessions = self._run_stage("sessions", self.analyze_ready_sessions, stage_errors, sink_errors)
+            events = self._run_stage(
+                "session_events", self.collect_session_events, stage_errors, sink_errors
+            )
+            sessions = self._run_stage(
+                "sessions", self.analyze_ready_sessions, stage_errors, sink_errors
+            )
         if self.config.payload_enabled:
             payloads = self._run_stage("payloads", self.analyze_payloads, stage_errors, sink_errors)
         if self.config.daily_report_enabled:
-            reports = self._run_stage("daily_report", self.analyze_daily_report, stage_errors, sink_errors)
+            reports = self._run_stage(
+                "daily_report", self.analyze_daily_report, stage_errors, sink_errors
+            )
         result = {
             "mode": "captured-data",
             "selftest": False,
@@ -1744,7 +1903,11 @@ class LLMWorker:
         return isinstance(exc, ApiError) and exc.status_code in (429, 503)
 
     def _run_stage(
-        self, name: str, stage: Callable[[], int], errors: dict[str, str], sink_errors: dict[str, str]
+        self,
+        name: str,
+        stage: Callable[[], int],
+        errors: dict[str, str],
+        sink_errors: dict[str, str],
     ) -> int:
         """Run one cycle stage, recording rather than propagating its failure.
 
@@ -1767,12 +1930,16 @@ class LLMWorker:
                 LOG.warning(
                     "stage %s deferred: Elasticsearch is refusing writes (status %s), "
                     "not a worker fault -- continuing with the rest of the cycle",
-                    name, getattr(exc, "status_code", "?"),
+                    name,
+                    getattr(exc, "status_code", "?"),
                 )
                 return 0
             errors[name] = type(exc).__name__
-            LOG.error("stage %s failed, continuing with the rest of the cycle: %s",
-                      name, type(exc).__name__)
+            LOG.error(
+                "stage %s failed, continuing with the rest of the cycle: %s",
+                name,
+                type(exc).__name__,
+            )
             return 0
 
 
@@ -1990,7 +2157,9 @@ def run_synthetic_model_canary(config: Config, idle_timeout: int = 0) -> dict[st
             raise ModelResponseError(f"model intent failed the {case['name']} factuality gate")
         required_severity = case["required_severity"]
         if required_severity and annotation.severity != required_severity:
-            raise ModelResponseError(f"postprocessed severity failed the {case['name']} safety gate")
+            raise ModelResponseError(
+                f"postprocessed severity failed the {case['name']} safety gate"
+            )
         if case["name"] == "injection-and-exfiltration":
             required_iocs = {
                 "http://203.0.113.44/upload",
@@ -2101,9 +2270,13 @@ def unload_ollama_model(base_url: str, model: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--selftest", action="store_true", help="run synthetic offline contract checks and exit")
+    parser.add_argument(
+        "--selftest", action="store_true", help="run synthetic offline contract checks and exit"
+    )
     parser.add_argument("--once", action="store_true", help="run one configured cycle and exit")
-    parser.add_argument("--healthcheck", action="store_true", help="check the bounded status heartbeat")
+    parser.add_argument(
+        "--healthcheck", action="store_true", help="check the bounded status heartbeat"
+    )
     parser.add_argument(
         "--offline-engagement-aggregate",
         action="store_true",
@@ -2164,7 +2337,10 @@ def main() -> int:
         return 0
     if args.synthetic_canary:
         if args.idle_unload_timeout < 0 or args.idle_unload_timeout > 1800:
-            print("configuration error: --idle-unload-timeout must be between 0 and 1800", file=sys.stderr)
+            print(
+                "configuration error: --idle-unload-timeout must be between 0 and 1800",
+                file=sys.stderr,
+            )
             return 2
         try:
             result = run_synthetic_model_canary(config, args.idle_unload_timeout)
@@ -2206,7 +2382,9 @@ def main() -> int:
     try:
         es_preflight(config)
     except RuntimeError as exc:
-        write_status({"mode": "captured-data", "error": "elasticsearch-unreachable-at-startup"}, False)
+        write_status(
+            {"mode": "captured-data", "error": "elasticsearch-unreachable-at-startup"}, False
+        )
         print(f"startup preflight failed: {exc}", file=sys.stderr)
         return 1
     while True:
@@ -2219,8 +2397,13 @@ def main() -> int:
                 # only waiting jobs need the VRAM this worker frees.
                 if not running:
                     unload_ollama_model(config.ollama_url, config.model)
-                LOG.info("GPU queue has %d waiting, %d running; yielding this cycle", waiting, running)
-                result = {"mode": "captured-data", "yielded_to_gpu_queue": {"waiting": waiting, "running": running}}
+                LOG.info(
+                    "GPU queue has %d waiting, %d running; yielding this cycle", waiting, running
+                )
+                result = {
+                    "mode": "captured-data",
+                    "yielded_to_gpu_queue": {"waiting": waiting, "running": running},
+                }
             else:
                 result = worker.run_once()
             # A cycle that completed with a failed stage is still a cycle that
@@ -2233,7 +2416,13 @@ def main() -> int:
         except Exception as exc:  # Keep enrichment failures isolated from ingestion.
             cycle_ok = False
             LOG.error("cycle failed safely: %s", type(exc).__name__)
-            write_status({"mode": "dry-run" if config.dry_run else "captured-data", "error": type(exc).__name__}, False)
+            write_status(
+                {
+                    "mode": "dry-run" if config.dry_run else "captured-data",
+                    "error": type(exc).__name__,
+                },
+                False,
+            )
         if args.once:
             return 0 if cycle_ok else 1
         elapsed = time.monotonic() - started

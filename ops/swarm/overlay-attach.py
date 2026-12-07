@@ -41,6 +41,7 @@ dockerd restores it. Without that, the next restore would fail on it.
 A listed container that runs without one of its `start` overlays is reported as
 an ERROR and keeps the pass unsettled; that needs a compose recreate.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -89,9 +90,15 @@ def parse_config(text: str) -> Config:
         if mode == "anchor-image" and len(args) == 1:
             anchor = args[0]
             continue
-        if mode not in ("start", "connect") or len(args) < 2 or (mode == "start" and len(args) != 2):
-            raise ValueError(f"line {lineno}: expected 'start CONTAINER NETWORK', "
-                             f"'connect CONTAINER NETWORK [ALIAS...]' or 'anchor-image IMAGE': {raw!r}")
+        if (
+            mode not in ("start", "connect")
+            or len(args) < 2
+            or (mode == "start" and len(args) != 2)
+        ):
+            raise ValueError(
+                f"line {lineno}: expected 'start CONTAINER NETWORK', "
+                f"'connect CONTAINER NETWORK [ALIAS...]' or 'anchor-image IMAGE': {raw!r}"
+            )
         name, net, aliases = args[0], args[1], args[2:]
         t = targets.setdefault(name, Target(name))
         if net in t.start_nets or net in t.connect:
@@ -135,9 +142,19 @@ class Docker:
         return self.run("network", "inspect", "--format", "{{.Id}}", net, timeout=60)[0] == 0
 
     def stopped_compose_containers(self) -> list[str]:
-        rc, out, _ = self.run("ps", "-a", "--filter", "label=com.docker.compose.project",
-                              "--filter", "status=exited", "--filter", "status=created",
-                              "--format", "{{.Names}}", timeout=60)
+        rc, out, _ = self.run(
+            "ps",
+            "-a",
+            "--filter",
+            "label=com.docker.compose.project",
+            "--filter",
+            "status=exited",
+            "--filter",
+            "status=created",
+            "--format",
+            "{{.Names}}",
+            timeout=60,
+        )
         return out.split() if rc == 0 else []
 
 
@@ -166,10 +183,29 @@ class Attacher:
         name = ANCHOR_PREFIX + net
         self.docker.run("rm", "-f", name, timeout=60)
         rc, _, err = self.docker.run(
-            "run", "-d", "--rm", "--pull", "never", "--name", name, "--network", net,
-            "--label", f"{ANCHOR_LABEL}=3837", "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges", "--log-driver", "none",
-            self.cfg.anchor_image, "sleep", "600", timeout=180)
+            "run",
+            "-d",
+            "--rm",
+            "--pull",
+            "never",
+            "--name",
+            name,
+            "--network",
+            net,
+            "--label",
+            f"{ANCHOR_LABEL}=3837",
+            "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--log-driver",
+            "none",
+            self.cfg.anchor_image,
+            "sleep",
+            "600",
+            timeout=180,
+        )
         if rc != 0:
             self.log(f"anchor {net}: {err.strip() or f'rc {rc}'}")
             return None
@@ -202,7 +238,9 @@ class Attacher:
                 self.say_once(f"{t.name}/{net}", f"{t.name}: on {net}")
                 continue
             if not self.docker.network_exists(net):
-                self.say_once(f"{t.name}/{net}", f"{t.name}: {net} does not exist yet; not attaching")
+                self.say_once(
+                    f"{t.name}/{net}", f"{t.name}: {net} does not exist yet; not attaching"
+                )
                 continue
             args = ["network", "connect"]
             for a in aliases:
@@ -210,7 +248,10 @@ class Attacher:
             rc, _, err = self.docker.run(*args, net, t.name)
             if rc == 0:
                 self._said.pop(f"{t.name}/{net}", None)
-                self.log(f"{t.name}: connected to {net}" + (f" as {', '.join(aliases)}" if aliases else ""))
+                self.log(
+                    f"{t.name}: connected to {net}"
+                    + (f" as {', '.join(aliases)}" if aliases else "")
+                )
             else:
                 ok = False
                 self.say_once(f"{t.name}/{net}", f"{t.name}: connect {net} failed: {err.strip()}")
@@ -224,8 +265,11 @@ class Attacher:
         if not info["running"]:
             restore_failed = info["policy"] in RESTORED_POLICIES and info["error"]
             if not (forced or restore_failed):
-                self.say_once(t.name, f"{t.name}: {info['status']} with no start error "
-                                      f"(policy {info['policy']}); left down")
+                self.say_once(
+                    t.name,
+                    f"{t.name}: {info['status']} with no start error "
+                    f"(policy {info['policy']}); left down",
+                )
                 return True
             if not forced:
                 self.log(f"{t.name}: dockerd's start failed: {info['error']}")
@@ -245,9 +289,11 @@ class Attacher:
         if not missing:
             self._said.pop(f"{t.name}/start-nets", None)
             return True
-        self.say_once(f"{t.name}/start-nets",
-                      f"ERROR {t.name}: running without {', '.join(missing)}; recreate it "
-                      "(compose up -d --no-deps --force-recreate <service>)")
+        self.say_once(
+            f"{t.name}/start-nets",
+            f"ERROR {t.name}: running without {', '.join(missing)}; recreate it "
+            "(compose up -d --no-deps --force-recreate <service>)",
+        )
         return False
 
     # -- passes ------------------------------------------------------------
@@ -270,11 +316,19 @@ class Attacher:
                 continue
             info = self.docker.container(name)
             if info and info["policy"] in RESTORED_POLICIES and "network" in info["error"]:
-                self.log(f"WARNING {name}: not listed but failed on a network: {info['error']} "
-                         "(add it to the overlay-attach config)")
+                self.log(
+                    f"WARNING {name}: not listed but failed on a network: {info['error']} "
+                    "(add it to the overlay-attach config)"
+                )
 
-    def until_settled(self, window: int = BOOT_WINDOW, interval: int = FAST_INTERVAL,
-                      forced: set[str] = frozenset(), sleep=time.sleep, clock=time.monotonic) -> bool:
+    def until_settled(
+        self,
+        window: int = BOOT_WINDOW,
+        interval: int = FAST_INTERVAL,
+        forced: set[str] = frozenset(),
+        sleep=time.sleep,
+        clock=time.monotonic,
+    ) -> bool:
         deadline = clock() + window
         while True:
             if self.reconcile(forced):
@@ -289,8 +343,11 @@ class Attacher:
             for net in t.connect:
                 if info and net in info["networks"]:
                     rc, _, err = self.docker.run("network", "disconnect", net, t.name, timeout=60)
-                    self.log(f"{t.name}: disconnected from {net}" if rc == 0
-                             else f"{t.name}: disconnect {net} failed: {err.strip()}")
+                    self.log(
+                        f"{t.name}: disconnected from {net}"
+                        if rc == 0
+                        else f"{t.name}: disconnect {net} failed: {err.strip()}"
+                    )
 
     def status(self) -> list[str]:
         rows = []
@@ -300,8 +357,10 @@ class Attacher:
                 rows.append(f"{t.name}: missing")
                 continue
             want = ",".join(t.start_nets + [f"+{n}" for n in t.connect])
-            rows.append(f"{t.name}: {info['status']} policy={info['policy']} want={want} "
-                        f"nets={','.join(info['networks'])} error={info['error'] or '-'}")
+            rows.append(
+                f"{t.name}: {info['status']} policy={info['policy']} want={want} "
+                f"nets={','.join(info['networks'])} error={info['error'] or '-'}"
+            )
         return rows
 
 
@@ -328,13 +387,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "start":
         unknown = sorted(set(args.containers) - set(cfg.targets))
         if not args.containers or unknown:
-            print(f"start needs listed containers; not in {args.config}: {unknown}", file=sys.stderr)
+            print(
+                f"start needs listed containers; not in {args.config}: {unknown}", file=sys.stderr
+            )
             return 2
         return 0 if a.until_settled(window=120, forced=set(args.containers)) else 1
     a.clear_anchors()
     settled = a.until_settled()
     a.report_unlisted()
-    a.log("settled" if settled else f"not settled after {BOOT_WINDOW}s; retrying every {SLOW_INTERVAL}s")
+    a.log(
+        "settled"
+        if settled
+        else f"not settled after {BOOT_WINDOW}s; retrying every {SLOW_INTERVAL}s"
+    )
     if args.command == "once":
         return 0 if settled else 1
     while True:

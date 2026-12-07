@@ -21,20 +21,23 @@ real PJL-protocol activity in the noise. This does not touch behavior: the
 "?" reply and dionaea's own connection-level event recording (which does
 not depend on this log call at all) are unchanged.
 """
+
 from pathlib import Path
 
-MARKER = "honeypot-stack: quiet the non-PJL warning to match this file's own DEBUG convention (#339)"
+MARKER = (
+    "honeypot-stack: quiet the non-PJL warning to match this file's own DEBUG convention (#339)"
+)
 TARGET = Path("/opt/dionaea/lib/dionaea/python/dionaea/printer.py")
 
 ANCHOR = (
     "        logger.warning(\"unable to find command for '%s'\", str(line))\n"
-    "        self.reply(\"?\")\n"
+    '        self.reply("?")\n'
 )
 
 REPLACEMENT = (
     f"        # --- {MARKER} ---\n"
     "        logger.debug(\"unable to find command for '%s'\", str(line))\n"
-    "        self.reply(\"?\")\n"
+    '        self.reply("?")\n'
 )
 
 text = TARGET.read_text()
@@ -42,7 +45,9 @@ if MARKER in text:
     print(f"printer_patch: {TARGET} already patched, skipping")
 else:
     if text.count(ANCHOR) != 1:
-        raise SystemExit("printer_patch: expected exactly one occurrence of the unable-to-find-command anchor, refusing to patch blind")
+        raise SystemExit(
+            "printer_patch: expected exactly one occurrence of the unable-to-find-command anchor, refusing to patch blind"
+        )
     text = text.replace(ANCHOR, REPLACEMENT, 1)
     TARGET.write_text(text)
     print(f"printer_patch: quieted the non-PJL warning in {TARGET}")

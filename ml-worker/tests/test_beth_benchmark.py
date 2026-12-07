@@ -69,12 +69,8 @@ def _write_published_layout(tmp_path: Path) -> Path:
     data_dir.mkdir()
     # The benign `ubuntu` overlap is documented in the published split; the
     # attack host remains absent from train and validation.
-    pd.DataFrame(_frame("ubuntu", count=12)).to_csv(
-        data_dir / SPLIT_FILES["train"], index=False
-    )
-    pd.DataFrame(_frame("ubuntu", count=10)).to_csv(
-        data_dir / SPLIT_FILES["val"], index=False
-    )
+    pd.DataFrame(_frame("ubuntu", count=12)).to_csv(data_dir / SPLIT_FILES["train"], index=False)
+    pd.DataFrame(_frame("ubuntu", count=10)).to_csv(data_dir / SPLIT_FILES["val"], index=False)
     pd.DataFrame(_frame("ip-10-100-1-217", count=12, evil=4)).to_csv(
         data_dir / SPLIT_FILES["test"], index=False
     )

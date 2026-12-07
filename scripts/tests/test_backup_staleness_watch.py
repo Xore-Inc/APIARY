@@ -39,7 +39,9 @@ class NewestArchiveAgeTest(unittest.TestCase):
 
     def test_empty_directory_is_none(self) -> None:
         with self._mock_helper(_Result(0, "EMPTY\n")):
-            self.assertIsNone(bsw.newest_archive_age_hours(Path("/mnt/usb-recovery/apiary-backups")))
+            self.assertIsNone(
+                bsw.newest_archive_age_hours(Path("/mnt/usb-recovery/apiary-backups"))
+            )
 
     def test_fresh_archive_is_reported(self) -> None:
         newest = bsw.time.time() - 2 * 3600

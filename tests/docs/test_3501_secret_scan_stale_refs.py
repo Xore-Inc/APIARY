@@ -26,6 +26,7 @@ is present, that it is scoped so it cannot delete the ref actually being
 checked out, and that the leftover assertion is a hard failure rather than a
 silent best-effort.
 """
+
 import re
 import subprocess
 from pathlib import Path
@@ -63,8 +64,9 @@ def test_purge_excludes_origin_head_symref():
     """update-ref refuses to delete through a symref, so `origin/HEAD` must be
     excluded or the purge aborts mid-stream on a real runner."""
     step = _secret_scan_step()
-    assert re.search(r"grep -v -e 'origin/HEAD\$'", step) or \
-        re.search(r"grep -v 'origin/HEAD\$'", step), (
+    assert re.search(r"grep -v -e 'origin/HEAD\$'", step) or re.search(
+        r"grep -v 'origin/HEAD\$'", step
+    ), (
         "the purge must exclude origin/HEAD: update-ref rejects deletes through "
         "a symref, and an aborting purge would leave the gate reading ambient refs"
     )
@@ -84,8 +86,7 @@ def test_purge_survives_a_clean_runner_under_pipefail(tmp_path):
     workflow uses, against a clone holding nothing but origin/HEAD and the
     PR's own merge ref."""
     step = _secret_scan_step()
-    snippet = re.search(r"(pr_merge_ref=.*?update-ref -d \"\$ref\".*?\n\s*done)",
-                        step, re.S)
+    snippet = re.search(r"(pr_merge_ref=.*?update-ref -d \"\$ref\".*?\n\s*done)", step, re.S)
     assert snippet, "purge loop not found verbatim"
     # The workflow interpolates the PR number; pin it so the excerpt is
     # runnable bash.
@@ -93,20 +94,25 @@ def test_purge_survives_a_clean_runner_under_pipefail(tmp_path):
 
     repo = tmp_path / "clean"
     repo.mkdir()
+
     def run(*a):
         return subprocess.run(a, cwd=repo, check=True, capture_output=True, text=True)
+
     run("git", "init", "-q", "-b", "main")
     (repo / "f.txt").write_text("x\n", encoding="utf-8")
     run("git", "add", "-A")
     run("git", "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-qm", "one")
-    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
-                         capture_output=True, text=True, check=True).stdout.strip()
+    sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
     run("git", "update-ref", "refs/remotes/origin/HEAD", sha)
     run("git", "update-ref", "refs/remotes/pull/3528/merge", sha)
 
     result = subprocess.run(
         ["bash", "-c", "set -euo pipefail\n" + script],
-        cwd=repo, capture_output=True, text=True,
+        cwd=repo,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode == 0, (
         "the purge must exit 0 on a clean runner with nothing to delete; under "
@@ -142,7 +148,7 @@ def test_leftover_refs_after_purge_is_a_hard_failure():
     )
     # The purge itself may be best-effort (`|| true`), but the post-condition
     # must not be: an unchecked purge leaves the gate measuring ambient state.
-    after = step[step.find("leftover"):]
+    after = step[step.find("leftover") :]
     assert "exit 1" in after, "a failed purge must exit non-zero, not warn"
 
 
@@ -153,34 +159,48 @@ def test_purge_is_idempotent_and_safe_on_a_clean_clone(tmp_path):
     pull ref, must leave a clean clone's `origin/main` intact, and must be
     safe to run twice."""
     step = _secret_scan_step()
-    snippet = re.search(r"(pr_merge_ref=.*?update-ref -d \"\$ref\".*?\n\s*done)",
-                        step, re.S)
+    snippet = re.search(r"(pr_merge_ref=.*?update-ref -d \"\$ref\".*?\n\s*done)", step, re.S)
     assert snippet, "purge snippet not found verbatim"
     script = "PR_MERGE_REF=3528\nexport PR_MERGE_REF\n" + snippet.group(1)
 
     repo = tmp_path / "repo"
     repo.mkdir()
+
     def run(*a):
         return subprocess.run(a, cwd=repo, check=True, capture_output=True, text=True)
+
     run("git", "init", "-q", "-b", "main")
     (repo / "f.txt").write_text("x\n", encoding="utf-8")
     run("git", "add", "-A")
     run("git", "-c", "user.email=t@e", "-c", "user.name=t", "commit", "-qm", "one")
-    main_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
-                              capture_output=True, text=True, check=True).stdout.strip()
+    main_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
     # Plant a stale remote-tracking ref, exactly what a reused workspace holds.
     run("git", "update-ref", "refs/remotes/pull/9999/head", main_sha)
 
     for _ in range(2):  # idempotent: running twice must be safe
-        subprocess.run(["bash", "-euo", "pipefail", "-c", script],
-                       cwd=repo, check=True, capture_output=True, text=True)
+        subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", script],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         left = subprocess.run(
             ["git", "for-each-ref", "--format=%(refname)", "refs/remotes"],
-            cwd=repo, capture_output=True, text=True, check=True,
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout.split()
         left = [r for r in left if not r.endswith("origin/HEAD")]
         assert left == [], f"stale refs survived the purge: {left}"
 
     # The branch the job checked out must still be there and unchanged.
-    assert subprocess.run(["git", "rev-parse", "main"], cwd=repo,
-                          capture_output=True, text=True, check=True).stdout.strip() == main_sha
+    assert (
+        subprocess.run(
+            ["git", "rev-parse", "main"], cwd=repo, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        == main_sha
+    )

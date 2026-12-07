@@ -24,6 +24,7 @@ this pointer -- the worker logs that explicitly and prune protects the
 staged version's file from deletion, so re-running the same command after
 an override always works.
 """
+
 import glob
 import os
 import re
@@ -81,13 +82,17 @@ def main(argv):
     # alone can't be that record.
     mark_staged(MODEL_DIR, name, int(ts))
     print(f"{link} -> {target}")
-    newer = [p for p in retained_versions(name)
-             if (m := _VERSION_RE.search(os.path.basename(p)))
-             and int(m.group(1)) > int(ts)]
+    newer = [
+        p
+        for p in retained_versions(name)
+        if (m := _VERSION_RE.search(os.path.basename(p))) and int(m.group(1)) > int(ts)
+    ]
     if newer:
-        print(f"note: {len(newer)} newer accepted version(s) exist; an accepted retrain "
-              f"before you restart will override this staging (the worker logs it loudly "
-              f"and keeps this file -- re-running this command re-stages it)")
+        print(
+            f"note: {len(newer)} newer accepted version(s) exist; an accepted retrain "
+            f"before you restart will override this staging (the worker logs it loudly "
+            f"and keeps this file -- re-running this command re-stages it)"
+        )
     print("Restart ml-worker for this to take effect (models load once, at process start).")
     return 0
 

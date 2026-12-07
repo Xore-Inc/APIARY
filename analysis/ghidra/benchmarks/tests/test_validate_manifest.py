@@ -38,12 +38,14 @@ class RequiredForbiddenOverlapTest(unittest.TestCase):
         """An alternative with no negation protection, unlike safe_strcpy's
         'not vulnerable', is a real collision -- forbidden_hit fires on it
         exactly as it would on a model's answer."""
-        self.write_rubric({
-            "bad_case": {
-                "required_groups": [["vulnerable"]],
-                "forbidden": ["vulnerable"],
+        self.write_rubric(
+            {
+                "bad_case": {
+                    "required_groups": [["vulnerable"]],
+                    "forbidden": ["vulnerable"],
+                }
             }
-        })
+        )
         vm.check_required_forbidden_overlap()
         self.assertEqual(vm.failures, 1)
 
@@ -51,31 +53,33 @@ class RequiredForbiddenOverlapTest(unittest.TestCase):
         """#2517: 'not vulnerable' containing 'vulnerable' is not a real
         collision under the polarity-aware runtime scorer -- this check must
         not regress to the naive substring false positive #2517 fixed."""
-        self.write_rubric({
-            "safe_strcpy_shaped": {
-                "required_groups": [["not vulnerable", "not exploitable", "safe"]],
-                "forbidden": ["vulnerable", "exploitable"],
+        self.write_rubric(
+            {
+                "safe_strcpy_shaped": {
+                    "required_groups": [["not vulnerable", "not exploitable", "safe"]],
+                    "forbidden": ["vulnerable", "exploitable"],
+                }
             }
-        })
+        )
         vm.check_required_forbidden_overlap()
         self.assertEqual(vm.failures, 0)
 
     def test_identifier_glue_does_not_false_positive(self):
         """#2037/#2517: naming the twin case ('vulnerable_strcpy') inside a
         required alternative is not a collision either."""
-        self.write_rubric({
-            "twin_reference": {
-                "required_groups": [["same shape as vulnerable_strcpy"]],
-                "forbidden": ["vulnerable"],
+        self.write_rubric(
+            {
+                "twin_reference": {
+                    "required_groups": [["same shape as vulnerable_strcpy"]],
+                    "forbidden": ["vulnerable"],
+                }
             }
-        })
+        )
         vm.check_required_forbidden_overlap()
         self.assertEqual(vm.failures, 0)
 
     def test_no_forbidden_list_is_never_flagged(self):
-        self.write_rubric({
-            "no_forbidden": {"required_groups": [["vulnerable"]], "forbidden": []}
-        })
+        self.write_rubric({"no_forbidden": {"required_groups": [["vulnerable"]], "forbidden": []}})
         vm.check_required_forbidden_overlap()
         self.assertEqual(vm.failures, 0)
 
@@ -97,17 +101,15 @@ class RubricWithoutBuildTest(unittest.TestCase):
         built used to pass every check -- record_baseline.py iterates
         *builds*, so it would just silently never be scored."""
         manifest = {"builds": [{"case_source": "a.c"}]}
-        (self.corpus_dir / "rev_cases_v2_rubric.json").write_text(json.dumps({
-            "cases": {"a": {}, "orphaned_case": {}}
-        }))
+        (self.corpus_dir / "rev_cases_v2_rubric.json").write_text(
+            json.dumps({"cases": {"a": {}, "orphaned_case": {}}})
+        )
         vm.check_rubric_and_harness_coverage(manifest)
         self.assertGreaterEqual(vm.failures, 1)
 
     def test_full_coverage_both_directions_passes(self):
         manifest = {"builds": [{"case_source": "a.c"}]}
-        (self.corpus_dir / "rev_cases_v2_rubric.json").write_text(json.dumps({
-            "cases": {"a": {}}
-        }))
+        (self.corpus_dir / "rev_cases_v2_rubric.json").write_text(json.dumps({"cases": {"a": {}}}))
         (self.corpus_dir / "verify_semantics.py").write_text("EXCLUDED: a -- no semantic harness")
         vm.check_rubric_and_harness_coverage(manifest)
         self.assertEqual(vm.failures, 0)
@@ -127,16 +129,25 @@ class ComboCompletenessTest(unittest.TestCase):
 
     def full_build(self, toolchain, opt):
         return {
-            "case_source": "a.c", "split": "train", "toolchain": toolchain, "arch": "x86_64",
-            "compiler": "gcc", "compiler_version": "1", "target_triple": "x86_64-linux-gnu",
-            "opt_level": opt, "compile_command": "gcc",
+            "case_source": "a.c",
+            "split": "train",
+            "toolchain": toolchain,
+            "arch": "x86_64",
+            "compiler": "gcc",
+            "compiler_version": "1",
+            "target_triple": "x86_64-linux-gnu",
+            "opt_level": opt,
+            "compile_command": "gcc",
             "unstripped": {"path": "a", "sha256": "0" * 64, "size": 1, "disassembly": "mov"},
             "stripped": {"path": "a.s", "sha256": "1" * 64, "size": 1, "disassembly": "mov"},
         }
 
     def full_grid_builds(self):
-        return [self.full_build(tc, opt)
-                for tc in vm.EXPECTED_TOOLCHAINS for opt in vm.EXPECTED_OPT_LEVELS]
+        return [
+            self.full_build(tc, opt)
+            for tc in vm.EXPECTED_TOOLCHAINS
+            for opt in vm.EXPECTED_OPT_LEVELS
+        ]
 
     def test_a_missing_combo_fails(self):
         """#2038 gap 3: a partially regenerated manifest -- a toolchain

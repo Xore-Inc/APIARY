@@ -50,7 +50,9 @@ def alpha_bbox(image: Image.Image, padding: int = 0) -> tuple[int, int, int, int
     )
 
 
-def colorize(mask: Image.Image, top: tuple[int, int, int], bottom: tuple[int, int, int]) -> Image.Image:
+def colorize(
+    mask: Image.Image, top: tuple[int, int, int], bottom: tuple[int, int, int]
+) -> Image.Image:
     """Use only the approved alpha geometry; RGB chroma contamination is discarded."""
     mask = mask.convert("RGBA")
     alpha = mask.getchannel("A")
@@ -81,7 +83,9 @@ def contain(image: Image.Image, size: tuple[int, int], padding: int = 0) -> Imag
     return canvas
 
 
-def on_background(image: Image.Image, size: tuple[int, int], rgb: tuple[int, int, int], padding: int) -> Image.Image:
+def on_background(
+    image: Image.Image, size: tuple[int, int], rgb: tuple[int, int, int], padding: int
+) -> Image.Image:
     canvas = Image.new("RGBA", size, (*rgb, 255))
     placed = contain(image, size, padding)
     canvas.alpha_composite(placed)
@@ -96,12 +100,14 @@ def compact_mark(source: Image.Image, color: tuple[int, int, int], size: int = 6
     """Recover the optically simplified favicon geometry on transparent copper."""
     source = source.convert("RGB")
     alpha = Image.new("L", source.size)
-    alpha.putdata([
-        min(255, max(0, pixel[0] - max(pixel[1], pixel[2]) - 14) * 12)
-        for y in range(source.height)
-        for x in range(source.width)
-        for pixel in (source.getpixel((x, y)),)
-    ])
+    alpha.putdata(
+        [
+            min(255, max(0, pixel[0] - max(pixel[1], pixel[2]) - 14) * 12)
+            for y in range(source.height)
+            for x in range(source.width)
+            for pixel in (source.getpixel((x, y)),)
+        ]
+    )
     alpha = alpha.resize((size, size), Image.Resampling.LANCZOS)
     result = Image.new("RGBA", (size, size), (*color, 255))
     result.putalpha(alpha)
@@ -151,8 +157,12 @@ def export_logos() -> dict[str, Image.Image]:
 
     # The right-hand component is the wordmark plus tagline. Keep a little connector detail.
     split = round(lockup_dark.width * 0.37)
-    wordmark_dark = crop_visible(lockup_dark.crop((split, 0, lockup_dark.width, lockup_dark.height)), 18)
-    wordmark_light = crop_visible(lockup_light.crop((split, 0, lockup_light.width, lockup_light.height)), 18)
+    wordmark_dark = crop_visible(
+        lockup_dark.crop((split, 0, lockup_dark.width, lockup_dark.height)), 18
+    )
+    wordmark_light = crop_visible(
+        lockup_light.crop((split, 0, lockup_light.width, lockup_light.height)), 18
+    )
     save_png(wordmark_dark, LOGO / "apiary-wordmark-for-dark.png")
     save_png(wordmark_light, LOGO / "apiary-wordmark-for-light.png")
 

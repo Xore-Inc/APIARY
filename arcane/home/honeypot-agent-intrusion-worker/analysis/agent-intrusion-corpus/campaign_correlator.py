@@ -15,6 +15,7 @@ No ML, no fuzzy matching -- deterministic, same posture as
 decode_correlate.py's bounded_decode ("deterministic rules own decoding...
 and critical alert gates").
 """
+
 from __future__ import annotations
 
 import dataclasses
@@ -110,7 +111,9 @@ def _parse_ts(ts: str) -> datetime:
     return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ")
 
 
-def correlate_campaigns(events: list[dict], window: timedelta = timedelta(hours=72)) -> list[Campaign]:
+def correlate_campaigns(
+    events: list[dict], window: timedelta = timedelta(hours=72)
+) -> list[Campaign]:
     """Groups events sharing a stable identifier (session, source IP, or
     C2 channel) into campaigns, within `window` of each other. Two events
     with a shared identifier more than `window` apart are NOT unioned --
@@ -153,11 +156,13 @@ def correlate_campaigns(events: list[dict], window: timedelta = timedelta(hours=
         cluster_ids: set[str] = set()
         for eid in members_sorted:
             cluster_ids |= extract_identifiers(by_id[eid]["raw"])
-        campaigns.append(Campaign(
-            event_ids=members_sorted,
-            identifiers=cluster_ids,
-            start=by_id[members_sorted[0]]["timestamp"],
-            end=by_id[members_sorted[-1]]["timestamp"],
-        ))
+        campaigns.append(
+            Campaign(
+                event_ids=members_sorted,
+                identifiers=cluster_ids,
+                start=by_id[members_sorted[0]]["timestamp"],
+                end=by_id[members_sorted[-1]]["timestamp"],
+            )
+        )
     campaigns.sort(key=lambda c: c.start)
     return campaigns

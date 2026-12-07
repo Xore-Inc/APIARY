@@ -68,14 +68,14 @@ VIRSH = os.environ.get("VIRSH_PATH", "/usr/bin/virsh")
 LIBVIRT_URI = os.environ.get("LIBVIRT_URI", "qemu:///system")
 
 MAX_FLOWS = 4000
-FEED_STREAM_CAP = 512 * 1024          # per direction, enough to parse HTTP heads and bodies
-DUMP_STREAM_CAP = 4 * 1024 * 1024     # per direction, for the stream viewer
-PREVIEW = 16 * 1024                   # body preview inside an http event
+FEED_STREAM_CAP = 512 * 1024  # per direction, enough to parse HTTP heads and bodies
+DUMP_STREAM_CAP = 4 * 1024 * 1024  # per direction, for the stream viewer
+PREVIEW = 16 * 1024  # body preview inside an http event
 MAX_HEADERS = 128
 MAX_HEADER_BYTES = 64 * 1024
 MAX_PENDING_SEGMENTS = 64
 MAX_LINE = 256 * 1024
-MAX_EVENTS = 200_000                  # per feed session, all kinds together
+MAX_EVENTS = 200_000  # per feed session, all kinds together
 READ_CHUNK = 1 << 20
 CONN_UPDATE_EVERY = 2.0
 STATS_EVERY = 2.0
@@ -121,7 +121,7 @@ def ip4(raw: bytes) -> str:
 
 
 def ip6(raw: bytes) -> str:
-    groups = [f"{int.from_bytes(raw[i:i + 2], 'big'):x}" for i in range(0, 16, 2)]
+    groups = [f"{int.from_bytes(raw[i : i + 2], 'big'):x}" for i in range(0, 16, 2)]
     return ":".join(groups)
 
 
@@ -137,8 +137,12 @@ class PcapFollower:
     """Reads a pcap file that tcpdump -U is still writing, record by record.
     A record cut by the writer is left for the next poll."""
 
-    MAGICS = {b"\xd4\xc3\xb2\xa1": ("<", 1e-6), b"\xa1\xb2\xc3\xd4": (">", 1e-6),
-              b"\x4d\x3c\xb2\xa1": ("<", 1e-9), b"\xa1\xb2\x3c\x4d": (">", 1e-9)}
+    MAGICS = {
+        b"\xd4\xc3\xb2\xa1": ("<", 1e-6),
+        b"\xa1\xb2\xc3\xd4": (">", 1e-6),
+        b"\x4d\x3c\xb2\xa1": ("<", 1e-9),
+        b"\xa1\xb2\x3c\x4d": (">", 1e-9),
+    }
 
     def __init__(self, path: Path):
         self.path = path
@@ -202,7 +206,7 @@ def l3_of(linktype: int, data: bytes):
     if linktype == 1 and len(data) >= 14:
         etype, off = struct.unpack(">H", data[12:14])[0], 14
         while etype == 0x8100 and len(data) >= off + 4:
-            etype, off = struct.unpack(">H", data[off + 2:off + 4])[0], off + 4
+            etype, off = struct.unpack(">H", data[off + 2 : off + 4])[0], off + 4
         return etype, off
     if linktype == 113 and len(data) >= 16:
         return struct.unpack(">H", data[14:16])[0], 16
@@ -221,27 +225,35 @@ def decode(linktype: int, data: bytes):
     etype, off = l3
     if etype == 0x0800 and len(data) >= off + 20:
         ihl = (data[off] & 0x0F) * 4
-        total = struct.unpack(">H", data[off + 2:off + 4])[0]
-        frag = struct.unpack(">H", data[off + 6:off + 8])[0]
+        total = struct.unpack(">H", data[off + 2 : off + 4])[0]
+        frag = struct.unpack(">H", data[off + 6 : off + 8])[0]
         if frag & 0x1FFF:
             return None  # a later fragment: nothing parseable for this view
-        proto, src, dst = data[off + 9], ip4(data[off + 12:off + 16]), ip4(data[off + 16:off + 20])
+        proto, src, dst = (
+            data[off + 9],
+            ip4(data[off + 12 : off + 16]),
+            ip4(data[off + 16 : off + 20]),
+        )
         l4 = off + ihl
         end = min(len(data), off + total) if total else len(data)
     elif etype == 0x86DD and len(data) >= off + 40:
-        proto, src, dst = data[off + 6], ip6(data[off + 8:off + 24]), ip6(data[off + 24:off + 40])
+        proto, src, dst = (
+            data[off + 6],
+            ip6(data[off + 8 : off + 24]),
+            ip6(data[off + 24 : off + 40]),
+        )
         l4 = off + 40
-        end = min(len(data), l4 + struct.unpack(">H", data[off + 4:off + 6])[0])
+        end = min(len(data), l4 + struct.unpack(">H", data[off + 4 : off + 6])[0])
     else:
         return None
     if proto == 6 and end >= l4 + 20:
-        sport, dport, seq = struct.unpack(">HHI", data[l4:l4 + 8])
+        sport, dport, seq = struct.unpack(">HHI", data[l4 : l4 + 8])
         doff = (data[l4 + 12] >> 4) * 4
         flags = data[l4 + 13]
-        return "tcp", src, sport, dst, dport, flags, seq, data[l4 + doff:end]
+        return "tcp", src, sport, dst, dport, flags, seq, data[l4 + doff : end]
     if proto == 17 and end >= l4 + 8:
-        sport, dport = struct.unpack(">HH", data[l4:l4 + 4])
-        return "udp", src, sport, dst, dport, 0, 0, data[l4 + 8:end]
+        sport, dport = struct.unpack(">HH", data[l4 : l4 + 4])
+        return "udp", src, sport, dst, dport, 0, 0, data[l4 + 8 : end]
     if proto in (1, 58):
         return "icmp", src, 0, dst, 0, 0, 0, b""
     return None
@@ -249,7 +261,19 @@ def decode(linktype: int, data: bytes):
 
 # --- DNS -------------------------------------------------------------------------------
 
-QTYPES = {1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 12: "PTR", 15: "MX", 16: "TXT", 28: "AAAA", 33: "SRV", 65: "HTTPS", 255: "ANY"}
+QTYPES = {
+    1: "A",
+    2: "NS",
+    5: "CNAME",
+    6: "SOA",
+    12: "PTR",
+    15: "MX",
+    16: "TXT",
+    28: "AAAA",
+    33: "SRV",
+    65: "HTTPS",
+    255: "ANY",
+}
 
 
 def dns_name(msg: bytes, pos: int, depth: int = 0):
@@ -273,7 +297,7 @@ def dns_name(msg: bytes, pos: int, depth: int = 0):
             pos += 2
             jumped_to = pos
             break
-        part = msg[pos + 1:pos + 1 + n]
+        part = msg[pos + 1 : pos + 1 + n]
         if len(part) < n:
             return None, pos
         labels.append(re.sub(r"[^A-Za-z0-9_*-]", "?", part.decode("latin-1")))
@@ -291,16 +315,16 @@ def parse_dns(payload: bytes):
     qname, pos = dns_name(payload, 12)
     if qname is None or pos + 4 > len(payload):
         return None
-    qtype = struct.unpack(">H", payload[pos:pos + 2])[0]
+    qtype = struct.unpack(">H", payload[pos : pos + 2])[0]
     pos += 4
     answers = []
     for _ in range(min(an, 32)):
         name, pos = dns_name(payload, pos)
         if name is None or pos + 10 > len(payload):
             break
-        rtype, _cls, ttl, rdlen = struct.unpack(">HHIH", payload[pos:pos + 10])
+        rtype, _cls, ttl, rdlen = struct.unpack(">HHIH", payload[pos : pos + 10])
         pos += 10
-        rdata = payload[pos:pos + rdlen]
+        rdata = payload[pos : pos + rdlen]
         value = ""
         if rtype == 1 and rdlen == 4:
             value = ip4(rdata)
@@ -309,12 +333,18 @@ def parse_dns(payload: bytes):
         elif rtype in (5, 2, 12):
             value = dns_name(payload, pos)[0] or ""
         elif rtype == 16 and rdata:
-            value = clean(rdata[1:1 + rdata[0]].decode("latin-1"), 255)
+            value = clean(rdata[1 : 1 + rdata[0]].decode("latin-1"), 255)
         if value:
             answers.append({"type": QTYPES.get(rtype, str(rtype)), "value": value, "ttl": ttl})
         pos += rdlen
-    return {"tid": tid, "response": bool(flags & 0x8000), "rcode": flags & 0x000F,
-            "qname": qname, "qtype": QTYPES.get(qtype, str(qtype)), "answers": answers}
+    return {
+        "tid": tid,
+        "response": bool(flags & 0x8000),
+        "rcode": flags & 0x000F,
+        "qname": qname,
+        "qtype": QTYPES.get(qtype, str(qtype)),
+        "answers": answers,
+    }
 
 
 # --- TLS -------------------------------------------------------------------------------
@@ -328,17 +358,17 @@ def tls_sni(data: bytes) -> str:
         pos = 5 + 4 + 2 + 32
         sid = data[pos]
         pos += 1 + sid
-        cs = struct.unpack(">H", data[pos:pos + 2])[0]
+        cs = struct.unpack(">H", data[pos : pos + 2])[0]
         pos += 2 + cs
         cm = data[pos]
         pos += 1 + cm
-        ext_end = pos + 2 + struct.unpack(">H", data[pos:pos + 2])[0]
+        ext_end = pos + 2 + struct.unpack(">H", data[pos : pos + 2])[0]
         pos += 2
         while pos + 4 <= min(ext_end, len(data)):
-            etype, elen = struct.unpack(">HH", data[pos:pos + 4])
+            etype, elen = struct.unpack(">HH", data[pos : pos + 4])
             if etype == 0:
-                name_len = struct.unpack(">H", data[pos + 7:pos + 9])[0]
-                return clean(data[pos + 9:pos + 9 + name_len].decode("latin-1"), 253)
+                name_len = struct.unpack(">H", data[pos + 7 : pos + 9])[0]
+                return clean(data[pos + 9 : pos + 9 + name_len].decode("latin-1"), 253)
             pos += 4 + elen
     except (IndexError, struct.error):
         return ""
@@ -418,11 +448,13 @@ def parse_head(buf: bytearray, start: int):
         return None
     lines = bytes(buf[start:end]).split(b"\r\n")
     headers = []
-    for line in lines[1:MAX_HEADERS + 1]:
+    for line in lines[1 : MAX_HEADERS + 1]:
         k, sep, v = line.partition(b":")
         if not sep:
             continue
-        headers.append([clean(k.decode("latin-1").strip(), 256), clean(v.decode("latin-1").strip(), 8192)])
+        headers.append(
+            [clean(k.decode("latin-1").strip(), 256), clean(v.decode("latin-1").strip(), 8192)]
+        )
     return lines[0], headers, end + 4
 
 
@@ -480,20 +512,48 @@ class Http:
                 self.dead = True
                 break
             method = m.group(1).decode()
-            blen, complete = body_extent(stream.data, body_start, headers, closed, method in ("GET", "HEAD", "OPTIONS", "DELETE") and not header_value(headers, "content-length") and "chunked" not in header_value(headers, "transfer-encoding").lower())
+            blen, complete = body_extent(
+                stream.data,
+                body_start,
+                headers,
+                closed,
+                method in ("GET", "HEAD", "OPTIONS", "DELETE")
+                and not header_value(headers, "content-length")
+                and "chunked" not in header_value(headers, "transfer-encoding").lower(),
+            )
             if not complete:
                 break
             self.count += 1
             target = clean(m.group(2).decode("latin-1"), 8192)
             host = header_value(headers, "host") or flow.server[0]
-            url = target if target.startswith(("http://", "https://")) else f"http://{host}{target if target.startswith('/') else '/' + target}"
-            body = bytes(stream.data[body_start:body_start + blen])
-            ev = {"k": "http", "id": f"{flow.id}#{self.count}", "conn": flow.id, "t": round(t, 3), "source": "pcap",
-                  "method": method, "url": url, "host": clean(host, 253), "path": target, "version": m.group(3).decode(),
-                  "req_headers": headers, "req_head_offset": self.req_pos, "req_body_offset": body_start, "req_body_len": blen,
-                  "req_body_preview": b64(body[:PREVIEW]), "req_body_size": blen,
-                  "client": f"{flow.client[0]}:{flow.client[1]}", "server": f"{flow.server[0]}:{flow.server[1]}",
-                  "status": 0, "sni": flow.sni}
+            url = (
+                target
+                if target.startswith(("http://", "https://"))
+                else f"http://{host}{target if target.startswith('/') else '/' + target}"
+            )
+            body = bytes(stream.data[body_start : body_start + blen])
+            ev = {
+                "k": "http",
+                "id": f"{flow.id}#{self.count}",
+                "conn": flow.id,
+                "t": round(t, 3),
+                "source": "pcap",
+                "method": method,
+                "url": url,
+                "host": clean(host, 253),
+                "path": target,
+                "version": m.group(3).decode(),
+                "req_headers": headers,
+                "req_head_offset": self.req_pos,
+                "req_body_offset": body_start,
+                "req_body_len": blen,
+                "req_body_preview": b64(body[:PREVIEW]),
+                "req_body_size": blen,
+                "client": f"{flow.client[0]}:{flow.client[1]}",
+                "server": f"{flow.server[0]}:{flow.server[1]}",
+                "status": 0,
+                "sni": flow.sni,
+            }
             self.req_pos = body_start + blen
             self.waiting.append(ev)
             out.append(ev)
@@ -520,21 +580,50 @@ class Http:
                 self.resp_pos = body_start
                 continue
             self.waiting.pop(0)
-            body = bytes(stream.data[body_start:body_start + blen])
-            out.append({"k": "http_response", "id": req["id"], "conn": req["conn"], "t": round(t, 3), "status": status,
-                        "reason": clean((m.group(3) or b"").decode("latin-1"), 256), "resp_headers": headers,
-                        "resp_head_offset": self.resp_pos, "resp_body_offset": body_start, "resp_body_len": blen,
-                        "resp_body_preview": b64(body[:PREVIEW]), "resp_body_size": blen,
-                        "content_type": clean(header_value(headers, "content-type"), 256),
-                        "content_encoding": clean(header_value(headers, "content-encoding"), 64),
-                        "truncated": stream.truncated})
+            body = bytes(stream.data[body_start : body_start + blen])
+            out.append(
+                {
+                    "k": "http_response",
+                    "id": req["id"],
+                    "conn": req["conn"],
+                    "t": round(t, 3),
+                    "status": status,
+                    "reason": clean((m.group(3) or b"").decode("latin-1"), 256),
+                    "resp_headers": headers,
+                    "resp_head_offset": self.resp_pos,
+                    "resp_body_offset": body_start,
+                    "resp_body_len": blen,
+                    "resp_body_preview": b64(body[:PREVIEW]),
+                    "resp_body_size": blen,
+                    "content_type": clean(header_value(headers, "content-type"), 256),
+                    "content_encoding": clean(header_value(headers, "content-encoding"), 64),
+                    "truncated": stream.truncated,
+                }
+            )
             self.resp_pos = body_start + blen
         return out
 
 
 class Flow:
-    __slots__ = ("id", "proto", "client", "server", "first", "last", "pkts", "bytes", "sni", "state",
-                 "c2s", "s2c", "http", "updated", "dirty", "keep", "cc")
+    __slots__ = (
+        "id",
+        "proto",
+        "client",
+        "server",
+        "first",
+        "last",
+        "pkts",
+        "bytes",
+        "sni",
+        "state",
+        "c2s",
+        "s2c",
+        "http",
+        "updated",
+        "dirty",
+        "keep",
+        "cc",
+    )
 
     def __init__(self, fid, proto, client, server, t, cap, keep_segments, keep):
         self.id, self.proto, self.client, self.server = fid, proto, client, server
@@ -552,17 +641,36 @@ class Flow:
         self.cc = ""
 
     def summary(self) -> dict:
-        return {"conn": self.id, "proto": self.proto, "client": f"{self.client[0]}:{self.client[1]}",
-                "server": f"{self.server[0]}:{self.server[1]}", "server_ip": self.server[0], "server_port": self.server[1],
-                "first": round(self.first, 3), "last": round(self.last, 3), "pkts_out": self.pkts[0], "pkts_in": self.pkts[1],
-                "bytes_out": self.bytes[0], "bytes_in": self.bytes[1], "sni": self.sni, "state": self.state, "cc": self.cc}
+        return {
+            "conn": self.id,
+            "proto": self.proto,
+            "client": f"{self.client[0]}:{self.client[1]}",
+            "server": f"{self.server[0]}:{self.server[1]}",
+            "server_ip": self.server[0],
+            "server_port": self.server[1],
+            "first": round(self.first, 3),
+            "last": round(self.last, 3),
+            "pkts_out": self.pkts[0],
+            "pkts_in": self.pkts[1],
+            "bytes_out": self.bytes[0],
+            "bytes_in": self.bytes[1],
+            "sni": self.sni,
+            "state": self.state,
+            "cc": self.cc,
+        }
 
 
 class Net:
     """Connections, DNS and HTTP from a stream of packets."""
 
-    def __init__(self, guest_net: str = "", cap: int = FEED_STREAM_CAP, keep_segments: bool = False, only: str = "",
-                 keep_limit: int | None = None):
+    def __init__(
+        self,
+        guest_net: str = "",
+        cap: int = FEED_STREAM_CAP,
+        keep_segments: bool = False,
+        only: str = "",
+        keep_limit: int | None = None,
+    ):
         self.guest_net = guest_net
         self.cap = cap
         self.keep_segments = keep_segments
@@ -631,7 +739,16 @@ class Net:
         if proto == "udp" and 53 in (sport, dport) and payload:
             dns = parse_dns(payload)
             if dns and not self.only:
-                events.append({"k": "dns", "t": round(t, 3), "conn": flow.id, "client": f"{flow.client[0]}", "server": flow.server[0], **dns})
+                events.append(
+                    {
+                        "k": "dns",
+                        "t": round(t, 3),
+                        "conn": flow.id,
+                        "client": f"{flow.client[0]}",
+                        "server": flow.server[0],
+                        **dns,
+                    }
+                )
         if proto == "tcp" and flow.keep:
             stream = flow.c2s if direction == 0 else flow.s2c
             if flags & 0x02:
@@ -663,7 +780,13 @@ class Net:
         return out
 
 
-def stream_dump(pcap: Path, conn: str, guest_net: str = "", cap: int = DUMP_STREAM_CAP, max_packets: int = 2_000_000) -> dict:
+def stream_dump(
+    pcap: Path,
+    conn: str,
+    guest_net: str = "",
+    cap: int = DUMP_STREAM_CAP,
+    max_packets: int = 2_000_000,
+) -> dict:
     """One connection's data, both directions, as the messages each side sent
     in turn (consecutive segments of one side joined). Reads the capture from
     the start, keeping only that connection's bytes."""
@@ -683,10 +806,21 @@ def stream_dump(pcap: Path, conn: str, guest_net: str = "", cap: int = DUMP_STRE
             flow = net.flows.get(conn)
             if flow is not None and flow.proto == "udp" and len(udp) < 2000:
                 d = decode(follower.linktype, data)
-                if d and d[0] == "udp" and conn_id("udp", flow.client, flow.server, flow.first) == conn:
+                if (
+                    d
+                    and d[0] == "udp"
+                    and conn_id("udp", flow.client, flow.server, flow.first) == conn
+                ):
                     direction = "out" if (d[1], d[2]) == flow.client else "in"
                     if {(d[1], d[2]), (d[3], d[4])} == {flow.client, flow.server}:
-                        udp.append({"dir": direction, "t": round(t, 3), "data": b64(d[7][:65536]), "size": len(d[7])})
+                        udp.append(
+                            {
+                                "dir": direction,
+                                "t": round(t, 3),
+                                "data": b64(d[7][:65536]),
+                                "size": len(d[7]),
+                            }
+                        )
     follower.close()
     flow = net.flows.get(conn)
     if flow is None:
@@ -698,7 +832,9 @@ def stream_dump(pcap: Path, conn: str, guest_net: str = "", cap: int = DUMP_STRE
 
 def tcp_stream(flow, cap: int) -> dict:
     """A kept TCP connection as the messages each side sent in turn."""
-    marks = [("out", t, off, n) for t, off, n in flow.c2s.segments] + [("in", t, off, n) for t, off, n in flow.s2c.segments]
+    marks = [("out", t, off, n) for t, off, n in flow.c2s.segments] + [
+        ("in", t, off, n) for t, off, n in flow.s2c.segments
+    ]
     marks.sort(key=lambda m: m[1])
     messages: list = []
     for direction, t, off, n in marks:
@@ -708,12 +844,18 @@ def tcp_stream(flow, cap: int) -> dict:
         messages.append({"dir": direction, "t": round(t, 3), "offset": off, "_end": off + n})
     for msg in messages:
         src = flow.c2s.data if msg["dir"] == "out" else flow.s2c.data
-        raw = bytes(src[msg["offset"]:msg.pop("_end")])
+        raw = bytes(src[msg["offset"] : msg.pop("_end")])
         msg["size"] = len(raw)
         msg["data"] = b64(raw)
-    return {"conn": flow.id, **flow.summary(), "messages": messages,
-            "bytes_kept_out": len(flow.c2s.data), "bytes_kept_in": len(flow.s2c.data),
-            "truncated": flow.c2s.truncated or flow.s2c.truncated, "cap": cap}
+    return {
+        "conn": flow.id,
+        **flow.summary(),
+        "messages": messages,
+        "bytes_kept_out": len(flow.c2s.data),
+        "bytes_kept_in": len(flow.s2c.data),
+        "truncated": flow.c2s.truncated or flow.s2c.truncated,
+        "cap": cap,
+    }
 
 
 # --- line sources ----------------------------------------------------------------------
@@ -764,37 +906,79 @@ def mitm_events(line: bytes, n: int):
         return None
     if flow.get("kind") != "http":
         if str(flow.get("kind", "")).startswith("tls_failed"):
-            return {"k": "tls_failure", "t": flow.get("ts_start"), "sni": clean(flow.get("sni", ""), 253),
-                    "client": clean(flow.get("client", ""), 64), "side": clean(flow.get("kind", ""), 32), "error": clean(flow.get("error", ""), 512)}
+            return {
+                "k": "tls_failure",
+                "t": flow.get("ts_start"),
+                "sni": clean(flow.get("sni", ""), 253),
+                "client": clean(flow.get("client", ""), 64),
+                "side": clean(flow.get("kind", ""), 32),
+                "error": clean(flow.get("error", ""), 512),
+            }
         return None
 
     def body(b):
         b = b if isinstance(b, dict) else {}
         preview = b.get("preview_b64", "")
-        return {"size": int(b.get("size") or 0), "decoded_size": int(b.get("decoded_size") or 0), "sha256": clean(b.get("sha256", ""), 64),
-                "preview": preview if isinstance(preview, str) and len(preview) <= 64 * 1024 else "", "truncated": bool(b.get("truncated"))}
+        return {
+            "size": int(b.get("size") or 0),
+            "decoded_size": int(b.get("decoded_size") or 0),
+            "sha256": clean(b.get("sha256", ""), 64),
+            "preview": preview if isinstance(preview, str) and len(preview) <= 64 * 1024 else "",
+            "truncated": bool(b.get("truncated")),
+        }
 
     def headers(h):
-        return [[clean(k, 256), clean(v, 8192)] for k, v in (h if isinstance(h, list) else [])[:MAX_HEADERS] if isinstance(k, str) and isinstance(v, str)]
+        return [
+            [clean(k, 256), clean(v, 8192)]
+            for k, v in (h if isinstance(h, list) else [])[:MAX_HEADERS]
+            if isinstance(k, str) and isinstance(v, str)
+        ]
 
     req, resp = body(flow.get("request_body")), body(flow.get("response_body"))
-    return {"k": "http", "id": f"mitm-{n}", "source": "mitm", "t": flow.get("ts_start"), "t_end": flow.get("ts_end"),
-            "method": clean(flow.get("method", ""), 16), "url": clean(flow.get("url", ""), 8192), "host": clean(flow.get("host", ""), 253),
-            "path": clean(flow.get("path", ""), 8192), "version": clean(flow.get("http_version", ""), 16), "scheme": clean(flow.get("scheme", ""), 8),
-            "client": clean(flow.get("client", ""), 64), "server": clean(flow.get("server_addr", ""), 64), "sni": clean(flow.get("sni", ""), 253),
-            "tls_version": clean(flow.get("tls_version", ""), 32), "status": int(flow.get("status") or 0), "reason": clean(flow.get("reason", ""), 256),
-            "content_type": clean(flow.get("content_type", ""), 256), "req_headers": headers(flow.get("request_headers")),
-            "resp_headers": headers(flow.get("response_headers")), "req_body": req, "resp_body": resp,
-            "req_body_preview": req["preview"], "resp_body_preview": resp["preview"], "req_body_size": req["size"], "resp_body_size": resp["size"],
-            "error": clean(flow.get("error", ""), 512)}
+    return {
+        "k": "http",
+        "id": f"mitm-{n}",
+        "source": "mitm",
+        "t": flow.get("ts_start"),
+        "t_end": flow.get("ts_end"),
+        "method": clean(flow.get("method", ""), 16),
+        "url": clean(flow.get("url", ""), 8192),
+        "host": clean(flow.get("host", ""), 253),
+        "path": clean(flow.get("path", ""), 8192),
+        "version": clean(flow.get("http_version", ""), 16),
+        "scheme": clean(flow.get("scheme", ""), 8),
+        "client": clean(flow.get("client", ""), 64),
+        "server": clean(flow.get("server_addr", ""), 64),
+        "sni": clean(flow.get("sni", ""), 253),
+        "tls_version": clean(flow.get("tls_version", ""), 32),
+        "status": int(flow.get("status") or 0),
+        "reason": clean(flow.get("reason", ""), 256),
+        "content_type": clean(flow.get("content_type", ""), 256),
+        "req_headers": headers(flow.get("request_headers")),
+        "resp_headers": headers(flow.get("response_headers")),
+        "req_body": req,
+        "resp_body": resp,
+        "req_body_preview": req["preview"],
+        "resp_body_preview": resp["preview"],
+        "req_body_size": req["size"],
+        "resp_body_size": resp["size"],
+        "error": clean(flow.get("error", ""), 512),
+    }
 
 
 SEVERITY = {1: "high", 2: "medium", 3: "low", 4: "info"}
 # #4369: the alert's whole EVE record rides along for the Threats tab's detail view;
 # above this size its packet and body fields are dropped (and named in `_dropped`).
 EVE_RAW_MAX = 96 * 1024
-EVE_BULK = (("packet",), ("payload",), ("payload_printable",), ("http", "http_response_body"), ("http", "http_response_body_printable"),
-            ("http", "http_request_body"), ("http", "http_request_body_printable"))
+EVE_BULK = (
+    ("packet",),
+    ("payload",),
+    ("payload_printable",),
+    ("http", "http_response_body"),
+    ("http", "http_response_body_printable"),
+    ("http", "http_request_body"),
+    ("http", "http_request_body_printable"),
+)
 
 
 def eve_raw(ev: dict, size: int) -> dict:
@@ -817,15 +1001,29 @@ def eve_event(line: bytes):
         ev = json.loads(line)
     except ValueError:
         return None
-    if not isinstance(ev, dict) or ev.get("event_type") != "alert" or not isinstance(ev.get("alert"), dict):
+    if (
+        not isinstance(ev, dict)
+        or ev.get("event_type") != "alert"
+        or not isinstance(ev.get("alert"), dict)
+    ):
         return None
     alert = ev["alert"]
     sev = alert.get("severity") if isinstance(alert.get("severity"), int) else 3
-    return {"k": "alert", "t": clean(ev.get("timestamp", ""), 40), "src": f"{clean(ev.get('src_ip', ''), 64)}:{ev.get('src_port', '')}",
-            "dst": f"{clean(ev.get('dest_ip', ''), 64)}:{ev.get('dest_port', '')}", "proto": clean(ev.get("proto", ""), 16),
-            "sid": alert.get("signature_id"), "signature": clean(alert.get("signature", ""), 512), "category": clean(alert.get("category", ""), 256),
-            "severity": sev, "level": SEVERITY.get(sev, "low"), "action": clean(alert.get("action", ""), 16),
-            "app_proto": clean(ev.get("app_proto", ""), 32), "raw": eve_raw(ev, len(line))}
+    return {
+        "k": "alert",
+        "t": clean(ev.get("timestamp", ""), 40),
+        "src": f"{clean(ev.get('src_ip', ''), 64)}:{ev.get('src_port', '')}",
+        "dst": f"{clean(ev.get('dest_ip', ''), 64)}:{ev.get('dest_port', '')}",
+        "proto": clean(ev.get("proto", ""), 16),
+        "sid": alert.get("signature_id"),
+        "signature": clean(alert.get("signature", ""), 512),
+        "category": clean(alert.get("category", ""), 256),
+        "severity": sev,
+        "level": SEVERITY.get(sev, "low"),
+        "action": clean(alert.get("action", ""), 16),
+        "app_proto": clean(ev.get("app_proto", ""), 32),
+        "raw": eve_raw(ev, len(line)),
+    }
 
 
 GUEST_KINDS = {"proc", "proc_exit", "file", "note", "control"}
@@ -852,12 +1050,27 @@ def guest_event(line: bytes):
         return None
     if not isinstance(ev, dict) or ev.get("k") not in GUEST_KINDS:
         return None
-    out = {"k": ev["k"], "source": "guest", "t": ev.get("t") if isinstance(ev.get("t"), (int, float)) else None}
+    out = {
+        "k": ev["k"],
+        "source": "guest",
+        "t": ev.get("t") if isinstance(ev.get("t"), (int, float)) else None,
+    }
     for key in ("pid", "ppid", "uid", "size", "fd"):
         if isinstance(ev.get(key), int):
             out[key] = ev[key]
-    for key, limit in (("name", 256), ("cmd", 4096), ("path", 4096), ("op", 32), ("msg", 1024), ("sha256", 64),
-                       ("exe", 4096), ("cwd", 1024), ("user", 64), ("magic", 128), ("state", 32)):
+    for key, limit in (
+        ("name", 256),
+        ("cmd", 4096),
+        ("path", 4096),
+        ("op", 32),
+        ("msg", 1024),
+        ("sha256", 64),
+        ("exe", 4096),
+        ("cwd", 1024),
+        ("user", 64),
+        ("magic", 128),
+        ("state", 32),
+    ):
         if isinstance(ev.get(key), str):
             out[key] = clean(ev[key], limit)
     return out
@@ -868,8 +1081,22 @@ def guest_event(line: bytes):
 
 def domstats(domain: str) -> dict:
     try:
-        out = subprocess.run([VIRSH, "-c", LIBVIRT_URI, "domstats", domain, "--cpu-total", "--balloon", "--vcpu", "--state"],
-                             capture_output=True, text=True, timeout=10).stdout
+        out = subprocess.run(
+            [
+                VIRSH,
+                "-c",
+                LIBVIRT_URI,
+                "domstats",
+                domain,
+                "--cpu-total",
+                "--balloon",
+                "--vcpu",
+                "--state",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
     except (subprocess.TimeoutExpired, OSError):
         return {}
     values = {}
@@ -899,11 +1126,18 @@ class Stats:
         if self.prev:
             dt = now - self.prev[0]
             if dt > 0:
-                pct = round(max(0.0, min(100.0, (cpu - self.prev[1]) / (dt * 1e9 * vcpus) * 100)), 1)
+                pct = round(
+                    max(0.0, min(100.0, (cpu - self.prev[1]) / (dt * 1e9 * vcpus) * 100)), 1
+                )
         self.prev = (now, cpu)
         ev = {"k": "stats", "t": round(now, 3), "cpu_pct": pct, "vcpus": vcpus}
-        for key, name in (("balloon.rss", "rss_kib"), ("balloon.current", "mem_kib"), ("balloon.maximum", "mem_max_kib"),
-                          ("balloon.available", "guest_total_kib"), ("balloon.unused", "guest_free_kib")):
+        for key, name in (
+            ("balloon.rss", "rss_kib"),
+            ("balloon.current", "mem_kib"),
+            ("balloon.maximum", "mem_max_kib"),
+            ("balloon.available", "guest_total_kib"),
+            ("balloon.unused", "guest_free_kib"),
+        ):
             if v.get(key, "").isdigit():
                 ev[name] = int(v[key])
         return ev
@@ -919,6 +1153,7 @@ def _geo():
     if not _GEO:
         try:
             import geo_mmdb
+
             _GEO.append(geo_mmdb.open_default())
         except ImportError:
             _GEO.append(None)
@@ -929,6 +1164,7 @@ def _cape_module():
     """cape_monitor.py beside this file (#4370); None without it."""
     try:
         import cape_monitor
+
         return cape_monitor
     except ImportError:
         return None
@@ -938,6 +1174,7 @@ def _telemetry_module():
     """guest_telemetry.py beside this file (#4370); None without it."""
     try:
         import guest_telemetry
+
         return guest_telemetry
     except ImportError:
         return None
@@ -948,30 +1185,74 @@ def sources_of(state: dict) -> dict:
     route = state.get("route", "")
     feeds = state.get("feeds") or {}
     reasons = ROUTE_REASONS.get(route, {})
+
     def entry(available: bool, why: str = "", note: str = ""):
         return {"live": available, "reason": "" if available else why, "note": note}
+
     network = bool(feeds.get("pcap"))
     cape = bool(feeds.get("cape_logs"))
     return {
-        "network": entry(network, reasons.get("network", "This run has no live capture on the sandbox host."),
-                         "Plaintext HTTP is reassembled from the capture; HTTPS bodies need the mitm mode or TLS interception." if network and not feeds.get("mitm") else ""),
-        "http_decrypted": entry(bool(feeds.get("mitm")), "HTTPS is not decrypted in this run (choose the mitm network mode or TLS interception)."),
-        "threats": entry(bool(feeds.get("eve")), "No Suricata pass reads this run's capture, so there are no live alerts.",
-                         "Suricata reads the guest's capture as it is written; alerts appear once its rules are loaded (about half a minute after the run starts, packets from before are not lost). The report has the complete pass." if feeds.get("eve") else ""),
-        "processes": entry(bool(feeds.get("console") or feeds.get("telemetry") or cape), reasons.get("processes", "This run has no live guest monitor."),
-                           "From the guest's Sysmon log over its one-way serial line, as each event is written; the end-of-run Sysmon export is the full record." if feeds.get("telemetry")
-                           else CAPE_NOTES["processes"] if cape else ""),
-        "files": entry(bool(feeds.get("console") or feeds.get("telemetry") or cape or feeds.get("cape_files")), reasons.get("files", "This run has no live guest monitor."),
-                       CAPE_NOTES["files"] if cape or feeds.get("cape_files") else ""),
-        "registry": entry(bool(feeds.get("telemetry") or cape), reasons.get("registry", "Only the Windows guests report registry changes."),
-                          CAPE_NOTES["registry"] if cape else ""),
-        "guest_network": entry(bool(feeds.get("telemetry") or cape), reasons.get("guest_network", "Only the Windows guests name the process behind a connection or DNS query."),
-                               "Sysmon's network connections and DNS queries, each with the process that made it." if feeds.get("telemetry")
-                               else CAPE_NOTES["guest_network"] if cape else ""),
-        "stats": entry(bool(feeds.get("stats_domain") or feeds.get("stats_log")), "No domain statistics for this run."),
+        "network": entry(
+            network,
+            reasons.get("network", "This run has no live capture on the sandbox host."),
+            "Plaintext HTTP is reassembled from the capture; HTTPS bodies need the mitm mode or TLS interception."
+            if network and not feeds.get("mitm")
+            else "",
+        ),
+        "http_decrypted": entry(
+            bool(feeds.get("mitm")),
+            "HTTPS is not decrypted in this run (choose the mitm network mode or TLS interception).",
+        ),
+        "threats": entry(
+            bool(feeds.get("eve")),
+            "No Suricata pass reads this run's capture, so there are no live alerts.",
+            "Suricata reads the guest's capture as it is written; alerts appear once its rules are loaded (about half a minute after the run starts, packets from before are not lost). The report has the complete pass."
+            if feeds.get("eve")
+            else "",
+        ),
+        "processes": entry(
+            bool(feeds.get("console") or feeds.get("telemetry") or cape),
+            reasons.get("processes", "This run has no live guest monitor."),
+            "From the guest's Sysmon log over its one-way serial line, as each event is written; the end-of-run Sysmon export is the full record."
+            if feeds.get("telemetry")
+            else CAPE_NOTES["processes"]
+            if cape
+            else "",
+        ),
+        "files": entry(
+            bool(feeds.get("console") or feeds.get("telemetry") or cape or feeds.get("cape_files")),
+            reasons.get("files", "This run has no live guest monitor."),
+            CAPE_NOTES["files"] if cape or feeds.get("cape_files") else "",
+        ),
+        "registry": entry(
+            bool(feeds.get("telemetry") or cape),
+            reasons.get("registry", "Only the Windows guests report registry changes."),
+            CAPE_NOTES["registry"] if cape else "",
+        ),
+        "guest_network": entry(
+            bool(feeds.get("telemetry") or cape),
+            reasons.get(
+                "guest_network",
+                "Only the Windows guests name the process behind a connection or DNS query.",
+            ),
+            "Sysmon's network connections and DNS queries, each with the process that made it."
+            if feeds.get("telemetry")
+            else CAPE_NOTES["guest_network"]
+            if cape
+            else "",
+        ),
+        "stats": entry(
+            bool(feeds.get("stats_domain") or feeds.get("stats_log")),
+            "No domain statistics for this run.",
+        ),
         "actions": entry(bool(feeds.get("actions")), "This run keeps no action log."),
-        "browser": entry(network and bool(feeds.get("browser_dir")), "Not a browser run, or no live capture.",
-                         "Pages come from the live HTTP feed; the browser's own network log is read when the run ends." if feeds.get("browser_dir") else ""),
+        "browser": entry(
+            network and bool(feeds.get("browser_dir")),
+            "Not a browser run, or no live capture.",
+            "Pages come from the live HTTP feed; the browser's own network log is read when the run ends."
+            if feeds.get("browser_dir")
+            else "",
+        ),
     }
 
 
@@ -993,9 +1274,17 @@ class Feed:
         self.actions = LineFollower(Path(feeds["actions"])) if feeds.get("actions") else None
         # #4370: a running CAPE task's monitor logs and uploaded-files list.
         cape_mod = _cape_module() if (feeds.get("cape_logs") or feeds.get("cape_files")) else None
-        self.cape = cape_mod.CapeMonitor(Path(feeds["cape_logs"]) if feeds.get("cape_logs") else None,
-                                         Path(feeds["cape_files"]) if feeds.get("cape_files") else None) if cape_mod else None
-        self.stats = Stats(feeds["stats_domain"], stats_reader) if feeds.get("stats_domain") else None
+        self.cape = (
+            cape_mod.CapeMonitor(
+                Path(feeds["cape_logs"]) if feeds.get("cape_logs") else None,
+                Path(feeds["cape_files"]) if feeds.get("cape_files") else None,
+            )
+            if cape_mod
+            else None
+        )
+        self.stats = (
+            Stats(feeds["stats_domain"], stats_reader) if feeds.get("stats_domain") else None
+        )
         # #4338 add. 2: the samples the runner logged while the guest ran (stats_logger),
         # read back when the run is recorded for replay.
         self.stats_log = LineFollower(Path(feeds["stats_log"])) if feeds.get("stats_log") else None
@@ -1010,10 +1299,18 @@ class Feed:
 
     def hello(self) -> dict:
         control = self.state.get("control") or {}
-        return {"k": "hello", "run": self.state.get("run_id"), "route": self.state.get("route"), "job": self.state.get("job"),
-                "published_at": self.state.get("published_at"), "ends_by": self.state.get("ends_by"),
-                "interactive": bool(self.state.get("interactive")), "control_mode": control.get("control_mode", ""),
-                "guest_net": (self.state.get("feeds") or {}).get("guest_net", ""), "sources": sources_of(self.state)}
+        return {
+            "k": "hello",
+            "run": self.state.get("run_id"),
+            "route": self.state.get("route"),
+            "job": self.state.get("job"),
+            "published_at": self.state.get("published_at"),
+            "ends_by": self.state.get("ends_by"),
+            "interactive": bool(self.state.get("interactive")),
+            "control_mode": control.get("control_mode", ""),
+            "guest_net": (self.state.get("feeds") or {}).get("guest_net", ""),
+            "sources": sources_of(self.state),
+        }
 
     def poll(self, now: float) -> list[dict]:
         """One round over every source; [] when nothing is new."""
@@ -1036,7 +1333,11 @@ class Feed:
         if self.console:
             out += [ev for ev in (guest_event(line) for line in self.console.lines()) if ev]
         if self.telemetry and self.tlm:
-            out += [ev for ev in (self.tlm.from_feed_line(line) for line in self.telemetry.lines()) if ev]
+            out += [
+                ev
+                for ev in (self.tlm.from_feed_line(line) for line in self.telemetry.lines())
+                if ev
+            ]
         if self.cape:
             out += self.cape.poll(now)
         if self.actions:
@@ -1046,7 +1347,16 @@ class Feed:
                 except ValueError:
                     continue
                 if isinstance(entry, dict):
-                    out.append({"k": "action", **{k: entry[k] for k in ("seq", "t", "actor", "action", "detail", "by") if k in entry}})
+                    out.append(
+                        {
+                            "k": "action",
+                            **{
+                                k: entry[k]
+                                for k in ("seq", "t", "actor", "action", "detail", "by")
+                                if k in entry
+                            },
+                        }
+                    )
         if self.stats_log:
             out += [ev for ev in (stats_line(line) for line in self.stats_log.lines()) if ev]
         if self.control_reader:
@@ -1062,10 +1372,16 @@ class Feed:
             if ev:
                 out.append(ev)
         if self.count + len(out) > MAX_EVENTS:
-            out = out[:max(0, MAX_EVENTS - self.count)]
+            out = out[: max(0, MAX_EVENTS - self.count)]
             if not self.capped:
                 self.capped = True
-                out.append({"k": "notice", "level": "warning", "msg": f"this live session reached {MAX_EVENTS} events; reopen it for a fresh session (the PCAP has everything)"})
+                out.append(
+                    {
+                        "k": "notice",
+                        "level": "warning",
+                        "msg": f"this live session reached {MAX_EVENTS} events; reopen it for a fresh session (the PCAP has everything)",
+                    }
+                )
         self.count += len(out)
         return out
 
@@ -1084,11 +1400,19 @@ class Feed:
 # connection's stream as its own file. Both are size-bounded and live beside
 # the run's other artifacts.
 
-RECORD_CAP = 48 * 1024 * 1024            # bytes of recorded feed per run
-RECORD_STREAMS = 300                     # TCP connections whose bytes are kept
-RECORD_STREAM_CAP = 1024 * 1024          # per direction per connection
+RECORD_CAP = 48 * 1024 * 1024  # bytes of recorded feed per run
+RECORD_STREAMS = 300  # TCP connections whose bytes are kept
+RECORD_STREAM_CAP = 1024 * 1024  # per direction per connection
 RECORD_STREAMS_TOTAL = 64 * 1024 * 1024  # all stream files of one run together
-STATS_NUMBERS = ("cpu_pct", "vcpus", "rss_kib", "mem_kib", "mem_max_kib", "guest_total_kib", "guest_free_kib")
+STATS_NUMBERS = (
+    "cpu_pct",
+    "vcpus",
+    "rss_kib",
+    "mem_kib",
+    "mem_max_kib",
+    "guest_total_kib",
+    "guest_free_kib",
+)
 
 
 def stats_line(line: bytes):
@@ -1106,7 +1430,9 @@ def stats_line(line: bytes):
     return out
 
 
-def stats_logger(domain: str, path: Path, stop, every: float = STATS_EVERY, reader=domstats) -> None:
+def stats_logger(
+    domain: str, path: Path, stop, every: float = STATS_EVERY, reader=domstats
+) -> None:
     """Samples the domain's CPU and memory into `path` until `stop` is set
     (a threading.Event); the run's recorded feed replays them. Bounded by the
     run's length (one short line every `every` seconds)."""
@@ -1127,20 +1453,29 @@ def _event_time(ev: dict) -> float:
     if isinstance(t, str) and t:
         try:
             from datetime import datetime
+
             return datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
         except ValueError:
             return 0.0
     return 0.0
 
 
-def record_feed(state: dict, out: Path, cap_bytes: int = RECORD_CAP, extra: list | None = None) -> dict:
+def record_feed(
+    state: dict, out: Path, cap_bytes: int = RECORD_CAP, extra: list | None = None
+) -> dict:
     """The run's feed, read to the end of every source the run kept, written to
     `out` (hello first, then events by time, then "end"). `extra` are events
     the runner derived after the run (the Windows guest's Sysmon processes and
     file writes, which have no live channel), merged in by time. Never follows
     a symlink at `out`; stops at `cap_bytes` and says so in the last line."""
-    feed = Feed({**state, "feeds": {k: v for k, v in (state.get("feeds") or {}).items() if k != "stats_domain"}},
-                control_reader=None, stats_reader=None)
+    feed = Feed(
+        {
+            **state,
+            "feeds": {k: v for k, v in (state.get("feeds") or {}).items() if k != "stats_domain"},
+        },
+        control_reader=None,
+        stats_reader=None,
+    )
     events: list[dict] = []
     now = 0.0
     try:
@@ -1156,8 +1491,15 @@ def record_feed(state: dict, out: Path, cap_bytes: int = RECORD_CAP, extra: list
                 events.append({"k": "conn_update", "t": round(flow.last, 3), **flow.summary()})
     finally:
         feed.close()
-    sysmon = [e for e in (extra or [])[:MAX_EVENTS] if isinstance(e, dict) and e.get("k") in ("proc", "proc_exit", "file", "reg", "gnet", "gdns", "gsys")]
-    live_guest = any(e.get("k") in ("proc", "file", "reg") and e.get("source") == "guest" for e in events)
+    sysmon = [
+        e
+        for e in (extra or [])[:MAX_EVENTS]
+        if isinstance(e, dict)
+        and e.get("k") in ("proc", "proc_exit", "file", "reg", "gnet", "gdns", "gsys")
+    ]
+    live_guest = any(
+        e.get("k") in ("proc", "file", "reg") and e.get("source") == "guest" for e in events
+    )
     events += sysmon
     events.sort(key=_event_time)
     hello = feed.hello()
@@ -1165,13 +1507,27 @@ def record_feed(state: dict, out: Path, cap_bytes: int = RECORD_CAP, extra: list
     # #4370: with the live channel, `extra` holds only what it missed (source "sysmon").
     gap = " Events the live channel missed are added from the end-of-run export (source: sysmon)."
     if any(e["k"] == "proc" for e in sysmon) and not live_guest:
-        hello["sources"]["processes"] = {"live": True, "reason": "", "note": "From the guest's Sysmon log, read when the run ended and placed at the time each process started."}
+        hello["sources"]["processes"] = {
+            "live": True,
+            "reason": "",
+            "note": "From the guest's Sysmon log, read when the run ended and placed at the time each process started.",
+        }
     elif sysmon and live_guest:
-        hello["sources"]["processes"]["note"] = (hello["sources"]["processes"].get("note") or "") + gap
+        hello["sources"]["processes"]["note"] = (
+            hello["sources"]["processes"].get("note") or ""
+        ) + gap
     if any(e["k"] == "file" for e in sysmon) and not live_guest:
-        hello["sources"]["files"] = {"live": True, "reason": "", "note": "From the guest's Sysmon log, read when the run ended."}
+        hello["sources"]["files"] = {
+            "live": True,
+            "reason": "",
+            "note": "From the guest's Sysmon log, read when the run ended.",
+        }
     if any(e["k"] == "reg" for e in sysmon) and not live_guest:
-        hello["sources"]["registry"] = {"live": True, "reason": "", "note": "From the guest's Sysmon log, read when the run ended."}
+        hello["sources"]["registry"] = {
+            "live": True,
+            "reason": "",
+            "note": "From the guest's Sysmon log, read when the run ended.",
+        }
     first = next((_event_time(e) for e in events if _event_time(e) > 0), 0.0)
     last = max((_event_time(e) for e in events), default=0.0)
     hello["first_event"], hello["last_event"] = round(first, 3), round(last, 3)
@@ -1189,16 +1545,33 @@ def record_feed(state: dict, out: Path, cap_bytes: int = RECORD_CAP, extra: list
             handle.write(line)
             written += len(line)
             kept += 1
-        end = {"k": "end", "t": round(last, 3), "reason": "recorded run" + (f" (cut at {cap_bytes} bytes)" if capped else "")}
+        end = {
+            "k": "end",
+            "t": round(last, 3),
+            "reason": "recorded run" + (f" (cut at {cap_bytes} bytes)" if capped else ""),
+        }
         handle.write(json.dumps(end) + "\n")
     part.chmod(0o640)
     os.replace(part, out)
-    return {"file": out.name, "events": kept - 1, "bytes": out.stat().st_size, "capped": capped,
-            "first_event": hello["first_event"], "last_event": hello["last_event"]}
+    return {
+        "file": out.name,
+        "events": kept - 1,
+        "bytes": out.stat().st_size,
+        "capped": capped,
+        "first_event": hello["first_event"],
+        "last_event": hello["last_event"],
+    }
 
 
-def dump_streams(pcap: Path, out_dir: Path, job: str, guest_net: str = "", max_conns: int = RECORD_STREAMS,
-                 per_dir_cap: int = RECORD_STREAM_CAP, total_cap: int = RECORD_STREAMS_TOTAL) -> dict:
+def dump_streams(
+    pcap: Path,
+    out_dir: Path,
+    job: str,
+    guest_net: str = "",
+    max_conns: int = RECORD_STREAMS,
+    per_dir_cap: int = RECORD_STREAM_CAP,
+    total_cap: int = RECORD_STREAMS_TOTAL,
+) -> dict:
     """Every kept TCP connection of the capture with data, as
     `<job>.stream-<conn>.jsonl` in `out_dir` (the stream viewer's format), in
     one pass over the capture. Bounded in connections, bytes per direction
@@ -1230,14 +1603,20 @@ def dump_streams(pcap: Path, out_dir: Path, job: str, guest_net: str = "", max_c
         dest.chmod(0o640)
         files += 1
         total += len(text)
-    return {"files": files, "bytes": total, "skipped_over_cap": skipped,
-            "connections_not_kept": max(0, net.kept - max_conns), "dropped_flows": net.dropped_flows}
+    return {
+        "files": files,
+        "bytes": total,
+        "skipped_over_cap": skipped,
+        "connections_not_kept": max(0, net.kept - max_conns),
+        "dropped_flows": net.dropped_flows,
+    }
 
 
 def main(argv=None) -> int:
     """`live_feed.py record --state STATE.json --out FEED.jsonl [--streams DIR --job JOB]`:
     records a finished run for replay (the runners call record_feed/dump_streams directly)."""
     import argparse
+
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("record")
@@ -1250,7 +1629,16 @@ def main(argv=None) -> int:
     print(json.dumps(record_feed(state, Path(args.out))))
     pcap = (state.get("feeds") or {}).get("pcap")
     if args.streams and pcap:
-        print(json.dumps(dump_streams(Path(pcap), Path(args.streams), args.job, (state.get("feeds") or {}).get("guest_net", ""))))
+        print(
+            json.dumps(
+                dump_streams(
+                    Path(pcap),
+                    Path(args.streams),
+                    args.job,
+                    (state.get("feeds") or {}).get("guest_net", ""),
+                )
+            )
+        )
     return 0
 
 

@@ -68,6 +68,7 @@ Same shape as router_patch.py and dionaea/log_rotation_patch.py:
 exact-match string replacement with a marker for idempotency, applied at
 Docker build time. Runs after router_patch.py, which owns getRealRemote().
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: record the forwarded header, adjudicate in the worker (#1876)"
@@ -82,25 +83,23 @@ TARGET = Path("/build/internal/http/router.go")
 # rather than left to this comment to remember.
 HELLPOT_PROXIED_PORT = "8090"
 
-OLD = '''	slog := log.With().
+OLD = """	slog := log.With().
 		Str("USERAGENT", string(ctx.UserAgent())).
 		Str("REMOTE_ADDR", remoteAddr).
-		Interface("URL", string(ctx.RequestURI())).Logger()'''
+		Interface("URL", string(ctx.RequestURI())).Logger()"""
 
-NEW = '''	// --- MARKER_PLACEHOLDER ---
+NEW = """	// --- MARKER_PLACEHOLDER ---
 	slog := log.With().
 		Str("USERAGENT", string(ctx.UserAgent())).
 		Str("REMOTE_ADDR", remoteAddr).
 		Str("XFF", string(ctx.Request.Header.Peek("X-Forwarded-For"))).
 		Str("DST_PORT", localPort(ctx)).
-		Interface("URL", string(ctx.RequestURI())).Logger()'''.replace(
-    "MARKER_PLACEHOLDER", MARKER
-)
+		Interface("URL", string(ctx.RequestURI())).Logger()""".replace("MARKER_PLACEHOLDER", MARKER)
 
 # localPort is a declaration, so it goes at file scope rather than inside
 # the handler whose log line uses it.
-HELPER_OLD = '''func hellPot(ctx *fasthttp.RequestCtx) {'''
-HELPER_NEW = '''// localPort reports which of HellPot\'s listeners took this request, which
+HELPER_OLD = """func hellPot(ctx *fasthttp.RequestCtx) {"""
+HELPER_NEW = """// localPort reports which of HellPot\'s listeners took this request, which
 // is how the enrichment worker tells a Cloudflare-proxied request from one
 // sent straight at the raw port. See this file\'s patch docstring.
 func localPort(ctx *fasthttp.RequestCtx) string {
@@ -118,7 +117,7 @@ func localPort(ctx *fasthttp.RequestCtx) string {
 	return port
 }
 
-func hellPot(ctx *fasthttp.RequestCtx) {'''
+func hellPot(ctx *fasthttp.RequestCtx) {"""
 
 # The handler's file already imports fasthttp; net and strconv it does not.
 # Anchored on the surrounding lines rather than the block opener, so the two
@@ -134,13 +133,13 @@ IMPORT_NEW = '''	"fmt"
 	"strconv"
 	"strings"'''
 
-SERVE_OLD = '''	//goland:noinspection GoBoolExpressions
+SERVE_OLD = """	//goland:noinspection GoBoolExpressions
 	if !config.UseUnixSocket || runtime.GOOS == "windows" {
 		log.Info().Str("caller", l).Msg("Listening and serving HTTP...")
 		return srv.ListenAndServe(l)
-	}'''
+	}"""
 
-SERVE_NEW = '''	//goland:noinspection GoBoolExpressions
+SERVE_NEW = """	//goland:noinspection GoBoolExpressions
 	if !config.UseUnixSocket || runtime.GOOS == "windows" {
 		// --- SECOND_DOOR_MARKER ---
 		// The same server on a second port, so that "which way did this
@@ -166,7 +165,7 @@ SERVE_NEW = '''	//goland:noinspection GoBoolExpressions
 
 		log.Info().Str("caller", l).Msg("Listening and serving HTTP...")
 		return srv.ListenAndServe(l)
-	}'''.replace("SECOND_DOOR_MARKER", MARKER_SECOND_DOOR).replace(
+	}""".replace("SECOND_DOOR_MARKER", MARKER_SECOND_DOOR).replace(
     "PROXIED_PORT_LITERAL", '"' + HELLPOT_PROXIED_PORT + '"'
 )
 
@@ -174,9 +173,7 @@ SERVE_NEW = '''	//goland:noinspection GoBoolExpressions
 def _replace_once(text, old, new, what):
     count = text.count(old)
     if count != 1:
-        raise SystemExit(
-            f"xff_trust_patch.py: expected exactly 1 match for {what}, found {count}"
-        )
+        raise SystemExit(f"xff_trust_patch.py: expected exactly 1 match for {what}, found {count}")
     return text.replace(old, new, 1)
 
 

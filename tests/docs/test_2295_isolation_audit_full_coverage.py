@@ -27,6 +27,7 @@ sandbox/honeypot-sandbox-egress-network.service (which runs
 forensic-egress-network.sh start/stop) is active -- outside that window a
 host route via virbr-hpsbx is flagged the same as any other regression.
 """
+
 import os
 import pathlib
 import re
@@ -53,7 +54,10 @@ def _section(text, heading, next_heading_snippet=None):
     """Slice out one '== heading ==' section's body, up to the next
     '# ---' divider (every section in this script is preceded by one)."""
     start = text.index(heading)
-    end = text.index("# ---------------------------------------------------------------------------", start + len(heading))
+    end = text.index(
+        "# ---------------------------------------------------------------------------",
+        start + len(heading),
+    )
     return text[start:end]
 
 
@@ -219,7 +223,9 @@ def test_planted_accept_on_linux_bridge_fails_audit(fake_bin):
     checked, so this exact rule was invisible."""
     rules = CLEAN_RULES + f"-A FORWARD -i {LINUX_BRIDGE} -o eth0 -j ACCEPT\n"
     result = _run(fake_bin, rules)
-    assert f"an explicit ACCEPT rule references {LINUX_BRIDGE} in the FORWARD chain" in result.stdout
+    assert (
+        f"an explicit ACCEPT rule references {LINUX_BRIDGE} in the FORWARD chain" in result.stdout
+    )
     # The other (Windows) bridge must still read clean -- this is a
     # per-bridge check, not a blanket failure once anything looks wrong.
     assert f"nothing explicitly ACCEPTs {WINDOWS_BRIDGE} traffic" in result.stdout
@@ -232,7 +238,9 @@ def test_planted_accept_on_windows_bridge_still_fails_audit(fake_bin):
     refactor into a loop over GUARDED_BRIDGES."""
     rules = CLEAN_RULES + f"-A FORWARD -i {WINDOWS_BRIDGE} -o eth0 -j ACCEPT\n"
     result = _run(fake_bin, rules)
-    assert f"an explicit ACCEPT rule references {WINDOWS_BRIDGE} in the FORWARD chain" in result.stdout
+    assert (
+        f"an explicit ACCEPT rule references {WINDOWS_BRIDGE} in the FORWARD chain" in result.stdout
+    )
     assert result.returncode != 0
 
 
@@ -299,9 +307,12 @@ def test_no_route_present_is_informational_not_a_failure(fake_bin):
     result = _run(fake_bin, CLEAN_RULES, extra_env={"FAKE_IP_DEFAULT_DEV": "eth0"})
     assert "no sandbox-specific route to 10.10.10.0/24" in result.stdout
     assert "no sandbox-specific route to 198.18.0.0/24" in result.stdout
-    assert "FAIL" not in result.stdout.split("No host route into guarded sandbox subnets")[1].split(
-        "Stack containers"
-    )[0]
+    assert (
+        "FAIL"
+        not in result.stdout.split("No host route into guarded sandbox subnets")[1].split(
+            "Stack containers"
+        )[0]
+    )
 
 
 if __name__ == "__main__":

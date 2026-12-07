@@ -23,12 +23,19 @@ _spec.loader.exec_module(ldc)
 
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 REPO_BYTES = b"services:\n  a:\n    image: x:1\n"
-SECRET_LIVE = "services:\n  a:\n    image: x:1\n    environment:\n      TOKEN: hunter2-not-for-an-issue\n"
+SECRET_LIVE = (
+    "services:\n  a:\n    image: x:1\n    environment:\n      TOKEN: hunter2-not-for-an-issue\n"
+)
 
 
 def watch(**kw) -> ldc.Watch:
-    base = {"host": "vps", "name": "docker-compose.yml", "live_path": "/root/vps/docker-compose.yml",
-                "repo": "Xore-Inc/APIARY", "repo_path": "vps/docker-compose.yml"}
+    base = {
+        "host": "vps",
+        "name": "docker-compose.yml",
+        "live_path": "/root/vps/docker-compose.yml",
+        "repo": "Xore-Inc/APIARY",
+        "repo_path": "vps/docker-compose.yml",
+    }
     base.update(kw)
     return ldc.Watch(**base)
 
@@ -40,36 +47,73 @@ def live_of(data: bytes) -> tuple[str, int]:
 class WatchListTest(unittest.TestCase):
     def test_the_vps_compose_is_always_watched_and_required(self) -> None:
         (w,) = ldc.static_watches("Xore-Inc/APIARY")
-        self.assertEqual((w.host, w.live_path, w.repo_path), ("vps", "/root/vps/docker-compose.yml", "vps/docker-compose.yml"))
+        self.assertEqual(
+            (w.host, w.live_path, w.repo_path),
+            ("vps", "/root/vps/docker-compose.yml", "vps/docker-compose.yml"),
+        )
         self.assertTrue(w.required)
 
     def test_syncs_become_watches_and_swarm_stacks_do_not(self) -> None:
         syncs = [
-            {"targetType": "project", "projectName": "honeypot-http", "composePath": "arcane/home/honeypot-http/compose.yml",
-             "branch": "main", "repository": {"url": "https://github.com/Xore/APIARY.git"}},
-            {"targetType": "project", "projectName": "ml-worker", "composePath": "ml-worker/docker-compose.yml",
-             "branch": "main", "repository": {"url": "https://github.com/Xore/APIARY.git"}},
-            {"targetType": "swarm_stack", "name": "kibana", "composePath": "swarm/stacks/kibana/stack.yml",
-             "repository": {"url": "https://github.com/Xore/APIARY.git"}},
-            {"targetType": "project", "projectName": "apiary-dashboard", "composePath": "arcane/home/apiary-dashboard/compose.yml",
-             "branch": "main", "repository": {"url": "https://github.com/Xore/apiary-dashboard.git"}},
+            {
+                "targetType": "project",
+                "projectName": "honeypot-http",
+                "composePath": "arcane/home/honeypot-http/compose.yml",
+                "branch": "main",
+                "repository": {"url": "https://github.com/Xore/APIARY.git"},
+            },
+            {
+                "targetType": "project",
+                "projectName": "ml-worker",
+                "composePath": "ml-worker/docker-compose.yml",
+                "branch": "main",
+                "repository": {"url": "https://github.com/Xore/APIARY.git"},
+            },
+            {
+                "targetType": "swarm_stack",
+                "name": "kibana",
+                "composePath": "swarm/stacks/kibana/stack.yml",
+                "repository": {"url": "https://github.com/Xore/APIARY.git"},
+            },
+            {
+                "targetType": "project",
+                "projectName": "apiary-dashboard",
+                "composePath": "arcane/home/apiary-dashboard/compose.yml",
+                "branch": "main",
+                "repository": {"url": "https://github.com/Xore/apiary-dashboard.git"},
+            },
         ]
         watches = ldc.watches_from_syncs(syncs, "Xore-Inc/APIARY")
-        self.assertEqual([w.name for w in watches], ["apiary-dashboard", "honeypot-http", "ml-worker"])
+        self.assertEqual(
+            [w.name for w in watches], ["apiary-dashboard", "honeypot-http", "ml-worker"]
+        )
         by_name = {w.name: w for w in watches}
-        self.assertEqual(by_name["honeypot-http"].live_path, "/var/dockge/stacks/honeypot-http/compose.yml")
-        self.assertEqual(by_name["ml-worker"].live_path, "/var/dockge/stacks/ml-worker/docker-compose.yml")
-        self.assertIn("/var/dockge/stacks/ml-worker/compose.yml", by_name["ml-worker"].alt_live_paths)
+        self.assertEqual(
+            by_name["honeypot-http"].live_path, "/var/dockge/stacks/honeypot-http/compose.yml"
+        )
+        self.assertEqual(
+            by_name["ml-worker"].live_path, "/var/dockge/stacks/ml-worker/docker-compose.yml"
+        )
+        self.assertIn(
+            "/var/dockge/stacks/ml-worker/compose.yml", by_name["ml-worker"].alt_live_paths
+        )
         self.assertEqual(by_name["apiary-dashboard"].repo, "Xore/apiary-dashboard")
         self.assertFalse(any(w.required for w in watches))
 
     def test_two_syncs_of_one_project_are_one_watch(self) -> None:
-        sync = {"targetType": "project", "projectName": "technitium", "composePath": "technitium/compose.yml",
-                "branch": "main", "repository": {"url": "https://github.com/Xore/APIARY.git"}}
+        sync = {
+            "targetType": "project",
+            "projectName": "technitium",
+            "composePath": "technitium/compose.yml",
+            "branch": "main",
+            "repository": {"url": "https://github.com/Xore/APIARY.git"},
+        }
         self.assertEqual(len(ldc.watches_from_syncs([sync, dict(sync), dict(sync)], "x/y")), 1)
 
     def test_repo_slug(self) -> None:
-        self.assertEqual(ldc.repo_slug("https://github.com/Xore-Inc/APIARY.git", "f/f"), "Xore-Inc/APIARY")
+        self.assertEqual(
+            ldc.repo_slug("https://github.com/Xore-Inc/APIARY.git", "f/f"), "Xore-Inc/APIARY"
+        )
         self.assertEqual(ldc.repo_slug("git@github.com:Xore/APIARY.git", "f/f"), "Xore/APIARY")
         self.assertEqual(ldc.repo_slug("https://gitlab.example/x/y.git", "f/f"), "f/f")
         self.assertEqual(ldc.repo_slug("", "f/f"), "f/f")
@@ -79,12 +123,25 @@ class HostFileManifestTest(unittest.TestCase):
     """#4418: the installed host files are watched from scripts/host-files.manifest."""
 
     def test_rows_become_required_watches_on_their_host(self) -> None:
-        got = ldc.parse_manifest("# c\n\nhomeserver\t/opt/x/a.py\tanalysis/a.py\nvps\t/etc/b.service\tvps/b.service\n", "Xore-Inc/APIARY")
-        self.assertEqual([(w.host, w.name, w.repo_path, w.required) for w in got],
-                         [(ldc.HOMESERVER_HOST, "/opt/x/a.py", "analysis/a.py", True), (ldc.VPS_HOST, "/etc/b.service", "vps/b.service", True)])
+        got = ldc.parse_manifest(
+            "# c\n\nhomeserver\t/opt/x/a.py\tanalysis/a.py\nvps\t/etc/b.service\tvps/b.service\n",
+            "Xore-Inc/APIARY",
+        )
+        self.assertEqual(
+            [(w.host, w.name, w.repo_path, w.required) for w in got],
+            [
+                (ldc.HOMESERVER_HOST, "/opt/x/a.py", "analysis/a.py", True),
+                (ldc.VPS_HOST, "/etc/b.service", "vps/b.service", True),
+            ],
+        )
 
     def test_a_malformed_row_is_refused_not_skipped(self) -> None:
-        for bad in ("homeserver\t/opt/a.py", "elsewhere\t/opt/a.py\ta.py", "homeserver\topt/a.py\ta.py", "homeserver\t/opt/a.py\t../a.py"):
+        for bad in (
+            "homeserver\t/opt/a.py",
+            "elsewhere\t/opt/a.py\ta.py",
+            "homeserver\topt/a.py\ta.py",
+            "homeserver\t/opt/a.py\t../a.py",
+        ):
             with self.assertRaises(ValueError):
                 ldc.parse_manifest(bad, "Xore-Inc/APIARY")
 
@@ -114,26 +171,39 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(r.state, "pending")
 
     def test_the_grace_is_adjustable(self) -> None:
-        self.assertEqual(ldc.classify(watch(), live_of(b"o"), REPO_BYTES, self.recent, NOW, 1).state, "drift")
+        self.assertEqual(
+            ldc.classify(watch(), live_of(b"o"), REPO_BYTES, self.recent, NOW, 1).state, "drift"
+        )
 
     def test_a_missing_required_live_file_is_unreadable_not_healthy(self) -> None:
-        self.assertEqual(ldc.classify(watch(required=True), None, REPO_BYTES, self.old, NOW, 24).state, "unreadable")
+        self.assertEqual(
+            ldc.classify(watch(required=True), None, REPO_BYTES, self.old, NOW, 24).state,
+            "unreadable",
+        )
 
     def test_a_missing_optional_live_file_is_absent_not_drift(self) -> None:
         self.assertEqual(ldc.classify(watch(), None, REPO_BYTES, self.old, NOW, 24).state, "absent")
 
     def test_an_unreadable_repo_file_is_unreadable(self) -> None:
-        self.assertEqual(ldc.classify(watch(), live_of(b"x"), None, None, NOW, 24).state, "unreadable")
+        self.assertEqual(
+            ldc.classify(watch(), live_of(b"x"), None, None, NOW, 24).state, "unreadable"
+        )
 
     def test_an_unknown_commit_date_is_not_a_reason_to_stay_quiet(self) -> None:
-        self.assertEqual(ldc.classify(watch(), live_of(b"x"), REPO_BYTES, None, NOW, 24).state, "drift")
+        self.assertEqual(
+            ldc.classify(watch(), live_of(b"x"), REPO_BYTES, None, NOW, 24).state, "drift"
+        )
 
 
 class ReportTest(unittest.TestCase):
     def results(self):
-        drift = ldc.classify(watch(), live_of(SECRET_LIVE.encode()), REPO_BYTES, NOW - timedelta(days=3), NOW, 24)
+        drift = ldc.classify(
+            watch(), live_of(SECRET_LIVE.encode()), REPO_BYTES, NOW - timedelta(days=3), NOW, 24
+        )
         drift.changed_lines = ldc.changed_line_count(REPO_BYTES.decode(), SECRET_LIVE)
-        same = ldc.classify(watch(name="b", live_path="/b"), live_of(REPO_BYTES), REPO_BYTES, None, NOW, 24)
+        same = ldc.classify(
+            watch(name="b", live_path="/b"), live_of(REPO_BYTES), REPO_BYTES, None, NOW, 24
+        )
         return [drift, same]
 
     def test_the_report_names_the_drift_and_carries_no_content(self) -> None:
@@ -156,7 +226,9 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(ldc.drift_set(one), ldc.drift_set(again))
         again[0].live_sha = "f" * 64
         self.assertNotEqual(ldc.drift_set(one), ldc.drift_set(again))
-        pending = ldc.classify(watch(), live_of(b"z"), REPO_BYTES, NOW - timedelta(hours=1), NOW, 24)
+        pending = ldc.classify(
+            watch(), live_of(b"z"), REPO_BYTES, NOW - timedelta(hours=1), NOW, 24
+        )
         self.assertEqual(ldc.drift_set([pending]), ldc.drift_set([]))
 
 
@@ -165,8 +237,14 @@ class MainTest(unittest.TestCase):
         results = [ldc.Result(watch(name=f"w{i}"), state) for i, state in enumerate(states)]
         patches = [mock.patch.object(ldc, "sweep", return_value=results)]
         if syncs_error:
-            patches.append(mock.patch.object(ldc, "fetch_syncs", side_effect=RuntimeError("no key")))
-        with patches[0], mock.patch("builtins.print"), mock.patch.object(ldc, "host_file_watches", return_value=[]):
+            patches.append(
+                mock.patch.object(ldc, "fetch_syncs", side_effect=RuntimeError("no key"))
+            )
+        with (
+            patches[0],
+            mock.patch("builtins.print"),
+            mock.patch.object(ldc, "host_file_watches", return_value=[]),
+        ):
             if syncs_error:
                 with patches[1]:
                     return ldc.main(list(argv))

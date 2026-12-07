@@ -165,9 +165,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
-    roots = [Path(item) for item in os.environ.get(
-        "PAYLOAD_ROOTS", "/payloads/cowrie:/payloads/dionaea/binaries:/payloads/scripts/script-payloads"
-    ).split(":") if item]
+    roots = [
+        Path(item)
+        for item in os.environ.get(
+            "PAYLOAD_ROOTS",
+            "/payloads/cowrie:/payloads/dionaea/binaries:/payloads/scripts/script-payloads",
+        ).split(":")
+        if item
+    ]
     state = Path(os.environ.get("DEDUPE_STATE", "/state/payload-dedupe.json"))
     interval = max(300, int(os.environ.get("PAYLOAD_DEDUPE_INTERVAL", "3600")))
     # Off unless configured, same as the Ghidra/Windows spools elsewhere in
@@ -178,9 +183,9 @@ def main():
     # #261: default derives from the shared HONEYPOT_RETENTION_DAYS knob at
     # a 1:1 ratio, matching this repo's previous independent 30-day default.
     # BISTREAMS_RETENTION_DAYS still overrides directly.
-    bistreams_retention_days = int(os.environ.get(
-        "BISTREAMS_RETENTION_DAYS", os.environ.get("HONEYPOT_RETENTION_DAYS", "30")
-    ))
+    bistreams_retention_days = int(
+        os.environ.get("BISTREAMS_RETENTION_DAYS", os.environ.get("HONEYPOT_RETENTION_DAYS", "30"))
+    )
     while True:
         if bistreams_root is not None:
             # Prune before dedupe, not after: this bounds what dedupe has to

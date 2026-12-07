@@ -56,6 +56,7 @@ stdout; notes any withheld unscannable reference on stderr. With
 REV's tree did not: the refs a pull request adds or changes. Both trees go
 through the same parser, so the set difference is exact.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -122,7 +123,10 @@ def is_scannable(ref: str) -> bool:
 def tracked_files(rev: str = "HEAD") -> list[str]:
     out = subprocess.run(
         ["git", "ls-tree", "-r", "--name-only", rev],
-        cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     return out.splitlines()
 
@@ -139,7 +143,10 @@ def read_tracked(rel: str, rev: str | None) -> str | None:
             return (REPO_ROOT / rel).read_text()
         return subprocess.run(
             ["git", "show", f"{rev}:{rel}"],
-            cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout
     except (OSError, UnicodeDecodeError, subprocess.CalledProcessError):
         return None
@@ -147,15 +154,16 @@ def read_tracked(rel: str, rev: str | None) -> str | None:
 
 def tracked_dockerfiles(paths: list[str]) -> list[str]:
     return [
-        p for p in paths
-        if re.search(r"(^|/)(Dockerfile|Containerfile)[^/]*$", p)
-        and not EXCLUDED_PATH_RE.search(p)
+        p
+        for p in paths
+        if re.search(r"(^|/)(Dockerfile|Containerfile)[^/]*$", p) and not EXCLUDED_PATH_RE.search(p)
     ]
 
 
 def tracked_compose_files(paths: list[str]) -> list[str]:
     return [
-        p for p in paths
+        p
+        for p in paths
         if re.search(r"(^|/)(docker-)?compose[^/]*\.ya?ml$", p, re.IGNORECASE)
         and not EXCLUDED_PATH_RE.search(p)
     ]
@@ -264,9 +272,10 @@ def collect_images(rev: str | None = None) -> set[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "--new-since", metavar="REV",
+        "--new-since",
+        metavar="REV",
         help="#3923: print only refs the working tree pulls that REV did not "
-             "(the PR-scoped gate passes the PR's merge-base here)",
+        "(the PR-scoped gate passes the PR's merge-base here)",
     )
     args = parser.parse_args(argv)
 

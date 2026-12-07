@@ -29,6 +29,7 @@ Two deliberate choices in the harness:
   "in flight now, succeeded on the next poll" rather than only steady
   states. Several of the behaviours here only exist across two polls.
 """
+
 import json
 import os
 import re
@@ -68,16 +69,14 @@ def extract_run_block() -> str:
             continue
         if len(line) - len(line.lstrip()) <= indent:
             break
-        body.append(line[indent + 2:])
+        body.append(line[indent + 2 :])
     assert body, "extracted an empty run block"
     return "\n".join(body)
 
 
 def iso(offset_seconds: int) -> str:
     """An ISO8601 UTC stamp `offset_seconds` in the past."""
-    return time.strftime(
-        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - offset_seconds)
-    )
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - offset_seconds))
 
 
 def run_object(rid, status, conclusion, age_seconds, event="workflow_dispatch"):
@@ -106,16 +105,14 @@ class RouterHarness:
         resp_dir = self.tmp / "responses"
         resp_dir.mkdir()
         for i, payload in enumerate(responses):
-            (resp_dir / f"{i}.json").write_text(
-                json.dumps({"workflow_runs": payload})
-            )
+            (resp_dir / f"{i}.json").write_text(json.dumps({"workflow_runs": payload}))
         counter = self.tmp / "gh.count"
         counter.write_text("0")
         (self.bin / "gh").write_text(
             "#!/usr/bin/env bash\n"
             f'n="$(cat {counter})"\n'
-            f'echo $((n + 1)) > {counter}\n'
-            f'last={len(responses) - 1}\n'
+            f"echo $((n + 1)) > {counter}\n"
+            f"last={len(responses) - 1}\n"
             '[ "$n" -gt "$last" ] && n="$last"\n'
             f'cat {resp_dir}/"$n".json\n'
         )
@@ -132,54 +129,60 @@ class RouterHarness:
         self.script.write_text("#!/usr/bin/env bash\n" + extract_run_block())
         self.script.chmod(0o755)
 
-    def run(self, event_name="push", homeserver_prs="true",
-            force_github_hosted="", same_repo=True):
+    def run(self, event_name="push", homeserver_prs="true", force_github_hosted="", same_repo=True):
         event = self.tmp / "event.json"
         head_repo = "Xore/APIARY" if same_repo else "someone/APIARY"
-        event.write_text(json.dumps({
-            "pull_request": {
-                "base": {"repo": {"full_name": "Xore/APIARY"}},
-                "head": {"repo": {"full_name": head_repo}, "ref": "some-branch"},
-            }
-        }))
+        event.write_text(
+            json.dumps(
+                {
+                    "pull_request": {
+                        "base": {"repo": {"full_name": "Xore/APIARY"}},
+                        "head": {"repo": {"full_name": head_repo}, "ref": "some-branch"},
+                    }
+                }
+            )
+        )
         out = self.tmp / "gh_output"
         summary = self.tmp / "summary"
         out.write_text("")
         summary.write_text("")
 
         env = dict(os.environ)
-        env.update({
-            "PATH": f"{self.bin}:{env['PATH']}",
-            "GITHUB_EVENT_NAME": event_name,
-            "GITHUB_EVENT_PATH": str(event),
-            "EVENT_PATH": str(event),
-            "CI_HOMESERVER_PRS": homeserver_prs,
-            "FORCE_GITHUB_HOSTED": force_github_hosted,
-            "GITHUB_REPOSITORY": "Xore/APIARY",
-            "GITHUB_REF_NAME": "some-branch",
-            "GITHUB_API_URL": "https://api.github.com",
-            "GH_TOKEN": "not-a-real-token",
-            "GITHUB_OUTPUT": str(out),
-            "GITHUB_STEP_SUMMARY": str(summary),
-            "RUNNER_TEMP": str(self.tmp),
-            # Keep the windows tiny so a "times out" case costs ~2s.
-            "HEARTBEAT_APPEAR_SECONDS": "1",
-            "HEARTBEAT_DECIDE_SECONDS": "1",
-            "HEARTBEAT_POLL_SECONDS": "1",
-            "HEARTBEAT_FRESH_SECONDS": "300",
-        })
+        env.update(
+            {
+                "PATH": f"{self.bin}:{env['PATH']}",
+                "GITHUB_EVENT_NAME": event_name,
+                "GITHUB_EVENT_PATH": str(event),
+                "EVENT_PATH": str(event),
+                "CI_HOMESERVER_PRS": homeserver_prs,
+                "FORCE_GITHUB_HOSTED": force_github_hosted,
+                "GITHUB_REPOSITORY": "Xore/APIARY",
+                "GITHUB_REF_NAME": "some-branch",
+                "GITHUB_API_URL": "https://api.github.com",
+                "GH_TOKEN": "not-a-real-token",
+                "GITHUB_OUTPUT": str(out),
+                "GITHUB_STEP_SUMMARY": str(summary),
+                "RUNNER_TEMP": str(self.tmp),
+                # Keep the windows tiny so a "times out" case costs ~2s.
+                "HEARTBEAT_APPEAR_SECONDS": "1",
+                "HEARTBEAT_DECIDE_SECONDS": "1",
+                "HEARTBEAT_POLL_SECONDS": "1",
+                "HEARTBEAT_FRESH_SECONDS": "300",
+            }
+        )
         proc = subprocess.run(
-            ["bash", str(self.script)], env=env,
-            capture_output=True, text=True, timeout=120,
+            ["bash", str(self.script)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
         )
         return {
             "rc": proc.returncode,
             "stdout": proc.stdout,
             "stderr": proc.stderr,
             "output": out.read_text(),
-            "dispatches": len(
-                [x for x in self.dispatch_log.read_text().splitlines() if x]
-            ),
+            "dispatches": len([x for x in self.dispatch_log.read_text().splitlines() if x]),
         }
 
     def cleanup(self):
@@ -226,10 +229,12 @@ class RouterCanaryReuseTest(unittest.TestCase):
     def test_inflight_canary_is_adopted_rather_than_duplicated(self):
         """A canary already queued is waited on, not raced. Response 0 has
         it in flight; response 1 has it finished."""
-        res = self._run([
-            [run_object(7, "in_progress", None, 45)],
-            [run_object(7, "completed", "success", 0)],
-        ])
+        res = self._run(
+            [
+                [run_object(7, "in_progress", None, 45)],
+                [run_object(7, "completed", "success", 0)],
+            ]
+        )
         self.assertEqual(res["dispatches"], 0, "must adopt, not dispatch")
         self.assertIn("already in flight", res["stdout"])
         self.assertIn("homeserver=true", res["output"])
@@ -256,9 +261,7 @@ class RouterCanaryReuseTest(unittest.TestCase):
 
     def test_non_dispatch_events_do_not_vouch(self):
         """A push-triggered ci-heartbeat run is not the router's canary."""
-        res = self._run([[
-            run_object(4, "completed", "success", 30, event="push")
-        ]])
+        res = self._run([[run_object(4, "completed", "success", 30, event="push")]])
         self.assertEqual(res["dispatches"], 1)
         self.assertNotIn("reusing successful canary", res["stdout"])
 
@@ -266,8 +269,11 @@ class RouterCanaryReuseTest(unittest.TestCase):
 
     def test_untrusted_pr_never_probes_or_routes_home(self):
         """Fork PRs must not reach the box, and must not even dispatch."""
-        res = self._run([[run_object(5, "completed", "success", 30)]],
-                        event_name="pull_request", same_repo=False)
+        res = self._run(
+            [[run_object(5, "completed", "success", 30)]],
+            event_name="pull_request",
+            same_repo=False,
+        )
         self.assertIn("homeserver=false", res["output"])
         self.assertEqual(res["dispatches"], 0)
 
@@ -275,16 +281,18 @@ class RouterCanaryReuseTest(unittest.TestCase):
         """Unreviewed PR content must never run on the persistent runner:
         a same-repository PR stays GitHub-hosted and dispatches nothing,
         even with CI_HOMESERVER_PRS=true and a fresh successful canary."""
-        res = self._run([[run_object(8, "completed", "success", 30)]],
-                        event_name="pull_request", homeserver_prs="true",
-                        same_repo=True)
+        res = self._run(
+            [[run_object(8, "completed", "success", 30)]],
+            event_name="pull_request",
+            homeserver_prs="true",
+            same_repo=True,
+        )
         self.assertIn("homeserver=false", res["output"])
         self.assertEqual(res["dispatches"], 0)
         self.assertNotIn("reusing successful canary", res["stdout"])
 
     def test_force_github_hosted_overrides_a_reusable_success(self):
-        res = self._run([[run_object(6, "completed", "success", 30)]],
-                        force_github_hosted="true")
+        res = self._run([[run_object(6, "completed", "success", 30)]], force_github_hosted="true")
         self.assertIn("homeserver=false", res["output"])
         self.assertEqual(res["dispatches"], 0)
 

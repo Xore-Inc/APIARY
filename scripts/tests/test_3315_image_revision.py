@@ -18,6 +18,7 @@ Three things this covers, and why each needs its own harness:
   verdict it returns, and a verdict is not worth much if the only thing anyone
   ever checks is that the file parses.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -35,7 +36,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "verify-deploy.sh"
 # #3749: frontend-next (its write-build-info.mjs, Dockerfile and compose
 # service) is gone; the backend image is the only stamped one left.
-BACKEND_DOCKERFILE = ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service" / "Dockerfile"
+BACKEND_DOCKERFILE = (
+    ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service" / "Dockerfile"
+)
 BACKEND_COMPOSE = ROOT / "arcane" / "home" / "honeypot-dashboard-backend" / "compose.yml"
 BACKEND_ENV_EXAMPLE = ROOT / "arcane" / "home" / "honeypot-dashboard-backend" / ".env.example"
 BUILD_RS = ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service" / "build.rs"
@@ -54,7 +57,15 @@ BACKEND_SRC = ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service
 # relocates these again, the assertion fails with the file it looked in --
 # which is the whole signal this test is for.
 LIB_RS = BACKEND_SRC / "lib.rs"
-CORPUS_JSON = ROOT / "arcane" / "home" / "honeypot-dashboard" / "backend-service" / "src" / "revision-corpus.json"
+CORPUS_JSON = (
+    ROOT
+    / "arcane"
+    / "home"
+    / "honeypot-dashboard"
+    / "backend-service"
+    / "src"
+    / "revision-corpus.json"
+)
 CONTAINERS_YML = ROOT / ".github" / "workflows" / "containers.yml"
 
 FULL = "3dca4457f1b2c0d4e5a69788796a5b4c3d2e1f0ab"
@@ -123,7 +134,8 @@ class NormalizerParity(unittest.TestCase):
         for raw_value, expected in CORPUS:
             with self.subTest(git_sha=raw_value):
                 self.assertTrue(
-                    expected == UNKNOWN or (7 <= len(expected) <= 64 and set(expected) <= hexdigits),
+                    expected == UNKNOWN
+                    or (7 <= len(expected) <= 64 and set(expected) <= hexdigits),
                     f"corpus expects {expected!r}, which is neither the sentinel nor an object name",
                 )
 
@@ -162,7 +174,9 @@ class DockerfileWiring(unittest.TestCase):
                 self.assertEqual(len(parts), 2, f"{name}: expected a two-stage build")
                 for index, part in enumerate(parts):
                     self.assertRegex(
-                        part, r"(?m)^ARG GIT_SHA$", f"{name}: stage {index} does not declare ARG GIT_SHA"
+                        part,
+                        r"(?m)^ARG GIT_SHA$",
+                        f"{name}: stage {index} does not declare ARG GIT_SHA",
                     )
 
     def test_both_images_carry_the_oci_revision_label(self) -> None:
@@ -246,7 +260,9 @@ class VerifyDeploy(unittest.TestCase):
             datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=30)
         ).strftime("%Y-%m-%dT%H:%M:%S+00:00")
         self.git(
-            "commit", "-qm", "one",
+            "commit",
+            "-qm",
+            "one",
             env={"GIT_AUTHOR_DATE": thirty_days_ago, "GIT_COMMITTER_DATE": thirty_days_ago},
         )
         self.first = self.rev()
@@ -271,9 +287,7 @@ class VerifyDeploy(unittest.TestCase):
         return f"printf '%s' {json.dumps(body)}"
 
     def check(self, *args: str, env: dict[str, str] | None = None):
-        return run(
-            SCRIPT, "--repo-root", self.repo, *args, env=env or {}, cwd=self.tmp
-        )
+        return run(SCRIPT, "--repo-root", self.repo, *args, env=env or {}, cwd=self.tmp)
 
     def docker_stub(self, label: str, exists: bool = True) -> Path:
         return write_exec(
@@ -295,12 +309,16 @@ exit 1
     # ---- the verdict is the product ----
 
     def test_a_deploy_at_main_passes(self) -> None:
-        res = self.check("--healthz-exec", self.healthz(f'{{"revision":"{self.head}"}}'), "--behind-days", "0")
+        res = self.check(
+            "--healthz-exec", self.healthz(f'{{"revision":"{self.head}"}}'), "--behind-days", "0"
+        )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("PASS", res.stdout)
 
     def test_a_stale_deploy_fails_and_says_by_how_much(self) -> None:
-        res = self.check("--healthz-exec", self.healthz(f'{{"revision":"{self.first}"}}'), "--behind-days", "0")
+        res = self.check(
+            "--healthz-exec", self.healthz(f'{{"revision":"{self.first}"}}'), "--behind-days", "0"
+        )
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn(f"deployed {self.first}", res.stdout)
         self.assertIn(f"expected {self.head}", res.stdout)
@@ -309,14 +327,21 @@ exit 1
         # `git rev-parse --short HEAD` is what an operator reaches for first.
         # Reporting it as a wrong deploy on every run would teach people to
         # ignore the tool.
-        res = self.check("--healthz-exec", self.healthz(f'{{"revision":"{self.head[:7]}"}}'), "--behind-days", "0")
+        res = self.check(
+            "--healthz-exec",
+            self.healthz(f'{{"revision":"{self.head[:7]}"}}'),
+            "--behind-days",
+            "0",
+        )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("abbreviation", res.stdout)
 
     def test_an_unstamped_deploy_fails_loudly(self) -> None:
         # The state this whole issue was filed about, stated as a failure
         # rather than as a pass with nothing to report.
-        res = self.check("--healthz-exec", self.healthz('{"revision":"unknown"}'), "--behind-days", "0")
+        res = self.check(
+            "--healthz-exec", self.healthz('{"revision":"unknown"}'), "--behind-days", "0"
+        )
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("not stamped", res.stdout)
 
@@ -324,7 +349,9 @@ exit 1
         # A value that is not an object name is a broken stamp, and telling an
         # operator their deploy is merely out of date sends them to rebuild
         # instead of to find whoever passed "main" as a revision.
-        res = self.check("--healthz-exec", self.healthz('{"revision":"main"}'), "--behind-days", "0")
+        res = self.check(
+            "--healthz-exec", self.healthz('{"revision":"main"}'), "--behind-days", "0"
+        )
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("not a git object name", res.stdout)
 
@@ -334,7 +361,9 @@ exit 1
         # then the only thing left to say, so it has to be measured from the
         # commit rather than from the container's creation time.
         old = self.git("rev-parse", self.first)
-        res = self.check("--healthz-exec", self.healthz(f'{{"revision":"{old}"}}'), old, "--behind-days", "3")
+        res = self.check(
+            "--healthz-exec", self.healthz(f'{{"revision":"{old}"}}'), old, "--behind-days", "3"
+        )
         self.assertEqual(res.returncode, 1, res.stdout)
         self.assertIn("commits behind", res.stdout)
 
@@ -357,7 +386,13 @@ exit 1
         # against a fixed expected revision, should not be forced to have a
         # lag answer.
         absent = "deadbeef" * 5
-        res = self.check("--healthz-exec", self.healthz(f'{{"revision":"{absent}"}}'), absent, "--behind-days", "0")
+        res = self.check(
+            "--healthz-exec",
+            self.healthz(f'{{"revision":"{absent}"}}'),
+            absent,
+            "--behind-days",
+            "0",
+        )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertNotIn("not in this clone", res.stdout)
 
@@ -366,7 +401,11 @@ exit 1
         # alert, and a stale deploy is not on #2222's list of things that
         # should redden a scheduled run.
         res = self.check(
-            "--healthz-exec", self.healthz('{"revision":"unknown"}'), "--behind-days", "0", "--warn-only"
+            "--healthz-exec",
+            self.healthz('{"revision":"unknown"}'),
+            "--behind-days",
+            "0",
+            "--warn-only",
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("not stamped", res.stdout)
@@ -419,15 +458,26 @@ exit 1
         # this one is generated from the header so it cannot.
         res = run(SCRIPT, "--help")
         self.assertEqual(res.returncode, 0)
-        for flag in ("--healthz-url", "--healthz-exec", "--image", "--repo-root", "--behind-days", "--warn-only"):
+        for flag in (
+            "--healthz-url",
+            "--healthz-exec",
+            "--image",
+            "--repo-root",
+            "--behind-days",
+            "--warn-only",
+        ):
             self.assertIn(flag, res.stdout)
 
     # ---- the image label half ----
 
     def test_the_image_label_is_checked_too(self) -> None:
         res = self.check(
-            "--healthz-exec", self.healthz(f'{{"revision":"{self.head}"}}'),
-            "--image", "apiary-backend:latest", "--behind-days", "0",
+            "--healthz-exec",
+            self.healthz(f'{{"revision":"{self.head}"}}'),
+            "--image",
+            "apiary-backend:latest",
+            "--behind-days",
+            "0",
             env={"DOCKER_BIN": str(self.docker_stub(self.head))},
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -437,8 +487,12 @@ exit 1
         # `docker compose up` that recreated a container from an older image
         # than the one whose label an operator just read.
         res = self.check(
-            "--healthz-exec", self.healthz(f'{{"revision":"{self.head}"}}'),
-            "--image", "apiary-backend:latest", "--behind-days", "0",
+            "--healthz-exec",
+            self.healthz(f'{{"revision":"{self.head}"}}'),
+            "--image",
+            "apiary-backend:latest",
+            "--behind-days",
+            "0",
             env={"DOCKER_BIN": str(self.docker_stub(self.first))},
         )
         self.assertEqual(res.returncode, 1, res.stdout)
@@ -446,8 +500,12 @@ exit 1
 
     def test_an_image_with_no_revision_label_names_the_missing_build_arg(self) -> None:
         res = self.check(
-            "--healthz-exec", self.healthz(f'{{"revision":"{self.head}"}}'),
-            "--image", "apiary-backend:latest", "--behind-days", "0",
+            "--healthz-exec",
+            self.healthz(f'{{"revision":"{self.head}"}}'),
+            "--image",
+            "apiary-backend:latest",
+            "--behind-days",
+            "0",
             env={"DOCKER_BIN": str(self.docker_stub(""))},
         )
         self.assertEqual(res.returncode, 1, res.stdout)
@@ -458,8 +516,12 @@ exit 1
         # image is not on this host, versus it was built without the arg. The
         # first is a wrong flag, the second is a rebuild.
         res = self.check(
-            "--healthz-exec", self.healthz(f'{{"revision":"{self.head}"}}'),
-            "--image", "nope:latest", "--behind-days", "0",
+            "--healthz-exec",
+            self.healthz(f'{{"revision":"{self.head}"}}'),
+            "--image",
+            "nope:latest",
+            "--behind-days",
+            "0",
             env={"DOCKER_BIN": str(self.docker_stub("", exists=False))},
         )
         self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
@@ -477,7 +539,10 @@ printf '%s\\n' {json.dumps(f'{{"revision":"{self.head}"}}')}
 """,
         )
         res = self.check(
-            "--healthz-url", "http://dashboard.invalid/healthz", "--behind-days", "0",
+            "--healthz-url",
+            "http://dashboard.invalid/healthz",
+            "--behind-days",
+            "0",
             env={"CURL_BIN": str(stub)},
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)

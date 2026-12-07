@@ -25,6 +25,7 @@ A container is in alarm when any of these holds:
 Usage:
   scripts/container-memory-watch.py [--dry-run] [--prefix hp-apiary-] [--warn-percent 90]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -38,8 +39,17 @@ from pathlib import Path
 
 LABEL = "container-memory-alarm"
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
-UNITS = {"b": 1, "kib": 1 << 10, "mib": 1 << 20, "gib": 1 << 30, "tib": 1 << 40,
-         "kb": 1000, "mb": 1000**2, "gb": 1000**3, "tb": 1000**4}
+UNITS = {
+    "b": 1,
+    "kib": 1 << 10,
+    "mib": 1 << 20,
+    "gib": 1 << 30,
+    "tib": 1 << 40,
+    "kb": 1000,
+    "mb": 1000**2,
+    "gb": 1000**3,
+    "tb": 1000**4,
+}
 
 
 def fail(msg: str) -> None:
@@ -58,7 +68,7 @@ def parse_size(text: str) -> int:
     """`995.6MiB` -> bytes. docker stats prints binary units for memory."""
     text = text.strip()
     number = text.rstrip("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
-    unit = text[len(number):].lower() or "b"
+    unit = text[len(number) :].lower() or "b"
     if unit not in UNITS:
         raise ValueError(f"unknown size unit in {text!r}")
     return int(float(number) * UNITS[unit])
@@ -77,7 +87,9 @@ def findings(inspect: list[dict], stats: dict[str, str], warn_percent: int) -> l
             reasons.append("last exit was an OOM kill")
         restarts = item.get("RestartCount") or 0
         if restarts > 0:
-            reasons.append(f"restarted {restarts} time(s) since it was created {item.get('Created', '')[:19]}Z")
+            reasons.append(
+                f"restarted {restarts} time(s) since it was created {item.get('Created', '')[:19]}Z"
+            )
         limit = (item.get("HostConfig") or {}).get("Memory") or 0
         usage = stats.get(name)
         if limit and usage:
@@ -91,12 +103,18 @@ def findings(inspect: list[dict], stats: dict[str, str], warn_percent: int) -> l
 
 
 def collect(prefix: str) -> tuple[list[dict], dict[str, str]]:
-    names = [n for n in run("docker", "ps", "-a", "--format", "{{.Names}}").split() if n.startswith(prefix)]
+    names = [
+        n
+        for n in run("docker", "ps", "-a", "--format", "{{.Names}}").split()
+        if n.startswith(prefix)
+    ]
     if not names:
         fail(f"no container named {prefix}* -- refusing to read that as healthy")
     inspect = json.loads(run("docker", "inspect", *names))
     stats = {}
-    for line in run("docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.MemUsage}}", *names).splitlines():
+    for line in run(
+        "docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.MemUsage}}", *names
+    ).splitlines():
         if "\t" in line:
             name, usage = line.split("\t", 1)
             stats[name] = usage
@@ -105,8 +123,19 @@ def collect(prefix: str) -> tuple[list[dict], dict[str, str]]:
 
 def open_alarm_issue() -> str:
     return run(
-        "gh", "issue", "list", "-R", REPO, "--state", "open",
-        "--label", LABEL, "--json", "number", "--jq", ".[0].number // \"\"",
+        "gh",
+        "issue",
+        "list",
+        "-R",
+        REPO,
+        "--state",
+        "open",
+        "--label",
+        LABEL,
+        "--json",
+        "number",
+        "--jq",
+        '.[0].number // ""',
     ).strip()
 
 
@@ -131,10 +160,18 @@ def main() -> int:
     open_issue = open_alarm_issue()
     if not lines:
         if open_issue:
-            run("gh", "issue", "close", open_issue, "-R", REPO, "--comment",
+            run(
+                "gh",
+                "issue",
+                "close",
+                open_issue,
+                "-R",
+                REPO,
+                "--comment",
                 f"Recovered as of {now}: no {args.prefix}* container is OOM-killed, "
                 f"restarted, or at {args.warn_percent}% of its memory limit. Closing; "
-                "the next sweep in alarm reopens.")
+                "the next sweep in alarm reopens.",
+            )
             print(f"closed {LABEL} issue #{open_issue}")
         return 0
 
@@ -149,18 +186,38 @@ def main() -> int:
         fh.write(body)
         body_path = Path(fh.name)
     subprocess.run(
-        ["gh", "label", "create", LABEL, "-R", REPO,
-         "-d", "Container OOM/restart/memory alarm (scripts/container-memory-watch.py)",
-         "--color", "D93F0B"],
-        capture_output=True, text=True,
+        [
+            "gh",
+            "label",
+            "create",
+            LABEL,
+            "-R",
+            REPO,
+            "-d",
+            "Container OOM/restart/memory alarm (scripts/container-memory-watch.py)",
+            "--color",
+            "D93F0B",
+        ],
+        capture_output=True,
+        text=True,
     )
     if open_issue:
         run("gh", "issue", "comment", open_issue, "-R", REPO, "--body-file", str(body_path))
         print(f"appended to {LABEL} issue #{open_issue}")
     else:
-        run("gh", "issue", "create", "-R", REPO, "--title",
+        run(
+            "gh",
+            "issue",
+            "create",
+            "-R",
+            REPO,
+            "--title",
             "ops: APIARY container OOM-killed, restarting, or at its memory limit (#4196 watch)",
-            "--label", LABEL, "--body-file", str(body_path))
+            "--label",
+            LABEL,
+            "--body-file",
+            str(body_path),
+        )
         print(f"opened {LABEL} issue")
     body_path.unlink(missing_ok=True)
     return 0

@@ -104,12 +104,30 @@ PIPELINE = "geoip-honeypot"
 ATTRIBUTED, AMBIGUOUS, UNMATCHED = "attributed", "ambiguous", "unmatched"
 NO_COVERAGE, NO_PORT, NO_TIME = "no_coverage", "no_port", "no_time"
 PROXIED, LOOPBACK, OTHER = "proxied", "loopback", "other"
-OUTCOMES = (ATTRIBUTED, AMBIGUOUS, UNMATCHED, NO_COVERAGE, NO_PORT, NO_TIME, PROXIED, LOOPBACK, OTHER)
+OUTCOMES = (
+    ATTRIBUTED,
+    AMBIGUOUS,
+    UNMATCHED,
+    NO_COVERAGE,
+    NO_PORT,
+    NO_TIME,
+    PROXIED,
+    LOOPBACK,
+    OTHER,
+)
 # Severity order for combining several joins in one document (worst last).
-_SEVERITY = {o: i for i, o in enumerate((ATTRIBUTED, NO_TIME, NO_PORT, NO_COVERAGE, UNMATCHED, AMBIGUOUS))}
+_SEVERITY = {
+    o: i for i, o in enumerate((ATTRIBUTED, NO_TIME, NO_PORT, NO_COVERAGE, UNMATCHED, AMBIGUOUS))
+}
 # What the worker writes into tunnel_attribution for each joined outcome.
-LABELS = {ATTRIBUTED: "portbridge", AMBIGUOUS: "ambiguous", UNMATCHED: "unmatched",
-          NO_COVERAGE: "unmatched", NO_PORT: "unmatched", NO_TIME: "unmatched"}
+LABELS = {
+    ATTRIBUTED: "portbridge",
+    AMBIGUOUS: "ambiguous",
+    UNMATCHED: "unmatched",
+    NO_COVERAGE: "unmatched",
+    NO_PORT: "unmatched",
+    NO_TIME: "unmatched",
+}
 
 TCP, UDP, UNKNOWN = "tcp", "udp", ""
 
@@ -228,7 +246,9 @@ class Portbridge:
     def finish(self, gap_seconds: int = GAP_SECONDS) -> None:
         self._seen = set()
         self.times.sort()
-        self.gaps = [(a, b) for a, b in zip(self.times, self.times[1:], strict=False) if b - a > gap_seconds]
+        self.gaps = [
+            (a, b) for a, b in zip(self.times, self.times[1:], strict=False) if b - a > gap_seconds
+        ]
         self._gap_starts = [a for a, _ in self.gaps]
 
     def covered(self, lo: float, hi: float) -> bool:
@@ -241,8 +261,9 @@ class Portbridge:
         return not (i > 0 and self.gaps[i - 1][1] > lo)
 
 
-def resolve(pb: Portbridge, via_port: int, at: float, want_port: int = 0,
-            transport: str = UNKNOWN) -> tuple[str, str | None, int | None]:
+def resolve(
+    pb: Portbridge, via_port: int, at: float, want_port: int = 0, transport: str = UNKNOWN
+) -> tuple[str, str | None, int | None]:
     """The worker's join (viamap.rs `resolve`). Returns (outcome, client, dial time)."""
     if not via_port:
         return NO_PORT, None, None
@@ -263,12 +284,17 @@ def resolve(pb: Portbridge, via_port: int, at: float, want_port: int = 0,
         return (UNMATCHED if pb.covered(lo, hi) else NO_COVERAGE), None, None
     newest = max(candidates, key=lambda d: d.at)
     if transport == UDP:
-        rival = any(d.ip != newest.ip and (d.at >= at - DIAL_LEAD_SECONDS or d.at == newest.at) for d in candidates)
+        rival = any(
+            d.ip != newest.ip and (d.at >= at - DIAL_LEAD_SECONDS or d.at == newest.at)
+            for d in candidates
+        )
         window = (newest.at, hi)
     elif not want_port:
         look = at - RIVAL_LOOKBACK_SECONDS
         rival = any(
-            d.ip != newest.ip and look <= d.at <= hi and (not transport or not d.transport or d.transport == transport)
+            d.ip != newest.ip
+            and look <= d.at <= hi
+            and (not transport or not d.transport or d.transport == transport)
             for d in pb.by_port.get(via_port, ())
         )
         window = (look, hi)
@@ -299,7 +325,11 @@ class Need:
 
 
 def sensor_of(source: dict) -> str:
-    return str((source.get("event") or {}).get("sensor") or (source.get("honeypot") or {}).get("sensor") or "")
+    return str(
+        (source.get("event") or {}).get("sensor")
+        or (source.get("honeypot") or {}).get("sensor")
+        or ""
+    )
 
 
 def _peer(ip) -> str | None:
@@ -330,8 +360,20 @@ def classify(source: dict) -> tuple[str | None, list]:
             return done, []
         if str(h.get("DST_PORT")) == HELLPOT_PROXIED_PORT:
             return PROXIED, []
-        writes = (("src_ip", TUNNEL_PEER_IP, "{ip}"), ("REMOTE_ADDR", h["REMOTE_ADDR"], "{ip}:" + port))
-        return None, [Need(as_port(port), parse_time(h.get("time")), None, as_port(h.get("DST_PORT")), TCP, writes)]
+        writes = (
+            ("src_ip", TUNNEL_PEER_IP, "{ip}"),
+            ("REMOTE_ADDR", h["REMOTE_ADDR"], "{ip}:" + port),
+        )
+        return None, [
+            Need(
+                as_port(port),
+                parse_time(h.get("time")),
+                None,
+                as_port(h.get("DST_PORT")),
+                TCP,
+                writes,
+            )
+        ]
 
     if "source_ip" in h and ("sip_message" in h or sensor == "sentrypeer"):  # sentrypeer
         hp = split_host_port(h.get("source_ip"))
@@ -341,8 +383,16 @@ def classify(source: dict) -> tuple[str | None, list]:
         if (done := _peer(ip)) is not None:
             return done, []
         writes = (("src_ip", TUNNEL_PEER_IP, "{ip}"), ("source_ip", h["source_ip"], "{ip}:" + port))
-        return None, [Need(as_port(port), parse_time(h.get("event_timestamp")), None, 0,
-                           transport_of(h.get("transport_type")), writes)]
+        return None, [
+            Need(
+                as_port(port),
+                parse_time(h.get("event_timestamp")),
+                None,
+                0,
+                transport_of(h.get("transport_type")),
+                writes,
+            )
+        ]
 
     if "srcIP" in h:  # galah
         if (done := _peer(h.get("srcIP"))) is not None:
@@ -350,15 +400,27 @@ def classify(source: dict) -> tuple[str | None, list]:
         if str(h.get("port")) == GALAH_PROXIED_PORT:
             return PROXIED, []
         writes = (("src_ip", TUNNEL_PEER_IP, "{ip}"), ("srcIP", TUNNEL_PEER_IP, "{ip}"))
-        return None, [Need(as_port(h.get("srcPort")), parse_time(h.get("eventTime")), None,
-                           as_port(h.get("port")), TCP, writes)]
+        return None, [
+            Need(
+                as_port(h.get("srcPort")),
+                parse_time(h.get("eventTime")),
+                None,
+                as_port(h.get("port")),
+                TCP,
+                writes,
+            )
+        ]
 
     ev = h.get("event")
     if isinstance(ev, dict) and "SourceIp" in ev:  # beelzebub
         if (done := _peer(ev.get("SourceIp"))) is not None:
             return done, []
         writes = (("src_ip", TUNNEL_PEER_IP, "{ip}"), ("event.SourceIp", TUNNEL_PEER_IP, "{ip}"))
-        return None, [Need(as_port(ev.get("SourcePort")), parse_time(ev.get("DateTime")), None, 0, TCP, writes)]
+        return None, [
+            Need(
+                as_port(ev.get("SourcePort")), parse_time(ev.get("DateTime")), None, 0, TCP, writes
+            )
+        ]
 
     if h.get("src_ip"):  # the generic flat shape
         if (done := _peer(h.get("src_ip"))) is not None:
@@ -369,14 +431,21 @@ def classify(source: dict) -> tuple[str | None, list]:
             if sensor in ("cowrie", "elasticpot", "mailoney"):
                 transport = TCP
             elif conpot:
-                udp = h.get("data_type") in CONPOT_UDP_KINDS or as_port(h.get("dst_port")) in CONPOT_UDP_PORTS
+                udp = (
+                    h.get("data_type") in CONPOT_UDP_KINDS
+                    or as_port(h.get("dst_port")) in CONPOT_UDP_PORTS
+                )
                 transport = UDP if udp else TCP
         session = None
         if sensor == "cowrie" and h.get("session"):
             session = (sensor, str(h["session"]))
         elif conpot and h.get("id"):
             session = (sensor, str(h["id"]))
-        elif sensor == "mailoney" and h.get("session_id") not in (None, "") and as_port(h.get("src_port")):
+        elif (
+            sensor == "mailoney"
+            and h.get("session_id") not in (None, "")
+            and as_port(h.get("src_port"))
+        ):
             session = (sensor, f"{as_port(h.get('src_port'))}/{h['session_id']}")
         want_field = WANT_PORT_FIELD.get(sensor)
         if want_field:
@@ -389,9 +458,19 @@ def classify(source: dict) -> tuple[str | None, list]:
             want = as_port(h.get("dst_port"))
         else:
             want = 0
-        line_at = parse_time(h.get("timestamp") or h.get("time") or h.get("event_timestamp") or h.get("eventTime"))
-        return None, [Need(as_port(h.get("src_port")), line_at, session, want, transport,
-                           (("src_ip", TUNNEL_PEER_IP, "{ip}"),))]
+        line_at = parse_time(
+            h.get("timestamp") or h.get("time") or h.get("event_timestamp") or h.get("eventTime")
+        )
+        return None, [
+            Need(
+                as_port(h.get("src_port")),
+                line_at,
+                session,
+                want,
+                transport,
+                (("src_ip", TUNNEL_PEER_IP, "{ip}"),),
+            )
+        ]
 
     data = h.get("data")  # dionaea_incident.json
     if isinstance(data, dict):
@@ -406,9 +485,16 @@ def classify(source: dict) -> tuple[str | None, list]:
             if rip != TUNNEL_PEER_IP:
                 continue
             session = ("dionaea-incident", str(conn["id"])) if conn.get("id") else None
-            needs.append(Need(as_port(conn.get("remote_port")), line_at, session, as_port(conn.get("local_port")),
-                              transport_of(conn.get("transport")),
-                              ((f"data.{key}.remote_ip", TUNNEL_PEER_IP, "{ip}"),)))
+            needs.append(
+                Need(
+                    as_port(conn.get("remote_port")),
+                    line_at,
+                    session,
+                    as_port(conn.get("local_port")),
+                    transport_of(conn.get("transport")),
+                    ((f"data.{key}.remote_ip", TUNNEL_PEER_IP, "{ip}"),),
+                )
+            )
         if needs:
             return None, needs
         return (LOOPBACK if saw_loopback else OTHER), []
@@ -433,7 +519,10 @@ def decide(source: dict, pb: Portbridge, starts: dict) -> Decision:
         at = need.line_at
         if need.session is not None and need.line_at:
             start = starts.get(need.session, need.line_at)
-            if need.session[0] == "mailoney" and need.line_at - start > MAILONEY_SESSION_TTL_SECONDS:
+            if (
+                need.session[0] == "mailoney"
+                and need.line_at - start > MAILONEY_SESSION_TTL_SECONDS
+            ):
                 at = need.line_at  # a counter that restarted, not this connection's start
             else:
                 at = min(start, need.line_at)
@@ -468,9 +557,13 @@ def _as_unrewritten(source: dict) -> dict:
         return {**source, "honeypot": {**h, "src_ip": TUNNEL_PEER_IP}}
     data = h.get("data")
     if isinstance(data, dict) and not h.get("src_ip"):
-        back = {k: {**c, "remote_ip": TUNNEL_PEER_IP}
-                for k, c in data.items() if k in ("connection", "parent", "child")
-                and isinstance(c, dict) and _real(c.get("remote_ip"))}
+        back = {
+            k: {**c, "remote_ip": TUNNEL_PEER_IP}
+            for k, c in data.items()
+            if k in ("connection", "parent", "child")
+            and isinstance(c, dict)
+            and _real(c.get("remote_ip"))
+        }
         if back:
             return {**source, "honeypot": {**h, "data": {**data, **back}}}
     return source
@@ -504,13 +597,19 @@ class Elasticsearch:
 
     def request(self, method: str, path: str, body: dict | None = None, timeout: int = 300) -> dict:
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(f"{self.url}{path}", data=data, method=method,
-                                     headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(
+            f"{self.url}{path}",
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"},
+        )
         try:
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 return json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as e:
-            sys.exit(f"elasticsearch {method} {path} -> {e.code}: {e.read().decode(errors='replace')[:600]}")
+            sys.exit(
+                f"elasticsearch {method} {path} -> {e.code}: {e.read().decode(errors='replace')[:600]}"
+            )
 
     def scan(self, index: str, query: dict, source: list[str], page: int = 10000) -> Iterator[dict]:
         """Every hit, through a point in time (read-only; closed afterwards)."""
@@ -518,9 +617,14 @@ class Elasticsearch:
         after = None
         try:
             while True:
-                body = {"size": page, "query": query, "_source": source,
-                        "pit": {"id": pit, "keep_alive": "5m"}, "sort": [{"_shard_doc": "asc"}],
-                        "track_total_hits": False}
+                body = {
+                    "size": page,
+                    "query": query,
+                    "_source": source,
+                    "pit": {"id": pit, "keep_alive": "5m"},
+                    "sort": [{"_shard_doc": "asc"}],
+                    "track_total_hits": False,
+                }
                 if after is not None:
                     body["search_after"] = after
                 result = self.request("POST", "/_search", body)
@@ -535,16 +639,37 @@ class Elasticsearch:
 
 
 HONEYPOT_SOURCE = [
-    "@timestamp", "event.sensor",
+    "@timestamp",
+    "event.sensor",
     "source.ip",
-    "honeypot.sensor", "honeypot.src_ip", "honeypot.src_port", "honeypot.timestamp", "honeypot.time",
-    "honeypot.event_timestamp", "honeypot.eventTime", "honeypot.session", "honeypot.id", "honeypot.session_id",
-    "honeypot.dst_port", "honeypot.port", "honeypot.transport", "honeypot.data_type",
-    "honeypot.connection.transport", "honeypot.REMOTE_ADDR", "honeypot.DST_PORT",
-    "honeypot.source_ip", "honeypot.sip_message", "honeypot.transport_type",
-    "honeypot.srcIP", "honeypot.srcPort",
-    "honeypot.event.SourceIp", "honeypot.event.SourcePort", "honeypot.event.DateTime",
-    "honeypot.data.connection", "honeypot.data.parent", "honeypot.data.child",
+    "honeypot.sensor",
+    "honeypot.src_ip",
+    "honeypot.src_port",
+    "honeypot.timestamp",
+    "honeypot.time",
+    "honeypot.event_timestamp",
+    "honeypot.eventTime",
+    "honeypot.session",
+    "honeypot.id",
+    "honeypot.session_id",
+    "honeypot.dst_port",
+    "honeypot.port",
+    "honeypot.transport",
+    "honeypot.data_type",
+    "honeypot.connection.transport",
+    "honeypot.REMOTE_ADDR",
+    "honeypot.DST_PORT",
+    "honeypot.source_ip",
+    "honeypot.sip_message",
+    "honeypot.transport_type",
+    "honeypot.srcIP",
+    "honeypot.srcPort",
+    "honeypot.event.SourceIp",
+    "honeypot.event.SourcePort",
+    "honeypot.event.DateTime",
+    "honeypot.data.connection",
+    "honeypot.data.parent",
+    "honeypot.data.child",
 ]
 # sip_message is fetched only to recognise sentrypeer's shape.
 
@@ -570,14 +695,20 @@ def unattributed_query(since: str | None, until: str | None, sensors: list[str])
 def sessions_query(since: str | None, until: str | None) -> dict:
     """Every document that can carry a session start, attributed or not."""
     filters = time_filter(since, until)
-    return {"bool": {"filter": filters, "should": [
-        {"term": {"event.sensor": "cowrie"}},
-        {"term": {"event.sensor": "mailoney"}},
-        {"prefix": {"event.sensor": "conpot"}},
-        {"exists": {"field": "honeypot.data.connection.id"}},
-        {"exists": {"field": "honeypot.data.parent.id"}},
-        {"exists": {"field": "honeypot.data.child.id"}},
-    ], "minimum_should_match": 1}}
+    return {
+        "bool": {
+            "filter": filters,
+            "should": [
+                {"term": {"event.sensor": "cowrie"}},
+                {"term": {"event.sensor": "mailoney"}},
+                {"prefix": {"event.sensor": "conpot"}},
+                {"exists": {"field": "honeypot.data.connection.id"}},
+                {"exists": {"field": "honeypot.data.parent.id"}},
+                {"exists": {"field": "honeypot.data.child.id"}},
+            ],
+            "minimum_should_match": 1,
+        }
+    }
 
 
 UPDATE_SCRIPT = """
@@ -612,21 +743,42 @@ def apply_batch(es: Elasticsearch, index: str, docs: dict, rps: float) -> dict:
         "query": {"ids": {"values": list(docs)}},
         "script": {"lang": "painless", "source": UPDATE_SCRIPT, "params": {"docs": docs}},
     }
-    path = (f"/{index}/_update_by_query?pipeline={PIPELINE}&conflicts=proceed&refresh=false"
-            f"&wait_for_completion=true&requests_per_second={rps}")
+    path = (
+        f"/{index}/_update_by_query?pipeline={PIPELINE}&conflicts=proceed&refresh=false"
+        f"&wait_for_completion=true&requests_per_second={rps}"
+    )
     return es.request("POST", path, body, timeout=3600)
 
 
 # -- the run ------------------------------------------------------------------
 
 
-def run(es, since, until, sensors, apply=False, mark_unattributed=False, batch=500, rps=500.0,
-        gap_seconds=GAP_SECONDS, log=print, limit=0) -> dict:
+def run(
+    es,
+    since,
+    until,
+    sensors,
+    apply=False,
+    mark_unattributed=False,
+    batch=500,
+    rps=500.0,
+    gap_seconds=GAP_SECONDS,
+    log=print,
+    limit=0,
+) -> dict:
     log(f"loading {PORTBRIDGE_INDEX} ...")
     pb = Portbridge()
-    for hit in es.scan(PORTBRIDGE_INDEX, {"exists": {"field": "portbridge.via_port"}},
-                       ["portbridge.via_port", "portbridge.time", "portbridge.src_ip",
-                        "portbridge.target", "portbridge.proto"]):
+    for hit in es.scan(
+        PORTBRIDGE_INDEX,
+        {"exists": {"field": "portbridge.via_port"}},
+        [
+            "portbridge.via_port",
+            "portbridge.time",
+            "portbridge.src_ip",
+            "portbridge.target",
+            "portbridge.proto",
+        ],
+    ):
         pb.add(hit["_source"])
     pb.finish(gap_seconds)
     log(f"  {len(pb.times)} dials on {len(pb.by_port)} ports, {len(pb.gaps)} gaps > {gap_seconds}s")
@@ -660,7 +812,9 @@ def run(es, since, until, sensors, apply=False, mark_unattributed=False, batch=5
         counts[sensor_of(source) or "(unknown)"][decision.outcome] += 1
         lags.update(decision.lag)
         seen += 1
-        if apply and (decision.outcome == ATTRIBUTED or (mark_unattributed and decision.outcome in LABELS)):
+        if apply and (
+            decision.outcome == ATTRIBUTED or (mark_unattributed and decision.outcome in LABELS)
+        ):
             pending[hit["_index"]][hit["_id"]] = decision.writes
             if len(pending[hit["_index"]]) >= batch:
                 flush(hit["_index"])
@@ -673,11 +827,17 @@ def run(es, since, until, sensors, apply=False, mark_unattributed=False, batch=5
 
     return {
         "documents": seen,
-        "per_sensor": {s: dict(c) for s, c in sorted(counts.items(), key=lambda kv: -sum(kv[1].values()))},
+        "per_sensor": {
+            s: dict(c) for s, c in sorted(counts.items(), key=lambda kv: -sum(kv[1].values()))
+        },
         "totals": dict(sum(counts.values(), collections.Counter())),
         "dial_lag_seconds": dict(sorted(lags.items())),
-        "portbridge": {"dials": len(pb.times), "gaps": len(pb.gaps),
-                       "first": pb.times[0] if pb.times else None, "last": pb.times[-1] if pb.times else None},
+        "portbridge": {
+            "dials": len(pb.times),
+            "gaps": len(pb.gaps),
+            "first": pb.times[0] if pb.times else None,
+            "last": pb.times[-1] if pb.times else None,
+        },
         "written": dict(written) if apply else None,
     }
 
@@ -688,15 +848,20 @@ def render(report: dict) -> str:
     lines = [f"{'sensor':<{width}} " + " ".join(f"{c:>12}" for c in cols) + f" {'total':>10}"]
     rows = list(report["per_sensor"].items()) + [("TOTAL", report["totals"])]
     for name, c in rows:
-        lines.append(f"{name:<{width}} " + " ".join(f"{c.get(o, 0):>12}" for o in cols)
-                     + f" {sum(c.values()):>10}")
+        lines.append(
+            f"{name:<{width}} "
+            + " ".join(f"{c.get(o, 0):>12}" for o in cols)
+            + f" {sum(c.values()):>10}"
+        )
     lines.append("")
     lines.append(f"anchor minus dial (s), attributed joins: {report['dial_lag_seconds']}")
     pbinfo = report["portbridge"]
     if pbinfo["first"]:
         first = dt.datetime.fromtimestamp(pbinfo["first"], dt.UTC).isoformat()
         last = dt.datetime.fromtimestamp(pbinfo["last"], dt.UTC).isoformat()
-        lines.append(f"portbridge-v2: {pbinfo['dials']} dials, {first} .. {last}, {pbinfo['gaps']} gaps")
+        lines.append(
+            f"portbridge-v2: {pbinfo['dials']} dials, {first} .. {last}, {pbinfo['gaps']} gaps"
+        )
     if report["written"] is not None:
         lines.append(f"written: {report['written']}")
     return "\n".join(lines)
@@ -731,28 +896,45 @@ def refuse_es_decoy(url):
         return
     version = doc.get("version") if isinstance(doc, dict) else None
     number = version.get("number") if isinstance(version, dict) else None
-    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+    if number == "7.17.9" or (
+        isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"
+    ):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
             "reached through the shim, https://elasticsearch:9243, with credentials "
             "(docs/elasticsearch-security.md)."
         )
+
+
 # --- end es decoy guard ---
 
 
 def main(argv: Iterable[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--apply", action="store_true", help="write the attributions (default: dry run)")
-    ap.add_argument("--mark-unattributed", action="store_true",
-                    help="with --apply, also label ambiguous/unmatched documents in honeypot.tunnel_attribution")
+    ap.add_argument(
+        "--apply", action="store_true", help="write the attributions (default: dry run)"
+    )
+    ap.add_argument(
+        "--mark-unattributed",
+        action="store_true",
+        help="with --apply, also label ambiguous/unmatched documents in honeypot.tunnel_attribution",
+    )
     ap.add_argument("--since", help="@timestamp lower bound (inclusive), e.g. 2026-09-24")
     ap.add_argument("--until", help="@timestamp upper bound (exclusive)")
-    ap.add_argument("--sensor", action="append", default=[], help="restrict to event.sensor (repeatable)")
+    ap.add_argument(
+        "--sensor", action="append", default=[], help="restrict to event.sensor (repeatable)"
+    )
     ap.add_argument("--batch", type=int, default=500, help="documents per _update_by_query")
-    ap.add_argument("--requests-per-second", type=float, default=500.0, help="_update_by_query throttle")
-    ap.add_argument("--gap-seconds", type=int, default=GAP_SECONDS,
-                    help="portbridge-v2 silence treated as missing data")
+    ap.add_argument(
+        "--requests-per-second", type=float, default=500.0, help="_update_by_query throttle"
+    )
+    ap.add_argument(
+        "--gap-seconds",
+        type=int,
+        default=GAP_SECONDS,
+        help="portbridge-v2 silence treated as missing data",
+    )
     ap.add_argument("--limit", type=int, default=0, help="stop after this many documents (testing)")
     ap.add_argument("--report-json", help="also write the report as JSON to this path")
     args = ap.parse_args(list(argv) if argv is not None else None)
@@ -763,10 +945,19 @@ def main(argv: Iterable[str] | None = None) -> int:
     refuse_es_decoy(es_url)
     es = Elasticsearch(es_url)
     started = time.monotonic()
-    report = run(es, args.since, args.until, args.sensor, apply=args.apply,
-                 mark_unattributed=args.mark_unattributed, batch=args.batch,
-                 rps=args.requests_per_second, gap_seconds=args.gap_seconds,
-                 log=lambda m: print(m, file=sys.stderr, flush=True), limit=args.limit)
+    report = run(
+        es,
+        args.since,
+        args.until,
+        args.sensor,
+        apply=args.apply,
+        mark_unattributed=args.mark_unattributed,
+        batch=args.batch,
+        rps=args.requests_per_second,
+        gap_seconds=args.gap_seconds,
+        log=lambda m: print(m, file=sys.stderr, flush=True),
+        limit=args.limit,
+    )
     report["elapsed_seconds"] = round(time.monotonic() - started)
     print(render(report))
     if args.report_json:

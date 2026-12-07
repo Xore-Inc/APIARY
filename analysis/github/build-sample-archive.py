@@ -22,6 +22,7 @@ $PAYLOAD_STORE_PASSFILE (the same variable the store sync uses) and then
 Output: JSON on stdout with the archive path, size and the verified SHA-256, and a
 one-line status on stderr.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -102,13 +103,33 @@ def build(store: Path, sha256: str, out_dir: Path, pass_path: Path, sevenz: str)
     tmp.unlink(missing_ok=True)
 
     gpg = subprocess.Popen(
-        ["gpg", "--batch", "--quiet", "--no-tty", "--decrypt",
-         "--passphrase-file", str(pass_path), str(enc)],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    zip_cmd = [sevenz, "a", "-t7z", "-mhe=on", "-mhc=on", "-mx=5",
-               f"-p{password}", f"-si{member}", str(tmp)]
-    zproc = subprocess.Popen(zip_cmd, stdin=subprocess.PIPE,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        [
+            "gpg",
+            "--batch",
+            "--quiet",
+            "--no-tty",
+            "--decrypt",
+            "--passphrase-file",
+            str(pass_path),
+            str(enc),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    zip_cmd = [
+        sevenz,
+        "a",
+        "-t7z",
+        "-mhe=on",
+        "-mhc=on",
+        "-mx=5",
+        f"-p{password}",
+        f"-si{member}",
+        str(tmp),
+    ]
+    zproc = subprocess.Popen(
+        zip_cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+    )
     h = hashlib.sha256()
     size = 0
     try:
@@ -145,21 +166,33 @@ def build(store: Path, sha256: str, out_dir: Path, pass_path: Path, sevenz: str)
     os.chmod(out, 0o600)
 
     verify_archive(sevenz, out, member, sha256, fail, password)
-    return {"sha256": sha256, "member": member, "archive": str(out),
-            "archive_bytes": out.stat().st_size, "sample_bytes": size}
+    return {
+        "sha256": sha256,
+        "member": member,
+        "archive": str(out),
+        "archive_bytes": out.stat().st_size,
+        "sample_bytes": size,
+    }
 
 
-def verify_archive(sevenz: str, archive: Path, member: str, sha256: str, fail, password: str) -> None:
-    ok = subprocess.run([sevenz, "t", f"-p{password}", str(archive)],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def verify_archive(
+    sevenz: str, archive: Path, member: str, sha256: str, fail, password: str
+) -> None:
+    ok = subprocess.run(
+        [sevenz, "t", f"-p{password}", str(archive)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     if ok.returncode != 0:
         raise fail("archive integrity test failed")
-    wrong = subprocess.run([sevenz, "l", "-p-wrong", str(archive)],
-                           capture_output=True)
+    wrong = subprocess.run([sevenz, "l", "-p-wrong", str(archive)], capture_output=True)
     if wrong.returncode == 0 and member.encode() in wrong.stdout:
         raise fail("archive headers are not encrypted (member name visible without the password)")
-    extracted = subprocess.Popen([sevenz, "x", "-so", f"-p{password}", str(archive)],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    extracted = subprocess.Popen(
+        [sevenz, "x", "-so", f"-p{password}", str(archive)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     h = hashlib.sha256()
     for block in iter(lambda: extracted.stdout.read(CHUNK), b""):
         h.update(block)
@@ -171,7 +204,9 @@ def verify_archive(sevenz: str, archive: Path, member: str, sha256: str, fail, p
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("sha256", help="sample SHA-256 (64 hex)")
     ap.add_argument("--store", default=os.environ.get("PAYLOAD_STORE_DEST", DEFAULT_STORE))
     ap.add_argument("--out-dir", required=True, help="scratch dir on the store host, mode 0700")
@@ -184,8 +219,13 @@ def main(argv=None) -> int:
         print("sha256 must be 64 hex characters", file=sys.stderr)
         return 2
     try:
-        result = build(Path(args.store), sha, Path(args.out_dir),
-                       passphrase_file(args.passphrase_file), args.sevenz)
+        result = build(
+            Path(args.store),
+            sha,
+            Path(args.out_dir),
+            passphrase_file(args.passphrase_file),
+            args.sevenz,
+        )
     except ArchiveError as e:
         print(f"build-sample-archive: {sha}: {e}", file=sys.stderr)
         return 1

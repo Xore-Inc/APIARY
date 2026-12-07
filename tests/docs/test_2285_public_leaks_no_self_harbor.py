@@ -24,6 +24,7 @@ Separately, files that fail UTF-8 decoding used to be dropped with a bare
 `continue` -- invisible in the check's output. They are now collected and
 reported as a "Skipped N non-text file(s)" notice.
 """
+
 import importlib.util
 import subprocess
 import sys
@@ -91,7 +92,9 @@ def test_forbidden_literals_not_grep_visible_in_tracked_tree(checker):
     # so the test mirrors the gate: both must agree on which files
     # legitimately embed the literals.
     allowed = {p.as_posix() for p in checker.ALLOWED_LITERAL_FIXTURE_FILES}
-    assert allowed, "ALLOWED_LITERAL_FIXTURE_FILES must list at least the test that asserts its own allowlisted status"
+    assert allowed, (
+        "ALLOWED_LITERAL_FIXTURE_FILES must list at least the test that asserts its own allowlisted status"
+    )
     pathspec_excludes = [f":!{p}" for p in sorted(allowed)]
     for literal in literals:
         result = subprocess.run(

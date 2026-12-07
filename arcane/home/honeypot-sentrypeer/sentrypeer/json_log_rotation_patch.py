@@ -32,6 +32,7 @@ sentrypeer_rust/Cargo.toml already depends on chrono (used elsewhere in the
 crate, see lib.rs's `use chrono::Utc;`), so the timestamp suffix reuses that
 instead of adding a dependency.
 """
+
 import sys
 
 # Anchored on SentryPeer v5.0.0's json_log_bad_actor_rs (#3941 B6): v5

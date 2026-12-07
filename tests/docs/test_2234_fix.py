@@ -34,6 +34,7 @@ below say what they mean ("the first statement is `if config.dry_run:
 return`") instead of encoding it as a pattern that has to re-guess
 Python's own indentation and docstring rules.
 """
+
 import ast
 import pathlib
 import re
@@ -116,9 +117,7 @@ def test_captured_data_overlay_sets_real_es_host():
         re.MULTILINE,
     )
     assert m, "captured-data overlay must set ES_HOST to a real URL"
-    assert m.group(1).strip(), (
-        f"captured-data overlay's ES_HOST must not be empty: {m.group(1)!r}"
-    )
+    assert m.group(1).strip(), f"captured-data overlay's ES_HOST must not be empty: {m.group(1)!r}"
 
 
 def test_compose_route_preflight_refuses_captured_data_without_es_host():
@@ -129,9 +128,7 @@ def test_compose_route_preflight_refuses_captured_data_without_es_host():
     node = _worker_function(PREFLIGHT)
     body = _function_source(node)
     # Must gate on dry_run -- synthetic canary must not raise
-    assert "config.dry_run" in body, (
-        f"{PREFLIGHT} must be a no-op when LLM_DRY_RUN=true"
-    )
+    assert "config.dry_run" in body, f"{PREFLIGHT} must be a no-op when LLM_DRY_RUN=true"
     # Must check ES_HOST
     assert "ES_HOST" in body, f"{PREFLIGHT} must read ES_HOST"
     # Must raise RuntimeError (not just log)
@@ -207,4 +204,5 @@ def test_main_runs_compose_route_preflight_before_es_preflight():
 
 if __name__ == "__main__":
     import sys
+
     sys.exit(pytest.main([__file__, "-v"]))

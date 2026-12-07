@@ -150,9 +150,7 @@ class RowChunkStore:
         while (self.pack_dir / f"pack-{idx:06d}.bin").exists():
             idx += 1
         name = f"pack-{idx:06d}.bin"
-        cur = self.db.execute(
-            "INSERT INTO packs(path, size, live_bytes) VALUES (?, 0, 0)", (name,)
-        )
+        cur = self.db.execute("INSERT INTO packs(path, size, live_bytes) VALUES (?, 0, 0)", (name,))
         self.db.commit()
         return cur.lastrowid, self.pack_dir / name, 0
 
@@ -240,7 +238,7 @@ class RowChunkStore:
         if row is None:
             raise KeyError(f"no manifest {manifest_id!r} in this store")
         raw = (self.manifest_dir / row[0]).read_bytes()
-        return [raw[i:i + CHUNK_HASH_SIZE] for i in range(0, len(raw), CHUNK_HASH_SIZE)]
+        return [raw[i : i + CHUNK_HASH_SIZE] for i in range(0, len(raw), CHUNK_HASH_SIZE)]
 
     def reconstruct(self, manifest_id: str) -> bytes:
         """Reassemble the exact original bytes store_bytes() was given
@@ -290,9 +288,7 @@ class RowChunkStore:
             if chunk_row is None:
                 continue  # already gone (e.g. a prior partial release) -- nothing to decrement
             pack_id, length, refcount = chunk_row
-            self.db.execute(
-                "UPDATE chunks SET refcount = refcount - 1 WHERE hash = ?", (h,)
-            )
+            self.db.execute("UPDATE chunks SET refcount = refcount - 1 WHERE hash = ?", (h,))
             if refcount == 1:
                 # This chunk just died. Shrink its pack's live_bytes now so
                 # compact_all()'s dead-fraction heuristic sees the drop

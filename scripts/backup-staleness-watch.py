@@ -54,6 +54,7 @@ Usage:
   scripts/backup-staleness-watch.py [--dry-run] [--path DIR] [--max-age-hours N]
   --dry-run prints the would-be action and exits (no issue writes).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -109,7 +110,8 @@ def newest_archive_age_hours(path: Path) -> float | None:
         # "python3" is one PATH change away from silently resolving to
         # something the grant never intended.
         ["sudo", "-n", "/usr/bin/python3", FRESHNESS_HELPER, str(path), GLOB],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     if out.returncode != 0:
         raise CouldNotCheck(out.stderr.strip() or f"helper exited {out.returncode}")
@@ -125,8 +127,18 @@ def newest_archive_age_hours(path: Path) -> float | None:
 
 def open_alarm_issue() -> str:
     out = gh(
-        "issue", "list", "-R", REPO, "--state", "open",
-        "--label", LABEL, "--json", "number", "--jq", ".[0].number // \"\"",
+        "issue",
+        "list",
+        "-R",
+        REPO,
+        "--state",
+        "open",
+        "--label",
+        LABEL,
+        "--json",
+        "number",
+        "--jq",
+        '.[0].number // ""',
     ).strip()
     return out or ""
 
@@ -150,8 +162,10 @@ def main() -> int:
         return 1
 
     if age_h is not None and age_h <= args.max_age_hours:
-        print(f"{args.path} on {host}: newest archive is {age_h:.1f}h old, "
-              f"below the {args.max_age_hours}h threshold")
+        print(
+            f"{args.path} on {host}: newest archive is {age_h:.1f}h old, "
+            f"below the {args.max_age_hours}h threshold"
+        )
         if args.dry_run:
             return 0
         if not REPO:
@@ -160,7 +174,11 @@ def main() -> int:
         if open_issue:
             now = datetime.now(UTC).strftime("%FT%TZ")
             gh(
-                "issue", "close", open_issue, "-R", REPO,
+                "issue",
+                "close",
+                open_issue,
+                "-R",
+                REPO,
                 "--comment",
                 f"Recovered as of {now}: newest archive under {args.path} on "
                 f"{host} is now {age_h:.1f}h old, below the "
@@ -172,8 +190,8 @@ def main() -> int:
 
     reason = (
         f"no {GLOB} found under {args.path} (missing/unmounted/empty)"
-        if age_h is None else
-        f"newest archive is {age_h:.1f}h old"
+        if age_h is None
+        else f"newest archive is {age_h:.1f}h old"
     )
     print(f"ALARM: {reason}, threshold {args.max_age_hours}h")
     now = datetime.now(UTC).strftime("%FT%TZ")
@@ -207,10 +225,20 @@ def main() -> int:
         body_path = Path(fh.name)
 
     subprocess.run(
-        ["gh", "label", "create", LABEL, "-R", REPO,
-         "-d", "Essentials backup staleness alarm (scripts/backup-staleness-watch.py)",
-         "--color", "D93F0B"],
-        capture_output=True, text=True,
+        [
+            "gh",
+            "label",
+            "create",
+            LABEL,
+            "-R",
+            REPO,
+            "-d",
+            "Essentials backup staleness alarm (scripts/backup-staleness-watch.py)",
+            "--color",
+            "D93F0B",
+        ],
+        capture_output=True,
+        text=True,
     )
     open_issue = open_alarm_issue()
     if open_issue:
@@ -218,9 +246,16 @@ def main() -> int:
         print(f"appended to backup-staleness-alarm issue #{open_issue}")
     else:
         gh(
-            "issue", "create", "-R", REPO, "--title",
+            "issue",
+            "create",
+            "-R",
+            REPO,
+            "--title",
             f"ops: essentials backup stale (>{args.max_age_hours}h) on the server-USB leg (#3025 watch)",
-            "--label", LABEL, "--body-file", str(body_path),
+            "--label",
+            LABEL,
+            "--body-file",
+            str(body_path),
         )
         print("opened backup-staleness-alarm issue")
     body_path.unlink(missing_ok=True)

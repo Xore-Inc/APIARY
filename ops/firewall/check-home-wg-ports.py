@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fail if the hub firewall would drop a declared or live WG-published port."""
+
 import re
 import sys
 from pathlib import Path
@@ -8,7 +9,11 @@ import yaml  # Already used by the repository's Compose checks.
 
 root = Path(__file__).resolve().parents[2]
 allowlist = Path(__file__).with_name("hosts") / "homeserver-wg-ports.txt"
-allowed = {tuple(line.split()) for line in allowlist.read_text().splitlines() if line and not line.startswith("#")}
+allowed = {
+    tuple(line.split())
+    for line in allowlist.read_text().splitlines()
+    if line and not line.startswith("#")
+}
 required = set()
 
 
@@ -34,6 +39,11 @@ if len(sys.argv) == 2:
 
 missing = sorted(required - allowed)
 if missing:
-    print("Missing WG-published ports:", *[f"{proto}/{port}" for proto, port in missing], sep="\n", file=sys.stderr)
+    print(
+        "Missing WG-published ports:",
+        *[f"{proto}/{port}" for proto, port in missing],
+        sep="\n",
+        file=sys.stderr,
+    )
     sys.exit(1)
 print(f"WG allowlist covers {len(required)} required ports")

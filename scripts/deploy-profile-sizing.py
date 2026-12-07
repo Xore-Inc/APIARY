@@ -16,6 +16,7 @@ Sizing the analysis-plane workers, the dashboard/elk/keycloak backbone and the
 VPS is deliberately out of scope, the same way the profile roster itself scopes
 them (see the "Not covered here" note in the README).
 """
+
 import re
 import sys
 from pathlib import Path
@@ -38,8 +39,10 @@ def to_bytes(value: str) -> int:
 def declared_limits(text: str) -> tuple[float, int]:
     """Sum every cpus/mem_limit/memory value declared in one compose file."""
     cpus = sum(float(x) for x in re.findall(r"cpus:\s*\"?([0-9.]+)", text))
-    mem = sum(to_bytes(x) for x in re.findall(
-        r"(?:mem_limit|memory):\s*\"?([0-9.]+\s*[KMGT]?)", text, re.I))
+    mem = sum(
+        to_bytes(x)
+        for x in re.findall(r"(?:mem_limit|memory):\s*\"?([0-9.]+\s*[KMGT]?)", text, re.I)
+    )
     return cpus, mem
 
 

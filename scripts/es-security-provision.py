@@ -20,6 +20,7 @@ stage-1 anonymous superuser to create it (and everything else) the first time.
   sudo python3 -I scripts/es-security-provision.py [--config FILE] [--bootstrap]
   sudo python3 -I scripts/es-security-provision.py --check   # authenticate as every user
 """
+
 from __future__ import annotations
 
 import argparse
@@ -80,7 +81,9 @@ def pick_address(candidates: list[tuple[str, str]], connect=None) -> tuple[str, 
     """
     if not candidates:
         raise SystemExit("hp-elasticsearch-shim has no address on any network (is it running?)")
-    connect = connect or (lambda addr: socket.create_connection(addr, timeout=CONNECT_TIMEOUT).close())
+    connect = connect or (
+        lambda addr: socket.create_connection(addr, timeout=CONNECT_TIMEOUT).close()
+    )
     tried = []
     for network, ip in candidates:
         try:
@@ -101,8 +104,12 @@ def shim_address() -> tuple[str, int]:
     if override:
         host, _, port = override.rpartition(":")
         return host, int(port)
-    out = subprocess.run(["docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", "hp-elasticsearch-shim"],
-                         capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(
+        ["docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", "hp-elasticsearch-shim"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
     return pick_address(shim_candidates(json.loads(out or "{}")))
 
 
@@ -116,8 +123,9 @@ class Es:
         ctx.load_verify_locations(cafile=CA)
         self.ctx = ctx
 
-    def call(self, method: str, path: str, body: dict | None = None,
-             auth: str | None = None) -> tuple[int, dict]:
+    def call(
+        self, method: str, path: str, body: dict | None = None, auth: str | None = None
+    ) -> tuple[int, dict]:
         sock = socket.create_connection(self.addr, timeout=30)
         tls = self.ctx.wrap_socket(sock, server_hostname=SNI)
         conn = http.client.HTTPConnection(SNI, timeout=30)
@@ -126,8 +134,9 @@ class Es:
         token = auth if auth is not None else self.auth
         if token:
             headers["Authorization"] = "Basic " + token
-        conn.request(method, path, body=json.dumps(body) if body is not None else None,
-                     headers=headers)
+        conn.request(
+            method, path, body=json.dumps(body) if body is not None else None, headers=headers
+        )
         resp = conn.getresponse()
         raw = resp.read()
         conn.close()
@@ -165,9 +174,14 @@ def write_curlrc(user: str, password: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--config", default=str(ROOT / "ops/elasticsearch/security.json"))
-    ap.add_argument("--bootstrap", action="store_true",
-                    help="authenticate anonymously (stage 1 only) instead of as apiary-admin")
-    ap.add_argument("--check", action="store_true", help="authenticate as every user, change nothing")
+    ap.add_argument(
+        "--bootstrap",
+        action="store_true",
+        help="authenticate anonymously (stage 1 only) instead of as apiary-admin",
+    )
+    ap.add_argument(
+        "--check", action="store_true", help="authenticate as every user, change nothing"
+    )
     args = ap.parse_args(argv)
     if os.geteuid() != 0 and not os.environ.get("ES_SECURITY_USERS_DIR"):
         raise SystemExit("run as root (the password files are root 0600)")
@@ -178,7 +192,9 @@ def main(argv: list[str] | None = None) -> int:
     failures = 0
     if args.check:
         for user in spec["users"]:
-            status, doc = es.call("GET", "/_security/_authenticate", auth=basic(user, password_for(user)))
+            status, doc = es.call(
+                "GET", "/_security/_authenticate", auth=basic(user, password_for(user))
+            )
             ok = status == 200 and doc.get("username") == user
             failures += not ok
             print(f"{'ok ' if ok else 'BAD'} {user:28} {status} roles={doc.get('roles')}")
@@ -189,11 +205,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"role {name:28} {status}" + ("" if status == 200 else f" {doc}"))
     for user, entry in spec["users"].items():
         password = password_for(user)
-        body = {"password": password, "roles": entry["roles"],
-                "metadata": {"apiary_consumer": entry.get("consumer", ""), "issue": "3981"}}
+        body = {
+            "password": password,
+            "roles": entry["roles"],
+            "metadata": {"apiary_consumer": entry.get("consumer", ""), "issue": "3981"},
+        }
         status, doc = es.call("PUT", f"/_security/user/{user}", body)
         failures += status != 200
-        print(f"user {user:28} {status}" + ("" if status == 200 else f" {doc.get('error', {}).get('type')}"))
+        print(
+            f"user {user:28} {status}"
+            + ("" if status == 200 else f" {doc.get('error', {}).get('type')}")
+        )
         if entry.get("host_curlrc"):
             write_curlrc(user, password)
     return 1 if failures else 0

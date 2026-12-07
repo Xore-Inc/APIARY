@@ -10,6 +10,7 @@ this is that same idea, scoped to exactly the API surface worker.py
 actually calls: search/scroll/clear_scroll/index/get). No network, no
 real Elasticsearch needed to run these.
 """
+
 import sys
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -48,7 +49,9 @@ class FakeElasticsearch:
                 continue
             for doc in docs:
                 if doc["_source"].get("@timestamp", "") >= since:
-                    hits.append({"_id": doc["_id"], "_index": index_name, "_source": doc["_source"]})
+                    hits.append(
+                        {"_id": doc["_id"], "_index": index_name, "_source": doc["_source"]}
+                    )
         hits.sort(key=lambda h: h["_source"].get("@timestamp", ""))
         return {"_scroll_id": "fake-scroll-1", "hits": {"hits": hits}}
 
@@ -63,18 +66,32 @@ class FakeElasticsearch:
 
 
 def _cowrie_doc(doc_id, ts, session, src_ip, input_text):
-    return {"_id": doc_id, "_source": {
-        "@timestamp": ts, "eventid": "cowrie.command.input",
-        "session": session, "src_ip": src_ip, "input": input_text,
-        "username": "root", "password": "x", "dst_port": 22,
-    }}
+    return {
+        "_id": doc_id,
+        "_source": {
+            "@timestamp": ts,
+            "eventid": "cowrie.command.input",
+            "session": session,
+            "src_ip": src_ip,
+            "input": input_text,
+            "username": "root",
+            "password": "x",
+            "dst_port": 22,
+        },
+    }
 
 
 class TestFetchWindowEvents(unittest.TestCase):
     def test_maps_es_hit_shape_into_event_shape(self):
-        es = FakeElasticsearch({"honeypot-v2-2026.02.09": [
-            _cowrie_doc("realid1", "2026-02-09T04:01:00.123Z", "s1", "203.0.113.10", "id; env"),
-        ]})
+        es = FakeElasticsearch(
+            {
+                "honeypot-v2-2026.02.09": [
+                    _cowrie_doc(
+                        "realid1", "2026-02-09T04:01:00.123Z", "s1", "203.0.113.10", "id; env"
+                    ),
+                ]
+            }
+        )
         events = worker.fetch_window_events(es, "honeypot-v2-*", "2026-02-01T00:00:00Z")
         self.assertEqual(len(events), 1)
         e = events[0]
@@ -83,33 +100,49 @@ class TestFetchWindowEvents(unittest.TestCase):
         self.assertEqual(e["raw"]["input"], "id; env")
 
     def test_skips_documents_with_no_timestamp(self):
-        es = FakeElasticsearch({"honeypot-v2-2026.02.09": [
-            {"_id": "no-ts", "_source": {"eventid": "cowrie.command.input", "input": "id"}},
-        ]})
+        es = FakeElasticsearch(
+            {
+                "honeypot-v2-2026.02.09": [
+                    {"_id": "no-ts", "_source": {"eventid": "cowrie.command.input", "input": "id"}},
+                ]
+            }
+        )
         events = worker.fetch_window_events(es, "honeypot-v2-*", "2026-02-01T00:00:00Z")
         self.assertEqual(events, [])
 
     def test_index_pattern_wildcard_matches_dated_indices_only(self):
-        es = FakeElasticsearch({
-            "honeypot-v2-2026.02.09": [_cowrie_doc("a", "2026-02-09T00:00:00Z", "s1", "203.0.113.1", "id")],
-            "suricata-v2-2026.02.09": [_cowrie_doc("b", "2026-02-09T00:00:00Z", "s2", "203.0.113.2", "id")],
-        })
+        es = FakeElasticsearch(
+            {
+                "honeypot-v2-2026.02.09": [
+                    _cowrie_doc("a", "2026-02-09T00:00:00Z", "s1", "203.0.113.1", "id")
+                ],
+                "suricata-v2-2026.02.09": [
+                    _cowrie_doc("b", "2026-02-09T00:00:00Z", "s2", "203.0.113.2", "id")
+                ],
+            }
+        )
         events = worker.fetch_window_events(es, "honeypot-v2-*", "2026-02-01T00:00:00Z")
         self.assertEqual([e["event_id"] for e in events], ["a"])
 
     def test_unwraps_live_honeypot_ecs_shape(self):
-        es = FakeElasticsearch({"honeypot-v2-2026.02.09": [{
-            "_id": "wrapped",
-            "_source": {
-                "@timestamp": "2026-02-09T04:01:00Z",
-                "honeypot": {
-                    "eventid": "cowrie.command.input",
-                    "session": "s1",
-                    "src_ip": "203.0.113.10",
-                    "input": "cat /proc/self/environ",
-                },
-            },
-        }]})
+        es = FakeElasticsearch(
+            {
+                "honeypot-v2-2026.02.09": [
+                    {
+                        "_id": "wrapped",
+                        "_source": {
+                            "@timestamp": "2026-02-09T04:01:00Z",
+                            "honeypot": {
+                                "eventid": "cowrie.command.input",
+                                "session": "s1",
+                                "src_ip": "203.0.113.10",
+                                "input": "cat /proc/self/environ",
+                            },
+                        },
+                    }
+                ]
+            }
+        )
         events = worker.fetch_window_events(es, "honeypot-v2-*", "2026-02-01T00:00:00Z")
         self.assertEqual(events[0]["raw"]["input"], "cat /proc/self/environ")
 
@@ -127,13 +160,19 @@ class TestFetchWindowEvents(unittest.TestCase):
 
 class TestNormalizeTimestamp(unittest.TestCase):
     def test_bare_z_suffix_passes_through(self):
-        self.assertEqual(worker._normalize_timestamp("2026-02-09T04:01:00Z"), "2026-02-09T04:01:00Z")
+        self.assertEqual(
+            worker._normalize_timestamp("2026-02-09T04:01:00Z"), "2026-02-09T04:01:00Z"
+        )
 
     def test_fractional_seconds_are_truncated(self):
-        self.assertEqual(worker._normalize_timestamp("2026-02-09T04:01:00.123456Z"), "2026-02-09T04:01:00Z")
+        self.assertEqual(
+            worker._normalize_timestamp("2026-02-09T04:01:00.123456Z"), "2026-02-09T04:01:00Z"
+        )
 
     def test_numeric_utc_offset_is_normalized_to_z(self):
-        self.assertEqual(worker._normalize_timestamp("2026-02-09T06:01:00+02:00"), "2026-02-09T04:01:00Z")
+        self.assertEqual(
+            worker._normalize_timestamp("2026-02-09T06:01:00+02:00"), "2026-02-09T04:01:00Z"
+        )
 
     def test_naive_timestamp_assumed_utc(self):
         # Real @timestamp fields are never naive in practice, but a
@@ -144,18 +183,40 @@ class TestNormalizeTimestamp(unittest.TestCase):
 class TestBuildCampaignVerdict(unittest.TestCase):
     def test_low_severity_campaign_yields_no_verdict(self):
         events_by_id = {
-            "e1": {"event_id": "e1", "timestamp": "2026-02-09T00:00:00Z", "source_index": "honeypot-v2-x",
-                   "raw": {"eventid": "cowrie.command.input", "input": "id; whoami", "session": "s1"}},
+            "e1": {
+                "event_id": "e1",
+                "timestamp": "2026-02-09T00:00:00Z",
+                "source_index": "honeypot-v2-x",
+                "raw": {"eventid": "cowrie.command.input", "input": "id; whoami", "session": "s1"},
+            },
         }
-        campaign = worker.corr.Campaign(event_ids=["e1"], identifiers={"session:s1"}, start="2026-02-09T00:00:00Z", end="2026-02-09T00:00:00Z")
+        campaign = worker.corr.Campaign(
+            event_ids=["e1"],
+            identifiers={"session:s1"},
+            start="2026-02-09T00:00:00Z",
+            end="2026-02-09T00:00:00Z",
+        )
         self.assertIsNone(worker.build_campaign_verdict(campaign, events_by_id))
 
     def test_high_severity_campaign_yields_full_verdict(self):
         events_by_id = {
-            "e1": {"event_id": "e1", "timestamp": "2026-02-09T00:00:00Z", "source_index": "honeypot-v2-x",
-                   "raw": {"eventid": "cowrie.command.input", "input": "cat /proc/self/environ", "session": "s1"}},
+            "e1": {
+                "event_id": "e1",
+                "timestamp": "2026-02-09T00:00:00Z",
+                "source_index": "honeypot-v2-x",
+                "raw": {
+                    "eventid": "cowrie.command.input",
+                    "input": "cat /proc/self/environ",
+                    "session": "s1",
+                },
+            },
         }
-        campaign = worker.corr.Campaign(event_ids=["e1"], identifiers={"session:s1"}, start="2026-02-09T00:00:00Z", end="2026-02-09T00:00:00Z")
+        campaign = worker.corr.Campaign(
+            event_ids=["e1"],
+            identifiers={"session:s1"},
+            start="2026-02-09T00:00:00Z",
+            end="2026-02-09T00:00:00Z",
+        )
         verdict = worker.build_campaign_verdict(campaign, events_by_id)
         self.assertIsNotNone(verdict)
         self.assertEqual(verdict["severity"], "high")
@@ -173,13 +234,26 @@ class TestBuildCampaignVerdict(unittest.TestCase):
         # dataclasses.asdict), not just against criticality_rules.py directly.
         import base64
         import gzip
+
         blob = base64.b64encode(gzip.compress(b"id")).decode()
         events_by_id = {
-            "e1": {"event_id": "e1", "timestamp": "2026-02-09T00:00:00Z", "source_index": "honeypot-v2-x",
-                   "raw": {"eventid": "cowrie.command.input",
-                           "input": f"python3 -c \"exec(gzip.decompress(base64.b64decode('{blob}')))\"", "session": "s1"}},
+            "e1": {
+                "event_id": "e1",
+                "timestamp": "2026-02-09T00:00:00Z",
+                "source_index": "honeypot-v2-x",
+                "raw": {
+                    "eventid": "cowrie.command.input",
+                    "input": f"python3 -c \"exec(gzip.decompress(base64.b64decode('{blob}')))\"",
+                    "session": "s1",
+                },
+            },
         }
-        campaign = worker.corr.Campaign(event_ids=["e1"], identifiers={"session:s1"}, start="2026-02-09T00:00:00Z", end="2026-02-09T00:00:00Z")
+        campaign = worker.corr.Campaign(
+            event_ids=["e1"],
+            identifiers={"session:s1"},
+            start="2026-02-09T00:00:00Z",
+            end="2026-02-09T00:00:00Z",
+        )
         verdict = worker.build_campaign_verdict(campaign, events_by_id)
         chain = verdict["events"][0]["matched_rules"][0]["decode_chain"]
         self.assertTrue(chain)
@@ -197,12 +271,30 @@ class TestBuildCampaignVerdict(unittest.TestCase):
         # matched, verified against the real verdict document shape, not
         # criticality_rules.py's own functions directly.
         events_by_id = {
-            "e1": {"event_id": "e1", "timestamp": "2026-02-09T00:00:00Z", "source_index": "honeypot-v2-x",
-                   "raw": {"eventid": "cowrie.command.input", "input": "ssh bastion02", "session": "s1", "sensor": "cowrie"}},
-            "e2": {"event_id": "e2", "timestamp": "2026-02-09T00:05:00Z", "source_index": "honeypot-v2-x",
-                   "raw": {"sensor": "beelzebub", "src_ip": "203.0.113.9", "session": "s1"}},
+            "e1": {
+                "event_id": "e1",
+                "timestamp": "2026-02-09T00:00:00Z",
+                "source_index": "honeypot-v2-x",
+                "raw": {
+                    "eventid": "cowrie.command.input",
+                    "input": "ssh bastion02",
+                    "session": "s1",
+                    "sensor": "cowrie",
+                },
+            },
+            "e2": {
+                "event_id": "e2",
+                "timestamp": "2026-02-09T00:05:00Z",
+                "source_index": "honeypot-v2-x",
+                "raw": {"sensor": "beelzebub", "src_ip": "203.0.113.9", "session": "s1"},
+            },
         }
-        campaign = worker.corr.Campaign(event_ids=["e1", "e2"], identifiers={"session:s1"}, start="2026-02-09T00:00:00Z", end="2026-02-09T00:05:00Z")
+        campaign = worker.corr.Campaign(
+            event_ids=["e1", "e2"],
+            identifiers={"session:s1"},
+            start="2026-02-09T00:00:00Z",
+            end="2026-02-09T00:05:00Z",
+        )
         verdict = worker.build_campaign_verdict(campaign, events_by_id)
         self.assertIsNotNone(verdict)
         self.assertIn("breadcrumb-followed", verdict["matched_categories"])
@@ -213,13 +305,25 @@ class TestBuildCampaignVerdict(unittest.TestCase):
 
     def test_campaign_id_is_deterministic(self):
         events_by_id = {
-            "e1": {"event_id": "e1", "timestamp": "2026-02-09T00:00:00Z", "source_index": "x",
-                   "raw": {"eventid": "cowrie.command.input", "input": "cat /proc/self/environ"}},
-            "e2": {"event_id": "e2", "timestamp": "2026-02-09T00:01:00Z", "source_index": "x",
-                   "raw": {"eventid": "cowrie.command.input", "input": "cat /proc/self/environ"}},
+            "e1": {
+                "event_id": "e1",
+                "timestamp": "2026-02-09T00:00:00Z",
+                "source_index": "x",
+                "raw": {"eventid": "cowrie.command.input", "input": "cat /proc/self/environ"},
+            },
+            "e2": {
+                "event_id": "e2",
+                "timestamp": "2026-02-09T00:01:00Z",
+                "source_index": "x",
+                "raw": {"eventid": "cowrie.command.input", "input": "cat /proc/self/environ"},
+            },
         }
-        campaign_a = worker.corr.Campaign(event_ids=["e1", "e2"], identifiers=set(), start="x", end="y")
-        campaign_b = worker.corr.Campaign(event_ids=["e2", "e1"], identifiers=set(), start="x", end="y")  # reversed order
+        campaign_a = worker.corr.Campaign(
+            event_ids=["e1", "e2"], identifiers=set(), start="x", end="y"
+        )
+        campaign_b = worker.corr.Campaign(
+            event_ids=["e2", "e1"], identifiers=set(), start="x", end="y"
+        )  # reversed order
         vid_a = worker.build_campaign_verdict(campaign_a, events_by_id)["campaign_id"]
         vid_b = worker.build_campaign_verdict(campaign_b, events_by_id)["campaign_id"]
         self.assertEqual(vid_a, vid_b)
@@ -231,13 +335,19 @@ class TestRunCycle(unittest.TestCase):
         # utc-verified below: the zone lives in `now`, an aware UTC
         # datetime, so this stamp renders true UTC -- but the zone sits
         # one line up where grep cannot see it, hence the waiver.
-        ts_recent = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")  # utc-verified: now is timezone.utc-aware (line above)
-        es = FakeElasticsearch({
-            "honeypot-v2-2026": [
-                _cowrie_doc("high1", ts_recent, "sess-danger", "203.0.113.10", "cat /proc/self/environ"),
-                _cowrie_doc("low1", ts_recent, "sess-benign", "198.51.100.1", "ls -la"),
-            ],
-        })
+        ts_recent = (now - timedelta(hours=1)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )  # utc-verified: now is timezone.utc-aware (line above)
+        es = FakeElasticsearch(
+            {
+                "honeypot-v2-2026": [
+                    _cowrie_doc(
+                        "high1", ts_recent, "sess-danger", "203.0.113.10", "cat /proc/self/environ"
+                    ),
+                    _cowrie_doc("low1", ts_recent, "sess-benign", "198.51.100.1", "ls -la"),
+                ],
+            }
+        )
         written = worker.run_cycle(es)
         self.assertEqual(written, 1)
         self.assertEqual(len(es.indexed), 1)
@@ -254,6 +364,7 @@ class TestRunCycle(unittest.TestCase):
         class BrokenES(FakeElasticsearch):
             def search(self, *a, **kw):
                 raise ConnectionError("es unreachable")
+
         # fetch_window_events itself catches and logs -- run_cycle should
         # complete with zero events, not propagate.
         self.assertEqual(worker.run_cycle(BrokenES({})), 0)
@@ -266,13 +377,13 @@ class TestTrustBoundaryCoverage(unittest.TestCase):
         # guessing a name-mangling transform from each function's own
         # rule_snake_case name is exact.
         import inspect
+        import re
+
         emitted_names = set()
         for r in rules.ALL_RULES:
             source = inspect.getsource(r)
-            for line in source.splitlines():
-                if "RuleMatch(" in line:
-                    name = line.split('RuleMatch("')[1].split('"')[0]
-                    emitted_names.add(name)
+            # The name may sit on the line after `RuleMatch(` once the call is wrapped.
+            emitted_names.update(re.findall(r'RuleMatch\(\s*"([^"]+)"', source))
         missing = emitted_names - set(rules.TRUST_BOUNDARIES)
         self.assertEqual(missing, set(), f"rule name(s) with no TRUST_BOUNDARIES entry: {missing}")
 
@@ -295,7 +406,11 @@ class TestFullPipelineAgainstRealCorpus(unittest.TestCase):
 
     def test_merged_campaign_still_reaches_critical_through_worker_wiring(self):
         campaigns = worker.corr.correlate_campaigns(self.events, window=worker.CORRELATION_WINDOW)
-        verdicts = [v for c in campaigns if (v := worker.build_campaign_verdict(c, self.events_by_id)) is not None]
+        verdicts = [
+            v
+            for c in campaigns
+            if (v := worker.build_campaign_verdict(c, self.events_by_id)) is not None
+        ]
         critical = [v for v in verdicts if v["severity"] == "critical"]
         self.assertEqual(len(critical), 1)
         self.assertGreaterEqual(critical[0]["event_count"], 8)
@@ -305,7 +420,11 @@ class TestFullPipelineAgainstRealCorpus(unittest.TestCase):
         benign_events = [e for e in self.events if e["is_benign"]]
         benign_by_id = {e["event_id"]: e for e in benign_events}
         campaigns = worker.corr.correlate_campaigns(benign_events, window=worker.CORRELATION_WINDOW)
-        verdicts = [v for c in campaigns if (v := worker.build_campaign_verdict(c, benign_by_id)) is not None]
+        verdicts = [
+            v
+            for c in campaigns
+            if (v := worker.build_campaign_verdict(c, benign_by_id)) is not None
+        ]
         self.assertEqual(verdicts, [])
 
     def test_correlation_window_matches_module_default(self):
@@ -315,6 +434,7 @@ class TestFullPipelineAgainstRealCorpus(unittest.TestCase):
         # silent drift between the two rather than each just trusting the
         # other stayed in sync.
         import inspect
+
         sig = inspect.signature(worker.corr.correlate_campaigns)
         self.assertEqual(sig.parameters["window"].default, worker.CORRELATION_WINDOW)
 
@@ -354,11 +474,15 @@ class TestInterruptedCycleUpsert(unittest.TestCase):
 
     def _corpus(self):
         now = datetime.now(UTC)
+
         def ts(seconds_ago):
             # utc-verified below: the zone lives in `now`, an aware UTC
             # datetime, so this stamp renders true UTC -- but the zone sits
             # one line up where grep cannot see it, hence the waiver.
-            return (now - timedelta(hours=1, seconds=seconds_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")  # utc-verified: now is timezone.utc-aware
+            return (now - timedelta(hours=1, seconds=seconds_ago)).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )  # utc-verified: now is timezone.utc-aware
+
         return {
             "honeypot-v2-2026": [
                 _cowrie_doc("high-a", ts(10), "sess-a", "203.0.113.10", "cat /proc/self/environ"),

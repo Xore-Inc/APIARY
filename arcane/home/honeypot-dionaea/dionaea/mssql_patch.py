@@ -25,6 +25,7 @@ timing out), and no dionaea event was indexed until a restart.
 This patch rejects every Length below the header size the same way upstream
 already rejects 0, so `l` advances by at least 8 on every pass.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: TDS header length guard (#3658)"

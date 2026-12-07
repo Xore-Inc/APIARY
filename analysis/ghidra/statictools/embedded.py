@@ -53,11 +53,11 @@ def _u32(data: bytes, off: int) -> int:
 
 def pe_extent(data: bytes, off: int) -> int | None:
     """Size of a PE image starting at ``off``, or None if it is not one."""
-    if data[off:off + 2] != b"MZ" or off + 0x40 > len(data):
+    if data[off : off + 2] != b"MZ" or off + 0x40 > len(data):
         return None
     e_lfanew = _u32(data, off + 0x3C)
     pe = off + e_lfanew
-    if not (0x40 <= e_lfanew < 0x1000) or pe + 24 > len(data) or data[pe:pe + 4] != b"PE\x00\x00":
+    if not (0x40 <= e_lfanew < 0x1000) or pe + 24 > len(data) or data[pe : pe + 4] != b"PE\x00\x00":
         return None
     n_sections = _u16(data, pe + 6)
     opt_size = _u16(data, pe + 20)
@@ -78,7 +78,7 @@ def pe_extent(data: bytes, off: int) -> int | None:
 
 def elf_extent(data: bytes, off: int) -> int | None:
     """Size of an ELF image starting at ``off``, or None if it is not one."""
-    if data[off:off + 4] != b"\x7fELF" or off + 0x34 > len(data):
+    if data[off : off + 4] != b"\x7fELF" or off + 0x34 > len(data):
         return None
     cls, endian = data[off + 4], data[off + 5]
     if cls not in (1, 2) or endian not in (1, 2):
@@ -118,7 +118,7 @@ def zip_archives(data: bytes) -> list[tuple[int, int]]:
             comment_len = _u16(data, pos + 20)
             start = pos - cd_size - cd_offset
             end = pos + 22 + comment_len
-            if 0 <= start < pos and data[start:start + 4] == b"PK\x03\x04" and end <= len(data):
+            if 0 <= start < pos and data[start : start + 4] == b"PK\x03\x04" and end <= len(data):
                 out.append((start, end - start))
         pos = data.find(b"PK\x05\x06", pos + 4)
     return out
@@ -135,14 +135,25 @@ def zip_local_runs(data: bytes, skip: list[tuple[int, int]]) -> list[tuple[int, 
             pos = data.find(b"PK\x03\x04", pos + 4)
             continue
         start, entries, cur = pos, [], pos
-        while cur + 30 <= len(data) and data[cur:cur + 4] == b"PK\x03\x04" and len(entries) < MAX_ARCHIVE_ENTRIES:
+        while (
+            cur + 30 <= len(data)
+            and data[cur : cur + 4] == b"PK\x03\x04"
+            and len(entries) < MAX_ARCHIVE_ENTRIES
+        ):
             flags, _method = _u16(data, cur + 6), _u16(data, cur + 8)
             csize, usize = _u32(data, cur + 18), _u32(data, cur + 22)
             nlen, xlen = _u16(data, cur + 26), _u16(data, cur + 28)
-            name = data[cur + 30:cur + 30 + nlen].decode("utf-8", "replace")
+            name = data[cur + 30 : cur + 30 + nlen].decode("utf-8", "replace")
             if flags & 0x8 or nlen == 0 or cur + 30 + nlen + xlen + csize > len(data):
                 break  # sizes in a data descriptor (or nonsense): stop the walk here
-            entries.append({"name": name[:200], "size": usize, "compressed": csize, "encrypted": bool(flags & 0x1)})
+            entries.append(
+                {
+                    "name": name[:200],
+                    "size": usize,
+                    "compressed": csize,
+                    "encrypted": bool(flags & 0x1),
+                }
+            )
             cur += 30 + nlen + xlen + csize
         if len(entries) >= 2 and cur - start >= MIN_CHILD_BYTES:
             out.append((start, cur - start, entries))
@@ -159,12 +170,21 @@ def list_archive(blob: bytes) -> dict:
             infos = zf.infolist()
     except (zipfile.BadZipFile, ValueError, OSError) as e:
         return {"error": f"{type(e).__name__}: {e}"[:200], "entries": []}
-    entries = [{"name": i.filename[:200], "size": i.file_size, "compressed": i.compress_size,
-                "encrypted": bool(i.flag_bits & 0x1)} for i in infos[:MAX_ARCHIVE_ENTRIES]]
+    entries = [
+        {
+            "name": i.filename[:200],
+            "size": i.file_size,
+            "compressed": i.compress_size,
+            "encrypted": bool(i.flag_bits & 0x1),
+        }
+        for i in infos[:MAX_ARCHIVE_ENTRIES]
+    ]
     return {"entries": entries, "entries_total": len(infos)}
 
 
-def carve(data: bytes, labels: list[tuple[int, int, str]] | None = None, include_data: bool = True) -> dict:
+def carve(
+    data: bytes, labels: list[tuple[int, int, str]] | None = None, include_data: bool = True
+) -> dict:
     """Top-level embedded payloads of ``data`` (the file itself at offset 0 excluded).
 
     ``labels`` are (start, end, label) file ranges a format parser knows about
@@ -186,18 +206,31 @@ def carve(data: bytes, labels: list[tuple[int, int, str]] | None = None, include
     for start, size, entries in zip_local_runs(data, [(s, s + n) for s, n in complete]):
         if start > 0:
             found.append((start, size, "zip"))
-            listings[start] = {"entries": entries, "entries_total": len(entries), "listed_from": "local headers"}
+            listings[start] = {
+                "entries": entries,
+                "entries_total": len(entries),
+                "listed_from": "local headers",
+            }
     found.sort()
     children, total, truncated, covered = [], 0, False, []
     for off, size, kind in found:
         if any(s <= off < e for s, e in covered):
             continue  # inside a payload already reported: the worker recurses into it
-        if len(children) >= MAX_CHILDREN or size > MAX_CHILD_BYTES or total + size > MAX_TOTAL_BYTES:
+        if (
+            len(children) >= MAX_CHILDREN
+            or size > MAX_CHILD_BYTES
+            or total + size > MAX_TOTAL_BYTES
+        ):
             truncated = True
             continue
-        blob = data[off:off + size]
-        child = {"kind": kind, "offset": off, "size": size, "sha256": hashlib.sha256(blob).hexdigest(),
-                 "source": next((lbl for s, e, lbl in (labels or []) if s <= off < e), "carved")}
+        blob = data[off : off + size]
+        child = {
+            "kind": kind,
+            "offset": off,
+            "size": size,
+            "sha256": hashlib.sha256(blob).hexdigest(),
+            "source": next((lbl for s, e, lbl in (labels or []) if s <= off < e), "carved"),
+        }
         if kind == "zip":
             child["archive"] = listings.get(off) or list_archive(blob)
         if include_data:
@@ -223,15 +256,21 @@ def pe_labels(data: bytes) -> list[tuple[int, int, str]]:
     out = []
     try:
         if binary.has_resources:
+
             def walk(node, path, depth=0):
                 kids = getattr(node, "children", None) or getattr(node, "childs", None) or []
                 for child in kids:
-                    name = child.name if getattr(child, "has_name", False) else str(getattr(child, "id", "?"))
+                    name = (
+                        child.name
+                        if getattr(child, "has_name", False)
+                        else str(getattr(child, "id", "?"))
+                    )
                     if getattr(child, "is_data", False):
                         off = binary.rva_to_offset(child.offset)
                         out.append((off, off + len(child.content), "resource:" + "/".join(path)))
                     elif depth < 4:
                         walk(child, path + [name], depth + 1)
+
             walk(binary.resources, [])
         overlay = bytes(binary.overlay)
         if overlay:

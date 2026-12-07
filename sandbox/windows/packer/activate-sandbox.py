@@ -46,13 +46,20 @@ HERE = Path(__file__).resolve().parent
 # libguestfs through libvirt cannot open a backing file under a root-only build
 # area (the appliance runs as qemu); the direct backend runs as root.
 os.environ.setdefault("LIBGUESTFS_BACKEND", "direct")
-CAPE = next(p for p in (HERE / "activate-golden.py", HERE.parent.parent / "cape" / "packer" / "activate-golden.py") if p.exists())
+CAPE = next(
+    p
+    for p in (
+        HERE / "activate-golden.py",
+        HERE.parent.parent / "cape" / "packer" / "activate-golden.py",
+    )
+    if p.exists()
+)
 spec = importlib.util.spec_from_file_location("cape_activate", CAPE)
 cape = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cape)
 PROXY = CAPE.parent / "activation-proxy.py"
 
-ACTIVATE_PS1 = r'''
+ACTIVATE_PS1 = r"""
 $ErrorActionPreference = "Continue"
 # No hibernation / Fast Startup: a hibernated NTFS volume cannot be written
 # offline, and the runner stages every job offline.
@@ -87,7 +94,7 @@ Write-Output ("LICENSE status={0} grace_minutes={1} name={2} channel={3}" -f $l.
 $dli = cscript //nologo "$env:SystemRoot\System32\slmgr.vbs" /dli | Out-String
 Write-Output ("DLI " + ((($dli -split "`r?`n") | Where-Object { $_ -and $_ -notmatch "Partial Product Key" }) -join " | "))
 Write-Output "DONE"
-'''
+"""
 
 
 def run(argv, **kw):
@@ -129,13 +136,15 @@ def build_argv(domain, work, overlay, nvram, tpm_sock, qmp_sock):
             spec_["filename"] = str(overlay)
             v = json.dumps(spec_)
         elif w == "-netdev":
-            v = (f"user,id=hostnet0,net=10.0.5.0/24,dhcpstart=10.0.5.15,restrict=on,"
-                 f"guestfwd=tcp:{cape.GUEST_PROXY}-cmd:ncat 127.0.0.1 {cape.PROXY_PORT}")
+            v = (
+                f"user,id=hostnet0,net=10.0.5.0/24,dhcpstart=10.0.5.15,restrict=on,"
+                f"guestfwd=tcp:{cape.GUEST_PROXY}-cmd:ncat 127.0.0.1 {cape.PROXY_PORT}"
+            )
         elif w == "-vnc":
             v = "127.0.0.1:96" + ("," + v.split(",", 1)[1] if "," in v else "")
         out += [w, v]
     joined = " ".join(out)
-    for needle in ("type\":\"tap", "/var/dockge/sandbox/vms/", f"{domain}_VARS.fd", "domain--1-"):
+    for needle in ('type":"tap', "/var/dockge/sandbox/vms/", f"{domain}_VARS.fd", "domain--1-"):
         if needle in joined:
             sys.exit(f"refusing: a live domain resource is still in the command line ({needle})")
     return out
@@ -151,12 +160,20 @@ def main():
     # A retail Office key covers one PC (#4182): on a second image's hardware the activation is
     # refused by Microsoft. Windows must still activate; Office is then recorded as not licensed
     # (never worked around) and the run goes on.
-    parser.add_argument("--office-best-effort", action="store_true", help="a failed Office activation is recorded, not fatal")
+    parser.add_argument(
+        "--office-best-effort",
+        action="store_true",
+        help="a failed Office activation is recorded, not fatal",
+    )
     args = parser.parse_args()
     if os.geteuid() != 0:
         sys.exit("Run as root")
     domain = args.domain
-    image, out, logs = Path(args.image).resolve(), Path(args.out).resolve(), Path(args.log_dir).resolve()
+    image, out, logs = (
+        Path(args.image).resolve(),
+        Path(args.out).resolve(),
+        Path(args.log_dir).resolve(),
+    )
     if out.exists():
         sys.exit(f"{out} exists")
     if run(["virsh", "domstate", domain]).strip() != "shut off":
@@ -168,7 +185,20 @@ def main():
     tpm_dir, tpm_sock, qmp_sock = work / "tpm2", work / "swtpm.sock", work / "qmp.sock"
     procs = []
     try:
-        run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", str(image), str(overlay)])
+        run(
+            [
+                "qemu-img",
+                "create",
+                "-q",
+                "-f",
+                "qcow2",
+                "-F",
+                "qcow2",
+                "-b",
+                str(image),
+                str(overlay),
+            ]
+        )
         nv_src = Path(f"/var/lib/libvirt/qemu/nvram/{domain}_VARS.fd")
         if not nv_src.exists():
             # A domain that never booted has no NVRAM yet: start from the template.
@@ -182,31 +212,80 @@ def main():
         # Stage the activation as a probe job (no live channel into the guest).
         stage = work / "stage"
         stage.mkdir()
-        script = ACTIVATE_PS1.replace("__PROXY__", cape.GUEST_PROXY).replace("__OFFICE__", "1" if args.office else "0")
+        script = ACTIVATE_PS1.replace("__PROXY__", cape.GUEST_PROXY).replace(
+            "__OFFICE__", "1" if args.office else "0"
+        )
         (stage / "probe.ps1").write_text(script, encoding="utf-8-sig")
-        (stage / "job.json").write_text(json.dumps({"version": 2, "kind": "probe", "sha256": "0" * 64, "sample_filename": "probe.ps1",
-                                                    "observation_secs": 900, "network_mode": "activation"}))
+        (stage / "job.json").write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "kind": "probe",
+                    "sha256": "0" * 64,
+                    "sample_filename": "probe.ps1",
+                    "observation_secs": 900,
+                    "network_mode": "activation",
+                }
+            )
+        )
         run(["virt-copy-in", "-a", str(overlay), str(stage / "job.json"), "/Analysis"])
         run(["virt-copy-in", "-a", str(overlay), str(stage / "probe.ps1"), "/Analysis/Inbox"])
         proxy_log = logs / "activation-proxy.log"
-        procs.append(subprocess.Popen([sys.executable, "-I", str(PROXY), "--log", str(proxy_log), "--port", str(cape.PROXY_PORT)]))
-        procs.append(subprocess.Popen(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={tpm_dir}", "--ctrl", f"type=unixio,path={tpm_sock}"]))
+        procs.append(
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-I",
+                    str(PROXY),
+                    "--log",
+                    str(proxy_log),
+                    "--port",
+                    str(cape.PROXY_PORT),
+                ]
+            )
+        )
+        procs.append(
+            subprocess.Popen(
+                [
+                    "swtpm",
+                    "socket",
+                    "--tpm2",
+                    "--tpmstate",
+                    f"dir={tpm_dir}",
+                    "--ctrl",
+                    f"type=unixio,path={tpm_sock}",
+                ]
+            )
+        )
         for _ in range(50):
             if tpm_sock.exists():
                 break
             time.sleep(0.2)
         argv = build_argv(domain, work, overlay, nvram, tpm_sock, qmp_sock)
         (logs / "activation-qemu-argv.txt").write_text(" ".join(argv) + "\n")
-        qemu = subprocess.Popen(argv, stdout=open(logs / "activation-qemu.log", "w"), stderr=subprocess.STDOUT)
+        qemu = subprocess.Popen(
+            argv, stdout=open(logs / "activation-qemu.log", "w"), stderr=subprocess.STDOUT
+        )
         procs.append(qemu)
-        print(f"# {domain} hardware booted from {image.name} (overlay); waiting for the guest to run the job and shut down", flush=True)
+        print(
+            f"# {domain} hardware booted from {image.name} (overlay); waiting for the guest to run the job and shut down",
+            flush=True,
+        )
         try:
             qemu.wait(timeout=1800)
         except subprocess.TimeoutExpired:
             cape.qmp(str(qmp_sock), "system_powerdown")
             qemu.wait(timeout=300)
-        raw = subprocess.run(["virt-cat", "-a", str(overlay), "/Analysis/Logs/probe-stdout.txt"], capture_output=True, timeout=300).stdout
-        stdout = raw.decode("utf-16", "replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8-sig", "replace")
+        raw = subprocess.run(
+            ["virt-cat", "-a", str(overlay), "/Analysis/Logs/probe-stdout.txt"],
+            capture_output=True,
+            timeout=300,
+        ).stdout
+        stdout = (
+            raw.decode("utf-16", "replace")
+            if raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+            else raw.decode("utf-8-sig", "replace")
+        )
         (logs / "activation-guest.txt").write_text(stdout)
         print(stdout.strip(), flush=True)
         line = next((x for x in stdout.splitlines() if x.startswith("LICENSE ")), "")
@@ -218,19 +297,42 @@ def main():
             if not re.search(r"status=_*LICENSED_*(\s|$)", office):
                 if not args.office_best_effort:
                     sys.exit("Office activation failed (see activation-proxy.log); nothing written")
-                print("# Office is NOT activated on this image (recorded; --office-best-effort)", flush=True)
+                print(
+                    "# Office is NOT activated on this image (recorded; --office-best-effort)",
+                    flush=True,
+                )
         # An evaluation edition counts down; a retail or volume key does not.
         evaluation = "EVAL" in fields.get("channel", "").upper()
         expires = datetime.now(UTC) + timedelta(minutes=int(fields["grace_minutes"]))
         # Remove every trace of the job from the image.
         # virt-customize mounts the Windows volume the way virt-copy-in does
         # (guestfish's plain mount refuses this NTFS volume on EL's appliance).
-        done = subprocess.run(["virt-customize", "-q", "-a", str(overlay), "--no-network", "--delete", "/Analysis/job.json",
-                               "--delete", "/Analysis/Inbox/probe.ps1", "--delete", "/Analysis/Logs/*"],
-                              capture_output=True, text=True, timeout=900)
+        done = subprocess.run(
+            [
+                "virt-customize",
+                "-q",
+                "-a",
+                str(overlay),
+                "--no-network",
+                "--delete",
+                "/Analysis/job.json",
+                "--delete",
+                "/Analysis/Inbox/probe.ps1",
+                "--delete",
+                "/Analysis/Logs/*",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
         if done.returncode != 0:
             sys.exit(f"could not clean the job from the overlay: {done.stderr.strip()[:300]}")
-        left = subprocess.run(["virt-ls", "-a", str(overlay), "/Analysis/Logs"], capture_output=True, text=True, timeout=300).stdout.split()
+        left = subprocess.run(
+            ["virt-ls", "-a", str(overlay), "/Analysis/Logs"],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        ).stdout.split()
         if left:
             sys.exit(f"the overlay still has job logs: {left[:5]}")
         run(["qemu-img", "convert", "-O", "qcow2", str(overlay), str(out)])

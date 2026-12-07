@@ -58,7 +58,7 @@ class GatewayRules(unittest.TestCase):
     def test_fake_modes_and_tor_forward_nothing(self):
         for mode in ("fakenet", "mitm", "tor"):
             text = netgw.render_gateway(plan(mode))
-            forward = text[text.index("chain forward"):text.index("chain output")]
+            forward = text[text.index("chain forward") : text.index("chain output")]
             self.assertIn('counter drop comment "forward-default"', forward, mode)
             self.assertNotIn("egress_guard", forward, mode)
             self.assertNotIn("masquerade", text, mode)
@@ -66,11 +66,18 @@ class GatewayRules(unittest.TestCase):
     def test_guarded_forwards_only_through_the_guard_and_limits_rates(self):
         text = netgw.render_gateway(plan("guarded"))
         self.assertIn("jump egress_guard", text)
-        for needle in ("conn-rate", "comment \"pps\"", "comment \"bps\"", "udp-closed", "masquerade", 'comment "private-dst"'):
+        for needle in (
+            "conn-rate",
+            'comment "pps"',
+            'comment "bps"',
+            "udp-closed",
+            "masquerade",
+            'comment "private-dst"',
+        ):
             self.assertIn(needle, text)
         self.assertIn("udp dport != { 123, 443 }", text)
         # intercepted traffic leaves from a local process, so the limits apply to the output chain too
-        output = text[text.index("chain output"):text.index("chain masq")]
+        output = text[text.index("chain output") : text.index("chain masq")]
         self.assertIn('comment "out-pps"', output)
         self.assertIn('comment "out-bps"', output)
         self.assertIn("limit rate over 2 mbytes/second", text)
@@ -169,11 +176,14 @@ class GuardRefresh(unittest.TestCase):
     @staticmethod
     def proc(stdout="", code=0, stderr=""):
         import subprocess
+
         return subprocess.CompletedProcess([], code, stdout, stderr)
 
     @staticmethod
     def set_json(*elems):
-        return json.dumps({"nftables": [{"metainfo": {}}, {"set": {"name": "ours4", "elem": list(elems)}}]})
+        return json.dumps(
+            {"nftables": [{"metainfo": {}}, {"set": {"name": "ours4", "elem": list(elems)}}]}
+        )
 
     def test_wg_failure_raises_instead_of_reading_as_no_tunnels(self):
         self.patch(run=lambda argv, **kw: self.proc(code=1, stderr="Unable to access interface"))
@@ -181,7 +191,9 @@ class GuardRefresh(unittest.TestCase):
             netgw.wg_endpoints()
 
     def test_wg_endpoints_parse(self):
-        out = "wg0\tPEER1=\t203.0.113.7:51820\nwg1\tPEER2=\t(none)\nwg2\tPEER3=\t203.0.113.7:51821\n"
+        out = (
+            "wg0\tPEER1=\t203.0.113.7:51820\nwg1\tPEER2=\t(none)\nwg2\tPEER3=\t203.0.113.7:51821\n"
+        )
         self.patch(run=lambda argv, **kw: self.proc(out))
         self.assertEqual(netgw.wg_endpoints(), ["203.0.113.7"])
 
@@ -191,7 +203,9 @@ class GuardRefresh(unittest.TestCase):
         def fake_run(argv, input_text=None, **kw):
             calls.append((argv, input_text))
             if argv[:2] == ["nft", "-j"]:
-                return self.proc(self.set_json("203.0.113.7", {"prefix": {"addr": "198.51.100.0", "len": 24}}))
+                return self.proc(
+                    self.set_json("203.0.113.7", {"prefix": {"addr": "198.51.100.0", "len": 24}})
+                )
             return self.proc()
 
         self.patch(run=fake_run, ours_addresses=lambda cfg: ["198.51.100.0/24", "203.0.113.7/32"])
@@ -202,7 +216,10 @@ class GuardRefresh(unittest.TestCase):
         self.assertEqual(batch[0], f"flush set inet {netgw.GUARD_TABLE} ours4")
         self.assertIn("add element inet", batch[1])
         self.assertIn("203.0.113.7/32", batch[1])
-        self.assertFalse(any("armed" in (c[1] or "") or "armed" in c[0] for c in calls), "a refresh never touches the armed set")
+        self.assertFalse(
+            any("armed" in (c[1] or "") or "armed" in c[0] for c in calls),
+            "a refresh never touches the armed set",
+        )
 
     def test_refresh_changes_nothing_when_the_addresses_cannot_be_computed(self):
         calls = []
@@ -217,7 +234,11 @@ class GuardRefresh(unittest.TestCase):
 
     def test_refresh_raises_when_the_loaded_set_does_not_hold_the_addresses(self):
         def fake_run(argv, **kw):
-            return self.proc(self.set_json("203.0.113.8")) if argv[:2] == ["nft", "-j"] else self.proc()
+            return (
+                self.proc(self.set_json("203.0.113.8"))
+                if argv[:2] == ["nft", "-j"]
+                else self.proc()
+            )
 
         self.patch(run=fake_run, ours_addresses=lambda cfg: ["203.0.113.7/32"])
         with self.assertRaises(netgw.NetgwError):
@@ -257,16 +278,23 @@ class GuardRefresh(unittest.TestCase):
             order.append("verify_static")
             raise Stop()
 
-        self.patch(load_config=lambda: dict(CFG), ensure_dirs=lambda: None, killed=lambda: False,
-                   guard_loaded_text=lambda: "table inet x {}", refresh_ours=lambda cfg: order.append("refresh") or [],
-                   verify_static=fake_verify)
+        self.patch(
+            load_config=lambda: dict(CFG),
+            ensure_dirs=lambda: None,
+            killed=lambda: False,
+            guard_loaded_text=lambda: "table inet x {}",
+            refresh_ours=lambda cfg: order.append("refresh") or [],
+            verify_static=fake_verify,
+        )
         with self.assertRaises(Stop):
             netgw.up("linux", "tor", job="j", result_dir="/nonexistent")
         self.assertEqual(order, ["refresh", "verify_static"])
         order.clear()
         with self.assertRaises(Stop):
             netgw.up("linux", "fakenet", job="j", result_dir="/nonexistent")
-        self.assertEqual(order, ["verify_static"], "the fake modes have no own-address set to reload")
+        self.assertEqual(
+            order, ["verify_static"], "the fake modes have no own-address set to reload"
+        )
 
     def test_readiness_reloads_first_and_a_failed_reload_turns_the_real_modes_off(self):
         order = []
@@ -282,10 +310,15 @@ class GuardRefresh(unittest.TestCase):
             order.append("refresh")
             raise netgw.NetgwError("nft said no")
 
-        self.patch(load_config=lambda: dict(CFG), killed=lambda: False,
-                   provider_summary=lambda: {"configured": True, "reason": ""},
-                   run=lambda argv, **kw: self.proc(), guard_loaded_text=lambda: "table", refresh_ours=broken,
-                   verify_static=fake_verify)
+        self.patch(
+            load_config=lambda: dict(CFG),
+            killed=lambda: False,
+            provider_summary=lambda: {"configured": True, "reason": ""},
+            run=lambda argv, **kw: self.proc(),
+            guard_loaded_text=lambda: "table",
+            refresh_ours=broken,
+            verify_static=fake_verify,
+        )
         out = netgw.readiness()
         self.assertEqual(order[0], "refresh")
         for route in out["routes"].values():
@@ -298,14 +331,23 @@ class GuardRefresh(unittest.TestCase):
         code = compile(netgw.TOR_CHECK, "tor_check", "exec")
         self.assertIsNotNone(code)
         self.assertIn('"netgw-selftest-%d" % attempt', netgw.TOR_CHECK)
-        self.assertIn("b\"\\x05\\x01\\x02\"", netgw.TOR_CHECK, "username/password auth, so IsolateSOCKSAuth gives each attempt its own circuit")
+        self.assertIn(
+            'b"\\x05\\x01\\x02"',
+            netgw.TOR_CHECK,
+            "username/password auth, so IsolateSOCKSAuth gives each attempt its own circuit",
+        )
         self.assertIn("except (OSError, AssertionError)", netgw.TOR_CHECK)
-        self.assertNotIn("JSONDecodeError", netgw.TOR_CHECK.split("for attempt")[1].split("body =")[0], "an answer is never retried")
+        self.assertNotIn(
+            "JSONDecodeError",
+            netgw.TOR_CHECK.split("for attempt")[1].split("body =")[0],
+            "an answer is never retried",
+        )
 
     def test_the_tor_self_test_speaks_socks_auth_and_gives_up_after_three_circuits(self):
         import socket
         import subprocess
         import threading
+
         server = socket.socket()
         server.bind(("127.0.0.1", 0))
         server.listen(5)
@@ -331,7 +373,9 @@ class GuardRefresh(unittest.TestCase):
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
         script = netgw.TOR_CHECK.replace('("127.0.0.1", 9050)', f'("127.0.0.1", {port})')
-        proc = subprocess.run([sys.executable, "-I", "-"], input=script, capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(
+            [sys.executable, "-I", "-"], input=script, capture_output=True, text=True, timeout=60
+        )
         thread.join(10)
         server.close()
         self.assertNotEqual(proc.returncode, 0)
@@ -342,9 +386,16 @@ class GuardRefresh(unittest.TestCase):
         unit = (HERE / "honeypot-sandbox-netgw-guard.service").read_text()
         self.assertIn("Wants=network-online.target", unit)
         after = next(line for line in unit.splitlines() if line.startswith("After="))
-        for needed in ("network-online.target", "NetworkManager-wait-online.service", "honeypot-sandbox-isolation.service"):
+        for needed in (
+            "network-online.target",
+            "NetworkManager-wait-online.service",
+            "honeypot-sandbox-isolation.service",
+        ):
             self.assertIn(needed, after)
-        self.assertFalse(any(line.startswith("ExecStop") for line in unit.splitlines()), "stopping the unit must never lift the guard")
+        self.assertFalse(
+            any(line.startswith("ExecStop") for line in unit.splitlines()),
+            "stopping the unit must never lift the guard",
+        )
         installer = (self.SANDBOX / "install-netgw.sh").read_text()
         self.assertIn("wg-quick@*.service", installer)
         self.assertIn("honeypot-sandbox-netgw-guard.service.d", installer)
@@ -353,7 +404,7 @@ class GuardRefresh(unittest.TestCase):
         text = (self.SANDBOX / "rebuild-netgw-images.sh").read_text()
         refresh = text.index('netgw.py" guard refresh')
         self.assertLess(refresh, text.index("readiness-before.json"))
-        self.assertIn("exit 1", text[refresh:text.index("readiness-before.json")])
+        self.assertIn("exit 1", text[refresh : text.index("readiness-before.json")])
         self.assertIn('"refresh"', (HERE / "netgw.py").read_text())
 
 
@@ -403,7 +454,9 @@ class Provider(unittest.TestCase):
         original = netgw.PROVIDERS_DIR
         netgw.PROVIDERS_DIR = Path("/nonexistent/providers.d")
         try:
-            self.assertEqual(netgw.provider_summary(), {"configured": False, "reason": "no provider configured"})
+            self.assertEqual(
+                netgw.provider_summary(), {"configured": False, "reason": "no provider configured"}
+            )
         finally:
             netgw.PROVIDERS_DIR = original
 
@@ -424,11 +477,27 @@ class Provider(unittest.TestCase):
 
 class Counters(unittest.TestCase):
     def test_counters_are_read_by_rule_comment(self):
-        table = {"nftables": [
-            {"rule": {"comment": "private-dst", "expr": [{"match": {}}, {"counter": {"packets": 4, "bytes": 1}}, {"drop": None}]}},
-            {"rule": {"comment": "private-dst", "expr": [{"counter": {"packets": 3, "bytes": 1}}]}},
-            {"rule": {"expr": [{"counter": {"packets": 9, "bytes": 1}}]}},
-        ]}
+        table = {
+            "nftables": [
+                {
+                    "rule": {
+                        "comment": "private-dst",
+                        "expr": [
+                            {"match": {}},
+                            {"counter": {"packets": 4, "bytes": 1}},
+                            {"drop": None},
+                        ],
+                    }
+                },
+                {
+                    "rule": {
+                        "comment": "private-dst",
+                        "expr": [{"counter": {"packets": 3, "bytes": 1}}],
+                    }
+                },
+                {"rule": {"expr": [{"counter": {"packets": 9, "bytes": 1}}]}},
+            ]
+        }
         self.assertEqual(netgw.nft_counters(table), {"private-dst": 7})
 
     def test_runtime_sets_are_ignored_when_comparing_structure(self):
@@ -443,7 +512,11 @@ def pcap(path, packets):
     with open(path, "wb") as out:
         out.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         for proto, src, dst, sport, dport, flags in packets:
-            ip = bytes([0x45, 0, 0, 40, 0, 0, 0, 0, 64, proto, 0, 0]) + bytes(int(x) for x in src.split(".")) + bytes(int(x) for x in dst.split("."))
+            ip = (
+                bytes([0x45, 0, 0, 40, 0, 0, 0, 0, 64, proto, 0, 0])
+                + bytes(int(x) for x in src.split("."))
+                + bytes(int(x) for x in dst.split("."))
+            )
             if proto == 6:
                 body = struct.pack(">HHIIBBHHH", sport, dport, 0, 0, 0x50, flags, 0, 0, 0)
             elif proto == 17:
@@ -461,8 +534,19 @@ class Verdict(unittest.TestCase):
             pc = Path(d) / "egress-bridge.pcap"
             pcap(pc, packets)
             consensus = Path(d) / "consensus"
-            consensus.write_text("".join(f"r relay{i} AAAA BBBB 2026-12-01 00:00:00 {ip} 443 0\n" for i, ip in enumerate(consensus_ips)))
-            return verdict.verdict(mode, pc, str(consensus), {"9.9.9.9"}, [__import__("ipaddress").ip_network(x) for x in deny])
+            consensus.write_text(
+                "".join(
+                    f"r relay{i} AAAA BBBB 2026-12-01 00:00:00 {ip} 443 0\n"
+                    for i, ip in enumerate(consensus_ips)
+                )
+            )
+            return verdict.verdict(
+                mode,
+                pc,
+                str(consensus),
+                {"9.9.9.9"},
+                [__import__("ipaddress").ip_network(x) for x in deny],
+            )
 
     def test_isolated_modes_must_have_no_egress(self):
         self.assertTrue(verdict.verdict("isolated", None, "", set(), [])["match"])
@@ -470,7 +554,10 @@ class Verdict(unittest.TestCase):
         self.assertFalse(self.run_verdict("fakenet", syn)["match"])
 
     def test_tor_matches_only_when_every_destination_is_a_relay(self):
-        good = [(6, "198.19.0.2", "5.5.5.5", 5000, 9001, 0x02), (6, "5.5.5.5", "198.19.0.2", 9001, 5000, 0x12)]
+        good = [
+            (6, "198.19.0.2", "5.5.5.5", 5000, 9001, 0x02),
+            (6, "5.5.5.5", "198.19.0.2", 9001, 5000, 0x12),
+        ]
         self.assertTrue(self.run_verdict("tor", good, consensus_ips=["5.5.5.5"])["match"])
         stray = good + [(6, "198.19.0.2", "8.8.4.4", 5001, 443, 0x02)]
         out = self.run_verdict("tor", stray, consensus_ips=["5.5.5.5"])
@@ -478,10 +565,16 @@ class Verdict(unittest.TestCase):
         self.assertIn("8.8.4.4", out["unmatched"])
         udp = good + [(17, "198.19.0.2", "5.5.5.5", 5002, 123, 0)]
         self.assertFalse(self.run_verdict("tor", udp, consensus_ips=["5.5.5.5"])["match"])
-        self.assertFalse(self.run_verdict("tor", good)["match"], "an unreadable consensus is not a pass")
+        self.assertFalse(
+            self.run_verdict("tor", good)["match"], "an unreadable consensus is not a pass"
+        )
 
     def test_guarded_flags_private_blocked_ports_own_addresses_and_odd_udp(self):
-        ok = [(6, "198.19.0.2", "1.1.1.1", 5000, 443, 0x02), (17, "198.19.0.2", "9.9.9.9", 5001, 53, 0), (17, "198.19.0.2", "1.1.1.1", 5002, 123, 0)]
+        ok = [
+            (6, "198.19.0.2", "1.1.1.1", 5000, 443, 0x02),
+            (17, "198.19.0.2", "9.9.9.9", 5001, 53, 0),
+            (17, "198.19.0.2", "1.1.1.1", 5002, 123, 0),
+        ]
         self.assertTrue(self.run_verdict("guarded", ok)["match"])
         for bad in (
             (6, "198.19.0.2", "192.168.99.10", 5000, 80, 0x02),
@@ -490,14 +583,26 @@ class Verdict(unittest.TestCase):
             (17, "198.19.0.2", "8.8.8.8", 5000, 53, 0),
         ):
             self.assertFalse(self.run_verdict("guarded", ok + [bad])["match"], bad)
-        self.assertFalse(self.run_verdict("guarded", ok + [(6, "198.19.0.2", "87.1.2.3", 5000, 443, 0x02)], deny=["87.1.2.3/32"])["match"])
+        self.assertFalse(
+            self.run_verdict(
+                "guarded",
+                ok + [(6, "198.19.0.2", "87.1.2.3", 5000, 443, 0x02)],
+                deny=["87.1.2.3/32"],
+            )["match"]
+        )
 
 
 class Addon(unittest.TestCase):
     def test_the_addon_is_valid_python_and_exposes_the_hooks_the_gateway_relies_on(self):
         source = (HERE / "mitm-addon.py").read_text()
         compile(source, "mitm-addon.py", "exec")
-        for hook in ("def server_connect", "def response", "def error", "def tls_failed_client", "NETGW_PIN_UPSTREAM"):
+        for hook in (
+            "def server_connect",
+            "def response",
+            "def error",
+            "def tls_failed_client",
+            "NETGW_PIN_UPSTREAM",
+        ):
             self.assertIn(hook, source)
 
 
@@ -507,7 +612,9 @@ class ImageRebuildGuards(unittest.TestCase):
     SANDBOX = HERE.parent
 
     def test_the_inetsim_dns_patch_reaps_its_per_query_children(self):
-        patch = (self.SANDBOX / "windows" / "gateway" / "inetsim" / "inetsim-dns-trixie.patch").read_text()
+        patch = (
+            self.SANDBOX / "windows" / "gateway" / "inetsim" / "inetsim-dns-trixie.patch"
+        ).read_text()
         self.assertIn("$SIG{CHLD} = \\&Net::DNS::Nameserver::_reaper;", patch)
         # set before the TCP listener forks, so both listeners inherit it
         self.assertLess(patch.index("_reaper"), patch.index("my $tcp_pid = fork;"))
@@ -518,7 +625,9 @@ class ImageRebuildGuards(unittest.TestCase):
         source = (HERE / "verify-netgw.py").read_text()
         self.assertIn("if mode in FAKE_MODES:\n        dns_burst_checks(profile)", source)
         burst = int(source.split("DNS_BURST_QUERIES = ")[1].split()[0])
-        self.assertGreater(burst, 256, "the burst must exceed the pids limit of the INetSim container")
+        self.assertGreater(
+            burst, 256, "the burst must exceed the pids limit of the INetSim container"
+        )
         # Whitespace-tolerant: the formatter puts each argv item on its own line.
         self.assertRegex((HERE / "netgw.py").read_text(), r'"--pids-limit",\s*"256"')
 
@@ -534,12 +643,21 @@ class ImageRebuildGuards(unittest.TestCase):
         for image in ("honeypot-sandbox-netgw", "honeypot-sandbox-inetsim"):
             for line in text.splitlines():
                 if f"docker build -t {image}:local" in line:
-                    self.assertTrue(line.startswith("  "), f"{image} is built outside a guarded block: {line!r}")
+                    self.assertTrue(
+                        line.startswith("  "), f"{image} is built outside a guarded block: {line!r}"
+                    )
         self.assertIn("--files-only", text)
 
     def test_the_rebuild_script_proves_the_candidates_before_it_takes_the_local_tag(self):
         text = (self.SANDBOX / "rebuild-netgw-images.sh").read_text()
-        order = [text.index(x) for x in ("image-smoke.sh", "verify-netgw.py", 'docker tag "$inetsim_cand" honeypot-sandbox-inetsim:local')]
+        order = [
+            text.index(x)
+            for x in (
+                "image-smoke.sh",
+                "verify-netgw.py",
+                'docker tag "$inetsim_cand" honeypot-sandbox-inetsim:local',
+            )
+        ]
         self.assertEqual(order, sorted(order))
         self.assertIn("rollback", text)
         for mode in ("fakenet mitm tor guarded",):
@@ -547,6 +665,7 @@ class ImageRebuildGuards(unittest.TestCase):
 
     def test_stopping_a_container_judges_by_its_state_not_by_the_cli_timing_out(self):
         import subprocess
+
         calls = []
         state = {"running": True}
 
@@ -558,7 +677,9 @@ class ImageRebuildGuards(unittest.TestCase):
                 state["running"] = False
                 return subprocess.CompletedProcess(args, 0, "", "")
             if args[0] == "inspect":
-                return subprocess.CompletedProcess(args, 0, "true\n" if state["running"] else "false\n", "")
+                return subprocess.CompletedProcess(
+                    args, 0, "true\n" if state["running"] else "false\n", ""
+                )
             raise AssertionError(args)
 
         original = netgw.docker
@@ -573,6 +694,7 @@ class ImageRebuildGuards(unittest.TestCase):
 
     def test_the_gate_refuses_to_run_beside_another_gateway_or_guest(self):
         import subprocess
+
         spec = importlib.util.spec_from_file_location("verify_netgw2", HERE / "verify-netgw.py")
         module = importlib.util.module_from_spec(spec)
         sys.modules["verify_netgw2"] = module
@@ -592,6 +714,7 @@ class ImageRebuildGuards(unittest.TestCase):
 
     def test_the_public_address_check_retries_only_a_request_without_an_answer(self):
         import subprocess
+
         spec = importlib.util.spec_from_file_location("verify_netgw3", HERE / "verify-netgw.py")
         module = importlib.util.module_from_spec(spec)
         sys.modules["verify_netgw3"] = module
@@ -602,7 +725,9 @@ class ImageRebuildGuards(unittest.TestCase):
             return answers.pop(0)
 
         module.ns = fake_ns
-        stalled = subprocess.CompletedProcess([], 28, "", "curl: (28) Operation timed out after 45001 milliseconds")
+        stalled = subprocess.CompletedProcess(
+            [], 28, "", "curl: (28) Operation timed out after 45001 milliseconds"
+        )
         tor = subprocess.CompletedProcess([], 0, '{"IsTor":true,"IP":"185.220.101.13"}', "")
         quick = (0,) * len(module.PUBLIC_IP_PAUSES)
         answers[:] = [stalled, tor]
@@ -610,7 +735,10 @@ class ImageRebuildGuards(unittest.TestCase):
         self.assertTrue(info["IsTor"])
         self.assertEqual(info["attempt"], 2)
         # a non-Tor answer is final: never retried until a Tor one comes
-        answers[:] = [subprocess.CompletedProcess([], 0, '{"IsTor":false,"IP":"203.0.113.5"}', ""), tor]
+        answers[:] = [
+            subprocess.CompletedProcess([], 0, '{"IsTor":false,"IP":"203.0.113.5"}', ""),
+            tor,
+        ]
         self.assertFalse(module.public_ip_via("tor", pauses=quick)["IsTor"])
         self.assertEqual(len(answers), 1)
         answers[:] = [stalled] * (1 + len(module.PUBLIC_IP_PAUSES))
@@ -618,7 +746,11 @@ class ImageRebuildGuards(unittest.TestCase):
         self.assertEqual(answers, [])
         self.assertNotIn("IsTor", info)
         self.assertIn("timed out", info["error"])
-        self.assertGreaterEqual(sum(module.PUBLIC_IP_PAUSES), 60, "retries are spaced out so Tor moves to another circuit")
+        self.assertGreaterEqual(
+            sum(module.PUBLIC_IP_PAUSES),
+            60,
+            "retries are spaced out so Tor moves to another circuit",
+        )
 
     def test_isolated_expects_everything_blocked_in_the_guest_probe(self):
         spec = importlib.util.spec_from_file_location("verify_netgw", HERE / "verify-netgw.py")

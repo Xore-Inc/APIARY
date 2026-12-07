@@ -65,7 +65,10 @@ class IdsTests(unittest.TestCase):
         record = ids.stop(timeout=20)
         self.assertEqual((record["status"], record["alerts_total"]), ("ok", 1))
         self.assertIn("start_overhead_ms", record)
-        self.assertEqual(json.loads((self.tmp / "ids" / "summary.json").read_text())["start_overhead_ms"], record["start_overhead_ms"])
+        self.assertEqual(
+            json.loads((self.tmp / "ids" / "summary.json").read_text())["start_overhead_ms"],
+            record["start_overhead_ms"],
+        )
 
 
 if __name__ == "__main__":

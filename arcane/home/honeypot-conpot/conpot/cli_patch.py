@@ -16,6 +16,7 @@ since a build that cannot import is not something to carry silently).
 
 Two occurrences, same typo, same fix: parenthesize the tuple.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: cli.py except-tuple syntax fix"

@@ -12,6 +12,7 @@ esconsume_test.go (Go half). This file only guards the copy itself.
 
 Run: python -m pytest ml-worker/tests/test_es_consume_vendoring.py -v
 """
+
 import sys
 from pathlib import Path
 

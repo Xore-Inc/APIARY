@@ -131,7 +131,7 @@ def repetition_ratio(text: str, window: int = 20, step: int = 20) -> float:
     """
     if not text or len(text) < window * 2:
         return 0.0
-    windows = [text[i:i + window] for i in range(0, len(text) - window, step)]
+    windows = [text[i : i + window] for i in range(0, len(text) - window, step)]
     if not windows:
         return 0.0
     return 1.0 - (len(set(windows)) / len(windows))
@@ -221,8 +221,11 @@ def is_looped(
         needed = period * (min_repeats - 2) + 1
         limit = len(tail) - period
         matched = 0
-        while matched < needed and matched < limit \
-                and tail[-1 - matched] == tail[-1 - period - matched]:
+        while (
+            matched < needed
+            and matched < limit
+            and tail[-1 - matched] == tail[-1 - period - matched]
+        ):
             matched += 1
         if matched >= needed:
             return True
@@ -435,7 +438,9 @@ class RunMetadata:
     provenance: str = PROVENANCE_SYNTHETIC
     operator: str = field(default_factory=default_operator)
     run_id: str = field(default_factory=new_run_id)
-    started_at: str = field(default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    started_at: str = field(
+        default_factory=lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    )
     # A misconfigured run is never edited away; it is superseded by a new run
     # that names it here, because later scores depend on the original text.
     supersedes: str | None = None
@@ -470,9 +475,7 @@ def _is_inside_repo(path: Path) -> bool:
     return True
 
 
-def assert_repository_fixture_input(
-    provenance: str, *sources: os.PathLike[str] | str
-) -> None:
+def assert_repository_fixture_input(provenance: str, *sources: os.PathLike[str] | str) -> None:
     """`live_model` claims the run's INPUT is this repository's fixtures.
 
     That claim is the entire reason the member is committable -- the answers are
@@ -598,8 +601,12 @@ class TranscriptWriter:
             "workflow": workflow,
             "model": model,
             "request": {
-                "system_prompt": next((m["content"] for m in messages if m.get("role") == "system"), None),
-                "user_prompt": next((m["content"] for m in messages if m.get("role") == "user"), None),
+                "system_prompt": next(
+                    (m["content"] for m in messages if m.get("role") == "system"), None
+                ),
+                "user_prompt": next(
+                    (m["content"] for m in messages if m.get("role") == "user"), None
+                ),
                 "body": request_body,
                 "body_sha256": sha256_json(request_body),
             },

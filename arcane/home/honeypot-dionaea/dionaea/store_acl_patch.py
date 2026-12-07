@@ -41,6 +41,7 @@ Deliberately not chmod. Making the file group- or world-readable would widen
 access to every account on the host, and this directory holds live malware --
 the default ACL exists precisely to name one reader instead.
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: captured-payload ACL inheritance patch (#1789)"
@@ -48,13 +49,13 @@ TARGET = Path("/opt/dionaea/lib/dionaea/python/dionaea/store.py")
 
 ANCHOR = "            os.link(p, n)\n"
 
-INJECTED = f'''            os.link(p, n)
+INJECTED = f"""            os.link(p, n)
             # {MARKER}
             # A hardlink inherits the inode's permissions, not the directory's
             # default ACL, so apply that default explicitly -- see this
             # patch's own docstring for why the ACL is load-bearing.
             _apply_download_dir_acl(n)
-'''
+"""
 
 HELPER = '''
 

@@ -28,6 +28,7 @@ directions -- that reserved hosts pass, and that every real host and every
 other pattern still fails -- so a future edit cannot loosen it without
 turning one of them red.
 """
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -38,7 +39,6 @@ CHECKER = REPO_ROOT / "scripts" / "check-public-leaks.py"
 _spec = importlib.util.spec_from_file_location("check_public_leaks", CHECKER)
 leaks = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(leaks)
-
 
 
 # This file is a test *for* the leak gate, so it necessarily needs strings
@@ -72,25 +72,25 @@ class ReservedHostUrlExemptionTest(unittest.TestCase):
         for host in ("evil.example", "foo.test", "nope.invalid", "box.localhost"):
             with self.subTest(host=host):
                 self.assertEqual(
-                    hits(_cred_url(host)), [],
+                    hits(_cred_url(host)),
+                    [],
                     f"{host} is reserved and can never resolve to a real service",
                 )
 
     def test_the_actual_fixture_in_the_vault_worker_test_is_clean(self):
         """The concrete string this exemption exists for."""
         fixture = REPO_ROOT / "vault-worker" / "tests" / "test_worker.py"
-        if not fixture.exists():          # the worker lands in this same PR
+        if not fixture.exists():  # the worker lands in this same PR
             self.skipTest("vault-worker test fixture not present")
         self.assertEqual(
-            [r for r in hits(fixture.read_text())
-             if r == leaks.URL_CREDENTIAL_REASON], [],
+            [r for r in hits(fixture.read_text()) if r == leaks.URL_CREDENTIAL_REASON],
+            [],
         )
 
     # --- the exemption must not widen -------------------------------
 
     def test_real_hosts_are_still_reported(self):
-        for host in ("evil.com", "example.com", "internal.corp",
-                     "sub.example.org", "10.0.0.5"):
+        for host in ("evil.com", "example.com", "internal.corp", "sub.example.org", "10.0.0.5"):
             with self.subTest(host=host):
                 self.assertIn(
                     leaks.URL_CREDENTIAL_REASON,
@@ -110,8 +110,7 @@ class ReservedHostUrlExemptionTest(unittest.TestCase):
 
     def test_other_patterns_are_never_exempted_by_a_reserved_host(self):
         """A private key next to a reserved hostname is still a private key."""
-        text = ("see " + _cred_url("thing.example") + "\n"
-                + _private_key_marker() + "\n")
+        text = "see " + _cred_url("thing.example") + "\n" + _private_key_marker() + "\n"
         self.assertIn("private key", hits(text))
 
     def test_exemption_predicate_ignores_unrelated_reasons(self):
@@ -120,9 +119,7 @@ class ReservedHostUrlExemptionTest(unittest.TestCase):
             if reason == leaks.URL_CREDENTIAL_REASON:
                 continue
             with self.subTest(reason=reason):
-                match = leaks.PATTERNS[-1][0].search(
-                    _cred_url("thing.example")
-                )
+                match = leaks.PATTERNS[-1][0].search(_cred_url("thing.example"))
                 self.assertFalse(leaks._is_exempt(reason, match))
 
 

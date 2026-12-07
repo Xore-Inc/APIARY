@@ -82,6 +82,7 @@ Usage:
 
 Needs PyYAML.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -180,8 +181,13 @@ def _published(ports) -> list[tuple[str, int | None, str]]:
     for p in ports or []:
         if isinstance(p, dict):
             pub = p.get("published")
-            out.append((str(p.get("protocol", "tcp")), int(pub) if pub is not None else None,
-                        str(p.get("mode", "ingress"))))
+            out.append(
+                (
+                    str(p.get("protocol", "tcp")),
+                    int(pub) if pub is not None else None,
+                    str(p.get("mode", "ingress")),
+                )
+            )
         else:
             out.append(("tcp", None, "ingress"))
     return out
@@ -203,10 +209,17 @@ def network_subnets(doc: dict) -> tuple[dict[str, str], list[str]]:
         if "com.docker.network.driver.overlay.encrypt" in opts:
             problems.append(
                 f"network {name}: `com.docker.network.driver.overlay.encrypt` is ignored by the overlay "
-                "driver, which only reads `encrypted` (#3890); use `driver_opts: {encrypted: \"true\"}`")
-        subs = [c.get("subnet") for c in ((net.get("ipam") or {}).get("config") or []) if isinstance(c, dict)]
+                'driver, which only reads `encrypted` (#3890); use `driver_opts: {encrypted: "true"}`'
+            )
+        subs = [
+            c.get("subnet")
+            for c in ((net.get("ipam") or {}).get("config") or [])
+            if isinstance(c, dict)
+        ]
         if len(subs) != 1 or not subs[0]:
-            problems.append(f"network {name}: pin exactly one `ipam.config` subnet inside {FLEET_POOL} (#3763)")
+            problems.append(
+                f"network {name}: pin exactly one `ipam.config` subnet inside {FLEET_POOL} (#3763)"
+            )
             continue
         try:
             sub = ipaddress.ip_network(str(subs[0]))
@@ -214,7 +227,9 @@ def network_subnets(doc: dict) -> tuple[dict[str, str], list[str]]:
             problems.append(f"network {name}: subnet {subs[0]!r} is not a network address")
             continue
         if not sub.subnet_of(FLEET_POOL) or sub.prefixlen != 24 or sub == INGRESS_SUBNET:
-            problems.append(f"network {name}: subnet {sub} must be a /24 inside {FLEET_POOL}, not {INGRESS_SUBNET} (ingress)")
+            problems.append(
+                f"network {name}: subnet {sub} must be a /24 inside {FLEET_POOL}, not {INGRESS_SUBNET} (ingress)"
+            )
             continue
         pinned[name] = str(sub)
     return pinned, problems
@@ -228,12 +243,18 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
         errors.append(f"{rel}: {msg}")
 
     if not template and not STACK_NAME.match(path.parent.name):
-        err(f"stack directory {path.parent.name!r} is not a valid stack name (lowercase, digits, - and _)")
+        err(
+            f"stack directory {path.parent.name!r} is not a valid stack name (lowercase, digits, - and _)"
+        )
     try:
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         return [f"{rel}: unparseable YAML: {exc}"]
-    if not isinstance(doc, dict) or not isinstance(doc.get("services"), dict) or not doc["services"]:
+    if (
+        not isinstance(doc, dict)
+        or not isinstance(doc.get("services"), dict)
+        or not doc["services"]
+    ):
         return [f"{rel}: no services"]
 
     for problem in network_subnets(doc)[1]:
@@ -242,31 +263,45 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
     for name, sec in (doc.get("secrets") or {}).items():
         sec = sec or {}
         if not sec.get("external"):
-            err(f"secret {name}: must be `external: true`; secret values never enter git (create it with stackctl.py secret create)")
+            err(
+                f"secret {name}: must be `external: true`; secret values never enter git (create it with stackctl.py secret create)"
+            )
         if not VERSIONED.match(str(sec.get("name", ""))):
             err(f"secret {name}: needs a versioned `name: <base>_vN` (got {sec.get('name')!r})")
         for key in ("file", "environment", "content"):
             if key in sec:
-                err(f"secret {name}: `{key}:` would put the value in git or the sync; use an external secret")
+                err(
+                    f"secret {name}: `{key}:` would put the value in git or the sync; use an external secret"
+                )
 
     stack_dir = path.parent.resolve()
     for name, cfg in (doc.get("configs") or {}).items():
         cfg = cfg or {}
         if not VERSIONED.match(str(cfg.get("name", ""))):
-            err(f"config {name}: needs a versioned `name: <base>_vN` (got {cfg.get('name')!r}); bump N when the file changes")
+            err(
+                f"config {name}: needs a versioned `name: <base>_vN` (got {cfg.get('name')!r}); bump N when the file changes"
+            )
         for key in ("file", "content", "environment"):
             if key in cfg:
-                err(f"config {name}: `{key}:` makes Arcane manage and prune the config, which breaks rollback; "
-                    "use `external: true` + `x-apiary-file:`")
+                err(
+                    f"config {name}: `{key}:` makes Arcane manage and prune the config, which breaks rollback; "
+                    "use `external: true` + `x-apiary-file:`"
+                )
         if not cfg.get("external"):
-            err(f"config {name}: must be `external: true` (stackctl.py creates it from `x-apiary-file:`)")
+            err(
+                f"config {name}: must be `external: true` (stackctl.py creates it from `x-apiary-file:`)"
+            )
         src = cfg.get("x-apiary-file")
         if not src:
-            err(f"config {name}: needs `x-apiary-file:` naming its source inside the stack directory")
+            err(
+                f"config {name}: needs `x-apiary-file:` naming its source inside the stack directory"
+            )
             continue
         target = (path.parent / str(src)).resolve()
         if not target.is_relative_to(stack_dir):
-            err(f"config {name}: file {src!r} leaves the stack directory; Arcane only reads files inside it")
+            err(
+                f"config {name}: file {src!r} leaves the stack directory; Arcane only reads files inside it"
+            )
         elif not target.is_file():
             err(f"config {name}: file {src!r} does not exist")
 
@@ -275,64 +310,94 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
         where = f"service {svc_name}"
         for key in ("restart", "container_name"):
             if key in svc:
-                err(f"{where}: `{key}:` is ignored by swarm; use deploy.restart_policy / the service name")
+                err(
+                    f"{where}: `{key}:` is ignored by swarm; use deploy.restart_policy / the service name"
+                )
         labels = _labels(svc.get("labels"))
         deploy = svc.get("deploy") or {}
         dlabels = _labels(deploy.get("labels"))
         if any(k.startswith("autoheal") for k in (*labels, *dlabels)):
-            err(f"{where}: autoheal labels do not belong in a swarm stack; swarm restart_policy + healthcheck replace it (#3585)")
+            err(
+                f"{where}: autoheal labels do not belong in a swarm stack; swarm restart_policy + healthcheck replace it (#3585)"
+            )
 
         hc = svc.get("healthcheck")
         if not isinstance(hc, dict) or hc.get("disable") or not hc.get("test"):
-            err(f"{where}: needs a healthcheck with `test:`; failure_action: rollback only works on health")
+            err(
+                f"{where}: needs a healthcheck with `test:`; failure_action: rollback only works on health"
+            )
 
         rp = deploy.get("restart_policy") or {}
         if rp.get("condition") not in RESTART_CONDITIONS:
-            err(f"{where}: deploy.restart_policy.condition must be one of {sorted(RESTART_CONDITIONS)}")
+            err(
+                f"{where}: deploy.restart_policy.condition must be one of {sorted(RESTART_CONDITIONS)}"
+            )
 
         uc = deploy.get("update_config") or {}
         if uc.get("failure_action") != "rollback":
             err(f"{where}: deploy.update_config.failure_action must be `rollback`")
         if uc.get("order") not in UPDATE_ORDERS:
-            err(f"{where}: deploy.update_config.order must be start-first or stop-first (stop-first for host-mode ports)")
+            err(
+                f"{where}: deploy.update_config.order must be start-first or stop-first (stop-first for host-mode ports)"
+            )
         if not uc.get("monitor"):
-            err(f"{where}: deploy.update_config.monitor must be set (longer than healthcheck start_period + interval x retries)")
+            err(
+                f"{where}: deploy.update_config.monitor must be set (longer than healthcheck start_period + interval x retries)"
+            )
         rc = deploy.get("rollback_config") or {}
         if rc.get("order") not in UPDATE_ORDERS:
             err(f"{where}: deploy.rollback_config.order must be start-first or stop-first")
         if rc.get("failure_action") != "pause":
-            err(f"{where}: deploy.rollback_config.failure_action must be `pause` (a failed rollback stops for a human)")
+            err(
+                f"{where}: deploy.rollback_config.failure_action must be `pause` (a failed rollback stops for a human)"
+            )
 
         verdict = dlabels.get("apiary.pause")
         if verdict not in PAUSE_VERDICTS:
-            err(f"{where}: deploy.labels apiary.pause must be one of safe|unit|never (default deny)")
+            err(
+                f"{where}: deploy.labels apiary.pause must be one of safe|unit|never (default deny)"
+            )
         elif not dlabels.get("apiary.pause.reason"):
             err(f"{where}: deploy.labels apiary.pause.reason must say why")
         if verdict in {"safe", "unit"} and deploy.get("mode", "replicated") != "replicated":
-            err(f"{where}: apiary.pause={verdict} needs mode replicated; a global service cannot be scaled to 0")
-        constraints = [str(c).strip() for c in ((deploy.get("placement") or {}).get("constraints") or [])]
+            err(
+                f"{where}: apiary.pause={verdict} needs mode replicated; a global service cannot be scaled to 0"
+            )
+        constraints = [
+            str(c).strip() for c in ((deploy.get("placement") or {}).get("constraints") or [])
+        ]
         decided = any(HOMESERVER_EXCLUDE.match(c) or HOMESERVER_PIN.match(c) for c in constraints)
         allow = dlabels.get("apiary.homeserver")
         if allow is not None and allow != "allow":
-            err(f"{where}: deploy.labels apiary.homeserver must be `allow` (or drop it and constrain placement)")
+            err(
+                f"{where}: deploy.labels apiary.homeserver must be `allow` (or drop it and constrain placement)"
+            )
         elif allow == "allow" and not dlabels.get("apiary.homeserver.reason"):
-            err(f"{where}: deploy.labels apiary.homeserver.reason must say why this service may run on the homeserver")
+            err(
+                f"{where}: deploy.labels apiary.homeserver.reason must say why this service may run on the homeserver"
+            )
         elif not decided and allow != "allow":
-            err(f"{where}: placement must decide the homeserver (#3722): add `node.labels.sensor == false` to keep "
-                "off it, pin with `node.labels.sensor == true`, or set deploy.labels apiary.homeserver: allow + reason")
+            err(
+                f"{where}: placement must decide the homeserver (#3722): add `node.labels.sensor == false` to keep "
+                "off it, pin with `node.labels.sensor == true`, or set deploy.labels apiary.homeserver: allow + reason"
+            )
 
         published = _published(svc.get("ports"))
         if any(SENSOR_PIN.match(c) for c in constraints):
             guarded = _guard_ports(root)
             for proto, pub, mode in published:
                 if mode != "host":
-                    err(f"{where}: sensor ports must use long syntax with `mode: host`; the ingress mesh "
-                        "hides the attacker's source IP (#3593)")
+                    err(
+                        f"{where}: sensor ports must use long syntax with `mode: host`; the ingress mesh "
+                        "hides the attacker's source IP (#3593)"
+                    )
                 elif pub is None:
                     err(f"{where}: sensor ports need an explicit `published:` port")
                 elif (proto, pub) not in guarded:
-                    err(f"{where}: published {proto} {pub} is not in {SWARM_HOST_PORTS}; "
-                        "home-swarm-host-guard.sh would leave it open on the LAN")
+                    err(
+                        f"{where}: published {proto} {pub} is not in {SWARM_HOST_PORTS}; "
+                        "home-swarm-host-guard.sh would leave it open on the LAN"
+                    )
         elif any(HOMESERVER_PIN.match(c) for c in constraints):
             # #3596: every homeserver-pinned service, not only sensors. An
             # ingress port would publish on every node (the VPS public address
@@ -340,44 +405,62 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
             guarded = _guard_ports(root)
             for proto, pub, mode in published:
                 if mode != "host":
-                    err(f"{where}: a homeserver-pinned port must use long syntax with `mode: host`; "
-                        "`mode: ingress` would publish it on every node, the VPS public address included (#3596)")
+                    err(
+                        f"{where}: a homeserver-pinned port must use long syntax with `mode: host`; "
+                        "`mode: ingress` would publish it on every node, the VPS public address included (#3596)"
+                    )
                 elif pub is None:
                     err(f"{where}: host-mode ports need an explicit `published:` port")
                 elif (proto, pub) not in guarded:
-                    err(f"{where}: published {proto} {pub} is not in {SWARM_HOST_PORTS}; "
-                        "home-swarm-host-guard.sh would leave it open on the LAN")
+                    err(
+                        f"{where}: published {proto} {pub} is not in {SWARM_HOST_PORTS}; "
+                        "home-swarm-host-guard.sh would leave it open on the LAN"
+                    )
 
         if published:
             nets = svc.get("networks") or []
             names = list(nets) if isinstance(nets, (dict, list)) else []
             defs = doc.get("networks") or {}
             if names and all((defs.get(n) or {}).get("internal") for n in names):
-                err(f"{where}: publishes a port but every network is internal; swarm does not publish a "
-                    "task's host-mode port then (#3596 gate G1). Add a non-internal overlay")
+                err(
+                    f"{where}: publishes a port but every network is internal; swarm does not publish a "
+                    "task's host-mode port then (#3596 gate G1). Add a non-internal overlay"
+                )
 
         if any(HOMESERVER_PIN.match(c) for c in constraints):
             for proto, pub, _mode in published:
                 if (proto, pub) in DECOY_FORWARDED_PORTS:
-                    err(f"{where}: must not publish {proto} {pub}: portbridge forwards that public port to "
-                        "10.8.0.2 for a decoy, so a data store published there would face the internet (#3596)")
+                    err(
+                        f"{where}: must not publish {proto} {pub}: portbridge forwards that public port to "
+                        "10.8.0.2 for a decoy, so a data store published there would face the internet (#3596)"
+                    )
 
         if "tmpfs" in svc:
-            err(f"{where}: short-syntax `tmpfs:` is dropped by Arcane's stack deploy (#3888); use "
-                "`volumes: - {type: tmpfs, target: ..., tmpfs: {size: ...}}`")
+            err(
+                f"{where}: short-syntax `tmpfs:` is dropped by Arcane's stack deploy (#3888); use "
+                "`volumes: - {type: tmpfs, target: ..., tmpfs: {size: ...}}`"
+            )
 
-        reservations = ((deploy.get("resources") or {}).get("reservations") or {})
+        reservations = (deploy.get("resources") or {}).get("reservations") or {}
         if reservations.get("devices"):
-            err(f"{where}: deploy.resources.reservations.devices is ignored by swarm; reserve the GPU as "
-                f"generic_resources kind {GPU_KIND} (docs/SWARM-GPU.md)")
-        kinds = [((g or {}).get("discrete_resource_spec") or {}).get("kind")
-                 for g in (reservations.get("generic_resources") or [])]
+            err(
+                f"{where}: deploy.resources.reservations.devices is ignored by swarm; reserve the GPU as "
+                f"generic_resources kind {GPU_KIND} (docs/SWARM-GPU.md)"
+            )
+        kinds = [
+            ((g or {}).get("discrete_resource_spec") or {}).get("kind")
+            for g in (reservations.get("generic_resources") or [])
+        ]
         if GPU_KIND in kinds:
             if not any(GPU_PIN.match(c) for c in constraints):
-                err(f"{where}: a {GPU_KIND} reservation needs the constraint node.labels.gpu == true")
+                err(
+                    f"{where}: a {GPU_KIND} reservation needs the constraint node.labels.gpu == true"
+                )
             if uc.get("order") != "stop-first" or rc.get("order") != "stop-first":
-                err(f"{where}: a {GPU_KIND} reservation needs stop-first update_config and rollback_config "
-                    "(one GPU: a start-first task waits for the unit its predecessor holds)")
+                err(
+                    f"{where}: a {GPU_KIND} reservation needs stop-first update_config and rollback_config "
+                    "(one GPU: a start-first task waits for the unit its predecessor holds)"
+                )
 
         probe = dlabels.get("apiary.probe")
         if probe and not re.match(r"^(tcp:\d+|http:\d+/\S*)$", probe):
@@ -385,15 +468,23 @@ def check_file(path: Path, root: Path, *, template: bool = False) -> list[str]:
 
         for key, value in _env_items(svc.get("environment")):
             if SECRETISH_ENV.search(key) and not key.endswith("_FILE"):
-                err(f"{where}: environment {key} looks like a secret; use {key}_FILE=/run/secrets/<name>")
-            if key.endswith("_FILE") and value is not None and not value.startswith("/run/secrets/") \
-                    and SECRETISH_ENV.search(key[: -len("_FILE")]):
+                err(
+                    f"{where}: environment {key} looks like a secret; use {key}_FILE=/run/secrets/<name>"
+                )
+            if (
+                key.endswith("_FILE")
+                and value is not None
+                and not value.startswith("/run/secrets/")
+                and SECRETISH_ENV.search(key[: -len("_FILE")])
+            ):
                 err(f"{where}: {key} should point into /run/secrets/")
     return errors
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--root", type=Path, default=ROOT)
     ap.add_argument("files", nargs="*", type=Path)
     args = ap.parse_args(argv)

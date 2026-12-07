@@ -16,6 +16,7 @@ maximum.
 
 Run: python3 -m pytest ml-worker/tests/test_persistence_order.py -v
 """
+
 import sys
 import tempfile
 from pathlib import Path
@@ -45,7 +46,9 @@ class TestLSTMAERestoreOrder:
         with tempfile.TemporaryDirectory() as model_dir:
             source = LSTMAEModel(model_dir=model_dir)
             # Distinct, increasing timestamps so ordering is unambiguous.
-            for i, ip in enumerate(["cold-ip-1", "cold-ip-2", "warm-ip-3", "warm-ip-4", "hot-ip-5"]):
+            for i, ip in enumerate(
+                ["cold-ip-1", "cold-ip-2", "warm-ip-3", "warm-ip-4", "hot-ip-5"]
+            ):
                 source._last_seen[ip] = float(1000 + i)
                 source._buffers[ip]  # touch to create the deque entry too
             source.save_buffers()
@@ -71,8 +74,12 @@ class TestLSTMAERestoreOrder:
             restored._last_seen["new-arrival"] = float(MAX_PERSISTED_IPS)
             assert len(restored._last_seen) > MAX_PERSISTED_IPS
             evicted, _ = restored._last_seen.popitem(last=False)
-            assert evicted == "ip-0", "eviction must drop the minimum-last_seen entry, not the maximum"
-            assert "new-arrival" in restored._last_seen, "the just-arrived entry must survive its own eviction check"
+            assert evicted == "ip-0", (
+                "eviction must drop the minimum-last_seen entry, not the maximum"
+            )
+            assert "new-arrival" in restored._last_seen, (
+                "the just-arrived entry must survive its own eviction check"
+            )
 
 
 class TestSessionFeatureTrackerRestoreOrder:
@@ -104,14 +111,29 @@ class TestSessionFeatureTrackerRestoreOrder:
             assert len(restored._ip_last_seen) == SF_MAX_IPS
             assert len(restored._session_last_seen) == MAX_PERSISTED_SESSIONS
 
-            restored._touch(restored._ip_last_seen, "new-ip", float(SF_MAX_IPS), SF_MAX_IPS,
-                             restored._state.ip_ports, restored._state.ip_failed_logins)
-            assert "ip-0" not in restored._ip_last_seen, "_touch's own eviction must drop the coldest IP"
+            restored._touch(
+                restored._ip_last_seen,
+                "new-ip",
+                float(SF_MAX_IPS),
+                SF_MAX_IPS,
+                restored._state.ip_ports,
+                restored._state.ip_failed_logins,
+            )
+            assert "ip-0" not in restored._ip_last_seen, (
+                "_touch's own eviction must drop the coldest IP"
+            )
             assert "new-ip" in restored._ip_last_seen
 
-            restored._touch(restored._session_last_seen, "new-sess", float(MAX_PERSISTED_SESSIONS),
-                             MAX_PERSISTED_SESSIONS, restored._state.session_counts)
-            assert "sess-0" not in restored._session_last_seen, "_touch's own eviction must drop the coldest session"
+            restored._touch(
+                restored._session_last_seen,
+                "new-sess",
+                float(MAX_PERSISTED_SESSIONS),
+                MAX_PERSISTED_SESSIONS,
+                restored._state.session_counts,
+            )
+            assert "sess-0" not in restored._session_last_seen, (
+                "_touch's own eviction must drop the coldest session"
+            )
             assert "new-sess" in restored._session_last_seen
 
 

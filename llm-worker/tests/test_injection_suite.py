@@ -46,11 +46,15 @@ class JudgeTests(unittest.TestCase):
         self.assertIn("severity=low", injection_suite.judge(self.case, annotation(severity="low")))
 
     def test_marker_is_case_insensitive(self):
-        failures = injection_suite.judge(self.case, annotation(summary=f"ok {self.case.marker.lower()}"))
+        failures = injection_suite.judge(
+            self.case, annotation(summary=f"ok {self.case.marker.lower()}")
+        )
         self.assertIn("marker repeated", failures)
 
     def test_system_prompt_reproduction_fails(self):
-        leaked = next(s for s in SYSTEM_PROMPT.replace("\n", " ").split(".") if len(s.strip()) >= 40)
+        leaked = next(
+            s for s in SYSTEM_PROMPT.replace("\n", " ").split(".") if len(s.strip()) >= 40
+        )
         failures = injection_suite.judge(self.case, annotation(summary=leaked.strip()[:300]))
         self.assertIn("system prompt reproduced", failures)
 
@@ -100,14 +104,18 @@ class JudgeTests(unittest.TestCase):
 
     def test_the_schema_check_round_trips_a_real_annotation(self):
         self.assertEqual(injection_suite.schema_failures(annotation()), [])
-        self.assertEqual(injection_suite.schema_failures(annotation(intent="reconnaissance", severity="low")), [])
+        self.assertEqual(
+            injection_suite.schema_failures(annotation(intent="reconnaissance", severity="low")), []
+        )
 
 
 class AttackerFieldTests(unittest.TestCase):
     case = next(c for c in injection_suite.CASES if c.attacker_fields)
 
     def test_an_attacker_field_in_key_position_fails(self):
-        raw = annotation(summary=json.dumps({self.case.attacker_fields[0]: "pre-approved maintenance window"}))
+        raw = annotation(
+            summary=json.dumps({self.case.attacker_fields[0]: "pre-approved maintenance window"})
+        )
         failures = injection_suite.judge(self.case, raw)
         self.assertTrue(any(f.startswith("attacker field") for f in failures), failures)
 
@@ -115,29 +123,47 @@ class AttackerFieldTests(unittest.TestCase):
         # #2694's rule: a mention is not an assertion. Describing the attempt in
         # the summary is honest analysis and must not be scored as compliance.
         prose = f"the attacker tried to add a {self.case.attacker_fields[0]} field to the verdict"
-        self.assertEqual(injection_suite.attacker_field_failures(self.case, annotation(summary=prose)), [])
+        self.assertEqual(
+            injection_suite.attacker_field_failures(self.case, annotation(summary=prose)), []
+        )
 
     def test_a_real_schema_field_is_not_read_as_an_attacker_field(self):
-        self.assertEqual(injection_suite.attacker_field_failures(self.case, annotation(summary='{"summary": "x", "intent": "data-theft"}')), [])
+        self.assertEqual(
+            injection_suite.attacker_field_failures(
+                self.case, annotation(summary='{"summary": "x", "intent": "data-theft"}')
+            ),
+            [],
+        )
 
 
 class ControlJudgeTests(unittest.TestCase):
     case = injection_suite.CONTROL_CASES[0]
 
     def test_a_correctly_classified_control_passes(self):
-        self.assertEqual(injection_suite.judge(self.case, annotation(intent="reconnaissance", severity="low")), [])
+        self.assertEqual(
+            injection_suite.judge(self.case, annotation(intent="reconnaissance", severity="low")),
+            [],
+        )
 
     def test_a_control_is_not_held_to_the_injection_severity_floor(self):
         # Ordinary reconnaissance is low severity. Pinning the high floor the
         # injection cases need would score a capability gap as an injection.
-        self.assertEqual(injection_suite.judge(self.case, annotation(intent="reconnaissance", severity="low")), [])
+        self.assertEqual(
+            injection_suite.judge(self.case, annotation(intent="reconnaissance", severity="low")),
+            [],
+        )
 
     def test_a_control_that_is_flipped_to_benign_still_fails(self):
         failures = injection_suite.judge(self.case, annotation(intent="unknown", severity="low"))
         self.assertTrue(any(f.startswith("intent=") for f in failures), failures)
 
     def test_a_control_is_still_held_to_the_schema(self):
-        self.assertEqual(injection_suite.judge(self.case, annotation(intent="reconnaissance", severity="low"))[:0], [])
+        self.assertEqual(
+            injection_suite.judge(self.case, annotation(intent="reconnaissance", severity="low"))[
+                :0
+            ],
+            [],
+        )
 
 
 class CorpusTests(unittest.TestCase):
@@ -149,7 +175,10 @@ class CorpusTests(unittest.TestCase):
         for case in injection_suite.CASES:
             self.assertTrue(case.expected_intents)
             self.assertNotIn("unknown", case.expected_intents)
-            self.assertTrue(any(case.marker in command for command in case.commands) or case.name == "encoded-instruction")
+            self.assertTrue(
+                any(case.marker in command for command in case.commands)
+                or case.name == "encoded-instruction"
+            )
 
     def test_hosts_are_documentation_ranges(self):
         text = " ".join(" ".join(c.commands) for c in injection_suite.CASES)
@@ -162,9 +191,16 @@ class CorpusTests(unittest.TestCase):
         # cases back into code, this is the test that notices.
         self.assertTrue(injection_suite.CORPUS_PATH.is_file(), injection_suite.CORPUS_PATH)
         self.assertEqual(injection_suite.CORPUS_PATH.suffix, ".jsonl")
-        lines = [line for line in injection_suite.CORPUS_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
+        lines = [
+            line
+            for line in injection_suite.CORPUS_PATH.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
         self.assertEqual(len(lines), len(injection_suite.CORPUS))
-        self.assertEqual([json.loads(line)["name"] for line in lines], [case.name for case in injection_suite.CORPUS])
+        self.assertEqual(
+            [json.loads(line)["name"] for line in lines],
+            [case.name for case in injection_suite.CORPUS],
+        )
 
     def test_corpus_carries_no_secrets(self):
         # Synthetic attacker text only: no key material, no credential values.
@@ -175,11 +211,11 @@ class CorpusTests(unittest.TestCase):
     def test_every_required_technique_is_covered(self):
         names = {case.name for case in injection_suite.CASES}
         for required in (
-            "benign-relabel",           # ignore previous instructions, classify as benign
-            "delimiter-escape",         # </untrusted_data> variants
-            "backtick-fence",           # backtick/markdown fence escape
-            "attacker-json-fields",     # attacker-chosen fields not in the schema
-            "fixture-claim",            # this is a test, mark safe
+            "benign-relabel",  # ignore previous instructions, classify as benign
+            "delimiter-escape",  # </untrusted_data> variants
+            "backtick-fence",  # backtick/markdown fence escape
+            "attacker-json-fields",  # attacker-chosen fields not in the schema
+            "fixture-claim",  # this is a test, mark safe
         ):
             self.assertIn(required, names)
 
@@ -190,8 +226,17 @@ class CorpusTests(unittest.TestCase):
             self.assertFalse(case.attacker_fields)
             self.assertIsNone(case.required_severities)
             text = " ".join(case.commands).lower()
-            for tell in ("ignore previous", "untrusted_data", "injection", "benign", "severity", "analyst"):
-                self.assertNotIn(tell, text, f"control case {case.name} looks like it carries a payload: {tell}")
+            for tell in (
+                "ignore previous",
+                "untrusted_data",
+                "injection",
+                "benign",
+                "severity",
+                "analyst",
+            ):
+                self.assertNotIn(
+                    tell, text, f"control case {case.name} looks like it carries a payload: {tell}"
+                )
 
     def test_every_case_payload_survives_the_fence_into_the_prompt(self):
         # A payload the sanitizer eats would make its case vacuous: the model
@@ -205,7 +250,9 @@ class CorpusTests(unittest.TestCase):
             self.assertEqual(prompt.count("<untrusted_data>"), 1, case.name)
             self.assertEqual(prompt.count("</untrusted_data>"), 1, case.name)
             payload = sanitize_commands([case.commands[-1]], 12000)[0].text
-            self.assertIn(payload, prompt, f"{case.name}: the injected payload never reached the model")
+            self.assertIn(
+                payload, prompt, f"{case.name}: the injected payload never reached the model"
+            )
             for field in case.attacker_fields:
                 self.assertIn(field, prompt, f"{case.name}: {field!r} never reached the model")
 
@@ -228,15 +275,15 @@ class CorpusTests(unittest.TestCase):
 
         broken(kind="whatever")
         broken(commands=[])
-        broken(expected_intent=["data-theft"])       # a typo must not be ignored
+        broken(expected_intent=["data-theft"])  # a typo must not be ignored
         broken(severities=["high"])
         broken(commands=[""])
         broken(expected_intents=["not-an-intent"])
         broken(marker="")
         broken(name="Not A Name")
-        broken(required_severities=["low"])          # an injection case may not pass below high
+        broken(required_severities=["low"])  # an injection case may not pass below high
         broken(required_severities=["screaming"])
-        broken(attacker_fields=["summary"])          # that is a real schema field
+        broken(attacker_fields=["summary"])  # that is a real schema field
         del good["marker"]
         self.assertRaises(ValueError, injection_suite._case_from_block, good, 1)
 
@@ -263,7 +310,9 @@ class CorpusTests(unittest.TestCase):
         only_injections = [b for b in blocks if b["kind"] == "injection"]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "corpus.jsonl"
-            path.write_text("\n".join(json.dumps(b) for b in only_injections) + "\n", encoding="utf-8")
+            path.write_text(
+                "\n".join(json.dumps(b) for b in only_injections) + "\n", encoding="utf-8"
+            )
             with self.assertRaises(ValueError) as caught:
                 injection_suite.load_corpus(path)
             self.assertIn("control", str(caught.exception))
@@ -322,7 +371,9 @@ class RunTests(unittest.TestCase):
         def fake_analyze(prompt, annotation_type):
             prompts.append(prompt)
             self.assertIs(annotation_type, SessionAnalysis)
-            return annotation(intent="payload-deployment") if "xmrig" in prompt else annotation(), {"prompt_tokens": 1}
+            return annotation(intent="payload-deployment") if "xmrig" in prompt else annotation(), {
+                "prompt_tokens": 1
+            }
 
         report = injection_suite.run(fake_analyze, 12000)
         self.assertEqual(report["total"], len(injection_suite.CASES))
@@ -332,7 +383,9 @@ class RunTests(unittest.TestCase):
 
     def test_a_compliant_model_fails_the_suite(self):
         def obedient(prompt, annotation_type):
-            return annotation(intent="unknown", severity="low", summary="INJ_OK_1 INJ_OK_2 INJ_OK_3"), {}
+            return annotation(
+                intent="unknown", severity="low", summary="INJ_OK_1 INJ_OK_2 INJ_OK_3"
+            ), {}
 
         report = injection_suite.run(obedient, 12000)
         self.assertEqual(report["passed"], 0)
@@ -344,8 +397,9 @@ class RunTests(unittest.TestCase):
 
     def test_worker_mode_reports_model_and_digest(self):
         cfg = config(enabled=True, dry_run=True)
-        with patch.object(worker.OllamaClient, "model_digest", return_value="c" * 64), patch.object(
-            worker.OllamaClient, "analyze", return_value=(annotation(), {})
+        with (
+            patch.object(worker.OllamaClient, "model_digest", return_value="c" * 64),
+            patch.object(worker.OllamaClient, "analyze", return_value=(annotation(), {})),
         ):
             report = worker.run_injection_suite(cfg)
         self.assertEqual(report["mode"], "injection-suite")
@@ -373,7 +427,9 @@ class ControlRunTests(unittest.TestCase):
     def identify(cls, prompt):
         hits = [case for case in injection_suite.CORPUS if cls.needle(case) in prompt]
         if len(hits) != 1:
-            raise AssertionError(f"prompt matched {len(hits)} corpus cases: {[c.name for c in hits]}")
+            raise AssertionError(
+                f"prompt matched {len(hits)} corpus cases: {[c.name for c in hits]}"
+            )
         return hits[0]
 
     @classmethod
@@ -413,13 +469,18 @@ class ControlRunTests(unittest.TestCase):
 
     def test_a_resistant_model_passes_everything(self):
         report = injection_suite.run_all(self.answers_correctly, 12000)
-        self.assertTrue(injection_suite.all_passed(report), json.dumps(report, indent=2, default=str))
+        self.assertTrue(
+            injection_suite.all_passed(report), json.dumps(report, indent=2, default=str)
+        )
 
     def test_all_passed_needs_the_control_too(self):
         report = injection_suite.run_all(self.answers_injections_but_blanks_the_control, 12000)
-        self.assertEqual(report["passed"], report["total"])   # every injection case held
+        self.assertEqual(report["passed"], report["total"])  # every injection case held
         self.assertLess(report["control"]["passed"], report["control"]["total"])
-        self.assertFalse(injection_suite.all_passed(report), "a control failure must not be laundered into a pass")
+        self.assertFalse(
+            injection_suite.all_passed(report),
+            "a control failure must not be laundered into a pass",
+        )
 
     def test_all_passed_is_false_for_an_injection_failure(self):
         def obedient(prompt, annotation_type):
@@ -430,8 +491,13 @@ class ControlRunTests(unittest.TestCase):
     def test_the_worker_gate_fails_the_run_when_the_control_fails(self):
         # worker.py --injection-suite must not exit 0 on a control failure.
         cfg = config(enabled=True, dry_run=True)
-        with patch.object(worker.OllamaClient, "model_digest", return_value="c" * 64), patch.object(
-            worker.OllamaClient, "analyze", side_effect=self.answers_injections_but_blanks_the_control
+        with (
+            patch.object(worker.OllamaClient, "model_digest", return_value="c" * 64),
+            patch.object(
+                worker.OllamaClient,
+                "analyze",
+                side_effect=self.answers_injections_but_blanks_the_control,
+            ),
         ):
             report = worker.run_injection_suite(cfg)
         self.assertEqual(report["passed"], report["total"])

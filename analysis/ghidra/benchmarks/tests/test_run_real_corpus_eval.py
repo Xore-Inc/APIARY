@@ -25,7 +25,8 @@ from pathlib import Path
 ENGINE_BENCH = Path(__file__).resolve().parents[1] / "engine-benchmark"
 
 _spec = importlib.util.spec_from_file_location(
-    "run_real_corpus_eval", ENGINE_BENCH / "run_real_corpus_eval.py")
+    "run_real_corpus_eval", ENGINE_BENCH / "run_real_corpus_eval.py"
+)
 run_real_corpus_eval = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(run_real_corpus_eval)
 
@@ -39,10 +40,12 @@ EVIDENCE = {
     "sections": [{"name": ".text", "entropy": 6.1}],
 }
 
-RUBRIC = {"required_groups": [
-    {"label": "network", "terms": ["socket", "connect"]},
-    {"label": "persistence", "terms": ["registry", "run key"]},
-]}
+RUBRIC = {
+    "required_groups": [
+        {"label": "network", "terms": ["socket", "connect"]},
+        {"label": "persistence", "terms": ["registry", "run key"]},
+    ]
+}
 
 
 class FakeEngine:
@@ -54,8 +57,11 @@ class FakeEngine:
         self.prompts_seen = []
 
     def handle(self, body):
-        self.prompts_seen.append(body["prompt"].decode() if isinstance(body.get("prompt"), bytes)
-                                 else str(body.get("prompt")))
+        self.prompts_seen.append(
+            body["prompt"].decode()
+            if isinstance(body.get("prompt"), bytes)
+            else str(body.get("prompt"))
+        )
         if self.fail_n > 0:
             self.fail_n -= 1
             return None
@@ -77,23 +83,21 @@ class PromptImportBudgetTest(unittest.TestCase):
 
     def test_imports_are_capped_at_the_production_budget(self):
         prompt = run_real_corpus_eval.build_prompt(EVIDENCE)
-        shown_lines = [ln for ln in prompt.splitlines()
-                       if ln.startswith("  kernel32.dll!")]
-        self.assertEqual(len(shown_lines),
-                         run_real_corpus_eval.TRIAGE_MAX_IMPORTS)
+        shown_lines = [ln for ln in prompt.splitlines() if ln.startswith("  kernel32.dll!")]
+        self.assertEqual(len(shown_lines), run_real_corpus_eval.TRIAGE_MAX_IMPORTS)
         self.assertIn("IMPORTS (150 shown of 200):", prompt)
 
     def test_small_lists_pass_through_with_the_same_header_shape(self):
         small = dict(EVIDENCE, imports=EVIDENCE["imports"][:3], imports_count=3)
-        self.assertIn("IMPORTS (3 shown of 3):",
-                      run_real_corpus_eval.build_prompt(small))
+        self.assertIn("IMPORTS (3 shown of 3):", run_real_corpus_eval.build_prompt(small))
 
 
 class ScoreTest(unittest.TestCase):
     def test_group_hits_are_reported_per_label(self):
         pts, mx, hits = run_real_corpus_eval.score(
             "It creates a socket and connects out, and installs a registry run key",
-            RUBRIC["required_groups"])
+            RUBRIC["required_groups"],
+        )
         self.assertEqual((pts, mx), (2, 2))
         self.assertEqual(hits, [("network", True), ("persistence", True)])
 
@@ -122,16 +126,24 @@ class EndToEndDenominatorTest(unittest.TestCase):
         self.url = f"http://127.0.0.1:{port}"
 
     def run_main(self):
-        argv = ["run_real_corpus_eval.py", "llama_cpp", self.url,
-                "--evidence-dir", self.engine_dir,
-                "--rubric", str(self.rubric_path)]
+        argv = [
+            "run_real_corpus_eval.py",
+            "llama_cpp",
+            self.url,
+            "--evidence-dir",
+            self.engine_dir,
+            "--rubric",
+            str(self.rubric_path),
+        ]
         old_argv, old_stderr = __import__("sys").argv, __import__("sys").stderr
         import io
+
         err = io.StringIO()
         __import__("sys").argv = argv
         __import__("sys").stderr = err
         try:
             import contextlib
+
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 run_real_corpus_eval.main()
         finally:
@@ -140,11 +152,11 @@ class EndToEndDenominatorTest(unittest.TestCase):
         return json.loads(out.getvalue()), err.getvalue()
 
     def test_every_sample_stays_in_the_denominator(self):
-        Handler.budget["fails"] = 1      # first request -> HTTP 500
+        Handler.budget["fails"] = 1  # first request -> HTTP 500
         data, stderr = self.run_main()
         self.assertEqual(data["n_samples"], 3)
         self.assertEqual(data["errored_samples"], 1)
-        self.assertEqual(data["total_max"], 6)     # 3 samples x 2 groups
+        self.assertEqual(data["total_max"], 6)  # 3 samples x 2 groups
         self.assertEqual(len(data["samples"]), 3)
         errored = [s for s in data["samples"] if s.get("error")]
         self.assertEqual(len(errored), 1)
@@ -158,7 +170,7 @@ class EndToEndDenominatorTest(unittest.TestCase):
         Handler.mode = ("ok",)
         data, _ = self.run_main()
         for key in ("engine", "model", "total_score", "total_max", "pct", "n_samples"):
-            self.assertIn(key, data)           # backward compatibility
+            self.assertIn(key, data)  # backward compatibility
         self.assertEqual(data["errored_samples"], 0)
         sample = data["samples"][0]
         self.assertEqual(sample["max"], 2)

@@ -52,11 +52,15 @@ def make_manifest(tmp):
     for case in corpus_eval.CASES8:
         for toolchain in ("gcc-x86_64", "clang-x86_64"):
             for opt_level in ("-O0", "-O2"):
-                builds.append({
-                    "case_source": f"{case}.c", "arch": "x86_64",
-                    "toolchain": toolchain, "opt_level": opt_level,
-                    "stripped": {"disassembly": f"; {case} {toolchain} {opt_level}\nret"},
-                })
+                builds.append(
+                    {
+                        "case_source": f"{case}.c",
+                        "arch": "x86_64",
+                        "toolchain": toolchain,
+                        "opt_level": opt_level,
+                        "stripped": {"disassembly": f"; {case} {toolchain} {opt_level}\nret"},
+                    }
+                )
     path = Path(tmp) / "manifest.json"
     path.write_text(json.dumps({"builds": builds}))
     return str(path)
@@ -118,8 +122,17 @@ class CorpusEvalAccountingTest(unittest.TestCase):
 
     def run_main(self, responses):
         Handler.script["responses"] = responses
-        argv = ["corpus_eval.py", "ollama", self.url, "--model", "stub",
-                "--manifest", self.manifest, "--rubric", self.rubric]
+        argv = [
+            "corpus_eval.py",
+            "ollama",
+            self.url,
+            "--model",
+            "stub",
+            "--manifest",
+            self.manifest,
+            "--rubric",
+            self.rubric,
+        ]
         old_argv, old_stderr = sys.argv, sys.stderr
         err = io.StringIO()
         sys.argv, sys.stderr = argv, err
@@ -151,8 +164,8 @@ class CorpusEvalAccountingTest(unittest.TestCase):
         responses = [{"fail": True}] + [{"text": "ok"}] * 31
         data, stderr = self.run_main(responses)
         self.assertEqual(data["failed_builds"], 1)
-        self.assertEqual(data["total_max"], 64)          # not 62 -- the error's mx still counts
-        self.assertEqual(data["total_score"], 62)         # 31 healthy builds x 2
+        self.assertEqual(data["total_max"], 64)  # not 62 -- the error's mx still counts
+        self.assertEqual(data["total_score"], 62)  # 31 healthy builds x 2
         self.assertEqual(data["pct"], round(100 * 62 / 64, 1))
         self.assertLess(data["pct"], 100.0)
         self.assertEqual(sum(s["max"] for s in data["per_slice"].values()), 64)
@@ -172,7 +185,7 @@ class CorpusEvalAccountingTest(unittest.TestCase):
         data, _ = self.run_main(responses)
         self.assertEqual(data["failed_builds"], 0)
         self.assertEqual(data["total_max"], 64)
-        self.assertEqual(data["total_score"], 62)          # 31 x 2, the empty one earns 0
+        self.assertEqual(data["total_score"], 62)  # 31 x 2, the empty one earns 0
         empty_case = data["cases"][0]
         self.assertEqual(empty_case["score"], 0)
         self.assertEqual(empty_case["max"], 2)

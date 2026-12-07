@@ -10,6 +10,7 @@ socket stands in for docker.sock while the real handler serves requests over
 a second unix socket, so idempotent-success responses are pinned through the
 full adapter path. Still no real Docker anywhere.
 """
+
 import http.client
 import importlib.util
 import json
@@ -127,8 +128,12 @@ class ContainerStatusTests(unittest.TestCase):
 
     def test_healthy_running_container_reports_full_fields(self):
         body = {
-            "State": {"Status": "running", "ExitCode": 0, "StartedAt": "2026-08-01T00:00:00Z",
-                       "Health": {"Status": "healthy"}},
+            "State": {
+                "Status": "running",
+                "ExitCode": 0,
+                "StartedAt": "2026-08-01T00:00:00Z",
+                "Health": {"Status": "healthy"},
+            },
             "RestartCount": 2,
         }
         with mock.patch.object(adapter, "docker_request", return_value=(200, body)):
@@ -219,7 +224,9 @@ class _FakeDockerEngine:
             try:
                 conn.settimeout(5)
                 conn.recv(65536)
-                conn.sendall(self.status_line + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                conn.sendall(
+                    self.status_line + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
             except OSError:
                 pass
             finally:

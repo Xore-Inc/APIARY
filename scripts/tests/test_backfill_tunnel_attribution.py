@@ -17,7 +17,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-_spec = importlib.util.spec_from_file_location("backfill_tunnel", ROOT / "scripts" / "backfill-tunnel-attribution.py")
+_spec = importlib.util.spec_from_file_location(
+    "backfill_tunnel", ROOT / "scripts" / "backfill-tunnel-attribution.py"
+)
 bt = importlib.util.module_from_spec(_spec)
 sys.modules["backfill_tunnel"] = bt  # dataclasses resolve annotations through it
 _spec.loader.exec_module(bt)
@@ -28,11 +30,20 @@ PEER = bt.TUNNEL_PEER_IP
 
 def iso(epoch: float) -> str:
     import datetime as dt
+
     return dt.datetime.fromtimestamp(epoch, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def dial(ip, via_port, at, target="10.8.0.2:19023", proto="tcp"):
-    return {"portbridge": {"src_ip": ip, "via_port": via_port, "time": iso(at), "target": target, "proto": proto}}
+    return {
+        "portbridge": {
+            "src_ip": ip,
+            "via_port": via_port,
+            "time": iso(at),
+            "target": target,
+            "proto": proto,
+        }
+    }
 
 
 def portbridge(*dials, background=True):
@@ -49,42 +60,67 @@ def portbridge(*dials, background=True):
 
 
 def cowrie(session, port, at, eventid="cowrie.session.connect"):
-    return {"event": {"sensor": "cowrie"}, "honeypot": {
-        "session": session, "src_ip": PEER, "src_port": port, "dst_port": 2223,
-        "eventid": eventid, "timestamp": iso(at).replace("Z", ".500000Z")}}
+    return {
+        "event": {"sensor": "cowrie"},
+        "honeypot": {
+            "session": session,
+            "src_ip": PEER,
+            "src_port": port,
+            "dst_port": 2223,
+            "eventid": eventid,
+            "timestamp": iso(at).replace("Z", ".500000Z"),
+        },
+    }
 
 
 class ResolveRule(unittest.TestCase):
     def test_the_dial_that_opened_the_connection_is_attributed(self):
         pb = portbridge(dial("203.0.113.20", 48132, T))
-        self.assertEqual(bt.resolve(pb, 48132, T + 1, transport=bt.TCP)[:2], (bt.ATTRIBUTED, "203.0.113.20"))
+        self.assertEqual(
+            bt.resolve(pb, 48132, T + 1, transport=bt.TCP)[:2], (bt.ATTRIBUTED, "203.0.113.20")
+        )
 
     def test_a_dial_minutes_earlier_is_not_the_origin(self):
         pb = portbridge(dial("203.0.113.20", 48132, T - 600))
         self.assertEqual(bt.resolve(pb, 48132, T, transport=bt.TCP)[0], bt.UNMATCHED)
 
     def test_two_clients_within_seconds_is_ambiguous(self):
-        pb = portbridge(dial("203.0.113.20", 48132, T - 1), dial("198.51.100.30", 48132, T, "10.8.0.2:445"))
+        pb = portbridge(
+            dial("203.0.113.20", 48132, T - 1), dial("198.51.100.30", 48132, T, "10.8.0.2:445")
+        )
         self.assertEqual(bt.resolve(pb, 48132, T + 1, transport=bt.TCP)[0], bt.AMBIGUOUS)
 
     def test_a_known_target_port_removes_a_rival_on_another_service(self):
-        pb = portbridge(dial("203.0.113.20", 48132, T, "10.8.0.2:23"), dial("198.51.100.30", 48132, T, "10.8.0.2:1433"))
-        self.assertEqual(bt.resolve(pb, 48132, T + 1, 1433, bt.TCP)[:2], (bt.ATTRIBUTED, "198.51.100.30"))
+        pb = portbridge(
+            dial("203.0.113.20", 48132, T, "10.8.0.2:23"),
+            dial("198.51.100.30", 48132, T, "10.8.0.2:1433"),
+        )
+        self.assertEqual(
+            bt.resolve(pb, 48132, T + 1, 1433, bt.TCP)[:2], (bt.ATTRIBUTED, "198.51.100.30")
+        )
 
     def test_without_a_target_an_earlier_rival_makes_it_ambiguous(self):
-        pb = portbridge(dial("203.0.113.20", 48132, T - 300, "10.8.0.2:389"),
-                        dial("198.51.100.30", 48132, T - 1, "10.8.0.2:445"))
+        pb = portbridge(
+            dial("203.0.113.20", 48132, T - 300, "10.8.0.2:389"),
+            dial("198.51.100.30", 48132, T - 1, "10.8.0.2:445"),
+        )
         self.assertEqual(bt.resolve(pb, 48132, T, 0, bt.TCP)[0], bt.AMBIGUOUS)
-        self.assertEqual(bt.resolve(pb, 48132, T, 445, bt.TCP)[:2], (bt.ATTRIBUTED, "198.51.100.30"))
+        self.assertEqual(
+            bt.resolve(pb, 48132, T, 445, bt.TCP)[:2], (bt.ATTRIBUTED, "198.51.100.30")
+        )
 
     def test_tcp_and_udp_ports_are_separate(self):
         pb = portbridge(dial("203.0.113.20", 40000, T, "10.8.0.2:19161", "udp"))
         self.assertEqual(bt.resolve(pb, 40000, T + 1, transport=bt.TCP)[0], bt.UNMATCHED)
 
     def test_a_long_udp_session_resolves_to_its_opening_dial(self):
-        pb = portbridge(dial("198.51.100.30", 40000, T - 3000, "10.8.0.2:19161", "udp"),
-                        dial("203.0.113.20", 40000, T - 1800, "10.8.0.2:19161", "udp"))
-        self.assertEqual(bt.resolve(pb, 40000, T, transport=bt.UDP)[:2], (bt.ATTRIBUTED, "203.0.113.20"))
+        pb = portbridge(
+            dial("198.51.100.30", 40000, T - 3000, "10.8.0.2:19161", "udp"),
+            dial("203.0.113.20", 40000, T - 1800, "10.8.0.2:19161", "udp"),
+        )
+        self.assertEqual(
+            bt.resolve(pb, 40000, T, transport=bt.UDP)[:2], (bt.ATTRIBUTED, "203.0.113.20")
+        )
 
     def test_a_gap_in_the_log_is_never_attributed_across(self):
         # The right dial may be in the gap; the one found may be a stranger.
@@ -103,8 +139,13 @@ class ResolveRule(unittest.TestCase):
 class Shapes(unittest.TestCase):
     def test_times_every_sensor_writes(self):
         base = bt.parse_time("2026-09-29T06:51:15Z")
-        for raw in ("2026-09-29T06:51:15.000000Z", "2026-09-29T06:51:15", "2026-09-29 06:51:15.000000000",
-                    "2026-09-29 08:51:15.402586836 +0200 CEST m=+485577.992530828", "2026-09-29T08:51:15+02:00"):
+        for raw in (
+            "2026-09-29T06:51:15.000000Z",
+            "2026-09-29T06:51:15",
+            "2026-09-29 06:51:15.000000000",
+            "2026-09-29 08:51:15.402586836 +0200 CEST m=+485577.992530828",
+            "2026-09-29T08:51:15+02:00",
+        ):
             self.assertAlmostEqual(bt.parse_time(raw), base, delta=1, msg=raw)
         self.assertEqual(bt.parse_time("garbage"), 0)
 
@@ -113,13 +154,23 @@ class Shapes(unittest.TestCase):
         self.assertEqual(bt.classify(doc)[0], bt.LOOPBACK)
 
     def test_hellpots_proxied_door_is_not_portbridges(self):
-        doc = {"event": {"sensor": "hellpot"}, "honeypot": {"REMOTE_ADDR": f"{PEER}:4000", "DST_PORT": "8090"}}
+        doc = {
+            "event": {"sensor": "hellpot"},
+            "honeypot": {"REMOTE_ADDR": f"{PEER}:4000", "DST_PORT": "8090"},
+        }
         self.assertEqual(bt.classify(doc)[0], bt.PROXIED)
 
     def test_hellpot_keeps_its_port_in_remote_addr(self):
         pb = portbridge(dial("203.0.113.21", 43664, T, "10.8.0.2:8080"))
-        doc = {"event": {"sensor": "hellpot"}, "honeypot": {
-            "REMOTE_ADDR": f"{PEER}:43664", "DST_PORT": "8080", "src_ip": PEER, "time": iso(T + 1)}}
+        doc = {
+            "event": {"sensor": "hellpot"},
+            "honeypot": {
+                "REMOTE_ADDR": f"{PEER}:43664",
+                "DST_PORT": "8080",
+                "src_ip": PEER,
+                "time": iso(T + 1),
+            },
+        }
         d = bt.decide(doc, pb, {})
         self.assertEqual(d.outcome, bt.ATTRIBUTED)
         self.assertEqual(d.writes["REMOTE_ADDR"], [f"{PEER}:43664", "203.0.113.21:43664"])
@@ -129,27 +180,62 @@ class Shapes(unittest.TestCase):
 
     def test_dionaea_incident_rewrites_the_nested_connection(self):
         pb = portbridge(dial("203.0.113.22", 50556, T, "10.8.0.2:445"))
-        doc = {"event": {"sensor": "dionaea"}, "honeypot": {"timestamp": iso(T + 1).rstrip("Z"), "data": {
-            "connection": {"remote_ip": PEER, "remote_port": 50556, "local_port": 445, "transport": "tcp", "id": "c1"}}}}
+        doc = {
+            "event": {"sensor": "dionaea"},
+            "honeypot": {
+                "timestamp": iso(T + 1).rstrip("Z"),
+                "data": {
+                    "connection": {
+                        "remote_ip": PEER,
+                        "remote_port": 50556,
+                        "local_port": 445,
+                        "transport": "tcp",
+                        "id": "c1",
+                    }
+                },
+            },
+        }
         d = bt.decide(doc, pb, {})
-        self.assertEqual((d.outcome, d.writes["data.connection.remote_ip"]), (bt.ATTRIBUTED, [PEER, "203.0.113.22"]))
+        self.assertEqual(
+            (d.outcome, d.writes["data.connection.remote_ip"]),
+            (bt.ATTRIBUTED, [PEER, "203.0.113.22"]),
+        )
 
     def test_one_ambiguous_link_side_makes_the_whole_incident_ambiguous(self):
-        pb = portbridge(dial("203.0.113.22", 50556, T, "10.8.0.2:445"),
-                        dial("203.0.113.23", 50557, T, "10.8.0.2:445"), dial("198.51.100.23", 50557, T, "10.8.0.2:445"))
-        doc = {"event": {"sensor": "dionaea"}, "honeypot": {"timestamp": iso(T + 1).rstrip("Z"), "data": {
-            "parent": {"remote_ip": PEER, "remote_port": 50556, "local_port": 445},
-            "child": {"remote_ip": PEER, "remote_port": 50557, "local_port": 445}}}}
+        pb = portbridge(
+            dial("203.0.113.22", 50556, T, "10.8.0.2:445"),
+            dial("203.0.113.23", 50557, T, "10.8.0.2:445"),
+            dial("198.51.100.23", 50557, T, "10.8.0.2:445"),
+        )
+        doc = {
+            "event": {"sensor": "dionaea"},
+            "honeypot": {
+                "timestamp": iso(T + 1).rstrip("Z"),
+                "data": {
+                    "parent": {"remote_ip": PEER, "remote_port": 50556, "local_port": 445},
+                    "child": {"remote_ip": PEER, "remote_port": 50557, "local_port": 445},
+                },
+            },
+        }
         d = bt.decide(doc, pb, {})
         self.assertEqual(d.outcome, bt.AMBIGUOUS)
-        self.assertEqual(d.writes, {"tunnel_attribution": [None, "ambiguous"]}, "no partial attribution is written")
+        self.assertEqual(
+            d.writes,
+            {"tunnel_attribution": [None, "ambiguous"]},
+            "no partial attribution is written",
+        )
 
     def test_a_session_joins_on_when_it_opened(self):
         # The closing line ten minutes on would otherwise meet an unrelated
         # dial that reused the port a second before it.
-        pb = portbridge(dial("203.0.113.24", 48133, T), dial("198.51.100.24", 48133, T + 599, "10.8.0.2:445"))
+        pb = portbridge(
+            dial("203.0.113.24", 48133, T), dial("198.51.100.24", 48133, T + 599, "10.8.0.2:445")
+        )
         starts = {}
-        connect, closed = cowrie("s1", 48133, T + 1), cowrie("s1", 48133, T + 600, "cowrie.session.closed")
+        connect, closed = (
+            cowrie("s1", 48133, T + 1),
+            cowrie("s1", 48133, T + 600, "cowrie.session.closed"),
+        )
         for doc in (closed, connect):  # order must not matter
             bt.record_start(starts, doc)
         self.assertEqual(bt.decide(closed, pb, starts).writes["src_ip"], [PEER, "203.0.113.24"])
@@ -160,27 +246,51 @@ class Shapes(unittest.TestCase):
     def test_elasticpot_line_says_9200_and_portbridge_dialled_9201(self):
         # #3811
         pb = portbridge(dial("203.0.113.26", 57906, T, "10.8.0.2:9201"))
-        doc = {"event": {"sensor": "elasticpot"}, "honeypot": {
-            "src_ip": PEER, "src_port": 57906, "dst_port": 9200, "timestamp": iso(T + 1)}}
+        doc = {
+            "event": {"sensor": "elasticpot"},
+            "honeypot": {
+                "src_ip": PEER,
+                "src_port": 57906,
+                "dst_port": 9200,
+                "timestamp": iso(T + 1),
+            },
+        }
         d = bt.decide(doc, pb, {})
         self.assertEqual(d.outcome, bt.ATTRIBUTED)
         self.assertEqual(d.writes["src_ip"], [PEER, "203.0.113.26"])
-        rival = portbridge(dial("203.0.113.26", 57906, T, "10.8.0.2:9201"), dial("198.51.100.26", 57906, T, "10.8.0.2:445"))
-        self.assertEqual(bt.decide(doc, rival, {}).outcome, bt.ATTRIBUTED, "the 445 dial is another service")
+        rival = portbridge(
+            dial("203.0.113.26", 57906, T, "10.8.0.2:9201"),
+            dial("198.51.100.26", 57906, T, "10.8.0.2:445"),
+        )
+        self.assertEqual(
+            bt.decide(doc, rival, {}).outcome, bt.ATTRIBUTED, "the 445 dial is another service"
+        )
 
     def test_a_late_mailoney_mail_body_joins_on_the_connections_first_line(self):
         # #3815
         pb = portbridge(dial("203.0.113.27", 44980, T, "10.8.0.2:25"))
+
         def line(event, at, session_id="809"):
-            return {"event": {"sensor": "mailoney"}, "honeypot": {
-                "src_ip": PEER, "src_port": 44980, "dst_port": 25, "session_id": session_id,
-                "event": event, "timestamp": iso(at)}}
+            return {
+                "event": {"sensor": "mailoney"},
+                "honeypot": {
+                    "src_ip": PEER,
+                    "src_port": 44980,
+                    "dst_port": 25,
+                    "session_id": session_id,
+                    "event": event,
+                    "timestamp": iso(at),
+                },
+            }
+
         envelope, body = line("envelope", T + 1), line("mail-body", T + 21)
         starts = {}
         for doc in (body, envelope):  # order must not matter
             bt.record_start(starts, doc)
         self.assertEqual(bt.decide(body, pb, starts).writes["src_ip"], [PEER, "203.0.113.27"])
-        self.assertEqual(bt.decide(body, pb, {}).outcome, bt.UNMATCHED, "on its own time it misses the dial")
+        self.assertEqual(
+            bt.decide(body, pb, {}).outcome, bt.UNMATCHED, "on its own time it misses the dial"
+        )
         # A counter that restarted with the container: the old start is not this connection's.
         stale = line("mail-body", T + 3600)
         self.assertEqual(bt.decide(stale, pb, starts).outcome, bt.UNMATCHED)
@@ -190,8 +300,16 @@ class Shapes(unittest.TestCase):
 
     def test_apply_replaces_the_workers_unmatched_label(self):
         pb = portbridge(dial("203.0.113.28", 57909, T, "10.8.0.2:9201"))
-        doc = {"event": {"sensor": "elasticpot"}, "honeypot": {
-            "src_ip": PEER, "src_port": 57909, "dst_port": 9200, "timestamp": iso(T + 1), "tunnel_attribution": "unmatched"}}
+        doc = {
+            "event": {"sensor": "elasticpot"},
+            "honeypot": {
+                "src_ip": PEER,
+                "src_port": 57909,
+                "dst_port": 9200,
+                "timestamp": iso(T + 1),
+                "tunnel_attribution": "unmatched",
+            },
+        }
         label = bt.decide(doc, pb, {}).writes["tunnel_attribution"]
         self.assertEqual(label, [[None, "unmatched"], "portbridge"])
         self.assertIn("expected instanceof List", bt.UPDATE_SCRIPT)
@@ -201,10 +319,20 @@ class Shapes(unittest.TestCase):
         # only the late mail-body stayed on the tunnel peer; the backfill still
         # has to anchor the body on the envelope's time.
         pb = portbridge(dial("203.0.113.29", 44990, T, "10.8.0.2:25"))
+
         def line(event, at, ip):
-            return {"event": {"sensor": "mailoney"}, "honeypot": {
-                "src_ip": ip, "src_port": 44990, "dst_port": 25, "session_id": "900",
-                "event": event, "timestamp": iso(at)}}
+            return {
+                "event": {"sensor": "mailoney"},
+                "honeypot": {
+                    "src_ip": ip,
+                    "src_port": 44990,
+                    "dst_port": 25,
+                    "session_id": "900",
+                    "event": event,
+                    "timestamp": iso(at),
+                },
+            }
+
         envelope, body = line("envelope", T + 1, "203.0.113.29"), line("mail-body", T + 21, PEER)
         starts = {}
         for doc in (envelope, body):
@@ -218,32 +346,77 @@ class Shapes(unittest.TestCase):
         # (a download, the close) stayed on the tunnel peer. The backfill has
         # to anchor it on the first incident, not on its own late time, where
         # a stranger that reused the port one second earlier would win (#3832).
-        pb = portbridge(dial("203.0.113.40", 50600, T, "10.8.0.2:445"),
-                        dial("198.51.100.40", 50600, T + 699, "10.8.0.2:445"))
+        pb = portbridge(
+            dial("203.0.113.40", 50600, T, "10.8.0.2:445"),
+            dial("198.51.100.40", 50600, T + 699, "10.8.0.2:445"),
+        )
+
         def incident(at, ip, key="connection"):
-            return {"event": {"sensor": "dionaea"}, "honeypot": {"timestamp": iso(at).rstrip("Z"), "data": {
-                key: {"remote_ip": ip, "remote_port": 50600, "local_port": 445, "transport": "tcp", "id": "c40"}}}}
+            return {
+                "event": {"sensor": "dionaea"},
+                "honeypot": {
+                    "timestamp": iso(at).rstrip("Z"),
+                    "data": {
+                        key: {
+                            "remote_ip": ip,
+                            "remote_port": 50600,
+                            "local_port": 445,
+                            "transport": "tcp",
+                            "id": "c40",
+                        }
+                    },
+                },
+            }
+
         first, late = incident(T + 1, "203.0.113.40"), incident(T + 700, PEER)
         starts = {}
         for doc in (late, first):  # order must not matter
             bt.record_start(starts, doc)
         self.assertEqual(starts, {("dionaea-incident", "c40"): T + 1})
-        self.assertEqual(bt.decide(late, pb, starts).writes["data.connection.remote_ip"], [PEER, "203.0.113.40"])
-        self.assertEqual(bt.decide(late, pb, {}).writes["data.connection.remote_ip"], [PEER, "198.51.100.40"],
-                         "without the start the late incident meets the stranger")
+        self.assertEqual(
+            bt.decide(late, pb, starts).writes["data.connection.remote_ip"], [PEER, "203.0.113.40"]
+        )
+        self.assertEqual(
+            bt.decide(late, pb, {}).writes["data.connection.remote_ip"],
+            [PEER, "198.51.100.40"],
+            "without the start the late incident meets the stranger",
+        )
 
     def test_dionaea_link_sides_and_healthchecks_in_pass_1(self):
         def link(side_ip, at):
-            return {"event": {"sensor": "dionaea"}, "honeypot": {"timestamp": iso(at).rstrip("Z"), "data": {
-                "parent": {"remote_ip": side_ip, "remote_port": 50601, "local_port": 445, "id": "p1"},
-                "child": {"remote_ip": "127.0.0.1", "remote_port": 50602, "local_port": 445, "id": "k1"}}}}
+            return {
+                "event": {"sensor": "dionaea"},
+                "honeypot": {
+                    "timestamp": iso(at).rstrip("Z"),
+                    "data": {
+                        "parent": {
+                            "remote_ip": side_ip,
+                            "remote_port": 50601,
+                            "local_port": 445,
+                            "id": "p1",
+                        },
+                        "child": {
+                            "remote_ip": "127.0.0.1",
+                            "remote_port": 50602,
+                            "local_port": 445,
+                            "id": "k1",
+                        },
+                    },
+                },
+            }
+
         starts = {}
         bt.record_start(starts, link("203.0.113.41", T + 3))
-        self.assertEqual(starts, {("dionaea-incident", "p1"): T + 3},
-                         "a rewritten parent counts, a loopback child never does")
+        self.assertEqual(
+            starts,
+            {("dionaea-incident", "p1"): T + 3},
+            "a rewritten parent counts, a loopback child never does",
+        )
         doc = link("203.0.113.41", T + 3)
         bt.record_start({}, doc)
-        self.assertEqual(doc["honeypot"]["data"]["parent"]["remote_ip"], "203.0.113.41", "input is not mutated")
+        self.assertEqual(
+            doc["honeypot"]["data"]["parent"]["remote_ip"], "203.0.113.41", "input is not mutated"
+        )
 
 
 class FakeES:
@@ -257,26 +430,42 @@ class FakeES:
 
     def request(self, method, path, body=None, timeout=300):
         self.updates.append((method, path, body))
-        return {"updated": len(body["query"]["ids"]["values"]), "noops": 0, "version_conflicts": 0, "failures": []}
+        return {
+            "updated": len(body["query"]["ids"]["values"]),
+            "noops": 0,
+            "version_conflicts": 0,
+            "failures": [],
+        }
 
 
 class Run(unittest.TestCase):
     def fixture(self):
-        pb = [("portbridge-v2-x", dial("203.0.113.30", 48140, T)),
-              ("portbridge-v2-x", dial("203.0.113.31", 48141, T - 1)),
-              ("portbridge-v2-x", dial("198.51.100.31", 48141, T))]
-        pb += [("portbridge-v2-x", dial("192.0.2.250", 1, t)) for t in range(T - 3600, T + 3600, 60)]
-        hp = [(".ds-honeypot-v2-a", cowrie("a", 48140, T + 1)),
-              (".ds-honeypot-v2-a", cowrie("b", 48141, T + 1)),
-              (".ds-honeypot-v2-a", cowrie("c", 48142, T + 1)),
-              (".ds-honeypot-v2-a", {"event": {"sensor": "cowrie"}, "honeypot": {"src_ip": "127.0.0.1", "src_port": 9}})]
+        pb = [
+            ("portbridge-v2-x", dial("203.0.113.30", 48140, T)),
+            ("portbridge-v2-x", dial("203.0.113.31", 48141, T - 1)),
+            ("portbridge-v2-x", dial("198.51.100.31", 48141, T)),
+        ]
+        pb += [
+            ("portbridge-v2-x", dial("192.0.2.250", 1, t)) for t in range(T - 3600, T + 3600, 60)
+        ]
+        hp = [
+            (".ds-honeypot-v2-a", cowrie("a", 48140, T + 1)),
+            (".ds-honeypot-v2-a", cowrie("b", 48141, T + 1)),
+            (".ds-honeypot-v2-a", cowrie("c", 48142, T + 1)),
+            (
+                ".ds-honeypot-v2-a",
+                {"event": {"sensor": "cowrie"}, "honeypot": {"src_ip": "127.0.0.1", "src_port": 9}},
+            ),
+        ]
         return FakeES(pb, hp)
 
     def test_the_dry_run_counts_every_outcome_and_writes_nothing(self):
         es = self.fixture()
         report = bt.run(es, None, None, [], log=lambda m: None)
-        self.assertEqual(report["per_sensor"]["cowrie"],
-                         {bt.ATTRIBUTED: 1, bt.AMBIGUOUS: 1, bt.UNMATCHED: 1, bt.LOOPBACK: 1})
+        self.assertEqual(
+            report["per_sensor"]["cowrie"],
+            {bt.ATTRIBUTED: 1, bt.AMBIGUOUS: 1, bt.UNMATCHED: 1, bt.LOOPBACK: 1},
+        )
         self.assertEqual(es.updates, [], "a dry run sends no request")
         self.assertIn("TOTAL", bt.render(report))
 
@@ -286,7 +475,11 @@ class Run(unittest.TestCase):
         self.assertEqual(len(es.updates), 1)
         method, path, body = es.updates[0]
         self.assertEqual(method, "POST")
-        self.assertTrue(path.startswith("/.ds-honeypot-v2-a/_update_by_query?pipeline=geoip-honeypot&conflicts=proceed"))
+        self.assertTrue(
+            path.startswith(
+                "/.ds-honeypot-v2-a/_update_by_query?pipeline=geoip-honeypot&conflicts=proceed"
+            )
+        )
         self.assertEqual(body["query"]["ids"]["values"], ["d0"])
         self.assertEqual(body["script"]["params"]["docs"]["d0"]["src_ip"], [PEER, "203.0.113.30"])
         self.assertEqual(report["written"]["updated"], 1)

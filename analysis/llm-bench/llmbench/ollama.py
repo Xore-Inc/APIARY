@@ -70,7 +70,9 @@ class ChatResult:
         }
 
 
-def parse_stream(lines, on_first_token: Callable[[], None], should_stop: Callable[[], bool] | None) -> ChatResult:
+def parse_stream(
+    lines, on_first_token: Callable[[], None], should_stop: Callable[[], bool] | None
+) -> ChatResult:
     """Fold Ollama's NDJSON chat stream into one ChatResult.
 
     Split out from Client.chat so it can be tested against recorded streams
@@ -122,7 +124,9 @@ class Client:
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def _post(self, path: str, body: dict, timeout: float | None = None):
-        req = urllib.request.Request(f"{self.base}{path}", data=json.dumps(body).encode(), method="POST")
+        req = urllib.request.Request(
+            f"{self.base}{path}", data=json.dumps(body).encode(), method="POST"
+        )
         req.add_header("Content-Type", "application/json")
         return self._opener.open(req, timeout=timeout or self.timeout)
 
@@ -160,22 +164,46 @@ class Client:
     def load(self, model: str, num_ctx: int, keep_alive: str = "5m") -> float:
         """Load `model` with a `num_ctx` KV cache and return the load time."""
         t0 = time.monotonic()
-        with self._post("/api/generate", {"model": model, "prompt": "", "keep_alive": keep_alive,
-                                          "options": {"num_ctx": num_ctx}}, timeout=1800) as r:
+        with self._post(
+            "/api/generate",
+            {
+                "model": model,
+                "prompt": "",
+                "keep_alive": keep_alive,
+                "options": {"num_ctx": num_ctx},
+            },
+            timeout=1800,
+        ) as r:
             r.read()
         return time.monotonic() - t0
 
-    def chat(self, model: str, messages: list[dict], *, options: dict | None = None,
-             fmt: dict | str | None = None, tools: list[dict] | None = None,
-             think: bool | str | None = None, keep_alive: str = "5m",
-             should_stop: Callable[[], bool] | None = None) -> ChatResult:
+    def chat(
+        self,
+        model: str,
+        messages: list[dict],
+        *,
+        options: dict | None = None,
+        fmt: dict | str | None = None,
+        tools: list[dict] | None = None,
+        think: bool | str | None = None,
+        keep_alive: str = "5m",
+        should_stop: Callable[[], bool] | None = None,
+    ) -> ChatResult:
         suffix = os.environ.get("LLMBENCH_SYSTEM_SUFFIX", "")
         if suffix and messages and messages[0].get("role") == "system":
             # per-run model adaptation (e.g. a reasoning-strength line for a model whose
             # template has no think switch); recorded in the run notes, never the default
-            messages = [{**messages[0], "content": messages[0]["content"] + "\n" + suffix}, *messages[1:]]
-        body: dict[str, Any] = {"model": model, "messages": messages, "stream": True,
-                                "keep_alive": keep_alive, "options": options or {}}
+            messages = [
+                {**messages[0], "content": messages[0]["content"] + "\n" + suffix},
+                *messages[1:],
+            ]
+        body: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": True,
+            "keep_alive": keep_alive,
+            "options": options or {},
+        }
         if fmt is not None:
             body["format"] = fmt
         if tools:
@@ -191,9 +219,13 @@ class Client:
         marks: dict[str, float] = {}
         try:
             with self._post("/api/chat", body) as r:
-                res = parse_stream(r, lambda: marks.setdefault("first", time.monotonic()), should_stop)
+                res = parse_stream(
+                    r, lambda: marks.setdefault("first", time.monotonic()), should_stop
+                )
         except urllib.error.HTTPError as exc:
-            res = ChatResult(error=f"HTTP {exc.code}: {exc.read()[:300].decode('utf-8', 'replace')}")
+            res = ChatResult(
+                error=f"HTTP {exc.code}: {exc.read()[:300].decode('utf-8', 'replace')}"
+            )
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
             res = ChatResult(error=f"{type(exc).__name__}: {exc}"[:300])
         res.e2e_s = time.monotonic() - t0

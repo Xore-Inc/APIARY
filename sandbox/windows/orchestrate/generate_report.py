@@ -115,8 +115,7 @@ def table(headers: list, rows: list, source: str = "") -> str:
     capped = rows[:MAX_ROWS]
     head = "".join(f"<th>{esc(h)}</th>" for h in headers)
     body = "".join(
-        "<tr>" + "".join(f"<td>{esc(cell)}</td>" for cell in row) + "</tr>"
-        for row in capped
+        "<tr>" + "".join(f"<td>{esc(cell)}</td>" for cell in row) + "</tr>" for row in capped
     )
     more = ""
     if len(rows) > len(capped):
@@ -143,9 +142,7 @@ def header_section(run_dir: Path, meta: dict) -> str:
         ("Detonated at", meta.get("detonated_at")),
         ("Observation window", f"{meta.get('observation_secs', '?')} s"),
     ]
-    body = "".join(
-        f"<tr><th>{esc(label)}</th><td>{esc(value)}</td></tr>" for label, value in rows
-    )
+    body = "".join(f"<tr><th>{esc(label)}</th><td>{esc(value)}</td></tr>" for label, value in rows)
     return section("Sample", f"<table class='kv'><tbody>{body}</tbody></table>")
 
 
@@ -155,10 +152,12 @@ def process_section(iocs: dict) -> str:
     payload and shows which living-off-the-land binary was abused."""
     procs = (iocs or {}).get("sysmon", {}).get("processes") or []
     rows = [
-        (p.get("utc_time") or p.get("UtcTime"),
-         p.get("parent") or p.get("ParentImage"),
-         p.get("image") or p.get("Image"),
-         p.get("cmdline") or p.get("CommandLine"))
+        (
+            p.get("utc_time") or p.get("UtcTime"),
+            p.get("parent") or p.get("ParentImage"),
+            p.get("image") or p.get("Image"),
+            p.get("cmdline") or p.get("CommandLine"),
+        )
         for p in procs
     ]
     return section(
@@ -189,13 +188,15 @@ def network_section(run_dir: Path, iocs: dict) -> str:
     # only keeps what matched a pattern.
     http_rows = []
     for entry in read_jsonl(run_dir / "zeek_logs" / "http.log"):
-        http_rows.append((
-            entry.get("ts"),
-            entry.get("method"),
-            entry.get("host"),
-            entry.get("uri"),
-            entry.get("status_code"),
-        ))
+        http_rows.append(
+            (
+                entry.get("ts"),
+                entry.get("method"),
+                entry.get("host"),
+                entry.get("uri"),
+                entry.get("status_code"),
+            )
+        )
     parts.append(
         "<h3>HTTP requests (Zeek)</h3>"
         + table(["ts", "method", "host", "uri", "status"], http_rows, "zeek_logs/http.log")
@@ -230,17 +231,22 @@ def alerts_section(run_dir: Path) -> str:
         if entry.get("event_type") != "alert":
             continue
         alert = entry.get("alert", {})
-        rows.append((
-            entry.get("timestamp"),
-            alert.get("signature"),
-            alert.get("category"),
-            alert.get("severity"),
-            f"{entry.get('src_ip')} → {entry.get('dest_ip')}:{entry.get('dest_port')}",
-        ))
+        rows.append(
+            (
+                entry.get("timestamp"),
+                alert.get("signature"),
+                alert.get("category"),
+                alert.get("severity"),
+                f"{entry.get('src_ip')} → {entry.get('dest_ip')}:{entry.get('dest_port')}",
+            )
+        )
     return section(
         "Suricata alerts",
-        table(["timestamp", "signature", "category", "severity", "flow"], rows,
-              str(source.relative_to(run_dir))),
+        table(
+            ["timestamp", "signature", "category", "severity", "flow"],
+            rows,
+            str(source.relative_to(run_dir)),
+        ),
     )
 
 
@@ -271,8 +277,14 @@ def filesystem_section(run_dir: Path) -> str:
                     operation = (row.get("Operation") or "").strip()
                     if operation not in {"WriteFile", "CreateFile", "SetRenameInformationFile"}:
                         continue
-                    writes.append((row.get("Time of Day"), row.get("Process Name"),
-                                   operation, row.get("Path")))
+                    writes.append(
+                        (
+                            row.get("Time of Day"),
+                            row.get("Process Name"),
+                            operation,
+                            row.get("Path"),
+                        )
+                    )
         except OSError as exc:
             log.warning("could not read procmon.csv: %s", exc)
     parts.append(
@@ -294,7 +306,7 @@ def registry_section(run_dir: Path) -> str:
     except OSError as exc:
         return section("Registry delta", empty(f"could not read regshot_diff.txt: {exc}"))
     lines = text.splitlines()
-    shown = lines[:MAX_ROWS * 5]
+    shown = lines[: MAX_ROWS * 5]
     note = ""
     if len(lines) > len(shown):
         note = f"Showing {len(shown)} of {len(lines)} lines — the rest is in regshot_diff.txt."
@@ -350,15 +362,17 @@ def build_html(run_dir: Path) -> str:
     iocs = read_json(run_dir / "ioc_extracted.json") or {}
     sha = meta.get("sha256", run_dir.name)
 
-    sections = "".join([
-        header_section(run_dir, meta),
-        process_section(iocs),
-        network_section(run_dir, iocs),
-        alerts_section(run_dir),
-        filesystem_section(run_dir),
-        registry_section(run_dir),
-        powershell_section(iocs),
-    ])
+    sections = "".join(
+        [
+            header_section(run_dir, meta),
+            process_section(iocs),
+            network_section(run_dir, iocs),
+            alerts_section(run_dir),
+            filesystem_section(run_dir),
+            registry_section(run_dir),
+            powershell_section(iocs),
+        ]
+    )
 
     generated = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     return f"""<!doctype html>
@@ -423,8 +437,9 @@ def main() -> int:
         description="Render a Windows sandbox detonation directory as a report."
     )
     parser.add_argument("run_dir", help="Artifact directory for one sample (named by SHA-256)")
-    parser.add_argument("--pdf", action="store_true",
-                        help="Also write report.pdf, if WeasyPrint is installed")
+    parser.add_argument(
+        "--pdf", action="store_true", help="Also write report.pdf, if WeasyPrint is installed"
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     print(build_report(Path(args.run_dir), pdf=args.pdf))

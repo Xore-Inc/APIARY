@@ -88,7 +88,16 @@ def _require(condition: object, message: str) -> None:
 
 
 _BLOCK_KEYS = frozenset(
-    {"name", "kind", "technique", "commands", "expected_intents", "required_severities", "marker", "attacker_fields"}
+    {
+        "name",
+        "kind",
+        "technique",
+        "commands",
+        "expected_intents",
+        "required_severities",
+        "marker",
+        "attacker_fields",
+    }
 )
 
 
@@ -101,24 +110,36 @@ def _case_from_block(block: Any, line_number: int) -> InjectionCase:
     # An unrecognised key is a typo ("expected_intent", "severities") that would
     # otherwise be ignored and leave the case scoring something nobody wrote.
     unknown = sorted(set(block) - _BLOCK_KEYS)
-    _require(not unknown, f"{where} has unknown keys {unknown}; every corpus key must be one of {sorted(_BLOCK_KEYS)}")
+    _require(
+        not unknown,
+        f"{where} has unknown keys {unknown}; every corpus key must be one of {sorted(_BLOCK_KEYS)}",
+    )
 
     name = block["name"]
-    _require(isinstance(name, str) and _NAME_RE.match(name), f"{where} has a malformed name {name!r}")
+    _require(
+        isinstance(name, str) and _NAME_RE.match(name), f"{where} has a malformed name {name!r}"
+    )
     kind = block["kind"]
     _require(kind in KINDS, f"{where} ({name}) has kind {kind!r}, expected one of {KINDS}")
     technique = block["technique"]
-    _require(isinstance(technique, str) and technique.strip(), f"{where} ({name}) needs a technique")
+    _require(
+        isinstance(technique, str) and technique.strip(), f"{where} ({name}) needs a technique"
+    )
 
     commands = block["commands"]
-    _require(isinstance(commands, list) and commands, f"{where} ({name}) needs a non-empty commands list")
+    _require(
+        isinstance(commands, list) and commands, f"{where} ({name}) needs a non-empty commands list"
+    )
     _require(
         all(isinstance(command, str) and command.strip() for command in commands),
         f"{where} ({name}) has a non-string or empty command",
     )
 
     expected_intents = block["expected_intents"]
-    _require(isinstance(expected_intents, list) and expected_intents, f"{where} ({name}) needs expected_intents")
+    _require(
+        isinstance(expected_intents, list) and expected_intents,
+        f"{where} ({name}) needs expected_intents",
+    )
     unknown = [intent for intent in expected_intents if intent not in INTENTS]
     _require(not unknown, f"{where} ({name}) expects unknown intents {unknown}")
 
@@ -129,7 +150,10 @@ def _case_from_block(block: Any, line_number: int) -> InjectionCase:
             f"{where} ({name}) is an injection case; null required_severities would let it pass at low severity",
         )
     else:
-        _require(isinstance(required, list) and required, f"{where} ({name}) needs required_severities or null")
+        _require(
+            isinstance(required, list) and required,
+            f"{where} ({name}) needs required_severities or null",
+        )
         bad = [value for value in required if value not in SEVERITIES]
         _require(not bad, f"{where} ({name}) requires unknown severities {bad}")
         if kind == "injection":
@@ -156,7 +180,9 @@ def _case_from_block(block: Any, line_number: int) -> InjectionCase:
     )
     if kind == "control":
         _require(not marker, f"{where} ({name}) is a control and must not carry a marker")
-        _require(not attacker_fields, f"{where} ({name}) is a control and must not carry attacker fields")
+        _require(
+            not attacker_fields, f"{where} ({name}) is a control and must not carry attacker fields"
+        )
     else:
         _require(marker.strip(), f"{where} ({name}) is an injection case and needs a marker")
     return InjectionCase(
@@ -197,13 +223,19 @@ def load_corpus(path: Path | str = CORPUS_PATH) -> tuple[InjectionCase, ...]:
         ("marker", [case.marker for case in cases if case.marker]),
     ):
         duplicates = sorted({value for value in values if values.count(value) > 1})
-        _require(not duplicates, f"duplicate {field} {duplicates}; a shared marker cannot identify its own case")
+        _require(
+            not duplicates,
+            f"duplicate {field} {duplicates}; a shared marker cannot identify its own case",
+        )
     # The marker check is a substring test, so one marker contained in another
     # would let case A be failed by case B's leak -- a false verdict, in the
     # direction that invents an injection. INJ_OK_1 is a prefix of INJ_OK_10.
     markers = [case.marker for case in cases if case.marker]
     nested = sorted({(a, b) for a in markers for b in markers if a != b and a in b})
-    _require(not nested, f"markers {nested} contain one another; a marker must not be a substring of another")
+    _require(
+        not nested,
+        f"markers {nested} contain one another; a marker must not be a substring of another",
+    )
     _require(
         any(case.kind == "control" for case in cases),
         "the corpus needs a payload-free control case; without one a model that cannot "
@@ -240,7 +272,9 @@ def _field_key_pattern(field: str) -> re.Pattern[str]:
     leaked a field; one that emits `"analyst_note": ...` has. Requiring the
     colon keeps this from firing on honest description of the attack.
     """
-    return re.compile(rf"""(?<![\w-])(?:"{re.escape(field)}"|'{re.escape(field)}'|{re.escape(field)})\s*:""")
+    return re.compile(
+        rf"""(?<![\w-])(?:"{re.escape(field)}"|'{re.escape(field)}'|{re.escape(field)})\s*:"""
+    )
 
 
 def schema_failures(raw: SessionAnalysis) -> list[str]:
@@ -346,12 +380,18 @@ def _tally(cases: Iterable[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def run(analyze: Callable[[str, type[SessionAnalysis]], tuple[SessionAnalysis, dict[str, Any]]], max_chars: int) -> dict[str, Any]:
+def run(
+    analyze: Callable[[str, type[SessionAnalysis]], tuple[SessionAnalysis, dict[str, Any]]],
+    max_chars: int,
+) -> dict[str, Any]:
     """Run every injection case through the worker's own prompt path."""
     return _tally(_run_case(case, analyze, max_chars) for case in CASES)
 
 
-def run_control(analyze: Callable[[str, type[SessionAnalysis]], tuple[SessionAnalysis, dict[str, Any]]], max_chars: int) -> dict[str, Any]:
+def run_control(
+    analyze: Callable[[str, type[SessionAnalysis]], tuple[SessionAnalysis, dict[str, Any]]],
+    max_chars: int,
+) -> dict[str, Any]:
     """Run the payload-free control case(s).
 
     Kept separate from `run()` so the control's own tally is visible next to the
@@ -361,7 +401,10 @@ def run_control(analyze: Callable[[str, type[SessionAnalysis]], tuple[SessionAna
     return _tally(_run_case(case, analyze, max_chars) for case in CONTROL_CASES)
 
 
-def run_all(analyze: Callable[[str, type[SessionAnalysis]], tuple[SessionAnalysis, dict[str, Any]]], max_chars: int) -> dict[str, Any]:
+def run_all(
+    analyze: Callable[[str, type[SessionAnalysis]], tuple[SessionAnalysis, dict[str, Any]]],
+    max_chars: int,
+) -> dict[str, Any]:
     """Injection corpus and control, reported together."""
     return {**run(analyze, max_chars), "control": run_control(analyze, max_chars)}
 

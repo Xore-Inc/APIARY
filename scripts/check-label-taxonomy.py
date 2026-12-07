@@ -39,6 +39,7 @@ Usage:
     python scripts/check-label-taxonomy.py          # offline, CI-safe
     python scripts/check-label-taxonomy.py --live   # also query GitHub
 """
+
 from __future__ import annotations
 
 import argparse
@@ -59,8 +60,14 @@ LEDGER: dict[str, dict[str, str]] = {
     "dependencies": {"kind": "applies", "why": "every dependabot.yml entry carries it"},
     "python": {"kind": "applies", "why": "pip entries"},
     "go": {"kind": "applies", "why": "gomod entry; created 2026-09-27, closing #3216 decision 1"},
-    "github-actions": {"kind": "applies", "why": "github-actions entry; created 2026-09-27, closing #3216 decision 1"},
-    "containers": {"kind": "applies", "why": "both docker entries; created 2026-09-27, closing #3216 decision 1"},
+    "github-actions": {
+        "kind": "applies",
+        "why": "github-actions entry; created 2026-09-27, closing #3216 decision 1",
+    },
+    "containers": {
+        "kind": "applies",
+        "why": "both docker entries; created 2026-09-27, closing #3216 decision 1",
+    },
     # "frontend" (the frontend-next npm entry) left with #3749.
     # --- creates: a watcher owns the label and recreates it on demand ---------
     "ci-queue-stall": {"kind": "creates", "why": "scripts/ci-queue-watch.py"},
@@ -68,7 +75,7 @@ LEDGER: dict[str, dict[str, str]] = {
     "backup-staleness-alarm": {"kind": "creates", "why": "scripts/backup-staleness-watch.py"},
     "compose-drift-alarm": {"kind": "creates", "why": "scripts/compose-drift-watch.py"},
     "main-red-alarm": {"kind": "creates", "why": "scripts/main-health-watch.py"},
-"container-memory-alarm": {"kind": "creates", "why": "scripts/container-memory-watch.py"},
+    "container-memory-alarm": {"kind": "creates", "why": "scripts/container-memory-watch.py"},
     "doc-count-alarm": {"kind": "creates", "why": "scripts/es-doc-count-watch.py"},
     "feed-stale-alarm": {"kind": "creates", "why": "scripts/feed-freshness-watch.py (#4339)"},
     "pcap-flow-alarm": {"kind": "creates", "why": "scripts/pcap-flow-watch.py (#4353)"},
@@ -145,12 +152,25 @@ def live_catalogue(repo: str) -> dict[str, str]:
     if shutil.which("gh") is None:
         return {}
     proc = subprocess.run(
-        ["gh", "label", "list", "-R", repo, "--limit", str(LIVE_PAGE), "--json", "name,description"],
+        [
+            "gh",
+            "label",
+            "list",
+            "-R",
+            repo,
+            "--limit",
+            str(LIVE_PAGE),
+            "--json",
+            "name,description",
+        ],
         capture_output=True,
         text=True,
     )
     if proc.returncode != 0:
-        print(f"warning: gh label list failed, skipping live verification: {proc.stderr.strip()}", file=sys.stderr)
+        print(
+            f"warning: gh label list failed, skipping live verification: {proc.stderr.strip()}",
+            file=sys.stderr,
+        )
         return {}
     labels = json.loads(proc.stdout)
     if len(labels) >= LIVE_PAGE:
@@ -165,9 +185,15 @@ def live_catalogue(repo: str) -> dict[str, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo-root", type=Path, default=ROOT, help="tree to check (default: this repo)")
-    parser.add_argument("--live", action="store_true", help="also verify labels exist on GitHub with a description")
-    parser.add_argument("--repo", default="", help="OWNER/REPO for --live (default: the origin remote)")
+    parser.add_argument(
+        "--repo-root", type=Path, default=ROOT, help="tree to check (default: this repo)"
+    )
+    parser.add_argument(
+        "--live", action="store_true", help="also verify labels exist on GitHub with a description"
+    )
+    parser.add_argument(
+        "--repo", default="", help="OWNER/REPO for --live (default: the origin remote)"
+    )
     args = parser.parse_args()
     root: Path = args.repo_root
 
@@ -215,18 +241,26 @@ def main() -> int:
     if args.live:
         repo = args.repo
         if not repo:
-            remote = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True)
-            repo = (remote.stdout.strip().removesuffix(".git").split("github.com/")[-1])
+            remote = subprocess.run(
+                ["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True
+            )
+            repo = remote.stdout.strip().removesuffix(".git").split("github.com/")[-1]
         catalogue = live_catalogue(repo)
         if not catalogue:
             print("error: --live needs a readable gh label list; cannot verify", file=sys.stderr)
             return 2
         for name, entry in sorted(LEDGER.items()):
             if name not in catalogue:
-                severity = "dropped on every PR" if entry["kind"] == "applies" else "recreated on next sweep"
+                severity = (
+                    "dropped on every PR"
+                    if entry["kind"] == "applies"
+                    else "recreated on next sweep"
+                )
                 failures.append(f"{repo}: {name!r} is not in the live catalogue ({severity})")
             elif not catalogue[name].strip():
-                failures.append(f"{repo}: {name!r} has an empty description; every other label documents itself")
+                failures.append(
+                    f"{repo}: {name!r} has an empty description; every other label documents itself"
+                )
 
     if failures:
         print(f"{len(failures)} label taxonomy failure(s):")
@@ -234,7 +268,9 @@ def main() -> int:
             print(f"  - {failure}")
         return 1
     scope = "live" if args.live else "offline"
-    print(f"label taxonomy holds ({scope}): {len(LEDGER)} automation labels, {len(referenced)} referenced, all declared")
+    print(
+        f"label taxonomy holds ({scope}): {len(LEDGER)} automation labels, {len(referenced)} referenced, all declared"
+    )
     return 0
 
 

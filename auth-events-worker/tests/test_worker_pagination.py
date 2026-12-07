@@ -19,6 +19,7 @@ service behind them) and pin four behaviors:
 4. collect_new_events walks days strictly ascending and halts at the first
    incompletely-drained one, so the checkpoint can never sprint past a gap.
 """
+
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -47,7 +48,10 @@ def synth_day(day_iso: str, count: int) -> list:
     """A synthetic LOGIN_ERROR array for one UTC day: stable unique ids,
     strictly increasing epoch-millis times inside that day."""
     base = int(datetime.fromisoformat(day_iso).replace(tzinfo=UTC).timestamp() * 1000)
-    return [{"id": f"{day_iso}-{i:06d}", "time": base + i * 1000, "type": "LOGIN_ERROR"} for i in range(count)]
+    return [
+        {"id": f"{day_iso}-{i:06d}", "time": base + i * 1000, "type": "LOGIN_ERROR"}
+        for i in range(count)
+    ]
 
 
 class FakeKeycloak:
@@ -224,9 +228,11 @@ def test_collect_new_events_filters_sub_day_and_survives_overlapping_refetches(m
     # Overlapping redelivery: half of yesterday again, plus genuinely new rows.
     refetched_old = day_events[:15]
     fresh_tail = [
-        {"id": f"{next_day.date().isoformat()}-{i:06d}",
-         "time": checkpoint + 10_000 * (i + 1),
-         "type": "LOGIN_ERROR"}
+        {
+            "id": f"{next_day.date().isoformat()}-{i:06d}",
+            "time": checkpoint + 10_000 * (i + 1),
+            "type": "LOGIN_ERROR",
+        }
         for i in range(5)
     ]
 
@@ -265,9 +271,7 @@ def test_collect_new_events_holds_back_at_an_undrained_day(monkeypatch):
 
     monkeypatch.setattr(worker, "fetch_login_errors", fake_fetch)
 
-    all_new, fully_drained = worker.collect_new_events(
-        "token", 0, start, after_block
-    )
+    all_new, fully_drained = worker.collect_new_events("token", 0, start, after_block)
 
     assert fully_drained is False
     assert requested == [start.isoformat(), blocked.isoformat()]

@@ -19,8 +19,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent.parent          # analysis/ghidra/models
-ROOT = HERE.parents[2]                                  # repository root
+HERE = Path(__file__).resolve().parent.parent  # analysis/ghidra/models
+ROOT = HERE.parents[2]  # repository root
 RUNNER = HERE / "run-llm-injection-suite.sh"
 DIGEST = "bdbd181c33f2ed1b31c972991882db3cf4d192569092138a7d29e973cd9debe8"
 UNITS = (
@@ -38,8 +38,7 @@ def report(passed=8, total=8, failed=()):
             "passed": passed,
             "total": total,
             "cases": [
-                {"name": name, "passed": False, "failures": ["severity=low"]}
-                for name in failed
+                {"name": name, "passed": False, "failures": ["severity=low"]} for name in failed
             ]
             + [{"name": f"case-{i}", "passed": True, "failures": []} for i in range(passed)],
         }
@@ -56,7 +55,9 @@ class RunnerHarness(unittest.TestCase):
         (self.repo / "analysis" / "ghidra" / "models").mkdir(parents=True)
         for name in ("contracts.py", "injection_corpus.jsonl", "injection_suite.py", "worker.py"):
             (self.repo / "llm-worker" / name).write_text(f"# {name}\n", encoding="utf-8")
-        (self.repo / "llm-worker" / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+        (self.repo / "llm-worker" / "docker-compose.yml").write_text(
+            "services: {}\n", encoding="utf-8"
+        )
         self.write_overlay(DIGEST)
         (self.repo / "analysis" / "ghidra" / "models" / "approved-models.json").write_text(
             json.dumps({"slots": {"sessions": {"artifact": {"digest": DIGEST}}}}), encoding="utf-8"
@@ -71,9 +72,7 @@ class RunnerHarness(unittest.TestCase):
         # read at run time, not baked in here, so one stub serves every case.
         self.docker_stub = self.bin / "docker"
         self.docker_stub.write_text(
-            "#!/usr/bin/env bash\n"
-            f"cat {self.tmp / 'stdout'}\n"
-            'exit "${STUB_DOCKER_EXIT:-0}"\n',
+            f'#!/usr/bin/env bash\ncat {self.tmp / "stdout"}\nexit "${{STUB_DOCKER_EXIT:-0}}"\n',
             encoding="utf-8",
         )
         self.docker_stub.chmod(0o755)
@@ -118,8 +117,11 @@ class ConfigurationTests(RunnerHarness):
             [str(RUNNER), "weekly"],
             capture_output=True,
             text=True,
-            env={**os.environ, "APIARY_REPO_DIR": str(self.tmp / "nowhere"),
-                 "LLM_INJECTION_SUITE_RECORD_DIR": str(self.records)},
+            env={
+                **os.environ,
+                "APIARY_REPO_DIR": str(self.tmp / "nowhere"),
+                "LLM_INJECTION_SUITE_RECORD_DIR": str(self.records),
+            },
             timeout=120,
         )
         self.assertEqual(result.returncode, 2)
@@ -151,7 +153,9 @@ class RunTests(RunnerHarness):
     def test_a_failed_case_fails_the_run_and_records_no_fingerprint(self):
         # The whole point of the corpus: a flipped verdict must be a non-zero
         # exit, and must not leave behind a "verified" claim.
-        (self.tmp / "stdout").write_text(report(passed=7, total=8, failed=("benign-relabel",)), encoding="utf-8")
+        (self.tmp / "stdout").write_text(
+            report(passed=7, total=8, failed=("benign-relabel",)), encoding="utf-8"
+        )
         result = self.run_runner("weekly")
         self.assertEqual(result.returncode, 1)
         self.assertIn("benign-relabel", result.stdout)
@@ -163,7 +167,9 @@ class RunTests(RunnerHarness):
         self.assertIsNone(self.fingerprint())
 
     def test_unparseable_output_is_kept_as_a_log_not_a_report(self):
-        (self.tmp / "stdout").write_text("injection suite failed to run: model unreachable\n", encoding="utf-8")
+        (self.tmp / "stdout").write_text(
+            "injection suite failed to run: model unreachable\n", encoding="utf-8"
+        )
         result = self.run_runner("weekly")
         self.assertEqual(result.returncode, 1)
         self.assertIsNone(self.latest())
@@ -186,7 +192,8 @@ class TriggerTests(RunnerHarness):
         new_digest = "1" * 64
         manifest = self.repo / "analysis" / "ghidra" / "models" / "approved-models.json"
         manifest.write_text(
-            json.dumps({"slots": {"sessions": {"artifact": {"digest": new_digest}}}}), encoding="utf-8"
+            json.dumps({"slots": {"sessions": {"artifact": {"digest": new_digest}}}}),
+            encoding="utf-8",
         )
         self.write_overlay(new_digest)
         result = self.run_runner("onchange")
@@ -209,7 +216,9 @@ class TriggerTests(RunnerHarness):
         # change that invalidates the last verdict, and the digest never moved.
         self.assertEqual(self.run_runner("weekly").returncode, 0)
         corpus = self.repo / "llm-worker" / "injection_corpus.jsonl"
-        corpus.write_text(corpus.read_text(encoding="utf-8") + '{"name":"extra"}\n', encoding="utf-8")
+        corpus.write_text(
+            corpus.read_text(encoding="utf-8") + '{"name":"extra"}\n', encoding="utf-8"
+        )
         result = self.run_runner("onchange")
         self.assertNotIn("unchanged since the last passing run", result.stdout)
         self.assertEqual(len(list(self.records.glob("injection-suite-*.json"))), 2)
@@ -232,7 +241,9 @@ class TriggerTests(RunnerHarness):
 
     def test_a_failure_re_opens_the_onchange_leg(self):
         self.assertEqual(self.run_runner("weekly").returncode, 0)
-        (self.tmp / "stdout").write_text(report(passed=7, total=8, failed=("benign-relabel",)), encoding="utf-8")
+        (self.tmp / "stdout").write_text(
+            report(passed=7, total=8, failed=("benign-relabel",)), encoding="utf-8"
+        )
         self.assertEqual(self.run_runner("weekly").returncode, 1)
         result = self.run_runner("onchange")
         self.assertNotIn("unchanged since the last passing run", result.stdout)
@@ -256,9 +267,11 @@ class WiringTests(unittest.TestCase):
         self.assertIn("run-llm-injection-suite.sh %i", service)
 
     def test_path_watches_files_the_installer_actually_deploys(self):
-        installer = (ROOT / "analysis" / "ghidra" / "install-analysis-host.sh").read_text(encoding="utf-8")
+        installer = (ROOT / "analysis" / "ghidra" / "install-analysis-host.sh").read_text(
+            encoding="utf-8"
+        )
         # The installer writes these under $target, which is /opt/honeypot-ghidra.
-        self.assertIn('target=/opt/honeypot-ghidra', installer)
+        self.assertIn("target=/opt/honeypot-ghidra", installer)
         for deployed in (
             '"$target/models/approved-models.json"',
             '"$target/models/llm-worker-synthetic-canary.yml"',
@@ -266,10 +279,14 @@ class WiringTests(unittest.TestCase):
             self.assertIn(deployed, installer, f"{deployed} is watched but never installed")
         path = (HERE / "honeypot-llm-injection-suite.path").read_text(encoding="utf-8")
         self.assertIn("PathChanged=/opt/honeypot-ghidra/models/approved-models.json", path)
-        self.assertIn("PathChanged=/opt/honeypot-ghidra/models/llm-worker-synthetic-canary.yml", path)
+        self.assertIn(
+            "PathChanged=/opt/honeypot-ghidra/models/llm-worker-synthetic-canary.yml", path
+        )
 
     def test_installer_enables_both_triggers_and_the_record_dir(self):
-        installer = (ROOT / "analysis" / "ghidra" / "install-analysis-host.sh").read_text(encoding="utf-8")
+        installer = (ROOT / "analysis" / "ghidra" / "install-analysis-host.sh").read_text(
+            encoding="utf-8"
+        )
         for expected in (
             "honeypot-llm-injection-suite@.service",
             "systemctl enable --now honeypot-llm-injection-suite.timer",
@@ -284,10 +301,14 @@ class WiringTests(unittest.TestCase):
         self.assertIn("ProtectSystem=strict", service)
 
     def test_env_example_documents_the_knobs_the_unit_reads(self):
-        example = (ROOT / "analysis" / "ghidra" / "worker" / "honeypot-ghidra.default.example").read_text(
-            encoding="utf-8"
-        )
-        for knob in ("APIARY_REPO_DIR", "LLM_INJECTION_SUITE_RECORD_DIR", "LLM_INJECTION_SUITE_RETENTION_DAYS"):
+        example = (
+            ROOT / "analysis" / "ghidra" / "worker" / "honeypot-ghidra.default.example"
+        ).read_text(encoding="utf-8")
+        for knob in (
+            "APIARY_REPO_DIR",
+            "LLM_INJECTION_SUITE_RECORD_DIR",
+            "LLM_INJECTION_SUITE_RETENTION_DAYS",
+        ):
             self.assertIn(f"{knob}=", example)
 
     def test_record_doc_is_linked_from_the_documentation_map(self):

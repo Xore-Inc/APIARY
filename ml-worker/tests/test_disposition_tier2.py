@@ -90,8 +90,7 @@ class TestSnapshotLoading:
             dt2.load_snapshot(empty)
 
     def test_single_class_snapshot_is_refused(self, tmp_path):
-        rows = [_row(i, positive=True, score=0.8, state=f"state-{i % 3}")
-                for i in range(30)]
+        rows = [_row(i, positive=True, score=0.8, state=f"state-{i % 3}") for i in range(30)]
         path = _write(tmp_path, rows)
         with pytest.raises(dt2.DispositionError, match="single class"):
             dt2.run_disposition(path, tmp_path / "out.json", SEEDS)
@@ -206,8 +205,14 @@ class TestTheRailCanFail:
     def test_a_reversed_calibrator_is_caught_by_the_monotonicity_gate(self, tmp_path):
         """A curve that slopes the wrong way is broken, not noisy."""
         table = [
-            {"bin": i, "low": i / 10, "high": (i + 1) / 10, "count": 4,
-             "mean_predicted": 0.05 + 0.1 * i, "observed_precision": 0.95 - 0.1 * i}
+            {
+                "bin": i,
+                "low": i / 10,
+                "high": (i + 1) / 10,
+                "count": 4,
+                "mean_predicted": 0.05 + 0.1 * i,
+                "observed_precision": 0.95 - 0.1 * i,
+            }
             for i in range(10)
         ]
         verdict = dt2.reliability_is_monotonic(table)
@@ -216,10 +221,18 @@ class TestTheRailCanFail:
         assert verdict["spearman"] < 0
 
     def test_monotonicity_is_not_exercised_rather_than_vacuously_passed(self):
-        verdict = dt2.reliability_is_monotonic([
-            {"bin": 0, "low": 0.0, "high": 0.1, "count": 30,
-             "mean_predicted": 0.05, "observed_precision": 0.6},
-        ])
+        verdict = dt2.reliability_is_monotonic(
+            [
+                {
+                    "bin": 0,
+                    "low": 0.0,
+                    "high": 0.1,
+                    "count": 30,
+                    "mean_predicted": 0.05,
+                    "observed_precision": 0.6,
+                },
+            ]
+        )
         assert verdict["exercised"] is False
         assert verdict["monotonic"] is None
 
@@ -248,15 +261,20 @@ class TestTheRailCanFail:
         rows = []
         for index in range(60):
             positive = index % 10 < 5
-            rows.append(_row(
-                index, positive=positive,
-                score=round(0.60 + 0.005 * (index % 10), 4),
-                state="state-A" if index % 2 == 0 else "state-B",
-            ))
+            rows.append(
+                _row(
+                    index,
+                    positive=positive,
+                    score=round(0.60 + 0.005 * (index % 10), 4),
+                    state="state-A" if index % 2 == 0 else "state-B",
+                )
+            )
         report, _ = dt2.run_disposition(_write(tmp_path, rows), tmp_path / "out.json", SEEDS)
         assert report["gates"]["calibration"]["passed"] is True
-        assert report["results"]["summary"]["brier"]["mean"] < \
-            report["results"]["summary"]["baseline_brier"]["mean"]
+        assert (
+            report["results"]["summary"]["brier"]["mean"]
+            < report["results"]["summary"]["baseline_brier"]["mean"]
+        )
         assert report["gates"]["passed"] is True
 
     def test_eligibility_flags_a_group_overlap_rather_than_hiding_it(self, snapshot):
@@ -298,26 +316,44 @@ class TestReportAndCli:
         real = dt2.LogisticRegression.predict_proba
         dt2.LogisticRegression.predict_proba = lambda self, m: np.tile([0.5, 0.5], (len(m), 1))
         try:
-            code = main([
-                "disposition", "--snapshot", str(snapshot),
-                "--output", str(tmp_path / "cli.json"),
-            ])
+            code = main(
+                [
+                    "disposition",
+                    "--snapshot",
+                    str(snapshot),
+                    "--output",
+                    str(tmp_path / "cli.json"),
+                ]
+            )
         finally:
             dt2.LogisticRegression.predict_proba = real
         assert code == 1
 
     def test_cli_returns_two_when_the_corpus_is_unusable(self, tmp_path):
         empty = _write(tmp_path, [], name="empty.ndjson")
-        code = main([
-            "disposition", "--snapshot", str(empty), "--output", str(tmp_path / "cli.json"),
-        ])
+        code = main(
+            [
+                "disposition",
+                "--snapshot",
+                str(empty),
+                "--output",
+                str(tmp_path / "cli.json"),
+            ]
+        )
         assert code == 2
 
     def test_parser_exposes_the_subcommand_without_data(self, tmp_path):
-        args = build_parser().parse_args([
-            "disposition", "--snapshot", str(tmp_path / "s.ndjson"),
-            "--output", str(tmp_path / "r.json"), "--precision-floor", "0.5",
-        ])
+        args = build_parser().parse_args(
+            [
+                "disposition",
+                "--snapshot",
+                str(tmp_path / "s.ndjson"),
+                "--output",
+                str(tmp_path / "r.json"),
+                "--precision-floor",
+                "0.5",
+            ]
+        )
         assert args.command == "disposition"
         assert args.precision_floor == 0.5
         assert args.seeds == (1, 2, 3, 4, 5)

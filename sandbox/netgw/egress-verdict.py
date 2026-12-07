@@ -33,14 +33,72 @@ from collections import Counter
 from pathlib import Path
 
 GATEWAY = "198.19.0.2"
-PRIVATE = [ipaddress.ip_network(n) for n in (
-    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
-    "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
-    "224.0.0.0/4", "240.0.0.0/4",
-)]
+PRIVATE = [
+    ipaddress.ip_network(n)
+    for n in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.88.99.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+    )
+]
 ABUSE_TCP = {
-    22, 23, 2323, 25, 465, 587, 2525, 135, 137, 138, 139, 445, 1433, 3306, 5432, 2375, 2376, 3389, 5555, 5900, 5901,
-    6379, 9200, 11211, 27017, 7547, 853, 37215, 52869, 49152, 49153, 60001, 81, 6660, 6661, 6662, 6663, 6664, 6665, 6666, 6667, 6668, 6669, 6697, 7000,
+    22,
+    23,
+    2323,
+    25,
+    465,
+    587,
+    2525,
+    135,
+    137,
+    138,
+    139,
+    445,
+    1433,
+    3306,
+    5432,
+    2375,
+    2376,
+    3389,
+    5555,
+    5900,
+    5901,
+    6379,
+    9200,
+    11211,
+    27017,
+    7547,
+    853,
+    37215,
+    52869,
+    49152,
+    49153,
+    60001,
+    81,
+    6660,
+    6661,
+    6662,
+    6663,
+    6664,
+    6665,
+    6666,
+    6667,
+    6668,
+    6669,
+    6697,
+    7000,
 }
 UDP_ALLOWED = {123, 443}
 
@@ -62,8 +120,8 @@ def packets(path):
         raise ValueError(f"link type {network} is not Ethernet")
     pos = 24
     while pos + 16 <= len(data):
-        incl = struct.unpack(end + "I", data[pos + 8:pos + 12])[0]
-        frame = data[pos + 16:pos + 16 + incl]
+        incl = struct.unpack(end + "I", data[pos + 8 : pos + 12])[0]
+        frame = data[pos + 16 : pos + 16 + incl]
         pos += 16 + incl
         if len(frame) < 34 or frame[12:14] != b"\x08\x00":
             continue
@@ -74,7 +132,7 @@ def packets(path):
         dst = ".".join(str(b) for b in ip[16:20])
         sport = dport = flags = 0
         if proto in (6, 17) and len(ip) >= ihl + 4:
-            sport, dport = struct.unpack(">HH", ip[ihl:ihl + 4])
+            sport, dport = struct.unpack(">HH", ip[ihl : ihl + 4])
             if proto == 6 and len(ip) >= ihl + 14:
                 flags = ip[ihl + 13]
         icmp_type = ip[ihl] if proto == 1 and len(ip) > ihl else -1
@@ -117,7 +175,13 @@ def deny_set(path):
 
 
 def verdict(mode, pcap, consensus, upstreams, deny):
-    result = {"mode": mode, "pcap": str(pcap) if pcap else "", "packets": 0, "reasons": [], "match": True}
+    result = {
+        "mode": mode,
+        "pcap": str(pcap) if pcap else "",
+        "packets": 0,
+        "reasons": [],
+        "match": True,
+    }
     if mode in ("isolated", "fakenet", "mitm"):
         count = sum(1 for _ in packets(pcap)) if pcap and Path(pcap).exists() else 0
         result.update(packets=count, expectation="no egress")
@@ -126,7 +190,9 @@ def verdict(mode, pcap, consensus, upstreams, deny):
             result["reasons"].append(f"{count} packets left the gateway in a mode with no egress")
         return result
     if not pcap or not Path(pcap).exists():
-        result.update(expectation="egress only through the mode's path", note="no egress capture present")
+        result.update(
+            expectation="egress only through the mode's path", note="no egress capture present"
+        )
         result["match"] = False
         result["reasons"].append("egress capture missing, so the egress cannot be verified")
         return result
@@ -159,7 +225,8 @@ def verdict(mode, pcap, consensus, upstreams, deny):
             if proto == 1 and icmp_type not in (8, 3):
                 icmp_bad += 1
     result.update(
-        destinations=len(dst_ips), top_destinations=dst_ips.most_common(10),
+        destinations=len(dst_ips),
+        top_destinations=dst_ips.most_common(10),
         tcp_dst_ports=sorted(((p, c) for p, c in ports.items() if p > 0), key=lambda x: -x[1])[:15],
         protocols={str(k): v for k, v in protos.items()},
     )
@@ -167,7 +234,12 @@ def verdict(mode, pcap, consensus, upstreams, deny):
     if mode == "tor":
         known = relays(consensus) if consensus else set()
         unmatched = sorted(ip for ip in dst_ips if ip not in known)
-        result.update(expectation="TCP to Tor relays only", relays_in_consensus=len(known), unmatched=unmatched[:20], tor_relays_contacted=len(dst_ips) - len(unmatched))
+        result.update(
+            expectation="TCP to Tor relays only",
+            relays_in_consensus=len(known),
+            unmatched=unmatched[:20],
+            tor_relays_contacted=len(dst_ips) - len(unmatched),
+        )
         if not known:
             reasons.append("the Tor consensus could not be read, so relay membership is unverified")
         if unmatched:
@@ -187,7 +259,9 @@ def verdict(mode, pcap, consensus, upstreams, deny):
         if udp_bad:
             reasons.append(f"{udp_bad} UDP packets outside NTP/QUIC/resolver")
         if icmp_bad or other_proto:
-            reasons.append("ICMP other than echo or an unreachable error, or a non TCP/UDP/ICMP protocol, left the gateway")
+            reasons.append(
+                "ICMP other than echo or an unreachable error, or a non TCP/UDP/ICMP protocol, left the gateway"
+            )
     result["match"] = not reasons
     return result
 
@@ -202,7 +276,9 @@ def main():
     args = parser.parse_args()
     pcap = Path(args.netgw_dir) / "egress-bridge.pcap"
     consensus = args.tor_consensus
-    result = verdict(args.mode, pcap, consensus, set(args.upstreams.split()), deny_set(args.deny_file))
+    result = verdict(
+        args.mode, pcap, consensus, set(args.upstreams.split()), deny_set(args.deny_file)
+    )
     print(json.dumps(result, indent=1))
     return 0 if result["match"] else 1
 

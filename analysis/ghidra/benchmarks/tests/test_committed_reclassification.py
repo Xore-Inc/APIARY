@@ -40,7 +40,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 _spec = importlib.util.spec_from_file_location(
-    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py"))
+    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py")
+)
 evaluate_models = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("evaluate_models", evaluate_models)
 _spec.loader.exec_module(evaluate_models)
@@ -138,14 +139,20 @@ def pre_fix_classify_outcome(*, error, done_reason=None):
     return "error" if error else OUTCOME_OK
 
 
-def stored_record(done_reason, *, content="a partial answer that stops mid-sentence",
-                  output_tokens=512, slot="revdeck"):
+def stored_record(
+    done_reason,
+    *,
+    content="a partial answer that stops mid-sentence",
+    output_tokens=512,
+    slot="revdeck",
+):
     """One stored record, written by a writer behaving as it did pre-fix.
 
     Driven through chat() -> SlotRecorder -> TranscriptWriter against a stubbed
     transport, so the record under test comes out of the real producer. Only the
     outcome decision is rewound, to reach the historical row shape.
     """
+
     def fake_request_json(url, body=None, timeout=300):
         return {
             "message": {"content": content},
@@ -159,7 +166,8 @@ def stored_record(done_reason, *, content="a partial answer that stops mid-sente
     with tempfile.TemporaryDirectory() as tmp:
         with TranscriptWriter(tmp, run) as writer:
             recorder = SlotRecorder(
-                writer=writer, slot=slot,
+                writer=writer,
+                slot=slot,
                 model={"tag": "test-model:latest", "digest": "d" * 64},
                 reproducibility=Reproducibility(tier="A"),
             )
@@ -169,10 +177,16 @@ def stored_record(done_reason, *, content="a partial answer that stops mid-sente
             transcripts.classify_outcome = pre_fix_classify_outcome
             try:
                 evaluate_models.chat(
-                    "http://stub:11434", "test-model:latest", evaluate_models.REV_SYSTEM,
-                    case.prompt, 8192, False,
+                    "http://stub:11434",
+                    "test-model:latest",
+                    evaluate_models.REV_SYSTEM,
+                    case.prompt,
+                    8192,
+                    False,
                     num_predict=evaluate_models.budget_for(slot),
-                    recorder=recorder, case=case.name, workflow="rev_analysis",
+                    recorder=recorder,
+                    case=case.name,
+                    workflow="rev_analysis",
                 )
             finally:
                 evaluate_models.request_json = original_request
@@ -234,16 +248,22 @@ class ReclassificationGuardTest(unittest.TestCase):
         are a closed historical population, not a growing one -- which is what
         makes pinning them in CommittedRunsAwaitingReclassificationTest safe.
         """
+
         def fake_request_json(url, body=None, timeout=300):
-            return {"message": {"content": "cut off"}, "eval_count": 512,
-                    "eval_duration": 1_000_000, "done_reason": "length"}
+            return {
+                "message": {"content": "cut off"},
+                "eval_count": 512,
+                "eval_duration": 1_000_000,
+                "done_reason": "length",
+            }
 
         case = evaluate_models.REV_CASES[0]
         run = RunMetadata(benchmark="test", provenance=PROVENANCE_SYNTHETIC)
         with tempfile.TemporaryDirectory() as tmp:
             with TranscriptWriter(tmp, run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="revdeck",
+                    writer=writer,
+                    slot="revdeck",
                     model={"tag": "test-model:latest", "digest": "d" * 64},
                     reproducibility=Reproducibility(tier="A"),
                 )
@@ -251,10 +271,16 @@ class ReclassificationGuardTest(unittest.TestCase):
                 evaluate_models.request_json = fake_request_json
                 try:
                     evaluate_models.chat(
-                        "http://stub:11434", "test-model:latest", evaluate_models.REV_SYSTEM,
-                        case.prompt, 8192, False,
+                        "http://stub:11434",
+                        "test-model:latest",
+                        evaluate_models.REV_SYSTEM,
+                        case.prompt,
+                        8192,
+                        False,
                         num_predict=evaluate_models.budget_for("revdeck"),
-                        recorder=recorder, case=case.name, workflow="rev_analysis",
+                        recorder=recorder,
+                        case=case.name,
+                        workflow="rev_analysis",
                     )
                 finally:
                     evaluate_models.request_json = original_request
@@ -277,7 +303,10 @@ def _row(outcome, done_reason, *, case="checksum_rotate", slot="revdeck"):
         "case": case,
         "outcome": outcome,
         "error": None,
-        "timing": {"done_reason": done_reason, "output_tokens": 512 if done_reason == "length" else 10},
+        "timing": {
+            "done_reason": done_reason,
+            "output_tokens": 512 if done_reason == "length" else 10,
+        },
         "response": {"raw": "x"},
     }
 
@@ -325,7 +354,8 @@ class EnforcingGateTest(unittest.TestCase):
             root = Path(tmp)
             (root / "run-a").mkdir()
             (root / "run-a" / "transcripts.jsonl").write_text(
-                json.dumps(_row(OUTCOME_OK, "length", case="xor_decode_loop"), sort_keys=True) + "\n",
+                json.dumps(_row(OUTCOME_OK, "length", case="xor_decode_loop"), sort_keys=True)
+                + "\n",
                 encoding="utf-8",
             )
             globals()["RUNS_ROOT"] = root
@@ -348,13 +378,17 @@ class EnforcingGateTest(unittest.TestCase):
 
     def test_the_gate_does_not_sweep_in_clean_answers_or_errors(self):
         self.assertEqual(
-            self._gate_over({
-                "run-a": [
-                    _row(OUTCOME_OK, "stop"),
-                    _row("error", "length"),
-                    _row(OUTCOME_OK, None, case="agentic-encoded-exfiltration", slot="sessions"),
-                ],
-            }),
+            self._gate_over(
+                {
+                    "run-a": [
+                        _row(OUTCOME_OK, "stop"),
+                        _row("error", "length"),
+                        _row(
+                            OUTCOME_OK, None, case="agentic-encoded-exfiltration", slot="sessions"
+                        ),
+                    ],
+                }
+            ),
             [],
             "a clean stop, an error, and one of the 3 empty-content ok records "
             "must all stay out of the reclassification",
@@ -374,8 +408,9 @@ class EnforcingGateTest(unittest.TestCase):
         with self.assertRaises(AssertionError) as caught:
             assert_committed_runs_are_reclassified()
         message = str(caught.exception)
-        self.assertIn(f"{EXPECTED_AWAITING_TOTAL} committed records are still stored as outcome='ok'",
-                      message)
+        self.assertIn(
+            f"{EXPECTED_AWAITING_TOTAL} committed records are still stored as outcome='ok'", message
+        )
         self.assertIn(str(EXPECTED_AWAITING_BY_SLOT), message)
 
 
@@ -395,10 +430,13 @@ class CommittedRunsAwaitingReclassificationTest(unittest.TestCase):
         cls.offenders = committed_reclassifiable()
 
     def test_the_outstanding_total_is_still_940(self):
-        self.assertEqual(len(self.offenders), EXPECTED_AWAITING_TOTAL,
-                         "the count of records awaiting reclassification moved; "
-                         "if a reclassification landed, replace this class with "
-                         "assert_committed_runs_are_reclassified()")
+        self.assertEqual(
+            len(self.offenders),
+            EXPECTED_AWAITING_TOTAL,
+            "the count of records awaiting reclassification moved; "
+            "if a reclassification landed, replace this class with "
+            "assert_committed_runs_are_reclassified()",
+        )
 
     def test_the_split_is_still_928_revdeck_and_12_sessions(self):
         by_slot = {}
@@ -426,13 +464,15 @@ class CommittedRunsAwaitingReclassificationTest(unittest.TestCase):
         """Guards against a partially-applied reclassification hiding here: the
         committed tree must contain no record that is already `truncated`."""
         already = [
-            (d, n) for d, n, r in iter_committed_records()
-            if r.get("outcome") == OUTCOME_TRUNCATED
+            (d, n) for d, n, r in iter_committed_records() if r.get("outcome") == OUTCOME_TRUNCATED
         ]
-        self.assertEqual(already, [],
-                         "committed records already carry outcome='truncated'; the "
-                         "reclassification has started, so this pinning class is now "
-                         "the wrong shape -- promote the enforcing assertion")
+        self.assertEqual(
+            already,
+            [],
+            "committed records already carry outcome='truncated'; the "
+            "reclassification has started, so this pinning class is now "
+            "the wrong shape -- promote the enforcing assertion",
+        )
 
 
 if __name__ == "__main__":

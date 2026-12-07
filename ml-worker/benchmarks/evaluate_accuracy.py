@@ -191,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="optional operator-supplied within-alerts precision floor; "
-             "unarmed (reported, not gated) when omitted",
+        "unarmed (reported, not gated) when omitted",
     )
     trust = subparsers.add_parser(
         "alerting-trust",
@@ -204,7 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="labelled NDJSON snapshot written by disposition_corpus.py; when "
-             "omitted, both legs are reported UNMEASURED rather than guessed",
+        "omitted, both legs are reported UNMEASURED rather than guessed",
     )
     trust.add_argument(
         "--census",
@@ -212,7 +212,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="optional census report from disposition_corpus.py; supplies the "
-             "unlabelled-alert count, which the closed-only snapshot cannot carry",
+        "unlabelled-alert count, which the closed-only snapshot cannot carry",
     )
     trust.add_argument(
         "--output",
@@ -382,9 +382,7 @@ def validate_published_split_integrity(splits: dict[str, SplitData]) -> dict[str
     evil_labels = {}
     for name, split in splits.items():
         evil_labels[name] = split.frame["evil"].astype(np.int64).to_numpy()
-        evil_hosts[name] = set(
-            split.frame.loc[evil_labels[name] == 1, "hostName"].astype(str)
-        )
+        evil_hosts[name] = set(split.frame.loc[evil_labels[name] == 1, "hostName"].astype(str))
     overlaps = {
         "train_val": host_sets["train"] & host_sets["val"],
         "train_test": host_sets["train"] & host_sets["test"],
@@ -598,7 +596,9 @@ def make_report(
             "published_files": list(SPLIT_FILES.values()),
             "md5": {name: split["md5"] for name, split in split_reports.items()},
             "archive_md5": _md5(archive) if archive is not None else None,
-            "archive": str(archive) if archive is not None else "not provided; prepared CSV directory only",
+            "archive": str(archive)
+            if archive is not None
+            else "not provided; prepared CSV directory only",
         },
         "splits": split_reports,
         "split_integrity": validate_published_split_integrity(splits),
@@ -777,10 +777,14 @@ def _run_disposition_command(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print_disposition_report(report)
-    print(json.dumps({
-        "report_sha256": digest,
-        "written": str(Path(args.output).resolve()),
-    }))
+    print(
+        json.dumps(
+            {
+                "report_sha256": digest,
+                "written": str(Path(args.output).resolve()),
+            }
+        )
+    )
     return 0 if report["gates"]["passed"] else 1
 
 
@@ -819,10 +823,14 @@ def _run_alerting_trust_command(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print_trust_report(report)
-    print(json.dumps({
-        "report_sha256": digest,
-        "written": str(Path(args.output).resolve()),
-    }))
+    print(
+        json.dumps(
+            {
+                "report_sha256": digest,
+                "written": str(Path(args.output).resolve()),
+            }
+        )
+    )
     return 0
 
 

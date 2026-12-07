@@ -19,6 +19,7 @@ for exactly the property this bug depends on -- averaging in more unrelated
 words pulls a vector's direction away from a short match's -- which is all
 a cosine-similarity regression test needs.
 """
+
 import importlib.util
 import inspect
 import pathlib

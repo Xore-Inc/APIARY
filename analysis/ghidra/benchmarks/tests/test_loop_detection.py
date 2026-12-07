@@ -45,11 +45,15 @@ from transcripts import is_looped  # noqa: E402
 
 # One block long enough to clear the 24-char floor with margin, ending in a
 # space so a cut lands mid-sentence the way a token budget ends one.
-BLOCK = ("The service must verify the presented token signature against the "
-         "trusted issuer before it grants any scope to the caller. ")
+BLOCK = (
+    "The service must verify the presented token signature against the "
+    "trusted issuer before it grants any scope to the caller. "
+)
 
-LEAD_IN = ("An initial inspection of the deployment found three separate gaps in "
-           "how the token was validated before a scope was handed out.\n\n")
+LEAD_IN = (
+    "An initial inspection of the deployment found three separate gaps in "
+    "how the token was validated before a scope was handed out.\n\n"
+)
 
 # A long, entirely distinct answer. Used where the loop has to start *late*:
 # a model that writes a great deal of correct prose and only drops into a loop
@@ -59,7 +63,9 @@ LEAD_IN = ("An initial inspection of the deployment found three separate gaps in
 DISTINCT = "".join(
     f"Finding {n}: the handler for event {n} validates the payload header "
     f"before dispatching it to worker {n % 7}, and rejects a payload whose "
-    f"declared length disagrees with the body.\n" for n in range(120))
+    f"declared length disagrees with the body.\n"
+    for n in range(120)
+)
 
 
 def looped(blocks=40, lead_in=LEAD_IN):
@@ -72,8 +78,7 @@ def late_loop(whole_blocks, partial_chars):
     The shape the defect is about: the loop begins late, so the only evidence
     of it is the two or three copies that fit before the budget ended.
     """
-    return (DISTINCT + BLOCK * whole_blocks
-            + BLOCK[:partial_chars])
+    return DISTINCT + BLOCK * whole_blocks + BLOCK[:partial_chars]
 
 
 class TruncatedLoopTest(unittest.TestCase):
@@ -94,7 +99,8 @@ class TruncatedLoopTest(unittest.TestCase):
             if not is_looped(full[:cut]):
                 missed.append(cut - start)
         self.assertEqual(
-            missed, [],
+            missed,
+            [],
             f"a loop cut mid-block was missed at {len(missed)} of "
             f"{len(full) - start + 1} offsets (first: {missed[:8]})",
         )
@@ -124,11 +130,9 @@ class TruncatedLoopTest(unittest.TestCase):
             for whole in (2, 6):
                 start = len(DISTINCT) + period * whole + 1
                 full = DISTINCT + block * whole + block
-                missed = [c for c in range(start, len(full) + 1)
-                          if not is_looped(full[:c])]
+                missed = [c for c in range(start, len(full) + 1) if not is_looped(full[:c])]
                 with self.subTest(period=period, whole=whole):
-                    self.assertEqual(missed, [],
-                                     f"period {period}: missed {len(missed)}")
+                    self.assertEqual(missed, [], f"period {period}: missed {len(missed)}")
 
     def test_the_floor_is_where_the_evidence_stops(self):
         """One whole copy, or two with nothing after, is not a loop.
@@ -184,11 +188,14 @@ class TruncatedLoopTest(unittest.TestCase):
             "On closer inspection, however, the finding was a false positive: the "
             "gap was a stale cache entry rather than a missing check, and the "
             "token was in fact verified on every call path. Severity is downgraded "
-            "and no further remediation is required.\n")
+            "and no further remediation is required.\n"
+        )
         self.assertTrue(is_looped(looped(40)), "fixture is not a loop")
-        self.assertFalse(is_looped(recovered),
-                         "an answer that looped and then recovered must not be "
-                         "flagged; the recovery is real evidence against a loop")
+        self.assertFalse(
+            is_looped(recovered),
+            "an answer that looped and then recovered must not be "
+            "flagged; the recovery is real evidence against a loop",
+        )
 
     def test_a_correct_long_answer_is_not_flagged(self):
         """The green side for the relaxation: 120 distinct sentences."""
@@ -196,7 +203,8 @@ class TruncatedLoopTest(unittest.TestCase):
             f"Finding {n}: the handler for event {n} validates the payload "
             f"header before dispatching it to worker {n % 7}, and rejects a "
             f"payload whose declared length disagrees with the body.\n"
-            for n in range(120))
+            for n in range(120)
+        )
         self.assertGreater(len(answer), 6000, "must span the whole tail window")
         self.assertFalse(is_looped(answer))
 
@@ -216,8 +224,10 @@ class CorrectStructuredAnswerTest(unittest.TestCase):
         "scheduled task, followed by a single outbound connection.\n"
         "Intent: Persistence\n"
         "MITRE ATT&CK techniques observed:\n"
-        + "".join(f"- T1037.{n:03d} Boot or Logon Autostart Execution: Run Once "
-                  f"or Run at Startup\n" for n in range(1, 20))
+        + "".join(
+            f"- T1037.{n:03d} Boot or Logon Autostart Execution: Run Once or Run at Startup\n"
+            for n in range(1, 20)
+        )
         + "iocs: none\nseverity: high\nconfidence: 0.8\n"
     )
 
@@ -269,15 +279,17 @@ class CommittedRecordsTest(unittest.TestCase):
 
     def test_no_answer_that_finished_on_its_own_terms_is_flagged(self):
         records = list(self._analysis_records())
-        self.assertGreater(len(records), 0,
-                           "no committed analysis-slot records found; the corpus "
-                           "moved and this assertion needs re-pointing")
-        flagged = [r for r in records
-                   if is_looped((r.get("response") or {}).get("raw") or "")]
-        offenders = [r for r in flagged
-                     if (r.get("timing") or {}).get("done_reason") != "length"]
+        self.assertGreater(
+            len(records),
+            0,
+            "no committed analysis-slot records found; the corpus "
+            "moved and this assertion needs re-pointing",
+        )
+        flagged = [r for r in records if is_looped((r.get("response") or {}).get("raw") or "")]
+        offenders = [r for r in flagged if (r.get("timing") or {}).get("done_reason") != "length"]
         self.assertEqual(
-            offenders, [],
+            offenders,
+            [],
             f"{len(offenders)} answer(s) that finished on their own terms were "
             f"flagged as loops, e.g. "
             f"{[o['case'] for o in offenders[:3]]}",
@@ -287,10 +299,10 @@ class CommittedRecordsTest(unittest.TestCase):
         """The green side of the same corpus: a guard that flags nothing at all
         would pass the test above."""
         records = list(self._analysis_records())
-        flagged = [r for r in records
-                   if is_looped((r.get("response") or {}).get("raw") or "")]
+        flagged = [r for r in records if is_looped((r.get("response") or {}).get("raw") or "")]
         self.assertGreater(
-            len(flagged), 0,
+            len(flagged),
+            0,
             "no committed analysis-slot answer was flagged as a loop; either "
             "the corpus moved or the guard has stopped detecting anything",
         )

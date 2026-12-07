@@ -113,7 +113,14 @@ def load_keycloak_users(path: str) -> list[tuple[str, str]]:
         username = str(user.get("username") or "").strip()
         if not username:
             continue
-        display = " ".join(part for part in (str(user.get("firstName") or "").strip(), str(user.get("lastName") or "").strip()) if part)
+        display = " ".join(
+            part
+            for part in (
+                str(user.get("firstName") or "").strip(),
+                str(user.get("lastName") or "").strip(),
+            )
+            if part
+        )
         pairs.append((display or username, username))
     return pairs
 
@@ -121,7 +128,9 @@ def load_keycloak_users(path: str) -> list[tuple[str, str]]:
 @dataclass
 class Plan:
     moves: dict[str, str] = field(default_factory=dict)  # owner now -> owner after
-    skipped: dict[str, tuple[str, list[str]]] = field(default_factory=dict)  # name -> (reason, users)
+    skipped: dict[str, tuple[str, list[str]]] = field(
+        default_factory=dict
+    )  # name -> (reason, users)
     usernames: set[str] = field(default_factory=set)
 
 
@@ -169,7 +178,12 @@ class Elasticsearch:
 
     def request(self, method: str, path: str, body: dict | None = None, timeout: int = 600) -> dict:
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(f"{self.url}{path}", data=data, method=method, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(
+            f"{self.url}{path}",
+            data=data,
+            method=method,
+            headers={"Content-Type": "application/json"},
+        )
         try:
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 return json.loads(response.read() or b"{}")
@@ -182,7 +196,15 @@ class Elasticsearch:
 def owners_in(es, index: str) -> dict[str, int] | None:
     """Owner -> document count, or None when the index does not exist."""
     try:
-        result = es.request("POST", f"/{index}/_search", {"size": 0, "track_total_hits": False, "aggs": {"o": {"terms": {"field": "owner", "size": MAX_OWNERS}}}})
+        result = es.request(
+            "POST",
+            f"/{index}/_search",
+            {
+                "size": 0,
+                "track_total_hits": False,
+                "aggs": {"o": {"terms": {"field": "owner", "size": MAX_OWNERS}}},
+            },
+        )
     except EsError as error:
         if error.status == 404:
             return None
@@ -196,7 +218,9 @@ def owners_in(es, index: str) -> dict[str, int] | None:
 def pipelines_of(es, index: str) -> dict[str, str]:
     """The non-trivial default/final pipelines of the index (and its backing
     indices, if it is an alias or data stream)."""
-    result = es.request("GET", f"/{index}/_settings/index.default_pipeline,index.final_pipeline?flat_settings=true")
+    result = es.request(
+        "GET", f"/{index}/_settings/index.default_pipeline,index.final_pipeline?flat_settings=true"
+    )
     found: dict[str, str] = {}
     for settings in result.values():
         for key in ("index.default_pipeline", "index.final_pipeline"):
@@ -211,9 +235,17 @@ def move_owner(es, index: str, old: str, new: str) -> dict:
     index's default pipeline from re-running on these updates."""
     body = {
         "query": {"term": {"owner": old}},
-        "script": {"lang": "painless", "source": "if (ctx._source.owner == params.old) { ctx._source.owner = params.new } else { ctx.op = 'noop' }", "params": {"old": old, "new": new}},
+        "script": {
+            "lang": "painless",
+            "source": "if (ctx._source.owner == params.old) { ctx._source.owner = params.new } else { ctx.op = 'noop' }",
+            "params": {"old": old, "new": new},
+        },
     }
-    return es.request("POST", f"/{index}/_update_by_query?pipeline=_none&conflicts=proceed&refresh=true&wait_for_completion=true", body)
+    return es.request(
+        "POST",
+        f"/{index}/_update_by_query?pipeline=_none&conflicts=proceed&refresh=true&wait_for_completion=true",
+        body,
+    )
 
 
 # -- run ----------------------------------------------------------------------
@@ -231,13 +263,22 @@ def migrate(es, plan: Plan, apply: bool, out=print) -> int:
             continue
         pipelines = pipelines_of(es, index)
         if pipelines:
-            out(f"  pipelines: {pipelines}" + ("  (default bypassed with pipeline=_none)" if "default_pipeline" in pipelines else ""))
+            out(
+                f"  pipelines: {pipelines}"
+                + (
+                    "  (default bypassed with pipeline=_none)"
+                    if "default_pipeline" in pipelines
+                    else ""
+                )
+            )
         blocked = "final_pipeline" in pipelines
         if blocked:
             out("  final_pipeline cannot be bypassed: --apply is refused for this index")
         moving = {name: count for name, count in owners.items() if name in plan.moves}
         for name, count in sorted(moving.items()):
-            out(f"  {'move' if apply and not blocked else 'would move'}  {count:>6}  {name!r} -> {plan.moves[name]!r}")
+            out(
+                f"  {'move' if apply and not blocked else 'would move'}  {count:>6}  {name!r} -> {plan.moves[name]!r}"
+            )
         for name, count in sorted(owners.items()):
             if name in plan.moves:
                 continue
@@ -261,11 +302,17 @@ def migrate(es, plan: Plan, apply: bool, out=print) -> int:
             problems = result.get("failures") or []
             conflicts = result.get("version_conflicts", 0)
             changed_total += result.get("updated", 0)
-            out(f"  updated {result.get('updated', 0)} for {name!r}" + (f"; {conflicts} version conflicts (re-run)" if conflicts else ""))
+            out(
+                f"  updated {result.get('updated', 0)} for {name!r}"
+                + (f"; {conflicts} version conflicts (re-run)" if conflicts else "")
+            )
             if problems:
                 out(f"  FAILED {name!r}: {problems[:3]}")
                 failed = True
-    out(f"\n{'applied' if apply else 'dry run: nothing written; re-run with --apply'}" + (f", {changed_total} documents updated" if apply else ""))
+    out(
+        f"\n{'applied' if apply else 'dry run: nothing written; re-run with --apply'}"
+        + (f", {changed_total} documents updated" if apply else "")
+    )
     return 1 if failed else 0
 
 
@@ -298,26 +345,46 @@ def refuse_es_decoy(url):
         return
     version = doc.get("version") if isinstance(doc, dict) else None
     number = version.get("number") if isinstance(version, dict) else None
-    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+    if number == "7.17.9" or (
+        isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"
+    ):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
             "reached through the shim, https://elasticsearch:9243, with credentials "
             "(docs/elasticsearch-security.md)."
         )
+
+
 # --- end es decoy guard ---
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--mapping", action="append", default=[], metavar="FILE", help="display name -> username (JSON object or TSV)")
-    ap.add_argument("--keycloak-users", action="append", default=[], metavar="FILE", help="output of `kcadm.sh get users -r apiary`")
+    ap.add_argument(
+        "--mapping",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="display name -> username (JSON object or TSV)",
+    )
+    ap.add_argument(
+        "--keycloak-users",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="output of `kcadm.sh get users -r apiary`",
+    )
     ap.add_argument("--apply", action="store_true", help="write (default: dry run)")
-    ap.add_argument("--reverse", action="store_true", help="rollback: usernames back to display names")
+    ap.add_argument(
+        "--reverse", action="store_true", help="rollback: usernames back to display names"
+    )
     args = ap.parse_args(argv)
     if not args.mapping and not args.keycloak_users:
         ap.error("give --mapping and/or --keycloak-users: the mapping is never guessed")
-    pairs = [pair for path in args.mapping for pair in load_mapping(path)] + [pair for path in args.keycloak_users for pair in load_keycloak_users(path)]
+    pairs = [pair for path in args.mapping for pair in load_mapping(path)] + [
+        pair for path in args.keycloak_users for pair in load_keycloak_users(path)
+    ]
     es_url = os.environ.get("ES_URL", "http://elasticsearch:9200")
     refuse_es_decoy(es_url)
     es = Elasticsearch(es_url)

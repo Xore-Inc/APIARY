@@ -13,6 +13,7 @@ idempotency, applied at Docker build time, close/rename/reopen at
 CONPOT_JSON_LOG_MAX_BYTES (0 disables, matching the "0 means unbounded"
 contract every other self-rotating writer in this repo uses).
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: JsonLogger self-rotation patch (#2892)"
@@ -24,7 +25,7 @@ NEW_IMPORT = f"""import json
 import os  # --- {MARKER} ---
 from .helpers import json_default"""
 
-OLD_CLASS = '''class JsonLogger(object):
+OLD_CLASS = """class JsonLogger(object):
     def __init__(self, filename, sensorid=None, public_ip=None):
         self.fileHandle = open(filename, "a")
         # sensorid/public_ip kept for backward-compatible constructor callers;
@@ -43,9 +44,9 @@ OLD_CLASS = '''class JsonLogger(object):
 
         json.dump(event, self.fileHandle, default=json_default)
         self.fileHandle.write("\\n")
-        self.fileHandle.flush()'''
+        self.fileHandle.flush()"""
 
-NEW_CLASS = '''class JsonLogger(object):
+NEW_CLASS = """class JsonLogger(object):
     def __init__(self, filename, sensorid=None, public_ip=None):
         # --- __MARKER__ ---
         self.path = filename
@@ -99,7 +100,7 @@ NEW_CLASS = '''class JsonLogger(object):
         self.fileHandle.write(line)
         self.fileHandle.write("\\n")
         self.fileHandle.flush()
-        self.size += len(line.encode("utf-8")) + 1'''.replace("__MARKER__", MARKER)
+        self.size += len(line.encode("utf-8")) + 1""".replace("__MARKER__", MARKER)
 
 
 def apply_patch(target: Path) -> str:
@@ -113,9 +114,13 @@ def apply_patch(target: Path) -> str:
     if MARKER in text:
         return f"json_log_rotation_patch: {target} already patched, skipping"
     if text.count(OLD_CLASS) != 1:
-        raise SystemExit(f"json_log_rotation_patch: expected exactly one occurrence of JsonLogger in {target}, refusing to patch blind")
+        raise SystemExit(
+            f"json_log_rotation_patch: expected exactly one occurrence of JsonLogger in {target}, refusing to patch blind"
+        )
     if text.count(OLD_IMPORT) != 1:
-        raise SystemExit(f"json_log_rotation_patch: expected exactly one occurrence of the json_default import in {target}, refusing to patch blind")
+        raise SystemExit(
+            f"json_log_rotation_patch: expected exactly one occurrence of the json_default import in {target}, refusing to patch blind"
+        )
     text = text.replace(OLD_IMPORT, NEW_IMPORT, 1)
     text = text.replace(OLD_CLASS, NEW_CLASS, 1)
     target.write_text(text)

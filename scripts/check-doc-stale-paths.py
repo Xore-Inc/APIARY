@@ -13,6 +13,7 @@ sent somewhere that does not exist), or when it carries a `stale-path-ok:`
 waiver for genuinely historical narrative. Extend RETIRED_PATHS when the next
 tree moves instead of writing another bespoke gate.
 """
+
 import re
 import sys
 from pathlib import Path
@@ -33,7 +34,9 @@ def main() -> int:
 
     tracked = subprocess.run(
         ["git", "-C", str(repo), "ls-files", "*.md"],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.split()
     for rel_str in sorted(tracked):
         md = repo / rel_str

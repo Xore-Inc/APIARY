@@ -31,6 +31,7 @@ attackers, not a real compose stack).
 
 Usage: python3 scripts/check-autoheal-labels.py
 """
+
 import re
 import subprocess
 import sys
@@ -50,7 +51,10 @@ HEALTHCHECK_NONE_RE = re.compile(r"^\s*HEALTHCHECK\s+NONE\b", re.IGNORECASE | re
 def tracked_compose_files() -> list[Path]:
     out = subprocess.run(
         ["git", "ls-tree", "-r", "--name-only", "HEAD"],
-        cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     paths = []
     for line in out.splitlines():
@@ -158,8 +162,10 @@ def main() -> int:
         print(f"\n{len(all_failures)} failure(s)")
         return 1
 
-    print("OK: every healthcheck (compose-level and image-level) is paired "
-          "with autoheal=true or a documented opt-out")
+    print(
+        "OK: every healthcheck (compose-level and image-level) is paired "
+        "with autoheal=true or a documented opt-out"
+    )
     return 0
 
 

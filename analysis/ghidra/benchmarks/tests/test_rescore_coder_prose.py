@@ -30,7 +30,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 _spec = importlib.util.spec_from_file_location(
-    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py"))
+    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py")
+)
 evaluate_models = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("evaluate_models", evaluate_models)
 _spec.loader.exec_module(evaluate_models)
@@ -48,12 +49,16 @@ CODER_ARTIFACTS_DIRNAME = evaluate_models.CODER_ARTIFACTS_DIRNAME
 # A looped emit: the same statement over and over, which is what the
 # degenerate gate exists to catch. Alignment matters -- the sampling stride is
 # 20, so the block is padded to a multiple of it.
-LOOP = ("for (uint32_t i=0;i<node.tri_count;++i){const auto& t=mesh.triangles[node.first_tri+i];"
-        "if(trace(t)){hit.distance=t;break;}}")
+LOOP = (
+    "for (uint32_t i=0;i<node.tri_count;++i){const auto& t=mesh.triangles[node.first_tri+i];"
+    "if(trace(t)){hit.distance=t;break;}}"
+)
 LOOPED = (LOOP + " " * (20 - len(LOOP) % 20)) * 12
 
-CLEAN = ("fn main() {\n    let mut total = 0u32;\n    for i in 0..10 { total += i; }\n"
-         "    println!(\"{}\", total);\n}\n")
+CLEAN = (
+    "fn main() {\n    let mut total = 0u32;\n    for i in 0..10 { total += i; }\n"
+    '    println!("{}", total);\n}\n'
+)
 
 
 def write_coder_run(root, answer, message_content=None):
@@ -69,7 +74,8 @@ def write_coder_run(root, answer, message_content=None):
     run = RunMetadata(benchmark="test", provenance=PROVENANCE_SYNTHETIC)
     with TranscriptWriter(root, run) as writer:
         recorder = SlotRecorder(
-            writer=writer, slot="coder",
+            writer=writer,
+            slot="coder",
             model={"tag": "test-model:latest", "digest": "d" * 64},
             reproducibility=Reproducibility(tier="A"),
         )
@@ -77,7 +83,8 @@ def write_coder_run(root, answer, message_content=None):
         if message_content is not None:
             message["content"] = message_content
         recorder.record(
-            case=case.name, workflow="coder_generation",
+            case=case.name,
+            workflow="coder_generation",
             request_body={"messages": [{"role": "user", "content": case.prompt}]},
             response={
                 "content": answer,
@@ -103,13 +110,18 @@ class RescoreCoderProseTest(unittest.TestCase):
             # reads the same `record["output"]["prose"]`, and produced nothing at
             # all when the rescore left the key unset.
             written = evaluate_models.write_coder_artifacts(
-                _Writer(run_dir), {"tag": "test-model:latest"}, {case.name: rescored})
+                _Writer(run_dir), {"tag": "test-model:latest"}, {case.name: rescored}
+            )
             root = run_dir / CODER_ARTIFACTS_DIRNAME / "test-model:latest"
-            artifacts = sorted(p.name for p in root.iterdir()
-                               if p.name != "compile-report.json")
+            artifacts = sorted(p.name for p in root.iterdir() if p.name != "compile-report.json")
         live = evaluate_models._pending_coder_case(
-            case, {"content": answer, "prose": (message_content or answer).strip(),
-                   "done_reason": "stop"})
+            case,
+            {
+                "content": answer,
+                "prose": (message_content or answer).strip(),
+                "done_reason": "stop",
+            },
+        )
         return live, rescored, artifacts, written
 
     def test_a_looped_rescored_answer_is_still_flagged_degenerate(self):
@@ -122,18 +134,22 @@ class RescoreCoderProseTest(unittest.TestCase):
         case = evaluate_models.CODER_CASES[0]
         with tempfile.TemporaryDirectory() as tmp:
             live_record = evaluate_models._pending_coder_case(
-                case, evaluate_models._rescore_raw({"response": {"raw": CLEAN},
-                                                     "timing": {"done_reason": "stop"}}))
+                case,
+                evaluate_models._rescore_raw(
+                    {"response": {"raw": CLEAN}, "timing": {"done_reason": "stop"}}
+                ),
+            )
             run_dir = write_coder_run(tmp, CLEAN, CLEAN)
             report = evaluate_models.rescore_from(run_dir)
             rescored = report["models"]["test-model:latest"]["coder"]["cases"][case.name]
             live_n = evaluate_models.write_coder_artifacts(
-                _Writer(run_dir / "live"), {"tag": "m"}, {case.name: live_record})
+                _Writer(run_dir / "live"), {"tag": "m"}, {case.name: live_record}
+            )
             rescore_n = evaluate_models.write_coder_artifacts(
-                _Writer(run_dir), {"tag": "m"}, {case.name: rescored})
+                _Writer(run_dir), {"tag": "m"}, {case.name: rescored}
+            )
             root = run_dir / CODER_ARTIFACTS_DIRNAME / "m"
-            artifacts = sorted(p.name for p in root.iterdir()
-                               if p.name != "compile-report.json")
+            artifacts = sorted(p.name for p in root.iterdir() if p.name != "compile-report.json")
             graded = (root / f"{case.name}.rs").read_text()
         self.assertGreater(live_n, 0)
         self.assertEqual(rescore_n, live_n)

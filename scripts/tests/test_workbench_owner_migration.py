@@ -16,7 +16,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-_spec = importlib.util.spec_from_file_location("owner_migration", ROOT / "scripts" / "workbench-owner-migration.py")
+_spec = importlib.util.spec_from_file_location(
+    "owner_migration", ROOT / "scripts" / "workbench-owner-migration.py"
+)
 om = importlib.util.module_from_spec(_spec)
 sys.modules["owner_migration"] = om
 _spec.loader.exec_module(om)
@@ -39,7 +41,14 @@ class FakeEs:
             counts: dict[str, int] = {}
             for doc in self.docs[index]:
                 counts[doc["owner"]] = counts.get(doc["owner"], 0) + 1
-            return {"aggregations": {"o": {"sum_other_doc_count": 0, "buckets": [{"key": k, "doc_count": v} for k, v in counts.items()]}}}
+            return {
+                "aggregations": {
+                    "o": {
+                        "sum_other_doc_count": 0,
+                        "buckets": [{"key": k, "doc_count": v} for k, v in counts.items()],
+                    }
+                }
+            }
         if "/_settings/" in path:
             return {index: {"settings": self.settings.get(index, {})}}
         if "/_update_by_query" in path:
@@ -58,12 +67,25 @@ class FakeEs:
 
 def docs():
     return {
-        RUNS: [{"id": "run_1", "owner": "Alice Example"}, {"id": "run_2", "owner": "Alice Example"}, {"id": "run_3", "owner": "bob"}, {"id": "run_4", "owner": "Nobody Known"}],
-        RECIPES: [{"id": "recipe_1", "owner": "Alice Example"}, {"id": "recipe_2", "owner": "Shared Name"}],
+        RUNS: [
+            {"id": "run_1", "owner": "Alice Example"},
+            {"id": "run_2", "owner": "Alice Example"},
+            {"id": "run_3", "owner": "bob"},
+            {"id": "run_4", "owner": "Nobody Known"},
+        ],
+        RECIPES: [
+            {"id": "recipe_1", "owner": "Alice Example"},
+            {"id": "recipe_2", "owner": "Shared Name"},
+        ],
     }
 
 
-PAIRS = [("Alice Example", "alice"), ("Bob Builder", "bob"), ("Shared Name", "carol"), ("Shared Name", "dave")]
+PAIRS = [
+    ("Alice Example", "alice"),
+    ("Bob Builder", "bob"),
+    ("Shared Name", "carol"),
+    ("Shared Name", "dave"),
+]
 
 
 def owners(es, index):
@@ -115,7 +137,9 @@ class Run(unittest.TestCase):
         self.assertIn("SKIPPED unmapped", report)
         self.assertIn("'Nobody Known'", report)
         self.assertIn("nothing written", report)
-        self.assertEqual(owners(es, RUNS), ["Alice Example", "Alice Example", "Nobody Known", "bob"])
+        self.assertEqual(
+            owners(es, RUNS), ["Alice Example", "Alice Example", "Nobody Known", "bob"]
+        )
 
     def test_apply_rewrites_owner_in_both_indices_and_only_that(self):
         es = FakeEs(docs())
@@ -150,7 +174,9 @@ class Run(unittest.TestCase):
         code, report = self.run_migration(es, apply=True)
         self.assertEqual(code, 1)
         self.assertIn("cannot be bypassed", report)
-        self.assertEqual(owners(es, RUNS), ["Alice Example", "Alice Example", "Nobody Known", "bob"])
+        self.assertEqual(
+            owners(es, RUNS), ["Alice Example", "Alice Example", "Nobody Known", "bob"]
+        )
         self.assertEqual(owners(es, RECIPES), ["Shared Name", "alice"])
 
     def test_a_missing_index_is_reported_not_fatal(self):
@@ -164,7 +190,9 @@ class Run(unittest.TestCase):
         es = FakeEs(docs())
         self.run_migration(es, apply=True)
         self.run_migration(es, apply=True, plan=om.build_plan(PAIRS, reverse=True))
-        self.assertEqual(owners(es, RUNS), ["Alice Example", "Alice Example", "Bob Builder", "Nobody Known"])
+        self.assertEqual(
+            owners(es, RUNS), ["Alice Example", "Alice Example", "Bob Builder", "Nobody Known"]
+        )
         self.assertEqual(owners(es, RECIPES), ["Alice Example", "Shared Name"])
 
 
@@ -177,18 +205,37 @@ class Mapping(unittest.TestCase):
         return handle.name
 
     def test_tsv_and_json(self):
-        tsv = self.write("# comment\n\nAlice Example\talice\nShared Name\tcarol\nShared Name\tdave\n")
-        self.assertEqual(om.load_mapping(tsv), [("Alice Example", "alice"), ("Shared Name", "carol"), ("Shared Name", "dave")])
+        tsv = self.write(
+            "# comment\n\nAlice Example\talice\nShared Name\tcarol\nShared Name\tdave\n"
+        )
+        self.assertEqual(
+            om.load_mapping(tsv),
+            [("Alice Example", "alice"), ("Shared Name", "carol"), ("Shared Name", "dave")],
+        )
         js = self.write(json.dumps({"Alice Example": "alice", "Shared Name": ["carol", "dave"]}))
-        self.assertEqual(om.load_mapping(js), [("Alice Example", "alice"), ("Shared Name", "carol"), ("Shared Name", "dave")])
+        self.assertEqual(
+            om.load_mapping(js),
+            [("Alice Example", "alice"), ("Shared Name", "carol"), ("Shared Name", "dave")],
+        )
 
     def test_a_malformed_line_is_an_error(self):
         with self.assertRaises(SystemExit):
             om.load_mapping(self.write("no tab here\n"))
 
     def test_keycloak_users_use_first_and_last_name_as_the_name_claim_does(self):
-        users = self.write(json.dumps([{"username": "alice", "firstName": "Alice", "lastName": "Example"}, {"username": "svc", "firstName": "", "lastName": ""}, {"username": "mono", "firstName": "Mono"}]))
-        self.assertEqual(om.load_keycloak_users(users), [("Alice Example", "alice"), ("svc", "svc"), ("Mono", "mono")])
+        users = self.write(
+            json.dumps(
+                [
+                    {"username": "alice", "firstName": "Alice", "lastName": "Example"},
+                    {"username": "svc", "firstName": "", "lastName": ""},
+                    {"username": "mono", "firstName": "Mono"},
+                ]
+            )
+        )
+        self.assertEqual(
+            om.load_keycloak_users(users),
+            [("Alice Example", "alice"), ("svc", "svc"), ("Mono", "mono")],
+        )
 
     def test_a_user_with_no_name_still_counts_as_a_known_username(self):
         plan = om.build_plan([("svc", "svc"), ("svc", "alice")])

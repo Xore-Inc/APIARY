@@ -68,8 +68,17 @@ class Base(unittest.TestCase):
         self.root = self.tmp / "rules"
         release = self.root / "releases" / "20261206T000000Z-abcdefabcdef"
         release.mkdir(parents=True)
-        (release / "suricata.rules").write_text("alert dns any any -> any any (msg:\"x\"; sid:1;)\n")
-        (release / "release.json").write_text(json.dumps({"version": release.name, "sha256": "ab" * 32, "rules": 1, "built_at": "2026-12-06T00:00:00Z"}))
+        (release / "suricata.rules").write_text('alert dns any any -> any any (msg:"x"; sid:1;)\n')
+        (release / "release.json").write_text(
+            json.dumps(
+                {
+                    "version": release.name,
+                    "sha256": "ab" * 32,
+                    "rules": 1,
+                    "built_at": "2026-12-06T00:00:00Z",
+                }
+            )
+        )
         (self.root / "current").symlink_to(f"releases/{release.name}")
 
     def tearDown(self):
@@ -77,10 +86,26 @@ class Base(unittest.TestCase):
         sbx_ids.os.chown = self.old_chown
 
     def calls(self):
-        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        return (
+            [json.loads(line) for line in self.log.read_text().splitlines()]
+            if self.log.exists()
+            else []
+        )
 
     def args(self, cmd, pcap, out, **extra):
-        argv = [cmd, "--pcap", str(pcap), "--out", str(out), "--home-net", "10.10.10.2", "--name", "job-1", "--root", str(self.root)]
+        argv = [
+            cmd,
+            "--pcap",
+            str(pcap),
+            "--out",
+            str(out),
+            "--home-net",
+            "10.10.10.2",
+            "--name",
+            "job-1",
+            "--root",
+            str(self.root),
+        ]
         for key, value in extra.items():
             argv += [f"--{key.replace('_', '-')}", str(value)]
         return argv
@@ -103,14 +128,16 @@ class ContainerTests(Base):
         self.assertIn(f"{sbx_ids.CONFIG}:/cfg/suricata.yaml:ro", argv)
         # Suricata reads a capture; it is never given an interface.
         self.assertEqual(argv[-2:], ["-r", "/dev/stdin"])
-        self.assertNotIn("-i", argv[argv.index(sbx_ids.IMAGE):])
+        self.assertNotIn("-i", argv[argv.index(sbx_ids.IMAGE) :])
         # The capture itself is never mounted: the host streams it in.
         self.assertFalse(any(a.endswith(":/capture:ro") for a in argv))
         self.assertNotIn("--af-packet", joined)
         self.assertIn("vars.address-groups.HOME_NET=[10.10.10.2]", argv)
 
     def test_image_is_digest_pinned(self):
-        self.assertRegex(sbx_ids.IMAGE, r"^ghcr\.io/xore-inc/base-suricata:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$")
+        self.assertRegex(
+            sbx_ids.IMAGE, r"^ghcr\.io/xore-inc/base-suricata:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$"
+        )
         self.assertEqual(sbx_ids.ENGINE_VERSION, sbx_ids.IMAGE.split(":")[1].split("@")[0])
 
     def test_config_reads_a_capture_and_never_acts(self):
@@ -121,7 +148,11 @@ class ContainerTests(Base):
         self.assertIn("filename: eve.json", text)
 
     def test_local_rules_have_unique_sids_in_our_range(self):
-        sids = [int(line.split("sid:")[1].split(";")[0]) for line in sbx_ids.LOCAL_RULES.read_text().splitlines() if line.startswith("alert ")]
+        sids = [
+            int(line.split("sid:")[1].split(";")[0])
+            for line in sbx_ids.LOCAL_RULES.read_text().splitlines()
+            if line.startswith("alert ")
+        ]
         self.assertEqual(len(sids), len(set(sids)))
         self.assertTrue(all(9436900 <= sid <= 9436999 for sid in sids))
         self.assertIn("apiary-ids-selftest.example.com", sbx_ids.LOCAL_RULES.read_text())
@@ -143,13 +174,16 @@ class FollowTests(Base):
         threading.Thread(target=writer).start()
         stop_after = threading.Timer(2.0, lambda: os.kill(os.getpid(), 15))
         import signal
+
         old = signal.getsignal(signal.SIGTERM)
         try:
             stop_after.start()
+
             # Bytes appended right before the stop must still arrive.
             def late():
                 with pcap.open("ab") as h:
                     h.write(b"LATE")
+
             threading.Timer(1.8, late).start()
             rc = sbx_ids.main(self.args("follow", pcap, out))
         finally:
@@ -162,7 +196,9 @@ class FollowTests(Base):
         self.assertEqual(record["alerts_total"], 2)
         self.assertEqual(record["ruleset"]["version"], "20261206T000000Z-abcdefabcdef")
         self.assertEqual(record["signatures"][0]["count"], 2)
-        self.assertEqual(record["alerts"][0]["dns"]["queries"][0]["rrname"], "apiary-ids-selftest.example.com")
+        self.assertEqual(
+            record["alerts"][0]["dns"]["queries"][0]["rrname"], "apiary-ids-selftest.example.com"
+        )
         self.assertEqual(record["capture"]["bytes"], len(fed))
         self.assertIn("ready_seconds", record)
         self.assertEqual(sum(1 for c in self.calls() if c[0] == "run"), 1)
@@ -175,6 +211,7 @@ class FollowTests(Base):
         out = self.tmp / "ids"
         os.environ["FAKE_DOCKER_FAIL"] = "1"
         import signal
+
         old = signal.getsignal(signal.SIGTERM)
         try:
             threading.Timer(1.0, lambda: os.kill(os.getpid(), 15)).start()
@@ -201,7 +238,22 @@ class FollowTests(Base):
         self.assertEqual(json.loads((out / "facts.json").read_text())["status"], "no-ruleset")
 
     def test_bad_name_is_refused(self):
-        self.assertEqual(sbx_ids.main(["offline", "--pcap", "/x", "--out", str(self.tmp / "o"), "--home-net", "10.10.10.2", "--name", "a b"]), 2)
+        self.assertEqual(
+            sbx_ids.main(
+                [
+                    "offline",
+                    "--pcap",
+                    "/x",
+                    "--out",
+                    str(self.tmp / "o"),
+                    "--home-net",
+                    "10.10.10.2",
+                    "--name",
+                    "a b",
+                ]
+            ),
+            2,
+        )
 
 
 class SummaryTests(Base):
@@ -209,14 +261,32 @@ class SummaryTests(Base):
         out = self.tmp / "ids"
         out.mkdir()
         (out / "facts.json").write_text(json.dumps({"status": "ok", "mode": "offline"}))
-        big = {"event_type": "alert", "alert": {"signature_id": 5, "signature": "big", "severity": 1}, "packet": "P" * 10,
-               "payload": "A" * (sbx_ids.MAX_RECORD_BYTES + 10), "http": {"hostname": "h", "http_response_body": "B"}}
-        small = {"event_type": "alert", "alert": {"signature_id": 6, "signature": "small", "severity": 2}}
+        big = {
+            "event_type": "alert",
+            "alert": {"signature_id": 5, "signature": "big", "severity": 1},
+            "packet": "P" * 10,
+            "payload": "A" * (sbx_ids.MAX_RECORD_BYTES + 10),
+            "http": {"hostname": "h", "http_response_body": "B"},
+        }
+        small = {
+            "event_type": "alert",
+            "alert": {"signature_id": 6, "signature": "small", "severity": 2},
+        }
         with (out / "eve.json").open("w") as h:
-            h.write(json.dumps(big) + "\n" + "not json\n" + json.dumps(small) + "\n" + json.dumps({"event_type": "anomaly"}) + "\n")
+            h.write(
+                json.dumps(big)
+                + "\n"
+                + "not json\n"
+                + json.dumps(small)
+                + "\n"
+                + json.dumps({"event_type": "anomaly"})
+                + "\n"
+            )
         record = sbx_ids.summary(out)
         self.assertEqual(record["alerts_total"], 2)
-        self.assertEqual(record["alerts"][0]["_dropped"], ["packet", "payload", "http.http_response_body"])
+        self.assertEqual(
+            record["alerts"][0]["_dropped"], ["packet", "payload", "http.http_response_body"]
+        )
         self.assertEqual(record["alerts"][0]["http"], {"hostname": "h"})
         self.assertNotIn("_dropped", record["alerts"][1])
         self.assertEqual(record["by_severity"], {"1": 1, "2": 1})
@@ -227,17 +297,27 @@ class SummaryTests(Base):
         (out / "facts.json").write_text("{}")
         with (out / "eve.json").open("w") as h:
             for _i in range(sbx_ids.MAX_ALERTS + 5):
-                h.write(json.dumps({"event_type": "alert", "alert": {"signature_id": 1, "signature": "s"}}) + "\n")
+                h.write(
+                    json.dumps(
+                        {"event_type": "alert", "alert": {"signature_id": 1, "signature": "s"}}
+                    )
+                    + "\n"
+                )
         record = sbx_ids.summary(out)
-        self.assertEqual((record["alerts_total"], len(record["alerts"]), record["alerts_truncated"]),
-                         (sbx_ids.MAX_ALERTS + 5, sbx_ids.MAX_ALERTS, True))
+        self.assertEqual(
+            (record["alerts_total"], len(record["alerts"]), record["alerts_truncated"]),
+            (sbx_ids.MAX_ALERTS + 5, sbx_ids.MAX_ALERTS, True),
+        )
 
 
 class RulesTests(Base):
     def test_update_activates_a_tested_release_and_records_its_version(self):
         fake = Path(sbx_ids.DOCKER)
         # suricata-update in the fake: write the release into the staging mount.
-        fake.write_text(FAKE_DOCKER.replace('if args[:1] != ["run"]:', '''if args[-1:] == ["suricata"] and "id" in args:
+        fake.write_text(
+            FAKE_DOCKER.replace(
+                'if args[:1] != ["run"]:',
+                """if args[-1:] == ["suricata"] and "id" in args:
     print("998"); sys.exit(0)
 if "-u" in args and "id" in args:
     print("998"); sys.exit(0)
@@ -251,7 +331,9 @@ if "sh" in args and "-c" in args:
     sys.exit(0)
 if "-T" in args:
     sys.exit(0)
-if args[:1] != ["run"]:'''))
+if args[:1] != ["run"]:""",
+            )
+        )
         status = self.tmp / "status" / "suricata-sandbox.json"
         (self.root / "current").unlink()
         result = sbx_ids.update_rules(self.root, status)
@@ -263,7 +345,9 @@ if args[:1] != ["run"]:'''))
         self.assertTrue((Path(release["dir"]) / "threshold.config").is_file())
         self.assertIn("x-emerging.rules.tar.gz", release["source_files"])
         row = json.loads(status.read_text())
-        self.assertEqual((row["status"], row["version"], row["counts"]["rules"]), ("ok", result["version"], 1))
+        self.assertEqual(
+            (row["status"], row["version"], row["counts"]["rules"]), ("ok", result["version"], 1)
+        )
         # Unchanged rules keep the release.
         again = sbx_ids.update_rules(self.root, status)
         self.assertEqual((again["result"], again["version"]), ("unchanged", result["version"]))
@@ -274,7 +358,7 @@ if args[:1] != ["run"]:'''))
 
     def test_failed_update_keeps_the_active_release(self):
         fake = Path(sbx_ids.DOCKER)
-        fake.write_text("#!/bin/sh\n[ \"$2\" = --rm ] && echo 998 && exit 0\nexit 3\n")
+        fake.write_text('#!/bin/sh\n[ "$2" = --rm ] && echo 998 && exit 0\nexit 3\n')
         status = self.tmp / "status.json"
         before = sbx_ids.active_release(self.root)
         result = sbx_ids.update_rules(self.root, status)

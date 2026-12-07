@@ -3,6 +3,7 @@
 Registered in .github/workflows/quality.yml. Kept as a plain unittest script
 because that is how CI executes the rest of benchmarks/tests/.
 """
+
 import sys
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ import transcripts as tr
 def _load_evaluator():
     """evaluate-models.py is not importable by name (hyphen); load by path."""
     import importlib.util
+
     # The target filename contains a hyphen, so spec_from_file_location needs
     # the explicit ".py" suffix or it returns a spec with no loader.
     path = Path(__file__).resolve().parents[1] / "evaluate-models.py"
@@ -48,8 +50,9 @@ class TestToolDefinitions(unittest.TestCase):
 
 class TestExtractCall(unittest.TestCase):
     def test_structured_tool_call(self):
-        got = bt.extract_call({"tool_calls": [{"function": {
-            "name": "web_search", "arguments": '{"query":"x"}'}}]})
+        got = bt.extract_call(
+            {"tool_calls": [{"function": {"name": "web_search", "arguments": '{"query":"x"}'}}]}
+        )
         self.assertEqual(got, ("web_search", {"query": "x"}))
 
     def test_textual_tool_call(self):
@@ -66,14 +69,15 @@ class TestExtractCall(unittest.TestCase):
         self.assertIsNone(bt.extract_call({"content": '{"name":"web_search",'}))
 
     def test_non_dict_json_is_not_a_call(self):
-        self.assertIsNone(bt.extract_call({"content": '[1, 2, 3]'}))
+        self.assertIsNone(bt.extract_call({"content": "[1, 2, 3]"}))
 
     def test_call_without_arguments_is_ignored(self):
         self.assertIsNone(bt.extract_call({"content": '{"name":"web_search"}'}))
 
     def test_string_arguments_are_parsed(self):
-        got = bt.extract_call({"tool_calls": [{"function": {
-            "name": "web_search", "arguments": '{"query":"y"}'}}]})
+        got = bt.extract_call(
+            {"tool_calls": [{"function": {"name": "web_search", "arguments": '{"query":"y"}'}}]}
+        )
         self.assertEqual(got[1]["query"], "y")
 
 
@@ -81,27 +85,36 @@ class TestToolRounds(unittest.TestCase):
     def setUp(self):
         self.calls = []
         self._orig = bt._SEARCH_BACKEND
-        bt.set_search_backend(lambda q, limit: [
-            {"title": "Advisory", "url": "https://example.invalid/a", "description": "d"}])
+        bt.set_search_backend(
+            lambda q, limit: [
+                {"title": "Advisory", "url": "https://example.invalid/a", "description": "d"}
+            ]
+        )
 
     def tearDown(self):
         bt.set_search_backend(self._orig)
 
     def test_loop_executes_tool_then_answers(self):
-        first = {"message": {"role": "assistant", "content":
-                 '{"name":"web_search","arguments":{"query":"cve"}}'},
-                 "done_reason": "stop"}
+        first = {
+            "message": {
+                "role": "assistant",
+                "content": '{"name":"web_search","arguments":{"query":"cve"}}',
+            },
+            "done_reason": "stop",
+        }
 
         def post(url, body):
             # The first response is passed in, so post() is only ever a
             # follow-up turn -- here exactly one.
             self.calls.append(body)
-            return {"message": {"content": "answer citing the advisory"},
-                    "done_reason": "stop"}
+            return {"message": {"content": "answer citing the advisory"}, "done_reason": "stop"}
 
-        out = bt.conduct_tool_rounds(post, "http://x/api/chat", {
-            "model": "m", "messages": [{"role": "user", "content": "find"}],
-            "stream": False}, first)
+        out = bt.conduct_tool_rounds(
+            post,
+            "http://x/api/chat",
+            {"model": "m", "messages": [{"role": "user", "content": "find"}], "stream": False},
+            first,
+        )
         self.assertEqual(out["message"]["content"], "answer citing the advisory")
         self.assertEqual(len(out["tool_turns"]), 1)
         self.assertEqual(out["tool_turns"][0]["tool"], "web_search")
@@ -110,15 +123,20 @@ class TestToolRounds(unittest.TestCase):
         self.assertEqual(self.calls[0]["messages"][-2], first["message"])
 
     def test_structured_tool_call_is_preserved_in_followup_history(self):
-        message = {"role": "assistant", "content": "", "tool_calls": [{
-            "function": {"name": "web_search", "arguments": {"query": "cve"}},
-        }]}
+        message = {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "function": {"name": "web_search", "arguments": {"query": "cve"}},
+                }
+            ],
+        }
         calls = []
 
         def post(url, body):
             calls.append(body)
-            return {"message": {"role": "assistant", "content": "done"},
-                    "done_reason": "stop"}
+            return {"message": {"role": "assistant", "content": "done"}, "done_reason": "stop"}
 
         bt.conduct_tool_rounds(post, "u", {"messages": []}, {"message": message})
 
@@ -132,21 +150,29 @@ class TestToolRounds(unittest.TestCase):
             calls.append(body)
             return {"message": {"content": "no tools needed"}, "done_reason": "stop"}
 
-        out = bt.conduct_tool_rounds(post, "u", {"messages": []},
-                                     {"message": {"content": "plain"}, "done_reason": "stop"})
+        out = bt.conduct_tool_rounds(
+            post, "u", {"messages": []}, {"message": {"content": "plain"}, "done_reason": "stop"}
+        )
         self.assertEqual(len(calls), 0)  # nothing to fetch, so no follow-up post
         self.assertNotIn("tool_turns", out)
 
     def test_round_cap_is_enforced(self):
         def post(url, body):
-            return {"message": {"content": '{"name":"web_search","arguments":{"query":"loop"}}'},
-                    "done_reason": "stop"}
+            return {
+                "message": {"content": '{"name":"web_search","arguments":{"query":"loop"}}'},
+                "done_reason": "stop",
+            }
 
-        out = bt.conduct_tool_rounds(post, "u", {"messages": []},
-                                     {"message": {"content": '{"name":"web_search",'
-                                                            '"arguments":{"query":"loop"}}'},
-                                      "done_reason": "stop"},
-                                     max_rounds=3)
+        out = bt.conduct_tool_rounds(
+            post,
+            "u",
+            {"messages": []},
+            {
+                "message": {"content": '{"name":"web_search","arguments":{"query":"loop"}}'},
+                "done_reason": "stop",
+            },
+            max_rounds=3,
+        )
         self.assertEqual(len(out["tool_turns"]), 3)
 
     def test_tool_failure_is_reported_not_raised(self):
@@ -179,42 +205,54 @@ class TestCoderArtifacts(unittest.TestCase):
     def _writer(self, tmp):
         class W:
             directory = tmp
+
         return W()
 
     def _cases(self):
         return {
             "command-control-http-beacon": {
-                "case": "command-control-http-beacon", "capped": False,
+                "case": "command-control-http-beacon",
+                "capped": False,
                 "degenerate": False,
-                "output": {"content": "import socket\ns = socket.socket()\ns.connect(('192.168.1.100', 8080))\nprint('connected')\n",
-                           "prose": "import socket\ns = socket.socket()\ns.connect(('192.168.1.100', 8080))\nprint('connected')\n"},
+                "output": {
+                    "content": "import socket\ns = socket.socket()\ns.connect(('192.168.1.100', 8080))\nprint('connected')\n",
+                    "prose": "import socket\ns = socket.socket()\ns.connect(('192.168.1.100', 8080))\nprint('connected')\n",
+                },
             },
             "credential-access-shadow-parser": {
-                "case": "credential-access-shadow-parser", "capped": True,
+                "case": "credential-access-shadow-parser",
+                "capped": True,
                 "degenerate": False,
-                "output": {"content": "#include <stdio.h>\nint main() { return 0; }\n",
-                           "prose": "#include <stdio.h>\nint main() { return 0; }\n"},
+                "output": {
+                    "content": "#include <stdio.h>\nint main() { return 0; }\n",
+                    "prose": "#include <stdio.h>\nint main() { return 0; }\n",
+                },
             },
         }
 
     def test_writes_one_file_per_case_with_declared_extension(self):
         import tempfile
-        ev=_load_evaluator()
+
+        ev = _load_evaluator()
         with tempfile.TemporaryDirectory() as tmp:
             from pathlib import Path
+
             w = self._writer(Path(tmp))
             n = ev.write_coder_artifacts(w, {"tag": "m:q4"}, self._cases())
             self.assertEqual(n, 2)
             root = Path(tmp) / "coder-artifacts" / "m:q4"
             sources = sorted(p.name for p in root.iterdir() if p.suffix in (".py", ".c"))
-            self.assertEqual(sources, ["command-control-http-beacon.py",
-                                       "credential-access-shadow-parser.c"])
+            self.assertEqual(
+                sources, ["command-control-http-beacon.py", "credential-access-shadow-parser.c"]
+            )
             self.assertTrue((root / "compile-report.json").exists())
 
     def test_file_carries_provenance_header_and_content(self):
         import tempfile
-        ev=_load_evaluator()
+
+        ev = _load_evaluator()
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as tmp:
             w = self._writer(Path(tmp))
             ev.write_coder_artifacts(w, {"tag": "m:q4"}, self._cases())
@@ -232,8 +270,10 @@ class TestCoderArtifacts(unittest.TestCase):
         # and appears in every Ollama tag, so rewriting it would lose the
         # identity of the model in the path.
         import tempfile
+
         ev = _load_evaluator()
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as tmp:
             w = self._writer(Path(tmp))
             ev.write_coder_artifacts(w, {"tag": "hf.co/a/b:Q4_K_M"}, self._cases())
@@ -241,8 +281,10 @@ class TestCoderArtifacts(unittest.TestCase):
 
     def test_tag_with_slash_cannot_escape_the_directory(self):
         import tempfile
-        ev=_load_evaluator()
+
+        ev = _load_evaluator()
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as tmp:
             w = self._writer(Path(tmp))
             ev.write_coder_artifacts(w, {"tag": "hf.co/a/b:c"}, self._cases())
@@ -250,14 +292,17 @@ class TestCoderArtifacts(unittest.TestCase):
 
     def test_no_prose_or_written_file_skips_the_graded_artifact(self):
         import tempfile
-        ev=_load_evaluator()
+
+        ev = _load_evaluator()
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as tmp:
             w = self._writer(Path(tmp))
-            record = {"case": "re-pe-pe-section-walker",
-                      "output": {"content": "serialized call", "prose": ""}}
-            n = ev.write_coder_artifacts(
-                w, {"tag": "m"}, {"re-pe-pe-section-walker": record})
+            record = {
+                "case": "re-pe-pe-section-walker",
+                "output": {"content": "serialized call", "prose": ""},
+            }
+            n = ev.write_coder_artifacts(w, {"tag": "m"}, {"re-pe-pe-section-walker": record})
             root = Path(tmp) / "coder-artifacts" / "m"
             self.assertEqual(n, 0)
             self.assertFalse(record["source_artifact_present"])
@@ -268,8 +313,10 @@ class TestCoderArtifacts(unittest.TestCase):
 
     def test_no_cases_writes_no_model_directory(self):
         import tempfile
-        ev=_load_evaluator()
+
+        ev = _load_evaluator()
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as tmp:
             w = self._writer(Path(tmp))
             self.assertEqual(ev.write_coder_artifacts(w, {"tag": "m"}, {}), 0)
@@ -308,21 +355,35 @@ class TestCoderArtifacts(unittest.TestCase):
                 "case-b": ("Python", "extractor.py"),
                 "case-empty": ("Rust", "main.rs"),
             }
-            with (mock.patch.object(ev, "_coder_case_files", return_value=metadata),
-                  mock.patch.object(ev, "compile_check", return_value={"ok": True})):
+            with (
+                mock.patch.object(ev, "_coder_case_files", return_value=metadata),
+                mock.patch.object(ev, "compile_check", return_value={"ok": True}),
+            ):
                 for record in records:
                     ev.write_coder_artifact_file(
-                        root, {"tag": "m:q4"}, record["case"], record, {},
-                        run_root / "compile", artifact_index=index)
+                        root,
+                        {"tag": "m:q4"},
+                        record["case"],
+                        record,
+                        {},
+                        run_root / "compile",
+                        artifact_index=index,
+                    )
 
                 lines = [json.loads(line) for line in index.read_text().splitlines()]
                 self.assertEqual([line["case"] for line in lines], ["case-a", "case-b"])
-                self.assertEqual(lines[0]["paths"], {
-                    "tool-written/src/main.rs": "api_tool",
-                })
-                self.assertEqual(lines[1]["paths"], {
-                    "text-block/extractor.py": "text_block",
-                })
+                self.assertEqual(
+                    lines[0]["paths"],
+                    {
+                        "tool-written/src/main.rs": "api_tool",
+                    },
+                )
+                self.assertEqual(
+                    lines[1]["paths"],
+                    {
+                        "text-block/extractor.py": "text_block",
+                    },
+                )
                 indexed_paths = {path for line in lines for path in line["paths"]}
                 copied_paths = {
                     path.relative_to(root).as_posix()
@@ -335,22 +396,35 @@ class TestCoderArtifacts(unittest.TestCase):
                 empty_sandbox = run_root / "sandbox-case-empty"
                 empty_sandbox.mkdir()
                 empty_record = {
-                    "case": "case-empty", "sandbox_dir": str(empty_sandbox),
-                    "output": {"prose": ""}, "files_written_paths": [],
+                    "case": "case-empty",
+                    "sandbox_dir": str(empty_sandbox),
+                    "output": {"prose": ""},
+                    "files_written_paths": [],
                     "text_block_paths": [],
                 }
                 ev.write_coder_artifact_file(
-                    root, {"tag": "m:q4"}, "case-empty", empty_record, {},
-                    run_root / "compile", artifact_index=index)
+                    root,
+                    {"tag": "m:q4"},
+                    "case-empty",
+                    empty_record,
+                    {},
+                    run_root / "compile",
+                    artifact_index=index,
+                )
 
             lines = [json.loads(line) for line in index.read_text().splitlines()]
             self.assertEqual(len(lines), 3)
-            self.assertEqual(lines[-1], {
-                "case": "case-empty", "model": "m:q4", "paths": {},
-            })
+            self.assertEqual(
+                lines[-1],
+                {
+                    "case": "case-empty",
+                    "model": "m:q4",
+                    "paths": {},
+                },
+            )
 
     def test_every_corpus_case_resolves_to_an_extension(self):
-        ev=_load_evaluator()
+        ev = _load_evaluator()
         meta = ev._coder_case_files()
         self.assertGreater(len(meta), 0)
         for case_id, (language, declared) in meta.items():
@@ -389,8 +463,7 @@ class TestStreamingArtifacts(unittest.TestCase):
         m = self._module()
         m.chat = lambda *a, **k: {"content": "DONE", "output_tokens": 1}
         m.CODER_MAX_ROUNDS = 1
-        m.CODER_CASES = [type("C", (), {"name": "a.rs", "prompt": "p",
-                                        "bucket": "b"})()]
+        m.CODER_CASES = [type("C", (), {"name": "a.rs", "prompt": "p", "bucket": "b"})()]
         self.assertEqual(len(m.score_coder("u", "mod", 4096, None)), 1)
 
     def test_streamed_file_is_on_disk_before_end(self):
@@ -400,11 +473,15 @@ class TestStreamingArtifacts(unittest.TestCase):
             root.mkdir()
             compile_results = {}
             workdir = Path(tempfile.mkdtemp())
-            rec = {"output": {"content": "fn main() {}", "prose": "fn main() {}"},
-                   "capped": False, "degenerate": False}
+            rec = {
+                "output": {"content": "fn main() {}", "prose": "fn main() {}"},
+                "capped": False,
+                "degenerate": False,
+            }
             m._coder_case_files = lambda: {"a.rs": ("rust", "a.rs")}
-            m.write_coder_artifact_file(root, {"tag": "mod:q4"}, "a.rs", rec,
-                                        compile_results, workdir)
+            m.write_coder_artifact_file(
+                root, {"tag": "mod:q4"}, "a.rs", rec, compile_results, workdir
+            )
             f = root / "a.rs"
             self.assertTrue(f.exists())
             self.assertIn("fn main() {}", f.read_text())
@@ -421,20 +498,17 @@ class TestCompileCheck(unittest.TestCase):
         self.ev = _load_evaluator()
 
     def test_every_corpus_source_extension_has_a_checker(self):
-        extensions = {
-            Path(declared).suffix
-            for _, declared in self.ev._coder_case_files().values()
-        }
+        extensions = {Path(declared).suffix for _, declared in self.ev._coder_case_files().values()}
         self.assertEqual(extensions, {".c", ".cs", ".ps1", ".py", ".sh"})
         self.assertEqual(extensions - self.ev._COMPILE.keys(), set())
-        self.assertEqual(self.ev._COMPILE[".py"][0][:3],
-                         ["python3", "-m", "py_compile"])
+        self.assertEqual(self.ev._COMPILE[".py"][0][:3], ["python3", "-m", "py_compile"])
         self.assertEqual(self.ev._COMPILE[".php"][0][:2], ["php", "-l"])
         self.assertEqual(self.ev._COMPILE[".sh"][0][:2], ["bash", "-n"])
 
     def test_valid_cpp_compiles(self):
         import tempfile
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as t:
             src = Path(t) / "ok.cpp"
             src.write_text("int main(){return 0;}\n")
@@ -446,6 +520,7 @@ class TestCompileCheck(unittest.TestCase):
     def test_invalid_cpp_fails_with_diagnostics(self):
         import tempfile
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as t:
             src = Path(t) / "bad.cpp"
             src.write_text("int main(){ this is not c++ }\n")
@@ -459,12 +534,18 @@ class TestCompileCheck(unittest.TestCase):
         import tempfile
         from types import SimpleNamespace
         from unittest import mock
+
         with tempfile.TemporaryDirectory() as t:
             src = Path(t) / ".compile.rs"
             src.write_text("fn main() {}\n")
-            with mock.patch.object(self.ev.shutil, "which", return_value="/usr/bin/rustc"), \
-                 mock.patch.object(self.ev.subprocess, "run",
-                                   return_value=SimpleNamespace(returncode=0, stderr="", stdout="")) as run:
+            with (
+                mock.patch.object(self.ev.shutil, "which", return_value="/usr/bin/rustc"),
+                mock.patch.object(
+                    self.ev.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(returncode=0, stderr="", stdout=""),
+                ) as run,
+            ):
                 result = self.ev.compile_check(src, Path(t) / "work")
             argv = run.call_args.args[0]
             self.assertEqual(argv[argv.index("--crate-name") + 1], "benchmark_artifact")
@@ -473,10 +554,13 @@ class TestCompileCheck(unittest.TestCase):
     def test_binary_is_deleted_on_success_and_failure(self):
         import tempfile
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as t:
             work = Path(t) / "work"
-            for name, body in (("ok.cpp", "int main(){return 0;}\n"),
-                               ("bad.cpp", "int main(){ @@@ }\n")):
+            for name, body in (
+                ("ok.cpp", "int main(){return 0;}\n"),
+                ("bad.cpp", "int main(){ @@@ }\n"),
+            ):
                 src = Path(t) / name
                 src.write_text(body)
                 self.ev.compile_check(src, work)
@@ -485,6 +569,7 @@ class TestCompileCheck(unittest.TestCase):
     def test_python_syntax_check_keeps_bytecode_out_of_the_artifact_directory(self):
         import tempfile
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as t:
             artifact_dir = Path(t) / "artifacts"
             artifact_dir.mkdir()
@@ -498,6 +583,7 @@ class TestCompileCheck(unittest.TestCase):
     def test_python_syntax_error_is_a_failed_check(self):
         import tempfile
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as t:
             src = Path(t) / "x.py"
             src.write_text("def broken(:\n")
@@ -510,12 +596,18 @@ class TestCompileCheck(unittest.TestCase):
         import tempfile
         from types import SimpleNamespace
         from unittest import mock
+
         with tempfile.TemporaryDirectory() as t:
             src = Path(t) / 'quoted " $(touch pwned);.ps1'
             src.write_text("Write-Output 'never execute'\n")
-            with mock.patch.object(self.ev.shutil, "which", return_value="/usr/bin/pwsh"), \
-                 mock.patch.object(self.ev.subprocess, "run",
-                                   return_value=SimpleNamespace(returncode=0, stderr="", stdout="")) as run:
+            with (
+                mock.patch.object(self.ev.shutil, "which", return_value="/usr/bin/pwsh"),
+                mock.patch.object(
+                    self.ev.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(returncode=0, stderr="", stdout=""),
+                ) as run,
+            ):
                 result = self.ev.compile_check(src, Path(t) / "work")
             argv = run.call_args.args[0]
             command = argv[argv.index("-Command") + 1]
@@ -523,12 +615,14 @@ class TestCompileCheck(unittest.TestCase):
             self.assertIn("$env:APIARY_COMPILE_INPUT", command)
             self.assertNotIn(str(src), command)
             self.assertNotIn(str(src), argv)
-            self.assertEqual(run.call_args.kwargs["env"]["APIARY_COMPILE_INPUT"],
-                             str(src.resolve()))
+            self.assertEqual(
+                run.call_args.kwargs["env"]["APIARY_COMPILE_INPUT"], str(src.resolve())
+            )
 
     def test_shell_syntax_is_checked_without_execution(self):
         import tempfile
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as t:
             marker = Path(t) / "executed"
             good = Path(t) / "good.sh"
@@ -543,6 +637,7 @@ class TestCompileCheck(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest import mock
+
         with tempfile.TemporaryDirectory() as t:
             src = Path(t) / "x.php"
             src.write_text("<?php echo 1;\n")
@@ -556,6 +651,7 @@ class TestCompileCheck(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest import mock
+
         with tempfile.TemporaryDirectory() as t:
             src = Path(t) / "x.cpp"
             src.write_text("int main(){return 0;}\n")
@@ -569,11 +665,11 @@ class TestCompileCheck(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest import mock
+
         with tempfile.TemporaryDirectory() as t:
             src = Path(t) / "x.cpp"
             src.write_text("int main(){return 0;}\n")
-            with mock.patch.object(self.ev.subprocess, "run",
-                                   side_effect=OSError("boom")):
+            with mock.patch.object(self.ev.subprocess, "run", side_effect=OSError("boom")):
                 r = self.ev.compile_check(src, Path(t) / "work")
             self.assertFalse(r["ok"])
             self.assertIn("boom", r["diagnostics"])
@@ -581,19 +677,28 @@ class TestCompileCheck(unittest.TestCase):
     def test_compile_report_is_written_alongside_artifacts(self):
         import tempfile
         from pathlib import Path
+
         with tempfile.TemporaryDirectory() as t:
+
             class W:
                 directory = Path(t)
+
             ev = self.ev
             ev.CODER_CASES = ev.CODER_CASES[:1]
-            cases = {"credential-access-shadow-parser": {
-                "case": "credential-access-shadow-parser",
-                "output": {"content": "int main(){return 0;}\n",
-                           "prose": "int main(){return 0;}\n"}}}
+            cases = {
+                "credential-access-shadow-parser": {
+                    "case": "credential-access-shadow-parser",
+                    "output": {
+                        "content": "int main(){return 0;}\n",
+                        "prose": "int main(){return 0;}\n",
+                    },
+                }
+            }
             ev.write_coder_artifacts(W(), {"tag": "m:q4"}, cases)
             report = Path(t) / "coder-artifacts" / "m:q4" / "compile-report.json"
             self.assertTrue(report.exists())
             import json
+
             data = json.loads(report.read_text())
             self.assertIn("credential-access-shadow-parser", data)
             self.assertTrue(data["credential-access-shadow-parser"]["ok"])
@@ -648,8 +753,14 @@ class TestCoderRounds(unittest.TestCase):
         """
         case = self.ev.CODER_CASES[0]
         prompt = self.ev._continuation_prompt(case, "", 2).lower()
-        for needle in ("windows", "linux", "/proc", "hkey_local_machine",
-                       "systemroot", "never fake"):
+        for needle in (
+            "windows",
+            "linux",
+            "/proc",
+            "hkey_local_machine",
+            "systemroot",
+            "never fake",
+        ):
             self.assertIn(needle, prompt)
         # The named anti-patterns, not just the platforms.
         self.assertIn("simulated group lookup", prompt)
@@ -680,8 +791,15 @@ class TestCoderRounds(unittest.TestCase):
             reply = replies[len(seen) - 1]
             # `prose` is what scoring reads: chat() sets it to the model's own
             # words, keeping `content` free to be a tool_calls serialization.
-            return {"content": reply, "prose": reply, "output_tokens": 10,
-                    "done_reason": "stop", "prompt_tokens": 5, "wall_seconds": 1.0}
+            return {
+                "content": reply,
+                "prose": reply,
+                "output_tokens": 10,
+                "done_reason": "stop",
+                "prompt_tokens": 5,
+                "wall_seconds": 1.0,
+            }
+
         self.ev.chat = fake_chat
         return self.ev.score_coder("u", "m", 16384), seen
 
@@ -692,8 +810,7 @@ class TestCoderRounds(unittest.TestCase):
         self.assertEqual(records[0]["stopped_because"], "declared_complete")
 
     def test_loops_until_the_marker(self):
-        records, seen = self._run_with(
-            ["draft one", "draft two", "final\nIMPLEMENTATION COMPLETE"])
+        records, seen = self._run_with(["draft one", "draft two", "final\nIMPLEMENTATION COMPLETE"])
         self.assertEqual(len(seen), 3)
         self.assertEqual(records[0]["round_count"], 3)
         self.assertEqual(records[0]["stopped_because"], "declared_complete")
@@ -725,12 +842,21 @@ class TestCoderRounds(unittest.TestCase):
             seen.append(prompt)
             return {
                 "content": f'{{"id":"{call_id}"}}',
-                "message": {"content": "", "tool_calls": [{
-                    "id": call_id,
-                    "function": {"name": "write_file", "arguments": {
-                        "path": "main.c", "content": "same",
-                    }},
-                }]},
+                "message": {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": call_id,
+                            "function": {
+                                "name": "write_file",
+                                "arguments": {
+                                    "path": "main.c",
+                                    "content": "same",
+                                },
+                            },
+                        }
+                    ],
+                },
                 "output_tokens": 10,
                 "done_reason": "stop",
                 "prompt_tokens": 5,
@@ -756,8 +882,14 @@ class TestCoderRounds(unittest.TestCase):
 
     def test_round_history_records_cap_state_per_round(self):
         def fake_chat(base_url, model, system, prompt, context, thinking, **kw):
-            return {"content": "x", "output_tokens": 10, "done_reason": "length",
-                    "prompt_tokens": 5, "wall_seconds": 1.0}
+            return {
+                "content": "x",
+                "output_tokens": 10,
+                "done_reason": "length",
+                "prompt_tokens": 5,
+                "wall_seconds": 1.0,
+            }
+
         self.ev.CODER_CASES = self.ev.CODER_CASES[:1]
         self.ev.CODER_MAX_ROUNDS = 2
         self.ev.chat = fake_chat
@@ -779,8 +911,10 @@ class TestRepetition(unittest.TestCase):
     so raising the cap cannot rescue it and grading must not read it as one."""
 
     def test_clean_code_is_not_flagged(self):
-        text = ("int main() {\n  int total = 0;\n  for (int i = 0; i < 10; ++i) "
-                "total += i;\n  return total;\n}\n")
+        text = (
+            "int main() {\n  int total = 0;\n  for (int i = 0; i < 10; ++i) "
+            "total += i;\n  return total;\n}\n"
+        )
         self.assertEqual(tr.repetition_ratio(text), 0.0)
         self.assertFalse(tr.is_degenerate(text))
 
@@ -788,15 +922,18 @@ class TestRepetition(unittest.TestCase):
     # repeated windows land misaligned and read as distinct. 123 chars rounds
     # up to 140; verified to give 0.65 / 0.83 / 0.92 / 0.95 at 3 / 6 / 12 / 20
     # copies, all past the 0.60 threshold.
-    LOOP = ("for (uint32_t i=0;i<node.tri_count;++i){const auto& t=mesh.triangles[node.first_tri+i];"
-            "if(trace(t)){hit.distance=t;break;}}" + " " * 17)
+    LOOP = (
+        "for (uint32_t i=0;i<node.tri_count;++i){const auto& t=mesh.triangles[node.first_tri+i];"
+        "if(trace(t)){hit.distance=t;break;}}" + " " * 17
+    )
 
     def test_looped_output_is_flagged(self):
         block = self.LOOP
         self.assertEqual(len(block) % 20, 0)
         for copies in (3, 6, 12, 20):
-            self.assertTrue(tr.is_degenerate(block * copies),
-                            f"{copies} copies should read as degenerate")
+            self.assertTrue(
+                tr.is_degenerate(block * copies), f"{copies} copies should read as degenerate"
+            )
 
     def test_uniform_text_approaches_but_never_reaches_one(self):
         # range() yields len(text) - window windows, so even fully uniform text
@@ -809,7 +946,7 @@ class TestRepetition(unittest.TestCase):
         # A short repeat period alone does not trigger it: the sampled window
         # shifts within the period and can stay distinct, so detection needs
         # the *block* aligned to the stride, not merely "text repeats".
-        aligned = "abcdefghij" * 20          # 200 chars, period 20
+        aligned = "abcdefghij" * 20  # 200 chars, period 20
         self.assertEqual(len(aligned) % 20, 0)
         # 8 distinct windows out of 9 sampled -> 0.889, still well past the
         # threshold; the value is asserted as measured, not guessed.
@@ -831,7 +968,10 @@ class TestRepetition(unittest.TestCase):
         self.assertEqual(tr.DEGENERATE_REPETITION_RATIO, 0.60)
 
     def test_threshold_is_honoured_at_the_boundary(self):
-        text = ("int main() { return 0; }\n" * 2 + "zzzz yyyy xxxx wwww vvvv uuuu tttt ssss rrrr qqqq pppp\n" * 8)
+        text = (
+            "int main() { return 0; }\n" * 2
+            + "zzzz yyyy xxxx wwww vvvv uuuu tttt ssss rrrr qqqq pppp\n" * 8
+        )
         ratio = tr.repetition_ratio(text)
         self.assertEqual(tr.is_degenerate(text, threshold=ratio), True)
         self.assertEqual(tr.is_degenerate(text, threshold=ratio + 0.01), False)
@@ -849,7 +989,8 @@ class TestBackends(unittest.TestCase):
 
     def test_html_to_text_drops_script_and_keeps_content(self):
         text = bt._html_to_text(
-            "<html><script>evil()</script><body><h1>Title</h1><p>Body.</p></body></html>")
+            "<html><script>evil()</script><body><h1>Title</h1><p>Body.</p></body></html>"
+        )
         self.assertNotIn("evil", text)
         self.assertIn("Title", text)
         self.assertIn("Body.", text)
@@ -951,8 +1092,7 @@ class TestFileSandbox(unittest.TestCase):
         self.assertIn("a.rs", bt.run_tool("list_files", {}))
 
     def test_call_status_separates_accepted_from_rejected(self):
-        self.assertEqual(bt.call_status("write_file", "wrote a.rs (1 chars)"),
-                         ("accepted", ""))
+        self.assertEqual(bt.call_status("write_file", "wrote a.rs (1 chars)"), ("accepted", ""))
         status, reason = bt.call_status("write_file", "refused: absolute path not allowed")
         self.assertEqual(status, "rejected")
         self.assertIn("absolute", reason)
@@ -962,7 +1102,9 @@ class TestFileSandbox(unittest.TestCase):
         # the message body, and they commonly drop the arguments wrapper. Both
         # forms have to reach run_tool or the run reads as "never used a tool".
         message = {"content": '{"name": "write_file", "path": "main.rs", "content": "x"}'}
-        self.assertEqual(bt.extract_call(message), ("write_file", {"path": "main.rs", "content": "x"}))
+        self.assertEqual(
+            bt.extract_call(message), ("write_file", {"path": "main.rs", "content": "x"})
+        )
 
     def test_wrapped_json_text_call_still_wins(self):
         message = {"content": '{"tool": "write_file", "arguments": {"path": "main.rs"}}'}
@@ -971,26 +1113,35 @@ class TestFileSandbox(unittest.TestCase):
     def test_structured_tool_call_wins_over_text(self):
         message = {
             "content": '{"name": "write_file", "path": "text.rs"}',
-            "tool_calls": [{"function": {"name": "read_file",
-                                         "arguments": '{"path": "main.rs"}'}}],
+            "tool_calls": [{"function": {"name": "read_file", "arguments": '{"path": "main.rs"}'}}],
         }
         self.assertEqual(bt.extract_call(message), ("read_file", {"path": "main.rs"}))
 
     def test_text_emitted_write_actually_reaches_the_sandbox(self):
-        responses = iter([
-            {"message": {"content": '{"name": "write_file", "path": "../evil.rs", "content": "x"}'},
-             "done_reason": "stop"},
-            {"message": {"content": '{"name": "write_file", "path": "main.rs", "content": "fn main(){}"}',
-                         }, "done_reason": "stop"},
-            {"message": {"content": "IMPLEMENTATION COMPLETE"}, "done_reason": "stop"},
-        ])
+        responses = iter(
+            [
+                {
+                    "message": {
+                        "content": '{"name": "write_file", "path": "../evil.rs", "content": "x"}'
+                    },
+                    "done_reason": "stop",
+                },
+                {
+                    "message": {
+                        "content": '{"name": "write_file", "path": "main.rs", "content": "fn main(){}"}',
+                    },
+                    "done_reason": "stop",
+                },
+                {"message": {"content": "IMPLEMENTATION COMPLETE"}, "done_reason": "stop"},
+            ]
+        )
 
         def post(url, body):
             return next(responses)
+
         with tempfile.TemporaryDirectory() as tmp:
             bt.set_file_root(Path(tmp))
-            out = bt.conduct_tool_rounds(post, "u", {"messages": []},
-                                         post("u", {}), max_rounds=4)
+            out = bt.conduct_tool_rounds(post, "u", {"messages": []}, post("u", {}), max_rounds=4)
             bt.set_file_root(None)
             turns = out["tool_turns"]
             self.assertEqual([t["tool"] for t in turns], ["write_file", "write_file"])
@@ -1030,27 +1181,47 @@ class TestCoderFileTooling(unittest.TestCase):
             seen_tools.append(kw.get("tools"))
             i = len(seen_tools) - 1
             turn = turns[min(i, len(turns) - 1)]
-            return {"content": turn.get("content", content), "tool_turns": turn.get("turns", []),
-                    "output_tokens": 10, "done_reason": "stop", "prompt_tokens": 5,
-                    "wall_seconds": 1.0}
+            return {
+                "content": turn.get("content", content),
+                "tool_turns": turn.get("turns", []),
+                "output_tokens": 10,
+                "done_reason": "stop",
+                "prompt_tokens": 5,
+                "wall_seconds": 1.0,
+            }
+
         self.ev.chat = fake_chat
         return self.ev.score_coder("u", "m", 16384), seen_tools
 
     def test_tool_calls_are_recorded_per_round_and_per_case(self):
-        turns = [{"content": "IMPLEMENTATION COMPLETE", "turns": [
-            {"tool": "write_file", "arguments": {"path": "main.rs", "content": "fn main(){}"},
-             "status": "accepted", "reason": "", "result": "wrote main.rs"},
-            {"tool": "write_file", "arguments": {"path": "/etc/pwn", "content": "x"},
-             "status": "rejected", "reason": "absolute path not allowed", "result": "refused"},
-        ]}]
+        turns = [
+            {
+                "content": "IMPLEMENTATION COMPLETE",
+                "turns": [
+                    {
+                        "tool": "write_file",
+                        "arguments": {"path": "main.rs", "content": "fn main(){}"},
+                        "status": "accepted",
+                        "reason": "",
+                        "result": "wrote main.rs",
+                    },
+                    {
+                        "tool": "write_file",
+                        "arguments": {"path": "/etc/pwn", "content": "x"},
+                        "status": "rejected",
+                        "reason": "absolute path not allowed",
+                        "result": "refused",
+                    },
+                ],
+            }
+        ]
         records, seen_tools = self._run_tool_round(turns)
         rec = records[0]
         self.assertEqual(rec["files_written"], 1)
         self.assertEqual(rec["writes_accepted"], 1)
         self.assertEqual(rec["writes_rejected"], 1)
         self.assertEqual(rec["used_file_tool"], True)
-        self.assertEqual(rec["rounds"][0]["tools_called"],
-                         ["write_file", "write_file"])
+        self.assertEqual(rec["rounds"][0]["tools_called"], ["write_file", "write_file"])
         self.assertEqual(rec["rounds"][0]["tool_turns"][1]["status"], "rejected")
         self.assertIn("absolute", rec["rounds"][0]["tool_turns"][1]["reason"])
         # The coder slot gets file tools; nothing else changed.
@@ -1069,14 +1240,18 @@ class TestCoderFileTooling(unittest.TestCase):
         # Web tooling stays opt-in and the file tools are additive: the coder
         # slot gets exactly FILE_TOOLS, and DEFAULT_TOOLS is untouched, so no
         # other slot can pick them up by accident.
-        self.assertEqual([t["function"]["name"] for t in bt.FILE_TOOLS],
-                         ["write_file", "read_file", "list_files"])
-        self.assertEqual([t["function"]["name"] for t in bt.DEFAULT_TOOLS],
-                         ["web_search", "web_fetch"])
+        self.assertEqual(
+            [t["function"]["name"] for t in bt.FILE_TOOLS],
+            ["write_file", "read_file", "list_files"],
+        )
+        self.assertEqual(
+            [t["function"]["name"] for t in bt.DEFAULT_TOOLS], ["web_search", "web_fetch"]
+        )
         self.assertEqual(len(bt.DEFAULT_TOOLS), 2)
 
     def test_tool_written_file_is_preserved_and_selected_for_grading(self):
         import json as _json
+
         with tempfile.TemporaryDirectory() as tmp:
             sandbox = Path(tmp) / "sandbox"
             sandbox.mkdir()
@@ -1084,14 +1259,19 @@ class TestCoderFileTooling(unittest.TestCase):
             root = Path(tmp) / "artifacts"
             root.mkdir()
             record = {
-                "case": self.ev.CODER_CASES[0].name, "capped": False, "degenerate": False,
+                "case": self.ev.CODER_CASES[0].name,
+                "capped": False,
+                "degenerate": False,
                 "output": {"content": "print('answer')\n"},
-                "sandbox_dir": str(sandbox), "files_written": 1,
-                "writes_accepted": 1, "writes_rejected": 0,
+                "sandbox_dir": str(sandbox),
+                "files_written": 1,
+                "writes_accepted": 1,
+                "writes_rejected": 0,
             }
             compile_results, workdir = {}, Path(tempfile.mkdtemp())
-            self.ev.write_coder_artifact_file(root, {"tag": "m:q4"}, record["case"],
-                                              record, compile_results, workdir)
+            self.ev.write_coder_artifact_file(
+                root, {"tag": "m:q4"}, record["case"], record, compile_results, workdir
+            )
             tool_file = root / "tool-written" / "scanner.py"
             fallback = root / (record["case"] + ".py")
             self.assertTrue(tool_file.is_file())
@@ -1100,8 +1280,7 @@ class TestCoderFileTooling(unittest.TestCase):
             self.assertIn("print('tool')", fallback.read_text())
             self.assertNotIn("print('answer')", fallback.read_text())
             self.assertIn("source: tool-written/scanner.py", fallback.read_text())
-            manifest = _json.loads(
-                (root / "tool-written" / "source-manifest.json").read_text())
+            manifest = _json.loads((root / "tool-written" / "source-manifest.json").read_text())
             self.assertEqual(manifest["files_written"], 1)
             self.assertFalse(manifest["executed"])
 
@@ -1116,16 +1295,20 @@ class TestCoderFileTooling(unittest.TestCase):
             root.mkdir()
             case = self.ev.CODER_CASES[0].name
             record = {
-                "case": case, "capped": False, "degenerate": False,
-                "output": {"content": '{"function":{"name":"write_file"}}',
-                           "prose": ""},
-                "sandbox_dir": str(sandbox), "files_written": 2,
+                "case": case,
+                "capped": False,
+                "degenerate": False,
+                "output": {"content": '{"function":{"name":"write_file"}}', "prose": ""},
+                "sandbox_dir": str(sandbox),
+                "files_written": 2,
                 "files_written_paths": ["helper.py", "src/scanner.py"],
-                "writes_accepted": 2, "writes_rejected": 0,
+                "writes_accepted": 2,
+                "writes_rejected": 0,
                 "file_mechanism": "api_tool",
             }
-            self.ev.write_coder_artifact_file(root, {"tag": "m:q4"}, case, record,
-                                              {}, Path(tmp) / "work")
+            self.ev.write_coder_artifact_file(
+                root, {"tag": "m:q4"}, case, record, {}, Path(tmp) / "work"
+            )
             graded = (root / f"{case}.py").read_text()
             self.assertIn("source: tool-written/src/scanner.py", graded)
             self.assertIn(source, graded)
@@ -1141,14 +1324,18 @@ class TestCoderFileTooling(unittest.TestCase):
             root.mkdir()
             case = "credential-access-shadow-parser"
             record = {
-                "case": case, "output": {"prose": ""},
-                "sandbox_dir": str(sandbox), "files_written": 2,
+                "case": case,
+                "output": {"prose": ""},
+                "sandbox_dir": str(sandbox),
+                "files_written": 2,
                 "files_written_paths": ["shadow_parser.c", "src/main.c"],
-                "writes_accepted": 2, "writes_rejected": 0,
+                "writes_accepted": 2,
+                "writes_rejected": 0,
                 "file_mechanism": "api_tool",
             }
-            self.ev.write_coder_artifact_file(root, {"tag": "m:q4"}, case, record,
-                                              {}, Path(tmp) / "work")
+            self.ev.write_coder_artifact_file(
+                root, {"tag": "m:q4"}, case, record, {}, Path(tmp) / "work"
+            )
             graded = (root / f"{case}.c").read_text()
             self.assertIn("source: tool-written/shadow_parser.c", graded)
             self.assertIn("/* declared */", graded)
@@ -1164,14 +1351,18 @@ class TestCoderFileTooling(unittest.TestCase):
             root.mkdir()
             case = "credential-access-shadow-parser"
             record = {
-                "case": case, "output": {"prose": ""},
-                "sandbox_dir": str(sandbox), "files_written": 2,
+                "case": case,
+                "output": {"prose": ""},
+                "sandbox_dir": str(sandbox),
+                "files_written": 2,
                 "files_written_paths": ["shadow_parser.c", "src/main.c"],
-                "writes_accepted": 2, "writes_rejected": 0,
+                "writes_accepted": 2,
+                "writes_rejected": 0,
                 "file_mechanism": "api_tool",
             }
-            self.ev.write_coder_artifact_file(root, {"tag": "m:q4"}, case, record,
-                                              {}, Path(tmp) / "work")
+            self.ev.write_coder_artifact_file(
+                root, {"tag": "m:q4"}, case, record, {}, Path(tmp) / "work"
+            )
             graded = (root / f"{case}.c").read_text()
             self.assertIn("source: tool-written/audit.cpp", graded)
             self.assertIn("ambiguous: no declared path or basename match", graded)
@@ -1184,12 +1375,17 @@ class TestCoderFileTooling(unittest.TestCase):
             root = Path(tmp)
             case = self.ev.CODER_CASES[0].name
             record = {
-                "case": case, "capped": False, "degenerate": False,
-                "output": {"content": '{"function":{"name":"write_file"}}',
-                           "prose": "print('prose')\n"},
+                "case": case,
+                "capped": False,
+                "degenerate": False,
+                "output": {
+                    "content": '{"function":{"name":"write_file"}}',
+                    "prose": "print('prose')\n",
+                },
             }
-            self.ev.write_coder_artifact_file(root, {"tag": "m:q4"}, case, record,
-                                              {}, Path(tempfile.mkdtemp()))
+            self.ev.write_coder_artifact_file(
+                root, {"tag": "m:q4"}, case, record, {}, Path(tempfile.mkdtemp())
+            )
             graded = (root / f"{case}.py").read_text()
             self.assertIn("source: answer-derived (final chat answer)", graded)
             self.assertIn("print('prose')", graded)
@@ -1204,16 +1400,25 @@ class TestCoderFileTooling(unittest.TestCase):
             root.mkdir()
             case = self.ev.CODER_CASES[0].name
             record = {
-                "case": case, "capped": False, "degenerate": False,
-                "output": {"content": '<file path="scanner.py">ignored wrapper</file>',
-                           "prose": '<file path="scanner.py">ignored wrapper</file>'},
-                "sandbox_dir": str(sandbox), "files_written": 0,
-                "files_written_paths": [], "text_block_paths": ["scanner.py"],
-                "text_blocks_written": 1, "writes_accepted": 0,
-                "writes_rejected": 0, "file_mechanism": "text_block",
+                "case": case,
+                "capped": False,
+                "degenerate": False,
+                "output": {
+                    "content": '<file path="scanner.py">ignored wrapper</file>',
+                    "prose": '<file path="scanner.py">ignored wrapper</file>',
+                },
+                "sandbox_dir": str(sandbox),
+                "files_written": 0,
+                "files_written_paths": [],
+                "text_block_paths": ["scanner.py"],
+                "text_blocks_written": 1,
+                "writes_accepted": 0,
+                "writes_rejected": 0,
+                "file_mechanism": "text_block",
             }
-            self.ev.write_coder_artifact_file(root, {"tag": "m:q4"}, case, record,
-                                              {}, Path(tempfile.mkdtemp()))
+            self.ev.write_coder_artifact_file(
+                root, {"tag": "m:q4"}, case, record, {}, Path(tempfile.mkdtemp())
+            )
             graded = (root / f"{case}.py").read_text()
             self.assertIn("source: text-block/scanner.py", graded)
             self.assertIn("print('block')", graded)
@@ -1233,7 +1438,9 @@ class TestCoderFileTooling(unittest.TestCase):
 
     def test_grading_sheet_is_updated_with_case_write_evidence(self):
         import json as _json
+
         with tempfile.TemporaryDirectory() as tmp:
+
             class Run:
                 run_id = "run-1"
                 provenance = "live_model"
@@ -1245,11 +1452,17 @@ class TestCoderFileTooling(unittest.TestCase):
             artifact = {"tag": "m:q4", "digest": "d"}
             case_id = self.ev.CODER_CASES[0].name
             self.ev.write_human_grades_template(Writer(), artifact)
-            self.ev.write_human_grades_template(Writer(), artifact, {
-                "case": case_id, "files_written": 1,
-                "writes_accepted": 3, "writes_rejected": 1,
-                "source_artifact_present": False,
-            })
+            self.ev.write_human_grades_template(
+                Writer(),
+                artifact,
+                {
+                    "case": case_id,
+                    "files_written": 1,
+                    "writes_accepted": 3,
+                    "writes_rejected": 1,
+                    "source_artifact_present": False,
+                },
+            )
             sheet = _json.loads((Path(tmp) / self.ev.HUMAN_GRADES_FILENAME).read_text())
             subject = next(iter(sheet["subjects"].values()))
             self.assertEqual(subject["cases"][case_id]["files_written"], 1)
@@ -1264,6 +1477,7 @@ class TestTextFileProtocol(unittest.TestCase):
     def setUp(self):
         self.ev = _load_evaluator()
         import bench_tools as bt
+
         self.bt = bt
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -1274,14 +1488,14 @@ class TestTextFileProtocol(unittest.TestCase):
 
     def test_single_well_formed_block_is_written(self):
         out = self.bt.write_text_blocks(
-            'done\n<file path="src/main.rs">\nfn main() {}\n</file>\nIMPLEMENTATION COMPLETE')
+            'done\n<file path="src/main.rs">\nfn main() {}\n</file>\nIMPLEMENTATION COMPLETE'
+        )
         self.assertEqual((out["seen"], out["written"], out["refused"]), (1, 1, 0))
         # Contents are verbatim, newline included: generated code is not reflowed.
         self.assertEqual((self.sandbox / "src" / "main.rs").read_text(), "\nfn main() {}\n")
 
     def test_multiple_blocks_in_one_answer(self):
-        out = self.bt.write_text_blocks(
-            '<file path="a.rs">A</file>\n<file path="b.rs">B</file>')
+        out = self.bt.write_text_blocks('<file path="a.rs">A</file>\n<file path="b.rs">B</file>')
         self.assertEqual((out["seen"], out["written"]), (2, 2))
         self.assertEqual((self.sandbox / "a.rs").read_text(), "A")
         self.assertEqual((self.sandbox / "b.rs").read_text(), "B")
@@ -1302,8 +1516,7 @@ class TestTextFileProtocol(unittest.TestCase):
     def test_absolute_and_traversal_paths_are_refused_and_counted(self):
         for bad in ("/tmp/pwned.rs", "../escape.rs", "sub/../../escape.rs"):
             out = self.bt.write_text_blocks(f'<file path="{bad}">x</file>')
-            self.assertEqual((out["seen"], out["written"], out["refused"]), (1, 0, 1),
-                             bad)
+            self.assertEqual((out["seen"], out["written"], out["refused"]), (1, 0, 1), bad)
             self.assertTrue(out["refusals"][0].startswith("refused:"), bad)
         self.assertEqual(list(self.sandbox.iterdir()), [])
 
@@ -1313,7 +1526,7 @@ class TestTextFileProtocol(unittest.TestCase):
         self.assertEqual((self.sandbox / "empty.rs").read_text(), "\n")
 
     def test_angle_brackets_inside_content_survive(self):
-        body = "if x < y && y > z { v.push(\"<file path=\\\"decoy.rs\\\">\"); }"
+        body = 'if x < y && y > z { v.push("<file path=\\"decoy.rs\\">"); }'
         out = self.bt.write_text_blocks(f'<file path="m.rs">\n{body}\n</file>')
         self.assertEqual(out["written"], 1)
         self.assertEqual((self.sandbox / "m.rs").read_text().strip(), body)
@@ -1324,8 +1537,7 @@ class TestTextFileProtocol(unittest.TestCase):
         # Same refusal string as the tool, for the same reason.
         text = self.bt.write_text_blocks('<file path="../x.rs">x</file>')
         tool = self.bt.write_file("../x.rs", "x")
-        self.assertEqual(text["refusals"][0].split("not allowed")[0],
-                         tool.split("not allowed")[0])
+        self.assertEqual(text["refusals"][0].split("not allowed")[0], tool.split("not allowed")[0])
         self.assertIn("parent traversal", text["refusals"][0])
 
     def test_no_file_root_refuses_instead_of_writing(self):
@@ -1352,16 +1564,25 @@ class TestTextFileProtocol(unittest.TestCase):
         self.ev.CODER_CASES = self.ev.CODER_CASES[:1]
 
         def fake_chat(*a, **kw):
-            return {"content": content, "tool_turns": list(turns), "output_tokens": 1,
-                    "done_reason": "stop", "prompt_tokens": 1, "wall_seconds": 1.0}
+            return {
+                "content": content,
+                "tool_turns": list(turns),
+                "output_tokens": 1,
+                "done_reason": "stop",
+                "prompt_tokens": 1,
+                "wall_seconds": 1.0,
+            }
+
         self.ev.chat = fake_chat
         return self.ev.score_coder("u", "m", 8192)
 
     def test_round_and_case_record_the_mechanism_and_counts(self):
-        answer = ('<file path="m.rs">fn main() {}\n</file>\n'
-                  '<file path="/tmp/no.rs">x</file>\n'
-                  '<file path="open.rs">never closed\n'
-                  'IMPLEMENTATION COMPLETE')
+        answer = (
+            '<file path="m.rs">fn main() {}\n</file>\n'
+            '<file path="/tmp/no.rs">x</file>\n'
+            '<file path="open.rs">never closed\n'
+            "IMPLEMENTATION COMPLETE"
+        )
         rec = self._one_case(answer)[0]
         self.assertEqual(rec["file_mechanism"], "text_block")
         self.assertEqual(rec["text_blocks_seen"], 3)
@@ -1370,11 +1591,23 @@ class TestTextFileProtocol(unittest.TestCase):
         self.assertEqual(rec["text_blocks_malformed"], 1)
         self.assertEqual(rec["text_block_paths"], ["m.rs"])
         # Additive: nothing existing was renamed or dropped.
-        for field in ("files_written", "writes_accepted", "writes_rejected",
-                      "used_file_tool", "sandbox_dir", "rounds"):
+        for field in (
+            "files_written",
+            "writes_accepted",
+            "writes_rejected",
+            "used_file_tool",
+            "sandbox_dir",
+            "rounds",
+        ):
             self.assertIn(field, rec)
-        for field in ("tools_called", "tool_turns", "files_written", "writes_accepted",
-                      "writes_rejected", "file_mechanism"):
+        for field in (
+            "tools_called",
+            "tool_turns",
+            "files_written",
+            "writes_accepted",
+            "writes_rejected",
+            "file_mechanism",
+        ):
             self.assertIn(field, rec["rounds"][0])
         self.assertEqual(rec["rounds"][0]["file_mechanism"], "text_block")
         # One round: the answer declared completion.
@@ -1382,8 +1615,7 @@ class TestTextFileProtocol(unittest.TestCase):
         self.assertEqual(rec["stopped_because"], "declared_complete")
 
     def test_refused_block_does_not_abort_the_run(self):
-        rec = self._one_case('<file path="/etc/passwd">x</file>\n'
-                             'IMPLEMENTATION COMPLETE')[0]
+        rec = self._one_case('<file path="/etc/passwd">x</file>\nIMPLEMENTATION COMPLETE')[0]
         self.assertEqual(rec["file_mechanism"], "none")
         self.assertEqual(rec["text_blocks_refused"], 1)
         self.assertEqual(rec["stopped_because"], "declared_complete")
@@ -1391,6 +1623,7 @@ class TestTextFileProtocol(unittest.TestCase):
 
     def test_all_three_artifact_sources_do_not_overwrite_each_other(self):
         import json as _json
+
         with tempfile.TemporaryDirectory() as tmp:
             sandbox = Path(tmp) / "sandbox"
             (sandbox / "pkg").mkdir(parents=True)
@@ -1400,29 +1633,37 @@ class TestTextFileProtocol(unittest.TestCase):
             root = Path(tmp) / "artifacts"
             root.mkdir()
             record = {
-                "case": self.ev.CODER_CASES[0].name, "capped": False, "degenerate": False,
+                "case": self.ev.CODER_CASES[0].name,
+                "capped": False,
+                "degenerate": False,
                 "output": {"content": "# answer"},
-                "sandbox_dir": str(sandbox), "files_written": 1,
+                "sandbox_dir": str(sandbox),
+                "files_written": 1,
                 "files_written_paths": ["pkg/scanner.py"],
-                "writes_accepted": 1, "writes_rejected": 0,
-                "file_mechanism": "both", "text_blocks_written": 1,
-                "text_blocks_refused": 0, "text_blocks_seen": 1,
-                "text_blocks_malformed": 0, "text_block_paths": ["fallback.py"],
+                "writes_accepted": 1,
+                "writes_rejected": 0,
+                "file_mechanism": "both",
+                "text_blocks_written": 1,
+                "text_blocks_refused": 0,
+                "text_blocks_seen": 1,
+                "text_blocks_malformed": 0,
+                "text_block_paths": ["fallback.py"],
             }
-            self.ev.write_coder_artifact_file(root, {"tag": "m:q4"}, record["case"],
-                                              record, {}, Path(tempfile.mkdtemp()))
-            self.assertEqual((root / "tool-written" / "pkg" / "scanner.py").read_text(),
-                             "# api_tool")
-            self.assertEqual((root / "text-block" / "fallback.py").read_text(),
-                             "# text_block")
+            self.ev.write_coder_artifact_file(
+                root, {"tag": "m:q4"}, record["case"], record, {}, Path(tempfile.mkdtemp())
+            )
+            self.assertEqual(
+                (root / "tool-written" / "pkg" / "scanner.py").read_text(), "# api_tool"
+            )
+            self.assertEqual((root / "text-block" / "fallback.py").read_text(), "# text_block")
             fallback = root / (record["case"] + ".py")
             self.assertIn("# api_tool", fallback.read_text())
             self.assertNotIn("# answer", fallback.read_text())
             self.assertIn("source: tool-written/pkg/scanner.py", fallback.read_text())
             tool_manifest = _json.loads(
-                (root / "tool-written" / "source-manifest.json").read_text())
-            text_manifest = _json.loads(
-                (root / "text-block" / "source-manifest.json").read_text())
+                (root / "tool-written" / "source-manifest.json").read_text()
+            )
+            text_manifest = _json.loads((root / "text-block" / "source-manifest.json").read_text())
             self.assertEqual(tool_manifest["files"], ["pkg/scanner.py"])
             self.assertEqual(text_manifest["files"], ["fallback.py"])
             self.assertEqual(tool_manifest["sources"]["tool"]["pkg/scanner.py"], "api_tool")
@@ -1433,6 +1674,7 @@ class TestTextFileProtocol(unittest.TestCase):
 
     def test_shadowed_path_is_recorded_when_both_write_the_same_file(self):
         import json as _json
+
         with tempfile.TemporaryDirectory() as tmp:
             sandbox = Path(tmp) / "sandbox"
             sandbox.mkdir()
@@ -1440,18 +1682,26 @@ class TestTextFileProtocol(unittest.TestCase):
             root = Path(tmp) / "artifacts"
             root.mkdir()
             record = {
-                "case": self.ev.CODER_CASES[0].name, "capped": False, "degenerate": False,
-                "output": {"content": "x"}, "sandbox_dir": str(sandbox),
-                "files_written": 1, "files_written_paths": ["main.rs"],
-                "writes_accepted": 1, "writes_rejected": 0,
-                "file_mechanism": "both", "text_blocks_written": 1,
-                "text_blocks_refused": 0, "text_blocks_seen": 1,
-                "text_blocks_malformed": 0, "text_block_paths": ["main.rs"],
+                "case": self.ev.CODER_CASES[0].name,
+                "capped": False,
+                "degenerate": False,
+                "output": {"content": "x"},
+                "sandbox_dir": str(sandbox),
+                "files_written": 1,
+                "files_written_paths": ["main.rs"],
+                "writes_accepted": 1,
+                "writes_rejected": 0,
+                "file_mechanism": "both",
+                "text_blocks_written": 1,
+                "text_blocks_refused": 0,
+                "text_blocks_seen": 1,
+                "text_blocks_malformed": 0,
+                "text_block_paths": ["main.rs"],
             }
-            self.ev.write_coder_artifact_file(root, {"tag": "m:q4"}, record["case"],
-                                              record, {}, Path(tempfile.mkdtemp()))
-            manifest = _json.loads(
-                (root / "tool-written" / "source-manifest.json").read_text())
+            self.ev.write_coder_artifact_file(
+                root, {"tag": "m:q4"}, record["case"], record, {}, Path(tempfile.mkdtemp())
+            )
+            manifest = _json.loads((root / "tool-written" / "source-manifest.json").read_text())
             self.assertEqual(manifest["shadowed"], ["main.rs"])
 
 

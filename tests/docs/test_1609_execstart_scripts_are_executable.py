@@ -52,14 +52,24 @@ EXECSTART_RE = re.compile(r"^\s*ExecStart=-?(?P<rest>/\S+.*)$", re.MULTILINE)
 # deployed checkout under /var cannot be an ExecStart target directly (see
 # backup-honeypot.service). Only the FIRST form actually requires the
 # executable bit -- `/bin/sh foo.sh` reads foo.sh, it does not exec it.
-INTERPRETERS = ("/bin/sh", "/bin/bash", "/usr/bin/sh", "/usr/bin/bash",
-                "/usr/bin/env", "/usr/bin/python3", "/usr/bin/python")
+INTERPRETERS = (
+    "/bin/sh",
+    "/bin/bash",
+    "/usr/bin/sh",
+    "/usr/bin/bash",
+    "/usr/bin/env",
+    "/usr/bin/python3",
+    "/usr/bin/python",
+)
 
 
 def _tracked_unit_files() -> list[Path]:
     out = subprocess.run(
         ["git", "ls-files", "-z", "*.service"],
-        cwd=REPO, capture_output=True, text=True, check=True,
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     return [REPO / p for p in out.split("\0") if p]
 
@@ -67,7 +77,10 @@ def _tracked_unit_files() -> list[Path]:
 def _git_mode(rel: str) -> str | None:
     out = subprocess.run(
         ["git", "ls-files", "-s", "--", rel],
-        cwd=REPO, capture_output=True, text=True, check=True,
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.strip()
     return out.split()[0] if out else None
 
@@ -91,7 +104,7 @@ def _execstart_scripts() -> list[tuple[str, str, bool]]:
                     found.append((str(unit.relative_to(REPO)), INSTALLED_COPIES[path], needs_exec))
                 for prefix in DEPLOYED_CHECKOUT_PREFIXES:
                     if path.startswith(prefix):
-                        rel = path[len(prefix):]
+                        rel = path[len(prefix) :]
                         if rel.endswith((".sh", ".py")):
                             found.append((str(unit.relative_to(REPO)), rel, needs_exec))
     return found
@@ -113,13 +126,17 @@ def test_execstart_targets_are_executable_in_git():
                 f"systemd will fail it with 203/EXEC (Permission denied). "
                 f"Fix with: git update-index --chmod=+x {rel}"
             )
-    assert not offenders, "systemd ExecStart targets not executable in git:\n  " + "\n  ".join(offenders)
+    assert not offenders, "systemd ExecStart targets not executable in git:\n  " + "\n  ".join(
+        offenders
+    )
 
 
 def test_the_backup_script_specifically_is_executable():
     """The #1609 regression itself, named explicitly so it cannot be lost in a refactor."""
     rel = "analysis/backup-honeypot.sh"
-    assert (REPO / rel).exists(), f"{rel} is gone; if it moved, update this test and #1609's history"
+    assert (REPO / rel).exists(), (
+        f"{rel} is gone; if it moved, update this test and #1609's history"
+    )
     # Its unit now execs the installed copy in /usr/local/libexec (#4250), which
     # install-backup-timer.sh copies from this file with mode 0755. The bit in
     # git is still asserted: it is the documented posture, it costs nothing, and

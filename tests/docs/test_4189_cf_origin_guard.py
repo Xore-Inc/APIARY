@@ -6,6 +6,7 @@ them. vps/cloudflare-origin-guard.sh filters them in DOCKER-USER. These tests
 render the ruleset without root and check its shape, the list validation, and
 that the units and the installer are wired.
 """
+
 import os
 import pathlib
 import subprocess
@@ -19,7 +20,9 @@ def _render(list_text, tmp_path, **env):
     lst = tmp_path / "cf.txt"
     lst.write_text(list_text)
     run_env = dict(os.environ, PUBLIC_IF="eth0", **env)
-    return subprocess.run(["sh", str(GUARD), "render", str(lst)], capture_output=True, text=True, env=run_env)
+    return subprocess.run(
+        ["sh", str(GUARD), "render", str(lst)], capture_output=True, text=True, env=run_env
+    )
 
 
 def _bootstrap():

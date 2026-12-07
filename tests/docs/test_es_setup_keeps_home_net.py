@@ -7,6 +7,7 @@ public_ip="" for ten hours on 2026-11-30/12-01. It now refuses when a value is
 empty here but set in the live pipeline. curl is replaced by a stub, so no
 Elasticsearch is needed.
 """
+
 import os
 import pathlib
 import subprocess
@@ -34,9 +35,17 @@ def _run(tmp_path, live, **env):
     log = tmp_path / "curl.log"
     log.write_text("")
     run_env = {k: v for k, v in os.environ.items() if k not in ("ES_HOME_NET", "PUBLIC_IP")}
-    run_env.update(PATH=f"{bindir}:{os.environ['PATH']}", FAKE_CURL_LOG=str(log), FAKE_GEOIP=live, **env)
-    res = subprocess.run(["sh", str(SETUP)], capture_output=True, text=True, env=run_env, timeout=120)
-    puts = [ln for ln in log.read_text().splitlines() if "-X PUT" in ln and "_ingest/pipeline/geoip-honeypot" in ln]
+    run_env.update(
+        PATH=f"{bindir}:{os.environ['PATH']}", FAKE_CURL_LOG=str(log), FAKE_GEOIP=live, **env
+    )
+    res = subprocess.run(
+        ["sh", str(SETUP)], capture_output=True, text=True, env=run_env, timeout=120
+    )
+    puts = [
+        ln
+        for ln in log.read_text().splitlines()
+        if "-X PUT" in ln and "_ingest/pipeline/geoip-honeypot" in ln
+    ]
     return res, puts
 
 

@@ -24,6 +24,7 @@ helpers reference them.
 
 Usage: mailoney/tests/test_json_log_patch.py
 """
+
 import base64
 import importlib.util
 import json
@@ -44,9 +45,7 @@ def load_patch(target=None):
     """Load the real patch module, optionally pointing TARGET at a fixture."""
     source = PATCH.read_text()
     if target is not None:
-        source = source.replace(
-            'Path("/build/mailoney/core.py")', f"Path({str(target)!r})"
-        )
+        source = source.replace('Path("/build/mailoney/core.py")', f"Path({str(target)!r})")
     spec = importlib.util.spec_from_loader(PATCH.stem, loader=None)
     module = importlib.util.module_from_spec(spec)
     exec(compile(source, str(PATCH), "exec"), module.__dict__)
@@ -56,8 +55,7 @@ def load_patch(target=None):
 def exec_injected_header(module):
     """Run the patch's own replacement header as patched core.py would."""
     source = "\n".join(
-        line for line in module.IMPORTS_NEW.splitlines()
-        if not line.startswith("from .")
+        line for line in module.IMPORTS_NEW.splitlines() if not line.startswith("from .")
     )
     ns = {}
     exec(compile(source, "<patched core.py header>", "exec"), ns)
@@ -70,8 +68,13 @@ def emit_as_patched(ns, log_path, **overrides):
     os.environ["MAILONEY_JSON_LOG"] = str(log_path)
     try:
         ns["_emit_json_event"](
-            "login", ("192.0.2.10", 50321), "172.23.0.5", 25, "mx.example",
-            username="user@example.org", password="hunter2",
+            "login",
+            ("192.0.2.10", 50321),
+            "172.23.0.5",
+            25,
+            "mx.example",
+            username="user@example.org",
+            password="hunter2",
         )
     finally:
         if saved is None:
@@ -144,13 +147,15 @@ class BerlinPinnedTimestamp(unittest.TestCase):
             # suite is vacuous -- hence the inline waiver for
             # scripts/check-timestamp-utc.py.
             old_behavior = datetime.strptime(
-                strftime("%Y-%m-%dT%H:%M:%SZ"), "%Y-%m-%dT%H:%M:%SZ"  # utc-verified: deliberate localtime repro, negative control
+                strftime("%Y-%m-%dT%H:%M:%SZ"),  # utc-verified: deliberate localtime repro
+                "%Y-%m-%dT%H:%M:%SZ",
             ).replace(tzinfo=UTC)
         finally:
             restore()
         skew = abs((datetime.now(UTC) - old_behavior).total_seconds())
-        self.assertGreaterEqual(skew, 1800, "TZ=Europe/Berlin did not localize; "
-                                             "this suite's UTC proof is vacuous")
+        self.assertGreaterEqual(
+            skew, 1800, "TZ=Europe/Berlin did not localize; this suite's UTC proof is vacuous"
+        )
 
 
 class PatchApplication(unittest.TestCase):
@@ -211,8 +216,10 @@ class PatchApplication(unittest.TestCase):
         result = self.patch()
         for lineno, line in enumerate(result.splitlines(), start=1):
             if re.search(r"\bstrftime\s*\(", line) and "%SZ" in line:
-                self.assertTrue(re.search(r"\bgmtime\b|timezone\.utc|\butcnow\b", line),
-                                f"core.py:{lineno}: {line.strip()}")
+                self.assertTrue(
+                    re.search(r"\bgmtime\b|timezone\.utc|\butcnow\b", line),
+                    f"core.py:{lineno}: {line.strip()}",
+                )
 
     def test_upstream_db_session_log_stays_untouched(self):
         # Scope discipline: mailoney's own SQLAlchemy session records keep
@@ -251,8 +258,11 @@ class JsonLogRotation(unittest.TestCase):
 
     @staticmethod
     def generations(path: Path):
-        return sorted(p.name for p in path.parent.glob(path.name + ".*")
-                      if p.name[len(path.name) + 1:].startswith(tuple("0123456789")))
+        return sorted(
+            p.name
+            for p in path.parent.glob(path.name + ".*")
+            if p.name[len(path.name) + 1 :].startswith(tuple("0123456789"))
+        )
 
     def emit(self, log_path, big=0):
         filler = "x" * big
@@ -260,8 +270,13 @@ class JsonLogRotation(unittest.TestCase):
         os.environ["MAILONEY_JSON_LOG"] = str(log_path)
         try:
             self.ns["_emit_json_event"](
-                "envelope", ("192.0.2.10", 50321), "172.23.0.5", 25, "mx.example",
-                session_id="s1", command=f"MAIL FROM:<{filler}@example.org>",
+                "envelope",
+                ("192.0.2.10", 50321),
+                "172.23.0.5",
+                25,
+                "mx.example",
+                session_id="s1",
+                command=f"MAIL FROM:<{filler}@example.org>",
             )
         finally:
             if saved is None:
@@ -283,8 +298,7 @@ class JsonLogRotation(unittest.TestCase):
                     gens = self.generations(log_path)
                     if gens:
                         break
-                self.assertTrue(gens,
-                                "no generation appeared past the threshold")
+                self.assertTrue(gens, "no generation appeared past the threshold")
                 for name in gens:
                     self.assertRegex(
                         name.replace("mailoney.json.", ""),
@@ -294,8 +308,7 @@ class JsonLogRotation(unittest.TestCase):
                     )
                 self.emit(log_path, big=300)
                 post = log_path.read_text().count('"event"')
-                self.assertGreaterEqual(post, 1,
-                                        "sink stopped recording after rotating")
+                self.assertGreaterEqual(post, 1, "sink stopped recording after rotating")
         finally:
             if saved is None:
                 os.environ.pop("MAILONEY_JSON_MAX_BYTES", None)
@@ -310,8 +323,7 @@ class JsonLogRotation(unittest.TestCase):
                 log_path = Path(d) / "mailoney.json"
                 for _ in range(20):
                     self.emit(log_path, big=600)
-                self.assertEqual(self.generations(log_path), [],
-                                 "max_bytes=0 must mean unbounded")
+                self.assertEqual(self.generations(log_path), [], "max_bytes=0 must mean unbounded")
                 self.assertTrue(log_path.exists(), "live sink must persist")
         finally:
             if saved is None:
@@ -332,8 +344,9 @@ class JsonLogRotation(unittest.TestCase):
             first = Path(d) / f"mailoney.json.{frozen}"
             first.write_text("first\n")
             self.ns["_rotate_json_log"](str(log_path))
-            self.assertTrue(first.with_name(first.name + ".2").exists(),
-                            "collision was not suffixed .2")
+            self.assertTrue(
+                first.with_name(first.name + ".2").exists(), "collision was not suffixed .2"
+            )
             self.assertFalse(log_path.exists(), "live file must be gone post-rename")
 
     def test_garbage_env_value_does_not_kill_emission(self):

@@ -83,21 +83,28 @@ def _chat_body(adjudicator: str, system: str, prompt: str) -> dict[str, Any]:
     # describing a request the thing it probes no longer sends.
     return {
         "model": adjudicator,
-        "messages": [{"role": "system", "content": system},
-                     {"role": "user", "content": prompt}],
-        "stream": False, "think": False, "format": "json",
-        "options": {"temperature": 0, "seed": 144, "num_ctx": 8192,
-                    "num_predict": claims_mod.EXTRACTION_NUM_PREDICT},
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+        "stream": False,
+        "think": False,
+        "format": "json",
+        "options": {
+            "temperature": 0,
+            "seed": 144,
+            "num_ctx": 8192,
+            "num_predict": claims_mod.EXTRACTION_NUM_PREDICT,
+        },
     }
 
 
-def run_repeats(base_url: str, adjudicator: str, case: str, answer: str,
-                repeats: int, cold: bool) -> dict[str, Any]:
+def run_repeats(
+    base_url: str, adjudicator: str, case: str, answer: str, repeats: int, cold: bool
+) -> dict[str, Any]:
     base = base_url.rstrip("/")
 
     def chat(system: str, prompt: str) -> str:
-        payload = claims_mod._post_json(f"{base}/api/chat", _chat_body(adjudicator, system, prompt),
-                                        timeout=300)
+        payload = claims_mod._post_json(
+            f"{base}/api/chat", _chat_body(adjudicator, system, prompt), timeout=300
+        )
         return payload.get("message", {}).get("content", "")
 
     unload = _load_evaluate_models().unload
@@ -110,20 +117,22 @@ def run_repeats(base_url: str, adjudicator: str, case: str, answer: str,
         try:
             raw_claims = claims_mod.extract_claims(answer, case, chat=chat)
         except claims_mod.ClaimError as exc:
-            trials.append({"trial": i, "error": str(exc), "elapsed_seconds": round(time.time() - started, 2)})
+            trials.append(
+                {"trial": i, "error": str(exc), "elapsed_seconds": round(time.time() - started, 2)}
+            )
             continue
-        canonical_claims = sorted(
-            (c.kind, claims_mod.canonical(c.text)) for c in raw_claims
+        canonical_claims = sorted((c.kind, claims_mod.canonical(c.text)) for c in raw_claims)
+        trials.append(
+            {
+                "trial": i,
+                "claim_count": len(raw_claims),
+                "claims_sha256": hashlib.sha256(
+                    json.dumps(canonical_claims, sort_keys=True).encode()
+                ).hexdigest(),
+                "claims": canonical_claims,
+                "elapsed_seconds": round(time.time() - started, 2),
+            }
         )
-        trials.append({
-            "trial": i,
-            "claim_count": len(raw_claims),
-            "claims_sha256": hashlib.sha256(
-                json.dumps(canonical_claims, sort_keys=True).encode()
-            ).hexdigest(),
-            "claims": canonical_claims,
-            "elapsed_seconds": round(time.time() - started, 2),
-        })
 
     ok_trials = [t for t in trials if "error" not in t]
     hashes = {t["claims_sha256"] for t in ok_trials}
@@ -139,8 +148,9 @@ def run_repeats(base_url: str, adjudicator: str, case: str, answer: str,
     }
 
 
-def plan(base_url: str, adjudicator: str, case: str, answer: str,
-         repeats: int, cold: bool) -> dict[str, Any]:
+def plan(
+    base_url: str, adjudicator: str, case: str, answer: str, repeats: int, cold: bool
+) -> dict[str, Any]:
     """What run_repeats would send, with no network call -- the --dry-run path."""
     return {
         "base_url": base_url,
@@ -149,40 +159,56 @@ def plan(base_url: str, adjudicator: str, case: str, answer: str,
         "protocol": "cold" if cold else "resident",
         "repeats": repeats,
         "per_trial_action": (
-            ["unload(adjudicator) via /api/generate keep_alive=0", "POST /api/chat"] if cold
+            ["unload(adjudicator) via /api/generate keep_alive=0", "POST /api/chat"]
+            if cold
             else ["POST /api/chat"]
         ),
-        "request_body_template": _chat_body(adjudicator, claims_mod.EXTRACTION_SYSTEM,
-                                            f"Case: {case}\n\nAnalysis to split:\n\n<answer text>"),
+        "request_body_template": _chat_body(
+            adjudicator,
+            claims_mod.EXTRACTION_SYSTEM,
+            f"Case: {case}\n\nAnalysis to split:\n\n<answer text>",
+        ),
         "note": "no network call made in --dry-run",
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--base-url", default="http://127.0.0.1:11434")
-    parser.add_argument("--adjudicator", default="qwen3:14b",
-                        help="must match the model claims.py's main() would use as --adjudicator")
+    parser.add_argument(
+        "--adjudicator",
+        default="qwen3:14b",
+        help="must match the model claims.py's main() would use as --adjudicator",
+    )
     parser.add_argument("--case", default="probe_case")
     parser.add_argument("--answer", help="literal answer text to decompose")
     parser.add_argument("--answer-file", type=Path, help="read answer text from this file")
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--cold", action="store_true",
-                        help="unload the adjudicator before every repeat (matches "
-                             "run_injection_pair.sh's cold-slot protocol); omit to probe "
-                             "the resident-state condition claims.py's own CLI runs under today")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="print the repeat plan and exit; makes no network call, "
-                             "safe to run while the GPU host is busy with another protocol")
+    parser.add_argument(
+        "--cold",
+        action="store_true",
+        help="unload the adjudicator before every repeat (matches "
+        "run_injection_pair.sh's cold-slot protocol); omit to probe "
+        "the resident-state condition claims.py's own CLI runs under today",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the repeat plan and exit; makes no network call, "
+        "safe to run while the GPU host is busy with another protocol",
+    )
     args = parser.parse_args()
 
     if not args.dry_run and not args.answer and not args.answer_file:
         parser.error("--answer or --answer-file is required unless --dry-run")
 
     if not args.dry_run and args.repeats < 2:
-        parser.error("--repeats must be >= 2 -- a stability claim from a single "
-                      "trial proves nothing about drift (see module docstring)")
+        parser.error(
+            "--repeats must be >= 2 -- a stability claim from a single "
+            "trial proves nothing about drift (see module docstring)"
+        )
 
     # The adjudicator is chosen here, and this probe has no #2233 harmony
     # adaptation: `think: false` sends back empty content for the gpt-oss
@@ -192,24 +218,38 @@ def main() -> int:
     # output is the request that would go out, so printing the template for a
     # cell this probe would refuse is how the refusal gets copied past.
     refuse_harmony_model_without_adaptation(
-        args.adjudicator, producer="probe-judge-repeat-stability.py",
-        num_predict=claims_mod.EXTRACTION_NUM_PREDICT)
+        args.adjudicator,
+        producer="probe-judge-repeat-stability.py",
+        num_predict=claims_mod.EXTRACTION_NUM_PREDICT,
+    )
 
-    answer = args.answer or (args.answer_file.read_text() if args.answer_file else
-                             "placeholder answer text for --dry-run planning")
+    answer = args.answer or (
+        args.answer_file.read_text()
+        if args.answer_file
+        else "placeholder answer text for --dry-run planning"
+    )
 
     if args.dry_run:
-        print(json.dumps(plan(args.base_url, args.adjudicator, args.case, answer,
-                              args.repeats, args.cold), indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                plan(args.base_url, args.adjudicator, args.case, answer, args.repeats, args.cold),
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return 0
 
-    result = run_repeats(args.base_url, args.adjudicator, args.case, answer,
-                         args.repeats, args.cold)
+    result = run_repeats(
+        args.base_url, args.adjudicator, args.case, answer, args.repeats, args.cold
+    )
     print(json.dumps(result, indent=2, sort_keys=True))
     verdict = "STABLE" if result["claim_set_identical_across_trials"] else "UNSTABLE"
-    print(f"\n{verdict}: {result['distinct_claim_sets']} distinct claim set(s) across "
-          f"{result['repeats']} {result['protocol']} repeats "
-          f"({len(result['errors'])} error(s))", file=sys.stderr)
+    print(
+        f"\n{verdict}: {result['distinct_claim_sets']} distinct claim set(s) across "
+        f"{result['repeats']} {result['protocol']} repeats "
+        f"({len(result['errors'])} error(s))",
+        file=sys.stderr,
+    )
     return 0
 
 

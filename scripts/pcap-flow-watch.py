@@ -16,6 +16,7 @@ deploy runner (both directories are world-readable).
 
 Exit status: 0 flowing, 1 stalled.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -29,7 +30,9 @@ LABEL = "pcap-flow-alarm"
 PCAP_SRC = "/opt/stacks/apiary/logs/suricata/pcap"
 PCAP_DST = "/opt/stacks/apiary/logs/arkime-raw"
 
-_spec = importlib.util.spec_from_file_location("ffw", os.path.join(os.path.dirname(os.path.abspath(__file__)), "feed-freshness-watch.py"))
+_spec = importlib.util.spec_from_file_location(
+    "ffw", os.path.join(os.path.dirname(os.path.abspath(__file__)), "feed-freshness-watch.py")
+)
 ffw = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ffw)
 
@@ -58,22 +61,34 @@ def assess_pcap(now: dt.datetime, src: str, dst: str, max_age_min: float) -> dic
     if d_age is not None and d_age <= max_age_min:
         state, why = "fresh", ""
     elif s_age is not None and s_age <= max_age_min:
-        state, why = "stale", "the VPS side still writes pcaps but none reached arkime-raw: pcap-sync is down or wedged"
+        state, why = (
+            "stale",
+            "the VPS side still writes pcaps but none reached arkime-raw: pcap-sync is down or wedged",
+        )
     else:
         state, why = "stale", "no new pcap on either side: Suricata on the VPS or the sshfs mount"
-    return {"state": state, "reason": why, "source_age_min": round(s_age, 1) if s_age is not None else None,
-            "dest_age_min": round(d_age, 1) if d_age is not None else None, "max_age_min": max_age_min}
-
+    return {
+        "state": state,
+        "reason": why,
+        "source_age_min": round(s_age, 1) if s_age is not None else None,
+        "dest_age_min": round(d_age, 1) if d_age is not None else None,
+        "max_age_min": max_age_min,
+    }
 
 
 def pcap_body(p: dict) -> str:
-    return "\n".join([
-        "PCAP flow (#4353): arkime-raw has received no new pcap for longer than the window.", "",
-        f"- newest pcap on the VPS side (sshfs): {p['source_age_min']} min old",
-        f"- newest pcap in arkime-raw: {p['dest_age_min']} min old (window {p['max_age_min']} min)",
-        f"- reading: {p['reason']}", "",
-        "Check `docker ps -a --filter name=hp-pcap-sync`, `systemctl status apiary-pcap-sync-watchdog` and the sshfs mount "
-        "(docs/SENSORS.md, pcap-sync)."])
+    return "\n".join(
+        [
+            "PCAP flow (#4353): arkime-raw has received no new pcap for longer than the window.",
+            "",
+            f"- newest pcap on the VPS side (sshfs): {p['source_age_min']} min old",
+            f"- newest pcap in arkime-raw: {p['dest_age_min']} min old (window {p['max_age_min']} min)",
+            f"- reading: {p['reason']}",
+            "",
+            "Check `docker ps -a --filter name=hp-pcap-sync`, `systemctl status apiary-pcap-sync-watchdog` and the sshfs mount "
+            "(docs/SENSORS.md, pcap-sync).",
+        ]
+    )
 
 
 def main(argv=None) -> int:
@@ -86,7 +101,9 @@ def main(argv=None) -> int:
     now = dt.datetime.now(dt.UTC)
     pc = assess_pcap(now, a.pcap_src, a.pcap_dst, a.max_age_min)
     stale = [f"pcap:{pc['reason'][:20]}"] if pc["state"] == "stale" else []
-    pc["action"] = ffw.sync_issue(LABEL, "PCAP flow stalled: no new pcap in arkime-raw", stale, pcap_body(pc), a.dry_run)
+    pc["action"] = ffw.sync_issue(
+        LABEL, "PCAP flow stalled: no new pcap in arkime-raw", stale, pcap_body(pc), a.dry_run
+    )
     print(json.dumps(pc, indent=1))
     return 1 if stale else 0
 

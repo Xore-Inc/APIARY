@@ -9,6 +9,7 @@ a length bound.
 #3904: no SLM policy existed, and the snapshot pattern "*,-.*" dropped every
 honeypot-v2-* data stream. The daily policy must use "*" with no dot exclusion.
 """
+
 import json
 import pathlib
 import re
@@ -20,7 +21,7 @@ SETUP = REPO_ROOT / "arcane" / "home" / "honeypot-init" / "analysis" / "elastics
 def _heredoc_json(text, marker):
     i = text.index(marker)
     start = text.index("<<'JSON'\n", i) + len("<<'JSON'\n")
-    return json.loads(text[start:text.index("\nJSON\n", start)])
+    return json.loads(text[start : text.index("\nJSON\n", start)])
 
 
 def test_zeek_templates_bound_flattened_and_keyword_fields():
@@ -29,7 +30,9 @@ def test_zeek_templates_bound_flattened_and_keyword_fields():
         props = _heredoc_json(text, f"_index_template/{name}")["template"]["mappings"]["properties"]
         assert props["zeek"]["type"] == "flattened"
         assert props["zeek"]["ignore_above"] == 32000, name
-        keywords = {k: v for k, v in props["zeek_kw"]["properties"].items() if v.get("type") == "keyword"}
+        keywords = {
+            k: v for k, v in props["zeek_kw"]["properties"].items() if v.get("type") == "keyword"
+        }
         assert keywords, name
         for field, spec in keywords.items():
             assert spec.get("ignore_above"), f"{name}: zeek_kw.{field} has no ignore_above"

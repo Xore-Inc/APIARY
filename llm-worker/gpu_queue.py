@@ -136,11 +136,23 @@ def _raw_request(es_host: str, method: str, path: str, data: bytes | None) -> tu
     # with `-w` hangs waiting for a body a HEAD response never sends --
     # curl's actual HEAD flag (`-I`) doesn't have that problem, confirmed
     # live; every other verb goes through `-X` as normal.
-    cmd = ["docker", "run", "--rm", "--network", os.environ.get("GPU_QUEUE_ES_NETWORK", "apiary-es-clients")]
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        os.environ.get("GPU_QUEUE_ES_NETWORK", "apiary-es-clients"),
+    ]
     # #3981: the host tool's own ES user as a root 0600 curl config (-K,
     # bind-mounted, never in argv) and the CA for an https ES_HOST.
-    config = _existing(os.environ.get("GPU_QUEUE_ES_CURL_CONFIG", "/etc/apiary/es-clients/apiary-gpu-queue.curlrc"))
-    ca = _existing(os.environ.get("ES_CA_CERT", "/etc/apiary/es-ca.crt")) if url.startswith("https:") else ""
+    config = _existing(
+        os.environ.get("GPU_QUEUE_ES_CURL_CONFIG", "/etc/apiary/es-clients/apiary-gpu-queue.curlrc")
+    )
+    ca = (
+        _existing(os.environ.get("ES_CA_CERT", "/etc/apiary/es-ca.crt"))
+        if url.startswith("https:")
+        else ""
+    )
     tail = []
     if config:
         cmd += ["--user", "0:0", "-v", f"{config}:/run/apiary-es.curlrc:ro"]
@@ -148,7 +160,10 @@ def _raw_request(es_host: str, method: str, path: str, data: bytes | None) -> tu
     if ca:
         cmd += ["-v", f"{ca}:/run/apiary-es-ca.crt:ro"]
         tail += ["--cacert", "/run/apiary-es-ca.crt"]
-    cmd += ["ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84", "-s"] + tail
+    cmd += [
+        "ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84",
+        "-s",
+    ] + tail
     if method == "HEAD":
         cmd += ["-I", "-o", "/dev/null", "-w", "%{http_code}"]
     else:
@@ -170,7 +185,11 @@ def _request(es_host: str, method: str, path: str, body: dict | None = None) -> 
         # hdrs/ fp are None: this exception is raised to be caught and read
         # for .code/.read() only, never to render a response.
         raise urllib.error.HTTPError(
-            path, status, raw.decode(errors="replace"), None, None  # type: ignore[arg-type]
+            path,
+            status,
+            raw.decode(errors="replace"),
+            None,
+            None,  # type: ignore[arg-type]
         )
     return json.loads(raw)
 
@@ -202,13 +221,17 @@ def ensure_index(es_host: str) -> None:
                 # with zero log output. Old dynamically-mapped indexes keep
                 # working either way because the declared shape now matches
                 # what they already have.
-                "job_type": {"type": "text",
-                             "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}},
+                "job_type": {
+                    "type": "text",
+                    "fields": {"keyword": {"type": "keyword", "ignore_above": 256}},
+                },
                 "ref": {"type": "keyword"},
                 "model": {"type": "keyword"},
                 "estimated_vram_mib": {"type": "long"},
-                "status": {"type": "text",
-                           "fields": {"keyword": {"type": "keyword", "ignore_above": 256}}},
+                "status": {
+                    "type": "text",
+                    "fields": {"keyword": {"type": "keyword", "ignore_above": 256}},
+                },
                 "requested_at": {"type": "date"},
                 "started_at": {"type": "date"},
                 "finished_at": {"type": "date"},
@@ -230,7 +253,10 @@ def nvidia_free_mib() -> int | None:
     try:
         completed = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-            check=True, capture_output=True, text=True, timeout=10,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         return int(completed.stdout.splitlines()[0].strip())
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
@@ -251,7 +277,11 @@ def has_headroom(needed_mib: int, safety_margin_mib: int = 1024) -> bool:
 
 
 def enqueue(
-    es_host: str, job_type: str, ref: str, model: str, estimated_vram_mib: int,
+    es_host: str,
+    job_type: str,
+    ref: str,
+    model: str,
+    estimated_vram_mib: int,
     payload: dict[str, Any] | None = None,
 ) -> str:
     job_id = str(uuid.uuid4())
@@ -274,7 +304,9 @@ def enqueue(
     return job_id
 
 
-def list_queue(es_host: str, status: str | None = None, job_type: str | None = None, size: int = 100) -> list[dict]:
+def list_queue(
+    es_host: str, status: str | None = None, job_type: str | None = None, size: int = 100
+) -> list[dict]:
     # .keyword: these term filters filter on the keyword form of
     # status/job_type, and they own half of a two-sided contract whose other
     # half is the mapping those fields actually have:
@@ -311,9 +343,16 @@ def list_queue(es_host: str, status: str | None = None, job_type: str | None = N
     if job_type is not None:
         filters.append({"term": {"job_type.keyword": job_type}})
     query = {"bool": {"filter": filters}} if filters else {"match_all": {}}
-    result = _request(es_host, "POST", f"/{QUEUE_INDEX}/_search", {
-        "size": size, "sort": [{"requested_at": "asc"}], "query": query,
-    })
+    result = _request(
+        es_host,
+        "POST",
+        f"/{QUEUE_INDEX}/_search",
+        {
+            "size": size,
+            "sort": [{"requested_at": "asc"}],
+            "query": query,
+        },
+    )
     return [{**hit["_source"], "_id": hit["_id"]} for hit in result.get("hits", {}).get("hits", [])]
 
 
@@ -327,8 +366,13 @@ def get_job(es_host: str, job_id: str) -> dict | None:
     return {**result["_source"], "_id": result["_id"]}
 
 
-def update_status(es_host: str, job_id: str, status: str, error: str | None = None,
-                  result: dict[str, Any] | None = None) -> None:
+def update_status(
+    es_host: str,
+    job_id: str,
+    status: str,
+    error: str | None = None,
+    result: dict[str, Any] | None = None,
+) -> None:
     """`result` (#2928): what a completed job produced when it has no file
     of its own to land in -- vault-rag's {"answer", "citations"} -- kept on
     the queue document so /api/v1/gpu-queue can show it."""
@@ -345,9 +389,14 @@ def update_status(es_host: str, job_id: str, status: str, error: str | None = No
 
 
 def increment_attempts(es_host: str, job_id: str) -> None:
-    _request(es_host, "POST", f"/{QUEUE_INDEX}/_update/{job_id}?refresh=true", {
-        "script": {"source": "ctx._source.attempts += 1", "lang": "painless"},
-    })
+    _request(
+        es_host,
+        "POST",
+        f"/{QUEUE_INDEX}/_update/{job_id}?refresh=true",
+        {
+            "script": {"source": "ctx._source.attempts += 1", "lang": "painless"},
+        },
+    )
 
 
 def requeue(es_host: str, job_id: str) -> None:
@@ -356,9 +405,14 @@ def requeue(es_host: str, job_id: str) -> None:
     sweep ages jobs by -- and deliberately leaves attempts alone, since
     increment_attempts() at pickup is what bounds how many times a
     chronically-dying job can be retried before the sweep fails it."""
-    _request(es_host, "POST", f"/{QUEUE_INDEX}/_update/{job_id}?refresh=true", {
-        "doc": {"status": "queued", "started_at": None},
-    })
+    _request(
+        es_host,
+        "POST",
+        f"/{QUEUE_INDEX}/_update/{job_id}?refresh=true",
+        {
+            "doc": {"status": "queued", "started_at": None},
+        },
+    )
 
 
 def request_abort(es_host: str, job_id: str) -> None:
@@ -366,9 +420,14 @@ def request_abort(es_host: str, job_id: str) -> None:
     docstring -- or on a running GPU lease, whose holder polls it and gives
     the card back. Setting this on a finished job is harmless, just a no-op.
     """
-    _request(es_host, "POST", f"/{QUEUE_INDEX}/_update/{job_id}?refresh=true", {
-        "doc": {"abort_requested": True},
-    })
+    _request(
+        es_host,
+        "POST",
+        f"/{QUEUE_INDEX}/_update/{job_id}?refresh=true",
+        {
+            "doc": {"abort_requested": True},
+        },
+    )
 
 
 def is_abort_requested(es_host: str, job_id: str) -> bool:
@@ -389,8 +448,14 @@ def is_abort_requested(es_host: str, job_id: str) -> bool:
 LEASE_JOB_TYPE = "llm-bench"
 
 
-def create_lease(es_host: str, ref: str, estimated_vram_mib: int, ttl_seconds: int,
-                 model: str = "", payload: dict[str, Any] | None = None) -> str:
+def create_lease(
+    es_host: str,
+    ref: str,
+    estimated_vram_mib: int,
+    ttl_seconds: int,
+    model: str = "",
+    payload: dict[str, Any] | None = None,
+) -> str:
     job_id = str(uuid.uuid4())
     now = _now()
     doc = {
@@ -418,7 +483,12 @@ def heartbeat_lease(es_host: str, job_id: str, model: str | None = None) -> None
     doc: dict[str, Any] = {"heartbeat_at": _now()}
     if model is not None:
         doc["model"] = model
-    _request(es_host, "POST", f"/{QUEUE_INDEX}/_update/{job_id}?refresh=true&retry_on_conflict=3", {"doc": doc})
+    _request(
+        es_host,
+        "POST",
+        f"/{QUEUE_INDEX}/_update/{job_id}?refresh=true&retry_on_conflict=3",
+        {"doc": doc},
+    )
 
 
 def running_leases(es_host: str) -> list[dict]:

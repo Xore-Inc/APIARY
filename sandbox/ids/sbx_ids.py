@@ -60,24 +60,48 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 # The derived, scanned and digest-pinned image the VPS runs (base-images/suricata-8.0.8,
 # re-pinned by base-images.yml in every consumer, this one included).
-IMAGE = os.environ.get("SANDBOX_IDS_IMAGE",
-                       "ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231")
-ENGINE_VERSION = re.search(r":(\d+\.\d+\.\d+)@", IMAGE).group(1) if re.search(r":(\d+\.\d+\.\d+)@", IMAGE) else ""
+IMAGE = os.environ.get(
+    "SANDBOX_IDS_IMAGE",
+    "ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231",
+)
+ENGINE_VERSION = (
+    re.search(r":(\d+\.\d+\.\d+)@", IMAGE).group(1)
+    if re.search(r":(\d+\.\d+\.\d+)@", IMAGE)
+    else ""
+)
 CONFIG = HERE / "suricata-sandbox.yaml"
 LOCAL_RULES = HERE / "sandbox.rules"
 DISABLE_CONF = HERE / "disable.conf"
 RULES_ROOT = Path(os.environ.get("SANDBOX_IDS_RULES", "/var/lib/apiary/rules/suricata-sandbox"))
-STATUS_FILE = Path(os.environ.get("APIARY_RULES_ROOT", "/var/lib/apiary/rules")) / "status" / "suricata-sandbox.json"
+STATUS_FILE = (
+    Path(os.environ.get("APIARY_RULES_ROOT", "/var/lib/apiary/rules"))
+    / "status"
+    / "suricata-sandbox.json"
+)
 DOCKER = os.environ.get("DOCKER", "docker")
 UID = 65534
 # The VPS's suricata-update sources (vps/docker-compose.yml, suricata-update).
-SOURCES = ("et/open", "oisf/trafficid", "abuse.ch/sslbl-blacklist", "abuse.ch/sslbl-ja3", "etnetera/aggressive", "tgreen/hunting")
+SOURCES = (
+    "et/open",
+    "oisf/trafficid",
+    "abuse.ch/sslbl-blacklist",
+    "abuse.ch/sslbl-ja3",
+    "etnetera/aggressive",
+    "tgreen/hunting",
+)
 KEEP_RELEASES = 5
-MAX_ALERTS = 1000                  # full records kept in the run's result
-MAX_RECORD_BYTES = 256 * 1024      # one EVE record; above it the bulk fields are dropped (named)
-MAX_ALERT_BYTES = 6 * 1024 * 1024   # all records together (the result document caps at 32 MiB)
-BULK_FIELDS = ("packet", "payload", "payload_printable", "http.http_response_body", "http.http_response_body_printable",
-               "http.http_request_body", "http.http_request_body_printable")
+MAX_ALERTS = 1000  # full records kept in the run's result
+MAX_RECORD_BYTES = 256 * 1024  # one EVE record; above it the bulk fields are dropped (named)
+MAX_ALERT_BYTES = 6 * 1024 * 1024  # all records together (the result document caps at 32 MiB)
+BULK_FIELDS = (
+    "packet",
+    "payload",
+    "payload_printable",
+    "http.http_response_body",
+    "http.http_response_body_printable",
+    "http.http_request_body",
+    "http.http_request_body_printable",
+)
 NAME = re.compile(r"^[A-Za-z0-9_.-]{1,96}$")
 HOME_NET = re.compile(r"^[0-9./,]{7,128}$")
 READY_MARK = "engine started"  # matched case-insensitively in suricata.log
@@ -131,9 +155,30 @@ def count_rules(path: Path) -> int:
 
 def docker_base(name: str = "") -> list:
     """The container every Suricata here runs in: no network, no capabilities."""
-    argv = [DOCKER, "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--read-only", "--tmpfs", "/tmp:size=64m", "--user", f"{UID}:{UID}", "--pids-limit", "256",  # noqa: S108 - tmpfs mount inside the container
-            "--memory", "3g", "--cpus", "2", "--log-driver", "none"]
+    argv = [
+        DOCKER,
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:size=64m",  # noqa: S108 - tmpfs mount inside the container
+        "--user",
+        f"{UID}:{UID}",
+        "--pids-limit",
+        "256",
+        "--memory",
+        "3g",
+        "--cpus",
+        "2",
+        "--log-driver",
+        "none",
+    ]
     if name:
         argv += ["--name", name]
     return argv
@@ -147,8 +192,27 @@ def readable_by_detector(path: Path, mode: int) -> None:
 
 
 def image_uid(user: str) -> int:
-    done = subprocess.run([DOCKER, "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--log-driver", "none",
-                           "--entrypoint", "id", IMAGE, "-u", user], capture_output=True, text=True, timeout=120)
+    done = subprocess.run(
+        [
+            DOCKER,
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--log-driver",
+            "none",
+            "--entrypoint",
+            "id",
+            IMAGE,
+            "-u",
+            user,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
     if done.returncode != 0 or not done.stdout.strip().isdigit():
         raise RuntimeError(f"cannot read the image's {user} uid: {done.stderr.strip()[:200]}")
     return int(done.stdout.strip())
@@ -159,11 +223,22 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
     root.mkdir(mode=0o750, parents=True, exist_ok=True)
     (root / "releases").mkdir(mode=0o750, exist_ok=True)
     attempted = now_iso()
-    status = {"source": "suricata-sandbox", "kind": "ids-rules",
-              "upstream": "Suricata ET Open + the VPS's enabled sources and our sandbox rules (suricata-update on the homeserver, for the sandbox runs)",
-              "status": "failed", "last_attempt_at": attempted, "stale_after_hours": 36, "schedule": "daily (apiary-feeds-daily)",
-              "licence": {"name": "per source (ET Open: MIT / GPLv2)", "url": "https://rules.emergingthreats.net/OPEN_download_instructions.html"},
-              "loaded_in_engine": True, "last_error": "", "counts": {}}
+    status = {
+        "source": "suricata-sandbox",
+        "kind": "ids-rules",
+        "upstream": "Suricata ET Open + the VPS's enabled sources and our sandbox rules (suricata-update on the homeserver, for the sandbox runs)",
+        "status": "failed",
+        "last_attempt_at": attempted,
+        "stale_after_hours": 36,
+        "schedule": "daily (apiary-feeds-daily)",
+        "licence": {
+            "name": "per source (ET Open: MIT / GPLv2)",
+            "url": "https://rules.emergingthreats.net/OPEN_download_instructions.html",
+        },
+        "loaded_in_engine": True,
+        "last_error": "",
+        "counts": {},
+    }
     try:
         old = json.loads(status_file.read_text())
         if old.get("synced_at"):
@@ -177,21 +252,52 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
         owner = image_uid("suricata")
         os.chmod(staging, 0o700)
         os.chown(staging, owner, owner)
-        script = "set -e; suricata-update update-sources; " + " ".join(f"suricata-update enable-source {s};" for s in SOURCES) + \
-            " suricata-update --suricata-conf /cfg/suricata.yaml --local /local/sandbox.rules --disable-conf /local/disable.conf --no-test --no-reload;" \
+        script = (
+            "set -e; suricata-update update-sources; "
+            + " ".join(f"suricata-update enable-source {s};" for s in SOURCES)
+            + " suricata-update --suricata-conf /cfg/suricata.yaml --local /local/sandbox.rules --disable-conf /local/disable.conf --no-test --no-reload;"
             " cp /etc/suricata/reference.config /var/lib/suricata/rules/reference.config 2>/dev/null || true"
+        )
         # The fetch is the only step with a network (the default bridge, to reach the
         # rule sources); it runs no capture and reads nothing of a run.
-        argv = [DOCKER, "run", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
-                "--tmpfs", "/tmp:size=256m", "--user", f"{owner}:{owner}", "-e", "HOME=/tmp", "--log-driver", "none",  # noqa: S108 - tmpfs mount inside the container
-                "-v", f"{staging}:/var/lib/suricata", "-v", f"{CONFIG}:/cfg/suricata.yaml:ro",
-                "-v", f"{LOCAL_RULES}:/local/sandbox.rules:ro", "-v", f"{DISABLE_CONF}:/local/disable.conf:ro",
-                "--entrypoint", "sh", IMAGE, "-c", script]
+        argv = [
+            DOCKER,
+            "run",
+            "--rm",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:size=256m",  # noqa: S108 - tmpfs mount inside the container
+            "--user",
+            f"{owner}:{owner}",
+            "-e",
+            "HOME=/tmp",
+            "--log-driver",
+            "none",
+            "-v",
+            f"{staging}:/var/lib/suricata",
+            "-v",
+            f"{CONFIG}:/cfg/suricata.yaml:ro",
+            "-v",
+            f"{LOCAL_RULES}:/local/sandbox.rules:ro",
+            "-v",
+            f"{DISABLE_CONF}:/local/disable.conf:ro",
+            "--entrypoint",
+            "sh",
+            IMAGE,
+            "-c",
+            script,
+        ]
         done = subprocess.run(argv, capture_output=True, text=True, timeout=1800)
         (root / "last-update.log").write_text(done.stdout[-200000:] + done.stderr[-200000:])
         rules = staging / "rules" / "suricata.rules"
         if done.returncode != 0 or not rules.is_file():
-            raise RuntimeError(f"suricata-update failed (rc {done.returncode}): {(done.stderr or done.stdout)[-400:].strip()}")
+            raise RuntimeError(
+                f"suricata-update failed (rc {done.returncode}): {(done.stderr or done.stdout)[-400:].strip()}"
+            )
         built = staging / "rules"
         if not (built / "classification.config").is_file():
             raise RuntimeError("the release has no classification.config")
@@ -203,12 +309,31 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
         (built / "threshold.config").write_text("# no thresholds: every alert of a run is kept\n")
         readable_by_detector(built / "threshold.config", 0o640)
         # Load the release in the detection container before anything uses it.
-        test = subprocess.run(docker_base() + ["-v", f"{built}:/rules:ro", "-v", f"{CONFIG}:/cfg/suricata.yaml:ro",
-                                               "--entrypoint", "suricata", IMAGE, "-T", "-c", "/cfg/suricata.yaml", "-l", "/tmp"],  # noqa: S108 - log dir inside the container
-                              capture_output=True, text=True, timeout=900)
+        test = subprocess.run(
+            docker_base()
+            + [
+                "-v",
+                f"{built}:/rules:ro",
+                "-v",
+                f"{CONFIG}:/cfg/suricata.yaml:ro",
+                "--entrypoint",
+                "suricata",
+                IMAGE,
+                "-T",
+                "-c",
+                "/cfg/suricata.yaml",
+                "-l",
+                "/tmp",  # noqa: S108 - log dir inside the container
+            ],
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
         (root / "last-test.log").write_text(test.stdout[-200000:] + test.stderr[-200000:])
         if test.returncode != 0:
-            raise RuntimeError(f"suricata -T rejected the release (rc {test.returncode}): {(test.stderr or test.stdout)[-400:].strip()}")
+            raise RuntimeError(
+                f"suricata -T rejected the release (rc {test.returncode}): {(test.stderr or test.stdout)[-400:].strip()}"
+            )
         digest = sha256_file(rules)
         count = count_rules(rules)
         current = active_release(root)
@@ -226,31 +351,54 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
                     shutil.copyfile(built / name, target / name)
                     readable_by_detector(target / name, 0o640)
             shutil.copyfile(LOCAL_RULES, target / "sandbox.rules")
-            (target / "threshold.config").write_text("# no thresholds: every alert of a run is kept\n")
+            (target / "threshold.config").write_text(
+                "# no thresholds: every alert of a run is kept\n"
+            )
             for name in ("sandbox.rules", "threshold.config"):
                 readable_by_detector(target / name, 0o640)
             sources = {}
             for path in sorted((staging / "update" / "cache").glob("*")):
                 if path.is_file() and path.name != "index.yaml":
                     sources[path.name] = sha256_file(path)[:16]
-            release = {"version": version, "sha256": digest, "rules": count, "built_at": now_iso(),
-                       "sources": list(SOURCES) + ["apiary/sandbox.rules"], "source_files": sources,
-                       "sandbox_rules_sha256": sha256_file(LOCAL_RULES), "engine": {"name": "Suricata", "version": ENGINE_VERSION, "image": IMAGE}}
+            release = {
+                "version": version,
+                "sha256": digest,
+                "rules": count,
+                "built_at": now_iso(),
+                "sources": list(SOURCES) + ["apiary/sandbox.rules"],
+                "source_files": sources,
+                "sandbox_rules_sha256": sha256_file(LOCAL_RULES),
+                "engine": {"name": "Suricata", "version": ENGINE_VERSION, "image": IMAGE},
+            }
             write_json(target / "release.json", release)
             link = root / f".current-{stamp}"
             os.symlink(f"releases/{version}", link)
             os.replace(link, root / "current")
             note = "activated"
             prune(root, version)
-        status.update(status="ok", synced_at=now_iso(), version=release["version"], upstream_release=release["sha256"][:12],
-                      counts={"rules": release.get("rules", count)}, last_error="")
-        result = {"result": note, "version": release["version"], "rules": release.get("rules", count), "sha256": release["sha256"]}
+        status.update(
+            status="ok",
+            synced_at=now_iso(),
+            version=release["version"],
+            upstream_release=release["sha256"][:12],
+            counts={"rules": release.get("rules", count)},
+            last_error="",
+        )
+        result = {
+            "result": note,
+            "version": release["version"],
+            "rules": release.get("rules", count),
+            "sha256": release["sha256"],
+        }
     except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
         status.update(status="failed", last_error=str(exc)[:500])
         current = active_release(root)
         if current:
-            status.update(version=current.get("version", ""), upstream_release=current.get("sha256", "")[:12],
-                          counts={"rules": current.get("rules", 0)})
+            status.update(
+                version=current.get("version", ""),
+                upstream_release=current.get("sha256", "")[:12],
+                counts={"rules": current.get("rules", 0)},
+            )
         result = {"result": "error", "error": str(exc)[:500], "version": current.get("version", "")}
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -282,9 +430,30 @@ def prepare_out(out: Path) -> None:
 def detect_argv(release: dict, out: Path, home_net: str, name: str) -> list:
     """Suricata reading a capture from its stdin: the host side (root) opens the
     file, so the container needs no mount of it and no read access to it."""
-    argv = docker_base(name) + ["-i", "-v", f"{release['dir']}:/rules:ro", "-v", f"{CONFIG}:/cfg/suricata.yaml:ro", "-v", f"{out}:/out"]
-    return argv + ["--entrypoint", "suricata", IMAGE, "-c", "/cfg/suricata.yaml", "-l", "/out", "-k", "none",
-                   "--set", f"vars.address-groups.HOME_NET=[{home_net}]", "-r", "/dev/stdin"]
+    argv = docker_base(name) + [
+        "-i",
+        "-v",
+        f"{release['dir']}:/rules:ro",
+        "-v",
+        f"{CONFIG}:/cfg/suricata.yaml:ro",
+        "-v",
+        f"{out}:/out",
+    ]
+    return argv + [
+        "--entrypoint",
+        "suricata",
+        IMAGE,
+        "-c",
+        "/cfg/suricata.yaml",
+        "-l",
+        "/out",
+        "-k",
+        "none",
+        "--set",
+        f"vars.address-groups.HOME_NET=[{home_net}]",
+        "-r",
+        "/dev/stdin",
+    ]
 
 
 def remove_container(name: str) -> None:
@@ -308,8 +477,12 @@ class Follower:
     def start(self) -> None:
         remove_container(self.name)
         with open(self.out / "docker.log", "wb") as log:
-            self.proc = subprocess.Popen(detect_argv(self.release, self.out, self.home_net, self.name),
-                                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+            self.proc = subprocess.Popen(
+                detect_argv(self.release, self.out, self.home_net, self.name),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=log,
+            )
         self.thread = threading.Thread(target=self._feed, daemon=True)
         self.thread.start()
 
@@ -377,8 +550,13 @@ def offline(pcap: Path, out: Path, home_net: str, name: str, release: dict) -> t
     remove_container(container)
     try:
         with open(pcap, "rb") as source, open(out / "docker-offline.log", "wb") as log:
-            done = subprocess.run(detect_argv(release, out, home_net, container), stdin=source, stdout=subprocess.DEVNULL,
-                                  stderr=log, timeout=1800)
+            done = subprocess.run(
+                detect_argv(release, out, home_net, container),
+                stdin=source,
+                stdout=subprocess.DEVNULL,
+                stderr=log,
+                timeout=1800,
+            )
     except subprocess.TimeoutExpired:
         remove_container(container)
         return -9, "the offline pass timed out"
@@ -396,13 +574,28 @@ def run(args, live: bool) -> int:
         return 2
     prepare_out(out)
     release = active_release(Path(args.root))
-    facts = {"engine": {"name": "Suricata", "version": ENGINE_VERSION, "image": IMAGE}, "route": args.route, "home_net": args.home_net,
-             "capture": {"file": pcap.name}, "started_at": now_iso(), "mode": "live" if live else "offline", "status": "ok", "error": "",
-             "isolation": "no network (only loopback), no capabilities, read-only root, uid 65534; reads the run's capture, opens no interface"}
+    facts = {
+        "engine": {"name": "Suricata", "version": ENGINE_VERSION, "image": IMAGE},
+        "route": args.route,
+        "home_net": args.home_net,
+        "capture": {"file": pcap.name},
+        "started_at": now_iso(),
+        "mode": "live" if live else "offline",
+        "status": "ok",
+        "error": "",
+        "isolation": "no network (only loopback), no capabilities, read-only root, uid 65534; reads the run's capture, opens no interface",
+    }
     if release:
-        facts["ruleset"] = {k: release[k] for k in ("version", "sha256", "rules", "built_at", "sources", "sandbox_rules_sha256") if k in release}
+        facts["ruleset"] = {
+            k: release[k]
+            for k in ("version", "sha256", "rules", "built_at", "sources", "sandbox_rules_sha256")
+            if k in release
+        }
     else:
-        facts.update(status="no-ruleset", error=f"no active ruleset under {args.root} (sbx_ids.py update-rules)")
+        facts.update(
+            status="no-ruleset",
+            error=f"no active ruleset under {args.root} (sbx_ids.py update-rules)",
+        )
         write_json(out / "facts.json", facts)
         write_json(out / "summary.json", summary(out))
         print(json.dumps({"status": facts["status"], "error": facts["error"]}))
@@ -448,7 +641,11 @@ def run(args, live: bool) -> int:
     write_json(out / "facts.json", facts)
     record = summary(out)
     write_json(out / "summary.json", record)
-    print(json.dumps({k: record.get(k) for k in ("status", "mode", "alerts_total", "ready_seconds", "error")}))
+    print(
+        json.dumps(
+            {k: record.get(k) for k in ("status", "mode", "alerts_total", "ready_seconds", "error")}
+        )
+    )
     return 0
 
 
@@ -484,14 +681,28 @@ def summary(out: Path) -> dict:
                     ev = json.loads(raw)
                 except ValueError:
                     continue
-                if not isinstance(ev, dict) or ev.get("event_type") != "alert" or not isinstance(ev.get("alert"), dict):
+                if (
+                    not isinstance(ev, dict)
+                    or ev.get("event_type") != "alert"
+                    or not isinstance(ev.get("alert"), dict)
+                ):
                     continue
                 total += 1
                 a = ev["alert"]
                 key = str(a.get("signature_id", ""))
-                sig = signatures.setdefault(key, {"sid": a.get("signature_id"), "gid": a.get("gid"), "rev": a.get("rev"),
-                                                  "signature": a.get("signature", ""), "category": a.get("category", ""),
-                                                  "severity": a.get("severity"), "count": 0, "first": ev.get("timestamp", "")})
+                sig = signatures.setdefault(
+                    key,
+                    {
+                        "sid": a.get("signature_id"),
+                        "gid": a.get("gid"),
+                        "rev": a.get("rev"),
+                        "signature": a.get("signature", ""),
+                        "category": a.get("category", ""),
+                        "severity": a.get("severity"),
+                        "count": 0,
+                        "first": ev.get("timestamp", ""),
+                    },
+                )
                 sig["count"] += 1
                 sev = str(a.get("severity", ""))
                 severities[sev] = severities.get(sev, 0) + 1
@@ -505,9 +716,16 @@ def summary(out: Path) -> dict:
                 kept_bytes += len(raw)
                 alerts.append(ev)
     record = dict(facts)
-    record.update(alerts_total=total, alerts_truncated=truncated, alerts=alerts,
-                  signatures=sorted(signatures.values(), key=lambda s: (-(s["count"]), str(s["signature"])))[:500],
-                  by_severity=severities, eve_file="eve.json" if eve.exists() else "")
+    record.update(
+        alerts_total=total,
+        alerts_truncated=truncated,
+        alerts=alerts,
+        signatures=sorted(signatures.values(), key=lambda s: (-(s["count"]), str(s["signature"])))[
+            :500
+        ],
+        by_severity=severities,
+        eve_file="eve.json" if eve.exists() else "",
+    )
     return record
 
 

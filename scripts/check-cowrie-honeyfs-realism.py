@@ -19,6 +19,7 @@ Debian/Ubuntu account table) would notice on the live honeypot:
 
 Usage: python scripts/check-cowrie-honeyfs-realism.py
 """
+
 from __future__ import annotations
 
 import subprocess
@@ -37,13 +38,16 @@ USERDB = COWRIE / "cowrie" / "userdb.txt"
 def check_ssh_keys() -> list[str]:
     findings = []
     candidates = sorted(
-        p for p in COWRIE.rglob("*")
+        p
+        for p in COWRIE.rglob("*")
         if p.is_file() and (p.name == "authorized_keys" or p.suffix == ".pub")
     )
     if not candidates:
-        findings.append("no authorized_keys/*.pub files found under "
-                         f"{COWRIE.relative_to(ROOT)} -- check the glob, not "
-                         "a pass")
+        findings.append(
+            "no authorized_keys/*.pub files found under "
+            f"{COWRIE.relative_to(ROOT)} -- check the glob, not "
+            "a pass"
+        )
         return findings
     for path in candidates:
         for lineno, line in enumerate(path.read_text().splitlines(), 1):
@@ -52,7 +56,9 @@ def check_ssh_keys() -> list[str]:
                 continue
             proc = subprocess.run(
                 ["ssh-keygen", "-l", "-f", "/dev/stdin"],
-                input=line, capture_output=True, text=True,
+                input=line,
+                capture_output=True,
+                text=True,
             )
             if proc.returncode != 0:
                 findings.append(
@@ -119,11 +125,11 @@ def check_userdb_ascii() -> list[str]:
     try:
         raw.decode("ascii")
     except UnicodeDecodeError as exc:
-        lineno = raw[:exc.start].count(b"\n") + 1
+        lineno = raw[: exc.start].count(b"\n") + 1
         findings = [
             f"{USERDB.relative_to(ROOT)}:{lineno} contains a non-ASCII "
-            f"byte ({raw[exc.start:exc.end]!r}) -- cowrie's auth.py reads "
-            "this file with encoding=\"ascii\" and would fail to load it "
+            f"byte ({raw[exc.start : exc.end]!r}) -- cowrie's auth.py reads "
+            'this file with encoding="ascii" and would fail to load it '
             "under auth_class=UserDB"
         ]
         return findings
@@ -144,10 +150,12 @@ def main() -> int:
             print(f"  - {f}")
         return 1
 
-    print("Cowrie honeyfs realism check passed "
-          "(SSH keys parse, $6$ bodies are 86 chars, "
-          "passwd/group and passwd/shadow closures hold, "
-          "userdb.txt is pure ASCII).")
+    print(
+        "Cowrie honeyfs realism check passed "
+        "(SSH keys parse, $6$ bodies are 86 chars, "
+        "passwd/group and passwd/shadow closures hold, "
+        "userdb.txt is pure ASCII)."
+    )
     return 0
 
 

@@ -29,6 +29,7 @@ as-is and only `eval()`s a `{ value = "..." }` table -- so every value this
 patch writes is a bare TOML literal, never a `{ value = ... }` wrapper: no
 eval, no quoting-inside-quoting pitfall.
 """
+
 import re
 import shutil
 import tomllib
@@ -53,30 +54,48 @@ PRIVILEGED_PORTS = {
 
 PERSONAS = {
     "s7_200": {
-        "unit": "S7-200", "description": "Siemens S7-226 compact controller",
-        "FacilityName": "Rheinwerk Municipal Water", "SystemName": "Raw Water Intake",
-        "SystemDescription": "PLC-INTAKE-01", "sysContact": "OT Operations",
-        "sysLocation": "Intake Station / Cabinet A", "sysObjectID": "1.3.6.1.4.1.4196.1.1",
-        "s7_id": "S C-RW2A22602019", "s7_module_type": "CPU 226 CN REL 02.01",
-        "s7_firmware": "V02.01", "s7_hardware": "6ES7 216-2BD23-0XB8",
+        "unit": "S7-200",
+        "description": "Siemens S7-226 compact controller",
+        "FacilityName": "Rheinwerk Municipal Water",
+        "SystemName": "Raw Water Intake",
+        "SystemDescription": "PLC-INTAKE-01",
+        "sysContact": "OT Operations",
+        "sysLocation": "Intake Station / Cabinet A",
+        "sysObjectID": "1.3.6.1.4.1.4196.1.1",
+        "s7_id": "S C-RW2A22602019",
+        "s7_module_type": "CPU 226 CN REL 02.01",
+        "s7_firmware": "V02.01",
+        "s7_hardware": "6ES7 216-2BD23-0XB8",
         "s7_location": "Intake Station / Cabinet A",
     },
     "s7_1200": {
-        "unit": "S7-1200", "description": "Siemens SIMATIC S7-1215C compact controller",
-        "FacilityName": "Rheinwerk Municipal Water", "SystemName": "Filter Hall 2",
-        "SystemDescription": "PLC-FILTER-02", "sysContact": "Water Treatment OT",
-        "sysLocation": "Treatment Plant / Filter Hall 2", "sysObjectID": "1.3.6.1.4.1.4196.1.2",
-        "s7_id": "S C-RW4B12152024", "s7_module_type": "CPU 1215C DC/DC/DC",
-        "s7_firmware": "V04.05.01", "s7_hardware": "6ES7 215-1AG40-0XB0",
+        "unit": "S7-1200",
+        "description": "Siemens SIMATIC S7-1215C compact controller",
+        "FacilityName": "Rheinwerk Municipal Water",
+        "SystemName": "Filter Hall 2",
+        "SystemDescription": "PLC-FILTER-02",
+        "sysContact": "Water Treatment OT",
+        "sysLocation": "Treatment Plant / Filter Hall 2",
+        "sysObjectID": "1.3.6.1.4.1.4196.1.2",
+        "s7_id": "S C-RW4B12152024",
+        "s7_module_type": "CPU 1215C DC/DC/DC",
+        "s7_firmware": "V04.05.01",
+        "s7_hardware": "6ES7 215-1AG40-0XB0",
         "s7_location": "Treatment Plant / Filter Hall 2",
     },
     "s7_1500": {
-        "unit": "S7-1500", "description": "Siemens SIMATIC S7-1516 process controller",
-        "FacilityName": "NordChem Process Industries", "SystemName": "Reactor Line 4",
-        "SystemDescription": "PLC-REACTOR-04", "sysContact": "Process Control Engineering",
-        "sysLocation": "Building P4 / Control Cabinet 4A", "sysObjectID": "1.3.6.1.4.1.4196.1.3",
-        "s7_id": "S C-NC7F15162025", "s7_module_type": "CPU 1516-3 PN/DP",
-        "s7_firmware": "V02.09.04", "s7_hardware": "6ES7 516-3AN02-0AB0",
+        "unit": "S7-1500",
+        "description": "Siemens SIMATIC S7-1516 process controller",
+        "FacilityName": "NordChem Process Industries",
+        "SystemName": "Reactor Line 4",
+        "SystemDescription": "PLC-REACTOR-04",
+        "sysContact": "Process Control Engineering",
+        "sysLocation": "Building P4 / Control Cabinet 4A",
+        "sysObjectID": "1.3.6.1.4.1.4196.1.3",
+        "s7_id": "S C-NC7F15162025",
+        "s7_module_type": "CPU 1516-3 PN/DP",
+        "s7_firmware": "V02.09.04",
+        "s7_hardware": "6ES7 516-3AN02-0AB0",
         "s7_location": "Building P4 / Control Cabinet 4A",
     },
 }
@@ -140,22 +159,28 @@ def build_persona(name, values):
     # same generic "Mouser Factory"/"Venus" identity regardless of which
     # persona was selected (confirmed live with snmpget against an
     # unpatched build, #4119).
-    text = set_scalar(text, "SystemDescription", values["SystemDescription"], path_for_errors=template_path)
+    text = set_scalar(
+        text, "SystemDescription", values["SystemDescription"], path_for_errors=template_path
+    )
     text = set_scalar(text, "sysContact", values["sysContact"], path_for_errors=template_path)
     text = set_scalar(text, "sysLocation", values["sysLocation"], path_for_errors=template_path)
     text = set_scalar(text, "sysObjectID", values["sysObjectID"], path_for_errors=template_path)
     text = set_scalar(text, "s7_id", values["s7_id"], path_for_errors=template_path)
-    text = set_scalar(text, "s7_module_type", values["s7_module_type"], path_for_errors=template_path)
+    text = set_scalar(
+        text, "s7_module_type", values["s7_module_type"], path_for_errors=template_path
+    )
     # s7_firmware/s7_hardware/s7_location do not exist in the default
     # databus yet -- added here, then wired from s7comm.toml below.
     anchor = 'empty = ""\n'
     if text.count(anchor) != 1:
-        raise SystemExit(f"persona_patch: expected exactly one `{anchor.strip()}` line in {template_path}")
+        raise SystemExit(
+            f"persona_patch: expected exactly one `{anchor.strip()}` line in {template_path}"
+        )
     addition = (
         f'empty = ""\n'
-        f's7_firmware = {toml_literal(values["s7_firmware"])}\n'
-        f's7_hardware = {toml_literal(values["s7_hardware"])}\n'
-        f's7_location = {toml_literal(values["s7_location"])}\n'
+        f"s7_firmware = {toml_literal(values['s7_firmware'])}\n"
+        f"s7_hardware = {toml_literal(values['s7_hardware'])}\n"
+        f"s7_location = {toml_literal(values['s7_location'])}\n"
     )
     text = text.replace(anchor, addition, 1)
     template_path.write_text(text)
@@ -167,19 +192,22 @@ def build_persona(name, values):
         text,
         '{ id = "W#16#0006", name = "hardware_identification", value = "empty" },',
         '{ id = "W#16#0006", name = "hardware_identification", value = "s7_hardware" },',
-        s7_path, "the hardware_identification status-list item",
+        s7_path,
+        "the hardware_identification status-list item",
     )
     text = replace_exact(
         text,
         '{ id = "W#16#0006", name = "firmware_identification", value = "empty" },',
         '{ id = "W#16#0006", name = "firmware_identification", value = "s7_firmware" },',
-        s7_path, "the firmware_identification status-list item",
+        s7_path,
+        "the firmware_identification status-list item",
     )
     text = replace_exact(
         text,
         '{ id = "W#16#000B", name = "location", value = "empty" },',
         '{ id = "W#16#000B", name = "location", value = "s7_location" },',
-        s7_path, "the location status-list item",
+        s7_path,
+        "the location status-list item",
     )
     s7_path.write_text(text)
     tomllib.loads(s7_path.read_text())
@@ -190,7 +218,12 @@ def build_persona(name, values):
     # set_scalar already enforced exactly one assignment per key; parse once
     # more to catch any TOML damage the port rewrite could have introduced.
     tomllib.loads(template_path.read_text())
-    for required in (values["FacilityName"], values["SystemName"], values["s7_id"], values["s7_firmware"]):
+    for required in (
+        values["FacilityName"],
+        values["SystemName"],
+        values["s7_id"],
+        values["s7_firmware"],
+    ):
         if required not in template_path.read_text():
             raise SystemExit(f"persona {name} failed validation: missing {required}")
 
@@ -215,26 +248,41 @@ patch_existing(
     "IEC104",
     {"unit": "Substation RTU", "description": "ElbeGrid 110/20 kV substation IEC 60870-5-104 RTU"},
     {
-        "FacilityName": "ElbeGrid Distribution", "SystemName": "RTU-SUB17-A",
-        "SystemDescription": "SICAM A8000 / CP-8050", "sysContact": "Grid Control Centre",
-        "sysName": "rtu-sub17-a", "sysLocation": "Substation 17 / Relay Room",
+        "FacilityName": "ElbeGrid Distribution",
+        "SystemName": "RTU-SUB17-A",
+        "SystemDescription": "SICAM A8000 / CP-8050",
+        "sysContact": "Grid Control Centre",
+        "sysName": "rtu-sub17-a",
+        "sysLocation": "Substation 17 / Relay Room",
         "CommonAddress": "0x0117",
     },
 )
 
 patch_existing(
     "guardian_ast",
-    {"unit": "Guardian AST tank monitor", "description": "NorthFuel station 042 automatic tank gauge"},
     {
-        "station_name": "NORTHFUEL STATION 042", "product1": "DIESEL", "product2": "E10",
-        "product3": "SUPER PLUS", "product4": "ADBLUE",
+        "unit": "Guardian AST tank monitor",
+        "description": "NorthFuel station 042 automatic tank gauge",
+    },
+    {
+        "station_name": "NORTHFUEL STATION 042",
+        "product1": "DIESEL",
+        "product2": "E10",
+        "product3": "SUPER PLUS",
+        "product4": "ADBLUE",
         # guardian_ast_server.py passes these straight into
         # random.randint(vol, vol + 200), which raises ValueError on
         # anything but an int -- a float here crashes every connection
         # handler. temp1-4 are only ever formatted as strings, so they stay
         # floats.
-        "vol1": 18472, "vol2": 12631, "vol3": 8842, "vol4": 3270,
-        "temp1": 13.8, "temp2": 14.1, "temp3": 13.6, "temp4": 14.0,
+        "vol1": 18472,
+        "vol2": 12631,
+        "vol3": 8842,
+        "vol4": 3270,
+        "temp1": 13.8,
+        "temp2": 14.1,
+        "temp3": 13.6,
+        "temp4": 14.0,
     },
 )
 
@@ -242,13 +290,22 @@ patch_existing(
     "kamstrup_382",
     {"unit": "MULTICAL 382", "description": "Stadtwaerme West loop billing heat meter"},
     {
-        "register_13": 38204217, "register_51": 1874263, "register_54": 24072100,
-        "register_55": 24062100, "software_version": "6.2 (E7)",
-        "device_name": "HEATMETER-WEST-0382", "mac_address": "00:13:EA:42:03:82",
-        "use_dhcp": "NO", "ip_addr": "10.42.38.82", "ip_gateway": "10.42.38.1",
-        "ip_subnet": "255.255.255.0", "kap_a_server_hostname": "meter-gw-01.stadtwaerme.local",
+        "register_13": 38204217,
+        "register_51": 1874263,
+        "register_54": 24072100,
+        "register_55": 24062100,
+        "software_version": "6.2 (E7)",
+        "device_name": "HEATMETER-WEST-0382",
+        "mac_address": "00:13:EA:42:03:82",
+        "use_dhcp": "NO",
+        "ip_addr": "10.42.38.82",
+        "ip_gateway": "10.42.38.1",
+        "ip_subnet": "255.255.255.0",
+        "kap_a_server_hostname": "meter-gw-01.stadtwaerme.local",
         "kap_a_server_ip": "10.42.38.10",
     },
 )
 
-print("persona_patch: built s7_200/s7_1200/s7_1500 from default.toml, re-wired s7comm identity, patched IEC104/guardian_ast/kamstrup_382, rewrote ports")
+print(
+    "persona_patch: built s7_200/s7_1200/s7_1500 from default.toml, re-wired s7comm identity, patched IEC104/guardian_ast/kamstrup_382, rewrote ports"
+)

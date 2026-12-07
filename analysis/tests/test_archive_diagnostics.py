@@ -112,6 +112,7 @@ class ArchiveRoundTripTest(unittest.TestCase):
             with zipfile.ZipFile(zip_path) as zf:
                 stub = zf.read("procmon.csv.dedup-manifest-ref")
             import json
+
             stub_obj = json.loads(stub)
             stub_obj["original_sha256"] = "0" * 64
             tmp_zip = zip_path.with_suffix(".rewrite.tmp")
@@ -164,10 +165,16 @@ class ArchiveFailureDisciplineTest(unittest.TestCase):
                 with self.assertRaises(KeyError):
                     MODULE.archive_one(zip_path, store)
                 after = store.stats()
-                self.assertEqual(after["manifests"], before[0],
-                                 "manifest left stored with nothing pointing at it")
-                self.assertEqual(after["live_chunk_bytes"], before[1],
-                                 "chunk refcounts leaked by the failed archive")
+                self.assertEqual(
+                    after["manifests"],
+                    before[0],
+                    "manifest left stored with nothing pointing at it",
+                )
+                self.assertEqual(
+                    after["live_chunk_bytes"],
+                    before[1],
+                    "chunk refcounts leaked by the failed archive",
+                )
 
                 # The zip itself was never touched by any pass.
                 with zipfile.ZipFile(zip_path) as zf:
@@ -210,8 +217,7 @@ class ArchiveFailureDisciplineTest(unittest.TestCase):
 
                 def __init__(self, file, mode="r", *args, **kw):
                     super().__init__(file, mode, *args, **kw)
-                    self._is_target_read = (
-                        mode == "r" and str(file) == str(zip_path))
+                    self._is_target_read = mode == "r" and str(file) == str(zip_path)
 
                 def __exit__(self, *exc):
                     out = super().__exit__(*exc)
@@ -222,8 +228,8 @@ class ArchiveFailureDisciplineTest(unittest.TestCase):
                     return out
 
             shim = types.SimpleNamespace(
-                ZipFile=FlippingOnFirstReadClose,
-                ZIP_DEFLATED=zipfile.ZIP_DEFLATED)
+                ZipFile=FlippingOnFirstReadClose, ZIP_DEFLATED=zipfile.ZIP_DEFLATED
+            )
 
             store = STORE_MODULE.RowChunkStore(tmp / "store")
             before = self._pre_stats(store)
@@ -234,10 +240,14 @@ class ArchiveFailureDisciplineTest(unittest.TestCase):
                     MODULE.archive_one(zip_path, store)
 
             after = store.stats()
-            self.assertEqual(after["manifests"], before[0],
-                             "manifest left stored after the aborted archive")
-            self.assertEqual(after["live_chunk_bytes"], before[1],
-                             "chunk refcounts leaked by the aborted archive")
+            self.assertEqual(
+                after["manifests"], before[0], "manifest left stored after the aborted archive"
+            )
+            self.assertEqual(
+                after["live_chunk_bytes"],
+                before[1],
+                "chunk refcounts leaked by the aborted archive",
+            )
 
             # No mixture ever took zip_path's place: the surviving bytes
             # are the concurrent writer's, complete with its new member.
@@ -246,8 +256,7 @@ class ArchiveFailureDisciplineTest(unittest.TestCase):
                 self.assertIn("sneaky-late-member.txt", names)
                 self.assertIn("procmon.csv", names)
                 self.assertNotIn("procmon.csv.dedup-manifest-ref", names)
-            residue = [p.name for p in tmp.iterdir()
-                       if p.name.endswith(".archiving.tmp")]
+            residue = [p.name for p in tmp.iterdir() if p.name.endswith(".archiving.tmp")]
             self.assertEqual(residue, [], "aborted pass left .archiving.tmp behind")
 
     def test_no_tmp_residue_after_a_failed_archive(self):
@@ -265,8 +274,7 @@ class ArchiveFailureDisciplineTest(unittest.TestCase):
                 store = STORE_MODULE.RowChunkStore(tmp / "store")
                 with self.assertRaises(RuntimeError):
                     MODULE.archive_one(zip_path, store)
-                residue = [p.name for p in tmp.iterdir()
-                           if p.name.endswith(".archiving.tmp")]
+                residue = [p.name for p in tmp.iterdir() if p.name.endswith(".archiving.tmp")]
                 self.assertEqual(residue, [], "failed pass left .archiving.tmp behind")
         finally:
             STORE_MODULE.RowChunkStore.reconstruct = real_reconstruct
@@ -283,6 +291,7 @@ class FindArchivableTest(unittest.TestCase):
 
             old_time = time.time() - 40 * 86400
             import os
+
             os.utime(old_zip, (old_time, old_time))
 
             found = list(MODULE.find_archivable(tmp, after_days=30))
@@ -316,10 +325,14 @@ class RehydrateCliAndSummaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             zip_path = tmp / "job1.diagnostics.zip"
-            _make_diagnostics_zip(zip_path, procmon_csv=None,
-                                  extra_files={"procmon.csv.dedup-manifest-ref": b"{not json"})
+            _make_diagnostics_zip(
+                zip_path,
+                procmon_csv=None,
+                extra_files={"procmon.csv.dedup-manifest-ref": b"{not json"},
+            )
             rc, lines = self._run_main(
-                ["rehydrate", "--store-dir", str(tmp / "store"), "--zip", str(zip_path)])
+                ["rehydrate", "--store-dir", str(tmp / "store"), "--zip", str(zip_path)]
+            )
             self.assertEqual(rc, 1)
             self.assertEqual(len(lines), 1)
             self.assertEqual(lines[0]["path"], str(zip_path))
@@ -329,12 +342,15 @@ class RehydrateCliAndSummaryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             zip_path = tmp / "job2.diagnostics.zip"
-            stub = json.dumps({"manifest_id": "no-such-manifest",
-                               "original_sha256": "0" * 64}).encode()
-            _make_diagnostics_zip(zip_path, procmon_csv=None,
-                                  extra_files={"procmon.csv.dedup-manifest-ref": stub})
+            stub = json.dumps(
+                {"manifest_id": "no-such-manifest", "original_sha256": "0" * 64}
+            ).encode()
+            _make_diagnostics_zip(
+                zip_path, procmon_csv=None, extra_files={"procmon.csv.dedup-manifest-ref": stub}
+            )
             rc, lines = self._run_main(
-                ["rehydrate", "--store-dir", str(tmp / "store"), "--zip", str(zip_path)])
+                ["rehydrate", "--store-dir", str(tmp / "store"), "--zip", str(zip_path)]
+            )
             # Manifest absent from the (empty) store: the store's KeyError
             # surfaces through the same JSON shape, not a traceback.
             self.assertEqual(rc, 1)
@@ -350,7 +366,8 @@ class RehydrateCliAndSummaryTest(unittest.TestCase):
             store = STORE_MODULE.RowChunkStore(tmp / "store")
             MODULE.archive_one(zip_path, store)
             rc, lines = self._run_main(
-                ["rehydrate", "--store-dir", str(tmp / "store"), "--zip", str(zip_path)])
+                ["rehydrate", "--store-dir", str(tmp / "store"), "--zip", str(zip_path)]
+            )
             self.assertEqual(rc, 0)
             self.assertEqual(lines[0]["rehydrated_bytes"], len(original))
 
@@ -369,18 +386,30 @@ class RehydrateCliAndSummaryTest(unittest.TestCase):
             archived_csv = b"\r\n".join(
                 b'"9:14:00 AM","proc.exe",1000,"ReadFile",'
                 b'"C:\\Windows\\System32\\x","SUCCESS","Detail"'
-                for _ in range(300))
+                for _ in range(300)
+            )
             _make_diagnostics_zip(archived_zip, procmon_csv=archived_csv)  # present: archived
-            _make_diagnostics_zip(no_member_zip, procmon_csv=None)    # no member: skipped
-            _make_diagnostics_zip(already_archived_zip, procmon_csv=None,
-                                  extra_files={"procmon.csv.dedup-manifest-ref": b"{}"})
-            old = time.time() - 40 * 86400   # past the --after-days cutoff
+            _make_diagnostics_zip(no_member_zip, procmon_csv=None)  # no member: skipped
+            _make_diagnostics_zip(
+                already_archived_zip,
+                procmon_csv=None,
+                extra_files={"procmon.csv.dedup-manifest-ref": b"{}"},
+            )
+            old = time.time() - 40 * 86400  # past the --after-days cutoff
             for p in (archived_zip, no_member_zip, already_archived_zip):
                 os.utime(p, (old, old))
 
             rc, lines = self._run_main(
-                ["archive", "--results-dir", str(results),
-                 "--store-dir", str(tmp / "store"), "--after-days", "30"])
+                [
+                    "archive",
+                    "--results-dir",
+                    str(results),
+                    "--store-dir",
+                    str(tmp / "store"),
+                    "--after-days",
+                    "30",
+                ]
+            )
             self.assertEqual(rc, 0)
             summary = lines[-1]
             self.assertTrue(summary["summary"])

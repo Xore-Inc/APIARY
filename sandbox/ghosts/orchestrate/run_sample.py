@@ -67,48 +67,49 @@ try:
 except ImportError:
     winrm = None
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
-VM_HOST         = os.environ.get('VM_HOST',          '10.20.30.50')
-VM_USER         = os.environ.get('VM_USER',          'analyst')
-VM_PASS         = os.environ.get('VM_PASS',          'malware123!')
-VIRSH_PATH      = os.environ.get('VIRSH_PATH',       '/usr/bin/virsh')
-LIBVIRT_URI     = os.environ.get('LIBVIRT_URI',      'qemu:///system')
-VM_DOMAIN       = os.environ.get('VM_DOMAIN',        'win11-ghosts')
-GOLDEN_IMAGE    = Path(os.environ.get('GOLDEN_IMAGE',
-                        '/var/dockge/sandbox/golden-images/win11-ghosts.qcow2'))
-VM_DISK         = Path(os.environ.get('VM_DISK',
-                        f'/var/dockge/sandbox/vms/{VM_DOMAIN}.qcow2'))
-NVRAM           = Path(os.environ.get('VM_NVRAM',
-                        f'/var/lib/libvirt/qemu/nvram/{VM_DOMAIN}_VARS.qcow2'))
-OBS_SECS        = int(os.environ.get('OBSERVATION_SECS', '1800'))
-GHOSTS_API_ADDR = os.environ.get('GHOSTS_API_ADDR', '10.20.30.1:5000')
-ARTIFACT_DIR    = Path(os.environ.get('GHOSTS_SANDBOX_RESULTS_DIR', 'reports/windows-ghosts'))
+VM_HOST = os.environ.get("VM_HOST", "10.20.30.50")
+VM_USER = os.environ.get("VM_USER", "analyst")
+VM_PASS = os.environ.get("VM_PASS", "malware123!")
+VIRSH_PATH = os.environ.get("VIRSH_PATH", "/usr/bin/virsh")
+LIBVIRT_URI = os.environ.get("LIBVIRT_URI", "qemu:///system")
+VM_DOMAIN = os.environ.get("VM_DOMAIN", "win11-ghosts")
+GOLDEN_IMAGE = Path(
+    os.environ.get("GOLDEN_IMAGE", "/var/dockge/sandbox/golden-images/win11-ghosts.qcow2")
+)
+VM_DISK = Path(os.environ.get("VM_DISK", f"/var/dockge/sandbox/vms/{VM_DOMAIN}.qcow2"))
+NVRAM = Path(os.environ.get("VM_NVRAM", f"/var/lib/libvirt/qemu/nvram/{VM_DOMAIN}_VARS.qcow2"))
+OBS_SECS = int(os.environ.get("OBSERVATION_SECS", "1800"))
+GHOSTS_API_ADDR = os.environ.get("GHOSTS_API_ADDR", "10.20.30.1:5000")
+ARTIFACT_DIR = Path(os.environ.get("GHOSTS_SANDBOX_RESULTS_DIR", "reports/windows-ghosts"))
 # #956: 'Samples' -> 'Inbox' -- see windows/orchestrate/run_sample.py's own
 # SAMPLE_SHARE comment for the full reasoning (win11-ghosts.qcow2 is
 # forked from win11-analysis.qcow2, packer/scripts/04-tools.ps1's rename
 # there is what actually creates 'Inbox' instead of 'Samples' on this
 # image too).
-SAMPLE_SHARE    = f'\\\\{VM_HOST}\\Inbox'
-LOGS_SHARE      = f'\\\\{VM_HOST}\\Logs'
+SAMPLE_SHARE = f"\\\\{VM_HOST}\\Inbox"
+LOGS_SHARE = f"\\\\{VM_HOST}\\Logs"
 
 
 def sha256_of(path: Path) -> str:
     h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(65536), b''):
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
 
 
 def virsh(cmd: list, timeout: int = 120) -> str:
     result = subprocess.run(
-        [VIRSH_PATH, '--connect', LIBVIRT_URI] + cmd,
-        capture_output=True, text=True, timeout=timeout,
+        [VIRSH_PATH, "--connect", LIBVIRT_URI] + cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
     )
     if result.returncode != 0:
-        raise RuntimeError(f'virsh {" ".join(cmd)} failed: {result.stderr.strip()}')
+        raise RuntimeError(f"virsh {' '.join(cmd)} failed: {result.stderr.strip()}")
     return result.stdout.strip()
 
 
@@ -116,16 +117,21 @@ def revert_to_golden():
     """Reset win11-ghosts to a fresh clone of win11-ghosts.qcow2 -- never
     win11-analysis.qcow2 (#326's own constraint). Same cold-boot-every-run
     reasoning as run_sample.py's version (#358): no virsh snapshot here."""
-    log.info(f'Resetting {VM_DOMAIN} to a fresh clone of {GOLDEN_IMAGE}')
-    if 'analysis' in GOLDEN_IMAGE.name:
-        raise RuntimeError(f'refusing to revert against {GOLDEN_IMAGE} -- must be win11-ghosts.qcow2')
-    subprocess.run([VIRSH_PATH, '--connect', LIBVIRT_URI, 'destroy', VM_DOMAIN],
-                    capture_output=True, text=True)
+    log.info(f"Resetting {VM_DOMAIN} to a fresh clone of {GOLDEN_IMAGE}")
+    if "analysis" in GOLDEN_IMAGE.name:
+        raise RuntimeError(
+            f"refusing to revert against {GOLDEN_IMAGE} -- must be win11-ghosts.qcow2"
+        )
+    subprocess.run(
+        [VIRSH_PATH, "--connect", LIBVIRT_URI, "destroy", VM_DOMAIN], capture_output=True, text=True
+    )
     if VM_DISK.exists():
         VM_DISK.unlink()
     subprocess.run(
-        ['qemu-img', 'create', '-f', 'qcow2', '-F', 'qcow2', '-b', str(GOLDEN_IMAGE), str(VM_DISK)],
-        check=True, capture_output=True, text=True,
+        ["qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", str(GOLDEN_IMAGE), str(VM_DISK)],
+        check=True,
+        capture_output=True,
+        text=True,
     )
     # Belt-and-braces for a libvirt nvram-template-conversion bug hit live
     # in #326/#327 on this host: `virsh start` on a domain whose nvram
@@ -134,27 +140,40 @@ def revert_to_golden():
     # first time; a later run finds it already there and skips this.
     if not NVRAM.exists():
         subprocess.run(
-            ['qemu-img', 'convert', '-f', 'raw', '-O', 'qcow2',
-             '/usr/share/OVMF/OVMF_VARS_4M.ms.fd', str(NVRAM)],
-            check=True, capture_output=True, text=True,
+            [
+                "qemu-img",
+                "convert",
+                "-f",
+                "raw",
+                "-O",
+                "qcow2",
+                "/usr/share/OVMF/OVMF_VARS_4M.ms.fd",
+                str(NVRAM),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
         )
-    virsh(['start', VM_DOMAIN])
-    log.info('Domain reset and running; waiting for WinRM')
+    virsh(["start", VM_DOMAIN])
+    log.info("Domain reset and running; waiting for WinRM")
 
 
 def winrm_run(ps_command: str, timeout: int = 60) -> dict:
     if winrm is None:
-        raise RuntimeError('pywinrm not installed. Run: pip install pywinrm')
+        raise RuntimeError("pywinrm not installed. Run: pip install pywinrm")
     session = winrm.Session(
-        VM_HOST, auth=(VM_USER, VM_PASS),
-        transport='ntlm', server_cert_validation='ignore',
-        read_timeout_sec=timeout + 10, operation_timeout_sec=timeout,
+        VM_HOST,
+        auth=(VM_USER, VM_PASS),
+        transport="ntlm",
+        server_cert_validation="ignore",
+        read_timeout_sec=timeout + 10,
+        operation_timeout_sec=timeout,
     )
     result = session.run_ps(ps_command)
     return {
-        'stdout': result.std_out.decode('utf-8', errors='replace'),
-        'stderr': result.std_err.decode('utf-8', errors='replace'),
-        'status_code': result.status_code,
+        "stdout": result.std_out.decode("utf-8", errors="replace"),
+        "stderr": result.std_err.decode("utf-8", errors="replace"),
+        "status_code": result.status_code,
     }
 
 
@@ -162,22 +181,29 @@ def wait_for_winrm(max_wait: int = 300):
     deadline = time.time() + max_wait
     while time.time() < deadline:
         try:
-            result = winrm_run('Write-Output ready', timeout=10)
-            if 'ready' in result['stdout']:
-                log.info('WinRM ready')
+            result = winrm_run("Write-Output ready", timeout=10)
+            if "ready" in result["stdout"]:
+                log.info("WinRM ready")
                 return
         except Exception as e:
-            log.debug(f'WinRM not ready yet: {e}')
+            log.debug(f"WinRM not ready yet: {e}")
         time.sleep(5)
-    raise TimeoutError('WinRM not responsive after boot')
+    raise TimeoutError("WinRM not responsive after boot")
 
 
 def copy_sample_to_vm(sample_path: Path, sha: str) -> str:
-    dest_name = f'{sha[:16]}.exe'
+    dest_name = f"{sha[:16]}.exe"
     result = subprocess.run(
-        ['smbclient', SAMPLE_SHARE, '-U', f'{VM_USER}%{VM_PASS}',
-         '-c', f'put {sample_path} {dest_name}'],
-        capture_output=True, timeout=60,
+        [
+            "smbclient",
+            SAMPLE_SHARE,
+            "-U",
+            f"{VM_USER}%{VM_PASS}",
+            "-c",
+            f"put {sample_path} {dest_name}",
+        ],
+        capture_output=True,
+        timeout=60,
     )
     # #2252: an SMB hiccup (share briefly unavailable post-boot, auth blip,
     # transient reset) used to return here unchecked -- the sample never
@@ -186,16 +212,16 @@ def copy_sample_to_vm(sample_path: Path, sha: str) -> str:
     # empty. smbclient exits non-zero on a failed `put` inside `-c`.
     if result.returncode != 0:
         raise RuntimeError(
-            f'smbclient put failed (rc={result.returncode}): '
-            f'{result.stderr.decode(errors="replace").strip()}'
+            f"smbclient put failed (rc={result.returncode}): "
+            f"{result.stderr.decode(errors='replace').strip()}"
         )
-    log.info(f'Sample copied to VM as {dest_name}')
-    return f'C:\\Inbox\\{dest_name}'
+    log.info(f"Sample copied to VM as {dest_name}")
+    return f"C:\\Inbox\\{dest_name}"
 
 
-GHOSTS_CLIENT_DIR  = r'C:\Program Files\Contoso\EndpointAgent'
-GHOSTS_CLIENT_EXE  = GHOSTS_CLIENT_DIR + r'\EndpointAgent.exe'
-GHOSTS_TASK_NAME   = 'Contoso Endpoint Agent Sync'
+GHOSTS_CLIENT_DIR = r"C:\Program Files\Contoso\EndpointAgent"
+GHOSTS_CLIENT_EXE = GHOSTS_CLIENT_DIR + r"\EndpointAgent.exe"
+GHOSTS_TASK_NAME = "Contoso Endpoint Agent Sync"
 
 
 def start_ghosts_client():
@@ -232,15 +258,15 @@ def start_ghosts_client():
     ps = (
         f'$action = New-ScheduledTaskAction -Execute "{GHOSTS_CLIENT_EXE}" '
         f'-WorkingDirectory "{GHOSTS_CLIENT_DIR}"; '
-        '$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date); '
+        "$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date); "
         '$principal = New-ScheduledTaskPrincipal -UserId "analyst" -LogonType Interactive -RunLevel Highest; '
-        '$settings = New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero); '
+        "$settings = New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero); "
         f'Register-ScheduledTask -TaskName "{GHOSTS_TASK_NAME}" '
-        '-Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null; '
+        "-Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null; "
         f'Start-ScheduledTask -TaskName "{GHOSTS_TASK_NAME}"'
     )
     result = winrm_run(ps, timeout=30)
-    log.info(f'GHOSTS client launch: {result["stdout"].strip()} {result["stderr"].strip()}')
+    log.info(f"GHOSTS client launch: {result['stdout'].strip()} {result['stderr'].strip()}")
 
 
 def stop_persona_daemon():
@@ -253,26 +279,26 @@ def stop_persona_daemon():
     for anything that boots it without the GHOSTS client (a bare
     win11-ghosts.qcow2 clone used the way win11-sandbox is used, say)."""
     winrm_run(
-        'Stop-Process -Name PersonaDaemon -Force -ErrorAction SilentlyContinue; '
+        "Stop-Process -Name PersonaDaemon -Force -ErrorAction SilentlyContinue; "
         'Disable-ScheduledTask -TaskName "Windows Shell Experience Helper" '
-        '-ErrorAction SilentlyContinue | Out-Null',
+        "-ErrorAction SilentlyContinue | Out-Null",
         timeout=30,
     )
 
 
 def sysmon_snapshot(tag: str):
     winrm_run(
-        f'wevtutil epl Microsoft-Windows-Sysmon/Operational C:\\Logs\\sysmon_{tag}.evtx '
-        '-ErrorAction SilentlyContinue',
+        f"wevtutil epl Microsoft-Windows-Sysmon/Operational C:\\Logs\\sysmon_{tag}.evtx "
+        "-ErrorAction SilentlyContinue",
         timeout=30,
     )
 
 
 def execute_sample(vm_path: str):
-    log.info(f'Executing sample: {vm_path}')
+    log.info(f"Executing sample: {vm_path}")
     result = winrm_run(
         f'$proc = Start-Process -FilePath "{vm_path}" '
-        '-PassThru -WindowStyle Normal; '
+        "-PassThru -WindowStyle Normal; "
         f'Write-Output "PID: $($proc.Id)"',
         timeout=30,
     )
@@ -281,7 +307,7 @@ def execute_sample(vm_path: str):
     # C:\Inbox\<sha>.exe") -- both the non-zero status_code and the missing
     # "PID:" line were previously discarded, so this looked identical to a
     # real execution to every caller downstream.
-    if result['status_code'] != 0 or 'PID:' not in result['stdout']:
+    if result["status_code"] != 0 or "PID:" not in result["stdout"]:
         raise RuntimeError(
             f"execute_sample: Start-Process did not report a PID "
             f"(status_code={result['status_code']}): "
@@ -293,8 +319,8 @@ def get_guest_hostname() -> str:
     """The golden image bakes in a fixed persona hostname (e.g.
     acp-fin0142) -- ask the guest directly rather than hardcoding it, so
     this keeps working if the persona baked into the image ever changes."""
-    result = winrm_run('$env:COMPUTERNAME', timeout=15)
-    return result['stdout'].strip()
+    result = winrm_run("$env:COMPUTERNAME", timeout=15)
+    return result["stdout"].strip()
 
 
 def fetch_ghosts_activity(hostname: str) -> dict:
@@ -321,30 +347,40 @@ def fetch_ghosts_activity(hostname: str) -> dict:
     "ACP-FIN0142", the API stores "acp-fin0142")."""
     try:
         with urllib.request.urlopen(
-            f'http://{GHOSTS_API_ADDR}/api/machines?q=', timeout=10
+            f"http://{GHOSTS_API_ADDR}/api/machines?q=", timeout=10
         ) as resp:
             machines = json.loads(resp.read())
         hostname_lower = hostname.lower()
         match = next(
-            (m for m in machines
-             if (m.get('name') or '').lower() == hostname_lower
-             or (m.get('host') or '').lower() == hostname_lower),
+            (
+                m
+                for m in machines
+                if (m.get("name") or "").lower() == hostname_lower
+                or (m.get("host") or "").lower() == hostname_lower
+            ),
             None,
         )
-        return match or {'error': f'no machine found with name {hostname}'}
+        return match or {"error": f"no machine found with name {hostname}"}
     except Exception as e:
-        log.error(f'GHOSTS activity fetch failed: {e}', exc_info=True)
-        return {'error': str(e)}
+        log.error(f"GHOSTS activity fetch failed: {e}", exc_info=True)
+        return {"error": str(e)}
 
 
 def collect_artifacts(sha: str, out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    files_to_get = ['sysmon_before.evtx', 'sysmon_after.evtx']
+    files_to_get = ["sysmon_before.evtx", "sysmon_after.evtx"]
     for fname in files_to_get:
         result = subprocess.run(
-            ['smbclient', LOGS_SHARE, '-U', f'{VM_USER}%{VM_PASS}',
-             '-c', f'get {fname} {out_dir}/{fname}'],
-            capture_output=True, timeout=60,
+            [
+                "smbclient",
+                LOGS_SHARE,
+                "-U",
+                f"{VM_USER}%{VM_PASS}",
+                "-c",
+                f"get {fname} {out_dir}/{fname}",
+            ],
+            capture_output=True,
+            timeout=60,
         )
         # #2252: an unchecked failure here left a missing sysmon evtx
         # silently absent -- the run still reported 'completed' with no
@@ -352,100 +388,106 @@ def collect_artifacts(sha: str, out_dir: Path) -> dict:
         # copy_sample_to_vm, so the same rc check applies.
         if result.returncode != 0:
             raise RuntimeError(
-                f'smbclient get {fname} failed (rc={result.returncode}): '
-                f'{result.stderr.decode(errors="replace").strip()}'
+                f"smbclient get {fname} failed (rc={result.returncode}): "
+                f"{result.stderr.decode(errors='replace').strip()}"
             )
     try:
         hostname = get_guest_hostname()
     except Exception as e:
-        log.error(f'Could not read guest hostname for GHOSTS lookup: {e}')
-        hostname = ''
-    ghosts_activity = fetch_ghosts_activity(hostname) if hostname else {'error': 'could not determine guest hostname'}
-    (out_dir / 'ghosts_activity.json').write_text(json.dumps(ghosts_activity, indent=2))
-    log.info(f'Artifacts collected to {out_dir}')
+        log.error(f"Could not read guest hostname for GHOSTS lookup: {e}")
+        hostname = ""
+    ghosts_activity = (
+        fetch_ghosts_activity(hostname)
+        if hostname
+        else {"error": "could not determine guest hostname"}
+    )
+    (out_dir / "ghosts_activity.json").write_text(json.dumps(ghosts_activity, indent=2))
+    log.info(f"Artifacts collected to {out_dir}")
     return ghosts_activity
 
 
 def detonate(sample_path: Path, results_dir: Path):
     sha = sha256_of(sample_path)
-    stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
-    job = f'windows-ghosts-{stamp}-{sha[:12]}'
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    job = f"windows-ghosts-{stamp}-{sha[:12]}"
     out = results_dir / sha
     started_at = datetime.now(UTC)
 
-    log.info(f'=== Detonating (GHOSTS route): {sample_path} ({sha[:16]}...) ===')
+    log.info(f"=== Detonating (GHOSTS route): {sample_path} ({sha[:16]}...) ===")
 
     row = {
-        'version': 1,
-        'job': job,
-        'sha256': sha,
-        'capture_name': sample_path.name,
-        'source': 'workbench',
-        'requested_at': started_at.isoformat(),
-        'route': 'windows-ghosts',
-        'platform': 'Windows',
-        'network': 'wan-permitted',
-        'guest_started': False,
-        'run_status': 'failed',
-        'exit_status': 'unknown',
+        "version": 1,
+        "job": job,
+        "sha256": sha,
+        "capture_name": sample_path.name,
+        "source": "workbench",
+        "requested_at": started_at.isoformat(),
+        "route": "windows-ghosts",
+        "platform": "Windows",
+        "network": "wan-permitted",
+        "guest_started": False,
+        "run_status": "failed",
+        "exit_status": "unknown",
     }
 
     try:
         revert_to_golden()
         wait_for_winrm()
-        row['guest_started'] = True
+        row["guest_started"] = True
         stop_persona_daemon()
         vm_path = copy_sample_to_vm(sample_path, sha)
         start_ghosts_client()
-        sysmon_snapshot('before')
+        sysmon_snapshot("before")
 
-        row['started_at'] = datetime.now(UTC).isoformat()
+        row["started_at"] = datetime.now(UTC).isoformat()
         execute_sample(vm_path)
-        log.info(f'Observing for {OBS_SECS} seconds...')
+        log.info(f"Observing for {OBS_SECS} seconds...")
         time.sleep(OBS_SECS)
 
-        sysmon_snapshot('after')
+        sysmon_snapshot("after")
         ghosts_activity = collect_artifacts(sha, out)
-        row['ghosts_activity'] = ghosts_activity
-        row['exit_status'] = 'completed'
-        row['run_status'] = 'completed'
+        row["ghosts_activity"] = ghosts_activity
+        row["exit_status"] = "completed"
+        row["run_status"] = "completed"
     except Exception as e:
-        log.error('Detonation failed', exc_info=True)
-        row['failure_reason'] = str(e)
-        row['exit_status'] = 'unknown'
-        row['run_status'] = 'failed'
+        log.error("Detonation failed", exc_info=True)
+        row["failure_reason"] = str(e)
+        row["exit_status"] = "unknown"
+        row["run_status"] = "failed"
     finally:
-        row['completed_at'] = datetime.now(UTC).isoformat()
-        row['duration_seconds'] = (datetime.now(UTC) - started_at).total_seconds()
-        log.info('Resetting VM to golden image (cleanup)...')
+        row["completed_at"] = datetime.now(UTC).isoformat()
+        row["duration_seconds"] = (datetime.now(UTC) - started_at).total_seconds()
+        log.info("Resetting VM to golden image (cleanup)...")
         try:
             revert_to_golden()
         except Exception as e:
-            log.error(f'VM revert failed: {e}')
+            log.error(f"VM revert failed: {e}")
 
     results_dir.mkdir(parents=True, exist_ok=True)
-    result_path = results_dir / f'{job}.json'
+    result_path = results_dir / f"{job}.json"
     result_path.write_text(json.dumps(row, indent=2))
-    log.info(f'Result written: {result_path}')
-    return row['run_status'] == 'completed'
+    log.info(f"Result written: {result_path}")
+    return row["run_status"] == "completed"
 
 
 def main():
-    parser = argparse.ArgumentParser(description='GHOSTS Sandbox Orchestrator (#328)')
-    parser.add_argument('--sample', required=True, help='Path to the sample to detonate')
-    parser.add_argument('--results-dir',
-                         help='Where to write the result JSON (default: $GHOSTS_SANDBOX_RESULTS_DIR)')
+    parser = argparse.ArgumentParser(description="GHOSTS Sandbox Orchestrator (#328)")
+    parser.add_argument("--sample", required=True, help="Path to the sample to detonate")
+    parser.add_argument(
+        "--results-dir",
+        help="Where to write the result JSON (default: $GHOSTS_SANDBOX_RESULTS_DIR)",
+    )
     args = parser.parse_args()
     results_dir = Path(args.results_dir) if args.results_dir else ARTIFACT_DIR
 
     sample_path = Path(args.sample)
     if not sample_path.exists():
-        log.error(f'Sample not found: {sample_path}')
+        log.error(f"Sample not found: {sample_path}")
         return 1
 
     ok = detonate(sample_path, results_dir)
     return 0 if ok else 1
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

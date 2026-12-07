@@ -89,9 +89,16 @@ PATTERNS = (
     # which is as much a not-a-literal as the bare `${...}`/`$(...)` cases
     # and which the sibling `\"?<` placeholder exemption already tolerates a
     # leading quote for.
-    (re.compile(r"(?m)^[ \t]*[A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)[ \t]*=[ \t]*(?!(?:(?i:change.?me)|DECOY_ONLY|\"?\$[\{\(]|\"?<|$))[^#\s]{8,}"), "literal credential assignment"),
-    (re.compile(r"(?i)https?://[^/\s:@]+:[^/\s@]+@(?P<host>[^/\s:@?#]+)"),
-     "credential embedded in URL"),
+    (
+        re.compile(
+            r"(?m)^[ \t]*[A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY)[ \t]*=[ \t]*(?!(?:(?i:change.?me)|DECOY_ONLY|\"?\$[\{\(]|\"?<|$))[^#\s]{8,}"
+        ),
+        "literal credential assignment",
+    ),
+    (
+        re.compile(r"(?i)https?://[^/\s:@]+:[^/\s@]+@(?P<host>[^/\s:@?#]+)"),
+        "credential embedded in URL",
+    ),
 )
 
 # #2290: a match whose host is an RFC 2606 / RFC 6761 reserved name is not a
@@ -122,6 +129,8 @@ def _is_exempt(reason: str, match: re.Match[str]) -> bool:
         return False
     host = (match.groupdict().get("host") or "").lower().rstrip(".")
     return host.endswith(RESERVED_TLDS)
+
+
 # #1920: the VPS Traefik config is not documentation -- install-vps.sh
 # provisions the live router set straight out of it, so a real hostname
 # committed here is a smoke test that resolves somebody's production DNS
@@ -133,7 +142,14 @@ GENERIC_DOMAIN_GLOBS = ("vps/traefik/*.yml", "vps/traefik/*.yaml")
 HOST_RULE = re.compile(r"Host\(`([^`]+)`\)")
 
 BINARY_SUFFIXES = {
-    ".pcap", ".pcapng", ".qcow2", ".img", ".p12", ".pfx", ".key", ".pem",
+    ".pcap",
+    ".pcapng",
+    ".qcow2",
+    ".img",
+    ".p12",
+    ".pfx",
+    ".key",
+    ".pem",
 }
 
 

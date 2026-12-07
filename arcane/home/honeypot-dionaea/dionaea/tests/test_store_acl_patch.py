@@ -13,6 +13,7 @@ asserting on the substituted text, and skips rather than fails where setfacl is
 unavailable -- the behaviour is what matters, and a CI box without the acl
 package cannot demonstrate it either way.
 """
+
 import ast
 import os
 import shutil
@@ -25,7 +26,7 @@ from pathlib import Path
 PATCH = Path(__file__).resolve().parent.parent / "store_acl_patch.py"
 
 # The exact shape of dionaea's storehandler around the hardlink.
-STORE_STUB = '''import os
+STORE_STUB = """import os
 
 logger = None
 
@@ -38,13 +39,13 @@ class storehandler:
             os.stat(n)
         except OSError:
             os.link(p, n)
-'''
+"""
 
 
 def load_patch(target: Path):
     """Load store_acl_patch with TARGET redirected at `target`."""
     source = PATCH.read_text().replace(
-        'Path("/opt/dionaea/lib/dionaea/python/dionaea/store.py")', f'Path({str(target)!r})'
+        'Path("/opt/dionaea/lib/dionaea/python/dionaea/store.py")', f"Path({str(target)!r})"
     )
     namespace = {"__name__": "store_acl_patch_under_test"}
     exec(compile(source, str(PATCH), "exec"), namespace)
@@ -66,9 +67,7 @@ class ApplyPatch(unittest.TestCase):
         self.assertIn("_apply_download_dir_acl(n)", patched)
         self.assertIn("def _apply_download_dir_acl", patched)
         # Order matters: the ACL can only be applied to a link that exists.
-        self.assertLess(
-            patched.index("os.link(p, n)"), patched.index("_apply_download_dir_acl(n)")
-        )
+        self.assertLess(patched.index("os.link(p, n)"), patched.index("_apply_download_dir_acl(n)"))
 
     def test_is_idempotent(self):
         self.ns["main"]()
@@ -129,7 +128,8 @@ class RuntimeCompatibility(unittest.TestCase):
         helper = self._code_only(source[start:end])
         for needle, why in self.FORBIDDEN:
             self.assertNotIn(
-                needle, helper,
+                needle,
+                helper,
                 f"{needle} appears in the injected helper -- {why}, and dionaea "
                 f"embeds 3.6, so this would fail silently at runtime",
             )
@@ -158,8 +158,13 @@ class ApplyAcl(unittest.TestCase):
         # Same shape as the real payload store: one named reader, nothing for
         # group or other.
         rc = subprocess.run(
-            ["setfacl", "-d", "-m", f"u:{os.getlogin() if os.getuid() else 'nobody'}:r-x",
-             str(binaries)],
+            [
+                "setfacl",
+                "-d",
+                "-m",
+                f"u:{os.getlogin() if os.getuid() else 'nobody'}:r-x",
+                str(binaries),
+            ],
             capture_output=True,
         )
         if rc.returncode != 0:
@@ -173,17 +178,25 @@ class ApplyAcl(unittest.TestCase):
         linked = binaries / "deadbeef"
         os.link(source, linked)
 
-        before = subprocess.run(["getfacl", "-p", str(linked)],
-                                capture_output=True, text=True).stdout
-        self.assertNotIn("user:", before.replace("user::", ""),
-                         "precondition: a hardlink should carry no named ACL entry")
+        before = subprocess.run(
+            ["getfacl", "-p", str(linked)], capture_output=True, text=True
+        ).stdout
+        self.assertNotIn(
+            "user:",
+            before.replace("user::", ""),
+            "precondition: a hardlink should carry no named ACL entry",
+        )
 
         self.apply(str(linked))
 
-        after = subprocess.run(["getfacl", "-p", str(linked)],
-                               capture_output=True, text=True).stdout
-        named = [ln for ln in after.splitlines()
-                 if ln.startswith("user:") and not ln.startswith("user::")]
+        after = subprocess.run(
+            ["getfacl", "-p", str(linked)], capture_output=True, text=True
+        ).stdout
+        named = [
+            ln
+            for ln in after.splitlines()
+            if ln.startswith("user:") and not ln.startswith("user::")
+        ]
         self.assertTrue(named, f"expected a named user entry after the fix, got:\n{after}")
 
     def test_falls_back_to_the_directory_access_acl(self):
@@ -195,15 +208,16 @@ class ApplyAcl(unittest.TestCase):
         binaries.mkdir()
         who = "nobody"
         # Access ACL only. No -d, so no default entries exist at all.
-        rc = subprocess.run(["setfacl", "-m", f"u:{who}:r-x", str(binaries)],
-                            capture_output=True)
+        rc = subprocess.run(["setfacl", "-m", f"u:{who}:r-x", str(binaries)], capture_output=True)
         if rc.returncode != 0:
             self.skipTest("cannot set an ACL on this filesystem")
 
-        listing = subprocess.run(["getfacl", "-p", str(binaries)],
-                                 capture_output=True, text=True).stdout
-        self.assertNotIn("default:", listing,
-                         "precondition: this directory must have no default ACL")
+        listing = subprocess.run(
+            ["getfacl", "-p", str(binaries)], capture_output=True, text=True
+        ).stdout
+        self.assertNotIn(
+            "default:", listing, "precondition: this directory must have no default ACL"
+        )
 
         source = self.dir / "acc-src"
         source.write_bytes(b"MZ")
@@ -213,10 +227,10 @@ class ApplyAcl(unittest.TestCase):
 
         self.apply(str(linked))
 
-        after = subprocess.run(["getfacl", "-p", str(linked)],
-                               capture_output=True, text=True).stdout
-        named = [ln for ln in after.splitlines()
-                 if ln.startswith(f"user:{who}")]
+        after = subprocess.run(
+            ["getfacl", "-p", str(linked)], capture_output=True, text=True
+        ).stdout
+        named = [ln for ln in after.splitlines() if ln.startswith(f"user:{who}")]
         self.assertTrue(
             named,
             f"expected the directory's access entry to be copied onto the file, got:\n{after}",
@@ -230,11 +244,13 @@ class ApplyAcl(unittest.TestCase):
         plain.mkdir()
         target = plain / "file"
         target.write_bytes(b"x")
-        before = subprocess.run(["getfacl", "-p", str(target)],
-                                capture_output=True, text=True).stdout
+        before = subprocess.run(
+            ["getfacl", "-p", str(target)], capture_output=True, text=True
+        ).stdout
         self.apply(str(target))
-        after = subprocess.run(["getfacl", "-p", str(target)],
-                               capture_output=True, text=True).stdout
+        after = subprocess.run(
+            ["getfacl", "-p", str(target)], capture_output=True, text=True
+        ).stdout
         self.assertEqual(before, after)
 
 

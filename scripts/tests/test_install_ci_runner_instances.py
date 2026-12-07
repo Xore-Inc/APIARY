@@ -35,10 +35,18 @@ def _derivation_block() -> str:
 
 def derive(*cli_args: str) -> dict[str, str]:
     """Run the real derivation logic under bash with the given CLI args."""
-    script = _derivation_block() + '\nprintf "%s\\n" "$RUNNER_HOME" "$RUNNER_USER" "$name" "$RUNNER_LABELS"\n'
+    script = (
+        _derivation_block()
+        + '\nprintf "%s\\n" "$RUNNER_HOME" "$RUNNER_USER" "$name" "$RUNNER_LABELS"\n'
+    )
     result = subprocess.run(
-        ["bash", "-c", 'RUNNER_LABELS="self-hosted,linux,x64,honeypot-ci"\n' + script,
-         "install-ci-runner.sh", *cli_args],
+        [
+            "bash",
+            "-c",
+            'RUNNER_LABELS="self-hosted,linux,x64,honeypot-ci"\n' + script,
+            "install-ci-runner.sh",
+            *cli_args,
+        ],
         check=True,
         capture_output=True,
         text=True,

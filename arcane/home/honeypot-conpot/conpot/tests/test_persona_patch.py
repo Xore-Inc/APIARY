@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Test conpot/persona_patch.py (#4119, TOML port) against a fixture tree
 shaped like the real conpot v1.0.0 templates directory."""
+
 import tempfile
 import tomllib
 import unittest
@@ -8,7 +9,7 @@ from pathlib import Path
 
 MODULE_PATH = Path(__file__).resolve().parent.parent / "persona_patch.py"
 
-DEFAULT_TEMPLATE_TOML = '''[core.template]
+DEFAULT_TEMPLATE_TOML = """[core.template]
 unit = "multi-protocol sample"
 vendor = "Conpot"
 description = "Sample profile enabling most Conpot protocols (Siemens-flavored identity strings for deception)"
@@ -27,9 +28,9 @@ s7_id = "88111222"
 s7_module_type = "IM151-8 PN/DP CPU"
 empty = ""
 s7_db1 = { value = "bytearray(256)" }
-'''
+"""
 
-DEFAULT_S7COMM_TOML = '''[s7comm]
+DEFAULT_S7COMM_TOML = """[s7comm]
 enabled = true
 host = "0.0.0.0"
 port = 10201
@@ -49,11 +50,11 @@ name = "Component Identification"
 items = [
   { id = "W#16#000B", name = "location", value = "empty" },
 ]
-'''
+"""
 
-DEFAULT_MODBUS_TOML = '[modbus]\nenabled = true\nport = 5020\n'
+DEFAULT_MODBUS_TOML = "[modbus]\nenabled = true\nport = 5020\n"
 
-IEC104_TEMPLATE_TOML = '''[core.template]
+IEC104_TEMPLATE_TOML = """[core.template]
 unit = "S7-300"
 vendor = "Siemens"
 description = "Creates a simple device for IEC 60870-5-104"
@@ -66,7 +67,7 @@ sysContact = ""
 sysName = ""
 sysLocation = ""
 CommonAddress = "0x1e28"
-'''
+"""
 
 
 def _build_fixture_root(tmp: Path) -> Path:
@@ -114,8 +115,12 @@ class PersonaPatchTest(unittest.TestCase):
                 self.assertIn("s7_location", mappings)
 
                 s7comm_text = (root / name / "s7comm.toml").read_text()
-                self.assertIn('name = "hardware_identification", value = "s7_hardware"', s7comm_text)
-                self.assertIn('name = "firmware_identification", value = "s7_firmware"', s7comm_text)
+                self.assertIn(
+                    'name = "hardware_identification", value = "s7_hardware"', s7comm_text
+                )
+                self.assertIn(
+                    'name = "firmware_identification", value = "s7_firmware"', s7comm_text
+                )
                 self.assertIn('name = "location", value = "s7_location"', s7comm_text)
                 # ports rewritten to the privileged convention
                 self.assertEqual(tomllib.loads(s7comm_text)["s7comm"]["port"], 102)

@@ -59,21 +59,23 @@ try:
 except ImportError:
     winrm = None
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
-VM_HOST     = os.environ.get('VM_HOST', '10.10.10.2')
-VM_USER     = os.environ.get('VM_USER', 'analyst')
+VM_HOST = os.environ.get("VM_HOST", "10.10.10.2")
+VM_USER = os.environ.get("VM_USER", "analyst")
 # Must match winrm_pass's actual default in packer/win11-analysis.pkr.hcl --
 # same drift as run_sample.py's VM_PASS, fixed there in #358.
-VM_PASS     = os.environ.get('VM_PASS', 'malware123!')
+VM_PASS = os.environ.get("VM_PASS", "malware123!")
 # #956: 'Samples' -> 'Inbox' -- see run_sample.py's own SAMPLE_SHARE
 # comment for the full reasoning (pafish's gensandbox_path() flags any
 # module path containing "\SAMPLE"; confirmed live in this exact script's
 # own pafish run, C:\Samples\pafish.exe read traced!).
-SAMPLE_SHARE = f'\\\\{VM_HOST}\\Inbox'
-LOGS_SHARE   = f'\\\\{VM_HOST}\\Logs'
-RESULTS_DIR  = Path(__file__).resolve().parents[3] / 'docs' / 'sandbox' / 'windows' / 'vm-detection-results'
+SAMPLE_SHARE = f"\\\\{VM_HOST}\\Inbox"
+LOGS_SHARE = f"\\\\{VM_HOST}\\Logs"
+RESULTS_DIR = (
+    Path(__file__).resolve().parents[3] / "docs" / "sandbox" / "windows" / "vm-detection-results"
+)
 
 
 def winrm_run(ps_command: str, timeout: int = 300) -> dict:
@@ -91,13 +93,17 @@ def winrm_run(ps_command: str, timeout: int = 300) -> dict:
     a thread and give up waiting on that thread.
     """
     if winrm is None:
-        raise RuntimeError('pywinrm not installed. Run: pip install pywinrm')
+        raise RuntimeError("pywinrm not installed. Run: pip install pywinrm")
     session = winrm.Session(
-        VM_HOST, auth=(VM_USER, VM_PASS),
-        transport='ntlm', server_cert_validation='ignore',
-        read_timeout_sec=30, operation_timeout_sec=20,
+        VM_HOST,
+        auth=(VM_USER, VM_PASS),
+        transport="ntlm",
+        server_cert_validation="ignore",
+        read_timeout_sec=30,
+        operation_timeout_sec=20,
     )
     import concurrent.futures
+
     # Deliberately not `with ThreadPoolExecutor(...) as pool:` -- confirmed
     # live: that form's __exit__ calls shutdown(wait=True), which blocks
     # synchronously until the abandoned thread finishes before the
@@ -112,28 +118,36 @@ def winrm_run(ps_command: str, timeout: int = 300) -> dict:
         result = future.result(timeout=timeout)
     except concurrent.futures.TimeoutError:
         raise TimeoutError(
-            f'WinRM command did not return within {timeout}s -- likely hung '
-            f'on the guest (e.g. waiting on stdin). The underlying thread is '
-            f'abandoned, not killed; the guest-side process may still be '
-            f'running and should be checked/killed separately.'
+            f"WinRM command did not return within {timeout}s -- likely hung "
+            f"on the guest (e.g. waiting on stdin). The underlying thread is "
+            f"abandoned, not killed; the guest-side process may still be "
+            f"running and should be checked/killed separately."
         ) from None
     return {
-        'stdout': result.std_out.decode('utf-8', errors='replace'),
-        'stderr': result.std_err.decode('utf-8', errors='replace'),
-        'status_code': result.status_code,
+        "stdout": result.std_out.decode("utf-8", errors="replace"),
+        "stderr": result.std_err.decode("utf-8", errors="replace"),
+        "status_code": result.status_code,
     }
 
 
 def push_tool(local_path: Path, remote_name: str):
     subprocess.run(
-        ['smbclient', SAMPLE_SHARE, '-U', f'{VM_USER}%{VM_PASS}',
-         '-c', f'put {local_path} {remote_name}'],
-        check=True, capture_output=True, timeout=60,
+        [
+            "smbclient",
+            SAMPLE_SHARE,
+            "-U",
+            f"{VM_USER}%{VM_PASS}",
+            "-c",
+            f"put {local_path} {remote_name}",
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
     )
-    log.info(f'Pushed {local_path} -> C:\\Inbox\\{remote_name}')
+    log.info(f"Pushed {local_path} -> C:\\Inbox\\{remote_name}")
 
 
-def run_tool(remote_name: str, log_name: str, args: str = '', timeout: int = 300) -> dict:
+def run_tool(remote_name: str, log_name: str, args: str = "", timeout: int = 300) -> dict:
     """Run a tool on the guest and return its exit code plus captured output.
 
     Uses Start-Process -PassThru -Wait rather than plain redirection so a
@@ -179,28 +193,30 @@ def run_tool(remote_name: str, log_name: str, args: str = '', timeout: int = 300
     code as a failure rather than success (a genuinely-successful
     Start-Process -PassThru always yields a real $p.ExitCode, even 0).
     """
-    log.info(f'Running C:\\Inbox\\{remote_name} {args} ...')
-    stdin_path = f'C:\\Logs\\{log_name}.stdin'
-    arg_clause = f'-ArgumentList "{args}" ' if args else ''
+    log.info(f"Running C:\\Inbox\\{remote_name} {args} ...")
+    stdin_path = f"C:\\Logs\\{log_name}.stdin"
+    arg_clause = f'-ArgumentList "{args}" ' if args else ""
     out = winrm_run(
         f'"`n" | Out-File -Encoding ascii -NoNewline {stdin_path}; '
-        f'$p = Start-Process -FilePath C:\\Inbox\\{remote_name} {arg_clause}-PassThru -Wait '
-        f'-WindowStyle Hidden -RedirectStandardInput {stdin_path} '
-        f'-RedirectStandardOutput C:\\Logs\\{log_name} '
-        f'-RedirectStandardError C:\\Logs\\{log_name}.stderr; '
+        f"$p = Start-Process -FilePath C:\\Inbox\\{remote_name} {arg_clause}-PassThru -Wait "
+        f"-WindowStyle Hidden -RedirectStandardInput {stdin_path} "
+        f"-RedirectStandardOutput C:\\Logs\\{log_name} "
+        f"-RedirectStandardError C:\\Logs\\{log_name}.stderr; "
         f'"EXITCODE=$($p.ExitCode)"',
         timeout=timeout,
     )
-    m = re.search(r'EXITCODE=(-?\d*)', out['stdout'])
-    exit_code = m.group(1) if m and m.group(1) != '' else 'NONE'
+    m = re.search(r"EXITCODE=(-?\d*)", out["stdout"])
+    exit_code = m.group(1) if m and m.group(1) != "" else "NONE"
     body = winrm_run(
         f'Get-Content C:\\Logs\\{log_name} -Raw; "---STDERR---"; '
-        f'Get-Content C:\\Logs\\{log_name}.stderr -Raw'
+        f"Get-Content C:\\Logs\\{log_name}.stderr -Raw"
     )
-    return {'exit_code': exit_code, 'stdout': body['stdout']}
+    return {"exit_code": exit_code, "stdout": body["stdout"]}
 
 
-def run_tool_insession(remote_name: str, log_name: str, args: str = '', timeout: int = 300, poll_interval: int = 3) -> dict:
+def run_tool_insession(
+    remote_name: str, log_name: str, args: str = "", timeout: int = 300, poll_interval: int = 3
+) -> dict:
     """Same shape as run_tool() above, but launches the tool via a one-shot
     Interactive-logon scheduled task instead of directly over WinRM (#696).
 
@@ -232,7 +248,7 @@ def run_tool_insession(remote_name: str, log_name: str, args: str = '', timeout:
     stdin-feed/output-redirection trick run_tool() uses still applies --
     Register-ScheduledTaskAction has no I/O redirection of its own.
     """
-    log.info(f'Running C:\\Inbox\\{remote_name} {args} in-session (scheduled task) ...')
+    log.info(f"Running C:\\Inbox\\{remote_name} {args} in-session (scheduled task) ...")
     # A per-invocation-unique name, not just per-tool -- confirmed live
     # (2026-08-06 full-pipeline run) that reusing a fixed name across two
     # invocations in quick succession can silently no-op the second
@@ -246,11 +262,11 @@ def run_tool_insession(remote_name: str, log_name: str, args: str = '', timeout:
     # what actually caught it). A fresh name per call sidesteps whatever
     # the exact internal mechanism is, rather than relying on
     # Unregister-ScheduledTask having fully settled before the next call.
-    task_name = f'verify-insession-{log_name.replace(".", "-")}-{int(time.time() * 1000)}'
-    script_path = f'C:\\Logs\\{task_name}.ps1'
-    stdin_path = f'C:\\Logs\\{log_name}.stdin'
-    exit_path = f'C:\\Logs\\{log_name}.exitcode'
-    arg_clause = f"-ArgumentList '{args}' " if args else ''
+    task_name = f"verify-insession-{log_name.replace('.', '-')}-{int(time.time() * 1000)}"
+    script_path = f"C:\\Logs\\{task_name}.ps1"
+    stdin_path = f"C:\\Logs\\{log_name}.stdin"
+    exit_path = f"C:\\Logs\\{log_name}.exitcode"
+    arg_clause = f"-ArgumentList '{args}' " if args else ""
     script_body = (
         f"'`n' | Out-File -Encoding ascii -NoNewline '{stdin_path}'\n"
         f"$p = Start-Process -FilePath 'C:\\Inbox\\{remote_name}' {arg_clause}-PassThru -Wait "
@@ -259,7 +275,7 @@ def run_tool_insession(remote_name: str, log_name: str, args: str = '', timeout:
         f"-RedirectStandardError 'C:\\Logs\\{log_name}.stderr'\n"
         f"\"$($p.ExitCode)\" | Out-File -Encoding ascii -NoNewline '{exit_path}'\n"
     )
-    b64 = base64.b64encode(script_body.encode('utf-8')).decode('ascii')
+    b64 = base64.b64encode(script_body.encode("utf-8")).decode("ascii")
     winrm_run(
         f"[IO.File]::WriteAllText('{script_path}', "
         f"[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}')))"
@@ -278,12 +294,12 @@ def run_tool_insession(remote_name: str, log_name: str, args: str = '', timeout:
     winrm_run(register_cmd, timeout=60)
 
     deadline = time.time() + timeout
-    state = 'Running'
+    state = "Running"
     try:
         while time.time() < deadline:
             st = winrm_run(f"(Get-ScheduledTask -TaskName '{task_name}').State", timeout=30)
-            state = st['stdout'].strip()
-            if state != 'Running':
+            state = st["stdout"].strip()
+            if state != "Running":
                 break
             time.sleep(poll_interval)
     finally:
@@ -291,28 +307,32 @@ def run_tool_insession(remote_name: str, log_name: str, args: str = '', timeout:
         # a timed-out run must not confuse the next run_tool_insession call
         # (or a human) using the same task_name.
         try:
-            winrm_run(f"Unregister-ScheduledTask -TaskName '{task_name}' -Confirm:$false", timeout=30)
+            winrm_run(
+                f"Unregister-ScheduledTask -TaskName '{task_name}' -Confirm:$false", timeout=30
+            )
         except Exception:
             pass
 
-    if state == 'Running':
+    if state == "Running":
         raise TimeoutError(
-            f'{remote_name} did not finish within {timeout}s running in-session '
-            f'(scheduled task {task_name} still Running) -- likely hung on the '
-            f'guest. The task was unregistered but the guest-side process may '
-            f'still be running and should be checked/killed separately.'
+            f"{remote_name} did not finish within {timeout}s running in-session "
+            f"(scheduled task {task_name} still Running) -- likely hung on the "
+            f"guest. The task was unregistered but the guest-side process may "
+            f"still be running and should be checked/killed separately."
         )
 
     exit_out = winrm_run(f"Get-Content '{exit_path}' -ErrorAction SilentlyContinue")
-    exit_code = exit_out['stdout'].strip() or 'NONE'
+    exit_code = exit_out["stdout"].strip() or "NONE"
     body = winrm_run(
         f"Get-Content 'C:\\Logs\\{log_name}' -Raw; \"---STDERR---\"; "
         f"Get-Content 'C:\\Logs\\{log_name}.stderr' -Raw"
     )
-    return {'exit_code': exit_code, 'stdout': body['stdout']}
+    return {"exit_code": exit_code, "stdout": body["stdout"]}
 
 
-def run_snippet_insession(ps_snippet: str, log_name: str, timeout: int = 60, poll_interval: int = 2) -> str:
+def run_snippet_insession(
+    ps_snippet: str, log_name: str, timeout: int = 60, poll_interval: int = 2
+) -> str:
     """Same in-session scheduled-task mechanism as run_tool_insession() (#696),
     for a raw PowerShell snippet instead of a C:\\Inbox\\ binary (#368).
 
@@ -328,9 +348,9 @@ def run_snippet_insession(ps_snippet: str, log_name: str, timeout: int = 60, pol
     window -- a session-scoped API read from the wrong session, the same
     failure mode GetLastInputInfo() had, not a real residual tell.
     """
-    task_name = f'verify-snippet-{log_name.replace(".", "-")}-{int(time.time() * 1000)}'
-    script_path = f'C:\\Logs\\{task_name}.ps1'
-    out_path = f'C:\\Logs\\{log_name}'
+    task_name = f"verify-snippet-{log_name.replace('.', '-')}-{int(time.time() * 1000)}"
+    script_path = f"C:\\Logs\\{task_name}.ps1"
+    out_path = f"C:\\Logs\\{log_name}"
     # $(...) (the subexpression operator), not bare (...) -- confirmed live:
     # PowerShell's plain grouping operator only accepts a single pipeline
     # expression, not a semicolon-separated statement list. Wrapping
@@ -340,7 +360,7 @@ def run_snippet_insession(ps_snippet: str, log_name: str, timeout: int = 60, pol
     # returns nothing), which is exactly what happened the first time this
     # ran -- an empty screen_resolution result, not a real one.
     script_body = f"$({ps_snippet}) | Out-File -Encoding utf8 -NoNewline '{out_path}'\n"
-    b64 = base64.b64encode(script_body.encode('utf-8')).decode('ascii')
+    b64 = base64.b64encode(script_body.encode("utf-8")).decode("ascii")
     winrm_run(
         f"[IO.File]::WriteAllText('{script_path}', "
         f"[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}')))"
@@ -359,28 +379,30 @@ def run_snippet_insession(ps_snippet: str, log_name: str, timeout: int = 60, pol
     winrm_run(register_cmd, timeout=60)
 
     deadline = time.time() + timeout
-    state = 'Running'
+    state = "Running"
     try:
         while time.time() < deadline:
             st = winrm_run(f"(Get-ScheduledTask -TaskName '{task_name}').State", timeout=30)
-            state = st['stdout'].strip()
-            if state != 'Running':
+            state = st["stdout"].strip()
+            if state != "Running":
                 break
             time.sleep(poll_interval)
     finally:
         try:
-            winrm_run(f"Unregister-ScheduledTask -TaskName '{task_name}' -Confirm:$false", timeout=30)
+            winrm_run(
+                f"Unregister-ScheduledTask -TaskName '{task_name}' -Confirm:$false", timeout=30
+            )
         except Exception:
             pass
 
-    if state == 'Running':
+    if state == "Running":
         raise TimeoutError(
-            f'in-session snippet ({log_name}) did not finish within {timeout}s '
-            f'(scheduled task {task_name} still Running).'
+            f"in-session snippet ({log_name}) did not finish within {timeout}s "
+            f"(scheduled task {task_name} still Running)."
         )
 
     body = winrm_run(f"Get-Content '{out_path}' -Raw -ErrorAction SilentlyContinue")
-    return body['stdout'].strip()
+    return body["stdout"].strip()
 
 
 def check_residual_tells() -> dict:
@@ -396,8 +418,8 @@ def check_residual_tells() -> dict:
     resolution = run_snippet_insession(
         "Add-Type -AssemblyName System.Windows.Forms; "
         "$s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
-        "\"$($s.Width)x$($s.Height)\"",
-        'screen_resolution.txt',
+        '"$($s.Width)x$($s.Height)"',
+        "screen_resolution.txt",
     )
     uptime = winrm_run(
         "(Get-Date) - (gcim Win32_OperatingSystem).LastBootUpTime "
@@ -408,70 +430,70 @@ def check_residual_tells() -> dict:
         "| Select-Object -ExpandProperty Name"
     )
     return {
-        'screen_resolution': resolution,
-        'uptime_minutes': uptime['stdout'].strip(),
-        'virtio_devices': virtio['stdout'].strip() or '(none found)',
+        "screen_resolution": resolution,
+        "uptime_minutes": uptime["stdout"].strip(),
+        "virtio_devices": virtio["stdout"].strip() or "(none found)",
     }
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('--pafish', type=Path, help='Path to pafish.exe on the analysis host')
-    parser.add_argument('--al-khaser', type=Path, help='Path to al-khaser.exe on the analysis host')
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--pafish", type=Path, help="Path to pafish.exe on the analysis host")
+    parser.add_argument("--al-khaser", type=Path, help="Path to al-khaser.exe on the analysis host")
     args = parser.parse_args()
 
     if not args.pafish and not args.al_khaser:
-        parser.error('at least one of --pafish / --al-khaser is required')
+        parser.error("at least one of --pafish / --al-khaser is required")
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(UTC).strftime('%Y-%m-%dT%H%M%SZ')
-    report_path = RESULTS_DIR / f'{ts}.md'
+    ts = datetime.now(UTC).strftime("%Y-%m-%dT%H%M%SZ")
+    report_path = RESULTS_DIR / f"{ts}.md"
 
-    sections = [f'# VM detection verification — {ts}\n']
+    sections = [f"# VM detection verification — {ts}\n"]
 
     def render_section(name: str, out: dict) -> str:
-        code = out['exit_code']
-        if code not in ('0', ''):
+        code = out["exit_code"]
+        if code not in ("0", ""):
             return (
-                f'## {name}\n\n**FAILED to run — exit code {code}.** Not a '
+                f"## {name}\n\n**FAILED to run — exit code {code}.** Not a "
                 f'"no tells found" result; this tool did not actually execute. '
-                f'Check the exit code against Windows NTSTATUS values (e.g. '
-                f'-1073741515 / 0xC0000135 = STATUS_DLL_NOT_FOUND) before '
-                f'trusting anything else in this report.\n\n```\n{out["stdout"]}\n```\n'
+                f"Check the exit code against Windows NTSTATUS values (e.g. "
+                f"-1073741515 / 0xC0000135 = STATUS_DLL_NOT_FOUND) before "
+                f"trusting anything else in this report.\n\n```\n{out['stdout']}\n```\n"
             )
-        return f'## {name}\n\n```\n{out["stdout"]}\n```\n'
+        return f"## {name}\n\n```\n{out['stdout']}\n```\n"
 
     if args.pafish:
-        push_tool(args.pafish, 'pafish.exe')
+        push_tool(args.pafish, "pafish.exe")
         # #696: pafish's reverse-turing checks are session-scoped and can
         # never pass from WinRM's Session 0 -- run in-session instead so
         # this report reflects the real desktop's (Session 1) input state.
-        out = run_tool_insession('pafish.exe', 'pafish_out.txt')
-        sections.append(render_section('pafish', out))
+        out = run_tool_insession("pafish.exe", "pafish_out.txt")
+        sections.append(render_section("pafish", out))
 
     if args.al_khaser:
-        push_tool(args.al_khaser, 'al-khaser.exe')
+        push_tool(args.al_khaser, "al-khaser.exe")
         # Default --sleep/--delay is 600s x 9 timing mechanisms (up to 90min) --
         # see run_tool()'s docstring. 30s per mechanism (its own documented
         # example) still exercises every timing-evasion check, just without
         # the multi-hour wall-clock cost of the tool's own default.
-        out = run_tool('al-khaser.exe', 'al_khaser_out.txt', args='--sleep 30', timeout=600)
-        sections.append(render_section('al-khaser', out))
+        out = run_tool("al-khaser.exe", "al_khaser_out.txt", args="--sleep 30", timeout=600)
+        sections.append(render_section("al-khaser", out))
 
     tells = check_residual_tells()
     sections.append(
-        '## Residual tells (RESEARCH.md #1.2)\n\n'
+        "## Residual tells (RESEARCH.md #1.2)\n\n"
         f"- Screen resolution: `{tells['screen_resolution']}` (expected 1920x1080)\n"
         f"- System uptime: `{tells['uptime_minutes']}` minutes\n"
         f"- virtio-named devices: `{tells['virtio_devices']}`\n"
-        '- rdtsc-forced VM-exit timing: not automatable from PowerShell — '
-        'check pafish/al-khaser timing-check output above; no reliable KVM '
-        'fix exists for this one per RESEARCH.md.\n'
+        "- rdtsc-forced VM-exit timing: not automatable from PowerShell — "
+        "check pafish/al-khaser timing-check output above; no reliable KVM "
+        "fix exists for this one per RESEARCH.md.\n"
     )
 
-    report_path.write_text('\n'.join(sections))
-    log.info(f'Report written: {report_path}')
+    report_path.write_text("\n".join(sections))
+    log.info(f"Report written: {report_path}")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

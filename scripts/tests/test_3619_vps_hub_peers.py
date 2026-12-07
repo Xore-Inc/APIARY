@@ -7,6 +7,7 @@ ops/swarm/hosts/hub-peers.txt, rendered by ops/swarm/vps-hub-peer.sh. These
 tests render with fixture keys (never real ones) and check that the list
 agrees with every other place that names a hub spoke.
 """
+
 import base64
 import os
 import re
@@ -69,8 +70,9 @@ class HubPeerRenderTest(unittest.TestCase):
         # Only the placeholder path calls wg; a fixed key keeps it deterministic.
         (bindir / "wg").write_text(f"#!/bin/sh\necho {PLACEHOLDER_PUB}\n")
         (bindir / "wg").chmod(0o755)
-        self.env = dict(os.environ, APIARY_WG_DIR=str(self.wg),
-                        PATH=f"{bindir}:{os.environ['PATH']}")
+        self.env = dict(
+            os.environ, APIARY_WG_DIR=str(self.wg), PATH=f"{bindir}:{os.environ['PATH']}"
+        )
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -82,8 +84,12 @@ class HubPeerRenderTest(unittest.TestCase):
             (self.wg / f"{name}.psk").write_text(psk + "\n")
 
     def render(self, *args, peers=PEERS):
-        return subprocess.run(["sh", str(RENDERER), "render", str(peers), *args],
-                              env=self.env, capture_output=True, text=True)
+        return subprocess.run(
+            ["sh", str(RENDERER), "render", str(peers), *args],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
 
     def test_renders_every_spoke_from_host_key_files(self):
         self.write_keys("homeserver", HOME_PUB, HOME_PSK)
@@ -108,8 +114,13 @@ class HubPeerRenderTest(unittest.TestCase):
         """The real step_wireguard_config, with wg/systemctl stubbed."""
         self.write_keys("precision", PREC_PUB, PREC_PSK)
         etc = self.dir / "etc"
-        step = re.search(r"^step_wireguard_config\(\) \{.*?^\}\n", INSTALLER.read_text(),
-                         flags=re.M | re.S).group(0).replace("/etc/wireguard", str(self.wg))
+        step = (
+            re.search(
+                r"^step_wireguard_config\(\) \{.*?^\}\n", INSTALLER.read_text(), flags=re.M | re.S
+            )
+            .group(0)
+            .replace("/etc/wireguard", str(self.wg))
+        )
         script = f"""
 set -uo pipefail
 systemctl() {{ echo "systemctl $*" >> "{etc}/calls"; }}
@@ -131,8 +142,10 @@ step_wireguard_config
         self.assertIn("ListenPort = 51820\n", conf)
         self.assertIn("MTU = 1420\n", conf)
         peers = parse_peers(conf)
-        self.assertEqual({p["AllowedIPs"]: p["PublicKey"] for p in peers},
-                         {"10.8.0.2/32": HOME_PUB, "10.8.0.3/32": PREC_PUB})
+        self.assertEqual(
+            {p["AllowedIPs"]: p["PublicKey"] for p in peers},
+            {"10.8.0.2/32": HOME_PUB, "10.8.0.3/32": PREC_PUB},
+        )
         self.assertEqual(peers[1]["PresharedKey"], PREC_PSK)
         self.assertNotIn("PresharedKey", peers[0])  # pushed later by install-homeserver.sh
         self.assertTrue(all("Endpoint" not in p for p in peers))
@@ -146,12 +159,15 @@ step_wireguard_config
             "[Interface]\nAddress = 10.8.0.1/24\nPrivateKey = x\n"
             f"[Peer]\n# homeserver\nPublicKey = {HOME_PUB}\nPresharedKey = {HOME_PSK}\n"
             "AllowedIPs = 10.8.0.2/32\nEndpoint = 192.0.2.1:51820\n"
-            f"[Peer]\nPublicKey={PREC_PUB}\nPresharedKey ={PREC_PSK}\nAllowedIPs = 10.8.0.3/32\n")
+            f"[Peer]\nPublicKey={PREC_PUB}\nPresharedKey ={PREC_PSK}\nAllowedIPs = 10.8.0.3/32\n"
+        )
         res = self.render("10.8.0.2", "")
         self.assertEqual(res.returncode, 0, res.stderr)
         peers = parse_peers(res.stdout)
-        self.assertEqual([(p["PublicKey"], p["PresharedKey"], p["AllowedIPs"]) for p in peers],
-                         [(HOME_PUB, HOME_PSK, "10.8.0.2/32"), (PREC_PUB, PREC_PSK, "10.8.0.3/32")])
+        self.assertEqual(
+            [(p["PublicKey"], p["PresharedKey"], p["AllowedIPs"]) for p in peers],
+            [(HOME_PUB, HOME_PSK, "10.8.0.2/32"), (PREC_PUB, PREC_PSK, "10.8.0.3/32")],
+        )
 
     def test_missing_spoke_keys_are_loud_and_never_drop_home(self):
         res = self.render("10.8.0.2", "")
@@ -159,8 +175,9 @@ step_wireguard_config
         self.assertIn("hub peer precision (10.8.0.3) skipped", res.stderr)
         self.assertIn("placeholder", res.stderr)
         peers = parse_peers(res.stdout)
-        self.assertEqual([(p["name"], p["PublicKey"]) for p in peers],
-                         [("homeserver", PLACEHOLDER_PUB)])
+        self.assertEqual(
+            [(p["name"], p["PublicKey"]) for p in peers], [("homeserver", PLACEHOLDER_PUB)]
+        )
 
     def test_home_address_must_be_in_the_list(self):
         res = self.render("10.8.0.9", HOME_PUB)

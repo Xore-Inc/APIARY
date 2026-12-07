@@ -36,6 +36,7 @@ synthetic-only while looking correct, which is #1751's failure mode. A single
 entry with a list-valued `path:` is the documented way to merge several files
 into one included model, i.e. the same override chain as `-f a -f b`.
 """
+
 import pathlib
 
 import pytest
@@ -77,8 +78,7 @@ def test_deploy_entrypoint_validated_in_same_gate_as_main_compose():
         f"can't compare treatment against the captured-data entrypoint."
     )
     assert (
-        "docker compose -f llm-worker/docker-compose.captured-data-deploy.yml"
-        " config --quiet" in run
+        "docker compose -f llm-worker/docker-compose.captured-data-deploy.yml config --quiet" in run
     ), (
         f"{STEP_NAME!r} does not run `docker compose -f "
         f"llm-worker/docker-compose.captured-data-deploy.yml config --quiet`. "
@@ -119,9 +119,7 @@ def test_deploy_entrypoint_include_shape_via_grep():
     test_deploy_entrypoint_gate_via_grep."""
     text = DEPLOY_ENTRYPOINT.read_text(encoding="utf-8")
     lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
-    include_index = next(
-        (i for i, line in enumerate(lines) if line.strip() == "include:"), None
-    )
+    include_index = next((i for i, line in enumerate(lines) if line.strip() == "include:"), None)
     assert include_index is not None, (
         "docker-compose.captured-data-deploy.yml no longer has a top-level "
         "`include:` -- it is #1751's written-down authorization record and "
@@ -157,7 +155,7 @@ def test_deploy_entrypoint_gate_asserts_authorization_survived():
         f"synthetic-only config and would pass silently (#2225)."
     )
     for needle in (
-        'environment.ES_HOST',
+        "environment.ES_HOST",
         "honeypot-llm-data",
         "honeypot-llm",
         "/payloads/cowrie",
@@ -176,9 +174,7 @@ def test_deploy_entrypoint_gate_asserts_authorization_survived():
         f"found {len(resolve_lines)}"
     )
     resolve = resolve_lines[0]
-    assert (
-        "-f llm-worker/docker-compose.captured-data-deploy.yml" in resolve
-    ), (
+    assert "-f llm-worker/docker-compose.captured-data-deploy.yml" in resolve, (
         f"{STEP_NAME!r}'s resolved-config check must resolve "
         f"llm-worker/docker-compose.captured-data-deploy.yml -- that is the "
         f"single file live redeploys point at (#1751)."
@@ -202,9 +198,7 @@ def test_deploy_entrypoint_gate_via_grep():
     (see quality.yml), so this must pass even where PyYAML is absent and the
     tests above are skipped."""
     lines = QUALITY_WORKFLOW.read_text(encoding="utf-8").splitlines()
-    step_index = next(
-        i for i, line in enumerate(lines) if line.strip() == f"- name: {STEP_NAME}"
-    )
+    step_index = next(i for i, line in enumerate(lines) if line.strip() == f"- name: {STEP_NAME}")
     next_row_index = next(
         (
             i

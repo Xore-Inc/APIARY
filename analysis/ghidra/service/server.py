@@ -35,6 +35,7 @@ export_json.py (this directory) -- the actual decompilation/extraction
 logic lives entirely in that Jython script via Ghidra's own public
 scripting API, not here.
 """
+
 import base64
 import binascii
 import concurrent.futures
@@ -78,7 +79,11 @@ REQUIRED_ARTIFACTS = ("functions.json", "strings.json", "imports.json")
 # an explicit allow-list dict, not an f-string built from the request path,
 # so "kind" can never become an arbitrary filename regardless of what a
 # future route change might accidentally let through.
-ARTIFACT_FILES = {"functions": "functions.json", "strings": "strings.json", "imports": "imports.json"}
+ARTIFACT_FILES = {
+    "functions": "functions.json",
+    "strings": "strings.json",
+    "imports": "imports.json",
+}
 
 _JOB_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
@@ -142,14 +147,23 @@ def start_job(content: bytes, dedupe: bool = True) -> dict:
             # reused -- an operator resubmitting after a failure means "try
             # again", not "show me the same failure".
             if existing is not None and existing.get("status") in ("queued", "running", "done"):
-                return {"job_id": existing_id, "reused_job_id": existing_id, "status": existing["status"]}
+                return {
+                    "job_id": existing_id,
+                    "reused_job_id": existing_id,
+                    "status": existing["status"],
+                }
 
     job_id = uuid.uuid4().hex
     jdir = job_dir(job_id)
     (jdir / "artifacts").mkdir(parents=True)
     (jdir / "sample.bin").write_bytes(content)
     with _lock:
-        _jobs[job_id] = {"job_id": job_id, "status": "queued", "created_at": time.time(), "sha256": sha256}
+        _jobs[job_id] = {
+            "job_id": job_id,
+            "status": "queued",
+            "created_at": time.time(),
+            "sha256": sha256,
+        }
         _hash_to_job[sha256] = job_id
     _queue.put(job_id)
     return {"job_id": job_id, "status": "queued"}
@@ -209,16 +223,25 @@ def _run_job(job_id: str) -> None:
         GHIDRA_BIN,
         str(project_dir),
         f"proj_{job_id}",
-        "-import", str(sample_path),
-        "-scriptPath", SCRIPT_DIR,
-        "-postScript", "export_json.py", str(artifacts_dir),
+        "-import",
+        str(sample_path),
+        "-scriptPath",
+        SCRIPT_DIR,
+        "-postScript",
+        "export_json.py",
+        str(artifacts_dir),
         "-deleteProject",
     ]
     try:
         proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except Exception as exc:  # noqa: BLE001 - report, don't crash the worker thread
-        update_job(job_id, status="failed", completed_at=time.time(),
-                   error_code="internal_error", message=str(exc)[:512])
+        update_job(
+            job_id,
+            status="failed",
+            completed_at=time.time(),
+            error_code="internal_error",
+            message=str(exc)[:512],
+        )
         return
     with _lock:
         _running_processes[job_id] = proc
@@ -234,8 +257,13 @@ def _run_job(job_id: str) -> None:
     except Exception as exc:  # noqa: BLE001
         with _lock:
             _running_processes.pop(job_id, None)
-        update_job(job_id, status="failed", completed_at=time.time(),
-                   error_code="internal_error", message=str(exc)[:512])
+        update_job(
+            job_id,
+            status="failed",
+            completed_at=time.time(),
+            error_code="internal_error",
+            message=str(exc)[:512],
+        )
         return
     with _lock:
         _running_processes.pop(job_id, None)
@@ -249,17 +277,31 @@ def _run_job(job_id: str) -> None:
         if _jobs.get(job_id, {}).get("status") == "cancelled":
             return
     if timed_out:
-        update_job(job_id, status="failed", completed_at=time.time(),
-                   error_code="timeout", message="Ghidra analysis timed out")
+        update_job(
+            job_id,
+            status="failed",
+            completed_at=time.time(),
+            error_code="timeout",
+            message="Ghidra analysis timed out",
+        )
         return
     if proc.returncode != 0:
-        update_job(job_id, status="failed", completed_at=time.time(),
-                   error_code="process_error", message="Ghidra analysis failed")
+        update_job(
+            job_id,
+            status="failed",
+            completed_at=time.time(),
+            error_code="process_error",
+            message="Ghidra analysis failed",
+        )
         return
     if not all((artifacts_dir / name).is_file() for name in REQUIRED_ARTIFACTS):
-        update_job(job_id, status="failed", completed_at=time.time(),
-                   error_code="export_error",
-                   message="export did not produce required artifacts")
+        update_job(
+            job_id,
+            status="failed",
+            completed_at=time.time(),
+            error_code="export_error",
+            message="export did not produce required artifacts",
+        )
         return
     update_job(job_id, status="done", completed_at=time.time())
 
@@ -282,7 +324,7 @@ def parse_multipart_file(body: bytes, content_type: str) -> tuple[str, bytes] | 
         if header_end == -1:
             continue
         headers = part[:header_end].decode("latin-1")
-        content = part[header_end + 4:]
+        content = part[header_end + 4 :]
         if content.endswith(b"\r\n"):
             content = content[:-2]
         filename = _extract_file_filename(headers)
@@ -321,8 +363,14 @@ def _extract_file_filename(headers: str) -> str | None:
 # fast as the existing routes.
 
 TOOL_ARTIFACT_FILES = {
-    "functions.json", "strings.json", "imports.json", "xrefs.json", "decompiled.json",
-    "globals.json", "types.json", "memory_map.json",
+    "functions.json",
+    "strings.json",
+    "imports.json",
+    "xrefs.json",
+    "decompiled.json",
+    "globals.json",
+    "types.json",
+    "memory_map.json",
 }
 
 
@@ -388,7 +436,7 @@ def _tool_list_functions(job_id: str, payload: dict):
         "total": len(all_functions),
         "offset": offset,
         "limit": limit,
-        "functions": all_functions[offset:offset + limit],
+        "functions": all_functions[offset : offset + limit],
     }
 
 
@@ -403,7 +451,12 @@ def _tool_list_imports(job_id: str, payload: dict):
     if "offset" in payload or "limit" in payload:
         offset = int(payload.get("offset") or 0)
         limit = int(payload.get("limit") or 100)
-        return 200, {"total": len(data), "offset": offset, "limit": limit, "imports": data[offset:offset + limit]}
+        return 200, {
+            "total": len(data),
+            "offset": offset,
+            "limit": limit,
+            "imports": data[offset : offset + limit],
+        }
     return 200, {"imports": data}
 
 
@@ -418,8 +471,10 @@ def _tool_list_strings(job_id: str, payload: dict):
         offset = int(payload.get("offset") or 0)
         limit = int(payload.get("limit") or 100)
         return 200, {
-            "count": len(strings), "offset": offset, "limit": limit,
-            "strings": strings[offset:offset + limit],
+            "count": len(strings),
+            "offset": offset,
+            "limit": limit,
+            "strings": strings[offset : offset + limit],
         }
     return 200, {"count": len(strings), "strings": strings}
 
@@ -435,7 +490,12 @@ def _v1_list_types(job_id: str, params: dict):
     offset = int(params.get("offset") or 0)
     limit = int(params.get("limit") or 100)
     all_types = data.get("types", [])
-    return 200, {"total": len(all_types), "offset": offset, "limit": limit, "types": all_types[offset:offset + limit]}
+    return 200, {
+        "total": len(all_types),
+        "offset": offset,
+        "limit": limit,
+        "types": all_types[offset : offset + limit],
+    }
 
 
 def _v1_list_globals(job_id: str, params: dict):
@@ -446,8 +506,10 @@ def _v1_list_globals(job_id: str, params: dict):
     limit = int(params.get("limit") or 100)
     all_globals = data.get("globals", [])
     return 200, {
-        "total": len(all_globals), "offset": offset, "limit": limit,
-        "globals": all_globals[offset:offset + limit],
+        "total": len(all_globals),
+        "offset": offset,
+        "limit": limit,
+        "globals": all_globals[offset : offset + limit],
     }
 
 
@@ -464,7 +526,12 @@ def _v1_list_memory(job_id: str):
     if data is None:
         return 404, {"error": "result not available"}
     blocks = [
-        {"name": b.get("name", ""), "start": b.get("start", ""), "end": b.get("end", ""), "size": b.get("size", 0)}
+        {
+            "name": b.get("name", ""),
+            "start": b.get("start", ""),
+            "end": b.get("end", ""),
+            "size": b.get("size", 0),
+        }
         for b in data.get("blocks", [])
     ]
     return 200, {"blocks": blocks, "total_bytes": data.get("total_bytes", 0)}
@@ -648,7 +715,9 @@ def _v1_export_job(job_id: str):
 # instead of hanging the handler (the thread itself can't be killed, but it
 # no longer blocks a response).
 _QUERY_TIMEOUT_SECONDS = float(os.environ.get("GHIDRA_QUERY_TIMEOUT_SECONDS", "2"))
-_query_executor = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="query-filter")
+_query_executor = concurrent.futures.ThreadPoolExecutor(
+    max_workers=8, thread_name_prefix="query-filter"
+)
 
 
 def _tool_query_artifacts(job_id: str, payload: dict):
@@ -674,7 +743,9 @@ def _tool_query_artifacts(job_id: str, payload: dict):
     strings_data = _read_job_artifact(job_id, "strings.json") or {"strings": []}
 
     def run_filter():
-        matched_functions = [fn for fn in functions_data.get("functions", []) if matches(fn.get("name", ""))]
+        matched_functions = [
+            fn for fn in functions_data.get("functions", []) if matches(fn.get("name", ""))
+        ]
         matched_strings = [s for s in strings_data.get("strings", []) if matches(s.get("s", ""))]
         return matched_functions, matched_strings
 
@@ -685,7 +756,8 @@ def _tool_query_artifacts(job_id: str, payload: dict):
         return 408, {"error": "query took too long to evaluate (pattern may be pathological)"}
 
     return 200, {
-        "query": query, "regex": use_regex,
+        "query": query,
+        "regex": use_regex,
         "matches": {"functions": matched_functions[:200], "strings": matched_strings[:200]},
     }
 
@@ -699,7 +771,9 @@ def _tool_decompile_function(job_id: str, payload: dict):
         return 404, {"error": "result not available"}
     entry = (data.get("functions") or {}).get(addr)
     if entry is None:
-        return 404, {"error": f"no decompilation for {addr} (may be past the per-job decompile cap)"}
+        return 404, {
+            "error": f"no decompilation for {addr} (may be past the per-job decompile cap)"
+        }
     result = dict(entry)
     result["addr"] = addr
     return 200, result
@@ -904,12 +978,16 @@ def _v1_security_functions(job_id: str, params: dict):
         limit = int(params.get("limit") or 25)
     except ValueError:
         return 422, {"error": "offset/limit must be integers"}
-    page = items[offset:offset + limit]
+    page = items[offset : offset + limit]
     return 200, {
         "items": [
             {
-                "rank": it["rank"], "addr": it["addr"], "name": it["name"],
-                "score": it["score"], "band": it["band"], "confidence": it["confidence"],
+                "rank": it["rank"],
+                "addr": it["addr"],
+                "name": it["name"],
+                "score": it["score"],
+                "band": it["band"],
+                "confidence": it["confidence"],
                 "categories": it["categories"],
             }
             for it in page
@@ -928,9 +1006,14 @@ def _v1_security_function_detail(job_id: str, addr: str):
     for it in index["scored"]:
         if it["addr"] == norm_addr:
             return 200, {
-                "rank": it["rank"], "addr": it["addr"], "name": it["name"],
-                "score": it["score"], "band": it["band"], "confidence": it["confidence"],
-                "categories": it["categories"], "signals": it["signals"],
+                "rank": it["rank"],
+                "addr": it["addr"],
+                "name": it["name"],
+                "score": it["score"],
+                "band": it["band"],
+                "confidence": it["confidence"],
+                "categories": it["categories"],
+                "signals": it["signals"],
             }
     return 404, {"error": f"no security explanation for {norm_addr} (zero signals detected)"}
 
@@ -947,7 +1030,12 @@ def _v1_query(job_id: str, payload: dict):
         return status, result
     matches = [dict(fn, type="function") for fn in result["matches"]["functions"]]
     matches += [dict(s, type="string") for s in result["matches"]["strings"]]
-    return 200, {"query": result["query"], "regex": result["regex"], "matches": matches, "count": len(matches)}
+    return 200, {
+        "query": result["query"],
+        "regex": result["regex"],
+        "matches": matches,
+        "count": len(matches),
+    }
 
 
 def _build_callgraph(job_id: str, addr: str, depth: int, max_nodes: int, max_edges: int):
@@ -1019,8 +1107,13 @@ def _build_callgraph(job_id: str, addr: str, depth: int, max_nodes: int, max_edg
                 queue.append((eaddr, hops - 1))
 
     return 200, {
-        "root": addr, "nodes": sorted(nodes), "node_names": node_names,
-        "edges": edges, "depth": depth, "truncated": truncated, "source": "v1",
+        "root": addr,
+        "nodes": sorted(nodes),
+        "node_names": node_names,
+        "edges": edges,
+        "depth": depth,
+        "truncated": truncated,
+        "source": "v1",
     }
 
 
@@ -1035,7 +1128,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _binary(self, status: int, content_type: str, body: bytes, filename: str | None = None) -> None:
+    def _binary(
+        self, status: int, content_type: str, body: bytes, filename: str | None = None
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -1122,7 +1217,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if kind == "summary":
                 self._json(200, _build_summary(job_id))
                 return
-            tool_name = {"functions": "list_functions", "imports": "list_imports", "strings": "list_strings"}[kind]
+            tool_name = {
+                "functions": "list_functions",
+                "imports": "list_imports",
+                "strings": "list_strings",
+            }[kind]
             status, result = TOOL_HANDLERS[tool_name](job_id, params)
             self._json(status, result)
             return
@@ -1367,12 +1466,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 offset = int(params.get("offset", 0))
                 limit = int(params.get("limit", 100))
                 all_functions = data.get("functions", [])
-                self._json(200, {
-                    "total": len(all_functions),
-                    "offset": offset,
-                    "limit": limit,
-                    "functions": all_functions[offset:offset + limit],
-                })
+                self._json(
+                    200,
+                    {
+                        "total": len(all_functions),
+                        "offset": offset,
+                        "limit": limit,
+                        "functions": all_functions[offset : offset + limit],
+                    },
+                )
                 return
             self._json(200, data)
             return
@@ -1553,7 +1655,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             self._json(400, {"error": "JSON body must be an object"})
             return
-        status, result = _v1_patch_annotations(job_id, payload.get("annotations"), self.headers.get("If-Match"))
+        status, result = _v1_patch_annotations(
+            job_id, payload.get("annotations"), self.headers.get("If-Match")
+        )
         self._json(status, result)
 
     def log_message(self, fmt, *args) -> None:  # noqa: A003 - stdlib signature

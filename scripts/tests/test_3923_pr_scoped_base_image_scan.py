@@ -17,6 +17,7 @@ The listing decides what gets scanned, so it is what this file holds:
 Each case runs the real script copied into a throwaway git repository, so
 `REPO_ROOT`, `git ls-tree` and `git show` behave as they do in CI.
 """
+
 from __future__ import annotations
 
 import shutil
@@ -38,7 +39,11 @@ POSTGRES = f"postgres:18.7-bookworm@sha256:{D1}"
 
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", *args], cwd=repo, check=True, capture_output=True, text=True,
+        ["git", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 
@@ -57,7 +62,10 @@ def commit(repo: Path, msg: str) -> str:
 def listing(repo: Path, *args: str) -> list[str]:
     out = subprocess.run(
         ["python3", "scripts/list-docker-base-images.py", *args],
-        cwd=repo, check=True, capture_output=True, text=True,
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout
     return [line for line in out.splitlines() if line]
 
@@ -74,7 +82,8 @@ def repo(tmp_path: Path) -> tuple[Path, str]:
     shutil.copy(SCRIPT, repo / "scripts" / "list-docker-base-images.py")
     write(repo, "svc/Dockerfile", f"FROM {ALPINE_OLD} AS build\nFROM build\n")
     write(
-        repo, "stack/compose.yml",
+        repo,
+        "stack/compose.yml",
         f"services:\n  db:\n    image: {DEBIAN}\n  app:\n    build: .\n    image: local/app:dev\n",
     )
     base = commit(repo, "base")
@@ -98,7 +107,8 @@ def test_added_from_and_compose_image_are_listed(repo):
     repo, base = repo
     write(repo, "other/Containerfile", f"FROM {PYTHON}\n")
     write(
-        repo, "stack/compose.yml",
+        repo,
+        "stack/compose.yml",
         f"services:\n  db:\n    image: {DEBIAN}\n  pg:\n    image: {POSTGRES}\n",
     )
     commit(repo, "add two images")
@@ -122,7 +132,8 @@ def test_removed_image_is_not_listed(repo):
 def test_built_compose_service_is_never_listed(repo):
     repo, base = repo
     write(
-        repo, "stack/compose.yml",
+        repo,
+        "stack/compose.yml",
         f"services:\n  db:\n    image: {DEBIAN}\n  app2:\n    build: .\n    image: {PYTHON}\n",
     )
     commit(repo, "add a built service")

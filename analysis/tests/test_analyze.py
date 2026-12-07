@@ -64,12 +64,12 @@ class TestSanitisation(unittest.TestCase):
 
     def test_real_attack_sequences_never_reach_stdout(self):
         payloads = [
-            "\x1b]0;pwned\x07",                 # OSC title rewrite
-            "\x1b[H\x1b[2J",                    # cursor home + screen erase
-            "\x1b[6n",                          # device status query
-            "\x1b]52;c;YWJj\x07",               # OSC 52 clipboard overwrite
-            "pass\x0dwd\x0aexit success",       # CR/LF table-row forgery
-            "\x9b2J",                           # eight-bit C1 CSI
+            "\x1b]0;pwned\x07",  # OSC title rewrite
+            "\x1b[H\x1b[2J",  # cursor home + screen erase
+            "\x1b[6n",  # device status query
+            "\x1b]52;c;YWJj\x07",  # OSC 52 clipboard overwrite
+            "pass\x0dwd\x0aexit success",  # CR/LF table-row forgery
+            "\x9b2J",  # eight-bit C1 CSI
         ]
         out = render({p: i + 1 for i, p in enumerate(payloads)})
         # The only raw newlines allowed are print_table's own row breaks --
@@ -84,8 +84,7 @@ class TestSanitisation(unittest.TestCase):
         sanitized = analyze._sanitize("".join(ALL_CONTROLS))
         for c in ALL_CONTROLS:
             self.assertNotIn(c, sanitized)
-            self.assertIn(f"<0x{ord(c):02x}>", sanitized,
-                          f"{ord(c):02x} not rendered visibly")
+            self.assertIn(f"<0x{ord(c):02x}>", sanitized, f"{ord(c):02x} not rendered visibly")
 
     def test_clean_values_are_byte_identical(self):
         values = {"root / toor": 12, "/admin.php?cmd=1": 7, "SSH-2.0-libssh_0.8.0": 3}
@@ -100,12 +99,14 @@ class TestSanitisation(unittest.TestCase):
 class TestEndToEnd(unittest.TestCase):
     def test_hostile_cowrie_event_flows_through_stats_and_table(self):
         st = analyze.Stats()
-        st.add_cowrie({
-            "eventid": "cowrie.login.failed",
-            "src_ip": "203.0.113.7",
-            "username": "\x1b[31;1mroot",
-            "password": "\x1b]52;c;base64payload\x07",
-        })
+        st.add_cowrie(
+            {
+                "eventid": "cowrie.login.failed",
+                "src_ip": "203.0.113.7",
+                "username": "\x1b[31;1mroot",
+                "password": "\x1b]52;c;base64payload\x07",
+            }
+        )
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             analyze.print_table("Top usernames", st.usernames, top=10)
@@ -117,12 +118,14 @@ class TestEndToEnd(unittest.TestCase):
 
     def test_json_export_still_carries_raw_values(self):
         st = analyze.Stats()
-        st.add_http({
-            "sensor": "http-honeypot",
-            "src_ip": "203.0.113.7",
-            "path": "/\x1b[2Jprobe",
-            "category": "scan",
-        })
+        st.add_http(
+            {
+                "sensor": "http-honeypot",
+                "src_ip": "203.0.113.7",
+                "path": "/\x1b[2Jprobe",
+                "category": "scan",
+            }
+        )
         self.assertEqual(st.http_paths.most_common(1)[0][0], "/\x1b[2Jprobe")
 
 
@@ -136,14 +139,17 @@ class TestHygieneBatch1985(unittest.TestCase):
             bad = Path(d, "truncated.json")
             clean = Path(d, "clean.json")
             good.write_text(
-                '{"eventid": "cowrie.login.failed"}\n'
-                '{"eventid": "cowrie.login.success"}\n', encoding="utf-8")
+                '{"eventid": "cowrie.login.failed"}\n{"eventid": "cowrie.login.success"}\n',
+                encoding="utf-8",
+            )
             bad.write_text(
                 '{"eventid": "cowrie.command.input", "input": "id"}\n'
-                '{"eventid": "cowrie.comm\n'          # rotation mid-write
-                'not json at all\n'
-                '\n'                                   # blank: not a skip
-                '{"eventid": "x"}\n', encoding="utf-8")
+                '{"eventid": "cowrie.comm\n'  # rotation mid-write
+                "not json at all\n"
+                "\n"  # blank: not a skip
+                '{"eventid": "x"}\n',
+                encoding="utf-8",
+            )
             clean.write_text('{"sensor": "multipot"}\n', encoding="utf-8")
 
             events, err = exhaust_with_stderr(analyze.iter_events([d]))
@@ -173,8 +179,7 @@ class TestHygieneBatch1985(unittest.TestCase):
         self.assertEqual(len(st.src_ips), 0)
 
     def test_foreign_sensor_with_category_lands_in_generic(self):
-        e = {"sensor": "third-party-sensor", "category": "scan",
-             "src_ip": "203.0.113.9"}
+        e = {"sensor": "third-party-sensor", "category": "scan", "src_ip": "203.0.113.9"}
         # Same dispatch order main() uses.
         if analyze.is_cowrie(e):
             analyze.Stats().add_cowrie(e)
@@ -195,22 +200,35 @@ class TestHygieneBatch1985(unittest.TestCase):
         self.assertTrue(analyze.is_http({"path": "/admin"}))
         self.assertTrue(analyze.is_http({"user_agent": "curl/8"}))
         self.assertFalse(analyze.is_http({"category": "scan"}))
-        self.assertTrue(analyze.is_http({"sensor": "http-honeypot",
-                                         "category": "probe"}))
+        self.assertTrue(analyze.is_http({"sensor": "http-honeypot", "category": "probe"}))
 
     def test_vnc_auth_attempt_counts_as_failed_login(self):
         st = analyze.Stats()
-        st.add_multipot({"sensor": "multipot", "event": "auth_attempt",
-                         "proto": "vnc", "src_ip": "203.0.113.5",
-                         "username": "admin", "password": ""})
+        st.add_multipot(
+            {
+                "sensor": "multipot",
+                "event": "auth_attempt",
+                "proto": "vnc",
+                "src_ip": "203.0.113.5",
+                "username": "admin",
+                "password": "",
+            }
+        )
         self.assertEqual(st.login_failed, 1)
         self.assertEqual(st.total, 1)
         self.assertEqual(st.creds["admin / "], 1)
         self.assertEqual(st.protos["vnc"], 1)
         # Plain logins keep counting as before.
-        st.add_multipot({"sensor": "multipot", "event": "login",
-                         "proto": "ssh", "src_ip": "203.0.113.5",
-                         "username": "root", "password": "toor"})
+        st.add_multipot(
+            {
+                "sensor": "multipot",
+                "event": "login",
+                "proto": "ssh",
+                "src_ip": "203.0.113.5",
+                "username": "root",
+                "password": "toor",
+            }
+        )
         self.assertEqual(st.login_failed, 2)
 
 

@@ -5,6 +5,7 @@ Run with a Python that has yara-python (the rule tests skip without it):
 The publish test builds a real archive (needs gpg and 7za) and pushes to a local bare repo
 that stands in for Xore/Honeypot.
 """
+
 import csv
 import importlib.util
 import json
@@ -24,17 +25,19 @@ TMP = Path(tempfile.mkdtemp(prefix="gh-analysis-test-"))
 PASS_FILE = TMP / "store.pass"
 PASS_FILE.write_text("unit-test-passphrase-not-real\n")
 os.chmod(PASS_FILE, 0o600)
-os.environ.update({
-    "GITHUB_CLONE": str(TMP / "clone"),
-    "PAYLOAD_STORE_DEST": str(TMP / "store"),
-    "PAYLOAD_STORE_PASSFILE": str(PASS_FILE),
-    "GITHUB_ANALYSIS_PENDING_DIR": str(TMP / "pending"),
-    "GITHUB_ANALYSIS_RESULTS_DIR": str(TMP / "results"),
-    "GH_ANALYSIS_WORK_ROOT": str(TMP / "work"),
-    "GH_ANALYSIS_REPO_LOCK": str(TMP / "lock"),
-    "GH_PAT": "test-token-not-real",
-    "PAYLOAD_ARCHIVE_PASSWORD": "unit-test-archive-password",
-})
+os.environ.update(
+    {
+        "GITHUB_CLONE": str(TMP / "clone"),
+        "PAYLOAD_STORE_DEST": str(TMP / "store"),
+        "PAYLOAD_STORE_PASSFILE": str(PASS_FILE),
+        "GITHUB_ANALYSIS_PENDING_DIR": str(TMP / "pending"),
+        "GITHUB_ANALYSIS_RESULTS_DIR": str(TMP / "results"),
+        "GH_ANALYSIS_WORK_ROOT": str(TMP / "work"),
+        "GH_ANALYSIS_REPO_LOCK": str(TMP / "lock"),
+        "GH_PAT": "test-token-not-real",
+        "PAYLOAD_ARCHIVE_PASSWORD": "unit-test-archive-password",
+    }
+)
 
 import gh_analysis_lib as lib  # noqa: E402
 import gh_rules  # noqa: E402
@@ -50,6 +53,7 @@ def _load(name, filename):
 def have_yara():
     try:
         import yara  # noqa: F401
+
         return True
     except ImportError:
         return False
@@ -60,22 +64,29 @@ def elf_bytes(tag: str, extra: bytes = b"") -> bytes:
     body[0:4] = b"\x7fELF"
     strings = [f"apiary-test-marker-{tag}-{i:02d}".encode() for i in range(6)]
     payload = b"\x00".join(strings) + b"\x00" + extra
-    body[64:64 + len(payload)] = payload
+    body[64 : 64 + len(payload)] = payload
     return bytes(body)
 
 
 class LayoutTest(unittest.TestCase):
     def test_sorted_layout(self):
-        row = {"sha256": "ab" * 32, "platform": "linux", "kind": "elf", "family": "mirai",
-               "first_seen": "2026-11-30"}
-        self.assertEqual(lib.archive_rel_path(row), f"payloads/linux/elf/mirai/2026-11/{'ab' * 32}.7z")
+        row = {
+            "sha256": "ab" * 32,
+            "platform": "linux",
+            "kind": "elf",
+            "family": "mirai",
+            "first_seen": "2026-11-30",
+        }
+        self.assertEqual(
+            lib.archive_rel_path(row), f"payloads/linux/elf/mirai/2026-11/{'ab' * 32}.7z"
+        )
         self.assertEqual(lib.rules_rel_path(row), f"rules/yara/mirai/{'ab' * 32}.yar")
         row["family"] = ""
         self.assertEqual(lib.rules_rel_path(row), f"rules/yara/unknown/{'ab' * 32}.yar")
 
     def test_passphrase_path_comes_from_sync_script(self):
         sync = TMP / "sync.sh"
-        sync.write_text('PASS=${PAYLOAD_STORE_PASSFILE:-/etc/example-store.pass}\n')
+        sync.write_text("PASS=${PAYLOAD_STORE_PASSFILE:-/etc/example-store.pass}\n")
         saved = (lib.SYNC_SCRIPT, os.environ.pop("PAYLOAD_STORE_PASSFILE"))
         try:
             lib.SYNC_SCRIPT = sync
@@ -86,7 +97,9 @@ class LayoutTest(unittest.TestCase):
     def test_index_round_trip_keeps_columns(self):
         path = TMP / "INDEX.csv"
         fields = ["sha256", "status", "archive"]
-        lib.write_index(path, fields, {"b" * 64: {"sha256": "b" * 64, "status": "x", "archive": "p"}})
+        lib.write_index(
+            path, fields, {"b" * 64: {"sha256": "b" * 64, "status": "x", "archive": "p"}}
+        )
         read_fields, rows = lib.read_index(path)
         self.assertEqual(read_fields, fields)
         self.assertEqual(rows["b" * 64]["status"], "x")
@@ -112,7 +125,9 @@ class RulesTest(unittest.TestCase):
         self.benign_dir = self.dir / "benign"
         self.benign_dir.mkdir()
         for i in range(5):
-            (self.benign_dir / f"ok{i}.bin").write_bytes(elf_bytes(f"benign{i}", b"common shared text"))
+            (self.benign_dir / f"ok{i}.bin").write_bytes(
+                elf_bytes(f"benign{i}", b"common shared text")
+            )
         self.sample = elf_bytes("sample")
         self.sha = lib.sha256_file(self._write("sample.bin", self.sample))
 
@@ -135,8 +150,14 @@ class RulesTest(unittest.TestCase):
 
     def test_validation_refuses_a_rule_that_does_not_match(self):
         benign = sorted(self.benign_dir.glob("*.bin"))
-        text = gh_rules.build_text(self.sha, "f", "elf", len(self.sample),
-                                   ["never-in-this-file-xyz-1", "never-in-this-file-xyz-2", "never-in-this-file-xyz-3"], [])
+        text = gh_rules.build_text(
+            self.sha,
+            "f",
+            "elf",
+            len(self.sample),
+            ["never-in-this-file-xyz-1", "never-in-this-file-xyz-2", "never-in-this-file-xyz-3"],
+            [],
+        )
         with self.assertRaises(lib.StepError) as cm:
             gh_rules.validate(text, self._write("s3.bin", self.sample), self.sha, benign)
         self.assertEqual(cm.exception.step, "rules: sample match")
@@ -147,13 +168,20 @@ class RulesTest(unittest.TestCase):
         extra.write_bytes(elf_bytes("benign-copy") + "\x00".join(markers).encode() + b"\x00")
         text = gh_rules.build_text(self.sha, "f", "elf", len(self.sample), markers, [])
         with self.assertRaises(lib.StepError) as cm:
-            gh_rules.validate(text, self._write("s4.bin", self.sample), self.sha, sorted(self.benign_dir.glob("*.bin")))
+            gh_rules.validate(
+                text,
+                self._write("s4.bin", self.sample),
+                self.sha,
+                sorted(self.benign_dir.glob("*.bin")),
+            )
         self.assertEqual(cm.exception.step, "rules: false positive")
 
     def test_compile_error_is_a_named_step(self):
         benign = sorted(self.benign_dir.glob("*.bin"))
         with self.assertRaises(lib.StepError) as cm:
-            gh_rules.validate("rule broken { condition: }", self._write("s5.bin", self.sample), self.sha, benign)
+            gh_rules.validate(
+                "rule broken { condition: }", self._write("s5.bin", self.sample), self.sha, benign
+            )
         self.assertEqual(cm.exception.step, "rules: compile")
 
 
@@ -162,11 +190,25 @@ class ReportMappingTest(unittest.TestCase):
         self.collect = _load("collect_artifacts", "collect-artifacts.py")
 
     def test_clean_report_maps_to_scanners_and_verdict(self):
-        report = {"member_count": 1, "yara_rule_files": 4, "yara_hit_members": 0,
-                  "clamav": {"exit": 0, "findings": {}}, "clamav_hit_members": 0,
-                  "members": [{"kind": "elf", "yara": [], "capa": {"status": "ok", "rule_count": 7},
-                               "floss": {"status": "ok", "static_string_count": 30}}],
-                  "kind_counts": {"elf": 1}, "capa_ok": 1, "capa_not_ok": 0, "errors": []}
+        report = {
+            "member_count": 1,
+            "yara_rule_files": 4,
+            "yara_hit_members": 0,
+            "clamav": {"exit": 0, "findings": {}},
+            "clamav_hit_members": 0,
+            "members": [
+                {
+                    "kind": "elf",
+                    "yara": [],
+                    "capa": {"status": "ok", "rule_count": 7},
+                    "floss": {"status": "ok", "static_string_count": 30},
+                }
+            ],
+            "kind_counts": {"elf": 1},
+            "capa_ok": 1,
+            "capa_not_ok": 0,
+            "errors": [],
+        }
         scanners, static = self.collect.scanners_from(report, {"html_url": "https://example/run/1"})
         self.assertTrue(all(s["ok"] for s in scanners))
         self.assertEqual(static["capa_rule_count"], 7)
@@ -174,9 +216,13 @@ class ReportMappingTest(unittest.TestCase):
         self.assertEqual(self.collect.scan_failure(report), "")
 
     def test_failures_are_named(self):
-        self.assertIn("SHA-256", self.collect.scan_failure({"integrity_mismatch": ["x"], "members": [1]}))
-        self.assertEqual(self.collect.scan_failure({"errors": ["extract failed (exit 2)"]}),
-                         "extract failed (exit 2)")
+        self.assertIn(
+            "SHA-256", self.collect.scan_failure({"integrity_mismatch": ["x"], "members": [1]})
+        )
+        self.assertEqual(
+            self.collect.scan_failure({"errors": ["extract failed (exit 2)"]}),
+            "extract failed (exit 2)",
+        )
         self.assertEqual(self.collect.scan_failure({"members": []}), "archive has no members")
 
 
@@ -191,17 +237,55 @@ class PublishIntegrationTest(unittest.TestCase):
         rel = f"linux/elf/mirai/2026-11/{self.sha}.bin.gpg"
         enc = store / rel
         enc.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["gpg", "--batch", "--yes", "--quiet", "--no-tty", "--symmetric", "--cipher-algo", "AES256",
-                        "--passphrase-file", str(PASS_FILE), "--output", str(enc),
-                        str(self.stage)], check=True)
+        subprocess.run(
+            [
+                "gpg",
+                "--batch",
+                "--yes",
+                "--quiet",
+                "--no-tty",
+                "--symmetric",
+                "--cipher-algo",
+                "AES256",
+                "--passphrase-file",
+                str(PASS_FILE),
+                "--output",
+                str(enc),
+                str(self.stage),
+            ],
+            check=True,
+        )
         with open(store / "INDEX.csv", "w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=["sha256", "md5", "size_bytes", "kind", "platform", "family",
-                                              "first_seen", "source_sensor", "store_path", "enc_sha256"])
+            w = csv.DictWriter(
+                f,
+                fieldnames=[
+                    "sha256",
+                    "md5",
+                    "size_bytes",
+                    "kind",
+                    "platform",
+                    "family",
+                    "first_seen",
+                    "source_sensor",
+                    "store_path",
+                    "enc_sha256",
+                ],
+            )
             w.writeheader()
-            w.writerow({"sha256": self.sha, "md5": "0" * 32, "size_bytes": len(self.sha_sample), "kind": "elf",
-                        "platform": "linux", "family": "mirai", "first_seen": "2026-11-30",
-                        "source_sensor": "dionaea", "store_path": rel,
-                        "enc_sha256": lib.sha256_file(enc)})
+            w.writerow(
+                {
+                    "sha256": self.sha,
+                    "md5": "0" * 32,
+                    "size_bytes": len(self.sha_sample),
+                    "kind": "elf",
+                    "platform": "linux",
+                    "family": "mirai",
+                    "first_seen": "2026-11-30",
+                    "source_sensor": "dionaea",
+                    "store_path": rel,
+                    "enc_sha256": lib.sha256_file(enc),
+                }
+            )
         origin = TMP / "origin.git"
         clone = Path(os.environ["GITHUB_CLONE"])
         if not origin.exists():
@@ -209,12 +293,30 @@ class PublishIntegrationTest(unittest.TestCase):
             seed = TMP / "seed"
             subprocess.run(["git", "init", "-q", "-b", "main", str(seed)], check=True)
             (seed / "payloads").mkdir()
-            (seed / "payloads" / "INDEX.csv").write_text("sha256,md5,size_bytes,kind,platform,family,verdict,"
-                                                         "first_seen,source_sensor,archive,member,status\n")
+            (seed / "payloads" / "INDEX.csv").write_text(
+                "sha256,md5,size_bytes,kind,platform,family,verdict,"
+                "first_seen,source_sensor,archive,member,status\n"
+            )
             subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
-            subprocess.run(["git", "-C", str(seed), "-c", "user.name=t", "-c", "user.email=t@t",
-                            "commit", "-q", "-m", "seed"], check=True)
-            subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(origin)], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(seed),
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "-q",
+                    "-m",
+                    "seed",
+                ],
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(seed), "remote", "add", "origin", str(origin)], check=True
+            )
             subprocess.run(["git", "-C", str(seed), "push", "-q", "origin", "main"], check=True)
         if clone.exists():
             shutil.rmtree(clone)
@@ -237,15 +339,23 @@ class PublishIntegrationTest(unittest.TestCase):
         _, rows = lib.read_index(self.clone / lib.INDEX_REL)
         self.assertEqual(rows[self.sha]["status"], lib.STATUS_REQUESTED)
         self.assertEqual(rows[self.sha]["member"], f"{self.sha}.bin")
-        log = subprocess.run(["git", "-C", str(self.clone), "log", "-1", "--format=%an <%ae>%n%B"],
-                             capture_output=True, text=True, check=True).stdout
+        log = subprocess.run(
+            ["git", "-C", str(self.clone), "log", "-1", "--format=%an <%ae>%n%B"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
         self.assertIn("Xore <Xore@users.noreply.github.com>", log)
         self.assertNotRegex(log.lower(), r"claude|anthropic|co-authored|generated with")
         pending = json.loads((pending_dir / f"{self.sha}.pending").read_text())
         self.assertEqual(pending["archive"], f"payloads/linux/elf/mirai/2026-11/{self.sha}.7z")
         # the pushed commit is on origin
-        remote_head = subprocess.run(["git", "-C", str(self.origin), "rev-parse", "main"],
-                                     capture_output=True, text=True, check=True).stdout.strip()
+        remote_head = subprocess.run(
+            ["git", "-C", str(self.origin), "rev-parse", "main"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
         self.assertEqual(remote_head, pending["commit"])
         # a second request is terminal and pushes nothing
         self.assertEqual(publish.main([self.sha]), 3)

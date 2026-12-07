@@ -73,8 +73,7 @@ RESULT_VERSION = 9
 
 REQUEST_DIR = Path(os.environ.get("GHIDRA_REQUEST_DIR", "/ghidra-requests"))
 RESULTS_DIR = Path(os.environ.get("GHIDRA_RESULTS_DIR", "/ghidra-results"))
-SAMPLES_DIR = Path(os.environ.get(
-    "GHIDRA_SAMPLES_DIR", "/var/lib/honeypot-sandbox/inbox/samples"))
+SAMPLES_DIR = Path(os.environ.get("GHIDRA_SAMPLES_DIR", "/var/lib/honeypot-sandbox/inbox/samples"))
 
 
 def _reassert_dir_perms(path: Path) -> None:
@@ -92,7 +91,8 @@ def _reassert_dir_perms(path: Path) -> None:
     try:
         subprocess.run(
             ["setfacl", "-m", "u:65534:rwx,mask::rwx", str(path)],
-            check=False, capture_output=True,
+            check=False,
+            capture_output=True,
         )
     except OSError:
         pass  # setfacl/acl package not installed -- degrade to chmod-only, don't crash drain()
@@ -117,6 +117,7 @@ def _grant_backend_read(path: Path) -> None:
     except OSError:
         pass  # setfacl not installed -- the backend shows the spool as stale, nothing crashes
 
+
 # #1114: the dashboard's Ghidra/Rev-Deck submission path deliberately never
 # writes sample content -- only sandbox/submit-capture.sh's Linux-sandbox flow
 # ever populates SAMPLES_DIR. A Ghidra/Rev-Deck request whose sample was never
@@ -137,8 +138,9 @@ def _grant_backend_read(path: Path) -> None:
 # that path predates the #783 apiary rebrand and no longer exists on any
 # current install (see #1088). /opt/stacks/apiary is this repo's own current
 # layout.
-COWRIE_DOWNLOADS_DIR = Path(os.environ.get(
-    "GHIDRA_COWRIE_DOWNLOADS_DIR", "/opt/stacks/apiary/logs/cowrie/downloads"))
+COWRIE_DOWNLOADS_DIR = Path(
+    os.environ.get("GHIDRA_COWRIE_DOWNLOADS_DIR", "/opt/stacks/apiary/logs/cowrie/downloads")
+)
 # dionaea-lib and dashboard-state are Docker-managed named volumes (no fixed
 # host path -- docker chooses the mountpoint), so their content roots are
 # resolved via `docker volume inspect` at run time, the same way
@@ -146,8 +148,7 @@ COWRIE_DOWNLOADS_DIR = Path(os.environ.get(
 DIONAEA_VOLUME = os.environ.get("GHIDRA_DIONAEA_VOLUME", "dionaea-lib")
 # #4222: operator-uploaded samples (the backend's /uploads/samples).
 UPLOAD_DIR = Path(os.environ.get("GHIDRA_UPLOAD_DIR", "/var/lib/apiary-uploads/samples"))
-DASHBOARD_STATE_VOLUME = os.environ.get(
-    "GHIDRA_DASHBOARD_STATE_VOLUME", "dashboard-state")
+DASHBOARD_STATE_VOLUME = os.environ.get("GHIDRA_DASHBOARD_STATE_VOLUME", "dashboard-state")
 # #4078: every sample is analysed from a file that sits in a store the payload
 # inventory indexes, named by its SHA-256. A sample that arrives from anywhere
 # else (SAMPLES_DIR, the Elasticsearch bytes mirror) is placed here, with its
@@ -161,11 +162,15 @@ SAMPLE_STORE_SUBDIR = ("script-payloads", "submitted")
 # Fail closed: with no store to place a stray sample in, the request is
 # refused rather than analysed from a location nothing indexes. "false" is for
 # test hosts that have neither the Docker volume nor a configured directory.
-SAMPLE_STORE_REQUIRED = os.environ.get("GHIDRA_SAMPLE_STORE_REQUIRED", "true").strip().lower() in ("1", "true", "yes", "on")
+SAMPLE_STORE_REQUIRED = os.environ.get("GHIDRA_SAMPLE_STORE_REQUIRED", "true").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 BYTES_INDEX = "dashboard-payload-bytes-v1"
 API_BASE = os.environ.get("GHIDRA_API_BASE", "http://127.0.0.1:9090").rstrip("/")
-LOCK_FILE = Path(os.environ.get(
-    "GHIDRA_LOCK", "/run/lock/honeypot-ghidra-worker.lock"))
+LOCK_FILE = Path(os.environ.get("GHIDRA_LOCK", "/run/lock/honeypot-ghidra-worker.lock"))
 
 # Ghidra's own analysis budget is ANALYSIS_TIMEOUT in docker-compose.ghidra.yml
 # (3600s). Wait longer than that here so a slow-but-working analysis is not
@@ -184,8 +189,7 @@ HTTP_TIMEOUT = int(os.environ.get("GHIDRA_HTTP_TIMEOUT", "60"))
 # actually picked it up. A live drain holds LOCK_FILE across its run and
 # overlapping path-unit triggers collapse onto it, so past two full analysis
 # budgets nothing living can own the claim anymore. Mirrors cape-worker.py.
-STALE_RUNNING_SECS = int(os.environ.get(
-    "GHIDRA_STALE_RUNNING_SECS", str(ANALYSIS_TIMEOUT * 2)))
+STALE_RUNNING_SECS = int(os.environ.get("GHIDRA_STALE_RUNNING_SECS", str(ANALYSIS_TIMEOUT * 2)))
 
 # /results/{job}/functions is paged and defaults to limit=100. Ask for larger
 # pages to cut round trips, and stop at MAX_FUNCTIONS so one enormous binary
@@ -234,8 +238,7 @@ DEEPDIVE_HEXDUMP_PREVIEW_BYTES = int(os.environ.get("GHIDRA_DEEPDIVE_HEXDUMP_PRE
 #
 # Set STATICTOOLS_API_BASE empty to switch this off entirely, same convention
 # as GHIDRA_TRIAGE_API_BASE.
-STATICTOOLS_API_BASE = os.environ.get(
-    "STATICTOOLS_API_BASE", "http://127.0.0.1:9091").rstrip("/")
+STATICTOOLS_API_BASE = os.environ.get("STATICTOOLS_API_BASE", "http://127.0.0.1:9091").rstrip("/")
 # capa's rule matching (added #78) is the slow path on this endpoint — plain
 # ssdeep/tlsh/lief calls return in well under a second. 300s gives capa room
 # on a large binary without letting one stuck request wedge the drain loop
@@ -249,13 +252,20 @@ STATICTOOLS_TIMEOUT = int(os.environ.get("STATICTOOLS_TIMEOUT", "300"))
 # linked to their parent both ways. Depth and node bounds keep a crafted
 # matryoshka from turning one request into an unbounded job; WannaCry's
 # launcher needs five levels (wrappers, the worm, tasksche, its archive).
-EMBEDDED_ENABLED = os.environ.get("GHIDRA_EMBEDDED_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+EMBEDDED_ENABLED = os.environ.get("GHIDRA_EMBEDDED_ENABLED", "true").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 EMBEDDED_DIR = Path(os.environ.get("GHIDRA_EMBEDDED_DIR", "/var/lib/honeypot-ghidra/embedded"))
 EMBEDDED_MAX_DEPTH = int(os.environ.get("GHIDRA_EMBEDDED_MAX_DEPTH", "5"))
 EMBEDDED_MAX_NODES = int(os.environ.get("GHIDRA_EMBEDDED_MAX_NODES", "8"))
 # Upstream YARA feed (#4339), compiled and switched atomically by
 # scripts/upstream-rule-feeds.py; the host's yara runs it. Missing file: skipped.
-YARA_RULES = Path(os.environ.get("GHIDRA_YARA_RULES", "/var/lib/apiary/rules/yara/current/rules.yarc"))
+YARA_RULES = Path(
+    os.environ.get("GHIDRA_YARA_RULES", "/var/lib/apiary/rules/yara/current/rules.yarc")
+)
 YARA_BIN = os.environ.get("GHIDRA_YARA_BIN", "yara")
 YARA_TIMEOUT = int(os.environ.get("GHIDRA_YARA_TIMEOUT", "180"))
 
@@ -276,8 +286,7 @@ YARA_TIMEOUT = int(os.environ.get("GHIDRA_YARA_TIMEOUT", "180"))
 # in an operator's .env instead of in code. Here it is enforced below.
 #
 # Set GHIDRA_TRIAGE_API_BASE empty to switch triage off entirely.
-TRIAGE_API_BASE = os.environ.get(
-    "GHIDRA_TRIAGE_API_BASE", "http://127.0.0.1:11434/v1").rstrip("/")
+TRIAGE_API_BASE = os.environ.get("GHIDRA_TRIAGE_API_BASE", "http://127.0.0.1:11434/v1").rstrip("/")
 # #4245 phase 3 (Xore, 2026-12-04, "for now" while the search continues):
 # CyberBuddy-CyberOps-9B, ghidra-v3 90.5 against qwen3:14b 89.9, stable over
 # repeats (docs/llm-benchmark.md section 13). Rollback: qwen3:14b (installed).
@@ -285,6 +294,7 @@ TRIAGE_MODEL = os.environ.get("GHIDRA_TRIAGE_MODEL", "apiary/cyberbuddy-cyberops
 TRIAGE_TIMEOUT = int(os.environ.get("GHIDRA_TRIAGE_TIMEOUT", "300"))
 TRIAGE_OUTPUT_TOKENS = int(os.environ.get("GHIDRA_TRIAGE_OUTPUT_TOKENS", "4096"))
 TRIAGE_SEED = int(os.environ.get("GHIDRA_TRIAGE_SEED", "144"))
+
 
 # #2646: temperature 0 and a fixed seed do not make two runs agree. Ollama
 # keeps the model resident between samples (OLLAMA_KEEP_ALIVE=30m in
@@ -313,8 +323,10 @@ def _derive_runtime_base(api_base: str) -> str:
 
 _RUNTIME_BASE_ENV = os.environ.get("GHIDRA_TRIAGE_RUNTIME_BASE", "").strip()
 TRIAGE_RUNTIME_BASE = (
-    "" if _RUNTIME_BASE_ENV.lower() == "none"
-    else (_RUNTIME_BASE_ENV or _derive_runtime_base(TRIAGE_API_BASE)).rstrip("/"))
+    ""
+    if _RUNTIME_BASE_ENV.lower() == "none"
+    else (_RUNTIME_BASE_ENV or _derive_runtime_base(TRIAGE_API_BASE)).rstrip("/")
+)
 TRIAGE_RUNTIME_TIMEOUT = int(os.environ.get("GHIDRA_TRIAGE_RUNTIME_TIMEOUT", "10"))
 
 # GPU job queue (#637 follow-up): a queue drain (gpu-queue-drain.py) or another
@@ -325,7 +337,12 @@ TRIAGE_RUNTIME_TIMEOUT = int(os.environ.get("GHIDRA_TRIAGE_RUNTIME_TIMEOUT", "10
 # yet instead of it looking silently skipped. Set GPU_QUEUE_ENABLED=false to
 # go back to calling Ollama unconditionally (Ollama still queues internally
 # in that case, just invisibly).
-GPU_QUEUE_ENABLED = os.environ.get("GPU_QUEUE_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+GPU_QUEUE_ENABLED = os.environ.get("GPU_QUEUE_ENABLED", "true").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 GPU_QUEUE_ES_HOST = os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
 # Measured for CyberBuddy-CyberOps-9B at the ghidra slot's context (32768) with
 # the q8_0 KV cache: 5,478 MiB over the #4245 ghidra-v3 suite (docs/llm-
@@ -346,7 +363,9 @@ import revdeck_profiles as rdp  # noqa: E402
 # compose .env, apiary/orcasaq-2-27b:64k): 17,876 MiB loaded, 17,926 MiB peak
 # over the #4245 Rev·Deck suite, so it needs the whole card and the drainer
 # unloads whatever else is resident first.
-GHIDRA_REVDECK_ESTIMATED_VRAM_MIB = int(os.environ.get("GHIDRA_REVDECK_ESTIMATED_VRAM_MIB", "18600"))
+GHIDRA_REVDECK_ESTIMATED_VRAM_MIB = int(
+    os.environ.get("GHIDRA_REVDECK_ESTIMATED_VRAM_MIB", "18600")
+)
 REVDECK_JOB_TYPE = "revdeck"
 TRIAGE_PROMPT_VERSION = "ghidra-triage-v1"
 
@@ -407,8 +426,8 @@ REVDECK_WORKFLOW = os.environ.get("REVDECK_WORKFLOW", "program_triage")
 REVDECK_MODEL = os.environ.get("REVDECK_MODEL", "apiary/orcasaq-2-27b:64k")
 REVDECK_MESSAGE = os.environ.get(
     "REVDECK_MESSAGE",
-    "Run the standard automated triage workflow for this job and summarize "
-    "the program.")
+    "Run the standard automated triage workflow for this job and summarize the program.",
+)
 REVDECK_UPLOAD_TIMEOUT = int(os.environ.get("REVDECK_UPLOAD_TIMEOUT", "300"))
 REVDECK_POLL_INTERVAL = int(os.environ.get("REVDECK_POLL_INTERVAL", "5"))
 # Generous: nothing here guarantees Rev·Deck's own upload lands on the same
@@ -491,18 +510,39 @@ CRYPTO_SIGNATURES = [
     # 2026-07-31. Unverified entries are kept because they are correct in
     # principle, but they have never been observed firing, so a report that
     # relies on one deserves a second look.
-    ("AES S-box",             "AES",       bytes([0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5]), True),
-    ("AES inverse S-box",     "AES",       bytes([0x52,0x09,0x6a,0xd5,0x30,0x36,0xa5,0x38]), True),
+    ("AES S-box", "AES", bytes([0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5]), True),
+    ("AES inverse S-box", "AES", bytes([0x52, 0x09, 0x6A, 0xD5, 0x30, 0x36, 0xA5, 0x38]), True),
     ("ChaCha20/Salsa20 sigma", "ChaCha20", b"expand 32-byte k", True),
-    ("MD5 init state",        "MD5",       struct.pack("<IIII", 0x67452301, 0xEFCDAB89,
-                                                       0x98BADCFE, 0x10325476), True),
-    ("SHA-256 K constants",   "SHA-256",   struct.pack("<IIII", 0x428a2f98, 0x71374491,
-                                                       0xb5c0fbcf, 0xe9b5dba5), True),
-    ("CRC-32 table",          "CRC-32",    struct.pack("<IIII", 0x00000000, 0x77073096,
-                                                       0xEE0E612C, 0x990951BA), True),
-    ("DES initial permutation", "DES",     bytes([0x3a,0x32,0x2a,0x22,0x1a,0x12,0x0a,0x02]), False),
-    ("SHA-1 init state",      "SHA-1",     struct.pack("<IIIII", 0x67452301, 0xEFCDAB89,
-                                                       0x98BADCFE, 0x10325476, 0xC3D2E1F0), False),
+    (
+        "MD5 init state",
+        "MD5",
+        struct.pack("<IIII", 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476),
+        True,
+    ),
+    (
+        "SHA-256 K constants",
+        "SHA-256",
+        struct.pack("<IIII", 0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5),
+        True,
+    ),
+    (
+        "CRC-32 table",
+        "CRC-32",
+        struct.pack("<IIII", 0x00000000, 0x77073096, 0xEE0E612C, 0x990951BA),
+        True,
+    ),
+    (
+        "DES initial permutation",
+        "DES",
+        bytes([0x3A, 0x32, 0x2A, 0x22, 0x1A, 0x12, 0x0A, 0x02]),
+        False,
+    ),
+    (
+        "SHA-1 init state",
+        "SHA-1",
+        struct.pack("<IIIII", 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0),
+        False,
+    ),
 ]
 
 
@@ -518,7 +558,10 @@ def _docker_volume_mountpoint(volume: str) -> Path | None:
     try:
         out = subprocess.run(
             ["docker", "volume", "inspect", volume, "--format", "{{.Mountpoint}}"],
-            capture_output=True, text=True, timeout=10, check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
         ).stdout.strip()
     except (subprocess.SubprocessError, OSError):
         return None
@@ -661,7 +704,8 @@ def _place_in_store(sha: str, write) -> Path:
     if store is None:
         raise SampleError(
             "no inventory store to place this sample in (set GHIDRA_SAMPLE_STORE_DIR "
-            f"or provide the {DASHBOARD_STATE_VOLUME} volume)")
+            f"or provide the {DASHBOARD_STATE_VOLUME} volume)"
+        )
     dest = store / sha
     try:
         store.mkdir(parents=True, exist_ok=True)
@@ -707,7 +751,9 @@ def stage_sample(sha: str, path: Path) -> Path:
     except SampleError:
         if SAMPLE_STORE_REQUIRED:
             raise
-        log(f"  [!] {sha}: no inventory store; analysing it from {path} (GHIDRA_SAMPLE_STORE_REQUIRED=false)")
+        log(
+            f"  [!] {sha}: no inventory store; analysing it from {path} (GHIDRA_SAMPLE_STORE_REQUIRED=false)"
+        )
         return path
 
 
@@ -744,8 +790,12 @@ def _bytes_from_index(key: str) -> tuple[str, bytes] | None:
     the MD5, for an MD5 key) of what comes back must equal the key. None when
     there is no document, no bytes in it (too large to mirror) or a mismatch."""
     try:
-        found = gpu_queue._request(GPU_QUEUE_ES_HOST, "POST", f"/{BYTES_INDEX}/_search", {
-            "size": 1, "query": {"term": {"hash": key}}})
+        found = gpu_queue._request(
+            GPU_QUEUE_ES_HOST,
+            "POST",
+            f"/{BYTES_INDEX}/_search",
+            {"size": 1, "query": {"term": {"hash": key}}},
+        )
     except Exception as e:  # noqa: BLE001 -- ES down must not fail a drain, only the fallback
         log(f"  [i] bytes-index fallback for {key}: Elasticsearch unavailable ({e!r})")
         return None
@@ -783,8 +833,10 @@ def resolve_key(key: str) -> tuple[str, Path] | None:
     if path is not None:
         digest, md5 = _digests(path)
         if (digest if len(key) == 64 else md5) != key:
-            log(f"  [!] {path} is named {key} but its content hashes to "
-                f"{digest if len(key) == 64 else md5}; not using it")
+            log(
+                f"  [!] {path} is named {key} but its content hashes to "
+                f"{digest if len(key) == 64 else md5}; not using it"
+            )
             path = None
         else:
             sha = digest
@@ -832,8 +884,15 @@ class GhidraClient:
     def __init__(self, base: str) -> None:
         self.base = base
 
-    def _request(self, method: str, path: str, *, body: bytes | None = None,
-                 content_type: str | None = None, timeout: int | None = None):
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        content_type: str | None = None,
+        timeout: int | None = None,
+    ):
         req = urllib.request.Request(f"{self.base}{path}", data=body, method=method)
         if content_type:
             req.add_header("Content-Type", content_type)
@@ -847,8 +906,7 @@ class GhidraClient:
                     return json.loads(raw)
                 return raw
         except urllib.error.HTTPError as e:
-            raise GhidraError(f"{method} {path} -> HTTP {e.code}: "
-                              f"{e.read()[:200]!r}") from e
+            raise GhidraError(f"{method} {path} -> HTTP {e.code}: {e.read()[:200]!r}") from e
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise GhidraError(f"{method} {path} -> {e}") from e
 
@@ -867,16 +925,18 @@ class GhidraClient:
         ctype = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         parts = [
             f"--{boundary}\r\n".encode(),
-            (f'Content-Disposition: form-data; name="file"; '
-             f'filename="{filename}"\r\n').encode(),
+            (f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n').encode(),
             f"Content-Type: {ctype}\r\n\r\n".encode(),
             sample.read_bytes(),
             f"\r\n--{boundary}--\r\n".encode(),
         ]
         resp = self._request(
-            "POST", "/analyze", body=b"".join(parts),
+            "POST",
+            "/analyze",
+            body=b"".join(parts),
             content_type=f"multipart/form-data; boundary={boundary}",
-            timeout=ANALYSIS_TIMEOUT)
+            timeout=ANALYSIS_TIMEOUT,
+        )
         if isinstance(resp, dict) and resp.get("job_id"):
             return str(resp["job_id"])
         raise GhidraError(f"/analyze gave no job_id: {resp!r}")
@@ -910,18 +970,22 @@ class GhidraClient:
         out, offset = [], 0
         while True:
             page = self._request(
-                "GET", f"/results/{job}/functions?offset={offset}&limit={FUNCTION_PAGE}")
+                "GET", f"/results/{job}/functions?offset={offset}&limit={FUNCTION_PAGE}"
+            )
             if not isinstance(page, dict):
                 break
             items = page.get("functions") or []
-            out.extend({
-                "address": f.get("addr", ""),
-                "name": f.get("name") or f.get("canonical_name", ""),
-                "signature": f.get("signature", ""),
-                # Kept for the call-graph seeding below, which must pick the
-                # largest functions rather than the first ones.
-                "size": f.get("size") or 0,
-            } for f in items)
+            out.extend(
+                {
+                    "address": f.get("addr", ""),
+                    "name": f.get("name") or f.get("canonical_name", ""),
+                    "signature": f.get("signature", ""),
+                    # Kept for the call-graph seeding below, which must pick the
+                    # largest functions rather than the first ones.
+                    "size": f.get("size") or 0,
+                }
+                for f in items
+            )
             total = page.get("total", len(out))
             offset += len(items)
             if not items or offset >= total or len(out) >= MAX_FUNCTIONS:
@@ -956,7 +1020,8 @@ class GhidraClient:
             # the dashboard search matches on.
             out["imports"] = [
                 f"{i.get('library', '?')}!{i.get('name', '')}"
-                for i in items if isinstance(i, dict) and i.get("name")
+                for i in items
+                if isinstance(i, dict) and i.get("name")
             ]
         except GhidraError as e:
             log(f"  [!] imports: {e}")
@@ -1009,9 +1074,13 @@ class GhidraClient:
                 if not addr:
                     continue
                 preview = self._v1_bulk(
-                    f"/results/{job}/hexdump/{addr}?length={DEEPDIVE_HEXDUMP_PREVIEW_BYTES}")
+                    f"/results/{job}/hexdump/{addr}?length={DEEPDIVE_HEXDUMP_PREVIEW_BYTES}"
+                )
                 if preview:
-                    block["hexdump_preview"] = {"hex": preview.get("hex", ""), "ascii": preview.get("ascii", "")}
+                    block["hexdump_preview"] = {
+                        "hex": preview.get("hex", ""),
+                        "ascii": preview.get("ascii", ""),
+                    }
             out["memory_map"] = blocks
 
         # Largest functions first -- same heuristic build_call_graph's
@@ -1059,11 +1128,13 @@ def scan_crypto(sample: Path) -> list:
             at = data.find(sig, start)
             if at < 0:
                 break
-            hits.append({
-                "address": f"file+0x{at:x}",
-                "constant": label,
-                "algorithm": algorithm,
-            })
+            hits.append(
+                {
+                    "address": f"file+0x{at:x}",
+                    "constant": label,
+                    "algorithm": algorithm,
+                }
+            )
             start = at + 1
             # One table can repeat; report a few and stop rather than filling
             # the report with the same finding.
@@ -1079,8 +1150,7 @@ def _statictools_post(path: str, data: bytes) -> dict | None:
     finished Ghidra run, and losing it because a sidecar container was down
     must not throw away the analysis it decorates.
     """
-    req = urllib.request.Request(
-        f"{STATICTOOLS_API_BASE}{path}", data=data, method="POST")
+    req = urllib.request.Request(f"{STATICTOOLS_API_BASE}{path}", data=data, method="POST")
     req.add_header("Content-Type", "application/octet-stream")
     try:
         with urllib.request.urlopen(req, timeout=STATICTOOLS_TIMEOUT) as r:
@@ -1147,8 +1217,7 @@ def _capa_post(data: bytes) -> dict | None:
     layer. Any other failure (network error, non-422 HTTP status, a 422 with
     no "unsupported" key) still returns None, same as before.
     """
-    req = urllib.request.Request(
-        f"{STATICTOOLS_API_BASE}/v1/capa", data=data, method="POST")
+    req = urllib.request.Request(f"{STATICTOOLS_API_BASE}/v1/capa", data=data, method="POST")
     req.add_header("Content-Type", "application/octet-stream")
     try:
         with urllib.request.urlopen(req, timeout=STATICTOOLS_TIMEOUT) as r:
@@ -1164,8 +1233,10 @@ def _capa_post(data: bytes) -> dict | None:
             log(f"  [.] statictools /v1/capa: HTTP 422: {reason}")
             return {"unsupported": reason}
         level = "[.]" if e.code == 422 else "[!]"
-        log(f"  {level} statictools /v1/capa: HTTP {e.code}: "
-            f"{(parsed.get('error') if isinstance(parsed, dict) else None) or body[:200]}")
+        log(
+            f"  {level} statictools /v1/capa: HTTP {e.code}: "
+            f"{(parsed.get('error') if isinstance(parsed, dict) else None) or body[:200]}"
+        )
         return None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         log(f"  [!] statictools /v1/capa: {e}")
@@ -1205,8 +1276,7 @@ def _floss_post(data: bytes) -> dict | None:
     error, non-422 HTTP status, a 422 with no "unsupported" key) still
     returns None.
     """
-    req = urllib.request.Request(
-        f"{STATICTOOLS_API_BASE}/v1/floss", data=data, method="POST")
+    req = urllib.request.Request(f"{STATICTOOLS_API_BASE}/v1/floss", data=data, method="POST")
     req.add_header("Content-Type", "application/octet-stream")
     try:
         with urllib.request.urlopen(req, timeout=STATICTOOLS_TIMEOUT) as r:
@@ -1222,8 +1292,10 @@ def _floss_post(data: bytes) -> dict | None:
             log(f"  [.] statictools /v1/floss: HTTP 422: {reason}")
             return {"unsupported": reason}
         level = "[.]" if e.code == 422 else "[!]"
-        log(f"  {level} statictools /v1/floss: HTTP {e.code}: "
-            f"{(parsed.get('error') if isinstance(parsed, dict) else None) or body[:200]}")
+        log(
+            f"  {level} statictools /v1/floss: HTTP {e.code}: "
+            f"{(parsed.get('error') if isinstance(parsed, dict) else None) or body[:200]}"
+        )
         return None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         log(f"  [!] statictools /v1/floss: {e}")
@@ -1261,8 +1333,7 @@ def _revdeck_multipart(sample: Path) -> tuple[bytes, str]:
     ctype = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     parts = [
         f"--{boundary}\r\n".encode(),
-        (f'Content-Disposition: form-data; name="file"; '
-         f'filename="{filename}"\r\n').encode(),
+        (f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n').encode(),
         f"Content-Type: {ctype}\r\n\r\n".encode(),
         sample.read_bytes(),
         f"\r\n--{boundary}\r\n".encode(),
@@ -1276,8 +1347,7 @@ def _revdeck_multipart(sample: Path) -> tuple[bytes, str]:
 def _revdeck_upload(sample: Path) -> str | None:
     """POST /upload. Returns the job id, or None on any failure."""
     body, ctype = _revdeck_multipart(sample)
-    req = urllib.request.Request(
-        f"{REVDECK_API_BASE}/upload", data=body, method="POST")
+    req = urllib.request.Request(f"{REVDECK_API_BASE}/upload", data=body, method="POST")
     req.add_header("Content-Type", ctype)
     try:
         with urllib.request.urlopen(req, timeout=REVDECK_UPLOAD_TIMEOUT) as r:
@@ -1317,15 +1387,21 @@ def _revdeck_wait(job_id: str) -> bool:
             log(f"  [!] revdeck: job {job_id} ended in state {state!r}")
             return False
         time.sleep(REVDECK_POLL_INTERVAL)
-    log(f"  [!] revdeck: job {job_id} did not reach done within "
-        f"{REVDECK_STATUS_TIMEOUT}s")
+    log(f"  [!] revdeck: job {job_id} did not reach done within {REVDECK_STATUS_TIMEOUT}s")
     return False
 
 
-def _revdeck_chat(job_id: str, message: str | None = None, *, mode: str = "autonomous",
-                  workflow: str | None = None, target: str | None = None,
-                  thread_id: str | None = None, step_budget: int | None = None,
-                  timeout: int | None = None) -> dict | None:
+def _revdeck_chat(
+    job_id: str,
+    message: str | None = None,
+    *,
+    mode: str = "autonomous",
+    workflow: str | None = None,
+    target: str | None = None,
+    thread_id: str | None = None,
+    step_budget: int | None = None,
+    timeout: int | None = None,
+) -> dict | None:
     """POST /chat and consume the SSE stream. Returns a summary dict or None.
 
     Each event is one "data: {json}\\n\\n" line (webui/app.py's generate()).
@@ -1379,7 +1455,7 @@ def _revdeck_chat(job_id: str, message: str | None = None, *, mode: str = "auton
                 line = raw_line.decode("utf-8", "replace").strip("\r\n")
                 if not line.startswith("data:"):
                     continue
-                payload = line[len("data:"):].strip()
+                payload = line[len("data:") :].strip()
                 if not payload:
                     continue
                 try:
@@ -1426,8 +1502,7 @@ def _revdeck_chat(job_id: str, message: str | None = None, *, mode: str = "auton
     # above keeping a half-assessment when only one workflow answers. Only
     # "error" or an empty answer is discarded.
     if status not in ("complete", "max_turns") or not answer:
-        log(f"  [!] revdeck chat: ended with status {status!r}, no usable "
-            f"answer - discarding")
+        log(f"  [!] revdeck chat: ended with status {status!r}, no usable answer - discarding")
         return None
 
     return {
@@ -1452,9 +1527,11 @@ def _revdeck_get(path: str, post: dict | None = None) -> dict | list | None:
     """
     # #4173: `post` sends a JSON body (creating the run's chat thread); same
     # endpoint, same fail-soft contract.
-    req = urllib.request.Request(f"{REVDECK_API_BASE}{path}",
-                                 data=json.dumps(post).encode() if post is not None else None,
-                                 method="POST" if post is not None else "GET")
+    req = urllib.request.Request(
+        f"{REVDECK_API_BASE}{path}",
+        data=json.dumps(post).encode() if post is not None else None,
+        method="POST" if post is not None else "GET",
+    )
     if post is not None:
         req.add_header("Content-Type", "application/json")
     try:
@@ -1495,12 +1572,16 @@ def _revdeck_chat_threads(job_id: str, thread_id: str | None = None) -> dict | N
                 # would be pure waste.
                 continue
             content = m.get("content")
-            messages.append({
-                "role": m.get("role", ""),
-                "content": _clean(content, REVDECK_CHAT_MESSAGE_CHARS, keep_newlines=True) if isinstance(content, str) else content,
-                "tool_calls": m.get("tool_calls"),
-                "name": m.get("name"),
-            })
+            messages.append(
+                {
+                    "role": m.get("role", ""),
+                    "content": _clean(content, REVDECK_CHAT_MESSAGE_CHARS, keep_newlines=True)
+                    if isinstance(content, str)
+                    else content,
+                    "tool_calls": m.get("tool_calls"),
+                    "name": m.get("name"),
+                }
+            )
     return {"threads": threads.get("threads", []), "active_thread_messages": messages}
 
 
@@ -1549,7 +1630,9 @@ def revdeck_profile_for(sample: Path) -> tuple[dict, str]:
     except (OSError, ValueError):
         result = {}
     profile = rdp.select(result, rdp.override_for(RESULTS_DIR, sha))
-    log(f"  [i] revdeck profile for {sha[:12]}: {profile['id']} ({'auto' if profile.get('auto') else 'manual'})")
+    log(
+        f"  [i] revdeck profile for {sha[:12]}: {profile['id']} ({'auto' if profile.get('auto') else 'manual'})"
+    )
     return profile, rdp.message(profile, result)
 
 
@@ -1559,9 +1642,11 @@ def _revdeck_triage(sample: Path) -> dict | None:
     if not endpoint_is_local(REVDECK_API_BASE):
         # Same rule as triage() and #103, applied harder: this sends the
         # sample itself, not just text pulled out of it.
-        log(f"  [!] revdeck: {REVDECK_API_BASE} is not a local endpoint - "
+        log(
+            f"  [!] revdeck: {REVDECK_API_BASE} is not a local endpoint - "
             f"refusing to send the sample to it (see #103); skipping "
-            f"revdeck triage")
+            f"revdeck triage"
+        )
         return None
     job_id = _revdeck_upload(sample)
     if not job_id:
@@ -1582,16 +1667,28 @@ def _revdeck_triage(sample: Path) -> dict | None:
     # its embedded payloads, or manual) shapes the request, and the embedded
     # payloads' digest goes with it -- Rev·Deck's tools only see this file.
     profile, profile_text = revdeck_profile_for(sample)
-    step_budget = max(REVDECK_TRIAGE_STEP_BUDGET, rdp.profile_body(profile["id"])["step_budget"]) \
-        if REVDECK_TRIAGE_STEP_BUDGET else None
-    request = f"{profile_text}\n\n{REVDECK_MESSAGE}\n\n{rdf.NEXT_STEPS_PROTOCOL}" if profile_text \
+    step_budget = (
+        max(REVDECK_TRIAGE_STEP_BUDGET, rdp.profile_body(profile["id"])["step_budget"])
+        if REVDECK_TRIAGE_STEP_BUDGET
+        else None
+    )
+    request = (
+        f"{profile_text}\n\n{REVDECK_MESSAGE}\n\n{rdf.NEXT_STEPS_PROTOCOL}"
+        if profile_text
         else f"{REVDECK_MESSAGE}\n\n{rdf.NEXT_STEPS_PROTOCOL}"
+    )
     chat = _revdeck_chat(job_id, request, thread_id=thread_id, step_budget=step_budget)
     if chat is None:
         return None
     history = _revdeck_history(job_id, thread_id) or []
-    messages = rdf.turn_messages(history[before:], chat.pop("_events", []), store, turn=0,
-                                 started_at=started_at, finished_at=now())
+    messages = rdf.turn_messages(
+        history[before:],
+        chat.pop("_events", []),
+        store,
+        turn=0,
+        started_at=started_at,
+        finished_at=now(),
+    )
     raw_answer = chat.pop("_raw_answer", chat["answer"])
     cleaned, steps, rejected, source = rdf.parse_next_steps(raw_answer)
     chat["answer"] = _clean(cleaned, REVDECK_ANSWER_CHARS, keep_newlines=True)
@@ -1601,13 +1698,27 @@ def _revdeck_triage(sample: Path) -> dict | None:
         # "Next Steps:" heading). One short tool-less turn asks for the block
         # alone; it is part of the first run, not of the follow-up budget.
         before_retry = len(history)
-        retry = _revdeck_chat(job_id, rdf.STEPS_ONLY_MESSAGE, mode="copilot", thread_id=thread_id,
-                              step_budget=1, timeout=min(REVDECK_CHAT_TIMEOUT, 300))
+        retry = _revdeck_chat(
+            job_id,
+            rdf.STEPS_ONLY_MESSAGE,
+            mode="copilot",
+            thread_id=thread_id,
+            step_budget=1,
+            timeout=min(REVDECK_CHAT_TIMEOUT, 300),
+        )
         if retry is not None:
-            r_clean, r_steps, r_rejected, r_source = rdf.parse_next_steps(retry.pop("_raw_answer", retry["answer"]))
+            r_clean, r_steps, r_rejected, r_source = rdf.parse_next_steps(
+                retry.pop("_raw_answer", retry["answer"])
+            )
             history = _revdeck_history(job_id, thread_id) or history
-            extra = rdf.turn_messages(history[before_retry:], retry.pop("_events", []), store, turn=0,
-                                      started_at=now(), finished_at=now())
+            extra = rdf.turn_messages(
+                history[before_retry:],
+                retry.pop("_events", []),
+                store,
+                turn=0,
+                started_at=now(),
+                finished_at=now(),
+            )
             if extra:
                 extra[0]["steps_request"] = True
                 _mark_final(extra, r_clean, r_steps, store)
@@ -1616,8 +1727,14 @@ def _revdeck_triage(sample: Path) -> dict | None:
                 steps, rejected, source = r_steps, r_rejected, "block-requested"
                 # The first answer ended in an empty heading (#4173); the steps
                 # are shown separately now, so the heading goes too (#4247).
-                chat["answer"] = _clean(rdf.drop_dangling_next_steps_heading(cleaned), REVDECK_ANSWER_CHARS, keep_newlines=True)
-    system = next((m.get("content") for m in history if isinstance(m, dict) and m.get("role") == "system"), "")
+                chat["answer"] = _clean(
+                    rdf.drop_dangling_next_steps_heading(cleaned),
+                    REVDECK_ANSWER_CHARS,
+                    keep_newlines=True,
+                )
+    system = next(
+        (m.get("content") for m in history if isinstance(m, dict) and m.get("role") == "system"), ""
+    )
     chat["transcript"] = {
         "version": rdf.TRANSCRIPT_VERSION,
         "workflow": REVDECK_WORKFLOW,
@@ -1661,14 +1778,21 @@ def _revdeck_triage(sample: Path) -> dict | None:
 # recommending more is stopped there with the reason recorded in
 # revdeck.followups.stop_reason.
 
+
 def _revdeck_new_thread(job_id: str) -> str | None:
     thread = _revdeck_get(f"/chat/threads/{job_id}", {"title": f"APIARY run {now()}"[:80]})
     thread_id = thread.get("thread_id") if isinstance(thread, dict) else None
-    return thread_id if isinstance(thread_id, str) and re.fullmatch(r"[0-9a-f]{32}", thread_id) else None
+    return (
+        thread_id
+        if isinstance(thread_id, str) and re.fullmatch(r"[0-9a-f]{32}", thread_id)
+        else None
+    )
 
 
 def _revdeck_history(job_id: str, thread_id: str | None) -> list | None:
-    query = f"?thread_id={urllib.parse.quote(thread_id)}" if thread_id and thread_id != "main" else ""
+    query = (
+        f"?thread_id={urllib.parse.quote(thread_id)}" if thread_id and thread_id != "main" else ""
+    )
     history = _revdeck_get(f"/chat/history/{job_id}{query}")
     return history if isinstance(history, list) else None
 
@@ -1679,20 +1803,40 @@ def _mark_final(messages: list, answer: str, steps: list, store) -> None:
     for message in reversed(messages):
         if message.get("role") == "assistant" and not message.get("tool_calls"):
             body = rdf._bounded(answer, rdf.INLINE_TEXT_CHARS, store)
-            message.update({"text": body["text"], "text_chars": body["chars"], "text_ref": body["ref"],
-                            "final": True, "next_steps": steps})
+            message.update(
+                {
+                    "text": body["text"],
+                    "text_chars": body["chars"],
+                    "text_ref": body["ref"],
+                    "final": True,
+                    "next_steps": steps,
+                }
+            )
             return
     if answer:
         body = rdf._bounded(answer, rdf.INLINE_TEXT_CHARS, store)
-        messages.append({"role": "assistant", "turn": messages[0]["turn"] if messages else 0, "at": now(),
-                         "text": body["text"], "text_chars": body["chars"], "text_ref": body["ref"],
-                         "tool_calls": [], "final": True, "next_steps": steps})
+        messages.append(
+            {
+                "role": "assistant",
+                "turn": messages[0]["turn"] if messages else 0,
+                "at": now(),
+                "text": body["text"],
+                "text_chars": body["chars"],
+                "text_ref": body["ref"],
+                "tool_calls": [],
+                "final": True,
+                "next_steps": steps,
+            }
+        )
 
 
 def _initial_followups(steps: list, first_turn_seconds: int) -> dict:
     budget = rdf.Budget.from_env()
     if not budget.enabled or budget.turns < 1:
-        status, reason = "disabled", "automatic follow-ups are switched off (REVDECK_FOLLOWUP_ENABLED/MAX_TURNS)"
+        status, reason = (
+            "disabled",
+            "automatic follow-ups are switched off (REVDECK_FOLLOWUP_ENABLED/MAX_TURNS)",
+        )
     elif not steps:
         status, reason = "none", "the answer recommended no runnable next step"
     else:
@@ -1757,8 +1901,12 @@ def stash_revdeck_transcript(target: str, sha: str, info: dict | None) -> None:
     path = _transcript_artifact_path(target, sha)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(json.dumps({"version": rdf.TRANSCRIPT_VERSION, "sha256": sha, "outputs": store.outputs},
-                              ensure_ascii=False))
+    tmp.write_text(
+        json.dumps(
+            {"version": rdf.TRANSCRIPT_VERSION, "sha256": sha, "outputs": store.outputs},
+            ensure_ascii=False,
+        )
+    )
     os.replace(tmp, path)
     path.chmod(0o600)
     _grant_backend_read(path)
@@ -1766,13 +1914,20 @@ def stash_revdeck_transcript(target: str, sha: str, info: dict | None) -> None:
 
 
 def _load_revdeck_doc(target: str, sha: str) -> tuple[Path, dict] | None:
-    path = (RESULTS_DIR / f"{sha}_ghidra.json") if target == "embedded" \
+    path = (
+        (RESULTS_DIR / f"{sha}_ghidra.json")
+        if target == "embedded"
         else Path(REVDECK_RESULTS_DIR) / f"{sha}_revdeck.json"
+    )
     try:
         payload = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
-    return (path, payload) if isinstance(payload, dict) and isinstance(payload.get("revdeck"), dict) else None
+    return (
+        (path, payload)
+        if isinstance(payload, dict) and isinstance(payload.get("revdeck"), dict)
+        else None
+    )
 
 
 def _save_revdeck_doc(target: str, sha: str, path: Path, payload: dict, *, report: bool) -> None:
@@ -1789,13 +1944,24 @@ def enqueue_revdeck_followup(sha: str, target: str, requested_at: str) -> str | 
     """Queue the next follow-up turn. Only a follow-up that is still waiting
     counts as a duplicate: the running one is the caller itself."""
     try:
-        for job in gpu_queue.list_queue(GPU_QUEUE_ES_HOST, status="queued", job_type=REVDECK_JOB_TYPE):
+        for job in gpu_queue.list_queue(
+            GPU_QUEUE_ES_HOST, status="queued", job_type=REVDECK_JOB_TYPE
+        ):
             payload = job.get("payload") or {}
-            if job.get("ref") == sha and payload.get("mode") == "followup" and payload.get("target") == target:
+            if (
+                job.get("ref") == sha
+                and payload.get("mode") == "followup"
+                and payload.get("target") == target
+            ):
                 return job["_id"]
         job_id = gpu_queue.enqueue(
-            GPU_QUEUE_ES_HOST, REVDECK_JOB_TYPE, sha, REVDECK_MODEL, GHIDRA_REVDECK_ESTIMATED_VRAM_MIB,
-            payload={"mode": "followup", "target": target, "requested_at": requested_at})
+            GPU_QUEUE_ES_HOST,
+            REVDECK_JOB_TYPE,
+            sha,
+            REVDECK_MODEL,
+            GHIDRA_REVDECK_ESTIMATED_VRAM_MIB,
+            payload={"mode": "followup", "target": target, "requested_at": requested_at},
+        )
     except Exception as e:  # noqa: BLE001
         log(f"  [!] revdeck follow-up for {sha}: GPU queue enqueue failed ({e!r})")
         return None
@@ -1821,7 +1987,12 @@ REVDECK_ACTION_MARKER = ".revdeck-action-"
 REVDECK_QUESTION_CHARS = 2000
 # What an analyst may raise the follow-up budget to (Rev·Deck caps a turn's
 # own step budget at its MAX_STEP_BUDGET anyway).
-REVDECK_BUDGET_CAPS = {"turns": (1, 12), "seconds": (60, 3600), "tokens_estimated": (1000, 120000), "step_budget": (1, 12)}
+REVDECK_BUDGET_CAPS = {
+    "turns": (1, 12),
+    "seconds": (60, 3600),
+    "tokens_estimated": (1000, 120000),
+    "step_budget": (1, 12),
+}
 
 
 def _actions_path(target: str, sha: str) -> Path:
@@ -1833,10 +2004,18 @@ def validate_revdeck_action(raw: dict) -> dict | None:
     """The action as the worker will apply it, or None if it is not one."""
     if not isinstance(raw, dict) or raw.get("action") not in REVDECK_ACTIONS:
         return None
-    action = {"action": raw["action"], "target": raw.get("target") if raw.get("target") in ("embedded", "standalone") else "embedded",
-              "actor": _clean(str(raw.get("actor") or ""), 120), "at": _clean(str(raw.get("at") or now()), 40)}
+    action = {
+        "action": raw["action"],
+        "target": raw.get("target")
+        if raw.get("target") in ("embedded", "standalone")
+        else "embedded",
+        "actor": _clean(str(raw.get("actor") or ""), 120),
+        "at": _clean(str(raw.get("at") or now()), 40),
+    }
     if raw["action"] == "ask":
-        text = _clean(str(raw.get("text") or ""), REVDECK_QUESTION_CHARS, keep_newlines=True).strip()
+        text = _clean(
+            str(raw.get("text") or ""), REVDECK_QUESTION_CHARS, keep_newlines=True
+        ).strip()
         if not text:
             return None
         action["text"] = text
@@ -1845,7 +2024,11 @@ def validate_revdeck_action(raw: dict) -> dict | None:
         # (tool/function/args); the key is derived here, the one place that
         # defines it.
         step = raw.get("step") if isinstance(raw.get("step"), dict) else None
-        key = rdf.step_key(step) if step and isinstance(step.get("tool"), str) else str(raw.get("step_key") or "")
+        key = (
+            rdf.step_key(step)
+            if step and isinstance(step.get("tool"), str)
+            else str(raw.get("step_key") or "")
+        )
         if not key or len(key) > 2000:
             return None
         action["step_key"] = key
@@ -1909,10 +2092,20 @@ def apply_revdeck_actions(fu: dict, actions: list[dict]) -> None:
         elif kind == "budget":
             fu.setdefault("budget", rdf.Budget.from_env().as_dict()).update(act["budget"])
         elif kind == "ask":
-            pending.insert(0, {"tool": "question", "kind": "question", "text": act["text"], "approved": True,
-                               "why": "asked by the analyst"})
+            pending.insert(
+                0,
+                {
+                    "tool": "question",
+                    "kind": "question",
+                    "text": act["text"],
+                    "approved": True,
+                    "why": "asked by the analyst",
+                },
+            )
         elif kind in ("approve", "skip"):
-            idx = next((i for i, s in enumerate(pending) if rdf.step_key(s) == act["step_key"]), None)
+            idx = next(
+                (i for i, s in enumerate(pending) if rdf.step_key(s) == act["step_key"]), None
+            )
             if idx is None:
                 act = dict(act, ignored="no such pending step")
             elif kind == "approve":
@@ -1931,16 +2124,22 @@ def apply_revdeck_actions(fu: dict, actions: list[dict]) -> None:
             fu["stop_reason"] = "stopped by the analyst"
         log_.append({k: v for k, v in act.items() if k != "target"})
         del log_[:-100]
-    if fu.get("status") in ("done", "none", "awaiting", "disabled") and (
-            pending or fu.get("finish_requested")) and actions and fu.get("status") != "stopped":
+    if (
+        fu.get("status") in ("done", "none", "awaiting", "disabled")
+        and (pending or fu.get("finish_requested"))
+        and actions
+        and fu.get("status") != "stopped"
+    ):
         fu["status"] = "pending"
 
 
 def analyst_question_message(text: str) -> str:
     """A follow-up turn for a question the analyst typed in the dashboard."""
-    return ("The analyst asks a follow-up question about this binary. Answer it from evidence you retrieve "
-            "with your read-only tools, cite that evidence, and say plainly if the evidence does not settle it.\n\n"
-            f"Question: {text}\n\n{rdf.NEXT_STEPS_PROTOCOL}")
+    return (
+        "The analyst asks a follow-up question about this binary. Answer it from evidence you retrieve "
+        "with your read-only tools, cite that evidence, and say plainly if the evidence does not settle it.\n\n"
+        f"Question: {text}\n\n{rdf.NEXT_STEPS_PROTOCOL}"
+    )
 
 
 def _room_for_question(budget: dict, used: dict, done: list) -> dict:
@@ -2017,10 +2216,16 @@ def schedule_revdeck_followups(sha: str, target: str, requested_at: str) -> None
                 _save_revdeck_doc(target, sha, path, payload, report=False)
         if fu.get("status") not in ("pending", "queued"):
             return
-        if fu.get("status") == "pending" and _next_followup_index(fu) is None and not fu.get("finish_requested") \
-                and fu.get("mode") == "manual":
+        if (
+            fu.get("status") == "pending"
+            and _next_followup_index(fu) is None
+            and not fu.get("finish_requested")
+            and fu.get("mode") == "manual"
+        ):
             fu["status"] = "awaiting"
-            fu["stop_reason"] = "waiting for the analyst to approve a step, ask a question or finish"
+            fu["stop_reason"] = (
+                "waiting for the analyst to approve a step, ask a question or finish"
+            )
             _save_revdeck_doc(target, sha, path, payload, report=False)
             return
         if revdeck_via_queue():
@@ -2063,11 +2268,16 @@ def _resolve_function(job_id: str, function: str, store) -> tuple[str | None, di
     wanted = norm(function) if function.lower().startswith("0x") else None
     entry, matched, scanned = None, None, 0
     if wanted is None:
-        listing = _revdeck_get(f"/api/jobs/{job_id}/functions?q={urllib.parse.quote(function)}&limit=20")
+        listing = _revdeck_get(
+            f"/api/jobs/{job_id}/functions?q={urllib.parse.quote(function)}&limit=20"
+        )
         rows = rows_of(listing)
         scanned = len(rows)
         for row in rows:
-            names = {str(row.get(k) or "") for k in ("name", "canonical_name", "display_name", "original_name")}
+            names = {
+                str(row.get(k) or "")
+                for k in ("name", "canonical_name", "display_name", "original_name")
+            }
             if function in names:
                 matched = row
                 break
@@ -2084,10 +2294,17 @@ def _resolve_function(job_id: str, function: str, store) -> tuple[str | None, di
                 break
     if matched is not None and norm(addr_of(matched)) is not None:
         entry = f"0x{norm(addr_of(matched)):x}"
-    call = rdf.worker_call("list_functions", {"query": function},
-                           {"match": matched, "functions_scanned": scanned} if matched is not None
-                           else {"error": f"no function {function} among {scanned} listed"}, store, at=now(),
-                           ok=entry is not None, duration_ms=int((time.monotonic() - t0) * 1000))
+    call = rdf.worker_call(
+        "list_functions",
+        {"query": function},
+        {"match": matched, "functions_scanned": scanned}
+        if matched is not None
+        else {"error": f"no function {function} among {scanned} listed"},
+        store,
+        at=now(),
+        ok=entry is not None,
+        duration_ms=int((time.monotonic() - t0) * 1000),
+    )
     return entry, call
 
 
@@ -2114,7 +2331,9 @@ def _fallback_verdict(info: dict) -> str:
     if done:
         parts.append("\n\n## Follow-up findings\n")
         for d in done:
-            parts.append(f"\n### Follow-up {d['index']}: {rdf.describe_step(d['step'])}\n\n{d['answer']}\n")
+            parts.append(
+                f"\n### Follow-up {d['index']}: {rdf.describe_step(d['step'])}\n\n{d['answer']}\n"
+            )
     return "".join(parts)
 
 
@@ -2143,7 +2362,9 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
     session = info.get("session") or {}
     job_id, thread_id = session.get("job_id"), session.get("thread_id")
     if not job_id or not REVDECK_API_BASE or not endpoint_is_local(REVDECK_API_BASE):
-        fu.update(status="stopped", stop_reason="no Rev·Deck session or local endpoint to continue with")
+        fu.update(
+            status="stopped", stop_reason="no Rev·Deck session or local endpoint to continue with"
+        )
         _save_revdeck_doc(target, sha, path, payload, report=True)
         return False, fu["stop_reason"], False
     budget = fu.get("budget") or rdf.Budget.from_env().as_dict()
@@ -2161,11 +2382,19 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
     # The last turn is kept for the verdict, except for a question asked after
     # the verdict was written.
     reserve = 0 if question_next and any(d.get("kind") == "synthesis" for d in done) else 1
-    limit_hit = (used["turns"] >= budget["turns"] - reserve or used["tokens_estimated"] >= budget["tokens_estimated"]
-                 or seconds_left <= 0)
+    limit_hit = (
+        used["turns"] >= budget["turns"] - reserve
+        or used["tokens_estimated"] >= budget["tokens_estimated"]
+        or seconds_left <= 0
+    )
     can_step = next_idx is not None and not limit_hit
-    can_synthesize = done and any(d.get("status") == "done" for d in done) \
-        and used["turns"] < budget["turns"] and seconds_left > 0 and (not manual or fu.get("finish_requested"))
+    can_synthesize = (
+        done
+        and any(d.get("status") == "done" for d in done)
+        and used["turns"] < budget["turns"]
+        and seconds_left > 0
+        and (not manual or fu.get("finish_requested"))
+    )
     if manual and not can_step and not limit_hit and not fu.get("finish_requested"):
         # Manual mode: nothing approved yet. Wait for the analyst instead of
         # writing the verdict or dropping the recommended steps.
@@ -2177,13 +2406,19 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
     if limit_hit and pending:
         limits = []
         if used["turns"] >= budget["turns"] - 1:
-            limits.append(f"turn budget ({used['turns']} of {budget['turns']} follow-up turns used, the last one kept for the verdict)")
+            limits.append(
+                f"turn budget ({used['turns']} of {budget['turns']} follow-up turns used, the last one kept for the verdict)"
+            )
         if used["tokens_estimated"] >= budget["tokens_estimated"]:
-            limits.append(f"token budget (~{used['tokens_estimated']} of {budget['tokens_estimated']} estimated tokens)")
+            limits.append(
+                f"token budget (~{used['tokens_estimated']} of {budget['tokens_estimated']} estimated tokens)"
+            )
         if seconds_left <= 0:
             limits.append(f"time budget ({used['seconds']} of {budget['seconds']} s)")
-        fu["stop_reason"] = (f"stopped at the {' and '.join(limits)}; {len(pending)} recommended step(s) not run: "
-                             + ", ".join(rdf.describe_step(p) for p in pending))
+        fu["stop_reason"] = (
+            f"stopped at the {' and '.join(limits)}; {len(pending)} recommended step(s) not run: "
+            + ", ".join(rdf.describe_step(p) for p in pending)
+        )
         fu["not_run"] = list(pending)
         pending.clear()
 
@@ -2202,102 +2437,233 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
             entry, call = _resolve_function(job_id, step["function"], store)
             worker_calls.append(call)
         before = len(_revdeck_history(job_id, thread_id) or [])
-        message = analyst_question_message(step["text"]) if question else rdf.followup_message(step, index, entry)
+        message = (
+            analyst_question_message(step["text"])
+            if question
+            else rdf.followup_message(step, index, entry)
+        )
         # An unresolved function still gets its turn: the model is asked
         # to find it with its own read-only tools (copilot mode).
-        kwargs = ({"mode": "autonomous", "workflow": "selected_function", "target": entry,
-                   "step_budget": max(budget["step_budget"], 4)} if entry
-                  else {"mode": "copilot", "step_budget": budget["step_budget"]})
+        kwargs = (
+            {
+                "mode": "autonomous",
+                "workflow": "selected_function",
+                "target": entry,
+                "step_budget": max(budget["step_budget"], 4),
+            }
+            if entry
+            else {"mode": "copilot", "step_budget": budget["step_budget"]}
+        )
         chat = _revdeck_chat(job_id, message, thread_id=thread_id, timeout=timeout, **kwargs)
         history = _revdeck_history(job_id, thread_id) or []
-        new = rdf.turn_messages(history[before:], (chat or {}).pop("_events", []), store, turn=turn,
-                                started_at=started_at, finished_at=now())
+        new = rdf.turn_messages(
+            history[before:],
+            (chat or {}).pop("_events", []),
+            store,
+            turn=turn,
+            started_at=started_at,
+            finished_at=now(),
+        )
         reason = None if chat else "Rev·Deck produced no usable answer for this step"
         if step.get("function") and not entry:
-            reason = (reason + "; " if reason else "") + f"the worker could not resolve {step['function']} itself"
+            reason = (
+                reason + "; " if reason else ""
+            ) + f"the worker could not resolve {step['function']} itself"
         if not new or new[0].get("role") != "user":
-            new.insert(0, {"role": "user", "turn": turn, "at": started_at, "text": message,
-                           "text_chars": len(message), "text_ref": None})
-        new[0]["followup"] = {"index": index, "kind": "question" if question else "step", "step": step,
-                              "resolved_function": entry}
+            new.insert(
+                0,
+                {
+                    "role": "user",
+                    "turn": turn,
+                    "at": started_at,
+                    "text": message,
+                    "text_chars": len(message),
+                    "text_ref": None,
+                },
+            )
+        new[0]["followup"] = {
+            "index": index,
+            "kind": "question" if question else "step",
+            "step": step,
+            "resolved_function": entry,
+        }
         if worker_calls:
-            new.insert(1, {"role": "assistant", "turn": turn, "at": started_at, "actor": "worker",
-                           "text": "", "text_chars": 0, "text_ref": None, "tool_calls": worker_calls})
+            new.insert(
+                1,
+                {
+                    "role": "assistant",
+                    "turn": turn,
+                    "at": started_at,
+                    "actor": "worker",
+                    "text": "",
+                    "text_chars": 0,
+                    "text_ref": None,
+                    "tool_calls": worker_calls,
+                },
+            )
         answer, new_steps = "", []
         if chat:
-            cleaned, new_steps, _rejected, _source = rdf.parse_next_steps(chat.pop("_raw_answer", chat["answer"]))
+            cleaned, new_steps, _rejected, _source = rdf.parse_next_steps(
+                chat.pop("_raw_answer", chat["answer"])
+            )
             answer = cleaned
             _mark_final(new, cleaned, new_steps, store)
         if entry and chat and not _decompiled(new, entry):
             # The step named this function: decompile exactly it, whatever the
             # model chose to call.
             d0 = time.monotonic()
-            decompiled = _revdeck_get(f"/api/jobs/{job_id}/decompile?addr={urllib.parse.quote(entry)}")
-            new.append({"role": "assistant", "turn": turn, "at": now(), "actor": "worker",
-                        "text": "", "text_chars": 0, "text_ref": None, "tool_calls": [rdf.worker_call(
-                            "decompile_function", {"addr": entry},
-                            decompiled if decompiled is not None else {"error": "decompile unavailable"}, store,
-                            at=now(), ok=decompiled is not None, duration_ms=int((time.monotonic() - d0) * 1000))]})
-        known = {rdf.step_key(s) for s in pending} | {rdf.step_key(d["step"]) for d in done} | {rdf.step_key(step)}
+            decompiled = _revdeck_get(
+                f"/api/jobs/{job_id}/decompile?addr={urllib.parse.quote(entry)}"
+            )
+            new.append(
+                {
+                    "role": "assistant",
+                    "turn": turn,
+                    "at": now(),
+                    "actor": "worker",
+                    "text": "",
+                    "text_chars": 0,
+                    "text_ref": None,
+                    "tool_calls": [
+                        rdf.worker_call(
+                            "decompile_function",
+                            {"addr": entry},
+                            decompiled
+                            if decompiled is not None
+                            else {"error": "decompile unavailable"},
+                            store,
+                            at=now(),
+                            ok=decompiled is not None,
+                            duration_ms=int((time.monotonic() - d0) * 1000),
+                        )
+                    ],
+                }
+            )
+        known = (
+            {rdf.step_key(s) for s in pending}
+            | {rdf.step_key(d["step"]) for d in done}
+            | {rdf.step_key(step)}
+        )
         added = [s for s in new_steps if rdf.step_key(s) not in known]
         pending.extend(added)
         elapsed = int(time.monotonic() - t0)
         tokens = rdf.estimate_tokens(message) + rdf.messages_chars(new) // 4
-        used.update(turns=used["turns"] + 1, seconds=used["seconds"] + elapsed,
-                    tokens_estimated=used["tokens_estimated"] + tokens)
-        done.append({
-            "index": index, "kind": "question" if question else "step", "step": step, "resolved_function": entry,
-            "status": "done" if chat else "failed", "error": reason,
-            "answer": _clean(answer, 4000, keep_newlines=True),
-            "tool_calls": sum(len(m.get("tool_calls") or []) for m in new),
-            "seconds": elapsed, "tokens_estimated": tokens, "new_steps": added,
-            "started_at": started_at, "finished_at": now(),
-        })
+        used.update(
+            turns=used["turns"] + 1,
+            seconds=used["seconds"] + elapsed,
+            tokens_estimated=used["tokens_estimated"] + tokens,
+        )
+        done.append(
+            {
+                "index": index,
+                "kind": "question" if question else "step",
+                "step": step,
+                "resolved_function": entry,
+                "status": "done" if chat else "failed",
+                "error": reason,
+                "answer": _clean(answer, 4000, keep_newlines=True),
+                "tool_calls": sum(len(m.get("tool_calls") or []) for m in new),
+                "seconds": elapsed,
+                "tokens_estimated": tokens,
+                "new_steps": added,
+                "started_at": started_at,
+                "finished_at": now(),
+            }
+        )
         transcript.setdefault("messages", []).extend(new)
         info["tool_calls"] = (info.get("tool_calls") or 0) + done[-1]["tool_calls"]
         info["_artifact_outputs"] = store.outputs
         fu["status"] = "pending"
         _save_revdeck_doc(target, sha, path, payload, report=False)
-        return bool(chat), f"follow-up {index} ({rdf.describe_step(step)}): {done[-1]['status']}", True
+        return (
+            bool(chat),
+            f"follow-up {index} ({rdf.describe_step(step)}): {done[-1]['status']}",
+            True,
+        )
 
     if can_synthesize:
         before = len(_revdeck_history(job_id, thread_id) or [])
-        chat = _revdeck_chat(job_id, rdf.SYNTHESIS_MESSAGE, mode="copilot", thread_id=thread_id,
-                             step_budget=1, timeout=timeout)
+        chat = _revdeck_chat(
+            job_id,
+            rdf.SYNTHESIS_MESSAGE,
+            mode="copilot",
+            thread_id=thread_id,
+            step_budget=1,
+            timeout=timeout,
+        )
         history = _revdeck_history(job_id, thread_id) or []
-        new = rdf.turn_messages(history[before:], (chat or {}).pop("_events", []), store, turn=turn,
-                                started_at=started_at, finished_at=now())
+        new = rdf.turn_messages(
+            history[before:],
+            (chat or {}).pop("_events", []),
+            store,
+            turn=turn,
+            started_at=started_at,
+            finished_at=now(),
+        )
         if not new or new[0].get("role") != "user":
-            new.insert(0, {"role": "user", "turn": turn, "at": started_at, "text": rdf.SYNTHESIS_MESSAGE,
-                           "text_chars": len(rdf.SYNTHESIS_MESSAGE), "text_ref": None})
+            new.insert(
+                0,
+                {
+                    "role": "user",
+                    "turn": turn,
+                    "at": started_at,
+                    "text": rdf.SYNTHESIS_MESSAGE,
+                    "text_chars": len(rdf.SYNTHESIS_MESSAGE),
+                    "text_ref": None,
+                },
+            )
         new[0]["followup"] = {"index": index, "kind": "synthesis"}
         elapsed = int(time.monotonic() - t0)
         info.setdefault("initial_answer", info.get("answer"))
         if chat:
-            cleaned, rest, _rejected, _source = rdf.parse_next_steps(chat.pop("_raw_answer", chat["answer"]))
+            cleaned, rest, _rejected, _source = rdf.parse_next_steps(
+                chat.pop("_raw_answer", chat["answer"])
+            )
             _mark_final(new, cleaned, rest, store)
             transcript.setdefault("messages", []).extend(new)
             earlier = rdf.citation_raws(info.get("citations"))
             info["answer"] = _clean(cleaned, REVDECK_ANSWER_CHARS, keep_newlines=True)
-            info["citations"] = rdf.revalidate_citations(chat.get("citations"), earlier,
-                                                         rdf.evidence_text(transcript["messages"], store))
+            info["citations"] = rdf.revalidate_citations(
+                chat.get("citations"), earlier, rdf.evidence_text(transcript["messages"], store)
+            )
             info["verdict_source"] = "synthesis"
             if rest:
                 fu["recommended_after_verdict"] = rest
             fu["stop_reason"] = fu.get("stop_reason") or (
                 "verdict written; the model recommends further steps, but they are left for an analyst"
-                if rest else "verdict written; no further step recommended")
+                if rest
+                else "verdict written; no further step recommended"
+            )
         else:
             transcript.setdefault("messages", []).extend(new)
-            info["answer"] = _clean(_fallback_verdict(info), 4 * REVDECK_ANSWER_CHARS, keep_newlines=True)
+            info["answer"] = _clean(
+                _fallback_verdict(info), 4 * REVDECK_ANSWER_CHARS, keep_newlines=True
+            )
             info["verdict_source"] = "followups"
-            fu["stop_reason"] = (fu.get("stop_reason") or "") + "; the synthesis turn produced no answer, so the verdict is the first answer plus the follow-up findings"
+            fu["stop_reason"] = (
+                (fu.get("stop_reason") or "")
+                + "; the synthesis turn produced no answer, so the verdict is the first answer plus the follow-up findings"
+            )
         tokens = rdf.estimate_tokens(rdf.SYNTHESIS_MESSAGE) + rdf.messages_chars(new) // 4
-        used.update(turns=used["turns"] + 1, seconds=used["seconds"] + elapsed,
-                    tokens_estimated=used["tokens_estimated"] + tokens)
-        done.append({"index": index, "kind": "synthesis", "step": {"tool": "synthesis", "why": "consolidated verdict"},
-                     "status": "done" if chat else "failed", "answer": "", "tool_calls": 0, "seconds": elapsed,
-                     "tokens_estimated": tokens, "started_at": started_at, "finished_at": now()})
+        used.update(
+            turns=used["turns"] + 1,
+            seconds=used["seconds"] + elapsed,
+            tokens_estimated=used["tokens_estimated"] + tokens,
+        )
+        done.append(
+            {
+                "index": index,
+                "kind": "synthesis",
+                "step": {"tool": "synthesis", "why": "consolidated verdict"},
+                "status": "done" if chat else "failed",
+                "answer": "",
+                "tool_calls": 0,
+                "seconds": elapsed,
+                "tokens_estimated": tokens,
+                "started_at": started_at,
+                "finished_at": now(),
+            }
+        )
         fu["status"] = "done"
         info["_artifact_outputs"] = store.outputs
         _save_revdeck_doc(target, sha, path, payload, report=True)
@@ -2311,7 +2677,9 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
             fu["stop_reason"] = "answered the analyst's question; the verdict written before stands"
     elif any(d.get("status") == "done" for d in done):
         info.setdefault("initial_answer", info.get("answer"))
-        info["answer"] = _clean(_fallback_verdict(info), 4 * REVDECK_ANSWER_CHARS, keep_newlines=True)
+        info["answer"] = _clean(
+            _fallback_verdict(info), 4 * REVDECK_ANSWER_CHARS, keep_newlines=True
+        )
         info["verdict_source"] = "followups"
     fu["status"] = "done" if done else "stopped"
     fu["stop_reason"] = fu.get("stop_reason") or "no follow-up could run within the budget"
@@ -2320,8 +2688,7 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
     return True, fu["stop_reason"], False
 
 
-def build_call_graph(client: GhidraClient, job: str, functions: list,
-                     sha: str) -> str | None:
+def build_call_graph(client: GhidraClient, job: str, functions: list, sha: str) -> str | None:
     """Fail-soft wrapper (#1186), same two-tier shape as
     revdeck_triage/_revdeck_triage and generate_report: a call-graph bug
     must not throw away everything else analyse_one() already computed
@@ -2336,8 +2703,7 @@ def build_call_graph(client: GhidraClient, job: str, functions: list,
         return None
 
 
-def _build_call_graph(client: GhidraClient, job: str, functions: list,
-                      sha: str) -> str | None:
+def _build_call_graph(client: GhidraClient, job: str, functions: list, sha: str) -> str | None:
     """Walk the call graph and render it, returning the SVG filename or None.
 
     The service has no bulk edge dump — /v1/query is a text search — so the
@@ -2361,8 +2727,8 @@ def _build_call_graph(client: GhidraClient, job: str, functions: list,
     for addr in seeds:
         try:
             g = client._request(
-                "GET",
-                f"/v1/results/{job}/graph/{addr}?depth={GRAPH_DEPTH}&limit=500")
+                "GET", f"/v1/results/{job}/graph/{addr}?depth={GRAPH_DEPTH}&limit=500"
+            )
         except GhidraError as e:
             log(f"  [!] graph {addr}: {e}")
             continue
@@ -2394,7 +2760,7 @@ def _build_call_graph(client: GhidraClient, job: str, functions: list,
         clean = "".join(c for c in text if c.isprintable() and c not in '"\\')
         return clean[:64]
 
-    dot_lines = ["digraph callgraph {", '  node [shape=box, fontsize=9];']
+    dot_lines = ["digraph callgraph {", "  node [shape=box, fontsize=9];"]
     for addr, name in sorted(nodes.items()):
         dot_lines.append(f'  "{q(addr)}" [label="{q(name)}"];')
     for src, dst in sorted(edges):
@@ -2407,8 +2773,12 @@ def _build_call_graph(client: GhidraClient, job: str, functions: list,
 
     svg_path = RESULTS_DIR / f"{sha}_callgraph.svg"
     try:
-        subprocess.run(["dot", "-Tsvg", str(dot_path), "-o", str(svg_path)],
-                       check=True, capture_output=True, timeout=120)
+        subprocess.run(
+            ["dot", "-Tsvg", str(dot_path), "-o", str(svg_path)],
+            check=True,
+            capture_output=True,
+            timeout=120,
+        )
     except FileNotFoundError:
         # graphviz is an optional host dependency. Without it the DOT is still
         # written and usable; only the inline picture is lost.
@@ -2438,6 +2808,7 @@ def generate_report(result: dict) -> str | None:
         if report_dir not in sys.path:
             sys.path.insert(0, report_dir)
         from generate_report import build_report
+
         return build_report(result, RESULTS_DIR)
     except Exception as e:  # noqa: BLE001
         log(f"  [!] report generation failed: {e!r}")
@@ -2483,10 +2854,19 @@ def normalise_risk(value: object) -> str:
     if text in RISK_LEVELS:
         return text
     synonyms = {
-        "none": "low", "benign": "low", "clean": "low", "informational": "low",
-        "info": "low", "minimal": "low", "moderate": "medium", "med": "medium",
-        "elevated": "high", "severe": "critical", "very high": "critical",
-        "extremely high": "critical", "extreme": "critical",
+        "none": "low",
+        "benign": "low",
+        "clean": "low",
+        "informational": "low",
+        "info": "low",
+        "minimal": "low",
+        "moderate": "medium",
+        "med": "medium",
+        "elevated": "high",
+        "severe": "critical",
+        "very high": "critical",
+        "extremely high": "critical",
+        "extreme": "critical",
     }
     if text in synonyms:
         return synonyms[text]
@@ -2555,27 +2935,32 @@ def _evidence(parts: dict) -> tuple[str, str]:
     imports = sorted({_clean(i, 120) for i in parts.get("imports", []) if i})
     shown_imports = imports[:TRIAGE_MAX_IMPORTS]
 
-    functions = sorted(parts.get("functions", []),
-                       key=lambda f: (-(f.get("size") or 0), f.get("address", "")))
+    functions = sorted(
+        parts.get("functions", []), key=lambda f: (-(f.get("size") or 0), f.get("address", ""))
+    )
     shown_functions = [
         _clean(f.get("signature") or f.get("name") or f.get("address", ""), 160)
         for f in functions[:TRIAGE_MAX_FUNCTIONS]
     ]
 
-    block = "\n".join([
-        f"IMPORTS ({len(shown_imports)} shown of {len(imports)}):",
-        *(f"  {i}" for i in shown_imports),
-        "",
-        f"STRINGS ({len(shown_strings)} shown of {len(strings)}, longest first):",
-        *(f"  {s}" for s in shown_strings),
-        "",
-        f"FUNCTIONS ({len(shown_functions)} shown of {len(functions)}, largest first):",
-        *(f"  {f}" for f in shown_functions),
-    ])
-    note = (f"{len(shown_imports)}/{len(imports)} imports, "
-            f"{len(shown_strings)}/{len(strings)} strings (longest first, "
-            f"deduplicated, >=6 chars), "
-            f"{len(shown_functions)}/{len(functions)} functions (largest first)")
+    block = "\n".join(
+        [
+            f"IMPORTS ({len(shown_imports)} shown of {len(imports)}):",
+            *(f"  {i}" for i in shown_imports),
+            "",
+            f"STRINGS ({len(shown_strings)} shown of {len(strings)}, longest first):",
+            *(f"  {s}" for s in shown_strings),
+            "",
+            f"FUNCTIONS ({len(shown_functions)} shown of {len(functions)}, largest first):",
+            *(f"  {f}" for f in shown_functions),
+        ]
+    )
+    note = (
+        f"{len(shown_imports)}/{len(imports)} imports, "
+        f"{len(shown_strings)}/{len(strings)} strings (longest first, "
+        f"deduplicated, >=6 chars), "
+        f"{len(shown_functions)}/{len(functions)} functions (largest first)"
+    )
     return block, note
 
 
@@ -2737,39 +3122,39 @@ def _throttled(check, seconds: float = TRIAGE_ABORT_POLL_SECONDS):
 
 def _ask_model(workflow: str, evidence: str, should_abort=None) -> dict | None:
     """One chat completion. Returns the parsed object, or None on any failure."""
-    user = (f"{TRIAGE_WORKFLOWS[workflow]}\n\n"
-            f"=== EVIDENCE ===\n{evidence}\n=== END EVIDENCE ===")
+    user = f"{TRIAGE_WORKFLOWS[workflow]}\n\n=== EVIDENCE ===\n{evidence}\n=== END EVIDENCE ==="
     prompt_chars = len(TRIAGE_SYSTEM) + len(user)
-    body = json.dumps({
-        "model": TRIAGE_MODEL,
-        "messages": [
-            {"role": "system", "content": TRIAGE_SYSTEM},
-            {"role": "user", "content": user},
-        ],
-        # Deterministic enough to reproduce, and JSON asked for explicitly.
-        # Servers that do not implement response_format ignore it, which is why
-        # the reply is still parsed defensively below.
-        "temperature": 0,
-        "max_tokens": TRIAGE_OUTPUT_TOKENS,
-        "seed": TRIAGE_SEED,
-        # #1698: streamed so the response can be abandoned mid-generation.
-        # Ollama treats the client disconnect as cancellation of the inference
-        # task itself -- verified against 0.32.13 on the deployed GPU box,
-        # which logs `srv stop: cancel task, id_task = N` the moment the
-        # connection closes -- so closing this stream is what actually frees
-        # the card, not merely what stops us waiting for it.
-        "stream": should_abort is not None,
-        # Ollama enables thinking by default for Qwen 3/3.5. Triage is a
-        # bounded JSON extraction task, not a chain-of-thought consumer; make
-        # it return the answer inside the timeout instead of spending the
-        # generation budget on a hidden reasoning trace. Current Ollama's
-        # OpenAI-compatible endpoint documents "none" for this field.
-        "reasoning_effort": "none",
-        "response_format": {"type": "json_object"},
-    }).encode()
+    body = json.dumps(
+        {
+            "model": TRIAGE_MODEL,
+            "messages": [
+                {"role": "system", "content": TRIAGE_SYSTEM},
+                {"role": "user", "content": user},
+            ],
+            # Deterministic enough to reproduce, and JSON asked for explicitly.
+            # Servers that do not implement response_format ignore it, which is why
+            # the reply is still parsed defensively below.
+            "temperature": 0,
+            "max_tokens": TRIAGE_OUTPUT_TOKENS,
+            "seed": TRIAGE_SEED,
+            # #1698: streamed so the response can be abandoned mid-generation.
+            # Ollama treats the client disconnect as cancellation of the inference
+            # task itself -- verified against 0.32.13 on the deployed GPU box,
+            # which logs `srv stop: cancel task, id_task = N` the moment the
+            # connection closes -- so closing this stream is what actually frees
+            # the card, not merely what stops us waiting for it.
+            "stream": should_abort is not None,
+            # Ollama enables thinking by default for Qwen 3/3.5. Triage is a
+            # bounded JSON extraction task, not a chain-of-thought consumer; make
+            # it return the answer inside the timeout instead of spending the
+            # generation budget on a hidden reasoning trace. Current Ollama's
+            # OpenAI-compatible endpoint documents "none" for this field.
+            "reasoning_effort": "none",
+            "response_format": {"type": "json_object"},
+        }
+    ).encode()
 
-    req = urllib.request.Request(
-        f"{TRIAGE_API_BASE}/chat/completions", data=body, method="POST")
+    req = urllib.request.Request(f"{TRIAGE_API_BASE}/chat/completions", data=body, method="POST")
     req.add_header("Content-Type", "application/json")
     # Ollama ignores it; llama.cpp and vLLM want a bearer token present even
     # when they are not checking it.
@@ -2798,13 +3183,15 @@ def _ask_model(workflow: str, evidence: str, should_abort=None) -> dict | None:
     # answer about the fragment that survived, and that is worse than nothing —
     # an invented finding on a malware report is read as a real one.
     if _prompt_was_truncated(resp.get("usage"), prompt_chars):
-        log(f"  [!] triage {workflow}: the endpoint read only "
+        log(
+            f"  [!] triage {workflow}: the endpoint read only "
             f"{resp['usage']['prompt_tokens']} tokens of a {prompt_chars}-character "
             f"prompt - its context window is too small and it truncated rather "
             f"than refused. Discarding the answer. Raise the context "
             f"(OLLAMA_CONTEXT_LENGTH on the ollama service, ~16384 for the "
             f"default budgets) or lower GHIDRA_TRIAGE_MAX_STRINGS/_IMPORTS/"
-            f"_FUNCTIONS.")
+            f"_FUNCTIONS."
+        )
         return None
 
     try:
@@ -2822,7 +3209,7 @@ def _ask_model(workflow: str, evidence: str, should_abort=None) -> dict | None:
         log(f"  [!] triage {workflow}: reply contained no JSON object")
         return None
     try:
-        parsed = json.loads(content[start:end + 1])
+        parsed = json.loads(content[start : end + 1])
     except ValueError as e:
         log(f"  [!] triage {workflow}: reply is not valid JSON: {e}")
         return None
@@ -2838,8 +3225,10 @@ def gpu_queue_busy() -> bool:
     unreachable queue must not stop triage, the same posture as the enqueue
     fallback below -- so a failed check reads as idle."""
     try:
-        return any(gpu_queue.list_queue(GPU_QUEUE_ES_HOST, status=status, size=1)
-                   for status in ("running", "queued"))
+        return any(
+            gpu_queue.list_queue(GPU_QUEUE_ES_HOST, status=status, size=1)
+            for status in ("running", "queued")
+        )
     except Exception as e:  # noqa: BLE001
         log(f"  [i] GPU queue status unavailable ({e!r}); treating it as idle")
         return False
@@ -2865,13 +3254,17 @@ def _triage(parts: dict, sha: str) -> dict | None:
     if not TRIAGE_API_BASE:
         return None
     if not endpoint_is_local(TRIAGE_API_BASE):
-        log(f"  [!] triage: {TRIAGE_API_BASE} is not a local endpoint - refusing "
-            f"to send sample-derived text to it (see #103); skipping triage")
+        log(
+            f"  [!] triage: {TRIAGE_API_BASE} is not a local endpoint - refusing "
+            f"to send sample-derived text to it (see #103); skipping triage"
+        )
         return None
 
     evidence, note = _evidence(parts)
 
-    if GPU_QUEUE_ENABLED and (gpu_queue_busy() or not gpu_queue.has_headroom(GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB)):
+    if GPU_QUEUE_ENABLED and (
+        gpu_queue_busy() or not gpu_queue.has_headroom(GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB)
+    ):
         # The queue is a best-effort optimization layered on top of triage's
         # existing fail-soft contract, never a new way for triage to fail
         # worse than it did before this existed. If the queue itself is
@@ -2880,16 +3273,23 @@ def _triage(parts: dict, sha: str) -> dict | None:
         # unrelated to whether the model itself is reachable.
         try:
             job_id = gpu_queue.enqueue(
-                GPU_QUEUE_ES_HOST, "ghidra-triage", sha, TRIAGE_MODEL,
+                GPU_QUEUE_ES_HOST,
+                "ghidra-triage",
+                sha,
+                TRIAGE_MODEL,
                 GHIDRA_TRIAGE_ESTIMATED_VRAM_MIB,
                 payload={"evidence": evidence, "note": note},
             )
-            log(f"  [i] triage: the GPU queue is busy or the card has no headroom, queued as {job_id} "
-                f"(gpu-queue-drain.py will run it in turn)")
+            log(
+                f"  [i] triage: the GPU queue is busy or the card has no headroom, queued as {job_id} "
+                f"(gpu-queue-drain.py will run it in turn)"
+            )
             return None
         except Exception as e:  # noqa: BLE001
-            log(f"  [!] triage: GPU queue enqueue failed ({e!r}), calling the "
-                f"model directly instead of queueing")
+            log(
+                f"  [!] triage: GPU queue enqueue failed ({e!r}), calling the "
+                f"model directly instead of queueing"
+            )
 
     return run_triage_workflows(evidence, note)
 
@@ -2923,8 +3323,10 @@ def slot_fingerprint() -> str:
         with urllib.request.urlopen(req, timeout=TRIAGE_RUNTIME_TIMEOUT) as r:
             loaded = json.loads(r.read()).get("models")
     except Exception as e:  # noqa: BLE001
-        log(f"  [i] triage: no slot state from {TRIAGE_RUNTIME_BASE}/api/ps ({e!r}); "
-            f"recording the assessment without it")
+        log(
+            f"  [i] triage: no slot state from {TRIAGE_RUNTIME_BASE}/api/ps ({e!r}); "
+            f"recording the assessment without it"
+        )
         return "unavailable"
     for entry in loaded if isinstance(loaded, list) else []:
         if not isinstance(entry, dict):
@@ -3043,10 +3445,11 @@ def triage_state() -> str:
         return f"{TRIAGE_API_BASE} UNREACHABLE ({e})"
     names = [m.get("id") for m in (served or {}).get("data", []) if m.get("id")]
     if TRIAGE_MODEL not in names:
-        return (f"{TRIAGE_API_BASE} OK but {TRIAGE_MODEL} is not pulled "
-                f"(served: {', '.join(names) or 'nothing'})")
-    return (f"{TRIAGE_API_BASE} OK, model {TRIAGE_MODEL} available, "
-            f"{triage_context_state()}")
+        return (
+            f"{TRIAGE_API_BASE} OK but {TRIAGE_MODEL} is not pulled "
+            f"(served: {', '.join(names) or 'nothing'})"
+        )
+    return f"{TRIAGE_API_BASE} OK, model {TRIAGE_MODEL} available, {triage_context_state()}"
 
 
 def triage_context_state() -> str:
@@ -3067,25 +3470,25 @@ def triage_context_state() -> str:
     # a probe that overshoots would condemn a window that real evidence fits.
     filler = "\n".join(f"  FUN_{i:08x} sym_{i}_probe_padding" for i in range(420))
     prompt_chars = len(TRIAGE_SYSTEM) + len(filler)
-    body = json.dumps({
-        "model": TRIAGE_MODEL,
-        "messages": [
-            {"role": "system", "content": TRIAGE_SYSTEM},
-            {"role": "user", "content": filler},
-        ],
-        "max_tokens": 1,
-        "temperature": 0,
-        "stream": False,
-    }).encode()
-    req = urllib.request.Request(
-        f"{TRIAGE_API_BASE}/chat/completions", data=body, method="POST")
+    body = json.dumps(
+        {
+            "model": TRIAGE_MODEL,
+            "messages": [
+                {"role": "system", "content": TRIAGE_SYSTEM},
+                {"role": "user", "content": filler},
+            ],
+            "max_tokens": 1,
+            "temperature": 0,
+            "stream": False,
+        }
+    ).encode()
+    req = urllib.request.Request(f"{TRIAGE_API_BASE}/chat/completions", data=body, method="POST")
     req.add_header("Content-Type", "application/json")
     req.add_header("Authorization", "Bearer not-used")
     try:
         with urllib.request.urlopen(req, timeout=TRIAGE_TIMEOUT) as r:
             resp = json.loads(r.read())
-    except (urllib.error.HTTPError, urllib.error.URLError,
-            TimeoutError, OSError, ValueError) as e:
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         return f"context probe failed ({e})"
 
     usage = resp.get("usage")
@@ -3093,9 +3496,11 @@ def triage_context_state() -> str:
     if not isinstance(tokens, int) or tokens <= 0:
         return "context unknown (the server reports no token usage)"
     if _prompt_was_truncated(usage, prompt_chars):
-        return (f"CONTEXT TOO SMALL - it read {tokens} tokens of a "
-                f"{prompt_chars}-character probe. Triage will be discarded "
-                f"rather than trusted; raise OLLAMA_CONTEXT_LENGTH to 16384")
+        return (
+            f"CONTEXT TOO SMALL - it read {tokens} tokens of a "
+            f"{prompt_chars}-character probe. Triage will be discarded "
+            f"rather than trusted; raise OLLAMA_CONTEXT_LENGTH to 16384"
+        )
     return f"context fits a full evidence block ({tokens} tokens read)"
 
 
@@ -3125,8 +3530,10 @@ def revdeck_state() -> str:
     llm = body.get("llm", {}) if isinstance(body, dict) else {}
     if body.get("ready"):
         return f"{REVDECK_API_BASE} OK, workflow={REVDECK_WORKFLOW}"
-    return (f"{REVDECK_API_BASE} NOT READY (ghidra_reachable="
-            f"{ghidra.get('reachable')}, llm_configured={llm.get('configured')})")
+    return (
+        f"{REVDECK_API_BASE} NOT READY (ghidra_reachable="
+        f"{ghidra.get('reachable')}, llm_configured={llm.get('configured')})"
+    )
 
 
 def write_result(sha: str, payload: dict) -> None:
@@ -3188,6 +3595,7 @@ def patch_result_triage(sha: str, ai_triage: dict) -> bool:
 
 def write_status() -> None:
     """Queue counts, shaped for loadGhidraStatus() to read."""
+
     def count(pattern: str) -> int:
         return len(list(REQUEST_DIR.glob(pattern)))
 
@@ -3233,12 +3641,25 @@ def ghidra_failure_result(sha: str, requested_at: str, error: str) -> dict:
         "completed_at": now(),
         "exit_status": "error",
         "error": error,
-        "functions": [], "strings": [], "imports": [], "findcrypt": [],
-        "functions_deepened": 0, "functions_deepened_truncated": False,
-        "call_graph_svg": None, "ai_triage": None,
-        "types": [], "globals": [], "annotations": None, "memory_map": [],
-        "fuzzy_hashes": None, "lief": None, "capa": None, "floss": None,
-        "revdeck": None, "revdeck_chat_threads": None, "revdeck_recovery": None,
+        "functions": [],
+        "strings": [],
+        "imports": [],
+        "findcrypt": [],
+        "functions_deepened": 0,
+        "functions_deepened_truncated": False,
+        "call_graph_svg": None,
+        "ai_triage": None,
+        "types": [],
+        "globals": [],
+        "annotations": None,
+        "memory_map": [],
+        "fuzzy_hashes": None,
+        "lief": None,
+        "capa": None,
+        "floss": None,
+        "revdeck": None,
+        "revdeck_chat_threads": None,
+        "revdeck_recovery": None,
         "report_pdf": None,
     }
 
@@ -3276,14 +3697,20 @@ def enqueue_revdeck(sha: str, mode: str, requested_at: str) -> str | None:
     running reuses that job rather than queueing the work twice."""
     try:
         for status in ("queued", "running"):
-            for job in gpu_queue.list_queue(GPU_QUEUE_ES_HOST, status=status, job_type=REVDECK_JOB_TYPE):
+            for job in gpu_queue.list_queue(
+                GPU_QUEUE_ES_HOST, status=status, job_type=REVDECK_JOB_TYPE
+            ):
                 if job.get("ref") == sha and (job.get("payload") or {}).get("mode") == mode:
                     log(f"  [i] revdeck {mode} for {sha} is already {status} as {job['_id']}")
                     return job["_id"]
         job_id = gpu_queue.enqueue(
-            GPU_QUEUE_ES_HOST, REVDECK_JOB_TYPE, sha, REVDECK_MODEL,
+            GPU_QUEUE_ES_HOST,
+            REVDECK_JOB_TYPE,
+            sha,
+            REVDECK_MODEL,
             GHIDRA_REVDECK_ESTIMATED_VRAM_MIB,
-            payload={"mode": mode, "requested_at": requested_at})
+            payload={"mode": mode, "requested_at": requested_at},
+        )
     except Exception as e:  # noqa: BLE001
         log(f"  [!] revdeck {mode} for {sha}: GPU queue enqueue failed ({e!r}); running it inline")
         return None
@@ -3302,7 +3729,9 @@ def split_revdeck(info: dict | None) -> tuple[dict | None, dict | None, dict | N
     return info, threads, recovery
 
 
-def patch_result_revdeck(sha: str, info: dict | None, threads: dict | None, recovery: dict | None) -> bool:
+def patch_result_revdeck(
+    sha: str, info: dict | None, threads: dict | None, recovery: dict | None
+) -> bool:
     """Fill in the revdeck fields of an already-written Ghidra result -- the
     counterpart of patch_result_triage for a Rev·Deck job the queue ran later
     (#4078). The report is rendered again, since it has a Rev·Deck section.
@@ -3326,8 +3755,9 @@ def patch_result_revdeck(sha: str, info: dict | None, threads: dict | None, reco
     return True
 
 
-def complete_standalone_revdeck(sha: str, requested_at: str, started: str,
-                                info: dict | None, reason: str | None) -> bool:
+def complete_standalone_revdeck(
+    sha: str, requested_at: str, started: str, info: dict | None, reason: str | None
+) -> bool:
     """Write the standalone Rev·Deck result for one claimed request and settle
     the claim: removed on success, renamed .failed beside an error result
     otherwise. Shared by the inline path and the queue drainer (#4078). True
@@ -3336,25 +3766,33 @@ def complete_standalone_revdeck(sha: str, requested_at: str, started: str,
     claimed = Path(REVDECK_REQUEST_DIR) / f"{sha}.request.running"
     info, threads, recovery = split_revdeck(info)
     if info:
-        log(f"  [+] revdeck {sha} ({info['workflow']}, status={info['status']}): "
-            f"{info['tool_calls']} tool call(s)")
+        log(
+            f"  [+] revdeck {sha} ({info['workflow']}, status={info['status']}): "
+            f"{info['tool_calls']} tool call(s)"
+        )
         stash_revdeck_transcript("standalone", sha, info)
-        write_revdeck_result(results_dir, sha, {
-            "version": REVDECK_STANDALONE_RESULT_VERSION,
-            "sha256": sha,
-            "requested_at": requested_at,
-            "started_at": started,
-            "completed_at": now(),
-            "exit_status": "ok",
-            "revdeck": info,
-            "revdeck_chat_threads": threads,
-            "revdeck_recovery": recovery,
-        })
+        write_revdeck_result(
+            results_dir,
+            sha,
+            {
+                "version": REVDECK_STANDALONE_RESULT_VERSION,
+                "sha256": sha,
+                "requested_at": requested_at,
+                "started_at": started,
+                "completed_at": now(),
+                "exit_status": "ok",
+                "revdeck": info,
+                "revdeck_chat_threads": threads,
+                "revdeck_recovery": recovery,
+            },
+        )
         claimed.unlink(missing_ok=True)
         schedule_revdeck_followups(sha, "standalone", requested_at)
         return True
-    reason = reason or ("Rev·Deck produced no usable answer - see worker logs for the "
-                        "specific reason (unreachable, refused, or an empty/discarded answer)")
+    reason = reason or (
+        "Rev·Deck produced no usable answer - see worker logs for the "
+        "specific reason (unreachable, refused, or an empty/discarded answer)"
+    )
     log(f"  [!] revdeck {sha}: {reason}")
     write_revdeck_result(results_dir, sha, revdeck_failure_result(sha, requested_at, reason))
     if claimed.exists():
@@ -3391,28 +3829,43 @@ def on_stranded_ghidra(sha: str, requested_at: str, age: int) -> None:
     when no completed result exists -- see result_exit_ok().
     """
     if result_exit_ok(RESULTS_DIR / f"{sha}_ghidra.json"):
-        log(f"swept stranded claim {sha[:12]}...: completed result already "
-            f"on disk ({STALE_RUNNING_SECS}s threshold met), nothing to synthesize")
+        log(
+            f"swept stranded claim {sha[:12]}...: completed result already "
+            f"on disk ({STALE_RUNNING_SECS}s threshold met), nothing to synthesize"
+        )
         return
-    write_result(sha, ghidra_failure_result(
-        sha, requested_at,
-        f"stranded .request.running claim swept after {int(age)}s with no "
-        f"living drain (threshold {STALE_RUNNING_SECS}s); the owning worker "
-        f"died before writing any result (#2246)"))
+    write_result(
+        sha,
+        ghidra_failure_result(
+            sha,
+            requested_at,
+            f"stranded .request.running claim swept after {int(age)}s with no "
+            f"living drain (threshold {STALE_RUNNING_SECS}s); the owning worker "
+            f"died before writing any result (#2246)",
+        ),
+    )
 
 
 def on_stranded_revdeck(sha: str, requested_at: str, age: int) -> None:
     """#2246's sweep callback for the standalone Rev·Deck spool; #2400
     guard identical to on_stranded_ghidra, same reason."""
     if result_exit_ok(Path(REVDECK_RESULTS_DIR) / f"{sha}_revdeck.json"):
-        log(f"swept stranded revdeck claim {sha[:12]}...: completed result "
-            f"already on disk ({STALE_RUNNING_SECS}s threshold met), nothing to synthesize")
+        log(
+            f"swept stranded revdeck claim {sha[:12]}...: completed result "
+            f"already on disk ({STALE_RUNNING_SECS}s threshold met), nothing to synthesize"
+        )
         return
-    write_revdeck_result(Path(REVDECK_RESULTS_DIR), sha, revdeck_failure_result(
-        sha, requested_at,
-        f"stranded .request.running claim swept after {int(age)}s with no "
-        f"living drain (threshold {STALE_RUNNING_SECS}s); the owning worker "
-        f"died before writing any result (#2246)"))
+    write_revdeck_result(
+        Path(REVDECK_RESULTS_DIR),
+        sha,
+        revdeck_failure_result(
+            sha,
+            requested_at,
+            f"stranded .request.running claim swept after {int(age)}s with no "
+            f"living drain (threshold {STALE_RUNNING_SECS}s); the owning worker "
+            f"died before writing any result (#2246)",
+        ),
+    )
 
 
 def sweep_stranded_claims(request_dir: Path, on_stranded) -> int:
@@ -3447,10 +3900,11 @@ def sweep_stranded_claims(request_dir: Path, on_stranded) -> int:
             mtime = claimed.stat().st_mtime
         except OSError:
             continue
-        requested_at = datetime.fromtimestamp(
-            mtime, UTC).isoformat(timespec="seconds")
-        log(f"  [!] {claimed.name}: stranded claim recovered "
-            f"(no owner for {int(age)}s > {STALE_RUNNING_SECS}s)")
+        requested_at = datetime.fromtimestamp(mtime, UTC).isoformat(timespec="seconds")
+        log(
+            f"  [!] {claimed.name}: stranded claim recovered "
+            f"(no owner for {int(age)}s > {STALE_RUNNING_SECS}s)"
+        )
         on_stranded(sha, requested_at, age)
         claimed.rename(claimed.with_suffix(".failed"))
         recovered += 1
@@ -3474,8 +3928,9 @@ def defer_embedded_revdeck(sha: str, sample: Path, requested_at: str) -> None:
         log(f"  [!] revdeck inline for {sha} failed unexpectedly: {e!r}")
 
 
-def drain_ghidra_one(client: GhidraClient, sha: str, sample: Path,
-                     claimed: Path, requested_at: str) -> bool:
+def drain_ghidra_one(
+    client: GhidraClient, sha: str, sample: Path, claimed: Path, requested_at: str
+) -> bool:
     """Analyse one sample and dispose of its claim. True when it completed.
 
     Both failure layers live here (#2246): the anticipated GhidraError path,
@@ -3519,8 +3974,9 @@ def drain_ghidra_one(client: GhidraClient, sha: str, sample: Path,
     except Exception as e:  # noqa: BLE001 -- see docstring: deliberate
         log(f"  [!] {sha} unexpected {type(e).__name__}; recorded, continuing")
         traceback.print_exc()
-        write_result(sha, ghidra_failure_result(
-            sha, requested_at, f"unexpected {type(e).__name__}: {e}"))
+        write_result(
+            sha, ghidra_failure_result(sha, requested_at, f"unexpected {type(e).__name__}: {e}")
+        )
         claimed.rename(claimed.with_suffix(".failed"))
     return False
 
@@ -3571,14 +4027,17 @@ def drain_revdeck() -> int:
             request.rename(request.with_suffix(".request.missing-sample"))
             continue
         if resolved is None:
-            log(f"sample {key} could not be resolved from {SAMPLES_DIR}, any known capture root or the bytes index - dropping revdeck request")
+            log(
+                f"sample {key} could not be resolved from {SAMPLES_DIR}, any known capture root or the bytes index - dropping revdeck request"
+            )
             request.rename(request.with_suffix(".request.missing-sample"))
             continue
         sha, sample = resolved
 
         try:
-            requested_at = datetime.fromtimestamp(
-                request.stat().st_mtime, UTC).isoformat(timespec="seconds")
+            requested_at = datetime.fromtimestamp(request.stat().st_mtime, UTC).isoformat(
+                timespec="seconds"
+            )
         except OSError:
             requested_at = now()
 
@@ -3629,8 +4088,12 @@ def yara_matches(sample: Path) -> list[str]:
     if not YARA_RULES.is_file():
         return []
     try:
-        proc = subprocess.run([YARA_BIN, "-C", "-w", str(YARA_RULES), str(sample)],
-                              capture_output=True, text=True, timeout=YARA_TIMEOUT)
+        proc = subprocess.run(
+            [YARA_BIN, "-C", "-w", str(YARA_RULES), str(sample)],
+            capture_output=True,
+            text=True,
+            timeout=YARA_TIMEOUT,
+        )
     except (OSError, subprocess.SubprocessError) as e:
         log(f"  [!] yara: {e!r}")
         return []
@@ -3672,8 +4135,13 @@ def store_embedded(child: dict, parent_sha: str, depth: int) -> Path | None:
         parents = json.loads(meta.read_text()).get("parents", [])
     except (OSError, ValueError, AttributeError):
         parents = []
-    link = {"sha256": parent_sha, "offset": child.get("offset"), "source": child.get("source"),
-            "kind": child.get("kind"), "depth": depth + 1}
+    link = {
+        "sha256": parent_sha,
+        "offset": child.get("offset"),
+        "source": child.get("source"),
+        "kind": child.get("kind"),
+        "depth": depth + 1,
+    }
     if link not in parents:
         parents.append(link)
         meta.write_text(json.dumps({"sha256": sha, "parents": parents[:20]}, indent=1))
@@ -3687,7 +4155,9 @@ def _child_digest(child: dict, child_result: dict | None, depth: int) -> dict:
         out["archive"] = child["archive"]
     if child_result:
         triage = child_result.get("ai_triage") or {}
-        out["ai_triage"] = {k: triage.get(k) for k in ("risk_level", "family_guess", "summary") if triage.get(k)}
+        out["ai_triage"] = {
+            k: triage.get(k) for k in ("risk_level", "family_guess", "summary") if triage.get(k)
+        }
         out["yara"] = child_result.get("yara") or []
         out["imports_of_interest"] = rdp.interesting_imports(child_result.get("imports") or [])
         out["indicator_strings"] = rdp.indicator_strings(child_result.get("strings") or [])
@@ -3696,8 +4166,9 @@ def _child_digest(child: dict, child_result: dict | None, depth: int) -> dict:
     return out
 
 
-def analyse_embedded(client: GhidraClient, sha: str, sample: Path, requested_at: str,
-                     depth: int, budget: dict | None) -> dict | None:
+def analyse_embedded(
+    client: GhidraClient, sha: str, sample: Path, requested_at: str, depth: int, budget: dict | None
+) -> dict | None:
     """Extract, store, analyse and link the payloads embedded in one sample.
 
     Each PE/ELF child is analysed with analyse_one() itself (one level
@@ -3712,7 +4183,11 @@ def analyse_embedded(client: GhidraClient, sha: str, sample: Path, requested_at:
         log(f"  [!] embedded: cannot read {sample}: {e}")
         return None
     if not found or not found.get("children"):
-        return {"children": [], "truncated": bool(found and found.get("truncated"))} if found is not None else None
+        return (
+            {"children": [], "truncated": bool(found and found.get("truncated"))}
+            if found is not None
+            else None
+        )
     children = []
     for child in found["children"]:
         path = store_embedded(child, sha, depth)
@@ -3721,11 +4196,18 @@ def analyse_embedded(client: GhidraClient, sha: str, sample: Path, requested_at:
         child_sha = child["sha256"]
         child_result = None
         analysable = child.get("kind") in ("pe", "elf")
-        if analysable and depth + 1 <= EMBEDDED_MAX_DEPTH and budget["nodes"] > 0 and child_sha not in budget["seen"]:
+        if (
+            analysable
+            and depth + 1 <= EMBEDDED_MAX_DEPTH
+            and budget["nodes"] > 0
+            and child_sha not in budget["seen"]
+        ):
             budget["nodes"] -= 1
             budget["seen"].add(child_sha)
-            log(f"  [+] embedded {child.get('kind')} {child_sha[:12]} at offset {child.get('offset')} "
-                f"({child.get('source')}), depth {depth + 1}: analysing")
+            log(
+                f"  [+] embedded {child.get('kind')} {child_sha[:12]} at offset {child.get('offset')} "
+                f"({child.get('source')}), depth {depth + 1}: analysing"
+            )
             try:
                 child_result = analyse_one(client, child_sha, path, requested_at, depth + 1, budget)
                 child_result.pop("revdeck_deferred", None)
@@ -3738,16 +4220,29 @@ def analyse_embedded(client: GhidraClient, sha: str, sample: Path, requested_at:
                     child_result["embedded"] = grand
             except Exception as e:  # noqa: BLE001 -- one bad child must not lose its parent
                 log(f"  [!] embedded {child_sha[:12]} analysis failed: {e!r}")
-                write_result(child_sha, ghidra_failure_result(child_sha, requested_at, f"embedded: {e}"))
+                write_result(
+                    child_sha, ghidra_failure_result(child_sha, requested_at, f"embedded: {e}")
+                )
         elif analysable:
-            log(f"  [.] embedded {child_sha[:12]}: stored, not analysed (depth/node bound or already seen)")
+            log(
+                f"  [.] embedded {child_sha[:12]}: stored, not analysed (depth/node bound or already seen)"
+            )
         children.append(_child_digest(child, child_result, depth))
-    return {"children": children, "truncated": bool(found.get("truncated")),
-            "max_depth": EMBEDDED_MAX_DEPTH}
+    return {
+        "children": children,
+        "truncated": bool(found.get("truncated")),
+        "max_depth": EMBEDDED_MAX_DEPTH,
+    }
 
 
-def analyse_one(client: GhidraClient, sha: str, sample: Path,
-                requested_at: str, depth: int = 0, budget: dict | None = None) -> dict:
+def analyse_one(
+    client: GhidraClient,
+    sha: str,
+    sample: Path,
+    requested_at: str,
+    depth: int = 0,
+    budget: dict | None = None,
+) -> dict:
     started = now()
     job = client.analyze(sample)
     log(f"  analysing {sha} as job {job}")
@@ -3762,23 +4257,28 @@ def analyse_one(client: GhidraClient, sha: str, sample: Path,
     if not any(parts[k] for k in ("functions", "strings", "imports")):
         raise GhidraError(
             f"job {job} completed but returned no functions, strings or "
-            f"imports - the API contract is probably broken (run --selftest)")
+            f"imports - the API contract is probably broken (run --selftest)"
+        )
 
     truncated = len(parts["functions"]) >= MAX_FUNCTIONS
     if truncated:
         log(f"  [!] function list truncated at {MAX_FUNCTIONS}")
 
     deep = client.deep_dive(job, parts["functions"])
-    log(f"  [+] deep-dive: {deep['functions_deepened']} function(s) decompiled, "
-        f"{len(deep['types'])} type(s), {len(deep['globals'])} global(s)")
+    log(
+        f"  [+] deep-dive: {deep['functions_deepened']} function(s) decompiled, "
+        f"{len(deep['types'])} type(s), {len(deep['globals'])} global(s)"
+    )
 
     # After collection, from the collected artifacts only: the model never sees
     # the sample itself, and it runs last so nothing above depends on it.
     ai_triage = triage(parts, sha)
     if ai_triage:
-        log(f"  [+] triage ({ai_triage['workflow']}): "
+        log(
+            f"  [+] triage ({ai_triage['workflow']}): "
             f"risk={ai_triage['risk_level'] or 'unrated'} "
-            f"family={ai_triage['family_guess'] or 'none offered'}")
+            f"family={ai_triage['family_guess'] or 'none offered'}"
+        )
 
     fuzzy = fuzzy_hash(sample)
     lief_info = lief_parse(sample)
@@ -3802,9 +4302,11 @@ def analyse_one(client: GhidraClient, sha: str, sample: Path,
     # side stays exactly what it already was.
     revdeck_info, revdeck_chat_threads, revdeck_recovery = split_revdeck(revdeck_info)
     if revdeck_info:
-        log(f"  [+] revdeck ({revdeck_info['workflow']}, "
+        log(
+            f"  [+] revdeck ({revdeck_info['workflow']}, "
             f"status={revdeck_info['status']}): "
-            f"{revdeck_info['tool_calls']} tool call(s)")
+            f"{revdeck_info['tool_calls']} tool call(s)"
+        )
 
     result = {
         "version": RESULT_VERSION,
@@ -3867,7 +4369,9 @@ def analyse_one(client: GhidraClient, sha: str, sample: Path,
 
 
 STATICTOOLS_SUFFIX = ".statictools"
-STATICTOOLS_LOCK_FILE = Path(os.environ.get("STATICTOOLS_LOCK_FILE", "/run/lock/honeypot-statictools-worker.lock"))
+STATICTOOLS_LOCK_FILE = Path(
+    os.environ.get("STATICTOOLS_LOCK_FILE", "/run/lock/honeypot-statictools-worker.lock")
+)
 
 
 def _count(value) -> int:
@@ -3885,12 +4389,18 @@ def statictools_payload(sha: str, sample: Path, requested_at: str) -> dict:
     capa = capa_scan(sample)
     floss = floss_scan(sample)
     payload = {
-        "sha256": sha, "requested_at": requested_at, "started_at": started, "completed_at": now(),
+        "sha256": sha,
+        "requested_at": requested_at,
+        "started_at": started,
+        "completed_at": now(),
         "kind": "statictools",
         "statictools": {"lief": lief, "fuzzy_hashes": fuzzy, "capa": capa, "floss": floss},
         "format": (lief or {}).get("format") or "unknown",
         "capa_capabilities": _count((capa or {}).get("capabilities")),
-        "floss_strings": sum(_count((floss or {}).get(k)) for k in ("decoded_strings", "stack_strings", "tight_strings", "static_strings")),
+        "floss_strings": sum(
+            _count((floss or {}).get(k))
+            for k in ("decoded_strings", "stack_strings", "tight_strings", "static_strings")
+        ),
     }
     if lief is None and fuzzy is None and capa is None and floss is None:
         payload["exit_status"] = "error"
@@ -3935,7 +4445,9 @@ def drain_statictools() -> int:
             continue
         sha, sample = resolved
         try:
-            requested_at = datetime.fromtimestamp(request.stat().st_mtime, UTC).isoformat(timespec="seconds")
+            requested_at = datetime.fromtimestamp(request.stat().st_mtime, UTC).isoformat(
+                timespec="seconds"
+            )
         except OSError:
             requested_at = now()
         claimed = REQUEST_DIR / f"{sha}{STATICTOOLS_SUFFIX}.running"
@@ -3945,7 +4457,9 @@ def drain_statictools() -> int:
             write_statictools_result(sha, payload)
             claimed.unlink(missing_ok=True)
             processed += 1
-            log(f"statictools {sha[:16]}: {payload['exit_status']}, {payload['capa_capabilities']} capa, {payload['floss_strings']} strings")
+            log(
+                f"statictools {sha[:16]}: {payload['exit_status']}, {payload['capa_capabilities']} capa, {payload['floss_strings']} strings"
+            )
         except Exception as e:  # keep the evidence next to the spool
             log(f"statictools {sha[:16]} failed: {e}")
             claimed.rename(REQUEST_DIR / f"{sha}{STATICTOOLS_SUFFIX}.failed")
@@ -4000,7 +4514,9 @@ def drain() -> int:
             request.rename(request.with_suffix(".request.missing-sample"))
             continue
         if resolved is None:
-            log(f"sample {key} could not be resolved from {SAMPLES_DIR}, any known capture root or the bytes index - dropping request")
+            log(
+                f"sample {key} could not be resolved from {SAMPLES_DIR}, any known capture root or the bytes index - dropping request"
+            )
             request.rename(request.with_suffix(".request.missing-sample"))
             continue
         # From here on everything is keyed by the SHA-256 of the bytes, which is
@@ -4008,8 +4524,9 @@ def drain() -> int:
         sha, sample = resolved
 
         try:
-            requested_at = datetime.fromtimestamp(
-                request.stat().st_mtime, UTC).isoformat(timespec="seconds")
+            requested_at = datetime.fromtimestamp(request.stat().st_mtime, UTC).isoformat(
+                timespec="seconds"
+            )
         except OSError:
             requested_at = now()
 
@@ -4045,10 +4562,14 @@ def selftest() -> int:
     print(f"RESULTS_DIR   : {RESULTS_DIR} (exists={RESULTS_DIR.is_dir()})")
     print(f"SAMPLES_DIR   : {SAMPLES_DIR} (exists={SAMPLES_DIR.is_dir()})")
     store = sample_store_dir()
-    print(f"SAMPLE_STORE  : {store if store is not None else 'NONE'} "
-          f"(exists={store.is_dir() if store is not None else False}, required={SAMPLE_STORE_REQUIRED})")
-    print(f"GPU_QUEUE     : {'on' if GPU_QUEUE_ENABLED else 'off'}, Rev·Deck "
-          f"{'queued' if revdeck_via_queue() else 'inline'}")
+    print(
+        f"SAMPLE_STORE  : {store if store is not None else 'NONE'} "
+        f"(exists={store.is_dir() if store is not None else False}, required={SAMPLE_STORE_REQUIRED})"
+    )
+    print(
+        f"GPU_QUEUE     : {'on' if GPU_QUEUE_ENABLED else 'off'}, Rev·Deck "
+        f"{'queued' if revdeck_via_queue() else 'inline'}"
+    )
     print(f"TRIAGE        : {triage_state()}")
     print(f"STATICTOOLS   : {statictools_state()}")
     print(f"REVDECK       : {revdeck_state()}")
@@ -4078,8 +4599,10 @@ def selftest() -> int:
         print(f"  {API_BASE}/openapi.json, which is the authority.")
         return 1
     print(f"  job            : {job}")
-    print(f"  analyzer       : {status.get('analyzer_version')} "
-          f"(artifacts {status.get('artifact_schema_version')})")
+    print(
+        f"  analyzer       : {status.get('analyzer_version')} "
+        f"(artifacts {status.get('artifact_schema_version')})"
+    )
     for key in ("functions", "strings", "imports"):
         print(f"  {key:<15}: {len(parts[key])}")
     if not any(parts[k] for k in ("functions", "strings", "imports")):
@@ -4090,8 +4613,7 @@ def selftest() -> int:
     capa_info = capa_scan(probe)
     floss_info = floss_scan(probe)
     print(f"  fuzzy_hashes   : {fuzzy}")
-    print(f"  lief           : "
-          f"{'ok, format=' + lief_info['format'] if lief_info else None}")
+    print(f"  lief           : {'ok, format=' + lief_info['format'] if lief_info else None}")
     # capa_info/floss_info can be a real result, {"unsupported": reason}
     # (#195/#207), or None -- indexing straight into "capabilities"/
     # "static_strings_total" without checking for "unsupported" first would
@@ -4101,21 +4623,27 @@ def selftest() -> int:
     if capa_info and "unsupported" in capa_info:
         print(f"  capa           : declined - {capa_info['unsupported']}")
     else:
-        print(f"  capa           : "
-              f"{'ok, capabilities=' + str(len(capa_info['capabilities'])) if capa_info else None}")
+        print(
+            f"  capa           : "
+            f"{'ok, capabilities=' + str(len(capa_info['capabilities'])) if capa_info else None}"
+        )
     if floss_info and "unsupported" in floss_info:
         print(f"  floss          : declined - {floss_info['unsupported']}")
     else:
-        print(f"  floss          : "
-              f"{'ok, static_strings=' + str(floss_info['static_strings_total']) if floss_info else None}")
+        print(
+            f"  floss          : "
+            f"{'ok, static_strings=' + str(floss_info['static_strings_total']) if floss_info else None}"
+        )
     if REVDECK_API_BASE:
         # Not run by default even when configured: this is a live upload plus
         # a real bounded LLM conversation on shared infrastructure, not a
         # cheap contract probe like the three calls above it. revdeck_state()
         # already reports reachability/readiness without spending that.
-        print("  revdeck        : configured but skipped here - see REVDECK "
-              "line above; revdeck_triage() itself is exercised by an "
-              "actual analysis, not --selftest")
+        print(
+            "  revdeck        : configured but skipped here - see REVDECK "
+            "line above; revdeck_triage() itself is exercised by an "
+            "actual analysis, not --selftest"
+        )
     print("\ncontract OK")
     return 0
 

@@ -73,8 +73,7 @@ evaluate_models = _load(BENCHMARKS_DIR / "evaluate-models.py", "evaluate_models"
 harmony_policy = _load(BENCHMARKS_DIR / "harmony_policy.py", "harmony_policy")
 claims = _load(BENCHMARKS_DIR / "claims.py", "claims")
 regen = _load(CORPUS_DIR / "regenerate_pre_2393.py", "regenerate_pre_2393")
-probe = _load(BENCHMARKS_DIR / "probe-judge-repeat-stability.py",
-              "probe_judge_repeat_stability")
+probe = _load(BENCHMARKS_DIR / "probe-judge-repeat-stability.py", "probe_judge_repeat_stability")
 corpus_eval = _load(ENGINE_BENCH / "corpus_eval.py", "corpus_eval")
 real_corpus_eval = _load(ENGINE_BENCH / "run_real_corpus_eval.py", "run_real_corpus_eval")
 
@@ -89,29 +88,45 @@ PRODUCERS = (
 
 def _budget_of(module, fallback):
     """The output budget the module's own request body carries."""
-    return getattr(module, "EXTRACTION_NUM_PREDICT", None) or \
-        getattr(module, "ADJUDICATOR_NUM_PREDICT", None) or fallback
+    return (
+        getattr(module, "EXTRACTION_NUM_PREDICT", None)
+        or getattr(module, "ADJUDICATOR_NUM_PREDICT", None)
+        or fallback
+    )
 
 
 def _make_manifest(directory):
     """corpus_eval.select_builds() hard-requires its full 32-build grid, so the
     fixture has to mirror it for main() to be reached at all."""
     path = Path(directory) / "manifest.json"
-    builds = [{
-        "case_source": f"{case}.c", "arch": "x86_64", "toolchain": toolchain,
-        "opt_level": opt, "stripped": {"disassembly": f"; {case}\nret"},
-    } for case in corpus_eval.CASES8
+    builds = [
+        {
+            "case_source": f"{case}.c",
+            "arch": "x86_64",
+            "toolchain": toolchain,
+            "opt_level": opt,
+            "stripped": {"disassembly": f"; {case}\nret"},
+        }
+        for case in corpus_eval.CASES8
         for toolchain in ("gcc-x86_64", "clang-x86_64")
-        for opt in ("-O0", "-O2")]
+        for opt in ("-O0", "-O2")
+    ]
     path.write_text(json.dumps({"builds": builds}))
     return path
 
 
 def _make_rubric(directory):
     path = Path(directory) / "rubric.json"
-    path.write_text(json.dumps({"cases": {c: {"required_groups": [["ok"]],
-                                               "forbidden": ["nope"]}
-                                          for c in corpus_eval.CASES8}}))
+    path.write_text(
+        json.dumps(
+            {
+                "cases": {
+                    c: {"required_groups": [["ok"]], "forbidden": ["nope"]}
+                    for c in corpus_eval.CASES8
+                }
+            }
+        )
+    )
     return path
 
 
@@ -130,7 +145,8 @@ class OneRefusalReachesEveryProducerTest(unittest.TestCase):
             with self.subTest(producer=name):
                 with self.assertRaises(SystemExit) as caught:
                     harmony_policy.refuse_harmony_model_without_adaptation(
-                        HARMONY_TAG, producer=name, num_predict=budget)
+                        HARMONY_TAG, producer=name, num_predict=budget
+                    )
                 refusals[name] = str(caught.exception)
 
                 # The message has to name the producer, so an operator reading a
@@ -143,8 +159,9 @@ class OneRefusalReachesEveryProducerTest(unittest.TestCase):
         # every refusal is the same sentence: they are one function. Five
         # differently-worded refusals would be five chances to drift back into
         # silence, which is how the two producers disagreed in the first place.
-        without_names = {name: re.sub(r"[0-9]+", "N", msg.replace(name, ""))
-                         for name, msg in refusals.items()}
+        without_names = {
+            name: re.sub(r"[0-9]+", "N", msg.replace(name, "")) for name, msg in refusals.items()
+        }
         self.assertEqual(len(set(without_names.values())), 1)
 
     def test_the_floor_moves_with_the_one_definition(self):
@@ -158,8 +175,8 @@ class OneRefusalReachesEveryProducerTest(unittest.TestCase):
                 with self.subTest(producer=name):
                     with self.assertRaises(SystemExit) as caught:
                         harmony_policy.refuse_harmony_model_without_adaptation(
-                            HARMONY_TAG, producer=name,
-                            num_predict=_budget_of(module, 150))
+                            HARMONY_TAG, producer=name, num_predict=_budget_of(module, 150)
+                        )
                     self.assertIn("16384", str(caught.exception))
         finally:
             evaluate_models.HARMONY_NUM_PREDICT = original
@@ -169,8 +186,11 @@ class OneRefusalReachesEveryProducerTest(unittest.TestCase):
         satisfy the test above."""
         for name, _module in PRODUCERS:
             with self.subTest(producer=name):
-                self.assertIsNone(harmony_policy.refuse_harmony_model_without_adaptation(
-                    PLAIN_TAG, producer=name, num_predict=150))
+                self.assertIsNone(
+                    harmony_policy.refuse_harmony_model_without_adaptation(
+                        PLAIN_TAG, producer=name, num_predict=150
+                    )
+                )
         # ... and the family test is the owner's, not a copy of the tag list:
         # a qwen tag and a cyberpal alias are the two answers that differ.
         self.assertTrue(evaluate_models.is_harmony_served(HARMONY_TAG))
@@ -186,8 +206,16 @@ class ClaimsRefusesAtThePointTheModelIsChosenTest(unittest.TestCase):
         run_dir = Path(tmp) / "run"
         run_dir.mkdir()
         (run_dir / "transcripts.jsonl").write_text("")
-        argv = ["claims.py", str(run_dir), "--pool", str(pool),
-                "--adjudicator", adjudicator, "--api-base", "http://stub:11434"]
+        argv = [
+            "claims.py",
+            str(run_dir),
+            "--pool",
+            str(pool),
+            "--adjudicator",
+            adjudicator,
+            "--api-base",
+            "http://stub:11434",
+        ]
         old = sys.argv
         sys.argv = argv
         try:
@@ -204,9 +232,11 @@ class ClaimsRefusesAtThePointTheModelIsChosenTest(unittest.TestCase):
             raise AssertionError("a refused adjudicator must send no request")
 
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(claims, "_post_json", side_effect=explode), \
-                 contextlib.redirect_stdout(io.StringIO()), \
-                 contextlib.redirect_stderr(io.StringIO()):
+            with (
+                mock.patch.object(claims, "_post_json", side_effect=explode),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
                 with self.assertRaises(SystemExit) as caught:
                     self._run_main(HARMONY_TAG, tmp, [])
         self.assertIn("claims.py", str(caught.exception))
@@ -227,15 +257,27 @@ class ClaimsRefusesAtThePointTheModelIsChosenTest(unittest.TestCase):
             (run_dir / "transcripts.jsonl").write_text("")
             rulings = Path(tmp) / "rulings.json"
             rulings.write_text(json.dumps([]))
-            argv = ["claims.py", str(run_dir), "--pool", str(pool),
-                    "--rulings", str(rulings), "--adjudicator", HARMONY_TAG,
-                    "--api-base", "http://stub:11434"]
+            argv = [
+                "claims.py",
+                str(run_dir),
+                "--pool",
+                str(pool),
+                "--rulings",
+                str(rulings),
+                "--adjudicator",
+                HARMONY_TAG,
+                "--api-base",
+                "http://stub:11434",
+            ]
             old = sys.argv
             sys.argv = argv
             try:
-                with mock.patch.object(claims, "_post_json",
-                                       side_effect=AssertionError("no request here")), \
-                     contextlib.redirect_stdout(io.StringIO()):
+                with (
+                    mock.patch.object(
+                        claims, "_post_json", side_effect=AssertionError("no request here")
+                    ),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
                     claims.main()
             finally:
                 sys.argv = old
@@ -265,19 +307,32 @@ class JudgeProbeRefusedTest(unittest.TestCase):
     def _main(self, argv):
         import contextlib
         import io
+
         old = sys.argv
         sys.argv = argv
         try:
-            with contextlib.redirect_stdout(io.StringIO()), \
-                 contextlib.redirect_stderr(io.StringIO()):
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
                 return probe.main()
         finally:
             sys.argv = old
 
     def test_the_live_path_refuses_a_harmony_adjudicator(self):
-        argv = ["probe-judge-repeat-stability.py", "--base-url", "http://stub:11434",
-                "--adjudicator", HARMONY_TAG, "--case", "c", "--answer", "text",
-                "--repeats", "2"]
+        argv = [
+            "probe-judge-repeat-stability.py",
+            "--base-url",
+            "http://stub:11434",
+            "--adjudicator",
+            HARMONY_TAG,
+            "--case",
+            "c",
+            "--answer",
+            "text",
+            "--repeats",
+            "2",
+        ]
         with self.assertRaises(SystemExit) as caught:
             self._main(argv)
         self.assertIn("probe-judge-repeat-stability.py", str(caught.exception))
@@ -286,14 +341,30 @@ class JudgeProbeRefusedTest(unittest.TestCase):
         """--dry-run's entire output is the request that would go out. Printing
         that template for a cell this probe would refuse is how the refusal gets
         read past and copied into a real run."""
-        argv = ["probe-judge-repeat-stability.py", "--base-url", "http://stub:11434",
-                "--adjudicator", HARMONY_TAG, "--case", "c", "--dry-run"]
+        argv = [
+            "probe-judge-repeat-stability.py",
+            "--base-url",
+            "http://stub:11434",
+            "--adjudicator",
+            HARMONY_TAG,
+            "--case",
+            "c",
+            "--dry-run",
+        ]
         with self.assertRaises(SystemExit):
             self._main(argv)
 
     def test_a_serveable_adjudicator_plans_as_before(self):
-        argv = ["probe-judge-repeat-stability.py", "--base-url", "http://stub:11434",
-                "--adjudicator", PLAIN_TAG, "--case", "c", "--dry-run"]
+        argv = [
+            "probe-judge-repeat-stability.py",
+            "--base-url",
+            "http://stub:11434",
+            "--adjudicator",
+            PLAIN_TAG,
+            "--case",
+            "c",
+            "--dry-run",
+        ]
         self.assertEqual(self._main(argv), 0)
 
     def test_the_planned_body_still_matches_the_one_claims_sends(self):
@@ -324,8 +395,7 @@ class _EngineScriptBase(unittest.TestCase):
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", 0))
                 posts.append(json.loads(self.rfile.read(length)))
-                body = (b'{"response": "ok"}' if script.is_ollama_engine
-                        else b'{"content": "ok"}')
+                body = b'{"response": "ok"}' if script.is_ollama_engine else b'{"content": "ok"}'
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -340,6 +410,7 @@ class _EngineScriptBase(unittest.TestCase):
     def run_main(self, extra_argv):
         import contextlib
         import io
+
         old_argv, old_stderr = sys.argv, sys.stderr
         out, err = io.StringIO(), io.StringIO()
         sys.argv, sys.stderr = extra_argv, err
@@ -362,8 +433,17 @@ class CorpusEvalRefusesHarmonyTest(_EngineScriptBase):
         self.rubric = _make_rubric(scratch)
 
     def _argv(self, model):
-        return ["corpus_eval.py", "ollama", self.url, "--model", model,
-                "--manifest", str(self.manifest), "--rubric", str(self.rubric)]
+        return [
+            "corpus_eval.py",
+            "ollama",
+            self.url,
+            "--model",
+            model,
+            "--manifest",
+            str(self.manifest),
+            "--rubric",
+            str(self.rubric),
+        ]
 
     def test_a_harmony_model_is_refused_and_nothing_is_requested(self):
         with self.assertRaises(SystemExit) as caught:
@@ -372,8 +452,7 @@ class CorpusEvalRefusesHarmonyTest(_EngineScriptBase):
         # 150 is this script's own default -- the number on the wire, which the
         # refusal names against the floor.
         self.assertIn("150", str(caught.exception))
-        self.assertEqual(self.posts, [],
-                         "a refused model must send no /api/generate at all")
+        self.assertEqual(self.posts, [], "a refused model must send no /api/generate at all")
 
     def test_the_sweep_still_runs_for_a_serveable_model(self):
         """The green side, end to end: 32 builds, all requested, all scored."""
@@ -390,18 +469,35 @@ class RealCorpusEvalRefusesHarmonyTest(_EngineScriptBase):
         super().setUp()
         self.evidence_dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for i in range(2):
-            (self.evidence_dir / f"samp{i}.evidence.json").write_text(json.dumps({
-                "machine": "0x14c", "is_dll": False,
-                "imports": ["kernel32.dll!fn"], "imports_count": 1,
-                "strings_sample": ["a"], "sections": [{"name": ".text", "entropy": 1.0}],
-            }))
+            (self.evidence_dir / f"samp{i}.evidence.json").write_text(
+                json.dumps(
+                    {
+                        "machine": "0x14c",
+                        "is_dll": False,
+                        "imports": ["kernel32.dll!fn"],
+                        "imports_count": 1,
+                        "strings_sample": ["a"],
+                        "sections": [{"name": ".text", "entropy": 1.0}],
+                    }
+                )
+            )
         self.rubric = self.evidence_dir / "rubric.json"
-        self.rubric.write_text(json.dumps(
-            {"required_groups": [{"label": "net", "terms": ["socket"]}]}))
+        self.rubric.write_text(
+            json.dumps({"required_groups": [{"label": "net", "terms": ["socket"]}]})
+        )
 
     def _argv(self, model):
-        return ["run_real_corpus_eval.py", "ollama", self.url, "--model", model,
-                "--evidence-dir", str(self.evidence_dir), "--rubric", str(self.rubric)]
+        return [
+            "run_real_corpus_eval.py",
+            "ollama",
+            self.url,
+            "--model",
+            model,
+            "--evidence-dir",
+            str(self.evidence_dir),
+            "--rubric",
+            str(self.rubric),
+        ]
 
     def test_a_harmony_model_is_refused_and_nothing_is_requested(self):
         with self.assertRaises(SystemExit) as caught:

@@ -24,9 +24,7 @@ class EvaluateGoldenToolsCheckTest(unittest.TestCase):
         return dict.fromkeys(MODULE.GOLDEN_TOOL_FILES, True)
 
     def test_passes_when_every_tool_and_share_present(self):
-        missing = MODULE.evaluate_golden_tools_check(
-            self._all_present(), {"Inbox", "Logs"}
-        )
+        missing = MODULE.evaluate_golden_tools_check(self._all_present(), {"Inbox", "Logs"})
         self.assertEqual(missing, [])
 
     def test_fails_on_a_missing_tool_file(self):
@@ -59,9 +57,7 @@ class EvaluateGoldenToolsCheckTest(unittest.TestCase):
         present["Procmon"] = False
         present["autorunsc"] = False
         missing = MODULE.evaluate_golden_tools_check(present, {"Inbox"})
-        self.assertEqual(
-            set(missing), {"Procmon", "autorunsc", "SMB share 'Logs'"}
-        )
+        self.assertEqual(set(missing), {"Procmon", "autorunsc", "SMB share 'Logs'"})
 
 
 class DecodeSmbShareNamesTest(unittest.TestCase):
@@ -117,7 +113,9 @@ class DecodeSmbShareNamesTest(unittest.TestCase):
 # than per file; a real listing carries other entries too, which is what the
 # case-insensitive membership test in verify_golden_image_contents handles.
 _ALL_TOOL_ENTRIES = {
-    d: [p.rpartition("/")[2] for p in MODULE.GOLDEN_TOOL_FILES.values() if p.rpartition("/")[0] == d]
+    d: [
+        p.rpartition("/")[2] for p in MODULE.GOLDEN_TOOL_FILES.values() if p.rpartition("/")[0] == d
+    ]
     for d in {p.rpartition("/")[0] for p in MODULE.GOLDEN_TOOL_FILES.values()}
 }
 
@@ -144,18 +142,20 @@ class VerifyGoldenImageContentsTest(unittest.TestCase):
                 return [n for n in _ALL_TOOL_ENTRIES[guest_dir] if n != "Sysmon64.exe"]
             return list(_ALL_TOOL_ENTRIES[guest_dir])
 
-        with patch.object(MODULE, "_virt_ls_ro", side_effect=fake_virt_ls_ro), \
-                patch.object(MODULE, "read_smb_share_names",
-                             return_value={"Inbox", "Logs"}):
+        with (
+            patch.object(MODULE, "_virt_ls_ro", side_effect=fake_virt_ls_ro),
+            patch.object(MODULE, "read_smb_share_names", return_value={"Inbox", "Logs"}),
+        ):
             with self.assertRaises(RuntimeError) as ctx:
                 MODULE.verify_golden_image_contents(Path("/fake/disk.qcow2"))
         self.assertIn("Sysmon", str(ctx.exception))
         self.assertIn("#100", str(ctx.exception))
 
     def test_does_not_raise_when_everything_is_present(self):
-        with patch.object(MODULE, "_virt_ls_ro", side_effect=_present_everywhere), \
-                patch.object(MODULE, "read_smb_share_names",
-                             return_value={"Inbox", "Logs"}):
+        with (
+            patch.object(MODULE, "_virt_ls_ro", side_effect=_present_everywhere),
+            patch.object(MODULE, "read_smb_share_names", return_value={"Inbox", "Logs"}),
+        ):
             MODULE.verify_golden_image_contents(Path("/fake/disk.qcow2"))  # must not raise
 
     def test_share_read_failure_raises_and_is_never_converted_into_a_pass(self):
@@ -163,9 +163,14 @@ class VerifyGoldenImageContentsTest(unittest.TestCase):
         # caught this exception and substituted the passing value, so check
         # 5 of 5 reported success on every run without ever reading a hive.
         # A check that could not run is not a check that passed.
-        with patch.object(MODULE, "_virt_ls_ro", side_effect=_present_everywhere), \
-                patch.object(MODULE, "read_smb_share_names",
-                             side_effect=RuntimeError("virt-win-reg failed: simulated")):
+        with (
+            patch.object(MODULE, "_virt_ls_ro", side_effect=_present_everywhere),
+            patch.object(
+                MODULE,
+                "read_smb_share_names",
+                side_effect=RuntimeError("virt-win-reg failed: simulated"),
+            ),
+        ):
             with self.assertRaises(RuntimeError) as ctx:
                 MODULE.verify_golden_image_contents(Path("/fake/disk.qcow2"))
         self.assertIn("simulated", str(ctx.exception))
@@ -176,9 +181,14 @@ class VerifyGoldenImageContentsTest(unittest.TestCase):
                 return ["Logs", "Inbox"]
             return list(_ALL_TOOL_ENTRIES[guest_dir])
 
-        with patch.object(MODULE, "_virt_ls_ro", side_effect=fake_virt_ls_ro), \
-                patch.object(MODULE, "read_smb_share_names",
-                             side_effect=RuntimeError("virt-win-reg failed: simulated")):
+        with (
+            patch.object(MODULE, "_virt_ls_ro", side_effect=fake_virt_ls_ro),
+            patch.object(
+                MODULE,
+                "read_smb_share_names",
+                side_effect=RuntimeError("virt-win-reg failed: simulated"),
+            ),
+        ):
             with self.assertRaises(RuntimeError):
                 MODULE.verify_golden_image_contents(Path("/fake/disk.qcow2"))
 

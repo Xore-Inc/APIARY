@@ -14,6 +14,7 @@ the judge. These tests drive the real script end-to-end with a fake `curl`
 placed first on PATH (no network call, no live Ollama server needed) and
 assert on the captured request body and the script's exit behavior.
 """
+
 import json
 import os
 import shutil
@@ -53,11 +54,7 @@ def _write_fake_curl(bin_dir: Path, response_file: Path, capture_file: Path) -> 
     the real script always invokes curl the same way, so no arg parsing is
     needed, and this never makes a real network call."""
     fake_curl = bin_dir / "curl"
-    fake_curl.write_text(
-        "#!/usr/bin/env bash\n"
-        f"cat > {capture_file}\n"
-        f"cat {response_file}\n"
-    )
+    fake_curl.write_text(f"#!/usr/bin/env bash\ncat > {capture_file}\ncat {response_file}\n")
     fake_curl.chmod(0o755)
     return fake_curl
 

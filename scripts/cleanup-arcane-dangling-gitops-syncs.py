@@ -26,6 +26,7 @@ run as part of CI or of the test in tests/scripts/test_cleanup_arcane_
 dangling_gitops_syncs.py, which exercises the pure diff/plan logic offline
 against a fixture instead of a real Arcane instance.
 """
+
 import argparse
 import json
 import os
@@ -95,7 +96,9 @@ def main() -> int:
     plan = plan_deletions(live_syncs, manifest_names)
 
     if not plan:
-        print(f"no dangling syncs ({len(live_syncs)} live rows == {len(manifest_names)} manifest entries)")
+        print(
+            f"no dangling syncs ({len(live_syncs)} live rows == {len(manifest_names)} manifest entries)"
+        )
         return 0
 
     for sync in plan:

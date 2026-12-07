@@ -23,6 +23,7 @@ production log:
    whole) so the artefact's existence is auditable instead of silently
    vanishing.
 """
+
 import gc
 import importlib.util
 import json
@@ -33,7 +34,9 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-IMPORTER_PATH = REPO_ROOT / "arcane" / "home" / "honeypot-elk" / "analysis" / "extracted-file-importer.py"
+IMPORTER_PATH = (
+    REPO_ROOT / "arcane" / "home" / "honeypot-elk" / "analysis" / "extracted-file-importer.py"
+)
 
 _spec = importlib.util.spec_from_file_location("extracted_file_importer_2645", str(IMPORTER_PATH))
 importer = importlib.util.module_from_spec(_spec)
@@ -49,19 +52,23 @@ def _write_files_log(path: Path, n: int, size_bytes: int, extract_dir: Path, nam
     for i in range(n):
         fname = f"{name_prefix}{i}.bin"
         (extract_dir / fname).write_bytes(b"\x41" * size_bytes)
-        lines.append(json.dumps({
-            "extracted": fname,
-            "fuid": f"F{name_prefix}{i}",
-            "md5": "d41d8cd98f00b204e9800998ecf8427e",
-            "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
-            "mime_type": "application/octet-stream",
-            "source": "HTTP",
-            "uid": f"C{name_prefix}{i}",
-            "id.orig_h": "10.0.0.1",
-            "id.orig_p": 4444,
-            "id.resp_h": "10.0.0.2",
-            "id.resp_p": 80,
-        }))
+        lines.append(
+            json.dumps(
+                {
+                    "extracted": fname,
+                    "fuid": f"F{name_prefix}{i}",
+                    "md5": "d41d8cd98f00b204e9800998ecf8427e",
+                    "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+                    "mime_type": "application/octet-stream",
+                    "source": "HTTP",
+                    "uid": f"C{name_prefix}{i}",
+                    "id.orig_h": "10.0.0.1",
+                    "id.orig_p": 4444,
+                    "id.resp_h": "10.0.0.2",
+                    "id.resp_p": 80,
+                }
+            )
+        )
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -76,9 +83,13 @@ def env(tmp_path, monkeypatch):
     # Never actually talk to Elasticsearch in this test.
     monkeypatch.setattr(importer, "already_indexed", lambda sha256: False)
     shipped_docs = []
-    monkeypatch.setattr(importer, "es_post", lambda path, body, content_type="application/json": (
-        shipped_docs.append(json.loads(body)) or {}
-    ))
+    monkeypatch.setattr(
+        importer,
+        "es_post",
+        lambda path, body, content_type="application/json": (
+            shipped_docs.append(json.loads(body)) or {}
+        ),
+    )
     return {"logs": logs, "extract": extract, "shipped": shipped_docs}
 
 
@@ -86,7 +97,9 @@ def test_offsets_bound_reparsing_of_skipped_files(env):
     """A second cycle over an unchanged, already-scanned files.log must
     parse zero new records -- the #2645 bug re-parsed everything, every
     cycle, forever."""
-    _write_files_log(env["logs"] / "files.log", 500, size_bytes=100, extract_dir=env["extract"], name_prefix="a")
+    _write_files_log(
+        env["logs"] / "files.log", 500, size_bytes=100, extract_dir=env["extract"], name_prefix="a"
+    )
     offsets = {}
     first_pass = importer.read_files_log(offsets)
     assert len(first_pass) == 500
@@ -118,8 +131,10 @@ def test_memory_bounded_across_many_skipped_files(env, monkeypatch):
     peaks = []
     for cycle in range(cycles):
         _write_files_log(
-            env["logs"] / f"files_{cycle:03d}.log", per_cycle_records,
-            size_bytes=importer.MAX_BYTES + 100, extract_dir=env["extract"],
+            env["logs"] / f"files_{cycle:03d}.log",
+            per_cycle_records,
+            size_bytes=importer.MAX_BYTES + 100,
+            extract_dir=env["extract"],
             name_prefix=f"c{cycle}_",
         )
         gc.collect()
@@ -143,7 +158,13 @@ def test_oversized_artifact_is_not_silently_discarded(env):
     """A >MAX_BYTES artefact must be indexed as a metadata-only record, not
     dropped with no trace."""
     over_cap = importer.MAX_BYTES + 1
-    _write_files_log(env["logs"] / "files.log", 1, size_bytes=over_cap, extract_dir=env["extract"], name_prefix="huge")
+    _write_files_log(
+        env["logs"] / "files.log",
+        1,
+        size_bytes=over_cap,
+        extract_dir=env["extract"],
+        name_prefix="huge",
+    )
     state = {"seen": set(), "offsets": {}}
     shipped = importer.import_once(state)
 

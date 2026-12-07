@@ -7,6 +7,7 @@ Anomaly = reconstruction loss above threshold.
 Based on: CNN-BiLSTM-AE architecture (Park et al., MDPI 2025)
 See docs/ml-worker-plan.md §4.2 and §5.2.
 """
+
 import collections
 import copy
 import json
@@ -59,14 +60,14 @@ from models.lifecycle import (  # noqa: E402 - after torch's thread pin
 )
 from models.session_features import compute_batch_session_features  # noqa: E402 - after torch's thread pin
 
-SEQ_LEN   = 15    # sliding window length (events per sequence)
-INPUT_DIM = 6     # features per timestep (see §5.2 in plan)
+SEQ_LEN = 15  # sliding window length (events per sequence)
+INPUT_DIM = 6  # features per timestep (see §5.2 in plan)
 HIDDEN_DIM = 64
 LATENT_DIM = 16
-N_LAYERS   = 2
+N_LAYERS = 2
 LR_FINETUNE = 1e-5
 FINETUNE_EPOCHS = 5
-BATCH_SIZE  = 32
+BATCH_SIZE = 32
 
 # Bounded CPU fallback (#63) -- mirrors MAX_TRAIN_SAMPLES's rationale in
 # models/isolation_forest.py (#62): retrain() builds every overlapping
@@ -113,11 +114,11 @@ def featurise_temporal(src: dict, inter_arrival_s: float, cmd_count: int = 0) ->
     function of (event, context).
     """
     ts = src.get("@timestamp") or src.get("timestamp")
-    hour_norm  = _ts_to_hour(ts) / 23.0
-    port_norm  = min(_get_port(src), 65535) / 65535.0
+    hour_norm = _ts_to_hour(ts) / 23.0
+    port_norm = min(_get_port(src), 65535) / 65535.0
     proto_norm = _proto_enc(_get_transport_proto(src)) / 3.0
     entropy_norm = 0.0  # not wired -- see docstring
-    inter_log  = min(float(np.log1p(max(inter_arrival_s, 0.0))) / 10.0, 1.0)
+    inter_log = min(float(np.log1p(max(inter_arrival_s, 0.0))) / 10.0, 1.0)
     cmd_count_norm = min(cmd_count, MAX_CMD_COUNT) / MAX_CMD_COUNT
     return np.array(
         [hour_norm, port_norm, proto_norm, entropy_norm, inter_log, cmd_count_norm],
@@ -171,12 +172,12 @@ class BiLSTMAE(nn.Module):
 
     def forward(self, x: torch.Tensor):
         # x: (batch, seq_len, input_dim)
-        enc_out, _ = self.encoder(x)     # (batch, seq_len, hidden*2)
+        enc_out, _ = self.encoder(x)  # (batch, seq_len, hidden*2)
         # Take last timestep of forward direction
-        latent = self.enc_fc(enc_out[:, -1, :])   # (batch, latent)
-        dec_in = self.dec_fc(latent)              # (batch, hidden)
+        latent = self.enc_fc(enc_out[:, -1, :])  # (batch, latent)
+        dec_in = self.dec_fc(latent)  # (batch, hidden)
         dec_in = dec_in.unsqueeze(1).repeat(1, SEQ_LEN, 1)  # (batch, seq, hidden)
-        recon, _ = self.decoder(dec_in)           # (batch, seq, input_dim)
+        recon, _ = self.decoder(dec_in)  # (batch, seq, input_dim)
         return recon
 
 
@@ -188,8 +189,8 @@ class LSTMAEModel:
 
     def __init__(self, model_dir: str = "/models") -> None:
         self.model_dir = model_dir
-        self.device    = torch.device("cpu")
-        self.net       = BiLSTMAE().to(self.device)
+        self.device = torch.device("cpu")
+        self.net = BiLSTMAE().to(self.device)
         self.threshold = 0.05  # initial reconstruction loss threshold
         # #2894: p50/p99 of THIS model's own holdout reconstruction loss,
         # recomputed every accepted retrain -- see score()'s own comment
@@ -199,9 +200,7 @@ class LSTMAEModel:
         # in that case, same posture isolation_forest.py's hp_calib takes.
         self.calib: dict | None = None
         # Per-IP sliding window buffers: ip → deque of feature vectors
-        self._buffers: dict = collections.defaultdict(
-            lambda: collections.deque(maxlen=SEQ_LEN)
-        )
+        self._buffers: dict = collections.defaultdict(lambda: collections.deque(maxlen=SEQ_LEN))
         # Per-IP last-seen event epoch, for real inter-arrival computation.
         # OrderedDict, not dict: score() relinks a touched IP to the end on
         # every visit, so iteration order is always least- to
@@ -257,7 +256,9 @@ class LSTMAEModel:
         ip = _get_ip(src) or "unknown"
         now = _ts_to_epoch(src.get("@timestamp") or src.get("timestamp"))
         last = self._last_seen.get(ip)
-        inter_arrival = (now - last) if (now is not None and last is not None and now >= last) else 60.0
+        inter_arrival = (
+            (now - last) if (now is not None and last is not None and now >= last) else 60.0
+        )
         if now is not None:
             self._last_seen.pop(ip, None)  # re-insert at the end: marks it most-recently-active
             self._last_seen[ip] = now
@@ -274,15 +275,17 @@ class LSTMAEModel:
             return None  # not enough history yet
 
         seq = np.array(list(self._buffers[ip]), dtype=np.float32)  # (SEQ_LEN, 6)
-        x   = torch.tensor(seq).unsqueeze(0).to(self.device)       # (1, SEQ_LEN, 6)
+        x = torch.tensor(seq).unsqueeze(0).to(self.device)  # (1, SEQ_LEN, 6)
 
         try:
             self.net.eval()
             with torch.no_grad():
-                recon = self.net(x)                             # (1, SEQ_LEN, 6)
-                loss  = nn.functional.mse_loss(recon, x).item()
+                recon = self.net(x)  # (1, SEQ_LEN, 6)
+                loss = nn.functional.mse_loss(recon, x).item()
         except Exception as exc:
-            logger.warning(f"LSTM-AE inference failed for {ip}, abstaining (no opinion, excluded from the composite): {exc}")
+            logger.warning(
+                f"LSTM-AE inference failed for {ip}, abstaining (no opinion, excluded from the composite): {exc}"
+            )
             return None
 
         # #2894: percentile-anchored normalisation, mirroring
@@ -297,7 +300,9 @@ class LSTMAEModel:
         # stale the moment real reconstruction losses run higher than that
         # guess, same as HBOS's old /10 divisor did.
         if self.calib is not None:
-            return _percentile_normalize(loss, self.calib["p50"], self.calib["p99"], lower_is_more_anomalous=False)
+            return _percentile_normalize(
+                loss, self.calib["p50"], self.calib["p99"], lower_is_more_anomalous=False
+            )
         # Fallback for a model saved before this existed (no calib
         # attached yet) -- the original fixed-range formula, kept only so
         # an in-flight model isn't left with no score() until its next
@@ -343,7 +348,7 @@ class LSTMAEModel:
                 vecs.append(featurise_temporal(src, inter, cmd_count=cmd_count))
                 last_ts = ts
             for i in range(len(vecs) - SEQ_LEN + 1):
-                sequences.append(np.array(vecs[i:i + SEQ_LEN], dtype=np.float32))
+                sequences.append(np.array(vecs[i : i + SEQ_LEN], dtype=np.float32))
 
         if len(sequences) > MAX_TRAIN_WINDOWS:
             # #3097: a tail slice here biases toward whichever IPs land last
@@ -359,21 +364,26 @@ class LSTMAEModel:
         n = len(sequences)
         if n < BATCH_SIZE + HOLDOUT_MIN:
             return RetrainResult(
-                accepted=False, reason="not enough windows to retrain",
-                train_samples=n, holdout_samples=0,
-                anomaly_rate_new=0.0, anomaly_rate_previous=None,
+                accepted=False,
+                reason="not enough windows to retrain",
+                train_samples=n,
+                holdout_samples=0,
+                anomaly_rate_new=0.0,
+                anomaly_rate_previous=None,
             )
 
         # Holdout is the newest windows, never trained on -- same rationale
         # as IsoForestModel.retrain(): the most-recent-events split, not a
         # random one, since sequences are already time-ordered per IP.
         holdout_n = min(max(HOLDOUT_MIN, int(n * HOLDOUT_FRACTION)), n - BATCH_SIZE)
-        train_sequences = sequences[:n - holdout_n]
-        holdout_sequences = sequences[n - holdout_n:]
+        train_sequences = sequences[: n - holdout_n]
+        holdout_sequences = sequences[n - holdout_n :]
         X_holdout = torch.tensor(np.array(holdout_sequences), dtype=torch.float32).to(self.device)
 
         # Score the OUTGOING model on the holdout before any weights change.
-        previous_rate = _anomaly_rate(self.net, self.threshold, X_holdout) if self._trained else None
+        previous_rate = (
+            _anomaly_rate(self.net, self.threshold, X_holdout) if self._trained else None
+        )
 
         # Fine-tuning is in-place (optimiser.step() mutates self.net's
         # weights directly) -- snapshot first so a rejected candidate can be
@@ -382,9 +392,7 @@ class LSTMAEModel:
         original_threshold = self.threshold
 
         dataset = torch.tensor(np.array(train_sequences), dtype=torch.float32)
-        loader  = torch.utils.data.DataLoader(
-            dataset, batch_size=BATCH_SIZE, shuffle=True
-        )
+        loader = torch.utils.data.DataLoader(dataset, batch_size=BATCH_SIZE, shuffle=True)
 
         optimiser = torch.optim.Adam(self.net.parameters(), lr=LR_FINETUNE)
         self.net.train()
@@ -393,7 +401,7 @@ class LSTMAEModel:
                 batch = batch.to(self.device)
                 optimiser.zero_grad()
                 recon = self.net(batch)
-                loss  = nn.functional.mse_loss(recon, batch)
+                loss = nn.functional.mse_loss(recon, batch)
                 loss.backward()
                 optimiser.step()
 
@@ -406,7 +414,9 @@ class LSTMAEModel:
                 batch = batch.to(self.device)
                 recon = self.net(batch)
                 train_losses.append(nn.functional.mse_loss(recon, batch).item())
-        candidate_threshold = float(np.mean(train_losses)) * 2.0 if train_losses else original_threshold
+        candidate_threshold = (
+            float(np.mean(train_losses)) * 2.0 if train_losses else original_threshold
+        )
 
         # #174: evaluate the candidate against original_threshold (the
         # OUTGOING model's own fixed bar) whenever a real one exists, not
@@ -449,9 +459,12 @@ class LSTMAEModel:
         candidate_rate = _anomaly_rate(self.net, acceptance_reference, X_holdout)
         accept, reason = _accept_decision(candidate_rate, previous_rate)
         result = RetrainResult(
-            accepted=accept, reason=reason,
-            train_samples=len(train_sequences), holdout_samples=len(holdout_sequences),
-            anomaly_rate_new=candidate_rate, anomaly_rate_previous=previous_rate,
+            accepted=accept,
+            reason=reason,
+            train_samples=len(train_sequences),
+            holdout_samples=len(holdout_sequences),
+            anomaly_rate_new=candidate_rate,
+            anomaly_rate_previous=previous_rate,
         )
 
         if accept:
@@ -466,7 +479,9 @@ class LSTMAEModel:
                 self.net.eval()
                 with torch.no_grad():
                     recon = self.net(X_holdout)
-                    holdout_losses = nn.functional.mse_loss(recon, X_holdout, reduction="none").mean(dim=(1, 2))
+                    holdout_losses = nn.functional.mse_loss(
+                        recon, X_holdout, reduction="none"
+                    ).mean(dim=(1, 2))
                 holdout_losses = holdout_losses.cpu().numpy()
                 self.calib = {
                     "p50": float(np.percentile(holdout_losses, 50)),
@@ -487,12 +502,15 @@ class LSTMAEModel:
             logger.warning(
                 f"lstm_ae: accepted retrain overrides a manually staged rollback "
                 f"(live pointer was v{staged}); restart will load this NEW model -- "
-                f"re-run rollback.py lstm_ae {staged} if the rollback was intended")
+                f"re-run rollback.py lstm_ae {staged} if the rollback was intended"
+            )
 
-        ts   = int(time.time())
+        ts = int(time.time())
         path = os.path.join(self.model_dir, f"lstm_ae_{ts}.pt")
         os.makedirs(self.model_dir, exist_ok=True)
-        torch.save({"model": self.net.state_dict(), "threshold": self.threshold, "calib": self.calib}, path)
+        torch.save(
+            {"model": self.net.state_dict(), "threshold": self.threshold, "calib": self.calib}, path
+        )
         link = os.path.join(self.model_dir, "current_lstm_ae.pt")
         _symlink(path, link)  # atomic promotion (#169) -- shared with IsoForestModel
         # Version metadata + retention (#65, docs/ml-worker-plan.md §11.3) --
@@ -521,12 +539,15 @@ class LSTMAEModel:
         (temp file + os.replace) so a crash mid-write can't corrupt the
         sidecar or leave it half-written.
         """
-        items = sorted(self._last_seen.items(), key=lambda kv: kv[1], reverse=True)[:MAX_PERSISTED_IPS]
+        items = sorted(self._last_seen.items(), key=lambda kv: kv[1], reverse=True)[
+            :MAX_PERSISTED_IPS
+        ]
         kept_ips = {ip for ip, _ in items}
         payload = {
             "buffers": {
                 ip: [vec.tolist() for vec in self._buffers[ip]]
-                for ip in kept_ips if ip in self._buffers
+                for ip in kept_ips
+                if ip in self._buffers
             },
             "last_seen": dict(items),
         }
@@ -545,7 +566,9 @@ class LSTMAEModel:
             with open(path) as handle:
                 payload = json.load(handle)
         except (OSError, ValueError) as exc:
-            logger.warning(f"Failed to load persisted LSTM-AE buffers (non-fatal, starting cold): {exc}")
+            logger.warning(
+                f"Failed to load persisted LSTM-AE buffers (non-fatal, starting cold): {exc}"
+            )
             return
         for ip, vectors in payload.get("buffers", {}).items():
             self._buffers[ip] = collections.deque(

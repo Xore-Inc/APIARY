@@ -35,6 +35,7 @@ what a workflow can honestly point an operator at (and the reason this lane
 was still red after #3338 merged -- the only route to the grant was a full
 re-run, which stops and restarts the homeserver's Actions runner).
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -52,7 +53,9 @@ AUDIT = REPO_ROOT / "scripts" / "isolation-audit.sh"
 HOMESERVER = REPO_ROOT / "scripts" / "install-homeserver.sh"
 
 HELPER_INSTALLED_PATH = "/opt/github-ci-runner-helpers/dashboard-source-health.sh"
-ROOT_ONLY_ENV = "/var/dockge/stacks/honeypot-dashboard-backend/.env"  # #3749: the backend's own .env
+ROOT_ONLY_ENV = (
+    "/var/dockge/stacks/honeypot-dashboard-backend/.env"  # #3749: the backend's own .env
+)
 LEGACY_TOKEN_ENV = "/opt/stacks/honeypot-dashboard/.env"
 
 
@@ -89,7 +92,7 @@ def test_workflow_checks_the_grant_before_running_the_helper():
     pipeline fault). Without the guard, both collapse into one message that
     names the wrong cause -- the shape #3312 was filed about."""
     workflow = _text(WORKFLOW)
-    assert f'helper={HELPER_INSTALLED_PATH}' in workflow, (
+    assert f"helper={HELPER_INSTALLED_PATH}" in workflow, (
         "the helper path is not what the job runs; it must be the root-owned "
         f"{HELPER_INSTALLED_PATH} (#3312)"
     )
@@ -182,9 +185,7 @@ def test_helpers_only_needs_no_repo():
     they have to look up defeats the point of naming it in the alert."""
     installer = _text(INSTALLER)
     guard = '[[ -n "$helpers_only" || -n "$repo" ]] || usage'
-    assert guard in installer, (
-        "--helpers-only must not be gated on --repo (#3312)"
-    )
+    assert guard in installer, "--helpers-only must not be gated on --repo (#3312)"
     token_fetch = 'if [[ -z "$helpers_only" && -z "$token"'
     assert token_fetch in installer, (
         "--helpers-only must not reach the gh api registration-token fetch (#3312)"
@@ -199,7 +200,7 @@ def test_helpers_only_exits_before_every_other_side_effect():
     exactly the interruption this mode exists to avoid: `svc.sh stop` on an
     installed unit kills whatever job the homeserver is in the middle of."""
     installer = _text(INSTALLER)
-    exit_0 = installer.index('Run without --helpers-only for those.\nEOF\n  exit 0')
+    exit_0 = installer.index("Run without --helpers-only for those.\nEOF\n  exit 0")
     for later in (
         "groupadd --system",
         "usermod -aG",
@@ -293,9 +294,10 @@ def test_oidc_status_that_fails_the_step_comes_from_the_vps():
     assert 'if [ "$status" != "200" ]' in workflow, (
         "the step must still fail on a non-200 OIDC discovery response"
     )
-    assert 'runner_status" != "200"' not in workflow and "$runner_status" not in workflow.split(
-        'if [ "$status" != "200" ]'
-    )[1], "the runner's own 403 must not fail the step (#3312)"
+    assert (
+        'runner_status" != "200"' not in workflow
+        and "$runner_status" not in workflow.split('if [ "$status" != "200" ]')[1]
+    ), "the runner's own 403 must not fail the step (#3312)"
     assert "informational only" in workflow, (
         "the runner's own status must be labelled informational in the summary (#3312)"
     )
@@ -313,9 +315,7 @@ def test_audit_pins_the_system_libvirt_uri():
     nwfilters -- so active objects on qemu:///system read as missing."""
     audit = _text(AUDIT)
     pin = 'export LIBVIRT_DEFAULT_URI="${LIBVIRT_DEFAULT_URI:-qemu:///system}"'
-    assert pin in audit, (
-        "isolation-audit.sh must pin LIBVIRT_DEFAULT_URI=qemu:///system (#3312)"
-    )
+    assert pin in audit, "isolation-audit.sh must pin LIBVIRT_DEFAULT_URI=qemu:///system (#3312)"
     # The first virsh *invocation* -- the file's own comments mention virsh
     # several times, and those must not count.
     first_call = re.search(r"^[^\n#]*\bvirsh \S", audit, re.MULTILINE)
@@ -369,7 +369,7 @@ def test_homeserver_reasserts_the_libvirt_group_for_the_runner():
     audit's virsh checks were denied by polkit. The step that guarantees the
     group exists re-asserts it."""
     homeserver = _text(HOMESERVER)
-    assert 'usermod -aG libvirt github-deploy-runner' in homeserver, (
+    assert "usermod -aG libvirt github-deploy-runner" in homeserver, (
         "install-homeserver.sh's libvirt step must re-assert the runner's libvirt "
         "group membership (#3312)"
     )

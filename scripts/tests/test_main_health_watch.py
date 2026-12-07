@@ -1,4 +1,5 @@
 """#3324 main-health-watch: issue lifecycle and untested-head dispatch against a fake gh."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -18,7 +19,14 @@ GREEN_SHA, RED_SHA, HEAD_SHA = "a" * 40, "b" * 40, "c" * 40
 
 
 def run(sha, conclusion, created, event="push", rid=1):
-    return {"databaseId": rid, "headSha": sha, "conclusion": conclusion, "url": f"u/{rid}", "createdAt": created, "event": event}
+    return {
+        "databaseId": rid,
+        "headSha": sha,
+        "conclusion": conclusion,
+        "url": f"u/{rid}",
+        "createdAt": created,
+        "event": event,
+    }
 
 
 class FakeGh:
@@ -35,11 +43,31 @@ class FakeGh:
         if a[:2] == ["run", "list"]:
             return json.dumps(self.runs)
         if a[:2] == ["run", "view"]:
-            return json.dumps({"jobs": [{"name": "Dashboard backend-service (Rust)", "conclusion": "failure"}, {"name": "ok", "conclusion": "success"}]})
+            return json.dumps(
+                {
+                    "jobs": [
+                        {"name": "Dashboard backend-service (Rust)", "conclusion": "failure"},
+                        {"name": "ok", "conclusion": "success"},
+                    ]
+                }
+            )
         if a[0] == "api" and "/compare/" in a[1]:
-            return json.dumps({"commits": [{"sha": RED_SHA, "commit": {"message": "chore(deps): bump rand\n\nbody"}}]})
+            return json.dumps(
+                {
+                    "commits": [
+                        {"sha": RED_SHA, "commit": {"message": "chore(deps): bump rand\n\nbody"}}
+                    ]
+                }
+            )
         if a[0] == "api" and "/commits?" in a[1]:
-            return json.dumps([{"sha": self.head_sha, "commit": {"committer": {"date": self.head_date}, "message": "x"}}])
+            return json.dumps(
+                [
+                    {
+                        "sha": self.head_sha,
+                        "commit": {"committer": {"date": self.head_date}, "message": "x"},
+                    }
+                ]
+            )
         if a[:2] == ["issue", "list"]:
             return json.dumps([self.issue] if self.issue else [])
         self.calls.append(a)
@@ -48,12 +76,18 @@ class FakeGh:
 
 class WatchTests(unittest.TestCase):
     def go(self, fake, *argv):
-        with mock.patch.object(mhw, "gh", fake), mock.patch.object(mhw.subprocess, "run"), \
-                mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):
+        with (
+            mock.patch.object(mhw, "gh", fake),
+            mock.patch.object(mhw.subprocess, "run"),
+            mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}),
+        ):
             return mhw.main(list(argv))
 
     def red_runs(self):
-        return [run(RED_SHA, "failure", "2026-09-25T07:00:00Z", rid=2), run(GREEN_SHA, "success", OLD, rid=1)]
+        return [
+            run(RED_SHA, "failure", "2026-09-25T07:00:00Z", rid=2),
+            run(GREEN_SHA, "success", OLD, rid=1),
+        ]
 
     def test_red_main_opens_one_issue_naming_jobs_and_suspects(self):
         fake = FakeGh(self.red_runs())
@@ -84,7 +118,10 @@ class WatchTests(unittest.TestCase):
         self.assertTrue(any(c[:3] == ["issue", "close", "5"] for c in fake.calls))
 
     def test_cancelled_runs_do_not_decide(self):
-        runs = [run(RED_SHA, "cancelled", "2026-09-25T07:00:00Z", rid=2), run(GREEN_SHA, "success", OLD)]
+        runs = [
+            run(RED_SHA, "cancelled", "2026-09-25T07:00:00Z", rid=2),
+            run(GREEN_SHA, "success", OLD),
+        ]
         fake = FakeGh(runs)
         self.go(fake)
         self.assertEqual([c for c in fake.calls if c[0] == "issue"], [])
@@ -99,12 +136,17 @@ class WatchTests(unittest.TestCase):
 
     def test_fresh_head_gets_a_grace_period(self):
         now = mhw.datetime.now(mhw.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        fake = FakeGh([run(GREEN_SHA, "success", OLD)], head_sha=HEAD_SHA, head_date=now, runs_for_head=False)
+        fake = FakeGh(
+            [run(GREEN_SHA, "success", OLD)], head_sha=HEAD_SHA, head_date=now, runs_for_head=False
+        )
         self.go(fake)
         self.assertEqual([c for c in fake.calls if c[:2] == ["workflow", "run"]], [])
 
     def test_dispatched_runs_count_as_main_runs(self):
-        runs = [run(HEAD_SHA, "failure", "2026-09-25T09:00:00Z", event="workflow_dispatch", rid=3), run(GREEN_SHA, "success", OLD)]
+        runs = [
+            run(HEAD_SHA, "failure", "2026-09-25T09:00:00Z", event="workflow_dispatch", rid=3),
+            run(GREEN_SHA, "success", OLD),
+        ]
         fake = FakeGh(runs)
         self.go(fake)
         self.assertTrue(any(c[:2] == ["issue", "create"] for c in fake.calls))

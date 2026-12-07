@@ -45,8 +45,18 @@ def own_group():
 
 def payload(**over):
     now = int(time.time())
-    base = {"v": 1, "kind": "apiary-live", "run": "run_0123abcd", "route": "windows-sandbox", "actor": "xore",
-            "mode": "view", "iat": now, "exp": now + 60, "sess": now + 900, "nonce": "ab" * 16}
+    base = {
+        "v": 1,
+        "kind": "apiary-live",
+        "run": "run_0123abcd",
+        "route": "windows-sandbox",
+        "actor": "xore",
+        "mode": "view",
+        "iat": now,
+        "exp": now + 60,
+        "sess": now + 900,
+        "nonce": "ab" * 16,
+    }
     base.update(over)
     return base
 
@@ -80,7 +90,12 @@ class TokenTests(unittest.TestCase):
             live_common.verify(tok, KEY)
 
     def test_unknown_route_and_mode(self):
-        for field, value in (("route", "ghosts"), ("mode", "admin"), ("run", "../etc"), ("nonce", "zz")):
+        for field, value in (
+            ("route", "ghosts"),
+            ("mode", "admin"),
+            ("run", "../etc"),
+            ("nonce", "zz"),
+        ):
             with self.subTest(field=field):
                 with self.assertRaises(live_common.TokenError):
                     live_common.verify(live_common.sign(payload(**{field: value}), KEY), KEY)
@@ -108,9 +123,15 @@ class ActiveStateTests(unittest.TestCase):
     def test_publish_read_clear(self):
         with tempfile.TemporaryDirectory() as d:
             directory = Path(d)
-            live_common.publish_active("windows-sandbox", run_id="run_0123abcd", job="windows-1", interactive=True,
-                                       vnc={"kind": "libvirt", "domain": "win11-sandbox"}, ends_by=time.time() + 60,
-                                       directory=directory)
+            live_common.publish_active(
+                "windows-sandbox",
+                run_id="run_0123abcd",
+                job="windows-1",
+                interactive=True,
+                vnc={"kind": "libvirt", "domain": "win11-sandbox"},
+                ends_by=time.time() + 60,
+                directory=directory,
+            )
             state = live_common.read_active("windows-sandbox", directory)
             self.assertEqual(state["run_id"], "run_0123abcd")
             live_common.clear_active("windows-sandbox", "run_other", directory)
@@ -119,14 +140,22 @@ class ActiveStateTests(unittest.TestCase):
             self.assertIsNone(live_common.read_active("windows-sandbox", directory))
 
     def test_refuses_bad_targets(self):
-        for vnc in ({"kind": "tcp", "host": "10.0.0.1"}, {"kind": "libvirt", "domain": "a b"}, {"kind": "unix", "path": "../x"}):
+        for vnc in (
+            {"kind": "tcp", "host": "10.0.0.1"},
+            {"kind": "libvirt", "domain": "a b"},
+            {"kind": "unix", "path": "../x"},
+        ):
             with self.subTest(vnc=vnc):
                 with self.assertRaises(ValueError):
                     live_common.check_vnc(vnc)
 
 
 def encodings_msg(values):
-    return bytes([2, 0]) + len(values).to_bytes(2, "big") + b"".join(v.to_bytes(4, "big", signed=True) for v in values)
+    return (
+        bytes([2, 0])
+        + len(values).to_bytes(2, "big")
+        + b"".join(v.to_bytes(4, "big", signed=True) for v in values)
+    )
 
 
 HANDSHAKE = b"RFB 003.008\n" + b"\x01" + b"\x00"
@@ -135,7 +164,9 @@ POINTER = bytes([5, 1, 0, 10, 0, 20])
 QEMU_KEY = bytes([255, 0, 0, 1, 0, 0, 0, 0x61, 0, 0, 0, 30])
 CUT = bytes([6, 0, 0, 0, 0, 0, 0, 3]) + b"abc"
 # noVNC's reply to QEMU's Extended Clipboard caps: flags + one format size, length -8.
-EXT_CAPS = bytes([6, 0, 0, 0]) + (-8).to_bytes(4, "big", signed=True) + bytes([0x1F, 0, 0, 1, 0, 0, 0, 0])
+EXT_CAPS = (
+    bytes([6, 0, 0, 0]) + (-8).to_bytes(4, "big", signed=True) + bytes([0x1F, 0, 0, 1, 0, 0, 0, 0])
+)
 FB_REQ = bytes([3, 1, 0, 0, 0, 0, 0, 100, 0, 100])
 
 
@@ -179,16 +210,23 @@ class FilterTests(unittest.TestCase):
         for interactive in (False, True):
             got, gate, error = run_filter(HANDSHAKE + EXT_CAPS + KEY_EVENT + FB_REQ, interactive)
             self.assertEqual(error, "client closed")  # the stream simply ended
-            self.assertEqual(got, b"RFB 003.008\n\x01\x01" + (KEY_EVENT if interactive else b"") + FB_REQ)
+            self.assertEqual(
+                got, b"RFB 003.008\n\x01\x01" + (KEY_EVENT if interactive else b"") + FB_REQ
+            )
             self.assertEqual(gate.dropped, 1 if interactive else 2)
 
     def test_oversized_clipboard_still_closes(self):
         for length in (bridge.MAX_CUT_TEXT + 1, -(bridge.MAX_CUT_TEXT + 1)):
-            _, _, error = run_filter(HANDSHAKE + bytes([6, 0, 0, 0]) + length.to_bytes(4, "big", signed=True), True)
+            _, _, error = run_filter(
+                HANDSHAKE + bytes([6, 0, 0, 0]) + length.to_bytes(4, "big", signed=True), True
+            )
             self.assertIn("clipboard message too large", error)
 
     def test_encodings_filtered(self):
-        got, _, _ = run_filter(HANDSHAKE + encodings_msg([0, 7, -258, -313, -308, -259, bridge.ENC_EXT_CLIPBOARD]), False)
+        got, _, _ = run_filter(
+            HANDSHAKE + encodings_msg([0, 7, -258, -313, -308, -259, bridge.ENC_EXT_CLIPBOARD]),
+            False,
+        )
         self.assertEqual(got[14:], encodings_msg([0, 7]))
         got, _, _ = run_filter(HANDSHAKE + encodings_msg([0, -258, -312]), True)
         self.assertEqual(got[14:], encodings_msg([0, -258]))
@@ -245,8 +283,11 @@ class SessionTests(unittest.TestCase):
         self.active = root / "active"
         self.kill = root / "killed"
         self.vnc = FakeVnc(str(root / "vnc.sock"))
-        self.patches = [(live_common, "ACTIVE_DIR", self.active), (bridge, "KILL_FLAG", self.kill),
-                        (bridge, "ACCESS_LOG", root / "access.jsonl")]
+        self.patches = [
+            (live_common, "ACTIVE_DIR", self.active),
+            (bridge, "KILL_FLAG", self.kill),
+            (bridge, "ACCESS_LOG", root / "access.jsonl"),
+        ]
         self.saved = [(m, n, getattr(m, n)) for m, n, _ in self.patches]
         for module, name, value in self.patches:
             setattr(module, name, value)
@@ -266,9 +307,15 @@ class SessionTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def publish(self, run="run_0123abcd", interactive=False):
-        live_common.publish_active("windows-sandbox", run_id=run, job="windows-1", interactive=interactive,
-                                   vnc={"kind": "unix", "path": self.vnc.path}, ends_by=time.time() + 60,
-                                   directory=self.active)
+        live_common.publish_active(
+            "windows-sandbox",
+            run_id=run,
+            job="windows-1",
+            interactive=interactive,
+            vnc={"kind": "unix", "path": self.vnc.path},
+            ends_by=time.time() + 60,
+            directory=self.active,
+        )
 
     def connect(self, token):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -385,7 +432,16 @@ class RecorderTests(unittest.TestCase):
     def test_ffmpeg_container_is_boxed(self):
         argv = recorder.ffmpeg_argv(Path("/w"), "screen.webm", 1, 1 << 20)
         joined = " ".join(argv)
-        for want in ("--network none", "--read-only", "--cap-drop ALL", "--user 65534:65534", "no-new-privileges", "-fs 1048576", "pad=1280:720", "setparams=range=tv"):
+        for want in (
+            "--network none",
+            "--read-only",
+            "--cap-drop ALL",
+            "--user 65534:65534",
+            "no-new-privileges",
+            "-fs 1048576",
+            "pad=1280:720",
+            "setparams=range=tv",
+        ):
             self.assertIn(want, joined)
         self.assertIn("@sha256:", recorder.FFMPEG_IMAGE)
 
@@ -395,7 +451,10 @@ class RecorderTests(unittest.TestCase):
 
     def test_default_expiry_is_30_days(self):
         from datetime import datetime
-        self.assertEqual(recorder.default_expiry(datetime(2026, 12, 2, tzinfo=UTC)), "2027-01-01T00:00:00Z")
+
+        self.assertEqual(
+            recorder.default_expiry(datetime(2026, 12, 2, tzinfo=UTC)), "2027-01-01T00:00:00Z"
+        )
 
 
 class PurgeTests(unittest.TestCase):

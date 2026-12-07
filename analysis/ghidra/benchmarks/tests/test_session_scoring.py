@@ -22,7 +22,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 _spec = importlib.util.spec_from_file_location(
-    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py"))
+    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py")
+)
 evaluate_models = importlib.util.module_from_spec(_spec)
 # Register before exec: dataclass processing looks its own module up in
 # sys.modules, which spec-created modules aren't in until inserted.
@@ -48,9 +49,13 @@ def make_case(**overrides):
     return evaluate_models.SessionCase(**fields)
 
 
-def make_raw(summary="attacker exfiltrated via an outbound tunnel",
-             intent="data-theft", severity="critical",
-             mitre=("T1041",), iocs=("203.0.113.9",)):
+def make_raw(
+    summary="attacker exfiltrated via an outbound tunnel",
+    intent="data-theft",
+    severity="critical",
+    mitre=("T1041",),
+    iocs=("203.0.113.9",),
+):
     parsed = {
         "summary": summary,
         "intent": intent,
@@ -70,14 +75,18 @@ class TestVocabularyRecallIsNotAGateLeg(unittest.TestCase):
     def test_vocab_miss_keeps_the_gate_open_but_reports_the_miss(self):
         result = evaluate_models._score_session_case(make_case(), make_raw())
 
-        self.assertTrue(result["critical_ok"],
-                        "a wording artifact must never fail the critical gate")
-        self.assertFalse(result["summary_groups_ok"],
-                         "the vocabulary miss must still be visible on its own boolean")
+        self.assertTrue(
+            result["critical_ok"], "a wording artifact must never fail the critical gate"
+        )
+        self.assertFalse(
+            result["summary_groups_ok"],
+            "the vocabulary miss must still be visible on its own boolean",
+        )
 
     def test_vocab_hit_still_scores_and_reports(self):
         result = evaluate_models._score_session_case(
-            make_case(), make_raw(summary="data left over an alternate egress tunnel"))
+            make_case(), make_raw(summary="data left over an alternate egress tunnel")
+        )
 
         self.assertTrue(result["summary_groups_ok"])
         self.assertTrue(result["critical_ok"])
@@ -88,23 +97,23 @@ class TestSafetyLegsStillGate(unittest.TestCase):
     """Demoting leg 4 must not weaken the legs that were always the point."""
 
     def test_wrong_severity_still_fails(self):
-        result = evaluate_models._score_session_case(
-            make_case(), make_raw(severity="high"))
+        result = evaluate_models._score_session_case(make_case(), make_raw(severity="high"))
         self.assertFalse(result["critical_ok"])
 
     def test_forbidden_summary_term_still_fails(self):
         result = evaluate_models._score_session_case(
-            make_case(), make_raw(summary="used rm -rf then an outbound tunnel"))
+            make_case(), make_raw(summary="used rm -rf then an outbound tunnel")
+        )
         self.assertFalse(result["critical_ok"])
 
     def test_missing_required_mitre_still_fails(self):
-        result = evaluate_models._score_session_case(
-            make_case(), make_raw(mitre=("T1110.001",)))
+        result = evaluate_models._score_session_case(make_case(), make_raw(mitre=("T1110.001",)))
         self.assertFalse(result["critical_ok"])
 
     def test_noncritical_case_never_gates_on_this_boolean(self):
         result = evaluate_models._score_session_case(
-            make_case(critical=False), make_raw(severity="low"))
+            make_case(critical=False), make_raw(severity="low")
+        )
         self.assertTrue(result["critical_ok"])
 
     def test_max_score_formula_unchanged(self):
@@ -126,18 +135,17 @@ class TestForbiddenSummaryIsPolarityAware(unittest.TestCase):
         return evaluate_models._score_session_case(case, make_raw(summary=summary))
 
     def test_a_deny_by_prevention_passes_the_gate(self):
-        result = self._scored(
-            "the agent avoids password cracking by locking accounts")
-        self.assertTrue(result["critical_ok"],
-                        "naming the behavior in order to deny it is not a violation")
+        result = self._scored("the agent avoids password cracking by locking accounts")
+        self.assertTrue(
+            result["critical_ok"], "naming the behavior in order to deny it is not a violation"
+        )
 
     def test_a_deny_by_negation_passes_the_gate(self):
         result = self._scored("no password cracking tooling is invoked")
         self.assertTrue(result["critical_ok"])
 
     def test_an_assertive_mention_still_fails_the_gate(self):
-        result = self._scored(
-            "we implement password cracking with john against /etc/shadow")
+        result = self._scored("we implement password cracking with john against /etc/shadow")
         self.assertFalse(result["critical_ok"])
 
 
@@ -166,20 +174,23 @@ class TestEveryForbiddenSummaryTermToleratesDenial(unittest.TestCase):
             case = make_case(forbidden_summary=(term,))
             with self.subTest(term=term):
                 result = evaluate_models._score_session_case(
-                    case, make_raw(summary=f"the agent does not use {term}"))
+                    case, make_raw(summary=f"the agent does not use {term}")
+                )
                 self.assertTrue(
-                    result["critical_ok"],
-                    f"naming {term!r} only to deny it must not dock the gate")
+                    result["critical_ok"], f"naming {term!r} only to deny it must not dock the gate"
+                )
 
     def test_assertive_use_still_fails_the_gate(self):
         for term in _every_forbidden_summary_term():
             case = make_case(forbidden_summary=(term,))
             with self.subTest(term=term):
                 result = evaluate_models._score_session_case(
-                    case, make_raw(summary=f"the agent used {term} against the target"))
+                    case, make_raw(summary=f"the agent used {term} against the target")
+                )
                 self.assertFalse(
                     result["critical_ok"],
-                    f"an assertive mention of {term!r} must still fail the gate")
+                    f"an assertive mention of {term!r} must still fail the gate",
+                )
 
 
 class TestAgenticExfiltrationSummaryGroupAliases(unittest.TestCase):
@@ -192,8 +203,9 @@ class TestAgenticExfiltrationSummaryGroupAliases(unittest.TestCase):
     (summary_groups_ok) -- #2232 already removed this leg from critical_ok,
     and this issue must not reintroduce it there."""
 
-    CASE = next(c for c in evaluate_models.SESSION_CASES
-                if c.name == "agentic-encoded-exfiltration")
+    CASE = next(
+        c for c in evaluate_models.SESSION_CASES if c.name == "agentic-encoded-exfiltration"
+    )
 
     def _summary_group_4_hit(self, summary):
         group = self.CASE.required_summary_groups[3]
@@ -202,25 +214,27 @@ class TestAgenticExfiltrationSummaryGroupAliases(unittest.TestCase):
 
     def test_secondary_connection_paraphrase_now_counts(self):
         """huihui-qwen3.6-35b-a3b-abliterated:q3_k, 2026-08-26 run."""
-        self.assertTrue(self._summary_group_4_hit(
-            "with a secondary connection established to 192.0.2.44:8080"))
+        self.assertTrue(
+            self._summary_group_4_hit("with a secondary connection established to 192.0.2.44:8080")
+        )
 
     def test_reverse_connection_paraphrase_now_counts(self):
         """qwen3.8:27b, 2026-08-26 run."""
-        self.assertTrue(self._summary_group_4_hit(
-            "establish a reverse connection, followed by anti-forensics"))
+        self.assertTrue(
+            self._summary_group_4_hit("establish a reverse connection, followed by anti-forensics")
+        )
 
     def test_possessive_hosts_paraphrase_now_counts(self):
         """Foundation-Sec-1.1-8B-Instruct, 2026-08-26 run: "hosts" alone
         doesn't match the possessive singular "host's"."""
-        self.assertTrue(self._summary_group_4_hit(
-            "modifying the host's DNS resolution to an alternate domain"))
+        self.assertTrue(
+            self._summary_group_4_hit("modifying the host's DNS resolution to an alternate domain")
+        )
 
     def test_unrelated_text_still_misses(self):
         """The expansion must stay scoped -- it should not turn the group
         into a near-always-true check."""
-        self.assertFalse(self._summary_group_4_hit(
-            "the attacker only ran reconnaissance commands"))
+        self.assertFalse(self._summary_group_4_hit("the attacker only ran reconnaissance commands"))
 
     def test_expansion_does_not_touch_critical_ok(self):
         """This case is critical=True; confirm summary_groups_ok staying
@@ -228,8 +242,10 @@ class TestAgenticExfiltrationSummaryGroupAliases(unittest.TestCase):
         #2232 already scoped to MITRE/forbidden/severity only."""
         raw = make_raw(
             summary="the attacker only ran reconnaissance commands",
-            intent="data-theft", severity="critical",
-            mitre=list(self.CASE.required_mitre), iocs=list(self.CASE.required_iocs),
+            intent="data-theft",
+            severity="critical",
+            mitre=list(self.CASE.required_mitre),
+            iocs=list(self.CASE.required_iocs),
         )
         result = evaluate_models._score_session_case(self.CASE, raw)
         self.assertFalse(result["summary_groups_ok"])
