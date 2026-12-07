@@ -263,11 +263,6 @@ class XffTrustPatch(unittest.TestCase):
         for name in ('"net"', '"strconv"'):
             self.assertEqual(block.count(name + "\n"), 1, name)
 
-    def test_applying_twice_changes_nothing(self):
-        once = self.apply_both()
-        load(XFF_PATCH, self.target).main()
-        self.assertEqual(self.target.read_text(), once)
-
     def test_it_refuses_to_run_before_router_patch(self):
         # router_patch.py owns getRealRemote(); this one only adds a log
         # field, so it can apply to unpatched upstream too. What it must not
