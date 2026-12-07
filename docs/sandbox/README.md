@@ -357,7 +357,7 @@ and the INetSim compose file and config. It enables, in this order:
 | `honeypot-sandbox-isolation.service` | oneshot, `RemainAfterExit`, loads `linux-isolation.nft` and the CAPE and Windows bridge tables (`bridge-isolation.sh apply cape|windows`); ordered before libvirt, the workers and CAPE |
 | `var-lib-honeypot\x2dsandbox-base.mount` | read-only bind mount of `base/` (`seal-linux-base.sh seal`) |
 | `honeypot-sandbox-web-requests.path` → `.service` | validates `{hash}.request` markers the dashboard drops in `requests/pending/`, resolves the capture, queues it |
-| `honeypot-sandbox-worker.path` → `.service` | drains `inbox/queued/`, one guest at a time, writes the export |
+| `honeypot-sandbox-worker.path` → `.service` | drains `inbox/queued/`, one guest at a time, writes the export. The path unit uses `PathExistsGlob=…/inbox/queued/*.json`, so systemd starts the worker again whenever it ends with a job still queued. A worker that finds its lock held (netgw gate, `grow-desktop-disk.sh`, a maintenance `flock`) waits up to `WORKER_LOCK_WAIT_SECS` (60 s), then leaves the job queued for the next trigger (#4443) |
 | `honeypot-sandbox-cleanup.timer` | retention |
 
 `linux-runner.service` is **not** a host unit. It is copied into each guest
