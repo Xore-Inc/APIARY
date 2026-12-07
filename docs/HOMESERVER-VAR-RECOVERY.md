@@ -418,11 +418,12 @@ Without `init-markers` at 0777 every one-shot does its work and then dies on
 
 ### 7.3 honeypot-init
 
-Sync, then redeploy. Two false failures are normal:
+Sync, then redeploy. One false failure is normal:
 
-- `failed to deploy project: container hp-log-init exited (0)` is the known
-  Arcane behaviour with one-shots (#2714).
-  `scripts/arcane-deploy-honeypot-init.sh` exists for it.
+- Before #4072, `failed to deploy project: container hp-log-init exited (0)`
+  was the known Arcane behaviour with one-shots (#2714). The
+  `init-complete` sentinel now depends on every leaf job, so a clean run
+  ends green and `hp-init-complete` stays up.
 - `elasticsearch-setup` can exit 22 (a curl 500) once. Re-run the redeploy;
   in #3708 the second failure was the missing `init-markers` permission, the
   first never recurred.

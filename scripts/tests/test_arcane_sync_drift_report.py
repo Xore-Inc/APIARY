@@ -17,6 +17,7 @@ import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "arcane-sync-drift-report.py"
@@ -91,18 +92,31 @@ class DriftReportExitCodeTest(unittest.TestCase):
                 self.assertIn("NO READABLE lastSyncAt", err)
 
     def test_structural_failure_is_exempt_but_still_printed(self) -> None:
-        recs = [record("honeypot-elk"), record("honeypot-init", status="failed")]
-        rc, out, err = self.run_main(recs, argv=["--behind-days", "3650"])
-        self.assertEqual(rc, 0, "honeypot-init's permanent `failed` must not fail the run (#2854)")
+        recs = [record("honeypot-elk"), record("fixture-structural", status="failed")]
+        with mock.patch.dict(report.KNOWN_STRUCTURAL_FAILURES,
+                             {"fixture-structural": "fixture reason"}):
+            rc, out, err = self.run_main(recs, argv=["--behind-days", "3650"])
+        self.assertEqual(rc, 0, "a named structural `failed` must not fail the run")
         self.assertIn("EXEMPT", out)
-        self.assertIn("honeypot-init", out)
+        self.assertIn("fixture-structural", out)
         self.assertNotIn("FAILED:", err)
 
     def test_unexempt_failure_fails_the_run(self) -> None:
-        recs = [record("honeypot-init", status="failed"), record("honeypot-elk", status="failed")]
-        rc, _, err = self.run_main(recs, argv=["--behind-days", "3650"])
+        recs = [record("fixture-structural", status="failed"), record("honeypot-elk", status="failed")]
+        with mock.patch.dict(report.KNOWN_STRUCTURAL_FAILURES,
+                             {"fixture-structural": "fixture reason"}):
+            rc, _, err = self.run_main(recs, argv=["--behind-days", "3650"])
         self.assertEqual(rc, 1)
         self.assertIn("FAILED: honeypot-elk", err)
+
+    def test_honeypot_init_failure_is_no_longer_exempt(self) -> None:
+        """#4072: the init-complete sentinel makes a clean honeypot-init redeploy
+        end green, so its `failed` record must fail the run again."""
+        self.assertNotIn("honeypot-init", report.KNOWN_STRUCTURAL_FAILURES)
+        recs = [record("honeypot-elk"), record("honeypot-init", status="failed")]
+        rc, _, err = self.run_main(recs, argv=["--behind-days", "3650"])
+        self.assertEqual(rc, 1)
+        self.assertIn("FAILED: honeypot-init", err)
 
     def test_stale_record_fails_the_run(self) -> None:
         recs = [record("honeypot-elk", last_sync_at="2020-01-01T00:00:00Z")]

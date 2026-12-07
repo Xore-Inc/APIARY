@@ -210,10 +210,11 @@ When these two stacks are deployed **through Arcane** rather than by hand,
 the deploy stream reports failures that are not failures on a cold start:
 the honeypot-elk redeploy ends with `container hp-pcap-sync is unhealthy`
 (pcap-sync waits for the `log-init.done` marker that honeypot-init has not
-written yet), and the honeypot-init redeploy ends with
-`container hp-log-init exited (0)` (the known one-shot behaviour, #2714;
-`scripts/arcane-deploy-honeypot-init.sh` exists for it). Judge by `docker ps
--a` and the markers, not by the final frame.
+written yet). The honeypot-init redeploy used to end with
+`container hp-log-init exited (0)` (the one-shot behaviour, #2714); since
+#4072 its `init-complete` sentinel depends on every leaf job, so a clean run
+ends `{"done":true}` and a failing job still fails the deploy. Judge by
+`docker ps -a` and the markers, not by the final frame.
 
 ### 3b. Swarm overlays before Ollama and Galah
 
