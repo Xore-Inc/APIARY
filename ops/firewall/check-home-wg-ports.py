@@ -14,7 +14,7 @@ allowed = {
     for line in allowlist.read_text().splitlines()
     if line and not line.startswith("#")
 }
-required = set()
+required: set[tuple[str, ...]] = set()
 
 
 for path in (root / "arcane/home").rglob("compose.y*ml"):
@@ -32,7 +32,9 @@ for path in (root / "arcane/home").rglob("compose.y*ml"):
 if len(sys.argv) > 2:
     raise SystemExit("usage: check-home-wg-ports.py [live-ports-file]")
 if len(sys.argv) == 2:
-    live = {tuple(line.split()) for line in Path(sys.argv[1]).read_text().splitlines()}
+    live: set[tuple[str, ...]] = {
+        tuple(line.split()) for line in Path(sys.argv[1]).read_text().splitlines()
+    }
     # Wildcard pentagi terminal ports have no documented hub consumer (#3604).
     live -= {("tcp", "28012"), ("tcp", "28013")}
     required |= live
