@@ -37,6 +37,7 @@ __handle_timeout_idle (nothing in its body reads watcher/events), removes
 the broken active/pending debug line, and calls the Timer class's real
 cancel() method instead of the nonexistent stop().
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: SIP idle-timer Timer-API patch (#724)"
@@ -72,9 +73,13 @@ if MARKER in text:
     print(f"sip_patch: {TARGET} already patched, skipping")
 else:
     if text.count(OLD_CALLBACK) != 1:
-        raise SystemExit("sip_patch: expected exactly one occurrence of __handle_timeout_idle's (watcher, events) signature, refusing to patch blind")
+        raise SystemExit(
+            "sip_patch: expected exactly one occurrence of __handle_timeout_idle's (watcher, events) signature, refusing to patch blind"
+        )
     if text.count(OLD_CLOSE) != 1:
-        raise SystemExit("sip_patch: expected exactly one occurrence of the active/pending/stop() teardown block, refusing to patch blind")
+        raise SystemExit(
+            "sip_patch: expected exactly one occurrence of the active/pending/stop() teardown block, refusing to patch blind"
+        )
     text = text.replace(OLD_CALLBACK, NEW_CALLBACK, 1)
     text = text.replace(OLD_CLOSE, NEW_CLOSE, 1)
     TARGET.write_text(text)

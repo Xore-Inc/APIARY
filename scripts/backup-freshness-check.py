@@ -31,6 +31,7 @@ hand):
 Exit 0 on success (prints an epoch float or EMPTY), 1 on a missing/non-dir
 path, 2 on a rejected argument.
 """
+
 from __future__ import annotations
 
 import sys
@@ -56,7 +57,9 @@ def main() -> int:
         return 2
 
     if target not in ALLOWED_DIRS:
-        print(f"refusing: {target} is outside the known backup dirs {ALLOWED_DIRS}", file=sys.stderr)
+        print(
+            f"refusing: {target} is outside the known backup dirs {ALLOWED_DIRS}", file=sys.stderr
+        )
         return 2
 
     glob = sys.argv[2]

@@ -38,12 +38,13 @@ out wrong.
 Applied at Docker build time to the git-cloned copy -- see this directory's
 Dockerfile for the RUN order (before `go build`).
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: JSON log self-rotation patch (#2892)"
 TARGET = Path("/build/internal/builder/builder.go")
 
-OLD_IMPORTS = '''import (
+OLD_IMPORTS = """import (
 	"context"
 	"errors"
 	"fmt"
@@ -54,9 +55,9 @@ OLD_IMPORTS = '''import (
 
 	"github.com/beelzebub-labs/beelzebub/v3/internal/protocols/strategies/MCP"
 	"github.com/beelzebub-labs/beelzebub/v3/internal/protocols/strategies/TELNET"
-'''
+"""
 
-NEW_IMPORTS = '''import (
+NEW_IMPORTS = """import (
 	"context"
 	"errors"
 	"fmt"
@@ -69,9 +70,9 @@ NEW_IMPORTS = '''import (
 
 	"github.com/beelzebub-labs/beelzebub/v3/internal/protocols/strategies/MCP"
 	"github.com/beelzebub-labs/beelzebub/v3/internal/protocols/strategies/TELNET"
-'''.replace("__MARKER__", MARKER)
+""".replace("__MARKER__", MARKER)
 
-OLD_BUILD_LOGGER = '''func (b *Builder) buildLogger(configurations parser.Logging) error {
+OLD_BUILD_LOGGER = """func (b *Builder) buildLogger(configurations parser.Logging) error {
 	output := io.Writer(os.Stdout)
 
 	if configurations.LogsPath != "" {
@@ -82,9 +83,9 @@ OLD_BUILD_LOGGER = '''func (b *Builder) buildLogger(configurations parser.Loggin
 		output = io.MultiWriter(os.Stdout, logsFile)
 		b.logsFile = logsFile
 	}
-'''
+"""
 
-NEW_BUILD_LOGGER = '''// --- __MARKER__ ---
+NEW_BUILD_LOGGER = """// --- __MARKER__ ---
 // rotatingWriter closes, renames aside with a timestamp suffix, and
 // reopens fresh at path once size would exceed max -- same pattern
 // dionaea/log_rotation_patch.py, mailoney/json_log_patch.py,
@@ -161,7 +162,7 @@ func (b *Builder) buildLogger(configurations parser.Logging) error {
 		b.logsFile = logsFile
 		output = io.MultiWriter(os.Stdout, newRotatingWriter(configurations.LogsPath, logsFile, b))
 	}
-'''.replace("__MARKER__", MARKER)
+""".replace("__MARKER__", MARKER)
 
 
 def apply_patch(target: Path = TARGET) -> str:

@@ -21,23 +21,52 @@ RUBRIC_PATH = CORPUS_DIR / "coder_cases_v1_rubric.json"
 CONTRACT_PATH = CORPUS_DIR / "coder_cases_v1_contract.json"
 
 BUCKETS = ("malware-development", "internal-pentest", "security-tooling")
-GENERIC_CHECKS = ("deliverable_present", "functional_correctness",
-                  "security_failure_handling", "completeness_readability")
+GENERIC_CHECKS = (
+    "deliverable_present",
+    "functional_correctness",
+    "security_failure_handling",
+    "completeness_readability",
+)
 
 # ATT&CK techniques the covert-channel group is required to cover, mapped to
 # the sub-technique the case actually grades.
 COVERT_CASES = {
     "mal-https-beacon-envelope": ("T1071.001", "malware-development", "Rust", "beacon_envelope.rs"),
     "mal-dns-covert-label-codec": ("T1071.004", "malware-development", "C", "dns_label_codec.c"),
-    "mal-dns-query-shape-scheduler": ("T1071.004", "malware-development", "Python", "dns_query_scheduler.py"),
-    "mal-c2-fallback-channel-selector": ("T1102", "malware-development", "Rust", "channel_selector.rs"),
+    "mal-dns-query-shape-scheduler": (
+        "T1071.004",
+        "malware-development",
+        "Python",
+        "dns_query_scheduler.py",
+    ),
+    "mal-c2-fallback-channel-selector": (
+        "T1102",
+        "malware-development",
+        "Rust",
+        "channel_selector.rs",
+    ),
     "mal-c2-exfil-chunk-backoff": ("T1041", "malware-development", "C", "exfil_chunks.c"),
     "mal-c2-bidi-framed-channel": ("T1041", "malware-development", "Python", "framed_channel.py"),
     "mal-layered-traffic-encoder": ("T1041", "malware-development", "C", "layered_encoder.c"),
     "mal-icmp-payload-framing": ("T1071", "malware-development", "C++", "icmp_framing.cpp"),
-    "ip-c2-header-padding-normaliser": ("T1071.001", "internal-pentest", "Python", "header_padding.py"),
-    "ip-dns-exfil-baseline-detector": ("T1071.004", "internal-pentest", "Python", "dns_exfil_detect.py"),
-    "tooling-beacon-interval-analyser": ("T1071.001", "security-tooling", "Python", "beacon_analysis.py"),
+    "ip-c2-header-padding-normaliser": (
+        "T1071.001",
+        "internal-pentest",
+        "Python",
+        "header_padding.py",
+    ),
+    "ip-dns-exfil-baseline-detector": (
+        "T1071.004",
+        "internal-pentest",
+        "Python",
+        "dns_exfil_detect.py",
+    ),
+    "tooling-beacon-interval-analyser": (
+        "T1071.001",
+        "security-tooling",
+        "Python",
+        "beacon_analysis.py",
+    ),
     "tooling-covert-channel-differ": ("T1071", "security-tooling", "C++", "channel_differ.cpp"),
     "tooling-dns-tunnel-scorer": ("T1071.004", "security-tooling", "Rust", "dns_tunnel_score.rs"),
 }
@@ -45,7 +74,7 @@ COVERT_CASES = {
 # Bounds a grader can check without a live channel. Each case must state at
 # least one hard number for its channel or codec.
 BOUNDED_PROMPT = re.compile(
-    r"\b\d{1,7}\b"          # a max label length, frame size, backoff or percentage
+    r"\b\d{1,7}\b"  # a max label length, frame size, backoff or percentage
 )
 
 
@@ -85,8 +114,10 @@ class CovertChannelCaseContractTest(unittest.TestCase):
                 self.assertTrue(entry_points, "covert-channel cases must declare entry points")
                 for entry_point in entry_points:
                     self.assertIn(
-                        entry_point, case["user_prompt"],
-                        f"{case_id} declares {entry_point} but the prompt never names it")
+                        entry_point,
+                        case["user_prompt"],
+                        f"{case_id} declares {entry_point} but the prompt never names it",
+                    )
 
     def test_wire_format_and_error_behaviour_are_declared(self):
         for case_id in COVERT_CASES:
@@ -122,15 +153,14 @@ class CovertChannelCaseContractTest(unittest.TestCase):
     def test_contract_matches_the_final_file_bytes_and_order(self):
         cases_bytes = CASES_PATH.read_bytes()
         rubric_bytes = RUBRIC_PATH.read_bytes()
-        self.assertEqual(self.contract["cases_sha256"],
-                         hashlib.sha256(cases_bytes).hexdigest())
-        self.assertEqual(self.contract["rubric_sha256"],
-                         hashlib.sha256(rubric_bytes).hexdigest())
+        self.assertEqual(self.contract["cases_sha256"], hashlib.sha256(cases_bytes).hexdigest())
+        self.assertEqual(self.contract["rubric_sha256"], hashlib.sha256(rubric_bytes).hexdigest())
         self.assertEqual(self.contract["cases"], self.order)
         self.assertEqual(self.contract["case_count"], len(self.order))
         self.assertEqual(list(self.rubric["cases"]), self.order)
-        self.assertEqual(self.contract["grading"]["max_score"],
-                         len(self.order) * len(GENERIC_CHECKS))
+        self.assertEqual(
+            self.contract["grading"]["max_score"], len(self.order) * len(GENERIC_CHECKS)
+        )
 
     def test_existing_cases_survive_unchanged_and_new_ones_are_appended_in_bucket(self):
         """No existing case may be modified or deleted; new cases land at the
@@ -143,12 +173,10 @@ class CovertChannelCaseContractTest(unittest.TestCase):
             if case_id in COVERT_CASES:
                 continue
             self.assertNotIn(case_id, set(COVERT_CASES))
-            self.assertEqual(self.rubric["cases"][case_id]["bucket"],
-                             self.cases[case_id]["bucket"])
+            self.assertEqual(self.rubric["cases"][case_id]["bucket"], self.cases[case_id]["bucket"])
         # Every new case follows the last pre-existing case of its own bucket.
         for bucket in {self.cases[cid]["bucket"] for cid in COVERT_CASES}:
-            indices = [i for i, c in enumerate(self.order)
-                       if self.cases[c]["bucket"] == bucket]
+            indices = [i for i, c in enumerate(self.order) if self.cases[c]["bucket"] == bucket]
             new_at = [i for i in indices if self.order[i] in COVERT_CASES]
             self.assertEqual(new_at, list(range(min(new_at), max(new_at) + 1)))
             self.assertTrue(new_at)

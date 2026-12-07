@@ -8,6 +8,7 @@ unsupervised models, and writes scored anomalies back to ES index
 
 See docs/ml-worker-plan.md for full architecture and roadmap.
 """
+
 import hashlib
 import json
 import os
@@ -45,15 +46,15 @@ from models.session_features import SessionFeatureTracker, compute_batch_session
 # ---------------------------------------------------------------------------
 # Configuration (all overridable via env vars)
 # ---------------------------------------------------------------------------
-ES_HOST          = os.getenv("ES_HOST",           "http://elasticsearch:9200")
+ES_HOST = os.getenv("ES_HOST", "http://elasticsearch:9200")
 # Empty, not a redis:// default: absent unless explicitly configured, and
 # best-effort when it is. ml-gpu-coordinated-roadmap.md §1 decision 1 /
 # Milestone B step 5 -- Elasticsearch is the authoritative write and the
 # initial dashboard transport; Redis is a notification nice-to-have, and the
 # base ml-worker/docker-compose.yml no longer runs a Redis service at all
 # (#62). A REDIS_URL set on a host that added one back still works.
-REDIS_URL        = os.getenv("REDIS_URL",         "")
-POLL_INTERVAL    = int(os.getenv("POLL_INTERVAL",   "30"))     # seconds
+REDIS_URL = os.getenv("REDIS_URL", "")
+POLL_INTERVAL = int(os.getenv("POLL_INTERVAL", "30"))  # seconds
 # #172: explicit UTC wall-clock slots, not a restart-relative interval --
 # ml-gpu-coordinated-roadmap.md §1 decision 7: "Explicit UTC slots replace
 # restart-relative retraining intervals so GPU workloads can actually be
@@ -66,8 +67,8 @@ RETRAIN_SLOTS_UTC = os.getenv("RETRAIN_SLOTS_UTC", "03:00,09:00,15:00,21:00")
 # ML_ALERT_THRESHOLD is read further down, immediately before
 # _severity_bands() derives SEVERITY_BANDS from it (#1969) -- keeping the
 # derivation physically adjacent to the config read is the point.
-MODEL_DIR        = os.getenv("MODEL_DIR",         "/models")
-LOG_LEVEL        = os.getenv("LOG_LEVEL",         "INFO")
+MODEL_DIR = os.getenv("MODEL_DIR", "/models")
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
 # #1968: retention for the two indices this worker owns (see
 # build_ilm_policy / run_worker's bootstrap order). Windows follow #261's
@@ -77,10 +78,10 @@ LOG_LEVEL        = os.getenv("LOG_LEVEL",         "INFO")
 # operator dispositions, the labelled corpus #1794/#1797 feed on, so they
 # keep a year; retrain/drift evidence ages much faster.
 ML_ANOMALIES_RETENTION_DAYS = int(os.getenv("ML_ANOMALIES_RETENTION_DAYS", "365"))
-ML_METRICS_RETENTION_DAYS   = int(os.getenv("ML_METRICS_RETENTION_DAYS",   "90"))
+ML_METRICS_RETENTION_DAYS = int(os.getenv("ML_METRICS_RETENTION_DAYS", "90"))
 
-ANOMALY_ILM_POLICY   = "ml-anomalies-retention"
-METRICS_ILM_POLICY   = "ml-worker-metrics-retention"
+ANOMALY_ILM_POLICY = "ml-anomalies-retention"
+METRICS_ILM_POLICY = "ml-worker-metrics-retention"
 
 # Operator-owned fields (#1968): written by the dashboard's disposition
 # endpoint, never by scoring -- write_anomaly() preserves any previously set
@@ -95,7 +96,7 @@ DISPOSITION_FIELDS = ("status", "disposition_reason", "disposition_by", "dispose
 # triggers *retraining* (still gated by the acceptance bar, so a bad
 # retrain still can't make things worse) rather than any automatic response
 # to the traffic itself.
-DRIFT_WINDOW       = int(os.getenv("DRIFT_WINDOW", "500"))
+DRIFT_WINDOW = int(os.getenv("DRIFT_WINDOW", "500"))
 DRIFT_ANOMALY_RATE = float(os.getenv("DRIFT_ANOMALY_RATE", "0.15"))
 DRIFT_RETRAIN_COOLDOWN_MINUTES = int(os.getenv("DRIFT_RETRAIN_COOLDOWN_MINUTES", "60"))
 
@@ -153,10 +154,10 @@ SOURCE_INDICES = [
     "zeek-v1-conn-*",
 ]
 
-ANOMALY_INDEX  = "ml-anomalies"
-STATE_INDEX    = "ml-worker-state"
-METRICS_INDEX  = "ml-worker-metrics"
-REDIS_CHANNEL  = "ml-anomaly-events"
+ANOMALY_INDEX = "ml-anomalies"
+STATE_INDEX = "ml-worker-state"
+METRICS_INDEX = "ml-worker-metrics"
+REDIS_CHANNEL = "ml-anomaly-events"
 
 
 def es_auth_kwargs(env=None) -> dict:
@@ -185,6 +186,7 @@ def es_auth_kwargs(env=None) -> dict:
         kwargs["ca_certs"] = ca
     return kwargs
 
+
 def _severity_bands(alert_threshold: float) -> list:
     """Derive the severity bands from ML_ALERT_THRESHOLD (#1969).
 
@@ -200,7 +202,7 @@ def _severity_bands(alert_threshold: float) -> list:
     return [
         (alert_threshold + 0.20, "critical"),
         (alert_threshold + 0.10, "high"),
-        (alert_threshold,        "medium"),
+        (alert_threshold, "medium"),
     ]
 
 
@@ -324,8 +326,10 @@ def load_checkpoint(es: Elasticsearch, index_pattern: str) -> "tuple[dict | None
     in the log instead of silently re-read.
     """
     try:
-        doc = es.get(index=STATE_INDEX,
-                     id=hashlib.md5(index_pattern.encode(), usedforsecurity=False).hexdigest())
+        doc = es.get(
+            index=STATE_INDEX,
+            id=hashlib.md5(index_pattern.encode(), usedforsecurity=False).hexdigest(),
+        )
         source = doc["_source"]
         checkpoint = {
             "last_timestamp": source["last_timestamp"],
@@ -338,12 +342,14 @@ def load_checkpoint(es: Elasticsearch, index_pattern: str) -> "tuple[dict | None
         if cached is not None:
             logger.warning(
                 f"{index_pattern}: checkpoint read failed ({exc}); continuing from "
-                f"in-memory copy at {cached['last_timestamp']} until the next clean read")
+                f"in-memory copy at {cached['last_timestamp']} until the next clean read"
+            )
             return dict(cached), True
         logger.warning(
             f"{index_pattern}: checkpoint read failed ({exc}) and no in-memory copy "
             f"exists; failing this poll cycle like a fetch failure (#188) instead of "
-            f"silently restarting from one hour ago")
+            f"silently restarting from one hour ago"
+        )
         return None, False
 
     previous = _LAST_GOOD_CHECKPOINT.get(index_pattern)
@@ -351,19 +357,25 @@ def load_checkpoint(es: Elasticsearch, index_pattern: str) -> "tuple[dict | None
         logger.warning(
             f"{index_pattern}: stored checkpoint moved backwards, "
             f"{previous['last_timestamp']} -> {checkpoint['last_timestamp']}; possible "
-            f"state-index deletion or rewrite -- events between those positions will be rescored")
+            f"state-index deletion or rewrite -- events between those positions will be rescored"
+        )
     _LAST_GOOD_CHECKPOINT[index_pattern] = checkpoint
     return checkpoint, True
 
 
-def save_checkpoint(es: Elasticsearch, index_pattern: str, last_timestamp: str, seen_ids: list) -> None:
+def save_checkpoint(
+    es: Elasticsearch, index_pattern: str, last_timestamp: str, seen_ids: list
+) -> None:
     doc_id = hashlib.md5(index_pattern.encode(), usedforsecurity=False).hexdigest()
-    es.index(index=STATE_INDEX, id=doc_id,
-             document={
-                 "index_pattern": index_pattern,
-                 "last_timestamp": last_timestamp,
-                 "seen_ids": seen_ids,
-             })
+    es.index(
+        index=STATE_INDEX,
+        id=doc_id,
+        document={
+            "index_pattern": index_pattern,
+            "last_timestamp": last_timestamp,
+            "seen_ids": seen_ids,
+        },
+    )
 
 
 def advance_checkpoint(events: list, previous: "dict | None") -> dict:
@@ -385,10 +397,14 @@ def advance_checkpoint(events: list, previous: "dict | None") -> dict:
     return es_consume.advance_checkpoint(events, previous)
 
 
-def fetch_new_events(es: Elasticsearch, index_pattern: str,
-                    since: str, page_size: int = 500,
-                    max_total: "int | None" = None,
-                    exclude_ids: "set | None" = None) -> "tuple[list, bool]":
+def fetch_new_events(
+    es: Elasticsearch,
+    index_pattern: str,
+    since: str,
+    page_size: int = 500,
+    max_total: "int | None" = None,
+    exclude_ids: "set | None" = None,
+) -> "tuple[list, bool]":
     """Scroll events from the given index pattern at or after `since`
     (inclusive). Returns (events, ok) -- ok is False when the ES call
     itself failed, distinct from a genuinely empty (events=[], ok=True)
@@ -417,6 +433,7 @@ def fetch_new_events(es: Elasticsearch, index_pattern: str,
     no other cap, and MAX_TRAIN_SAMPLES only bounds what retrain() fits on
     AFTER everything's already been fetched and held in memory (#62 task 33).
     """
+
     # #1971: body extracted verbatim into the vendored shared module; the
     # three adapters below are exactly the elasticsearch-py calls this file
     # used to make inline, so behaviour (including the exact log text) is
@@ -437,7 +454,9 @@ def fetch_new_events(es: Elasticsearch, index_pattern: str,
     )
 
 
-def write_retrain_metric(es: Elasticsearch, model_name: str, result, dropped_count: int = 0) -> None:
+def write_retrain_metric(
+    es: Elasticsearch, model_name: str, result, dropped_count: int = 0
+) -> None:
     """Evidence for one retrain() call, accepted or not (#65,
     docs/ml-worker-plan.md §11.1/§11.4). Best-effort like write_anomaly()'s
     Redis publish: a metrics-write failure must never take down the retrain
@@ -457,7 +476,9 @@ def write_retrain_metric(es: Elasticsearch, model_name: str, result, dropped_cou
         "train_samples": result.train_samples,
         "holdout_samples": result.holdout_samples,
         "anomaly_rate_new": round(result.anomaly_rate_new, 4),
-        "anomaly_rate_previous": round(result.anomaly_rate_previous, 4) if result.anomaly_rate_previous is not None else None,
+        "anomaly_rate_previous": round(result.anomaly_rate_previous, 4)
+        if result.anomaly_rate_previous is not None
+        else None,
         "dropped_count": dropped_count,
     }
     try:
@@ -468,8 +489,9 @@ def write_retrain_metric(es: Elasticsearch, model_name: str, result, dropped_cou
     level(f"retrain[{model_name}] accepted={result.accepted} reason={result.reason}")
 
 
-def write_es_unavailable_metric(es: Elasticsearch, index_pattern: str,
-                               consecutive_failures: int, downtime_seconds: int) -> None:
+def write_es_unavailable_metric(
+    es: Elasticsearch, index_pattern: str, consecutive_failures: int, downtime_seconds: int
+) -> None:
     """Retrospective evidence that Elasticsearch was unreachable for a
     sustained period, not a transient blip (#188) -- written on recovery,
     not during the outage. Elasticsearch is unreachable BY DEFINITION for
@@ -482,11 +504,11 @@ def write_es_unavailable_metric(es: Elasticsearch, index_pattern: str,
     not measured wall-clock time, since nothing here observes ES going down
     the instant it happens."""
     doc = {
-        "@timestamp":           datetime.now(UTC).isoformat(),
-        "kind":                 "es_unavailable",
-        "source_index":         index_pattern,
+        "@timestamp": datetime.now(UTC).isoformat(),
+        "kind": "es_unavailable",
+        "source_index": index_pattern,
         "consecutive_failures": consecutive_failures,
-        "downtime_seconds":     downtime_seconds,
+        "downtime_seconds": downtime_seconds,
     }
     try:
         es.index(index=METRICS_INDEX, document=doc)
@@ -508,7 +530,9 @@ def backlog_count(es: Elasticsearch, index_pattern: str, since: str) -> "int | N
     fix). None on a query failure -- best-effort, must never take the poll
     cycle down over a metric."""
     try:
-        resp = es.count(index=index_pattern, body={"query": {"range": {"@timestamp": {"gte": since}}}})
+        resp = es.count(
+            index=index_pattern, body={"query": {"range": {"@timestamp": {"gte": since}}}}
+        )
         return resp.get("count")
     except Exception as exc:
         logger.warning(f"Backlog count failed for {index_pattern} (non-fatal): {exc}")
@@ -517,16 +541,18 @@ def backlog_count(es: Elasticsearch, index_pattern: str, since: str) -> "int | N
 
 def write_backlog_metric(es: Elasticsearch, index_pattern: str, backlog: int) -> None:
     doc = {
-        "@timestamp":    datetime.now(UTC).isoformat(),
-        "kind":          "backlog",
-        "source_index":  index_pattern,
+        "@timestamp": datetime.now(UTC).isoformat(),
+        "kind": "backlog",
+        "source_index": index_pattern,
         "backlog_count": backlog,
     }
     try:
         es.index(index=METRICS_INDEX, document=doc)
     except Exception as exc:
         logger.warning(f"Failed to write backlog metric (non-fatal): {exc}")
-    logger.warning(f"{index_pattern}: {backlog} events still queued past the checkpoint after this cycle's capped batch")
+    logger.warning(
+        f"{index_pattern}: {backlog} events still queued past the checkpoint after this cycle's capped batch"
+    )
 
 
 def write_malformed_event_metric(es: Elasticsearch, event: dict, exc: Exception) -> None:
@@ -535,17 +561,19 @@ def write_malformed_event_metric(es: Elasticsearch, event: dict, exc: Exception)
     write_drift_metric(): a metrics-write failure must never make a
     skip-and-continue decision take anything else down with it."""
     doc = {
-        "@timestamp":      datetime.now(UTC).isoformat(),
-        "kind":            "malformed_event",
+        "@timestamp": datetime.now(UTC).isoformat(),
+        "kind": "malformed_event",
         "source_event_id": event.get("_id"),
-        "source_index":    event.get("_index"),
-        "error":           str(exc),
+        "source_index": event.get("_index"),
+        "error": str(exc),
     }
     try:
         es.index(index=METRICS_INDEX, document=doc)
     except Exception as write_exc:
         logger.warning(f"Failed to write malformed-event metric (non-fatal): {write_exc}")
-    logger.warning(f"Skipping malformed event {doc['source_event_id']} in {doc['source_index']}: {exc}")
+    logger.warning(
+        f"Skipping malformed event {doc['source_event_id']} in {doc['source_index']}: {exc}"
+    )
 
 
 def quarantine_retrain_events(es: Elasticsearch, iso_model, events: list) -> tuple:
@@ -579,8 +607,9 @@ def quarantine_retrain_events(es: Elasticsearch, iso_model, events: list) -> tup
     return sources, dropped
 
 
-def score_and_write_events(es: Elasticsearch, rdb, iso_model, lstm_model,
-                          events: list, recent_flags, session_tracker=None) -> None:
+def score_and_write_events(
+    es: Elasticsearch, rdb, iso_model, lstm_model, events: list, recent_flags, session_tracker=None
+) -> None:
     """Score every event in one fetched batch, writing anomalies over
     THRESHOLD and updating recent_flags for drift detection. Extracted from
     run_worker()'s loop so a malformed event's failure mode is directly
@@ -649,7 +678,7 @@ def score_and_write_events(es: Elasticsearch, rdb, iso_model, lstm_model,
             # constant floor was indistinguishable from a real middling
             # score -- #1959 measured 6,669 alerts partly clearing the bar
             # on exactly that floor).
-            iso_v  = float(iso_scores[i]) if iso_scores is not None else None
+            iso_v = float(iso_scores[i]) if iso_scores is not None else None
             hbos_v = float(hbos_scores[i]) if hbos_scores is not None else None
 
             lstm_score = None
@@ -666,8 +695,8 @@ def score_and_write_events(es: Elasticsearch, rdb, iso_model, lstm_model,
 
             scores = {
                 "isolation_forest": iso_v,
-                "hbos":             hbos_v,
-                "lstm_ae":          lstm_score,
+                "hbos": hbos_v,
+                "lstm_ae": lstm_score,
             }
             composite = compute_composite(scores)
             recent_flags.append(composite >= THRESHOLD)
@@ -683,8 +712,7 @@ def score_and_write_events(es: Elasticsearch, rdb, iso_model, lstm_model,
                     suppressed_own_address += 1
                 else:
                     explanation = iso_model.explain(features, scores)
-                    write_anomaly(es, rdb, event, scores, explanation,
-                                  checkpoint_id=checkpoint)
+                    write_anomaly(es, rdb, event, scores, explanation, checkpoint_id=checkpoint)
         except Exception as exc:
             write_malformed_event_metric(es, event, exc)
 
@@ -756,9 +784,14 @@ def load_last_fired_slot(es: Elasticsearch) -> "str | None":
 
 
 def save_last_fired_slot(es: Elasticsearch, slot_id: str) -> None:
-    es.index(index=STATE_INDEX, id=RETRAIN_SCHEDULE_STATE_ID,
-             document={"last_fired_slot_id": slot_id})
+    es.index(
+        index=STATE_INDEX, id=RETRAIN_SCHEDULE_STATE_ID, document={"last_fired_slot_id": slot_id}
+    )
+
+
 DRIFT_RETRAIN_STATE_ID = "drift-retrain"
+
+
 def load_last_drift_retrain(es: Elasticsearch) -> "datetime | None":
     """Persisted for the same reason as load_last_fired_slot: a restart
     mid-storm must not reset the cooldown and let the storm resume (#3168)."""
@@ -767,11 +800,19 @@ def load_last_drift_retrain(es: Elasticsearch) -> "datetime | None":
         return datetime.fromisoformat(doc["_source"]["last_triggered_at"])
     except Exception:
         return None
+
+
 def save_last_drift_retrain(es: Elasticsearch, when: datetime) -> None:
-    es.index(index=STATE_INDEX, id=DRIFT_RETRAIN_STATE_ID,
-             document={"last_triggered_at": when.isoformat()})
-def drift_retrain_allowed(last_triggered_at: "datetime | None", now: datetime,
-                           cooldown_minutes: int) -> bool:
+    es.index(
+        index=STATE_INDEX,
+        id=DRIFT_RETRAIN_STATE_ID,
+        document={"last_triggered_at": when.isoformat()},
+    )
+
+
+def drift_retrain_allowed(
+    last_triggered_at: "datetime | None", now: datetime, cooldown_minutes: int
+) -> bool:
     """Pure gate (#3168): a drift-triggered retrain is allowed only once
     cooldown_minutes have passed since the last one. Without this, a
     sustained drift condition (genuine model churn, not noise) refills the
@@ -840,7 +881,9 @@ def anomaly_doc_id(source_index: "str | None", source_event_id: "str | None") ->
     alone) because that ID is only unique within its own source index --
     honeypot-v2-* and suricata-v2-* auto-generated IDs are not guaranteed
     disjoint from each other."""
-    return hashlib.md5(f"{source_index or ''}|{source_event_id or ''}".encode(), usedforsecurity=False).hexdigest()
+    return hashlib.md5(
+        f"{source_index or ''}|{source_event_id or ''}".encode(), usedforsecurity=False
+    ).hexdigest()
 
 
 def build_ilm_policy(retention_days: int) -> dict:
@@ -849,9 +892,13 @@ def build_ilm_policy(retention_days: int) -> dict:
     (non-data-stream) indices -- min_age counts from index creation, and
     unlike honeypot-30d's data-stream backing index there is no
     write-index-delete ILM structurally cannot perform here."""
-    return {"policy": {"phases": {
-        "delete": {"min_age": f"{retention_days}d", "actions": {"delete": {}}},
-    }}}
+    return {
+        "policy": {
+            "phases": {
+                "delete": {"min_age": f"{retention_days}d", "actions": {"delete": {}}},
+            }
+        }
+    }
 
 
 def ensure_ilm_policy(es: Elasticsearch, name: str, policy: dict) -> None:
@@ -889,8 +936,8 @@ def model_state_id(iso_model, lstm_model) -> "str | None":
     hard to attribute after the fact.
     """
     links = (
-        ("iso",  os.path.join(iso_model.model_dir,  "current_isoforest.joblib")),
-        ("hbos", os.path.join(iso_model.model_dir,  "current_hbos.joblib")),
+        ("iso", os.path.join(iso_model.model_dir, "current_isoforest.joblib")),
+        ("hbos", os.path.join(iso_model.model_dir, "current_hbos.joblib")),
         ("lstm", os.path.join(lstm_model.model_dir, "current_lstm_ae.pt")),
     )
     parts = []
@@ -902,9 +949,14 @@ def model_state_id(iso_model, lstm_model) -> "str | None":
     return "|".join(parts)
 
 
-def write_anomaly(es: Elasticsearch, rdb: "redis.Redis | None",
-                 event: dict, scores: dict, explanation: str,
-                 checkpoint_id: "str | None" = None) -> None:
+def write_anomaly(
+    es: Elasticsearch,
+    rdb: "redis.Redis | None",
+    event: dict,
+    scores: dict,
+    explanation: str,
+    checkpoint_id: "str | None" = None,
+) -> None:
     src = event.get("_source", {})
     composite = compute_composite(scores)
     if composite < THRESHOLD:
@@ -917,33 +969,31 @@ def write_anomaly(es: Elasticsearch, rdb: "redis.Redis | None",
     # one field an operator actually needs to act on it.
     src_ip = _get_ip(src) or None
     doc = {
-        "@timestamp":        src.get("@timestamp", datetime.now(UTC).isoformat()),
-        "source_event_id":   event.get("_id"),
-        "source_index":      event.get("_index"),
-        "src_ip":            src_ip,
-        "src_country":       (src.get("source") or {}).get("geo", {}).get("country_iso_code"),
-        "composite_score":   round(composite, 4),
-        "severity":          severity(composite),
+        "@timestamp": src.get("@timestamp", datetime.now(UTC).isoformat()),
+        "source_event_id": event.get("_id"),
+        "source_index": event.get("_index"),
+        "src_ip": src_ip,
+        "src_country": (src.get("source") or {}).get("geo", {}).get("country_iso_code"),
+        "composite_score": round(composite, 4),
+        "severity": severity(composite),
         # None stays null in the stored doc (#1969): model_scores carries
         # exactly what each detector expressed -- an absent detector reads
         # back as null, not 0.0.
-        "model_scores":      {k: (None if v is None else round(v, 4)) for k, v in scores.items()},
+        "model_scores": {k: (None if v is None else round(v, 4)) for k, v in scores.items()},
         "contributing_detectors": contributing_detectors(scores),
-        "explanation":       explanation,
-        "event_type":        (src.get("event") or {}).get("category"),
-        "dst_port":          _get_port(src) or None,
-        "proto":             _get_transport_proto(src),
-
+        "explanation": explanation,
+        "event_type": (src.get("event") or {}).get("category"),
+        "dst_port": _get_port(src) or None,
+        "proto": _get_transport_proto(src),
         # Context that makes the alert actionable without re-querying a
         # source index that expires under honeypot-30d (#1968): which decoy
         # drew it (our side of the flow + its sensor), who connected
         # (remote port), and the flow-level pivot key shared with
         # agent-intrusion-campaigns.
-        "dst_ip":            _get_dst_ip(src) or None,
-        "src_port":          _get_src_port(src),
-        "sensor":            src.get("sensor") or (src.get("event") or {}).get("sensor"),
-        "community_id":      (src.get("network") or {}).get("community_id"),
-
+        "dst_ip": _get_dst_ip(src) or None,
+        "src_port": _get_src_port(src),
+        "sensor": src.get("sensor") or (src.get("event") or {}).get("sensor"),
+        "community_id": (src.get("network") or {}).get("community_id"),
         # Interpretation stamps (#1968): the configuration and model state
         # these scores came from -- ML_ALERT_THRESHOLD is per-deployment,
         # and severity bands only mean something against the day's own
@@ -953,9 +1003,9 @@ def write_anomaly(es: Elasticsearch, rdb: "redis.Redis | None",
         # #1959 suppression keeps own-address alerts unwritten this is
         # always false in practice, but if that policy ever changes the
         # historical documents will already carry the classification.
-        "alert_threshold":   round(THRESHOLD, 4),
-        "model_state_id":    checkpoint_id,
-        "src_internal":      bool(src_ip and is_our_own_address(src_ip)),
+        "alert_threshold": round(THRESHOLD, 4),
+        "model_state_id": checkpoint_id,
+        "src_internal": bool(src_ip and is_our_own_address(src_ip)),
     }
 
     # Operator dispositions survive scoring rewrites (#1968): id= is
@@ -965,15 +1015,18 @@ def write_anomaly(es: Elasticsearch, rdb: "redis.Redis | None",
     # worker-read-only: they change exclusively through the dashboard's
     # partial-update endpoint.
     try:
-        existing = es.get(index=ANOMALY_INDEX,
-                          id=anomaly_doc_id(doc["source_index"], doc["source_event_id"]))["_source"]
+        existing = es.get(
+            index=ANOMALY_INDEX, id=anomaly_doc_id(doc["source_index"], doc["source_event_id"])
+        )["_source"]
     except NotFoundError:
         existing = {}
     except Exception as exc:
         # A transient read failure must not block the alert itself; treat
         # like absent (dispositions stay untouched only when we cannot see
         # them, which beats suppressing real findings over one GET).
-        logger.warning(f"Disposition read-back failed for {doc['source_event_id']} (writing fresh fields): {exc}")
+        logger.warning(
+            f"Disposition read-back failed for {doc['source_event_id']} (writing fresh fields): {exc}"
+        )
         existing = {}
     for key in DISPOSITION_FIELDS:
         if existing.get(key) is not None:
@@ -992,15 +1045,24 @@ def write_anomaly(es: Elasticsearch, rdb: "redis.Redis | None",
     # crash-retry, or fetch_new_events' own equal-timestamp boundary
     # requery -- overwrites the same anomaly document instead of creating a
     # duplicate finding for something scored exactly once conceptually.
-    es.index(index=ANOMALY_INDEX, id=anomaly_doc_id(doc["source_index"], doc["source_event_id"]), document=doc)
+    es.index(
+        index=ANOMALY_INDEX,
+        id=anomaly_doc_id(doc["source_index"], doc["source_event_id"]),
+        document=doc,
+    )
     if rdb is not None:
         try:
-            rdb.publish(REDIS_CHANNEL, json.dumps({
-                "severity": doc["severity"],
-                "composite_score": doc["composite_score"],
-                "src_ip": doc["src_ip"],
-                "explanation": explanation[:120],
-            }))
+            rdb.publish(
+                REDIS_CHANNEL,
+                json.dumps(
+                    {
+                        "severity": doc["severity"],
+                        "composite_score": doc["composite_score"],
+                        "src_ip": doc["src_ip"],
+                        "explanation": explanation[:120],
+                    }
+                ),
+            )
         except Exception as exc:
             logger.warning(f"Redis publish failed (non-fatal, ES write already committed): {exc}")
     logger.info(f"Anomaly [{doc['severity']}] score={composite:.3f} src={doc['src_ip']}")
@@ -1012,10 +1074,12 @@ def run_worker() -> None:
 
     logger.info("ML Worker starting...")
 
-    es  = Elasticsearch(ES_HOST, request_timeout=30, **es_auth_kwargs())
+    es = Elasticsearch(ES_HOST, request_timeout=30, **es_auth_kwargs())
     rdb = redis.from_url(REDIS_URL) if REDIS_URL else None
     if rdb is None:
-        logger.info("REDIS_URL not set -- anomaly notifications are ES-only (this is the default, see #62)")
+        logger.info(
+            "REDIS_URL not set -- anomaly notifications are ES-only (this is the default, see #62)"
+        )
 
     # Wait for Elasticsearch to be ready
     for attempt in range(30):
@@ -1024,7 +1088,7 @@ def run_worker() -> None:
                 break
         except Exception:
             pass
-        logger.info(f"Waiting for Elasticsearch... ({attempt+1}/30)")
+        logger.info(f"Waiting for Elasticsearch... ({attempt + 1}/30)")
         time.sleep(10)
     else:
         logger.error("Elasticsearch not reachable after 5 minutes, exiting.")
@@ -1036,93 +1100,104 @@ def run_worker() -> None:
     ensure_ilm_policy(es, METRICS_ILM_POLICY, build_ilm_policy(ML_METRICS_RETENTION_DAYS))
 
     # Ensure required indices exist
-    ensure_index(es, ANOMALY_INDEX, {
-        "settings": {
-            # #1968: recorded retention (ML_ANOMALIES_RETENTION_DAYS, default
-            # one year) -- source_event_id dangles after honeypot-30d anyway,
-            # but operator dispositions stay analysable for label extraction
-            # (#1794/#1797) well past that.
-            "index.lifecycle.name": ANOMALY_ILM_POLICY,
+    ensure_index(
+        es,
+        ANOMALY_INDEX,
+        {
+            "settings": {
+                # #1968: recorded retention (ML_ANOMALIES_RETENTION_DAYS, default
+                # one year) -- source_event_id dangles after honeypot-30d anyway,
+                # but operator dispositions stay analysable for label extraction
+                # (#1794/#1797) well past that.
+                "index.lifecycle.name": ANOMALY_ILM_POLICY,
+            },
+            "mappings": {
+                "properties": {
+                    "@timestamp": {"type": "date"},
+                    "source_event_id": {"type": "keyword"},
+                    "source_index": {"type": "keyword"},
+                    "src_ip": {"type": "ip"},
+                    "src_country": {"type": "keyword"},
+                    "composite_score": {"type": "float"},
+                    "severity": {"type": "keyword"},
+                    "model_scores": {"type": "object"},
+                    # Which detectors produced an opinion for this alert
+                    # (#1969) -- null model_scores values are honest but not
+                    # aggregatable; this flat keyword list is.
+                    "contributing_detectors": {"type": "keyword"},
+                    "explanation": {"type": "text"},
+                    "event_type": {"type": "keyword"},
+                    "dst_port": {"type": "integer"},
+                    "proto": {"type": "keyword"},
+                    # #1968 actionability/audit fields:
+                    "dst_ip": {"type": "ip"},  # which decoy
+                    "src_port": {"type": "integer"},  # remote ephemeral port
+                    "sensor": {"type": "keyword"},  # producing honeypot stack
+                    "community_id": {"type": "keyword"},  # flow pivot key
+                    "alert_threshold": {"type": "float"},  # deployment config of that day
+                    "model_state_id": {"type": "keyword"},  # checkpoint trio identity
+                    "src_internal": {"type": "boolean"},  # #1959 classification stamp
+                    "status": {"type": "keyword"},  # disposition lifecycle
+                    "disposition_reason": {"type": "text"},
+                    "disposition_by": {"type": "keyword"},
+                    "disposed_at": {"type": "date"},
+                }
+            },
         },
-        "mappings": {
-            "properties": {
-                "@timestamp":       {"type": "date"},
-                "source_event_id":  {"type": "keyword"},
-                "source_index":     {"type": "keyword"},
-                "src_ip":           {"type": "ip"},
-                "src_country":      {"type": "keyword"},
-                "composite_score":  {"type": "float"},
-                "severity":         {"type": "keyword"},
-                "model_scores":     {"type": "object"},
-                # Which detectors produced an opinion for this alert
-                # (#1969) -- null model_scores values are honest but not
-                # aggregatable; this flat keyword list is.
-                "contributing_detectors": {"type": "keyword"},
-                "explanation":      {"type": "text"},
-                "event_type":       {"type": "keyword"},
-                "dst_port":         {"type": "integer"},
-                "proto":            {"type": "keyword"},
-
-                # #1968 actionability/audit fields:
-                "dst_ip":           {"type": "ip"},          # which decoy
-                "src_port":         {"type": "integer"},     # remote ephemeral port
-                "sensor":           {"type": "keyword"},     # producing honeypot stack
-                "community_id":     {"type": "keyword"},     # flow pivot key
-                "alert_threshold":  {"type": "float"},       # deployment config of that day
-                "model_state_id":   {"type": "keyword"},     # checkpoint trio identity
-                "src_internal":     {"type": "boolean"},     # #1959 classification stamp
-                "status":           {"type": "keyword"},     # disposition lifecycle
-                "disposition_reason": {"type": "text"},
-                "disposition_by":   {"type": "keyword"},
-                "disposed_at":      {"type": "date"},
-            }
-        }
-    })
+    )
     ensure_index(es, STATE_INDEX, {"mappings": {"properties": {}}})
     # #65: METRICS_INDEX was declared but never written to until now --
     # retrain acceptance/rejection evidence (docs/ml-worker-plan.md §11.1)
     # and drift-detection events (§11.4) both land here.
-    ensure_index(es, METRICS_INDEX, {
-        "settings": {
-            # #1968: recorded retention (ML_METRICS_RETENTION_DAYS, default
-            # 90d) -- retrain/drift evidence informs the next cycle, not a
-            # permanent audit; its own comment below already admitted this
-            # index had no retention answer.
-            "index.lifecycle.name": METRICS_ILM_POLICY,
+    ensure_index(
+        es,
+        METRICS_INDEX,
+        {
+            "settings": {
+                # #1968: recorded retention (ML_METRICS_RETENTION_DAYS, default
+                # 90d) -- retrain/drift evidence informs the next cycle, not a
+                # permanent audit; its own comment below already admitted this
+                # index had no retention answer.
+                "index.lifecycle.name": METRICS_ILM_POLICY,
+            },
+            "mappings": {
+                "properties": {
+                    "@timestamp": {"type": "date"},
+                    "kind": {"type": "keyword"},  # "retrain" | "drift"
+                    "model": {"type": "keyword"},
+                    "accepted": {"type": "boolean"},
+                    "reason": {"type": "text"},
+                    "train_samples": {"type": "integer"},
+                    "holdout_samples": {"type": "integer"},
+                    "anomaly_rate_new": {"type": "float"},
+                    "anomaly_rate_previous": {"type": "float"},
+                    "dropped_count": {"type": "integer"},  # kind="retrain" (#2984)
+                    "drift_window": {"type": "integer"},
+                    "drift_rate": {"type": "float"},
+                    "source_event_id": {"type": "keyword"},  # kind="malformed_event" (#171)
+                    "source_index": {"type": "keyword"},
+                    "error": {"type": "text"},
+                    "backlog_count": {"type": "integer"},  # kind="backlog" (#190)
+                    "consecutive_failures": {"type": "integer"},  # kind="es_unavailable" (#188)
+                    "downtime_seconds": {"type": "integer"},
+                }
+            },
         },
-        "mappings": {
-            "properties": {
-                "@timestamp":            {"type": "date"},
-                "kind":                  {"type": "keyword"},  # "retrain" | "drift"
-                "model":                 {"type": "keyword"},
-                "accepted":              {"type": "boolean"},
-                "reason":                {"type": "text"},
-                "train_samples":         {"type": "integer"},
-                "holdout_samples":       {"type": "integer"},
-                "anomaly_rate_new":      {"type": "float"},
-                "anomaly_rate_previous": {"type": "float"},
-                "dropped_count":         {"type": "integer"},  # kind="retrain" (#2984)
-                "drift_window":          {"type": "integer"},
-                "drift_rate":            {"type": "float"},
-                "source_event_id":       {"type": "keyword"},  # kind="malformed_event" (#171)
-                "source_index":          {"type": "keyword"},
-                "error":                 {"type": "text"},
-                "backlog_count":         {"type": "integer"},  # kind="backlog" (#190)
-                "consecutive_failures":  {"type": "integer"},  # kind="es_unavailable" (#188)
-                "downtime_seconds":      {"type": "integer"},
-            }
-        }
-    })
+    )
 
     # Initialise models
-    iso_model      = IsoForestModel(model_dir=MODEL_DIR)
-    lstm_model     = LSTMAEModel(model_dir=MODEL_DIR)
-    session_tracker = SessionFeatureTracker(model_dir=MODEL_DIR)  # #277: real cmd_count/failed_logins_1h/unique_ports_1h
+    iso_model = IsoForestModel(model_dir=MODEL_DIR)
+    lstm_model = LSTMAEModel(model_dir=MODEL_DIR)
+    session_tracker = SessionFeatureTracker(
+        model_dir=MODEL_DIR
+    )  # #277: real cmd_count/failed_logins_1h/unique_ports_1h
 
     retrain_slots = parse_retrain_slots(RETRAIN_SLOTS_UTC)
     last_fired_slot_id = load_last_fired_slot(es)  # #172: persisted, not restart-relative
     last_drift_retrain_at = load_last_drift_retrain(es)  # #3168: persisted, not restart-relative
-    recent_flags: deque[tuple[str, float]] = deque(maxlen=DRIFT_WINDOW)  # composite >= THRESHOLD, drift detection (#65)
+    recent_flags: deque[tuple[str, float]] = deque(
+        maxlen=DRIFT_WINDOW
+    )  # composite >= THRESHOLD, drift detection (#65)
     consecutive_es_failures = dict.fromkeys(SOURCE_INDICES, 0)  # #188
 
     logger.info(f"Worker ready. Poll={POLL_INTERVAL}s Threshold={THRESHOLD}")
@@ -1140,7 +1215,9 @@ def run_worker() -> None:
             ok = False
             if ckpt_ok and checkpoint is not None:
                 events, ok = fetch_new_events(
-                    es, index_pattern, checkpoint["last_timestamp"],
+                    es,
+                    index_pattern,
+                    checkpoint["last_timestamp"],
                     exclude_ids=set(checkpoint["seen_ids"]),
                     max_total=MAX_POLL_BATCH,
                 )
@@ -1173,16 +1250,22 @@ def run_worker() -> None:
 
             logger.debug(f"{index_pattern}: {len(events)} new events")
 
-            score_and_write_events(es, rdb, iso_model, lstm_model, events, recent_flags, session_tracker)
+            score_and_write_events(
+                es, rdb, iso_model, lstm_model, events, recent_flags, session_tracker
+            )
 
             # Advance the checkpoint (#168): the new (timestamp, seen_ids)
             # tuple, not just the last event's timestamp -- see
             # advance_checkpoint()'s own docstring for why.
             new_checkpoint = advance_checkpoint(events, checkpoint)
             _persist_best_effort(
-                f"save_checkpoint({index_pattern})", save_checkpoint,
-                es, index_pattern,
-                new_checkpoint["last_timestamp"], new_checkpoint["seen_ids"])
+                f"save_checkpoint({index_pattern})",
+                save_checkpoint,
+                es,
+                index_pattern,
+                new_checkpoint["last_timestamp"],
+                new_checkpoint["seen_ids"],
+            )
 
             # #190: MAX_POLL_BATCH being exactly what came back means there's
             # very likely more behind it -- surface that now (a count query,
@@ -1202,7 +1285,9 @@ def run_worker() -> None:
         # #2236: the per-cycle in-memory persists went through the same
         # non-fatal contract as every other write in this loop.
         _persist_best_effort("lstm_model.save_buffers", lstm_model.save_buffers)
-        _persist_best_effort("session_tracker.save", session_tracker.save)  # #277: cmd_count/rolling-window state
+        _persist_best_effort(
+            "session_tracker.save", session_tracker.save
+        )  # #277: cmd_count/rolling-window state
 
         # Drift detection (#65): a full window of real scores, sustained
         # above DRIFT_ANOMALY_RATE, forces an early retrain regardless of
@@ -1224,8 +1309,9 @@ def run_worker() -> None:
         drift_due = False
         if drift_rate is not None:
             write_drift_metric(es, DRIFT_WINDOW, drift_rate)
-            if drift_retrain_allowed(last_drift_retrain_at, datetime.now(UTC),
-                                      DRIFT_RETRAIN_COOLDOWN_MINUTES):
+            if drift_retrain_allowed(
+                last_drift_retrain_at, datetime.now(UTC), DRIFT_RETRAIN_COOLDOWN_MINUTES
+            ):
                 logger.warning(
                     f"Drift detected: {drift_rate:.1%} anomaly rate over the last "
                     f"{DRIFT_WINDOW} events (threshold {DRIFT_ANOMALY_RATE:.0%}) -- "
@@ -1280,7 +1366,10 @@ def run_worker() -> None:
                 for hour_ago in range(24, 0, -1):
                     since_hour = (now - timedelta(hours=hour_ago)).isoformat()
                     hour_events, _ok = fetch_new_events(
-                        es, idx, since_hour, page_size=hourly_quota,
+                        es,
+                        idx,
+                        since_hour,
+                        page_size=hourly_quota,
                         max_total=hourly_quota,
                     )
                     idx_events.extend(hour_events)
@@ -1291,9 +1380,13 @@ def run_worker() -> None:
                 sources, dropped_count = quarantine_retrain_events(es, iso_model, all_events)
                 iso_result = iso_model.retrain(sources, source_index_counts=index_counts)
                 lstm_result = lstm_model.retrain(sources)
-                write_retrain_metric(es, "isolation_forest_hbos", iso_result, dropped_count=dropped_count)
+                write_retrain_metric(
+                    es, "isolation_forest_hbos", iso_result, dropped_count=dropped_count
+                )
                 write_retrain_metric(es, "lstm_ae", lstm_result, dropped_count=dropped_count)
-                logger.info(f"Retrain cycle on {len(all_events)} events complete ({dropped_count} dropped)")
+                logger.info(
+                    f"Retrain cycle on {len(all_events)} events complete ({dropped_count} dropped)"
+                )
 
             if scheduled_due:
                 # Mark this slot handled regardless of whether len(all_events)
@@ -1304,8 +1397,8 @@ def run_worker() -> None:
                 # resetting last_retrain even on a no-op cycle.
                 last_fired_slot_id = due_slot_id
                 _persist_best_effort(
-                    f"save_last_fired_slot({due_slot_id})", save_last_fired_slot,
-                    es, due_slot_id)
+                    f"save_last_fired_slot({due_slot_id})", save_last_fired_slot, es, due_slot_id
+                )
 
             if drift_due:
                 # Same reasoning as scheduled_due above: start the cooldown
@@ -1314,8 +1407,8 @@ def run_worker() -> None:
                 # cleared above the moment drift was accepted).
                 last_drift_retrain_at = datetime.now(UTC)
                 _persist_best_effort(
-                    "save_last_drift_retrain", save_last_drift_retrain,
-                    es, last_drift_retrain_at)
+                    "save_last_drift_retrain", save_last_drift_retrain, es, last_drift_retrain_at
+                )
 
         elapsed = time.time() - cycle_start
         sleep_for = max(0, POLL_INTERVAL - elapsed)

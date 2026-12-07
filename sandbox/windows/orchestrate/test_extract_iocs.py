@@ -44,7 +44,9 @@ class ParseSampleBinaryTest(unittest.TestCase):
 
     def test_missing_sample_returns_empty(self):
         iocs = MODULE.parse_sample_binary(Path("/nonexistent/does-not-exist.exe"))
-        self.assertEqual(iocs, {"remote_ips": [], "dns_domains": [], "download_urls": [], "unc_paths": []})
+        self.assertEqual(
+            iocs, {"remote_ips": [], "dns_domains": [], "download_urls": [], "unc_paths": []}
+        )
 
 
 class ExtractAllCorrelationTest(unittest.TestCase):
@@ -53,9 +55,7 @@ class ExtractAllCorrelationTest(unittest.TestCase):
             run_dir = Path(tmp) / "deadbeef"
             run_dir.mkdir()
             sample = Path(tmp) / "sample.exe"
-            sample.write_bytes(
-                b"198.51.100.7 203.0.113.9 evil.example.com backup.example.org"
-            )
+            sample.write_bytes(b"198.51.100.7 203.0.113.9 evil.example.com backup.example.org")
 
             # Simulate a dynamic IOC (203.0.113.9) that was actually observed
             # at runtime -- it must NOT show up in static_only_remote_ips,

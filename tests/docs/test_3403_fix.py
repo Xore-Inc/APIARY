@@ -42,6 +42,7 @@ The behavioural half runs the real script against a real local HTTP server
 with real curl, the same shape test_3283_fix.py established: the failure here
 is a specific HTTP response body, and a stubbed `curl` cannot produce one.
 """
+
 from __future__ import annotations
 
 import json
@@ -85,12 +86,16 @@ A_REAL_EXPORT = "192.0.2.10\n198.51.100.7\n"
 # this pair of responses seen in the wrong order.
 LOGIN_PAGE = (
     b"<!doctype html>\n<html><head><title>Sign in</title></head>\n"
-    b"<body><form action=\"/auth/login\" method=\"post\"></form></body></html>\n"
+    b'<body><form action="/auth/login" method="post"></form></body></html>\n'
 )
 
 CURL = shutil.which("curl")
-needs_curl = pytest.mark.skipif(CURL is None, reason="curl is not installed; the script under test is curl")
-needs_sh = pytest.mark.skipif(shutil.which("sh") is None, reason="no /bin/sh; the script under test is POSIX sh")
+needs_curl = pytest.mark.skipif(
+    CURL is None, reason="curl is not installed; the script under test is curl"
+)
+needs_sh = pytest.mark.skipif(
+    shutil.which("sh") is None, reason="no /bin/sh; the script under test is POSIX sh"
+)
 
 
 # ------------------------------------------------- the response the test serves ----
@@ -100,7 +105,15 @@ needs_sh = pytest.mark.skipif(shutil.which("sh") is None, reason="no /bin/sh; th
 # does not match would fall through the handler to the "real export" branch,
 # and every negative test below would then pass vacuously against a working
 # sidecar.
-MODES = ("export", "empty-200", "redirect-307", "html-200", "not-found-404", "unauthorized-401", "server-error-503")
+MODES = (
+    "export",
+    "empty-200",
+    "redirect-307",
+    "html-200",
+    "not-found-404",
+    "unauthorized-401",
+    "server-error-503",
+)
 
 
 class _ExportHandler(BaseHTTPRequestHandler):
@@ -145,7 +158,9 @@ class _ExportHandler(BaseHTTPRequestHandler):
                 "text/plain; charset=utf-8",
                 # The request path goes into a header value: quote it, so a CR or LF in
                 # it can never split the response (CodeQL py/http-response-splitting).
-                extra=[("Location", "/auth/login?return_to=" + urllib.parse.quote(self.path, safe=""))],
+                extra=[
+                    ("Location", "/auth/login?return_to=" + urllib.parse.quote(self.path, safe=""))
+                ],
             )
         elif mode == "html-200":
             # A login page delivered as a plain 200 -- what a redirect-following
@@ -182,7 +197,9 @@ def export_server():
     servers = []
 
     def start(mode: str) -> _Server:
-        assert mode in MODES, f"unknown response mode {mode!r}; a typo would fall through to a valid export"
+        assert mode in MODES, (
+            f"unknown response mode {mode!r}; a typo would fall through to a valid export"
+        )
         server = _Server(mode)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
@@ -345,11 +362,15 @@ def test_an_auth_error_keeps_the_last_good_list(tmp_path, export_server):
     server = export_server("unauthorized-401")
     stderr, contents, stray = _run_sidecar(tmp_path, server.server_address[1], "test-export-token")
 
-    assert contents == WORKING_LIST, f"a 401 emptied or replaced the blocklist; manual.txt is now {contents!r}"
+    assert contents == WORKING_LIST, (
+        f"a 401 emptied or replaced the blocklist; manual.txt is now {contents!r}"
+    )
     assert "[E-EXPORT-STATUS]" in stderr and "401" in stderr, (
         f"the refusal must name the status so an operator can tell a revoked token from an outage: {stderr!r}"
     )
-    assert "updated" not in stderr, f"a refused body must never be reported as an update: {stderr!r}"
+    assert "updated" not in stderr, (
+        f"a refused body must never be reported as an update: {stderr!r}"
+    )
     assert "test-export-token" not in stderr, f"the token reached the log: {stderr!r}"
     assert stray == [], f"a refusal must not leave temp files behind: {stray}"
 
@@ -363,7 +384,9 @@ def test_an_upstream_outage_keeps_the_last_good_list(tmp_path, export_server):
     stderr, contents, stray = _run_sidecar(tmp_path, server.server_address[1], "test-export-token")
 
     assert contents == WORKING_LIST, f"a 503 replaced the blocklist; manual.txt is now {contents!r}"
-    assert "[E-EXPORT-STATUS]" in stderr and "503" in stderr, f"the refusal must name the status: {stderr!r}"
+    assert "[E-EXPORT-STATUS]" in stderr and "503" in stderr, (
+        f"the refusal must name the status: {stderr!r}"
+    )
     assert stray == [], f"a refusal must not leave temp files behind: {stray}"
 
 
@@ -375,7 +398,9 @@ def test_a_missing_route_returning_404_is_still_refused(tmp_path, export_server)
     server = export_server("not-found-404")
     stderr, contents, _stray = _run_sidecar(tmp_path, server.server_address[1], "test-export-token")
 
-    assert contents == WORKING_LIST, f"a 404 must keep the existing list; manual.txt is now {contents!r}"
+    assert contents == WORKING_LIST, (
+        f"a 404 must keep the existing list; manual.txt is now {contents!r}"
+    )
     assert "[E-" in stderr, f"a 404 must be refused loudly; stderr was: {stderr!r}"
     assert "404" in stderr, f"the refusal must name the status: {stderr!r}"
 
@@ -388,7 +413,9 @@ def test_a_refused_export_leaves_no_temp_file_for_the_next_reader(tmp_path, expo
     writer would look like to the next reader, and it grows one per interval
     on a permanently broken endpoint."""
     server = export_server("empty-200")
-    _stderr, _contents, stray = _run_sidecar(tmp_path, server.server_address[1], "test-export-token")
+    _stderr, _contents, stray = _run_sidecar(
+        tmp_path, server.server_address[1], "test-export-token"
+    )
     assert stray == [], (
         f"a refused export left files behind in the list's directory: {stray} -- "
         "these accumulate one per interval on a permanently broken endpoint"
@@ -425,7 +452,9 @@ def test_comments_and_trailing_annotations_are_still_accepted(tmp_path, export_s
     mass_scanner.txt's "<ip> # host" annotation shape. A format check that
     rejected those would refuse a legitimate list and silently stop
     delivering operator blocks -- a new #3403 rather than the end of one."""
-    annotated = "# operator blocks, exported by ip_block::export\n192.0.2.10 # first\n\n203.0.113.9\n"
+    annotated = (
+        "# operator blocks, exported by ip_block::export\n192.0.2.10 # first\n\n203.0.113.9\n"
+    )
     server = export_server("export")
     server.export_body = annotated.encode()
 
@@ -435,10 +464,11 @@ def test_comments_and_trailing_annotations_are_still_accepted(tmp_path, export_s
         "a body of comments, blanks and annotated addresses is in the format "
         f"blackhole.go reads and must be written verbatim; got {contents!r}"
     )
-    assert "updated" in stderr, f"such a body must count as a successful refresh; stderr was: {stderr!r}"
+    assert "updated" in stderr, (
+        f"such a body must count as a successful refresh; stderr was: {stderr!r}"
+    )
     assert "2 addresses" in stderr, (
-        "the count must be the addresses written, not the lines in the file: "
-        f"{stderr!r}"
+        f"the count must be the addresses written, not the lines in the file: {stderr!r}"
     )
 
 
@@ -518,10 +548,15 @@ def test_only_the_old_service_token_is_not_enough(tmp_path, export_server):
     refuse without making a request, not fall back to the backend-wide secret."""
     server = export_server("export")
     stderr, contents, _stray = _run_sidecar(
-        tmp_path, server.server_address[1], token=None, extra_env={SERVICE_TOKEN_ENV: "backend-wide-secret"}
+        tmp_path,
+        server.server_address[1],
+        token=None,
+        extra_env={SERVICE_TOKEN_ENV: "backend-wide-secret"},
     )
 
-    assert server.requests == [], f"the sidecar fell back to another credential: {server.requests!r}"
+    assert server.requests == [], (
+        f"the sidecar fell back to another credential: {server.requests!r}"
+    )
     assert contents == WORKING_LIST
     assert "[E-NO-EXPORT-TOKEN]" in stderr, stderr
     assert "backend-wide-secret" not in stderr
@@ -534,7 +569,9 @@ def test_the_token_never_reaches_the_log(tmp_path, export_server):
     is the thing most likely to be pasted into a bug report, and a real
     deployment's token is a working credential for the whole service tier."""
     server = export_server("empty-200")
-    stderr, _contents, _stray = _run_sidecar(tmp_path, server.server_address[1], "sup3r-s3cret-value")
+    stderr, _contents, _stray = _run_sidecar(
+        tmp_path, server.server_address[1], "sup3r-s3cret-value"
+    )
 
     assert "sup3r-s3cret-value" not in stderr, (
         "the service token was written to the sidecar's stderr (#3403)"
@@ -555,7 +592,9 @@ def test_an_unset_token_is_refused_without_making_the_request(tmp_path, export_s
         "with no token the sidecar must not make the request (#3403): an "
         f"unauthenticated fetch of an auth-gated route answers 307; it made {server.requests!r}"
     )
-    assert contents == WORKING_LIST, f"a refusal must keep the existing list; manual.txt is now {contents!r}"
+    assert contents == WORKING_LIST, (
+        f"a refusal must keep the existing list; manual.txt is now {contents!r}"
+    )
     assert "[E-" in stderr, f"a missing token must be refused loudly; stderr was: {stderr!r}"
     assert TOKEN_ENV in stderr, (
         f"the refusal must name {TOKEN_ENV}, or the operator cannot act on it: {stderr!r}"
@@ -576,7 +615,9 @@ def test_an_unreachable_homeserver_keeps_the_list(tmp_path, export_server):
     server.server_close()
 
     stderr, contents, _stray = _run_sidecar(tmp_path, port, "test-export-token")
-    assert contents == WORKING_LIST, f"a failed fetch must keep the existing list; manual.txt is {contents!r}"
+    assert contents == WORKING_LIST, (
+        f"a failed fetch must keep the existing list; manual.txt is {contents!r}"
+    )
     assert "[E-" in stderr, f"a failed fetch must be refused loudly; stderr was: {stderr!r}"
 
 
@@ -595,8 +636,12 @@ def test_the_default_url_is_the_dashboards_export_route():
     default = re.search(r'MANUAL_BLACKHOLE_URL:-([^}"]+)', text)
     assert default, "the sidecar must keep MANUAL_BLACKHOLE_URL overridable"
     url = default.group(1)
-    assert url.endswith(EXPORT_ROUTE), f"the default URL must be the dashboard's export route; got {url!r}"
-    assert OLD_BFF_PATH not in url, f"the old /bff proxy form needs the backend-wide token; got {url!r}"
+    assert url.endswith(EXPORT_ROUTE), (
+        f"the default URL must be the dashboard's export route; got {url!r}"
+    )
+    assert OLD_BFF_PATH not in url, (
+        f"the old /bff proxy form needs the backend-wide token; got {url!r}"
+    )
     assert url.startswith("http://10.8.0.2:19092/"), (
         f"the host and port must stay the rewrite dashboard's published binding; got {url!r}"
     )
@@ -609,12 +654,18 @@ def test_compose_no_longer_runs_the_bearer_sidecar_and_portbridge_still_reads_th
     file holds neither the export bearer nor the backend-wide token."""
     text = COMPOSE.read_text(encoding="utf-8")
     code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-    assert "portbridge-manual-blackhole-refresh:" not in code, "the bearer sidecar is still a compose service"
+    assert "portbridge-manual-blackhole-refresh:" not in code, (
+        "the bearer sidecar is still a compose service"
+    )
     assert TOKEN_ENV not in code, f"compose still passes {TOKEN_ENV}"
     assert SERVICE_TOKEN_ENV not in code
-    assert "BLACKHOLE_MANUAL_LIST=/blackhole/manual.txt" in code, "portbridge must keep reading the manual list"
+    assert "BLACKHOLE_MANUAL_LIST=/blackhole/manual.txt" in code, (
+        "portbridge must keep reading the manual list"
+    )
     assert "portbridge-blackhole:/blackhole:ro" in code
-    assert OLD_BFF_PATH not in text, "the old /bff export URL is still configured in vps/docker-compose.yml"
+    assert OLD_BFF_PATH not in text, (
+        "the old /bff export URL is still configured in vps/docker-compose.yml"
+    )
 
 
 def _script_code() -> str:
@@ -630,7 +681,9 @@ def test_redirects_are_not_followed():
     and reported 200. The export's own contract (openapi.json) has no 3xx at
     all, so any redirect on the wire is an interception, not this route."""
     code = _script_code()
-    invocation = next((seg for seg in code.split("curl ") if "--max-time" in seg.split('"')[0]), None)
+    invocation = next(
+        (seg for seg in code.split("curl ") if "--max-time" in seg.split('"')[0]), None
+    )
     assert invocation, "the fetch's curl invocation was not found in the script"
     flags = invocation.split('"')[0]
     assert "-L" not in flags.split(), (
@@ -650,12 +703,16 @@ def test_the_token_is_handed_to_curl_out_of_argv():
     visible in the process list while the request runs." `-H "X-Export-Token:
     $token"` puts it in argv; curl's stdin config (`-K -`) does not."""
     code = _script_code()
-    assert 'header = "X-Export-Token: %s"' in code, "the export token must be passed as an X-Export-Token header"
+    assert 'header = "X-Export-Token: %s"' in code, (
+        "the export token must be passed as an X-Export-Token header"
+    )
     assert "-K -" in code, (
         "the token must reach curl through its stdin config (-K -) so it is "
         "never in argv or the container's process list"
     )
-    assert not re.search(r"-H\s+[\"']?X-Export-Token", code), "an -H flag would put the token in the process list"
+    assert not re.search(r"-H\s+[\"']?X-Export-Token", code), (
+        "an -H flag would put the token in the process list"
+    )
     assert "X-Service-Token" not in code and SERVICE_TOKEN_ENV not in code, (
         f"the script must not read or send the backend-wide token (#3578): {SERVICE_TOKEN_ENV}"
     )
@@ -670,7 +727,9 @@ def test_no_credential_is_committed_anywhere_it_touches():
             f"{path.name} assigns a literal value to {TOKEN_ENV}"
         )
     example = VPS_ENV_EXAMPLE.read_text(encoding="utf-8")
-    assert f"\n{TOKEN_ENV}=" not in example, f"vps/.env.example must not ask for {TOKEN_ENV} any more (#4432)"
+    assert f"\n{TOKEN_ENV}=" not in example, (
+        f"vps/.env.example must not ask for {TOKEN_ENV} any more (#4432)"
+    )
     assert f"\n{SERVICE_TOKEN_ENV}=" not in example, (
         f"vps/.env.example must not ask the VPS for {SERVICE_TOKEN_ENV} any more (#3578)"
     )
@@ -766,7 +825,9 @@ def test_the_design_record_covers_the_correction():
     assert TOKEN_ENV in section and "3578" in section, (
         f"decision 4 must record that #3578 moved the puller to {TOKEN_ENV}, an export-only token"
     )
-    assert "/auth/login" in section, "decision 4 must record the 307-to-login shape that hid the failure"
+    assert "/auth/login" in section, (
+        "decision 4 must record the 307-to-login shape that hid the failure"
+    )
 
 
 if __name__ == "__main__":

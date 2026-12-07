@@ -18,7 +18,9 @@ def request_rows(state):
     directory = INBOX / state
     if not directory.exists():
         return rows
-    for path in sorted(directory.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)[:50]:
+    for path in sorted(
+        directory.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True
+    )[:50]:
         try:
             if path.stat().st_size > 16384:
                 continue
@@ -26,13 +28,15 @@ def request_rows(state):
             sha256 = str(item.get("sha256", ""))
             if len(sha256) != 64 or any(char not in "0123456789abcdef" for char in sha256):
                 continue
-            rows.append({
-                "sha256": sha256,
-                "source": str(item.get("source", ""))[:64],
-                "capture_name": str(item.get("capture_name", ""))[:128],
-                "requested_at": str(item.get("requested_at", ""))[:64],
-                "state": state,
-            })
+            rows.append(
+                {
+                    "sha256": sha256,
+                    "source": str(item.get("source", ""))[:64],
+                    "capture_name": str(item.get("capture_name", ""))[:128],
+                    "requested_at": str(item.get("requested_at", ""))[:64],
+                    "state": state,
+                }
+            )
         except (OSError, ValueError, TypeError):
             continue
     return rows

@@ -39,6 +39,7 @@ So this pins the claims, not an implementation:
    third residual item is that no re-run is required or possible, so a doc
    edit must not quietly become one.
 """
+
 import pathlib
 import re
 import sys
@@ -93,7 +94,7 @@ def _section(heading: str) -> str:
             break
     assert start is not None, f"{heading!r} is gone from {CHECKLIST.name}"
     body = []
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if line.startswith("#"):
             break
         body.append(line)
@@ -113,8 +114,9 @@ def test_the_audit_has_a_known_origin_list():
     )
     # The list has to be a list: a headed section whose origin rows are
     # markdown table rows, not prose that happens to mention browsers.
-    rows = [line for line in section.splitlines()
-            if line.startswith("| Browser built-in PDF viewer")]
+    rows = [
+        line for line in section.splitlines() if line.startswith("| Browser built-in PDF viewer")
+    ]
     assert len(rows) == 1, (
         "the browser built-in viewer must be one row of the known-origin "
         f"table, so it is classified rather than merely mentioned; found {rows!r}"
@@ -122,8 +124,11 @@ def test_the_audit_has_a_known_origin_list():
 
 
 def test_browser_built_in_viewers_are_known_origin_and_never_a_finding():
-    row = next(line for line in _section("## Known origins").splitlines()
-               if line.startswith("| Browser built-in PDF viewer"))
+    row = next(
+        line
+        for line in _section("## Known origins").splitlines()
+        if line.startswith("| Browser built-in PDF viewer")
+    )
     cells = [cell.strip() for cell in row.strip("|").split("|")]
     verdict = cells[-1]
     assert len(cells) == 3, f"known-origin row lost a column: {cells!r}"
@@ -161,15 +166,11 @@ def test_the_tracking_url_rule_is_stated_as_expected_behaviour():
 
 def test_only_an_origin_outside_the_list_is_unexplained():
     text = _flat(_text())
-    assert re.search(
-        r"escalated as unexplained when its origin is not on this list", text
-    ), (
+    assert re.search(r"escalated as unexplained when its origin is not on this list", text), (
         "the escalation rule is the load-bearing half of #3450: an origin on "
         "the list is an explanation, so only an origin off it is unexplained"
     )
-    assert re.search(
-        r"does not mean [\"']unexplained[\"']", text
-    ), (
+    assert re.search(r"does not mean [\"']unexplained[\"']", text), (
         "the client-used column being blank must be stated as 'not observed', "
         "not as 'unexplained' -- that conflation is what re-escalated rows"
     )
@@ -197,8 +198,7 @@ def test_the_retired_inference_is_named_rather_than_silently_dropped():
         "the known-origin section must name the retirement explicitly"
     )
     assert re.search(r"false", section, re.I), (
-        "it must say the retired premise is known false, not merely that the "
-        "old wording is gone"
+        "it must say the retired premise is known false, not merely that the old wording is gone"
     )
     assert re.search(r"no Adobe/Foxit-class reader", section), (
         "the retired inference must be quoted in the procedure, so the next "
@@ -233,17 +233,14 @@ def test_nothing_claims_the_2026_08_17_event_was_re_observed():
         "the procedure must state that the origin was established without "
         "re-running the 2026-08-17 event"
     )
-    for claim in ("re-ran the 2026-08-17", "re-run of the 2026-08-17",
-                  "re-verified the origin"):
+    for claim in ("re-ran the 2026-08-17", "re-run of the 2026-08-17", "re-verified the origin"):
         assert claim not in text, (
-            f"{claim!r} would claim a re-run #3450 says is neither required "
-            "nor possible"
+            f"{claim!r} would claim a re-run #3450 says is neither required nor possible"
         )
 
 
 def test_the_known_origin_table_is_well_formed():
-    rows = [line for line in _section("## Known origins").splitlines()
-            if line.startswith("|")]
+    rows = [line for line in _section("## Known origins").splitlines() if line.startswith("|")]
     assert len(rows) >= 4, (
         f"known-origin table lost rows: {rows!r} -- every accepted origin "
         "class needs a row, or the list is a partial one that reads as complete"

@@ -37,6 +37,7 @@ Usage:
   python scripts/check-swarm-images.py scope --base SHA [--event pull_request]
   python scripts/check-swarm-images.py manifest --owner OWNER --sha SHA --out FILE
 """
+
 from __future__ import annotations
 
 import argparse
@@ -142,7 +143,9 @@ def compose_builds(root: Path) -> list[Build]:
         try:
             doc = _load(path)
         except yaml.YAMLError as exc:
-            builds.append(Build(rel, "?", None, "", "Dockerfile", None, {}, f"unparseable YAML: {exc}"))
+            builds.append(
+                Build(rel, "?", None, "", "Dockerfile", None, {}, f"unparseable YAML: {exc}")
+            )
             continue
         services = doc.get("services") if isinstance(doc, dict) else None
         if not isinstance(services, dict):
@@ -321,7 +324,9 @@ def check_completeness(
         for key, value in b.args.items():
             if key == "GIT_SHA":
                 if not row.stamp:
-                    errors.append(f"{where}: passes GIT_SHA but row {row.image!r} has no `stamp: true`")
+                    errors.append(
+                        f"{where}: passes GIT_SHA but row {row.image!r} has no `stamp: true`"
+                    )
                 continue
             if value is None or "$" in value:
                 errors.append(
@@ -337,7 +342,9 @@ def check_completeness(
 
     for ctx in exempt:
         if ctx not in referenced:
-            errors.append(f"EXEMPT_CONTEXTS entry {ctx} is not referenced by any compose file; remove it")
+            errors.append(
+                f"EXEMPT_CONTEXTS entry {ctx} is not referenced by any compose file; remove it"
+            )
     return errors, report
 
 
@@ -370,7 +377,9 @@ def check_stacks(root: Path, globs=SWARM_STACK_GLOBS) -> tuple[list[str], list[P
         for name, svc in services.items():
             svc = svc or {}
             if "build" in svc:
-                errors.append(f"{rel}: service {name} has `build:`; swarm ignores it. Reference a pushed image by digest")
+                errors.append(
+                    f"{rel}: service {name} has `build:`; swarm ignores it. Reference a pushed image by digest"
+                )
             image = svc.get("image")
             if image is None:
                 if "build" not in svc:
@@ -392,14 +401,19 @@ def changed_files(base: str, head: str = "HEAD", root: Path = ROOT) -> list[str]
     try:
         out = subprocess.run(
             ["git", "diff", "--name-only", base, head],
-            cwd=root, check=True, capture_output=True, text=True,
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
         ).stdout
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
     return [line for line in out.splitlines() if line]
 
 
-def scoped_images(rows: list[Row], event: str, changed: list[str] | None, workflow: str = WORKFLOW) -> list[str]:
+def scoped_images(
+    rows: list[Row], event: str, changed: list[str] | None, workflow: str = WORKFLOW
+) -> list[str]:
     """Images of `scoped` rows that must build.
 
     Everything outside a pull_request builds in full (a push to main is what
@@ -436,7 +450,8 @@ def registry_digest(ref: str, attempts: int = 3, delay: int = 15) -> str:
     for attempt in range(1, attempts + 1):
         proc = subprocess.run(
             ["docker", "buildx", "imagetools", "inspect", ref, "--format", "{{.Manifest.Digest}}"],
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
         )
         value = proc.stdout.strip()
         if proc.returncode == 0 and DIGEST.match(value):
@@ -569,8 +584,12 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.owner and args.sha and args.out):
         ap.error("manifest needs --owner, --sha and --out")
     manifest = build_manifest(
-        root, args.owner, args.sha, workflow=args.workflow,
-        repository=os.environ.get("GITHUB_REPOSITORY", ""), run_id=os.environ.get("GITHUB_RUN_ID", ""),
+        root,
+        args.owner,
+        args.sha,
+        workflow=args.workflow,
+        repository=os.environ.get("GITHUB_REPOSITORY", ""),
+        run_id=os.environ.get("GITHUB_RUN_ID", ""),
     )
     args.out.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

@@ -103,6 +103,7 @@ in this file.
 Applied at image build like txtcmds_priority_patch.py; fails the build if the
 pinned upstream text drifts.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -243,7 +244,9 @@ def apply_patch(target: Path) -> str:
     ):
         count = text.count(old)
         if count != 1:
-            raise SystemExit(f"service_request_log_patch: expected exactly 1 match for {name} in {target}, found {count}")
+            raise SystemExit(
+                f"service_request_log_patch: expected exactly 1 match for {name} in {target}, found {count}"
+            )
     text = (
         text.replace(CLASS_ANCHOR, CLASS_NEW, 1)
         .replace(KEX_OLD, KEX_NEW, 1)

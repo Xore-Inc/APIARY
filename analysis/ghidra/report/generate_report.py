@@ -89,8 +89,7 @@ def table(headers: list, rows: list, note: str = "") -> str:
     capped = rows[:MAX_ROWS]
     head = "".join(f"<th>{esc(h)}</th>" for h in headers)
     body = "".join(
-        "<tr>" + "".join(f"<td>{esc(cell)}</td>" for cell in row) + "</tr>"
-        for row in capped
+        "<tr>" + "".join(f"<td>{esc(cell)}</td>" for cell in row) + "</tr>" for row in capped
     )
     more = ""
     if len(rows) > len(capped):
@@ -102,9 +101,7 @@ def kv_table(pairs: list) -> str:
     rows = [(label, value) for label, value in pairs if value not in (None, "")]
     if not rows:
         return empty("not observed")
-    body = "".join(
-        f"<tr><th>{esc(label)}</th><td>{esc(value)}</td></tr>" for label, value in rows
-    )
+    body = "".join(f"<tr><th>{esc(label)}</th><td>{esc(value)}</td></tr>" for label, value in rows)
     return f"<table class='kv'><tbody>{body}</tbody></table>"
 
 
@@ -137,13 +134,8 @@ def header_section(result: dict) -> str:
 
 
 def functions_section(result: dict) -> str:
-    funcs = sorted(
-        result.get("functions") or [], key=lambda f: -(f.get("size") or 0)
-    )
-    rows = [
-        (f.get("address"), f.get("name"), f.get("signature"), f.get("size"))
-        for f in funcs
-    ]
+    funcs = sorted(result.get("functions") or [], key=lambda f: -(f.get("size") or 0))
+    rows = [(f.get("address"), f.get("name"), f.get("signature"), f.get("size")) for f in funcs]
     note = ""
     if result.get("functions_truncated"):
         note = '<p class="note">The analyzer truncated the function list.</p>'
@@ -270,14 +262,16 @@ def capa_section(result: dict) -> str:
         for a in (capa.get("attack") or [])
     ]
     body += "<h3>MITRE ATT&amp;CK</h3>" + table(
-        ["id", "tactic", "technique", "subtechnique"], attack_rows)
+        ["id", "tactic", "technique", "subtechnique"], attack_rows
+    )
 
     mbc_rows = [
         (m.get("id"), m.get("objective"), m.get("behavior"), m.get("method"))
         for m in (capa.get("mbc") or [])
     ]
     body += "<h3>Malware Behavior Catalog</h3>" + table(
-        ["id", "objective", "behavior", "method"], mbc_rows)
+        ["id", "objective", "behavior", "method"], mbc_rows
+    )
 
     return section(
         "Capabilities (capa)",
@@ -350,7 +344,9 @@ def ai_triage_section(result: dict) -> str:
     behaviors = [(b,) for b in (triage.get("behaviors") or [])]
     body += "<h3>Behaviors</h3>" + table(["behavior"], behaviors)
     if triage.get("evidence_shown"):
-        body += f'<p class="note">Evidence shown to the model: {esc(triage["evidence_shown"], 500)}</p>'
+        body += (
+            f'<p class="note">Evidence shown to the model: {esc(triage["evidence_shown"], 500)}</p>'
+        )
     return section(
         "AI triage",
         body,
@@ -391,13 +387,18 @@ def revdeck_section(result: dict) -> str:
         used = followups.get("used") or {}
         budget = followups.get("budget") or {}
         body += "<h3>Automatic follow-up steps</h3>"
-        body += kv_table([
-            ("Status", followups.get("status")),
-            ("Turns", f"{used.get('turns', 0)} of {budget.get('turns', '?')}"),
-            ("Estimated tokens", f"{used.get('tokens_estimated', 0)} of {budget.get('tokens_estimated', '?')}"),
-            ("Run time", f"{used.get('seconds', 0)} s of {budget.get('seconds', '?')} s"),
-            ("Stopped because", followups.get("stop_reason") or "all recommended steps ran"),
-        ])
+        body += kv_table(
+            [
+                ("Status", followups.get("status")),
+                ("Turns", f"{used.get('turns', 0)} of {budget.get('turns', '?')}"),
+                (
+                    "Estimated tokens",
+                    f"{used.get('tokens_estimated', 0)} of {budget.get('tokens_estimated', '?')}",
+                ),
+                ("Run time", f"{used.get('seconds', 0)} s of {budget.get('seconds', '?')} s"),
+                ("Stopped because", followups.get("stop_reason") or "all recommended steps ran"),
+            ]
+        )
         rows = []
         for d in done:
             step = d.get("step") or {}
@@ -406,16 +407,25 @@ def revdeck_section(result: dict) -> str:
                 what += f" {step['function']}"
                 if d.get("resolved_function") and d["resolved_function"] != step["function"]:
                     what += f" ({d['resolved_function']})"
-            rows.append((d.get("index"), what, d.get("status"), d.get("tool_calls"), step.get("why", "")))
+            rows.append(
+                (d.get("index"), what, d.get("status"), d.get("tool_calls"), step.get("why", ""))
+            )
         if rows:
             body += table(["#", "step", "status", "tool calls", "why"], rows)
         for d in done:
             finding = d.get("answer") or d.get("error") or ""
             if finding:
-                body += (f'<h4>Follow-up {esc(d.get("index"))} finding</h4>'
-                         f'<p class="prose">{esc(finding, 8000)}</p>')
-        not_run = [(s.get("tool", "") + (f" {s['function']}" if s.get("function") else ""), s.get("why", ""))
-                   for s in (followups.get("not_run") or [])]
+                body += (
+                    f"<h4>Follow-up {esc(d.get('index'))} finding</h4>"
+                    f'<p class="prose">{esc(finding, 8000)}</p>'
+                )
+        not_run = [
+            (
+                s.get("tool", "") + (f" {s['function']}" if s.get("function") else ""),
+                s.get("why", ""),
+            )
+            for s in (followups.get("not_run") or [])
+        ]
         if not_run:
             body += "<h3>Recommended but not run</h3>" + table(["step", "why"], not_run)
         if rd.get("initial_answer"):
@@ -438,7 +448,7 @@ def revdeck_section(result: dict) -> str:
         body,
         "A second, independent AI aid — Rev·Deck's own bounded autonomous "
         "tool-calling loop against the Ghidra service, distinct from AI "
-        "triage above. A \"max_turns\" status means the step budget ran out "
+        'triage above. A "max_turns" status means the step budget ran out '
         "before the model finished; the answer is still its best-effort "
         "synthesis, kept rather than discarded, and worth reading with the "
         "same skepticism as any other unverified claim here.",
@@ -475,20 +485,22 @@ footer { margin-top: 3rem; font-size: .78rem; opacity: .65; }
 def build_html(result: dict, results_dir: Path) -> str:
     sha = result.get("sha256", "")
 
-    sections = "".join([
-        header_section(result),
-        functions_section(result),
-        strings_section(result),
-        imports_section(result),
-        crypto_section(result),
-        call_graph_section(result, results_dir),
-        structural_section(result),
-        fuzzy_hash_section(result),
-        capa_section(result),
-        floss_section(result),
-        ai_triage_section(result),
-        revdeck_section(result),
-    ])
+    sections = "".join(
+        [
+            header_section(result),
+            functions_section(result),
+            strings_section(result),
+            imports_section(result),
+            crypto_section(result),
+            call_graph_section(result, results_dir),
+            structural_section(result),
+            fuzzy_hash_section(result),
+            capa_section(result),
+            floss_section(result),
+            ai_triage_section(result),
+            revdeck_section(result),
+        ]
+    )
 
     return f"""<!doctype html>
 <html lang="en">
@@ -562,17 +574,16 @@ def build_report(result: dict, results_dir: Path) -> str | None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Render a Ghidra result JSON as a report."
-    )
+    parser = argparse.ArgumentParser(description="Render a Ghidra result JSON as a report.")
     parser.add_argument("sha256", help="Sample SHA-256 (result file is {sha256}_ghidra.json)")
     parser.add_argument(
         "--results-dir",
         default=os.environ.get("GHIDRA_RESULTS_DIR", "/ghidra-results"),
         help="Directory holding {sha256}_ghidra.json (default: $GHIDRA_RESULTS_DIR)",
     )
-    parser.add_argument("--pdf", action="store_true",
-                         help="Also write a .pdf, if WeasyPrint is installed")
+    parser.add_argument(
+        "--pdf", action="store_true", help="Also write a .pdf, if WeasyPrint is installed"
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 

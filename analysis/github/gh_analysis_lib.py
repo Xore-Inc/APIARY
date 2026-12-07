@@ -13,6 +13,7 @@ Rules this module keeps:
     removed when the step that needed them finishes.
   - Commits use the existing project identity and carry no AI attribution.
 """
+
 from __future__ import annotations
 
 import csv
@@ -34,11 +35,19 @@ from pathlib import Path
 REPO = os.environ.get("GITHUB_REPO", "Xore/Honeypot")
 CLONE = Path(os.environ.get("GITHUB_CLONE", "/var/lib/honeypot-github/repo"))
 STORE = Path(os.environ.get("PAYLOAD_STORE_DEST", "/mnt/usb-recovery/apiary-payload-samples"))
-SYNC_SCRIPT = Path(os.environ.get(
-    "PAYLOAD_STORE_SYNC", "/usr/local/libexec/apiary-payload-store/payload-samples-store-sync.sh"))
+SYNC_SCRIPT = Path(
+    os.environ.get(
+        "PAYLOAD_STORE_SYNC",
+        "/usr/local/libexec/apiary-payload-store/payload-samples-store-sync.sh",
+    )
+)
 WORK_ROOT = Path(os.environ.get("GH_ANALYSIS_WORK_ROOT", "/run/honeypot-github-work"))
-RESULTS_DIR = Path(os.environ.get("GITHUB_ANALYSIS_RESULTS_DIR", "/var/lib/honeypot-github/results"))
-PENDING_DIR = Path(os.environ.get("GITHUB_ANALYSIS_PENDING_DIR", "/var/lib/honeypot-github/pending"))
+RESULTS_DIR = Path(
+    os.environ.get("GITHUB_ANALYSIS_RESULTS_DIR", "/var/lib/honeypot-github/results")
+)
+PENDING_DIR = Path(
+    os.environ.get("GITHUB_ANALYSIS_PENDING_DIR", "/var/lib/honeypot-github/pending")
+)
 API_BASE = f"https://api.github.com/repos/{REPO}"
 
 # The archive password is read from PAYLOAD_ARCHIVE_PASSWORD (build-sample-archive.py).
@@ -73,8 +82,16 @@ def month_of(first_seen: str) -> str:
 def archive_rel_path(row: dict) -> str:
     """payloads/<platform>/<kind>/<family>/<YYYY-MM>/<sha256>.7z (the sorted layout)."""
     sha = row["sha256"]
-    return "/".join(["payloads", row["platform"], row["kind"], row["family"],
-                     month_of(row.get("first_seen", "")), f"{sha}.7z"])
+    return "/".join(
+        [
+            "payloads",
+            row["platform"],
+            row["kind"],
+            row["family"],
+            month_of(row.get("first_seen", "")),
+            f"{sha}.7z",
+        ]
+    )
 
 
 def rules_rel_path(row: dict) -> str:
@@ -107,9 +124,21 @@ def decrypt_store_sample(row: dict, dest_dir: Path) -> Path:
     enc = STORE / row["store_path"]
     out = dest_dir / "sample.bin"
     subprocess.run(
-        ["gpg", "--batch", "--quiet", "--no-tty", "--decrypt", "--passphrase-file",
-         str(store_passphrase_file()), "--output", str(out), str(enc)],
-        check=True, timeout=900)
+        [
+            "gpg",
+            "--batch",
+            "--quiet",
+            "--no-tty",
+            "--decrypt",
+            "--passphrase-file",
+            str(store_passphrase_file()),
+            "--output",
+            str(out),
+            str(enc),
+        ],
+        check=True,
+        timeout=900,
+    )
     os.chmod(out, 0o600)
     if sha256_file(out) != row["sha256"]:
         out.unlink(missing_ok=True)
@@ -138,6 +167,7 @@ def work_dir(sha256: str):
 
 # --- GitHub token plumbing -------------------------------------------------
 
+
 def _token() -> str:
     token = os.environ.get("GH_PAT", "")
     if not token:
@@ -151,20 +181,30 @@ def askpass():
     fd, path = tempfile.mkstemp(prefix="gh-askpass-", dir=WORK_ROOT if WORK_ROOT.exists() else None)
     try:
         with os.fdopen(fd, "w") as f:
-            f.write('#!/bin/sh\ncase "$1" in *Username*) echo x-access-token ;;'
-                    ' *) printf "%s\\n" "$GH_PAT" ;; esac\n')
+            f.write(
+                '#!/bin/sh\ncase "$1" in *Username*) echo x-access-token ;;'
+                ' *) printf "%s\\n" "$GH_PAT" ;; esac\n'
+            )
         os.chmod(path, stat.S_IRWXU)
         yield path
     finally:
         Path(path).unlink(missing_ok=True)
 
 
-def git(args: list, cwd: Path = CLONE, check: bool = True, timeout: int = 300) -> subprocess.CompletedProcess:
+def git(
+    args: list, cwd: Path = CLONE, check: bool = True, timeout: int = 300
+) -> subprocess.CompletedProcess:
     """Run git in the clone with GH_PAT available through askpass for remote operations."""
     with askpass() as helper:
         env = dict(os.environ, GIT_ASKPASS=helper, GIT_TERMINAL_PROMPT="0", GH_PAT=_token())
-        return subprocess.run(["git", "-C", str(cwd), *args], env=env, check=check,
-                              timeout=timeout, capture_output=True, text=True)
+        return subprocess.run(
+            ["git", "-C", str(cwd), *args],
+            env=env,
+            check=check,
+            timeout=timeout,
+            capture_output=True,
+            text=True,
+        )
 
 
 def git_identity(*args: str) -> list:
@@ -197,7 +237,9 @@ def commit_and_push(message: str, paths: list) -> str:
     return git(["rev-parse", "HEAD"]).stdout.strip()
 
 
-def api_request(path: str, data: bytes | None = None, accept: str = "application/vnd.github+json") -> bytes:
+def api_request(
+    path: str, data: bytes | None = None, accept: str = "application/vnd.github+json"
+) -> bytes:
     req = urllib.request.Request(f"{API_BASE}{path}" if path.startswith("/") else path, data=data)
     req.add_header("Accept", accept)
     req.add_header("Authorization", f"Bearer {_token()}")
@@ -217,6 +259,7 @@ def api_json(path: str) -> dict:
 
 # --- payloads/INDEX.csv in the clone ---------------------------------------
 
+
 def read_index(path: Path) -> tuple:
     with path.open(newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
@@ -234,6 +277,7 @@ def write_index(path: Path, fields: list, rows: dict) -> None:
 
 
 # --- results for the dashboard (APIARY results dir, read by the importer) ---
+
 
 def write_result(sha256: str, payload: dict) -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)

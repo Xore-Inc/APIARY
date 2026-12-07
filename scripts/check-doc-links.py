@@ -15,6 +15,7 @@ Semantic staleness ("this says 31 stacks, there are 37") still needs a reader.
 Usage: scripts/check-doc-links.py [path ...]   (default: tracked *.md)
 Exit:  0 clean, 1 broken links found, 2 bad usage.
 """
+
 import re
 import subprocess
 import sys
@@ -98,7 +99,9 @@ def main(argv: list[str]) -> int:
     for b in broken:
         print(f"BROKEN {b}", file=sys.stderr)
     if broken:
-        print(f"\n{len(broken)} broken of {checked} local refs in {len(docs)} files", file=sys.stderr)
+        print(
+            f"\n{len(broken)} broken of {checked} local refs in {len(docs)} files", file=sys.stderr
+        )
         return 1
     print(f"OK — {checked} local refs in {len(docs)} files all resolve")
     return 0

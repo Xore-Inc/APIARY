@@ -24,6 +24,7 @@ handled through zlib.decompressobj, #2088), matching this directory's own
 validate_corpus.py and analysis/ghidra/models/*.py's stated "one less
 supply-chain surface" convention.
 """
+
 from __future__ import annotations
 
 import base64
@@ -47,6 +48,7 @@ class DecodeStep:
     """One transform applied during a decode chain -- part of the
     provenance record #154's acceptance criteria requires ("Decoder is
     non-executing, bounded... and records provenance")."""
+
     transform: str  # "base64", "gzip", "zlib", or "xor:0x<hex>"
     input_sha256: str
     output_sha256: str
@@ -179,7 +181,9 @@ def _try_xor_then_decompress(data: bytes, max_output: int) -> tuple[bytes, str, 
     return None
 
 
-def bounded_decode(data: bytes, max_depth: int = MAX_DEPTH, max_output: int = MAX_OUTPUT_BYTES) -> DecodeResult:
+def bounded_decode(
+    data: bytes, max_depth: int = MAX_DEPTH, max_output: int = MAX_OUTPUT_BYTES
+) -> DecodeResult:
     """Repeatedly tries base64-decode then gzip/zlib-decompress (with a
     single-byte-XOR fallback in between) until nothing further peels off,
     the depth cap is hit, or an intermediate result would exceed
@@ -211,7 +215,9 @@ def bounded_decode(data: bytes, max_depth: int = MAX_DEPTH, max_output: int = MA
         try:
             decompressed = _try_decompress(current, max_output)
         except _OutputCapExceeded as exc:
-            return DecodeResult(False, b"", chain, True, f"{exc.transform} output exceeds max_output")
+            return DecodeResult(
+                False, b"", chain, True, f"{exc.transform} output exceeds max_output"
+            )
         if decompressed is not None:
             out, transform = decompressed
             chain.append(DecodeStep(transform, input_hash, _sha256(out), len(out)))
@@ -221,10 +227,14 @@ def bounded_decode(data: bytes, max_depth: int = MAX_DEPTH, max_output: int = MA
         try:
             xor_result = _try_xor_then_decompress(current, max_output)
         except _OutputCapExceeded as exc:
-            return DecodeResult(False, b"", chain, True, f"xor+{exc.transform} output exceeds max_output")
+            return DecodeResult(
+                False, b"", chain, True, f"xor+{exc.transform} output exceeds max_output"
+            )
         if xor_result is not None:
             out, transform, key = xor_result
-            chain.append(DecodeStep(f"xor:0x{key:02x}+{transform}", input_hash, _sha256(out), len(out)))
+            chain.append(
+                DecodeStep(f"xor:0x{key:02x}+{transform}", input_hash, _sha256(out), len(out))
+            )
             current = out
             continue
 
@@ -251,12 +261,16 @@ def bounded_decode(data: bytes, max_depth: int = MAX_DEPTH, max_output: int = MA
     # never does over any non-trivial length.
     verified_transforms = {"gzip", "zlib"}
     has_verified_step = any(
-        step.transform in verified_transforms or step.transform.split("+", 1)[-1] in verified_transforms
+        step.transform in verified_transforms
+        or step.transform.split("+", 1)[-1] in verified_transforms
         for step in chain
     )
     if not has_verified_step and not looks_like_text(current):
         return DecodeResult(
-            False, b"", chain, truncated,
+            False,
+            b"",
+            chain,
+            truncated,
             "decoded through base64 only, and the result doesn't look like real text -- "
             "no gzip/zlib/xor+gzip layer ever verified it; likely truncated or not actually encoded",
         )
@@ -316,6 +330,7 @@ def extract_candidate_blob(raw_text: str) -> str | None:
 # ---------------------------------------------------------------------------
 # Chunk correlation
 # ---------------------------------------------------------------------------
+
 
 @dataclasses.dataclass
 class ChunkMessage:

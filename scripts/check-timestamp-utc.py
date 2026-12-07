@@ -33,6 +33,7 @@ etc.), and a template-level scan cannot see that value's type.
 
 Usage: python scripts/check-timestamp-utc.py
 """
+
 from __future__ import annotations
 
 import re

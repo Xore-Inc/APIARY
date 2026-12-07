@@ -30,6 +30,7 @@ one more place a re-added duplicate could hide.
 
 Usage: python scripts/check-docs-reachable.py
 """
+
 from __future__ import annotations
 
 import re
@@ -52,7 +53,9 @@ LINK = re.compile(r"\]\(\s*<?([^)\s>#]+\.md)>?(?:#[^)]*)?\s*\)")
 def tracked_docs() -> set[Path]:
     out = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "docs/*.md", "docs/**/*.md"],
-        check=True, capture_output=True, text=True,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout
     return {(ROOT / line).resolve() for line in out.splitlines() if line}
 
@@ -71,15 +74,18 @@ def main() -> int:
                 seen.add(resolved)
                 queue.append(resolved)
     unreachable = sorted(
-        rel for rel in (str(p.relative_to(ROOT)) for p in docs - seen)
-        if not rel.startswith(EXEMPT)
+        rel for rel in (str(p.relative_to(ROOT)) for p in docs - seen) if not rel.startswith(EXEMPT)
     )
     if unreachable:
-        print("docs not reachable from docs/README.md (link them from the map, or from a README it reaches):")
+        print(
+            "docs not reachable from docs/README.md (link them from the map, or from a README it reaches):"
+        )
         for rel in unreachable:
             print(f"  - {rel}")
         return 1
-    print(f"docs reachability check passed ({len(seen)} reachable, {len(docs) - len(seen)} in exempt record trees)")
+    print(
+        f"docs reachability check passed ({len(seen)} reachable, {len(docs) - len(seen)} in exempt record trees)"
+    )
     return 0
 
 

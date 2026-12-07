@@ -43,6 +43,7 @@ Usage:
     ./regenerate_pre_2393.py --api-base http://<ollama-host>:11434
     ./regenerate_pre_2393.py --dry-run        # list what would be rescored
 """
+
 import argparse
 import hashlib
 import json
@@ -73,9 +74,7 @@ DEFAULT_ADJUDICATOR = "qwen2.5-coder:7b-instruct-q4_K_M"
 # this is re-running for the same answer. Named once so the refusal below can
 # name the number the body actually carries.
 ADJUDICATOR_NUM_PREDICT = 1024
-UNAVAILABLE_NOTE = (
-    "embedding model unavailable; existing annotations remain the source of truth"
-)
+UNAVAILABLE_NOTE = "embedding model unavailable; existing annotations remain the source of truth"
 # Why a row in a regenerated artifact earns nothing. Carried in the row itself
 # rather than only in the artifact totals, because the number a reader is
 # comparing has to be readable: a zero with no stated reason is a model that
@@ -150,21 +149,31 @@ def build_chat(api_base: str, model: str):
     that never ran. Refused before the closure exists, so no request is built.
     """
     refuse_harmony_model_without_adaptation(
-        model, producer="corpus/regenerate_pre_2393.py",
-        num_predict=ADJUDICATOR_NUM_PREDICT)
+        model, producer="corpus/regenerate_pre_2393.py", num_predict=ADJUDICATOR_NUM_PREDICT
+    )
     base = api_base.rstrip("/")
     if base.endswith("/v1"):
         base = base[: -len("/v1")]
 
     def chat(system: str, prompt: str) -> str:
-        body = json.dumps({
-            "model": model,
-            "messages": [{"role": "system", "content": system},
-                         {"role": "user", "content": prompt}],
-            "stream": False, "think": False, "format": "json",
-            "options": {"temperature": 0, "seed": 144, "num_ctx": 8192,
-                        "num_predict": ADJUDICATOR_NUM_PREDICT},
-        }).encode()
+        body = json.dumps(
+            {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                "stream": False,
+                "think": False,
+                "format": "json",
+                "options": {
+                    "temperature": 0,
+                    "seed": 144,
+                    "num_ctx": 8192,
+                    "num_predict": ADJUDICATOR_NUM_PREDICT,
+                },
+            }
+        ).encode()
         req = urllib.request.Request(f"{base}/api/chat", data=body, method="POST")
         req.add_header("Content-Type", "application/json")
         try:
@@ -215,8 +224,9 @@ def rescore_source(doc: dict, rubric: dict, scorer, adjudicator_for) -> dict:
         # on -- so an answer the cap ended scores zero here for exactly the
         # reason it scored zero live.
         done_reason = stored_done_reason(stored)
-        fresh = scorer.score(answer, case_rubric, adjudicate=adjudicator_for(case_name),
-                             done_reason=done_reason)
+        fresh = scorer.score(
+            answer, case_rubric, adjudicate=adjudicator_for(case_name), done_reason=done_reason
+        )
         gate_field = scorer.gate_field_for(case_rubric)
         if done_reason is None:
             # Fail closed, and separately from the cap. was_capped() reads an
@@ -267,16 +277,25 @@ def rescore_source(doc: dict, rubric: dict, scorer, adjudicator_for) -> dict:
         "percent": round(100.0 * total / total_max, 1) if total_max else 0.0,
         "moved_cases": sorted(name for name, row in cases.items() if row.get("moved")),
         "out_of_rubric": sorted(out_of_rubric),
-        "unscorable_cases": sorted(name for name, row in cases.items()
-                                   if row.get("unscorable")),
+        "unscorable_cases": sorted(name for name, row in cases.items() if row.get("unscorable")),
         "done_reason_absent_cases": sum(
-            1 for name, row in cases.items()
-            if name not in out_of_rubric and row.get("stored_done_reason") is None),
+            1
+            for name, row in cases.items()
+            if name not in out_of_rubric and row.get("stored_done_reason") is None
+        ),
     }
 
 
-def build_artifact(source_path: Path, doc: dict, result: dict, *, api_base: str,
-                   embed_model: str, adjudicator_model: str, generated_at: str) -> dict:
+def build_artifact(
+    source_path: Path,
+    doc: dict,
+    result: dict,
+    *,
+    api_base: str,
+    embed_model: str,
+    adjudicator_model: str,
+    generated_at: str,
+) -> dict:
     return {
         "regenerated_for_issue": 2556,
         "generated_at": generated_at,
@@ -289,15 +308,18 @@ def build_artifact(source_path: Path, doc: dict, result: dict, *, api_base: str,
             "regenerated_from": str(source_path.relative_to(REPO_ROOT)),
             "regenerated_from_sha256": sha256_of(source_path),
             "source_generation": (
-                "pre-#2393 corpus scorer; see \"Scorer generations across stored "
-                "results\" in docs/analysis/ghidra/benchmarks/corpus/README.md"
+                'pre-#2393 corpus scorer; see "Scorer generations across stored '
+                'results" in docs/analysis/ghidra/benchmarks/corpus/README.md'
             ),
             "measurement": (
                 "none -- the stored answers are rescored verbatim, no model was "
                 "asked anything. Only the matcher moved."
             ),
-            "adjudicator": {"api_base": api_base, "embed_model": embed_model,
-                            "chat_model": adjudicator_model},
+            "adjudicator": {
+                "api_base": api_base,
+                "embed_model": embed_model,
+                "chat_model": adjudicator_model,
+            },
         },
         "model": doc.get("model"),
         "model_digest": doc.get("model_digest"),
@@ -337,8 +359,16 @@ def render_readme(artifacts: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def regenerate(*, corpus_dir: Path, out_root: Path, api_base: str, embed_model: str,
-               adjudicator_model: str, date_stamp: str, dry_run: bool = False) -> int:
+def regenerate(
+    *,
+    corpus_dir: Path,
+    out_root: Path,
+    api_base: str,
+    embed_model: str,
+    adjudicator_model: str,
+    date_stamp: str,
+    dry_run: bool = False,
+) -> int:
     # Pre-existing, untouched by #3172 and left for the reviewer: this reads the
     # rubric ENVELOPE, where record_baseline.py reads `["cases"]`, so every
     # case_name misses the lookup below and every case takes rescore_source()'s
@@ -366,6 +396,7 @@ def regenerate(*, corpus_dir: Path, out_root: Path, api_base: str, embed_model: 
         return 0
 
     import claims
+
     scorer = load_scorer()
     chat = build_chat(api_base, adjudicator_model)
 
@@ -380,17 +411,22 @@ def regenerate(*, corpus_dir: Path, out_root: Path, api_base: str, embed_model: 
     for path in sources:
         doc = json.loads(path.read_text())
         result = rescore_source(doc, rubric, scorer, adjudicator_for)
-        artifact = build_artifact(path, doc, result, api_base=api_base,
-                                  embed_model=embed_model,
-                                  adjudicator_model=adjudicator_model,
-                                  generated_at=generated_at)
-        (run_dir / f"{path.stem}.rescored.json").write_text(
-            json.dumps(artifact, indent=2) + "\n"
+        artifact = build_artifact(
+            path,
+            doc,
+            result,
+            api_base=api_base,
+            embed_model=embed_model,
+            adjudicator_model=adjudicator_model,
+            generated_at=generated_at,
         )
+        (run_dir / f"{path.stem}.rescored.json").write_text(json.dumps(artifact, indent=2) + "\n")
         artifacts.append(artifact)
-        print(f"{path.name}: {doc.get('total_score')} -> {artifact['total_score']} "
-              f"of {artifact['total_max_score']} "
-              f"(moved: {', '.join(artifact['moved_cases']) or 'none'})")
+        print(
+            f"{path.name}: {doc.get('total_score')} -> {artifact['total_score']} "
+            f"of {artifact['total_max_score']} "
+            f"(moved: {', '.join(artifact['moved_cases']) or 'none'})"
+        )
 
     (run_dir / "README.md").write_text(render_readme(artifacts))
     print(f"wrote {len(artifacts)} rescored artifact(s) to {run_dir}")
@@ -398,24 +434,39 @@ def regenerate(*, corpus_dir: Path, out_root: Path, api_base: str, embed_model: 
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--api-base", default=DEFAULT_API_BASE,
-                   help="Ollama base URL hosting the embedding and adjudicator models")
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument(
+        "--api-base",
+        default=DEFAULT_API_BASE,
+        help="Ollama base URL hosting the embedding and adjudicator models",
+    )
     p.add_argument("--embed-model", default=DEFAULT_EMBED_MODEL)
     p.add_argument("--adjudicator-model", default=DEFAULT_ADJUDICATOR)
     p.add_argument("--corpus-dir", type=Path, default=CORPUS_DIR)
     p.add_argument("--out-root", type=Path, default=REPO_ROOT / "docs" / "benchmarks" / "runs")
-    p.add_argument("--date", dest="date_stamp",
-                   default=datetime.now(UTC).strftime("%Y%m%d"),
-                   help="YYYYMMDD stamp for the run directory name")
-    p.add_argument("--dry-run", action="store_true",
-                   help="list the sources and their hashes without contacting any model")
+    p.add_argument(
+        "--date",
+        dest="date_stamp",
+        default=datetime.now(UTC).strftime("%Y%m%d"),
+        help="YYYYMMDD stamp for the run directory name",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="list the sources and their hashes without contacting any model",
+    )
     args = p.parse_args(argv)
-    return regenerate(corpus_dir=args.corpus_dir, out_root=args.out_root,
-                      api_base=args.api_base, embed_model=args.embed_model,
-                      adjudicator_model=args.adjudicator_model,
-                      date_stamp=args.date_stamp, dry_run=args.dry_run)
+    return regenerate(
+        corpus_dir=args.corpus_dir,
+        out_root=args.out_root,
+        api_base=args.api_base,
+        embed_model=args.embed_model,
+        adjudicator_model=args.adjudicator_model,
+        date_stamp=args.date_stamp,
+        dry_run=args.dry_run,
+    )
 
 
 if __name__ == "__main__":

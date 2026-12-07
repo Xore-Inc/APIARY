@@ -5,6 +5,7 @@ sides, the homeserver pin, the guarded host-mode port with a non-internal
 network, the file-based encryption key, the legacy profile on the Compose
 twin, and the consumers that now reach Kibana on 10.8.0.2:19601.
 """
+
 from __future__ import annotations
 
 import re
@@ -15,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 try:
     import yaml
+
     HAVE_YAML = True
 except ImportError:  # pragma: no cover - CI installs PyYAML
     HAVE_YAML = False
@@ -49,14 +51,22 @@ class KibanaStackTest(unittest.TestCase):
 
     def test_host_mode_port_guarded_and_publishable(self) -> None:
         ports = self.svc["ports"]
-        self.assertEqual(ports, [{"target": 5601, "published": 19601, "protocol": "tcp", "mode": "host"}])
-        guard = (ROOT / "ops/firewall/hosts/homeserver-swarm-host-ports.txt").read_text().split("\n")
+        self.assertEqual(
+            ports, [{"target": 5601, "published": 19601, "protocol": "tcp", "mode": "host"}]
+        )
+        guard = (
+            (ROOT / "ops/firewall/hosts/homeserver-swarm-host-ports.txt").read_text().split("\n")
+        )
         self.assertIn("tcp 19601", guard)
         wg = (ROOT / "ops/firewall/hosts/homeserver-wg-ports.txt").read_text()
-        self.assertRegex(wg, r"(?m)^tcp 19601\b", "the VPS hub path must stay open for the edge socat")
+        self.assertRegex(
+            wg, r"(?m)^tcp 19601\b", "the VPS hub path must stay open for the edge socat"
+        )
         nets = self.stack["networks"]
         self.assertEqual(set(self.svc["networks"]), {"es", "front"})
-        self.assertFalse(nets["front"].get("internal", False), "a host-mode port needs a non-internal network")
+        self.assertFalse(
+            nets["front"].get("internal", False), "a host-mode port needs a non-internal network"
+        )
         self.assertEqual(nets["es"], {"external": True, "name": "apiary-es"})
 
     def test_secrets_from_swarm_never_as_setting_variables(self) -> None:
@@ -66,22 +76,32 @@ class KibanaStackTest(unittest.TestCase):
         env = self.svc.get("environment") or {}
         self.assertFalse([k for k in env if k.startswith(("XPACK_", "ELASTICSEARCH_"))], env)
         wrapper = " ".join(self.svc["entrypoint"])
-        for name, var in (("kibana_encryption_key", "APIARY_KIBANA_ENCRYPTION_KEY"),
-                          ("kibana_es_token", "APIARY_KIBANA_ES_TOKEN"),
-                          ("kibana_anonymous_password", "APIARY_KIBANA_ANONYMOUS_PASSWORD")):
+        for name, var in (
+            ("kibana_encryption_key", "APIARY_KIBANA_ENCRYPTION_KEY"),
+            ("kibana_es_token", "APIARY_KIBANA_ES_TOKEN"),
+            ("kibana_anonymous_password", "APIARY_KIBANA_ANONYMOUS_PASSWORD"),
+        ):
             self.assertIn(f'{var}="$$(< /run/secrets/{name})"', wrapper)
         self.assertIn("exec /bin/tini -- /usr/local/bin/kibana-docker", wrapper)
-        self.assertEqual(self.stack["secrets"]["kibana_encryption_key"],
-                         {"external": True, "name": "kibana_encryption_key_v1"})
+        self.assertEqual(
+            self.stack["secrets"]["kibana_encryption_key"],
+            {"external": True, "name": "kibana_encryption_key_v1"},
+        )
         by_target = {s["target"]: s for s in self.svc["secrets"]}
-        self.assertEqual((by_target["kibana_encryption_key"]["uid"], by_target["kibana_encryption_key"]["mode"]),
-                         ("1000", 0o400))
+        self.assertEqual(
+            (by_target["kibana_encryption_key"]["uid"], by_target["kibana_encryption_key"]["mode"]),
+            ("1000", 0o400),
+        )
         config = (ROOT / "swarm/stacks/kibana/configs/kibana.yml").read_text()
         self.assertIn('elasticsearch.hosts: ["https://elasticsearch:9200"]', config)
         self.assertIn('elasticsearch.serviceAccountToken: "${APIARY_KIBANA_ES_TOKEN}"', config)
-        self.assertIn('xpack.encryptedSavedObjects.encryptionKey: "${APIARY_KIBANA_ENCRYPTION_KEY}"', config)
+        self.assertIn(
+            'xpack.encryptedSavedObjects.encryptionKey: "${APIARY_KIBANA_ENCRYPTION_KEY}"', config
+        )
         self.assertIn("elasticsearch.ssl.verificationMode: full", config)
-        self.assertEqual(self.stack["configs"]["kibana_yml"]["x-apiary-file"], "./configs/kibana.yml")
+        self.assertEqual(
+            self.stack["configs"]["kibana_yml"]["x-apiary-file"], "./configs/kibana.yml"
+        )
 
     def test_healthcheck_on_api_status(self) -> None:
         test = self.svc["healthcheck"]["test"]
@@ -91,8 +111,11 @@ class KibanaStackTest(unittest.TestCase):
     def test_consumers_reach_the_hub_address(self) -> None:
         init = load("arcane/home/honeypot-init/compose.yml")["services"]["honeypot-kibana-setup"]
         self.assertIn("KIBANA_URL=http://10.8.0.2:19601", init["environment"])
-        for rel in ("analysis/kibana-import.sh", "analysis/kibana-export.sh",
-                    "arcane/home/honeypot-init/analysis/honeypot-kibana-setup.sh"):
+        for rel in (
+            "analysis/kibana-import.sh",
+            "analysis/kibana-export.sh",
+            "arcane/home/honeypot-init/analysis/honeypot-kibana-setup.sh",
+        ):
             text = (ROOT / rel).read_text()
             self.assertNotIn("http://kibana:5601", text, rel)
             self.assertIn("http://10.8.0.2:19601", text, rel)
@@ -106,6 +129,7 @@ class KibanaStackTest(unittest.TestCase):
         self.assertIn("elasticsearch", es["services"]["es"]["networks"]["es"]["aliases"])
         lines = (ROOT / "ops/swarm/hosts/homeserver-overlay-attach.txt").read_text().splitlines()
         self.assertFalse(any(re.match(r"^\s*connect hp-elasticsearch", ln) for ln in lines))
+
 
 if __name__ == "__main__":
     unittest.main()

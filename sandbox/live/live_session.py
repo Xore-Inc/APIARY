@@ -39,8 +39,12 @@ import recorder  # noqa: E402
 
 def domain_running(domain: str) -> bool:
     try:
-        done = subprocess.run([recorder.VIRSH, "-c", recorder.LIBVIRT_URI, "domstate", domain],
-                              capture_output=True, text=True, timeout=10)
+        done = subprocess.run(
+            [recorder.VIRSH, "-c", recorder.LIBVIRT_URI, "domstate", domain],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
     return done.returncode == 0 and done.stdout.strip() == "running"
@@ -56,11 +60,36 @@ def start_control(args):
         # The CAPE worker cannot write here (its unit is read-only); this root unit can.
         Path(args.actions).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         log = open(Path(args.actions).with_name("live-control.log"), "w")
-        return subprocess.Popen([sys.executable, "-I", str(script), "serve", "--route", args.route, "--run-id", args.run_id,
-                                 "--domain", args.domain, "--control-mode", args.control_mode, "--duration", str(args.duration),
-                                 "--extend-max", "0", "--idle-fallback", str(args.idle_fallback), "--boot-allowance", "0",
-                                 "--actions", args.actions, "--fixed-end"],
-                                stdout=subprocess.DEVNULL, stderr=log, close_fds=True)
+        return subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                str(script),
+                "serve",
+                "--route",
+                args.route,
+                "--run-id",
+                args.run_id,
+                "--domain",
+                args.domain,
+                "--control-mode",
+                args.control_mode,
+                "--duration",
+                str(args.duration),
+                "--extend-max",
+                "0",
+                "--idle-fallback",
+                str(args.idle_fallback),
+                "--boot-allowance",
+                "0",
+                "--actions",
+                args.actions,
+                "--fixed-end",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=log,
+            close_fds=True,
+        )
     except OSError as exc:
         sys.stderr.write(f"live control did not start: {exc}\n")
         return None
@@ -119,19 +148,38 @@ def main(argv=None) -> int:
         print(json.dumps({"error": "stopped before the guest started", "file": ""}))
         return 1
 
-    rec = recorder.Recorder(args.domain, Path(args.out), max_seconds=args.max_seconds, expires_at=args.expires_at,
-                            job=args.job, run_id=args.run_id).start()
+    rec = recorder.Recorder(
+        args.domain,
+        Path(args.out),
+        max_seconds=args.max_seconds,
+        expires_at=args.expires_at,
+        job=args.job,
+        run_id=args.run_id,
+    ).start()
     published = False
     control = None
     if args.run_id:
         facts_control = None
         if args.control_mode:
-            facts_control = {"control_mode": args.control_mode, "started": int(time.time()), "duration": args.duration,
-                             "extend_max": 0, "idle_fallback": args.idle_fallback, "boot_allowance": 0}
+            facts_control = {
+                "control_mode": args.control_mode,
+                "started": int(time.time()),
+                "duration": args.duration,
+                "extend_max": 0,
+                "idle_fallback": args.idle_fallback,
+                "boot_allowance": 0,
+            }
         try:
-            live_common.publish_active(args.route, run_id=args.run_id, job=args.job, interactive=args.interactive == "1",
-                                       vnc={"kind": "libvirt", "domain": args.domain},
-                                       ends_by=time.time() + args.max_seconds, feeds=feeds or None, control=facts_control)
+            live_common.publish_active(
+                args.route,
+                run_id=args.run_id,
+                job=args.job,
+                interactive=args.interactive == "1",
+                vnc={"kind": "libvirt", "domain": args.domain},
+                ends_by=time.time() + args.max_seconds,
+                feeds=feeds or None,
+                control=facts_control,
+            )
             published = True
         except (OSError, ValueError) as exc:
             sys.stderr.write(f"live publish failed: {exc}\n")

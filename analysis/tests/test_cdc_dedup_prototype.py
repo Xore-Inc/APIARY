@@ -129,7 +129,9 @@ class SequentialComparisonTest(unittest.TestCase):
         self.assertTrue(results[2]["whole_file_dedup"])
 
 
-def _synth_procmon_csv(rng: random.Random, noise_rows: list, unique_row_count: int, pid_base: int) -> bytes:
+def _synth_procmon_csv(
+    rng: random.Random, noise_rows: list, unique_row_count: int, pid_base: int
+) -> bytes:
     """Build one synthetic procmon.csv-shaped export: the same golden-image
     background noise rows as every other run (interleaved, not appended --
     a real capture interleaves background service activity with whatever
@@ -152,8 +154,16 @@ def _synth_procmon_csv(rng: random.Random, noise_rows: list, unique_row_count: i
 
 
 def _make_noise_rows(rng: random.Random, count: int) -> list:
-    processes = ["svchost.exe", "services.exe", "explorer.exe", "MsMpEng.exe",
-                 "csrss.exe", "wininit.exe", "SearchIndexer.exe", "spoolsv.exe"]
+    processes = [
+        "svchost.exe",
+        "services.exe",
+        "explorer.exe",
+        "MsMpEng.exe",
+        "csrss.exe",
+        "wininit.exe",
+        "SearchIndexer.exe",
+        "spoolsv.exe",
+    ]
     ops = ["RegQueryValue", "QueryOpen", "ReadFile", "CreateFile", "CloseFile"]
     rows = []
     for i in range(count):
@@ -181,8 +191,9 @@ def _row_aware_dedup(runs: list, seen: set = None):
         rows = data.split(b"\r\n")
         row_hashes = [hashlib.blake2b(r, digest_size=16).digest() for r in rows]
         shared_bytes = sum(len(r) + 2 for r, h in zip(rows, row_hashes, strict=False) if h in seen)
-        results.append({'size': len(data), 'shared_bytes': shared_bytes,
-                         'new_bytes': len(data) - shared_bytes})
+        results.append(
+            {"size": len(data), "shared_bytes": shared_bytes, "new_bytes": len(data) - shared_bytes}
+        )
         seen.update(row_hashes)
     return results
 
@@ -232,12 +243,16 @@ class SyntheticProcmonResearchMeasurement(unittest.TestCase):
         print("\n--- record-aware (one CSV row = one chunk) ---")
         for i, r in enumerate(results):
             pct = 100 * r["shared_bytes"] / r["size"]
-            print(f"run{i}: {r['size']:,} bytes, {r['shared_bytes']:,} shared "
-                  f"({pct:.1f}%), {r['new_bytes']:,} new")
-        print(f"\n#528 finding: record-aware chunking recovers "
-              f"{reduction * 100:.1f}% aggregate across {len(runs)} synthetic "
-              f"unrelated-sample procmon.csv runs, vs <1% from generic byte-CDC "
-              f"and 0% from whole-file hashing.")
+            print(
+                f"run{i}: {r['size']:,} bytes, {r['shared_bytes']:,} shared "
+                f"({pct:.1f}%), {r['new_bytes']:,} new"
+            )
+        print(
+            f"\n#528 finding: record-aware chunking recovers "
+            f"{reduction * 100:.1f}% aggregate across {len(runs)} synthetic "
+            f"unrelated-sample procmon.csv runs, vs <1% from generic byte-CDC "
+            f"and 0% from whole-file hashing."
+        )
 
         # Runs 2 and 3 should each recover most of their bytes from the
         # shared noise rows -- this is the concrete #528 claim: unrelated

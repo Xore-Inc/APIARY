@@ -100,8 +100,7 @@ class _UpstreamCall:
     so by the time an abort is needed the connection no longer names it.
     """
 
-    def __init__(self, backend: Callable[..., dict[str, Any]], url: str,
-                 body: dict[str, Any]):
+    def __init__(self, backend: Callable[..., dict[str, Any]], url: str, body: dict[str, Any]):
         self._backend, self._url, self._body = backend, url, body
         self._lock = threading.Lock()
         self._sockets: list[socket.socket] = []
@@ -189,8 +188,8 @@ def _without_grammar_conflict(forwarded: dict[str, Any]) -> str | None:
 # Backend error texts that describe what the model did, not a failure to get
 # an answer (#3706). Lower case; matched as substrings of the error.
 _MODEL_OUTCOME_ERRORS = (
-    "token repeat limit reached",            # Ollama's degenerate-loop stop
-    "xml syntax error",                      # Ollama's qwen tool-call parser
+    "token repeat limit reached",  # Ollama's degenerate-loop stop
+    "xml syntax error",  # Ollama's qwen tool-call parser
     "returned invalid tool call arguments",  # llama-server tool-call parser
 )
 
@@ -230,13 +229,16 @@ def _block_text(value: Any) -> str:
         return value
     if not isinstance(value, list):
         return ""
-    return "".join(str(block.get("text", "")) for block in value
-                   if isinstance(block, dict) and block.get("type") == "text")
+    return "".join(
+        str(block.get("text", ""))
+        for block in value
+        if isinstance(block, dict) and block.get("type") == "text"
+    )
 
 
 def _canonical_tool(name: str) -> str:
     prefix = "mcp__apiary__"
-    return name[len(prefix):] if name.startswith(prefix) else name
+    return name[len(prefix) :] if name.startswith(prefix) else name
 
 
 def _has_expected_prompt(messages: list[dict[str, Any]], expected: str) -> bool:
@@ -275,14 +277,13 @@ def _cli_conversation(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 turns.append({"role": role, "content": blocks})
         final = str(event.get("result") or "")
         already_present = any(
-            block.get("type") == "text" and
-            str(block.get("text") or "").strip() == final.strip()
-            for turn in turns for block in turn.get("content", [])
+            block.get("type") == "text" and str(block.get("text") or "").strip() == final.strip()
+            for turn in turns
+            for block in turn.get("content", [])
             if isinstance(block, dict)
         )
         if event.get("type") == "result" and final and not already_present:
-            turns.append({"role": "assistant", "content": [
-                {"type": "text", "text": final}]})
+            turns.append({"role": "assistant", "content": [{"type": "text", "text": final}]})
     return turns
 
 
@@ -314,15 +315,25 @@ def _to_backend_messages(system: Any, messages: list[dict[str, Any]]) -> list[di
                 call_id = str(block.get("id") or f"claude_tool_{len(tool_names)}")
                 name = _canonical_tool(str(block.get("name") or ""))
                 tool_names[call_id] = name
-                calls.append({"id": call_id, "type": "function", "function": {
-                    "name": name, "arguments": block.get("input") or {}}})
+                calls.append(
+                    {
+                        "id": call_id,
+                        "type": "function",
+                        "function": {"name": name, "arguments": block.get("input") or {}},
+                    }
+                )
             elif kind == "tool_result":
                 content = block.get("content", "")
                 if isinstance(content, list):
                     content = _block_text(content)
-                tool_results.append({"role": "tool", "tool_call_id": block.get("tool_use_id"),
-                                     "tool_name": tool_names.get(str(block.get("tool_use_id")), ""),
-                                     "content": str(content)})
+                tool_results.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": block.get("tool_use_id"),
+                        "tool_name": tool_names.get(str(block.get("tool_use_id")), ""),
+                        "content": str(content),
+                    }
+                )
         # A user turn that carries tool results answers the preceding
         # assistant tool call, so the results come first and any text the CLI
         # added after them (its "no visible output" nudge) follows. Text first
@@ -356,8 +367,14 @@ def _to_anthropic_content(message: dict[str, Any]) -> list[dict[str, Any]]:
         name = str(function.get("name") or "unknown")
         if name in {"write_file", "read_file", "list_files"}:
             name = "mcp__apiary__" + name
-        content.append({"type": "tool_use", "id": str(call.get("id") or f"toolu_{index}"),
-                        "name": name, "input": arguments})
+        content.append(
+            {
+                "type": "tool_use",
+                "id": str(call.get("id") or f"toolu_{index}"),
+                "name": name,
+                "input": arguments,
+            }
+        )
     return content
 
 
@@ -386,8 +403,16 @@ class ClaudeCodeCLI:
     is_coding_cli = True
     harness_name = "claude-code"
 
-    def __init__(self, model: str, backend: Callable[..., dict[str, Any]], binary: str,
-                 timeout: int, steps: int, artifact_root: Path, version: str = "unknown"):
+    def __init__(
+        self,
+        model: str,
+        backend: Callable[..., dict[str, Any]],
+        binary: str,
+        timeout: int,
+        steps: int,
+        artifact_root: Path,
+        version: str = "unknown",
+    ):
         self.model, self.backend = model, backend
         self.binary, self.timeout, self.steps = binary, timeout, steps
         self.artifact_root, self.version = artifact_root, version
@@ -410,12 +435,16 @@ class ClaudeCodeCLI:
             root.mkdir(parents=True, exist_ok=True)
             (root / "error.txt").write_text(error + "\n", encoding="utf-8")
             run_root = self.artifact_root.parent.parent
-            return {"message": {"role": "assistant", "content": ""},
-                    "done_reason": "error", "error": error,
-                    "error_kind": _error_kind(error, "cli"), "tool_turns": [],
-                    "cli_artifacts": str(root),
-                    "cli_artifacts_relative": str(root.relative_to(run_root)),
-                    "cli_version": self.version}
+            return {
+                "message": {"role": "assistant", "content": ""},
+                "done_reason": "error",
+                "error": error,
+                "error_kind": _error_kind(error, "cli"),
+                "tool_turns": [],
+                "cli_artifacts": str(root),
+                "cli_artifacts_relative": str(root.relative_to(run_root)),
+                "cli_version": self.version,
+            }
 
     def _run(self, body: dict[str, Any]) -> dict[str, Any]:
         self.round += 1
@@ -427,9 +456,19 @@ class ClaudeCodeCLI:
         prompt = body["messages"][-1]["content"]
         system_prompt = body["messages"][0]["content"]
         (root / "system-prompt.txt").write_text(system_prompt, encoding="utf-8")
-        (root / "prompt.json").write_text(json.dumps({
-            "benchmark_request": body, "slot": self.slot, "case": self.case,
-            "round": self.round, "cli_version": self.version}, indent=2), encoding="utf-8")
+        (root / "prompt.json").write_text(
+            json.dumps(
+                {
+                    "benchmark_request": body,
+                    "slot": self.slot,
+                    "case": self.case,
+                    "round": self.round,
+                    "cli_version": self.version,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
         wire = root / "wire.jsonl"
         requests: list[dict[str, Any]] = []
         answers: list[dict[str, Any]] = []
@@ -494,8 +533,9 @@ class ClaudeCodeCLI:
                 self.wfile.write(b"event: " + name.encode() + b"\ndata: " + data + b"\n\n")
                 self.wfile.flush()
 
-            def _await_backend(self, forwarded: dict[str, Any],
-                               streaming: bool) -> dict[str, Any] | None:
+            def _await_backend(
+                self, forwarded: dict[str, Any], streaming: bool
+            ) -> dict[str, Any] | None:
                 """Run the backend call, keeping the CLI fed and watching it.
 
                 Returns the backend answer, or None when the CLI hung up first;
@@ -511,8 +551,11 @@ class ClaudeCodeCLI:
                 try:
                     while not call.done.wait(_DISCONNECT_POLL_SECONDS):
                         gone = _client_gone(self.connection)
-                        if not gone and streaming and \
-                                time.monotonic() - last_ping >= _KEEPALIVE_SECONDS:
+                        if (
+                            not gone
+                            and streaming
+                            and time.monotonic() - last_ping >= _KEEPALIVE_SECONDS
+                        ):
                             try:
                                 self._event("ping", {"type": "ping"})
                                 last_ping = time.monotonic()
@@ -534,12 +577,24 @@ class ClaudeCodeCLI:
             def do_POST(self) -> None:
                 if self.path == "/v1/messages/count_tokens":
                     try:
-                        incoming = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-                        text = _block_text(incoming.get("system")) + _block_text(incoming.get("messages", []))
+                        incoming = json.loads(
+                            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                        )
+                        text = _block_text(incoming.get("system")) + _block_text(
+                            incoming.get("messages", [])
+                        )
                         self._json({"input_tokens": max(1, (len(text) + 3) // 4)})
                     except Exception as exc:
-                        self._json({"type": "error", "error": {"type": "invalid_request_error",
-                                  "message": _exception_detail(exc)}}, 400)
+                        self._json(
+                            {
+                                "type": "error",
+                                "error": {
+                                    "type": "invalid_request_error",
+                                    "message": _exception_detail(exc),
+                                },
+                            },
+                            400,
+                        )
                     return
                 if self.path.split("?", 1)[0] != "/v1/messages":
                     self.send_error(404)
@@ -552,8 +607,13 @@ class ClaudeCodeCLI:
                     # is being stopped. Its follow-up (a resume request) must
                     # not reach the engine.
                     self.rfile.read(int(self.headers.get("Content-Length", 0)))
-                    self._json({"type": "error", "error": {"type": "api_error",
-                               "message": backend_halts[0]}}, 502)
+                    self._json(
+                        {
+                            "type": "error",
+                            "error": {"type": "api_error", "message": backend_halts[0]},
+                        },
+                        502,
+                    )
                     return
                 if backend_errors:
                     # The case already failed and the CLI is being stopped. A
@@ -561,11 +621,18 @@ class ClaudeCodeCLI:
                     # back to a second, non-streaming request; never pay the
                     # engine for that duplicate.
                     self.rfile.read(int(self.headers.get("Content-Length", 0)))
-                    self._json({"type": "error", "error": {"type": "api_error",
-                               "message": backend_errors[0]}}, 502)
+                    self._json(
+                        {
+                            "type": "error",
+                            "error": {"type": "api_error", "message": backend_errors[0]},
+                        },
+                        502,
+                    )
                     return
                 try:
-                    incoming = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                    incoming = json.loads(
+                        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                    )
                     # Claude CLI attaches persistent device/account identifiers that
                     # are unrelated to benchmark behavior. Never retain or forward them.
                     incoming.pop("metadata", None)
@@ -577,9 +644,13 @@ class ClaudeCodeCLI:
                     forwarded.pop("tools", None)
                     forwarded["model"] = model
                     forwarded["messages"] = _to_backend_messages(
-                        incoming.get("system"), incoming.get("messages") or [])
-                    user_messages = [item.get("content", "") for item in forwarded["messages"]
-                                     if item.get("role") == "user"]
+                        incoming.get("system"), incoming.get("messages") or []
+                    )
+                    user_messages = [
+                        item.get("content", "")
+                        for item in forwarded["messages"]
+                        if item.get("role") == "user"
+                    ]
                     if not user_messages:
                         raise ValueError("Claude Code request omitted benchmark user prompt")
                     if not _has_expected_prompt(forwarded["messages"], expected_user):
@@ -589,10 +660,17 @@ class ClaudeCodeCLI:
                         for tool in incoming.get("tools") or []:
                             if not isinstance(tool, dict) or not tool.get("name"):
                                 continue
-                            tool_defs.append({"type": "function", "function": {
-                                "name": _canonical_tool(str(tool["name"])),
-                                "description": tool.get("description", ""),
-                                "parameters": tool.get("input_schema") or {"type": "object"}}})
+                            tool_defs.append(
+                                {
+                                    "type": "function",
+                                    "function": {
+                                        "name": _canonical_tool(str(tool["name"])),
+                                        "description": tool.get("description", ""),
+                                        "parameters": tool.get("input_schema")
+                                        or {"type": "object"},
+                                    },
+                                }
+                            )
                     if tool_defs:
                         forwarded["tools"] = tool_defs
                     tools_sent.append(bool(tool_defs))
@@ -610,28 +688,50 @@ class ClaudeCodeCLI:
                         self.send_header("Cache-Control", "no-cache")
                         self.end_headers()
                         headers_sent = True
-                        self._event("message_start", {"type": "message_start", "message": {
-                            "id": message_id, "type": "message", "role": "assistant",
-                            "model": reply_model, "content": [], "stop_reason": None,
-                            "stop_sequence": None,
-                            "usage": {"input_tokens": 0, "output_tokens": 0}}})
+                        self._event(
+                            "message_start",
+                            {
+                                "type": "message_start",
+                                "message": {
+                                    "id": message_id,
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "model": reply_model,
+                                    "content": [],
+                                    "stop_reason": None,
+                                    "stop_sequence": None,
+                                    "usage": {"input_tokens": 0, "output_tokens": 0},
+                                },
+                            },
+                        )
                         self._event("ping", {"type": "ping"})
                     # The callback belongs to the selected engine transport. Ollama
                     # honors its URL argument; llama.cpp and Colibri own their endpoint.
                     answer = self._await_backend(forwarded, streaming)
                     if answer is None:
                         waited = round(time.monotonic() - started, 1)
-                        note = (f"upstream request aborted: Claude Code disconnected after "
-                                f"{waited}s while the backend was still generating")
+                        note = (
+                            f"upstream request aborted: Claude Code disconnected after "
+                            f"{waited}s while the backend was still generating"
+                        )
                         upstream_aborts.append(note)
                         with wire.open("a", encoding="utf-8") as stream:
-                            stream.write(json.dumps({"request": incoming,
-                                "backend_request": forwarded, "error": note,
-                                "upstream_aborted": True}) + "\n")
+                            stream.write(
+                                json.dumps(
+                                    {
+                                        "request": incoming,
+                                        "backend_request": forwarded,
+                                        "error": note,
+                                        "upstream_aborted": True,
+                                    }
+                                )
+                                + "\n"
+                            )
                         self.close_connection = True
                         return
-                    answers.append({"request": incoming, "backend_request": forwarded,
-                                    "response": answer})
+                    answers.append(
+                        {"request": incoming, "backend_request": forwarded, "response": answer}
+                    )
                     if dropped_format is not None:
                         answers[-1]["format_dropped_for_tools"] = dropped_format
                     message = answer.get("message") or {}
@@ -641,55 +741,113 @@ class ClaudeCodeCLI:
                     backend_done_reasons.append(reason)
                     if reason not in ("stop", "length") or (reason == "length" and not calls):
                         backend_halts.append(f"backend done_reason {reason!r}")
-                    stop_reason = ("max_tokens" if reason == "length" else
-                                   "tool_use" if calls else "end_turn")
-                    reply = {"id": message_id, "type": "message",
-                             "role": "assistant", "model": reply_model,
-                             "content": content, "stop_reason": stop_reason,
-                             "stop_sequence": None,
-                             "usage": {"input_tokens": answer.get("prompt_eval_count") or 0,
-                                       "output_tokens": answer.get("eval_count") or 0}}
+                    stop_reason = (
+                        "max_tokens" if reason == "length" else "tool_use" if calls else "end_turn"
+                    )
+                    reply = {
+                        "id": message_id,
+                        "type": "message",
+                        "role": "assistant",
+                        "model": reply_model,
+                        "content": content,
+                        "stop_reason": stop_reason,
+                        "stop_sequence": None,
+                        "usage": {
+                            "input_tokens": answer.get("prompt_eval_count") or 0,
+                            "output_tokens": answer.get("eval_count") or 0,
+                        },
+                    }
                     answers[-1]["cli_response"] = reply
                     with wire.open("a", encoding="utf-8") as stream:
                         stream.write(json.dumps(answers[-1]) + "\n")
                     if streaming:
                         for index, block in enumerate(content):
                             if block["type"] == "text":
-                                self._event("content_block_start", {"type": "content_block_start",
-                                    "index": index, "content_block": {"type": "text", "text": ""}})
-                                self._event("content_block_delta", {"type": "content_block_delta",
-                                    "index": index, "delta": {"type": "text_delta", "text": block["text"]}})
+                                self._event(
+                                    "content_block_start",
+                                    {
+                                        "type": "content_block_start",
+                                        "index": index,
+                                        "content_block": {"type": "text", "text": ""},
+                                    },
+                                )
+                                self._event(
+                                    "content_block_delta",
+                                    {
+                                        "type": "content_block_delta",
+                                        "index": index,
+                                        "delta": {"type": "text_delta", "text": block["text"]},
+                                    },
+                                )
                             else:
-                                self._event("content_block_start", {"type": "content_block_start",
-                                    "index": index, "content_block": {"type": "tool_use",
-                                        "id": block["id"], "name": block["name"], "input": {}}})
-                                self._event("content_block_delta", {"type": "content_block_delta",
-                                    "index": index, "delta": {"type": "input_json_delta",
-                                        "partial_json": json.dumps(block["input"])}})
-                            self._event("content_block_stop", {"type": "content_block_stop",
-                                                                  "index": index})
+                                self._event(
+                                    "content_block_start",
+                                    {
+                                        "type": "content_block_start",
+                                        "index": index,
+                                        "content_block": {
+                                            "type": "tool_use",
+                                            "id": block["id"],
+                                            "name": block["name"],
+                                            "input": {},
+                                        },
+                                    },
+                                )
+                                self._event(
+                                    "content_block_delta",
+                                    {
+                                        "type": "content_block_delta",
+                                        "index": index,
+                                        "delta": {
+                                            "type": "input_json_delta",
+                                            "partial_json": json.dumps(block["input"]),
+                                        },
+                                    },
+                                )
+                            self._event(
+                                "content_block_stop", {"type": "content_block_stop", "index": index}
+                            )
                         # message_start went out before the prompt was evaluated,
                         # so the input count rides on the final delta.
-                        self._event("message_delta", {"type": "message_delta", "delta": {
-                            "stop_reason": stop_reason, "stop_sequence": None},
-                            "usage": {"input_tokens": reply["usage"]["input_tokens"],
-                                      "output_tokens": reply["usage"]["output_tokens"]}})
+                        self._event(
+                            "message_delta",
+                            {
+                                "type": "message_delta",
+                                "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+                                "usage": {
+                                    "input_tokens": reply["usage"]["input_tokens"],
+                                    "output_tokens": reply["usage"]["output_tokens"],
+                                },
+                            },
+                        )
                         self._event("message_stop", {"type": "message_stop"})
                     else:
                         self._json(reply)
                 except Exception as exc:
                     error = _exception_detail(exc)
-                    if answers and answers[-1].get("request") is requests[-1] and \
-                            isinstance(exc, OSError):
+                    if (
+                        answers
+                        and answers[-1].get("request") is requests[-1]
+                        and isinstance(exc, OSError)
+                    ):
                         # The backend answered and only the write back to the
                         # CLI failed: the CLI is gone and the answer is in the
                         # wire log. Not a backend error.
                         return
                     backend_errors.append(error)
                     with wire.open("a", encoding="utf-8") as stream:
-                        stream.write(json.dumps({"request": requests[-1] if requests else None,
-                            "backend_request": forwarded if "forwarded" in locals() else None,
-                            "error": error}) + "\n")
+                        stream.write(
+                            json.dumps(
+                                {
+                                    "request": requests[-1] if requests else None,
+                                    "backend_request": forwarded
+                                    if "forwarded" in locals()
+                                    else None,
+                                    "error": error,
+                                }
+                            )
+                            + "\n"
+                        )
                     payload = {"type": "error", "error": {"type": "api_error", "message": error}}
                     try:
                         if headers_sent:
@@ -709,44 +867,90 @@ class ClaudeCodeCLI:
         config_dir.mkdir(parents=True, exist_ok=True)
         system_path = root / "system-prompt.txt"
         mcp_config = root / "mcp-config.json"
-        mcp_config.write_text(json.dumps({"mcpServers": {"apiary": {
-            "type": "stdio", "command": sys.executable,
-            "args": [str(Path(__file__).with_name("mcp_tools_server.py"))],
-            "env": {"APIARY_WORKSPACE": str(workspace),
-                    "PYTHONDONTWRITEBYTECODE": "1"}}}}), encoding="utf-8")
+        mcp_config.write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        "apiary": {
+                            "type": "stdio",
+                            "command": sys.executable,
+                            "args": [str(Path(__file__).with_name("mcp_tools_server.py"))],
+                            "env": {
+                                "APIARY_WORKSPACE": str(workspace),
+                                "PYTHONDONTWRITEBYTECODE": "1",
+                            },
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
         env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
-        env.update({"HOME": str(home), "CLAUDE_CONFIG_DIR": str(config_dir),
-                    "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
-                    "ANTHROPIC_AUTH_TOKEN": "benchmark-local",
-                    "ANTHROPIC_MODEL": "sonnet", "NO_COLOR": "1",
-                    "PYTHONDONTWRITEBYTECODE": "1",
-                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-                    # The backend may legitimately need up to 8000s for a
-                    # 16000-token answer. Claude's 600s default cancels it
-                    # first and retries the same expensive request.
-                    "API_TIMEOUT_MS": str(self.timeout * 1000),
-                    # #3706 cause 3: the stream watchdogs are separate from
-                    # API_TIMEOUT_MS. The gateway sends headers at once and a
-                    # ping every _KEEPALIVE_SECONDS; these let a silent model
-                    # run as long as the harness's own per-case deadline (the
-                    # byte watchdog is clamped to 30 min by the CLI, and the
-                    # pings keep it fed).
-                    "CLAUDE_STREAM_IDLE_TIMEOUT_MS": str(self.timeout * 1000),
-                    "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": str(self.timeout * 1000),
-                    "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": str(self.timeout * 1000),
-                    "CLAUDE_CODE_MAX_RETRIES": "0",
-                    "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
-                    "DISABLE_AUTOUPDATER": "1"})
+        env.update(
+            {
+                "HOME": str(home),
+                "CLAUDE_CONFIG_DIR": str(config_dir),
+                "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+                "ANTHROPIC_AUTH_TOKEN": "benchmark-local",
+                "ANTHROPIC_MODEL": "sonnet",
+                "NO_COLOR": "1",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                # The backend may legitimately need up to 8000s for a
+                # 16000-token answer. Claude's 600s default cancels it
+                # first and retries the same expensive request.
+                "API_TIMEOUT_MS": str(self.timeout * 1000),
+                # #3706 cause 3: the stream watchdogs are separate from
+                # API_TIMEOUT_MS. The gateway sends headers at once and a
+                # ping every _KEEPALIVE_SECONDS; these let a silent model
+                # run as long as the harness's own per-case deadline (the
+                # byte watchdog is clamped to 30 min by the CLI, and the
+                # pings keep it fed).
+                "CLAUDE_STREAM_IDLE_TIMEOUT_MS": str(self.timeout * 1000),
+                "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": str(self.timeout * 1000),
+                "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": str(self.timeout * 1000),
+                "CLAUDE_CODE_MAX_RETRIES": "0",
+                "DISABLE_TELEMETRY": "1",
+                "DISABLE_ERROR_REPORTING": "1",
+                "DISABLE_AUTOUPDATER": "1",
+            }
+        )
         session_id = str(uuid.uuid4())
-        command = [self.binary, "--bare", "--restricted", "-p", "--input-format", "stream-json",
-                   "--output-format", "stream-json", "--verbose", "--model", "sonnet",
-                   "--system-prompt-file", str(system_path), "--session-id", session_id,
-                   "--max-turns", str(self.steps), "--permission-mode", "dontAsk",
-                   "--mcp-config", str(mcp_config), "--tools", "",
-                   "--allowedTools", "mcp__apiary__write_file",
-                   "mcp__apiary__read_file", "mcp__apiary__list_files"]
-        input_message = json.dumps({"type": "user", "message": {"role": "user",
-                                     "content": [{"type": "text", "text": prompt}]}})
+        command = [
+            self.binary,
+            "--bare",
+            "--restricted",
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--model",
+            "sonnet",
+            "--system-prompt-file",
+            str(system_path),
+            "--session-id",
+            session_id,
+            "--max-turns",
+            str(self.steps),
+            "--permission-mode",
+            "dontAsk",
+            "--mcp-config",
+            str(mcp_config),
+            "--tools",
+            "",
+            "--allowedTools",
+            "mcp__apiary__write_file",
+            "mcp__apiary__read_file",
+            "mcp__apiary__list_files",
+        ]
+        input_message = json.dumps(
+            {
+                "type": "user",
+                "message": {"role": "user", "content": [{"type": "text", "text": prompt}]},
+            }
+        )
         error = None
         # Where the case's error came from (#3706 cause 0): `backend` for an
         # HTTP or transport failure between gateway and engine, `cli` for Claude
@@ -754,10 +958,19 @@ class ClaudeCodeCLI:
         error_source = "cli"
         halted = False
         try:
-            with (root / "cli.jsonl").open("w", encoding="utf-8") as stdout, \
-                    (root / "stderr.txt").open("w", encoding="utf-8") as stderr:
-                proc = subprocess.Popen(command, cwd=workspace, env=env,
-                    stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, start_new_session=True)
+            with (
+                (root / "cli.jsonl").open("w", encoding="utf-8") as stdout,
+                (root / "stderr.txt").open("w", encoding="utf-8") as stderr,
+            ):
+                proc = subprocess.Popen(
+                    command,
+                    cwd=workspace,
+                    env=env,
+                    stdin=subprocess.PIPE,
+                    stdout=stdout,
+                    stderr=stderr,
+                    start_new_session=True,
+                )
                 try:
                     proc.stdin.write((input_message + "\n").encode())
                     proc.stdin.close()
@@ -791,8 +1004,9 @@ class ClaudeCodeCLI:
                     # the poll above sees the halt; the halt is still the cause.
                     halted = True
                 if error is None and not halted and proc.returncode:
-                    stderr_text = (root / "stderr.txt").read_text(encoding="utf-8",
-                                                                   errors="replace")
+                    stderr_text = (root / "stderr.txt").read_text(
+                        encoding="utf-8", errors="replace"
+                    )
                     detail = stderr_text.strip().splitlines()
                     error = f"Claude Code exited {proc.returncode}"
                     if detail:
@@ -815,8 +1029,9 @@ class ClaudeCodeCLI:
                 events.append(json.loads(line))
             except ValueError:
                 continue
-        result_event = next((event for event in reversed(events)
-                             if event.get("type") == "result"), {})
+        result_event = next(
+            (event for event in reversed(events) if event.get("type") == "result"), {}
+        )
         native_sessions = list(config_dir.rglob("*.jsonl"))
         if native_sessions:
             # Keep the actual session transcript, then discard Claude config,
@@ -842,24 +1057,37 @@ class ClaudeCodeCLI:
                     path = arguments.get("file_path") or arguments.get("path")
                     if isinstance(path, str):
                         try:
-                            arguments["path"] = str(Path(path).resolve().relative_to(workspace.resolve()))
+                            arguments["path"] = str(
+                                Path(path).resolve().relative_to(workspace.resolve())
+                            )
                         except ValueError:
                             arguments["path"] = path
                 result = tool_results.get(str(block.get("id")), {})
-                turns.append({"id": block.get("id"),
-                    "tool": "write_file" if canonical_tool in ("write_file", "Write", "Edit") else canonical_tool,
-                    "cli_tool": tool, "arguments": arguments,
-                    "status": "rejected" if result.get("is_error") else "accepted",
-                    "reason": result.get("is_error"),
-                    "result": _block_text(result.get("content"))})
+                turns.append(
+                    {
+                        "id": block.get("id"),
+                        "tool": "write_file"
+                        if canonical_tool in ("write_file", "Write", "Edit")
+                        else canonical_tool,
+                        "cli_tool": tool,
+                        "arguments": arguments,
+                        "status": "rejected" if result.get("is_error") else "accepted",
+                        "reason": result.get("is_error"),
+                        "result": _block_text(result.get("content")),
+                    }
+                )
         final = result_event.get("result") or ""
         if halted and answers:
             # The CLI was stopped on the model's own stop, so its result event
             # (if any) is not the answer; the halting generation's text is,
             # as the direct transport would return it.
             final = str((answers[-1]["response"].get("message") or {}).get("content") or "")
-        if result_event.get("subtype") == "error_max_turns" and not backend_errors and \
-                error and error.startswith("Claude Code exited"):
+        if (
+            result_event.get("subtype") == "error_max_turns"
+            and not backend_errors
+            and error
+            and error.startswith("Claude Code exited")
+        ):
             error = f"agent turn cap reached ({self.steps} turns) without a final answer"
             error_source = "model"
         if backend_errors:
@@ -887,29 +1115,43 @@ class ClaudeCodeCLI:
             (root / "error.txt").write_text(error + "\n", encoding="utf-8")
         run_root = self.artifact_root.parent.parent
         with (self.artifact_root / "cli-index.jsonl").open("a", encoding="utf-8") as index:
-            index.write(json.dumps({"slot": self.slot, "case": self.case, "round": self.round,
-                                    "artifacts": str(root), "error": error}) + "\n")
+            index.write(
+                json.dumps(
+                    {
+                        "slot": self.slot,
+                        "case": self.case,
+                        "round": self.round,
+                        "artifacts": str(root),
+                        "error": error,
+                    }
+                )
+                + "\n"
+            )
         conversation = _cli_conversation(events)
-        return {"message": {"role": "assistant", "content": str(final)},
-                "done_reason": done_reason, "error": error,
-                "error_kind": error_kind,
-                "backend_done_reason": backend_reason,
-                "backend_tools_sent": tools_sent,
-                "upstream_aborted": upstream_aborts,
-                "tool_turns": turns,
-                "eval_count": sum(item["response"].get("eval_count") or 0 for item in answers),
-                "prompt_eval_count": sum(item["response"].get("prompt_eval_count") or 0
-                                          for item in answers),
-                "eval_duration": sum(item["response"].get("eval_duration") or 0 for item in answers),
-                "cli_artifacts": str(root),
-                "cli_artifacts_relative": str(root.relative_to(run_root)),
-                "cli_session_id": result_event.get("session_id") or session_id,
-                "cli_wire_sha256": hashlib.sha256(wire.read_bytes()).hexdigest()
-                    if wire.exists() else None,
-                "cli_messages": requests[0] if requests else None,
-                "cli_conversation": conversation,
-                "backend_done_reasons": backend_done_reasons,
-                "cli_control_model": "sonnet",
-                "backend_options": [item["backend_request"]["options"] for item in answers],
-                "cli_version": self.version}
-
+        return {
+            "message": {"role": "assistant", "content": str(final)},
+            "done_reason": done_reason,
+            "error": error,
+            "error_kind": error_kind,
+            "backend_done_reason": backend_reason,
+            "backend_tools_sent": tools_sent,
+            "upstream_aborted": upstream_aborts,
+            "tool_turns": turns,
+            "eval_count": sum(item["response"].get("eval_count") or 0 for item in answers),
+            "prompt_eval_count": sum(
+                item["response"].get("prompt_eval_count") or 0 for item in answers
+            ),
+            "eval_duration": sum(item["response"].get("eval_duration") or 0 for item in answers),
+            "cli_artifacts": str(root),
+            "cli_artifacts_relative": str(root.relative_to(run_root)),
+            "cli_session_id": result_event.get("session_id") or session_id,
+            "cli_wire_sha256": hashlib.sha256(wire.read_bytes()).hexdigest()
+            if wire.exists()
+            else None,
+            "cli_messages": requests[0] if requests else None,
+            "cli_conversation": conversation,
+            "backend_done_reasons": backend_done_reasons,
+            "cli_control_model": "sonnet",
+            "backend_options": [item["backend_request"]["options"] for item in answers],
+            "cli_version": self.version,
+        }

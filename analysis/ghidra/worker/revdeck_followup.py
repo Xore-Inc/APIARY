@@ -36,16 +36,32 @@ from typing import Any
 # Rev·Deck's tool registry (webui/tools.py REGISTRY at the pinned upstream
 # commit): every entry is a read-only query over the job's stored analysis
 # artifacts. `analyze` is deliberately absent upstream, and absent here.
-READ_ONLY_TOOLS = frozenset({
-    "status", "get_program_summary", "list_functions", "decompile_function",
-    "get_xrefs", "get_callgraph", "list_imports", "list_strings", "list_types",
-    "list_globals", "get_hexdump", "get_annotations", "query_artifacts",
-    "get_security_summary", "list_security_functions", "get_security_function",
-})
+READ_ONLY_TOOLS = frozenset(
+    {
+        "status",
+        "get_program_summary",
+        "list_functions",
+        "decompile_function",
+        "get_xrefs",
+        "get_callgraph",
+        "list_imports",
+        "list_strings",
+        "list_types",
+        "list_globals",
+        "get_hexdump",
+        "get_annotations",
+        "query_artifacts",
+        "get_security_summary",
+        "list_security_functions",
+        "get_security_function",
+    }
+)
 # Tools whose natural subject is one function: a step that names a function
 # for one of these is run as Rev·Deck's selected_function workflow on exactly
 # that function.
-FUNCTION_TOOLS = frozenset({"decompile_function", "get_xrefs", "get_callgraph", "get_security_function"})
+FUNCTION_TOOLS = frozenset(
+    {"decompile_function", "get_xrefs", "get_callgraph", "get_security_function"}
+)
 
 NEXT_STEPS_FENCE = "next_steps"
 MAX_STEPS_PER_ANSWER = 5
@@ -58,10 +74,10 @@ NEXT_STEPS_PROTOCOL = (
     "Machine-readable next steps: end every final answer with one fenced code "
     "block whose info string is next_steps and whose body is a JSON array of at "
     f"most {MAX_STEPS_PER_ANSWER} read-only follow-up steps you recommend, most "
-    "useful first. Each step is an object: {\"tool\": \"<exact name of one of "
-    "your tools>\", \"function\": \"<function entry address like 0x401000 or exact "
-    "function name, only when the step is about one specific function>\", "
-    "\"args\": {<optional tool arguments>}, \"why\": \"<one sentence>\"}. Name a "
+    'useful first. Each step is an object: {"tool": "<exact name of one of '
+    'your tools>", "function": "<function entry address like 0x401000 or exact '
+    'function name, only when the step is about one specific function>", '
+    '"args": {<optional tool arguments>}, "why": "<one sentence>"}. Name a '
     "function only if a tool result in this conversation showed it. Write [] when "
     "no further step is worth running. Do not mention the block in your prose."
 )
@@ -71,7 +87,9 @@ _SYMBOL_RE = re.compile(r"^[A-Za-z_.$@?][\w.$@?:<>~-]{0,199}$")
 _HEX_IN_TEXT = re.compile(r"\b0x[0-9a-fA-F]{3,16}\b")
 _FUN_IN_TEXT = re.compile(r"\b(?:FUN|thunk_FUN|sub)_[0-9a-fA-F]{3,16}\b")
 _BACKTICK = re.compile(r"`([A-Za-z_]\w*)`")
-_NEXT_HEADING = re.compile(r"^\s{0,3}(?:#{1,6}\s*)?(?:\*\*|__)?\s*(?:recommended\s+)?next\s+steps?\b.*$", re.I | re.M)
+_NEXT_HEADING = re.compile(
+    r"^\s{0,3}(?:#{1,6}\s*)?(?:\*\*|__)?\s*(?:recommended\s+)?next\s+steps?\b.*$", re.I | re.M
+)
 _LIST_ITEM = re.compile(r"^\s{0,6}(?:\d+[.)]|[-*+])\s+(.+)$")
 
 
@@ -96,6 +114,7 @@ class Budget:
              card to a Ghidra job never eats the budget.
     step_budget: tool calls Rev·Deck may make inside one follow-up turn.
     """
+
     enabled: bool
     turns: int
     tokens: int
@@ -105,7 +124,8 @@ class Budget:
     @classmethod
     def from_env(cls) -> Budget:
         return cls(
-            enabled=os.environ.get("REVDECK_FOLLOWUP_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off", ""),
+            enabled=os.environ.get("REVDECK_FOLLOWUP_ENABLED", "1").strip().lower()
+            not in ("0", "false", "no", "off", ""),
             turns=max(0, _env_int("REVDECK_FOLLOWUP_MAX_TURNS", 4)),
             tokens=max(0, _env_int("REVDECK_FOLLOWUP_MAX_TOKENS", 40000)),
             seconds=max(0, _env_int("REVDECK_FOLLOWUP_MAX_SECONDS", 1500)),
@@ -113,8 +133,12 @@ class Budget:
         )
 
     def as_dict(self) -> dict:
-        return {"turns": self.turns, "tokens_estimated": self.tokens, "seconds": self.seconds,
-                "step_budget": self.step_budget}
+        return {
+            "turns": self.turns,
+            "tokens_estimated": self.tokens,
+            "seconds": self.seconds,
+            "step_budget": self.step_budget,
+        }
 
 
 def estimate_tokens(*texts: str) -> int:
@@ -122,6 +146,7 @@ def estimate_tokens(*texts: str) -> int:
 
 
 # ── next steps ──────────────────────────────────────────────────────────────
+
 
 def _clean_args(raw: Any) -> dict:
     """Tool arguments the model suggested: flat scalars only, bounded. Rev·Deck
@@ -173,7 +198,12 @@ def normalize_step(raw: Any) -> tuple[dict | None, str | None]:
         return None, "names no tool"
     if tool not in READ_ONLY_TOOLS:
         return None, f"tool {tool!r} is not one of Rev·Deck's read-only analysis tools"
-    return {"tool": tool, "function": function or None, "args": _clean_args(raw.get("args")), "why": why}, None
+    return {
+        "tool": tool,
+        "function": function or None,
+        "args": _clean_args(raw.get("args")),
+        "why": why,
+    }, None
 
 
 def step_key(step: dict) -> str:
@@ -210,7 +240,7 @@ def _from_prose(answer: str) -> list[dict]:
     if heading is None:
         return []
     steps: list[dict] = []
-    for line in answer[heading.end():].splitlines():
+    for line in answer[heading.end() :].splitlines():
         if re.match(r"^\s{0,3}(#{1,6}\s|---|\*\*[^*]+\*\*\s*$)", line) and steps:
             break
         item = _LIST_ITEM.match(line)
@@ -244,7 +274,7 @@ def _from_bare_label(answer: str) -> tuple[list, str] | None:
     with a next_steps key) with nothing but closing fences or braces after it.
     The cut starts at the fence that opened it, else at the label's line."""
     for label in reversed(list(_LABEL.finditer(answer))):
-        rest = answer[label.end():].lstrip()
+        rest = answer[label.end() :].lstrip()
         if rest[:1] not in ("[", "{"):
             continue
         try:
@@ -258,13 +288,13 @@ def _from_bare_label(answer: str) -> tuple[list, str] | None:
         if not isinstance(data, list):
             continue
         line_start = answer.rfind("\n", 0, label.start()) + 1
-        if answer[line_start:label.start()].strip(" \t>#*_`{\"'"):
+        if answer[line_start : label.start()].strip(" \t>#*_`{\"'"):
             continue  # the label sits inside prose, not on its own line
         cut = line_start
         # Cut from the fence that opens the block: the line right above the
         # label, and an opener (an even number of fences before it).
         fence = re.search(r"(?:^|\n)([ \t]*```[ \t]*[A-Za-z_-]*[ \t]*)\n$", answer[:line_start])
-        if fence and answer[:fence.start(1)].count("```") % 2 == 0:
+        if fence and answer[: fence.start(1)].count("```") % 2 == 0:
             cut = fence.start(1)
         return data, answer[:cut].rstrip()
     return None
@@ -309,12 +339,14 @@ def parse_next_steps(answer: str) -> tuple[str, list[dict], list[dict], str]:
     for match in reversed(list(_FENCE_RE.finditer(answer))):
         lang = (match.group(1) or "").lower()
         body = match.group(2).strip()
-        if lang in (NEXT_STEPS_FENCE, "next-steps") or (lang in ("json", "") and '"next_steps"' in body):
+        if lang in (NEXT_STEPS_FENCE, "next-steps") or (
+            lang in ("json", "") and '"next_steps"' in body
+        ):
             parsed = _from_block(body)
             if parsed is not None:
                 raw_steps = parsed
                 source = "block"
-                cleaned = (answer[:match.start()] + answer[match.end():]).rstrip()
+                cleaned = (answer[: match.start()] + answer[match.end() :]).rstrip()
                 break
     if raw_steps is None:
         # Seen live on qwen3:14b (#4173): the block's label written as a bare
@@ -333,7 +365,12 @@ def parse_next_steps(answer: str) -> tuple[str, list[dict], list[dict], str]:
     for raw in raw_steps[: MAX_STEPS_PER_ANSWER * 2]:
         step, problem = normalize_step(raw)
         if step is None:
-            rejected.append({"step": raw if isinstance(raw, (dict, str)) else repr(raw)[:200], "reason": problem})
+            rejected.append(
+                {
+                    "step": raw if isinstance(raw, (dict, str)) else repr(raw)[:200],
+                    "reason": problem,
+                }
+            )
             continue
         key = step_key(step)
         if key in seen:
@@ -353,38 +390,53 @@ def parse_next_steps(answer: str) -> tuple[str, list[dict], list[dict], str]:
 
 # ── follow-up messages ─────────────────────────────────────────────────────
 
+
 def followup_message(step: dict, index: int, resolved_function: str | None = None) -> str:
     """The request a follow-up turn sends: which recommended step this is, the
     exact tool, and the arguments, plus the protocol reminder."""
     why = f" Reason given: {step['why']}" if step.get("why") else ""
     if step.get("function") and not resolved_function:
-        body = (f"Automatic follow-up {index}: the step `{step['tool']}` on {step['function']}. Resolve "
-                f"{step['function']} with list_functions or query_artifacts, then run `{step['tool']}` on "
-                f"exactly that function and report what it shows.{why}")
+        body = (
+            f"Automatic follow-up {index}: the step `{step['tool']}` on {step['function']}. Resolve "
+            f"{step['function']} with list_functions or query_artifacts, then run `{step['tool']}` on "
+            f"exactly that function and report what it shows.{why}"
+        )
     elif resolved_function:
-        body = (f"Automatic follow-up {index}: explain the function at {resolved_function} "
-                f"(the step `{step['tool']}` on {step.get('function')}). Decompile exactly this "
-                f"function, check its immediate callers and callees, and report what it does.{why}")
+        body = (
+            f"Automatic follow-up {index}: explain the function at {resolved_function} "
+            f"(the step `{step['tool']}` on {step.get('function')}). Decompile exactly this "
+            f"function, check its immediate callers and callees, and report what it does.{why}"
+        )
     elif step["tool"] == "decompile_function":
-        body = (f"Automatic follow-up {index}: {step.get('why') or 'decompile the functions your answer pointed at'}. "
-                "Locate the relevant functions with list_functions, query_artifacts or "
-                "list_security_functions, decompile the most relevant one or two, and report "
-                "what they do.")
+        body = (
+            f"Automatic follow-up {index}: {step.get('why') or 'decompile the functions your answer pointed at'}. "
+            "Locate the relevant functions with list_functions, query_artifacts or "
+            "list_security_functions, decompile the most relevant one or two, and report "
+            "what they do."
+        )
     else:
-        args = f" with arguments {json.dumps(step['args'], sort_keys=True)}" if step.get("args") else ""
-        body = (f"Automatic follow-up {index}: call `{step['tool']}`{args} now and report what it "
-                f"shows.{why}")
-    return (f"{body} Cite the evidence. Then end with the next_steps block: list only steps "
-            f"that are still worth running, or [].")
+        args = (
+            f" with arguments {json.dumps(step['args'], sort_keys=True)}"
+            if step.get("args")
+            else ""
+        )
+        body = (
+            f"Automatic follow-up {index}: call `{step['tool']}`{args} now and report what it "
+            f"shows.{why}"
+        )
+    return (
+        f"{body} Cite the evidence. Then end with the next_steps block: list only steps "
+        f"that are still worth running, or []."
+    )
 
 
 STEPS_ONLY_MESSAGE = (
     "Your answer above ended without the machine-readable next steps. Reply with "
     "only one fenced code block whose info string is next_steps and whose body is "
     f"a JSON array of at most {MAX_STEPS_PER_ANSWER} read-only follow-up steps, "
-    "most useful first, each {\"tool\": \"<exact tool name>\", \"function\": "
-    "\"<entry address or exact name, only for one specific function>\", \"args\": "
-    "{}, \"why\": \"<one sentence>\"}, or [] if nothing is worth running. Do not "
+    'most useful first, each {"tool": "<exact tool name>", "function": '
+    '"<entry address or exact name, only for one specific function>", "args": '
+    '{}, "why": "<one sentence>"}, or [] if nothing is worth running. Do not '
     "call any tool and write nothing else."
 )
 
@@ -448,8 +500,15 @@ def _bounded(text: str, limit: int, store: ArtifactStore) -> dict:
     return {"text": text[:limit], "chars": len(text), "truncated": True, "ref": ref}
 
 
-def turn_messages(history_slice: list, events: list, store: ArtifactStore, *, turn: int,
-                  started_at: str, finished_at: str) -> list[dict]:
+def turn_messages(
+    history_slice: list,
+    events: list,
+    store: ArtifactStore,
+    *,
+    turn: int,
+    started_at: str,
+    finished_at: str,
+) -> list[dict]:
     """One /chat exchange as transcript messages.
 
     history_slice is the part of Rev·Deck's persisted thread history this
@@ -463,8 +522,11 @@ def turn_messages(history_slice: list, events: list, store: ArtifactStore, *, tu
     results_seen = [e for e in tool_events if e.get("type") == "tool_result"]
     messages: list[dict] = []
     if history_slice:
-        results_by_id = {m.get("tool_call_id"): m for m in history_slice
-                         if isinstance(m, dict) and m.get("role") == "tool"}
+        results_by_id = {
+            m.get("tool_call_id"): m
+            for m in history_slice
+            if isinstance(m, dict) and m.get("role") == "tool"
+        }
         call_index = 0
         for m in history_slice:
             if not isinstance(m, dict):
@@ -473,8 +535,16 @@ def turn_messages(history_slice: list, events: list, store: ArtifactStore, *, tu
             if role == "user":
                 text = _JOB_PREFIX.sub("", m.get("content") or "")
                 body = _bounded(text, INLINE_TEXT_CHARS, store)
-                messages.append({"role": "user", "turn": turn, "at": started_at, "text": body["text"],
-                                 "text_chars": body["chars"], "text_ref": body["ref"]})
+                messages.append(
+                    {
+                        "role": "user",
+                        "turn": turn,
+                        "at": started_at,
+                        "text": body["text"],
+                        "text_chars": body["chars"],
+                        "text_ref": body["ref"],
+                    }
+                )
             elif role == "assistant":
                 calls = []
                 for tc in m.get("tool_calls") or []:
@@ -486,55 +556,108 @@ def turn_messages(history_slice: list, events: list, store: ArtifactStore, *, tu
                     result_text = pretty_tool_text(result_msg.get("content")) if result_msg else ""
                     executed = result_msg is not None
                     failed = ev_result.get("status") == "failed" or (
-                        executed and '"error"' in result_text[:200] and result_text.lstrip().startswith("{"))
+                        executed
+                        and '"error"' in result_text[:200]
+                        and result_text.lstrip().startswith("{")
+                    )
                     out = _bounded(result_text, INLINE_TOOL_CHARS, store)
                     args = fn.get("arguments") or ""
                     if not isinstance(args, str):
                         args = json.dumps(args, ensure_ascii=False)
-                    calls.append({
-                        "tool": fn.get("name") or ev_call.get("tool") or "",
-                        "arguments": pretty_tool_text(args)[:4000] if args.strip() else "{}",
-                        "result": out["text"], "result_chars": out["chars"],
-                        "result_truncated": out["truncated"], "result_ref": out["ref"],
-                        "status": "failed" if failed else ("done" if executed else "not_run"),
-                        "duration_ms": ev_result.get("duration_ms"),
-                        "at": ev_call.get("_at") or started_at,
-                        "actor": "revdeck",
-                    })
+                    calls.append(
+                        {
+                            "tool": fn.get("name") or ev_call.get("tool") or "",
+                            "arguments": pretty_tool_text(args)[:4000] if args.strip() else "{}",
+                            "result": out["text"],
+                            "result_chars": out["chars"],
+                            "result_truncated": out["truncated"],
+                            "result_ref": out["ref"],
+                            "status": "failed" if failed else ("done" if executed else "not_run"),
+                            "duration_ms": ev_result.get("duration_ms"),
+                            "at": ev_call.get("_at") or started_at,
+                            "actor": "revdeck",
+                        }
+                    )
                 text = m.get("content") or ""
                 body = _bounded(text, INLINE_TEXT_CHARS, store)
                 if body["text"] or calls:
-                    messages.append({"role": "assistant", "turn": turn,
-                                     "at": calls[0]["at"] if calls else finished_at,
-                                     "text": body["text"], "text_chars": body["chars"], "text_ref": body["ref"],
-                                     "tool_calls": calls})
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "turn": turn,
+                            "at": calls[0]["at"] if calls else finished_at,
+                            "text": body["text"],
+                            "text_chars": body["chars"],
+                            "text_ref": body["ref"],
+                            "tool_calls": calls,
+                        }
+                    )
         return messages
     # No history: the stream is all there is.
     calls = []
     for i, ev in enumerate(calls_seen):
         res = results_seen[i] if i < len(results_seen) else {}
         evidence = res.get("evidence") or ""
-        calls.append({"tool": ev.get("tool") or "", "arguments": ev.get("arguments") or "{}",
-                      "result": str(evidence)[:INLINE_TOOL_CHARS], "result_chars": len(str(evidence)),
-                      "result_truncated": False, "result_ref": None,
-                      "status": "failed" if res.get("status") == "failed" else ("done" if res else "not_run"),
-                      "duration_ms": res.get("duration_ms"), "at": ev.get("_at") or started_at,
-                      "actor": "revdeck", "summary_only": True})
+        calls.append(
+            {
+                "tool": ev.get("tool") or "",
+                "arguments": ev.get("arguments") or "{}",
+                "result": str(evidence)[:INLINE_TOOL_CHARS],
+                "result_chars": len(str(evidence)),
+                "result_truncated": False,
+                "result_ref": None,
+                "status": "failed"
+                if res.get("status") == "failed"
+                else ("done" if res else "not_run"),
+                "duration_ms": res.get("duration_ms"),
+                "at": ev.get("_at") or started_at,
+                "actor": "revdeck",
+                "summary_only": True,
+            }
+        )
     if calls:
-        messages.append({"role": "assistant", "turn": turn, "at": calls[0]["at"], "text": "",
-                         "text_chars": 0, "text_ref": None, "tool_calls": calls})
+        messages.append(
+            {
+                "role": "assistant",
+                "turn": turn,
+                "at": calls[0]["at"],
+                "text": "",
+                "text_chars": 0,
+                "text_ref": None,
+                "tool_calls": calls,
+            }
+        )
     return messages
 
 
-def worker_call(tool: str, arguments: dict, result: Any, store: ArtifactStore, *, at: str,
-                ok: bool, duration_ms: int | None = None) -> dict:
+def worker_call(
+    tool: str,
+    arguments: dict,
+    result: Any,
+    store: ArtifactStore,
+    *,
+    at: str,
+    ok: bool,
+    duration_ms: int | None = None,
+) -> dict:
     """A read-only call the worker made itself (resolving or decompiling the
     exact function a step named), recorded in the transcript like Rev·Deck's."""
-    text = pretty_tool_text(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False))
+    text = pretty_tool_text(
+        result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+    )
     out = _bounded(text, INLINE_TOOL_CHARS, store)
-    return {"tool": tool, "arguments": json.dumps(arguments, indent=2), "result": out["text"],
-            "result_chars": out["chars"], "result_truncated": out["truncated"], "result_ref": out["ref"],
-            "status": "done" if ok else "failed", "duration_ms": duration_ms, "at": at, "actor": "worker"}
+    return {
+        "tool": tool,
+        "arguments": json.dumps(arguments, indent=2),
+        "result": out["text"],
+        "result_chars": out["chars"],
+        "result_truncated": out["truncated"],
+        "result_ref": out["ref"],
+        "status": "done" if ok else "failed",
+        "duration_ms": duration_ms,
+        "at": at,
+        "actor": "worker",
+    }
 
 
 def messages_chars(messages: list[dict]) -> int:
@@ -550,6 +673,7 @@ def shrink_to_fit(transcript: dict, store: ArtifactStore) -> dict:
     """Keep the transcript under TRANSCRIPT_MAX_BYTES: inline tool results that
     are already in the artifact store go first (preview kept), then long ones
     are moved there, oldest first. Never drops a result outright."""
+
     def size() -> int:
         return len(json.dumps(transcript, ensure_ascii=False).encode("utf-8"))
 
@@ -574,7 +698,9 @@ def shrink_to_fit(transcript: dict, store: ArtifactStore) -> dict:
     return transcript
 
 
-def revalidate_citations(citations: dict | None, earlier_valid: set[str], evidence_text: str) -> dict | None:
+def revalidate_citations(
+    citations: dict | None, earlier_valid: set[str], evidence_text: str
+) -> dict | None:
     """Rev·Deck validates citations against what was retrieved in the same
     turn, so a synthesis turn that runs no tool marks everything invalid. A
     citation counts as valid when an earlier turn of this run validated it, or
@@ -607,5 +733,7 @@ def evidence_text(messages: list[dict], store: ArtifactStore) -> str:
     for m in messages:
         for c in m.get("tool_calls") or []:
             ref = c.get("result_ref")
-            parts.append(store.outputs.get(ref, c.get("result") or "") if ref else (c.get("result") or ""))
+            parts.append(
+                store.outputs.get(ref, c.get("result") or "") if ref else (c.get("result") or "")
+            )
     return "\n".join(parts).lower()

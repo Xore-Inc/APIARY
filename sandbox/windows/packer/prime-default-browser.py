@@ -52,7 +52,7 @@ activate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(activate)
 run = activate.run
 
-PROBE_PS1 = r'''
+PROBE_PS1 = r"""
 $ErrorActionPreference = "Continue"
 function Count($n) { @(Get-Process $n -ErrorAction SilentlyContinue).Count }
 function Clear { Get-Process OpenWith, msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3 }
@@ -76,7 +76,7 @@ foreach ($p in "http", "https") {
   Write-Output ("CHOICE {0}={1}" -f $p, $(if (Test-Path $k) { (Get-ItemProperty $k).ProgId } else { "none" }))
 }
 Write-Output "DONE"
-'''
+"""
 
 
 def qmp(path, execute, arguments=None, timeout=15):
@@ -87,7 +87,10 @@ def qmp(path, execute, arguments=None, timeout=15):
     f = s.makefile("rw")
     f.readline()
     reply = {}
-    for cmd in ({"execute": "qmp_capabilities"}, {"execute": execute, **({"arguments": arguments} if arguments else {})}):
+    for cmd in (
+        {"execute": "qmp_capabilities"},
+        {"execute": execute, **({"arguments": arguments} if arguments else {})},
+    ):
         f.write(json.dumps(cmd) + "\n")
         f.flush()
         while True:
@@ -107,8 +110,8 @@ def decode_png(path):
         raise ValueError("not a PNG")
     pos, idat, w, h, depth, ctype, interlace = 8, b"", 0, 0, 0, 0, 0
     while pos < len(data):
-        n, t = struct.unpack(">I4s", data[pos:pos + 8])
-        body = data[pos + 8:pos + 8 + n]
+        n, t = struct.unpack(">I4s", data[pos : pos + 8])
+        body = data[pos + 8 : pos + 8 + n]
         pos += 12 + n
         if t == b"IHDR":
             w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", body)
@@ -122,7 +125,7 @@ def decode_png(path):
     rows, prev, o = [], bytearray(stride), 0
     for _ in range(h):
         f = raw[o]
-        line = bytearray(raw[o + 1:o + 1 + stride])
+        line = bytearray(raw[o + 1 : o + 1 + stride])
         o += 1 + stride
         for i in range(stride):
             a = line[i - bpp] if i >= bpp else 0
@@ -148,10 +151,14 @@ def decode_png(path):
 # the pointer fraction is not x/1920). Windows 10: "How do you want to open this?" with an
 # "Always use this app" box and OK, on a full-width desktop.
 LAYOUTS = {
-    "win11": {"card": [(680, 255), (1240, 255), (680, 745), (1240, 745), (960, 270)],
-              "presses": [(0.425, 798 / 1080)]},
-    "win10": {"card": [(770, 285), (1140, 285), (770, 782), (1140, 782), (960, 285)],
-              "presses": [(795 / 1920, 695 / 1080), (1026 / 1920, 751 / 1080)]},
+    "win11": {
+        "card": [(680, 255), (1240, 255), (680, 745), (1240, 745), (960, 270)],
+        "presses": [(0.425, 798 / 1080)],
+    },
+    "win10": {
+        "card": [(770, 285), (1140, 285), (770, 782), (1140, 782), (960, 285)],
+        "presses": [(795 / 1920, 695 / 1080), (1026 / 1920, 751 / 1080)],
+    },
 }
 LAYOUT = LAYOUTS["win11"]
 
@@ -163,7 +170,7 @@ def chooser_up(image):
 
     def px(x, y):
         x, y = min(w - 1, int(x * w / 1920)), min(h - 1, int(y * h / 1080))
-        return tuple(rows[y][x * bpp:x * bpp + 3])
+        return tuple(rows[y][x * bpp : x * bpp + 3])
 
     card = [px(x, y) for x, y in LAYOUT["card"]]
     return all(min(c) >= 244 for c in card) and min(px(300, 200)) < 244 and min(px(1500, 300)) < 244
@@ -175,11 +182,28 @@ def press_always(sock):
     this app" box, then OK, on Windows 10."""
     for fx, fy in LAYOUT["presses"]:
         x, y = int(fx * 32767), int(fy * 32767)
-        qmp(sock, "input-send-event", {"events": [{"type": "abs", "data": {"axis": "x", "value": x}}, {"type": "abs", "data": {"axis": "y", "value": y}}]})
+        qmp(
+            sock,
+            "input-send-event",
+            {
+                "events": [
+                    {"type": "abs", "data": {"axis": "x", "value": x}},
+                    {"type": "abs", "data": {"axis": "y", "value": y}},
+                ]
+            },
+        )
         time.sleep(0.5)
-        qmp(sock, "input-send-event", {"events": [{"type": "btn", "data": {"down": True, "button": "left"}}]})
+        qmp(
+            sock,
+            "input-send-event",
+            {"events": [{"type": "btn", "data": {"down": True, "button": "left"}}]},
+        )
         time.sleep(0.15)
-        qmp(sock, "input-send-event", {"events": [{"type": "btn", "data": {"down": False, "button": "left"}}]})
+        qmp(
+            sock,
+            "input-send-event",
+            {"events": [{"type": "btn", "data": {"down": False, "button": "left"}}]},
+        )
         time.sleep(0.8)
 
 
@@ -212,14 +236,23 @@ def main():
     parser.add_argument("--image", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--log-dir", default=".")
-    parser.add_argument("--layout", choices=sorted(LAYOUTS), default="win11", help="which Windows' chooser to answer")
+    parser.add_argument(
+        "--layout",
+        choices=sorted(LAYOUTS),
+        default="win11",
+        help="which Windows' chooser to answer",
+    )
     args = parser.parse_args()
     global LAYOUT
     LAYOUT = LAYOUTS[args.layout]
     if os.geteuid() != 0:
         sys.exit("Run as root")
     domain = args.domain
-    image, out, logs = Path(args.image).resolve(), Path(args.out).resolve(), Path(args.log_dir).resolve()
+    image, out, logs = (
+        Path(args.image).resolve(),
+        Path(args.out).resolve(),
+        Path(args.log_dir).resolve(),
+    )
     if out.exists():
         sys.exit(f"{out} exists")
     if run(["virsh", "domstate", domain]).strip() != "shut off":
@@ -233,7 +266,20 @@ def main():
     shots.mkdir(exist_ok=True)
     procs, stop, clicks = [], threading.Event(), []
     try:
-        run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", str(image), str(overlay)])
+        run(
+            [
+                "qemu-img",
+                "create",
+                "-q",
+                "-f",
+                "qcow2",
+                "-F",
+                "qcow2",
+                "-b",
+                str(image),
+                str(overlay),
+            ]
+        )
         nv_src = Path(f"/var/lib/libvirt/qemu/nvram/{domain}_VARS.fd")
         if not nv_src.exists():
             nv_src = Path("/usr/share/edk2/ovmf/OVMF_VARS.secboot.fd")
@@ -246,27 +292,59 @@ def main():
         stage = work / "stage"
         stage.mkdir()
         (stage / "probe.ps1").write_text(PROBE_PS1, encoding="utf-8-sig")
-        (stage / "job.json").write_text(json.dumps({"version": 2, "kind": "probe", "sha256": "0" * 64, "sample_filename": "probe.ps1",
-                                                    "observation_secs": 300, "network_mode": "isolated"}))
+        (stage / "job.json").write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "kind": "probe",
+                    "sha256": "0" * 64,
+                    "sample_filename": "probe.ps1",
+                    "observation_secs": 300,
+                    "network_mode": "isolated",
+                }
+            )
+        )
         run(["virt-copy-in", "-a", str(overlay), str(stage / "job.json"), "/Analysis"])
         run(["virt-copy-in", "-a", str(overlay), str(stage / "probe.ps1"), "/Analysis/Inbox"])
-        procs.append(subprocess.Popen(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={tpm_dir}", "--ctrl", f"type=unixio,path={tpm_sock}"]))
+        procs.append(
+            subprocess.Popen(
+                [
+                    "swtpm",
+                    "socket",
+                    "--tpm2",
+                    "--tpmstate",
+                    f"dir={tpm_dir}",
+                    "--ctrl",
+                    f"type=unixio,path={tpm_sock}",
+                ]
+            )
+        )
         for _ in range(50):
             if tpm_sock.exists():
                 break
             time.sleep(0.2)
         argv = activate.build_argv(domain, work, overlay, nvram, tpm_sock, qmp_sock)
         # No network at all: the guest only has to open a link, not fetch it.
-        argv = [("user,id=hostnet0,restrict=on" if a.startswith("user,id=hostnet0") else a) for a in argv]
+        argv = [
+            ("user,id=hostnet0,restrict=on" if a.startswith("user,id=hostnet0") else a)
+            for a in argv
+        ]
         (logs / "prime-qemu-argv.txt").write_text(" ".join(argv) + "\n")
-        qemu = subprocess.Popen(argv, stdout=open(logs / "prime-qemu.log", "w"), stderr=subprocess.STDOUT)
+        qemu = subprocess.Popen(
+            argv, stdout=open(logs / "prime-qemu.log", "w"), stderr=subprocess.STDOUT
+        )
         procs.append(qemu)
         for _ in range(100):
             if qmp_sock.exists():
                 break
             time.sleep(0.2)
-        print(f"# {domain} hardware booted from {image.name} (overlay, no network); watching for the chooser", flush=True)
-        watcher = threading.Thread(target=watch, args=(str(qmp_sock), shots, stop, clicks), daemon=True)
+        print(
+            f"# {domain} hardware booted from {image.name} (overlay, no network); watching for the chooser",
+            flush=True,
+        )
+        watcher = threading.Thread(
+            target=watch, args=(str(qmp_sock), shots, stop, clicks), daemon=True
+        )
         watcher.start()
         try:
             qemu.wait(timeout=1200)
@@ -275,8 +353,16 @@ def main():
             qemu.wait(timeout=300)
         stop.set()
         watcher.join(timeout=30)
-        raw = subprocess.run(["virt-cat", "-a", str(overlay), "/Analysis/Logs/probe-stdout.txt"], capture_output=True, timeout=300).stdout
-        text = raw.decode("utf-16", "replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8-sig", "replace")
+        raw = subprocess.run(
+            ["virt-cat", "-a", str(overlay), "/Analysis/Logs/probe-stdout.txt"],
+            capture_output=True,
+            timeout=300,
+        ).stdout
+        text = (
+            raw.decode("utf-16", "replace")
+            if raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+            else raw.decode("utf-8-sig", "replace")
+        )
         (logs / "prime-guest.txt").write_text(text)
         print(text.strip(), flush=True)
         print(f"# pressed Always {len(clicks)} time(s): {clicks}", flush=True)
@@ -284,17 +370,48 @@ def main():
         for line in text.splitlines():
             parts = line.split()
             if parts and parts[0] in ("FIRST", "HTTP", "HTTPS", "CHOICE"):
-                fields[parts[0] + (":" + parts[1].split("=")[0] if parts[0] == "CHOICE" else "")] = dict(kv.split("=", 1) for kv in parts[1:] if "=" in kv)
-        ok = (clicks and "DONE" in text
-              and all(fields.get(k, {}).get("chooser") == "0" and int(fields.get(k, {}).get("msedge", "0")) > 0 for k in ("HTTP", "HTTPS")))
+                fields[
+                    parts[0] + (":" + parts[1].split("=")[0] if parts[0] == "CHOICE" else "")
+                ] = dict(kv.split("=", 1) for kv in parts[1:] if "=" in kv)
+        ok = (
+            clicks
+            and "DONE" in text
+            and all(
+                fields.get(k, {}).get("chooser") == "0"
+                and int(fields.get(k, {}).get("msedge", "0")) > 0
+                for k in ("HTTP", "HTTPS")
+            )
+        )
         if not ok:
-            sys.exit("the chooser was not answered, or it came back; nothing written (see prime-guest.txt and prime-shots/)")
-        done = subprocess.run(["virt-customize", "-q", "-a", str(overlay), "--no-network", "--delete", "/Analysis/job.json",
-                               "--delete", "/Analysis/Inbox/probe.ps1", "--delete", "/Analysis/Logs/*"],
-                              capture_output=True, text=True, timeout=900)
+            sys.exit(
+                "the chooser was not answered, or it came back; nothing written (see prime-guest.txt and prime-shots/)"
+            )
+        done = subprocess.run(
+            [
+                "virt-customize",
+                "-q",
+                "-a",
+                str(overlay),
+                "--no-network",
+                "--delete",
+                "/Analysis/job.json",
+                "--delete",
+                "/Analysis/Inbox/probe.ps1",
+                "--delete",
+                "/Analysis/Logs/*",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
         if done.returncode != 0:
             sys.exit(f"could not clean the job from the overlay: {done.stderr.strip()[:300]}")
-        left = subprocess.run(["virt-ls", "-a", str(overlay), "/Analysis/Logs"], capture_output=True, text=True, timeout=300).stdout.split()
+        left = subprocess.run(
+            ["virt-ls", "-a", str(overlay), "/Analysis/Logs"],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        ).stdout.split()
         if left:
             sys.exit(f"the overlay still has job logs: {left[:5]}")
         run(["qemu-img", "convert", "-O", "qcow2", str(overlay), str(out)])

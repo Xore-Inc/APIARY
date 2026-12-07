@@ -50,7 +50,9 @@ BROWSERS = (
     ("chrome", "Google Chrome", re.compile(r"^google chrome$", re.I)),
     ("firefox", "Mozilla Firefox", re.compile(r"^mozilla firefox", re.I)),
 )
-KB_RE = re.compile(r"^Package_for_(KB\d{6,8}|RollupFix|ServicingStack|DotNetRollup)[^/]*\.mum$", re.I)
+KB_RE = re.compile(
+    r"^Package_for_(KB\d{6,8}|RollupFix|ServicingStack|DotNetRollup)[^/]*\.mum$", re.I
+)
 LOCALE_RE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}$")
 
 
@@ -84,15 +86,24 @@ def applications(os_el: ET.Element) -> list[dict]:
         name = text(app, "display_name") or text(app, "name")
         if not name:
             continue
-        apps.append({"name": name[:200], "version": text(app, "version")[:60], "publisher": text(app, "publisher")[:120],
-                     "key": text(app, "name")[:200]})
+        apps.append(
+            {
+                "name": name[:200],
+                "version": text(app, "version")[:60],
+                "publisher": text(app, "publisher")[:120],
+                "key": text(app, "name")[:200],
+            }
+        )
     apps.sort(key=lambda a: a["name"].lower())
     return apps[:MAX_APPS]
 
 
 def hotfixes(disk: Path) -> list[dict]:
     try:
-        listing = run(["virt-ls", "--format=qcow2", "-a", str(disk), "/Windows/servicing/Packages"], timeout=900)
+        listing = run(
+            ["virt-ls", "--format=qcow2", "-a", str(disk), "/Windows/servicing/Packages"],
+            timeout=900,
+        )
     except RuntimeError:
         return []
     seen: dict[str, dict] = {}
@@ -103,21 +114,40 @@ def hotfixes(disk: Path) -> list[dict]:
         kind = m.group(1)
         version = name.split("~")[-1].removesuffix(".mum") if "~" in name else ""
         key = kind if kind.upper().startswith("KB") else f"{kind} {version}"
-        description = {"RollupFix": "Cumulative update", "ServicingStack": "Servicing stack update",
-                       "DotNetRollup": ".NET cumulative update"}.get(kind, "Update")
-        seen.setdefault(key, {"id": key if kind.upper().startswith("KB") else f"{description} {version}".strip(),
-                              "description": description})
+        description = {
+            "RollupFix": "Cumulative update",
+            "ServicingStack": "Servicing stack update",
+            "DotNetRollup": ".NET cumulative update",
+        }.get(kind, "Update")
+        seen.setdefault(
+            key,
+            {
+                "id": key if kind.upper().startswith("KB") else f"{description} {version}".strip(),
+                "description": description,
+            },
+        )
     return sorted(seen.values(), key=lambda h: h["id"])
 
 
 def windows_locales(disk: Path) -> list[str]:
     try:
-        out = run(["virt-win-reg", "--format=qcow2", str(disk), r"HKLM\SYSTEM\ControlSet001\Control\MUI\UILanguages"], timeout=900)
+        out = run(
+            [
+                "virt-win-reg",
+                "--format=qcow2",
+                str(disk),
+                r"HKLM\SYSTEM\ControlSet001\Control\MUI\UILanguages",
+            ],
+            timeout=900,
+        )
     except RuntimeError:
         return []
     found = []
     for line in out.splitlines():
-        m = re.match(r"^\[HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\MUI\\UILanguages\\([^\]\\]+)\]$", line.strip())
+        m = re.match(
+            r"^\[HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\MUI\\UILanguages\\([^\]\\]+)\]$",
+            line.strip(),
+        )
         if m and LOCALE_RE.match(m.group(1)) and m.group(1) not in found:
             found.append(m.group(1))
     return found
@@ -125,7 +155,9 @@ def windows_locales(disk: Path) -> list[str]:
 
 def linux_locales(disk: Path) -> list[str]:
     try:
-        out = run(["virt-cat", "--format=qcow2", "-a", str(disk), "/etc/default/locale"], timeout=600)
+        out = run(
+            ["virt-cat", "--format=qcow2", "-a", str(disk), "/etc/default/locale"], timeout=600
+        )
     except RuntimeError:
         return []
     for line in out.splitlines():
@@ -135,14 +167,23 @@ def linux_locales(disk: Path) -> list[str]:
     return []
 
 
-LINUX_BROWSERS = {"firefox": ("firefox", "Mozilla Firefox"), "google-chrome-stable": ("chrome", "Google Chrome")}
+LINUX_BROWSERS = {
+    "firefox": ("firefox", "Mozilla Firefox"),
+    "google-chrome-stable": ("chrome", "Google Chrome"),
+}
 
 
 def _tar(disk: Path, path: str) -> dict[str, bytes]:
     """Files under `path` in the image (virt-tar-out), name -> bytes."""
     import tarfile
+
     env = dict(os.environ, LIBGUESTFS_BACKEND=os.environ.get("LIBGUESTFS_BACKEND", "direct"))
-    proc = subprocess.run(["virt-tar-out", "--format=qcow2", "-a", str(disk), path, "-"], capture_output=True, timeout=900, env=env)
+    proc = subprocess.run(
+        ["virt-tar-out", "--format=qcow2", "-a", str(disk), path, "-"],
+        capture_output=True,
+        timeout=900,
+        env=env,
+    )
     if proc.returncode != 0:
         return {}
     out = {}
@@ -161,14 +202,23 @@ def linux_applications(disk: Path) -> list[dict]:
     ships it (dpkg), plus applications installed outside dpkg (Thunderbird
     from Mozilla's tarball under /opt)."""
     try:
-        status = run(["virt-cat", "--format=qcow2", "-a", str(disk), "/var/lib/dpkg/status"], timeout=900)
+        status = run(
+            ["virt-cat", "--format=qcow2", "-a", str(disk), "/var/lib/dpkg/status"], timeout=900
+        )
     except RuntimeError:
         return []
     packages = {}
     for block in status.split("\n\n"):
-        fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line and not line.startswith(" "))
+        fields = dict(
+            line.split(": ", 1)
+            for line in block.splitlines()
+            if ": " in line and not line.startswith(" ")
+        )
         if fields.get("Status", "").endswith(" installed") and "Package" in fields:
-            packages[fields["Package"].split(":")[0]] = (fields.get("Version", ""), re.sub(r"\s*<.*", "", fields.get("Maintainer", "")))
+            packages[fields["Package"].split(":")[0]] = (
+                fields.get("Version", ""),
+                re.sub(r"\s*<.*", "", fields.get("Maintainer", "")),
+            )
     owner = {}
     for name, data in _tar(disk, "/var/lib/dpkg/info").items():
         if name.endswith(".list"):
@@ -185,7 +235,11 @@ def linux_applications(disk: Path) -> list[dict]:
             elif section == "[Desktop Entry]" and "=" in line:
                 key, value = line.split("=", 1)
                 entry.setdefault(key.strip(), value.strip())
-        if entry.get("Type") != "Application" or entry.get("NoDisplay", "").lower() == "true" or entry.get("Hidden", "").lower() == "true":
+        if (
+            entry.get("Type") != "Application"
+            or entry.get("NoDisplay", "").lower() == "true"
+            or entry.get("Hidden", "").lower() == "true"
+        ):
             continue
         only = entry.get("OnlyShowIn", "")
         if only and "XFCE" not in only.split(";"):
@@ -196,10 +250,19 @@ def linux_applications(disk: Path) -> list[dict]:
         if not label or label in seen:
             continue
         seen.add(label)
-        apps.append({"name": label, "version": version[:60], "publisher": publisher[:120], "key": pkg[:200]})
+        apps.append(
+            {"name": label, "version": version[:60], "publisher": publisher[:120], "key": pkg[:200]}
+        )
     for name, data in _tar(disk, "/opt").items():
         if name.endswith("thunderbird/application.ini"):
-            version = next((ln.split("=", 1)[1] for ln in data.decode("utf-8", "replace").splitlines() if ln.startswith("Version=")), "")
+            version = next(
+                (
+                    ln.split("=", 1)[1]
+                    for ln in data.decode("utf-8", "replace").splitlines()
+                    if ln.startswith("Version=")
+                ),
+                "",
+            )
             for app in apps:
                 if app["name"].startswith("Thunderbird"):
                     app.update(version=version[:60], publisher="Mozilla", key="thunderbird")
@@ -235,14 +298,18 @@ def build(route: str, image: str, disk: Path) -> dict:
             if pattern.search(app["key"]) or pattern.search(app["name"]):
                 browsers.append({"id": bid, "label": label, "version": app["version"]})
                 break
-    office = any(re.search(r"microsoft office|office 16|home and business", a["name"], re.I) for a in apps)
+    office = any(
+        re.search(r"microsoft office|office 16|home and business", a["name"], re.I) for a in apps
+    )
     for app in apps:
         app.pop("key", None)
-    version = text(os_el, "build_id") or f"{text(os_el, 'major_version')}.{text(os_el, 'minor_version')}"
+    version = (
+        text(os_el, "build_id") or f"{text(os_el, 'major_version')}.{text(os_el, 'minor_version')}"
+    )
     product = text(os_el, "product_name") or text(os_el, "distro")
     # Windows 11 keeps "Windows 10" in its ProductName; the build says which.
     if windows and product.startswith("Windows 10") and version.isdigit() and int(version) >= 22000:
-        product = "Windows 11" + product[len("Windows 10"):]
+        product = "Windows 11" + product[len("Windows 10") :]
     return {
         "version": 1,
         "route": route,
@@ -295,7 +362,9 @@ def current(route: str, image: str, disk: Path, out: Path) -> bool:
     if sha:
         return data.get("image_sha256") == sha
     try:
-        generated = datetime.strptime(data.get("generated_at", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        generated = datetime.strptime(data.get("generated_at", ""), "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=UTC
+        )
         return disk.stat().st_mtime <= generated.timestamp()
     except (OSError, ValueError):
         return False
@@ -325,7 +394,11 @@ def refresh(out: Path) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--refresh", action="store_true", help="inventory every known image whose inventory is missing or stale")
+    ap.add_argument(
+        "--refresh",
+        action="store_true",
+        help="inventory every known image whose inventory is missing or stale",
+    )
     ap.add_argument("--route", choices=ROUTES)
     ap.add_argument("--image")
     ap.add_argument("--disk", type=Path)
@@ -343,9 +416,18 @@ def main(argv=None) -> int:
         return 2
     inventory = build(args.route, args.image, args.disk)
     dest = write(inventory, args.out)
-    print(json.dumps({"written": str(dest), "applications": len(inventory["applications"]), "hotfixes": len(inventory["hotfixes"]),
-                      "browsers": [b["id"] for b in inventory["browsers"]], "locales": inventory["locales"],
-                      "image_sha256": inventory["image_sha256"][:16]}))
+    print(
+        json.dumps(
+            {
+                "written": str(dest),
+                "applications": len(inventory["applications"]),
+                "hotfixes": len(inventory["hotfixes"]),
+                "browsers": [b["id"] for b in inventory["browsers"]],
+                "locales": inventory["locales"],
+                "image_sha256": inventory["image_sha256"][:16],
+            }
+        )
+    )
     return 0
 
 

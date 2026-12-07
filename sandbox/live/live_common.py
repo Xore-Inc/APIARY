@@ -134,9 +134,15 @@ def verify(token: str, key: bytes, now: float | None = None, kind: str = "apiary
             raise TokenError("extend needs seconds")
     if not isinstance(payload.get("run"), str) or not RUN_ID.match(payload["run"]):
         raise TokenError("bad run id")
-    if not isinstance(payload.get("nonce"), str) or not re.fullmatch(r"[0-9a-f]{16,64}", payload["nonce"]):
+    if not isinstance(payload.get("nonce"), str) or not re.fullmatch(
+        r"[0-9a-f]{16,64}", payload["nonce"]
+    ):
         raise TokenError("bad nonce")
-    if not isinstance(payload.get("actor"), str) or not payload["actor"].strip() or len(payload["actor"]) > 128:
+    if (
+        not isinstance(payload.get("actor"), str)
+        or not payload["actor"].strip()
+        or len(payload["actor"]) > 128
+    ):
         raise TokenError("bad actor")
     return payload
 
@@ -166,9 +172,18 @@ def active_path(route: str, directory: Path | None = None) -> Path:
     return (directory or ACTIVE_DIR) / f"{route}.json"
 
 
-def publish_active(route: str, *, run_id: str, job: str, interactive: bool, vnc: dict,
-                   ends_by: float, directory: Path | None = None, feeds: dict | None = None,
-                   control: dict | None = None) -> Path:
+def publish_active(
+    route: str,
+    *,
+    run_id: str,
+    job: str,
+    interactive: bool,
+    vnc: dict,
+    ends_by: float,
+    directory: Path | None = None,
+    feeds: dict | None = None,
+    control: dict | None = None,
+) -> Path:
     """Called by a runner once its guest is up with live video on. Atomic replace.
 
     #4338: `feeds` names the run's live sources on this host (absolute paths of
@@ -184,12 +199,31 @@ def publish_active(route: str, *, run_id: str, job: str, interactive: bool, vnc:
     check_vnc(vnc)
     directory = directory or ACTIVE_DIR
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    state = {"version": 1, "route": route, "run_id": run_id, "job": job, "interactive": bool(interactive),
-             "vnc": vnc, "ends_by": int(ends_by), "published_at": int(time.time())}
+    state = {
+        "version": 1,
+        "route": route,
+        "run_id": run_id,
+        "job": job,
+        "interactive": bool(interactive),
+        "vnc": vnc,
+        "ends_by": int(ends_by),
+        "published_at": int(time.time()),
+    }
     if feeds:
         state["feeds"] = check_feeds(feeds)
     if control:
-        state["control"] = {k: control[k] for k in ("control_mode", "started", "duration", "extend_max", "idle_fallback", "boot_allowance") if k in control}
+        state["control"] = {
+            k: control[k]
+            for k in (
+                "control_mode",
+                "started",
+                "duration",
+                "extend_max",
+                "idle_fallback",
+                "boot_allowance",
+            )
+            if k in control
+        }
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{route}.")
     with os.fdopen(fd, "w") as handle:
         json.dump(state, handle)
@@ -219,7 +253,11 @@ def read_active(route: str, directory: Path | None = None) -> dict | None:
         state = json.loads(path.read_text())
     except (FileNotFoundError, ValueError, OSError):
         return None
-    if not isinstance(state, dict) or state.get("route") != route or not RUN_ID.match(str(state.get("run_id", ""))):
+    if (
+        not isinstance(state, dict)
+        or state.get("route") != route
+        or not RUN_ID.match(str(state.get("run_id", "")))
+    ):
         return None
     try:
         check_vnc(state.get("vnc"))
@@ -228,9 +266,20 @@ def read_active(route: str, directory: Path | None = None) -> dict | None:
     return state
 
 
-FEED_KEYS = ("pcap", "console", "telemetry", "mitm", "eve", "actions", "stats_domain", "guest_net", "browser_dir",
-             # #4370: a running CAPE task's monitor logs (a directory) and its files.json.
-             "cape_logs", "cape_files")
+FEED_KEYS = (
+    "pcap",
+    "console",
+    "telemetry",
+    "mitm",
+    "eve",
+    "actions",
+    "stats_domain",
+    "guest_net",
+    "browser_dir",
+    # #4370: a running CAPE task's monitor logs (a directory) and its files.json.
+    "cape_logs",
+    "cape_files",
+)
 
 
 def check_feeds(feeds: dict) -> dict:
@@ -326,6 +375,7 @@ def main(argv=None) -> int:
                            [--feeds-json JSON] [--control-json JSON]
     live_common.py clear --route R [--run-id ID]"""
     import argparse
+
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
     pub = sub.add_parser("publish")
@@ -342,10 +392,16 @@ def main(argv=None) -> int:
     clr.add_argument("--run-id", default="")
     args = parser.parse_args(argv)
     if args.cmd == "publish":
-        publish_active(args.route, run_id=args.run_id, job=args.job, interactive=args.interactive == "1",
-                       vnc={"kind": "libvirt", "domain": args.domain}, ends_by=args.ends_by,
-                       feeds=json.loads(args.feeds_json) if args.feeds_json else None,
-                       control=json.loads(args.control_json) if args.control_json else None)
+        publish_active(
+            args.route,
+            run_id=args.run_id,
+            job=args.job,
+            interactive=args.interactive == "1",
+            vnc={"kind": "libvirt", "domain": args.domain},
+            ends_by=args.ends_by,
+            feeds=json.loads(args.feeds_json) if args.feeds_json else None,
+            control=json.loads(args.control_json) if args.control_json else None,
+        )
     else:
         clear_active(args.route, args.run_id)
     return 0

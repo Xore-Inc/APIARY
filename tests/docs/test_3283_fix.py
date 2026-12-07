@@ -44,6 +44,7 @@ stays empty on purpose.
 The dependency-free half matters: quality.yml's tests/docs row installs only
 pytest, so the compose-file assertion below uses text, not a YAML parse.
 """
+
 from __future__ import annotations
 
 import json
@@ -72,7 +73,9 @@ SESSIONS_PATTERN = "arkime_sessions3-*"
 CAT_PATH = f"/_cat/indices/{SESSIONS_PATTERN}?format=json&h=index&expand_wildcards=all"
 
 NODE = shutil.which("node")
-needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed; the script under test is Node")
+needs_node = pytest.mark.skipif(
+    NODE is None, reason="node is not installed; the script under test is Node"
+)
 
 # --- an Elasticsearch that only knows what a test tells it -------------------
 
@@ -89,7 +92,9 @@ LEGACY_ECS_TEMPLATE = {
     "order": 2,
     "settings": {"index": {}},
     "mappings": {
-        "dynamic_templates": [{"strings_as_keyword": {"match_mapping_type": "string", "mapping": {"type": "keyword"}}}],
+        "dynamic_templates": [
+            {"strings_as_keyword": {"match_mapping_type": "string", "mapping": {"type": "keyword"}}}
+        ],
         "properties": {"node": {"type": "keyword"}},
     },
     "aliases": {},
@@ -107,22 +112,38 @@ def _default_responses(*, lifecycle_name=None, indices=(), settings=None):
     if lifecycle_name:
         sessions_legacy["settings"]["index"]["lifecycle.name"] = lifecycle_name
     routes = {
-        ("GET", "/_template/arkime_sessions3_template"): (200, {"arkime_sessions3_template": sessions_legacy}),
-        ("GET", "/_template/arkime_sessions3_ecs_template"): (200, {"arkime_sessions3_ecs_template": LEGACY_ECS_TEMPLATE}),
+        ("GET", "/_template/arkime_sessions3_template"): (
+            200,
+            {"arkime_sessions3_template": sessions_legacy},
+        ),
+        ("GET", "/_template/arkime_sessions3_ecs_template"): (
+            200,
+            {"arkime_sessions3_ecs_template": LEGACY_ECS_TEMPLATE},
+        ),
         # No history template: config.ini never sets `history=`, so this is the
         # live shape, and the family must be skipped rather than half-installed.
-        ("GET", "/_template/arkime_history_v1_template"): (404, {"error": {"type": "resource_not_found_exception"}}),
+        ("GET", "/_template/arkime_history_v1_template"): (
+            404,
+            {"error": {"type": "resource_not_found_exception"}},
+        ),
         ("PUT", f"/_ilm/policy/{POLICY}"): (200, {"acknowledged": True}),
         ("PUT", f"/_index_template/{SESSIONS_FAMILY}"): (200, {"acknowledged": True}),
         # No entry for _simulate_index: the stub composes that one from the
         # template the script actually sent (see _Stub.compose), which is the
         # only way the script's own verification can fail.
         ("GET", CAT_PATH): (200, [{"index": name} for name in indices]),
-        ("DELETE", "/_index_template/arkime-sessions3-ip-fix"): (404, {"error": {"type": "resource_not_found_exception"}}),
+        ("DELETE", "/_index_template/arkime-sessions3-ip-fix"): (
+            404,
+            {"error": {"type": "resource_not_found_exception"}},
+        ),
     }
     for name in indices:
         current = (settings or {}).get(name)
-        body = {name: {"settings": {"index.lifecycle.name": current}}} if current else {name: {"settings": {}}}
+        body = (
+            {name: {"settings": {"index.lifecycle.name": current}}}
+            if current
+            else {name: {"settings": {}}}
+        )
         routes[("GET", f"/{name}/_settings?flat_settings=true")] = (200, body)
         routes[("PUT", f"/{name}/_settings")] = (200, {"acknowledged": True})
     return routes
@@ -231,8 +252,9 @@ class _Routing(dict):
         return computed if computed is not None else default
 
 
-def run_script(routes: dict, *, env: dict | None = None, args: list[str] | None = None,
-               expect_ok: bool = True):
+def run_script(
+    routes: dict, *, env: dict | None = None, args: list[str] | None = None, expect_ok: bool = True
+):
     """Run the real script against a stub cluster; return (calls, result).
 
     `args` is the subcommand, and the default (no subcommand) is the script's
@@ -274,7 +296,11 @@ def run_script(routes: dict, *, env: dict | None = None, args: list[str] | None 
         }
         environ.update(env or {})
         result = subprocess.run(
-            [NODE, str(SCRIPT), *(args or [])], capture_output=True, text=True, env=environ, timeout=60
+            [NODE, str(SCRIPT), *(args or [])],
+            capture_output=True,
+            text=True,
+            env=environ,
+            timeout=60,
         )
         calls = list(handler_calls)
     if expect_ok:
@@ -311,7 +337,8 @@ def code_only(path: pathlib.Path) -> str:
     scripts/check-compose-env-docs.py uses.
     """
     return "\n".join(
-        line for line in path.read_text(encoding="utf-8").splitlines()
+        line
+        for line in path.read_text(encoding="utf-8").splitlines()
         if not line.lstrip().startswith("#")
     )
 
@@ -399,7 +426,9 @@ def test_installed_template_carries_the_policy_and_the_replica_count():
     assert index_settings["number_of_replicas"] == "0"
     # And Arkime's own settings must survive the merge -- a template that
     # replaced the family wholesale would be a different regression.
-    assert index_settings["refresh_interval"] == "5s", f"Arkime's own settings were lost: {index_settings}"
+    assert index_settings["refresh_interval"] == "5s", (
+        f"Arkime's own settings were lost: {index_settings}"
+    )
     assert template["index_patterns"] == [SESSIONS_PATTERN]
     # The verification the script performs on itself: _simulate_index is
     # answered by composing the template above, so a dropped setting fails here
@@ -458,7 +487,11 @@ def test_existing_unmanaged_indices_are_adopted():
     A composable template only governs indices created after it is installed.
     The 12 daily indices already on disk were never going to expire otherwise.
     """
-    names = ["arkime_sessions3-2026.09.10", "arkime_sessions3-2026.09.23", "arkime_sessions3-2026.09.24"]
+    names = [
+        "arkime_sessions3-2026.09.10",
+        "arkime_sessions3-2026.09.23",
+        "arkime_sessions3-2026.09.24",
+    ]
     calls, result = run_script(_default_responses(indices=names))
     for name in names:
         body = body_for(calls, "PUT", f"/{name}/_settings")
@@ -484,9 +517,9 @@ def test_adoption_is_idempotent_and_never_clobbers_another_policy():
     change happens without anyone deciding to make one.
     """
     names = [
-        "arkime_sessions3-2026.09.01",   # closed, still has to be reached
-        "arkime_sessions3-2026.09.20",   # already adopted by an earlier run
-        "arkime_sessions3-2026.09.22",   # operator set their own policy
+        "arkime_sessions3-2026.09.01",  # closed, still has to be reached
+        "arkime_sessions3-2026.09.20",  # already adopted by an earlier run
+        "arkime_sessions3-2026.09.22",  # operator set their own policy
     ]
     settings = {
         "arkime_sessions3-2026.09.20": POLICY,
@@ -496,8 +529,7 @@ def test_adoption_is_idempotent_and_never_clobbers_another_policy():
 
     adopted = [name for name in names if body_for(calls, "PUT", f"/{name}/_settings") is not None]
     assert adopted == ["arkime_sessions3-2026.09.01"], (
-        f"adoption touched {adopted}; only the unmanaged index may be written "
-        "(#3283)"
+        f"adoption touched {adopted}; only the unmanaged index may be written (#3283)"
     )
     assert "operator-chosen-90d" in result.stdout, (
         "an index on another policy was left alone without saying so; this "
@@ -587,12 +619,17 @@ def test_two_runs_do_not_see_each_others_stash(tmp_path):
     uses: one stashes, a later process restores.
     """
     routes = _default_responses()
-    routes[("GET", "/_index_template")] = (200, {"index_templates": [
+    routes[("GET", "/_index_template")] = (
+        200,
         {
-            "name": "operator-catch-all",
-            "index_template": {"index_patterns": ["arkime_sessions3-*"]},
+            "index_templates": [
+                {
+                    "name": "operator-catch-all",
+                    "index_template": {"index_patterns": ["arkime_sessions3-*"]},
+                },
+            ]
         },
-    ]})
+    )
     routes[("DELETE", "/_index_template/operator-catch-all")] = (200, {"acknowledged": True})
     shared_root = tmp_path / "shared-tmp"
     shared_root.mkdir()
@@ -605,6 +642,7 @@ def test_two_runs_do_not_see_each_others_stash(tmp_path):
         assert result.returncode == 0, (
             f"a run failed:\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
         )
+
     # The precondition, so a green result below cannot be vacuous: the first
     # run must actually have stashed and deleted something. Membership rather
     # than body_for: a DELETE carries no body, so a body check would read
@@ -667,7 +705,7 @@ def _service_block(text: str, service: str) -> str:
     start = next((i for i, line in enumerate(lines) if line == f"  {service}:"), None)
     assert start is not None, f"service {service} not found"
     body = []
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if line.strip() and not line.startswith("   "):
             break
         body.append(line)
@@ -686,7 +724,11 @@ def test_arkime_init_receives_the_retention_knob():
     """
     body = _service_block(COMPOSE.read_text(encoding="utf-8"), "arkime-init")
     line = next(
-        (ln.strip() for ln in body.splitlines() if "HONEYPOT_RETENTION_DAYS" in ln and not ln.strip().startswith("#")),
+        (
+            ln.strip()
+            for ln in body.splitlines()
+            if "HONEYPOT_RETENTION_DAYS" in ln and not ln.strip().startswith("#")
+        ),
         None,
     )
     assert line == "- HONEYPOT_RETENTION_DAYS=${HONEYPOT_RETENTION_DAYS:-30}", (

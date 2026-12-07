@@ -1,4 +1,5 @@
 """#4308 main-green-gate: the required "Main is green" check and its re-sync, against a fake gh."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -18,8 +19,14 @@ GREEN, RED = "a" * 40, "b" * 40
 
 
 def run(sha, conclusion, rid, event="push", created="2026-12-02T10:00:00Z"):
-    return {"databaseId": rid, "headSha": sha, "conclusion": conclusion, "url": f"u/{rid}",
-            "createdAt": created, "event": event}
+    return {
+        "databaseId": rid,
+        "headSha": sha,
+        "conclusion": conclusion,
+        "url": f"u/{rid}",
+        "createdAt": created,
+        "event": event,
+    }
 
 
 class FakeGh:
@@ -54,21 +61,28 @@ def all_green():
 
 def quality_red():
     runs = all_green()
-    runs["quality.yml"] = [run(RED, "failure", 50, created="2026-12-02T11:00:00Z"),
-                           run(GREEN, "success", 49, created="2026-12-02T09:00:00Z")]
+    runs["quality.yml"] = [
+        run(RED, "failure", 50, created="2026-12-02T11:00:00Z"),
+        run(GREEN, "success", 49, created="2026-12-02T09:00:00Z"),
+    ]
     return runs
 
 
 def scan_red():
     runs = all_green()
-    runs["image-security-scan.yml"] = [run(RED, "failure", 50, event="schedule", created="2026-12-02T11:00:00Z"),
-                                       run(GREEN, "success", 49, created="2026-11-01T11:00:00Z")]
+    runs["image-security-scan.yml"] = [
+        run(RED, "failure", 50, event="schedule", created="2026-12-02T11:00:00Z"),
+        run(GREEN, "success", 49, created="2026-11-01T11:00:00Z"),
+    ]
     return runs
 
 
 class GateTests(unittest.TestCase):
     def go(self, fake, *argv):
-        with mock.patch.object(mhw, "gh", fake), mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):
+        with (
+            mock.patch.object(mhw, "gh", fake),
+            mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}),
+        ):
             return gate.main(list(argv))
 
     def test_green_main_passes(self):
@@ -102,33 +116,46 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.go(FakeGh(scan_red()), "check", "--pr", "7"), 0)
 
     def test_fixes_main_label_lets_the_repair_merge(self):
-        self.assertEqual(self.go(FakeGh(quality_red(), labels=["fixes-main"]), "check", "--pr", "7"), 0)
+        self.assertEqual(
+            self.go(FakeGh(quality_red(), labels=["fixes-main"]), "check", "--pr", "7"), 0
+        )
 
     def test_other_labels_do_not(self):
-        self.assertEqual(self.go(FakeGh(quality_red(), labels=["ops", "bug"]), "check", "--pr", "7"), 1)
+        self.assertEqual(
+            self.go(FakeGh(quality_red(), labels=["ops", "bug"]), "check", "--pr", "7"), 1
+        )
 
 
 class RerunTests(unittest.TestCase):
     def go(self, fake):
-        with mock.patch.object(mhw, "gh", fake), mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):
+        with (
+            mock.patch.object(mhw, "gh", fake),
+            mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}),
+        ):
             return gate.main(["rerun"])
 
     def prs(self):
-        return [{"number": 1, "headRefOid": "1" * 40, "labels": []},
-                {"number": 2, "headRefOid": "2" * 40, "labels": [{"name": "fixes-main"}]},
-                {"number": 3, "headRefOid": "3" * 40, "labels": []}]
+        return [
+            {"number": 1, "headRefOid": "1" * 40, "labels": []},
+            {"number": 2, "headRefOid": "2" * 40, "labels": [{"name": "fixes-main"}]},
+            {"number": 3, "headRefOid": "3" * 40, "labels": []},
+        ]
 
     def test_main_turned_red_flips_green_gates_except_the_repair(self):
-        gate_runs = {"1" * 40: [{"databaseId": 11, "conclusion": "success", "status": "completed"}],
-                     "2" * 40: [{"databaseId": 12, "conclusion": "success", "status": "completed"}],
-                     "3" * 40: [{"databaseId": 13, "conclusion": "failure", "status": "completed"}]}
+        gate_runs = {
+            "1" * 40: [{"databaseId": 11, "conclusion": "success", "status": "completed"}],
+            "2" * 40: [{"databaseId": 12, "conclusion": "success", "status": "completed"}],
+            "3" * 40: [{"databaseId": 13, "conclusion": "failure", "status": "completed"}],
+        }
         fake = FakeGh(quality_red(), self.prs(), gate_runs=gate_runs)
         self.assertEqual(self.go(fake), 0)
         self.assertEqual([c[2] for c in fake.calls if c[:2] == ["run", "rerun"]], ["11"])
 
     def test_main_recovered_flips_red_gates(self):
-        gate_runs = {"1" * 40: [{"databaseId": 11, "conclusion": "failure", "status": "completed"}],
-                     "3" * 40: [{"databaseId": 13, "conclusion": "success", "status": "completed"}]}
+        gate_runs = {
+            "1" * 40: [{"databaseId": 11, "conclusion": "failure", "status": "completed"}],
+            "3" * 40: [{"databaseId": 13, "conclusion": "success", "status": "completed"}],
+        }
         fake = FakeGh(all_green(), self.prs(), gate_runs=gate_runs)
         self.go(fake)
         self.assertEqual([c[2] for c in fake.calls if c[:2] == ["run", "rerun"]], ["11"])

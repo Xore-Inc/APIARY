@@ -19,6 +19,7 @@ word. Pinned here:
 
 `docker` is a stub on PATH driven by env vars; no daemon is touched.
 """
+
 from __future__ import annotations
 
 import gzip
@@ -92,7 +93,11 @@ class TaskContainerTest(Base):
     def resolve(self, **kw: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["sh", "-c", f'. "{LIB}" && task_container keycloak_postgres hp-keycloak-postgres'],
-            env=self.env(**kw), text=True, capture_output=True, timeout=30)
+            env=self.env(**kw),
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
 
     def test_swarm_task_is_found(self) -> None:
         r = self.resolve(swarm="keycloak_postgres.1.abc")
@@ -108,7 +113,9 @@ class TaskContainerTest(Base):
         r = self.resolve()
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, "")
-        self.assertIn("neither swarm service keycloak_postgres nor container hp-keycloak-postgres", r.stderr)
+        self.assertIn(
+            "neither swarm service keycloak_postgres nor container hp-keycloak-postgres", r.stderr
+        )
 
     def test_two_writers_are_refused(self) -> None:
         r = self.resolve(swarm="keycloak_postgres.1.abc", compose="hp-keycloak-postgres")
@@ -121,8 +128,13 @@ class TaskContainerTest(Base):
         self.assertEqual(r.returncode, 2)
 
     def test_usage_error(self) -> None:
-        r = subprocess.run(["sh", "-c", f'. "{LIB}" && task_container only-one'],
-                           env=self.env(), text=True, capture_output=True, timeout=30)
+        r = subprocess.run(
+            ["sh", "-c", f'. "{LIB}" && task_container only-one'],
+            env=self.env(),
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
         self.assertEqual(r.returncode, 2)
 
     def test_posix_sh_and_dash_clean(self) -> None:
@@ -138,8 +150,9 @@ class BackupHoneypotTest(Base):
         (stack / ".env").write_text("PLACEHOLDER=1\n")
         root = self.tmp / "backups"
         env = self.env(STACK_DIR=str(stack), BACKUP_ROOT=str(root), **kw)
-        r = subprocess.run(["sh", str(BACKUP_HONEYPOT)], env=env, text=True,
-                           capture_output=True, timeout=120)
+        r = subprocess.run(
+            ["sh", str(BACKUP_HONEYPOT)], env=env, text=True, capture_output=True, timeout=120
+        )
         runs = sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
         self.assertEqual(len(runs), 1, r.stderr)
         return r, runs[0]
@@ -180,8 +193,9 @@ class BackupHoneypotTest(Base):
         self.assertFalse((dest / "keycloak.sql").exists())
 
     def test_missing_helper_fails_loudly(self) -> None:
-        r, dest = self.run_backup(compose="hp-keycloak-postgres",
-                                  TASK_CONTAINER_LIB=str(self.tmp / "nope.sh"))
+        r, dest = self.run_backup(
+            compose="hp-keycloak-postgres", TASK_CONTAINER_LIB=str(self.tmp / "nope.sh")
+        )
         self.assertEqual(r.returncode, 1)
         self.assertIn("missing", r.stderr)
         self.assertFalse((dest / "keycloak.sql.gz").exists())
@@ -208,11 +222,22 @@ class BackupEssentialsCollectorTest(Base):
         ssh.write_text(FAKE_SSH_CAPTURE)
         ssh.chmod(ssh.stat().st_mode | stat.S_IXUSR)
         cap = self.tmp / "remote.sh"
-        env = self.env(CAPTURE=str(cap), BACKUP_ENCRYPT="0", REPO_DIR=str(self.tmp / "none"),
-                       DEST_LOCAL_DISK=str(self.tmp / "d"), DEST_LOCAL_USB=str(self.tmp / "u"),
-                       DEST_SERVER_USB=str(self.tmp / "s"), **extra)
-        r = subprocess.run(["bash", str(BACKUP_ESSENTIALS), "--dry-run"], env=env, text=True,
-                           capture_output=True, timeout=120)
+        env = self.env(
+            CAPTURE=str(cap),
+            BACKUP_ENCRYPT="0",
+            REPO_DIR=str(self.tmp / "none"),
+            DEST_LOCAL_DISK=str(self.tmp / "d"),
+            DEST_LOCAL_USB=str(self.tmp / "u"),
+            DEST_SERVER_USB=str(self.tmp / "s"),
+            **extra,
+        )
+        r = subprocess.run(
+            ["bash", str(BACKUP_ESSENTIALS), "--dry-run"],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=120,
+        )
         return r, cap
 
     def test_helper_is_prepended_and_used(self) -> None:
@@ -233,8 +258,12 @@ class BackupEssentialsCollectorTest(Base):
 
     def test_installer_ships_the_helper(self) -> None:
         text = (REPO_ROOT / "scripts" / "install-backup-essentials.sh").read_text()
-        self.assertIn('"$script_dir/lib/task-container.sh" /usr/local/libexec/apiary-task-container.sh', text)
-        self.assertIn('"$(dirname -- "$SELF")/apiary-task-container.sh"', BACKUP_ESSENTIALS.read_text())
+        self.assertIn(
+            '"$script_dir/lib/task-container.sh" /usr/local/libexec/apiary-task-container.sh', text
+        )
+        self.assertIn(
+            '"$(dirname -- "$SELF")/apiary-task-container.sh"', BACKUP_ESSENTIALS.read_text()
+        )
 
 
 class KeycloakResticScriptsTest(unittest.TestCase):

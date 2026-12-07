@@ -18,6 +18,7 @@ this branch. This test pins the source-level contract in a way that
 survives independently of the Rust test suite, so a future refactor that
 quietly drops the check fails a plain `pytest` run too.
 """
+
 import pathlib
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -66,17 +67,14 @@ def test_download_validates_before_decoding_any_chunk_bytes():
 def test_partial_set_is_rejected_with_an_explicit_error_not_200():
     src = _read_source()
     assert (
-        "validated_chunk_set(&sources).map_err(|message| (StatusCode::SERVICE_UNAVAILABLE"
-        in src
+        "validated_chunk_set(&sources).map_err(|message| (StatusCode::SERVICE_UNAVAILABLE" in src
     ), "a failed chunk-set validation must map to an explicit non-200 error response"
 
 
 def test_chunk_count_and_contiguous_index_checks_are_present():
     src = _read_source()
     assert "indices.len() as u64 != total" in src, "chunk count vs total_chunks check missing"
-    assert (
-        "index != position as u64" in src
-    ), "contiguous 0..=n-1 chunk_index check missing"
+    assert "index != position as u64" in src, "contiguous 0..=n-1 chunk_index check missing"
 
 
 def test_acceptance_criteria_shapes_are_covered_by_rust_unit_tests():

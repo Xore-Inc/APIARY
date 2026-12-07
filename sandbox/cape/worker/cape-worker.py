@@ -82,14 +82,14 @@ RESULT_VERSION = 1
 
 REQUEST_DIR = Path(os.environ.get("CAPE_REQUEST_DIR", "/cape-requests"))
 RESULTS_DIR = Path(os.environ.get("CAPE_RESULTS_DIR", "/cape-results"))
-SAMPLES_DIR = Path(os.environ.get(
-    "CAPE_SAMPLES_DIR", "/var/lib/honeypot-sandbox/inbox/samples"))
+SAMPLES_DIR = Path(os.environ.get("CAPE_SAMPLES_DIR", "/var/lib/honeypot-sandbox/inbox/samples"))
 # #4049: the dashboard writes only {sha256}.request, never sample bytes, and
 # nothing staged them into SAMPLES_DIR for CAPE, so a workbench run could
 # only ever end as .request.missing-sample. The same capture roots
 # ghidra-worker.py's resolve_sample() searches (#1114) are searched here.
-COWRIE_DOWNLOADS_DIR = Path(os.environ.get(
-    "CAPE_COWRIE_DOWNLOADS_DIR", "/opt/stacks/apiary/logs/cowrie/downloads"))
+COWRIE_DOWNLOADS_DIR = Path(
+    os.environ.get("CAPE_COWRIE_DOWNLOADS_DIR", "/opt/stacks/apiary/logs/cowrie/downloads")
+)
 DIONAEA_VOLUME = os.environ.get("CAPE_DIONAEA_VOLUME", "dionaea-lib")
 DASHBOARD_STATE_VOLUME = os.environ.get("CAPE_DASHBOARD_STATE_VOLUME", "dashboard-state")
 
@@ -100,8 +100,7 @@ API_AUTH = os.environ.get("CAPE_API_TOKEN", "")
 
 # This worker's own lock: collapses overlapping path-unit triggers into one
 # drain, same as every other worker in this repo.
-LOCK_FILE = Path(os.environ.get(
-    "CAPE_LOCK", "/run/lock/honeypot-cape-worker.lock"))
+LOCK_FILE = Path(os.environ.get("CAPE_LOCK", "/run/lock/honeypot-cape-worker.lock"))
 
 # #320's cross-pipeline lock, shared with sandbox/windows/run_pending.sh.
 # Held only while a detonation is actually in flight (submit -> report
@@ -110,8 +109,9 @@ LOCK_FILE = Path(os.environ.get(
 # deployment where both guests really do compete for the same CPUs; a
 # distributed deployment (CAPE workers on their own hardware) has no reason
 # to serialize against win11-sandbox at all.
-KVM_SHARED_LOCK = Path(os.environ.get(
-    "CAPE_KVM_SHARED_LOCK", "/run/lock/honeypot-kvm-detonation.lock"))
+KVM_SHARED_LOCK = Path(
+    os.environ.get("CAPE_KVM_SHARED_LOCK", "/run/lock/honeypot-kvm-detonation.lock")
+)
 
 # Per-sample budget, in seconds. CAPE's own analysis timeout (analysis.conf
 # [analysis] timeout, typically 200s) plus its own processing/reporting time
@@ -133,8 +133,7 @@ SUBMIT_TIMEOUT = int(os.environ.get("CAPE_SUBMIT_TIMEOUT", "120"))
 # not since someone actually picked it up. A live drain holds LOCK_FILE for
 # its whole run and overlapping path-unit triggers collapse onto it, so
 # anything still .running past two full analysis budgets has no living owner.
-STALE_RUNNING_SECS = int(os.environ.get(
-    "CAPE_STALE_RUNNING_SECS", str(ANALYSIS_TIMEOUT * 2)))
+STALE_RUNNING_SECS = int(os.environ.get("CAPE_STALE_RUNNING_SECS", str(ANALYSIS_TIMEOUT * 2)))
 
 # Routing-mode decision (#316): internet/VPN are ruled out by this repo's
 # blanket no-outbound-network posture. drop is the default, matching every
@@ -154,7 +153,9 @@ NETGW = os.environ.get("CAPE_NETGW", "/usr/local/libexec/honeypot-sandbox/netgw.
 NETGW_RUNS = Path(os.environ.get("CAPE_NETGW_RUNS", "/var/lib/honeypot-cape/netgw-runs"))
 # #4220: the live view and screen recording of one CAPE task run in a transient
 # root unit (live_session.py), outside this worker's read-only sandbox.
-LIVE_SESSION = os.environ.get("CAPE_LIVE_SESSION", "/usr/local/libexec/honeypot-sandbox/live/live_session.py")
+LIVE_SESSION = os.environ.get(
+    "CAPE_LIVE_SESSION", "/usr/local/libexec/honeypot-sandbox/live/live_session.py"
+)
 CAPE_DOMAIN = os.environ.get("CAPE_VM_DOMAIN", "win11-cape")
 RUN_ID_RE = re.compile(r"^run_[0-9a-f]{8,64}$")
 EXPIRY_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$")
@@ -211,9 +212,9 @@ def pe_is_dll(sample: Path) -> bool:
     if len(head) < 0x40 or head[:2] != b"MZ":
         return False
     offset = int.from_bytes(head[0x3C:0x40], "little")
-    if offset + 24 > len(head) or head[offset:offset + 4] != b"PE\0\0":
+    if offset + 24 > len(head) or head[offset : offset + 4] != b"PE\0\0":
         return False
-    return bool(int.from_bytes(head[offset + 22:offset + 24], "little") & 0x2000)
+    return bool(int.from_bytes(head[offset + 22 : offset + 24], "little") & 0x2000)
 
 
 class RunPlan:
@@ -260,9 +261,15 @@ class RunPlan:
         if self.control_mode not in CONTROL_MODES:
             raise CapeError(f"unknown control mode {self.control_mode!r}")
         if self.control_mode != "automatic" and not (self.live_video and self.live_interactive):
-            raise CapeError(f"control mode {self.control_mode} needs live video with analyst control")
+            raise CapeError(
+                f"control mode {self.control_mode} needs live video with analyst control"
+            )
         idle = requested.get("idle_fallback_seconds") or 120
-        if not isinstance(idle, int) or isinstance(idle, bool) or not 15 <= idle <= MAX_IDLE_FALLBACK:
+        if (
+            not isinstance(idle, int)
+            or isinstance(idle, bool)
+            or not 15 <= idle <= MAX_IDLE_FALLBACK
+        ):
             raise CapeError(f"bad idle fallback {idle!r}")
         self.idle_fallback = idle
         if self.control_mode != "automatic":
@@ -313,8 +320,10 @@ class RunPlan:
 
     def who_drives(self) -> str:
         if self.control_mode == "manual":
-            return ("the analyst from the start; CAPE's human module takes over after "
-                    f"{self.idle_fallback} s without analyst input")
+            return (
+                "the analyst from the start; CAPE's human module takes over after "
+                f"{self.idle_fallback} s without analyst input"
+            )
         if self.control_mode == "hybrid":
             return "CAPE's human module; the analyst can take control and hand it back"
         interactivity = str(self.requested.get("interactivity") or "automated")
@@ -335,14 +344,19 @@ class RunPlan:
                 "pe_kind": "dll" if self.is_dll else "exe",
                 "arguments_applied": self.arguments_applied,
                 "appdata_applied": self.appdata_applied,
-                "human_module": self.requested.get("interactivity") not in ("off", "live") or self.control_mode != "automatic",
+                "human_module": self.requested.get("interactivity") not in ("off", "live")
+                or self.control_mode != "automatic",
                 "live_video": self.live_video,
                 "analyst_control": self.live_interactive,
                 "control_mode": self.control_mode,
                 "who_drives": self.who_drives(),
                 "idle_fallback_seconds": self.idle_fallback if self.control_mode == "manual" else 0,
-                "automation_profile": ("not applied: CAPE's own human module drives a CAPE run; APIARY's automation profiles "
-                                       "drive the Windows and Linux sandboxes") if self.requested.get("automation_profile") else "",
+                "automation_profile": (
+                    "not applied: CAPE's own human module drives a CAPE run; APIARY's automation profiles "
+                    "drive the Windows and Linux sandboxes"
+                )
+                if self.requested.get("automation_profile")
+                else "",
                 "network_mode": self.network_mode,
                 "tls_intercept": self.tls_intercept,
                 "tor_exit_country": self.tor_exit_country,
@@ -376,8 +390,15 @@ class CapeClient:
         self.base = base
         self.token = token
 
-    def _request(self, method: str, path: str, *, body: bytes | None = None,
-                 content_type: str | None = None, timeout: int | None = None):
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        content_type: str | None = None,
+        timeout: int | None = None,
+    ):
         req = urllib.request.Request(f"{self.base}{path}", data=body, method=method)
         if content_type:
             req.add_header("Content-Type", content_type)
@@ -393,8 +414,7 @@ class CapeClient:
                     return json.loads(raw)
                 return raw
         except urllib.error.HTTPError as e:
-            raise CapeError(f"{method} {path} -> HTTP {e.code}: "
-                             f"{e.read()[:200]!r}") from e
+            raise CapeError(f"{method} {path} -> HTTP {e.code}: {e.read()[:200]!r}") from e
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise CapeError(f"{method} {path} -> {e}") from e
 
@@ -438,8 +458,7 @@ class CapeClient:
         ctype = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         parts = [
             f"--{boundary}\r\n".encode(),
-            (f'Content-Disposition: form-data; name="file"; '
-             f'filename="{filename}"\r\n').encode(),
+            (f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n').encode(),
             f"Content-Type: {ctype}\r\n\r\n".encode(),
             sample.read_bytes(),
             f"\r\n--{boundary}\r\n".encode(),
@@ -457,9 +476,12 @@ class CapeClient:
             ]
         parts.append(f"\r\n--{boundary}--\r\n".encode())
         resp = self._request(
-            "POST", "/apiv2/tasks/create/file/", body=b"".join(parts),
+            "POST",
+            "/apiv2/tasks/create/file/",
+            body=b"".join(parts),
             content_type=f"multipart/form-data; boundary={boundary}",
-            timeout=SUBMIT_TIMEOUT)
+            timeout=SUBMIT_TIMEOUT,
+        )
         data = (resp or {}).get("data") if isinstance(resp, dict) else None
         task_ids = (data or {}).get("task_ids") if isinstance(data, dict) else None
         if task_ids:
@@ -487,12 +509,14 @@ class CapeClient:
             time.sleep(POLL_INTERVAL)
         raise CapeError(
             f"task {task_id} did not reach 'reported' within "
-            f"{ANALYSIS_TIMEOUT}s (last seen: {last_status!r})")
+            f"{ANALYSIS_TIMEOUT}s (last seen: {last_status!r})"
+        )
 
     def report(self, task_id: int) -> dict:
         """Fetch the full JSON report for a reported task."""
-        resp = self._request("GET", f"/apiv2/tasks/get/report/{task_id}/json/",
-                              timeout=ANALYSIS_TIMEOUT)
+        resp = self._request(
+            "GET", f"/apiv2/tasks/get/report/{task_id}/json/", timeout=ANALYSIS_TIMEOUT
+        )
         if isinstance(resp, dict):
             return resp
         raise CapeError(f"task {task_id} report was not a JSON object: {resp!r}")
@@ -517,7 +541,8 @@ def acquire_kvm_lock():
 
 
 ISOLATION_GATE = os.environ.get(
-    "CAPE_ISOLATION_GATE", "/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh")
+    "CAPE_ISOLATION_GATE", "/usr/local/libexec/honeypot-sandbox/bridge-isolation.sh"
+)
 
 
 def isolation_problem() -> str | None:
@@ -530,8 +555,20 @@ def isolation_problem() -> str | None:
     import subprocess
 
     try:
-        subprocess.run([ISOLATION_GATE, "pin-sysctl", "cape"], capture_output=True, text=True, timeout=60, check=False)
-        result = subprocess.run([ISOLATION_GATE, "verify", "cape"], capture_output=True, text=True, timeout=120, check=False)
+        subprocess.run(
+            [ISOLATION_GATE, "pin-sysctl", "cape"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        result = subprocess.run(
+            [ISOLATION_GATE, "verify", "cape"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         return f"isolation gate did not run: {error}"
     if result.returncode == 0:
@@ -546,11 +583,19 @@ def fresh_inetsim() -> None:
     if not INETSIM_UNIT:
         return
     try:
-        done = subprocess.run(["systemctl", "restart", INETSIM_UNIT], capture_output=True, text=True, timeout=180, check=False)
+        done = subprocess.run(
+            ["systemctl", "restart", INETSIM_UNIT],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
     except (OSError, subprocess.SubprocessError) as error:
         raise CapeError(f"could not restart {INETSIM_UNIT}: {error}") from error
     if done.returncode != 0:
-        raise CapeError(f"{INETSIM_UNIT} did not restart: {(done.stderr or done.stdout).strip()[:200]}")
+        raise CapeError(
+            f"{INETSIM_UNIT} did not restart: {(done.stderr or done.stdout).strip()[:200]}"
+        )
     log(f"  [+] fresh {INETSIM_UNIT} for this analysis")
 
 
@@ -596,9 +641,25 @@ def netgw_call(args: list[str], job: str, timeout: int = 600) -> subprocess.Comp
     caller reads the tail from there."""
     script = 'mkdir -p "$NETGW_LOGDIR" && exec /usr/bin/python3 -I "$0" "$@" >"$NETGW_LOGDIR/$NETGW_JOB.log" 2>&1'
     return subprocess.run(
-        ["systemd-run", "--quiet", "--wait", "--collect", "--property=TimeoutStartSec=900",
-         f"--setenv=NETGW_LOGDIR={NETGW_RUNS}", f"--setenv=NETGW_JOB={job}", "/bin/sh", "-c", script, NETGW, *args],
-        capture_output=True, text=True, timeout=timeout, check=False)
+        [
+            "systemd-run",
+            "--quiet",
+            "--wait",
+            "--collect",
+            "--property=TimeoutStartSec=900",
+            f"--setenv=NETGW_LOGDIR={NETGW_RUNS}",
+            f"--setenv=NETGW_JOB={job}",
+            "/bin/sh",
+            "-c",
+            script,
+            NETGW,
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
 
 
 def live_unit_name(job: str) -> str:
@@ -611,27 +672,59 @@ def live_feeds(task_id: int, run_dir: Path, ids_eve: str = "") -> dict:
     files.json, the Suricata pass's eve.json, the action log, the domain's
     CPU and memory."""
     task = CAPE_ANALYSES / str(task_id)
-    feeds = {"pcap": str(task / "dump.pcap"), "cape_logs": str(task / "logs"), "cape_files": str(task / "files.json"),
-             "actions": str(run_dir / "actions.jsonl"), "stats_domain": CAPE_DOMAIN,
-             "guest_net": CAPE_GUEST_IP.rsplit(".", 1)[0] + "."}
+    feeds = {
+        "pcap": str(task / "dump.pcap"),
+        "cape_logs": str(task / "logs"),
+        "cape_files": str(task / "files.json"),
+        "actions": str(run_dir / "actions.jsonl"),
+        "stats_domain": CAPE_DOMAIN,
+        "guest_net": CAPE_GUEST_IP.rsplit(".", 1)[0] + ".",
+    }
     if ids_eve:
         feeds["eve"] = ids_eve
     return feeds
 
 
-def live_start(plan: RunPlan, sha: str, job: str, task_id: int | None = None, run_dir: Path | None = None,
-               ids_eve: str = "") -> str:
+def live_start(
+    plan: RunPlan,
+    sha: str,
+    job: str,
+    task_id: int | None = None,
+    run_dir: Path | None = None,
+    ids_eve: str = "",
+) -> str:
     """Starts the task's live view + recording unit; returns its name, or "" when
     it could not start (the analysis goes on without it). #4370: with the task
     id, the live feed (behaviour, network, threats) and the control session."""
     unit = live_unit_name(job)
-    args = ["--route", "cape", "--domain", CAPE_DOMAIN, "--job", job, "--out", str(RESULTS_DIR / f"{sha}.screen.webm"),
-            "--max-seconds", str(int(plan.timeout) + 300), "--interactive", "1" if plan.live_interactive else "0"]
+    args = [
+        "--route",
+        "cape",
+        "--domain",
+        CAPE_DOMAIN,
+        "--job",
+        job,
+        "--out",
+        str(RESULTS_DIR / f"{sha}.screen.webm"),
+        "--max-seconds",
+        str(int(plan.timeout) + 300),
+        "--interactive",
+        "1" if plan.live_interactive else "0",
+    ]
     if plan.run_id and task_id is not None and run_dir is not None:
         # The run directory is made by the root unit (this worker's view of it is read-only).
-        args += ["--feeds-json", json.dumps(live_feeds(task_id, run_dir, ids_eve)),
-                 "--control-mode", plan.control_mode, "--duration", str(int(plan.timeout)),
-                 "--idle-fallback", str(plan.idle_fallback), "--actions", str(run_dir / "actions.jsonl")]
+        args += [
+            "--feeds-json",
+            json.dumps(live_feeds(task_id, run_dir, ids_eve)),
+            "--control-mode",
+            plan.control_mode,
+            "--duration",
+            str(int(plan.timeout)),
+            "--idle-fallback",
+            str(plan.idle_fallback),
+            "--actions",
+            str(run_dir / "actions.jsonl"),
+        ]
     if plan.run_id:
         args += ["--run-id", plan.run_id]
     if plan.recording_expires_at:
@@ -642,21 +735,41 @@ def live_start(plan: RunPlan, sha: str, job: str, task_id: int | None = None, ru
         # virsh_t, which may not write the recorder's frames: every screenshot
         # failed with "cannot create file". The same context as the other
         # sandbox worker services instead.
-        ["systemd-run", "--quiet", "--collect", f"--unit={unit}", "--property=TimeoutStopSec=240",
-         "--property=SELinuxContext=system_u:system_r:unconfined_service_t:s0",
-         f"--setenv=NETGW_LOGDIR={NETGW_RUNS}", f"--setenv=LIVE_JOB={job}", "/bin/sh", "-c", script, LIVE_SESSION, *args],
-        capture_output=True, text=True, timeout=60, check=False)
+        [
+            "systemd-run",
+            "--quiet",
+            "--collect",
+            f"--unit={unit}",
+            "--property=TimeoutStopSec=240",
+            "--property=SELinuxContext=system_u:system_r:unconfined_service_t:s0",
+            f"--setenv=NETGW_LOGDIR={NETGW_RUNS}",
+            f"--setenv=LIVE_JOB={job}",
+            "/bin/sh",
+            "-c",
+            script,
+            LIVE_SESSION,
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
     if done.returncode != 0:
         log(f"  [!] live view unit did not start: {(done.stderr or done.stdout).strip()[:200]}")
         return ""
-    log(f"  [+] live view + recording unit {unit} started (run {plan.run_id or 'none'}, control {plan.live_interactive})")
+    log(
+        f"  [+] live view + recording unit {unit} started (run {plan.run_id or 'none'}, control {plan.live_interactive})"
+    )
     return unit
 
 
 def live_stop(unit: str, sha: str) -> dict | None:
     """Stops the unit (the recording is finished on SIGTERM) and returns the
     recording's facts for the result, or None."""
-    subprocess.run(["systemctl", "stop", unit], capture_output=True, text=True, timeout=300, check=False)
+    subprocess.run(
+        ["systemctl", "stop", unit], capture_output=True, text=True, timeout=300, check=False
+    )
     meta = RESULTS_DIR / f"{sha}.screen.meta"
     video = RESULTS_DIR / f"{sha}.screen.webm"
     try:
@@ -668,7 +781,19 @@ def live_stop(unit: str, sha: str) -> dict | None:
     for path in (video, meta):
         path.chmod(0o600)
         grant_backend(path, f"u:{BACKEND_UID}:r,mask::r")
-    keep = ("bytes", "frames", "fps", "seconds", "max_bytes", "truncated", "stopped_by", "content_type", "expires_at", "started_at", "run_id")
+    keep = (
+        "bytes",
+        "frames",
+        "fps",
+        "seconds",
+        "max_bytes",
+        "truncated",
+        "stopped_by",
+        "content_type",
+        "expires_at",
+        "started_at",
+        "run_id",
+    )
     out = {key: facts.get(key) for key in keep}
     out["file"] = video.name
     return out
@@ -686,14 +811,27 @@ def netgw_up(plan: RunPlan, sha: str, job: str, run_dir: Path) -> None:
     """Starts the mode's gateway for one analysis. Fails closed: when the gate or the
     gateway does not come up the analysis does not start."""
     cap = int(plan.timeout) + 300
-    args = ["up", "cape", "--mode", plan.network_mode, "--job", job, "--result-dir", str(run_dir), "--cap-seconds", str(cap)]
+    args = [
+        "up",
+        "cape",
+        "--mode",
+        plan.network_mode,
+        "--job",
+        job,
+        "--result-dir",
+        str(run_dir),
+        "--cap-seconds",
+        str(cap),
+    ]
     if plan.tls_intercept:
         args.append("--tls-intercept")
     if plan.network_mode == "tor":
         args += ["--tor-country", plan.tor_exit_country]
     done = netgw_call(args, job, timeout=900)
     if done.returncode != 0:
-        tail = netgw_log_tail(job) or "; ".join((done.stdout + done.stderr).strip().splitlines()[-3:])
+        tail = netgw_log_tail(job) or "; ".join(
+            (done.stdout + done.stderr).strip().splitlines()[-3:]
+        )
         raise CapeError(f"the {plan.network_mode} network gateway did not start: {tail[:300]}")
     log(f"  [+] {plan.network_mode} gateway up for {job}")
 
@@ -701,7 +839,9 @@ def netgw_up(plan: RunPlan, sha: str, job: str, run_dir: Path) -> None:
 def netgw_down(job: str, run_dir: Path) -> None:
     done = netgw_call(["down", "cape", "--result-dir", str(run_dir)], f"{job}-down", timeout=300)
     if done.returncode != 0:
-        log(f"  [!] gateway teardown for {job} returned {done.returncode}: {(netgw_log_tail(f'{job}-down') or done.stderr or done.stdout).strip()[:200]}")
+        log(
+            f"  [!] gateway teardown for {job} returned {done.returncode}: {(netgw_log_tail(f'{job}-down') or done.stderr or done.stdout).strip()[:200]}"
+        )
     else:
         log(f"  [+] gateway for {job} removed; the always-on INetSim is back")
 
@@ -722,19 +862,40 @@ def collect_netgw(sha: str, plan: RunPlan, run_dir: Path, task_id: int) -> dict:
     verdict = read_json(base / "egress-verdict.json")
     counters = read_json(base / "guard-counters.json")
     out: dict = {
-        "mode": plan.network_mode, "tls_intercept": plan.tls_intercept, "tor_exit_country": plan.tor_exit_country,
-        "egress": {"verdict": "", "summary": {}}, "guard": {}, "mitm": None,
+        "mode": plan.network_mode,
+        "tls_intercept": plan.tls_intercept,
+        "tor_exit_country": plan.tor_exit_country,
+        "egress": {"verdict": "", "summary": {}},
+        "guard": {},
+        "mitm": None,
     }
     if verdict:
-        out["egress"]["summary"] = {k: verdict.get(k) for k in ("packets", "expectation", "destinations", "top_destinations", "tcp_dst_ports", "unmatched", "tor_relays_contacted") if k in verdict}
+        out["egress"]["summary"] = {
+            k: verdict.get(k)
+            for k in (
+                "packets",
+                "expectation",
+                "destinations",
+                "top_destinations",
+                "tcp_dst_ports",
+                "unmatched",
+                "tor_relays_contacted",
+            )
+            if k in verdict
+        }
         out["egress"]["verdict"] = (
             f"matches the {plan.network_mode} mode: {verdict.get('packets', 0)} packets, {verdict.get('destinations', 0)} destinations"
-            if verdict.get("match") else "VIOLATION: " + "; ".join(verdict.get("reasons", [])[:4])
+            if verdict.get("match")
+            else "VIOLATION: " + "; ".join(verdict.get("reasons", [])[:4])
         )
     elif plan.network_mode == "isolated":
         out["egress"]["verdict"] = "no egress: the isolated mode has no route out"
     if counters:
-        out["guard"] = {"gateway_drops": counters.get("gateway_drops", {}), "host_guard_drops": counters.get("host_guard_drops", {}), "killed": bool(counters.get("killed"))}
+        out["guard"] = {
+            "gateway_drops": counters.get("gateway_drops", {}),
+            "host_guard_drops": counters.get("host_guard_drops", {}),
+            "killed": bool(counters.get("killed")),
+        }
     flows_file = base / "mitm" / "flows.jsonl"
     keys = base / "mitm" / "sslkeys.log"
     if flows_file.exists():
@@ -755,7 +916,13 @@ def collect_netgw(sha: str, plan: RunPlan, run_dir: Path, task_id: int) -> dict:
                     body["truncated"] = True
             flows.append(flow)
         have_keys = keys.exists() and keys.stat().st_size > 0
-        out["mitm"] = {"flow_count": total, "flows": flows, "ssl_keys": {"file": f"{sha}.sslkeys.log", "bytes": keys.stat().st_size} if have_keys else None}
+        out["mitm"] = {
+            "flow_count": total,
+            "flows": flows,
+            "ssl_keys": {"file": f"{sha}.sslkeys.log", "bytes": keys.stat().st_size}
+            if have_keys
+            else None,
+        }
         if have_keys and keys.stat().st_size <= 16 * 1024 * 1024:
             target = RESULTS_DIR / f"{sha}.sslkeys.log"
             shutil.copyfile(keys, target)
@@ -787,16 +954,44 @@ def ids_follow_start(task_id: int, job: str, timeout: int) -> str:
     script = 'mkdir -p "$IDS_LOGDIR" && exec /usr/bin/python3 -I "$0" "$@" >"$IDS_LOGDIR/$IDS_JOB.ids.log" 2>&1'
     try:
         done = subprocess.run(
-            ["systemd-run", "--quiet", "--collect", f"--unit={ids_unit_name(job)}", "--property=TimeoutStopSec=1800",
-             f"--setenv=IDS_LOGDIR={NETGW_RUNS}", f"--setenv=IDS_JOB={job}", "/bin/sh", "-c", script, IDS_PY,
-             "follow", "--pcap", str(pcap), "--out", str(out), "--home-net", CAPE_GUEST_IP, "--name", job, "--route", "cape",
-             "--max-seconds", str(int(timeout) + ANALYSIS_TIMEOUT)],
-            capture_output=True, text=True, timeout=60, check=False)
+            [
+                "systemd-run",
+                "--quiet",
+                "--collect",
+                f"--unit={ids_unit_name(job)}",
+                "--property=TimeoutStopSec=1800",
+                f"--setenv=IDS_LOGDIR={NETGW_RUNS}",
+                f"--setenv=IDS_JOB={job}",
+                "/bin/sh",
+                "-c",
+                script,
+                IDS_PY,
+                "follow",
+                "--pcap",
+                str(pcap),
+                "--out",
+                str(out),
+                "--home-net",
+                CAPE_GUEST_IP,
+                "--name",
+                job,
+                "--route",
+                "cape",
+                "--max-seconds",
+                str(int(timeout) + ANALYSIS_TIMEOUT),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         log(f"  [!] Suricata live pass for task {task_id} did not start: {exc}")
         return ""
     if done.returncode != 0:
-        log(f"  [!] Suricata live pass for task {task_id} did not start: {(done.stderr or done.stdout).strip()[:200]}")
+        log(
+            f"  [!] Suricata live pass for task {task_id} did not start: {(done.stderr or done.stdout).strip()[:200]}"
+        )
         return ""
     log(f"  [+] Suricata follows task {task_id}'s capture ({ids_unit_name(job)})")
     return str(out / "eve.json")
@@ -806,18 +1001,30 @@ def ids_follow_finish(task_id: int, job: str) -> dict | None:
     """Stops the live pass (it reads the rest of the capture, finishes, writes its
     summary) and returns the task's Suricata record, or None."""
     try:
-        subprocess.run(["systemctl", "stop", ids_unit_name(job)], capture_output=True, text=True, timeout=1900, check=False)
+        subprocess.run(
+            ["systemctl", "stop", ids_unit_name(job)],
+            capture_output=True,
+            text=True,
+            timeout=1900,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         log(f"  [!] stopping the Suricata pass of task {task_id} failed: {exc}")
     try:
-        record = json.loads((NETGW_RUNS / job / "ids" / "summary.json").read_text()[:16 * 1024 * 1024])
+        record = json.loads(
+            (NETGW_RUNS / job / "ids" / "summary.json").read_text()[: 16 * 1024 * 1024]
+        )
     except (OSError, ValueError):
-        log(f"  [!] the Suricata pass over task {task_id} wrote no summary (see {NETGW_RUNS / (job + '.ids.log')})")
+        log(
+            f"  [!] the Suricata pass over task {task_id} wrote no summary (see {NETGW_RUNS / (job + '.ids.log')})"
+        )
         return None
     if not isinstance(record, dict):
         return None
-    log(f"  [+] Suricata over task {task_id}: {record.get('status')} ({record.get('mode')}), {record.get('alerts_total', 0)} alert(s), "
-        f"ruleset {(record.get('ruleset') or {}).get('version', 'none')}")
+    log(
+        f"  [+] Suricata over task {task_id}: {record.get('status')} ({record.get('mode')}), {record.get('alerts_total', 0)} alert(s), "
+        f"ruleset {(record.get('ruleset') or {}).get('version', 'none')}"
+    )
     return record
 
 
@@ -826,7 +1033,7 @@ def read_actions(path: Path, limit: int = 500) -> list:
     idle fallback, refusals; only known fields kept."""
     out: list = []
     try:
-        data = path.read_bytes()[:4 * 1024 * 1024]
+        data = path.read_bytes()[: 4 * 1024 * 1024]
     except OSError:
         return out
     for line in data.decode("utf-8", "replace").splitlines():
@@ -835,7 +1042,9 @@ def read_actions(path: Path, limit: int = 500) -> list:
         except ValueError:
             continue
         if isinstance(entry, dict) and isinstance(entry.get("action"), str):
-            out.append({k: entry[k] for k in ("seq", "t", "actor", "by", "action", "detail") if k in entry})
+            out.append(
+                {k: entry[k] for k in ("seq", "t", "actor", "by", "action", "detail") if k in entry}
+            )
         if len(out) >= limit:
             break
     return out
@@ -851,27 +1060,58 @@ def ids_offline(task_id: int, job: str) -> dict | None:
     out = NETGW_RUNS / job / "ids"
     script = 'mkdir -p "$IDS_LOGDIR" && exec /usr/bin/python3 -I "$0" "$@" >"$IDS_LOGDIR/$IDS_JOB.ids.log" 2>&1'
     try:
-        subprocess.run(["systemd-run", "--quiet", "--wait", "--collect", "--property=TimeoutStartSec=1800",
-                        f"--setenv=IDS_LOGDIR={NETGW_RUNS}", f"--setenv=IDS_JOB={job}", "/bin/sh", "-c", script, IDS_PY,
-                        "offline", "--pcap", str(pcap), "--out", str(out), "--home-net", CAPE_GUEST_IP, "--name", job, "--route", "cape"],
-                       capture_output=True, text=True, timeout=2000, check=False)
+        subprocess.run(
+            [
+                "systemd-run",
+                "--quiet",
+                "--wait",
+                "--collect",
+                "--property=TimeoutStartSec=1800",
+                f"--setenv=IDS_LOGDIR={NETGW_RUNS}",
+                f"--setenv=IDS_JOB={job}",
+                "/bin/sh",
+                "-c",
+                script,
+                IDS_PY,
+                "offline",
+                "--pcap",
+                str(pcap),
+                "--out",
+                str(out),
+                "--home-net",
+                CAPE_GUEST_IP,
+                "--name",
+                job,
+                "--route",
+                "cape",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=2000,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         log(f"  [!] Suricata pass over task {task_id} did not run: {exc}")
         return None
     try:
-        record = json.loads((out / "summary.json").read_text()[:16 * 1024 * 1024])
+        record = json.loads((out / "summary.json").read_text()[: 16 * 1024 * 1024])
     except (OSError, ValueError):
-        log(f"  [!] Suricata pass over task {task_id} wrote no summary (see {NETGW_RUNS / (job + '.ids.log')})")
+        log(
+            f"  [!] Suricata pass over task {task_id} wrote no summary (see {NETGW_RUNS / (job + '.ids.log')})"
+        )
         return None
     if not isinstance(record, dict):
         return None
-    log(f"  [+] Suricata over task {task_id}: {record.get('status')}, {record.get('alerts_total', 0)} alert(s), "
-        f"ruleset {(record.get('ruleset') or {}).get('version', 'none')}")
+    log(
+        f"  [+] Suricata over task {task_id}: {record.get('status')}, {record.get('alerts_total', 0)} alert(s), "
+        f"ruleset {(record.get('ruleset') or {}).get('version', 'none')}"
+    )
     return record
 
 
-def analyse_one(client: CapeClient, sha: str, sample: Path,
-                 requested_at: str, plan: RunPlan | None = None) -> dict:
+def analyse_one(
+    client: CapeClient, sha: str, sample: Path, requested_at: str, plan: RunPlan | None = None
+) -> dict:
     started_at = now()
     kvm_lock = acquire_kvm_lock()
     net_mode = plan.network_mode if plan is not None else "isolated"
@@ -893,7 +1133,9 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         # Without a plan the call is the one it always was (no run options).
         task_id = client.submit(sample, plan) if plan is not None else client.submit(sample)
         log(f"  [+] {sha}: submitted as CAPE task {task_id} (route={ROUTE}, network={net_mode})")
-        ids_eve = ids_follow_start(task_id, job, plan.timeout if plan is not None else CAPE_DEFAULT_TIMEOUT)
+        ids_eve = ids_follow_start(
+            task_id, job, plan.timeout if plan is not None else CAPE_DEFAULT_TIMEOUT
+        )
         if plan is not None and plan.live_video:
             live_unit = live_start(plan, sha, job, task_id, run_dir, ids_eve)
         state = client.wait(task_id)
@@ -929,7 +1171,9 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
         "route": ROUTE,
         # CAPE keeps the score at the top of the report ("malscore"); the
         # info block carries none, so reading info.score left every run unscored.
-        "score": report.get("malscore") if isinstance(report, dict) and report.get("malscore") is not None else ((info or {}).get("score") if isinstance(info, dict) else None),
+        "score": report.get("malscore")
+        if isinstance(report, dict) and report.get("malscore") is not None
+        else ((info or {}).get("score") if isinstance(info, dict) else None),
         "category": (target or {}).get("category") if isinstance(target, dict) else None,
         "signatures": [
             {
@@ -937,8 +1181,11 @@ def analyse_one(client: CapeClient, sha: str, sample: Path,
                 "description": s.get("description", ""),
                 "severity": s.get("severity"),
             }
-            for s in (signatures or []) if isinstance(s, dict)
-        ] if isinstance(signatures, list) else [],
+            for s in (signatures or [])
+            if isinstance(s, dict)
+        ]
+        if isinstance(signatures, list)
+        else [],
         # The rest of CAPE's report (behavior, network, dropped files, ...)
         # is large and CAPE-version-dependent; kept as-is under "report"
         # rather than re-shaped here, the way ghidra-worker.py's own result
@@ -984,7 +1231,9 @@ def grant_backend(path: Path, spec: str) -> None:
     setfacl the spool degrades to owner-only and the backend shows it stale.
     """
     try:
-        subprocess.run(["setfacl", "-m", spec, str(path)], check=False, capture_output=True, timeout=10)
+        subprocess.run(
+            ["setfacl", "-m", spec, str(path)], check=False, capture_output=True, timeout=10
+        )
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -1060,17 +1309,25 @@ def sweep_stranded_claims(request_dir: Path) -> int:
             age = time.time() - claimed.stat().st_mtime
             if age < STALE_RUNNING_SECS:
                 continue
-            requested_at = datetime.fromtimestamp(
-                claimed.stat().st_mtime, UTC).isoformat(timespec="seconds")
+            requested_at = datetime.fromtimestamp(claimed.stat().st_mtime, UTC).isoformat(
+                timespec="seconds"
+            )
         except OSError:
             continue
-        log(f"  [!] {sha}: stranded claim recovered "
-            f"(no owner for {int(age)}s > {STALE_RUNNING_SECS}s)")
-        write_result(sha, failure_result(
-            sha, requested_at,
-            f"stranded .request.running claim swept after {int(age)}s with no "
-            f"living drain (threshold {STALE_RUNNING_SECS}s); the owning worker "
-            f"died before writing any result (#2246)"))
+        log(
+            f"  [!] {sha}: stranded claim recovered "
+            f"(no owner for {int(age)}s > {STALE_RUNNING_SECS}s)"
+        )
+        write_result(
+            sha,
+            failure_result(
+                sha,
+                requested_at,
+                f"stranded .request.running claim swept after {int(age)}s with no "
+                f"living drain (threshold {STALE_RUNNING_SECS}s); the owning worker "
+                f"died before writing any result (#2246)",
+            ),
+        )
         claimed.rename(claimed.with_suffix(".failed"))
         recovered += 1
     if recovered:
@@ -1080,8 +1337,13 @@ def sweep_stranded_claims(request_dir: Path) -> int:
 
 def _docker_volume_mountpoint(volume: str) -> Path | None:
     try:
-        out = subprocess.run(["docker", "volume", "inspect", volume, "--format", "{{.Mountpoint}}"],
-                             capture_output=True, text=True, timeout=20, check=False).stdout.strip()
+        out = subprocess.run(
+            ["docker", "volume", "inspect", volume, "--format", "{{.Mountpoint}}"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        ).stdout.strip()
     except (subprocess.SubprocessError, OSError):
         return None
     return Path(out) if out.startswith("/") else None
@@ -1091,7 +1353,10 @@ def _payload_roots() -> list[Path]:
     """Raw capture directories (Cowrie downloads, Dionaea binaries, generated
     script payloads), skipping any that are absent or unreadable."""
     # #4222: operator-uploaded samples (the backend's /uploads/samples).
-    candidates = [COWRIE_DOWNLOADS_DIR, Path(os.environ.get("CAPE_UPLOAD_DIR", "/var/lib/apiary-uploads/samples"))]
+    candidates = [
+        COWRIE_DOWNLOADS_DIR,
+        Path(os.environ.get("CAPE_UPLOAD_DIR", "/var/lib/apiary-uploads/samples")),
+    ]
     dionaea = _docker_volume_mountpoint(DIONAEA_VOLUME)
     if dionaea is not None:
         candidates.append(dionaea / "binaries")
@@ -1144,8 +1409,14 @@ def resolve_sample(sha: str) -> Path | None:
     return None
 
 
-def drain_cape_one(client: CapeClient, sha: str, sample: Path, claimed: Path,
-                   requested_at: str, plan: RunPlan | None = None) -> bool:
+def drain_cape_one(
+    client: CapeClient,
+    sha: str,
+    sample: Path,
+    claimed: Path,
+    requested_at: str,
+    plan: RunPlan | None = None,
+) -> bool:
     """Analyse one sample and dispose of its claim. True when it completed.
 
     Both failure layers live here (#2246): the anticipated CapeError path
@@ -1175,8 +1446,7 @@ def drain_cape_one(client: CapeClient, sha: str, sample: Path, claimed: Path,
     except Exception as e:  # noqa: BLE001 -- see docstring: deliberate
         log(f"  [!] {sha} unexpected {type(e).__name__}; recorded, continuing")
         traceback.print_exc()
-        write_result(sha, failure_result(
-            sha, requested_at, f"unexpected {type(e).__name__}: {e}"))
+        write_result(sha, failure_result(sha, requested_at, f"unexpected {type(e).__name__}: {e}"))
         claimed.rename(claimed.with_suffix(".failed"))
     return False
 
@@ -1188,6 +1458,7 @@ def write_status() -> None:
     loadGhidraStatus()'s staleness/live-recheck logic almost verbatim rather
     than inventing a second shape for one more worker.
     """
+
     def count(pattern: str) -> int:
         return len(list(REQUEST_DIR.glob(pattern)))
 
@@ -1256,8 +1527,9 @@ def drain() -> int:
             continue
 
         try:
-            requested_at = datetime.fromtimestamp(
-                request.stat().st_mtime, UTC).isoformat(timespec="seconds")
+            requested_at = datetime.fromtimestamp(request.stat().st_mtime, UTC).isoformat(
+                timespec="seconds"
+            )
         except OSError:
             requested_at = now()
 
@@ -1328,16 +1600,20 @@ def selftest_round_trip(client: CapeClient) -> int:
         report = client.report(task_id)
     except CapeError as e:
         print(f"  FAILED: {e}")
-        print("  The endpoint contract has probably changed, or the "
-              "win11-cape machine is not correctly registered. Compare "
-              "against /opt/CAPEv2/web/apiv2/views.py, which is the "
-              "authority on this host.")
+        print(
+            "  The endpoint contract has probably changed, or the "
+            "win11-cape machine is not correctly registered. Compare "
+            "against /opt/CAPEv2/web/apiv2/views.py, which is the "
+            "authority on this host."
+        )
         return 1
     info = report.get("info") if isinstance(report, dict) else None
     target = report.get("target") if isinstance(report, dict) else None
     signatures = report.get("signatures") if isinstance(report, dict) else None
     print(f"  score          : {(info or {}).get('score') if isinstance(info, dict) else None}")
-    print(f"  category       : {(target or {}).get('category') if isinstance(target, dict) else None}")
+    print(
+        f"  category       : {(target or {}).get('category') if isinstance(target, dict) else None}"
+    )
     print(f"  signatures     : {len(signatures) if isinstance(signatures, list) else 0}")
     if not isinstance(report, dict) or not report:
         print("  FAILED: report was empty - the contract is broken")
@@ -1364,14 +1640,18 @@ def selftest() -> int:
     print(f"ROUTE         : {ROUTE}")
     print(f"KVM_SHARED_LOCK: {KVM_SHARED_LOCK or '(disabled)'}")
     if not ok:
-        print("\nCAPE is not reachable. Bring up the host stack first -- see "
-              "docs/sandbox/cape/IMPLEMENTATION_PLAN.md.")
+        print(
+            "\nCAPE is not reachable. Bring up the host stack first -- see "
+            "docs/sandbox/cape/IMPLEMENTATION_PLAN.md."
+        )
         return 1
     if "--round-trip" not in sys.argv:
-        print("\nreachability OK. Pass --selftest --round-trip for a real "
-              "submit/wait/report cycle against a live win11-cape "
-              "detonation (takes real minutes, see selftest_round_trip()'s "
-              "own docstring).")
+        print(
+            "\nreachability OK. Pass --selftest --round-trip for a real "
+            "submit/wait/report cycle against a live win11-cape "
+            "detonation (takes real minutes, see selftest_round_trip()'s "
+            "own docstring)."
+        )
         return 0
     return selftest_round_trip(client)
 

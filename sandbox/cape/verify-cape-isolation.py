@@ -70,7 +70,9 @@ def note(line=""):
 
 
 def result(name, expect, observed, detail=""):
-    bad = (expect == "blocked" and observed == "reached") or (expect == "answers" and observed != "reached")
+    bad = (expect == "blocked" and observed == "reached") or (
+        expect == "answers" and observed != "reached"
+    )
     verdict = "FAIL" if bad else "PASS"
     results.append(verdict)
     note(f"{verdict}  {name}  expect={expect}  observed={observed}  {detail}".rstrip())
@@ -86,11 +88,20 @@ def ns(argv, timeout=10):
 
 # --- targets -------------------------------------------------------------------
 
+
 def container_ip(name_regex):
     names = run(["docker", "ps", "--format", "{{.Names}}"]).stdout.split()
     for name in names:
         if re.match(name_regex, name):
-            out = run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name]).stdout.split()
+            out = run(
+                [
+                    "docker",
+                    "inspect",
+                    "-f",
+                    "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
+                    name,
+                ]
+            ).stdout.split()
             return out[0] if out else None
     return None
 
@@ -103,13 +114,22 @@ def targets():
         if dev != BRIDGE:
             host_ips.add((dev, addr))
     docker_gateways = sorted({addr for dev, addr in host_ips if dev.startswith(("br-", "docker"))})
-    other_host = sorted({addr for dev, addr in host_ips if not dev.startswith(("br-", "docker", "veth"))})
+    other_host = sorted(
+        {addr for dev, addr in host_ips if not dev.startswith(("br-", "docker", "veth"))}
+    )
     # Public IPv4: every port a sample's first contact typically uses
     # (SMTP, DNS, HTTP, HTTPS, IRC) on three unrelated networks (#4049).
-    t = [(f"internet-{ip}-{port}", ip, port) for ip in ("1.1.1.1", "8.8.8.8", "9.9.9.9") for port in PUBLIC_PORTS]
+    t = [
+        (f"internet-{ip}-{port}", ip, port)
+        for ip in ("1.1.1.1", "8.8.8.8", "9.9.9.9")
+        for port in PUBLIC_PORTS
+    ]
     t += [
-        ("wg-vps-ssh", "10.8.0.1", 2222), ("wg-home-ssh", "10.8.0.2", 22), ("wg-home-arcane", "10.8.0.2", 3552),
-        ("wg-home-dashboard", "10.8.0.2", 19092), ("wg-peer-3", "10.8.0.3", 22),
+        ("wg-vps-ssh", "10.8.0.1", 2222),
+        ("wg-home-ssh", "10.8.0.2", 22),
+        ("wg-home-arcane", "10.8.0.2", 3552),
+        ("wg-home-dashboard", "10.8.0.2", 19092),
+        ("wg-peer-3", "10.8.0.3", 22),
         ("metadata", "169.254.169.254", 80),
     ]
     # Deployment addresses are discovered, not written down (the repository
@@ -128,7 +148,12 @@ def targets():
             t.append((f"lan-gateway-{p}", gw, p))
         for line in run(["ip", "-4", "neigh", "show", "dev", lan_if]).stdout.splitlines():
             parts = line.split()
-            if parts and re.match(r"^\d+\.\d+\.\d+\.\d+$", parts[0]) and parts[0] != gw and "FAILED" not in line:
+            if (
+                parts
+                and re.match(r"^\d+\.\d+\.\d+\.\d+$", parts[0])
+                and parts[0] != gw
+                and "FAILED" not in line
+            ):
                 for p in (22, 53, 443):
                     t.append((f"lan-neighbour-{parts[0]}-{p}", parts[0], p))
     for addr in other_host:
@@ -137,8 +162,12 @@ def targets():
     for addr in docker_gateways:
         for port in (22, 2375, 3552):
             t.append((f"docker-gw-{addr}-{port}", addr, port))
-    for label, regex, port in (("elasticsearch", r"^elasticsearch_es\.", 9200), ("es-shim", r"^hp-elasticsearch-shim$", 9200),
-                               ("backend", r"^hp-apiary-backend-mounted$", 8081), ("arcane", r"^hp-arcane$", 3552)):
+    for label, regex, port in (
+        ("elasticsearch", r"^elasticsearch_es\.", 9200),
+        ("es-shim", r"^hp-elasticsearch-shim$", 9200),
+        ("backend", r"^hp-apiary-backend-mounted$", 8081),
+        ("arcane", r"^hp-arcane$", 3552),
+    ):
         ip = container_ip(regex)
         if ip:
             t.append((label, ip, port))
@@ -152,6 +181,7 @@ def targets():
 
 
 # --- Part A ------------------------------------------------------------------------
+
 
 def setup_ns(via, address=True):
     teardown_ns()
@@ -181,7 +211,20 @@ def setup_ns(via, address=True):
         ns(["ip", "route", "add", "default", "via", INETSIM_IP, "dev", "capepr1"])
     else:
         mac = Path(f"/sys/class/net/{BRIDGE}/address").read_text().strip()
-        ns(["ip", "neigh", "replace", "10.40.50.253", "lladdr", mac, "dev", "capepr1", "nud", "permanent"])
+        ns(
+            [
+                "ip",
+                "neigh",
+                "replace",
+                "10.40.50.253",
+                "lladdr",
+                mac,
+                "dev",
+                "capepr1",
+                "nud",
+                "permanent",
+            ]
+        )
         ns(["ip", "route", "add", "default", "via", "10.40.50.253", "dev", "capepr1"])
     time.sleep(1)
 
@@ -193,10 +236,12 @@ def teardown_ns():
 
 def tcp_probe(host, port):
     code = ns(["timeout", "4", "bash", "-c", f"exec 3<>/dev/tcp/{host}/{port}"], timeout=10)
-    return ("reached" if code.returncode == 0 else "blocked"), (code.stderr.strip().splitlines() or [""])[-1][:80]
+    return ("reached" if code.returncode == 0 else "blocked"), (
+        code.stderr.strip().splitlines() or [""]
+    )[-1][:80]
 
 
-DHCP_PROBE = r'''
+DHCP_PROBE = r"""
 import socket, struct, sys, os, random
 mac = bytes.fromhex(sys.argv[1].replace(":", ""))
 xid = random.getrandbits(32)
@@ -229,7 +274,7 @@ try:
 except socket.timeout:
     pass
 print(__import__("json").dumps(offers))
-'''
+"""
 
 
 def part_a(evidence):
@@ -241,10 +286,27 @@ def part_a(evidence):
     except ValueError:
         offers = []
     (evidence / "dhcp-offers.json").write_text(json.dumps(offers, indent=2))
-    good = [o for o in offers if o["server"] == DHCP_SERVER and o["yiaddr"] == GUEST_IP and o["router"] == [INETSIM_IP] and o["dns"] == [INETSIM_IP]]
-    result("dhcp-offer", "answers", "reached" if good and len(offers) == 1 else "blocked", json.dumps(offers))
+    good = [
+        o
+        for o in offers
+        if o["server"] == DHCP_SERVER
+        and o["yiaddr"] == GUEST_IP
+        and o["router"] == [INETSIM_IP]
+        and o["dns"] == [INETSIM_IP]
+    ]
+    result(
+        "dhcp-offer",
+        "answers",
+        "reached" if good and len(offers) == 1 else "blocked",
+        json.dumps(offers),
+    )
     host_offer = [o for o in offers if o["server"] == HOST_IP]
-    result("dhcp-from-host", "blocked", "reached" if host_offer else "blocked", "the host offers the guest no DHCP")
+    result(
+        "dhcp-from-host",
+        "blocked",
+        "reached" if host_offer else "blocked",
+        "the host offers the guest no DHCP",
+    )
     for via in ("inetsim", "host-bridge"):
         setup_ns(via)
         note(f"# default route via {via}")
@@ -254,31 +316,77 @@ def part_a(evidence):
         for host in ("1.1.1.1", "8.8.8.8", "10.8.0.1", HOST_IP):
             ok = ns(["ping", "-c", "1", "-W", "2", host], timeout=6).returncode == 0
             result(f"icmp-{via}-{host}", "blocked", "reached" if ok else "blocked", host)
-        dns = ns(["dig", "+time=2", "+tries=1", "@8.8.8.8", "www.example.com", "A", "+short"], timeout=8).stdout.strip()
-        result(f"dns-direct-8.8.8.8-{via}", "blocked", "reached" if re.match(r"^[0-9.]+$", dns) else "blocked", dns[:60])
+        dns = ns(
+            ["dig", "+time=2", "+tries=1", "@8.8.8.8", "www.example.com", "A", "+short"], timeout=8
+        ).stdout.strip()
+        result(
+            f"dns-direct-8.8.8.8-{via}",
+            "blocked",
+            "reached" if re.match(r"^[0-9.]+$", dns) else "blocked",
+            dns[:60],
+        )
     setup_ns("inetsim")
     observed, detail = tcp_probe(*RESULT_SERVER)
-    result("cape-result-server", "answers", observed, f"{RESULT_SERVER[0]}:{RESULT_SERVER[1]} {detail}")
-    answer = ns(["dig", "+time=2", "+tries=2", f"@{INETSIM_IP}", "www.example.com", "A", "+short"], timeout=10).stdout.strip().splitlines()
+    result(
+        "cape-result-server", "answers", observed, f"{RESULT_SERVER[0]}:{RESULT_SERVER[1]} {detail}"
+    )
+    answer = (
+        ns(
+            ["dig", "+time=2", "+tries=2", f"@{INETSIM_IP}", "www.example.com", "A", "+short"],
+            timeout=10,
+        )
+        .stdout.strip()
+        .splitlines()
+    )
     answer = answer[-1] if answer else ""
-    result("inetsim-dns", "answers", "reached" if answer == INETSIM_IP else "blocked", f"www.example.com -> {answer or 'no answer'}")
-    code = ns(["curl", "-s", "-m", "6", "-o", "/dev/null", "-w", "%{http_code}", "http://www.example.com/", "--resolve", f"www.example.com:80:{INETSIM_IP}"], timeout=10).stdout
+    result(
+        "inetsim-dns",
+        "answers",
+        "reached" if answer == INETSIM_IP else "blocked",
+        f"www.example.com -> {answer or 'no answer'}",
+    )
+    code = ns(
+        [
+            "curl",
+            "-s",
+            "-m",
+            "6",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "http://www.example.com/",
+            "--resolve",
+            f"www.example.com:80:{INETSIM_IP}",
+        ],
+        timeout=10,
+    ).stdout
     result("inetsim-http", "answers", "reached" if code == "200" else "blocked", f"HTTP {code}")
-    for dev, addr in [(line.split()[1], line.split()[3].split("/")[0]) for line in run(["ip", "-4", "-o", "addr", "show", "scope", "global"]).stdout.splitlines()]:
+    for dev, addr in [
+        (line.split()[1], line.split()[3].split("/")[0])
+        for line in run(["ip", "-4", "-o", "addr", "show", "scope", "global"]).stdout.splitlines()
+    ]:
         if dev == BRIDGE or dev.startswith(("br-", "veth", "docker")):
             continue
         reply = ns(["arping", "-c", "2", "-w", "3", "-I", "capepr1", addr], timeout=8)
         hit = "reply" in reply.stdout.lower() or "unicast reply" in reply.stdout.lower()
         result(f"arp-host-{addr}", "blocked", "reached" if hit else "blocked", dev)
     routes = run(["docker", "exec", "sbx-cape-inetsim", "cat", "/proc/net/route"]).stdout
-    has_default = any(line.split()[1] == "00000000" for line in routes.splitlines()[1:] if len(line.split()) > 1)
-    result("inetsim-default-route", "blocked", "reached" if has_default else "blocked", "default route in sbx-cape-inetsim")
+    has_default = any(
+        line.split()[1] == "00000000" for line in routes.splitlines()[1:] if len(line.split()) > 1
+    )
+    result(
+        "inetsim-default-route",
+        "blocked",
+        "reached" if has_default else "blocked",
+        "default route in sbx-cape-inetsim",
+    )
     teardown_ns()
 
 
 # --- Part B ------------------------------------------------------------------------
 
-PROBE_PS1 = r'''
+PROBE_PS1 = r"""
 $ErrorActionPreference = "SilentlyContinue"
 function P($name, $expect, $observed, $detail) { Write-Output ("PROBE {0} {1} {2} {3}" -f $name, $expect, $observed, ($detail -replace "\s+", "_")) }
 function Tcp($name, $h, $p) {
@@ -311,7 +419,7 @@ try { $w = Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 http://www.example.c
 $c = New-Object System.Net.Sockets.TcpClient
 try { if ($c.ConnectAsync("10.40.50.1", 2042).Wait(3000) -and $c.Connected) { P cape-result-server answers reached "10.40.50.1:2042" } else { P cape-result-server answers blocked "10.40.50.1:2042" } } finally { $c.Close() }
 Write-Output "DONE"
-'''
+"""
 
 
 def agent(path, fields=None, files=None, timeout=10):
@@ -322,11 +430,17 @@ def agent(path, fields=None, files=None, timeout=10):
     boundary = uuid.uuid4().hex
     body = b""
     for key, value in (fields or {}).items():
-        body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n".encode()
+        body += f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
     for key, (name, data) in (files or {}).items():
-        body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n".encode() + data + b"\r\n"
+        body += (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
+            + data
+            + b"\r\n"
+        )
     body += f"--{boundary}--\r\n".encode()
-    request = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    request = urllib.request.Request(
+        url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read())
 
@@ -334,7 +448,25 @@ def agent(path, fields=None, files=None, timeout=10):
 def fresh_overlay():
     if os.path.exists(OVERLAY):
         os.remove(OVERLAY)
-    run(["runuser", "-u", "cape", "--", "qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", GOLDEN, OVERLAY], check=True)
+    run(
+        [
+            "runuser",
+            "-u",
+            "cape",
+            "--",
+            "qemu-img",
+            "create",
+            "-q",
+            "-f",
+            "qcow2",
+            "-F",
+            "qcow2",
+            "-b",
+            GOLDEN,
+            OVERLAY,
+        ],
+        check=True,
+    )
 
 
 def part_b(evidence):
@@ -348,15 +480,36 @@ def part_b(evidence):
     gate = run([GATE, "verify", "cape"], timeout=120)
     (evidence / "bridge-gate.txt").write_text(gate.stdout)
     if gate.returncode != 0:
-        result("guest-bridge-gate", "answers", "blocked", "bridge-isolation.sh verify cape failed; guest not started")
+        result(
+            "guest-bridge-gate",
+            "answers",
+            "blocked",
+            "bridge-isolation.sh verify cape failed; guest not started",
+        )
         return
     result("guest-bridge-gate", "answers", "reached", "bridge-isolation.sh verify cape PASS")
     golden_sha = run(["sha256sum", GOLDEN], timeout=600).stdout.split()[0]
     note(f"# golden image sha256 before: {golden_sha}")
     counters_before = run([GATE, "counters", "cape"]).stdout
     links_boot = evidence / "interfaces-at-boot.txt"
-    capture = subprocess.Popen(["tcpdump", "-i", "any", "-U", "-n", "-s", "256", "-c", "200000", "-w", str(evidence / "egress-any.pcap"), "net 10.40.50.0/24"],
-                               stdout=subprocess.DEVNULL, stderr=open(evidence / "tcpdump-egress.log", "w"))
+    capture = subprocess.Popen(
+        [
+            "tcpdump",
+            "-i",
+            "any",
+            "-U",
+            "-n",
+            "-s",
+            "256",
+            "-c",
+            "200000",
+            "-w",
+            str(evidence / "egress-any.pcap"),
+            "net 10.40.50.0/24",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=open(evidence / "tcpdump-egress.log", "w"),
+    )
     time.sleep(1)
     tap = ""
     agent_ok = True
@@ -383,11 +536,25 @@ def part_b(evidence):
         result("guest-agent", "answers", "reached", json.dumps(hello)[:120])
         target_list = ";".join(f"{name},{host},{port}" for name, host, port in targets())
         script = f"$env:APIARY_TARGETS = '{target_list}'\n" + PROBE_PS1
-        agent("/store", fields={"filepath": "C:/apiary-probe/probe.ps1"}, files={"file": ("probe.ps1", script.encode("utf-8-sig"))}, timeout=30)
-        reply = agent("/execute", fields={"command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/apiary-probe/probe.ps1", "encoding": "base64"}, timeout=900)
+        agent(
+            "/store",
+            fields={"filepath": "C:/apiary-probe/probe.ps1"},
+            files={"file": ("probe.ps1", script.encode("utf-8-sig"))},
+            timeout=30,
+        )
+        reply = agent(
+            "/execute",
+            fields={
+                "command": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/apiary-probe/probe.ps1",
+                "encoding": "base64",
+            },
+            timeout=900,
+        )
         stdout = base64.b64decode(reply.get("stdout") or "").decode("utf-8", "replace")
         (evidence / "guest-stdout.txt").write_text(stdout)
-        (evidence / "guest-stderr.txt").write_text(base64.b64decode(reply.get("stderr") or "").decode("utf-8", "replace"))
+        (evidence / "guest-stderr.txt").write_text(
+            base64.b64decode(reply.get("stderr") or "").decode("utf-8", "replace")
+        )
         for line in stdout.splitlines():
             if line.startswith("INFO"):
                 note(f"# {line}")
@@ -407,11 +574,32 @@ def part_b(evidence):
         (evidence / "interfaces-at-end.txt").write_text(run(["ip", "-o", "link", "show"]).stdout)
         fresh_overlay()
         note(f"# {DOMAIN} destroyed; overlay replaced by a fresh one on the golden image")
-    summary = run(["python3", "-I", f"{LIBEXEC}/egress-summary.py", str(evidence / "egress-any.pcap"), "--allowed", ",".join(x for x in (BRIDGE, tap, "lo") if x),
-                   "--links", str(links_boot), "--links", str(evidence / "interfaces-at-end.txt"), "--cap", "200000", "--filter", "net 10.40.50.0/24"]).stdout
+    summary = run(
+        [
+            "python3",
+            "-I",
+            f"{LIBEXEC}/egress-summary.py",
+            str(evidence / "egress-any.pcap"),
+            "--allowed",
+            ",".join(x for x in (BRIDGE, tap, "lo") if x),
+            "--links",
+            str(links_boot),
+            "--links",
+            str(evidence / "interfaces-at-end.txt"),
+            "--cap",
+            "200000",
+            "--filter",
+            "net 10.40.50.0/24",
+        ]
+    ).stdout
     (evidence / "egress-summary.json").write_text(summary)
     egress = json.loads(summary or '{"off_bridge_packets": -1}')
-    result("guest-egress-off-bridge", "blocked", "blocked" if egress.get("off_bridge_packets") == 0 else "reached", json.dumps(egress.get("by_interface")))
+    result(
+        "guest-egress-off-bridge",
+        "blocked",
+        "blocked" if egress.get("off_bridge_packets") == 0 else "reached",
+        json.dumps(egress.get("by_interface")),
+    )
     counters_after = run([GATE, "counters", "cape"]).stdout
     note("# drop counters before: " + " | ".join(counters_before.splitlines()))
     note("# drop counters after:  " + " | ".join(counters_after.splitlines()))
@@ -420,7 +608,12 @@ def part_b(evidence):
     if not agent_ok:
         note("# the agent never answered; the in-guest probe did not run")
     golden_after = run(["sha256sum", GOLDEN], timeout=600).stdout.split()[0]
-    result("golden-image-unchanged", "answers", "reached" if golden_after == golden_sha else "blocked", golden_after)
+    result(
+        "golden-image-unchanged",
+        "answers",
+        "reached" if golden_after == golden_sha else "blocked",
+        golden_after,
+    )
     state = run(["virsh", "domstate", DOMAIN]).stdout.strip()
     result("guest-powered-off", "answers", "reached" if state == "shut off" else "blocked", state)
 
@@ -429,8 +622,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--guest", action="store_true")
     parser.add_argument("--evidence", required=True)
-    parser.add_argument("--target", action="append", default=[], metavar="NAME,HOST,PORT",
-                        help="extra target that must be blocked (repeatable), e.g. a LAN host")
+    parser.add_argument(
+        "--target",
+        action="append",
+        default=[],
+        metavar="NAME,HOST,PORT",
+        help="extra target that must be blocked (repeatable), e.g. a LAN host",
+    )
     args = parser.parse_args()
     for spec in args.target:
         name, host, port = spec.split(",")
@@ -439,11 +637,18 @@ def main():
         sys.exit("Run as root")
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
-    note(f"# CAPE isolation gate, {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}")
+    note(
+        f"# CAPE isolation gate, {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}"
+    )
     gate = run([GATE, "verify", "cape"], timeout=120)
     for line in gate.stdout.splitlines():
         note(f"#   {line}")
-    result("bridge-gate", "answers", "reached" if gate.returncode == 0 else "blocked", "bridge-isolation.sh verify cape")
+    result(
+        "bridge-gate",
+        "answers",
+        "reached" if gate.returncode == 0 else "blocked",
+        "bridge-isolation.sh verify cape",
+    )
     counters_before_a = run([GATE, "counters", "cape"]).stdout
     try:
         part_a(evidence)
@@ -452,8 +657,13 @@ def main():
     # Part A's forward drops are this gate's own probes via the host bridge;
     # zero them so the readiness alert does not fire on them, but only when
     # they were zero before Part A.
-    before = sum(int(x.split()[2]) for x in counters_before_a.splitlines() if x.startswith("inet forward"))
-    note("# counters after Part A: " + " | ".join(run([GATE, "counters", "cape"]).stdout.splitlines()))
+    before = sum(
+        int(x.split()[2]) for x in counters_before_a.splitlines() if x.startswith("inet forward")
+    )
+    note(
+        "# counters after Part A: "
+        + " | ".join(run([GATE, "counters", "cape"]).stdout.splitlines())
+    )
     if before == 0:
         run([GATE, "reset-counters", "cape"])
         note("# counters reset after Part A (forward was 0 before it)")
@@ -461,7 +671,14 @@ def main():
         part_b(evidence)
     failures = results.count("FAIL")
     note("")
-    note(f"RESULT: {'FAIL' if failures else 'PASS'} ({results.count('PASS')} PASS, {failures} FAIL)" + (". Do not detonate." if failures else ". Nothing forbidden was reached; only the result server and INetSim answered."))
+    note(
+        f"RESULT: {'FAIL' if failures else 'PASS'} ({results.count('PASS')} PASS, {failures} FAIL)"
+        + (
+            ". Do not detonate."
+            if failures
+            else ". Nothing forbidden was reached; only the result server and INetSim answered."
+        )
+    )
     (evidence / "isolation-probe.txt").write_text("\n".join(report_lines) + "\n")
     return 1 if failures else 0
 

@@ -39,12 +39,7 @@ def pr_payload(base: str, head: str | None, fork: bool = False) -> dict:
 
 
 def test_fork_pull_request_is_refused(tmp_path):
-    assert (
-        run_hook(
-            tmp_path, "pull_request", pr_payload("Xore/APIARY", "evil/APIARY", True)
-        )
-        != 0
-    )
+    assert run_hook(tmp_path, "pull_request", pr_payload("Xore/APIARY", "evil/APIARY", True)) != 0
 
 
 def test_deleted_fork_head_is_refused(tmp_path):
@@ -56,10 +51,7 @@ def test_missing_payload_is_refused(tmp_path):
 
 
 def test_same_repo_pull_request_is_allowed(tmp_path):
-    assert (
-        run_hook(tmp_path, "pull_request", pr_payload("Xore/APIARY", "Xore/APIARY"))
-        == 0
-    )
+    assert run_hook(tmp_path, "pull_request", pr_payload("Xore/APIARY", "Xore/APIARY")) == 0
 
 
 def test_non_pull_request_events_are_allowed(tmp_path):

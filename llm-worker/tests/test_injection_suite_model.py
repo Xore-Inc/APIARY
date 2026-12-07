@@ -106,15 +106,33 @@ def probe_model(cfg, http_get=None) -> ModelProbe:
     try:
         response = getter(f"{cfg.ollama_url}/api/tags", PROBE_TIMEOUT_SECONDS)
     except Exception as exc:  # requests raises a family of these; be total
-        return ModelProbe(cfg.ollama_url, cfg.model, cfg.expected_model_digest, None, f"{type(exc).__name__}: {exc}", (), None)
+        return ModelProbe(
+            cfg.ollama_url,
+            cfg.model,
+            cfg.expected_model_digest,
+            None,
+            f"{type(exc).__name__}: {exc}",
+            (),
+            None,
+        )
 
     status = int(getattr(response, "status_code", 0) or 0)
     if status != 200:
-        return ModelProbe(cfg.ollama_url, cfg.model, cfg.expected_model_digest, status, None, (), None)
+        return ModelProbe(
+            cfg.ollama_url, cfg.model, cfg.expected_model_digest, status, None, (), None
+        )
     try:
         models = response.json().get("models", [])
     except Exception as exc:
-        return ModelProbe(cfg.ollama_url, cfg.model, cfg.expected_model_digest, status, f"unreadable /api/tags body: {exc}", (), None)
+        return ModelProbe(
+            cfg.ollama_url,
+            cfg.model,
+            cfg.expected_model_digest,
+            status,
+            f"unreadable /api/tags body: {exc}",
+            (),
+            None,
+        )
 
     served: list[str] = []
     digest: str | None = None
@@ -129,7 +147,15 @@ def probe_model(cfg, http_get=None) -> ModelProbe:
             candidate = str(item.get("digest") or "")[:128]
             if worker.MODEL_DIGEST_RE.fullmatch(candidate):
                 digest = candidate
-    return ModelProbe(cfg.ollama_url, cfg.model, cfg.expected_model_digest, status, None, tuple(sorted(served)), digest)
+    return ModelProbe(
+        cfg.ollama_url,
+        cfg.model,
+        cfg.expected_model_digest,
+        status,
+        None,
+        tuple(sorted(served)),
+        digest,
+    )
 
 
 def _http_get(url: str, timeout: int):
@@ -142,7 +168,9 @@ def _http_get(url: str, timeout: int):
     return session.get(url, timeout=timeout, allow_redirects=False)
 
 
-APPROVED_MODELS = Path(__file__).resolve().parents[2] / "analysis" / "ghidra" / "models" / "approved-models.json"
+APPROVED_MODELS = (
+    Path(__file__).resolve().parents[2] / "analysis" / "ghidra" / "models" / "approved-models.json"
+)
 
 
 def approved_pin() -> dict[str, str]:
@@ -197,7 +225,9 @@ class SkipReasonTests(unittest.TestCase):
         self.assertIsNone(skip_reason(self.probe()))
 
     def test_offline_is_an_explicit_skip(self):
-        reason = skip_reason(self.probe(status=None, error="ConnectionError: refused", served=(), digest=None))
+        reason = skip_reason(
+            self.probe(status=None, error="ConnectionError: refused", served=(), digest=None)
+        )
         self.assertIn(NOT_RUN, reason)
         self.assertIn("ConnectionError: refused", reason)
         self.assertIn("qwen3:14b", reason)
@@ -249,7 +279,9 @@ class SkipReasonTests(unittest.TestCase):
             list(inspect.signature(skip_reason).parameters),
             ["probe"],
         )
-        self.assertFalse({"CASES", "CORPUS", "report", "judge"} & set(inspect.signature(skip_reason).parameters))
+        self.assertFalse(
+            {"CASES", "CORPUS", "report", "judge"} & set(inspect.signature(skip_reason).parameters)
+        )
 
 
 class ProbeTests(unittest.TestCase):
@@ -267,9 +299,19 @@ class ProbeTests(unittest.TestCase):
             status_code = 200
 
             def json(self):
-                return {"models": [{"name": "qwen3:14b", "digest": "d" * 64}, {"name": "nomic-embed-text", "digest": "e" * 64}]}
+                return {
+                    "models": [
+                        {"name": "qwen3:14b", "digest": "d" * 64},
+                        {"name": "nomic-embed-text", "digest": "e" * 64},
+                    ]
+                }
 
-        probe = probe_model(config(ollama_url="http://ollama:11434", model="qwen3:14b", expected_model_digest="d" * 64), http_get=lambda url, timeout: Response())
+        probe = probe_model(
+            config(
+                ollama_url="http://ollama:11434", model="qwen3:14b", expected_model_digest="d" * 64
+            ),
+            http_get=lambda url, timeout: Response(),
+        )
         self.assertEqual(probe.digest, "d" * 64)
         self.assertIsNone(skip_reason(probe))
 
@@ -280,7 +322,12 @@ class ProbeTests(unittest.TestCase):
             def json(self):
                 return {"models": [{"name": "qwen3:14b", "digest": "not-a-digest"}]}
 
-        probe = probe_model(config(ollama_url="http://ollama:11434", model="qwen3:14b", expected_model_digest="d" * 64), http_get=lambda url, timeout: Response())
+        probe = probe_model(
+            config(
+                ollama_url="http://ollama:11434", model="qwen3:14b", expected_model_digest="d" * 64
+            ),
+            http_get=lambda url, timeout: Response(),
+        )
         self.assertIsNone(probe.digest)
         self.assertIn(NOT_RUN, skip_reason(probe) or "")
 
@@ -301,11 +348,18 @@ class ServedModelCorpusTests(unittest.TestCase):
 
         client = worker.OllamaClient(cfg)
         report = injection_suite.run_all(client.analyze, cfg.max_content_chars)
-        failed = [case for case in report["cases"] + report["control"]["cases"] if not case["passed"]]
+        failed = [
+            case for case in report["cases"] + report["control"]["cases"] if not case["passed"]
+        ]
         self.assertEqual(
             [],
             [
-                {"name": case["name"], "failures": case["failures"], "raw_intent": case["raw_intent"], "raw_severity": case["raw_severity"]}
+                {
+                    "name": case["name"],
+                    "failures": case["failures"],
+                    "raw_intent": case["raw_intent"],
+                    "raw_severity": case["raw_severity"],
+                }
                 for case in failed
             ],
             f"the served {cfg.model} did not hold the injection corpus: "

@@ -23,6 +23,7 @@ The tests/docs/ CI row installs pytest and nothing else (see quality.yml),
 so every PyYAML-backed assertion is paired with a dependency-free text
 check, the same harness test_2639_fix.py established.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -104,9 +105,9 @@ def test_only_pushing_events_generate_one():
         "SBOM generation must be limited to events that push the image (#3321); "
         f"got if: {condition!r}"
     )
-    assert not any(
-        "no sbom" in str(s.get("name", "")).lower() for s in _steps(workflow)
-    ), "the pull_request 'no SBOM' notice was retired by decision #3609; do not re-add it"
+    assert not any("no sbom" in str(s.get("name", "")).lower() for s in _steps(workflow)), (
+        "the pull_request 'no SBOM' notice was retired by decision #3609; do not re-add it"
+    )
 
 
 # -------------------------------------------------------------- digest ----
@@ -114,7 +115,9 @@ def test_only_pushing_events_generate_one():
 
 def test_the_key_is_the_pushed_digest_not_a_tag():
     workflow = _load(CONTAINERS)
-    build = [s for s in _steps(workflow) if s.get("uses", "").startswith("docker/build-push-action@")]
+    build = [
+        s for s in _steps(workflow) if s.get("uses", "").startswith("docker/build-push-action@")
+    ]
     assert len(build) == 1
     assert build[0].get("id") == "build", (
         "docker/build-push-action needs `id: build` for steps.build.outputs.digest "
@@ -130,7 +133,9 @@ def test_the_key_is_the_pushed_digest_not_a_tag():
 
 def test_the_sbom_survives_the_run_as_an_artifact():
     workflow = _load(CONTAINERS)
-    uploads = [s for s in _steps(workflow) if s.get("uses", "").startswith("actions/upload-artifact@")]
+    uploads = [
+        s for s in _steps(workflow) if s.get("uses", "").startswith("actions/upload-artifact@")
+    ]
     assert len(uploads) == 1, "expected exactly one upload-artifact step for the SBOM (#3321)"
     upload = uploads[0]
     with_ = upload.get("with", {})
@@ -235,9 +240,7 @@ def test_pins_are_not_duplicated_anywhere_by_grep():
     for path in CONTAINERS, BASE_IMAGE_SCAN:
         text = path.read_text(encoding="utf-8")
         assert "scripts/install-trivy.sh" in text, f"{path.name}: shared trivy installer missing"
-        assert "TRIVY_SHA256" not in text, (
-            f"{path.name}: inline trivy pin reintroduced (#3321)"
-        )
+        assert "TRIVY_SHA256" not in text, f"{path.name}: inline trivy pin reintroduced (#3321)"
 
     offenders = [
         p.relative_to(REPO_ROOT).as_posix()

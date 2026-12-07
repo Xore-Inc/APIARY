@@ -120,8 +120,10 @@ def _pair_cell(lane: dict[str, Any]) -> tuple[str, str, str]:
     """
     hs, cloud = lane["homeserver"], lane["cloud"]
     results = {hs["result"], cloud["result"]}
-    detail_parts = [f"{hs['emoji']} homeserver `{hs['job']}`: {hs['label']}",
-                    f"{cloud['emoji']} GitHub-hosted `{cloud['job']}`: {cloud['label']}"]
+    detail_parts = [
+        f"{hs['emoji']} homeserver `{hs['job']}`: {hs['label']}",
+        f"{cloud['emoji']} GitHub-hosted `{cloud['job']}`: {cloud['label']}",
+    ]
 
     if FAIL in results or CANCEL in results:
         worst = FAIL if FAIL in results else CANCEL
@@ -181,9 +183,7 @@ def render(
                 # caller already decided, so it is named rather than counted
                 # as unaccounted.
                 unavailable += 1
-                lines.append(
-                    f"| `{lane['job']}` | {lane['emoji']} {lane['label']} | {reason} |"
-                )
+                lines.append(f"| `{lane['job']}` | {lane['emoji']} {lane['label']} | {reason} |")
             elif worst == SKIP:
                 unavailable += 1
                 problems.append(f"{lane['job']}: skipped, with no recorded reason")
@@ -191,9 +191,7 @@ def render(
             else:
                 if worst != PASS:
                     problems.append(f"{lane['job']}: {worst or 'no result'}")
-                lines.append(
-                    f"| `{lane['job']}` | {lane['emoji']} {lane['label']} | |"
-                )
+                lines.append(f"| `{lane['job']}` | {lane['emoji']} {lane['label']} | |")
 
     passed = sum(
         1
@@ -265,9 +263,7 @@ def main(argv: list[str] | None = None) -> int:
             hs, cloud = lane["homeserver"], lane["cloud"]
             ran = PASS in (hs["result"], cloud["result"])
         else:
-            ran = lane["result"] == PASS or (
-                lane["result"] == SKIP and lane["job"] in allow_skips
-            )
+            ran = lane["result"] == PASS or (lane["result"] == SKIP and lane["job"] in allow_skips)
         if not ran:
             return 1
     return 0

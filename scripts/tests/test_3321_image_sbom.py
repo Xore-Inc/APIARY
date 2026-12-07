@@ -10,6 +10,7 @@ for it, that a Trivy failure is classified as "found CVEs" or "measured
 nothing" rather than conflated, and that pruning leaves a store whose
 latest.sbom.json names a digest that still exists.
 """
+
 from __future__ import annotations
 
 import json
@@ -196,9 +197,7 @@ class GenerateImageSbom(unittest.TestCase):
 
     def test_writes_actions_outputs_for_the_artifact_name(self) -> None:
         outputs = self.tmp / "gh-output"
-        res, out = self.generate(
-            "--name", "backend-service", env={"GITHUB_OUTPUT": str(outputs)}
-        )
+        res, out = self.generate("--name", "backend-service", env={"GITHUB_OUTPUT": str(outputs)})
         self.assertEqual(res.returncode, 0, res.stderr)
         written = dict(
             line.split("=", 1) for line in outputs.read_text().splitlines() if "=" in line
@@ -219,7 +218,9 @@ class GenerateImageSbom(unittest.TestCase):
         self.generate(env={"GITHUB_OUTPUT": str(outputs)})
         for line in outputs.read_text().splitlines():
             key = line.split("=", 1)[0]
-            self.assertRegex(key, r"^[A-Za-z_][A-Za-z0-9_]*$", f"{key!r} is not a usable property name")
+            self.assertRegex(
+                key, r"^[A-Za-z_][A-Za-z0-9_]*$", f"{key!r} is not a usable property name"
+            )
 
 
 class ScanImageSbom(unittest.TestCase):

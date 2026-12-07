@@ -32,6 +32,7 @@ reason beside every excluded class of material.
 The `tests/docs/` CI row installs pytest and nothing else (see quality.yml), so
 everything below is stdlib plus pytest.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -142,7 +143,8 @@ def test_the_contract_exists_and_states_it_is_not_an_implementation():
     assert text.lstrip().startswith("#"), f"{DOC.name} has no top-level title"
     said = _flat(text).lower()
     assert any(
-        phrase in said for phrase in ("no implementation", "not implemented", "doc-only", "doc only")
+        phrase in said
+        for phrase in ("no implementation", "not implemented", "doc-only", "doc only")
     ), (
         f"{DOC.name} never says the deliverable is a document and not a build -- a "
         "contract that reads like a build plan is how a doc-only issue becomes a "
@@ -260,8 +262,7 @@ def test_the_field_table_separates_what_a_field_may_carry_from_what_it_may_never
         assert carries, f"{name} does not say what it may carry"
         assert never_carries, f"{name} states what it carries but not what it may never carry"
         assert never_carries.lower().startswith(("never", "no ")), (
-            f"{name}'s negative column is a description, not a prohibition: "
-            f"{never_carries!r}"
+            f"{name}'s negative column is a description, not a prohibition: {never_carries!r}"
         )
 
 
@@ -303,9 +304,7 @@ def test_the_record_does_not_borrow_the_decoy_envelope():
         ("unknown-stays-unknown", "unknown"),
     ],
 )
-def test_the_three_promotions_the_issue_forbids_are_named_as_invariants(
-    invariant, phrase
-):
+def test_the_three_promotions_the_issue_forbids_are_named_as_invariants(invariant, phrase):
     """Each forbidden promotion is named, and each carries the reason.
 
     The issue's criteria are not "handle these cases correctly", they are "these
@@ -378,8 +377,7 @@ def test_certificate_material_keys_passwords_and_tokens_are_out_of_scope_with_re
         # (a fingerprint? a serial? a validity window?) decidable rather than
         # arbitrary.
         assert len(clause.split()) >= 25, (
-            f"the clause excluding {material!r} is too short to carry a reason: "
-            f"{clause!r}"
+            f"the clause excluding {material!r} is too short to carry a reason: {clause!r}"
         )
 
     # The boundary has to be structural, because the one field where the leak
@@ -484,9 +482,7 @@ def test_a_negative_verdict_stays_acceptable_and_no_build_is_pre_committed():
         "absence of one) rather than leaving it to be inferred from tone"
     )
     for verdict in ("we should build", "next step is to build", "will be built"):
-        assert verdict not in text, (
-            f"{verdict!r} pre-commits to a build #3215 does not authorize"
-        )
+        assert verdict not in text, f"{verdict!r} pre-commits to a build #3215 does not authorize"
 
 
 def test_the_acceptance_criteria_are_offline_and_fixture_only():
@@ -528,8 +524,7 @@ def test_the_example_records_use_the_fleets_own_fictional_identifiers():
         # No PEM header, no key block, no bearer-looking literal.
         assert "BEGIN " not in text, "no PEM/banner material belongs in an example"
         assert material in text.lower(), (
-            f"{material!r} is discussed as excluded; the examples must not "
-            "quietly reintroduce it"
+            f"{material!r} is discussed as excluded; the examples must not quietly reintroduce it"
         )
     for real_shape in (r"\b(?:\d{1,3}\.){3}\d{1,3}\b",):
         for match in re.findall(real_shape, text):

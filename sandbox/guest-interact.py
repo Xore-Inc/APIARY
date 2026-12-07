@@ -64,17 +64,60 @@ BUS_VIRTUAL = 6
 
 # linux/input-event-codes.h for a US keyboard
 KEY = {
-    "esc": 1, "backspace": 14, "tab": 15, "enter": 28, "ctrl": 29, "shift": 42, "space": 57,
-    "up": 103, "down": 108, "left": 105, "right": 106,
+    "esc": 1,
+    "backspace": 14,
+    "tab": 15,
+    "enter": 28,
+    "ctrl": 29,
+    "shift": 42,
+    "space": 57,
+    "up": 103,
+    "down": 108,
+    "left": 105,
+    "right": 106,
 }
 for _i, _c in enumerate("1234567890"):
     KEY[_c] = 2 + _i
 for _code, _row in ((16, "qwertyuiop"), (30, "asdfghjkl"), (44, "zxcvbnm")):
     for _i, _c in enumerate(_row):
         KEY[_c] = _code + _i
-PUNCT = {"-": 12, "=": 13, "[": 26, "]": 27, ";": 39, "'": 40, "`": 41, "\\": 43, ",": 51, ".": 52, "/": 53, " ": 57}
-SHIFTED = {"_": "-", "+": "=", "{": "[", "}": "]", ":": ";", '"': "'", "~": "`", "|": "\\", "<": ",", ">": ".", "?": "/",
-           "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0"}
+PUNCT = {
+    "-": 12,
+    "=": 13,
+    "[": 26,
+    "]": 27,
+    ";": 39,
+    "'": 40,
+    "`": 41,
+    "\\": 43,
+    ",": 51,
+    ".": 52,
+    "/": 53,
+    " ": 57,
+}
+SHIFTED = {
+    "_": "-",
+    "+": "=",
+    "{": "[",
+    "}": "]",
+    ":": ";",
+    '"': "'",
+    "~": "`",
+    "|": "\\",
+    "<": ",",
+    ">": ".",
+    "?": "/",
+    "!": "1",
+    "@": "2",
+    "#": "3",
+    "$": "4",
+    "%": "5",
+    "^": "6",
+    "&": "7",
+    "*": "8",
+    "(": "9",
+    ")": "0",
+}
 
 
 def keys_for(char):
@@ -102,14 +145,18 @@ class Keyboard:
         for code in range(1, 120):
             fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
         name = b"AT Translated Set 2 keyboard"
-        fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack("HHHH80sI", BUS_VIRTUAL, 0x0001, 0x0001, 1, name, 0))
+        fcntl.ioctl(
+            self.fd, UI_DEV_SETUP, struct.pack("HHHH80sI", BUS_VIRTUAL, 0x0001, 0x0001, 1, name, 0)
+        )
         fcntl.ioctl(self.fd, UI_DEV_CREATE)
         time.sleep(1.0)  # the console attaches its handler to the new device
         self.count = 0
 
     def _event(self, etype, code, value):
         now = time.time()
-        os.write(self.fd, struct.pack("llHHi", int(now), int((now % 1) * 1_000_000), etype, code, value))
+        os.write(
+            self.fd, struct.pack("llHHi", int(now), int((now % 1) * 1_000_000), etype, code, value)
+        )
 
     def key(self, code, down):
         self._event(EV_KEY, code, 1 if down else 0)
@@ -283,13 +330,32 @@ DIALOGS = [
     ("enable", r"protected view|enable (content|editing)|editing (is )?(disabled|restricted)"),
     # First-start and tip windows a person closes without reading.
     ("close", r"^(welcome to libreoffice|tip of the day|what's new)"),
-    ("default", r"^(question|warning|information|confirm|open with|opening |run file|untrusted application|launch application)"),
+    (
+        "default",
+        r"^(question|warning|information|confirm|open with|opening |run file|untrusted application|launch application)",
+    ),
     ("default", r"(would you like|do you want|keep current format|repair|recovery)"),
 ]
 # Main application windows whose title only looks like a dialog (a page named
 # "Warning: ..." in the browser): the dialog rules never press keys in them.
 APP_WINDOW = r"( [—-] (Mozilla Firefox|Google Chrome|LibreOffice \w+|Mozilla Thunderbird|Mousepad|Document Viewer))$"
-DOC_EXT = (".odt", ".ods", ".odp", ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm", ".rtf", ".pdf", ".csv")
+DOC_EXT = (
+    ".odt",
+    ".ods",
+    ".odp",
+    ".doc",
+    ".docx",
+    ".docm",
+    ".xls",
+    ".xlsx",
+    ".xlsm",
+    ".ppt",
+    ".pptx",
+    ".pptm",
+    ".rtf",
+    ".pdf",
+    ".csv",
+)
 
 
 class Pointer:
@@ -307,14 +373,18 @@ class Pointer:
             fcntl.ioctl(self.fd, UI_SET_ABSBIT, axis)
             fcntl.ioctl(self.fd, UI_ABS_SETUP, struct.pack("H2x6i", axis, 0, 0, ABS_MAX, 0, 0, 0))
         name = b"Logitech USB Optical Mouse"
-        fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack("HHHH80sI", 0x03, 0x046D, 0xC077, 1, name, 0))
+        fcntl.ioctl(
+            self.fd, UI_DEV_SETUP, struct.pack("HHHH80sI", 0x03, 0x046D, 0xC077, 1, name, 0)
+        )
         fcntl.ioctl(self.fd, UI_DEV_CREATE)
         time.sleep(1.0)
         self.x, self.y, self.clicks = ABS_MAX // 2, ABS_MAX // 2, 0
 
     def _event(self, etype, code, value):
         now = time.time()
-        os.write(self.fd, struct.pack("llHHi", int(now), int((now % 1) * 1_000_000), etype, code, value))
+        os.write(
+            self.fd, struct.pack("llHHi", int(now), int((now % 1) * 1_000_000), etype, code, value)
+        )
 
     def move(self, x, y, rng, steps=None):
         """Glide to (x, y) in device units along a slightly bent line."""
@@ -359,6 +429,7 @@ class Desktop:
     def __init__(self, keyboard, pointer, out, rng, deadline, user, automation):
         import pwd
         import re
+
         self.re = re
         self.kb, self.ptr, self.out, self.rng, self.deadline = keyboard, pointer, out, rng, deadline
         entry = pwd.getpwnam(user)
@@ -371,7 +442,10 @@ class Desktop:
         self.scroll = actions.get("scroll", True)
         self.type_words = actions.get("type_text", True)
         timing = (automation or {}).get("timing") or {}
-        self.gap = (max(200, int(timing.get("interval_min_ms", 800))) / 1000, max(400, int(timing.get("interval_max_ms", 2500))) / 1000)
+        self.gap = (
+            max(200, int(timing.get("interval_min_ms", 800))) / 1000,
+            max(400, int(timing.get("interval_max_ms", 2500))) / 1000,
+        )
         self.start_delay = min(60, int(timing.get("start_delay_seconds", 0) or 0))
         self.log = open(result_path(out, "interaction.log"), "a", buffering=1)
         self.seen_titles, self.handled, self.opened = [], [], []
@@ -382,7 +456,10 @@ class Desktop:
         if actions.get("reboot"):
             # #4370: only the Windows guest reboots and resumes; this guest ends
             # its job on a reboot by design (#4047), so the profile's reboot is skipped.
-            self.note("reboot skipped", reason="the Linux guest does not reboot mid-run (#4047); the profile's reboot runs on Windows guests only")
+            self.note(
+                "reboot skipped",
+                reason="the Linux guest does not reboot mid-run (#4047); the profile's reboot runs on Windows guests only",
+            )
 
     def note(self, action, **fields):
         self.log.write(json.dumps({"t": stamp(), "action": action, **fields}) + "\n")
@@ -420,14 +497,26 @@ class Desktop:
         self.pause(2.0, 3.5)
 
     def env(self):
-        return {"HOME": self.home, "USER": self.user, "LOGNAME": self.user, "DISPLAY": ":0",
-                "XAUTHORITY": os.path.join(self.home, ".Xauthority"), "XDG_RUNTIME_DIR": f"/run/user/{self.uid}",
-                "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{self.uid}/bus", "PATH": "/usr/local/bin:/usr/bin:/bin"}
+        return {
+            "HOME": self.home,
+            "USER": self.user,
+            "LOGNAME": self.user,
+            "DISPLAY": ":0",
+            "XAUTHORITY": os.path.join(self.home, ".Xauthority"),
+            "XDG_RUNTIME_DIR": f"/run/user/{self.uid}",
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{self.uid}/bus",
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+        }
 
     def x(self, *argv):
         """An X client (xdotool, wmctrl) as the persona, in its session."""
-        proc = subprocess.run(["setpriv", f"--reuid={self.uid}", f"--regid={self.uid}", "--init-groups", *argv],
-                              capture_output=True, text=True, timeout=15, env=self.env())
+        proc = subprocess.run(
+            ["setpriv", f"--reuid={self.uid}", f"--regid={self.uid}", "--init-groups", *argv],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=self.env(),
+        )
         return proc.stdout
 
     def windows(self):
@@ -448,8 +537,12 @@ class Desktop:
                 key, _, value = line.strip().partition(":")
                 info[key.strip()] = value.strip()
         try:
-            return (int(info["Absolute upper-left X"]), int(info["Absolute upper-left Y"]),
-                    int(info["Width"]), int(info["Height"]))
+            return (
+                int(info["Absolute upper-left X"]),
+                int(info["Absolute upper-left Y"]),
+                int(info["Width"]),
+                int(info["Height"]),
+            )
         except (KeyError, ValueError):
             return 0, 0, 0, 0
 
@@ -489,7 +582,9 @@ class Desktop:
                 if "(read-only)" in title and " — LibreOffice " in title:
                     self.edit_read_only(wid, title)
                 continue
-            kind = next((k for k, pattern in DIALOGS if self.re.search(pattern, title, self.re.I)), None)
+            kind = next(
+                (k for k, pattern in DIALOGS if self.re.search(pattern, title, self.re.I)), None
+            )
             if kind is None or (wid, title) in self.handled:
                 continue
             self.pause(0.8, 2.0)  # reading it first
@@ -498,7 +593,11 @@ class Desktop:
                 # LibreOffice's macro warning: [Help] [Disable Macros] [Enable Macros]
                 # along the bottom; a person clicks the button. The mnemonic
                 # (Alt+E / Alt+D) is the fallback while the window stays up.
-                share, key, answer = (0.84, "e", "enable macros") if self.enable_macros else (0.5, "d", "disable macros")
+                share, key, answer = (
+                    (0.84, "e", "enable macros")
+                    if self.enable_macros
+                    else (0.5, "d", "disable macros")
+                )
                 how = "keyboard"
                 if w and h:
                     self.point_at(x + int(w * share), y + h - 19, click=True)
@@ -525,15 +624,32 @@ class Desktop:
     def _downloads(self):
         folder = os.path.join(self.home, "Downloads")
         try:
-            return [os.path.join(folder, n) for n in os.listdir(folder) if not n.endswith((".part", ".crdownload", ".tmp"))]
+            return [
+                os.path.join(folder, n)
+                for n in os.listdir(folder)
+                if not n.endswith((".part", ".crdownload", ".tmp"))
+            ]
         except OSError:
             return []
 
     def run_download(self, path):
         """What a double-click on a finished download does, under strace."""
         trace = os.path.join(os.path.realpath(self.out), "trace", "strace")
-        base = ["strace", "-ff", "-tt", "-s", "256", "-o", trace, "--", "setpriv", f"--reuid={self.uid}", f"--regid={self.uid}",
-                "--init-groups", "--no-new-privs"]
+        base = [
+            "strace",
+            "-ff",
+            "-tt",
+            "-s",
+            "256",
+            "-o",
+            trace,
+            "--",
+            "setpriv",
+            f"--reuid={self.uid}",
+            f"--regid={self.uid}",
+            "--init-groups",
+            "--no-new-privs",
+        ]
         with open(path, "rb") as handle:
             head = handle.read(4)
         if path.lower().endswith(DOC_EXT):
@@ -546,8 +662,14 @@ class Desktop:
         else:
             argv = ["xdg-open", path]
             how = "opened"
-        subprocess.Popen(base + argv, env=self.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         cwd=os.path.dirname(path), start_new_session=True)
+        subprocess.Popen(
+            base + argv,
+            env=self.env(),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=os.path.dirname(path),
+            start_new_session=True,
+        )
         self.opened.append({"path": path, "how": how})
         self.note("download", path=path, how=how)
 
@@ -609,10 +731,14 @@ class Desktop:
 def session_ready(user, seconds=90):
     """True once the user's X session (xfce4-session and the X socket) runs."""
     import pwd
+
     uid = pwd.getpwnam(user).pw_uid
     end = time.time() + seconds
     while time.time() < end and not STOP[0]:
-        if os.path.exists("/tmp/.X11-unix/X0") and sh("pgrep", "-u", str(uid), "-x", "xfce4-session").returncode == 0:
+        if (
+            os.path.exists("/tmp/.X11-unix/X0")
+            and sh("pgrep", "-u", str(uid), "-x", "xfce4-session").returncode == 0
+        ):
             return True
         time.sleep(1)
     return False
@@ -621,7 +747,13 @@ def session_ready(user, seconds=90):
 def main_desktop(args):
     started = stamp()
     deadline = time.time() + max(5, args.seconds)
-    summary = {"applied": False, "reason": "", "started_at": started, "user": args.user, "mode": "desktop"}
+    summary = {
+        "applied": False,
+        "reason": "",
+        "started_at": started,
+        "user": args.user,
+        "mode": "desktop",
+    }
     automation = None
     if args.automation:
         try:
@@ -649,11 +781,21 @@ def main_desktop(args):
     try:
         desk = Desktop(kb, ptr, args.out, random.Random(args.seed), deadline, args.user, automation)
         desk.run()
-        return finish(applied=True, keys_sent=kb.count, clicks=ptr.clicks, windows_seen=desk.seen_titles[:100], steps=desk.steps[:50],
-                      dialogs_answered=[t for _, t in desk.handled][:50], downloads_opened=desk.opened[:20])
+        return finish(
+            applied=True,
+            keys_sent=kb.count,
+            clicks=ptr.clicks,
+            windows_seen=desk.seen_titles[:100],
+            steps=desk.steps[:50],
+            dialogs_answered=[t for _, t in desk.handled][:50],
+            downloads_opened=desk.opened[:20],
+        )
     except Exception as error:  # a module fault must never stop the run
-        return finish(reason=f"interaction stopped: {type(error).__name__}: {error}", keys_sent=kb.count,
-                      windows_seen=(desk.seen_titles[:100] if desk else []))
+        return finish(
+            reason=f"interaction stopped: {type(error).__name__}: {error}",
+            keys_sent=kb.count,
+            windows_seen=(desk.seen_titles[:100] if desk else []),
+        )
     finally:
         kb.close()
         ptr.close()
@@ -674,7 +816,13 @@ def main():
         return main_desktop(args)
     started = stamp()
     deadline = time.time() + max(5, args.seconds)
-    summary = {"applied": False, "reason": "", "started_at": started, "user": args.user, "vt": args.vt}
+    summary = {
+        "applied": False,
+        "reason": "",
+        "started_at": started,
+        "user": args.user,
+        "vt": args.vt,
+    }
 
     def finish(**more):
         summary.update(more)
@@ -689,7 +837,18 @@ def main():
         return finish(reason=f"no virtual keyboard: {error}")
     try:
         # The login a person at the console would have: utmp sees it.
-        sh("env", "TERM=linux", "openvt", "-c", str(args.vt), "-s", "--", "/bin/login", "-f", args.user)
+        sh(
+            "env",
+            "TERM=linux",
+            "openvt",
+            "-c",
+            str(args.vt),
+            "-s",
+            "--",
+            "/bin/login",
+            "-f",
+            args.user,
+        )
         time.sleep(3.0)
         who = snapshot(args.out, "login")
         if args.user not in who:
@@ -712,9 +871,16 @@ def main():
                 sampled = True
         snapshot(args.out, "end")
         session.note("stop")
-        return finish(applied=True, keys_sent=kb.count, commands=session.commands, lines_typed=len(session.commands))
+        return finish(
+            applied=True,
+            keys_sent=kb.count,
+            commands=session.commands,
+            lines_typed=len(session.commands),
+        )
     except Exception as error:  # a module fault must never stop the run
-        return finish(reason=f"interaction stopped: {type(error).__name__}: {error}", keys_sent=kb.count)
+        return finish(
+            reason=f"interaction stopped: {type(error).__name__}: {error}", keys_sent=kb.count
+        )
     finally:
         try:
             sh("chvt", "1")

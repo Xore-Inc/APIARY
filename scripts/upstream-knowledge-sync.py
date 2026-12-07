@@ -54,6 +54,7 @@ reaches Elasticsearch never need both:
 Exit status: 0 done, 2 a download or load failed (nothing is switched or
 half-loaded: `current` only moves after a complete, verified fetch).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -87,7 +88,10 @@ ATTACK_LICENCE = {
 CVE_RELEASES = "https://api.github.com/repos/CVEProject/cvelistV5/releases"
 CVE_LICENCE = {"name": "CVE Terms of Use", "url": "https://www.cve.org/Legal/TermsOfUse"}
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
-KEV_LICENCE = {"name": "CC0 1.0 Universal", "url": "https://github.com/cisagov/kev-data/blob/main/LICENSE"}
+KEV_LICENCE = {
+    "name": "CC0 1.0 Universal",
+    "url": "https://github.com/cisagov/kev-data/blob/main/LICENSE",
+}
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={id}"
 NVD_LICENCE = {
     "name": "NVD terms of use",
@@ -115,14 +119,24 @@ ABUSECH_LICENCE = {
 # How old a source's last successful sync may get before it is stale: the
 # schedule interval plus slack for one failed run (#4339 freshness alarm).
 STALE_AFTER_HOURS = {
-    "cisa-kev": 36, "epss": 36, "mitre-attack": 36,
-    "cvelistV5": 204, "nvd": 204,
-    "urlhaus": 36, "threatfox": 36, "malwarebazaar": 36,
+    "cisa-kev": 36,
+    "epss": 36,
+    "mitre-attack": 36,
+    "cvelistV5": 204,
+    "nvd": 204,
+    "urlhaus": 36,
+    "threatfox": 36,
+    "malwarebazaar": 36,
 }
 SCHEDULE = {
-    "cisa-kev": "daily", "epss": "daily", "mitre-attack": "daily release check",
-    "cvelistV5": "weekly", "nvd": "weekly",
-    "urlhaus": "daily", "threatfox": "daily", "malwarebazaar": "daily",
+    "cisa-kev": "daily",
+    "epss": "daily",
+    "mitre-attack": "daily release check",
+    "cvelistV5": "weekly",
+    "nvd": "weekly",
+    "urlhaus": "daily",
+    "threatfox": "daily",
+    "malwarebazaar": "daily",
 }
 
 ATTACK_INDEX = "apiary-knowledge-attack-v1"
@@ -176,7 +190,9 @@ _OPENER = urllib.request.build_opener(_AllowlistRedirects)
 def checked_url(url: str) -> str:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or parts.hostname not in ALLOWED_HOSTS:
-        raise ValueError(f"refusing to fetch {parts.scheme}://{parts.hostname}: not an allowed upstream")
+        raise ValueError(
+            f"refusing to fetch {parts.scheme}://{parts.hostname}: not an allowed upstream"
+        )
     return url
 
 
@@ -210,7 +226,9 @@ def safe_name(name: str) -> str:
 
 
 def http_get(url: str, timeout: int = 600, headers: dict | None = None) -> bytes:
-    req = urllib.request.Request(checked_url(url), headers={"User-Agent": USER_AGENT, **(headers or {})})
+    req = urllib.request.Request(
+        checked_url(url), headers={"User-Agent": USER_AGENT, **(headers or {})}
+    )
     with _OPENER.open(req, timeout=timeout) as resp:
         return resp.read()
 
@@ -219,7 +237,10 @@ def http_get_to(url: str, root: str, path: str, timeout: int = 3600) -> tuple[st
     """Streams a large download to `path` (inside `root`); returns (sha256, bytes)."""
     req = urllib.request.Request(checked_url(url), headers={"User-Agent": USER_AGENT})
     digest, size = hashlib.sha256(), 0
-    with _OPENER.open(req, timeout=timeout) as resp, confined_open(root, path + ".part", "wb") as out:
+    with (
+        _OPENER.open(req, timeout=timeout) as resp,
+        confined_open(root, path + ".part", "wb") as out,
+    ):
         while True:
             chunk = resp.read(1 << 20)
             if not chunk:
@@ -234,6 +255,7 @@ def http_get_to(url: str, root: str, path: str, timeout: int = 3600) -> tuple[st
 # --------------------------------------------------------------------------
 # Parsing (pure functions, unit-tested)
 # --------------------------------------------------------------------------
+
 
 def external_id(obj: dict) -> str | None:
     for ref in obj.get("external_references") or []:
@@ -253,7 +275,11 @@ def parse_attack_bundle(bundle: dict, domain: str) -> tuple[list[dict], list[dic
     objects = bundle.get("objects") or []
     order: dict[str, int] = {}
     for o in objects:
-        if o.get("type") == "x-mitre-matrix" and not o.get("revoked") and not o.get("x_mitre_deprecated"):
+        if (
+            o.get("type") == "x-mitre-matrix"
+            and not o.get("revoked")
+            and not o.get("x_mitre_deprecated")
+        ):
             for i, ref in enumerate(o.get("tactic_refs") or []):
                 order.setdefault(ref, i)
     tactics, by_short = [], {}
@@ -283,21 +309,25 @@ def parse_attack_bundle(bundle: dict, domain: str) -> tuple[list[dict], list[dic
         tid = external_id(o)
         if not tid or not TECHNIQUE_ID.match(tid):
             continue
-        phases = [p.get("phase_name") for p in o.get("kill_chain_phases") or [] if p.get("phase_name")]
+        phases = [
+            p.get("phase_name") for p in o.get("kill_chain_phases") or [] if p.get("phase_name")
+        ]
         tac = [by_short[p] for p in phases if p in by_short]
-        techniques.append({
-            "kind": "technique",
-            "id": tid,
-            "name": o.get("name", ""),
-            "domain": domain,
-            "subtechnique": bool(o.get("x_mitre_is_subtechnique")),
-            "parent": tid.split(".")[0] if "." in tid else "",
-            "tactic_ids": [t["id"] for t in tac],
-            "tactic_names": [t["name"] for t in tac],
-            "revoked": bool(o.get("revoked")),
-            "deprecated": bool(o.get("x_mitre_deprecated")),
-            "url": "https://attack.mitre.org/techniques/" + tid.replace(".", "/") + "/",
-        })
+        techniques.append(
+            {
+                "kind": "technique",
+                "id": tid,
+                "name": o.get("name", ""),
+                "domain": domain,
+                "subtechnique": bool(o.get("x_mitre_is_subtechnique")),
+                "parent": tid.split(".")[0] if "." in tid else "",
+                "tactic_ids": [t["id"] for t in tac],
+                "tactic_names": [t["name"] for t in tac],
+                "revoked": bool(o.get("revoked")),
+                "deprecated": bool(o.get("x_mitre_deprecated")),
+                "url": "https://attack.mitre.org/techniques/" + tid.replace(".", "/") + "/",
+            }
+        )
     return tactics, techniques
 
 
@@ -326,10 +356,13 @@ def merge_attack(domains: list[tuple[list[dict], list[dict]]]) -> dict:
         t["own_name"] = t["name"]
         parent = techniques.get(t["parent"]) if t["parent"] else None
         if parent:
-            t["name"] = f'{parent.get("own_name", parent["name"])}: {t["own_name"]}'
+            t["name"] = f"{parent.get('own_name', parent['name'])}: {t['own_name']}"
             # A sub-technique inherits its parent's tactics when it lists none.
             if not t["tactic_ids"]:
-                t["tactic_ids"], t["tactic_names"] = list(parent["tactic_ids"]), list(parent["tactic_names"])
+                t["tactic_ids"], t["tactic_names"] = (
+                    list(parent["tactic_ids"]),
+                    list(parent["tactic_names"]),
+                )
     return {"tactics": tactics, "techniques": techniques}
 
 
@@ -405,7 +438,12 @@ def nvd_cvss(payload: dict) -> dict | None:
     if not vulns:
         return None
     metrics = (vulns[0].get("cve") or {}).get("metrics") or {}
-    for key, version in (("cvssMetricV40", "4.0"), ("cvssMetricV31", "3.1"), ("cvssMetricV30", "3.0"), ("cvssMetricV2", "2.0")):
+    for key, version in (
+        ("cvssMetricV40", "4.0"),
+        ("cvssMetricV31", "3.1"),
+        ("cvssMetricV30", "3.0"),
+        ("cvssMetricV2", "2.0"),
+    ):
         rows = metrics.get(key) or []
         rows = sorted(rows, key=lambda r: 0 if r.get("type") == "Primary" else 1)
         for r in rows:
@@ -424,6 +462,7 @@ def nvd_cvss(payload: dict) -> dict | None:
 # --------------------------------------------------------------------------
 # fetch
 # --------------------------------------------------------------------------
+
 
 def write_manifest(root: str, vdir: str, manifest: dict) -> None:
     with confined_open(root, os.path.join(vdir, "manifest.json"), "w") as f:
@@ -463,7 +502,14 @@ def current_version(root: str, source: str) -> str | None:
     return os.readlink(link) if os.path.islink(link) else None
 
 
-def write_status(root: str, source: str, status: str, version: str | None = None, error: str = "", extra: dict | None = None) -> dict:
+def write_status(
+    root: str,
+    source: str,
+    status: str,
+    version: str | None = None,
+    error: str = "",
+    extra: dict | None = None,
+) -> dict:
     """DIR/status/<source>.json: the outcome of the last attempt. `synced_at`
     moves only on success (an unchanged upstream is a success)."""
     path = os.path.join(root, "status", f"{safe_name(source)}.json")
@@ -475,8 +521,14 @@ def write_status(root: str, source: str, status: str, version: str | None = None
                 prev = json.load(f)
         except (OSError, ValueError):
             prev = {}
-    row = {**prev, "source": source, "status": status, "last_attempt_at": now(),
-           "schedule": SCHEDULE.get(source, ""), "stale_after_hours": STALE_AFTER_HOURS.get(source, 204)}
+    row = {
+        **prev,
+        "source": source,
+        "status": status,
+        "last_attempt_at": now(),
+        "schedule": SCHEDULE.get(source, ""),
+        "stale_after_hours": STALE_AFTER_HOURS.get(source, 204),
+    }
     if status in ("ok", "unchanged"):
         row["synced_at"] = row["last_attempt_at"]
         row["last_error"] = ""
@@ -494,7 +546,11 @@ def write_status(root: str, source: str, status: str, version: str | None = None
 def github_release(api_url: str, tag: str | None) -> dict:
     rels = json.loads(http_get(api_url, headers={"Accept": "application/vnd.github+json"}))
     rels = [r for r in rels if not r.get("draft") and not r.get("prerelease")]
-    rel = next((r for r in rels if r.get("tag_name") == tag), None) if tag else (rels[0] if rels else None)
+    rel = (
+        next((r for r in rels if r.get("tag_name") == tag), None)
+        if tag
+        else (rels[0] if rels else None)
+    )
     if not rel:
         raise ValueError(f"release {tag or 'latest'} not found at {api_url}")
     return rel
@@ -512,7 +568,9 @@ def latest_attack_version() -> str:
     rel = github_release(ATTACK_RELEASES, None)
     m = ATTACK_TAG.match(rel.get("tag_name", ""))
     if not m:
-        raise ValueError(f"attack-stix-data release tag {rel.get('tag_name')!r} is not vMAJOR.MINOR")
+        raise ValueError(
+            f"attack-stix-data release tag {rel.get('tag_name')!r} is not vMAJOR.MINOR"
+        )
     return m.group(1)
 
 
@@ -541,31 +599,47 @@ def fetch_attack(root: str, version: str, force: bool = False) -> str:
         if bundle.get("type") != "bundle":
             raise ValueError(f"{url}: not a STIX bundle")
         entry = write_file(root, os.path.join(vdir, f"{domain}-{version}.json"), data)
-        files.append({**entry, "url": url, "verified": "release-digest" if want else "none-offered"})
+        files.append(
+            {**entry, "url": url, "verified": "release-digest" if want else "none-offered"}
+        )
         urls.append(url)
         parsed.append(parse_attack_bundle(bundle, domain))
     compact = merge_attack(parsed)
     cpath = os.path.join(vdir, "attack-compact.json")
     files.append(write_file(root, cpath, json.dumps(compact, sort_keys=True).encode()))
-    write_manifest(root, vdir, {
-        "source": "mitre-attack",
-        "upstream": "mitre-attack/attack-stix-data",
-        "version": version,
-        "upstream_release": f"v{version}",
-        "upstream_published_at": rel.get("published_at", ""),
-        "retrieved_at": now(),
-        "urls": urls,
-        "files": files,
-        "licence": ATTACK_LICENCE,
-        "counts": {"tactics": len(compact["tactics"]), "techniques": len(compact["techniques"])},
-    })
+    write_manifest(
+        root,
+        vdir,
+        {
+            "source": "mitre-attack",
+            "upstream": "mitre-attack/attack-stix-data",
+            "version": version,
+            "upstream_release": f"v{version}",
+            "upstream_published_at": rel.get("published_at", ""),
+            "retrieved_at": now(),
+            "urls": urls,
+            "files": files,
+            "licence": ATTACK_LICENCE,
+            "counts": {
+                "tactics": len(compact["tactics"]),
+                "techniques": len(compact["techniques"]),
+            },
+        },
+    )
     switch_current(sdir, version)
     return version
 
 
 def fetch_cvelist(root: str, release: str | None) -> str:
     def midnight(r: dict) -> dict | None:
-        return next((a for a in r.get("assets") or [] if a["name"].endswith(("all_CVEs_at_midnight.zip.zip", "all_CVEs_at_midnight.zip"))), None)
+        return next(
+            (
+                a
+                for a in r.get("assets") or []
+                if a["name"].endswith(("all_CVEs_at_midnight.zip.zip", "all_CVEs_at_midnight.zip"))
+            ),
+            None,
+        )
 
     if release:
         rel = github_release(CVE_RELEASES, release)
@@ -591,7 +665,10 @@ def fetch_cvelist(root: str, release: str | None) -> str:
     rows = 0
     states: dict[str, int] = {}
     out_path = os.path.join(vdir, "cve-index.jsonl.gz")
-    with zipfile.ZipFile(confined(root, zpath)) as zf, gzip.open(confined(root, out_path + ".part"), "wt") as out:
+    with (
+        zipfile.ZipFile(confined(root, zpath)) as zf,
+        gzip.open(confined(root, out_path + ".part"), "wt") as out,
+    ):
         for row in iter_cvelist_zip(zf):
             out.write(json.dumps(row, sort_keys=True) + "\n")
             rows += 1
@@ -602,19 +679,31 @@ def fetch_cvelist(root: str, release: str | None) -> str:
     # The 680 MB archive is not kept: its digest and URL are, and the release
     # stays downloadable upstream for re-verification.
     os.unlink(confined(root, zpath))
-    write_manifest(root, vdir, {
-        "source": "cvelistV5",
-        "upstream": "CVEProject/cvelistV5",
-        "version": version,
-        "upstream_release": version,
-        "upstream_published_at": rel.get("published_at", ""),
-        "retrieved_at": now(),
-        "urls": [asset["browser_download_url"]],
-        "files": [{"name": asset["name"], "sha256": digest, "bytes": size, "kept": False,
-                   "verified": "release-digest" if want else "release-size"}, file_entry(root, out_path)],
-        "licence": CVE_LICENCE,
-        "counts": {"records": rows, **{f"state_{k.lower()}": v for k, v in states.items()}},
-    })
+    write_manifest(
+        root,
+        vdir,
+        {
+            "source": "cvelistV5",
+            "upstream": "CVEProject/cvelistV5",
+            "version": version,
+            "upstream_release": version,
+            "upstream_published_at": rel.get("published_at", ""),
+            "retrieved_at": now(),
+            "urls": [asset["browser_download_url"]],
+            "files": [
+                {
+                    "name": asset["name"],
+                    "sha256": digest,
+                    "bytes": size,
+                    "kept": False,
+                    "verified": "release-digest" if want else "release-size",
+                },
+                file_entry(root, out_path),
+            ],
+            "licence": CVE_LICENCE,
+            "counts": {"records": rows, **{f"state_{k.lower()}": v for k, v in states.items()}},
+        },
+    )
     switch_current(sdir, version)
     return version
 
@@ -628,18 +717,22 @@ def fetch_kev(root: str) -> str:
         raise ValueError(f"KEV count {count} != {len(catalog['vulnerabilities'])} rows")
     sdir, vdir = version_dir(root, "cisa-kev", version)
     entry = write_file(root, os.path.join(vdir, "known_exploited_vulnerabilities.json"), data)
-    write_manifest(root, vdir, {
-        "source": "cisa-kev",
-        "upstream": "CISA Known Exploited Vulnerabilities",
-        "version": version,
-        "upstream_release": version,
-        "upstream_published_at": catalog.get("dateReleased", ""),
-        "retrieved_at": now(),
-        "urls": [KEV_URL],
-        "files": [{**entry, "url": KEV_URL, "verified": "catalog-count"}],
-        "licence": KEV_LICENCE,
-        "counts": {"vulnerabilities": len(catalog.get("vulnerabilities") or [])},
-    })
+    write_manifest(
+        root,
+        vdir,
+        {
+            "source": "cisa-kev",
+            "upstream": "CISA Known Exploited Vulnerabilities",
+            "version": version,
+            "upstream_release": version,
+            "upstream_published_at": catalog.get("dateReleased", ""),
+            "retrieved_at": now(),
+            "urls": [KEV_URL],
+            "files": [{**entry, "url": KEV_URL, "verified": "catalog-count"}],
+            "licence": KEV_LICENCE,
+            "counts": {"vulnerabilities": len(catalog.get("vulnerabilities") or [])},
+        },
+    )
     switch_current(sdir, version)
     return version
 
@@ -685,18 +778,22 @@ def fetch_epss(root: str) -> str:
         return version + " (unchanged)"
     sdir, vdir = version_dir(root, "epss", version)
     entry = write_file(root, os.path.join(vdir, "epss_scores.csv.gz"), data)
-    write_manifest(root, vdir, {
-        "source": "epss",
-        "upstream": "FIRST EPSS (Empirical Security)",
-        "version": version,
-        "upstream_release": header.get("model_version", ""),
-        "upstream_published_at": header.get("score_date", ""),
-        "retrieved_at": now(),
-        "urls": [EPSS_URL],
-        "files": [{**entry, "url": EPSS_URL, "verified": "none-offered"}],
-        "licence": EPSS_LICENCE,
-        "counts": {"scores": len(scores)},
-    })
+    write_manifest(
+        root,
+        vdir,
+        {
+            "source": "epss",
+            "upstream": "FIRST EPSS (Empirical Security)",
+            "version": version,
+            "upstream_release": header.get("model_version", ""),
+            "upstream_published_at": header.get("score_date", ""),
+            "retrieved_at": now(),
+            "urls": [EPSS_URL],
+            "files": [{**entry, "url": EPSS_URL, "verified": "none-offered"}],
+            "licence": EPSS_LICENCE,
+            "counts": {"scores": len(scores)},
+        },
+    )
     switch_current(sdir, version)
     return version
 
@@ -733,24 +830,29 @@ def fetch_nvd(root: str, ids_file: str, pause: float) -> str:
             if i + 1 < len(ids):
                 time.sleep(pause)
     os.replace(confined(root, path + ".part"), confined(root, path))
-    write_manifest(root, vdir, {
-        "source": "nvd",
-        "upstream": "NVD API 2.0",
-        "version": version,
-        "upstream_release": version,
-        "retrieved_at": now(),
-        "urls": [NVD_URL.replace("{id}", "<id>")],
-        "files": [file_entry(root, path)],
-        "licence": NVD_LICENCE,
-        "counts": {"requested": len(ids), "with_cvss": found, "unavailable": len(unavailable)},
-        "unavailable": unavailable,
-    })
+    write_manifest(
+        root,
+        vdir,
+        {
+            "source": "nvd",
+            "upstream": "NVD API 2.0",
+            "version": version,
+            "upstream_release": version,
+            "retrieved_at": now(),
+            "urls": [NVD_URL.replace("{id}", "<id>")],
+            "files": [file_entry(root, path)],
+            "licence": NVD_LICENCE,
+            "counts": {"requested": len(ids), "with_cvss": found, "unavailable": len(unavailable)},
+            "unavailable": unavailable,
+        },
+    )
     switch_current(sdir, version)
     return version
 
 
 def _csv_rows(text: str):
     import csv
+
     body = [line for line in text.splitlines() if line and not line.startswith("#")]
     return csv.reader(body, skipinitialspace=True)
 
@@ -761,22 +863,48 @@ def parse_urlhaus(text: str) -> list[dict]:
     for r in _csv_rows(text):
         if len(r) < 8 or not r[2].startswith(("http://", "https://")):
             continue
-        out.append({"type": "url", "value": r[2], "first_seen": r[1], "status": r[3], "threat": r[5],
-                    "tags": [t for t in r[6].split(",") if t], "reference": r[7]})
+        out.append(
+            {
+                "type": "url",
+                "value": r[2],
+                "first_seen": r[1],
+                "status": r[3],
+                "threat": r[5],
+                "tags": [t for t in r[6].split(",") if t],
+                "reference": r[7],
+            }
+        )
     return out
 
 
 def parse_threatfox(text: str) -> list[dict]:
     """first_seen_utc,ioc_id,ioc_value,ioc_type,threat_type,fk_malware,malware_alias,
     malware_printable,last_seen_utc,confidence_level,reference,tags,anonymous,reporter"""
-    kinds = {"ip:port": "ip:port", "domain": "domain", "url": "url", "md5_hash": "md5", "sha256_hash": "sha256", "sha1_hash": "sha1"}
+    kinds = {
+        "ip:port": "ip:port",
+        "domain": "domain",
+        "url": "url",
+        "md5_hash": "md5",
+        "sha256_hash": "sha256",
+        "sha1_hash": "sha1",
+    }
     out = []
     for r in _csv_rows(text):
         if len(r) < 12 or r[3] not in kinds:
             continue
-        out.append({"type": kinds[r[3]], "value": r[2], "first_seen": r[0], "last_seen": r[8], "threat": r[4],
-                    "malware": r[7], "confidence": int(r[9]) if r[9].isdigit() else None,
-                    "reference": r[10], "tags": [t for t in r[11].split(",") if t]})
+        out.append(
+            {
+                "type": kinds[r[3]],
+                "value": r[2],
+                "first_seen": r[0],
+                "last_seen": r[8],
+                "threat": r[4],
+                "malware": r[7],
+                "confidence": int(r[9]) if r[9].isdigit() else None,
+                "reference": r[10],
+                "tags": [t for t in r[11].split(",") if t],
+            }
+        )
     return out
 
 
@@ -787,13 +915,25 @@ def parse_malwarebazaar(text: str) -> list[dict]:
     for r in _csv_rows(text):
         if len(r) < 9 or not SHA256_HEX.match(r[1].lower()):
             continue
-        out.append({"type": "sha256", "value": r[1].lower(), "first_seen": r[0], "md5": r[2], "file_type": r[6],
-                    "malware": "" if r[8] in ("n/a", "") else r[8],
-                    "reference": f"https://bazaar.abuse.ch/sample/{r[1].lower()}/"})
+        out.append(
+            {
+                "type": "sha256",
+                "value": r[1].lower(),
+                "first_seen": r[0],
+                "md5": r[2],
+                "file_type": r[6],
+                "malware": "" if r[8] in ("n/a", "") else r[8],
+                "reference": f"https://bazaar.abuse.ch/sample/{r[1].lower()}/",
+            }
+        )
     return out
 
 
-ABUSECH_PARSERS = {"urlhaus": parse_urlhaus, "threatfox": parse_threatfox, "malwarebazaar": parse_malwarebazaar}
+ABUSECH_PARSERS = {
+    "urlhaus": parse_urlhaus,
+    "threatfox": parse_threatfox,
+    "malwarebazaar": parse_malwarebazaar,
+}
 
 
 def read_key(path: str | None) -> str:
@@ -824,18 +964,24 @@ def fetch_abusech(root: str, feed: str, key: str) -> str:
         raise ValueError(f"{feed}: the export holds no parseable rows")
     version = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H%MZ")
     sdir, vdir = version_dir(root, feed, version)
-    entry = write_file(root, os.path.join(vdir, "iocs.json"), json.dumps(rows, sort_keys=True).encode())
-    write_manifest(root, vdir, {
-        "source": feed,
-        "upstream": f"abuse.ch {feed}",
-        "version": version,
-        "upstream_release": version,
-        "retrieved_at": now(),
-        "urls": [ABUSECH_EXPORTS[feed].replace("{key}", "<auth-key>")],
-        "files": [{**entry, "raw_sha256": sha256_bytes(data), "verified": "none-offered"}],
-        "licence": ABUSECH_LICENCE,
-        "counts": {"iocs": len(rows)},
-    })
+    entry = write_file(
+        root, os.path.join(vdir, "iocs.json"), json.dumps(rows, sort_keys=True).encode()
+    )
+    write_manifest(
+        root,
+        vdir,
+        {
+            "source": feed,
+            "upstream": f"abuse.ch {feed}",
+            "version": version,
+            "upstream_release": version,
+            "retrieved_at": now(),
+            "urls": [ABUSECH_EXPORTS[feed].replace("{key}", "<auth-key>")],
+            "files": [{**entry, "raw_sha256": sha256_bytes(data), "verified": "none-offered"}],
+            "licence": ABUSECH_LICENCE,
+            "counts": {"iocs": len(rows)},
+        },
+    )
     switch_current(sdir, version)
     return version
 
@@ -844,9 +990,12 @@ def fetch_abusech(root: str, feed: str, key: str) -> str:
 # Elasticsearch (load / observed)
 # --------------------------------------------------------------------------
 
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code, "redirect refused: Elasticsearch never redirects", headers, fp)
+        raise urllib.error.HTTPError(
+            req.full_url, code, "redirect refused: Elasticsearch never redirects", headers, fp
+        )
 
 
 # The cluster is only reached through the shim on the internal ES client
@@ -856,8 +1005,15 @@ ES_HOSTS = {h for h in os.environ.get("ES_ALLOWED_HOSTS", "elasticsearch").split
 
 def checked_es_url(url: str) -> str:
     parts = urllib.parse.urlsplit(url)
-    if parts.scheme != "https" or parts.hostname not in ES_HOSTS or parts.username or parts.password:
-        raise ValueError(f"refusing Elasticsearch URL {parts.scheme}://{parts.hostname}: only https to {sorted(ES_HOSTS)}")
+    if (
+        parts.scheme != "https"
+        or parts.hostname not in ES_HOSTS
+        or parts.username
+        or parts.password
+    ):
+        raise ValueError(
+            f"refusing Elasticsearch URL {parts.scheme}://{parts.hostname}: only https to {sorted(ES_HOSTS)}"
+        )
     return url.rstrip("/")
 
 
@@ -865,17 +1021,30 @@ class Es:
     def __init__(self, url: str, auth: str, cafile: str | None):
         self.url = checked_es_url(url)
         self.auth = "Basic " + base64.b64encode(auth.encode()).decode()
-        self.ctx = ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
+        self.ctx = (
+            ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
+        )
         if cafile:
             self.ctx.check_hostname = False
-        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=self.ctx), _NoRedirect)
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=self.ctx), _NoRedirect
+        )
 
     def req(self, method: str, path: str, body=None, ndjson: str | None = None, timeout: int = 600):
         if not path.startswith("/") or "://" in path:
             raise ValueError(f"refusing Elasticsearch path {path[:80]!r}")
-        data = ndjson.encode() if ndjson is not None else (json.dumps(body).encode() if body is not None else None)
+        data = (
+            ndjson.encode()
+            if ndjson is not None
+            else (json.dumps(body).encode() if body is not None else None)
+        )
         ctype = "application/x-ndjson" if ndjson is not None else "application/json"
-        r = urllib.request.Request(self.url + path, method=method, data=data, headers={"Content-Type": ctype, "Authorization": self.auth})
+        r = urllib.request.Request(
+            self.url + path,
+            method=method,
+            data=data,
+            headers={"Content-Type": ctype, "Authorization": self.auth},
+        )
         with self.opener.open(r, timeout=timeout) as resp:
             return json.load(resp)
 
@@ -889,7 +1058,9 @@ class Es:
             res = self.req("POST", f"/{index}/_bulk?refresh=false", ndjson="\n".join(lines) + "\n")
             if res.get("errors"):
                 bad = [i for i in res["items"] if i.get("index", {}).get("error")]
-                raise RuntimeError(f"bulk into {index}: {len(bad)} errors, first {json.dumps(bad[0])[:400]}")
+                raise RuntimeError(
+                    f"bulk into {index}: {len(bad)} errors, first {json.dumps(bad[0])[:400]}"
+                )
             lines = []
 
         for doc_id, doc in docs:
@@ -931,13 +1102,17 @@ def refuse_es_decoy(url):
         return
     version = doc.get("version") if isinstance(doc, dict) else None
     number = version.get("number") if isinstance(version, dict) else None
-    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+    if number == "7.17.9" or (
+        isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"
+    ):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
             "reached through the shim, https://elasticsearch:9243, with credentials "
             "(docs/elasticsearch-security.md)."
         )
+
+
 # --- end es decoy guard ---
 
 
@@ -971,17 +1146,34 @@ def read_manifest(root: str, vdir: str) -> dict:
 
 def attack_docs(compact: dict, version: str):
     for t in compact["tactics"].values():
-        yield f'tactic:{t["id"]}', {**t, "attack_version": version}
+        yield f"tactic:{t['id']}", {**t, "attack_version": version}
     for t in compact["techniques"].values():
-        yield f'technique:{t["id"]}', {**t, "attack_version": version, "current": not (t["revoked"] or t["deprecated"])}
+        yield (
+            f"technique:{t['id']}",
+            {**t, "attack_version": version, "current": not (t["revoked"] or t["deprecated"])},
+        )
 
 
-def cve_docs(index_path: str, version: str, kev: dict[str, dict], kev_version: str, cvss: dict[str, dict], nvd_version: str,
-             epss: dict[str, tuple[float, float]] | None = None, epss_version: str = "", root: str | None = None):
+def cve_docs(
+    index_path: str,
+    version: str,
+    kev: dict[str, dict],
+    kev_version: str,
+    cvss: dict[str, dict],
+    nvd_version: str,
+    epss: dict[str, tuple[float, float]] | None = None,
+    epss_version: str = "",
+    root: str | None = None,
+):
     with gzip.open(confined(root, index_path) if root else index_path, "rt") as f:
         for line in f:
             row = json.loads(line)
-            doc = {**row, "cvelist_version": version, "valid": row["state"] == "PUBLISHED", "kev": False}
+            doc = {
+                **row,
+                "cvelist_version": version,
+                "valid": row["state"] == "PUBLISHED",
+                "kev": False,
+            }
             k = kev.get(row["id"])
             if k:
                 doc.update(k)
@@ -1007,7 +1199,9 @@ def ioc_index_fields(row: dict) -> dict:
     out: dict = {}
     try:
         if t in ("ip", "ip:port"):
-            ip = ipaddress.ip_address(v.rsplit(":", 1)[0] if t == "ip:port" and v.count(":") == 1 else v)
+            ip = ipaddress.ip_address(
+                v.rsplit(":", 1)[0] if t == "ip:port" and v.count(":") == 1 else v
+            )
             out["network"] = f"{ip}/{32 if ip.version == 4 else 128}"
         elif t == "cidr":
             out["network"] = str(ipaddress.ip_network(v, strict=False))
@@ -1041,8 +1235,19 @@ ABUSECH_VERDICT = "malicious"
 
 def ioc_docs(rows: list[dict], source: str, version: str):
     for r in rows:
-        key = hashlib.sha256(f'{r["type"]}|{r["value"]}|{r.get("pulse_id", "")}'.encode()).hexdigest()[:32]
-        yield f"{source}:{key}", {"verdict": ABUSECH_VERDICT, **r, **ioc_index_fields(r), "source": source, "ioc_version": version}
+        key = hashlib.sha256(
+            f"{r['type']}|{r['value']}|{r.get('pulse_id', '')}".encode()
+        ).hexdigest()[:32]
+        yield (
+            f"{source}:{key}",
+            {
+                "verdict": ABUSECH_VERDICT,
+                **r,
+                **ioc_index_fields(r),
+                "source": source,
+                "ioc_version": version,
+            },
+        )
 
 
 def require_indices(es: Es, indices=(ATTACK_INDEX, CVE_INDEX, META_INDEX)) -> None:
@@ -1055,7 +1260,9 @@ def require_indices(es: Es, indices=(ATTACK_INDEX, CVE_INDEX, META_INDEX)) -> No
             es.req("GET", f"/{index}/_mapping")
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                raise RuntimeError(f"{index} does not exist; run elasticsearch-setup.sh (honeypot-init) first") from None
+                raise RuntimeError(
+                    f"{index} does not exist; run elasticsearch-setup.sh (honeypot-init) first"
+                ) from None
             raise
 
 
@@ -1065,7 +1272,14 @@ def meta_doc(man: dict, status: dict | None, rows: int | None) -> dict:
     if rows is not None:
         doc["loaded_at"], doc["loaded_rows"] = now(), rows
     st = status or {}
-    for k in ("status", "last_attempt_at", "synced_at", "last_error", "schedule", "stale_after_hours"):
+    for k in (
+        "status",
+        "last_attempt_at",
+        "synced_at",
+        "last_error",
+        "schedule",
+        "stale_after_hours",
+    ):
         if k in st:
             doc[k] = st[k]
     doc.setdefault("synced_at", man.get("retrieved_at", ""))
@@ -1090,7 +1304,9 @@ def read_statuses(dirs: list[str]) -> dict[str, dict]:
     return out
 
 
-def load(root: str, es: Es, extra_status: list[str] | None = None, status_only: bool = False) -> dict:
+def load(
+    root: str, es: Es, extra_status: list[str] | None = None, status_only: bool = False
+) -> dict:
     require_indices(es)
     report: dict = {}
     statuses = read_statuses([os.path.join(root, "status"), *(extra_status or [])])
@@ -1103,8 +1319,16 @@ def load(root: str, es: Es, extra_status: list[str] | None = None, status_only: 
         compact = read_json(root, os.path.join(adir, "attack-compact.json"))
         n = es.bulk(ATTACK_INDEX, attack_docs(compact, man["version"]))
         es.req("POST", f"/{ATTACK_INDEX}/_refresh")
-        es.req("POST", f"/{ATTACK_INDEX}/_delete_by_query?refresh=true", {"query": {"bool": {"must_not": [{"term": {"attack_version": man["version"]}}]}}})
-        es.req("PUT", f"/{META_INDEX}/_doc/mitre-attack?refresh=true", meta_doc(man, statuses.get("mitre-attack"), n))
+        es.req(
+            "POST",
+            f"/{ATTACK_INDEX}/_delete_by_query?refresh=true",
+            {"query": {"bool": {"must_not": [{"term": {"attack_version": man["version"]}}]}}},
+        )
+        es.req(
+            "PUT",
+            f"/{META_INDEX}/_doc/mitre-attack?refresh=true",
+            meta_doc(man, statuses.get("mitre-attack"), n),
+        )
         report["mitre-attack"] = {"version": man["version"], "rows": n}
     cdir = current_dir(root, "cvelistV5")
     if cdir:
@@ -1113,8 +1337,14 @@ def load(root: str, es: Es, extra_status: list[str] | None = None, status_only: 
         if kdir:
             kman = read_manifest(root, kdir)
             kev_version = kman["version"]
-            kev = kev_rows(read_json(root, os.path.join(kdir, "known_exploited_vulnerabilities.json")))
-            es.req("PUT", f"/{META_INDEX}/_doc/cisa-kev?refresh=true", meta_doc(kman, statuses.get("cisa-kev"), len(kev)))
+            kev = kev_rows(
+                read_json(root, os.path.join(kdir, "known_exploited_vulnerabilities.json"))
+            )
+            es.req(
+                "PUT",
+                f"/{META_INDEX}/_doc/cisa-kev?refresh=true",
+                meta_doc(kman, statuses.get("cisa-kev"), len(kev)),
+            )
             report["cisa-kev"] = {"version": kev_version, "rows": len(kev)}
         cvss, nvd_version, ndir = {}, "", current_dir(root, "nvd")
         if ndir:
@@ -1124,7 +1354,11 @@ def load(root: str, es: Es, extra_status: list[str] | None = None, status_only: 
                 for line in f:
                     row = json.loads(line)
                     cvss[row.pop("id")] = row
-            es.req("PUT", f"/{META_INDEX}/_doc/nvd?refresh=true", meta_doc(nman, statuses.get("nvd"), len(cvss)))
+            es.req(
+                "PUT",
+                f"/{META_INDEX}/_doc/nvd?refresh=true",
+                meta_doc(nman, statuses.get("nvd"), len(cvss)),
+            )
             report["nvd"] = {"version": nvd_version, "rows": len(cvss)}
         epss, epss_version, edir = {}, "", current_dir(root, "epss")
         if edir:
@@ -1132,13 +1366,38 @@ def load(root: str, es: Es, extra_status: list[str] | None = None, status_only: 
             epss_version = eman["version"]
             with confined_open(root, os.path.join(edir, "epss_scores.csv.gz"), "rb") as f:
                 _, epss = parse_epss(gzip.decompress(f.read()).decode("utf-8"))
-            es.req("PUT", f"/{META_INDEX}/_doc/epss?refresh=true", meta_doc(eman, statuses.get("epss"), len(epss)))
+            es.req(
+                "PUT",
+                f"/{META_INDEX}/_doc/epss?refresh=true",
+                meta_doc(eman, statuses.get("epss"), len(epss)),
+            )
             report["epss"] = {"version": epss_version, "rows": len(epss)}
-        n = es.bulk(CVE_INDEX, cve_docs(os.path.join(cdir, "cve-index.jsonl.gz"), man["version"], kev, kev_version, cvss, nvd_version,
-                                        epss, epss_version, root=root))
+        n = es.bulk(
+            CVE_INDEX,
+            cve_docs(
+                os.path.join(cdir, "cve-index.jsonl.gz"),
+                man["version"],
+                kev,
+                kev_version,
+                cvss,
+                nvd_version,
+                epss,
+                epss_version,
+                root=root,
+            ),
+        )
         es.req("POST", f"/{CVE_INDEX}/_refresh")
-        es.req("POST", f"/{CVE_INDEX}/_delete_by_query?refresh=true&conflicts=proceed", {"query": {"bool": {"must_not": [{"term": {"cvelist_version": man["version"]}}]}}}, timeout=3600)
-        es.req("PUT", f"/{META_INDEX}/_doc/cvelistV5?refresh=true", meta_doc(man, statuses.get("cvelistV5"), n))
+        es.req(
+            "POST",
+            f"/{CVE_INDEX}/_delete_by_query?refresh=true&conflicts=proceed",
+            {"query": {"bool": {"must_not": [{"term": {"cvelist_version": man["version"]}}]}}},
+            timeout=3600,
+        )
+        es.req(
+            "PUT",
+            f"/{META_INDEX}/_doc/cvelistV5?refresh=true",
+            meta_doc(man, statuses.get("cvelistV5"), n),
+        )
         report["cvelistV5"] = {"version": man["version"], "rows": n}
     ioc_ready = True
     try:
@@ -1153,9 +1412,21 @@ def load(root: str, es: Es, extra_status: list[str] | None = None, status_only: 
         rows = read_json(root, os.path.join(fdir, "iocs.json"))
         n = es.bulk(IOC_INDEX, ioc_docs(rows, feed, fman["version"]))
         es.req("POST", f"/{IOC_INDEX}/_refresh")
-        es.req("POST", f"/{IOC_INDEX}/_delete_by_query?refresh=true&conflicts=proceed",
-               {"query": {"bool": {"filter": [{"term": {"source": feed}}], "must_not": [{"term": {"ioc_version": fman["version"]}}]}}})
-        es.req("PUT", f"/{META_INDEX}/_doc/{feed}?refresh=true", meta_doc(fman, statuses.get(feed), n))
+        es.req(
+            "POST",
+            f"/{IOC_INDEX}/_delete_by_query?refresh=true&conflicts=proceed",
+            {
+                "query": {
+                    "bool": {
+                        "filter": [{"term": {"source": feed}}],
+                        "must_not": [{"term": {"ioc_version": fman["version"]}}],
+                    }
+                }
+            },
+        )
+        es.req(
+            "PUT", f"/{META_INDEX}/_doc/{feed}?refresh=true", meta_doc(fman, statuses.get(feed), n)
+        )
         report[feed] = {"version": fman["version"], "rows": n}
     push_statuses(es, statuses, report)
     for policy in (ATTACK_POLICY, CVE_POLICY):
@@ -1164,8 +1435,24 @@ def load(root: str, es: Es, extra_status: list[str] | None = None, status_only: 
     return report
 
 
-STATUS_FIELDS = ("source", "status", "last_attempt_at", "synced_at", "last_error", "schedule", "stale_after_hours",
-                 "version", "upstream", "upstream_release", "upstream_published_at", "retrieved_at", "licence", "counts", "kind", "quota")
+STATUS_FIELDS = (
+    "source",
+    "status",
+    "last_attempt_at",
+    "synced_at",
+    "last_error",
+    "schedule",
+    "stale_after_hours",
+    "version",
+    "upstream",
+    "upstream_release",
+    "upstream_published_at",
+    "retrieved_at",
+    "licence",
+    "counts",
+    "kind",
+    "quota",
+)
 
 
 def push_statuses(es: Es, statuses: dict[str, dict], report: dict) -> None:
@@ -1179,13 +1466,21 @@ def push_statuses(es: Es, statuses: dict[str, dict], report: dict) -> None:
         fields = {k: v for k, v in st.items() if k in STATUS_FIELDS}
         if source in STALE_AFTER_HOURS and "version" in fields:
             fields.pop("version")  # the loaded version is the manifest's, written by the data load
-        es.req("POST", f"/{META_INDEX}/_update/{urllib.parse.quote(safe_name(source), safe='')}?refresh=true", {"doc": fields, "doc_as_upsert": True})
+        es.req(
+            "POST",
+            f"/{META_INDEX}/_update/{urllib.parse.quote(safe_name(source), safe='')}?refresh=true",
+            {"doc": fields, "doc_as_upsert": True},
+        )
         report[source] = {"status": st.get("status")}
 
 
 def observed(es: Es, root: str, out: str) -> int:
     body = {"size": 0, "aggs": {"v": {"terms": {"field": "vulnerability.id", "size": 10000}}}}
-    res = es.req("POST", "/honeypot-v2-*,suricata-v2-*,zeek-v1-*,zeek-proxy-v1-*,huginn-v1-*,traefik-v1-*,portbridge-v2-*/_search", body)
+    res = es.req(
+        "POST",
+        "/honeypot-v2-*,suricata-v2-*,zeek-v1-*,zeek-proxy-v1-*,huginn-v1-*,traefik-v1-*,portbridge-v2-*/_search",
+        body,
+    )
     ids = sorted(b["key"] for b in res["aggregations"]["v"]["buckets"] if CVE_ID.match(b["key"]))
     with confined_open(root, os.path.join(root, out) if not os.path.isabs(out) else out, "w") as f:
         f.write("\n".join(ids) + ("\n" if ids else ""))
@@ -1202,16 +1497,37 @@ def main(argv=None) -> int:
     f = sub.add_parser("fetch")
     f.add_argument("--root", required=True)
     f.add_argument("--sources", default="mitre-attack,cvelistV5,cisa-kev")
-    f.add_argument("--attack-version", default="20.1", help='an attack-stix-data version, or "latest" (fetch only on a new release)')
-    f.add_argument("--force", action="store_true", help="fetch even when the upstream version is already current")
+    f.add_argument(
+        "--attack-version",
+        default="20.1",
+        help='an attack-stix-data version, or "latest" (fetch only on a new release)',
+    )
+    f.add_argument(
+        "--force",
+        action="store_true",
+        help="fetch even when the upstream version is already current",
+    )
     f.add_argument("--cve-release", default=None, help="cvelistV5 release tag; default the newest")
-    f.add_argument("--nvd-ids", default=None, help="file of CVE ids for the nvd source (inside --root)")
-    f.add_argument("--nvd-pause", type=float, default=6.5, help="seconds between NVD requests (public limit 5 per 30 s)")
+    f.add_argument(
+        "--nvd-ids", default=None, help="file of CVE ids for the nvd source (inside --root)"
+    )
+    f.add_argument(
+        "--nvd-pause",
+        type=float,
+        default=6.5,
+        help="seconds between NVD requests (public limit 5 per 30 s)",
+    )
     f.add_argument("--abusech-key-file", default="/etc/apiary/abusech-auth-key")
     l_ = sub.add_parser("load")
     l_.add_argument("--root", required=True)
-    l_.add_argument("--extra-status", action="append", default=[], help="another status directory (rule feeds)")
-    l_.add_argument("--status-only", action="store_true", help="only push the freshness rows (after a fetch or a Sigma run)")
+    l_.add_argument(
+        "--extra-status", action="append", default=[], help="another status directory (rule feeds)"
+    )
+    l_.add_argument(
+        "--status-only",
+        action="store_true",
+        help="only push the freshness rows (after a fetch or a Sigma run)",
+    )
     o = sub.add_parser("observed")
     o.add_argument("--root", required=True)
     o.add_argument("--out", required=True, help="output file inside --root")
@@ -1244,7 +1560,15 @@ def main(argv=None) -> int:
                     write_status(a.root, source, "disabled", error=str(e))
                     done[source] = "disabled"
                     continue
-                except (urllib.error.URLError, ValueError, RuntimeError, OSError, zipfile.BadZipFile, KeyError, StopIteration) as e:
+                except (
+                    urllib.error.URLError,
+                    ValueError,
+                    RuntimeError,
+                    OSError,
+                    zipfile.BadZipFile,
+                    KeyError,
+                    StopIteration,
+                ) as e:
                     msg = redact(str(e), key)
                     write_status(a.root, source, "failed", error=msg)
                     print(f"upstream-knowledge-sync: fetch {source} failed: {msg}", file=sys.stderr)
@@ -1252,7 +1576,12 @@ def main(argv=None) -> int:
                     failed = True
                     continue
                 unchanged = version.endswith(" (unchanged)")
-                write_status(a.root, source, "unchanged" if unchanged else "ok", version.replace(" (unchanged)", ""))
+                write_status(
+                    a.root,
+                    source,
+                    "unchanged" if unchanged else "ok",
+                    version.replace(" (unchanged)", ""),
+                )
                 done[source] = version
             print(json.dumps({"fetched": done}))
         elif a.cmd == "load":

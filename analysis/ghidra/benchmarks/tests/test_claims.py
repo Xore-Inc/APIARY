@@ -58,13 +58,15 @@ class AdjudicatorExclusionTest(unittest.TestCase):
         """Silent circularity: the scores still look fine, so this is enforced
         rather than documented."""
         with self.assertRaises(ClaimError) as caught:
-            AdjudicationConfig(adjudicator_tag="qwen3:14b",
-                               scored_models=("qwen3:14b", "qwen2.5-coder:7b"))
+            AdjudicationConfig(
+                adjudicator_tag="qwen3:14b", scored_models=("qwen3:14b", "qwen2.5-coder:7b")
+            )
         self.assertIn("circular", str(caught.exception))
 
     def test_an_outside_model_is_accepted(self):
-        config = AdjudicationConfig(adjudicator_tag="qwen3:14b",
-                                    scored_models=("qwen2.5-coder:7b",))
+        config = AdjudicationConfig(
+            adjudicator_tag="qwen3:14b", scored_models=("qwen2.5-coder:7b",)
+        )
         self.assertEqual(config.adjudicator_tag, "qwen3:14b")
 
 
@@ -140,7 +142,9 @@ class AdjudicationTest(unittest.TestCase):
         self.assertEqual(claim.verdict, VERDICT_PENDING)
 
     def test_empty_ground_truth_settles_nothing(self):
-        self.assertFalse(adjudicate_deterministic(Claim(case="c", text="xor bytes"), "", stub_embed))
+        self.assertFalse(
+            adjudicate_deterministic(Claim(case="c", text="xor bytes"), "", stub_embed)
+        )
 
     def test_unsettled_claims_go_to_the_review_queue(self):
         pool = [Claim(case="c", text="risk is elevated"), Claim(case="c", text="xor every byte")]
@@ -159,9 +163,17 @@ class AdjudicationTest(unittest.TestCase):
         pool = [Claim(case="c", text="risk is elevated")]
         with tempfile.TemporaryDirectory() as tmp:
             rulings = Path(tmp) / "ruled.json"
-            rulings.write_text(json.dumps([
-                {"claim_id": pool[0].claim_id, "verdict": VERDICT_FALSE, "note": "benign control"}
-            ]))
+            rulings.write_text(
+                json.dumps(
+                    [
+                        {
+                            "claim_id": pool[0].claim_id,
+                            "verdict": VERDICT_FALSE,
+                            "note": "benign control",
+                        }
+                    ]
+                )
+            )
             self.assertEqual(apply_rulings(pool, rulings), 1)
         self.assertEqual(pool[0].verdict, VERDICT_FALSE)
         self.assertEqual(pool[0].verdict_source, "human")
@@ -171,9 +183,11 @@ class AdjudicationTest(unittest.TestCase):
         pool = [Claim(case="c", text="risk is elevated")]
         with tempfile.TemporaryDirectory() as tmp:
             rulings = Path(tmp) / "ruled.json"
-            rulings.write_text(json.dumps([
-                {"claim_id": pool[0].claim_id, "verdict": "<< true | false | unsupported >>"}
-            ]))
+            rulings.write_text(
+                json.dumps(
+                    [{"claim_id": pool[0].claim_id, "verdict": "<< true | false | unsupported >>"}]
+                )
+            )
             self.assertEqual(apply_rulings(pool, rulings), 0)
         self.assertEqual(pool[0].verdict, VERDICT_PENDING)
 
@@ -195,8 +209,8 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(a["coverage"], round(2 / 3, 3))
         # A has 3 adjudicated claims (a, b, d); 2 are true.
         self.assertEqual(a["precision"], round(2 / 3, 3))
-        self.assertEqual(a["unique_true"], 1)   # "b"
-        self.assertEqual(a["missed_true"], 1)   # "c"
+        self.assertEqual(a["unique_true"], 1)  # "b"
+        self.assertEqual(a["missed_true"], 1)  # "c"
         self.assertEqual(a["false"], 1)
         self.assertEqual(a["unadjudicated"], 1)
 
@@ -212,8 +226,9 @@ class ScoringTest(unittest.TestCase):
         """Padding hits more claims but lowers precision -- the brake the
         keyword scorer lacked."""
         pool = [Claim(case="c", text="a", verdict=VERDICT_TRUE, made_by=["A", "B"])]
-        pool += [Claim(case="c", text=f"pad{i}", verdict=VERDICT_FALSE, made_by=["B"])
-                 for i in range(4)]
+        pool += [
+            Claim(case="c", text=f"pad{i}", verdict=VERDICT_FALSE, made_by=["B"]) for i in range(4)
+        ]
         self.assertEqual(score_model(pool, "A")["precision"], 1.0)
         self.assertEqual(score_model(pool, "B")["precision"], 0.2)
 
@@ -245,11 +260,21 @@ class PoolVersionTest(unittest.TestCase):
         version must move too -- identical claim_id:verdict pairs are not
         enough to call two pools the same."""
         pool: list[Claim] = []
-        merge_into_pool(pool, [Claim(case="c", text="xor every byte with a key")],
-                        stub_embed, model="model-a", run_id="r1")
+        merge_into_pool(
+            pool,
+            [Claim(case="c", text="xor every byte with a key")],
+            stub_embed,
+            model="model-a",
+            run_id="r1",
+        )
         before = pool_version(pool)
-        merge_into_pool(pool, [Claim(case="c", text="xor each byte using a key")],
-                        stub_embed, model="model-b", run_id="r2")
+        merge_into_pool(
+            pool,
+            [Claim(case="c", text="xor each byte using a key")],
+            stub_embed,
+            model="model-b",
+            run_id="r2",
+        )
         self.assertEqual(pool[0].made_by, ["model-a", "model-b"])
         self.assertNotEqual(before, pool_version(pool))
 
@@ -257,11 +282,21 @@ class PoolVersionTest(unittest.TestCase):
         """Re-running extraction on the same transcripts must not itself move
         the version -- only a real content change should."""
         pool: list[Claim] = []
-        merge_into_pool(pool, [Claim(case="c", text="xor every byte with a key")],
-                        stub_embed, model="model-a", run_id="r1")
+        merge_into_pool(
+            pool,
+            [Claim(case="c", text="xor every byte with a key")],
+            stub_embed,
+            model="model-a",
+            run_id="r1",
+        )
         first = pool_version(pool)
-        merge_into_pool(pool, [Claim(case="c", text="xor every byte with a key")],
-                        stub_embed, model="model-a", run_id="r1")
+        merge_into_pool(
+            pool,
+            [Claim(case="c", text="xor every byte with a key")],
+            stub_embed,
+            model="model-a",
+            run_id="r1",
+        )
         self.assertEqual(first, pool_version(pool))
 
     def test_save_and_load_round_trip(self):
@@ -286,18 +321,20 @@ class ReviewQueueFreshnessTest(unittest.TestCase):
     lands together with a restamped queue."""
 
     BENCH_DIR = Path(__file__).resolve().parents[1]
-    QUEUE = BENCH_DIR.parents[2] / "docs" / "benchmarks" / "claim-pools" / "tier-a-v1-review-queue.json"
+    QUEUE = (
+        BENCH_DIR.parents[2] / "docs" / "benchmarks" / "claim-pools" / "tier-a-v1-review-queue.json"
+    )
     RUBRIC = BENCH_DIR / "corpus" / "rev_cases_v2_rubric.json"
 
     def test_every_row_quotes_the_current_rubric_ground_truth(self):
         queue = json.loads(self.QUEUE.read_text())
         rubric = json.loads(self.RUBRIC.read_text())["cases"]
         stale = [
-            (row["claim_id"], row["case"]) for row in queue
+            (row["claim_id"], row["case"])
+            for row in queue
             if row.get("ground_truth") != (rubric.get(row["case"]) or {}).get("ground_truth")
         ]
-        self.assertEqual(stale, [],
-                         f"queue rows quoting retired ground truth: {stale}")
+        self.assertEqual(stale, [], f"queue rows quoting retired ground truth: {stale}")
 
     def test_retired_narrative_is_kept_only_as_an_explicit_annotation(self):
         """Fidelity: the pre-correction text survives inside a
@@ -306,9 +343,11 @@ class ReviewQueueFreshnessTest(unittest.TestCase):
         queue = json.loads(self.QUEUE.read_text())
         for row in queue:
             if row.get("ground_truth_superseded") is not None:
-                self.assertNotEqual(row["ground_truth_superseded"].get("previous_text"),
-                                    row["ground_truth"],
-                                    f"{row['claim_id']}: supersession recorded but quote unchanged")
+                self.assertNotEqual(
+                    row["ground_truth_superseded"].get("previous_text"),
+                    row["ground_truth"],
+                    f"{row['claim_id']}: supersession recorded but quote unchanged",
+                )
 
 
 class SchemaVersionTest(unittest.TestCase):
@@ -347,12 +386,17 @@ class ApplyRulingsUnmatchedIdTest(unittest.TestCase):
         pool = [Claim(case="c", text="risk is elevated")]
         with tempfile.TemporaryDirectory() as tmp:
             rulings = Path(tmp) / "ruled.json"
-            rulings.write_text(json.dumps([
-                {"claim_id": "not-a-real-id", "verdict": VERDICT_TRUE},
-                {"claim_id": pool[0].claim_id, "verdict": VERDICT_FALSE},
-            ]))
+            rulings.write_text(
+                json.dumps(
+                    [
+                        {"claim_id": "not-a-real-id", "verdict": VERDICT_TRUE},
+                        {"claim_id": pool[0].claim_id, "verdict": VERDICT_FALSE},
+                    ]
+                )
+            )
             import io
             from contextlib import redirect_stderr
+
             buf = io.StringIO()
             with redirect_stderr(buf):
                 applied = apply_rulings(pool, rulings)
@@ -378,7 +422,10 @@ class ReviewQueueFreshnessPreservationTest(unittest.TestCase):
 
             # extraction re-runs (e.g. a new transcript merged); pool still
             # has these same two claims pending, so the queue regenerates
-            pool2 = [Claim(case="c", text="risk is elevated"), Claim(case="c", text="xor every byte")]
+            pool2 = [
+                Claim(case="c", text="risk is elevated"),
+                Claim(case="c", text="xor every byte"),
+            ]
             adjudicate_pool(pool2, rubric, stub_embed, review_queue=queue)
             regenerated = {r["claim_id"]: r for r in json.loads(queue.read_text())}
         filled_id = rows[0]["claim_id"]
@@ -394,12 +441,11 @@ class LoadTranscriptsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp)
             (run_dir / "transcripts.jsonl").write_text(
-                '{"case": "a", "run_id": "r1"}\n'
-                "not json at all\n"
-                '{"case": "b", "run_id": "r1"}\n'
+                '{"case": "a", "run_id": "r1"}\nnot json at all\n{"case": "b", "run_id": "r1"}\n'
             )
             import io
             from contextlib import redirect_stdout
+
             buf = io.StringIO()
             with redirect_stdout(buf):
                 records = load_transcripts(run_dir)
@@ -435,6 +481,7 @@ class PostJsonRetryTest(unittest.TestCase):
             return FakeResponse(b'{"ok": true}')
 
         import claims as claims_module
+
         original = claims_module.urllib.request.urlopen
         original_sleep = claims_module.time.sleep
         claims_module.urllib.request.urlopen = fake_urlopen
@@ -454,6 +501,7 @@ class PostJsonRetryTest(unittest.TestCase):
             raise urllib.error.URLError("connection reset")
 
         import claims as claims_module
+
         original = claims_module.urllib.request.urlopen
         original_sleep = claims_module.time.sleep
         claims_module.urllib.request.urlopen = always_fails
@@ -485,9 +533,7 @@ class IncrementalSaveTest(unittest.TestCase):
 
         run_dir = Path(tmp) / "run"
         run_dir.mkdir(exist_ok=True)
-        (run_dir / "transcripts.jsonl").write_text(
-            "\n".join(json.dumps(r) for r in records) + "\n"
-        )
+        (run_dir / "transcripts.jsonl").write_text("\n".join(json.dumps(r) for r in records) + "\n")
         pool_path = Path(tmp) / "pool.json"
 
         # One distinct claim per transcript, keyed off the answer text, so the
@@ -495,8 +541,11 @@ class IncrementalSaveTest(unittest.TestCase):
         def fake_post_json(url, body, *, timeout, retries=3):
             answer = body["messages"][-1]["content"]
             text = answer.rsplit("\n\n", 1)[-1].strip()
-            return {"message": {"content": json.dumps(
-                {"claims": [{"text": text, "kind": "behaviour"}]})}}
+            return {
+                "message": {
+                    "content": json.dumps({"claims": [{"text": text, "kind": "behaviour"}]})
+                }
+            }
 
         saves = []
         original_save = claims_module.save_pool
@@ -512,11 +561,18 @@ class IncrementalSaveTest(unittest.TestCase):
         claims_module.save_pool = counting_save
         claims_module.ollama_embedder = lambda api_base, model=None: stub_embed
         claims_module._post_json = fake_post_json
-        sys.argv = ["claims.py", str(run_dir), "--pool", str(pool_path),
-                    "--adjudicator", "adjudicator:test"]
+        sys.argv = [
+            "claims.py",
+            str(run_dir),
+            "--pool",
+            str(pool_path),
+            "--adjudicator",
+            "adjudicator:test",
+        ]
         try:
             import io
             from contextlib import redirect_stdout
+
             buf = io.StringIO()
             with redirect_stdout(buf):
                 rc = claims_module.main()
@@ -530,12 +586,27 @@ class IncrementalSaveTest(unittest.TestCase):
 
     def test_the_pool_is_written_once_per_record(self):
         records = [
-            {"case": "xor_decode_loop", "model": {"tag": "m:test"}, "run_id": "r1",
-             "outcome": "ok", "response": {"raw": "xor claim one"}},
-            {"case": "xor_decode_loop", "model": {"tag": "m:test"}, "run_id": "r1",
-             "outcome": "ok", "response": {"raw": "loop claim two"}},
-            {"case": "linked_list_sum", "model": {"tag": "m:test"}, "run_id": "r1",
-             "outcome": "ok", "response": {"raw": "risk claim three"}},
+            {
+                "case": "xor_decode_loop",
+                "model": {"tag": "m:test"},
+                "run_id": "r1",
+                "outcome": "ok",
+                "response": {"raw": "xor claim one"},
+            },
+            {
+                "case": "xor_decode_loop",
+                "model": {"tag": "m:test"},
+                "run_id": "r1",
+                "outcome": "ok",
+                "response": {"raw": "loop claim two"},
+            },
+            {
+                "case": "linked_list_sum",
+                "model": {"tag": "m:test"},
+                "run_id": "r1",
+                "outcome": "ok",
+                "response": {"raw": "risk claim three"},
+            },
         ]
         with tempfile.TemporaryDirectory() as tmp:
             saves, pool_path = self._run_main(records, tmp)
@@ -550,12 +621,26 @@ class IncrementalSaveTest(unittest.TestCase):
         """Only *successful* records cost a write -- a malformed or non-ok
         record is skipped before the save, so the count tracks real progress."""
         records = [
-            {"case": "xor_decode_loop", "model": {"tag": "m:test"}, "run_id": "r1",
-             "outcome": "ok", "response": {"raw": "xor claim one"}},
-            {"case": "xor_decode_loop", "model": {"tag": "m:test"}, "run_id": "r1",
-             "outcome": "timeout", "response": {"raw": ""}},
-            {"model": {"tag": "m:test"}, "run_id": "r1",
-             "outcome": "ok", "response": {"raw": "loop claim two"}},
+            {
+                "case": "xor_decode_loop",
+                "model": {"tag": "m:test"},
+                "run_id": "r1",
+                "outcome": "ok",
+                "response": {"raw": "xor claim one"},
+            },
+            {
+                "case": "xor_decode_loop",
+                "model": {"tag": "m:test"},
+                "run_id": "r1",
+                "outcome": "timeout",
+                "response": {"raw": ""},
+            },
+            {
+                "model": {"tag": "m:test"},
+                "run_id": "r1",
+                "outcome": "ok",
+                "response": {"raw": "loop claim two"},
+            },
         ]
         with tempfile.TemporaryDirectory() as tmp:
             saves, _ = self._run_main(records, tmp)
@@ -567,8 +652,13 @@ class IncrementalSaveTest(unittest.TestCase):
         `meta.update()` never removes keys, so without an explicit clear the
         flag would stick to every later pool, complete ones included."""
         records = [
-            {"case": "xor_decode_loop", "model": {"tag": "m:test"}, "run_id": "r1",
-             "outcome": "ok", "response": {"raw": "xor claim one"}},
+            {
+                "case": "xor_decode_loop",
+                "model": {"tag": "m:test"},
+                "run_id": "r1",
+                "outcome": "ok",
+                "response": {"raw": "xor claim one"},
+            },
         ]
         with tempfile.TemporaryDirectory() as tmp:
             saves, pool_path = self._run_main(records, tmp)

@@ -32,7 +32,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 _spec = importlib.util.spec_from_file_location(
-    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py"))
+    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py")
+)
 evaluate_models = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("evaluate_models", evaluate_models)
 _spec.loader.exec_module(evaluate_models)
@@ -50,23 +51,28 @@ MODEL_TAG = "test-model:latest"
 # One block, long enough to clear is_looped()'s 24-char floor with margin and
 # padded to a whole number of tokens' worth of characters so a truncation lands
 # mid-block the way a budget cut does.
-LOOP_BLOCK = ("The service must verify the presented token signature against the "
-              "trusted issuer before it grants any scope to the caller. ")
+LOOP_BLOCK = (
+    "The service must verify the presented token signature against the "
+    "trusted issuer before it grants any scope to the caller. "
+)
 
 
 def looped_text(blocks=40):
     """A clean lead-in, then the same block over and over."""
-    return ("An initial inspection of the deployment found three separate gaps in "
-            "how the token was validated before a scope was handed out.\n\n"
-            + LOOP_BLOCK * blocks)
+    return (
+        "An initial inspection of the deployment found three separate gaps in "
+        "how the token was validated before a scope was handed out.\n\n" + LOOP_BLOCK * blocks
+    )
 
 
 # The coder slot's guard is `is_degenerate` (repetition_ratio), not `is_looped`
 # -- a different, already-correct predicate that its review verified, and the
 # one it has always used. So its fixture has to loop the way that detector
 # measures: aligned to repetition_ratio's 20-char stride.
-CODER_LOOP = ("for (uint32_t i=0;i<node.tri_count;++i){const auto& t=mesh.triangles[node.first_tri+i];"
-              "if(trace(t)){hit.distance=t;break;}}")
+CODER_LOOP = (
+    "for (uint32_t i=0;i<node.tri_count;++i){const auto& t=mesh.triangles[node.first_tri+i];"
+    "if(trace(t)){hit.distance=t;break;}}"
+)
 CODER_LOOPED = (CODER_LOOP + " " * (20 - len(CODER_LOOP) % 20)) * 12
 
 
@@ -101,15 +107,16 @@ def write_slot_run(root, slot, case_name, workflow, answer, parsed):
     run = RunMetadata(benchmark="test", provenance=PROVENANCE_SYNTHETIC)
     with TranscriptWriter(root, run) as writer:
         recorder = SlotRecorder(
-            writer=writer, slot=slot,
+            writer=writer,
+            slot=slot,
             model={"tag": MODEL_TAG, "digest": "d" * 64},
             reproducibility=Reproducibility(tier="A"),
         )
-        workflows = (["program_triage", "suspicious_behavior"]
-                     if slot == "ghidra" else [workflow])
+        workflows = ["program_triage", "suspicious_behavior"] if slot == "ghidra" else [workflow]
         for wf in workflows:
             recorder.record(
-                case=case_name, workflow=wf,
+                case=case_name,
+                workflow=wf,
                 request_body={"messages": [{"role": "user", "content": "prompt"}]},
                 response={
                     "content": answer,
@@ -132,7 +139,8 @@ class RescoreSeesTheSameGuardInputTest(unittest.TestCase):
             run_dir = write_slot_run(tmp, slot, case.name, workflow or "w", answer, parsed)
             report = evaluate_models.rescore_from(run_dir)
             self.assertNotIn(
-                f"{slot}/{case.name}", report["unmatched_cases"],
+                f"{slot}/{case.name}",
+                report["unmatched_cases"],
                 f"{slot}: the fixture was refused before scoring, so this "
                 f"assertion would pass for the wrong reason",
             )
@@ -141,7 +149,10 @@ class RescoreSeesTheSameGuardInputTest(unittest.TestCase):
 
     # The four slots' live scorers, addressed the same way rescore_from does.
     _cases = {
-        "sessions": None, "revdeck": None, "ghidra": None, "coder": None,
+        "sessions": None,
+        "revdeck": None,
+        "ghidra": None,
+        "coder": None,
     }
 
     def setUp(self):
@@ -155,19 +166,33 @@ class RescoreSeesTheSameGuardInputTest(unittest.TestCase):
     def _score(self, slot, case, answer, parsed, workflow):
         if slot == "sessions":
             return evaluate_models._score_session_case(
-                case, {"content": answer, "prose": answer.strip(),
-                       "parsed": parsed, "done_reason": "stop"})
+                case,
+                {
+                    "content": answer,
+                    "prose": answer.strip(),
+                    "parsed": parsed,
+                    "done_reason": "stop",
+                },
+            )
         if slot == "revdeck":
             return evaluate_models._score_revdeck_case(
-                case, {"content": answer, "prose": answer.strip(),
-                       "done_reason": "stop"})
+                case, {"content": answer, "prose": answer.strip(), "done_reason": "stop"}
+            )
         if slot == "ghidra":
             return evaluate_models._score_triage_case(
-                case, {workflow or "program_triage": {
-                    "content": answer, "prose": answer.strip(),
-                    "parsed": parsed, "done_reason": "stop"}})
+                case,
+                {
+                    workflow or "program_triage": {
+                        "content": answer,
+                        "prose": answer.strip(),
+                        "parsed": parsed,
+                        "done_reason": "stop",
+                    }
+                },
+            )
         return evaluate_models._pending_coder_case(
-            case, {"content": answer, "prose": answer.strip(), "done_reason": "stop"})
+            case, {"content": answer, "prose": answer.strip(), "done_reason": "stop"}
+        )
 
     def test_a_looped_sessions_answer_is_flagged_on_both_paths(self):
         """The reviewer's reproduction, as a test.
@@ -180,10 +205,8 @@ class RescoreSeesTheSameGuardInputTest(unittest.TestCase):
         to read. `degenerate is None` (not False) is the shape of the failure:
         the key was absent, so the guard branch never ran at all.
         """
-        live, rescored = self._live_and_rescored(
-            "sessions", looped_text(), session_parsed())
-        self.assertTrue(live["degenerate"],
-                        "fixture is wrong: this answer is not a loop")
+        live, rescored = self._live_and_rescored("sessions", looped_text(), session_parsed())
+        self.assertTrue(live["degenerate"], "fixture is wrong: this answer is not a loop")
         self.assertEqual(live["score"], 0)
         # The assertion that fails without _rescore_raw carrying `content`.
         self.assertTrue(
@@ -212,23 +235,29 @@ class RescoreSeesTheSameGuardInputTest(unittest.TestCase):
             with self.subTest(slot=slot):
                 workflow = ghidra_workflow if slot == "ghidra" else "w"
                 live, rescored = self._live_and_rescored(
-                    slot, looped_text_for(slot), parsed, workflow)
-                self.assertTrue(live.get("degenerate"),
-                                f"{slot}: fixture is not a loop")
+                    slot, looped_text_for(slot), parsed, workflow
+                )
+                self.assertTrue(live.get("degenerate"), f"{slot}: fixture is not a loop")
                 self.assertEqual(
-                    rescored.get("degenerate"), live.get("degenerate"),
+                    rescored.get("degenerate"),
+                    live.get("degenerate"),
                     f"{slot}: rescore and live disagree on degenerate",
                 )
-                self.assertEqual(rescored.get("score"), live.get("score"),
-                                 f"{slot}: rescore and live disagree on score")
+                self.assertEqual(
+                    rescored.get("score"),
+                    live.get("score"),
+                    f"{slot}: rescore and live disagree on score",
+                )
 
     def test_a_clean_sessions_answer_still_scores_on_both_paths(self):
         """The green side. A guard that refused everything would pass the test
         above, and a rescore would stop being a rescore."""
         parsed = session_parsed()
-        clean = ("The session shows a failed login, a successful login on the "
-                 "second attempt, and a single file write afterwards. Nothing "
-                 "in the sequence repeats and nothing was cut short.\n")
+        clean = (
+            "The session shows a failed login, a successful login on the "
+            "second attempt, and a single file write afterwards. Nothing "
+            "in the sequence repeats and nothing was cut short.\n"
+        )
         live, rescored = self._live_and_rescored("sessions", clean, parsed)
         self.assertFalse(live.get("degenerate"))
         self.assertEqual(rescored.get("degenerate"), live.get("degenerate"))
@@ -248,22 +277,29 @@ class RescoreSeesTheSameGuardInputTest(unittest.TestCase):
             run = RunMetadata(benchmark="test", provenance=PROVENANCE_SYNTHETIC)
             with TranscriptWriter(Path(tmp), run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="sessions",
+                    writer=writer,
+                    slot="sessions",
                     model={"tag": MODEL_TAG, "digest": "d" * 64},
                     reproducibility=Reproducibility(tier="A"),
                 )
                 recorder.record(
-                    case=case.name, workflow="session_analysis",
+                    case=case.name,
+                    workflow="session_analysis",
                     request_body={"messages": []},
-                    response={"content": looped_text(), "output_tokens": 4096,
-                              "done_reason": "stop"},
+                    response={
+                        "content": looped_text(),
+                        "output_tokens": 4096,
+                        "done_reason": "stop",
+                    },
                     parsed=session_parsed(),
                 )
             report = evaluate_models.rescore_from(writer.directory)
         rescored = report["models"][MODEL_TAG]["sessions"]["cases"][case.name]
-        self.assertTrue(rescored.get("degenerate"),
-                        "a loop stored before `message` was persisted must still "
-                        "be caught from response.raw alone")
+        self.assertTrue(
+            rescored.get("degenerate"),
+            "a loop stored before `message` was persisted must still "
+            "be caught from response.raw alone",
+        )
 
 
 if __name__ == "__main__":

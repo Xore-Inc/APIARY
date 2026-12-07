@@ -74,7 +74,9 @@ class Fingerprints:
                         self.techs[str(name)] = tech
         try:
             cats = json.loads((self.root / "categories.json").read_text(encoding="utf-8"))
-            self.categories = {str(k): str(v.get("name", k)) for k, v in cats.items() if isinstance(v, dict)}
+            self.categories = {
+                str(k): str(v.get("name", k)) for k, v in cats.items() if isinstance(v, dict)
+            }
         except (OSError, ValueError, AttributeError):
             pass
         try:
@@ -92,10 +94,18 @@ class Fingerprints:
             raw = self.techs[name].get(field)
             out: object
             if isinstance(raw, dict):
-                out = {str(k).lower(): [p for p in (parse_pattern(v) for v in _list(val)[:MAX_PATTERNS_PER_FIELD]) if p]
-                       for k, val in raw.items()}
+                out = {
+                    str(k).lower(): [
+                        p
+                        for p in (parse_pattern(v) for v in _list(val)[:MAX_PATTERNS_PER_FIELD])
+                        if p
+                    ]
+                    for k, val in raw.items()
+                }
             else:
-                out = [p for p in (parse_pattern(v) for v in _list(raw)[:MAX_PATTERNS_PER_FIELD]) if p]
+                out = [
+                    p for p in (parse_pattern(v) for v in _list(raw)[:MAX_PATTERNS_PER_FIELD]) if p
+                ]
             self._compiled[key] = out
         return self._compiled[key]
 
@@ -107,8 +117,14 @@ class Fingerprints:
         headers: dict[str, str] = {}
         for k, v in page.get("headers") or []:
             headers.setdefault(str(k).lower(), "")
-            headers[str(k).lower()] = (headers[str(k).lower()] + "\n" + str(v))[:VALUE_LIMIT] if headers[str(k).lower()] else str(v)[:VALUE_LIMIT]
-        cookies = {str(k).lower(): str(v)[:VALUE_LIMIT] for k, v in (page.get("cookies") or {}).items()}
+            headers[str(k).lower()] = (
+                (headers[str(k).lower()] + "\n" + str(v))[:VALUE_LIMIT]
+                if headers[str(k).lower()]
+                else str(v)[:VALUE_LIMIT]
+            )
+        cookies = {
+            str(k).lower(): str(v)[:VALUE_LIMIT] for k, v in (page.get("cookies") or {}).items()
+        }
         meta = {str(k).lower(): str(v)[:VALUE_LIMIT] for k, v in (page.get("meta") or {}).items()}
         scripts = [str(s)[:VALUE_LIMIT] for s in (page.get("script_src") or [])[:500]]
         found: dict[str, dict] = {}
@@ -128,7 +144,9 @@ class Fingerprints:
                     cond, _, rest = version.partition("?")
                     yes, _, no = rest.partition(":")
                     version = yes if cond else no
-            entry = found.setdefault(name, {"name": name, "confidence": 0, "version": "", "evidence": []})
+            entry = found.setdefault(
+                name, {"name": name, "confidence": 0, "version": "", "evidence": []}
+            )
             entry["confidence"] = min(100, entry["confidence"] + confidence)
             if version and not entry["version"]:
                 entry["version"] = version[:64]
@@ -177,8 +195,12 @@ class Fingerprints:
                 for implied in _list(self.techs.get(name, {}).get("implies")):
                     target, _, conf = str(implied).partition("\\;confidence:")
                     if target in self.techs and target not in found:
-                        found[target] = {"name": target, "confidence": int(conf) if conf.isdigit() else 100, "version": "",
-                                         "evidence": [f"implied by {name}"]}
+                        found[target] = {
+                            "name": target,
+                            "confidence": int(conf) if conf.isdigit() else 100,
+                            "version": "",
+                            "evidence": [f"implied by {name}"],
+                        }
                         changed = True
         for name in list(found):
             for excluded in _list(self.techs.get(name, {}).get("excludes")):
@@ -189,8 +211,17 @@ class Fingerprints:
                 found.pop(name, None)
         out = []
         for name, entry in found.items():
-            cats = [self.categories.get(str(c), str(c)) for c in _list(self.techs.get(name, {}).get("cats"))]
-            out.append({**entry, "categories": cats[:4], "website": str(self.techs.get(name, {}).get("website", ""))[:200]})
+            cats = [
+                self.categories.get(str(c), str(c))
+                for c in _list(self.techs.get(name, {}).get("cats"))
+            ]
+            out.append(
+                {
+                    **entry,
+                    "categories": cats[:4],
+                    "website": str(self.techs.get(name, {}).get("website", ""))[:200],
+                }
+            )
         out.sort(key=lambda e: (-e["confidence"], e["name"]))
         return out[:80]
 
@@ -203,7 +234,10 @@ SCRIPT_SRC = re.compile(r"""<script\b[^>]{0,2048}?\bsrc\s*=\s*["']?([^"'\s>]{1,2
 def meta_tags(html: str) -> dict:
     out = {}
     for tag in HTML_META.findall(html[:HTML_LIMIT]):
-        attrs = {m.group(1).lower(): m.group(2) or m.group(3) or m.group(4) or "" for m in ATTR.finditer(tag)}
+        attrs = {
+            m.group(1).lower(): m.group(2) or m.group(3) or m.group(4) or ""
+            for m in ATTR.finditer(tag)
+        }
         key = attrs.get("name") or attrs.get("property") or attrs.get("http-equiv")
         if key and "content" in attrs:
             out[key.lower()] = attrs["content"]

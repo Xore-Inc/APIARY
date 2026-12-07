@@ -54,6 +54,7 @@ compiled set, rules-meta.json, quarantine.jsonl), DIR/yara/current,
 DIR/yara/previous, DIR/status/<source>.json (read by
 upstream-knowledge-sync.py load --extra-status into apiary-knowledge-meta-v1).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -84,39 +85,84 @@ ALLOWED_HOSTS = {
 
 YARA_SOURCES = {
     "yara-forge": {
-        "kind": "release", "repo": "YARAHQ/yara-forge", "upstream": "YARAHQ/yara-forge",
-        "licence": {"name": "per rule (YARA-Forge keeps each rule's license_url); packaging GPL-3.0",
-                    "url": "https://github.com/YARAHQ/yara-forge"},
-        "author": "", "stale_after_hours": 36, "schedule": "daily",
+        "kind": "release",
+        "repo": "YARAHQ/yara-forge",
+        "upstream": "YARAHQ/yara-forge",
+        "licence": {
+            "name": "per rule (YARA-Forge keeps each rule's license_url); packaging GPL-3.0",
+            "url": "https://github.com/YARAHQ/yara-forge",
+        },
+        "author": "",
+        "stale_after_hours": 36,
+        "schedule": "daily",
     },
     "elastic": {
-        "kind": "tree", "repo": "elastic/protections-artifacts", "branch": "main", "subdir": "yara/rules",
+        "kind": "tree",
+        "repo": "elastic/protections-artifacts",
+        "branch": "main",
+        "subdir": "yara/rules",
         "upstream": "elastic/protections-artifacts",
-        "licence": {"name": "Elastic License 2.0", "url": "https://github.com/elastic/protections-artifacts/blob/main/LICENSE.txt"},
-        "author": "Elastic Security", "stale_after_hours": 204, "schedule": "weekly",
+        "licence": {
+            "name": "Elastic License 2.0",
+            "url": "https://github.com/elastic/protections-artifacts/blob/main/LICENSE.txt",
+        },
+        "author": "Elastic Security",
+        "stale_after_hours": 204,
+        "schedule": "weekly",
     },
     "signature-base": {
-        "kind": "tree", "repo": "Neo23x0/signature-base", "branch": "master", "subdir": "yara",
-        "upstream": "Neo23x0/signature-base", "forge_prefix": "SIGNATURE_BASE_",
-        "licence": {"name": "Detection Rule License (DRL) 1.1", "url": "https://github.com/Neo23x0/signature-base/blob/master/LICENSE"},
-        "author": "signature-base contributors", "stale_after_hours": 204, "schedule": "weekly",
+        "kind": "tree",
+        "repo": "Neo23x0/signature-base",
+        "branch": "master",
+        "subdir": "yara",
+        "upstream": "Neo23x0/signature-base",
+        "forge_prefix": "SIGNATURE_BASE_",
+        "licence": {
+            "name": "Detection Rule License (DRL) 1.1",
+            "url": "https://github.com/Neo23x0/signature-base/blob/master/LICENSE",
+        },
+        "author": "signature-base contributors",
+        "stale_after_hours": 204,
+        "schedule": "weekly",
     },
     "reversinglabs": {
-        "kind": "tree", "repo": "reversinglabs/reversinglabs-yara-rules", "branch": "develop", "subdir": "yara",
-        "upstream": "reversinglabs/reversinglabs-yara-rules", "forge_prefix": "REVERSINGLABS_",
-        "licence": {"name": "MIT", "url": "https://github.com/reversinglabs/reversinglabs-yara-rules/blob/develop/LICENSE"},
-        "author": "ReversingLabs", "stale_after_hours": 204, "schedule": "weekly",
+        "kind": "tree",
+        "repo": "reversinglabs/reversinglabs-yara-rules",
+        "branch": "develop",
+        "subdir": "yara",
+        "upstream": "reversinglabs/reversinglabs-yara-rules",
+        "forge_prefix": "REVERSINGLABS_",
+        "licence": {
+            "name": "MIT",
+            "url": "https://github.com/reversinglabs/reversinglabs-yara-rules/blob/develop/LICENSE",
+        },
+        "author": "ReversingLabs",
+        "stale_after_hours": 204,
+        "schedule": "weekly",
     },
 }
 # Namespace order is precedence for duplicate logic: the first source that
 # ships a rule keeps it.
-YARA_ORDER = ["apiary-local", "apiary-custom", "yara-forge", "elastic", "signature-base", "reversinglabs"]
-LOCAL_LICENCE = {"name": "APIARY (project licence)", "url": "https://github.com/Xore-Inc/APIARY/blob/main/LICENSE"}
+YARA_ORDER = [
+    "apiary-local",
+    "apiary-custom",
+    "yara-forge",
+    "elastic",
+    "signature-base",
+    "reversinglabs",
+]
+LOCAL_LICENCE = {
+    "name": "APIARY (project licence)",
+    "url": "https://github.com/Xore-Inc/APIARY/blob/main/LICENSE",
+}
 FORGE_PACKAGE = os.environ.get("YARA_FORGE_PACKAGE", "extended")
 
 SIGMA_REPO = "SigmaHQ/sigma"
 SIGMA_PACKAGES = ("sigma_core+.zip", "sigma_emerging_threats_addon.zip")
-SIGMA_LICENCE = {"name": "Detection Rule License (DRL) 1.1", "url": "https://github.com/SigmaHQ/Detection-Rule-License"}
+SIGMA_LICENCE = {
+    "name": "Detection Rule License (DRL) 1.1",
+    "url": "https://github.com/SigmaHQ/Detection-Rule-License",
+}
 
 SAFE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
 SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -133,6 +179,7 @@ def sha256_bytes(data: bytes) -> str:
 # --------------------------------------------------------------------------
 # paths and downloads (same rules as upstream-knowledge-sync.py)
 # --------------------------------------------------------------------------
+
 
 def confined(root: str, path: str) -> str:
     base = os.path.realpath(root)
@@ -159,7 +206,9 @@ def safe_name(name: str) -> str:
 def checked_url(url: str) -> str:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or parts.hostname not in ALLOWED_HOSTS:
-        raise ValueError(f"refusing to fetch {parts.scheme}://{parts.hostname}: not an allowed upstream")
+        raise ValueError(
+            f"refusing to fetch {parts.scheme}://{parts.hostname}: not an allowed upstream"
+        )
     return url
 
 
@@ -183,7 +232,9 @@ def http_get(url: str, timeout: int = 600, headers: dict | None = None) -> bytes
 
 
 def gh_json(path: str):
-    return json.loads(http_get("https://api.github.com" + path, headers={"Accept": "application/vnd.github+json"}))
+    return json.loads(
+        http_get("https://api.github.com" + path, headers={"Accept": "application/vnd.github+json"})
+    )
 
 
 def asset_digest(asset: dict) -> str | None:
@@ -229,8 +280,16 @@ def current_dir(root: str, source: str) -> str | None:
     return confined(root, link) if os.path.exists(link) else None
 
 
-def write_status(root: str, source: str, status: str, version: str | None = None, error: str = "",
-                 extra: dict | None = None, stale_after_hours: int = 204, schedule: str = "") -> dict:
+def write_status(
+    root: str,
+    source: str,
+    status: str,
+    version: str | None = None,
+    error: str = "",
+    extra: dict | None = None,
+    stale_after_hours: int = 204,
+    schedule: str = "",
+) -> dict:
     """DIR/status/<source>.json, the same shape upstream-knowledge-sync.py
     writes; `synced_at` only moves on success."""
     path = os.path.join(root, "status", f"{safe_name(source)}.json")
@@ -240,8 +299,14 @@ def write_status(root: str, source: str, status: str, version: str | None = None
             prev = read_json(root, path)
         except (OSError, ValueError):
             prev = {}
-    row = {**prev, "source": source, "status": status, "last_attempt_at": now(),
-           "stale_after_hours": stale_after_hours, "schedule": schedule}
+    row = {
+        **prev,
+        "source": source,
+        "status": status,
+        "last_attempt_at": now(),
+        "stale_after_hours": stale_after_hours,
+        "schedule": schedule,
+    }
     if status in ("ok", "unchanged"):
         row["synced_at"] = row["last_attempt_at"]
         row["last_error"] = ""
@@ -254,7 +319,9 @@ def write_status(root: str, source: str, status: str, version: str | None = None
     return row
 
 
-def safe_extract_rules(root: str, archive: bytes, dest: str, subdir: str, exts=(".yar", ".yara")) -> list[str]:
+def safe_extract_rules(
+    root: str, archive: bytes, dest: str, subdir: str, exts=(".yar", ".yara")
+) -> list[str]:
     """Regular files under `subdir` with a rule extension, from a codeload
     tarball, written below `dest` with sanitised names. Links, devices and any
     member whose path leaves the archive are skipped."""
@@ -273,7 +340,10 @@ def safe_extract_rules(root: str, archive: bytes, dest: str, subdir: str, exts=(
                 continue
             if not rel.startswith(subdir.rstrip("/") + "/") or not rel.lower().endswith(exts):
                 continue
-            flat = "__".join(safe_name(re.sub(r"[^A-Za-z0-9._+-]", "_", p)) for p in parts[len(subdir.split("/")):])
+            flat = "__".join(
+                safe_name(re.sub(r"[^A-Za-z0-9._+-]", "_", p))
+                for p in parts[len(subdir.split("/")) :]
+            )
             f = tf.extractfile(m)
             if f is None:
                 continue
@@ -286,7 +356,9 @@ def safe_extract_rules(root: str, archive: bytes, dest: str, subdir: str, exts=(
 # YARA source splitting (pure functions, unit-tested)
 # --------------------------------------------------------------------------
 
-RULE_HEAD = re.compile(r"(?m)^[ \t]*((?:(?:private|global)[ \t]+)*)rule[ \t]+([A-Za-z_][A-Za-z0-9_]*)\b")
+RULE_HEAD = re.compile(
+    r"(?m)^[ \t]*((?:(?:private|global)[ \t]+)*)rule[ \t]+([A-Za-z_][A-Za-z0-9_]*)\b"
+)
 IMPORT_RE = re.compile(r'(?m)^[ \t]*import[ \t]+"([A-Za-z0-9_]+)"[ \t]*$')
 INCLUDE_RE = re.compile(r'(?m)^[ \t]*include[ \t]+"([^"]+)"[ \t]*$')
 
@@ -333,7 +405,9 @@ def rule_end(text: str, start: int) -> int:
             i += 1
             prev_sig = '"'
             continue
-        if c == "/" and (prev_sig in ("=", "(", ",") or text[max(0, i - 8):i].rstrip().endswith("matches")):
+        if c == "/" and (
+            prev_sig in ("=", "(", ",") or text[max(0, i - 8) : i].rstrip().endswith("matches")
+        ):
             i += 1
             while i < n and text[i] != "/":
                 if text[i] == "\n":
@@ -374,27 +448,31 @@ def split_rules(text: str) -> tuple[list[str], list[dict]]:
             pos = n if j < 0 else j + 1
             continue
         end = rule_end(text, m.end())
-        body = text[m.start():end]
-        rules.append({
-            "name": m.group(2),
-            "modifiers": m.group(1).split(),
-            "text": body,
-            "line": text.count("\n", 0, m.start()) + 1,
-            "meta": parse_meta(body),
-        })
+        body = text[m.start() : end]
+        rules.append(
+            {
+                "name": m.group(2),
+                "modifiers": m.group(1).split(),
+                "text": body,
+                "line": text.count("\n", 0, m.start()) + 1,
+                "meta": parse_meta(body),
+            }
+        )
         pos = end
     return imports, rules
 
 
-META_LINE = re.compile(r'(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*("(?:[^"\\]|\\.)*"|-?\d+|true|false)')
+META_LINE = re.compile(
+    r'(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*("(?:[^"\\]|\\.)*"|-?\d+|true|false)'
+)
 
 
 def parse_meta(body: str) -> dict:
     m = re.search(r"\bmeta[ \t]*:", body)
     if not m:
         return {}
-    stop = re.search(r"\b(strings|condition)[ \t]*:", body[m.end():])
-    section = body[m.end(): m.end() + stop.start()] if stop else body[m.end():]
+    stop = re.search(r"\b(strings|condition)[ \t]*:", body[m.end() :])
+    section = body[m.end() : m.end() + stop.start()] if stop else body[m.end() :]
     out = {}
     for k, v in META_LINE.findall(section):
         if k not in out:
@@ -406,7 +484,7 @@ def logic_hash(rule_text: str) -> str:
     """SHA-256 of strings + condition with whitespace collapsed: two rules
     with the same logic under different names or meta are the same rule."""
     m = re.search(r"\b(strings|condition)[ \t]*:", rule_text)
-    logic = rule_text[m.start():] if m else rule_text
+    logic = rule_text[m.start() :] if m else rule_text
     logic = re.sub(r"//[^\n]*", "", logic)
     return sha256_bytes(re.sub(r"\s+", " ", logic).strip().encode())
 
@@ -418,14 +496,18 @@ def yara_str(value: str) -> str:
 def with_meta(rule_text: str, extra: dict) -> str:
     """The rule with `extra` meta lines added (existing keys are not touched)."""
     meta = parse_meta(rule_text)
-    lines = "".join(f"\n\t\t{k} = {yara_str(v)}" for k, v in extra.items() if k not in meta and v not in (None, ""))
+    lines = "".join(
+        f"\n\t\t{k} = {yara_str(v)}"
+        for k, v in extra.items()
+        if k not in meta and v not in (None, "")
+    )
     if not lines:
         return rule_text
     m = re.search(r"\bmeta[ \t]*:", rule_text)
     if m:
-        return rule_text[:m.end()] + lines + rule_text[m.end():]
+        return rule_text[: m.end()] + lines + rule_text[m.end() :]
     brace = rule_end_brace_open(rule_text)
-    return rule_text[:brace + 1] + "\n\tmeta:" + lines + rule_text[brace + 1:]
+    return rule_text[: brace + 1] + "\n\tmeta:" + lines + rule_text[brace + 1 :]
 
 
 def rule_end_brace_open(rule_text: str) -> int:
@@ -443,7 +525,9 @@ def flatten_includes(path: str, seen: set | None = None) -> str:
     if real in seen:
         return ""
     seen.add(real)
-    with open(real, encoding="utf-8", errors="replace") as f:  # the scanner image's baked rules, not --root
+    with open(
+        real, encoding="utf-8", errors="replace"
+    ) as f:  # the scanner image's baked rules, not --root
         text = f.read()
 
     def repl(m):
@@ -485,6 +569,7 @@ def forge_covers(forge: dict, prefix: str, name: str) -> str | None:
 # yara-fetch (host)
 # --------------------------------------------------------------------------
 
+
 def fetch_forge(root: str, force: bool = False) -> str:
     cfg = YARA_SOURCES["yara-forge"]
     rel = gh_json(f"/repos/{cfg['repo']}/releases/latest")
@@ -510,15 +595,38 @@ def fetch_forge(root: str, force: bool = False) -> str:
                 if not yars:
                     raise ValueError(f"yara-forge {version}: {name} holds no .yar")
                 for n in yars:
-                    write_file(root, os.path.join(vdir, "rules", safe_name(os.path.basename(n))), zf.read(n))
+                    write_file(
+                        root,
+                        os.path.join(vdir, "rules", safe_name(os.path.basename(n))),
+                        zf.read(n),
+                    )
         else:
             write_file(root, os.path.join(vdir, name), data)
-        files.append({"name": name, "sha256": digest, "bytes": len(data), "url": a["browser_download_url"], "verified": "release-digest"})
-    write_json(root, os.path.join(vdir, "manifest.json"), {
-        "source": "yara-forge", "kind": "yara", "upstream": cfg["upstream"], "version": version,
-        "upstream_release": version, "upstream_published_at": rel.get("published_at", ""), "package": FORGE_PACKAGE,
-        "retrieved_at": now(), "files": files, "licence": cfg["licence"],
-    })
+        files.append(
+            {
+                "name": name,
+                "sha256": digest,
+                "bytes": len(data),
+                "url": a["browser_download_url"],
+                "verified": "release-digest",
+            }
+        )
+    write_json(
+        root,
+        os.path.join(vdir, "manifest.json"),
+        {
+            "source": "yara-forge",
+            "kind": "yara",
+            "upstream": cfg["upstream"],
+            "version": version,
+            "upstream_release": version,
+            "upstream_published_at": rel.get("published_at", ""),
+            "package": FORGE_PACKAGE,
+            "retrieved_at": now(),
+            "files": files,
+            "licence": cfg["licence"],
+        },
+    )
     switch_link(root, os.path.join(sdir, "current"), version)
     return version
 
@@ -539,15 +647,34 @@ def fetch_tree(root: str, source: str, force: bool = False) -> str:
     rules = safe_extract_rules(root, data, vdir, cfg["subdir"])
     if not rules:
         raise ValueError(f"{source} {version}: no rule files under {cfg['subdir']}/")
-    write_json(root, os.path.join(vdir, "manifest.json"), {
-        "source": source, "kind": "yara", "upstream": cfg["upstream"], "version": version, "commit": sha,
-        "upstream_release": f"{cfg['branch']}@{sha[:12]}",
-        "upstream_published_at": ((commit.get("commit") or {}).get("committer") or {}).get("date", ""),
-        "retrieved_at": now(), "urls": [url],
-        "files": [{"name": os.path.basename(url) + ".tar.gz", "sha256": sha256_bytes(data), "bytes": len(data),
-                   "kept": False, "verified": "commit-pinned"}],
-        "rule_files": len(rules), "licence": cfg["licence"],
-    })
+    write_json(
+        root,
+        os.path.join(vdir, "manifest.json"),
+        {
+            "source": source,
+            "kind": "yara",
+            "upstream": cfg["upstream"],
+            "version": version,
+            "commit": sha,
+            "upstream_release": f"{cfg['branch']}@{sha[:12]}",
+            "upstream_published_at": ((commit.get("commit") or {}).get("committer") or {}).get(
+                "date", ""
+            ),
+            "retrieved_at": now(),
+            "urls": [url],
+            "files": [
+                {
+                    "name": os.path.basename(url) + ".tar.gz",
+                    "sha256": sha256_bytes(data),
+                    "bytes": len(data),
+                    "kept": False,
+                    "verified": "commit-pinned",
+                }
+            ],
+            "rule_files": len(rules),
+            "licence": cfg["licence"],
+        },
+    )
     switch_link(root, os.path.join(sdir, "current"), version)
     return version
 
@@ -556,9 +683,12 @@ def fetch_tree(root: str, source: str, force: bool = False) -> str:
 # yara-build (scanner image, network none)
 # --------------------------------------------------------------------------
 
+
 def yara_version(yara_bin: str = "yara") -> str:
     try:
-        return subprocess.run([yara_bin, "--version"], capture_output=True, text=True, timeout=10).stdout.strip()
+        return subprocess.run(
+            [yara_bin, "--version"], capture_output=True, text=True, timeout=10
+        ).stdout.strip()
     except OSError:
         return ""
 
@@ -606,8 +736,16 @@ def rule_at(spans, line: int) -> str | None:
     return None
 
 
-def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str = "yarac", yara_bin: str = "yara",
-               expect: list[str] | None = None, sample_roots: list[str] | None = None, threads: int = 4) -> dict:
+def build_yara(
+    root: str,
+    benign_list: str | None,
+    local_index: str,
+    yarac: str = "yarac",
+    yara_bin: str = "yara",
+    expect: list[str] | None = None,
+    sample_roots: list[str] | None = None,
+    threads: int = 4,
+) -> dict:
     """Stage one release: collect, dedupe, annotate, compile (quarantining
     what does not), false-positive test (quarantining what fires), compile
     the final set, check the expectations and the custom rules' retirement.
@@ -640,7 +778,11 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
             if not os.path.isfile(local_index):
                 return [], [], {}
             imports, rules = split_rules(flatten_includes(local_index))
-            return imports, [("index.yar", r) for r in rules], {"version": "image", "licence": LOCAL_LICENCE, "upstream": "scanner image /rules"}
+            return (
+                imports,
+                [("index.yar", r) for r in rules],
+                {"version": "image", "licence": LOCAL_LICENCE, "upstream": "scanner image /rules"},
+            )
         if source == "apiary-custom":
             cdir = os.path.join(root, "custom")
             items, imports = [], []
@@ -650,7 +792,11 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
                         imp, rules = split_rules(f.read())
                     imports += imp
                     items += [(n, r) for r in rules]
-            return imports, items, {"version": "custom", "licence": LOCAL_LICENCE, "upstream": "apiary/custom"}
+            return (
+                imports,
+                items,
+                {"version": "custom", "licence": LOCAL_LICENCE, "upstream": "apiary/custom"},
+            )
         vdir = current_dir(root, source)
         if not vdir:
             return [], [], {}
@@ -663,7 +809,9 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
             try:
                 imp, rules = split_rules(text)
             except ValueError as e:
-                quarantine.append({"source": source, "file": n, "rule": "", "reason": f"unparseable file: {e}"})
+                quarantine.append(
+                    {"source": source, "file": n, "rule": "", "reason": f"unparseable file: {e}"}
+                )
                 continue
             imports += imp
             items += [(n, r) for r in rules]
@@ -687,12 +835,16 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
             if not reason and lh in seen_logic and source not in ("apiary-local",):
                 reason = f"same logic as {seen_logic[lh]}"
             if reason:
-                skipped.append({"source": source, "file": fname, "rule": r["name"], "reason": reason})
+                skipped.append(
+                    {"source": source, "file": fname, "rule": r["name"], "reason": reason}
+                )
                 continue
             seen_logic.setdefault(lh, f"{source}:{r['name']}")
             names.add(r["name"])
             extra = {
-                "apiary_source": source if not source.startswith("apiary") else source.replace("apiary-", "apiary/"),
+                "apiary_source": source
+                if not source.startswith("apiary")
+                else source.replace("apiary-", "apiary/"),
                 "apiary_upstream": man.get("upstream", ""),
                 "apiary_version": man.get("version", ""),
                 "apiary_license": r["meta"].get("license") or licence,
@@ -701,16 +853,34 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
             r = {**r, "text": with_meta(r["text"], extra), "file": fname}
             kept.append(r)
             meta_index[f"{source}:{r['name']}"] = {
-                "rule": r["name"], "namespace": source, "source": extra["apiary_source"],
-                "upstream": extra["apiary_upstream"], "version": extra["apiary_version"],
-                "license": extra["apiary_license"], "license_url": r["meta"].get("license_url") or (man.get("licence") or {}).get("url", ""),
-                "author": extra["author"], "description": r["meta"].get("description", "")[:300],
-                "reference": r["meta"].get("reference", "")[:300] or r["meta"].get("source_url", "")[:300],
-                "file": fname, "logic_hash": lh,
-                **({"sample_sha256": r["meta"]["sample_sha256"]} if r["meta"].get("sample_sha256") else {}),
+                "rule": r["name"],
+                "namespace": source,
+                "source": extra["apiary_source"],
+                "upstream": extra["apiary_upstream"],
+                "version": extra["apiary_version"],
+                "license": extra["apiary_license"],
+                "license_url": r["meta"].get("license_url")
+                or (man.get("licence") or {}).get("url", ""),
+                "author": extra["author"],
+                "description": r["meta"].get("description", "")[:300],
+                "reference": r["meta"].get("reference", "")[:300]
+                or r["meta"].get("source_url", "")[:300],
+                "file": fname,
+                "logic_hash": lh,
+                **(
+                    {"sample_sha256": r["meta"]["sample_sha256"]}
+                    if r["meta"].get("sample_sha256")
+                    else {}
+                ),
             }
-        sources[source] = {"version": man.get("version", ""), "upstream": man.get("upstream", ""), "licence": man.get("licence", {}),
-                           "upstream_release": man.get("upstream_release", ""), "collected": len(items), "kept": len(kept)}
+        sources[source] = {
+            "version": man.get("version", ""),
+            "upstream": man.get("upstream", ""),
+            "licence": man.get("licence", {}),
+            "upstream_release": man.get("upstream_release", ""),
+            "collected": len(items),
+            "kept": len(kept),
+        }
         ns_files[source] = (sorted(set(imports)), kept)
 
     # Compile each namespace on its own, quarantining the rule each error
@@ -730,7 +900,13 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
                 bad_import = re.search(r'"([A-Za-z0-9_]+)"', msg)
                 if line and line <= len(imports) and imports:
                     dropped = imports.pop(line - 1)
-                    quarantine.append({"source": source, "rule": "", "reason": f"import {dropped!r} unavailable: {msg}"})
+                    quarantine.append(
+                        {
+                            "source": source,
+                            "rule": "",
+                            "reason": f"import {dropped!r} unavailable: {msg}",
+                        }
+                    )
                     continue
                 if bad_import and bad_import.group(1) in imports:
                     imports.remove(bad_import.group(1))
@@ -739,8 +915,15 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
             rule = next(r for r in kept if r["name"] == name)
             kept.remove(rule)
             meta_index.pop(f"{source}:{name}", None)
-            quarantine.append({"source": source, "file": rule.get("file", ""), "rule": name, "reason": f"does not compile: {msg}"[:400],
-                               "text": rule["text"][:20000]})
+            quarantine.append(
+                {
+                    "source": source,
+                    "file": rule.get("file", ""),
+                    "rule": name,
+                    "reason": f"does not compile: {msg}"[:400],
+                    "text": rule["text"][:20000],
+                }
+            )
         else:
             raise RuntimeError(f"{source}: too many compile errors")
         ns_files[source] = (imports, kept)
@@ -777,8 +960,24 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
             lst = os.path.join(stage, "benign.txt")
             with confined_open(root, lst, "w") as f:
                 f.write("\n".join(benign) + "\n")
-            r = subprocess.run([yara_bin, "-C", "-e", "-w", "-p", str(threads), "-a", "60", "--scan-list", confined(root, compiled), confined(root, lst)],
-                               capture_output=True, text=True, timeout=7200)
+            r = subprocess.run(
+                [
+                    yara_bin,
+                    "-C",
+                    "-e",
+                    "-w",
+                    "-p",
+                    str(threads),
+                    "-a",
+                    "60",
+                    "--scan-list",
+                    confined(root, compiled),
+                    confined(root, lst),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=7200,
+            )
             hits: dict[str, str] = {}
             for line in r.stdout.splitlines():
                 parts = line.split(" ", 1)
@@ -796,8 +995,15 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
                     continue
                 kept.remove(rule)
                 meta_index.pop(key, None)
-                quarantine.append({"source": source, "file": rule.get("file", ""), "rule": name,
-                                   "reason": f"false positive on benign file {path}", "text": rule["text"][:20000]})
+                quarantine.append(
+                    {
+                        "source": source,
+                        "file": rule.get("file", ""),
+                        "rule": name,
+                        "reason": f"false positive on benign file {path}",
+                        "text": rule["text"][:20000],
+                    }
+                )
             for source in {k.split(":", 1)[0] for k in fp}:
                 rewrite(source)
             # A private rule another rule needs may have gone: recompile, and
@@ -808,7 +1014,9 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
                     text, spans = render_source(imports, kept)
                     with confined_open(root, os.path.join(stage, f"{source}.yar"), "w") as f:
                         f.write(text)
-                    errors = compile_errors(yarac, confined(root, os.path.join(stage, f"{source}.yar")))
+                    errors = compile_errors(
+                        yarac, confined(root, os.path.join(stage, f"{source}.yar"))
+                    )
                     if not errors:
                         break
                     name = rule_at(spans, errors[0][0])
@@ -817,14 +1025,25 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
                         raise RuntimeError(f"{source}: {errors[0][1]}")
                     kept.remove(rule)
                     meta_index.pop(f"{source}:{name}", None)
-                    quarantine.append({"source": source, "rule": name, "reason": f"depends on a quarantined rule: {errors[0][1]}"[:400]})
+                    quarantine.append(
+                        {
+                            "source": source,
+                            "rule": name,
+                            "reason": f"depends on a quarantined rule: {errors[0][1]}"[:400],
+                        }
+                    )
             compile_all(compiled)
         else:
             raise RuntimeError("false-positive test did not converge")
 
     # Expectations (acceptance samples), and custom rules upstream now covers.
     def scan_one(path: str, compiled_path: str) -> list[str]:
-        r = subprocess.run([yara_bin, "-C", "-e", "-w", "-a", "60", confined(root, compiled_path), path], capture_output=True, text=True, timeout=600)
+        r = subprocess.run(
+            [yara_bin, "-C", "-e", "-w", "-a", "60", confined(root, compiled_path), path],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
         return sorted({line.split(" ", 1)[0] for line in r.stdout.splitlines() if line.strip()})
 
     expectations = []
@@ -833,7 +1052,14 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
         if os.path.isfile(path):
             matches = scan_one(path, compiled)
             upstream = [m for m in matches if not m.startswith(("apiary-local:", "apiary-custom:"))]
-            expectations.append({"sha256": sha, "matched": bool(upstream), "upstream_matches": upstream[:50], "all_matches": len(matches)})
+            expectations.append(
+                {
+                    "sha256": sha,
+                    "matched": bool(upstream),
+                    "upstream_matches": upstream[:50],
+                    "all_matches": len(matches),
+                }
+            )
         else:
             expectations.append({"sha256": sha, "matched": False, "error": "sample not found"})
 
@@ -845,7 +1071,14 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
         roots = sample_roots or []
         for r in custom:
             sha = r["meta"].get("sample_sha256", "")
-            path = next((os.path.join(d, sha) for d in roots if sha and os.path.isfile(os.path.join(d, sha))), None)
+            path = next(
+                (
+                    os.path.join(d, sha)
+                    for d in roots
+                    if sha and os.path.isfile(os.path.join(d, sha))
+                ),
+                None,
+            )
             if not path:
                 continue
             cover = scan_one(path, upstream_only)
@@ -862,7 +1095,10 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
     rdir = os.path.join(root, "yara", "releases", version)
     os.makedirs(confined(root, os.path.join(rdir, "rules")))
     for source in ns_files:
-        shutil.copyfile(confined(root, os.path.join(stage, f"{source}.yar")), confined(root, os.path.join(rdir, "rules", f"{source}.yar")))
+        shutil.copyfile(
+            confined(root, os.path.join(stage, f"{source}.yar")),
+            confined(root, os.path.join(rdir, "rules", f"{source}.yar")),
+        )
     shutil.copyfile(confined(root, compiled), confined(root, os.path.join(rdir, "rules.yarc")))
     with confined_open(root, os.path.join(rdir, "quarantine.jsonl"), "w") as f:
         for q in quarantine:
@@ -873,13 +1109,24 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
     write_json(root, os.path.join(rdir, "rules-meta.json"), meta_index)
     counts = {s: len(k) for s, (_, k) in ns_files.items()}
     manifest = {
-        "kind": "yara", "version": version, "built_at": now(), "started_at": started, "yara_version": yara_version(yara_bin),
-        "namespaces": list(ns_files), "sources": sources,
-        "active": counts, "active_total": sum(counts.values()),
-        "quarantined": len([q for q in quarantine if q.get("rule")]), "skipped": len(skipped),
-        "quarantined_by_source": {s: sum(1 for q in quarantine if q["source"] == s and q.get("rule")) for s in ns_files},
-        "benign_checked": benign_checked, "local_benign_hits": len(local_benign),
-        "expectations": expectations, "custom_retire": retire,
+        "kind": "yara",
+        "version": version,
+        "built_at": now(),
+        "started_at": started,
+        "yara_version": yara_version(yara_bin),
+        "namespaces": list(ns_files),
+        "sources": sources,
+        "active": counts,
+        "active_total": sum(counts.values()),
+        "quarantined": len([q for q in quarantine if q.get("rule")]),
+        "skipped": len(skipped),
+        "quarantined_by_source": {
+            s: sum(1 for q in quarantine if q["source"] == s and q.get("rule")) for s in ns_files
+        },
+        "benign_checked": benign_checked,
+        "local_benign_hits": len(local_benign),
+        "expectations": expectations,
+        "custom_retire": retire,
         "compiled_sha256": sha256_file(confined(root, compiled)),
     }
     write_json(root, os.path.join(rdir, "manifest.json"), manifest)
@@ -895,7 +1142,13 @@ def sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
-BENIGN_DIRS = ("/usr/bin", "/usr/sbin", "/usr/lib64", "/opt/CAPEv2/analyzer/windows/bin", "/usr/lib64/nvidia/wine")
+BENIGN_DIRS = (
+    "/usr/bin",
+    "/usr/sbin",
+    "/usr/lib64",
+    "/opt/CAPEv2/analyzer/windows/bin",
+    "/usr/lib64/nvidia/wine",
+)
 # Dual-use tools in the CAPE analyzer kit are exactly what attackers drop;
 # a hack-tool rule that fires on them is a true positive, not a false one.
 BENIGN_EXCLUDE = re.compile(r"(?i)^(psexec|pplinject|procdump|mimikatz)")
@@ -938,6 +1191,7 @@ def benign_list(dirs=BENIGN_DIRS, per_dir: int = 1000, max_bytes: int = 32 << 20
 # activation, rollback, coverage
 # --------------------------------------------------------------------------
 
+
 def activate(root: str, kind: str, release: str, keep: int = 5) -> dict:
     rdir = os.path.join(root, kind, "releases", safe_name(release))
     man = read_json(root, os.path.join(rdir, "manifest.json"))
@@ -950,7 +1204,11 @@ def activate(root: str, kind: str, release: str, keep: int = 5) -> dict:
         switch_link(root, os.path.join(base, "previous"), os.readlink(cur))
     switch_link(root, cur, f"releases/{release}")
     # Keep the newest `keep` releases plus whatever current/previous point at.
-    pinned = {os.readlink(os.path.join(base, n)).split("/")[-1] for n in ("current", "previous") if os.path.islink(os.path.join(base, n))}
+    pinned = {
+        os.readlink(os.path.join(base, n)).split("/")[-1]
+        for n in ("current", "previous")
+        if os.path.islink(os.path.join(base, n))
+    }
     rels = sorted(os.listdir(os.path.join(base, "releases")))
     for old in rels[:-keep]:
         if old not in pinned:
@@ -994,14 +1252,29 @@ def yara_coverage(root: str, sample: str, yara_bin: str = "yara") -> dict:
     if r.returncode not in (0, 1):
         raise RuntimeError(f"yara failed: {(r.stderr or '').strip()[:300]}")
     keys = sorted({line.split(" ", 1)[0] for line in r.stdout.splitlines() if line.strip()})
-    upstream = [meta.get(k, {"rule": k}) for k in keys if not k.startswith(("apiary-local:", "apiary-custom:"))]
+    upstream = [
+        meta.get(k, {"rule": k})
+        for k in keys
+        if not k.startswith(("apiary-local:", "apiary-custom:"))
+    ]
     custom = [meta.get(k, {"rule": k}) for k in keys if k.startswith("apiary-custom:")]
-    return {"release": man["version"], "covered": bool(upstream), "upstream": upstream, "custom": custom,
-            "local": [k for k in keys if k.startswith("apiary-local:")]}
+    return {
+        "release": man["version"],
+        "covered": bool(upstream),
+        "upstream": upstream,
+        "custom": custom,
+        "local": [k for k in keys if k.startswith("apiary-local:")],
+    }
 
 
-def write_custom_yara(root: str, rule_text: str, provenance: dict, sample: str, benign: list[str],
-                      yara_bin: str = "yara") -> dict:
+def write_custom_yara(
+    root: str,
+    rule_text: str,
+    provenance: dict,
+    sample: str,
+    benign: list[str],
+    yara_bin: str = "yara",
+) -> dict:
     """The gate for a generated rule (#4141/#4245 paths): no upstream rule may
     already match the sample; the rule must compile, match its sample, fire on
     no benign file and not repeat an active rule's logic. Only then is it
@@ -1010,7 +1283,12 @@ def write_custom_yara(root: str, rule_text: str, provenance: dict, sample: str, 
 
     cov = yara_coverage(root, sample, yara_bin)
     if cov["covered"]:
-        return {"created": False, "reason": "covered by upstream", "covered_by": cov["upstream"][:10], "release": cov["release"]}
+        return {
+            "created": False,
+            "reason": "covered by upstream",
+            "covered_by": cov["upstream"][:10],
+            "release": cov["release"],
+        }
     imports, rules = split_rules(rule_text)
     if len(rules) != 1:
         return {"created": False, "reason": f"expected one rule, got {len(rules)}"}
@@ -1023,41 +1301,69 @@ def write_custom_yara(root: str, rule_text: str, provenance: dict, sample: str, 
         return {"created": False, "reason": f"same logic as active rule {dup}"}
     name = re.sub(r"[^A-Za-z0-9_]", "_", rule["name"])
     sha = provenance.get("sample_sha256") or sha256_file(sample)
-    text = with_meta(rule["text"], {
-        "apiary_source": "apiary/custom", "sample_sha256": sha, "generated_by": provenance.get("generated_by", ""),
-        "generated_at": provenance.get("generated_at") or now(), "prompt_version": provenance.get("prompt_version", ""),
-        "apiary_license": LOCAL_LICENCE["name"], "author": provenance.get("author", "APIARY rule generation"),
-        "coverage_release": cov["release"],
-    })
+    text = with_meta(
+        rule["text"],
+        {
+            "apiary_source": "apiary/custom",
+            "sample_sha256": sha,
+            "generated_by": provenance.get("generated_by", ""),
+            "generated_at": provenance.get("generated_at") or now(),
+            "prompt_version": provenance.get("prompt_version", ""),
+            "apiary_license": LOCAL_LICENCE["name"],
+            "author": provenance.get("author", "APIARY rule generation"),
+            "coverage_release": cov["release"],
+        },
+    )
     body = "".join(f'import "{m}"\n' for m in sorted(set(imports))) + text + "\n"
     with tempfile.TemporaryDirectory() as td:
         rp = os.path.join(td, "rule.yar")
         with open(rp, "w", encoding="utf-8") as f:  # a fresh temp dir
             f.write(body)
-        c = subprocess.run([yara_bin, "-w", rp, sample], capture_output=True, text=True, timeout=120)
+        c = subprocess.run(
+            [yara_bin, "-w", rp, sample], capture_output=True, text=True, timeout=120
+        )
         if c.returncode not in (0, 1):
-            return {"created": False, "reason": f"does not compile: {(c.stderr or '').strip()[:300]}"}
+            return {
+                "created": False,
+                "reason": f"does not compile: {(c.stderr or '').strip()[:300]}",
+            }
         if rule["name"] not in c.stdout:
             return {"created": False, "reason": "does not match its sample"}
         if benign:
             lst = os.path.join(td, "benign.txt")
             with open(lst, "w", encoding="utf-8") as f:
                 f.write("\n".join(benign) + "\n")
-            fp = subprocess.run([yara_bin, "-w", "--scan-list", rp, lst], capture_output=True, text=True, timeout=1800)
+            fp = subprocess.run(
+                [yara_bin, "-w", "--scan-list", rp, lst],
+                capture_output=True,
+                text=True,
+                timeout=1800,
+            )
             hits = [line for line in fp.stdout.splitlines() if line.strip()]
             if hits:
-                return {"created": False, "reason": f"{len(hits)} false positive(s) in the benign set", "example": hits[0][:200]}
+                return {
+                    "created": False,
+                    "reason": f"{len(hits)} false positive(s) in the benign set",
+                    "example": hits[0][:200],
+                }
     out = os.path.join(root, "custom", f"{safe_name(name)}.yar")
     os.makedirs(confined(root, os.path.dirname(out)), exist_ok=True)
     with confined_open(root, out, "w") as f:
         f.write(body)
-    return {"created": True, "path": out, "rule": rule["name"], "sample_sha256": sha, "release": cov["release"],
-            "benign_checked": len(benign)}
+    return {
+        "created": True,
+        "path": out,
+        "rule": rule["name"],
+        "sample_sha256": sha,
+        "release": cov["release"],
+        "benign_checked": len(benign),
+    }
 
 
 # --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
+
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -1070,8 +1376,18 @@ def main(argv=None) -> int:
     yb.add_argument("--root", required=True)
     yb.add_argument("--benign-list", default=None)
     yb.add_argument("--local-index", default="/rules/index.yar")
-    yb.add_argument("--expect", action="append", default=[], help="sha256:path of a sample upstream rules must match")
-    yb.add_argument("--sample-root", action="append", default=[], help="directory of hash-named samples (custom-rule retirement)")
+    yb.add_argument(
+        "--expect",
+        action="append",
+        default=[],
+        help="sha256:path of a sample upstream rules must match",
+    )
+    yb.add_argument(
+        "--sample-root",
+        action="append",
+        default=[],
+        help="directory of hash-named samples (custom-rule retirement)",
+    )
     yb.add_argument("--threads", type=int, default=4)
     ya = sub.add_parser("yara-activate")
     ya.add_argument("--root", required=True)
@@ -1084,9 +1400,12 @@ def main(argv=None) -> int:
     yc.add_argument("--yara", default="yara")
     bl = sub.add_parser("benign-list", help="print the benign set, one path per line")
     bl.add_argument("--dirs", default=":".join(BENIGN_DIRS))
-    ys = sub.add_parser("yara-status", help="write DIR/status/yara-active.json from the active release")
+    ys = sub.add_parser(
+        "yara-status", help="write DIR/status/yara-active.json from the active release"
+    )
     ys.add_argument("--root", required=True)
     import sigma_feeds  # noqa: E402 -- the Sigma half lives next to this file
+
     sigma_feeds.add_commands(sub)
     a = p.parse_args(argv)
     try:
@@ -1095,26 +1414,86 @@ def main(argv=None) -> int:
             for source in [s.strip() for s in a.sources.split(",") if s.strip()]:
                 cfg = YARA_SOURCES[source]
                 try:
-                    version = fetch_forge(a.root, a.force) if source == "yara-forge" else fetch_tree(a.root, source, a.force)
-                except (urllib.error.URLError, ValueError, RuntimeError, OSError, zipfile.BadZipFile, tarfile.TarError, KeyError) as e:
-                    write_status(a.root, source, "failed", error=str(e), stale_after_hours=cfg["stale_after_hours"], schedule=cfg["schedule"],
-                                 extra={"kind": "yara-source", "upstream": cfg["upstream"], "licence": cfg["licence"]})
+                    version = (
+                        fetch_forge(a.root, a.force)
+                        if source == "yara-forge"
+                        else fetch_tree(a.root, source, a.force)
+                    )
+                except (
+                    urllib.error.URLError,
+                    ValueError,
+                    RuntimeError,
+                    OSError,
+                    zipfile.BadZipFile,
+                    tarfile.TarError,
+                    KeyError,
+                ) as e:
+                    write_status(
+                        a.root,
+                        source,
+                        "failed",
+                        error=str(e),
+                        stale_after_hours=cfg["stale_after_hours"],
+                        schedule=cfg["schedule"],
+                        extra={
+                            "kind": "yara-source",
+                            "upstream": cfg["upstream"],
+                            "licence": cfg["licence"],
+                        },
+                    )
                     print(f"upstream-rule-feeds: {source} failed: {e}", file=sys.stderr)
                     done[source], failed = "failed", True
                     continue
                 unchanged = version.endswith(" (unchanged)")
                 v = version.replace(" (unchanged)", "")
-                man = read_json(a.root, os.path.join(a.root, "upstream", source, v, "manifest.json"))
-                write_status(a.root, source, "unchanged" if unchanged else "ok", v, stale_after_hours=cfg["stale_after_hours"], schedule=cfg["schedule"],
-                             extra={"kind": "yara-source", "upstream": cfg["upstream"], "licence": cfg["licence"],
-                                    "upstream_release": man.get("upstream_release", ""), "upstream_published_at": man.get("upstream_published_at", ""),
-                                    "retrieved_at": man.get("retrieved_at", "")})
+                man = read_json(
+                    a.root, os.path.join(a.root, "upstream", source, v, "manifest.json")
+                )
+                write_status(
+                    a.root,
+                    source,
+                    "unchanged" if unchanged else "ok",
+                    v,
+                    stale_after_hours=cfg["stale_after_hours"],
+                    schedule=cfg["schedule"],
+                    extra={
+                        "kind": "yara-source",
+                        "upstream": cfg["upstream"],
+                        "licence": cfg["licence"],
+                        "upstream_release": man.get("upstream_release", ""),
+                        "upstream_published_at": man.get("upstream_published_at", ""),
+                        "retrieved_at": man.get("retrieved_at", ""),
+                    },
+                )
                 done[source] = version
             print(json.dumps({"fetched": done}))
             return 2 if failed else 0
         if a.cmd == "yara-build":
-            man = build_yara(a.root, a.benign_list, a.local_index, expect=a.expect, sample_roots=a.sample_root, threads=a.threads)
-            print(json.dumps({k: man[k] for k in ("version", "active", "active_total", "quarantined", "skipped", "benign_checked", "expectations", "custom_retire")}))
+            man = build_yara(
+                a.root,
+                a.benign_list,
+                a.local_index,
+                expect=a.expect,
+                sample_roots=a.sample_root,
+                threads=a.threads,
+            )
+            print(
+                json.dumps(
+                    {
+                        k: man[k]
+                        for k in (
+                            "version",
+                            "active",
+                            "active_total",
+                            "quarantined",
+                            "skipped",
+                            "benign_checked",
+                            "expectations",
+                            "custom_retire",
+                        )
+                    }
+                )
+            )
             return 0
         if a.cmd == "yara-activate":
             man = activate(a.root, "yara", a.release)
@@ -1133,25 +1512,55 @@ def main(argv=None) -> int:
             print(json.dumps(yara_status(a.root)))
             return 0
         return sigma_feeds.run(a)
-    except (urllib.error.URLError, ValueError, RuntimeError, OSError, zipfile.BadZipFile, tarfile.TarError, KeyError) as e:
+    except (
+        urllib.error.URLError,
+        ValueError,
+        RuntimeError,
+        OSError,
+        zipfile.BadZipFile,
+        tarfile.TarError,
+        KeyError,
+    ) as e:
         print(f"upstream-rule-feeds: {a.cmd} failed: {e}", file=sys.stderr)
         if a.cmd in ("yara-build", "yara-activate") and hasattr(a, "root"):
-            write_status(a.root, "yara-active", "failed", error=f"{a.cmd}: {e}", stale_after_hours=36, schedule="daily build",
-                         extra={"kind": "yara-active"})
+            write_status(
+                a.root,
+                "yara-active",
+                "failed",
+                error=f"{a.cmd}: {e}",
+                stale_after_hours=36,
+                schedule="daily build",
+                extra={"kind": "yara-active"},
+            )
         return 2
 
 
 def yara_status(root: str) -> dict:
     """The active release as a freshness row (source `yara-active`)."""
     _, man = active_release(root, "yara")
-    return write_status(root, "yara-active", "ok", man["version"], stale_after_hours=36, schedule="daily build", extra={
-        "kind": "yara-active", "upstream": "YARA active set (scanner)", "upstream_release": man["version"],
-        "retrieved_at": man["built_at"],
-        "counts": {"active": man["active_total"], "quarantined": man["quarantined"], "skipped": man["skipped"],
-                   "benign_checked": man["benign_checked"], **{f"active_{k}": v for k, v in man["active"].items()}},
-        "yara_version": man.get("yara_version", ""),
-        "licence": {"name": "per rule (meta apiary_license)", "url": ""},
-    })
+    return write_status(
+        root,
+        "yara-active",
+        "ok",
+        man["version"],
+        stale_after_hours=36,
+        schedule="daily build",
+        extra={
+            "kind": "yara-active",
+            "upstream": "YARA active set (scanner)",
+            "upstream_release": man["version"],
+            "retrieved_at": man["built_at"],
+            "counts": {
+                "active": man["active_total"],
+                "quarantined": man["quarantined"],
+                "skipped": man["skipped"],
+                "benign_checked": man["benign_checked"],
+                **{f"active_{k}": v for k, v in man["active"].items()},
+            },
+            "yara_version": man.get("yara_version", ""),
+            "licence": {"name": "per rule (meta apiary_license)", "url": ""},
+        },
+    )
 
 
 if __name__ == "__main__":

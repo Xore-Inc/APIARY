@@ -24,12 +24,11 @@ WireGuard) every session would be logged from the tunnel peer 10.8.0.1
 without this shim. Active only with CONPOT_PROXY_PROTOCOL=1 in the
 container environment (unchanged contract from the gevent-era shim).
 """
+
 from pathlib import Path
 
 MARKER = "honeypot-stack: PROXY protocol v1 shim (asyncio, conpot/proxy_patch.py)"
-TARGET = Path(
-    "/usr/local/lib/python3.15/site-packages/conpot/utils/asyncio_serve.py"
-)
+TARGET = Path("/usr/local/lib/python3.15/site-packages/conpot/utils/asyncio_serve.py")
 
 HELPER = f'''
 
@@ -104,6 +103,7 @@ NEW_CALL = """    async def _run_handler(conn: socket.socket, peer) -> None:
             await loop.run_in_executor(
                 None, _conpot_proxy_dispatch, handler_obj, conn, peer
             )"""
+
 
 def apply_patch(target: Path) -> str:
     """Idempotently patch target; returns a one-line status message.

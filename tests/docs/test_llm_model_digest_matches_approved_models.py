@@ -89,7 +89,9 @@ def test_compose_pins_match_the_approved_sessions_digest():
                     f"summary."
                 )
     assert checked, "no digest literals were checked -- the regex or the file list has drifted"
-    assert not offenders, "llm-worker model digest pins disagree with the authority:\n  " + "\n  ".join(offenders)
+    assert not offenders, (
+        "llm-worker model digest pins disagree with the authority:\n  " + "\n  ".join(offenders)
+    )
 
 
 def test_docs_quote_the_approved_artifact():

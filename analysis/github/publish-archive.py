@@ -21,6 +21,7 @@ dry-run, denylist and daily-cap gates. Under the repo lock it:
 Exit codes: 0 pushed (or check/decrypt ok); 3 already known upstream (no push; the request
 is terminal); 1 error. Plaintext never leaves a 0700 work dir on the store host.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -41,7 +42,9 @@ ALREADY_KNOWN = ("analysed", "analysis requested")
 
 
 def _load_builder():
-    spec = importlib.util.spec_from_file_location("build_sample_archive", HERE / "build-sample-archive.py")
+    spec = importlib.util.spec_from_file_location(
+        "build_sample_archive", HERE / "build-sample-archive.py"
+    )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -50,10 +53,12 @@ def _load_builder():
 def publish(sha: str) -> int:
     row = lib.store_row(sha)
     stored = Path(row["store_path"]).name
-    ext = stored[len(sha):-len(".gpg")] if stored.endswith(".gpg") else stored[len(sha):]
+    ext = stored[len(sha) : -len(".gpg")] if stored.endswith(".gpg") else stored[len(sha) :]
     clone = lib.CLONE
     if not (clone / ".git").is_dir():
-        raise StepError("config", f"{clone} is not a git checkout (run install-github-publisher.sh)")
+        raise StepError(
+            "config", f"{clone} is not a git checkout (run install-github-publisher.sh)"
+        )
 
     with lib.repo_lock():
         lib.sync_clone()
@@ -72,22 +77,26 @@ def publish(sha: str) -> int:
             os.chmod(dest, 0o600)  # git records the mode as 100644 regardless
 
         new = dict.fromkeys(fields, "")
-        new.update({
-            "sha256": sha,
-            "md5": row.get("md5", ""),
-            "size_bytes": row.get("size_bytes", ""),
-            "kind": row.get("kind", ""),
-            "platform": row.get("platform", ""),
-            "family": row.get("family", ""),
-            "first_seen": row.get("first_seen", ""),
-            "source_sensor": row.get("source_sensor", ""),
-            "archive": archive_rel,
-            "member": f"{sha}{ext}",
-            "status": lib.STATUS_REQUESTED,
-        })
+        new.update(
+            {
+                "sha256": sha,
+                "md5": row.get("md5", ""),
+                "size_bytes": row.get("size_bytes", ""),
+                "kind": row.get("kind", ""),
+                "platform": row.get("platform", ""),
+                "family": row.get("family", ""),
+                "first_seen": row.get("first_seen", ""),
+                "source_sensor": row.get("source_sensor", ""),
+                "archive": archive_rel,
+                "member": f"{sha}{ext}",
+                "status": lib.STATUS_REQUESTED,
+            }
+        )
         rows[sha] = new
         lib.write_index(clone / lib.INDEX_REL, fields, rows)
-        commit = lib.commit_and_push(f"payloads: request analysis {sha}", [archive_rel, lib.INDEX_REL])
+        commit = lib.commit_and_push(
+            f"payloads: request analysis {sha}", [archive_rel, lib.INDEX_REL]
+        )
 
         lib.PENDING_DIR.mkdir(parents=True, exist_ok=True)
         pending = {

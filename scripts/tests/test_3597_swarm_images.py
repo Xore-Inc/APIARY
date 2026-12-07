@@ -17,6 +17,7 @@ Needs PyYAML, like the script (the CI step installs it).
 
 Usage: python3 -m unittest scripts/tests/test_3597_swarm_images.py
 """
+
 import importlib.util
 import json
 import shutil
@@ -99,7 +100,9 @@ class StackLint(unittest.TestCase):
     def test_short_and_interpolated_digests_are_rejected(self):
         for image in ("repo/x@sha256:abc", "repo/x@sha256:" + "A" * 64, "repo/x@sha256:${DIGEST}"):
             with self.subTest(image=image):
-                write(self.tmp, "swarm/stacks/t/stack.yml", f"services:\n  a:\n    image: '{image}'\n")
+                write(
+                    self.tmp, "swarm/stacks/t/stack.yml", f"services:\n  a:\n    image: '{image}'\n"
+                )
                 errors, _ = self.lint()
                 self.assertEqual(len(errors), 1, errors)
 
@@ -158,7 +161,11 @@ class Completeness(unittest.TestCase):
         self.assertEqual(self.run_check(), [])
 
     def test_dockerfile_mismatch_fails(self):
-        minimal_repo(self.tmp, ROW, "services:\n  app:\n    build:\n      context: ./app\n      dockerfile: Containerfile\n")
+        minimal_repo(
+            self.tmp,
+            ROW,
+            "services:\n  app:\n    build:\n      context: ./app\n      dockerfile: Containerfile\n",
+        )
         write(self.tmp, "stack/app/Containerfile", "FROM scratch\n")
         errors = self.run_check()
         self.assertTrue(any("Containerfile" in e for e in errors), errors)
@@ -173,12 +180,17 @@ class Completeness(unittest.TestCase):
         self.assertEqual(self.run_check(), [])
 
     def test_target_mismatch_fails(self):
-        minimal_repo(self.tmp, ROW, "services:\n  app:\n    build:\n      context: ./app\n      target: prod\n")
+        minimal_repo(
+            self.tmp,
+            ROW,
+            "services:\n  app:\n    build:\n      context: ./app\n      target: prod\n",
+        )
         self.assertTrue(any("target" in e for e in self.run_check()))
 
     def test_build_arg_equal_to_dockerfile_default_passes(self):
         minimal_repo(
-            self.tmp, ROW,
+            self.tmp,
+            ROW,
             "services:\n  app:\n    build:\n      context: ./app\n      args:\n        PORT: '8080'\n",
             "FROM scratch\nARG PORT=8080\n",
         )
@@ -186,7 +198,8 @@ class Completeness(unittest.TestCase):
 
     def test_build_arg_that_changes_the_image_fails(self):
         minimal_repo(
-            self.tmp, ROW,
+            self.tmp,
+            ROW,
             "services:\n  app:\n    build:\n      context: ./app\n      args:\n        PORT: '9090'\n",
             "FROM scratch\nARG PORT=8080\n",
         )
@@ -252,7 +265,9 @@ class ScopeAndManifest(unittest.TestCase):
             self.assertEqual(mod.scoped_images(self.ROWS, event, ["a/one/x"]), ["one", "two"])
 
     def test_pr_builds_only_touched_contexts(self):
-        self.assertEqual(mod.scoped_images(self.ROWS, "pull_request", ["a/one/Dockerfile"]), ["one"])
+        self.assertEqual(
+            mod.scoped_images(self.ROWS, "pull_request", ["a/one/Dockerfile"]), ["one"]
+        )
         self.assertEqual(mod.scoped_images(self.ROWS, "pull_request", ["c/two-copy/x"]), ["two"])
         self.assertEqual(mod.scoped_images(self.ROWS, "pull_request", ["docs/x.md"]), [])
 

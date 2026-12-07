@@ -57,6 +57,7 @@ would risk a collection error taking down every file in this directory,
 not just this one. When PyYAML *is* importable (it is locally), a test
 below cross-checks the reader against it on the real files.
 """
+
 import ipaddress
 import pathlib
 import re
@@ -135,7 +136,11 @@ def _parse_block(lines: list, position: int, indent: int):
     (analysis/ghidra's healthcheck) or a sequence of mappings. They are
     skipped rather than returned on, so one unmodelled construct costs
     that one value instead of silently truncating the whole document."""
-    if position < len(lines) and lines[position][0] == indent and lines[position][1].startswith("- "):
+    if (
+        position < len(lines)
+        and lines[position][0] == indent
+        and lines[position][1].startswith("- ")
+    ):
         items = []
         while position < len(lines) and lines[position][0] >= indent:
             if lines[position][0] > indent:
@@ -281,7 +286,9 @@ def _ghidra_ollama_endpoint():
         names.get(key, key): list((body or {}).get("aliases") or [])
         for key, body in attachments.items()
     }
-    ports = {str(mapping).rsplit(":", 1)[-1].split("/")[0] for mapping in service.get("ports") or []}
+    ports = {
+        str(mapping).rsplit(":", 1)[-1].split("/")[0] for mapping in service.get("ports") or []
+    }
     return aliases, ports
 
 

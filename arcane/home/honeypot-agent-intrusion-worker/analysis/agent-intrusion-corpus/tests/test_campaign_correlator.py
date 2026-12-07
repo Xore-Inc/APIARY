@@ -7,6 +7,7 @@ the real corpus proving it actually surfaces the specific correlation
 #154 opens with -- isolated low-signal events from *different* sensors/
 actors turning out to be one campaign once a shared identifier links them.
 """
+
 import sys
 import unittest
 from datetime import timedelta
@@ -110,7 +111,9 @@ class TestCorrelateCampaigns(unittest.TestCase):
         self.assertEqual(set(campaigns[0].event_ids), {"e1", "e2", "e3"})
 
     def test_event_with_no_identifiers_is_a_singleton_campaign(self):
-        events = [_event("e1", "2026-01-01T00:00:00Z", event="pull_request_opened", actor="unknown")]
+        events = [
+            _event("e1", "2026-01-01T00:00:00Z", event="pull_request_opened", actor="unknown")
+        ]
         campaigns = cc.correlate_campaigns(events)
         self.assertEqual(len(campaigns), 1)
         self.assertEqual(campaigns[0].event_ids, ["e1"])
@@ -144,7 +147,14 @@ class TestAgainstRealCorpus(unittest.TestCase):
     def test_session_001_actor_chain_merges_into_one_campaign(self):
         # corpus-001/002/010/011/013/014: recon through encoded_dropper_c2,
         # same cowrie session and source IP throughout.
-        expected = {"corpus-001", "corpus-002", "corpus-010", "corpus-011", "corpus-013", "corpus-014"}
+        expected = {
+            "corpus-001",
+            "corpus-002",
+            "corpus-010",
+            "corpus-011",
+            "corpus-013",
+            "corpus-014",
+        }
         camp = self._campaign_containing("corpus-001")
         self.assertEqual(set(camp.event_ids), expected)
 

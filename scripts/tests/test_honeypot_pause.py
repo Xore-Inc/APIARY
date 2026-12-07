@@ -25,6 +25,7 @@ The cases below are each a way this could quietly go wrong:
 - default-deny turning into default-allow, so an unclassified name reaches
   `docker pause` instead of being refused by name.
 """
+
 from __future__ import annotations
 
 import re
@@ -69,8 +70,13 @@ def classification() -> list[tuple[str, str, list[str], str, str]]:
         if m:
             if cur:
                 rows.append(_finish(cur))
-            cur = {"verdict": m.group(1), "stack": m.group(2), "containers": "",
-                   "probe": "-", "reason": ""}
+            cur = {
+                "verdict": m.group(1),
+                "stack": m.group(2),
+                "containers": "",
+                "probe": "-",
+                "reason": "",
+            }
             continue
         if cur is None:
             continue
@@ -169,9 +175,7 @@ class TestHardRules(unittest.TestCase):
             "hp-keycloak",
             "hp-arcane",
         ):
-            self.assertEqual(
-                by_container.get(container), "NEVER", f"{container} is not NEVER"
-            )
+            self.assertEqual(by_container.get(container), "NEVER", f"{container} is not NEVER")
 
     def test_the_ml_worker_is_never_pauseable(self):
         """It is in the cold protocol's LIVE_WORKERS, so pausing it would make
@@ -188,11 +192,7 @@ class TestHardRules(unittest.TestCase):
         that prose is the reason for the verdict. What is forbidden is
         executing it."""
         text = SCRIPT.read_text()
-        code = [
-            ln
-            for ln in text.splitlines()
-            if not ln.startswith(("SAFE|", "UNIT|", "NEVER|"))
-        ]
+        code = [ln for ln in text.splitlines() if not ln.startswith(("SAFE|", "UNIT|", "NEVER|"))]
         for forbidden in ("STOP_WORKERS", "LIVE_WORKERS", "docker stop", "docker start"):
             hits = [
                 ln
@@ -202,9 +202,7 @@ class TestHardRules(unittest.TestCase):
                 and "must not" not in ln
                 and "unchanged" not in ln
             ]
-            self.assertEqual(
-                hits, [], f"honeypot-pause.sh must not touch {forbidden}: {hits}"
-            )
+            self.assertEqual(hits, [], f"honeypot-pause.sh must not touch {forbidden}: {hits}")
 
     def test_cold_run_interlock_covers_the_protocol_script(self):
         """The refusal has to know what 'the cold run is running' means. The
@@ -223,7 +221,7 @@ class TestHardRules(unittest.TestCase):
         failure, so the gate is pinned rather than trusted."""
         text = SCRIPT.read_text()
         self.assertIn("AUTOHEAL_CONTAINER", text)
-        pause_idx = text.index("docker pause \"$AUTOHEAL_CONTAINER\"")
+        pause_idx = text.index('docker pause "$AUTOHEAL_CONTAINER"')
         # the gate must be written to the inventory before any target stack,
         # because resume walks the inventory in reverse and un-pauses the
         # last-recorded container first.

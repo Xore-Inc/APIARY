@@ -253,8 +253,9 @@ def load_snapshot(path: str | Path) -> Snapshot:
         return parse_rows(handle, path=source, sha256=_md5(source))
 
 
-def partition(snapshot: Snapshot, seed: int,
-              holdout_fraction: float = HOLDOUT_FRACTION) -> tuple[list[int], list[int]]:
+def partition(
+    snapshot: Snapshot, seed: int, holdout_fraction: float = HOLDOUT_FRACTION
+) -> tuple[list[int], list[int]]:
     """Group-disjoint, time-ordered fit/holdout indices for one seed.
 
     Whole `model_state_id` groups move together, so no fitted checkpoint is
@@ -286,8 +287,11 @@ def partition(snapshot: Snapshot, seed: int,
         raise DispositionError("could not form a non-empty, group-disjoint holdout split")
 
     holdout = set(holdout_groups)
+
     def ordered(indices: Iterable[int]) -> list[int]:
-        return sorted(indices, key=lambda i: (snapshot.rows[i].timestamp, snapshot.rows[i].identifier))
+        return sorted(
+            indices, key=lambda i: (snapshot.rows[i].timestamp, snapshot.rows[i].identifier)
+        )
 
     return (
         ordered([i for i in range(len(snapshot.rows)) if snapshot.rows[i].group not in holdout]),
@@ -296,11 +300,14 @@ def partition(snapshot: Snapshot, seed: int,
 
 
 def brier_score(labels: np.ndarray, probabilities: np.ndarray) -> float:
-    return float(np.mean((np.asarray(probabilities, dtype=float) - np.asarray(labels, dtype=float)) ** 2))
+    return float(
+        np.mean((np.asarray(probabilities, dtype=float) - np.asarray(labels, dtype=float)) ** 2)
+    )
 
 
-def reliability(labels: np.ndarray, probabilities: np.ndarray,
-                bins: int = RELIABILITY_BINS) -> list[dict[str, Any]]:
+def reliability(
+    labels: np.ndarray, probabilities: np.ndarray, bins: int = RELIABILITY_BINS
+) -> list[dict[str, Any]]:
     """Equal-width confidence bins over [0, 1]."""
     labels = np.asarray(labels, dtype=float)
     probabilities = np.asarray(probabilities, dtype=float)
@@ -327,8 +334,9 @@ def reliability(labels: np.ndarray, probabilities: np.ndarray,
     return table
 
 
-def expected_calibration_error(labels: np.ndarray, probabilities: np.ndarray,
-                               bins: int = RELIABILITY_BINS) -> float:
+def expected_calibration_error(
+    labels: np.ndarray, probabilities: np.ndarray, bins: int = RELIABILITY_BINS
+) -> float:
     total = len(labels)
     if not total:
         return float("nan")
@@ -349,20 +357,27 @@ def reliability_is_monotonic(table: list[dict[str, Any]]) -> dict[str, Any]:
     sample size: a curve that slopes the wrong way is broken, not noisy.
     """
     populated = [
-        entry for entry in table
-        if entry["count"] and entry["observed_precision"] is not None
+        entry for entry in table if entry["count"] and entry["observed_precision"] is not None
     ]
     if len(populated) < 3:
         # Reported as not exercised rather than as a pass. A curve checked on
         # two points proves nothing, and reading it as a pass is how a rail
         # turns into decoration.
-        return {"exercised": False, "reason": f"{len(populated)} populated bins, need 3",
-                "monotonic": None, "spearman": None}
+        return {
+            "exercised": False,
+            "reason": f"{len(populated)} populated bins, need 3",
+            "monotonic": None,
+            "spearman": None,
+        }
     predicted = np.asarray([entry["mean_predicted"] for entry in populated], dtype=float)
     observed = np.asarray([entry["observed_precision"] for entry in populated], dtype=float)
     if np.allclose(predicted, predicted[0]) or np.allclose(observed, observed[0]):
-        return {"exercised": True, "reason": "degenerate bin sequence",
-                "monotonic": None, "spearman": None}
+        return {
+            "exercised": True,
+            "reason": "degenerate bin sequence",
+            "monotonic": None,
+            "spearman": None,
+        }
     ranks_predicted = np.argsort(np.argsort(predicted)).astype(float)
     ranks_observed = np.argsort(np.argsort(observed)).astype(float)
     rho = float(np.corrcoef(ranks_predicted, ranks_observed)[0, 1])
@@ -375,8 +390,9 @@ def reliability_is_monotonic(table: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _precision_bins(labels: np.ndarray, scores: np.ndarray,
-                    bins: int = RELIABILITY_BINS) -> list[dict[str, Any]]:
+def _precision_bins(
+    labels: np.ndarray, scores: np.ndarray, bins: int = RELIABILITY_BINS
+) -> list[dict[str, Any]]:
     """Precision of raised alerts, bucketed by the score that raised them."""
     table = reliability(labels, scores, bins)
     for entry in table:
@@ -423,15 +439,18 @@ def evaluate_seed(snapshot: Snapshot, seed: int) -> dict[str, Any]:
         "holdout_rows": len(holdout_index),
         "fit_groups": len({snapshot.rows[i].group for i in fit_index}),
         "holdout_groups": len({snapshot.rows[i].group for i in holdout_index}),
-        "group_overlap": sorted({snapshot.rows[i].group for i in fit_index}
-                                & {snapshot.rows[i].group for i in holdout_index}),
+        "group_overlap": sorted(
+            {snapshot.rows[i].group for i in fit_index}
+            & {snapshot.rows[i].group for i in holdout_index}
+        ),
         "fit_positive_rate": base_rate,
         "holdout_positive_rate": float(holdout_labels.mean()),
         "coefficients": [float(value) for value in np.ravel(calibrator.coef_)],
         "intercept": float(calibrator.intercept_[0]),
         "brier": brier_score(holdout_labels, probabilities),
         "baseline_brier": brier_score(holdout_labels, constant),
-        "brier_improvement": brier_score(holdout_labels, constant) - brier_score(holdout_labels, probabilities),
+        "brier_improvement": brier_score(holdout_labels, constant)
+        - brier_score(holdout_labels, probabilities),
         "ece": expected_calibration_error(holdout_labels, probabilities),
         "baseline_ece": expected_calibration_error(holdout_labels, constant),
         "precision_within_alerts": float(holdout_labels.mean()),
@@ -453,7 +472,9 @@ def validate_disposition_metrics(metrics: Iterable[str]) -> None:
         )
 
 
-def evaluate_eligibility(snapshot: Snapshot, seed_results: Sequence[dict[str, Any]]) -> dict[str, Any]:
+def evaluate_eligibility(
+    snapshot: Snapshot, seed_results: Sequence[dict[str, Any]]
+) -> dict[str, Any]:
     """The gate from `disposition_corpus.py`, re-derived against the labels actually used.
 
     Structural conditions only. No expected accuracy value is asserted here,
@@ -462,23 +483,16 @@ def evaluate_eligibility(snapshot: Snapshot, seed_results: Sequence[dict[str, An
     classes = sorted({row.label for row in snapshot.rows})
     problems: list[str] = []
     if len(classes) < 2:
-        problems.append(
-            f"single labelled class present ({classes}); a calibrator cannot be scored"
-        )
+        problems.append(f"single labelled class present ({classes}); a calibrator cannot be scored")
     if len(snapshot.groups) < 2:
         problems.append(
             f"{len(snapshot.groups)} distinct model_state_id; no group-disjoint split is possible"
         )
-    overlapping = sorted({
-        group
-        for result in seed_results
-        for group in result["group_overlap"]
-    })
+    overlapping = sorted({group for result in seed_results for group in result["group_overlap"]})
     if overlapping:
         problems.append(f"model_state_id groups straddle fit and holdout: {overlapping}")
     one_sided = [
-        result["seed"] for result in seed_results
-        if result["fit_positive_rate"] in (0.0, 1.0)
+        result["seed"] for result in seed_results if result["fit_positive_rate"] in (0.0, 1.0)
     ]
     if one_sided:
         problems.append(f"seeds {one_sided} produced a single-class fit split")
@@ -491,8 +505,9 @@ def evaluate_eligibility(snapshot: Snapshot, seed_results: Sequence[dict[str, An
     }
 
 
-def evaluate_gates(snapshot: Snapshot, seed_results: Sequence[dict[str, Any]],
-                   precision_floor: float | None) -> dict[str, Any]:
+def evaluate_gates(
+    snapshot: Snapshot, seed_results: Sequence[dict[str, Any]], precision_floor: float | None
+) -> dict[str, Any]:
     """The assertions that can fail. No expected value is invented in here.
 
     - **calibration**: on every seed the Platt calibrator must beat the
@@ -531,8 +546,9 @@ def evaluate_gates(snapshot: Snapshot, seed_results: Sequence[dict[str, Any]],
             "armed": True,
             "floor": precision_floor,
             "passed": not breaches,
-            "reason": None if not breaches else
-            f"precision {min(precisions):.4f} below the operator floor {precision_floor:.4f}",
+            "reason": None
+            if not breaches
+            else f"precision {min(precisions):.4f} below the operator floor {precision_floor:.4f}",
         }
     return {
         "calibration": {
@@ -546,18 +562,28 @@ def evaluate_gates(snapshot: Snapshot, seed_results: Sequence[dict[str, Any]],
             "exercised_seeds": len(exercised),
             "passed": not monotonicity_violations,
             "failed_seeds": monotonicity_violations,
-            "not_exercised": [result["seed"] for result, entry in zip(seed_results, monotonicity, strict=False)
-                              if not entry["exercised"]],
+            "not_exercised": [
+                result["seed"]
+                for result, entry in zip(seed_results, monotonicity, strict=False)
+                if not entry["exercised"]
+            ],
         },
         "precision_regression": precision,
-        "passed": calibration_passed and not monotonicity_violations
+        "passed": calibration_passed
+        and not monotonicity_violations
         and precision["passed"] is not False,
     }
 
 
-def make_report(snapshot: Snapshot, seeds: tuple[int, ...], seed_results: list[dict[str, Any]],
-                precision_floor: float | None, elapsed_seconds: float, *,
-                started_at: str) -> dict[str, Any]:
+def make_report(
+    snapshot: Snapshot,
+    seeds: tuple[int, ...],
+    seed_results: list[dict[str, Any]],
+    precision_floor: float | None,
+    elapsed_seconds: float,
+    *,
+    started_at: str,
+) -> dict[str, Any]:
     validate_disposition_metrics(sorted(DISPOSITION_METRICS))
     eligibility = evaluate_eligibility(snapshot, seed_results)
     gates = evaluate_gates(snapshot, seed_results, precision_floor)
@@ -593,7 +619,9 @@ def make_report(snapshot: Snapshot, seeds: tuple[int, ...], seed_results: list[d
             "summary": {
                 "brier": _summary(result["brier"] for result in seed_results),
                 "baseline_brier": _summary(result["baseline_brier"] for result in seed_results),
-                "brier_improvement": _summary(result["brier_improvement"] for result in seed_results),
+                "brier_improvement": _summary(
+                    result["brier_improvement"] for result in seed_results
+                ),
                 "ece": _summary(result["ece"] for result in seed_results),
                 "precision_within_alerts": _summary(precisions),
             },
@@ -616,33 +644,45 @@ def print_report(report: dict[str, Any]) -> None:
     census = report["census"]
     summary = report["results"]["summary"]
     print(PRECISION_ONLY)
-    print(f"Labelled dispositions: {census['labelled_rows']} "
-          f"(positive {census['positive']}, negative {census['negative']}, "
-          f"rate {census['positive_rate']:.4f}); snapshot sha256 {census['sha256'][:12]}")
-    print(f"by status: {json.dumps(census['by_status'], sort_keys=True)}; "
-          f"model states: {census['distinct_model_state_ids']}")
+    print(
+        f"Labelled dispositions: {census['labelled_rows']} "
+        f"(positive {census['positive']}, negative {census['negative']}, "
+        f"rate {census['positive_rate']:.4f}); snapshot sha256 {census['sha256'][:12]}"
+    )
+    print(
+        f"by status: {json.dumps(census['by_status'], sort_keys=True)}; "
+        f"model states: {census['distinct_model_state_ids']}"
+    )
     print("Deployment recall: not available from this corpus (above-threshold alerts only).")
-    for name in ("brier", "baseline_brier", "brier_improvement", "ece",
-                 "precision_within_alerts"):
+    for name in ("brier", "baseline_brier", "brier_improvement", "ece", "precision_within_alerts"):
         entry = summary[name]
         print(f"{name}: {entry['mean']:.6f} +/- {entry['std']:.6f} over {entry['count']} seeds")
     gates = report["gates"]
-    print(f"gate [calibration] {'ok' if gates['calibration']['passed'] else 'FAIL'}: "
-          f"{gates['calibration']['rule']}")
-    print(f"gate [monotonicity] {'ok' if gates['monotonicity']['passed'] else 'FAIL'}: "
-          f"exercised on {gates['monotonicity']['exercised_seeds']} seeds")
+    print(
+        f"gate [calibration] {'ok' if gates['calibration']['passed'] else 'FAIL'}: "
+        f"{gates['calibration']['rule']}"
+    )
+    print(
+        f"gate [monotonicity] {'ok' if gates['monotonicity']['passed'] else 'FAIL'}: "
+        f"exercised on {gates['monotonicity']['exercised_seeds']} seeds"
+    )
     precision = gates["precision_regression"]
     if precision["armed"]:
-        print(f"gate [precision] {'ok' if precision['passed'] else 'FAIL'}: "
-              f"floor {precision['floor']:.4f}")
+        print(
+            f"gate [precision] {'ok' if precision['passed'] else 'FAIL'}: "
+            f"floor {precision['floor']:.4f}"
+        )
     else:
         print(f"gate [precision] unarmed: {precision['reason']}")
     print(f"rail: {'PASS' if gates['passed'] else 'FINDING'}")
 
 
-def run_disposition(snapshot_path: str | Path, output: str | Path,
-                    seeds: tuple[int, ...], precision_floor: float | None = None
-                    ) -> tuple[dict[str, Any], str]:
+def run_disposition(
+    snapshot_path: str | Path,
+    output: str | Path,
+    seeds: tuple[int, ...],
+    precision_floor: float | None = None,
+) -> tuple[dict[str, Any], str]:
     try:
         seeds = validate_seeds(seeds)
     except BethError as exc:
@@ -651,7 +691,13 @@ def run_disposition(snapshot_path: str | Path, output: str | Path,
     started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     snapshot = load_snapshot(snapshot_path)
     seed_results = [evaluate_seed(snapshot, seed) for seed in seeds]
-    report = make_report(snapshot, seeds, seed_results, precision_floor,
-                         time.perf_counter() - started, started_at=started_at)
+    report = make_report(
+        snapshot,
+        seeds,
+        seed_results,
+        precision_floor,
+        time.perf_counter() - started,
+        started_at=started_at,
+    )
     digest = write_report(str(output), report)
     return report, digest

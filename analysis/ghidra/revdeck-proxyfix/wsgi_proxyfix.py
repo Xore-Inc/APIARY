@@ -46,15 +46,15 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 # analysis/ghidra/worker/revdeck_followup.py NEXT_STEPS_PROTOCOL
 # (test_revdeck_followup.py checks it).
 NEXT_STEPS_PROTOCOL = (
-    'Machine-readable next steps: end every final answer with one fenced code'
-    ' block whose info string is next_steps and whose body is a JSON array of'
-    ' at most 5 read-only follow-up steps you recommend, most useful first. '
+    "Machine-readable next steps: end every final answer with one fenced code"
+    " block whose info string is next_steps and whose body is a JSON array of"
+    " at most 5 read-only follow-up steps you recommend, most useful first. "
     'Each step is an object: {"tool": "<exact name of one of your tools>", '
     '"function": "<function entry address like 0x401000 or exact function '
     'name, only when the step is about one specific function>", "args": '
     '{<optional tool arguments>}, "why": "<one sentence>"}. Name a function '
-    'only if a tool result in this conversation showed it. Write [] when no '
-    'further step is worth running. Do not mention the block in your prose.'
+    "only if a tool result in this conversation showed it. Write [] when no "
+    "further step is worth running. Do not mention the block in your prose."
 )
 if NEXT_STEPS_PROTOCOL not in ghidra_assistant.SYSTEM_PROMPT:
     ghidra_assistant.SYSTEM_PROMPT = ghidra_assistant.SYSTEM_PROMPT + "\n\n" + NEXT_STEPS_PROTOCOL

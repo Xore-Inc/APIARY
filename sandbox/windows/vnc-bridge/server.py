@@ -58,6 +58,7 @@ frame (MAX_CLIENT_FRAME) and the client frame rate (MAX_CLIENT_FRAMES_PER_SEC),
 and drops a viewer idle for IDLE_TIMEOUT seconds. It is not enabled by the
 installer; start it only while someone watches a run.
 """
+
 import base64
 import hashlib
 import hmac
@@ -106,7 +107,10 @@ def token_ok(path: str, expected: str) -> bool:
 
 def check_bind(bind: str, allow_remote: bool) -> None:
     if bind not in ("127.0.0.1", "::1", "localhost") and not allow_remote:
-        raise BridgeError(f"refusing to bind {bind}: loopback only unless VNC_BRIDGE_ALLOW_REMOTE=1")
+        raise BridgeError(
+            f"refusing to bind {bind}: loopback only unless VNC_BRIDGE_ALLOW_REMOTE=1"
+        )
+
 
 WS_MAGIC = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -142,7 +146,10 @@ def resolve_vnc_port() -> int:
     try:
         out = subprocess.run(
             [VIRSH_PATH, "-c", LIBVIRT_URI, "vncdisplay", VM_DOMAIN],
-            capture_output=True, text=True, timeout=10, check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
         ).stdout.strip()
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
         raise BridgeError(f"vncdisplay failed for {VM_DOMAIN}: {exc}") from None
@@ -160,8 +167,11 @@ def resolve_vnc_port() -> int:
 # boundaries, only about the underlying byte stream they carry).
 # ---------------------------------------------------------------------------
 
+
 def ws_accept_key(client_key: str) -> str:
-    digest = hashlib.sha1((client_key.strip() + WS_MAGIC.decode()).encode(), usedforsecurity=False).digest()
+    digest = hashlib.sha1(
+        (client_key.strip() + WS_MAGIC.decode()).encode(), usedforsecurity=False
+    ).digest()
     return base64.b64encode(digest).decode()
 
 
@@ -202,7 +212,9 @@ def ws_recv_frame(sock: socket.socket):
     elif length == 127:
         length = int.from_bytes(_recv_exact(sock, 8), "big")
     if length > MAX_CLIENT_FRAME:
-        raise BridgeError(f"client frame of {length} bytes is over the {MAX_CLIENT_FRAME}-byte limit")
+        raise BridgeError(
+            f"client frame of {length} bytes is over the {MAX_CLIENT_FRAME}-byte limit"
+        )
     mask_key = _recv_exact(sock, 4)
     payload = bytearray(_recv_exact(sock, length))
     for i in range(len(payload)):
@@ -213,6 +225,7 @@ def ws_recv_frame(sock: socket.socket):
 # ---------------------------------------------------------------------------
 # RFB stream buffering + client-to-server message filtering.
 # ---------------------------------------------------------------------------
+
 
 class ClientByteStream:
     """Pull-based view over the browser's WebSocket frames as a single RFB
@@ -252,7 +265,9 @@ class ClientByteStream:
         return result
 
 
-def negotiate_and_filter(client: ClientByteStream, vm: socket.socket, server_version: bytes) -> None:
+def negotiate_and_filter(
+    client: ClientByteStream, vm: socket.socket, server_version: bytes
+) -> None:
     """Walks the RFB pre-message-loop handshake on the client-to-server
     side, forwarding every byte verbatim once it validates (none of it is
     an input event), then enters the message loop and filters per
@@ -327,11 +342,14 @@ def negotiate_and_filter(client: ClientByteStream, vm: socket.socket, server_ver
             length = int.from_bytes(head[3:7], "big")
             client.take(length)  # text -- discarded
         else:
-            raise BridgeError(f"unrecognised RFB client message type {msg_type} -- closing rather than guessing its length")
+            raise BridgeError(
+                f"unrecognised RFB client message type {msg_type} -- closing rather than guessing its length"
+            )
 
 
-def run_negotiate_and_filter(client: ClientByteStream, vm: socket.socket, ws: socket.socket,
-                              server_version: bytes, log) -> None:
+def run_negotiate_and_filter(
+    client: ClientByteStream, vm: socket.socket, ws: socket.socket, server_version: bytes, log
+) -> None:
     """Thread target wrapping negotiate_and_filter: it runs in its own
     daemon thread paired with the main thread's relay_vm_to_client, so an
     exception raised inside it (every fail-closed handshake rejection --

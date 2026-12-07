@@ -1974,7 +1974,10 @@ def test_resolve_key():
 
     print("--- resolve_key (#4078) ---")
     capture = b"MZ dionaea capture stored under its md5 and re-keyed by hardlink"
-    sha, md5 = hashlib.sha256(capture).hexdigest(), hashlib.md5(capture, usedforsecurity=False).hexdigest()
+    sha, md5 = (
+        hashlib.sha256(capture).hexdigest(),
+        hashlib.md5(capture, usedforsecurity=False).hexdigest(),
+    )
     (dionaea / md5).write_bytes(capture)
     os.link(dionaea / md5, dionaea / sha)
     check(
@@ -2020,7 +2023,10 @@ def test_resolve_key():
     import base64
 
     gone = b"\x7fELF a capture whose file left the disk"
-    gone_sha, gone_md5 = hashlib.sha256(gone).hexdigest(), hashlib.md5(gone, usedforsecurity=False).hexdigest()
+    gone_sha, gone_md5 = (
+        hashlib.sha256(gone).hexdigest(),
+        hashlib.md5(gone, usedforsecurity=False).hexdigest(),
+    )
 
     class MirrorQueue:
         docs = {}
@@ -2118,7 +2124,10 @@ def test_revdeck_goes_through_the_queue():
     tmp = Path(tempfile.mkdtemp())
     env, _, _, smp, rd_req, rd_res = revdeck_queue_env(tmp, "rdq", GPU_QUEUE_ES_HOST=es)
     data = b"\x7fELF standalone rev-deck sample"
-    sha, md5 = hashlib.sha256(data).hexdigest(), hashlib.md5(data, usedforsecurity=False).hexdigest()
+    sha, md5 = (
+        hashlib.sha256(data).hexdigest(),
+        hashlib.md5(data, usedforsecurity=False).hexdigest(),
+    )
     (smp / sha).write_bytes(data)
     (rd_req / f"{md5}.request").write_text("")
     r = run(env)

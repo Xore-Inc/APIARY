@@ -9,6 +9,7 @@ compose file refuses (exit 78) unless a real key, a credential and security are
 present or the break-glass value was set on purpose. The wrapper is run for
 real, with the final `exec` replaced by an echo.
 """
+
 from __future__ import annotations
 
 import os
@@ -24,6 +25,7 @@ BREAK_GLASS = "expose-without-security"
 
 try:
     import yaml
+
     HAVE_YAML = True
 except ImportError:  # pragma: no cover - CI installs PyYAML
     HAVE_YAML = False
@@ -42,13 +44,19 @@ def run(service: str, env: dict[str, str]) -> subprocess.CompletedProcess:
     # The wrapper ends in `exec <real server>`; show what it would have run.
     script = re.sub(r"^exec (.*)$", r'echo "WOULD EXEC: \1"', script, flags=re.M)
     base = {"PATH": os.environ["PATH"]}
-    return subprocess.run(["/bin/bash", "-c", script], env={**base, **env}, capture_output=True, text=True)
+    return subprocess.run(
+        ["/bin/bash", "-c", script], env={**base, **env}, capture_output=True, text=True
+    )
 
 
 class NoPlaceholderTest(unittest.TestCase):
     def test_the_public_key_is_in_no_tracked_default(self) -> None:
         offenders = []
-        for path in [COMPOSE, ROOT / ".env.example", ROOT / "arcane/home/honeypot-elk/.env.example"]:
+        for path in [
+            COMPOSE,
+            ROOT / ".env.example",
+            ROOT / "arcane/home/honeypot-elk/.env.example",
+        ]:
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 if PLACEHOLDER in line and not line.lstrip().startswith("#"):
                     offenders.append(f"{path.relative_to(ROOT)}:{number}")
@@ -63,10 +71,15 @@ class NoPlaceholderTest(unittest.TestCase):
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
 class KibanaGuardTest(unittest.TestCase):
     KEY = "k" * 40
-    GOOD = {"XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY": KEY, "ELASTICSEARCH_SERVICEACCOUNTTOKEN": "AAEAAWVsYXN0aWM"}
+    GOOD = {
+        "XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY": KEY,
+        "ELASTICSEARCH_SERVICEACCOUNTTOKEN": "AAEAAWVsYXN0aWM",
+    }
 
     def test_compose_interpolates_no_default_key(self) -> None:
-        env = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["kibana"]["environment"]
+        env = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["kibana"][
+            "environment"
+        ]
         self.assertIn("XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY:-}", env)
 
     def test_an_unset_key_refuses(self) -> None:
@@ -76,7 +89,9 @@ class KibanaGuardTest(unittest.TestCase):
         self.assertNotIn("WOULD EXEC", result.stdout)
 
     def test_the_old_placeholder_refuses(self) -> None:
-        result = run("kibana", {**self.GOOD, "XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY": PLACEHOLDER})
+        result = run(
+            "kibana", {**self.GOOD, "XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY": PLACEHOLDER}
+        )
         self.assertEqual(result.returncode, 78)
 
     def test_a_short_key_refuses(self) -> None:
@@ -94,10 +109,17 @@ class KibanaGuardTest(unittest.TestCase):
         self.assertIn("WOULD EXEC: /bin/tini -- /usr/local/bin/kibana-docker", result.stdout)
 
     def test_break_glass_waives_the_token_but_never_the_key(self) -> None:
-        env = {"XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY": self.KEY, "APIARY_LEGACY_ALLOW_INSECURE": BREAK_GLASS}
+        env = {
+            "XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY": self.KEY,
+            "APIARY_LEGACY_ALLOW_INSECURE": BREAK_GLASS,
+        }
         self.assertEqual(run("kibana", env).returncode, 0)
-        self.assertEqual(run("kibana", {"APIARY_LEGACY_ALLOW_INSECURE": BREAK_GLASS}).returncode, 78)
-        self.assertEqual(run("kibana", {**env, "APIARY_LEGACY_ALLOW_INSECURE": "yes"}).returncode, 78)
+        self.assertEqual(
+            run("kibana", {"APIARY_LEGACY_ALLOW_INSECURE": BREAK_GLASS}).returncode, 78
+        )
+        self.assertEqual(
+            run("kibana", {**env, "APIARY_LEGACY_ALLOW_INSECURE": "yes"}).returncode, 78
+        )
 
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
@@ -118,14 +140,22 @@ class ElasticsearchGuardTest(unittest.TestCase):
 
     def test_break_glass_starts_it_but_only_with_the_exact_value(self) -> None:
         env = {"xpack.security.enabled": "false"}
-        self.assertEqual(run("elasticsearch", {**env, "APIARY_LEGACY_ALLOW_INSECURE": BREAK_GLASS}).returncode, 0)
-        self.assertEqual(run("elasticsearch", {**env, "APIARY_LEGACY_ALLOW_INSECURE": "true"}).returncode, 78)
+        self.assertEqual(
+            run("elasticsearch", {**env, "APIARY_LEGACY_ALLOW_INSECURE": BREAK_GLASS}).returncode, 0
+        )
+        self.assertEqual(
+            run("elasticsearch", {**env, "APIARY_LEGACY_ALLOW_INSECURE": "true"}).returncode, 78
+        )
 
     def test_both_copies_stay_legacy_only_and_pass_the_break_glass_through(self) -> None:
         services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
         for name in ("elasticsearch", "kibana"):
             self.assertEqual(services[name]["profiles"], ["legacy"], name)
-            self.assertIn("APIARY_LEGACY_ALLOW_INSECURE=${LEGACY_ROLLBACK_ALLOW_INSECURE:-}", services[name]["environment"], name)
+            self.assertIn(
+                "APIARY_LEGACY_ALLOW_INSECURE=${LEGACY_ROLLBACK_ALLOW_INSECURE:-}",
+                services[name]["environment"],
+                name,
+            )
 
 
 if __name__ == "__main__":

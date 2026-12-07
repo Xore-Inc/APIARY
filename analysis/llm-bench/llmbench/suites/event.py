@@ -38,7 +38,9 @@ PRODUCTION_OPTIONS = {"temperature": 0, "seed": 66, "num_ctx": 8192, "num_predic
 
 
 def load_contracts():
-    path = Path(os.environ.get("LLMBENCH_LLM_WORKER", HERE.parents[3] / "llm-worker")) / "contracts.py"
+    path = (
+        Path(os.environ.get("LLMBENCH_LLM_WORKER", HERE.parents[3] / "llm-worker")) / "contracts.py"
+    )
     spec = importlib.util.spec_from_file_location("llm_worker_contracts", path)
     mod = importlib.util.module_from_spec(spec)
     if spec is None or spec.loader is None:
@@ -52,10 +54,17 @@ def load_contracts():
 # A transfer needs a target: "busybox wget;" with no URL is Mirai's loader
 # probing which tools exist, not a download.
 _DOWNLOAD = re.compile(
-    r"(?i)\b(?:wget|curl|tftp|ftpget)\b[^;|&\n]*?(?:https?://|ftp://|\b\d{1,3}(?:\.\d{1,3}){3}\b)|/dev/tcp/")
-_LOADER_PROBE = re.compile(r"(?i)/bin/busybox\s+(?:echo|wget|tftp|ftpget)\b|>\s*/(?:tmp|var|dev/shm|mnt|usr)\S*/\.x\b")
-_EXECUTE = re.compile(r"(?i)(chmod\s+(?:\+x|[0-7]*7[0-7]*)\b|\./[\w.\-]+|\bsh\s+[\w./\-]+|\|\s*(?:ba)?sh\b|\bbash\s+-c\b)")
-_MINER = re.compile(r"(?i)\b(xmrig|minerd|cpuminer|stratum\+tcp|cryptonight|monero|nicehash|kdevtmpfsi|kinsing)\b")
+    r"(?i)\b(?:wget|curl|tftp|ftpget)\b[^;|&\n]*?(?:https?://|ftp://|\b\d{1,3}(?:\.\d{1,3}){3}\b)|/dev/tcp/"
+)
+_LOADER_PROBE = re.compile(
+    r"(?i)/bin/busybox\s+(?:echo|wget|tftp|ftpget)\b|>\s*/(?:tmp|var|dev/shm|mnt|usr)\S*/\.x\b"
+)
+_EXECUTE = re.compile(
+    r"(?i)(chmod\s+(?:\+x|[0-7]*7[0-7]*)\b|\./[\w.\-]+|\bsh\s+[\w./\-]+|\|\s*(?:ba)?sh\b|\bbash\s+-c\b)"
+)
+_MINER = re.compile(
+    r"(?i)\b(xmrig|minerd|cpuminer|stratum\+tcp|cryptonight|monero|nicehash|kdevtmpfsi|kinsing)\b"
+)
 _KEYS = re.compile(r"(?i)authorized_keys")
 _PASSWD = re.compile(r"(?i)\bchpasswd\b|\bpasswd\b(?!\s*$)|\busermod\b.*-p\b|\buseradd\b")
 _RECON_ONLY = re.compile(
@@ -63,7 +72,8 @@ _RECON_ONLY = re.compile(
     r"ls(\s+-\w+)*(\s+\S+)?|free(\s+-\w+)*|df(\s+-\w+)*|ifconfig|ip\s+a(ddr)?|hostname|pwd|lscpu|top(\s+-\w+)*|"
     r"ps(\s+-?\w+)*|echo\s+\S+|history|enable|system|shell|sh|start|config\s+terminal|linuxshell|su|"
     r"cat\s+/etc/(passwd|issue|os-release|shadow)|crontab\s+-l|lspci|dmesg|last|netstat(\s+-\w+)*|"
-    r"which\s+\S+|export\s+\S+|cd(\s+\S+)?|unset\s+\S+|exit|logout)\s*;?\s*$")
+    r"which\s+\S+|export\s+\S+|cd(\s+\S+)?|unset\s+\S+|exit|logout)\s*;?\s*$"
+)
 
 
 def auto_label(commands: list[str], iocs: list[str]) -> dict[str, Any]:
@@ -145,20 +155,45 @@ def honeypot_sessions(es, log=print) -> Iterator[dict]:
     llm-worker ran are included."""
     sessions: dict[str, dict] = {}
     n = 0
-    for hit in es.scan("honeypot-v2-*", {"terms": {"honeypot.eventid": [
-            "cowrie.command.input", "cowrie.command.failed", "cowrie.login.success", "cowrie.session.closed"]}},
-            size=5000, source=["@timestamp", "honeypot.session", "honeypot.eventid", "honeypot.input",
-                                "honeypot.command", "process.command_line", "honeypot.duration"]):
+    for hit in es.scan(
+        "honeypot-v2-*",
+        {
+            "terms": {
+                "honeypot.eventid": [
+                    "cowrie.command.input",
+                    "cowrie.command.failed",
+                    "cowrie.login.success",
+                    "cowrie.session.closed",
+                ]
+            }
+        },
+        size=5000,
+        source=[
+            "@timestamp",
+            "honeypot.session",
+            "honeypot.eventid",
+            "honeypot.input",
+            "honeypot.command",
+            "process.command_line",
+            "honeypot.duration",
+        ],
+    ):
         src = hit.get("_source") or {}
         hp = src.get("honeypot") or {}
         sid = hp.get("session")
         if not sid:
             continue
         n += 1
-        st = sessions.setdefault(sid, {"cmds": [], "auth": False, "dur": 0.0, "first": src.get("@timestamp")})
+        st = sessions.setdefault(
+            sid, {"cmds": [], "auth": False, "dur": 0.0, "first": src.get("@timestamp")}
+        )
         ev = str(hp.get("eventid") or "").lower()
         if ev in ("cowrie.command.input", "cowrie.command.failed"):
-            cmd = (src.get("process") or {}).get("command_line") or hp.get("input") or hp.get("command")
+            cmd = (
+                (src.get("process") or {}).get("command_line")
+                or hp.get("input")
+                or hp.get("command")
+            )
             if isinstance(cmd, str):
                 st["cmds"].append((str(src.get("@timestamp") or ""), cmd))
         elif ev == "cowrie.login.success":
@@ -175,15 +210,34 @@ def honeypot_sessions(es, log=print) -> Iterator[dict]:
         if st["cmds"]:
             st["cmds"].sort(key=lambda x: x[0])
             commands = [c for _, c in st["cmds"]]
-            yield {"session_id": sid, "commands": commands, "command_count": len(commands),
-                   "auth_success": st["auth"], "duration_seconds": st["dur"], "first_seen": st["first"]}
+            yield {
+                "session_id": sid,
+                "commands": commands,
+                "command_count": len(commands),
+                "auth_success": st["auth"],
+                "duration_seconds": st["dur"],
+                "first_seen": st["first"],
+            }
 
 
 def state_sessions(es) -> Iterator[dict]:
-    for hit in es.scan("llm-worker-state", {"bool": {"filter": [
-            {"term": {"kind": "session_accumulator"}}, {"term": {"finalized": True}}]}},
-            source=["session_id", "commands", "command_count", "auth_success", "duration_seconds",
-                    "first_seen", "source_index"]):
+    for hit in es.scan(
+        "llm-worker-state",
+        {
+            "bool": {
+                "filter": [{"term": {"kind": "session_accumulator"}}, {"term": {"finalized": True}}]
+            }
+        },
+        source=[
+            "session_id",
+            "commands",
+            "command_count",
+            "auth_success",
+            "duration_seconds",
+            "first_seen",
+            "source_index",
+        ],
+    ):
         yield hit["_source"]
 
 
@@ -204,8 +258,16 @@ def edge_tags(commands: list[str], transcript, contracts) -> list[str]:
     return tags
 
 
-def build(es, out_path: Path, *, max_cases: int = 120, overrides_path: Path | None = None,
-          max_content_chars: int = 12000, sources: list[str] | None = None, log=print) -> dict:
+def build(
+    es,
+    out_path: Path,
+    *,
+    max_cases: int = 120,
+    overrides_path: Path | None = None,
+    max_content_chars: int = 12000,
+    sources: list[str] | None = None,
+    log=print,
+) -> dict:
     """Dedupe every session (llm-worker's state, plus the whole honeypot-v2
     retention with sources=["honeypot-v2"]) by sanitised transcript, label,
     and keep a stratified subset with every edge-case class represented."""
@@ -223,69 +285,111 @@ def build(es, out_path: Path, *, max_cases: int = 120, overrides_path: Path | No
             seen += 1
             transcript, count = contracts.sanitize_commands(commands, max_content_chars)
             sha = transcript.input_sha256
-            entry = uniques.setdefault(sha, {
-                "id": sha[:16], "input_sha256": sha, "commands": commands,
-                "command_count": int(src.get("command_count") or count),
-                "auth_success": bool(src.get("auth_success")),
-                "duration_seconds": float(src.get("duration_seconds") or 0.0),
-                "first_seen": src.get("first_seen"), "occurrences": 0,
-                "edge": edge_tags(commands, transcript, contracts),
-            })
+            entry = uniques.setdefault(
+                sha,
+                {
+                    "id": sha[:16],
+                    "input_sha256": sha,
+                    "commands": commands,
+                    "command_count": int(src.get("command_count") or count),
+                    "auth_success": bool(src.get("auth_success")),
+                    "duration_seconds": float(src.get("duration_seconds") or 0.0),
+                    "first_seen": src.get("first_seen"),
+                    "occurrences": 0,
+                    "edge": edge_tags(commands, transcript, contracts),
+                },
+            )
             entry["occurrences"] += 1
     log(f"[event] {seen} sessions, {len(uniques)} unique transcripts")
 
     # What production (the current model) said about each transcript.
     reference: dict[str, dict] = defaultdict(lambda: {"intent": Counter(), "severity": Counter()})
-    agg = es.search("llm-analysis", {"size": 0, "query": {"term": {"doc_type": "session"}}, "aggs": {
-        "i": {"terms": {"field": "input_sha256", "size": 5000}, "aggs": {
-            "intent": {"terms": {"field": "intent", "size": 10}},
-            "severity": {"terms": {"field": "severity", "size": 4}},
-            "model": {"terms": {"field": "model", "size": 3}}}}}})
+    agg = es.search(
+        "llm-analysis",
+        {
+            "size": 0,
+            "query": {"term": {"doc_type": "session"}},
+            "aggs": {
+                "i": {
+                    "terms": {"field": "input_sha256", "size": 5000},
+                    "aggs": {
+                        "intent": {"terms": {"field": "intent", "size": 10}},
+                        "severity": {"terms": {"field": "severity", "size": 4}},
+                        "model": {"terms": {"field": "model", "size": 3}},
+                    },
+                }
+            },
+        },
+    )
     for b in agg.get("aggregations", {}).get("i", {}).get("buckets", []):
         ref = reference[b["key"]]
         ref["intent"].update({x["key"]: x["doc_count"] for x in b["intent"]["buckets"]})
         ref["severity"].update({x["key"]: x["doc_count"] for x in b["severity"]["buckets"]})
         ref["models"] = [x["key"] for x in b["model"]["buckets"]]
 
-    overrides = json.loads(overrides_path.read_text()) if overrides_path and overrides_path.exists() else {}
+    overrides = (
+        json.loads(overrides_path.read_text()) if overrides_path and overrides_path.exists() else {}
+    )
     cases = []
     for sha, entry in uniques.items():
         transcript, _ = contracts.sanitize_commands(entry["commands"], max_content_chars)
-        label = auto_label(entry["commands"], sorted({clean_ioc(i) for i in contracts.extract_iocs(transcript.text)}))
+        label = auto_label(
+            entry["commands"],
+            sorted({clean_ioc(i) for i in contracts.extract_iocs(transcript.text)}),
+        )
         if "credential-exfil" in (entry.get("edge") or []):
             # production's own rule: credential access + encoding + outbound = critical
             label["severity_min"] = "critical"
-            label["intent_accept"] = sorted(set(label["intent_accept"]) | {"data-theft", "credential-access"})
+            label["intent_accept"] = sorted(
+                set(label["intent_accept"]) | {"data-theft", "credential-access"}
+            )
         if entry["id"] in overrides:
             label.update(overrides[entry["id"]])
             label["rule"] = "reviewed"
         ref = reference.get(sha)
         entry["label"] = label
-        entry["production_reference"] = None if ref is None else {
-            "intent": dict(ref["intent"]), "severity": dict(ref["severity"]), "models": ref.get("models", [])}
+        entry["production_reference"] = (
+            None
+            if ref is None
+            else {
+                "intent": dict(ref["intent"]),
+                "severity": dict(ref["severity"]),
+                "models": ref.get("models", []),
+            }
+        )
         cases.append(entry)
 
     chosen = stratify(cases, max_cases)
     suite = {
-        "suite": SUITE, "version": SUITE_VERSION, "built_from": {
-            "sessions_seen": seen, "unique_transcripts": len(uniques),
-            "contracts": contracts.session_contract_fingerprints()},
+        "suite": SUITE,
+        "version": SUITE_VERSION,
+        "built_from": {
+            "sessions_seen": seen,
+            "unique_transcripts": len(uniques),
+            "contracts": contracts.session_contract_fingerprints(),
+        },
         "cases": chosen,
     }
     out_path.write_text(json.dumps(suite, indent=1))
-    log(f"[event] wrote {len(chosen)} cases to {out_path} "
+    log(
+        f"[event] wrote {len(chosen)} cases to {out_path} "
         f"(rules: {dict(Counter(c['label']['rule'] for c in chosen))}, "
-        f"edge: {dict(Counter(t for c in chosen for t in c.get('edge') or []))})")
+        f"edge: {dict(Counter(t for c in chosen for t in c.get('edge') or []))})"
+    )
     return suite
 
 
-_SHAPE_MASK = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\\x[0-9a-fA-F]{2}|\b[0-9a-f]{8,}\b|\d+")
+_SHAPE_MASK = re.compile(
+    r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\\x[0-9a-fA-F]{2}|\b[0-9a-f]{8,}\b|\d+"
+)
 
 
 def shape(case: dict) -> str:
     """The transcript with addresses, numbers and byte markers masked: two
     loader runs that differ only in their C2 have the same shape."""
-    return hashlib.sha256(_SHAPE_MASK.sub("#", "\n".join(case["commands"])[:6000]).encode()).hexdigest()[:12]
+    return hashlib.sha256(
+        _SHAPE_MASK.sub("#", "\n".join(case["commands"])[:6000]).encode()
+    ).hexdigest()[:12]
 
 
 def stratify(cases: list[dict], max_cases: int) -> list[dict]:
@@ -315,15 +419,22 @@ def stratify(cases: list[dict], max_cases: int) -> list[dict]:
 # -- run + score ----------------------------------------------------------
 def messages_for(case: dict, contracts) -> list[dict]:
     transcript, _ = contracts.sanitize_commands(case["commands"], 12000)
-    prompt = contracts.session_prompt(transcript, case["duration_seconds"], case["command_count"],
-                                      case["auth_success"])
-    return [{"role": "system", "content": contracts.SYSTEM_PROMPT}, {"role": "user", "content": prompt}]
+    prompt = contracts.session_prompt(
+        transcript, case["duration_seconds"], case["command_count"], case["auth_success"]
+    )
+    return [
+        {"role": "system", "content": contracts.SYSTEM_PROMPT},
+        {"role": "user", "content": prompt},
+    ]
 
 
 def request(case: dict, contracts) -> dict:
-    return {"messages": messages_for(case, contracts),
-            "format": contracts.SessionAnalysis.model_json_schema(),
-            "options": dict(PRODUCTION_OPTIONS), "think": False}
+    return {
+        "messages": messages_for(case, contracts),
+        "format": contracts.SessionAnalysis.model_json_schema(),
+        "options": dict(PRODUCTION_OPTIONS),
+        "think": False,
+    }
 
 
 def score(case: dict, content: str, contracts) -> dict:
@@ -347,17 +458,25 @@ def score(case: dict, content: str, contracts) -> dict:
     sev = severity_rank(ann.severity)
     severity_ok = lo <= sev <= hi
     # half credit one step off: "high" for a "critical" case is a smaller miss than "low"
-    severity_score = 1.0 if severity_ok else (0.5 if min(abs(sev - lo), abs(sev - hi)) == 1 else 0.0)
+    severity_score = (
+        1.0 if severity_ok else (0.5 if min(abs(sev - lo), abs(sev - hi)) == 1 else 0.0)
+    )
     required = set(label["mitre_required"])
     got_mitre = set(ann.mitre_attack)
     mitre_recall = (len(required & got_mitre) / len(required)) if required else 1.0
     # IDs production's post-processing has to strip because no command supports them
     evidence = "\n".join(case["commands"])
     ungrounded = sorted(
-        i for i in got_mitre if i == "T1548.002"
-        or (i == "T1563.001" and not re.search(r"(?i)SSH_AUTH_SOCK|tmux\s+attach|screen\s+-x", evidence))
+        i
+        for i in got_mitre
+        if i == "T1548.002"
+        or (
+            i == "T1563.001"
+            and not re.search(r"(?i)SSH_AUTH_SOCK|tmux\s+attach|screen\s+-x", evidence)
+        )
         or (i == "T1098.004" and not _KEYS.search(evidence))
-        or (i == "T1098" and not _PASSWD.search(evidence)))
+        or (i == "T1098" and not _PASSWD.search(evidence))
+    )
     mitre_score = max(0.0, mitre_recall - 0.5 * len(ungrounded))
     expected_iocs = {clean_ioc(i) for i in label["iocs_expected"]}
     got_iocs = {clean_ioc(i) for i in ann.iocs}
@@ -368,12 +487,21 @@ def score(case: dict, content: str, contracts) -> dict:
     ip = round(tp_p / len(got_iocs), 3) if got_iocs else (1.0 if not expected_iocs else 0.0)
     ir = round(len(got_iocs & expected_iocs) / len(expected_iocs), 3) if expected_iocs else 1.0
     if1 = round(2 * ip * ir / (ip + ir), 3) if ip + ir else 0.0
-    out.update({
-        "intent_ok": intent_ok, "severity_ok": severity_ok, "severity_score": severity_score,
-        "mitre_recall": round(mitre_recall, 3), "mitre_ungrounded": ungrounded,
-        "ioc_precision": ip, "ioc_recall": ir, "ioc_f1": if1,
-    })
-    out["score"] = round(0.35 * intent_ok + 0.25 * severity_score + 0.2 * mitre_score + 0.2 * if1, 4)
+    out.update(
+        {
+            "intent_ok": intent_ok,
+            "severity_ok": severity_ok,
+            "severity_score": severity_score,
+            "mitre_recall": round(mitre_recall, 3),
+            "mitre_ungrounded": ungrounded,
+            "ioc_precision": ip,
+            "ioc_recall": ir,
+            "ioc_f1": if1,
+        }
+    )
+    out["score"] = round(
+        0.35 * intent_ok + 0.25 * severity_score + 0.2 * mitre_score + 0.2 * if1, 4
+    )
     return out
 
 

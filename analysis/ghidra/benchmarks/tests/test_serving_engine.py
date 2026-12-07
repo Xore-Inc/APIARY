@@ -71,9 +71,7 @@ transcripts = _load(BENCHMARKS_DIR / "transcripts.py", "transcripts")
 LLAMACPP_CAPTURE = json.loads(
     (BENCHMARKS_DIR / "tests/fixtures/llamacpp_structured_capture.json").read_text()
 )
-LLAMACPP_CAPTURES = {
-    capture["label"]: capture for capture in LLAMACPP_CAPTURE["captures"]
-}
+LLAMACPP_CAPTURES = {capture["label"]: capture for capture in LLAMACPP_CAPTURE["captures"]}
 # A COMPLETE exchange recorded off the socket: tools offered, a tool call
 # returned, the result sent back, the final answer. llamacpp_structured_capture
 # stops at the first tool call, so nothing pinned the second turn before this.
@@ -84,6 +82,7 @@ LLAMACPP_ROUNDTRIP = json.loads(
 
 # --- a stub host that records everything it was asked to do ----------------
 
+
 class FakeRemote:
     """Stands in for ssh+docker. Records argv; answers from a script.
 
@@ -92,8 +91,9 @@ class FakeRemote:
     visible as a second launch carrying `--no-kv-offload`.
     """
 
-    def __init__(self, *, health=True, state="running", vram=2, exit_code="1",
-                 start_failures=(), log_text=""):
+    def __init__(
+        self, *, health=True, state="running", vram=2, exit_code="1", start_failures=(), log_text=""
+    ):
         self.health = health
         self.state = state
         self.vram = vram
@@ -157,8 +157,8 @@ class FakeRemote:
         assertions are about launch *1* rather than launch 0.
         """
         argv = self.launches[index]
-        tail = argv[argv.index(serving.LLAMA_IMAGE) + 1:]
-        return tail[:tail.index("-m")] + tail[tail.index("-m") + 2:]
+        tail = argv[argv.index(serving.LLAMA_IMAGE) + 1 :]
+        return tail[: tail.index("-m")] + tail[tail.index("-m") + 2 :]
 
     @property
     def gguf_of(self, index=0):
@@ -169,11 +169,16 @@ class FakeRemote:
 MANIFEST = {
     "schemaVersion": 2,
     "layers": [
-        {"mediaType": "application/vnd.ollama.image.model",
-         "digest": "sha256:d7e4b00a7d7a8d03d4eed9b0f3f61a427e9f0fc5dea6aeb414e41dee23dc8ecc",
-         "size": 15628378336},
-        {"mediaType": "application/vnd.ollama.image.template",
-         "digest": "sha256:109037be", "size": 136},
+        {
+            "mediaType": "application/vnd.ollama.image.model",
+            "digest": "sha256:d7e4b00a7d7a8d03d4eed9b0f3f61a427e9f0fc5dea6aeb414e41dee23dc8ecc",
+            "size": 15628378336,
+        },
+        {
+            "mediaType": "application/vnd.ollama.image.template",
+            "digest": "sha256:109037be",
+            "size": 136,
+        },
     ],
 }
 
@@ -195,13 +200,13 @@ def make_session(remote, model="gemma2:27b", **kwargs):
     # `/api/tags` is read on the llama.cpp path, to resolve the tag the manifest
     # filename is made of, so the stub answers it the way the real server does
     # for a model that is installed: listing that model by its own `name:tag`.
-    kwargs.setdefault("request_json",
-                      lambda *a, **k: {"models": [{"name": model}]})
+    kwargs.setdefault("request_json", lambda *a, **k: {"models": [{"name": model}]})
     kwargs.setdefault("request_timeout", lambda body: 300)
     return serving.ModelSession(model, "http://127.0.0.1:11435", remote=remote, **kwargs)
 
 
 # --- the retry predicate ---------------------------------------------------
+
 
 class OOMPredicateTest(unittest.TestCase):
     """Only a measured OOM authorises --no-kv-offload."""
@@ -213,11 +218,17 @@ class OOMPredicateTest(unittest.TestCase):
     # the ones a load failure used to be filed under VRAM regardless of cause.
     OOM_TABLE = (
         # (text, retry?)
-        ("llama_model_loader: - kv cache size  15486.02 MiB\n"
-         "main: CUDA0 model buffer size 15088.32 MiB (15088.32 MiB) into VRAM", False),
+        (
+            "llama_model_loader: - kv cache size  15486.02 MiB\n"
+            "main: CUDA0 model buffer size 15088.32 MiB (15088.32 MiB) into VRAM",
+            False,
+        ),
         ("ggml_cuda: cudaMalloc failed: out of memory", True),
-        ("llama_model_load: error loading model: unable to allocate CUDA0 buffer "
-         "of size 500.00 MiB", True),
+        (
+            "llama_model_load: error loading model: unable to allocate CUDA0 buffer "
+            "of size 500.00 MiB",
+            True,
+        ),
         ("llama_model_load: error loading model: insufficient VRAM", True),
         ("failed to load model: the file is corrupted", False),
         ("failed to open GGUF file: No such file or directory", False),
@@ -242,8 +253,12 @@ class OOMPredicateTest(unittest.TestCase):
         lowered. `cudaMalloc` has an internal capital; a marker written
         "cuda malloc failed" matches no line the server can emit, which dropped
         the one allocator failure it reports most often."""
-        for text in ("cudaMalloc failed", "CUDAMalloc failed", "CUDAmalloc failed",
-                     "ggml_cuda: cudaMalloc failed: out of memory"):
+        for text in (
+            "cudaMalloc failed",
+            "CUDAMalloc failed",
+            "CUDAmalloc failed",
+            "ggml_cuda: cudaMalloc failed: out of memory",
+        ):
             self.assertTrue(serving.is_vram_oom(text), f"missed a real OOM: {text}")
 
     def test_every_marker_is_written_lowercase(self):
@@ -264,8 +279,7 @@ class OOMPredicateTest(unittest.TestCase):
         27B load log -- which names both a size and the card -- stay off the
         retry path, because it names no failure.
         """
-        self.assertFalse(serving.is_vram_oom(
-            "the allocation plan needs 15486.02 MiB of kv cache"))
+        self.assertFalse(serving.is_vram_oom("the allocation plan needs 15486.02 MiB of kv cache"))
 
     def test_other_load_failures_are_not_oom(self):
         # The three that must NOT trigger the retry. An unsupported
@@ -304,6 +318,7 @@ class OOMPredicateTest(unittest.TestCase):
 
 # --- selection -------------------------------------------------------------
 
+
 class SelectionTest(unittest.TestCase):
     def test_llama_cpp_is_tried_for_every_model_regardless_of_size(self):
         """No size, name or "looks big" heuristic may gate the attempt.
@@ -312,8 +327,13 @@ class SelectionTest(unittest.TestCase):
         roster is 143 models and 43 of them are 27B or larger, so any
         parameter-count gate would silently exclude the whole hard half of it.
         """
-        for model in ("gemma2:27b", "qwen3:0.6b", "codellama:7b",
-                      "GLM-4.6-REAP-218B:IQ1_S", "baronllm-llama3.1:q6_k"):
+        for model in (
+            "gemma2:27b",
+            "qwen3:0.6b",
+            "codellama:7b",
+            "GLM-4.6-REAP-218B:IQ1_S",
+            "baronllm-llama3.1:q6_k",
+        ):
             with self.subTest(model=model):
                 remote = FakeRemote()
                 session = make_session(remote, model=model)
@@ -342,8 +362,9 @@ class SelectionTest(unittest.TestCase):
         30-minute load is exactly what the retry rule was written to prevent.
         """
         remote = FakeRemote(state="exited", log_text="ggml_cuda: cudaMalloc failed: out of memory")
-        with mock.patch.object(serving.LlamaCppServer, "_await_ready",
-                               side_effect=[RuntimeError("exited"), None]):
+        with mock.patch.object(
+            serving.LlamaCppServer, "_await_ready", side_effect=[RuntimeError("exited"), None]
+        ):
             session = make_session(remote)
             start(session)
         self.assertEqual(session.engine, "llama.cpp")
@@ -351,19 +372,21 @@ class SelectionTest(unittest.TestCase):
         self.assertNotIn("--no-kv-offload", remote.flags_of(0))
         self.assertNotIn("--no-kv-offload", remote.flags_of(1))
         self.assertEqual(
-            remote.flags_of(1), remote.flags_of(0),
+            remote.flags_of(1),
+            remote.flags_of(0),
             "kv_offload is ignored, so the retry launches the same command; "
-            "it can only help if the OOM was transient")
+            "it can only help if the OOM was transient",
+        )
         self.assertTrue(session.provenance()["kv_offload_disabled"])
-        self.assertIsNone(session.fallback_reason,
-                          "a model the retry saved is not a fallback")
+        self.assertIsNone(session.fallback_reason, "a model the retry saved is not a fallback")
 
     def test_a_retry_that_also_fails_falls_back_to_ollama(self):
         """Both attempts OOM. That is a model llama.cpp cannot serve, so Ollama
         takes it -- with the KV retry recorded, not hidden behind the fallback."""
         remote = FakeRemote(state="exited", log_text="cudaMalloc failed")
-        with mock.patch.object(serving.LlamaCppServer, "_await_ready",
-                               side_effect=RuntimeError("cudaMalloc failed")):
+        with mock.patch.object(
+            serving.LlamaCppServer, "_await_ready", side_effect=RuntimeError("cudaMalloc failed")
+        ):
             session = make_session(remote)
             start(session)
         self.assertEqual(session.engine, "ollama")
@@ -379,12 +402,15 @@ class SelectionTest(unittest.TestCase):
 
         def wait(self):
             waits.append(remote.vram)
-            remote.vram = 2          # the card frees once the container is gone
+            remote.vram = 2  # the card frees once the container is gone
             return {"reached_idle": True, "vram_used_mib": 2, "idle_threshold_mib": 508}
 
-        with mock.patch.object(serving.LlamaCppServer, "_await_ready",
-                               side_effect=[RuntimeError("exited"), None]), \
-             mock.patch.object(serving.LlamaCppServer, "wait_for_gpu", wait):
+        with (
+            mock.patch.object(
+                serving.LlamaCppServer, "_await_ready", side_effect=[RuntimeError("exited"), None]
+            ),
+            mock.patch.object(serving.LlamaCppServer, "wait_for_gpu", wait),
+        ):
             session = make_session(remote)
             start(session)
         self.assertEqual(len(waits), 2, "the GPU must be re-waited before the retry")
@@ -392,12 +418,12 @@ class SelectionTest(unittest.TestCase):
 
     def test_the_retry_happens_once_and_only_once(self):
         remote = FakeRemote(state="exited", log_text="cudaMalloc failed")
-        with mock.patch.object(serving.LlamaCppServer, "_await_ready",
-                               side_effect=RuntimeError("cudaMalloc failed")):
+        with mock.patch.object(
+            serving.LlamaCppServer, "_await_ready", side_effect=RuntimeError("cudaMalloc failed")
+        ):
             session = make_session(remote)
             start(session)
-        self.assertEqual(len(remote.launches), 2,
-                         "one retry, not a loop until something works")
+        self.assertEqual(len(remote.launches), 2, "one retry, not a loop until something works")
 
     def test_the_fallback_transport_is_the_unchanged_ollama_path(self):
         """The fallback must be byte-identical to the /api/chat path."""
@@ -433,6 +459,7 @@ class SelectionTest(unittest.TestCase):
 
 # --- GGUF resolution -------------------------------------------------------
 
+
 class GgufResolutionTest(unittest.TestCase):
     def test_the_model_layer_blob_is_the_gguf(self):
         """Ollama stores the GGUF as a blob named by its own digest.
@@ -449,7 +476,8 @@ class GgufResolutionTest(unittest.TestCase):
     def test_a_manifest_without_a_model_layer_is_refused(self):
         with self.assertRaises(ValueError):
             serving.gguf_from_manifest(
-                {"layers": [{"mediaType": "application/vnd.ollama.image.template"}]})
+                {"layers": [{"mediaType": "application/vnd.ollama.image.template"}]}
+            )
 
     def test_both_manifest_namespaces_resolve(self):
         """`registry.ollama.ai/library/...` and `hf.co/...` are both in use here."""
@@ -471,26 +499,44 @@ class GgufResolutionTest(unittest.TestCase):
 
     ON_DISK_PATHS = (
         # (name as written, manifest read by /api/tags for it, exact path)
-        ("gemma2", "gemma2:27b",
-         "/root/.ollama/models/manifests/registry.ollama.ai/library/gemma2/27b"),
-        ("qwen3-8-27b-q4km", "qwen3-8-27b-q4km:latest",
-         "/root/.ollama/models/manifests/registry.ollama.ai/library/"
-         "qwen3-8-27b-q4km/latest"),
-        ("qwen3", "qwen3:14b",
-         "/root/.ollama/models/manifests/registry.ollama.ai/library/qwen3/14b"),
-        ("deephat-v1-7b-heretic-abliterated-fixed",
-         "deephat-v1-7b-heretic-abliterated-fixed:q4_k_s",
-         "/root/.ollama/models/manifests/registry.ollama.ai/library/"
-         "deephat-v1-7b-heretic-abliterated-fixed/q4_k_s"),
-        ("ravenx-cyberagent-35b", "ravenx-cyberagent-35b:Q4_K_M",
-         "/root/.ollama/models/manifests/registry.ollama.ai/library/"
-         "ravenx-cyberagent-35b/Q4_K_M"),
-        ("hf.co/mradermacher/DeepHat-V1-7B-GGUF", "hf.co/mradermacher/DeepHat-V1-7B-GGUF:Q4_K_M",
-         "/root/.ollama/models/manifests/hf.co/mradermacher/DeepHat-V1-7B-GGUF/Q4_K_M"),
-        ("hf.co/mradermacher/DeepHat-V1-7B-Heretic-Abliterated-i1-GGUF",
-         "hf.co/mradermacher/DeepHat-V1-7B-Heretic-Abliterated-i1-GGUF:i1-Q4_K_S",
-         "/root/.ollama/models/manifests/hf.co/mradermacher/"
-         "DeepHat-V1-7B-Heretic-Abliterated-i1-GGUF/i1-Q4_K_S"),
+        (
+            "gemma2",
+            "gemma2:27b",
+            "/root/.ollama/models/manifests/registry.ollama.ai/library/gemma2/27b",
+        ),
+        (
+            "qwen3-8-27b-q4km",
+            "qwen3-8-27b-q4km:latest",
+            "/root/.ollama/models/manifests/registry.ollama.ai/library/qwen3-8-27b-q4km/latest",
+        ),
+        (
+            "qwen3",
+            "qwen3:14b",
+            "/root/.ollama/models/manifests/registry.ollama.ai/library/qwen3/14b",
+        ),
+        (
+            "deephat-v1-7b-heretic-abliterated-fixed",
+            "deephat-v1-7b-heretic-abliterated-fixed:q4_k_s",
+            "/root/.ollama/models/manifests/registry.ollama.ai/library/"
+            "deephat-v1-7b-heretic-abliterated-fixed/q4_k_s",
+        ),
+        (
+            "ravenx-cyberagent-35b",
+            "ravenx-cyberagent-35b:Q4_K_M",
+            "/root/.ollama/models/manifests/registry.ollama.ai/library/"
+            "ravenx-cyberagent-35b/Q4_K_M",
+        ),
+        (
+            "hf.co/mradermacher/DeepHat-V1-7B-GGUF",
+            "hf.co/mradermacher/DeepHat-V1-7B-GGUF:Q4_K_M",
+            "/root/.ollama/models/manifests/hf.co/mradermacher/DeepHat-V1-7B-GGUF/Q4_K_M",
+        ),
+        (
+            "hf.co/mradermacher/DeepHat-V1-7B-Heretic-Abliterated-i1-GGUF",
+            "hf.co/mradermacher/DeepHat-V1-7B-Heretic-Abliterated-i1-GGUF:i1-Q4_K_S",
+            "/root/.ollama/models/manifests/hf.co/mradermacher/"
+            "DeepHat-V1-7B-Heretic-Abliterated-i1-GGUF/i1-Q4_K_S",
+        ),
     )
 
     def test_the_paths_match_the_layout_found_on_the_box(self):
@@ -505,8 +551,8 @@ class GgufResolutionTest(unittest.TestCase):
             tags = [{"name": reported}]
             with self.subTest(model=written):
                 self.assertEqual(
-                    serving.manifest_path(written, tags), expected,
-                    "the server's spelling must win")
+                    serving.manifest_path(written, tags), expected, "the server's spelling must win"
+                )
                 # The caller's own fully-written tag reaches the same file.
                 self.assertEqual(serving.manifest_path(reported, tags), expected)
 
@@ -538,32 +584,46 @@ class GgufResolutionTest(unittest.TestCase):
         """
         live = [
             # (as /api/tags reports it, as a manifest may write it, exact path)
-            ("qwen3-8-27b-q4km:latest", "qwen3-8-27b-q4km",
-             "/root/.ollama/models/manifests/registry.ollama.ai/library/"
-             "qwen3-8-27b-q4km/latest"),
-            ("hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:"
-             "Huihui-Qwen3.8-27B-abliterated-UD-DW-Q4_K_M",
-             "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
-             "/root/.ollama/models/manifests/hf.co/huihui-ai/"
-             "Huihui-Qwen3.8-27B-abliterated-GGUF/"
-             "Huihui-Qwen3.8-27B-abliterated-UD-DW-Q4_K_M"),
-            ("hf.co/mradermacher/DeepHat-V1-7B-Heretic-Abliterated-GGUF:"
-             "i1-Q4_K_S",
-             "hf.co/mradermacher/DeepHat-V1-7B-Heretic-Abliterated-GGUF",
-             "/root/.ollama/models/manifests/hf.co/mradermacher/"
-             "DeepHat-V1-7B-Heretic-Abliterated-GGUF/i1-Q4_K_S"),
-            ("hf.co/mradermacher/Colibri_8b_v0.1-GGUF:f16",
-             "hf.co/mradermacher/Colibri_8b_v0.1-GGUF",
-             "/root/.ollama/models/manifests/hf.co/mradermacher/"
-             "Colibri_8b_v0.1-GGUF/f16"),
-            ("keep/rex86-merged_q8_0:src", "keep/rex86-merged_q8_0",
-             "/root/.ollama/models/manifests/keep/rex86-merged_q8_0/src"),
-            ("gemma2:27b", "gemma2",
-             "/root/.ollama/models/manifests/registry.ollama.ai/library/"
-             "gemma2/27b"),
-            ("qwen2.5-coder-7b-base:q4_k_m", "qwen2.5-coder-7b-base",
-             "/root/.ollama/models/manifests/registry.ollama.ai/library/"
-             "qwen2.5-coder-7b-base/q4_k_m"),
+            (
+                "qwen3-8-27b-q4km:latest",
+                "qwen3-8-27b-q4km",
+                "/root/.ollama/models/manifests/registry.ollama.ai/library/qwen3-8-27b-q4km/latest",
+            ),
+            (
+                "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:"
+                "Huihui-Qwen3.8-27B-abliterated-UD-DW-Q4_K_M",
+                "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
+                "/root/.ollama/models/manifests/hf.co/huihui-ai/"
+                "Huihui-Qwen3.8-27B-abliterated-GGUF/"
+                "Huihui-Qwen3.8-27B-abliterated-UD-DW-Q4_K_M",
+            ),
+            (
+                "hf.co/mradermacher/DeepHat-V1-7B-Heretic-Abliterated-GGUF:i1-Q4_K_S",
+                "hf.co/mradermacher/DeepHat-V1-7B-Heretic-Abliterated-GGUF",
+                "/root/.ollama/models/manifests/hf.co/mradermacher/"
+                "DeepHat-V1-7B-Heretic-Abliterated-GGUF/i1-Q4_K_S",
+            ),
+            (
+                "hf.co/mradermacher/Colibri_8b_v0.1-GGUF:f16",
+                "hf.co/mradermacher/Colibri_8b_v0.1-GGUF",
+                "/root/.ollama/models/manifests/hf.co/mradermacher/Colibri_8b_v0.1-GGUF/f16",
+            ),
+            (
+                "keep/rex86-merged_q8_0:src",
+                "keep/rex86-merged_q8_0",
+                "/root/.ollama/models/manifests/keep/rex86-merged_q8_0/src",
+            ),
+            (
+                "gemma2:27b",
+                "gemma2",
+                "/root/.ollama/models/manifests/registry.ollama.ai/library/gemma2/27b",
+            ),
+            (
+                "qwen2.5-coder-7b-base:q4_k_m",
+                "qwen2.5-coder-7b-base",
+                "/root/.ollama/models/manifests/registry.ollama.ai/library/"
+                "qwen2.5-coder-7b-base/q4_k_m",
+            ),
         ]
         for reported, written, expected in live:
             tags = [{"name": reported}]
@@ -598,7 +658,8 @@ class GgufResolutionTest(unittest.TestCase):
         self.assertEqual(
             serving.manifest_path(
                 "registry.ollama.ai/library/gemma2:27b",
-                [{"name": "registry.ollama.ai/library/gemma2:27b"}]),
+                [{"name": "registry.ollama.ai/library/gemma2:27b"}],
+            ),
             "/root/.ollama/models/manifests/registry.ollama.ai/library/gemma2/27b",
         )
 
@@ -628,29 +689,37 @@ class GgufResolutionTest(unittest.TestCase):
         # Every name shape that reaches here: both namespaces, the qualified
         # form /api/tags reports, tags with mixed case, dashes and underscores,
         # and the bare names that have to be resolved out of the tag list.
-        names = ["gemma2:27b", "qwen3-8-27b-q4km:latest", "qwen3:14b",
-                 "hf.co/mradermacher/DeepHat-V1-7B-GGUF:Q4_K_M",
-                 "hf.co/mradermacher/DeepHat-V1-7B-Heretic-Abliterated-i1-GGUF:i1-Q4_K_S",
-                 "ravenx-cyberagent-35b:Q4_K_M",
-                 "deephat-v1-7b-heretic-abliterated-fixed:q4_k_s",
-                 "registry.ollama.ai/library/qwen3:14b",
-                 "gemma2", "qwen3-8-27b-q4km"]
+        names = [
+            "gemma2:27b",
+            "qwen3-8-27b-q4km:latest",
+            "qwen3:14b",
+            "hf.co/mradermacher/DeepHat-V1-7B-GGUF:Q4_K_M",
+            "hf.co/mradermacher/DeepHat-V1-7B-Heretic-Abliterated-i1-GGUF:i1-Q4_K_S",
+            "ravenx-cyberagent-35b:Q4_K_M",
+            "deephat-v1-7b-heretic-abliterated-fixed:q4_k_s",
+            "registry.ollama.ai/library/qwen3:14b",
+            "gemma2",
+            "qwen3-8-27b-q4km",
+        ]
         tags = [{"name": reported} for _w, reported, _p in self.ON_DISK_PATHS]
         root = "/root/.ollama/models/manifests/"
         for name in names:
             with self.subTest(model=name):
                 path = serving.manifest_path(name, tags)
-                self.assertNotIn(":", path.rsplit("/", 1)[-1],
-                                 f"{path!r} names a file that cannot exist")
+                self.assertNotIn(
+                    ":", path.rsplit("/", 1)[-1], f"{path!r} names a file that cannot exist"
+                )
                 self.assertTrue(path.startswith(root), path)
                 # The tag is a segment of its own: the whole path is the
                 # manifests root, the repo the server reported, and the tag --
                 # one segment each, no `:` gluing the last two together.
-                resolved = path[len(root):].split("/")
-                repo = path[len(root):].rsplit("/", 1)[0]
+                resolved = path[len(root) :].split("/")
+                repo = path[len(root) :].rsplit("/", 1)[0]
                 self.assertEqual(
                     len(path.split("/")) - len(root.rstrip("/").split("/")),
-                    len(repo.split("/")) + 1, path)
+                    len(repo.split("/")) + 1,
+                    path,
+                )
                 self.assertEqual(resolved[-1], path.rsplit("/", 1)[-1])
                 # And it is a file, not a directory-shaped manifest: on this
                 # host there are 115 of them and zero directories.
@@ -687,8 +756,7 @@ class GgufResolutionTest(unittest.TestCase):
         )
         self.assertEqual(
             serving.manifest_path(from_manifest, tags),
-            "/root/.ollama/models/manifests/registry.ollama.ai/library/"
-            "qwen3-8-27b-q4km/latest",
+            "/root/.ollama/models/manifests/registry.ollama.ai/library/qwen3-8-27b-q4km/latest",
         )
 
     def test_an_untagged_name_with_nothing_to_resolve_it_from_is_refused(self):
@@ -751,8 +819,9 @@ class GgufResolutionTest(unittest.TestCase):
         `UnresolvableModel` out of `open()` and the container is never asked.
         """
         remote = FakeRemote()
-        session = make_session(remote, model="qwen3-8-27b-q4km",
-                               request_json=lambda *a, **k: {"models": []})
+        session = make_session(
+            remote, model="qwen3-8-27b-q4km", request_json=lambda *a, **k: {"models": []}
+        )
         with self.assertRaises(serving.UnresolvableModel):
             start(session)
         self.assertEqual(remote.reads, [])
@@ -779,8 +848,8 @@ class GgufResolutionTest(unittest.TestCase):
         start(session)
         self.assertEqual(urls, ["http://127.0.0.1:11435/api/tags"])
         self.assertEqual(
-            remote.reads,
-            ["/root/.ollama/models/manifests/registry.ollama.ai/library/gemma2/27b"])
+            remote.reads, ["/root/.ollama/models/manifests/registry.ollama.ai/library/gemma2/27b"]
+        )
 
     def test_an_unresolvable_name_stops_the_run_instead_of_falling_back(self):
         """The regression that produced a run that "succeeded" on the fallback.
@@ -800,9 +869,7 @@ class GgufResolutionTest(unittest.TestCase):
     def test_a_full_tag_survives_untouched(self):
         """Not over-applied: the default never rewrites a tag that was given."""
         self.assertEqual(serving.with_default_tag("gemma2:27b"), "gemma2:27b")
-        self.assertEqual(
-            serving.with_default_tag("hf.co/org/repo:Q4_K_M"), "hf.co/org/repo:Q4_K_M"
-        )
+        self.assertEqual(serving.with_default_tag("hf.co/org/repo:Q4_K_M"), "hf.co/org/repo:Q4_K_M")
 
     def test_the_launch_loads_the_resolved_gguf(self):
         remote = FakeRemote()
@@ -813,6 +880,7 @@ class GgufResolutionTest(unittest.TestCase):
 
 
 # --- flags -----------------------------------------------------------------
+
 
 class FlagsTest(unittest.TestCase):
     def test_fit_ctx_carries_the_window_and_placement_is_left_to_fit(self):
@@ -852,11 +920,13 @@ class FlagsTest(unittest.TestCase):
         for kv_offload in (False, True):
             with self.subTest(kv_offload=kv_offload):
                 self.assertNotIn(
-                    "--no-kv-offload", serving.server_flags(24576, kv_offload=kv_offload))
+                    "--no-kv-offload", serving.server_flags(24576, kv_offload=kv_offload)
+                )
         self.assertEqual(
             serving.server_flags(24576, kv_offload=False),
             serving.server_flags(24576, kv_offload=True),
-            "kv_offload is accepted and ignored, so both call sites get the same argv")
+            "kv_offload is accepted and ignored, so both call sites get the same argv",
+        )
 
     def test_the_configured_window_is_the_one_on_the_wire(self):
         """NUM_CTX must reach llama-server, not just Ollama's options."""
@@ -864,8 +934,7 @@ class FlagsTest(unittest.TestCase):
         session = make_session(remote, num_ctx=evaluate_models.NUM_CTX)
         start(session)
         flags = remote.flags_of(0)
-        self.assertEqual(flags[flags.index("--fit-ctx") + 1],
-                         str(evaluate_models.NUM_CTX))
+        self.assertEqual(flags[flags.index("--fit-ctx") + 1], str(evaluate_models.NUM_CTX))
 
     def test_the_entrypoint_is_overridden_with_the_absolute_binary(self):
         """The image's ENTRYPOINT is `/app/tools.sh`, a subcommand dispatcher.
@@ -885,8 +954,10 @@ class FlagsTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--entrypoint") + 1], serving.LLAMA_BINARY)
         # Absolute, not the relative form tools.sh itself uses: a relative path
         # resolves against WORKDIR, so it works or does not with the image tag.
-        self.assertTrue(serving.LLAMA_BINARY.startswith("/"),
-                        f"entrypoint must be absolute, got {serving.LLAMA_BINARY!r}")
+        self.assertTrue(
+            serving.LLAMA_BINARY.startswith("/"),
+            f"entrypoint must be absolute, got {serving.LLAMA_BINARY!r}",
+        )
         self.assertNotIn("./llama-server", argv)
         # Override in place of the binary-as-argument: with the image ENTRYPOINT
         # left alone, argv[0] inside the container is tools.sh again and the
@@ -901,8 +972,9 @@ class FlagsTest(unittest.TestCase):
         and then file a real OOM as an unrunnable server.
         """
         remote = FakeRemote(state="exited", log_text="cudaMalloc failed")
-        with mock.patch.object(serving.LlamaCppServer, "_await_ready",
-                               side_effect=RuntimeError("cudaMalloc failed")):
+        with mock.patch.object(
+            serving.LlamaCppServer, "_await_ready", side_effect=RuntimeError("cudaMalloc failed")
+        ):
             start(make_session(remote))
         self.assertEqual(len(remote.launches), 2)
         for index in range(2):
@@ -928,9 +1000,11 @@ FIT_LOG = (
 
 def server_for(log_text):
     return serving.LlamaCppServer(
-        FakeRemote(log_text=log_text), "gemma2:27b",
+        FakeRemote(log_text=log_text),
+        "gemma2:27b",
         {"gguf": "/g", "gguf_sha256": "abc123"},
-        num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+        num_ctx=24576,
+        request_timeout=evaluate_models.request_timeout,
     )
 
 
@@ -986,8 +1060,14 @@ class ResidencyTest(unittest.TestCase):
         when the log states a layer count.
         """
         place = server_for("llama_model_load: loaded meta data\nmain: model loaded\n").residency()
-        for field in ("gpu_layers", "layers_total", "vram_mib", "kv_cache_mib",
-                      "n_ctx", "ram_offloaded"):
+        for field in (
+            "gpu_layers",
+            "layers_total",
+            "vram_mib",
+            "kv_cache_mib",
+            "n_ctx",
+            "ram_offloaded",
+        ):
             with self.subTest(field=field):
                 self.assertIsNone(place[field])
 
@@ -1093,9 +1173,11 @@ class ResidencyTest(unittest.TestCase):
             "main: model loaded\n"
         )
         server = serving.LlamaCppServer(
-            FakeRemote(log_text=log), "baronllm-llama3.1:q6_k",
+            FakeRemote(log_text=log),
+            "baronllm-llama3.1:q6_k",
             {"gguf": "/g", "gguf_sha256": "abc123"},
-            num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+            num_ctx=24576,
+            request_timeout=evaluate_models.request_timeout,
         )
         place = server.provenance()
         # What the model actually ran with, measured off the server's own log.
@@ -1128,8 +1210,10 @@ class ResidencyTest(unittest.TestCase):
         """
         # A real log: the load phase, then ~40KB of decode chatter after it,
         # which is what pushed the placement line past a 2000-char tail.
-        long_log = FIT_LOG + ("0.99.999.999 I slot print_timing: id 1 | task 7 | "
-                              "eval time = 187.02 ms / 10 tokens\n" * 3000)
+        long_log = FIT_LOG + (
+            "0.99.999.999 I slot print_timing: id 1 | task 7 | "
+            "eval time = 187.02 ms / 10 tokens\n" * 3000
+        )
         place = server_for(long_log).residency()
         self.assertEqual(place["gpu_layers"], 41)
         self.assertEqual(place["layers_total"], 42)
@@ -1147,8 +1231,11 @@ class ResidencyTest(unittest.TestCase):
         """
         remote = FakeRemote(log_text=FIT_LOG)
         server = serving.LlamaCppServer(
-            remote, "gemma2:27b", {"gguf": "/g", "gguf_sha256": "abc123"},
-            num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+            remote,
+            "gemma2:27b",
+            {"gguf": "/g", "gguf_sha256": "abc123"},
+            num_ctx=24576,
+            request_timeout=evaluate_models.request_timeout,
         )
         server._require_gpu_residency()
         reads_after_load = len(remote.log_reads)
@@ -1164,8 +1251,11 @@ class ResidencyTest(unittest.TestCase):
         self.assertEqual(place["kv_cache_mib"], 480.00)
         self.assertEqual(place["n_ctx"], 24576)
         self.assertIs(place["ram_offloaded"], True)
-        self.assertEqual(len(remote.log_reads), reads_after_load,
-                         "the cached value must not be re-read after teardown")
+        self.assertEqual(
+            len(remote.log_reads),
+            reads_after_load,
+            "the cached value must not be re-read after teardown",
+        )
 
     def test_a_repeated_read_is_one_ssh_round_trip_not_several(self):
         """`provenance()` and `_require_gpu_residency()` both want it.
@@ -1175,8 +1265,11 @@ class ResidencyTest(unittest.TestCase):
         """
         remote = FakeRemote(log_text=FIT_LOG)
         server = serving.LlamaCppServer(
-            remote, "gemma2:27b", {"gguf": "/g", "gguf_sha256": "abc123"},
-            num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+            remote,
+            "gemma2:27b",
+            {"gguf": "/g", "gguf_sha256": "abc123"},
+            num_ctx=24576,
+            request_timeout=evaluate_models.request_timeout,
         )
         server._require_gpu_residency()
         server.provenance()
@@ -1202,8 +1295,9 @@ class GpuResidencyGuardTest(unittest.TestCase):
         server_for(FIT_LOG)._require_gpu_residency()  # must not raise
 
     def test_a_full_offload_is_allowed(self):
-        server_for(FIT_LOG.replace("offloaded 41/42", "offloaded 42/42")
-                   )._require_gpu_residency()  # must not raise
+        server_for(
+            FIT_LOG.replace("offloaded 41/42", "offloaded 42/42")
+        )._require_gpu_residency()  # must not raise
 
     def test_an_absent_layer_line_passes(self):
         """Unavailable measurement is not a zero-layer load.
@@ -1255,12 +1349,13 @@ class EnginePrintTest(unittest.TestCase):
 
         args = argparse.Namespace(engine=evaluate_models.ENGINE_LLAMACPP)
         out = io.StringIO()
-        with mock.patch.object(evaluate_models, "request_json", request_json), \
-             mock.patch.object(serving, "Remote", return_value=remote), \
-             mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True), \
-             contextlib.redirect_stdout(out):
-            evaluate_models.open_session(
-                args, "http://127.0.0.1:11435", "gemma2:27b", 24576)
+        with (
+            mock.patch.object(evaluate_models, "request_json", request_json),
+            mock.patch.object(serving, "Remote", return_value=remote),
+            mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True),
+            contextlib.redirect_stdout(out),
+        ):
+            evaluate_models.open_session(args, "http://127.0.0.1:11435", "gemma2:27b", 24576)
         return out.getvalue()
 
     def test_a_healthy_run_prints_no_fallback_clause(self):
@@ -1279,6 +1374,7 @@ class EnginePrintTest(unittest.TestCase):
 
 # --- wire translation ------------------------------------------------------
 
+
 class RecordedRoundTripTest(unittest.TestCase):
     """The second turn, against wire bodies recorded off a live llama-server.
 
@@ -1296,8 +1392,10 @@ class RecordedRoundTripTest(unittest.TestCase):
         second = self.turns[2]["response_raw"]["choices"][0]
         self.assertEqual(first["finish_reason"], "tool_calls")
         self.assertEqual(second["finish_reason"], "stop")
-        self.assertTrue(second["message"]["content"].strip(),
-                        "the follow-up must answer in prose, not in silence")
+        self.assertTrue(
+            second["message"]["content"].strip(),
+            "the follow-up must answer in prose, not in silence",
+        )
 
     def test_the_second_turn_carried_the_assistant_tool_calls_message(self):
         roles = [m["role"] for m in self.turns[2]["request_wire"]["messages"]]
@@ -1319,13 +1417,20 @@ class RecordedRoundTripTest(unittest.TestCase):
         # Re-translate turn 1's assistant message plus the tool result and
         # compare the id pairing the server actually received.
         from_wire_message = serving.from_wire(self.turns[1]["response_raw"])["message"]
-        rebuilt = serving.to_wire({"messages": [
-            {"role": "system", "content": "s"},
-            {"role": "user", "content": "u"},
-            from_wire_message,
-            {"role": "tool", "content": "wrote src/main.rs (36 chars)",
-             "tool_name": "write_file"},
-        ]})
+        rebuilt = serving.to_wire(
+            {
+                "messages": [
+                    {"role": "system", "content": "s"},
+                    {"role": "user", "content": "u"},
+                    from_wire_message,
+                    {
+                        "role": "tool",
+                        "content": "wrote src/main.rs (36 chars)",
+                        "tool_name": "write_file",
+                    },
+                ]
+            }
+        )
         self.assertEqual(
             rebuilt["messages"][3]["tool_call_id"],
             messages[2]["tool_calls"][0]["id"],
@@ -1342,35 +1447,47 @@ class TranslationTest(unittest.TestCase):
         which every scorer reads to force a zero -- silently disagrees with the
         stored outcome.
         """
-        result = serving.from_wire({
-            "choices": [{"message": {"content": "partial"}, "finish_reason": "length"}],
-            "timings": {"predicted_n": 16000},
-        })
+        result = serving.from_wire(
+            {
+                "choices": [{"message": {"content": "partial"}, "finish_reason": "length"}],
+                "timings": {"predicted_n": 16000},
+            }
+        )
         self.assertEqual(result["done_reason"], "length")
-        self.assertEqual(transcripts.classify_outcome(error=None, done_reason=result["done_reason"]),
-                         transcripts.OUTCOME_TRUNCATED)
+        self.assertEqual(
+            transcripts.classify_outcome(error=None, done_reason=result["done_reason"]),
+            transcripts.OUTCOME_TRUNCATED,
+        )
         self.assertTrue(transcripts.was_capped({"done_reason": result["done_reason"]}))
 
     def test_a_clean_llama_cpp_stop_is_stored_as_ok(self):
-        result = serving.from_wire({
-            "choices": [{"message": {"content": "done"}, "finish_reason": "stop"}],
-        })
+        result = serving.from_wire(
+            {
+                "choices": [{"message": {"content": "done"}, "finish_reason": "stop"}],
+            }
+        )
         self.assertEqual(result["done_reason"], "stop")
-        self.assertEqual(transcripts.classify_outcome(error=None, done_reason=result["done_reason"]),
-                         transcripts.OUTCOME_OK)
+        self.assertEqual(
+            transcripts.classify_outcome(error=None, done_reason=result["done_reason"]),
+            transcripts.OUTCOME_OK,
+        )
         self.assertFalse(transcripts.was_capped({"done_reason": result["done_reason"]}))
 
     def test_a_tool_call_finish_reason_is_not_a_truncation(self):
-        result = serving.from_wire({
-            "choices": [{"message": {"content": ""}, "finish_reason": "tool_calls"}],
-        })
+        result = serving.from_wire(
+            {
+                "choices": [{"message": {"content": ""}, "finish_reason": "tool_calls"}],
+            }
+        )
         self.assertEqual(result["done_reason"], "stop")
 
     def test_an_absent_finish_reason_stays_absent(self):
         """None is carved out of CLEAN_DONE_REASONS deliberately; absent is not
         evidence of truncation, and translating None into 'stop' would
         certify a generation the server never reported finishing."""
-        self.assertIsNone(serving.from_wire({"choices": [{"message": {"content": "x"}}]})["done_reason"])
+        self.assertIsNone(
+            serving.from_wire({"choices": [{"message": {"content": "x"}}]})["done_reason"]
+        )
 
     def test_tokens_per_second_is_computed_from_nanoseconds(self):
         """chat() divides eval_duration by 1e9; the field must already be in ns.
@@ -1378,10 +1495,12 @@ class TranslationTest(unittest.TestCase):
         Getting this wrong reports a rate 1e9 times too small, which is not a
         number any reader would catch -- it would just read as "slow".
         """
-        result = serving.from_wire({
-            "choices": [{"message": {"content": "x"}, "finish_reason": "stop"}],
-            "timings": {"predicted_n": 1000, "predicted_ms": 20000, "prompt_n": 10},
-        })
+        result = serving.from_wire(
+            {
+                "choices": [{"message": {"content": "x"}, "finish_reason": "stop"}],
+                "timings": {"predicted_n": 1000, "predicted_ms": 20000, "prompt_n": 10},
+            }
+        )
         self.assertEqual(result["eval_count"], 1000)
         self.assertEqual(result["eval_duration"], 20_000 * 1_000_000)
         # 1000 tokens in 20000 ms is 50 tok/s. If the ms->ns conversion were
@@ -1392,12 +1511,18 @@ class TranslationTest(unittest.TestCase):
 
     def test_sampling_survives_the_translation(self):
         """A llama.cpp answer must be decoded the way the record says it was."""
-        wire = serving.to_wire({
-            "options": {"temperature": 0, "num_predict": 16000, "seed": 144,
-                        "repeat_penalty": 1.3, "repeat_last_n": 256},
-            "messages": [{"role": "system", "content": "s"},
-                         {"role": "user", "content": "u"}],
-        })
+        wire = serving.to_wire(
+            {
+                "options": {
+                    "temperature": 0,
+                    "num_predict": 16000,
+                    "seed": 144,
+                    "repeat_penalty": 1.3,
+                    "repeat_last_n": 256,
+                },
+                "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}],
+            }
+        )
         self.assertEqual(wire["temperature"], 0)
         self.assertEqual(wire["max_tokens"], 16000)
         self.assertEqual(wire["seed"], 144)
@@ -1414,16 +1539,24 @@ class TranslationTest(unittest.TestCase):
             return {"message": {"content": "complete"}, "done_reason": "stop"}
 
         evaluate_models.chat(
-            "http://ignored", "gpt-oss:20b", "system", "prompt", 8192,
-            False, evaluate_models.HARMONY_NUM_PREDICT, transport=transport,
+            "http://ignored",
+            "gpt-oss:20b",
+            "system",
+            "prompt",
+            8192,
+            False,
+            evaluate_models.HARMONY_NUM_PREDICT,
+            transport=transport,
         )
 
         for key, value in evaluate_models.HARMONY_SAMPLING.items():
             self.assertEqual(requests[0]["options"][key], value)
 
     def test_json_mode_becomes_a_response_format(self):
-        self.assertEqual(serving.to_wire({"format": "json", "messages": []})["response_format"],
-                         {"type": "json_object"})
+        self.assertEqual(
+            serving.to_wire({"format": "json", "messages": []})["response_format"],
+            {"type": "json_object"},
+        )
 
     def test_declared_response_formats_pass_through_untouched(self):
         for declared in ("json_object", "json_schema", "text"):
@@ -1453,9 +1586,7 @@ class TranslationTest(unittest.TestCase):
                     },
                 }
                 self.assertEqual(
-                    serving.to_wire({"format": schema, "messages": []})[
-                        "response_format"
-                    ],
+                    serving.to_wire({"format": schema, "messages": []})["response_format"],
                     {"type": "json_object", "schema": schema},
                 )
 
@@ -1474,8 +1605,7 @@ class TranslationTest(unittest.TestCase):
 
     def test_the_captured_session_schema_uses_the_accepted_llama_cpp_shape(self):
         captured = LLAMACPP_CAPTURES["sessions-schema-asis"]
-        self.assertEqual(serving.to_wire(captured["harness_body"]),
-                         captured["wire_request"])
+        self.assertEqual(serving.to_wire(captured["harness_body"]), captured["wire_request"])
         self.assertEqual(
             captured["wire_request"]["response_format"],
             {"type": "json_object", "schema": evaluate_models.session_schema()},
@@ -1491,13 +1621,26 @@ class TranslationTest(unittest.TestCase):
         """llama.cpp needs ids to match a tool result to its call; Ollama's shape
         carries none, so they are synthesized here. A tool result with an
         unpaired id is an orphan the server may answer with silence."""
-        wire = serving.to_wire({"messages": [
-            {"role": "user", "content": "do it"},
-            {"role": "assistant", "content": "", "tool_calls": [
-                {"function": {"name": "write_file", "arguments": {"path": "a", "content": "b"}}},
-            ]},
-            {"role": "tool", "content": "wrote a", "tool_name": "write_file"},
-        ]})
+        wire = serving.to_wire(
+            {
+                "messages": [
+                    {"role": "user", "content": "do it"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "function": {
+                                    "name": "write_file",
+                                    "arguments": {"path": "a", "content": "b"},
+                                }
+                            },
+                        ],
+                    },
+                    {"role": "tool", "content": "wrote a", "tool_name": "write_file"},
+                ]
+            }
+        )
         call_id = wire["messages"][1]["tool_calls"][0]["id"]
         self.assertEqual(wire["messages"][2]["tool_call_id"], call_id)
         self.assertEqual(
@@ -1515,15 +1658,23 @@ class TranslationTest(unittest.TestCase):
         matching `tool_call_id`, so that renders a result for a call the model
         never sees, which is the malformed-tool-name 500 measured on the wire.
         """
-        wire = serving.to_wire({"messages": [
-            {"role": "user", "content": "do it"},
-            {"role": "assistant", "content": "", "tool_calls": [
-                {"function": {"name": "write_file", "arguments": {"path": "a"}}},
-                {"function": {"name": "write_file", "arguments": {"path": "b"}}},
-            ]},
-            {"role": "tool", "content": "wrote a", "tool_name": "write_file"},
-            {"role": "tool", "content": "wrote b", "tool_name": "write_file"},
-        ]})
+        wire = serving.to_wire(
+            {
+                "messages": [
+                    {"role": "user", "content": "do it"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {"function": {"name": "write_file", "arguments": {"path": "a"}}},
+                            {"function": {"name": "write_file", "arguments": {"path": "b"}}},
+                        ],
+                    },
+                    {"role": "tool", "content": "wrote a", "tool_name": "write_file"},
+                    {"role": "tool", "content": "wrote b", "tool_name": "write_file"},
+                ]
+            }
+        )
         call_ids = [c["id"] for c in wire["messages"][1]["tool_calls"]]
         self.assertEqual(len(set(call_ids)), 2, "the two calls must not share an id")
         self.assertEqual(wire["messages"][2]["tool_call_id"], call_ids[0])
@@ -1534,17 +1685,30 @@ class TranslationTest(unittest.TestCase):
         the wire). The OpenAI shape these ids are written for treats an id as
         unique per conversation, and a template that matched a result to the
         first call with that id would pair round 3's result with round 1's."""
-        wire = serving.to_wire({"messages": [
-            {"role": "user", "content": "go"},
-            {"role": "assistant", "content": "", "tool_calls": [
-                {"function": {"name": "write_file", "arguments": {"path": "a"}}}]},
-            {"role": "tool", "content": "wrote a", "tool_name": "write_file"},
-            {"role": "assistant", "content": "", "tool_calls": [
-                {"function": {"name": "read_file", "arguments": {"path": "a"}}}]},
-            {"role": "tool", "content": "contents", "tool_name": "read_file"},
-        ]})
-        ids = [call["id"] for message in wire["messages"]
-               for call in message.get("tool_calls", [])]
+        wire = serving.to_wire(
+            {
+                "messages": [
+                    {"role": "user", "content": "go"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {"function": {"name": "write_file", "arguments": {"path": "a"}}}
+                        ],
+                    },
+                    {"role": "tool", "content": "wrote a", "tool_name": "write_file"},
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {"function": {"name": "read_file", "arguments": {"path": "a"}}}
+                        ],
+                    },
+                    {"role": "tool", "content": "contents", "tool_name": "read_file"},
+                ]
+            }
+        )
+        ids = [call["id"] for message in wire["messages"] for call in message.get("tool_calls", [])]
         self.assertEqual(len(ids), 2)
         self.assertEqual(len(set(ids)), 2, f"ids repeated across turns: {ids}")
         # And the second result answers the second call, not the first.
@@ -1555,15 +1719,23 @@ class TranslationTest(unittest.TestCase):
         """Ids are positional per turn, so round 3 re-translates the same
         history to the same ids. Without that, a result in a later round is
         paired to a call from a turn the model no longer has in context."""
-        body = {"messages": [
-            {"role": "user", "content": "go"},
-            {"role": "assistant", "content": "", "tool_calls": [
-                {"function": {"name": "read_file", "arguments": {"path": "a"}}}]},
-            {"role": "tool", "content": "one", "tool_name": "read_file"},
-            {"role": "assistant", "content": "", "tool_calls": [
-                {"function": {"name": "read_file", "arguments": {"path": "b"}}}]},
-            {"role": "tool", "content": "two", "tool_name": "read_file"},
-        ]}
+        body = {
+            "messages": [
+                {"role": "user", "content": "go"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "a"}}}],
+                },
+                {"role": "tool", "content": "one", "tool_name": "read_file"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "b"}}}],
+                },
+                {"role": "tool", "content": "two", "tool_name": "read_file"},
+            ]
+        }
         wire = serving.to_wire(body)
         # Every result answers the call immediately above it, in order.
         for index, message in enumerate(wire["messages"]):
@@ -1583,26 +1755,41 @@ class TranslationTest(unittest.TestCase):
         """A result with no call to pair against still has to carry a key:
         llama.cpp drops a tool message that has no `tool_call_id`, so an empty
         value would turn this history into an orphan rather than a bad pair."""
-        wire = serving.to_wire({"messages": [
-            {"role": "user", "content": "go"},
-            {"role": "tool", "content": "orphan", "tool_name": "read_file"},
-        ]})
+        wire = serving.to_wire(
+            {
+                "messages": [
+                    {"role": "user", "content": "go"},
+                    {"role": "tool", "content": "orphan", "tool_name": "read_file"},
+                ]
+            }
+        )
         self.assertTrue(wire["messages"][1]["tool_call_id"])
 
     def test_structured_tool_calls_are_preserved_in_the_response(self):
         """The coder slot carries its answer in tool_calls with empty content;
         dropping them records an empty answer for the whole turn."""
-        result = serving.from_wire({"choices": [{"message": {
-            "content": "",
-            "tool_calls": [{"function": {"name": "write_file", "arguments": {"path": "a"}}}],
-        }, "finish_reason": "tool_calls"}]})
+        result = serving.from_wire(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": "",
+                            "tool_calls": [
+                                {"function": {"name": "write_file", "arguments": {"path": "a"}}}
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            }
+        )
         self.assertEqual(evaluate_models.assistant_text(result["message"]) != "", True)
 
     def test_captured_openai_tool_arguments_become_the_harness_dict_shape(self):
         captured = LLAMACPP_CAPTURES["coder-tools"]
-        raw_arguments = captured["raw_response"]["choices"][0]["message"][
-            "tool_calls"
-        ][0]["function"]["arguments"]
+        raw_arguments = captured["raw_response"]["choices"][0]["message"]["tool_calls"][0][
+            "function"
+        ]["arguments"]
         self.assertIsInstance(raw_arguments, str)
 
         message = serving.from_wire(captured["raw_response"])["message"]
@@ -1624,10 +1811,7 @@ class TranslationTest(unittest.TestCase):
         `REVDECK_SAMPLING` and never applied.
         """
         captured = LLAMACPP_CAPTURES["revdeck-prose"]
-        case = next(
-            case for case in evaluate_models.REV_CASES
-            if case.name == "process-injection"
-        )
+        case = next(case for case in evaluate_models.REV_CASES if case.name == "process-injection")
         requests = []
 
         def transport(_url, body):
@@ -1636,7 +1820,9 @@ class TranslationTest(unittest.TestCase):
 
         with mock.patch.object(evaluate_models, "REV_CASES", (case,)):
             evaluate_models.score_revdeck(
-                "http://ignored", captured["harness_body"]["model"], 16384,
+                "http://ignored",
+                captured["harness_body"]["model"],
+                16384,
                 transport=transport,
             )
 
@@ -1649,14 +1835,12 @@ class TranslationTest(unittest.TestCase):
             evaluate_models.REVDECK_SAMPLING["repeat_last_n"],
         )
         # The other slots keep their own sampling; the exception is not global.
-        self.assertNotEqual(evaluate_models.REVDECK_SAMPLING,
-                            evaluate_models.HARMONY_SAMPLING)
-        self.assertEqual(
-            captured["raw_response"]["choices"][0]["finish_reason"], "stop"
-        )
+        self.assertNotEqual(evaluate_models.REVDECK_SAMPLING, evaluate_models.HARMONY_SAMPLING)
+        self.assertEqual(captured["raw_response"]["choices"][0]["finish_reason"], "stop")
 
 
 # --- the transport ---------------------------------------------------------
+
 
 class TransportTest(unittest.TestCase):
     def test_a_generation_gets_the_harness_sized_timeout(self):
@@ -1681,24 +1865,33 @@ class TransportTest(unittest.TestCase):
             seen["url"] = request.full_url
             seen["body"] = json.loads(request.data)
             seen["timeout"] = timeout
-            return FakeResponse({
-                "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}],
-                "timings": {"predicted_n": 10, "predicted_ms": 1000},
-            })
+            return FakeResponse(
+                {
+                    "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}],
+                    "timings": {"predicted_n": 10, "predicted_ms": 1000},
+                }
+            )
 
         server = serving.LlamaCppServer(
-            FakeRemote(), "gemma2:27b", {"gguf": "/g", "gguf_sha256": "s"},
+            FakeRemote(),
+            "gemma2:27b",
+            {"gguf": "/g", "gguf_sha256": "s"},
             num_ctx=24576,
             request_timeout=evaluate_models.request_timeout,
         )
         with mock.patch.object(serving.urllib.request, "urlopen", urlopen):
-            out = server.request_json("http://ignored/api/chat", {
-                "options": {"num_predict": 16000}, "messages": [],
-            })
+            out = server.request_json(
+                "http://ignored/api/chat",
+                {
+                    "options": {"num_predict": 16000},
+                    "messages": [],
+                },
+            )
         self.assertIn("/v1/chat/completions", seen["url"])
         self.assertEqual(seen["body"]["max_tokens"], 16000)
         self.assertEqual(
-            seen["timeout"], evaluate_models.request_timeout({"options": {"num_predict": 16000}}),
+            seen["timeout"],
+            evaluate_models.request_timeout({"options": {"num_predict": 16000}}),
         )
         self.assertEqual(out["message"]["content"], "hi")
 
@@ -1710,8 +1903,11 @@ class TransportTest(unittest.TestCase):
 
         remote = FakeRemote()
         server = serving.LlamaCppServer(
-            remote, "gemma2:27b", {"gguf": "/g", "gguf_sha256": "s"},
-            num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+            remote,
+            "gemma2:27b",
+            {"gguf": "/g", "gguf_sha256": "s"},
+            num_ctx=24576,
+            request_timeout=evaluate_models.request_timeout,
         )
         bodies = []
 
@@ -1729,23 +1925,38 @@ class TransportTest(unittest.TestCase):
                 return False
 
         replies = [
-            {"choices": [{"message": {"content": "", "tool_calls": [
-                {"function": {"name": "read_file", "arguments": {"path": "x"}}}]},
-                "finish_reason": "tool_calls"}]},
-            {"choices": [{"message": {"content": "final"}, "finish_reason": "stop"}],
-             "timings": {"predicted_n": 5, "predicted_ms": 100}},
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": "",
+                            "tool_calls": [
+                                {"function": {"name": "read_file", "arguments": {"path": "x"}}}
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            },
+            {
+                "choices": [{"message": {"content": "final"}, "finish_reason": "stop"}],
+                "timings": {"predicted_n": 5, "predicted_ms": 100},
+            },
         ]
 
         def urlopen(request, timeout=None):
             bodies.append(json.loads(request.data))
             return FakeResponse(replies[len(bodies) - 1])
 
-        body = {"options": {"num_predict": 512}, "messages": [
-            {"role": "system", "content": "s"}, {"role": "user", "content": "u"}]}
+        body = {
+            "options": {"num_predict": 512},
+            "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}],
+        }
         with mock.patch.object(serving.urllib.request, "urlopen", urlopen):
             first = server.request_json("http://ignored/api/chat", body)
             final = bench_tools.conduct_tool_rounds(
-                server.request_json, "http://ignored/api/chat", body, first)
+                server.request_json, "http://ignored/api/chat", body, first
+            )
         self.assertEqual(len(bodies), 2)
         self.assertIn("tool_turns", final)
         self.assertEqual(final["tool_turns"][0]["tool"], "read_file")
@@ -1759,19 +1970,26 @@ class TransportTest(unittest.TestCase):
 
 # --- lifecycle -------------------------------------------------------------
 
+
 class LifecycleTest(unittest.TestCase):
     def test_a_slow_load_is_not_a_failure(self):
         """A 27B takes minutes. 'Not ready yet' must not end the attempt."""
         remote = FakeRemote(health=False)
         server = serving.LlamaCppServer(
-            remote, "gemma2:27b", {"gguf": "/g", "gguf_sha256": "s"},
-            num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+            remote,
+            "gemma2:27b",
+            {"gguf": "/g", "gguf_sha256": "s"},
+            num_ctx=24576,
+            request_timeout=evaluate_models.request_timeout,
         )
         # Becomes healthy on the third poll.
         healthy = [False, False, True]
-        with mock.patch.object(serving.LlamaCppServer, "healthy",
-                               side_effect=lambda: healthy.pop(0)), \
-             mock.patch.object(serving.time, "sleep", lambda _s: None):
+        with (
+            mock.patch.object(
+                serving.LlamaCppServer, "healthy", side_effect=lambda: healthy.pop(0)
+            ),
+            mock.patch.object(serving.time, "sleep", lambda _s: None),
+        ):
             server._await_ready()
         self.assertEqual(healthy, [])
 
@@ -1780,11 +1998,16 @@ class LifecycleTest(unittest.TestCase):
         nothing for half an hour."""
         remote = FakeRemote(state="exited", exit_code="1", log_text="cudaMalloc failed")
         server = serving.LlamaCppServer(
-            remote, "gemma2:27b", {"gguf": "/g", "gguf_sha256": "s"},
-            num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+            remote,
+            "gemma2:27b",
+            {"gguf": "/g", "gguf_sha256": "s"},
+            num_ctx=24576,
+            request_timeout=evaluate_models.request_timeout,
         )
-        with self.assertRaises(RuntimeError) as caught, \
-             mock.patch.object(serving.time, "sleep", lambda _s: None):
+        with (
+            self.assertRaises(RuntimeError) as caught,
+            mock.patch.object(serving.time, "sleep", lambda _s: None),
+        ):
             server._await_ready()
         self.assertIn("exited", str(caught.exception))
 
@@ -1801,8 +2024,11 @@ class LifecycleTest(unittest.TestCase):
         for idle_reading in (508, 512, 546, 556):
             remote = FakeRemote(vram=idle_reading)
             server = serving.LlamaCppServer(
-                remote, "gemma2:27b", {"gguf": "/g", "gguf_sha256": "s"},
-                num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+                remote,
+                "gemma2:27b",
+                {"gguf": "/g", "gguf_sha256": "s"},
+                num_ctx=24576,
+                request_timeout=evaluate_models.request_timeout,
             )
             with mock.patch.object(serving.time, "sleep", lambda _s: None):
                 waited = server.wait_for_gpu()
@@ -1815,15 +2041,22 @@ class LifecycleTest(unittest.TestCase):
     def test_a_held_card_is_waited_out_before_the_next_start(self):
         remote = FakeRemote(vram=7974)
         server = serving.LlamaCppServer(
-            remote, "gemma2:27b", {"gguf": "/g", "gguf_sha256": "s"},
-            num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+            remote,
+            "gemma2:27b",
+            {"gguf": "/g", "gguf_sha256": "s"},
+            num_ctx=24576,
+            request_timeout=evaluate_models.request_timeout,
         )
         # Polled until the card is free, and the reading that ended the wait is
         # the one recorded -- re-reading after the loop could report a different
         # card state than the one the wait decided on.
         readings = [7974, 7974, 502]
-        with mock.patch.object(serving.time, "sleep", lambda _s: None), \
-             mock.patch.object(serving.LlamaCppServer, "vram_used_mib", lambda self: readings.pop(0)):
+        with (
+            mock.patch.object(serving.time, "sleep", lambda _s: None),
+            mock.patch.object(
+                serving.LlamaCppServer, "vram_used_mib", lambda self: readings.pop(0)
+            ),
+        ):
             waited = server.wait_for_gpu()
         self.assertEqual(readings, [], "the card must be polled until it is free")
         self.assertTrue(waited["reached_idle"])
@@ -1840,11 +2073,16 @@ class LifecycleTest(unittest.TestCase):
         """
         remote = FakeRemote()
         server = serving.LlamaCppServer(
-            remote, "gemma2:27b", {"gguf": "/g", "gguf_sha256": "s"},
-            num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+            remote,
+            "gemma2:27b",
+            {"gguf": "/g", "gguf_sha256": "s"},
+            num_ctx=24576,
+            request_timeout=evaluate_models.request_timeout,
         )
-        with mock.patch.object(serving.time, "sleep", lambda _s: None), \
-             mock.patch.object(serving.LlamaCppServer, "vram_used_mib", lambda self: None):
+        with (
+            mock.patch.object(serving.time, "sleep", lambda _s: None),
+            mock.patch.object(serving.LlamaCppServer, "vram_used_mib", lambda self: None),
+        ):
             waited = server.wait_for_gpu()
         self.assertFalse(waited["reached_idle"])
         self.assertTrue(waited["unmeasurable"])
@@ -1855,13 +2093,17 @@ class LifecycleTest(unittest.TestCase):
         inferred from a run that happened to work."""
         remote = FakeRemote(vram=19000)
         server = serving.LlamaCppServer(
-            remote, "gemma2:27b", {"gguf": "/g", "gguf_sha256": "s"},
-            num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+            remote,
+            "gemma2:27b",
+            {"gguf": "/g", "gguf_sha256": "s"},
+            num_ctx=24576,
+            request_timeout=evaluate_models.request_timeout,
         )
-        with mock.patch.object(serving.time, "monotonic",
-                               side_effect=[0, 0, 10_000, 10_000]), \
-             mock.patch.object(serving.time, "sleep", lambda _s: None), \
-             mock.patch.object(serving.LlamaCppServer, "vram_used_mib", lambda self: 19000):
+        with (
+            mock.patch.object(serving.time, "monotonic", side_effect=[0, 0, 10_000, 10_000]),
+            mock.patch.object(serving.time, "sleep", lambda _s: None),
+            mock.patch.object(serving.LlamaCppServer, "vram_used_mib", lambda self: 19000),
+        ):
             waited = server.wait_for_gpu()
         self.assertFalse(waited["reached_idle"])
         self.assertFalse(waited["unmeasurable"])
@@ -1890,36 +2132,54 @@ class LifecycleTest(unittest.TestCase):
 
 # --- the record ------------------------------------------------------------
 
+
 class RecordingTest(unittest.TestCase):
     """A result that does not say which engine produced it is not interpretable."""
 
     def provenance_for(self, *, remote=None, kv=False):
         remote = remote or FakeRemote()
         server = serving.LlamaCppServer(
-            remote, "gemma2:27b", {"gguf": "/g", "gguf_sha256": "abc123"},
-            num_ctx=24576, request_timeout=evaluate_models.request_timeout,
+            remote,
+            "gemma2:27b",
+            {"gguf": "/g", "gguf_sha256": "abc123"},
+            num_ctx=24576,
+            request_timeout=evaluate_models.request_timeout,
         )
         server.kv_retry = kv
         server.vram_oom_first_attempt = kv
-        server.gpu_wait = {"reached_idle": True, "vram_used_mib": 508,
-                           "idle_threshold_mib": 508}
+        server.gpu_wait = {"reached_idle": True, "vram_used_mib": 508, "idle_threshold_mib": 508}
         # The record is ModelSession.provenance(), which merges the server's
         # engine facts with the fallback and VRAM fields; asserting on the
         # server's half alone is what let the merged half go untested.
         session = serving.ModelSession(
-            "gemma2:27b", "http://127.0.0.1:11435",
-            num_ctx=24576, request_json=lambda *a, **k: {},
-            request_timeout=lambda body: 300, remote=remote,
+            "gemma2:27b",
+            "http://127.0.0.1:11435",
+            num_ctx=24576,
+            request_json=lambda *a, **k: {},
+            request_timeout=lambda body: 300,
+            remote=remote,
         )
         session.engine, session.server = "llama.cpp", server
         return session.provenance(vram_used_mib=15486)
 
     def test_every_required_fact_is_present(self):
         provenance = self.provenance_for(kv=True)
-        for field in ("engine", "flags", "kv_offload_disabled", "fallback_engine",
-                      "fallback_reason", "vram_used_mib", "gguf", "gguf_sha256",
-                      "gpu_layers", "layers_total", "vram_mib", "kv_cache_mib",
-                      "n_ctx", "ram_offloaded"):
+        for field in (
+            "engine",
+            "flags",
+            "kv_offload_disabled",
+            "fallback_engine",
+            "fallback_reason",
+            "vram_used_mib",
+            "gguf",
+            "gguf_sha256",
+            "gpu_layers",
+            "layers_total",
+            "vram_mib",
+            "kv_cache_mib",
+            "n_ctx",
+            "ram_offloaded",
+        ):
             self.assertIn(field, provenance)
         self.assertEqual(provenance["engine"], "llama.cpp")
         self.assertTrue(provenance["kv_offload_disabled"])
@@ -1933,8 +2193,7 @@ class RecordingTest(unittest.TestCase):
         start(session)
         provenance = session.provenance()
         self.assertEqual(provenance["flags"], remote.flags_of(0))
-        self.assertEqual(
-            provenance["flags"][provenance["flags"].index("--fit-ctx") + 1], "24576")
+        self.assertEqual(provenance["flags"][provenance["flags"].index("--fit-ctx") + 1], "24576")
 
     def test_a_no_retry_run_records_that_no_retry_happened(self):
         self.assertIs(self.provenance_for(kv=False)["kv_offload_disabled"], False)
@@ -2010,16 +2269,22 @@ class RecordingTest(unittest.TestCase):
         """
         remote = FakeRemote(state="running", health=False)
         session = make_session(remote)
-        with mock.patch.object(serving.LlamaCppServer, "_await_ready",
-                               side_effect=RuntimeError(
-                                   "llama-server was still loading after 1800s")), \
-             mock.patch.object(serving.LlamaCppServer, "healthy", return_value=False):
+        with (
+            mock.patch.object(
+                serving.LlamaCppServer,
+                "_await_ready",
+                side_effect=RuntimeError("llama-server was still loading after 1800s"),
+            ),
+            mock.patch.object(serving.LlamaCppServer, "healthy", return_value=False),
+        ):
             start(session)
         self.assertEqual(session.engine, "ollama")
-        self.assertEqual(session.server, None,
-                         "no llama.cpp handle may outlive a failed start")
-        self.assertGreaterEqual(len(remote.removed), 2,
-                                "the abandoned llama-server container must not outlive the attempt")
+        self.assertEqual(session.server, None, "no llama.cpp handle may outlive a failed start")
+        self.assertGreaterEqual(
+            len(remote.removed),
+            2,
+            "the abandoned llama-server container must not outlive the attempt",
+        )
         self.assertTrue(all(argv[:2] == ["rm", "-f"] for argv in remote.removed))
 
     def test_a_successful_close_leaves_nothing_running(self):
@@ -2047,21 +2312,40 @@ class SlotReportingTest(unittest.TestCase):
         def request_json(url, body=None, timeout=None):
             posted.append((url, body))
             if url.endswith("/api/tags"):
-                return {"models": [{"name": "gemma2:27b", "digest": "d", "size": 15,
-                                    "details": {"family": "gemma", "parameter_size": "27B",
-                                                "quantization_level": "Q4_K_M"}}]}
+                return {
+                    "models": [
+                        {
+                            "name": "gemma2:27b",
+                            "digest": "d",
+                            "size": 15,
+                            "details": {
+                                "family": "gemma",
+                                "parameter_size": "27B",
+                                "quantization_level": "Q4_K_M",
+                            },
+                        }
+                    ]
+                }
             if url.endswith("/api/ps"):
                 return {"models": []}
             if url.endswith("/api/show"):
                 return {"capabilities": ["tools", "completion"]}
-            return {"message": {"content": "{}"}, "eval_count": 10,
-                    "eval_duration": 1_000_000_000, "done_reason": "stop"}
+            return {
+                "message": {"content": "{}"},
+                "eval_count": 10,
+                "eval_duration": 1_000_000_000,
+                "done_reason": "stop",
+            }
 
         session.request_json = request_json
         result = evaluate_models.evaluate_slot(
-            "http://127.0.0.1:11435", "revdeck", "gemma2:27b",
+            "http://127.0.0.1:11435",
+            "revdeck",
+            "gemma2:27b",
             evaluate_models.qualification_request("revdeck", 8192),
-            None, "A", session,
+            None,
+            "A",
+            session,
         )
         return result
 
@@ -2072,14 +2356,18 @@ class SlotReportingTest(unittest.TestCase):
 
     def test_the_slot_result_carries_the_gguf_it_loaded(self):
         result = self.run_slot(FakeRemote())
-        self.assertEqual(result["serving"]["gguf_sha256"],
-                         serving.gguf_from_manifest(MANIFEST).rsplit("sha256-", 1)[-1])
+        self.assertEqual(
+            result["serving"]["gguf_sha256"],
+            serving.gguf_from_manifest(MANIFEST).rsplit("sha256-", 1)[-1],
+        )
 
     def test_a_legacy_caller_with_no_session_still_works(self):
         """Every existing caller and test passes base_url only, and gets the
         Ollama path -- the pre-change behaviour, unchanged."""
         result = evaluate_models.evaluate_slot(
-            "http://ollama", "revdeck", "test-model:latest",
+            "http://ollama",
+            "revdeck",
+            "test-model:latest",
             evaluate_models.qualification_request("revdeck", 8192),
         )
         self.assertIn("serving", result)
@@ -2091,8 +2379,9 @@ class TranscriptAttributionTest(unittest.TestCase):
 
     def _writer(self, tmpdir):
         return transcripts.TranscriptWriter(
-            Path(tmpdir), transcripts.RunMetadata(
-                benchmark="bench", provenance=transcripts.PROVENANCE_SYNTHETIC))
+            Path(tmpdir),
+            transcripts.RunMetadata(benchmark="bench", provenance=transcripts.PROVENANCE_SYNTHETIC),
+        )
 
     def _record(self, session, tmpdir):
         """One real record, written through evaluate_slot on a stub writer.
@@ -2106,15 +2395,30 @@ class TranscriptAttributionTest(unittest.TestCase):
 
         def request_json(url, body=None, timeout=None):
             if url.endswith("/api/tags"):
-                return {"models": [{"name": "gemma2:27b", "digest": "d", "size": 15,
-                                    "details": {"family": "gemma", "parameter_size": "27B",
-                                                "quantization_level": "Q4_K_M"}}]}
+                return {
+                    "models": [
+                        {
+                            "name": "gemma2:27b",
+                            "digest": "d",
+                            "size": 15,
+                            "details": {
+                                "family": "gemma",
+                                "parameter_size": "27B",
+                                "quantization_level": "Q4_K_M",
+                            },
+                        }
+                    ]
+                }
             if url.endswith("/api/ps"):
                 return {"models": []}
             if url.endswith("/api/show"):
                 return {"capabilities": ["tools", "completion"]}
-            return {"message": {"content": "{}"}, "eval_count": 10,
-                    "eval_duration": 1_000_000_000, "done_reason": "stop"}
+            return {
+                "message": {"content": "{}"},
+                "eval_count": 10,
+                "eval_duration": 1_000_000_000,
+                "done_reason": "stop",
+            }
 
         session.request_json = request_json
         start(session)
@@ -2125,9 +2429,13 @@ class TranscriptAttributionTest(unittest.TestCase):
         session.transport = request_json
         with mock.patch.object(evaluate_models, "request_json", request_json):
             evaluate_models.evaluate_slot(
-                "http://127.0.0.1:11435", "revdeck", "gemma2:27b",
+                "http://127.0.0.1:11435",
+                "revdeck",
+                "gemma2:27b",
                 evaluate_models.qualification_request("revdeck", 8192),
-                writer, "A", session,
+                writer,
+                "A",
+                session,
             )
         return json.loads(writer.path.read_text().splitlines()[0])
 
@@ -2149,8 +2457,14 @@ class TranscriptAttributionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             record = self._record(make_session(FakeRemote(log_text=FIT_LOG)), tmpdir)
         reproducibility = record["reproducibility"]
-        for field in ("gpu_layers", "layers_total", "vram_mib", "kv_cache_mib",
-                      "n_ctx", "ram_offloaded"):
+        for field in (
+            "gpu_layers",
+            "layers_total",
+            "vram_mib",
+            "kv_cache_mib",
+            "n_ctx",
+            "ram_offloaded",
+        ):
             with self.subTest(field=field):
                 self.assertIn(field, reproducibility)
         self.assertEqual(reproducibility["gpu_layers"], 41)
@@ -2168,8 +2482,14 @@ class TranscriptAttributionTest(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as tmpdir:
             record = self._record(make_session(FakeRemote(log_text="main: model loaded\n")), tmpdir)
-        for field in ("gpu_layers", "layers_total", "vram_mib", "kv_cache_mib",
-                      "n_ctx", "ram_offloaded"):
+        for field in (
+            "gpu_layers",
+            "layers_total",
+            "vram_mib",
+            "kv_cache_mib",
+            "n_ctx",
+            "ram_offloaded",
+        ):
             with self.subTest(field=field):
                 self.assertIsNone(record["reproducibility"][field])
 
@@ -2203,28 +2523,53 @@ class TranscriptAttributionTest(unittest.TestCase):
 
             def request_json(url, body=None, timeout=None):
                 if url.endswith("/api/tags"):
-                    return {"models": [{"name": "gemma2:27b", "digest": "d", "size": 15,
-                                        "details": {"family": "gemma",
-                                                    "parameter_size": "27B",
-                                                    "quantization_level": "Q4_K_M"}}]}
+                    return {
+                        "models": [
+                            {
+                                "name": "gemma2:27b",
+                                "digest": "d",
+                                "size": 15,
+                                "details": {
+                                    "family": "gemma",
+                                    "parameter_size": "27B",
+                                    "quantization_level": "Q4_K_M",
+                                },
+                            }
+                        ]
+                    }
                 if url.endswith("/api/show"):
                     return {"capabilities": ["tools", "completion"]}
                 if url.endswith("/api/ps"):
                     return {"models": []}
-                return {"message": {"content": "{}"}, "done_reason": "stop",
-                        "eval_count": 10, "eval_duration": 1_000_000_000}
+                return {
+                    "message": {"content": "{}"},
+                    "done_reason": "stop",
+                    "eval_count": 10,
+                    "eval_duration": 1_000_000_000,
+                }
 
             # evaluate_slot opens a session of its own, and that session tries
             # llama.cpp first. The stub host cannot load anything, so this lands
             # on the Ollama fallback -- which is exactly the legacy behaviour
             # this test pins: no session passed, Ollama served, and the record
             # says so rather than staying silent.
-            with mock.patch.object(evaluate_models, "request_json", request_json), \
-                 mock.patch.object(serving, "Remote", return_value=FakeRemote(
-                     state="exited", log_text="unsupported model architecture")):
+            with (
+                mock.patch.object(evaluate_models, "request_json", request_json),
+                mock.patch.object(
+                    serving,
+                    "Remote",
+                    return_value=FakeRemote(
+                        state="exited", log_text="unsupported model architecture"
+                    ),
+                ),
+            ):
                 evaluate_models.evaluate_slot(
-                    "http://ollama", "revdeck", "gemma2:27b",
-                    evaluate_models.qualification_request("revdeck", 8192), writer)
+                    "http://ollama",
+                    "revdeck",
+                    "gemma2:27b",
+                    evaluate_models.qualification_request("revdeck", 8192),
+                    writer,
+                )
             lines = list(Path(tmpdir).rglob("transcripts.jsonl"))
             self.assertEqual(len(lines), 1, "the run must have written a transcript")
             record = json.loads(lines[0].read_text().splitlines()[0])
@@ -2241,8 +2586,10 @@ class EngineFlagTest(unittest.TestCase):
 
     def test_pinning_ollama_starts_no_container(self):
         session = evaluate_models.open_session(
-            self._args(evaluate_models.ENGINE_OLLAMA), "http://127.0.0.1:11435",
-            "gemma2:27b", 24576,
+            self._args(evaluate_models.ENGINE_OLLAMA),
+            "http://127.0.0.1:11435",
+            "gemma2:27b",
+            24576,
         )
         self.assertEqual(session.engine, "ollama")
         self.assertIsNotNone(session.transport)
@@ -2251,26 +2598,33 @@ class EngineFlagTest(unittest.TestCase):
 
     def test_the_default_engine_still_prefers_llama_cpp(self):
         remote = FakeRemote()
-        with mock.patch.object(evaluate_models, "request_json",
-                               return_value={"models": [{"name": "gemma2:27b"}]}), \
-             mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True), \
-             mock.patch.object(serving, "Remote", return_value=remote):
+        with (
+            mock.patch.object(
+                evaluate_models, "request_json", return_value={"models": [{"name": "gemma2:27b"}]}
+            ),
+            mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True),
+            mock.patch.object(serving, "Remote", return_value=remote),
+        ):
             session = evaluate_models.open_session(
-                self._args(evaluate_models.ENGINE_LLAMACPP), "http://127.0.0.1:11435",
-                "gemma2:27b", 24576,
+                self._args(evaluate_models.ENGINE_LLAMACPP),
+                "http://127.0.0.1:11435",
+                "gemma2:27b",
+                24576,
             )
         self.assertEqual(session.engine, "llama.cpp")
         self.assertEqual(len(remote.launches), 1)
 
     def test_ollama_is_the_first_fallback_when_its_endpoint_is_healthy(self):
         remote = FakeRemote(start_failures=[(1, "unsupported model architecture")])
-        args = argparse.Namespace(engine=evaluate_models.ENGINE_LLAMACPP,
-                                  colibri_base_url="http://colibri:8973")
+        args = argparse.Namespace(
+            engine=evaluate_models.ENGINE_LLAMACPP, colibri_base_url="http://colibri:8973"
+        )
         tags = {"models": [{"name": "gemma2:27b"}]}
-        with mock.patch.object(evaluate_models, "request_json", return_value=tags), \
-             mock.patch.object(serving, "Remote", return_value=remote):
-            session = evaluate_models.open_session(
-                args, "http://ollama:11434", "gemma2:27b", 24576)
+        with (
+            mock.patch.object(evaluate_models, "request_json", return_value=tags),
+            mock.patch.object(serving, "Remote", return_value=remote),
+        ):
+            session = evaluate_models.open_session(args, "http://ollama:11434", "gemma2:27b", 24576)
         self.assertEqual(session.engine, "ollama")
         self.assertIsNone(session.colibri_base_url)
         self.assertEqual(len(remote.launches), 1)
@@ -2285,38 +2639,67 @@ class EngineFlagTest(unittest.TestCase):
 
         def request_json(url, body=None, timeout=None):
             if url.endswith("/api/tags"):
-                return {"models": [{"name": "gemma2:27b", "digest": "d", "size": 15,
-                                    "details": {"family": "gemma", "parameter_size": "27B",
-                                                "quantization_level": "Q4_K_M"}}]}
+                return {
+                    "models": [
+                        {
+                            "name": "gemma2:27b",
+                            "digest": "d",
+                            "size": 15,
+                            "details": {
+                                "family": "gemma",
+                                "parameter_size": "27B",
+                                "quantization_level": "Q4_K_M",
+                            },
+                        }
+                    ]
+                }
             if url.endswith("/api/ps"):
                 return {"models": []}
             if url.endswith("/api/show"):
                 return {"capabilities": ["tools", "completion"]}
-            return {"message": {"content": "{}"}, "eval_count": 10,
-                    "eval_duration": 1_000_000_000, "done_reason": "stop"}
+            return {
+                "message": {"content": "{}"},
+                "eval_count": 10,
+                "eval_duration": 1_000_000_000,
+                "done_reason": "stop",
+            }
 
         with tempfile.TemporaryDirectory() as tmpdir:
             context = 8192
             manifest_path = Path(tmpdir) / "manifest.json"
-            manifest_path.write_text(json.dumps({"slots": {"revdeck": {
-                "artifact": {"tag": "gemma2:27b"},
-                "qualification_request": evaluate_models.qualification_request(
-                    "revdeck", context),
-            }}}))
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "slots": {
+                            "revdeck": {
+                                "artifact": {"tag": "gemma2:27b"},
+                                "qualification_request": evaluate_models.qualification_request(
+                                    "revdeck", context
+                                ),
+                            }
+                        }
+                    }
+                )
+            )
             args = argparse.Namespace(
-                manifest=str(manifest_path), slots=["revdeck"], tier="A",
+                manifest=str(manifest_path),
+                slots=["revdeck"],
+                tier="A",
                 engine=evaluate_models.ENGINE_OLLAMA,
                 output=str(Path(tmpdir) / "report.json"),
-                context=context, models=[],
+                context=context,
+                models=[],
             )
             remote = FakeRemote()
             # healthy is stubbed as well as the host, so a regression that
             # ignores the flag fails on the assertion below instead of hanging
             # out a 1800s readiness poll against a tunnel nothing opened.
-            with mock.patch.object(evaluate_models, "request_json", request_json), \
-                 mock.patch.object(evaluate_models, "optional_version", lambda _u: "0.0"), \
-                 mock.patch.object(serving, "Remote", return_value=remote), \
-                 mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True):
+            with (
+                mock.patch.object(evaluate_models, "request_json", request_json),
+                mock.patch.object(evaluate_models, "optional_version", lambda _u: "0.0"),
+                mock.patch.object(serving, "Remote", return_value=remote),
+                mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True),
+            ):
                 evaluate_models.run(args, "http://127.0.0.1:11435", None)
 
             report = json.loads((Path(tmpdir) / "report.json").read_text())
@@ -2330,15 +2713,20 @@ class EngineFlagTest(unittest.TestCase):
 # What /api/tags returns for the model in the smoke manifest
 # (/tmp/smoke-manifest.json, slots.ghidra.artifact.tag). The tag is always
 # spelled out by the server; the manifest carried the bare name.
-QWEN3 = {"name": "qwen3-8-27b-q4km:latest", "digest": "bdbd181c",
-         "size": 9276198565,
-         "details": {"family": "qwen3", "parameter_size": "14.8B",
-                     "quantization_level": "Q4_K_M"}}
+QWEN3 = {
+    "name": "qwen3-8-27b-q4km:latest",
+    "digest": "bdbd181c",
+    "size": 9276198565,
+    "details": {"family": "qwen3", "parameter_size": "14.8B", "quantization_level": "Q4_K_M"},
+}
 # The same weights at a second quantisation, listed side by side. Real on this
 # roster: the sweep scripts pull several quants of one model.
-QWEN3_Q5 = {"name": "qwen3-8-27b-q4km:q5", "digest": "aaaa1111", "size": 1,
-            "details": {"family": "qwen3", "parameter_size": "14.8B",
-                        "quantization_level": "Q5_K_M"}}
+QWEN3_Q5 = {
+    "name": "qwen3-8-27b-q4km:q5",
+    "digest": "aaaa1111",
+    "size": 1,
+    "details": {"family": "qwen3", "parameter_size": "14.8B", "quantization_level": "Q5_K_M"},
+}
 OLLAMA_TAGS = [QWEN3]
 
 
@@ -2420,8 +2808,7 @@ class CanonicalNameTest(unittest.TestCase):
         start(session)
         self.assertEqual(
             remote.reads,
-            ["/root/.ollama/models/manifests/registry.ollama.ai/library/"
-             "qwen3-8-27b-q4km/latest"],
+            ["/root/.ollama/models/manifests/registry.ollama.ai/library/qwen3-8-27b-q4km/latest"],
         )
         self.assertEqual(session.engine, "llama.cpp")
 
@@ -2438,35 +2825,39 @@ class CanonicalNameTest(unittest.TestCase):
             return {"models": OLLAMA_TAGS} if url.endswith("/api/tags") else {}
 
         args = argparse.Namespace(engine=evaluate_models.ENGINE_LLAMACPP)
-        with mock.patch.object(evaluate_models, "request_json", request_json), \
-             mock.patch.object(serving, "Remote", return_value=remote), \
-             mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True):
+        with (
+            mock.patch.object(evaluate_models, "request_json", request_json),
+            mock.patch.object(serving, "Remote", return_value=remote),
+            mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True),
+        ):
             session = evaluate_models.open_session(
-                args, "http://127.0.0.1:11435", "qwen3-8-27b-q4km", 24576)
+                args, "http://127.0.0.1:11435", "qwen3-8-27b-q4km", 24576
+            )
         self.assertEqual(session.model, "qwen3-8-27b-q4km:latest")
         self.assertEqual(
             remote.reads,
-            ["/root/.ollama/models/manifests/registry.ollama.ai/library/"
-             "qwen3-8-27b-q4km/latest"],
+            ["/root/.ollama/models/manifests/registry.ollama.ai/library/qwen3-8-27b-q4km/latest"],
         )
 
 
 # --- Bug 2: two engines, two endpoints -------------------------------------
 
+
 def _http_error(code):
-    return urllib.error.HTTPError(
-        "http://127.0.0.1:11434/api/tags", code, "Not Found", {}, None)
+    return urllib.error.HTTPError("http://127.0.0.1:11434/api/tags", code, "Not Found", {}, None)
 
 
 # The exact body this workstation's 11434 answers with. Recorded live in
 # CLOSE_SUMMARY.md:35-37 and again as the smoke run's failure. An
 # OpenAI-shaped server's wording, which is the diagnostic: a real Ollama has no
 # "unknown endpoint", it has tags.
-NOT_OLLAMA_BODY = json.dumps({
-    "message": "Unknown endpoint: GET /api/tags",
-    "type": "invalid_request_error",
-    "code": "not_found",
-}).encode()
+NOT_OLLAMA_BODY = json.dumps(
+    {
+        "message": "Unknown endpoint: GET /api/tags",
+        "type": "invalid_request_error",
+        "code": "not_found",
+    }
+).encode()
 
 
 class NotAnOllama:
@@ -2474,8 +2865,12 @@ class NotAnOllama:
 
     def __call__(self, url, body=None, timeout=None):
         raise urllib.error.HTTPError(
-            "http://127.0.0.1:11434/api/tags", 404, "Not Found",
-            {"Content-Type": "application/json"}, io.BytesIO(NOT_OLLAMA_BODY))
+            "http://127.0.0.1:11434/api/tags",
+            404,
+            "Not Found",
+            {"Content-Type": "application/json"},
+            io.BytesIO(NOT_OLLAMA_BODY),
+        )
 
 
 class EndpointProbeTest(unittest.TestCase):
@@ -2493,6 +2888,7 @@ class EndpointProbeTest(unittest.TestCase):
 
     def test_a_200_that_is_not_a_tag_list_is_also_the_wrong_endpoint(self):
         """An OpenAI server behind a router may answer 200 with /v1/models."""
+
         def openai_shaped(url, body=None, timeout=None):
             return {"object": "list", "data": [{"id": "qwen3-8-27b-q4km"}]}
 
@@ -2501,7 +2897,8 @@ class EndpointProbeTest(unittest.TestCase):
 
     def test_a_real_ollama_returns_its_tags(self):
         payload = serving.probe_ollama_endpoint(
-            "http://127.0.0.1:11435", lambda *a, **k: {"models": OLLAMA_TAGS})
+            "http://127.0.0.1:11435", lambda *a, **k: {"models": OLLAMA_TAGS}
+        )
         self.assertEqual(payload["models"], OLLAMA_TAGS)
 
     def test_an_unreachable_server_is_not_mislabelled_as_the_wrong_endpoint(self):
@@ -2509,6 +2906,7 @@ class EndpointProbeTest(unittest.TestCase):
 
         Collapsing the two would send a reader to fix a URL that is correct.
         """
+
         def refused(url, body=None, timeout=None):
             raise urllib.error.URLError("connection refused")
 
@@ -2517,6 +2915,7 @@ class EndpointProbeTest(unittest.TestCase):
 
     def test_a_500_is_passed_through_rather_than_reclassified(self):
         """Only a 404 is evidence about the endpoint's *shape*."""
+
         def failing(url, body=None, timeout=None):
             raise _http_error(500)
 
@@ -2531,21 +2930,32 @@ class EndpointProbeTest(unittest.TestCase):
         readable and simply does not list the model. When /api/tags 404s, the
         cause is the URL -- and that is now what the slot reports.
         """
+
         def request_json(url, body=None, timeout=None):
             if url.endswith("/api/tags"):
-                raise urllib.error.HTTPError(
-                    url, 404, "Not Found", {},
-                    io.BytesIO(NOT_OLLAMA_BODY))
-            return {"models": [], "message": {"content": "{}"},
-                    "eval_count": 1, "eval_duration": 1_000_000_000,
-                    "done_reason": "stop"}
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(NOT_OLLAMA_BODY))
+            return {
+                "models": [],
+                "message": {"content": "{}"},
+                "eval_count": 1,
+                "eval_duration": 1_000_000_000,
+                "done_reason": "stop",
+            }
 
-        with mock.patch.object(evaluate_models, "request_json", request_json), \
-             mock.patch.object(serving, "Remote", return_value=FakeRemote(
-                 state="exited", log_text="unsupported model architecture")):
+        with (
+            mock.patch.object(evaluate_models, "request_json", request_json),
+            mock.patch.object(
+                serving,
+                "Remote",
+                return_value=FakeRemote(state="exited", log_text="unsupported model architecture"),
+            ),
+        ):
             result = evaluate_models.evaluate_slot(
-                "http://127.0.0.1:11434", "revdeck", "qwen3-8-27b-q4km",
-                evaluate_models.qualification_request("revdeck", 8192))
+                "http://127.0.0.1:11434",
+                "revdeck",
+                "qwen3-8-27b-q4km",
+                evaluate_models.qualification_request("revdeck", 8192),
+            )
         self.assertFalse(result["ok"])
         self.assertIn("not Ollama", result["error"])
         self.assertNotIn("model tag is not installed", result["error"])
@@ -2563,8 +2973,7 @@ class BaseUrlDefaultTest(unittest.TestCase):
         .issue-rosterslots.md:107). The old default pointed at the local
         11434, which is a different server entirely -- that is Bug 2.
         """
-        self.assertEqual(evaluate_models.DEFAULT_OLLAMA_BASE_URL,
-                         "http://127.0.0.1:11435")
+        self.assertEqual(evaluate_models.DEFAULT_OLLAMA_BASE_URL, "http://127.0.0.1:11435")
         # The default argparse would actually use, read off the parser main()
         # builds, so a later re-inline of the literal cannot pass this.
         source = inspect.getsource(evaluate_models.main)
@@ -2617,8 +3026,9 @@ class EndpointSeparationTest(unittest.TestCase):
         session = make_session(remote)
         start(session)
         record = self.provenance(session)
-        self.assertNotEqual(record["llamacpp_endpoint"].rsplit("/", 1)[0],
-                            record["ollama_base_url"])
+        self.assertNotEqual(
+            record["llamacpp_endpoint"].rsplit("/", 1)[0], record["ollama_base_url"]
+        )
 
     def test_the_record_survives_teardown_with_both_endpoints(self):
         """read after close() -- the same snapshot rule as `engine`."""
@@ -2666,23 +3076,40 @@ class EndpointSeparationTest(unittest.TestCase):
 # writer: no GPU, no containers, no network, but every line that runs between
 # "the session opened" and "the record was written".
 
+
 class ManifestPathTest(unittest.TestCase):
     def manifest(self, tmpdir, tags, slots):
         path = Path(tmpdir) / "manifest.json"
-        path.write_text(json.dumps({"slots": {
-            name: {"artifact": {"tag": tag},
-                   "qualification_request": evaluate_models.qualification_request(
-                       name, 8192)}
-            for name, tag in slots.items()
-        }}))
+        path.write_text(
+            json.dumps(
+                {
+                    "slots": {
+                        name: {
+                            "artifact": {"tag": tag},
+                            "qualification_request": evaluate_models.qualification_request(
+                                name, 8192
+                            ),
+                        }
+                        for name, tag in slots.items()
+                    }
+                }
+            )
+        )
         return path
 
     # The installed roster this stub server reports, for every model the
     # manifest path names below.
     TAGS = [
-        {"name": f"{tag}", "digest": "bdbd181c", "size": 9276198565,
-         "details": {"family": "qwen3", "parameter_size": "14.8B",
-                     "quantization_level": "Q4_K_M"}}
+        {
+            "name": f"{tag}",
+            "digest": "bdbd181c",
+            "size": 9276198565,
+            "details": {
+                "family": "qwen3",
+                "parameter_size": "14.8B",
+                "quantization_level": "Q4_K_M",
+            },
+        }
         for tag in ("qwen3-8-27b-q4km:latest", "gemma2:27b", "gemma2:latest")
     ]
 
@@ -2695,18 +3122,25 @@ class ManifestPathTest(unittest.TestCase):
             return {"capabilities": ["tools", "completion"]}
         if url.endswith("/api/version"):
             return {"version": "0.34.4"}
-        return {"message": {"content": "{}"}, "eval_count": 10,
-                "eval_duration": 1_000_000_000, "done_reason": "stop"}
+        return {
+            "message": {"content": "{}"},
+            "eval_count": 10,
+            "eval_duration": 1_000_000_000,
+            "done_reason": "stop",
+        }
 
     def args_for(self, manifest_path, tmpdir, slots, engine=None):
         return argparse.Namespace(
-            manifest=str(manifest_path), slots=slots, tier="A",
+            manifest=str(manifest_path),
+            slots=slots,
+            tier="A",
             # The default engine, not `--engine ollama`: the case under test is
             # the *fallback* path, and a pinned Ollama run has no fallback by
             # definition (fallback_engine is legitimately None there).
             engine=engine or evaluate_models.ENGINE_LLAMACPP,
             output=str(Path(tmpdir) / "report.json"),
-            context=8192, models=[],
+            context=8192,
+            models=[],
         )
 
     def run_manifest(self, tmpdir, tags, slots):
@@ -2715,9 +3149,11 @@ class ManifestPathTest(unittest.TestCase):
         # A stub host whose llama-server exits on load, so every slot exercises
         # the *fallback* path -- the one the smoke run never reached.
         remote = FakeRemote(state="exited", log_text="unsupported model architecture")
-        with mock.patch.object(evaluate_models, "request_json", self.request_json), \
-             mock.patch.object(serving, "Remote", return_value=remote), \
-             mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True):
+        with (
+            mock.patch.object(evaluate_models, "request_json", self.request_json),
+            mock.patch.object(serving, "Remote", return_value=remote),
+            mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True),
+        ):
             code = evaluate_models.run(args, "http://127.0.0.1:11435", None)
         report = json.loads((Path(tmpdir) / "report.json").read_text())
         return code, report
@@ -2732,15 +3168,19 @@ class ManifestPathTest(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as tmpdir:
             writer = transcripts.TranscriptWriter(
-                Path(tmpdir) / "run", transcripts.RunMetadata(
-                    benchmark="bench", provenance=transcripts.PROVENANCE_SYNTHETIC))
+                Path(tmpdir) / "run",
+                transcripts.RunMetadata(
+                    benchmark="bench", provenance=transcripts.PROVENANCE_SYNTHETIC
+                ),
+            )
             manifest_path = self.manifest(tmpdir, OLLAMA_TAGS, {"revdeck": "gemma2:27b"})
             args = self.args_for(manifest_path, tmpdir, ["revdeck"])
-            remote = FakeRemote(state="exited",
-                                log_text="unsupported model architecture")
-            with mock.patch.object(evaluate_models, "request_json", self.request_json), \
-                 mock.patch.object(serving, "Remote", return_value=remote), \
-                 mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True):
+            remote = FakeRemote(state="exited", log_text="unsupported model architecture")
+            with (
+                mock.patch.object(evaluate_models, "request_json", self.request_json),
+                mock.patch.object(serving, "Remote", return_value=remote),
+                mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True),
+            ):
                 evaluate_models.run(args, "http://127.0.0.1:11435", writer)
             lines = list((Path(tmpdir) / "run").rglob("transcripts.jsonl"))
             self.assertEqual(len(lines), 1, "the manifest path must write records")
@@ -2760,23 +3200,30 @@ class ManifestPathTest(unittest.TestCase):
         """Same key set on every line, so two records can be compared."""
         with tempfile.TemporaryDirectory() as tmpdir:
             writer = transcripts.TranscriptWriter(
-                Path(tmpdir) / "run", transcripts.RunMetadata(
-                    benchmark="bench", provenance=transcripts.PROVENANCE_SYNTHETIC))
-            manifest_path = self.manifest(tmpdir, OLLAMA_TAGS,
-                                          {"revdeck": "gemma2:27b", "sessions": "gemma2:27b"})
+                Path(tmpdir) / "run",
+                transcripts.RunMetadata(
+                    benchmark="bench", provenance=transcripts.PROVENANCE_SYNTHETIC
+                ),
+            )
+            manifest_path = self.manifest(
+                tmpdir, OLLAMA_TAGS, {"revdeck": "gemma2:27b", "sessions": "gemma2:27b"}
+            )
             args = self.args_for(manifest_path, tmpdir, ["revdeck", "sessions"])
-            remote = FakeRemote(state="exited",
-                                log_text="unsupported model architecture")
-            with mock.patch.object(evaluate_models, "request_json", self.request_json), \
-                 mock.patch.object(serving, "Remote", return_value=remote), \
-                 mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True):
+            remote = FakeRemote(state="exited", log_text="unsupported model architecture")
+            with (
+                mock.patch.object(evaluate_models, "request_json", self.request_json),
+                mock.patch.object(serving, "Remote", return_value=remote),
+                mock.patch.object(serving.LlamaCppServer, "healthy", return_value=True),
+            ):
                 evaluate_models.run(args, "http://127.0.0.1:11435", writer)
             lines = list((Path(tmpdir) / "run").rglob("transcripts.jsonl"))[0]
             records = [json.loads(line) for line in lines.read_text().splitlines()]
 
         self.assertGreater(len(records), 1)
-        self.assertEqual({tuple(sorted(r["reproducibility"])) for r in records},
-                         {tuple(sorted(records[0]["reproducibility"]))})
+        self.assertEqual(
+            {tuple(sorted(r["reproducibility"])) for r in records},
+            {tuple(sorted(records[0]["reproducibility"]))},
+        )
 
     def test_one_unresolvable_slot_does_not_cost_the_run_the_others(self):
         """Per-slot isolation, now that a session is opened on this path.
@@ -2789,8 +3236,10 @@ class ManifestPathTest(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as tmpdir:
             code, report = self.run_manifest(
-                tmpdir, OLLAMA_TAGS,
-                {"sessions": "gemma2:27b", "revdeck": "  ", "ghidra": "gemma2:27b"})
+                tmpdir,
+                OLLAMA_TAGS,
+                {"sessions": "gemma2:27b", "revdeck": "  ", "ghidra": "gemma2:27b"},
+            )
 
         self.assertEqual(sorted(report["slots"]), ["ghidra", "revdeck", "sessions"])
         # The two sound slots ran to completion; the one naming nothing is the
@@ -2800,16 +3249,14 @@ class ManifestPathTest(unittest.TestCase):
         self.assertEqual(report["slots"]["sessions"]["serving"]["engine"], "ollama")
         self.assertFalse(report["slots"]["revdeck"]["ok"])
         self.assertIn("not a model name", report["slots"]["revdeck"]["error"])
-        self.assertNotIn("not a model name",
-                         report["slots"]["sessions"].get("error", ""))
+        self.assertNotIn("not a model name", report["slots"]["sessions"].get("error", ""))
         # The run still exits non-zero: one failed slot is a failed run.
         self.assertEqual(code, 1)
 
     def test_a_failing_slot_still_reports_which_engine_failed(self):
         """The isolation path must not lose the engine attribution."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            _, report = self.run_manifest(
-                tmpdir, OLLAMA_TAGS, {"revdeck": "  "})
+            _, report = self.run_manifest(tmpdir, OLLAMA_TAGS, {"revdeck": "  "})
         serving_facts = report["slots"]["revdeck"]["serving"]
         self.assertIn("engine", serving_facts)
         self.assertIn("flags", serving_facts)

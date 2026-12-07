@@ -63,7 +63,8 @@ class GovernanceTests(unittest.TestCase):
                 "image_id": self.manifest["runtime"]["ollama_image_id"],
                 "repo_digests": [self.manifest["runtime"]["ollama_repo_digest"]],
                 "environment": [
-                    f"{key}={value}" for key, value in self.manifest["runtime"]["environment"].items()
+                    f"{key}={value}"
+                    for key, value in self.manifest["runtime"]["environment"].items()
                 ],
             },
             "host": {
@@ -110,7 +111,8 @@ class GovernanceTests(unittest.TestCase):
         # (see snapshot()'s comment) -- corrupting it must show drift on
         # every one of those slots, not just "ghidra".
         affected_slots = [
-            name for name, slot in self.manifest["slots"].items()
+            name
+            for name, slot in self.manifest["slots"].items()
             if slot["artifact"]["tag"] == ghidra_tag
         ]
         snapshot = self.snapshot()
@@ -174,11 +176,11 @@ class GovernanceTests(unittest.TestCase):
         self.assertEqual(drifted["overall"], "drift")
         self.assertEqual(drifted["runtime"]["codes"], ["ollama_container_gpu_reservation_changed"])
         # A different card reserved than the one approved.
-        snapshot["runtime"]["container_gpu_device_ids"] = ["GPU-deadbeef-0000-0000-0000-000000000000"]
+        snapshot["runtime"]["container_gpu_device_ids"] = [
+            "GPU-deadbeef-0000-0000-0000-000000000000"
+        ]
         still_drifted = governance.evaluate_drift(self.manifest, snapshot)
-        self.assertIn(
-            "ollama_container_gpu_reservation_changed", still_drifted["runtime"]["codes"]
-        )
+        self.assertIn("ollama_container_gpu_reservation_changed", still_drifted["runtime"]["codes"])
         # The pin holding as deployed.
         snapshot["runtime"]["container_gpu_device_ids"] = [uuid]
         healthy = governance.evaluate_drift(self.manifest, snapshot)
@@ -204,9 +206,11 @@ class GovernanceTests(unittest.TestCase):
             captured.append(command)
             return smi_result
 
-        with mock.patch.object(governance, "request_json", side_effect=lambda url, timeout=10: {}), \
-                mock.patch.object(governance, "run_json", side_effect=fake_run_json), \
-                mock.patch.object(governance.subprocess, "run", side_effect=fake_smi):
+        with (
+            mock.patch.object(governance, "request_json", side_effect=lambda url, timeout=10: {}),
+            mock.patch.object(governance, "run_json", side_effect=fake_run_json),
+            mock.patch.object(governance.subprocess, "run", side_effect=fake_smi),
+        ):
             result = governance.collect_snapshot(
                 "http://127.0.0.1:1", "ghidra-ollama-1", expected_gpu_uuid
             )
@@ -258,7 +262,8 @@ class GovernanceTests(unittest.TestCase):
     def test_missing_model_is_drift_not_an_install_action(self):
         ghidra_tag = self.manifest["slots"]["ghidra"]["artifact"]["tag"]
         affected_slots = [
-            name for name, slot in self.manifest["slots"].items()
+            name
+            for name, slot in self.manifest["slots"].items()
             if slot["artifact"]["tag"] == ghidra_tag
         ]
         snapshot = self.snapshot()
@@ -297,6 +302,7 @@ class GovernanceTests(unittest.TestCase):
         benchmark = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
         import sys
+
         sys.modules["qualification_benchmark"] = benchmark
         spec.loader.exec_module(benchmark)
         self.assertEqual(

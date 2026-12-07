@@ -6,6 +6,7 @@ skip equal-timestamp events, duplicate findings after partial failures."
 
 Run: python3 -m pytest ml-worker/tests/test_checkpoint_safety.py -v
 """
+
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -23,7 +24,9 @@ def _hit(id_, timestamp):
 class TestAdvanceCheckpoint:
     def test_advances_to_the_max_timestamp_in_the_batch(self):
         events = [_hit("a", "2026-08-01T10:00:00Z"), _hit("b", "2026-08-01T10:00:05Z")]
-        result = worker.advance_checkpoint(events, {"last_timestamp": "2026-08-01T09:00:00Z", "seen_ids": []})
+        result = worker.advance_checkpoint(
+            events, {"last_timestamp": "2026-08-01T09:00:00Z", "seen_ids": []}
+        )
         assert result["last_timestamp"] == "2026-08-01T10:00:05Z"
 
     def test_seen_ids_only_covers_the_new_max_timestamp_not_the_whole_batch(self):
@@ -33,8 +36,9 @@ class TestAdvanceCheckpoint:
             _hit("c", "2026-08-01T10:00:05Z"),  # shares the max timestamp with b
         ]
         result = worker.advance_checkpoint(events, {"last_timestamp": "", "seen_ids": []})
-        assert set(result["seen_ids"]) == {"b", "c"}, \
+        assert set(result["seen_ids"]) == {"b", "c"}, (
             "seen_ids must cover every doc AT the new max timestamp, and nothing strictly before it"
+        )
 
     def test_empty_batch_keeps_the_previous_checkpoint_unchanged(self):
         previous = {"last_timestamp": "2026-08-01T09:00:00Z", "seen_ids": ["x"]}
@@ -48,13 +52,18 @@ class TestFetchNewEventsEqualTimestampSafety:
 
     def test_fetch_uses_inclusive_range_not_exclusive(self):
         es = MagicMock()
+
         def page(hits):
             return {"_scroll_id": "sid", "hits": {"hits": hits}}
+
         es.search.return_value = page([])
-        worker.fetch_new_events(es, "honeypot-v2-*", "2026-08-01T10:00:00Z")  # returns (events, ok); ok=True unused here
+        worker.fetch_new_events(
+            es, "honeypot-v2-*", "2026-08-01T10:00:00Z"
+        )  # returns (events, ok); ok=True unused here
         query = es.search.call_args.kwargs["body"]
-        assert query["query"]["range"]["@timestamp"] == {"gte": "2026-08-01T10:00:00Z"}, \
+        assert query["query"]["range"]["@timestamp"] == {"gte": "2026-08-01T10:00:00Z"}, (
             "must requery inclusively so a same-timestamp sibling can be re-seen and then filtered by exclude_ids"
+        )
 
     def test_exclude_ids_filters_out_already_processed_boundary_documents(self):
         es = MagicMock()
@@ -63,12 +72,15 @@ class TestFetchNewEventsEqualTimestampSafety:
         es.search.return_value = {"_scroll_id": "sid", "hits": {"hits": hits}}
         es.scroll.return_value = {"_scroll_id": "sid", "hits": {"hits": []}}
 
-        events, ok = worker.fetch_new_events(es, "honeypot-v2-*", boundary_ts, exclude_ids={"already-seen"})
+        events, ok = worker.fetch_new_events(
+            es, "honeypot-v2-*", boundary_ts, exclude_ids={"already-seen"}
+        )
         assert ok is True
 
         ids = [e["_id"] for e in events]
-        assert ids == ["brand-new"], \
+        assert ids == ["brand-new"], (
             "a document sharing the checkpoint's exact timestamp but not yet processed must still be returned"
+        )
 
     def test_end_to_end_two_cycles_same_timestamp_sibling_is_not_lost(self):
         """The full bug scenario: cycle 1 sees one event at timestamp T and
@@ -79,25 +91,43 @@ class TestFetchNewEventsEqualTimestampSafety:
         boundary_ts = "2026-08-01T10:00:00Z"
 
         # Cycle 1: only "first" exists at T so far.
-        es.search.return_value = {"_scroll_id": "sid", "hits": {"hits": [_hit("first", boundary_ts)]}}
+        es.search.return_value = {
+            "_scroll_id": "sid",
+            "hits": {"hits": [_hit("first", boundary_ts)]},
+        }
         es.scroll.return_value = {"_scroll_id": "sid", "hits": {"hits": []}}
         checkpoint = {"last_timestamp": "2026-08-01T09:00:00Z", "seen_ids": []}
-        events, ok = worker.fetch_new_events(es, "honeypot-v2-*", checkpoint["last_timestamp"],
-                                              exclude_ids=set(checkpoint["seen_ids"]))
+        events, ok = worker.fetch_new_events(
+            es,
+            "honeypot-v2-*",
+            checkpoint["last_timestamp"],
+            exclude_ids=set(checkpoint["seen_ids"]),
+        )
         assert ok is True
         checkpoint = worker.advance_checkpoint(events, checkpoint)
         assert checkpoint == {"last_timestamp": boundary_ts, "seen_ids": ["first"]}
 
         # Cycle 2: "second" has now landed with the SAME timestamp T.
-        es.search.return_value = {"_scroll_id": "sid", "hits": {"hits": [
-            _hit("first", boundary_ts), _hit("second", boundary_ts),
-        ]}}
-        events, ok = worker.fetch_new_events(es, "honeypot-v2-*", checkpoint["last_timestamp"],
-                                              exclude_ids=set(checkpoint["seen_ids"]))
+        es.search.return_value = {
+            "_scroll_id": "sid",
+            "hits": {
+                "hits": [
+                    _hit("first", boundary_ts),
+                    _hit("second", boundary_ts),
+                ]
+            },
+        }
+        events, ok = worker.fetch_new_events(
+            es,
+            "honeypot-v2-*",
+            checkpoint["last_timestamp"],
+            exclude_ids=set(checkpoint["seen_ids"]),
+        )
         assert ok is True
 
-        assert [e["_id"] for e in events] == ["second"], \
+        assert [e["_id"] for e in events] == ["second"], (
             "the equal-timestamp sibling must be seen in the next cycle, not lost"
+        )
 
 
 class TestFetchNewEventsDistinguishesFailureFromEmpty:
@@ -121,10 +151,15 @@ class TestFetchNewEventsDistinguishesFailureFromEmpty:
 
     def test_a_failure_partway_through_scrolling_still_returns_what_was_read(self):
         es = MagicMock()
-        es.search.return_value = {"_scroll_id": "sid", "hits": {"hits": [_hit("first", "2026-08-01T10:00:00Z")]}}
+        es.search.return_value = {
+            "_scroll_id": "sid",
+            "hits": {"hits": [_hit("first", "2026-08-01T10:00:00Z")]},
+        }
         es.scroll.side_effect = ConnectionError("ES unreachable mid-scroll")
         events, ok = worker.fetch_new_events(es, "honeypot-v2-*", "2026-08-01T09:00:00Z")
-        assert [e["_id"] for e in events] == ["first"], "events already read before the failure must not be discarded"
+        assert [e["_id"] for e in events] == ["first"], (
+            "events already read before the failure must not be discarded"
+        )
         assert ok is False
 
 
@@ -157,6 +192,7 @@ class TestPollLoopTracksConsecutiveFailures:
 
     def test_main_loop_unpacks_events_and_ok_and_tracks_failures(self):
         import inspect
+
         source = inspect.getsource(worker.run_worker)
         assert "events, ok = fetch_new_events(" in source
         assert "consecutive_es_failures" in source
@@ -174,6 +210,7 @@ class TestBoundedPollBatch:
 
     def test_poll_loop_fetch_is_bounded_by_max_poll_batch(self):
         import inspect
+
         source = inspect.getsource(worker.run_worker)
         assert "max_total=MAX_POLL_BATCH" in source
 
@@ -233,7 +270,11 @@ class TestWriteAnomalyIsIdempotent:
 
     def test_write_anomaly_passes_a_deterministic_id(self):
         es = MagicMock()
-        event = {"_id": "evt-1", "_index": "honeypot-v2-test", "_source": fixtures.COWRIE_LOGIN_FAILED["_source"]}
+        event = {
+            "_id": "evt-1",
+            "_index": "honeypot-v2-test",
+            "_source": fixtures.COWRIE_LOGIN_FAILED["_source"],
+        }
         scores = {"isolation_forest": 1.0, "lstm_ae": 1.0, "hbos": 1.0}
 
         worker.write_anomaly(es, None, event, scores, "test explanation")
@@ -243,11 +284,17 @@ class TestWriteAnomalyIsIdempotent:
 
     def test_reprocessing_the_same_event_writes_the_same_id_twice(self):
         es = MagicMock()
-        event = {"_id": "evt-1", "_index": "honeypot-v2-test", "_source": fixtures.COWRIE_LOGIN_FAILED["_source"]}
+        event = {
+            "_id": "evt-1",
+            "_index": "honeypot-v2-test",
+            "_source": fixtures.COWRIE_LOGIN_FAILED["_source"],
+        }
         scores = {"isolation_forest": 1.0, "lstm_ae": 1.0, "hbos": 1.0}
 
         worker.write_anomaly(es, None, event, scores, "first pass")
         worker.write_anomaly(es, None, event, scores, "replay after a crash")
 
         ids = [call.kwargs["id"] for call in es.index.call_args_list]
-        assert ids[0] == ids[1], "a replayed event must overwrite the same document, not create a second one"
+        assert ids[0] == ids[1], (
+            "a replayed event must overwrite the same document, not create a second one"
+        )

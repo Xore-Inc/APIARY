@@ -1,6 +1,7 @@
 """#4320: the Edge policies of the Windows sandbox images live in two places, the
 .reg that patch-golden.sh merges into an existing image and the table in
 05-offline-software.ps1 that a fresh build sets. They must stay the same list."""
+
 import pathlib
 import re
 
@@ -11,7 +12,9 @@ def _reg():
     text = (PACKER / "edge-policies.reg").read_text(encoding="utf-8")
     values = {}
     for name, value in re.findall(r'^"(\w+)"=(dword:[0-9a-f]{8}|"[^"]*")\s*$', text, re.M):
-        values[name] = int(value[6:], 16) if value.startswith("dword:") else value[1:-1].replace("\\\\", "\\")
+        values[name] = (
+            int(value[6:], 16) if value.startswith("dword:") else value[1:-1].replace("\\\\", "\\")
+        )
     return values
 
 

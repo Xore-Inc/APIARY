@@ -18,6 +18,7 @@ than no smoke, because it is green and meaningless. Those read the
 committed Dockerfiles and containers.yml directly, so a rename in either
 one has to be made in both.
 """
+
 from __future__ import annotations
 
 import json
@@ -45,6 +46,7 @@ IMAGE_ID = "sha256:" + "ab" * 32
 
 
 # ------------------------------------------------------- the route table --
+
 
 def declared_backend_routes() -> set[str]:
     r"""Every path backend-service's router registers, as a set of literals.
@@ -330,7 +332,9 @@ class Arguments(SmokeHarness):
         """The brief's 'the exact built image' is the feature: a tag can be
         moved between the build and the smoke, and then the smoke describes
         an image nobody built."""
-        res = self.smoke(*self.base()[:1] + ["ghcr.io/Xore/honeypot-backend-service:main"] + self.base()[2:])
+        res = self.smoke(
+            *self.base()[:1] + ["ghcr.io/Xore/honeypot-backend-service:main"] + self.base()[2:]
+        )
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("must be an image ID", res.stderr)
         self.assertEqual(self.invocations("docker"), [])
@@ -486,9 +490,7 @@ class FailurePaths(SmokeHarness):
 
     def test_a_json_assertion_can_fail(self) -> None:
         self.answer("/readyz", "200", '{"ready":false,"cluster":"unreachable"}')
-        res = self.smoke(
-            *self.base("--expect-json", "readiness", "/readyz", 'd["ready"] is True')
-        )
+        res = self.smoke(*self.base("--expect-json", "readiness", "/readyz", 'd["ready"] is True'))
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("FAIL readiness", res.stderr)
         self.assertIn('"cluster":"unreachable"', res.stderr)
@@ -497,9 +499,7 @@ class FailurePaths(SmokeHarness):
         """The vacuous-pass shape (#2214) one level down: a proxy error page
         that is not JSON at all must not read as a satisfied assertion."""
         self.answer("/readyz", "200", "<html>502 Bad Gateway</html>")
-        res = self.smoke(
-            *self.base("--expect-json", "readiness", "/readyz", 'd["ready"] is True')
-        )
+        res = self.smoke(*self.base("--expect-json", "readiness", "/readyz", 'd["ready"] is True'))
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("not JSON", res.stderr)
 
@@ -508,8 +508,14 @@ class FailurePaths(SmokeHarness):
         self.answer("/readyz", "503", "{}")
         res = self.smoke(
             *self.base(
-                "--expect-status", "liveness", "/healthz", "200",
-                "--expect-json", "readiness", "/readyz", 'd["ready"] is True',
+                "--expect-status",
+                "liveness",
+                "/healthz",
+                "200",
+                "--expect-json",
+                "readiness",
+                "/readyz",
+                'd["ready"] is True',
             )
         )
         self.assertNotEqual(res.returncode, 0)
@@ -520,8 +526,15 @@ class Degradation(SmokeHarness):
     def test_an_image_without_a_healthcheck_still_gets_its_assertions(self) -> None:
         """An image with no HEALTHCHECK is a coverage gap for the health
         half of this check, not a reason to report a broken image."""
-        self.polls("running|none", "running|none", "running|none", "running|none",
-                   "running|none", "running|none", "running|none")
+        self.polls(
+            "running|none",
+            "running|none",
+            "running|none",
+            "running|none",
+            "running|none",
+            "running|none",
+            "running|none",
+        )
         self.answer("/healthz", "200")
         res = self.smoke(
             *self.base("--health-timeout", "120", "--expect-status", "liveness", "/healthz", "200")
@@ -670,7 +683,9 @@ class StubElasticsearch(SmokeHarness):
         """An empty object is what a fresh cluster legitimately reports --
         every dashboard-owned index is created on its first write -- and it
         is what es.rs's write_blocked reads as 'writable'."""
-        _, _, body = self.get(self.standalone_stub() + "/honeypot-v2-*/_settings?flat_settings=true")
+        _, _, body = self.get(
+            self.standalone_stub() + "/honeypot-v2-*/_settings?flat_settings=true"
+        )
         self.assertEqual(body, {})
 
     def test_an_unmodelled_request_does_not_become_a_connection_error(self) -> None:
@@ -791,7 +806,8 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         labels_value = labels.group(1)
         self.assertIn("steps.metadata.outputs.labels", labels_value)
         self.assertRegex(
-            labels_value, r"\$\{\{\s*steps\.buildrow\.outputs\.labels\s*\|\|",
+            labels_value,
+            r"\$\{\{\s*steps\.buildrow\.outputs\.labels\s*\|\|",
         )
         buildrow = re.search(
             r"- name: Append the boot-smoke build-row label\s*\n"
@@ -824,9 +840,7 @@ class ParityWithTheDockerfiles(unittest.TestCase):
         self.assertIn("build", [n.strip() for n in needs.group(1).split(",")])
 
     def test_the_container_ports_match_what_each_image_exposes(self) -> None:
-        for image, dockerfile, port in (
-            ("backend-service", self.backend, "8081"),
-        ):
+        for image, dockerfile, port in (("backend-service", self.backend, "8081"),):
             with self.subTest(image=image):
                 self.assertIsNotNone(
                     re.search(rf"^EXPOSE {port}$", dockerfile, re.M),
@@ -864,8 +878,7 @@ class ParityWithTheDockerfiles(unittest.TestCase):
                 self.assertIn(
                     path,
                     declared,
-                    f"backend-service no longer registers {path} "
-                    f"(declared: {sorted(declared)})",
+                    f"backend-service no longer registers {path} (declared: {sorted(declared)})",
                 )
 
     def test_the_backend_healthcheck_path_is_a_registered_route_too(self) -> None:

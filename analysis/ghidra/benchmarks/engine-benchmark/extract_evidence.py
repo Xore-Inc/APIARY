@@ -15,6 +15,7 @@ sort of its deduplicated set -- kept mechanical here, noted where it diverges.
 
 Requires: pip install pefile
 """
+
 import argparse
 import json
 import re
@@ -24,9 +25,11 @@ import pefile
 
 def extract(path):
     pe = pefile.PE(path, fast_load=True)
-    pe.parse_data_directories(directories=[
-        pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
-    ])
+    pe.parse_data_directories(
+        directories=[
+            pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+        ]
+    )
 
     imports = []
     if hasattr(pe, "DIRECTORY_ENTRY_IMPORT"):

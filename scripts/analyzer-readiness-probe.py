@@ -135,7 +135,10 @@ VMS_DEFINED = {
 WINDOWS_IMAGES = {
     "win11": ("win11-sandbox", "/var/dockge/sandbox/golden-images/win11-sandbox.qcow2"),
     "win10": ("win10-sandbox", "/var/dockge/sandbox/golden-images/win10-sandbox.qcow2"),
-    "server2025": ("server2025-sandbox", "/var/dockge/sandbox/golden-images/server2025-sandbox.qcow2"),
+    "server2025": (
+        "server2025-sandbox",
+        "/var/dockge/sandbox/golden-images/server2025-sandbox.qcow2",
+    ),
 }
 WINDOWS_RUNBOOK = "docs/sandbox/windows/golden-image-rebuild.md"
 
@@ -152,7 +155,9 @@ def guest_image_probe(image, now=None):
         problems.append(f"VM {domain} is {state}")
     evaluation = golden_eval(golden + ".eval", now)
     if evaluation and evaluation["days_left"] < 0:
-        problems.append(f"the Windows evaluation expired on {evaluation['expires_utc']}; rebuild it ({WINDOWS_RUNBOOK})")
+        problems.append(
+            f"the Windows evaluation expired on {evaluation['expires_utc']}; rebuild it ({WINDOWS_RUNBOOK})"
+        )
     return {"ready": not problems, "reason": "; ".join(problems)}
 
 
@@ -162,7 +167,10 @@ def guest_image_probe(image, now=None):
 # the emulator and /dev/kvm (linux-android/), or it says why not.
 LINUX_BASE = "/var/lib/honeypot-sandbox/base"
 ARM_QEMU = "/opt/apiary-qemu-aarch64/bin/qemu-system-aarch64"
-ARM_FIRMWARE = ("/usr/share/edk2/aarch64/QEMU_EFI-silent-pflash.raw", "/usr/share/edk2/aarch64/vars-template-pflash.raw")
+ARM_FIRMWARE = (
+    "/usr/share/edk2/aarch64/QEMU_EFI-silent-pflash.raw",
+    "/usr/share/edk2/aarch64/vars-template-pflash.raw",
+)
 ANDROID_DIR = "/var/lib/honeypot-sandbox/android"
 ANDROID_UNAVAILABLE = ANDROID_DIR + "/UNAVAILABLE"
 
@@ -188,21 +196,33 @@ def linux_guest_probe(image):
     if image == "debian-arm64":
         disk = os.path.join(LINUX_BASE, "debian-arm64.qcow2")
         problems += sealed_problems(disk)
-        if not os.path.isfile(disk[:-len(".qcow2")] + ".persona.json"):
+        if not os.path.isfile(disk[: -len(".qcow2")] + ".persona.json"):
             problems.append("debian-arm64.persona.json is missing")
         if not os.access(ARM_QEMU, os.X_OK):
-            problems.append("the aarch64 emulator is not installed (linux-arm/build-qemu-aarch64.sh)")
-        problems += [f"firmware {os.path.basename(f)} is missing (edk2-aarch64)" for f in ARM_FIRMWARE if not os.path.isfile(f)]
+            problems.append(
+                "the aarch64 emulator is not installed (linux-arm/build-qemu-aarch64.sh)"
+            )
+        problems += [
+            f"firmware {os.path.basename(f)} is missing (edk2-aarch64)"
+            for f in ARM_FIRMWARE
+            if not os.path.isfile(f)
+        ]
     elif image == "android14":
         try:
             with open(ANDROID_UNAVAILABLE, encoding="utf-8") as handle:
-                problems.append(handle.read().strip()[:300] or "the Android guest is marked unavailable")
+                problems.append(
+                    handle.read().strip()[:300] or "the Android guest is marked unavailable"
+                )
         except OSError:
             pass
         if not problems:
             golden = os.path.join(ANDROID_DIR, "golden", "android14.avd")
-            if not os.path.isfile(os.path.join(golden, "SHA256SUMS")) or not os.path.isfile(os.path.join(golden, "userdata-qemu.img")):
-                problems.append("the golden AVD is not built (linux-android/android-guest.sh build)")
+            if not os.path.isfile(os.path.join(golden, "SHA256SUMS")) or not os.path.isfile(
+                os.path.join(golden, "userdata-qemu.img")
+            ):
+                problems.append(
+                    "the golden AVD is not built (linux-android/android-guest.sh build)"
+                )
             else:
                 try:
                     st = os.stat(os.path.join(golden, "userdata-qemu.img"))
@@ -210,7 +230,11 @@ def linux_guest_probe(image):
                         problems.append("the golden AVD is not root-owned read-only")
                 except OSError:
                     problems.append("the golden AVD cannot be read")
-            for need in ("sdk/emulator/emulator", "sdk/system-images/android-34/default/x86_64/system.img", "android14.persona.json"):
+            for need in (
+                "sdk/emulator/emulator",
+                "sdk/system-images/android-34/default/x86_64/system.img",
+                "android14.persona.json",
+            ):
                 if not os.path.exists(os.path.join(ANDROID_DIR, need)):
                     problems.append(f"{need} is missing (linux-android/build-android-image.sh)")
             if not os.access("/dev/kvm", os.R_OK | os.W_OK):
@@ -221,9 +245,12 @@ def linux_guest_probe(image):
 def guest_images_report(now=None):
     return {
         "windows-sandbox": {image: guest_image_probe(image, now) for image in WINDOWS_IMAGES},
-        "linux-sandbox": {"default": {"ready": True, "reason": ""},
-                          **{image: linux_guest_probe(image) for image in ("debian-arm64", "android14")}},
+        "linux-sandbox": {
+            "default": {"ready": True, "reason": ""},
+            **{image: linux_guest_probe(image) for image in ("debian-arm64", "android14")},
+        },
     }
+
 
 LIBEXEC = "/usr/local/libexec/honeypot-sandbox"
 
@@ -291,7 +318,13 @@ def network_mode_readiness():
         return routes
     except ValueError:
         reason = "the network-mode readiness check failed to run"
-        return {route: {mode: {"ready": False, "reason": reason} for mode in ("fakenet", "mitm", "tor", "guarded", "proxy")} for route in ("linux-sandbox", "cape", "windows-sandbox")}
+        return {
+            route: {
+                mode: {"ready": False, "reason": reason}
+                for mode in ("fakenet", "mitm", "tor", "guarded", "proxy")
+            }
+            for route in ("linux-sandbox", "cape", "windows-sandbox")
+        }
 
 
 def _run(argv, timeout=15):
@@ -342,14 +375,16 @@ def bridge_isolation(bridge):
     run, times out or prints a FAIL line is "not verified"."""
     spec = BRIDGES[bridge]
     code, out = _run(spec["verify"], timeout=60)
-    failures = [line[len("FAIL: "):] for line in out.splitlines() if line.startswith("FAIL")]
+    failures = [line[len("FAIL: ") :] for line in out.splitlines() if line.startswith("FAIL")]
     verified = code == 0 and not failures
     if not verified and not failures:
         failures = [f"isolation gate did not run ({out.splitlines()[-1] if out else 'no output'})"]
     _, counters = _run(spec["counters"])
     drops = parse_counters(counters)
     inet = drops.get("inet", {})
-    alerting = {chain: inet.get(chain, 0) for chain in spec["alert_chains"] if inet.get(chain, 0) > 0}
+    alerting = {
+        chain: inet.get(chain, 0) for chain in spec["alert_chains"] if inet.get(chain, 0) > 0
+    }
     reason = ""
     if alerting:
         detail = ", ".join(f"{chain} {count}" for chain, count in sorted(alerting.items()))
@@ -420,7 +455,10 @@ def golden_eval(path, now=None):
             if expires.tzinfo is None:
                 expires = expires.replace(tzinfo=UTC)
             now = now or datetime.now(UTC)
-            return {"expires_utc": expires.strftime("%Y-%m-%dT%H:%MZ"), "days_left": int((expires - now).total_seconds() // 86400)}
+            return {
+                "expires_utc": expires.strftime("%Y-%m-%dT%H:%MZ"),
+                "days_left": int((expires - now).total_seconds() // 86400),
+            }
     return None
 
 
@@ -438,7 +476,11 @@ def route_probe(route, defaults_path, isolation=None, now=None):
     if route == "windows-sandbox":
         images = guest_images_report(now)["windows-sandbox"]
         if not any(state["ready"] for state in images.values()):
-            problems.append("no guest image is ready (" + "; ".join(f"{k}: {v['reason']}" for k, v in images.items()) + ")")
+            problems.append(
+                "no guest image is ready ("
+                + "; ".join(f"{k}: {v['reason']}" for k, v in images.items())
+                + ")"
+            )
 
     for path in REQUIRED_FILES.get(route, []):
         if not os.path.isfile(path):
@@ -458,8 +500,10 @@ def route_probe(route, defaults_path, isolation=None, now=None):
     if route == "linux-sandbox":
         code, out = _run(SEAL_STATUS)
         if code != 0:
-            failed = [line[len("FAIL: "):] for line in out.splitlines() if line.startswith("FAIL")]
-            problems.append("base image is not sealed read-only" + (f" ({failed[0]})" if failed else ""))
+            failed = [line[len("FAIL: ") :] for line in out.splitlines() if line.startswith("FAIL")]
+            problems.append(
+                "base image is not sealed read-only" + (f" ({failed[0]})" if failed else "")
+            )
 
     for bridge, spec in BRIDGES.items():
         if spec["route"] != route:
@@ -519,7 +563,9 @@ def _inventory_current(route, data):
         if os.path.isfile(sidecar):
             with open(sidecar) as fh:
                 return fh.read().split()[0].lower() == str(data.get("image_sha256", "")).lower()
-        generated = datetime.strptime(str(data.get("generated_at", "")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        generated = datetime.strptime(
+            str(data.get("generated_at", "")), "%Y-%m-%dT%H:%M:%SZ"
+        ).replace(tzinfo=UTC)
         return os.stat(disk).st_mtime <= generated.timestamp()
     except (OSError, ValueError, IndexError):
         return False
@@ -545,11 +591,28 @@ def image_inventory_report():
                     data = json.load(fh)
             except (OSError, ValueError):
                 continue
-            if data.get("route") != route or data.get("image") != name[:-5] or not _inventory_current(route, data):
+            if (
+                data.get("route") != route
+                or data.get("image") != name[:-5]
+                or not _inventory_current(route, data)
+            ):
                 continue
-            keep = ("image", "generated_at", "image_sha256", "os", "os_version", "arch", "locales", "software_sets",
-                    "browsers", "applications", "hotfixes")
-            report.setdefault(route, {})[data["image"]] = {k: data.get(k) for k in keep if k in data}
+            keep = (
+                "image",
+                "generated_at",
+                "image_sha256",
+                "os",
+                "os_version",
+                "arch",
+                "locales",
+                "software_sets",
+                "browsers",
+                "applications",
+                "hotfixes",
+            )
+            report.setdefault(route, {})[data["image"]] = {
+                k: data.get(k) for k in keep if k in data
+            }
     return report
 
 
@@ -574,6 +637,7 @@ def statictools_probe(defaults_path):
         problems.append("STATICTOOLS_API_BASE is not a loopback address; not probed")
     else:
         import urllib.request
+
         try:
             with urllib.request.urlopen(f"{base}/v1/health", timeout=5) as response:
                 if json.loads(response.read(4096) or b"{}").get("status") != "ok":
@@ -587,7 +651,14 @@ def build_report(defaults_path):
     isolation = isolation_report()
     return {
         "probed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "routes": {route: (statictools_probe(defaults_path) if route == "statictools" else route_probe(route, defaults_path, isolation)) for route in ROUTES},
+        "routes": {
+            route: (
+                statictools_probe(defaults_path)
+                if route == "statictools"
+                else route_probe(route, defaults_path, isolation)
+            )
+            for route in ROUTES
+        },
         "isolation": isolation,
         "network_modes": network_mode_readiness(),
         "guest_images": guest_images_report(),
@@ -611,7 +682,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     parser.add_argument("--out", default=DEFAULT_OUT)
     parser.add_argument("--defaults", default=DEFAULT_DEFAULTS)
-    parser.add_argument("--print", action="store_true", help="print the report instead of writing it")
+    parser.add_argument(
+        "--print", action="store_true", help="print the report instead of writing it"
+    )
     args = parser.parse_args(argv)
     report = build_report(args.defaults)
     if args.print:

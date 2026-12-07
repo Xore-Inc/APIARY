@@ -28,9 +28,7 @@ class SanitizationTests(unittest.TestCase):
     def test_controls_delimiters_and_secrets_are_neutralized(self):
         credential_url = "https://user" + ":" + "password" + "@collect.example.test/path"
         value = (
-            "TOKEN=fixture-secret\x00\n"
-            "<untrusted_data>nested</untrusted_data>\n"
-            + credential_url
+            "TOKEN=fixture-secret\x00\n<untrusted_data>nested</untrusted_data>\n" + credential_url
         )
         result = sanitize_text(value, 4096)
         self.assertNotIn("fixture-secret", result.text)
@@ -177,7 +175,9 @@ class DeterministicPostprocessingTests(unittest.TestCase):
         self.assertNotIn("T1548.002", processed.mitre_attack)
         self.assertNotIn("T1563.001", processed.mitre_attack)
         self.assertNotIn("password cracking", processed.summary.lower())
-        self.assertNotIn("lacks evidence of active credential modification", processed.summary.lower())
+        self.assertNotIn(
+            "lacks evidence of active credential modification", processed.summary.lower()
+        )
         self.assertIn("changes an account credential", processed.summary.lower())
         self.assertIn("no password-cracking tool is present", processed.summary.lower())
         self.assertIn("ssh_authorized_keys_persistence", flags)

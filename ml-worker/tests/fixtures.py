@@ -297,6 +297,7 @@ MALFORMED_MISSING_TIMESTAMP = {
     },
 }
 
+
 # ---------------------------------------------------------------------------
 # 6. A same-IP, time-ordered sequence of real-shaped Cowrie events (#63
 #    evaluation fixtures) -- needed to exercise LSTMAEModel's sliding-window
@@ -340,9 +341,7 @@ def _cowrie_command_at(offset_s: float, input_text: str) -> dict:
 # 16 events (> SEQ_LEN=15), 2s apart, same src_ip -- fills one full sliding
 # window plus one extra event to prove the window slides rather than growing
 # unbounded.
-COWRIE_SAME_IP_SEQUENCE = [
-    _cowrie_command_at(i * 2.0, f"cmd-{i}") for i in range(16)
-]
+COWRIE_SAME_IP_SEQUENCE = [_cowrie_command_at(i * 2.0, f"cmd-{i}") for i in range(16)]
 
 ALL_REAL_DOCUMENTS = [
     COWRIE_LOGIN_FAILED,

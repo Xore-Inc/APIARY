@@ -15,23 +15,46 @@ MAX_LINES = 200
 MAX_BUNDLE_FILE = 1024 * 1024
 MAX_BUNDLE_TOTAL = 8 * 1024 * 1024
 BUNDLE_FILES = (
-    "report.json", "stdout.txt", "stderr.txt", "runner.log",
-    "processes-before.txt", "processes-after.txt",
-    "sockets-before.txt", "sockets-after.txt",
-    "files-created-or-changed.tsv", "kernel.txt", "classification.json",
-    "classification-error.txt", "pe-forensics.json", "pe-forensics-error.txt",
-    "exiftool.txt", "pe-objdump.txt", "authenticode.txt",
-    "strings-ascii.txt", "strings-utf16le.txt", "console.log", "qemu.log",
-    "domain-state.txt", "qemu-status.txt", "tcpdump.log", "guest-tcpdump.log",
+    "report.json",
+    "stdout.txt",
+    "stderr.txt",
+    "runner.log",
+    "processes-before.txt",
+    "processes-after.txt",
+    "sockets-before.txt",
+    "sockets-after.txt",
+    "files-created-or-changed.tsv",
+    "kernel.txt",
+    "classification.json",
+    "classification-error.txt",
+    "pe-forensics.json",
+    "pe-forensics-error.txt",
+    "exiftool.txt",
+    "pe-objdump.txt",
+    "authenticode.txt",
+    "strings-ascii.txt",
+    "strings-utf16le.txt",
+    "console.log",
+    "qemu.log",
+    "domain-state.txt",
+    "qemu-status.txt",
+    "tcpdump.log",
+    "guest-tcpdump.log",
     # #87: run-linux-sample.sh's offline zeek pass over network.pcap. Local
     # site policy's default log set -- not every one exists for every
     # sample (e.g. no ssl.log without any TLS traffic), Path.is_file()
     # below already skips whichever ones a given run didn't produce.
-    "zeek_logs/conn.log", "zeek_logs/dns.log", "zeek_logs/http.log",
-    "zeek_logs/ssl.log", "zeek_logs/files.log", "zeek_logs/weird.log",
+    "zeek_logs/conn.log",
+    "zeek_logs/dns.log",
+    "zeek_logs/http.log",
+    "zeek_logs/ssl.log",
+    "zeek_logs/files.log",
+    "zeek_logs/weird.log",
     "zeek_logs/notice.log",
     # #4369: the run's Suricata pass (sandbox/ids/sbx_ids.py).
-    "ids/suricata.log", "ids/facts.json", "ids-follow.log",
+    "ids/suricata.log",
+    "ids/facts.json",
+    "ids-follow.log",
 )
 
 
@@ -98,21 +121,25 @@ def pe_forensics(path: Path):
     sections = []
     for item in raw.get("sections", [])[:96]:
         if isinstance(item, dict):
-            sections.append({
-                "name": bounded(item.get("name", ""), 32),
-                "virtual_address": int(item.get("virtual_address", 0)),
-                "virtual_size": int(item.get("virtual_size", 0)),
-                "raw_size": int(item.get("raw_size", 0)),
-                "entropy": float(item.get("entropy", 0)),
-                "characteristics": bounded(item.get("characteristics", ""), 16),
-            })
+            sections.append(
+                {
+                    "name": bounded(item.get("name", ""), 32),
+                    "virtual_address": int(item.get("virtual_address", 0)),
+                    "virtual_size": int(item.get("virtual_size", 0)),
+                    "raw_size": int(item.get("raw_size", 0)),
+                    "entropy": float(item.get("entropy", 0)),
+                    "characteristics": bounded(item.get("characteristics", ""), 16),
+                }
+            )
     imports = []
     for item in raw.get("imports", [])[:128]:
         if isinstance(item, dict):
-            imports.append({
-                "dll": bounded(item.get("dll", "")),
-                "symbols": [bounded(name) for name in item.get("symbols", [])[:256]],
-            })
+            imports.append(
+                {
+                    "dll": bounded(item.get("dll", "")),
+                    "symbols": [bounded(name) for name in item.get("symbols", [])[:256]],
+                }
+            )
     suspicious = {}
     if isinstance(raw.get("suspicious_imports"), dict):
         for group, names in list(raw["suspicious_imports"].items())[:32]:
@@ -150,7 +177,10 @@ def pcap_summary(path: Path):
         summary["bytes"] = path.stat().st_size
         completed = subprocess.run(
             ["tcpdump", "-nn", "-tttt", "-c", "5000", "-r", str(path)],
-            capture_output=True, text=True, timeout=20, check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
         )
         events = completed.stdout.splitlines()
         summary["packets"] = len(events)
@@ -182,8 +212,13 @@ def connections(path: Path, guest_ip: str = "198.18.0.2", limit: int = 200):
     the host capture; the dashboard's flow table reads them."""
     counts = collections.Counter()
     try:
-        completed = subprocess.run(["tcpdump", "-nn", "-q", "-c", "50000", "-r", str(path), "src", "host", guest_ip],
-                                   capture_output=True, text=True, timeout=30, check=False)
+        completed = subprocess.run(
+            ["tcpdump", "-nn", "-q", "-c", "50000", "-r", str(path), "src", "host", guest_ip],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
     except (OSError, subprocess.SubprocessError):
         return []
     for line in completed.stdout.splitlines():
@@ -196,17 +231,23 @@ def connections(path: Path, guest_ip: str = "198.18.0.2", limit: int = 200):
             continue
         proto = "tcp" if m.group(3) == "tcp" else "udp"
         counts[(proto, f"{host}:{port}")] += 1
-    return [{"proto": proto, "dst": dst, "packets": n} for (proto, dst), n in counts.most_common(limit)]
+    return [
+        {"proto": proto, "dst": dst, "packets": n} for (proto, dst), n in counts.most_common(limit)
+    ]
 
 
-RE_EXEC = re.compile(r'^(\d\d:\d\d:\d\d\.\d+) execve(?:at)?\((?:[^,]*, )?"((?:[^"\\]|\\.)*)", \[(.*?)\](?:, 0x[0-9a-f]+| /\*)[^=]*= 0\s*$')
+RE_EXEC = re.compile(
+    r'^(\d\d:\d\d:\d\d\.\d+) execve(?:at)?\((?:[^,]*, )?"((?:[^"\\]|\\.)*)", \[(.*?)\](?:, 0x[0-9a-f]+| /\*)[^=]*= 0\s*$'
+)
 RE_SPAWN = re.compile(r"^\S+ (clone3?|fork|vfork)\((.*)\)\s+= (\d+)")
 RE_SPAWN_START = re.compile(r"^\S+ (clone3?|fork|vfork)\((.*)<unfinished \.\.\.>")
 RE_SPAWN_END = re.compile(r"^\S+ <\.\.\. (clone3?|fork|vfork) resumed>(.*)\)\s+= (\d+)")
 RE_ARG = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 
-def process_tree(trace_dir: Path, day: str, user: str, max_files: int = 4000, max_lines: int = 40000):
+def process_tree(
+    trace_dir: Path, day: str, user: str, max_files: int = 4000, max_lines: int = 40000
+):
     """#4182: the sample's process tree from its strace -ff files (one file per
     traced task): who started whom (clone/fork return values, threads left
     out) and what each process ran (its last successful execve)."""
@@ -226,9 +267,16 @@ def process_tree(trace_dir: Path, day: str, user: str, max_files: int = 4000, ma
                     if " execve" in line:
                         m = RE_EXEC.match(line)
                         if m:
-                            args = [a.encode().decode("unicode_escape", "replace") for a in RE_ARG.findall(m.group(3))][:40]
+                            args = [
+                                a.encode().decode("unicode_escape", "replace")
+                                for a in RE_ARG.findall(m.group(3))
+                            ][:40]
                             first = execs.get(pid, {}).get("started")
-                            execs[pid] = {"image": m.group(2)[:512], "command_line": " ".join(args)[:1024], "started": first or m.group(1)}
+                            execs[pid] = {
+                                "image": m.group(2)[:512],
+                                "command_line": " ".join(args)[:1024],
+                                "started": first or m.group(1),
+                            }
                     elif "clone" in line or "fork" in line:
                         # strace splits a call another task interrupted into
                         # "<unfinished ...>" and "<... resumed>" lines.
@@ -259,14 +307,25 @@ def process_tree(trace_dir: Path, day: str, user: str, max_files: int = 4000, ma
         seen = {pid}
         # Up through threads and forked children that never exec'd, to the
         # process whose program started it.
-        while ppid and (ppid not in execs or ppid in threads) and ppid in parents and ppid not in seen:
+        while (
+            ppid and (ppid not in execs or ppid in threads) and ppid in parents and ppid not in seen
+        ):
             seen.add(ppid)
             ppid = parents[ppid]
         if ppid in threads:
             ppid = 0
-        tree.append({"pid": pid, "ppid": ppid, "image": ex["image"], "command_line": ex["command_line"], "user": user,
-                     "integrity": "", "started_at": f"{day}T{ex['started']}Z" if day else ex["started"],
-                     "parent_image": execs.get(ppid, {}).get("image", "")})
+        tree.append(
+            {
+                "pid": pid,
+                "ppid": ppid,
+                "image": ex["image"],
+                "command_line": ex["command_line"],
+                "user": user,
+                "integrity": "",
+                "started_at": f"{day}T{ex['started']}Z" if day else ex["started"],
+                "parent_image": execs.get(ppid, {}).get("image", ""),
+            }
+        )
     tree.sort(key=lambda p: (p["started_at"], p["pid"]))
     return tree[:500]
 
@@ -274,7 +333,16 @@ def process_tree(trace_dir: Path, day: str, user: str, max_files: int = 4000, ma
 def files_written(changed: list, limit: int = 300):
     """#4182: the files the run created or changed (path, size, mtime) for the
     dashboard's Files panel; browser caches and the result folder left out."""
-    noise = ("/.cache/", "/var/lib/honeypot-result", "/.mozilla/firefox/", "/.config/mozilla/", "/.config/google-chrome/", "/.config/libreoffice/", "/proc/", "/tmp/.X11-unix")  # noqa: S108 - noise path filter, not a file
+    noise = (
+        "/.cache/",
+        "/var/lib/honeypot-result",
+        "/.mozilla/firefox/",
+        "/.config/mozilla/",
+        "/.config/google-chrome/",
+        "/.config/libreoffice/",
+        "/proc/",
+        "/tmp/.X11-unix",  # noqa: S108 - noise path filter, not a file
+    )
     out = []
     for row in changed:
         parts = row.split("\t")
@@ -295,7 +363,10 @@ def dns_pcap_summary(path: Path):
     try:
         completed = subprocess.run(
             ["tcpdump", "-nn", "-vvv", "-c", "5000", "-r", str(path), "port", "53"],
-            capture_output=True, text=True, timeout=20, check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
         )
         for line in completed.stdout.splitlines()[:1000]:
             event = line[:2048]
@@ -469,7 +540,19 @@ def recording_summary(result: Path):
     facts = json_object(result / "screen.meta")
     if not facts or not facts.get("file"):
         return None
-    keep = ("bytes", "frames", "fps", "seconds", "max_bytes", "truncated", "stopped_by", "content_type", "expires_at", "started_at", "run_id")
+    keep = (
+        "bytes",
+        "frames",
+        "fps",
+        "seconds",
+        "max_bytes",
+        "truncated",
+        "stopped_by",
+        "content_type",
+        "expires_at",
+        "started_at",
+        "run_id",
+    )
     out = {key: facts.get(key) for key in keep}
     out["file"] = f"{result.name}.screen.webm"
     return out
@@ -485,7 +568,9 @@ def action_log(path: Path, limit: int = 500):
         except ValueError:
             continue
         if isinstance(entry, dict) and isinstance(entry.get("action"), str):
-            out.append({k: entry[k] for k in ("seq", "t", "actor", "by", "action", "detail") if k in entry})
+            out.append(
+                {k: entry[k] for k in ("seq", "t", "actor", "by", "action", "detail") if k in entry}
+            )
         if len(out) >= limit:
             break
     return out
@@ -527,13 +612,30 @@ def netgw_summary(result: Path, report: dict, run_options):
         "mitm": None,
     }
     egress = report.get("egress") if isinstance(report.get("egress"), dict) else {}
-    out["egress"]["summary"] = {k: egress.get(k) for k in ("packets", "off_bridge_packets", "filter") if k in egress}
+    out["egress"]["summary"] = {
+        k: egress.get(k) for k in ("packets", "off_bridge_packets", "filter") if k in egress
+    }
     netgw = result / "netgw"
     verdict = json_object(netgw / "egress-verdict.json") if netgw.is_dir() else {}
     if verdict:
-        out["egress"]["summary"].update({k: verdict.get(k) for k in ("expectation", "destinations", "top_destinations", "tcp_dst_ports", "unmatched", "tor_relays_contacted") if k in verdict})
+        out["egress"]["summary"].update(
+            {
+                k: verdict.get(k)
+                for k in (
+                    "expectation",
+                    "destinations",
+                    "top_destinations",
+                    "tcp_dst_ports",
+                    "unmatched",
+                    "tor_relays_contacted",
+                )
+                if k in verdict
+            }
+        )
         if verdict.get("match"):
-            out["egress"]["verdict"] = f"matches the {mode} mode: {verdict.get('packets', 0)} packets, {verdict.get('destinations', 0)} destinations"
+            out["egress"]["verdict"] = (
+                f"matches the {mode} mode: {verdict.get('packets', 0)} packets, {verdict.get('destinations', 0)} destinations"
+            )
         else:
             out["egress"]["verdict"] = "VIOLATION: " + "; ".join(verdict.get("reasons", [])[:4])
     elif egress.get("off_bridge_packets") == 0:
@@ -542,7 +644,11 @@ def netgw_summary(result: Path, report: dict, run_options):
         out["egress"]["verdict"] = f"{egress.get('off_bridge_packets')} packets seen off the bridge"
     counters = json_object(netgw / "guard-counters.json") if netgw.is_dir() else {}
     if counters:
-        out["guard"] = {"gateway_drops": counters.get("gateway_drops", {}), "host_guard_drops": counters.get("host_guard_drops", {}), "killed": bool(counters.get("killed"))}
+        out["guard"] = {
+            "gateway_drops": counters.get("gateway_drops", {}),
+            "host_guard_drops": counters.get("host_guard_drops", {}),
+            "killed": bool(counters.get("killed")),
+        }
     flows_file = netgw / "mitm" / "flows.jsonl"
     if flows_file.exists():
         flows = []
@@ -566,7 +672,9 @@ def netgw_summary(result: Path, report: dict, run_options):
         out["mitm"] = {
             "flow_count": total,
             "flows": flows,
-            "ssl_keys": {"file": f"{job}.sslkeys.log", "bytes": keys.stat().st_size} if keys.exists() and keys.stat().st_size else None,
+            "ssl_keys": {"file": f"{job}.sslkeys.log", "bytes": keys.stat().st_size}
+            if keys.exists() and keys.stat().st_size
+            else None,
         }
     return out
 
@@ -593,7 +701,9 @@ def main():
     request = json.loads(Path(args.request).read_text(encoding="utf-8"))
     # #4102: the options the run was asked for, and what the guest applied.
     # Hide source drops the capture's name and source from the export.
-    run_options = request.get("run_options") if isinstance(request.get("run_options"), dict) else None
+    run_options = (
+        request.get("run_options") if isinstance(request.get("run_options"), dict) else None
+    )
     hide_source = bool(run_options and run_options.get("hide_source"))
     result = Path(args.result).resolve(strict=True)
     root = Path("/var/lib/honeypot-sandbox/results").resolve(strict=True)
@@ -623,7 +733,11 @@ def main():
     host_dns = dns_pcap_summary(result / "network.pcap")
     guest_dns = dns_pcap_summary(result / "guest-network.pcap")
     dns_queries = list(dict.fromkeys(host_dns["queries"] + guest_dns["queries"]))[:500]
-    dns_events = host_dns["events"] if len(host_dns["events"]) >= len(guest_dns["events"]) else guest_dns["events"]
+    dns_events = (
+        host_dns["events"]
+        if len(host_dns["events"]) >= len(guest_dns["events"])
+        else guest_dns["events"]
+    )
     network["dns_queries"] = dns_queries
     network["dns_events"] = dns_events
     network["attempts"] = network_syscalls[:100]
@@ -638,10 +752,15 @@ def main():
         windows["authenticode"] = text(result / "authenticode.txt", 8192)
         windows["ascii_strings"] = lines(result / "strings-ascii.txt", 300)
         windows["utf16_strings"] = lines(result / "strings-utf16le.txt", 300)
-    started_at = text(result / "host-started-at.txt", 128).strip() or text(result / "started-at.txt", 128).strip()
+    started_at = (
+        text(result / "host-started-at.txt", 128).strip()
+        or text(result / "started-at.txt", 128).strip()
+    )
     completed_at = report.get("completed_at", "")
     started, completed = parse_time(started_at), parse_time(completed_at)
-    duration_seconds = max(0, round((completed - started).total_seconds(), 3)) if started and completed else 0
+    duration_seconds = (
+        max(0, round((completed - started).total_seconds(), 3)) if started and completed else 0
+    )
     exit_status = str(report.get("exit_status", "unknown"))
     # The guest's 120 s `timeout` is the sample's execution window, not an
     # analysis failure: a bot never exits on its own, so reaching the window
@@ -655,7 +774,9 @@ def main():
     run_status = "failed" if timeout_reason or not guest_started else "completed"
     failure_reason = ""
     if timeout_reason == "host deadline" and not guest_started:
-        failure_reason = "The virtual machine did not reach the guest analysis service before the host deadline."
+        failure_reason = (
+            "The virtual machine did not reach the guest analysis service before the host deadline."
+        )
     elif timeout_reason:
         failure_reason = f"Analysis exceeded the {timeout_reason}."
     elif not guest_started:
@@ -663,6 +784,7 @@ def main():
 
     techniques = []
     technique_ids = set()
+
     def technique(identifier, name, evidence):
         if identifier not in technique_ids:
             technique_ids.add(identifier)
@@ -676,9 +798,13 @@ def main():
     if calls["execve"] or calls["execveat"]:
         technique("T1059", "Command and Scripting Interpreter", "execve/execveat observed")
     if network_syscalls and dns_queries:
-        technique("T1071.004", "DNS", "DNS capture accompanied by a payload-attributed network syscall")
+        technique(
+            "T1071.004", "DNS", "DNS capture accompanied by a payload-attributed network syscall"
+        )
     if calls["chmod"] or calls["fchmod"] or calls["fchmodat"]:
-        technique("T1222.002", "Linux File Permissions Modification", "chmod-family syscall observed")
+        technique(
+            "T1222.002", "Linux File Permissions Modification", "chmod-family syscall observed"
+        )
     if calls["unlink"] or calls["unlinkat"]:
         technique("T1070.004", "File Deletion", "unlink-family syscall observed")
     suspicious_imports = windows.get("suspicious_imports", {}) if windows else {}
@@ -699,12 +825,22 @@ def main():
     risk_score += min(20, len(changed) // 5)
     risk_score += 15 if network_syscalls else 0
     risk_score += 25 if any(item["id"] in ("T1098.004", "T1053.003") for item in techniques) else 0
-    risk_score += 20 if any(calls[name] for name in ("setuid", "setgid", "mount", "ptrace", "bpf")) else 0
+    risk_score += (
+        20 if any(calls[name] for name in ("setuid", "setgid", "mount", "ptrace", "bpf")) else 0
+    )
     risk_score += min(25, 5 * len(suspicious_imports))
     risk_score += 10 if dns_queries and network_syscalls else 0
     risk_score += 15 if timeout_reason or sample_window_reached else 0
     risk_score = min(100, risk_score)
-    risk_level = "critical" if risk_score >= 75 else "high" if risk_score >= 50 else "medium" if risk_score >= 25 else "low"
+    risk_level = (
+        "critical"
+        if risk_score >= 75
+        else "high"
+        if risk_score >= 50
+        else "medium"
+        if risk_score >= 25
+        else "low"
+    )
     if not guest_started:
         risk_score = 0
         risk_level = "unrated"
@@ -715,7 +851,9 @@ def main():
         "sha256": request["sha256"],
         "capture_name": "" if hide_source else request.get("capture_name", ""),
         "source": "" if hide_source else request.get("source", ""),
-        "run_options": None if run_options is None else {
+        "run_options": None
+        if run_options is None
+        else {
             "requested": run_options,
             "applied": json_object(result / "applied-run-options.json") or None,
             "hide_source": hide_source,
@@ -791,7 +929,9 @@ def main():
     applied = (json_object(result / "applied-run-options.json") or {}).get("applied") or {}
     payload["guest_image"] = str(report.get("guest_image", ""))[:64]
     day = (started_at or "")[:10]
-    tree = process_tree(result / "trace", day, str(applied.get("user") or applied.get("desktop_user") or ""))
+    tree = process_tree(
+        result / "trace", day, str(applied.get("user") or applied.get("desktop_user") or "")
+    )
     if tree:
         payload["process_tree"] = tree
     written = files_written(changed)
@@ -803,7 +943,11 @@ def main():
         payload["ids"] = ids
     target_url = text(result / "target-url.txt", 4096).strip()
     if target_url:
-        payload["target"] = {"kind": "url", "url": target_url, "browser": str(applied.get("browser", ""))[:32]}
+        payload["target"] = {
+            "kind": "url",
+            "url": target_url,
+            "browser": str(applied.get("browser", ""))[:32],
+        }
     interaction = json_object(result / "interaction-summary.json")
     if interaction:
         payload["interaction"] = interaction

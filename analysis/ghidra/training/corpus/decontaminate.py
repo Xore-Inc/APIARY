@@ -59,7 +59,7 @@ def shingles(text: str, n: int = SHINGLE_SIZE) -> set[str]:
     words = normalize(text).split()
     if len(words) < n:
         return {" ".join(words)} if words else set()
-    return {" ".join(words[i:i + n]) for i in range(len(words) - n + 1)}
+    return {" ".join(words[i : i + n]) for i in range(len(words) - n + 1)}
 
 
 def jaccard(a: set[str], b: set[str]) -> float:
@@ -71,7 +71,7 @@ def jaccard(a: set[str], b: set[str]) -> float:
 @dataclass
 class ProtectedDoc:
     source: str  # e.g. "corpus-src:xor_decode_loop.c"
-    kind: str    # "source" | "ground_truth" | "phrase" | "claim" | "transcript"
+    kind: str  # "source" | "ground_truth" | "phrase" | "claim" | "transcript"
     text: str
 
 
@@ -93,13 +93,20 @@ def _background_phrase_texts(background_corpus: Path | None) -> list[str] | None
     every multi-word phrase, same as before #3146 existed."""
     if not background_corpus or not background_corpus.is_dir():
         return None
-    texts = [normalize(f.read_text(errors="replace"))
-             for f in sorted(background_corpus.rglob("*")) if f.is_file()]
+    texts = [
+        normalize(f.read_text(errors="replace"))
+        for f in sorted(background_corpus.rglob("*"))
+        if f.is_file()
+    ]
     return texts or None
 
 
-def load_protected_corpus(*, tierb_cache: Path | None = None, transcripts: bool = False,
-                           background_corpus: Path | None = None) -> list[ProtectedDoc]:
+def load_protected_corpus(
+    *,
+    tierb_cache: Path | None = None,
+    transcripts: bool = False,
+    background_corpus: Path | None = None,
+) -> list[ProtectedDoc]:
     docs: list[ProtectedDoc] = []
 
     src_dir = BENCH_CORPUS_DIR / "src"
@@ -146,7 +153,11 @@ def load_protected_corpus(*, tierb_cache: Path | None = None, transcripts: bool 
                 continue
             for value in _walk_strings(data):
                 if len(value) > 40:  # skip ids/timestamps/short fields
-                    docs.append(ProtectedDoc(f"transcript:{f.relative_to(TRANSCRIPTS_DIR)}", "transcript", value))
+                    docs.append(
+                        ProtectedDoc(
+                            f"transcript:{f.relative_to(TRANSCRIPTS_DIR)}", "transcript", value
+                        )
+                    )
 
     if tierb_cache and tierb_cache.exists():
         for f in sorted(tierb_cache.rglob("*")):
@@ -173,8 +184,9 @@ def _sample_text(rec: Record) -> str | None:
     return "\n".join(parts) if parts else None
 
 
-def scan_samples(records: list[Record], protected: list[ProtectedDoc], *,
-                  threshold: float = JACCARD_THRESHOLD) -> list[Hit]:
+def scan_samples(
+    records: list[Record], protected: list[ProtectedDoc], *, threshold: float = JACCARD_THRESHOLD
+) -> list[Hit]:
     hashable = [d for d in protected if d.kind != "phrase"]
     protected_hashes = {sha256_of(d.text): d for d in hashable}
     protected_shingle_docs = [(d, shingles(d.text)) for d in hashable]
@@ -209,8 +221,9 @@ def scan_samples(records: list[Record], protected: list[ProtectedDoc], *,
     return hits
 
 
-def build_report(records: list[Record], hits: list[Hit], protected: list[ProtectedDoc], *,
-                  threshold: float) -> dict:
+def build_report(
+    records: list[Record], hits: list[Hit], protected: list[ProtectedDoc], *, threshold: float
+) -> dict:
     per_slice: dict[str, dict[str, int]] = {}
     for r in records:
         per_slice.setdefault(r.slice, {"samples": 0, "hits": 0})["samples"] += 1
@@ -229,13 +242,21 @@ def build_report(records: list[Record], hits: list[Hit], protected: list[Protect
     }
 
 
-def run(manifests: list[Path], *, tierb_cache: Path | None, transcripts: bool,
-        threshold: float, out: Path, background_corpus: Path | None = None) -> dict:
+def run(
+    manifests: list[Path],
+    *,
+    tierb_cache: Path | None,
+    transcripts: bool,
+    threshold: float,
+    out: Path,
+    background_corpus: Path | None = None,
+) -> dict:
     records: list[Record] = []
     for m in manifests:
         records.extend(iter_jsonl(m))
-    protected = load_protected_corpus(tierb_cache=tierb_cache, transcripts=transcripts,
-                                       background_corpus=background_corpus)
+    protected = load_protected_corpus(
+        tierb_cache=tierb_cache, transcripts=transcripts, background_corpus=background_corpus
+    )
     hits = scan_samples(records, protected, threshold=threshold)
     report = build_report(records, hits, protected, threshold=threshold)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -256,13 +277,28 @@ void xor_decode(unsigned char *buf, unsigned long len, unsigned char key) {
 
 def _fixture_records() -> list[Record]:
     return [
-        Record(id="fx-clean-1", slice="S3", family="dispatch-table", source_path="fixture",
-               prompt="A command dispatcher indexes into a table of three no-argument handlers.",
-               completion="It validates the index bound before calling the handler, otherwise no-ops."),
-        Record(id="fx-clean-2", slice="S6", family="cpt-text", source_path="fixture",
-               prompt="Session opened a reverse shell over TCP port 4444 using a netcat one-liner."),
-        Record(id="fx-contaminated", slice="S3", family="encoding-loop", source_path="fixture",
-               prompt=_XOR_SOURCE),
+        Record(
+            id="fx-clean-1",
+            slice="S3",
+            family="dispatch-table",
+            source_path="fixture",
+            prompt="A command dispatcher indexes into a table of three no-argument handlers.",
+            completion="It validates the index bound before calling the handler, otherwise no-ops.",
+        ),
+        Record(
+            id="fx-clean-2",
+            slice="S6",
+            family="cpt-text",
+            source_path="fixture",
+            prompt="Session opened a reverse shell over TCP port 4444 using a netcat one-liner.",
+        ),
+        Record(
+            id="fx-contaminated",
+            slice="S3",
+            family="encoding-loop",
+            source_path="fixture",
+            prompt=_XOR_SOURCE,
+        ),
     ]
 
 
@@ -322,12 +358,30 @@ def _demo_background_discrimination() -> None:
 
         rubric = json.loads((BENCH_CORPUS_DIR / "rev_cases_v2_rubric.json").read_text())["cases"]
         records = [
-            Record(id="fx-generic", slice="S3", family="calib-prefilter", source_path="fixture",
-                   prompt=None, completion="The control flow here is a simple three-way branch."),
-            Record(id="fx-ground-truth", slice="S3", family="calib-prefilter", source_path="fixture",
-                   prompt=None, completion=rubric["xor_decode_loop"]["ground_truth"]),
-            Record(id="fx-specific", slice="S3", family="calib-prefilter", source_path="fixture",
-                   prompt=None, completion="Argument zero is not attacker-controlled in this path."),
+            Record(
+                id="fx-generic",
+                slice="S3",
+                family="calib-prefilter",
+                source_path="fixture",
+                prompt=None,
+                completion="The control flow here is a simple three-way branch.",
+            ),
+            Record(
+                id="fx-ground-truth",
+                slice="S3",
+                family="calib-prefilter",
+                source_path="fixture",
+                prompt=None,
+                completion=rubric["xor_decode_loop"]["ground_truth"],
+            ),
+            Record(
+                id="fx-specific",
+                slice="S3",
+                family="calib-prefilter",
+                source_path="fixture",
+                prompt=None,
+                completion="Argument zero is not attacker-controlled in this path.",
+            ),
         ]
         hits = {h.sample_id: h for h in scan_samples(records, protected)}
         assert "fx-generic" not in hits, hits.get("fx-generic")
@@ -338,29 +392,53 @@ def _demo_background_discrimination() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("manifests", nargs="*", type=Path, help="corpus-v1 *_manifest.jsonl files to scan")
-    parser.add_argument("--tierb-cache", type=Path, default=None, help="host-only decompiled-variant cache dir")
-    parser.add_argument("--transcripts", action="store_true", help="also load docs/benchmarks/runs/ (slow)")
-    parser.add_argument("--background", type=Path, default=None,
-                         help="reference corpus dir of unprotected text; a required_groups/forbidden "
-                              "phrase found there is generic and is not protected (#3146)")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "manifests", nargs="*", type=Path, help="corpus-v1 *_manifest.jsonl files to scan"
+    )
+    parser.add_argument(
+        "--tierb-cache", type=Path, default=None, help="host-only decompiled-variant cache dir"
+    )
+    parser.add_argument(
+        "--transcripts", action="store_true", help="also load docs/benchmarks/runs/ (slow)"
+    )
+    parser.add_argument(
+        "--background",
+        type=Path,
+        default=None,
+        help="reference corpus dir of unprotected text; a required_groups/forbidden "
+        "phrase found there is generic and is not protected (#3146)",
+    )
     parser.add_argument("--threshold", type=float, default=JACCARD_THRESHOLD)
     parser.add_argument("--out", type=Path, default=Path("decontamination-report.json"))
-    parser.add_argument("--fixture", action="store_true", help="run the built-in tiny fixture instead of --manifests")
+    parser.add_argument(
+        "--fixture",
+        action="store_true",
+        help="run the built-in tiny fixture instead of --manifests",
+    )
     args = parser.parse_args()
 
     if args.fixture:
         report = run_fixture(args.out)
     elif args.manifests:
-        report = run(args.manifests, tierb_cache=args.tierb_cache, transcripts=args.transcripts,
-                      threshold=args.threshold, out=args.out, background_corpus=args.background)
+        report = run(
+            args.manifests,
+            tierb_cache=args.tierb_cache,
+            transcripts=args.transcripts,
+            threshold=args.threshold,
+            out=args.out,
+            background_corpus=args.background,
+        )
     else:
         parser.error("give at least one manifest, or pass --fixture")
         return 2
 
-    print(f"scanned {report['samples_scanned']} samples against {report['protected_documents']} "
-          f"protected documents: {report['total_hits']} hits -> {args.out}")
+    print(
+        f"scanned {report['samples_scanned']} samples against {report['protected_documents']} "
+        f"protected documents: {report['total_hits']} hits -> {args.out}"
+    )
     return 0 if report["pass"] else 1
 
 

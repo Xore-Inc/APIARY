@@ -25,7 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_committed_reclassification import pre_fix_classify_outcome  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location(
-    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py"))
+    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py")
+)
 evaluate_models = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("evaluate_models", evaluate_models)
 _spec.loader.exec_module(evaluate_models)
@@ -47,15 +48,19 @@ def write_session_run(root, case, parsed):
     run = RunMetadata(benchmark="test", provenance=PROVENANCE_SYNTHETIC)
     with TranscriptWriter(root, run) as writer:
         recorder = SlotRecorder(
-            writer=writer, slot="sessions",
+            writer=writer,
+            slot="sessions",
             model={"tag": "test-model:latest", "digest": "d" * 64},
             reproducibility=Reproducibility(tier="A"),
         )
         recorder.record(
-            case=case.name, workflow="session_analysis",
-            request_body={"messages": [{"role": "system", "content": "x"},
-                                       {"role": "user", "content": "y"}]},
-            response={"content": json.dumps(parsed)}, parsed=parsed,
+            case=case.name,
+            workflow="session_analysis",
+            request_body={
+                "messages": [{"role": "system", "content": "x"}, {"role": "user", "content": "y"}]
+            },
+            response={"content": json.dumps(parsed)},
+            parsed=parsed,
         )
     return writer.directory
 
@@ -64,7 +69,8 @@ class RescoreSessionsTest(unittest.TestCase):
     def test_matches_a_live_score_for_the_same_stored_answer(self):
         case = evaluate_models.SESSION_CASES[0]
         parsed = {
-            "summary": "test summary " + " ".join(case.required_summary_groups[0][:1] if case.required_summary_groups else []),
+            "summary": "test summary "
+            + " ".join(case.required_summary_groups[0][:1] if case.required_summary_groups else []),
             "intent": next(iter(case.expected_intent)),
             "mitre_attack": [],
             "iocs": list(case.required_iocs),
@@ -85,8 +91,14 @@ class RescoreSessionsTest(unittest.TestCase):
 
     def test_never_writes_into_the_run_directory(self):
         case = evaluate_models.SESSION_CASES[0]
-        parsed = {"summary": "x", "intent": "unknown", "mitre_attack": [],
-                  "iocs": [], "severity": "low", "confidence": "low"}
+        parsed = {
+            "summary": "x",
+            "intent": "unknown",
+            "mitre_attack": [],
+            "iocs": [],
+            "severity": "low",
+            "confidence": "low",
+        }
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = write_session_run(tmp, case, parsed)
             before = sorted(p.name for p in run_dir.iterdir())
@@ -103,12 +115,17 @@ class RescoreSessionsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with TranscriptWriter(tmp, run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="sessions",
+                    writer=writer,
+                    slot="sessions",
                     model={"tag": "test-model:latest", "digest": "d" * 64},
                     reproducibility=Reproducibility(tier="A"),
                 )
-                recorder.record(case=case.name, workflow="session_analysis",
-                                request_body={"messages": []}, error="timeout")
+                recorder.record(
+                    case=case.name,
+                    workflow="session_analysis",
+                    request_body={"messages": []},
+                    error="timeout",
+                )
             report = evaluate_models.rescore_from(writer.directory)
         self.assertEqual(report["records_skipped_error_outcome"], 1)
         self.assertEqual(report["models"], {})
@@ -121,12 +138,18 @@ class RescoreSessionsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with TranscriptWriter(tmp, run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="sessions",
+                    writer=writer,
+                    slot="sessions",
                     model={"tag": "test-model:latest", "digest": "d" * 64},
                     reproducibility=Reproducibility(tier="A"),
                 )
-                recorder.record(case="retired-case-name-xyz", workflow="session_analysis",
-                                request_body={"messages": []}, response={"content": "{}"}, parsed={})
+                recorder.record(
+                    case="retired-case-name-xyz",
+                    workflow="session_analysis",
+                    request_body={"messages": []},
+                    response={"content": "{}"},
+                    parsed={},
+                )
             report = evaluate_models.rescore_from(writer.directory)
         self.assertIn("sessions/retired-case-name-xyz", report["unmatched_cases"])
         self.assertEqual(report["models"], {})
@@ -134,8 +157,14 @@ class RescoreSessionsTest(unittest.TestCase):
     def test_malformed_transcript_line_is_skipped_not_fatal(self):
         with tempfile.TemporaryDirectory() as tmp:
             case = evaluate_models.SESSION_CASES[0]
-            parsed = {"summary": "x", "intent": "unknown", "mitre_attack": [],
-                      "iocs": [], "severity": "low", "confidence": "low"}
+            parsed = {
+                "summary": "x",
+                "intent": "unknown",
+                "mitre_attack": [],
+                "iocs": [],
+                "severity": "low",
+                "confidence": "low",
+            }
             run_dir = write_session_run(tmp, case, parsed)
             with (run_dir / "transcripts.jsonl").open("a") as f:
                 f.write("not json\n")
@@ -168,7 +197,8 @@ def write_legacy_revdeck_run(root, content, done_reason):
     with tempfile.TemporaryDirectory():
         with TranscriptWriter(root, run) as writer:
             recorder = SlotRecorder(
-                writer=writer, slot="revdeck",
+                writer=writer,
+                slot="revdeck",
                 model={"tag": "test-model:latest", "digest": "d" * 64},
                 reproducibility=Reproducibility(tier="A"),
             )
@@ -178,10 +208,16 @@ def write_legacy_revdeck_run(root, content, done_reason):
             transcripts.classify_outcome = pre_fix_classify_outcome
             try:
                 evaluate_models.chat(
-                    "http://stub:11434", "test-model:latest", evaluate_models.REV_SYSTEM,
-                    case.prompt, 8192, False,
+                    "http://stub:11434",
+                    "test-model:latest",
+                    evaluate_models.REV_SYSTEM,
+                    case.prompt,
+                    8192,
+                    False,
                     num_predict=evaluate_models.budget_for("revdeck"),
-                    recorder=recorder, case=case.name, workflow="rev_analysis",
+                    recorder=recorder,
+                    case=case.name,
+                    workflow="rev_analysis",
                 )
             finally:
                 evaluate_models.request_json = original_request
@@ -231,8 +267,9 @@ class StoredOkCappedRecordsAreNotRescoredTest(unittest.TestCase):
         # dropped a record would otherwise look like a clean run.
         self.assertEqual(report["records_skipped_error_outcome"], 1)
         self.assertEqual(report["records_skipped_stored_ok_capped"], 1)
-        self.assertEqual(report["models"], {},
-                         "a capped row must not reach a score, however complete its answer")
+        self.assertEqual(
+            report["models"], {}, "a capped row must not reach a score, however complete its answer"
+        )
         self.assertEqual(report["unmatched_cases"], [])
 
     def test_the_same_row_is_scored_when_generation_finished(self):
@@ -257,13 +294,18 @@ class RescoreRevdeckAndTriageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with TranscriptWriter(tmp, run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="revdeck",
+                    writer=writer,
+                    slot="revdeck",
                     model={"tag": "test-model:latest", "digest": "d" * 64},
                     reproducibility=Reproducibility(tier="A"),
                 )
-                recorder.record(case=case.name, workflow="rev_analysis",
-                                request_body={"messages": []},
-                                response={"content": content}, parsed=None)
+                recorder.record(
+                    case=case.name,
+                    workflow="rev_analysis",
+                    request_body={"messages": []},
+                    response={"content": content},
+                    parsed=None,
+                )
             report = evaluate_models.rescore_from(writer.directory)
         live = evaluate_models._score_revdeck_case(case, {"content": content})
         rescored = report["models"]["test-model:latest"]["revdeck"]["cases"][case.name]
@@ -277,38 +319,59 @@ class RescoreRevdeckAndTriageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with TranscriptWriter(tmp, run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="ghidra",
+                    writer=writer,
+                    slot="ghidra",
                     model={"tag": "test-model:latest", "digest": "d" * 64},
                     reproducibility=Reproducibility(tier="A"),
                 )
-                recorder.record(case=case.name, workflow="program_triage",
-                                request_body={"messages": []},
-                                response={"content": "{}"}, parsed={"family_guess": "x", "risk_level": "low"})
+                recorder.record(
+                    case=case.name,
+                    workflow="program_triage",
+                    request_body={"messages": []},
+                    response={"content": "{}"},
+                    parsed={"family_guess": "x", "risk_level": "low"},
+                )
             report = evaluate_models.rescore_from(writer.directory)
         self.assertIn(f"ghidra/{case.name} (incomplete workflow pair)", report["unmatched_cases"])
 
     def test_triage_full_pair_matches_a_live_score(self):
         case = evaluate_models.TRIAGE_CASES[0]
-        program = {"family_guess": next(iter(case.family_terms), "x"), "risk_level": next(iter(case.expected_risk))}
+        program = {
+            "family_guess": next(iter(case.family_terms), "x"),
+            "risk_level": next(iter(case.expected_risk)),
+        }
         behavior = {"behaviors": [t for group in case.behavior_groups for t in group[:1]]}
         run = RunMetadata(benchmark="test", provenance=PROVENANCE_SYNTHETIC)
         with tempfile.TemporaryDirectory() as tmp:
             with TranscriptWriter(tmp, run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="ghidra",
+                    writer=writer,
+                    slot="ghidra",
                     model={"tag": "test-model:latest", "digest": "d" * 64},
                     reproducibility=Reproducibility(tier="A"),
                 )
-                recorder.record(case=case.name, workflow="program_triage",
-                                request_body={"messages": []},
-                                response={"content": json.dumps(program)}, parsed=program)
-                recorder.record(case=case.name, workflow="suspicious_behavior",
-                                request_body={"messages": []},
-                                response={"content": json.dumps(behavior)}, parsed=behavior)
+                recorder.record(
+                    case=case.name,
+                    workflow="program_triage",
+                    request_body={"messages": []},
+                    response={"content": json.dumps(program)},
+                    parsed=program,
+                )
+                recorder.record(
+                    case=case.name,
+                    workflow="suspicious_behavior",
+                    request_body={"messages": []},
+                    response={"content": json.dumps(behavior)},
+                    parsed=behavior,
+                )
             report = evaluate_models.rescore_from(writer.directory)
         live = evaluate_models._score_triage_case(
-            case, {"program_triage": {"parsed": program, "content": json.dumps(program)},
-                   "suspicious_behavior": {"parsed": behavior, "content": json.dumps(behavior)}})
+            case,
+            {
+                "program_triage": {"parsed": program, "content": json.dumps(program)},
+                "suspicious_behavior": {"parsed": behavior, "content": json.dumps(behavior)},
+            },
+        )
         rescored = report["models"]["test-model:latest"]["ghidra"]["cases"][case.name]
         self.assertEqual(rescored["score"], live["score"])
 
@@ -343,10 +406,13 @@ class RequestBodyTest(unittest.TestCase):
             len(bodies),
             len(evaluate_models.CODER_CASES) * evaluate_models.CODER_MAX_ROUNDS,
         )
-        self.assertTrue(all(
-            body["options"]["num_predict"] == evaluate_models.CODER_NUM_PREDICT
-            for body in bodies
-        ), "a coder request dropped below the full source budget")
+        self.assertTrue(
+            all(
+                body["options"]["num_predict"] == evaluate_models.CODER_NUM_PREDICT
+                for body in bodies
+            ),
+            "a coder request dropped below the full source budget",
+        )
 
     def test_revdeck_request_body_shape(self):
         """The recorded wire shape, byte for byte, apart from the budget.
@@ -461,10 +527,12 @@ class ScorerGitShaTest(unittest.TestCase):
         sha = evaluate_models.scorer_git_sha()
         self.assertTrue(
             sha is None or re.fullmatch(r"[0-9a-f]{40}(-dirty|-unknown-dirty)?", sha),
-            f"unexpected scorer_git_sha {sha!r}")
+            f"unexpected scorer_git_sha {sha!r}",
+        )
 
     def _with_fake_git(self, head, status):
         """Drive scorer_git_sha against canned `git` results."""
+
         class Result:
             def __init__(self, returncode, stdout):
                 self.returncode, self.stdout = returncode, stdout
@@ -492,17 +560,20 @@ class ScorerGitShaTest(unittest.TestCase):
         self.assertEqual(sha, "a" * 40)
 
     def test_a_dirty_tree_is_marked(self):
-        sha = self._with_fake_git((0, "a" * 40 + "\n"),
-                                  (0, " M analysis/ghidra/benchmarks/evaluate-models.py\n"))
+        sha = self._with_fake_git(
+            (0, "a" * 40 + "\n"), (0, " M analysis/ghidra/benchmarks/evaluate-models.py\n")
+        )
         self.assertEqual(sha, "a" * 40 + "-dirty")
 
     def test_an_unanswerable_status_does_not_claim_clean(self):
         """No .git, a shallow clone, or a git that errors: HEAD may still be
         knowable while cleanliness is not. Saying so beats implying clean."""
-        self.assertEqual(self._with_fake_git((0, "a" * 40 + "\n"), (128, "")),
-                         "a" * 40 + "-unknown-dirty")
-        self.assertEqual(self._with_fake_git((0, "a" * 40 + "\n"), None),
-                         "a" * 40 + "-unknown-dirty")
+        self.assertEqual(
+            self._with_fake_git((0, "a" * 40 + "\n"), (128, "")), "a" * 40 + "-unknown-dirty"
+        )
+        self.assertEqual(
+            self._with_fake_git((0, "a" * 40 + "\n"), None), "a" * 40 + "-unknown-dirty"
+        )
 
     def test_no_git_at_all_is_none(self):
         self.assertIsNone(self._with_fake_git(None, None))

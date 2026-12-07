@@ -50,6 +50,7 @@ mean the fleet is deployed:
 
 Judge a project by its containers before concluding it is deployed.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -112,7 +113,8 @@ def commits_behind(commit: str, repo_root: Path, fetched: bool) -> int | None:
         return None
     out = subprocess.run(
         ["git", "-C", str(repo_root), "rev-list", "--count", f"{commit}..origin/main"],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     if out.returncode != 0:
         return None
@@ -135,7 +137,8 @@ def main() -> int:
     repo_root = Path(args.repo_root)
     fetch = subprocess.run(
         ["git", "-C", str(repo_root), "fetch", "origin", "main", "-q"],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     fetched = fetch.returncode == 0
     if not fetched:
@@ -159,16 +162,26 @@ def main() -> int:
         commit = r.get("lastSyncCommit", "") or ""
         last_sync_at = r.get("lastSyncAt") or ""
         try:
-            age_days = (now - datetime.fromisoformat(last_sync_at.replace("Z", "+00:00"))).total_seconds() / 86400
+            age_days = (
+                now - datetime.fromisoformat(last_sync_at.replace("Z", "+00:00"))
+            ).total_seconds() / 86400
         except (ValueError, TypeError):
             age_days = None
         behind = commits_behind(commit, repo_root, fetched) if commit else None
-        rows.append({
-            "name": name, "status": status, "autoSync": auto,
-            "commit": commit[:10], "age_days": age_days, "behind": behind,
-        })
+        rows.append(
+            {
+                "name": name,
+                "status": status,
+                "autoSync": auto,
+                "commit": commit[:10],
+                "age_days": age_days,
+                "behind": behind,
+            }
+        )
 
-    print(f"{'project':<36} {'autoSync':<9} {'status':<8} {'commit':<11} {'age(d)':>7} {'behind':>7}")
+    print(
+        f"{'project':<36} {'autoSync':<9} {'status':<8} {'commit':<11} {'age(d)':>7} {'behind':>7}"
+    )
     stale = []
     failed = []
     exempt = []
@@ -176,7 +189,9 @@ def main() -> int:
     for row in rows:
         age_str = f"{row['age_days']:.1f}" if row["age_days"] is not None else "?"
         behind_str = str(row["behind"]) if row["behind"] is not None else "?"
-        print(f"{row['name']:<36} {str(row['autoSync']):<9} {row['status']:<8} {row['commit']:<11} {age_str:>7} {behind_str:>7}")
+        print(
+            f"{row['name']:<36} {str(row['autoSync']):<9} {row['status']:<8} {row['commit']:<11} {age_str:>7} {behind_str:>7}"
+        )
         if row["status"] == "failed":
             if row["name"] in KNOWN_STRUCTURAL_FAILURES:
                 exempt.append(row["name"])
@@ -195,7 +210,9 @@ def main() -> int:
     )
     if exempt:
         print()
-        print("EXEMPT (lastSyncStatus=failed for a known structural reason -- does not fail this run):")
+        print(
+            "EXEMPT (lastSyncStatus=failed for a known structural reason -- does not fail this run):"
+        )
         for name in exempt:
             print(f"  {name}: {KNOWN_STRUCTURAL_FAILURES[name]}")
     if failed:

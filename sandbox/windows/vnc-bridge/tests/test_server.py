@@ -13,6 +13,7 @@ either.
 
 Usage: sandbox/windows/vnc-bridge/tests/test_server.py
 """
+
 import os
 import socket
 import sys
@@ -85,17 +86,27 @@ def test_negotiate_and_filter_forwards_allowed_drops_input():
     vm_bridge, vm_observer = socket.socketpair()
 
     client_version = b"RFB 003.008\n"
-    security_choice = bytes([1])   # type 1: None
-    client_init = bytes([1])       # shared
+    security_choice = bytes([1])  # type 1: None
+    client_init = bytes([1])  # shared
 
     set_pixel_format = rfb_message(0, b"\x00" * 19)
-    key_event = rfb_message(4, b"\x00" * 7)             # must be dropped
-    pointer_event = rfb_message(5, b"\x00" * 5)          # must be dropped
+    key_event = rfb_message(4, b"\x00" * 7)  # must be dropped
+    pointer_event = rfb_message(5, b"\x00" * 5)  # must be dropped
     fb_update_request = rfb_message(3, b"\x00" * 9)
-    cut_text = rfb_message(6, (0).to_bytes(3, "big") + (5).to_bytes(4, "big") + b"hello")  # must be dropped
+    cut_text = rfb_message(
+        6, (0).to_bytes(3, "big") + (5).to_bytes(4, "big") + b"hello"
+    )  # must be dropped
 
-    stream = client_version + security_choice + client_init + \
-        set_pixel_format + key_event + pointer_event + fb_update_request + cut_text
+    stream = (
+        client_version
+        + security_choice
+        + client_init
+        + set_pixel_format
+        + key_event
+        + pointer_event
+        + fb_update_request
+        + cut_text
+    )
     ws_client.sendall(masked_client_frame(stream))
 
     client = server.ClientByteStream(ws_bridge)
@@ -121,8 +132,10 @@ def test_negotiate_and_filter_forwards_allowed_drops_input():
     except TimeoutError:
         pass
 
-    check(received == expected,
-          f"only handshake + allowed message types reach the VM socket\n    expected: {expected!r}\n    got:      {received!r}")
+    check(
+        received == expected,
+        f"only handshake + allowed message types reach the VM socket\n    expected: {expected!r}\n    got:      {received!r}",
+    )
 
     ws_client.close()
     thread.join(timeout=2)
@@ -154,7 +167,10 @@ def test_unrecognised_message_type_closes():
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
     thread.join(timeout=5)
-    check(raised == [True], "an unrecognised RFB message type raises BridgeError (fail closed), not a guess")
+    check(
+        raised == [True],
+        "an unrecognised RFB message type raises BridgeError (fail closed), not a guess",
+    )
 
     ws_client.close()
     ws_bridge.close()
@@ -184,7 +200,10 @@ def test_non_none_security_type_is_rejected():
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
     thread.join(timeout=5)
-    check(raised == [True], "a non-None security type fails closed instead of falling back to unfiltered passthrough")
+    check(
+        raised == [True],
+        "a non-None security type fails closed instead of falling back to unfiltered passthrough",
+    )
 
     ws_client.close()
     ws_bridge.close()
@@ -236,8 +255,14 @@ def test_failed_handshake_closes_both_sockets_promptly():
 
     check(not negotiate_thread.is_alive(), "negotiate thread exits after a bad version")
     check(relay_done.is_set(), "relay thread unblocks once the VM-facing socket is shut down")
-    check(elapsed_ms < 1000, f"connection is torn down promptly ({elapsed_ms:.0f}ms), not left dangling")
-    check(any("closing" in c for c in log_calls), f"failure is logged via log_message, not a bare traceback, got {log_calls!r}")
+    check(
+        elapsed_ms < 1000,
+        f"connection is torn down promptly ({elapsed_ms:.0f}ms), not left dangling",
+    )
+    check(
+        any("closing" in c for c in log_calls),
+        f"failure is logged via log_message, not a bare traceback, got {log_calls!r}",
+    )
 
     ws_client.settimeout(1)
     head = ws_client.recv(2)
@@ -285,6 +310,7 @@ class AccessControlTests(unittest.TestCase):
 
     def test_an_oversized_client_frame_is_refused(self):
         import socket as _socket
+
         a, b = _socket.socketpair()
         try:
             length = server.MAX_CLIENT_FRAME + 1
@@ -298,6 +324,7 @@ class AccessControlTests(unittest.TestCase):
     def test_a_short_token_file_is_refused(self):
         import os
         import tempfile
+
         with tempfile.NamedTemporaryFile("w", delete=False) as handle:
             handle.write("short\n")
         try:

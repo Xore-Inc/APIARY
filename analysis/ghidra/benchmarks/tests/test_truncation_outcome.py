@@ -39,7 +39,8 @@ from test_committed_reclassification import (  # noqa: E402
 )
 
 _spec = importlib.util.spec_from_file_location(
-    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py"))
+    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py")
+)
 evaluate_models = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("evaluate_models", evaluate_models)
 _spec.loader.exec_module(evaluate_models)
@@ -48,8 +49,8 @@ _spec.loader.exec_module(evaluate_models)
 # the same function `model-governance.py promote` uses to write it rather than
 # by a restatement of hashlib that could drift from the tool's own.
 _governance_spec = importlib.util.spec_from_file_location(
-    "model_governance",
-    str(Path(__file__).resolve().parents[2] / "models" / "model-governance.py"))
+    "model_governance", str(Path(__file__).resolve().parents[2] / "models" / "model-governance.py")
+)
 governance = importlib.util.module_from_spec(_governance_spec)
 _governance_spec.loader.exec_module(governance)
 
@@ -90,8 +91,9 @@ PROBE_SENTINEL = "ISSUE_144_CONTEXT_SENTINEL_9f3a"
 TRIAGE_ANSWER = '{"family_guess": "wget", "risk_level": "low", "behaviors": []}'
 
 
-def stub_transport(test, content, done_reason, *, eval_count=4096, module=None,
-                   tag="test-model:latest"):
+def stub_transport(
+    test, content, done_reason, *, eval_count=4096, module=None, tag="test-model:latest"
+):
     """Install a fake request_json for the duration of one test, and return the
     list it appends every posted body to.
 
@@ -116,12 +118,21 @@ def stub_transport(test, content, done_reason, *, eval_count=4096, module=None,
     def fake_request_json(url, body=None, timeout=300):
         bodies.append(body)
         if url.endswith("/api/tags"):
-            return {"models": [{
-                "name": tag, "model": tag,
-                "digest": "d" * 64, "size": 1,
-                "details": {"family": "qwen", "parameter_size": "14B",
-                            "quantization_level": "Q4_K_M"},
-            }]}
+            return {
+                "models": [
+                    {
+                        "name": tag,
+                        "model": tag,
+                        "digest": "d" * 64,
+                        "size": 1,
+                        "details": {
+                            "family": "qwen",
+                            "parameter_size": "14B",
+                            "quantization_level": "Q4_K_M",
+                        },
+                    }
+                ]
+            }
         if url.endswith("/api/ps"):
             return {"models": []}
         if url.endswith("/api/chat"):
@@ -157,19 +168,31 @@ def stub_probe_and_cases(test, state):
     def fake_request_json(url, body=None, timeout=300):
         bodies.append(body)
         if url.endswith("/api/tags"):
-            return {"models": [{
-                "name": "test-model:latest", "model": "test-model:latest",
-                "digest": "d" * 64, "size": 1,
-                "details": {"family": "qwen", "parameter_size": "14B",
-                            "quantization_level": "Q4_K_M"},
-            }]}
+            return {
+                "models": [
+                    {
+                        "name": "test-model:latest",
+                        "model": "test-model:latest",
+                        "digest": "d" * 64,
+                        "size": 1,
+                        "details": {
+                            "family": "qwen",
+                            "parameter_size": "14B",
+                            "quantization_level": "Q4_K_M",
+                        },
+                    }
+                ]
+            }
         if url.endswith("/api/ps"):
             return {"models": []}
         if url.endswith("/api/chat"):
             is_probe = PROBE_SENTINEL in json.dumps(body or {})
             return {
-                "message": {"content": json.dumps({"sentinel": PROBE_SENTINEL})
-                            if is_probe else TRIAGE_ANSWER},
+                "message": {
+                    "content": json.dumps({"sentinel": PROBE_SENTINEL})
+                    if is_probe
+                    else TRIAGE_ANSWER
+                },
                 "eval_count": 512,
                 "eval_duration": 1_000_000,
                 "done_reason": state["probe"] if is_probe else state["case"],
@@ -185,6 +208,7 @@ def stub_probe_and_cases(test, state):
 def chat_record(done_reason, *, slot="revdeck", model="test-model:latest"):
     """One stored transcript for a stubbed chat() response, written the way a
     real run writes it: through chat() -> SlotRecorder -> TranscriptWriter."""
+
     def fake_request_json(url, body=None, timeout=300):
         return {
             "message": {"content": "a partial answer that stops mid-sentence"},
@@ -197,7 +221,8 @@ def chat_record(done_reason, *, slot="revdeck", model="test-model:latest"):
     with tempfile.TemporaryDirectory() as tmp:
         with TranscriptWriter(tmp, run) as writer:
             recorder = SlotRecorder(
-                writer=writer, slot=slot,
+                writer=writer,
+                slot=slot,
                 model={"tag": model, "digest": "d" * 64},
                 reproducibility=Reproducibility(tier="A"),
             )
@@ -206,10 +231,16 @@ def chat_record(done_reason, *, slot="revdeck", model="test-model:latest"):
             try:
                 case = evaluate_models.REV_CASES[0]
                 evaluate_models.chat(
-                    "http://stub:11434", model, evaluate_models.REV_SYSTEM,
-                    case.prompt, 8192, False,
+                    "http://stub:11434",
+                    model,
+                    evaluate_models.REV_SYSTEM,
+                    case.prompt,
+                    8192,
+                    False,
                     num_predict=evaluate_models.budget_for(slot),
-                    recorder=recorder, case=case.name, workflow="rev_analysis",
+                    recorder=recorder,
+                    case=case.name,
+                    workflow="rev_analysis",
                 )
             finally:
                 evaluate_models.request_json = original
@@ -233,6 +264,7 @@ class TruncatedAnswerIsNotOkTest(unittest.TestCase):
     def test_a_transport_failure_stays_an_error(self):
         """`error` outranks the done_reason check, so a timeout is not
         relabelled as a truncated answer."""
+
         def boom(url, body=None, timeout=300):
             raise TimeoutError("timed out")
 
@@ -241,7 +273,8 @@ class TruncatedAnswerIsNotOkTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with TranscriptWriter(tmp, run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="revdeck",
+                    writer=writer,
+                    slot="revdeck",
                     model={"tag": "test-model:latest", "digest": "d" * 64},
                     reproducibility=Reproducibility(tier="A"),
                 )
@@ -250,10 +283,16 @@ class TruncatedAnswerIsNotOkTest(unittest.TestCase):
                 try:
                     with self.assertRaises(TimeoutError):
                         evaluate_models.chat(
-                            "http://stub:11434", "test-model:latest",
-                            evaluate_models.REV_SYSTEM, case.prompt, 8192, False,
+                            "http://stub:11434",
+                            "test-model:latest",
+                            evaluate_models.REV_SYSTEM,
+                            case.prompt,
+                            8192,
+                            False,
                             num_predict=evaluate_models.budget_for("revdeck"),
-                            recorder=recorder, case=case.name, workflow="rev_analysis",
+                            recorder=recorder,
+                            case=case.name,
+                            workflow="rev_analysis",
                         )
                 finally:
                     evaluate_models.request_json = original
@@ -284,13 +323,15 @@ class TruncationReachesTheConsumersTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with TranscriptWriter(tmp, run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="revdeck",
+                    writer=writer,
+                    slot="revdeck",
                     model={"tag": "test-model:latest", "digest": "d" * 64},
                     reproducibility=Reproducibility(tier="A"),
                 )
                 for done_reason in ("length", "stop"):
                     recorder.record(
-                        case=case.name, workflow="rev_analysis",
+                        case=case.name,
+                        workflow="rev_analysis",
                         request_body={"messages": [{"role": "user", "content": "x"}]},
                         response={"content": "answer", "done_reason": done_reason},
                     )
@@ -312,12 +353,14 @@ class TruncationReachesTheConsumersTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with TranscriptWriter(tmp, run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="revdeck",
+                    writer=writer,
+                    slot="revdeck",
                     model={"tag": "test-model:latest", "digest": "d" * 64},
                     reproducibility=Reproducibility(tier="A"),
                 )
                 recorder.record(
-                    case=case.name, workflow="rev_analysis",
+                    case=case.name,
+                    workflow="rev_analysis",
                     request_body={"messages": [{"role": "user", "content": "x"}]},
                     response={"content": "cut off", "done_reason": "length"},
                 )
@@ -336,19 +379,21 @@ class OutputBudgetTest(unittest.TestCase):
         site could see, the coder slot's own 4096 was the only way to escape
         it -- and a new slot added later would silently inherit 512 again."""
         import inspect
+
         parameters = inspect.signature(evaluate_models.chat).parameters
         self.assertIs(
-            parameters["num_predict"].default, inspect.Parameter.empty,
+            parameters["num_predict"].default,
+            inspect.Parameter.empty,
             "chat() must require an explicit output budget, not default one",
         )
 
     def test_coder_budget_is_not_the_analysis_budget_by_accident(self):
         """Both are 4096 today; pinning that they are separate names stops a
         later edit to one from quietly moving the other."""
-        self.assertEqual(evaluate_models.OUTPUT_BUDGETS["coder"],
-                         evaluate_models.CODER_NUM_PREDICT)
-        self.assertEqual(evaluate_models.OUTPUT_BUDGETS["revdeck"],
-                         evaluate_models.ANALYSIS_NUM_PREDICT)
+        self.assertEqual(evaluate_models.OUTPUT_BUDGETS["coder"], evaluate_models.CODER_NUM_PREDICT)
+        self.assertEqual(
+            evaluate_models.OUTPUT_BUDGETS["revdeck"], evaluate_models.ANALYSIS_NUM_PREDICT
+        )
 
     def test_no_slot_was_lowered(self):
         """512 was the shared floor. Every slot must be at or above it."""
@@ -385,7 +430,8 @@ class OutputBudgetTest(unittest.TestCase):
             # revdeck, so it is the smallest window any slot can be handed.
             num_ctx = evaluate_models.num_ctx_for(8192)
             self.assertLess(
-                budget, num_ctx - self.WIDEST_PROMPT_TOKENS,
+                budget,
+                num_ctx - self.WIDEST_PROMPT_TOKENS,
                 f"{slot} budget {budget} does not fit in its num_ctx {num_ctx} "
                 f"beside the widest prompt ({self.WIDEST_PROMPT_TOKENS})",
             )
@@ -397,7 +443,8 @@ class OutputBudgetTest(unittest.TestCase):
         merely the old 4096."""
         for slot, budget in evaluate_models.OUTPUT_BUDGETS.items():
             self.assertGreater(
-                evaluate_models.NUM_CTX, budget + self.WIDEST_PROMPT_TOKENS,
+                evaluate_models.NUM_CTX,
+                budget + self.WIDEST_PROMPT_TOKENS,
                 f"num_ctx {evaluate_models.NUM_CTX} must cover the {slot} budget "
                 f"({budget}) plus the widest prompt, or the window truncates the "
                 f"answer below num_predict",
@@ -422,14 +469,17 @@ class OutputBudgetTest(unittest.TestCase):
         has to cover.
         """
         widest = max(
-            self._tokens(evaluate_models.CODER_TOOL_SYSTEM
-                         + evaluate_models._continuation_prompt(case, "", 2))
+            self._tokens(
+                evaluate_models.CODER_TOOL_SYSTEM
+                + evaluate_models._continuation_prompt(case, "", 2)
+            )
             for case in evaluate_models.CODER_CASES
         )
         budget = evaluate_models.budget_for("coder")
         num_ctx = evaluate_models.num_ctx_for(8192)
         self.assertGreater(
-            num_ctx, budget + widest,
+            num_ctx,
+            budget + widest,
             f"the coder window {num_ctx} must cover its budget ({budget}) plus "
             f"the widest continuation prompt ({widest} tokens), or a model that "
             f"spent its budget is window-truncated from round 2 on -- silently, "
@@ -449,12 +499,12 @@ class OutputBudgetTest(unittest.TestCase):
         case = max(evaluate_models.CODER_CASES, key=lambda c: len(c.prompt))
         # A prior answer that spent the whole budget: 16000 tokens at 2.12
         # chars/token, which is the case the old prompt measured at 16,302.
-        full_budget_answer = "x" * round(evaluate_models.budget_for("coder")
-                                         * self.CHARS_PER_TOKEN)
+        full_budget_answer = "x" * round(evaluate_models.budget_for("coder") * self.CHARS_PER_TOKEN)
         short = evaluate_models._continuation_prompt(case, "fn main() {}", 2)
         full = evaluate_models._continuation_prompt(case, full_budget_answer, 2)
         self.assertEqual(
-            len(short), len(full),
+            len(short),
+            len(full),
             "the continuation prompt grew with the previous answer; re-sending "
             "it is what pushed round 2 past the window",
         )
@@ -491,15 +541,24 @@ class OutputBudgetTest(unittest.TestCase):
 
         def fake_request_json(url, body=None, timeout=300):
             bodies.append(body)
-            return {"message": {"content": "{}"}, "eval_count": 10,
-                    "eval_duration": 1_000_000, "done_reason": "stop"}
+            return {
+                "message": {"content": "{}"},
+                "eval_count": 10,
+                "eval_duration": 1_000_000,
+                "done_reason": "stop",
+            }
 
         original = evaluate_models.request_json
         evaluate_models.request_json = fake_request_json
         try:
             evaluate_models.chat(
-                "http://stub:11434", "gpt-oss:20b", "system prompt", "user prompt",
-                8192, False, num_predict=8192,
+                "http://stub:11434",
+                "gpt-oss:20b",
+                "system prompt",
+                "user prompt",
+                8192,
+                False,
+                num_predict=8192,
             )
         finally:
             evaluate_models.request_json = original
@@ -574,7 +633,9 @@ class CappedAnswerScoresNothingTest(unittest.TestCase):
         # --- and the slot itself is not ok -------------------------------
         stub_transport(self, COMPLETE_REVDECK_ANSWER, "length")
         result = evaluate_models.evaluate_slot(
-            "http://ollama", "revdeck", "test-model:latest",
+            "http://ollama",
+            "revdeck",
+            "test-model:latest",
             evaluate_models.qualification_request("revdeck", 8192),
         )
         self.assertIs(result["ok"], False)
@@ -594,7 +655,9 @@ class CappedAnswerScoresNothingTest(unittest.TestCase):
         failures, or truncation is hidden as thoroughly as it was before."""
         stub_transport(self, COMPLETE_REVDECK_ANSWER, "stop")
         result = evaluate_models.evaluate_slot(
-            "http://ollama", "revdeck", "test-model:latest",
+            "http://ollama",
+            "revdeck",
+            "test-model:latest",
             evaluate_models.qualification_request("revdeck", 8192),
         )
         self.assertIs(result["ok"], True)
@@ -632,21 +695,26 @@ class CappedAnswerScoresNothingTest(unittest.TestCase):
         # absent, not that the verdict moved.
         state["probe"] = "length"
         capped = evaluate_models.context_probe("http://ollama", "test-model:latest", 16384)
-        self.assertFalse(capped["passed"],
-                         "a probe that never finished is not a pass")
+        self.assertFalse(capped["passed"], "a probe that never finished is not a pass")
         self.assertIs(capped.get("capped"), True)
 
         # And end to end, with every scored case finishing cleanly -- so the
         # slot is held down by the probe alone, which is the case nothing
         # counted before.
         result = evaluate_models.evaluate_slot(
-            "http://ollama", "ghidra", "test-model:latest",
+            "http://ollama",
+            "ghidra",
+            "test-model:latest",
             evaluate_models.qualification_request("ghidra", 16384),
         )
-        self.assertEqual([name for name, case in result["cases"].items() if case["capped"]],
-                         [], "precondition: the scored cases all finished")
-        self.assertIs(result["ok"], False,
-                      "a slot whose context probe stopped on the cap is not ok")
+        self.assertEqual(
+            [name for name, case in result["cases"].items() if case["capped"]],
+            [],
+            "precondition: the scored cases all finished",
+        )
+        self.assertIs(
+            result["ok"], False, "a slot whose context probe stopped on the cap is not ok"
+        )
         self.assertIs(result["context_probe"]["passed"], False)
         self.assertIs(result["context_probe"].get("capped"), True)
         # run() prints result["error"] on the not-ok path, so it has to name the
@@ -662,7 +730,9 @@ class CappedAnswerScoresNothingTest(unittest.TestCase):
         state = {"probe": "stop", "case": "stop"}
         stub_probe_and_cases(self, state)
         result = evaluate_models.evaluate_slot(
-            "http://ollama", "ghidra", "test-model:latest",
+            "http://ollama",
+            "ghidra",
+            "test-model:latest",
             evaluate_models.qualification_request("ghidra", 16384),
         )
         self.assertIs(result["context_probe"]["passed"], True)
@@ -684,7 +754,9 @@ class RecordedProvenanceIsTheRequestThatWasSentTest(unittest.TestCase):
     def test_the_recorded_request_reports_the_output_budget_actually_sent(self):
         bodies = stub_transport(self, COMPLETE_REVDECK_ANSWER, "stop")
         result = evaluate_models.evaluate_slot(
-            "http://ollama", "revdeck", "test-model:latest",
+            "http://ollama",
+            "revdeck",
+            "test-model:latest",
             evaluate_models.qualification_request("revdeck", 8192),
         )
         sent = [body["options"]["num_predict"] for body in bodies if body and "options" in body]
@@ -697,8 +769,9 @@ class RecordedProvenanceIsTheRequestThatWasSentTest(unittest.TestCase):
             "the recorded qualification_request disagrees with the num_predict "
             "the harness actually sent",
         )
-        self.assertEqual(result["qualification_request"]["output_tokens"],
-                         evaluate_models.budget_for("revdeck"))
+        self.assertEqual(
+            result["qualification_request"]["output_tokens"], evaluate_models.budget_for("revdeck")
+        )
 
         # The manifest guard is still exact, and still rejects a declared
         # budget the harness would not send -- fixing the number must not have
@@ -706,7 +779,10 @@ class RecordedProvenanceIsTheRequestThatWasSentTest(unittest.TestCase):
         stale = {**result["qualification_request"], "output_tokens": 512}
         with self.assertRaises(ValueError) as caught:
             evaluate_models.evaluate_slot(
-                "http://ollama", "revdeck", "test-model:latest", stale,
+                "http://ollama",
+                "revdeck",
+                "test-model:latest",
+                stale,
             )
         self.assertIn("benchmark code must be reviewed", str(caught.exception))
 
@@ -758,10 +834,12 @@ class CommittedManifestSessionsBudgetTest(unittest.TestCase):
         # The number is the harness's own, and it is a raise past both the 512
         # cap that ended answers mid-sentence and the 2048 production ceiling.
         self.assertEqual(
-            request["output_tokens"], evaluate_models.budget_for("sessions"),
+            request["output_tokens"],
+            evaluate_models.budget_for("sessions"),
         )
         self.assertGreater(
-            request["output_tokens"], self.PRODUCTION_OUTPUT_TOKEN_CEILING,
+            request["output_tokens"],
+            self.PRODUCTION_OUTPUT_TOKEN_CEILING,
             "the sessions budget should be above the llm-worker ceiling, or the "
             "raise to 16000 did not land",
         )
@@ -771,7 +849,8 @@ class CommittedManifestSessionsBudgetTest(unittest.TestCase):
         slot = manifest["slots"]["sessions"]
         status = slot.get("qualification_status", "")
         self.assertIn(
-            f"output_tokens {request['output_tokens']}", status,
+            f"output_tokens {request['output_tokens']}",
+            status,
             "the sessions budget exceeds what llm-worker will ever send, so the "
             "manifest must admit that it describes the benchmark and not a "
             "deployment",
@@ -786,16 +865,25 @@ class CommittedManifestSessionsBudgetTest(unittest.TestCase):
         # End to end, against a stubbed transport: the committed manifest's own
         # dict is what the harness is handed, so this fails if the guard ever
         # rejects it again.
-        bodies = stub_transport(self, json.dumps({
-            "summary": "An SSH session performed reconnaissance commands.",
-            "intent": "reconnaissance",
-            "mitre_attack": ["T1087"],
-            "iocs": [],
-            "severity": "low",
-            "confidence": "high",
-        }), "stop")
+        bodies = stub_transport(
+            self,
+            json.dumps(
+                {
+                    "summary": "An SSH session performed reconnaissance commands.",
+                    "intent": "reconnaissance",
+                    "mitre_attack": ["T1087"],
+                    "iocs": [],
+                    "severity": "low",
+                    "confidence": "high",
+                }
+            ),
+            "stop",
+        )
         result = evaluate_models.evaluate_slot(
-            "http://ollama", "sessions", "test-model:latest", request,
+            "http://ollama",
+            "sessions",
+            "test-model:latest",
+            request,
         )
         sent = {body["options"]["num_predict"] for body in bodies if body and "options" in body}
         self.assertEqual(sent, {request["output_tokens"]})
@@ -890,7 +978,8 @@ class SessionsBudgetQualificationStatusTest(unittest.TestCase):
         """
         recorded = (slot.get("approval") or {}).get("date")
         self.assertRegex(
-            recorded or "", r"^\d{4}-\d{2}-\d{2}$",
+            recorded or "",
+            r"^\d{4}-\d{2}-\d{2}$",
             "slots.sessions.approval.date must be an ISO date, or promotion state "
             "is not readable from the manifest and this test cannot check anything",
         )
@@ -921,8 +1010,9 @@ class SessionsBudgetQualificationStatusTest(unittest.TestCase):
         for run_dir_name, _lineno, record in iter_committed_records():
             if record.get("slot") != "sessions":
                 continue
-            num_predict = (((record.get("request") or {}).get("body") or {})
-                           .get("options") or {}).get("num_predict")
+            num_predict = (
+                ((record.get("request") or {}).get("body") or {}).get("options") or {}
+            ).get("num_predict")
             sent.append(num_predict)
             if isinstance(num_predict, int) and num_predict >= declared:
                 evidence_dates.add(self._run_evidence_date(run_dir_name))
@@ -933,7 +1023,8 @@ class SessionsBudgetQualificationStatusTest(unittest.TestCase):
 
         if promoted:
             self.assertNotIn(
-                "unmeasured", status,
+                "unmeasured",
+                status,
                 f"slots.sessions is promoted at num_predict {declared} ({why}), so the "
                 f"manifest may no longer claim the budget is unmeasured. Delete "
                 f"slots.sessions.qualification_status as part of that promotion, "
@@ -941,7 +1032,8 @@ class SessionsBudgetQualificationStatusTest(unittest.TestCase):
             )
         else:
             self.assertIn(
-                "unmeasured", status,
+                "unmeasured",
+                status,
                 "slots.sessions declares an output budget its approval record does "
                 f"not cover ({why}), and the manifest does not say so. An approval "
                 "record that asserts an unmeasured budget is the defect. Either "
@@ -951,7 +1043,8 @@ class SessionsBudgetQualificationStatusTest(unittest.TestCase):
             # The admission is anchored to the budget it is about, so it cannot
             # go on quietly covering a different number if the budget moves.
             self.assertIn(
-                f"output_tokens {declared}", status,
+                f"output_tokens {declared}",
+                status,
                 "the admission must name the budget it qualifies, so it cannot "
                 "silently keep describing a number that is no longer declared",
             )
@@ -964,11 +1057,11 @@ class SessionsBudgetQualificationStatusTest(unittest.TestCase):
                 str(path.relative_to(REPO_ROOT))
                 for root in self.REPORT_ROOTS
                 for path in sorted(root.rglob("*.json"))
-                if path.is_file()
-                and governance.sha256_bytes(path.read_bytes()) == archived
+                if path.is_file() and governance.sha256_bytes(path.read_bytes()) == archived
             ]
             self.assertEqual(
-                committed, [],
+                committed,
+                [],
                 f"approval.report_sha256 {archived} is committed at {committed}. "
                 "Promotion state can now be re-derived with `model-governance.py "
                 "verify-report` against it, which is strictly stronger than the "
@@ -983,8 +1076,9 @@ class SessionsBudgetQualificationStatusTest(unittest.TestCase):
         # deployment-facing number and stays inside the ceiling; the qualified
         # budget measures the benchmark, which is what `qualification_status`
         # above admits and anchors to this budget.
-        self.assertEqual(slot["qualification_request"],
-                         evaluate_models.qualification_request("sessions", 8192))
+        self.assertEqual(
+            slot["qualification_request"], evaluate_models.qualification_request("sessions", 8192)
+        )
         self.assertLessEqual(
             slot["runtime_request"]["output_tokens"],
             self.PRODUCTION_OUTPUT_TOKEN_CEILING,
@@ -1009,11 +1103,10 @@ class NewCapTestsRunInCiTest(unittest.TestCase):
         workflow = self.WORKFLOW.read_text(encoding="utf-8")
         for name in self.NEW_TESTS:
             path = f"analysis/ghidra/benchmarks/tests/{name}"
-            self.assertTrue(
-                (REPO_ROOT / path).exists(), f"{path} does not exist to be run"
-            )
+            self.assertTrue((REPO_ROOT / path).exists(), f"{path} does not exist to be run")
             self.assertIn(
-                f"python {path}", workflow,
+                f"python {path}",
+                workflow,
                 f"{path} is not run by .github/workflows/quality.yml, so its "
                 f"tests only ever execute by hand",
             )

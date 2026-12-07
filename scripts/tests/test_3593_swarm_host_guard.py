@@ -6,6 +6,7 @@ the VPS hub path open a listed port, and only for flows DNATed from a host
 address (#3769). Run against a fake iptables that logs
 its arguments.
 """
+
 import os
 import subprocess
 import tempfile
@@ -42,7 +43,9 @@ class GuardTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_guard(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["sh", str(GUARD), *args], env=self.env, capture_output=True, text=True)
+        return subprocess.run(
+            ["sh", str(GUARD), *args], env=self.env, capture_output=True, text=True
+        )
 
     def calls(self) -> str:
         return self.log.read_text() if self.log.exists() else ""
@@ -54,14 +57,21 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         log = self.calls()
         self.assertIn("-N APIARY-SWARM-HOST", log)
-        self.assertIn("-A APIARY-SWARM-HOST -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN", log)
-        self.assertIn("-A APIARY-SWARM-HOST -i wg0 -s 10.8.0.1/32 -m conntrack --ctorigdst 10.8.0.2 -j RETURN", log)
+        self.assertIn(
+            "-A APIARY-SWARM-HOST -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN", log
+        )
+        self.assertIn(
+            "-A APIARY-SWARM-HOST -i wg0 -s 10.8.0.1/32 -m conntrack --ctorigdst 10.8.0.2 -j RETURN",
+            log,
+        )
         for proto, port in (("tcp", 25), ("udp", 69)):
             self.assertIn(
-                f"--ctstate NEW --ctproto {proto} --ctorigdstport {port} -m conntrack --ctstate DNAT -j DROP", log
+                f"--ctstate NEW --ctproto {proto} --ctorigdstport {port} -m conntrack --ctstate DNAT -j DROP",
+                log,
             )
             self.assertIn(
-                f"--ctstate NEW --ctproto {proto} --ctorigdstport {port} -m conntrack --ctstate DNAT -m limit", log
+                f"--ctstate NEW --ctproto {proto} --ctorigdstport {port} -m conntrack --ctstate DNAT -m limit",
+                log,
             )
         self.assertIn("-I DOCKER-USER 1 -j APIARY-SWARM-HOST", log)
         # The hub RETURN must come before any DROP.
@@ -77,7 +87,9 @@ class GuardTest(unittest.TestCase):
         ports = self.dir / "ports.txt"
         ports.write_text("tcp 8080\ntcp 3389\n")
         self.assertEqual(self.run_guard("apply", str(ports)).returncode, 0)
-        rules = [ln for ln in self.calls().splitlines() if ln.endswith(("-j DROP", "--log-level 4"))]
+        rules = [
+            ln for ln in self.calls().splitlines() if ln.endswith(("-j DROP", "--log-level 4"))
+        ]
         self.assertEqual(len(rules), 4)
         for rule in rules:
             self.assertIn("-m conntrack --ctstate DNAT", rule)
@@ -91,7 +103,9 @@ class GuardTest(unittest.TestCase):
         lines = self.calls().splitlines()
         first_drop = next(i for i, ln in enumerate(lines) if ln.endswith("-j DROP"))
         for ifname in ("docker0", "docker_gwbridge", "br-+"):
-            rule = f"-w -A APIARY-SWARM-HOST -i {ifname} -m conntrack --ctorigdst 10.8.0.2 -j RETURN"
+            rule = (
+                f"-w -A APIARY-SWARM-HOST -i {ifname} -m conntrack --ctorigdst 10.8.0.2 -j RETURN"
+            )
             self.assertIn(rule, lines)
             self.assertLess(lines.index(rule), first_drop)
         # The LAN uplinks get no exemption.
@@ -112,7 +126,9 @@ class GuardTest(unittest.TestCase):
         ports = self.dir / "ports.txt"
         ports.write_text("tcp 25\n")
         self.assertEqual(self.run_guard("apply", str(ports)).returncode, 0)
-        file_only = subprocess.run(["sha256sum", str(ports)], capture_output=True, text=True).stdout[:12]
+        file_only = subprocess.run(
+            ["sha256sum", str(ports)], capture_output=True, text=True
+        ).stdout[:12]
         comment = next(ln for ln in self.calls().splitlines() if "-m comment --comment" in ln)
         self.assertNotIn(file_only, comment)
 

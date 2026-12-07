@@ -10,6 +10,7 @@ of that text to drift out of sync with the patch itself.
 
 Usage: dionaea/tests/test_log_rotation_patch.py
 """
+
 import importlib.util
 import json
 import os
@@ -31,9 +32,7 @@ def make_fixture(path: Path):
         "\n"
         "class LoaderError(Exception):\n"
         "    pass\n"
-        "\n"
-        + MODULE.OLD_CLASS
-        + "\n"
+        "\n" + MODULE.OLD_CLASS + "\n"
     )
 
 

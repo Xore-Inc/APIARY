@@ -26,15 +26,20 @@ def snapshot_lines(counts, *, model_state=lambda i: f"iso:1|hbos:1|lstm:{i % 3}"
         statuses.extend([status] * count)
     lines = []
     for index, status in enumerate(statuses):
-        lines.append(json.dumps({
-            "_id": f"alert-{index}",
-            "@timestamp": f"2026-09-25T{index % 24:02d}:00:00Z",
-            "composite_score": 0.5 + (index % 50) / 100,
-            "model_state_id": model_state(index),
-            "sensor": "cowrie-login",
-            "alert_threshold": 0.85,
-            "status": status,
-        }, sort_keys=True))
+        lines.append(
+            json.dumps(
+                {
+                    "_id": f"alert-{index}",
+                    "@timestamp": f"2026-09-25T{index % 24:02d}:00:00Z",
+                    "composite_score": 0.5 + (index % 50) / 100,
+                    "model_state_id": model_state(index),
+                    "sensor": "cowrie-login",
+                    "alert_threshold": 0.85,
+                    "status": status,
+                },
+                sort_keys=True,
+            )
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -127,9 +132,14 @@ def test_precision_is_permitted_by_the_guard():
 
 def test_no_recall_number_anywhere_in_a_full_report(tmp_path):
     """A whole report walked for a numeric recall. Belt and braces."""
-    snapshot = write_snapshot(tmp_path, {
-        "true_positive": 7, "false_positive": 3, "benign_known": 2,
-    })
+    snapshot = write_snapshot(
+        tmp_path,
+        {
+            "true_positive": 7,
+            "false_positive": 3,
+            "benign_known": 2,
+        },
+    )
     report, _ = trust.run_alerting_trust(snapshot, None, tmp_path / "report.json")
     assert report["legs"]["recall"]["value"] is None
     assert report["recall_denominator_available"] is False
@@ -146,9 +156,14 @@ def test_no_recall_number_anywhere_in_a_full_report(tmp_path):
 
 
 def test_benign_known_is_a_negative_and_stays_in_the_denominator(tmp_path):
-    snapshot = write_snapshot(tmp_path, {
-        "true_positive": 4, "false_positive": 3, "benign_known": 3,
-    })
+    snapshot = write_snapshot(
+        tmp_path,
+        {
+            "true_positive": 4,
+            "false_positive": 3,
+            "benign_known": 3,
+        },
+    )
     rows = trust.load_snapshot(snapshot).rows
     leg = trust.precision_leg(rows)
     assert leg.value == pytest.approx(4 / 10)
@@ -159,9 +174,14 @@ def test_benign_known_is_a_negative_and_stays_in_the_denominator(tmp_path):
 
 def test_excluding_benign_known_would_inflate_precision(tmp_path):
     """The counterfactual is reported, and it really is higher."""
-    snapshot = write_snapshot(tmp_path, {
-        "true_positive": 4, "false_positive": 3, "benign_known": 3,
-    })
+    snapshot = write_snapshot(
+        tmp_path,
+        {
+            "true_positive": 4,
+            "false_positive": 3,
+            "benign_known": 3,
+        },
+    )
     rows = trust.load_snapshot(snapshot).rows
     leg = trust.precision_leg(rows)
     detail = leg.detail
@@ -190,6 +210,7 @@ def test_benign_known_treatment_is_published_in_the_report(tmp_path):
 def test_label_mapping_is_shared_with_the_calibration_rail():
     """Two consumers of one snapshot must not disagree about a disposition."""
     from benchmarks.disposition_tier2 import LABEL_MAPPING, NEGATIVE_STATUSES
+
     assert trust.LABEL_MAPPING == LABEL_MAPPING
     assert "benign_known" in NEGATIVE_STATUSES
 
@@ -207,13 +228,21 @@ def test_unlabelled_alerts_are_unmeasured_without_a_census(tmp_path):
 
 
 def test_unlabelled_alerts_run_when_a_real_census_exists(tmp_path):
-    census = {"census": {"alerts": {
-        "total": 12, "labelled_count": 10,
-        "by_disposition_status": {
-            "open": 1, "true_positive": 5, "false_positive": 4,
-            "benign_known": 1, "<missing>": 1,
-        },
-    }}}
+    census = {
+        "census": {
+            "alerts": {
+                "total": 12,
+                "labelled_count": 10,
+                "by_disposition_status": {
+                    "open": 1,
+                    "true_positive": 5,
+                    "false_positive": 4,
+                    "benign_known": 1,
+                    "<missing>": 1,
+                },
+            }
+        }
+    }
     leg = trust.open_alerts_leg(census)
     assert leg.measured
     assert leg.value == 2  # open 1 + one document with no status field
@@ -299,13 +328,36 @@ def test_command_writes_a_hashed_report(tmp_path):
 def test_command_uses_the_census_when_supplied(tmp_path):
     snapshot = write_snapshot(tmp_path, {"true_positive": 4, "false_positive": 1})
     census = tmp_path / "census.json"
-    census.write_text(json.dumps({"census": {"alerts": {
-        "total": 9, "labelled_count": 5,
-        "by_disposition_status": {"open": 4, "true_positive": 4, "false_positive": 1},
-    }}}), encoding="utf-8")
+    census.write_text(
+        json.dumps(
+            {
+                "census": {
+                    "alerts": {
+                        "total": 9,
+                        "labelled_count": 5,
+                        "by_disposition_status": {
+                            "open": 4,
+                            "true_positive": 4,
+                            "false_positive": 1,
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     output = tmp_path / "trust.json"
-    code = main(["alerting-trust", "--snapshot", str(snapshot),
-                 "--census", str(census), "--output", str(output)])
+    code = main(
+        [
+            "alerting-trust",
+            "--snapshot",
+            str(snapshot),
+            "--census",
+            str(census),
+            "--output",
+            str(output),
+        ]
+    )
     assert code == 0
     report = json.loads(output.read_text(encoding="utf-8"))
     assert report["legs"]["unlabelled_alerts"]["value"] == 4
@@ -325,17 +377,30 @@ def test_command_rejects_a_report_inside_the_repository(tmp_path):
     snapshot = write_snapshot(tmp_path, {"true_positive": 1})
     inside = Path(__file__).resolve().parents[1] / "benchmarks" / "trust-should-not-exist.json"
     try:
-        code = main(["alerting-trust", "--snapshot", str(snapshot),
-                     "--census", str(inside), "--output", str(tmp_path / "t.json")])
+        code = main(
+            [
+                "alerting-trust",
+                "--snapshot",
+                str(snapshot),
+                "--census",
+                str(inside),
+                "--output",
+                str(tmp_path / "t.json"),
+            ]
+        )
     finally:
         inside.unlink(missing_ok=True)
     assert code == 2
 
 
 def test_parser_registers_the_subcommand():
-    args = build_parser().parse_args([
-        "alerting-trust", "--output", "/tmp/x.json",
-    ])
+    args = build_parser().parse_args(
+        [
+            "alerting-trust",
+            "--output",
+            "/tmp/x.json",
+        ]
+    )
     assert args.command == "alerting-trust"
     assert args.snapshot is None and args.census is None
 
@@ -344,8 +409,7 @@ def test_printed_report_shows_unmeasured_recall_literally(tmp_path, capsys):
     snapshot = write_snapshot(tmp_path, {"true_positive": 3, "false_positive": 1})
     buffer = io.StringIO()
     with redirect_stdout(buffer):
-        main(["alerting-trust", "--snapshot", str(snapshot),
-              "--output", str(tmp_path / "t.json")])
+        main(["alerting-trust", "--snapshot", str(snapshot), "--output", str(tmp_path / "t.json")])
     out = buffer.getvalue()
     assert "recall: UNMEASURED" in out
     assert "PRECISION-ONLY" in out

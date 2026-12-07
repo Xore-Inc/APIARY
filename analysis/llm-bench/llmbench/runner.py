@@ -62,9 +62,22 @@ class Session:
     """One model loaded on the benchmark Ollama inside lease windows. Takes
     care of yielding and coming back: a case cut off by a yield is re-run."""
 
-    def __init__(self, client: Client, lease, model: str, num_ctx: int, log: Callable[[str], None] = print,
-                 poll_s: float = 10.0):
-        self.client, self.lease, self.model, self.num_ctx, self.log = client, lease, model, num_ctx, log
+    def __init__(
+        self,
+        client: Client,
+        lease,
+        model: str,
+        num_ctx: int,
+        log: Callable[[str], None] = print,
+        poll_s: float = 10.0,
+    ):
+        self.client, self.lease, self.model, self.num_ctx, self.log = (
+            client,
+            lease,
+            model,
+            num_ctx,
+            log,
+        )
         self.poll_s = poll_s
         self.watcher: Watcher | None = None
         self.sampler: gpu.PeakSampler | None = None
@@ -135,7 +148,11 @@ class Session:
                 res = self.client.chat(self.model, should_stop=self.stop_requested, **kwargs)
             except Stopped:
                 continue
-            if res.error and "does not support thinking" in res.error and kwargs.get("think") is not None:
+            if (
+                res.error
+                and "does not support thinking" in res.error
+                and kwargs.get("think") is not None
+            ):
                 kwargs = {**kwargs, "think": None}
                 continue
             if self.lease is not None and self.lease.live_busy():
@@ -143,7 +160,9 @@ class Session:
                 # ran: the card was shared, so the timings are not this
                 # model's. Empty it again and repeat the case.
                 self.tainted += 1
-                self.log(f"[run] live Ollama busy during a case ({self.lease.live_busy()}); re-running it")
+                self.log(
+                    f"[run] live Ollama busy during a case ({self.lease.live_busy()}); re-running it"
+                )
                 if self.tainted > 5:
                     self._close_window("live Ollama kept loading models during the window")
                     self._open_window()
@@ -160,7 +179,9 @@ class Session:
             **self.placement,
             "peak_vram_mib": peak,
             "baseline_vram_mib": self.baseline_mib,
-            "peak_vram_over_baseline_mib": (peak - self.baseline_mib) if peak is not None and self.baseline_mib is not None else None,
+            "peak_vram_over_baseline_mib": (peak - self.baseline_mib)
+            if peak is not None and self.baseline_mib is not None
+            else None,
             "load_s": round(statistics.median(self.load_s), 2) if self.load_s else None,
             "windows": len(self.peaks) + (1 if self.sampler else 0),
             "yields": list(self.yields),
@@ -176,15 +197,33 @@ def latency_summary(metrics: list[dict]) -> dict:
         "ttft_p95_s": pct([m.get("ttft_s") for m in ok], 0.95),
         "e2e_p50_s": pct([m.get("e2e_s") for m in ok], 0.5),
         "e2e_p95_s": pct([m.get("e2e_s") for m in ok], 0.95),
-        "gen_tps_mean": round(statistics.mean([m["gen_tps"] for m in ok if m.get("gen_tps")]), 2) if any(m.get("gen_tps") for m in ok) else None,
-        "prefill_tps_mean": round(statistics.mean([m["prefill_tps"] for m in ok if m.get("prefill_tps")]), 1) if any(m.get("prefill_tps") for m in ok) else None,
+        "gen_tps_mean": round(statistics.mean([m["gen_tps"] for m in ok if m.get("gen_tps")]), 2)
+        if any(m.get("gen_tps") for m in ok)
+        else None,
+        "prefill_tps_mean": round(
+            statistics.mean([m["prefill_tps"] for m in ok if m.get("prefill_tps")]), 1
+        )
+        if any(m.get("prefill_tps") for m in ok)
+        else None,
         "context_max_tokens": max((m.get("context_tokens") or 0 for m in ok), default=0),
-        "output_tokens_mean": round(statistics.mean([m.get("output_tokens") or 0 for m in ok]), 1) if ok else None,
+        "output_tokens_mean": round(statistics.mean([m.get("output_tokens") or 0 for m in ok]), 1)
+        if ok
+        else None,
     }
 
 
-def run_single_turn_suite(mod, suite: dict, client: Client, lease, model: str, out_dir: Path,
-                          ctx, num_ctx: int, log=print, limit: int | None = None) -> dict:
+def run_single_turn_suite(
+    mod,
+    suite: dict,
+    client: Client,
+    lease,
+    model: str,
+    out_dir: Path,
+    ctx,
+    num_ctx: int,
+    log=print,
+    limit: int | None = None,
+) -> dict:
     """Event and Ghidra triage: one request per case, scored by the suite."""
     cases = suite["cases"][:limit] if limit else suite["cases"]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -194,13 +233,26 @@ def run_single_turn_suite(mod, suite: dict, client: Client, lease, model: str, o
     with Session(client, lease, model, num_ctx, log) as sess, rows_path.open("w") as rows:
         for i, case in enumerate(cases, 1):
             req = mod.request(case, ctx)
-            res = sess.chat(messages=req["messages"], fmt=req.get("format"), options=req["options"],
-                            think=req.get("think"), tools=req.get("tools"))
+            res = sess.chat(
+                messages=req["messages"],
+                fmt=req.get("format"),
+                options=req["options"],
+                think=req.get("think"),
+                tools=req.get("tools"),
+            )
             m = res.metrics()
-            sc = mod.score(case, res.content, ctx) if not res.error else {"score": 0.0, "json_valid": False,
-                                                                         "schema_valid": False}
-            row = {"case": case["id"], "metrics": m, "score": sc, "output": res.content[:12000],
-                   "thinking_chars": len(res.thinking)}
+            sc = (
+                mod.score(case, res.content, ctx)
+                if not res.error
+                else {"score": 0.0, "json_valid": False, "schema_valid": False}
+            )
+            row = {
+                "case": case["id"],
+                "metrics": m,
+                "score": sc,
+                "output": res.content[:12000],
+                "thinking_chars": len(res.thinking),
+            }
             rows.write(json.dumps(row) + "\n")
             rows.flush()
             results.append(row)
@@ -208,13 +260,22 @@ def run_single_turn_suite(mod, suite: dict, client: Client, lease, model: str, o
             if i % 10 == 0:
                 log(f"[run] {model} {mod.SUITE}: {i}/{len(cases)}")
         resources = sess.resources()
-    summary = {"suite": mod.SUITE, "suite_version": suite.get("version"), "model": model,
-               "num_ctx": num_ctx, "wall_s": round(time.time() - started, 1),
-               **mod.summarize(results), **latency_summary(metrics), **resources}
+    summary = {
+        "suite": mod.SUITE,
+        "suite_version": suite.get("version"),
+        "model": model,
+        "num_ctx": num_ctx,
+        "wall_s": round(time.time() - started, 1),
+        **mod.summarize(results),
+        **latency_summary(metrics),
+        **resources,
+    }
     (out_dir / f"{slug(model)}.summary.json").write_text(json.dumps(summary, indent=1))
-    log(f"[run] {model} {mod.SUITE}: quality {summary.get('quality')} schema {summary.get('schema_valid')} "
+    log(
+        f"[run] {model} {mod.SUITE}: quality {summary.get('quality')} schema {summary.get('schema_valid')} "
         f"e2e p50 {summary.get('e2e_p50_s')}s gen {summary.get('gen_tps_mean')} tok/s "
-        f"peak {summary.get('peak_vram_mib')} MiB gpu {summary.get('gpu_fraction')}")
+        f"peak {summary.get('peak_vram_mib')} MiB gpu {summary.get('gpu_fraction')}"
+    )
     return summary
 
 
@@ -227,8 +288,10 @@ def model_info(client: Client, model: str) -> dict[str, Any]:
     info = d.get("model_info") or {}
     arch = info.get("general.architecture", "")
     return {
-        "family": details.get("family"), "parameter_size": details.get("parameter_size"),
-        "quantization": details.get("quantization_level"), "architecture": arch,
+        "family": details.get("family"),
+        "parameter_size": details.get("parameter_size"),
+        "quantization": details.get("quantization_level"),
+        "architecture": arch,
         "native_context": info.get(f"{arch}.context_length"),
         "capabilities": d.get("capabilities"),
     }

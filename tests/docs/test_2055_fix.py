@@ -46,6 +46,7 @@ Every detector here is validated in the opposite direction too: the ones that
 guard a regression are written so they fire against the pre-fix code at
 ``f03eb727^``, not merely pass against the post-fix code.
 """
+
 import pathlib
 import re
 import shutil
@@ -166,11 +167,7 @@ def _scopes(text):
 
 def _result_vars(text):
     """Names of variables assigned a ``*.corpus_eval.out`` path."""
-    return set(
-        re.findall(
-            r"^\s*(?:local\s+)?(\w+)=\"?[^\"\n]*\.corpus_eval\.out\"?", text, re.M
-        )
-    )
+    return set(re.findall(r"^\s*(?:local\s+)?(\w+)=\"?[^\"\n]*\.corpus_eval\.out\"?", text, re.M))
 
 
 def _tmp_vars(text, result_vars):
@@ -186,9 +183,7 @@ def _tmp_vars(text, result_vars):
     ``scratch="/tmp/whatever.tmp"`` cannot satisfy the protocol by accident.
     """
     names = set()
-    for name, value in re.findall(
-        r"^\s*(?:local\s+)?(\w+)=\"?([^\"\n]*)\"?\s*$", text, re.M
-    ):
+    for name, value in re.findall(r"^\s*(?:local\s+)?(\w+)=\"?([^\"\n]*)\"?\s*$", text, re.M):
         if not value.endswith(".tmp"):
             continue
         stem = value[: -len(".tmp")]
@@ -242,14 +237,16 @@ def test_common_helper_is_sourceable_and_defines_the_guard():
     text* would pass on a file that is syntactically broken."""
     assert COMMON.exists(), f"{COMMON} must exist as the shared driver helper"
     probe = subprocess.run(
-        ["bash", "-c", f'source "{COMMON}"; echo "$REX86_DRIVER_PATTERN"; '
-                       "declare -F rex86_wait_for_gpu_drivers"],
+        [
+            "bash",
+            "-c",
+            f'source "{COMMON}"; echo "$REX86_DRIVER_PATTERN"; '
+            "declare -F rex86_wait_for_gpu_drivers",
+        ],
         capture_output=True,
         text=True,
     )
-    assert probe.returncode == 0, (
-        f"sourcing {COMMON.name} failed: {probe.stderr.strip()}"
-    )
+    assert probe.returncode == 0, f"sourcing {COMMON.name} failed: {probe.stderr.strip()}"
     pattern, _, declared = probe.stdout.partition("\n")
     assert pattern.strip(), "REX86_DRIVER_PATTERN must be set by the helper"
     assert "rex86_wait_for_gpu_drivers" in declared, (
@@ -267,16 +264,13 @@ def test_guard_pattern_matches_drivers_by_convention_not_by_enumeration():
     """
     pattern = subprocess.run(
         ["bash", "-c", f'source "{COMMON}"; printf %s "$REX86_DRIVER_PATTERN"'],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
 
     def matches(name):
-        return (
-            subprocess.run(
-                ["grep", "-Eq", pattern], input=name, text=True
-            ).returncode
-            == 0
-        )
+        return subprocess.run(["grep", "-Eq", pattern], input=name, text=True).returncode == 0
 
     for path in _drivers():
         if path.name.startswith("rex86_"):
@@ -305,10 +299,12 @@ def test_guard_excludes_the_calling_process():
     'waiting for the GPU' run in the log."""
     body = subprocess.run(
         ["bash", "-c", f'source "{COMMON}"; declare -f rex86_wait_for_gpu_drivers'],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     assert "$$" in body, (
-        "rex86_wait_for_gpu_drivers must exclude its own PID (grep -vx \"$$\" "
+        'rex86_wait_for_gpu_drivers must exclude its own PID (grep -vx "$$" '
         "or equivalent); without it the guard deadlocks against itself."
     )
     assert re.search(r"\b(while|until)\b", body), (
@@ -326,7 +322,7 @@ def test_every_driver_sources_the_common_helper_on_its_own_line():
     """
     for path in _drivers():
         assert any(SOURCE_RE.match(ln) for ln in _read(path).splitlines()), (
-            f"{path.name} has no standalone `source \"$WORK/rex86_common.sh\"` "
+            f'{path.name} has no standalone `source "$WORK/rex86_common.sh"` '
             f"line, so it does not get the shared GPU guard (item 3)."
         )
 
@@ -378,16 +374,12 @@ def test_driver_prologues_are_runnable():
                 )
             var = m.group("var")
             assigned = next(
-                (
-                    j
-                    for j, ln in enumerate(lines, 1)
-                    if re.match(rf"^\s*(?:export\s+)?{var}=", ln)
-                ),
+                (j for j, ln in enumerate(lines, 1) if re.match(rf"^\s*(?:export\s+)?{var}=", ln)),
                 None,
             )
             if assigned is None or assigned > i:
                 broken.append(
-                    f"{path.name}:{i}: sources \"${var}/rex86_common.sh\" but "
+                    f'{path.name}:{i}: sources "${var}/rex86_common.sh" but '
                     f"${var} is "
                     + (
                         "never assigned"
@@ -423,15 +415,15 @@ def test_every_script_that_sources_the_helper_is_matched_by_the_guard_pattern():
     """
     pattern = subprocess.run(
         ["bash", "-c", f'source "{COMMON}"; printf %s "$REX86_DRIVER_PATTERN"'],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     unseen = [
         path.name
         for path in _drivers()
         if any(SOURCE_RE.match(ln) for ln in _read(path).splitlines())
-        and subprocess.run(
-            ["grep", "-Eq", pattern], input=path.name, text=True
-        ).returncode
+        and subprocess.run(["grep", "-Eq", pattern], input=path.name, text=True).returncode
     ]
     assert not unseen, (
         f"these scripts source rex86_common.sh but REX86_DRIVER_PATTERN "
@@ -476,8 +468,7 @@ def test_no_result_is_deleted_in_a_scope_that_launches_a_server():
     assert not offenders, (
         "a previous run's result is deleted in a scope that then launches a "
         "model server; a failed launch destroys the last known-good result "
-        "(#2055 item 1). Write to a .tmp and promote it on success:\n  "
-        + "\n  ".join(offenders)
+        "(#2055 item 1). Write to a .tmp and promote it on success:\n  " + "\n  ".join(offenders)
     )
 
 
@@ -510,9 +501,7 @@ def test_eval_output_is_promoted_from_tmp_only_on_success():
             where = f"{path.name} {label}"
             joined = "\n".join(code)
             for call in calls:
-                tee_targets = [
-                    _target(t) for t in re.findall(r"\|\s*tee\s+(\S+)", call)
-                ]
+                tee_targets = [_target(t) for t in re.findall(r"\|\s*tee\s+(\S+)", call)]
                 assert tee_targets, (
                     f"{where}: `{call.strip()}` owns a result file but its "
                     f"output is not tee'd anywhere, so a successful eval "
@@ -520,9 +509,7 @@ def test_eval_output_is_promoted_from_tmp_only_on_success():
                 )
                 for target in tee_targets:
                     ref = re.fullmatch(r"\$\{?(\w+)\}?", target)
-                    assert target.endswith(".tmp") or (
-                        ref and ref.group(1) in tmp_vars
-                    ), (
+                    assert target.endswith(".tmp") or (ref and ref.group(1) in tmp_vars), (
                         f"{where}: corpus_eval output is tee'd straight to "
                         f"{target!r}, which is not a staging file derived from "
                         f"the result path. A mid-eval failure then leaves a "
@@ -534,16 +521,12 @@ def test_eval_output_is_promoted_from_tmp_only_on_success():
                     # then promoting some other path is the same regression
                     # wearing the right variable name.
                     token = _ref_pattern(target)
-                    assert re.search(
-                        rf"\bmv\s+(?:-\w+\s+)*\"?{token}\"?", joined
-                    ), (
+                    assert re.search(rf"\bmv\s+(?:-\w+\s+)*\"?{token}\"?", joined), (
                         f"{where}: {target!r} is written but never `mv`'d onto "
                         f"the result, so a successful eval never replaces the "
                         f"previous result."
                     )
-                    assert re.search(
-                        rf"\brm\s+(?:-\w+\s+)*\"?{token}\"?", joined
-                    ), (
+                    assert re.search(rf"\brm\s+(?:-\w+\s+)*\"?{token}\"?", joined), (
                         f"{where}: {target!r} is never removed, so a failed "
                         f"eval leaves a partial file behind (#2055 item 2)."
                     )
@@ -580,9 +563,9 @@ def test_every_snapshot_download_pins_a_resolved_commit():
                 f"with nothing on disk recording which commit produced it "
                 f"(#2055 item 4)."
             )
-        assert re.search(
-            r"HfApi\(\)\.model_info\([^)]+\)\.(sha|commit_sha)", text
-        ) or re.search(r"revision\s*=\s*['\"][0-9a-f]{7,40}['\"]", text), (
+        assert re.search(r"HfApi\(\)\.model_info\([^)]+\)\.(sha|commit_sha)", text) or re.search(
+            r"revision\s*=\s*['\"][0-9a-f]{7,40}['\"]", text
+        ), (
             f"{path.name}: revision= is passed but never bound to a concrete "
             f"commit SHA (neither an HfApi()-resolved .sha nor a literal "
             f"hash), so the pin does not actually pin anything."
@@ -603,9 +586,7 @@ def test_adapter_queues_pass_a_pinned_base_revision():
         path = REX86_DIR / filename
         assert path.exists(), f"{filename} is missing"
         calls = [
-            ln
-            for ln in _read(path).splitlines()
-            if ln.strip().startswith(invocation) and '"' in ln
+            ln for ln in _read(path).splitlines() if ln.strip().startswith(invocation) and '"' in ln
         ]
         assert calls, f"{filename}: no `{invocation}` invocations found"
         for line in calls:
@@ -621,9 +602,7 @@ def test_adapter_queues_pass_a_pinned_base_revision():
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(
-    shutil.which("git") is None, reason="git required to read the pre-fix blobs"
-)
+@pytest.mark.skipif(shutil.which("git") is None, reason="git required to read the pre-fix blobs")
 def test_the_regression_detectors_fire_on_the_pre_fix_code(tmp_path):
     """A regression test that also passes on the code it was written against
     guards nothing. This reconstructs the drivers as of the fix's parent
@@ -634,25 +613,48 @@ def test_the_regression_detectors_fire_on_the_pre_fix_code(tmp_path):
     since that says nothing about the drivers.
     """
     parent = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "rev-parse", "-q", "--verify",
-         "f03eb727^:analysis/ghidra/benchmarks/model-quant-benchmark"],
-        capture_output=True, text=True,
+        [
+            "git",
+            "-C",
+            str(REPO_ROOT),
+            "rev-parse",
+            "-q",
+            "--verify",
+            "f03eb727^:analysis/ghidra/benchmarks/model-quant-benchmark",
+        ],
+        capture_output=True,
+        text=True,
     )
     if parent.returncode:
         pytest.skip("pre-fix tree f03eb727^ not available in this clone")
 
     listing = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "ls-tree", "--name-only",
-         "f03eb727^:analysis/ghidra/benchmarks/model-quant-benchmark"],
-        capture_output=True, text=True, check=True,
+        [
+            "git",
+            "-C",
+            str(REPO_ROOT),
+            "ls-tree",
+            "--name-only",
+            "f03eb727^:analysis/ghidra/benchmarks/model-quant-benchmark",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.split()
 
     found_predelete = found_unconditional_tee = False
     for name in (n for n in listing if n.endswith(".sh")):
         text = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "show",
-             f"f03eb727^:analysis/ghidra/benchmarks/model-quant-benchmark/{name}"],
-            capture_output=True, text=True, check=True,
+            [
+                "git",
+                "-C",
+                str(REPO_ROOT),
+                "show",
+                f"f03eb727^:analysis/ghidra/benchmarks/model-quant-benchmark/{name}",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout
         result_vars = _result_vars(text)
         for _label, body in _scopes(text):
@@ -662,19 +664,17 @@ def test_the_regression_detectors_fire_on_the_pre_fix_code(tmp_path):
             if any(_removes_a_result(ln, result_vars) for ln in code):
                 found_predelete = True
             joined = "\n".join(code)
-            if "corpus_eval.py" in joined and re.search(
-                r"\|\s*tee\s+\"\$\{?result\}?\"", joined
-            ):
+            if "corpus_eval.py" in joined and re.search(r"\|\s*tee\s+\"\$\{?result\}?\"", joined):
                 found_unconditional_tee = True
 
     assert found_predelete, (
         "the item 1 detector does not fire on the pre-fix drivers, which are "
-        "known to `rm -f \"$result\"` before launching llama-server -- it "
+        'known to `rm -f "$result"` before launching llama-server -- it '
         "would not catch the regression coming back."
     )
     assert found_unconditional_tee, (
         "the item 2 detector does not fire on the pre-fix drivers, which are "
-        "known to `tee \"$result\"` unconditionally."
+        'known to `tee "$result"` unconditionally.'
     )
 
 

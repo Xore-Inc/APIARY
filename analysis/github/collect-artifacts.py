@@ -16,6 +16,7 @@ publish-archive.py recorded:
 
 The finish-up steps run under the repo lock and re-sync the clone first. No force-push.
 """
+
 from __future__ import annotations
 
 import io
@@ -107,13 +108,24 @@ def scanners_from(report: dict, run: dict) -> tuple:
     yara_ok = not report.get("yara_rule_compile_errors") or report.get("yara_rule_files", 0) > 0
     permalink = run.get("html_url", "")
     scanners = [
-        {"source": "yara (repo rules)", "ok": yara_ok,
-         "positives": report.get("yara_hit_members", 0), "total": report.get("yara_rule_files", 0),
-         "suspicious": False, "permalink": permalink, "error": ""},
-        {"source": "clamav", "ok": clam_ok,
-         "positives": report.get("clamav_hit_members", 0), "total": 1 if clam_ok else 0,
-         "suspicious": False, "permalink": permalink,
-         "error": clam.get("error", "") if not clam_ok else ""},
+        {
+            "source": "yara (repo rules)",
+            "ok": yara_ok,
+            "positives": report.get("yara_hit_members", 0),
+            "total": report.get("yara_rule_files", 0),
+            "suspicious": False,
+            "permalink": permalink,
+            "error": "",
+        },
+        {
+            "source": "clamav",
+            "ok": clam_ok,
+            "positives": report.get("clamav_hit_members", 0),
+            "total": 1 if clam_ok else 0,
+            "suspicious": False,
+            "permalink": permalink,
+            "error": clam.get("error", "") if not clam_ok else "",
+        },
     ]
     static = {
         "member_count": report.get("member_count", len(members)),
@@ -121,7 +133,9 @@ def scanners_from(report: dict, run: dict) -> tuple:
         "capa_ok": report.get("capa_ok", 0),
         "capa_not_ok": report.get("capa_not_ok", 0),
         "capa_rule_count": sum((m.get("capa") or {}).get("rule_count", 0) for m in members),
-        "floss_string_count": sum((m.get("floss") or {}).get("static_string_count", 0) for m in members),
+        "floss_string_count": sum(
+            (m.get("floss") or {}).get("static_string_count", 0) for m in members
+        ),
         "yara_hit_rules": sorted({r for m in members for r in m.get("yara", [])}),
     }
     return scanners, static
@@ -184,30 +198,50 @@ def finish_ok(pending: dict, row: dict, result: dict, report: dict) -> None:
         if coverage.get("covered"):
             covered = True
             names = [c.get("rule", "") for c in coverage.get("upstream", [])][:10]
-            result["rules"] = {"status": "covered", "covered_by": coverage.get("upstream", [])[:10], "release": coverage.get("release")}
-            result["steps"].append({"step": "rules", "status": "ok", "detail": "covered by upstream: " + ", ".join(names)})
+            result["rules"] = {
+                "status": "covered",
+                "covered_by": coverage.get("upstream", [])[:10],
+                "release": coverage.get("release"),
+            }
+            result["steps"].append(
+                {
+                    "step": "rules",
+                    "status": "ok",
+                    "detail": "covered by upstream: " + ", ".join(names),
+                }
+            )
         else:
             try:
-                rules = gh_rules.generate_and_validate(sample, sha, row.get("family", ""), work / "rules.yar")
+                rules = gh_rules.generate_and_validate(
+                    sample, sha, row.get("family", ""), work / "rules.yar"
+                )
             except StepError:
                 raise
             except Exception as e:  # yara-python or I/O failure is a step failure, not a crash
                 raise StepError("rules", f"{type(e).__name__}: {e}") from e
             rules_text = (work / "rules.yar").read_bytes()
             result["rules"] = {k: v for k, v in rules.items() if k != "text"}
-            result["steps"].append({"step": "rules", "status": "ok", "detail": ", ".join(rules["methods"])})
+            result["steps"].append(
+                {"step": "rules", "status": "ok", "detail": ", ".join(rules["methods"])}
+            )
             if coverage.get("covered") is False:
                 # Checked against the active set and not covered: the strings
                 # rule also goes to apiary/custom, through the same gate.
-                benign = gh_rules.benign_candidates(rules["kind"], gh_rules.BENIGN_ROOTS.get(rules["kind"], []))
-                result["rules"]["custom"] = gh_rules.save_custom(rules_text.decode("utf-8", "replace"), sha, sample, benign)
+                benign = gh_rules.benign_candidates(
+                    rules["kind"], gh_rules.BENIGN_ROOTS.get(rules["kind"], [])
+                )
+                result["rules"]["custom"] = gh_rules.save_custom(
+                    rules_text.decode("utf-8", "replace"), sha, sample, benign
+                )
             with lib.repo_lock():
                 lib.sync_clone()
                 target = lib.CLONE / rules_rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(rules_text)
                 try:
-                    lib.commit_and_push(f"rules: {sha} ({row.get('family') or 'unknown'})", [rules_rel])
+                    lib.commit_and_push(
+                        f"rules: {sha} ({row.get('family') or 'unknown'})", [rules_rel]
+                    )
                 except Exception as e:
                     raise StepError("rules commit", str(e)[-200:]) from e
             result["steps"].append({"step": "rules commit", "status": "ok", "detail": rules_rel})
@@ -246,15 +280,19 @@ def process(pending_path: Path) -> None:
         result = result_base(pending, run)
         report = find_report(run, sha)
         if report is None:
-            raise StepError("scan", f"run {run['id']} ({run.get('conclusion')}) produced no report for {sha}")
+            raise StepError(
+                "scan", f"run {run['id']} ({run.get('conclusion')}) produced no report for {sha}"
+            )
         scanners, static = scanners_from(report, run)
         result["scanners"] = scanners
         result["static"] = static
         malicious = sum(s["positives"] for s in scanners if s["ok"])
-        result["verdict"] = {"malicious": malicious,
-                             "suspicious": 0,
-                             "total": sum(1 for s in scanners if s["ok"]),
-                             "level": lib.verdict_level(malicious)}
+        result["verdict"] = {
+            "malicious": malicious,
+            "suspicious": 0,
+            "total": sum(1 for s in scanners if s["ok"]),
+            "level": lib.verdict_level(malicious),
+        }
         result["steps"].append({"step": "scan", "status": "ok", "detail": f"run {run['id']}"})
         failure = scan_failure(report)
         if failure:
@@ -267,7 +305,9 @@ def process(pending_path: Path) -> None:
         pending_path.unlink(missing_ok=True)
         log(f"{sha}: ok (run {run['id']})")
     except StepError as e:
-        if e.step == "github-api":  # transient API trouble: retry on the next timer run, never a failure
+        if (
+            e.step == "github-api"
+        ):  # transient API trouble: retry on the next timer run, never a failure
             log(f"{sha}: GitHub API unavailable, retrying later: {e.reason}")
             return
         step = e.step
@@ -275,12 +315,20 @@ def process(pending_path: Path) -> None:
         log(f"{sha}: failed: {step}: {reason}")
         out = result or result_base(pending, None)
         out.setdefault("steps", []).append({"step": step, "status": "failed", "detail": reason})
-        out.update({"exit_status": "failed", "failed_step": step, "failure_reason": reason,
-                    "completed_at": lib.now()})
+        out.update(
+            {
+                "exit_status": "failed",
+                "failed_step": step,
+                "failure_reason": reason,
+                "completed_at": lib.now(),
+            }
+        )
         try:
             set_status(sha, f"failed: {step}")
         except Exception as status_err:  # the archive stays; the result still tells the dashboard
-            out["steps"].append({"step": "index status", "status": "failed", "detail": str(status_err)[-200:]})
+            out["steps"].append(
+                {"step": "index status", "status": "failed", "detail": str(status_err)[-200:]}
+            )
         lib.write_result(sha, out)
         pending_path.unlink(missing_ok=True)
 

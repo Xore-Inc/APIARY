@@ -42,10 +42,20 @@ def sanitize_status(path: Path) -> dict[str, Any]:
     stat = path.stat()
     process_uid = os.geteuid() if hasattr(os, "geteuid") else stat.st_uid
     insecure_mode = os.name == "posix" and bool(stat.st_mode & 0o077)
-    if not path.is_file() or stat.st_size > MAX_STATUS_BYTES or stat.st_uid != process_uid or insecure_mode:
+    if (
+        not path.is_file()
+        or stat.st_size > MAX_STATUS_BYTES
+        or stat.st_uid != process_uid
+        or insecure_mode
+    ):
         raise ValueError("status artifact ownership or mode is unsafe")
     raw = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or raw.get("schema_version") != 1 or raw.get("advisory_only") is not True or raw.get("overall") not in STATE_VALUES:
+    if (
+        not isinstance(raw, dict)
+        or raw.get("schema_version") != 1
+        or raw.get("advisory_only") is not True
+        or raw.get("overall") not in STATE_VALUES
+    ):
         raise ValueError("invalid model-status schema")
     result: dict[str, Any] = {
         "schema_version": 1,
@@ -77,7 +87,14 @@ class StatusHandler(BaseHTTPRequestHandler):
             payload = sanitize_status(self.server.status_file)  # type: ignore[attr-defined]
             status = 200
         except Exception:
-            payload = {"schema_version": 1, "checked_at": "", "overall": "unavailable", "codes": ["adapter_source_unavailable"], "slots": {}, "advisory_only": True}
+            payload = {
+                "schema_version": 1,
+                "checked_at": "",
+                "overall": "unavailable",
+                "codes": ["adapter_source_unavailable"],
+                "slots": {},
+                "advisory_only": True,
+            }
             status = 503
         body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
         self.send_response(status)
@@ -95,9 +112,11 @@ class StatusHandler(BaseHTTPRequestHandler):
 
 
 if hasattr(socketserver, "UnixStreamServer"):
+
     class StatusServer(socketserver.UnixStreamServer):
         allow_reuse_address = True
 else:  # Importable on Windows for schema tests; the service itself is Linux-only.
+
     class StatusServer:  # type: ignore[no-redef]
         def __init__(self, *_args: Any, **_kwargs: Any) -> None:
             raise RuntimeError("AF_UNIX stream servers are unavailable on this platform")
@@ -105,8 +124,12 @@ else:  # Importable on Windows for schema tests; the service itself is Linux-onl
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--status-file", type=Path, default=Path("/var/lib/honeypot-ghidra/model-status.json"))
-    parser.add_argument("--socket", type=Path, default=Path("/run/honeypot-model-status/status.sock"))
+    parser.add_argument(
+        "--status-file", type=Path, default=Path("/var/lib/honeypot-ghidra/model-status.json")
+    )
+    parser.add_argument(
+        "--socket", type=Path, default=Path("/run/honeypot-model-status/status.sock")
+    )
     args = parser.parse_args()
     args.socket.parent.mkdir(parents=True, exist_ok=True)
     args.socket.unlink(missing_ok=True)

@@ -8,6 +8,7 @@ fast, in ordinary CI, with nothing installed beyond stdlib Python.
 
 Usage: python3 validate_manifest.py
 """
+
 import hashlib
 import json
 import re
@@ -25,17 +26,32 @@ CORPUS_DIR = Path(__file__).resolve().parent
 # container this validator, which runs in ordinary CI with nothing installed
 # beyond stdlib Python, must not inherit.
 EXPECTED_TOOLCHAINS = {
-    "gcc-x86_64", "clang-x86_64", "gcc-aarch64", "clang-aarch64",
-    "gcc-i686", "clang-i686", "gcc-mipsel", "clang-mipsel",
-    "gcc-armhf", "clang-armhf",
+    "gcc-x86_64",
+    "clang-x86_64",
+    "gcc-aarch64",
+    "clang-aarch64",
+    "gcc-i686",
+    "clang-i686",
+    "gcc-mipsel",
+    "clang-mipsel",
+    "gcc-armhf",
+    "clang-armhf",
 }
 EXPECTED_OPT_LEVELS = {"-O0", "-O1", "-O2", "-O3", "-Os"}
 
 ALLOWED_SPLITS = {"train", "validation", "test"}
 REQUIRED_BUILD_KEYS = {
-    "case_source", "split", "toolchain", "arch", "compiler",
-    "compiler_version", "target_triple", "opt_level", "compile_command",
-    "unstripped", "stripped",
+    "case_source",
+    "split",
+    "toolchain",
+    "arch",
+    "compiler",
+    "compiler_version",
+    "target_triple",
+    "opt_level",
+    "compile_command",
+    "unstripped",
+    "stripped",
 }
 REQUIRED_ARTIFACT_KEYS = {"path", "sha256", "size", "disassembly"}
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -45,9 +61,7 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 # fixtures"). Loopback (127.0.0.0/8) and RFC 1918 private ranges are the
 # corpus's own documented safe pattern (loopback_connect.c) and are not
 # flagged; anything else that looks like a routable IPv4 literal is.
-PRIVATE_OR_LOOPBACK_IPV4 = re.compile(
-    r"^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)"
-)
+PRIVATE_OR_LOOPBACK_IPV4 = re.compile(r"^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)")
 IPV4_RE = re.compile(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b")
 CREDENTIAL_PATTERNS = [
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
@@ -102,8 +116,10 @@ def check_manifest() -> dict:
             fail(f"builds[{i}]: case_source {build['case_source']!r} has no matching file in src/")
 
         if build["split"] not in ALLOWED_SPLITS:
-            fail(f"builds[{i}] ({build['case_source']}, {build['toolchain']}, {build['opt_level']}): "
-                 f"split {build['split']!r} not in {sorted(ALLOWED_SPLITS)}")
+            fail(
+                f"builds[{i}] ({build['case_source']}, {build['toolchain']}, {build['opt_level']}): "
+                f"split {build['split']!r} not in {sorted(ALLOWED_SPLITS)}"
+            )
 
         combo = (build["case_source"], build["toolchain"], build["opt_level"])
         if combo in seen_combos:
@@ -117,7 +133,9 @@ def check_manifest() -> dict:
                 fail(f"builds[{i}].{kind} missing keys: {sorted(missing_artifact)}")
                 continue
             if not SHA256_RE.match(artifact["sha256"]):
-                fail(f"builds[{i}].{kind}: sha256 {artifact['sha256']!r} is not 64 lowercase hex chars")
+                fail(
+                    f"builds[{i}].{kind}: sha256 {artifact['sha256']!r} is not 64 lowercase hex chars"
+                )
             if not artifact["disassembly"].strip():
                 fail(f"builds[{i}].{kind}: empty disassembly")
             # #2036: objdump's echoed invocation path leaking into a stored
@@ -129,12 +147,13 @@ def check_manifest() -> dict:
             # run objdump with --source, which legitimately interleaves the
             # original C source -- including comment lines starting with
             # "/*" -- deeper in the blob, and those are not a path leak.
-            first_line = next(
-                (ln for ln in artifact["disassembly"].splitlines() if ln.strip()), "")
+            first_line = next((ln for ln in artifact["disassembly"].splitlines() if ln.strip()), "")
             if first_line.startswith("/"):
-                fail(f"builds[{i}].{kind}: disassembly's first line starts with '/' "
-                     f"(looks like an unnormalized absolute-path objdump header): "
-                     f"{first_line[:80]!r}")
+                fail(
+                    f"builds[{i}].{kind}: disassembly's first line starts with '/' "
+                    f"(looks like an unnormalized absolute-path objdump header): "
+                    f"{first_line[:80]!r}"
+                )
 
     # Every source file must be covered by at least one build -- an orphaned
     # fixture with no build entries would silently never reach the manifest
@@ -158,8 +177,10 @@ def check_manifest() -> dict:
     for source in sorted(covered):
         missing_combos = full_grid - combos_by_source.get(source, set())
         if missing_combos:
-            fail(f"{source}: missing {len(missing_combos)} of {expected_combo_count} "
-                 f"expected (toolchain, opt_level) combos: {sorted(missing_combos)}")
+            fail(
+                f"{source}: missing {len(missing_combos)} of {expected_combo_count} "
+                f"expected (toolchain, opt_level) combos: {sorted(missing_combos)}"
+            )
 
     return manifest
 
@@ -176,7 +197,9 @@ def check_rubric_and_harness_coverage(manifest: dict) -> None:
     rubric_cases = set(rubric.get("cases", {}).keys())
     missing_rubric = case_stems - rubric_cases
     if missing_rubric:
-        fail(f"cases in manifest.json with no rev_cases_v2_rubric.json entry: {sorted(missing_rubric)}")
+        fail(
+            f"cases in manifest.json with no rev_cases_v2_rubric.json entry: {sorted(missing_rubric)}"
+        )
 
     # #2038 gap 2: the reverse direction was unchecked. A rubric entry whose
     # fixture was deleted or never built passes every existing check, and
@@ -185,8 +208,10 @@ def check_rubric_and_harness_coverage(manifest: dict) -> None:
     # nothing flags that the exam lost a question.
     orphaned_rubric = rubric_cases - case_stems
     if orphaned_rubric:
-        fail(f"rev_cases_v2_rubric.json entries with no matching manifest.json build: "
-             f"{sorted(orphaned_rubric)}")
+        fail(
+            f"rev_cases_v2_rubric.json entries with no matching manifest.json build: "
+            f"{sorted(orphaned_rubric)}"
+        )
 
     harness_dir = CORPUS_DIR / "harness"
     covered_by_harness = {p.stem[: -len("_harness")] for p in harness_dir.glob("*_harness.c")}
@@ -194,7 +219,9 @@ def check_rubric_and_harness_coverage(manifest: dict) -> None:
     excluded_text = excluded_path.read_text() if excluded_path.exists() else ""
     unaccounted = [c for c in case_stems if c not in covered_by_harness and c not in excluded_text]
     if unaccounted:
-        fail(f"cases with neither a harness nor a recorded EXCLUDED reason in verify_semantics.py: {sorted(unaccounted)}")
+        fail(
+            f"cases with neither a harness nor a recorded EXCLUDED reason in verify_semantics.py: {sorted(unaccounted)}"
+        )
 
 
 def check_scoring_contract() -> None:
@@ -208,19 +235,25 @@ def check_scoring_contract() -> None:
 
     actual_hash = hashlib.sha256(rubric_path.read_bytes()).hexdigest()
     if contract.get("rubric_sha256") != actual_hash:
-        fail(f"rev_cases_v2_contract.json's rubric_sha256 ({contract.get('rubric_sha256')!r}) "
-             f"does not match the actual current rev_cases_v2_rubric.json ({actual_hash!r}) -- "
-             f"the rubric changed without updating the contract that pins it")
+        fail(
+            f"rev_cases_v2_contract.json's rubric_sha256 ({contract.get('rubric_sha256')!r}) "
+            f"does not match the actual current rev_cases_v2_rubric.json ({actual_hash!r}) -- "
+            f"the rubric changed without updating the contract that pins it"
+        )
 
     rubric = json.loads(rubric_path.read_text())
     actual_cases = sorted(rubric.get("cases", {}).keys())
     contract_cases = sorted(contract.get("cases", []))
     if actual_cases != contract_cases:
-        fail(f"rev_cases_v2_contract.json's case list does not match the rubric's actual cases: "
-             f"contract has {contract_cases}, rubric has {actual_cases}")
+        fail(
+            f"rev_cases_v2_contract.json's case list does not match the rubric's actual cases: "
+            f"contract has {contract_cases}, rubric has {actual_cases}"
+        )
     if contract.get("case_count") != len(actual_cases):
-        fail(f"rev_cases_v2_contract.json's case_count ({contract.get('case_count')}) "
-             f"does not match the actual case count ({len(actual_cases)})")
+        fail(
+            f"rev_cases_v2_contract.json's case_count ({contract.get('case_count')}) "
+            f"does not match the actual case count ({len(actual_cases)})"
+        )
 
 
 def check_required_forbidden_overlap() -> None:
@@ -252,9 +285,11 @@ def check_required_forbidden_overlap() -> None:
         for group in case.get("required_groups", []):
             for alt in group:
                 if forbidden_hit(alt, forbidden):
-                    fail(f"{case_name}: required alternative {alt!r} trips this case's own "
-                         f"forbidden list {forbidden!r} -- a correct answer phrased this way "
-                         f"would lose the forbidden gate it should never have touched")
+                    fail(
+                        f"{case_name}: required alternative {alt!r} trips this case's own "
+                        f"forbidden list {forbidden!r} -- a correct answer phrased this way "
+                        f"would lose the forbidden gate it should never have touched"
+                    )
 
 
 def main() -> int:

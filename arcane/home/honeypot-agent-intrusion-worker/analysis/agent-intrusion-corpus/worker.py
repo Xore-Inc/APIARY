@@ -19,6 +19,7 @@ completely untouched by this file -- it only adapts real ES documents into
 the same {event_id, timestamp, raw} shape those modules already consume
 (proven against the corpus), and adapts their output into ES documents.
 """
+
 from __future__ import annotations
 
 import dataclasses
@@ -110,12 +111,14 @@ def fetch_window_events(
                 ts = source.get("@timestamp")
                 if not ts:
                     continue  # can't correlate/order an event with no timestamp
-                events.append({
-                    "event_id": hit["_id"],
-                    "timestamp": ts,
-                    "source_index": hit["_index"],
-                    "raw": _sensor_raw(source),
-                })
+                events.append(
+                    {
+                        "event_id": hit["_id"],
+                        "timestamp": ts,
+                        "source_index": hit["_index"],
+                        "raw": _sensor_raw(source),
+                    }
+                )
                 if len(events) >= max_events:
                     logger.warning(
                         f"Fetch cap reached for {index_pattern}: processing "
@@ -157,7 +160,9 @@ def build_campaign_verdict(campaign: corr.Campaign, events_by_id: dict) -> dict 
     the same campaign on a later poll cycle an idempotent upsert, not a
     duplicate document -- the same campaign reappearing in every cycle's
     rolling FETCH_WINDOW is expected, not a bug to work around."""
-    matches_per_event = {eid: rules.evaluate_event(events_by_id[eid]["raw"]) for eid in campaign.event_ids}
+    matches_per_event = {
+        eid: rules.evaluate_event(events_by_id[eid]["raw"]) for eid in campaign.event_ids
+    }
     # #1427 item 4: campaign_breadcrumb_followed needs the full
     # per-event match set already built above (it looks for a prior
     # breadcrumb-reference match), so it runs after evaluate_event, not
@@ -165,7 +170,9 @@ def build_campaign_verdict(campaign: corr.Campaign, events_by_id: dict) -> dict 
     # event's own list is what makes it show up in that event's
     # matched_rules in the verdict document below, same as every other
     # rule's match.
-    followed = rules.campaign_breadcrumb_followed(campaign.event_ids, events_by_id, matches_per_event)
+    followed = rules.campaign_breadcrumb_followed(
+        campaign.event_ids, events_by_id, matches_per_event
+    )
     if followed is not None:
         followed_eid, followed_match = followed
         matches_per_event[followed_eid] = matches_per_event[followed_eid] + [followed_match]
@@ -178,32 +185,34 @@ def build_campaign_verdict(campaign: corr.Campaign, events_by_id: dict) -> dict 
     for eid in campaign.event_ids:
         event = events_by_id[eid]
         matches = matches_per_event[eid]
-        event_docs.append({
-            "event_id": eid,
-            # .get, not a direct index: real events fetch_window_events
-            # builds always carry this, but callers driving this function
-            # against events built some other way (the corpus's own fixture
-            # events have no ES index to name) shouldn't hard-crash over a
-            # field that's genuinely optional context, not load-bearing for
-            # anything this function itself does with it.
-            "source_index": event.get("source_index", ""),
-            "timestamp": event["timestamp"],
-            "matched_rules": [
-                {
-                    "rule": m.rule,
-                    "reason": m.reason,
-                    "trust_boundary": rules.TRUST_BOUNDARIES.get(m.rule, ""),
-                    # #154 phase 5's own "decoded-artifact hashes" field --
-                    # empty for the great majority of rules that never
-                    # decode anything (see RuleMatch.decode_chain's own
-                    # comment); asdict, not a hand-built dict, so a future
-                    # DecodeStep field change can't silently drift out of
-                    # sync with what actually gets written here.
-                    "decode_chain": [dataclasses.asdict(step) for step in m.decode_chain],
-                }
-                for m in matches
-            ],
-        })
+        event_docs.append(
+            {
+                "event_id": eid,
+                # .get, not a direct index: real events fetch_window_events
+                # builds always carry this, but callers driving this function
+                # against events built some other way (the corpus's own fixture
+                # events have no ES index to name) shouldn't hard-crash over a
+                # field that's genuinely optional context, not load-bearing for
+                # anything this function itself does with it.
+                "source_index": event.get("source_index", ""),
+                "timestamp": event["timestamp"],
+                "matched_rules": [
+                    {
+                        "rule": m.rule,
+                        "reason": m.reason,
+                        "trust_boundary": rules.TRUST_BOUNDARIES.get(m.rule, ""),
+                        # #154 phase 5's own "decoded-artifact hashes" field --
+                        # empty for the great majority of rules that never
+                        # decode anything (see RuleMatch.decode_chain's own
+                        # comment); asdict, not a hand-built dict, so a future
+                        # DecodeStep field change can't silently drift out of
+                        # sync with what actually gets written here.
+                        "decode_chain": [dataclasses.asdict(step) for step in m.decode_chain],
+                    }
+                    for m in matches
+                ],
+            }
+        )
 
     return {
         "@timestamp": datetime.now(UTC).isoformat(),
@@ -222,7 +231,9 @@ def write_campaign_verdict(es: Elasticsearch, verdict: dict) -> None:
     try:
         es.index(index=CAMPAIGN_INDEX, id=verdict["campaign_id"], document=verdict)
     except Exception as exc:
-        logger.warning(f"Failed to write campaign verdict {verdict['campaign_id']} (non-fatal): {exc}")
+        logger.warning(
+            f"Failed to write campaign verdict {verdict['campaign_id']} (non-fatal): {exc}"
+        )
 
 
 def run_cycle(es: Elasticsearch) -> int:
@@ -257,7 +268,9 @@ def run_cycle(es: Elasticsearch) -> int:
 
 def main() -> None:
     es = Elasticsearch(ES_HOST)
-    logger.info(f"agent-intrusion-worker ready. ES={ES_HOST} poll={POLL_INTERVAL}s fetch_window={FETCH_WINDOW}")
+    logger.info(
+        f"agent-intrusion-worker ready. ES={ES_HOST} poll={POLL_INTERVAL}s fetch_window={FETCH_WINDOW}"
+    )
     while True:
         try:
             written = run_cycle(es)

@@ -19,6 +19,7 @@ asserting nothing.
 
 Usage: sentrypeer/tests/test_json_log_rotation_patch.py
 """
+
 import importlib.util
 import shutil
 import subprocess
@@ -135,11 +136,11 @@ class ApplyPatchTest(unittest.TestCase):
             )
             if result.returncode != 0 and "--offline" in result.stderr:
                 self.skipTest(
-                    "cargo has no cached chrono crate for --offline resolve:\n"
-                    + result.stderr
+                    "cargo has no cached chrono crate for --offline resolve:\n" + result.stderr
                 )
             self.assertEqual(
-                result.returncode, 0,
+                result.returncode,
+                0,
                 f"cargo run failed:\nstdout: {result.stdout}\nstderr: {result.stderr}",
             )
             self.assertIn("OK", result.stdout)

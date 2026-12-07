@@ -23,9 +23,17 @@ STATUSES = ("open", "true_positive", "false_positive", "benign_known")
 CLOSED_STATUSES = ("true_positive", "false_positive", "benign_known")
 REASON_REDACTION = "[REDACTED]"
 EXPORT_FIELDS = (
-    "@timestamp", "composite_score", "model_scores", "contributing_detectors",
-    "alert_threshold", "model_state_id", "sensor", "status",
-    "disposition_reason", "disposition_by", "disposed_at",
+    "@timestamp",
+    "composite_score",
+    "model_scores",
+    "contributing_detectors",
+    "alert_threshold",
+    "model_state_id",
+    "sensor",
+    "status",
+    "disposition_reason",
+    "disposition_by",
+    "disposed_at",
 )
 PRECISION_ONLY = (
     "PRECISION-ONLY: only above-threshold alerts are persisted; deployment recall and "
@@ -114,7 +122,8 @@ def census_from_hits(hits: Any, redact_reason: bool = True) -> Census:
             timestamps.append(str(timestamp))
     closed_rows = [
         normalise_row(hit, redact_reason=redact_reason)
-        for hit in hits if (hit.get("_source") or {}).get("status") in CLOSED_STATUSES
+        for hit in hits
+        if (hit.get("_source") or {}).get("status") in CLOSED_STATUSES
     ]
     status_counts = {status: counts.get(status, 0) for status in STATUSES}
     for status, count in counts.items():
@@ -142,8 +151,7 @@ def _range(rows: list[dict[str, Any]]) -> dict[str, str | None] | None:
 
 def _missing(rows: list[dict[str, Any]]) -> dict[str, int]:
     missing = {
-        field: sum(not present(source_value(row, field)) for row in rows)
-        for field in EXPORT_FIELDS
+        field: sum(not present(source_value(row, field)) for row in rows) for field in EXPORT_FIELDS
     }
     missing["model_scores"] = sum(model_name(row.get("model_scores")) is None for row in rows)
     return missing
@@ -158,14 +166,16 @@ def _groups(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "by_sensor": _counter([row.get("sensor") for row in rows]),
         "by_model": _counter([model_name(row.get("model_scores")) for row in rows]),
         "by_threshold": _counter([row.get("alert_threshold") for row in rows]),
-        "distinct_model_state_ids": len({
-            str(row["model_state_id"]) for row in rows if present(row.get("model_state_id"))
-        }),
+        "distinct_model_state_ids": len(
+            {str(row["model_state_id"]) for row in rows if present(row.get("model_state_id"))}
+        ),
         "missing_fields": _missing(rows),
     }
 
 
-def build_report(census: Census, *, source: dict[str, Any], export: dict[str, Any]) -> dict[str, Any]:
+def build_report(
+    census: Census, *, source: dict[str, Any], export: dict[str, Any]
+) -> dict[str, Any]:
     if sum(census.status_counts.values()) != census.total:
         raise CorpusError("status counts do not sum to the total alert count")
     if census.labelled_count != len(census.rows):
@@ -182,9 +192,10 @@ def build_report(census: Census, *, source: dict[str, Any], export: dict[str, An
     else:
         gate = "eligible_for_tier_2_calibration"
         reason = "at least two labelled classes"
-    by_status = {status: _groups([
-        row for row in labelled if row.get("status") == status
-    ]) for status in CLOSED_STATUSES}
+    by_status = {
+        status: _groups([row for row in labelled if row.get("status") == status])
+        for status in CLOSED_STATUSES
+    }
     return {
         "generated_at": now_utc(),
         "protocol": {
@@ -275,8 +286,9 @@ def write_atomic(path: str | os.PathLike[str], payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def export_rows(census: Census, output: str | os.PathLike[str], *,
-                reasons_redacted: bool = True) -> dict[str, Any]:
+def export_rows(
+    census: Census, output: str | os.PathLike[str], *, reasons_redacted: bool = True
+) -> dict[str, Any]:
     lines = [json.dumps(row, sort_keys=True, separators=(",", ":")) for row in census.rows]
     payload = ("\n".join(lines) + ("\n" if lines else "")).encode()
     digest = write_atomic(output, payload)
@@ -338,13 +350,15 @@ def _buckets(body: dict[str, Any], name: str) -> list[dict[str, Any]]:
     return value
 
 
-def _request(client: dict[str, Any], method: str, path: str,
-             body: Any = None) -> dict[str, Any]:
+def _request(client: dict[str, Any], method: str, path: str, body: Any = None) -> dict[str, Any]:
     endpoint = str(client.get("endpoint") or "").rstrip("/")
     if not endpoint:
         raise CorpusError("an explicit Elasticsearch endpoint is required")
-    headers = {"Accept": "application/json", "Content-Type": "application/json",
-               **client.get("headers", {})}
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        **client.get("headers", {}),
+    }
     request = urllib.request.Request(
         endpoint + path,
         data=json.dumps(body).encode() if body is not None else None,
@@ -358,7 +372,9 @@ def _request(client: dict[str, Any], method: str, path: str,
         detail = exc.read().decode(errors="replace")[:300]
         raise CorpusError(f"Elasticsearch {method} {path} failed ({exc.code}): {detail}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise ElasticsearchUnavailable(f"could not reach Elasticsearch at {endpoint}: {exc}") from exc
+        raise ElasticsearchUnavailable(
+            f"could not reach Elasticsearch at {endpoint}: {exc}"
+        ) from exc
     try:
         value = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -371,18 +387,23 @@ def _request(client: dict[str, Any], method: str, path: str,
 def validate_endpoint(value: str | None) -> str:
     if not value:
         raise CorpusError(
-            "an explicit Elasticsearch endpoint is required; pass --es-host or set ES_HOST")
+            "an explicit Elasticsearch endpoint is required; pass --es-host or set ES_HOST"
+        )
     parsed = urlsplit(value)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise CorpusError("Elasticsearch endpoint must be an explicit http(s) URL")
     if parsed.username or parsed.password:
-        raise CorpusError("do not put credentials in --es-host; use --api-key or environment variables")
+        raise CorpusError(
+            "do not put credentials in --es-host; use --api-key or environment variables"
+        )
     return value.rstrip("/")
 
 
-def _client(endpoint: str, api_key: str | None, username: str | None,
-            password: str | None, timeout: float) -> dict[str, Any]:
+def _client(
+    endpoint: str, api_key: str | None, username: str | None, password: str | None, timeout: float
+) -> dict[str, Any]:
     import base64
+
     headers = {}
     if api_key:
         headers["Authorization"] = f"ApiKey {api_key}"
@@ -461,8 +482,9 @@ def _close_pit(client: dict[str, Any], pit_id: str) -> None:
         pass
 
 
-def _fetch_rows(client: dict[str, Any], page_size: int,
-                redact_reason: bool, pit_id: str) -> list[dict[str, Any]]:
+def _fetch_rows(
+    client: dict[str, Any], page_size: int, redact_reason: bool, pit_id: str
+) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     search_after: list[Any] | None = None
     try:
@@ -493,8 +515,9 @@ def _fetch_rows(client: dict[str, Any], page_size: int,
     return rows
 
 
-def fetch_elasticsearch_census(client: dict[str, Any], *, page_size: int = 1000,
-                               redact_reason: bool = True) -> tuple[Census, list[dict[str, Any]]]:
+def fetch_elasticsearch_census(
+    client: dict[str, Any], *, page_size: int = 1000, redact_reason: bool = True
+) -> tuple[Census, list[dict[str, Any]]]:
     """Open one PIT, then use it for census and immutable labelled export."""
     pit_id = _open_pit(client)
     try:
@@ -506,21 +529,32 @@ def fetch_elasticsearch_census(client: dict[str, Any], *, page_size: int = 1000,
     return census, rows
 
 
-def run_elasticsearch(*, endpoint: str, output: str, report_output: str,
-                      api_key: str | None, username: str | None,
-                      password: str | None, page_size: int, timeout: float,
-                      include_reason: bool = False) -> tuple[Census, dict[str, Any]]:
+def run_elasticsearch(
+    *,
+    endpoint: str,
+    output: str,
+    report_output: str,
+    api_key: str | None,
+    username: str | None,
+    password: str | None,
+    page_size: int,
+    timeout: float,
+    include_reason: bool = False,
+) -> tuple[Census, dict[str, Any]]:
     client = _client(validate_endpoint(endpoint), api_key, username, password, timeout)
-    census, rows = fetch_elasticsearch_census(client, page_size=page_size,
-                                               redact_reason=not include_reason)
+    census, rows = fetch_elasticsearch_census(
+        client, page_size=page_size, redact_reason=not include_reason
+    )
     status_counts: Counter[str] = Counter()
     for row in rows:
         status = row.get("status")
         if status not in CLOSED_STATUSES:
             raise CorpusError("exported row is not a closed disposition")
         status_counts[status] += 1
-    if any(status_counts.get(status, 0) != census.status_counts.get(status, 0)
-           for status in CLOSED_STATUSES):
+    if any(
+        status_counts.get(status, 0) != census.status_counts.get(status, 0)
+        for status in CLOSED_STATUSES
+    ):
         raise CorpusError("exported status counts differ from the census")
     census.rows = rows
     if len(census.rows) != census.labelled_count:
@@ -532,8 +566,9 @@ def run_elasticsearch(*, endpoint: str, output: str, report_output: str,
     return census, report
 
 
-def run_fixture(path: str, output: str, report_output: str,
-                include_reason: bool = False) -> tuple[Census, dict[str, Any]]:
+def run_fixture(
+    path: str, output: str, report_output: str, include_reason: bool = False
+) -> tuple[Census, dict[str, Any]]:
     census = census_from_hits(load_fixture(path), redact_reason=not include_reason)
     export = export_rows(census, output, reasons_redacted=not include_reason)
     source = {"kind": "fixture", "path": str(Path(path).resolve())}
@@ -544,20 +579,29 @@ def run_fixture(path: str, output: str, report_output: str,
 
 def parse_args(argv: list[str] | None = None) -> Any:
     import argparse
+
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
-        "--es-host", help="explicit Elasticsearch URL; env ES_HOST/ELASTICSEARCH_URL also works")
+        "--es-host", help="explicit Elasticsearch URL; env ES_HOST/ELASTICSEARCH_URL also works"
+    )
     source.add_argument("--fixture", help="local JSON ES-hit fixture for offline verification")
     parser.add_argument("--output", required=True, help="labelled NDJSON snapshot path")
     parser.add_argument("--report", required=True, help="hashed JSON census report path")
-    parser.add_argument("--api-key", default=os.getenv("ES_API_KEY") or os.getenv("ELASTICSEARCH_API_KEY"))
-    parser.add_argument("--username", default=os.getenv("ES_USERNAME") or os.getenv("ELASTICSEARCH_USERNAME"))
-    parser.add_argument("--password", default=os.getenv("ES_PASSWORD") or os.getenv("ELASTICSEARCH_PASSWORD"))
+    parser.add_argument(
+        "--api-key", default=os.getenv("ES_API_KEY") or os.getenv("ELASTICSEARCH_API_KEY")
+    )
+    parser.add_argument(
+        "--username", default=os.getenv("ES_USERNAME") or os.getenv("ELASTICSEARCH_USERNAME")
+    )
+    parser.add_argument(
+        "--password", default=os.getenv("ES_PASSWORD") or os.getenv("ELASTICSEARCH_PASSWORD")
+    )
     parser.add_argument("--page-size", type=int, default=1000)
     parser.add_argument("--timeout", type=float, default=30.0)
     parser.add_argument(
-        "--include-reason", action="store_true", help="include free-text reasons (not default)")
+        "--include-reason", action="store_true", help="include free-text reasons (not default)"
+    )
     args = parser.parse_args(argv)
     if args.page_size < 1 or args.page_size > 10000:
         parser.error("--page-size must be between 1 and 10000")
@@ -574,10 +618,14 @@ def main(argv: list[str] | None = None) -> int:
         else:
             endpoint = args.es_host or os.getenv("ES_HOST") or os.getenv("ELASTICSEARCH_URL")
             _, report = run_elasticsearch(
-                endpoint=validate_endpoint(endpoint), output=args.output,
-                report_output=args.report, api_key=args.api_key,
-                username=args.username, password=args.password,
-                page_size=args.page_size, timeout=args.timeout,
+                endpoint=validate_endpoint(endpoint),
+                output=args.output,
+                report_output=args.report,
+                api_key=args.api_key,
+                username=args.username,
+                password=args.password,
+                page_size=args.page_size,
+                timeout=args.timeout,
                 include_reason=args.include_reason,
             )
     except CorpusError as exc:

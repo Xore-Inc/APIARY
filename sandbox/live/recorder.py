@@ -43,7 +43,9 @@ DEFAULT_MAX_BYTES = int(os.environ.get("SANDBOX_RECORDING_MAX_BYTES", str(64 * 1
 # The ceiling no configuration can raise: the same as a stored pcap's (256 MiB).
 HARD_MAX_BYTES = 256 * 1024 * 1024
 DEFAULT_RETENTION_DAYS = 30
-WORK_ROOT = Path(os.environ.get("SANDBOX_RECORDING_WORK", "/var/lib/honeypot-sandbox/recordings-work"))
+WORK_ROOT = Path(
+    os.environ.get("SANDBOX_RECORDING_WORK", "/var/lib/honeypot-sandbox/recordings-work")
+)
 MAX_FPS = 4
 OUT_W, OUT_H = 1280, 720
 
@@ -57,29 +59,77 @@ def default_expiry(now: datetime | None = None) -> str:
     return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def ffmpeg_argv(out_dir: Path, name: str, fps: float, max_bytes: int, image: str = FFMPEG_IMAGE) -> list[str]:
+def ffmpeg_argv(
+    out_dir: Path, name: str, fps: float, max_bytes: int, image: str = FFMPEG_IMAGE
+) -> list[str]:
     """The ffmpeg container: stdin frames in, /out/<name> out, nothing else."""
     return [
-        "docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
-        "--security-opt", "no-new-privileges", "--user", "65534:65534", "--pids-limit", "256",
-        "--memory", "768m", "--cpus", "1.5", "-v", f"{out_dir}:/out:rw",
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--user",
+        "65534:65534",
+        "--pids-limit",
+        "256",
+        "--memory",
+        "768m",
+        "--cpus",
+        "1.5",
+        "-v",
+        f"{out_dir}:/out:rw",
         image,
         # Bounded threads: on a many-core host ffmpeg sizes its pools by the
         # core count, and each filter rebuild after a display size change
         # spawned more, until libvpx could not start its tile threads under
         # the pids limit ("Tile encoder thread creation failed").
-        "-hide_banner", "-loglevel", "error", "-y", "-filter_threads", "2", "-threads", "4",
-        "-f", "image2pipe", "-framerate", f"{fps:g}", "-i", "-",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-filter_threads",
+        "2",
+        "-threads",
+        "4",
+        "-f",
+        "image2pipe",
+        "-framerate",
+        f"{fps:g}",
+        "-i",
+        "-",
         # One fixed output size, letterboxed, and pinned colour properties: the
         # guest's display changes size (firmware 640x480, then the desktop),
         # and without setparams ffmpeg 9.1 failed to rebuild its scaler after
         # that change and dropped every later frame (a 300-frame run kept 20).
-        "-vf", f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease:flags=bilinear,"
-               f"pad={OUT_W}:{OUT_H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
-               "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709",
-        "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
-        "-b:v", "0", "-crf", "40", "-g", str(max(1, int(fps * 10))),
-        "-fs", str(max_bytes), "-an", f"/out/{name}",
+        "-vf",
+        f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease:flags=bilinear,"
+        f"pad={OUT_W}:{OUT_H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
+        "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709",
+        "-c:v",
+        "libvpx-vp9",
+        "-deadline",
+        "realtime",
+        "-cpu-used",
+        "8",
+        "-row-mt",
+        "1",
+        "-b:v",
+        "0",
+        "-crf",
+        "40",
+        "-g",
+        str(max(1, int(fps * 10))),
+        "-fs",
+        str(max_bytes),
+        "-an",
+        f"/out/{name}",
     ]
 
 
@@ -87,8 +137,18 @@ class Recorder:
     """Records one domain's screen until stop() (or a bound). Never raises into
     the runner: a failed recording leaves `error` set and the run goes on."""
 
-    def __init__(self, domain: str, out_file: Path, *, fps: float = 1.0, max_seconds: int = 900,
-                 max_bytes: int = DEFAULT_MAX_BYTES, expires_at: str = "", job: str = "", run_id: str = ""):
+    def __init__(
+        self,
+        domain: str,
+        out_file: Path,
+        *,
+        fps: float = 1.0,
+        max_seconds: int = 900,
+        max_bytes: int = DEFAULT_MAX_BYTES,
+        expires_at: str = "",
+        job: str = "",
+        run_id: str = "",
+    ):
         self.domain = domain
         self.out_file = Path(out_file)
         self.fps = max(0.2, min(float(fps), MAX_FPS))
@@ -121,7 +181,9 @@ class Recorder:
         try:
             self._proc = subprocess.Popen(
                 ffmpeg_argv(self._work, "screen.webm", self.fps, self.max_bytes),
-                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=open(self._work / "ffmpeg.log", "wb"),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=open(self._work / "ffmpeg.log", "wb"),
             )
         except OSError as exc:
             self.error = f"ffmpeg did not start: {exc}"
@@ -174,8 +236,11 @@ class Recorder:
             # empty one behind (CAPE's guest is caught mid-start), and every
             # later screenshot then failed with "cannot create file".
             self._shot.unlink(missing_ok=True)
-            done = subprocess.run([VIRSH, "-c", LIBVIRT_URI, "screenshot", self.domain, "--file", str(self._shot)],
-                                  capture_output=True, timeout=20)
+            done = subprocess.run(
+                [VIRSH, "-c", LIBVIRT_URI, "screenshot", self.domain, "--file", str(self._shot)],
+                capture_output=True,
+                timeout=20,
+            )
             if done.returncode != 0 or not self._shot.exists():
                 self.last_shot_error = (done.stderr or b"").decode(errors="replace").strip()[-200:]
                 return None
@@ -187,7 +252,12 @@ class Recorder:
 
     def _domain_running(self) -> bool:
         try:
-            done = subprocess.run([VIRSH, "-c", LIBVIRT_URI, "domstate", self.domain], capture_output=True, text=True, timeout=10)
+            done = subprocess.run(
+                [VIRSH, "-c", LIBVIRT_URI, "domstate", self.domain],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
             return done.returncode == 0 and done.stdout.strip() == "running"
         except (OSError, subprocess.TimeoutExpired):
             return False
@@ -215,7 +285,11 @@ class Recorder:
             try:
                 code = self._proc.wait(timeout=180)
                 if code != 0:
-                    tail = (self._work / "ffmpeg.log").read_text(errors="replace")[-300:] if (self._work / "ffmpeg.log").exists() else ""
+                    tail = (
+                        (self._work / "ffmpeg.log").read_text(errors="replace")[-300:]
+                        if (self._work / "ffmpeg.log").exists()
+                        else ""
+                    )
                     self.error = self.error or f"ffmpeg exited {code}: {tail}".strip()
             except subprocess.TimeoutExpired:
                 self._proc.kill()
@@ -234,8 +308,14 @@ class Recorder:
                 facts["truncated"] = facts["bytes"] >= self.max_bytes - 64 * 1024
                 self.sidecar().write_text(json.dumps(facts, indent=1))
             else:
-                log_tail = (self._work / "ffmpeg.log").read_text(errors="replace")[-300:] if (self._work / "ffmpeg.log").exists() else ""
-                self.error = self.error or f"no video produced ({self.frames} frames) {log_tail}".strip()
+                log_tail = (
+                    (self._work / "ffmpeg.log").read_text(errors="replace")[-300:]
+                    if (self._work / "ffmpeg.log").exists()
+                    else ""
+                )
+                self.error = (
+                    self.error or f"no video produced ({self.frames} frames) {log_tail}".strip()
+                )
                 facts["error"] = self.error
         finally:
             shutil.rmtree(self._work, ignore_errors=True)
@@ -246,12 +326,27 @@ class Recorder:
 
     def facts(self) -> dict:
         seconds = round(self.frames / self.fps, 1) if self.fps else 0
-        return {"version": 1, "kind": "screen-recording", "job": self.job, "run_id": self.run_id, "domain": self.domain,
-                "file": "", "bytes": 0, "frames": self.frames, "fps": self.fps, "seconds": seconds,
-                "max_bytes": self.max_bytes, "truncated": False, "stopped_by": self.stopped_by,
-                "content_type": "video/webm", "expires_at": self.expires_at,
-                "started_at": datetime.fromtimestamp(self.started or time.time(), UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "error": self.error}
+        return {
+            "version": 1,
+            "kind": "screen-recording",
+            "job": self.job,
+            "run_id": self.run_id,
+            "domain": self.domain,
+            "file": "",
+            "bytes": 0,
+            "frames": self.frames,
+            "fps": self.fps,
+            "seconds": seconds,
+            "max_bytes": self.max_bytes,
+            "truncated": False,
+            "stopped_by": self.stopped_by,
+            "content_type": "video/webm",
+            "expires_at": self.expires_at,
+            "started_at": datetime.fromtimestamp(self.started or time.time(), UTC).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            ),
+            "error": self.error,
+        }
 
 
 def main(argv=None) -> int:
@@ -267,8 +362,16 @@ def main(argv=None) -> int:
     run.add_argument("--job", default="")
     run.add_argument("--run-id", default="")
     args = parser.parse_args(argv)
-    rec = Recorder(args.domain, Path(args.out), fps=args.fps, max_seconds=args.max_seconds, max_bytes=args.max_bytes,
-                   expires_at=args.expires_at, job=args.job, run_id=args.run_id)
+    rec = Recorder(
+        args.domain,
+        Path(args.out),
+        fps=args.fps,
+        max_seconds=args.max_seconds,
+        max_bytes=args.max_bytes,
+        expires_at=args.expires_at,
+        job=args.job,
+        run_id=args.run_id,
+    )
     done = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: done.set())
     signal.signal(signal.SIGINT, lambda *_: done.set())

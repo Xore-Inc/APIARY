@@ -13,6 +13,7 @@ server that plays the decoy, a secured cluster and an open non-decoy cluster.
 
 Usage: scripts/tests/test_4012_es_decoy_guard.py
 """
+
 import json
 import re
 import subprocess
@@ -45,15 +46,18 @@ SH_USERS = ["backfill-source-ip.sh", "reset-logs.sh"]
 EXEMPT = {"es-security-provision.py", "boot-smoke-image.sh"}
 
 DECOY = {
-    "name": "es-logs-01", "cluster_name": "nexusai-logging-prod", "cluster_uuid": "x",
-    "version": {"number": "7.17.9", "build_flavor": "default"}, "tagline": "You Know, for Search",
+    "name": "es-logs-01",
+    "cluster_name": "nexusai-logging-prod",
+    "cluster_uuid": "x",
+    "version": {"number": "7.17.9", "build_flavor": "default"},
+    "tagline": "You Know, for Search",
 }
 OPEN_REAL = {"name": "n", "cluster_name": "docker-cluster", "version": {"number": "9.5.7"}}
 
 
 def block_of(text, begin, end):
     start = text.index(begin)
-    return text[start:text.index(end, start) + len(end)]
+    return text[start : text.index(end, start) + len(end)]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -96,18 +100,38 @@ def load_py_guard():
 
 class CopiesTest(unittest.TestCase):
     def test_every_python_copy_is_identical_to_the_canonical_block(self):
-        canon = block_of(PY_BLOCK, "# --- es decoy guard (#4012) ---", "# --- end es decoy guard ---")
+        canon = block_of(
+            PY_BLOCK, "# --- es decoy guard (#4012) ---", "# --- end es decoy guard ---"
+        )
         for name in PY_USERS:
             text = (SCRIPTS / name).read_text()
-            self.assertEqual(block_of(text, "# --- es decoy guard (#4012) ---", "# --- end es decoy guard ---"), canon, name)
-            self.assertIn("refuse_es_decoy(", text.split("# --- end es decoy guard ---", 1)[1], f"{name} never calls it")
+            self.assertEqual(
+                block_of(text, "# --- es decoy guard (#4012) ---", "# --- end es decoy guard ---"),
+                canon,
+                name,
+            )
+            self.assertIn(
+                "refuse_es_decoy(",
+                text.split("# --- end es decoy guard ---", 1)[1],
+                f"{name} never calls it",
+            )
 
     def test_every_shell_copy_is_identical_to_the_canonical_block(self):
-        canon = block_of(SH_BLOCK, "# --- es decoy guard (#4012) ---", "# --- end es decoy guard ---")
+        canon = block_of(
+            SH_BLOCK, "# --- es decoy guard (#4012) ---", "# --- end es decoy guard ---"
+        )
         for name in SH_USERS:
             text = (SCRIPTS / name).read_text()
-            self.assertEqual(block_of(text, "# --- es decoy guard (#4012) ---", "# --- end es decoy guard ---"), canon, name)
-            self.assertRegex(text.split("# --- end es decoy guard ---", 1)[1], r"es_refuse_decoy", f"{name} never calls it")
+            self.assertEqual(
+                block_of(text, "# --- es decoy guard (#4012) ---", "# --- end es decoy guard ---"),
+                canon,
+                name,
+            )
+            self.assertRegex(
+                text.split("# --- end es decoy guard ---", 1)[1],
+                r"es_refuse_decoy",
+                f"{name} never calls it",
+            )
 
     def test_no_script_that_takes_an_es_url_lacks_the_guard(self):
         takes_url = re.compile(r'ES_URL|ELASTICSEARCH_URL|"--es"|\bes_url=')
@@ -115,7 +139,9 @@ class CopiesTest(unittest.TestCase):
             if path.name in EXEMPT or path.name in PY_USERS or path.name in SH_USERS:
                 continue
             if takes_url.search(path.read_text()):
-                self.fail(f"{path.name} takes an ES URL but has no decoy guard (add it, or list it in EXEMPT with the reason)")
+                self.fail(
+                    f"{path.name} takes an ES URL but has no decoy guard (add it, or list it in EXEMPT with the reason)"
+                )
 
 
 class PythonGuardTest(unittest.TestCase):
@@ -131,7 +157,10 @@ class PythonGuardTest(unittest.TestCase):
 
     def test_credentials_in_the_url_are_not_echoed(self):
         with Server("decoy") as s:
-            user, secret = "operator", "hunter" + "2"  # built at runtime: no credential-shaped URL literal
+            user, secret = (
+                "operator",
+                "hunter" + "2",
+            )  # built at runtime: no credential-shaped URL literal
             url = s.url.replace("http://", "http://" + user + ":" + secret + "@")
             with self.assertRaises(SystemExit) as ctx:
                 self.refuse(url)
@@ -160,8 +189,14 @@ class ShellGuardTest(unittest.TestCase):
     def run_guard(self, mode):
         with Server(mode) as s:
             return subprocess.run(
-                ["bash", "-c", f'source "{SCRIPTS}/lib/es-decoy-guard.sh"; es_refuse_decoy "{s.url}"; echo passed'],
-                capture_output=True, text=True, timeout=30,
+                [
+                    "bash",
+                    "-c",
+                    f'source "{SCRIPTS}/lib/es-decoy-guard.sh"; es_refuse_decoy "{s.url}"; echo passed',
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
             )
 
     def test_the_decoy_is_refused_with_exit_2(self):

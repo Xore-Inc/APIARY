@@ -38,6 +38,7 @@ Honest limitations, kept visible rather than hidden:
 
 Usage: python scripts/check-zeek-pin-parity.py
 """
+
 from __future__ import annotations
 
 import re
@@ -64,9 +65,7 @@ COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 
 def logical_lines(text: str) -> list[str]:
     """Strip comment lines, then join backslash continuations."""
-    body = "\n".join(
-        line for line in text.splitlines() if not line.lstrip().startswith("#")
-    )
+    body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     joined = re.sub(r"\\\s*\n\s*", " ", body)
     return [line.strip() for line in joined.splitlines() if line.strip()]
 
@@ -104,9 +103,7 @@ def parse_file(path: Path) -> tuple[list[str], dict[str, str]]:
                 token = rest[i]
                 if token == "--version":  # noqa: S105 - a CLI flag, not a secret
                     if version is not None or i + 1 >= len(rest):
-                        raise SystemExit(
-                            f"{path.name}: malformed --version in: {command}"
-                        )
+                        raise SystemExit(f"{path.name}: malformed --version in: {command}")
                     version = rest[i + 1]
                     i += 2
                 elif token.startswith("--"):
@@ -124,9 +121,7 @@ def parse_file(path: Path) -> tuple[list[str], dict[str, str]]:
             for source in sources:
                 key = INDEX_TO_URL.get(source, source)
                 if key in pins and pins[key] != version:
-                    raise SystemExit(
-                        f"{path.name}: {source} pinned to two different shas"
-                    )
+                    raise SystemExit(f"{path.name}: {source} pinned to two different shas")
                 pins[key] = version
     return froms, pins
 
@@ -140,15 +135,15 @@ def main() -> int:
             failures.append(f"{path.name}: expected exactly one FROM line, found {len(froms)}")
         elif not DIGEST_RE.search(froms[0]):
             failures.append(
-                f"{path.name}: FROM is not digest-pinned "
-                f"(expected ...@sha256:<64 hex>): {froms[0]}"
+                f"{path.name}: FROM is not digest-pinned (expected ...@sha256:<64 hex>): {froms[0]}"
             )
 
-    from_values = {path.name: (froms[0] if len(froms) == 1 else None) for path, (froms, _) in parsed.items()}
+    from_values = {
+        path.name: (froms[0] if len(froms) == 1 else None) for path, (froms, _) in parsed.items()
+    }
     if len(set(from_values.values())) > 1:
         failures.append(
-            "FROM lines differ across files (lab/prod must share one base "
-            f"digest): {from_values}"
+            f"FROM lines differ across files (lab/prod must share one base digest): {from_values}"
         )
 
     pins = {path.name: data for path, (_, data) in parsed.items()}
@@ -158,14 +153,12 @@ def main() -> int:
         only_a = sorted(set(pins[a]) - set(pins[b]))
         only_b = sorted(set(pins[b]) - set(pins[a]))
         failures.append(
-            f"package sets differ: only in {a}: {only_a or '{}'}; "
-            f"only in {b}: {only_b or '{}'}"
+            f"package sets differ: only in {a}: {only_a or '{}'}; only in {b}: {only_b or '{}'}"
         )
     for key in sorted(set(pins[a]) & set(pins[b])):
         if pins[a][key] != pins[b][key]:
             failures.append(
-                f"{key} pinned to {pins[a][key][:12]} in {a} but "
-                f"{pins[b][key][:12]} in {b}"
+                f"{key} pinned to {pins[a][key][:12]} in {a} but {pins[b][key][:12]} in {b}"
             )
 
     if failures:

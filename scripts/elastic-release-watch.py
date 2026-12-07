@@ -39,6 +39,7 @@ Usage: python3 scripts/elastic-release-watch.py [--dry-run]
        --dry-run prints the issue it would file instead of touching GitHub.
 Needs: GH_TOKEN (repo scope) in the environment for the gh CLI calls.
 """
+
 from __future__ import annotations
 
 import json
@@ -66,7 +67,8 @@ def pin_files() -> list[Path]:
     try:
         out = subprocess.run(
             ["git", "-C", str(ROOT), "ls-files", "-z"],
-            check=True, capture_output=True,
+            check=True,
+            capture_output=True,
         ).stdout.decode("utf-8", "surrogateescape")
         rels = [r for r in out.split("\0") if r]
     except (subprocess.CalledProcessError, FileNotFoundError):
@@ -171,9 +173,7 @@ def main(dry_run: bool = False) -> int:
 
         pins = find_pins(repo)
         if not pins:
-            unchecked.append(
-                f"{name}: no {repo} pin found in the repository's tracked files"
-            )
+            unchecked.append(f"{name}: no {repo} pin found in the repository's tracked files")
             continue
 
         # #2315's actual defect class: the same image pinned in two compose
@@ -181,9 +181,7 @@ def main(dry_run: bool = False) -> int:
         # detail to paper over by picking the first match.
         distinct = sorted({ref for _, _, ref in pins})
         if len(distinct) > 1:
-            detail = "; ".join(
-                f"{p.relative_to(ROOT)} -> {ref}" for p, _, ref in pins
-            )
+            detail = "; ".join(f"{p.relative_to(ROOT)} -> {ref}" for p, _, ref in pins)
             unchecked.append(f"{name}: pins disagree across the repository ({detail})")
             continue
 
@@ -251,8 +249,22 @@ def main(dry_run: bool = False) -> int:
         return 1 if unchecked else 0
 
     existing = subprocess.run(
-        ["gh", "issue", "list", "-R", REPO, "--search", title, "--state", "open", "--json", "number"],
-        capture_output=True, text=True, check=True,
+        [
+            "gh",
+            "issue",
+            "list",
+            "-R",
+            REPO,
+            "--search",
+            title,
+            "--state",
+            "open",
+            "--json",
+            "number",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
     )
     open_matches = json.loads(existing.stdout or "[]")
     if open_matches:

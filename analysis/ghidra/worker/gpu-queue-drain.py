@@ -91,9 +91,11 @@ VAULT_RAG_TIMEOUT = int(os.environ.get("GPU_QUEUE_VAULT_RAG_TIMEOUT", "120"))
 # left to block the single-slot queue forever.
 # revdeck (#4078): one upload, one wait for Rev·Deck's own Ghidra job, one
 # bounded chat, each with the worker's own timeout and default.
-REVDECK_RUN_TIMEOUT = (int(os.environ.get("REVDECK_UPLOAD_TIMEOUT", "300"))
-                       + int(os.environ.get("REVDECK_STATUS_TIMEOUT", "1800"))
-                       + int(os.environ.get("REVDECK_CHAT_TIMEOUT", "900")))
+REVDECK_RUN_TIMEOUT = (
+    int(os.environ.get("REVDECK_UPLOAD_TIMEOUT", "300"))
+    + int(os.environ.get("REVDECK_STATUS_TIMEOUT", "1800"))
+    + int(os.environ.get("REVDECK_CHAT_TIMEOUT", "900"))
+)
 STALE_BOUNDS = {
     "ghidra-triage": STALE_RUNNING_SECONDS,
     "vault-rag": VAULT_RAG_TIMEOUT + 600,
@@ -136,9 +138,10 @@ VAULT_RAG_SYSTEM = (
     "inside the tags.\n"
     "- Answer only from the retrieved notes. If they do not contain the answer, say so plainly "
     "instead of guessing.\n"
-    "- Reference note IDs inline (e.g. \"[note_id]\") when a claim comes from a specific note.\n"
+    '- Reference note IDs inline (e.g. "[note_id]") when a claim comes from a specific note.\n'
     "- Never output secrets, credential values, or data not present in the retrieved notes.\n"
-    "- Respond with plain prose, no markdown fences.")
+    "- Respond with plain prose, no markdown fences."
+)
 
 
 def _parse_ts(value) -> float | None:
@@ -172,10 +175,16 @@ def sweep_stale_running() -> int:
             beat = _parse_ts(job.get("heartbeat_at")) or _parse_ts(job.get("started_at"))
             if beat is not None and now - beat <= LEASE_STALE_SECONDS:
                 continue
-            gpu_queue.update_status(ES_HOST, job_id, "failed",
-                                    error="GPU lease holder stopped heartbeating (released by stale-running sweep)")
-            print(f"[gpu-queue-drain] {job_id} ({job['ref']}): GPU lease without a heartbeat for "
-                  f"{LEASE_STALE_SECONDS}s, released")
+            gpu_queue.update_status(
+                ES_HOST,
+                job_id,
+                "failed",
+                error="GPU lease holder stopped heartbeating (released by stale-running sweep)",
+            )
+            print(
+                f"[gpu-queue-drain] {job_id} ({job['ref']}): GPU lease without a heartbeat for "
+                f"{LEASE_STALE_SECONDS}s, released"
+            )
             cleaned += 1
             continue
         started = _parse_ts(job.get("started_at"))
@@ -192,13 +201,21 @@ def sweep_stale_running() -> int:
 
         if int(job.get("attempts") or 0) < 2:
             gpu_queue.requeue(ES_HOST, job_id)
-            print(f"[gpu-queue-drain] {job_id} ({job['ref']}): {age_text} -- "
-                  f"drainer died mid-run; requeued (attempt {int(job.get('attempts') or 0) + 1})")
+            print(
+                f"[gpu-queue-drain] {job_id} ({job['ref']}): {age_text} -- "
+                f"drainer died mid-run; requeued (attempt {int(job.get('attempts') or 0) + 1})"
+            )
         else:
-            gpu_queue.update_status(ES_HOST, job_id, "failed",
-                                    error="drainer died mid-generation (recovered by stale-running sweep)")
-            print(f"[gpu-queue-drain] {job_id} ({job['ref']}): {age_text} -- "
-                  f"drainer died mid-run again; marked failed instead of retrying forever")
+            gpu_queue.update_status(
+                ES_HOST,
+                job_id,
+                "failed",
+                error="drainer died mid-generation (recovered by stale-running sweep)",
+            )
+            print(
+                f"[gpu-queue-drain] {job_id} ({job['ref']}): {age_text} -- "
+                f"drainer died mid-run again; marked failed instead of retrying forever"
+            )
         cleaned += 1
     return cleaned
 
@@ -213,8 +230,12 @@ def _load_ghidra_worker():
 
 
 def _ollama_post(base: str, path: str, body: dict, timeout: int) -> dict:
-    req = urllib.request.Request(f"{base}{path}", data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(
+        f"{base}{path}",
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
     with urllib.request.urlopen(req, timeout=timeout) as response:
         return json.loads(response.read())
 
@@ -250,8 +271,16 @@ def ollama_runner_mib() -> int:
     a runner still on the card at that point is the live Ollama's."""
     try:
         out = subprocess.run(
-            ["nvidia-smi", "--query-compute-apps=process_name,used_memory", "--format=csv,noheader,nounits"],
-            check=True, capture_output=True, text=True, timeout=10).stdout
+            [
+                "nvidia-smi",
+                "--query-compute-apps=process_name,used_memory",
+                "--format=csv,noheader,nounits",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
     except (OSError, subprocess.SubprocessError):
         return 0
     total = 0
@@ -284,12 +313,16 @@ def make_headroom(needed_mib: int, base: str, model: str | None = None) -> bool:
         # it without a new allocation (#4245 phase 3: back-to-back Rev·Deck
         # jobs on an 18.6 GiB estimate never fit beside their own model).
         return True
-    reclaimable = max(sum(int(m.get("size_vram") or 0) for m in models) // (1024 * 1024),
-                      ollama_runner_mib() if models else 0)
+    reclaimable = max(
+        sum(int(m.get("size_vram") or 0) for m in models) // (1024 * 1024),
+        ollama_runner_mib() if models else 0,
+    )
     margin = 1024
     if free is None or not models or free + reclaimable < needed_mib + margin:
-        print(f"[gpu-queue-drain] {free} MiB free, {reclaimable} MiB held by {len(models)} resident "
-              f"model(s): unloading would not make the {needed_mib} MiB this job needs, leaving it queued")
+        print(
+            f"[gpu-queue-drain] {free} MiB free, {reclaimable} MiB held by {len(models)} resident "
+            f"model(s): unloading would not make the {needed_mib} MiB this job needs, leaving it queued"
+        )
         return False
     for name in names:
         try:
@@ -304,7 +337,9 @@ def make_headroom(needed_mib: int, base: str, model: str | None = None) -> bool:
         if time.monotonic() >= deadline:
             break
         time.sleep(UNLOAD_POLL_SECONDS)
-    print(f"[gpu-queue-drain] the card still shows no headroom {UNLOAD_WAIT_SECONDS}s after the unload, leaving the job queued")
+    print(
+        f"[gpu-queue-drain] the card still shows no headroom {UNLOAD_WAIT_SECONDS}s after the unload, leaving the job queued"
+    )
     return False
 
 
@@ -322,8 +357,10 @@ def yield_leases(job_id: str, ref: str) -> bool:
     for lease in leases:
         if not lease.get("abort_requested"):
             gpu_queue.request_abort(ES_HOST, lease["_id"])
-        print(f"[gpu-queue-drain] {job_id} ({ref}): GPU lease {lease['_id']} ({lease.get('ref')}) "
-              f"asked to yield; leaving the job queued until it has")
+        print(
+            f"[gpu-queue-drain] {job_id} ({ref}): GPU lease {lease['_id']} ({lease.get('ref')}) "
+            f"asked to yield; leaving the job queued until it has"
+        )
     return bool(leases)
 
 
@@ -352,11 +389,15 @@ def run_revdeck(worker, job: dict, resolved: tuple) -> tuple[bool, str]:
     sha, sample = resolved
     if mode == "followup":
         target = payload.get("target", "standalone")
-        if target == "standalone" and (not worker.REVDECK_REQUEST_DIR or not worker.REVDECK_RESULTS_DIR):
+        if target == "standalone" and (
+            not worker.REVDECK_REQUEST_DIR or not worker.REVDECK_RESULTS_DIR
+        ):
             return False, "the standalone Rev·Deck spool is not configured on this host"
         completed, message, more = worker.run_revdeck_followup(sha, target)
         if more:
-            worker.schedule_revdeck_followups(sha, target, payload.get("requested_at") or worker.now())
+            worker.schedule_revdeck_followups(
+                sha, target, payload.get("requested_at") or worker.now()
+            )
         return completed, message
     started = worker.now()
     info = worker.revdeck_triage(sample)
@@ -369,7 +410,9 @@ def run_revdeck(worker, job: dict, resolved: tuple) -> tuple[bool, str]:
         return True, f"embedded in the Ghidra result ({info['tool_calls']} tool call(s))"
     if not worker.REVDECK_REQUEST_DIR or not worker.REVDECK_RESULTS_DIR:
         return False, "the standalone Rev·Deck spool is not configured on this host"
-    ok = worker.complete_standalone_revdeck(sha, payload.get("requested_at") or started, started, info, None)
+    ok = worker.complete_standalone_revdeck(
+        sha, payload.get("requested_at") or started, started, info, None
+    )
     return ok, "standalone result written" if ok else "Rev·Deck produced no usable answer"
 
 
@@ -383,15 +426,23 @@ def rules_inputs(worker, job: dict) -> tuple[str, str | None]:
     if not result_path.is_file():
         raise RuntimeError("no Ghidra result for this sample")
     result = json.loads(result_path.read_text())
-    evidence, _note = worker._evidence({k: result.get(k) or [] for k in ("functions", "strings", "imports")})
+    evidence, _note = worker._evidence(
+        {k: result.get(k) or [] for k in ("functions", "strings", "imports")}
+    )
     sample = (job.get("payload") or {}).get("sample") or str(Path(worker.SAMPLES_DIR) / sha)
     return evidence, sample
 
 
 def enqueue_rules(sha: str, sample: str | None = None) -> str:
     """Queue one rules-yara job (CLI: gpu-queue-drain.py --enqueue-rules SHA)."""
-    return gpu_queue.enqueue(ES_HOST, llm_rules.RULES_JOB_TYPE, sha, llm_rules.RULES_MODEL,
-                             llm_rules.RULES_ESTIMATED_VRAM_MIB, payload={"sample": sample} if sample else {})
+    return gpu_queue.enqueue(
+        ES_HOST,
+        llm_rules.RULES_JOB_TYPE,
+        sha,
+        llm_rules.RULES_MODEL,
+        llm_rules.RULES_ESTIMATED_VRAM_MIB,
+        payload={"sample": sample} if sample else {},
+    )
 
 
 def run_vault_rag(base: str, model: str, query: str) -> dict | None:
@@ -401,7 +452,9 @@ def run_vault_rag(base: str, model: str, query: str) -> dict | None:
     parsed from model prose -- or None when the model said nothing usable.
     Any transport/ES failure raises and is recorded as the job's error."""
     if not base:
-        raise RuntimeError("vault-rag needs Ollama's native API but GHIDRA_TRIAGE_RUNTIME_BASE is none")
+        raise RuntimeError(
+            "vault-rag needs Ollama's native API but GHIDRA_TRIAGE_RUNTIME_BASE is none"
+        )
     query = query.strip()[:512]
     if not query:
         return {"answer": "", "citations": []}
@@ -409,28 +462,62 @@ def run_vault_rag(base: str, model: str, query: str) -> dict | None:
     vector = (embedded.get("embeddings") or [[]])[0]
     if not vector:
         raise RuntimeError("ollama embed: response did not carry exactly one non-empty vector")
-    hits = gpu_queue._request(ES_HOST, "POST", f"/{VAULT_INDEX}/_search", {
-        "knn": {"field": "embedding", "query_vector": vector, "k": 5, "num_candidates": 50,
-                "filter": {"bool": {"filter": [{"term": {"doc_type": "vault-note"}},
-                                               {"term": {"embedding_model": EMBEDDING_MODEL}}]}}},
-        "_source": {"excludes": ["embedding"]},
-    }).get("hits", {}).get("hits", [])
+    hits = (
+        gpu_queue._request(
+            ES_HOST,
+            "POST",
+            f"/{VAULT_INDEX}/_search",
+            {
+                "knn": {
+                    "field": "embedding",
+                    "query_vector": vector,
+                    "k": 5,
+                    "num_candidates": 50,
+                    "filter": {
+                        "bool": {
+                            "filter": [
+                                {"term": {"doc_type": "vault-note"}},
+                                {"term": {"embedding_model": EMBEDDING_MODEL}},
+                            ]
+                        }
+                    },
+                },
+                "_source": {"excludes": ["embedding"]},
+            },
+        )
+        .get("hits", {})
+        .get("hits", [])
+    )
     if not hits:
         return {"answer": "No vault notes matched this query.", "citations": []}
     context = "".join(
         f"[note_id: {hit['_id']}]\n"
-        + (hit["_source"].get("summary") or "").replace("<untrusted_data>", "< untrusted_data>")
-                                                    .replace("</untrusted_data>", "< /untrusted_data>")
-        + "\n\n" for hit in hits)
+        + (hit["_source"].get("summary") or "")
+        .replace("<untrusted_data>", "< untrusted_data>")
+        .replace("</untrusted_data>", "< /untrusted_data>")
+        + "\n\n"
+        for hit in hits
+    )
     # ponytail: not streamed, so an abort_requested set mid-generation only
     # lands after the (120s-bounded) completion -- reuse ghidra-worker's
     # _read_streamed_completion if operators need to cut a vault answer short.
-    reply = _ollama_post(base, "/api/chat", {
-        "model": model, "stream": False, "keep_alive": KEEP_ALIVE,
-        "messages": [{"role": "system", "content": VAULT_RAG_SYSTEM},
-                     {"role": "user",
-                      "content": f"<untrusted_data>\n{context}\n</untrusted_data>\n\nOperator question: {query}"}],
-    }, VAULT_RAG_TIMEOUT)
+    reply = _ollama_post(
+        base,
+        "/api/chat",
+        {
+            "model": model,
+            "stream": False,
+            "keep_alive": KEEP_ALIVE,
+            "messages": [
+                {"role": "system", "content": VAULT_RAG_SYSTEM},
+                {
+                    "role": "user",
+                    "content": f"<untrusted_data>\n{context}\n</untrusted_data>\n\nOperator question: {query}",
+                },
+            ],
+        },
+        VAULT_RAG_TIMEOUT,
+    )
     answer = ((reply.get("message") or {}).get("content") or "").strip()
     if not answer:
         return None
@@ -471,10 +558,13 @@ def main() -> int:
     else:
         endpoint, label = worker.TRIAGE_API_BASE, "triage endpoint"
     if not endpoint or not worker.endpoint_is_local(endpoint):
-        gpu_queue.update_status(ES_HOST, job_id, "failed",
-                                 error=f"{label} no longer configured/local")
-        print(f"[gpu-queue-drain] {job_id} ({ref}): {label} no longer "
-              f"configured or local, marking failed rather than retrying forever")
+        gpu_queue.update_status(
+            ES_HOST, job_id, "failed", error=f"{label} no longer configured/local"
+        )
+        print(
+            f"[gpu-queue-drain] {job_id} ({ref}): {label} no longer "
+            f"configured or local, marking failed rather than retrying forever"
+        )
         return 1
 
     resolved = None
@@ -482,14 +572,18 @@ def main() -> int:
         # A follow-up continues a Rev·Deck job that already holds the analysis;
         # its ref is the result's SHA-256 and the sample itself is not needed.
         if not worker.SHA256_RE.match(ref):
-            gpu_queue.update_status(ES_HOST, job_id, "failed", error="follow-up ref is not a SHA-256")
+            gpu_queue.update_status(
+                ES_HOST, job_id, "failed", error="follow-up ref is not a SHA-256"
+            )
             return 1
         resolved = (ref, None)
     elif job_type == "revdeck":
         resolved, problem = resolve_revdeck_sample(worker, job)
         if problem:
             gpu_queue.update_status(ES_HOST, job_id, "failed", error=problem)
-            print(f"[gpu-queue-drain] {job_id} ({ref}): revdeck failed before using the card: {problem}")
+            print(
+                f"[gpu-queue-drain] {job_id} ({ref}): revdeck failed before using the card: {problem}"
+            )
             return 1
 
     if yield_leases(job_id, ref):
@@ -514,31 +608,48 @@ def main() -> int:
             return 0
         if job_type == llm_rules.RULES_JOB_TYPE:
             evidence, sample = rules_inputs(worker, job)
-            result = llm_rules.generate(worker.TRIAGE_RUNTIME_BASE, job.get("model") or llm_rules.RULES_MODEL,
-                                        evidence, sample)
+            result = llm_rules.generate(
+                worker.TRIAGE_RUNTIME_BASE,
+                job.get("model") or llm_rules.RULES_MODEL,
+                evidence,
+                sample,
+            )
             gpu_queue.update_status(ES_HOST, job_id, "completed", result=result)
-            print(f"[gpu-queue-drain] {job_id} ({ref}): rules completed (compiles={result.get('compiles')}, "
-                  f"matches_sample={result.get('matches_sample')}, benign_hits={result.get('benign_hits')}, "
-                  f"offered={result.get('offered')})")
+            print(
+                f"[gpu-queue-drain] {job_id} ({ref}): rules completed (compiles={result.get('compiles')}, "
+                f"matches_sample={result.get('matches_sample')}, benign_hits={result.get('benign_hits')}, "
+                f"offered={result.get('offered')})"
+            )
             return 0
         if job_type in report_llm.JOB_TYPES:
-            result = report_llm.run(job_type, worker.TRIAGE_RUNTIME_BASE, job.get("model"), payload, ref)
+            result = report_llm.run(
+                job_type, worker.TRIAGE_RUNTIME_BASE, job.get("model"), payload, ref
+            )
             gpu_queue.update_status(ES_HOST, job_id, "completed", result=result)
-            detail = (f"{len(result['summary'])} characters, {result.get('seconds')} s"
-                      if job_type == report_llm.SUMMARY_JOB_TYPE
-                      else f"{result['rules_offered']} rule(s) passed the linter, {len(result['rejected'])} rejected")
+            detail = (
+                f"{len(result['summary'])} characters, {result.get('seconds')} s"
+                if job_type == report_llm.SUMMARY_JOB_TYPE
+                else f"{result['rules_offered']} rule(s) passed the linter, {len(result['rejected'])} rejected"
+            )
             print(f"[gpu-queue-drain] {job_id} ({ref}): {job_type} completed ({detail})")
             return 0
         if job_type == "vault-rag":
-            result = run_vault_rag(worker.TRIAGE_RUNTIME_BASE, job.get("model") or worker.TRIAGE_MODEL,
-                                   payload.get("query", ""))
+            result = run_vault_rag(
+                worker.TRIAGE_RUNTIME_BASE,
+                job.get("model") or worker.TRIAGE_MODEL,
+                payload.get("query", ""),
+            )
             if result is None:
-                gpu_queue.update_status(ES_HOST, job_id, "failed", error="model produced no usable answer")
+                gpu_queue.update_status(
+                    ES_HOST, job_id, "failed", error="model produced no usable answer"
+                )
                 print(f"[gpu-queue-drain] {job_id} ({ref}): model produced no usable answer")
                 return 1
             gpu_queue.update_status(ES_HOST, job_id, "completed", result=result)
-            print(f"[gpu-queue-drain] {job_id} ({ref}): completed "
-                  f"({len(result['citations'])} citation(s), answer on the queue document)")
+            print(
+                f"[gpu-queue-drain] {job_id} ({ref}): completed "
+                f"({len(result['citations'])} citation(s), answer on the queue document)"
+            )
             return 0
         # #1698: the pre-flight check above only catches a job aborted while
         # it was still queued. Hand the worker a predicate so an operator can
@@ -546,14 +657,20 @@ def main() -> int:
         # streamed chunks, and abandoning the stream is what actually frees
         # the GPU (ollama cancels the inference task on client disconnect).
         ai_triage = worker.run_triage_workflows(
-            payload.get("evidence", ""), payload.get("note", ""),
-            should_abort=lambda: gpu_queue.is_abort_requested(ES_HOST, job_id))
+            payload.get("evidence", ""),
+            payload.get("note", ""),
+            should_abort=lambda: gpu_queue.is_abort_requested(ES_HOST, job_id),
+        )
         if ai_triage is None:
-            gpu_queue.update_status(ES_HOST, job_id, "failed", error="model produced no usable answer")
+            gpu_queue.update_status(
+                ES_HOST, job_id, "failed", error="model produced no usable answer"
+            )
             print(f"[gpu-queue-drain] {job_id} ({ref}): model produced no usable answer")
             return 1
         if not worker.patch_result_triage(ref, ai_triage):
-            gpu_queue.update_status(ES_HOST, job_id, "failed", error="result no longer exists to patch")
+            gpu_queue.update_status(
+                ES_HOST, job_id, "failed", error="result no longer exists to patch"
+            )
             print(f"[gpu-queue-drain] {job_id} ({ref}): result file is gone, nothing to patch")
             return 1
     except worker.TriageAborted:
@@ -569,8 +686,10 @@ def main() -> int:
         return 1
 
     gpu_queue.update_status(ES_HOST, job_id, "completed")
-    print(f"[gpu-queue-drain] {job_id} ({ref}): completed "
-          f"(risk={ai_triage['risk_level']}, family={ai_triage['family_guess'] or 'none offered'})")
+    print(
+        f"[gpu-queue-drain] {job_id} ({ref}): completed "
+        f"(risk={ai_triage['risk_level']}, family={ai_triage['family_guess'] or 'none offered'})"
+    )
     return 0
 
 

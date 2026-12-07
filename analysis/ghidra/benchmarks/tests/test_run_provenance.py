@@ -91,7 +91,8 @@ class LiveCoderRunIsLabelledLiveModelTest(unittest.TestCase):
 
         run = json.loads((LIVE_CODER_RUN / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(
-            run["provenance"], PROVENANCE_LIVE_MODEL,
+            run["provenance"],
+            PROVENANCE_LIVE_MODEL,
             "a run of live model answers is neither synthetic (fixture answers) "
             "nor captured (real attacker input); live_model is what it is",
         )
@@ -113,7 +114,9 @@ class LiveCoderRunIsLabelledLiveModelTest(unittest.TestCase):
 
         records = [
             json.loads(line)
-            for line in (LIVE_CODER_RUN / "transcripts.jsonl").read_text(encoding="utf-8").splitlines()
+            for line in (LIVE_CODER_RUN / "transcripts.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
             if line.strip()
         ]
         self.assertEqual(len(records), run["record_count"])
@@ -125,8 +128,11 @@ class LiveCoderRunIsLabelledLiveModelTest(unittest.TestCase):
         answered = [r for r in records if (r.get("response") or {}).get("raw")]
         self.assertTrue(answered, "the run holds no model answers to label")
         for record in answered:
-            self.assertEqual(len(record["model"]["digest"]), 64,
-                             "a run of live answers pins an exact model digest")
+            self.assertEqual(
+                len(record["model"]["digest"]),
+                64,
+                "a run of live answers pins an exact model digest",
+            )
             self.assertEqual(record["timing"]["done_reason"], "stop")
             self.assertGreater(record["timing"]["output_tokens"], 0)
 
@@ -140,7 +146,8 @@ class LiveCoderRunIsLabelledLiveModelTest(unittest.TestCase):
             if IPV4.search(json.dumps(record["request"]))
         ]
         self.assertEqual(
-            leaked, [],
+            leaked,
+            [],
             "a stored request carries an IPv4 address; that is real attacker input, "
             "which makes this a captured run rather than a live-model one",
         )
@@ -198,10 +205,10 @@ class CapturedIsStillRefusedInRepoTest(unittest.TestCase):
                         fake_repo / "docs" / "benchmarks" / "runs",
                         RunMetadata(benchmark="test", provenance=PROVENANCE_CAPTURED),
                     )
-                self.assertIn("refusing to write captured-data transcripts",
-                              str(caught.exception))
+                self.assertIn("refusing to write captured-data transcripts", str(caught.exception))
                 self.assertEqual(
-                    list((fake_repo / "docs" / "benchmarks" / "runs").iterdir()), [],
+                    list((fake_repo / "docs" / "benchmarks" / "runs").iterdir()),
+                    [],
                     "the refusal must fire before anything is created on disk",
                 )
 
@@ -216,7 +223,8 @@ class CapturedIsStillRefusedInRepoTest(unittest.TestCase):
                 # Committable means committable: no operator-only 0700 on a
                 # directory that is meant to be tracked by git.
                 self.assertNotEqual(
-                    permitted.directory.stat().st_mode & 0o777, 0o700,
+                    permitted.directory.stat().st_mode & 0o777,
+                    0o700,
                     "live_model is a committed member and must not get captured's "
                     "operator-only directory mode",
                 )
@@ -291,10 +299,17 @@ class LiveModelInputIsCheckedTest(unittest.TestCase):
                 # instead of reaching for a model, so the test names the
                 # missing check rather than a network error.
                 argv = [
-                    "evaluate-models.py", "--manifest", str(Path(tmp) / "manifest.json"),
-                    "--output", str(Path(tmp) / "report.json"),
-                    "--provenance", PROVENANCE_LIVE_MODEL, "--slots", "coder",
-                    "--transcript-dir", str(runs_root),
+                    "evaluate-models.py",
+                    "--manifest",
+                    str(Path(tmp) / "manifest.json"),
+                    "--output",
+                    str(Path(tmp) / "report.json"),
+                    "--provenance",
+                    PROVENANCE_LIVE_MODEL,
+                    "--slots",
+                    "coder",
+                    "--transcript-dir",
+                    str(runs_root),
                 ]
                 with patch.object(sys, "argv", argv):
                     with self.assertRaises(ValueError):
@@ -409,8 +424,15 @@ class StoredProvenanceAgreementTest(unittest.TestCase):
         disagreements = []
         for run_dir, lineno, record, run in self._run_records():
             if record.get("provenance") != run.get("provenance"):
-                disagreements.append((run_dir, lineno, record.get("provenance"),
-                                      run.get("provenance"), record.get("run_id")))
+                disagreements.append(
+                    (
+                        run_dir,
+                        lineno,
+                        record.get("provenance"),
+                        run.get("provenance"),
+                        record.get("run_id"),
+                    )
+                )
         self.assertTrue(disagreements, "precondition: the known residue still exists")
 
         # Only the under-claiming direction is allowed. Anything else is a
@@ -420,11 +442,11 @@ class StoredProvenanceAgreementTest(unittest.TestCase):
         # data that is not there, under the label the writer refuses to create
         # inside a repository at all.
         unexpected = [
-            entry for entry in disagreements
-            if (entry[2], entry[3]) != self.UNDER_CLAIMING
+            entry for entry in disagreements if (entry[2], entry[3]) != self.UNDER_CLAIMING
         ]
         self.assertEqual(
-            unexpected, [],
+            unexpected,
+            [],
             "a stored record disagrees with its run.json in the over-claiming "
             "direction, which is a false claim rather than a residue",
         )
@@ -441,8 +463,7 @@ class StoredProvenanceAgreementTest(unittest.TestCase):
         # holding the label that disagrees with it. This is what makes the
         # residue under-claiming rather than contradictory.
         run_ids = {
-            json.loads((COMMITTED_RUNS_ROOT / d / "run.json")
-                       .read_text(encoding="utf-8"))["run_id"]
+            json.loads((COMMITTED_RUNS_ROOT / d / "run.json").read_text(encoding="utf-8"))["run_id"]
             for d, _n, _r, _rv, _i in disagreements
         }
         self.assertEqual(run_ids, {"20261002T192742Z-052d890b"})

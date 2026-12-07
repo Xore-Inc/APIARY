@@ -25,7 +25,11 @@ def expiry_of(video: Path) -> float:
     sidecar = video.with_name(video.name.removesuffix(".webm") + ".meta")
     try:
         text = json.loads(sidecar.read_text())["expires_at"]
-        return datetime.strptime(text.replace("+00:00", "Z")[:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+        return (
+            datetime.strptime(text.replace("+00:00", "Z")[:20], "%Y-%m-%dT%H:%M:%SZ")
+            .replace(tzinfo=UTC)
+            .timestamp()
+        )
     except (OSError, ValueError, KeyError, TypeError):
         return video.stat().st_mtime + DEFAULT_DAYS * 86400
 
@@ -50,7 +54,13 @@ def purge(dirs: list[Path], now: float, dry_run: bool = False) -> dict:
                 removed.append(str(video))
             except OSError as exc:
                 errors.append(f"{video}: {exc}")
-    return {"removed": len(removed), "kept": kept, "errors": errors, "files": removed[:50], "dry_run": dry_run}
+    return {
+        "removed": len(removed),
+        "kept": kept,
+        "errors": errors,
+        "files": removed[:50],
+        "dry_run": dry_run,
+    }
 
 
 def main(argv=None) -> int:

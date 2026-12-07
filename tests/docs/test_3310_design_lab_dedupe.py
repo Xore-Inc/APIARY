@@ -40,6 +40,7 @@ Runs under `python -m pytest tests/docs/` (quality.yml), which installs only
 pytest -- so the CodeQL assertion reads YAML as text, the same trade
 `tests/docs/test_3331_fix.py` makes for a workflow.
 """
+
 from __future__ import annotations
 
 import pathlib
@@ -79,18 +80,22 @@ CANONICAL_ONLY_FILES = ("lab.mjs", "lab.test.mjs")
 # is called or wherever it is mounted -- which is why these are basenames and
 # not a path. All five sit at the root of the tree that holds them, so one
 # level of dirname is the tree root.
-SENTINELS = frozenset({
-    "contrast_scan.js",
-    "design-notes.md",
-    "gen_palettes.py",
-    "palettes.css",
-    "v5-picks-override.css",
-})
+SENTINELS = frozenset(
+    {
+        "contrast_scan.js",
+        "design-notes.md",
+        "gen_palettes.py",
+        "palettes.css",
+        "v5-picks-override.css",
+    }
+)
 
 
 def _git(*args: str) -> str:
     result = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), *args], capture_output=True, text=True,
+        ["git", "-C", str(REPO_ROOT), *args],
+        capture_output=True,
+        text=True,
     )
     if result.returncode not in (0, 1):
         raise AssertionError(
@@ -138,7 +143,8 @@ def test_nothing_tracked_references_the_removed_path():
     path in order to forbid it.
     """
     hits = [
-        path for path in _git("grep", "-l", "-I", "-z", "--fixed-strings", DUPLICATE).split("\0")
+        path
+        for path in _git("grep", "-l", "-I", "-z", "--fixed-strings", DUPLICATE).split("\0")
         if path and path != SELF
     ]
     assert not hits, (
@@ -271,15 +277,13 @@ def _codeql_path_ignores(config: str) -> list[str]:
     ends the block.
     """
     lines = config.splitlines()
-    start = next(
-        (i for i, line in enumerate(lines) if line.rstrip() == "paths-ignore:"), None
-    )
+    start = next((i for i, line in enumerate(lines) if line.rstrip() == "paths-ignore:"), None)
     assert start is not None, (
         ".github/codeql/codeql-config.yml has no `paths-ignore:` key; this gate's "
         "excerptor is stale and would pass vacuously (#3310)"
     )
     ignores = []
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue

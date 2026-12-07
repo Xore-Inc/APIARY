@@ -44,6 +44,7 @@ REST service:
                                shellcode only, confirmed against a real ELF
                                binary (#207)
 """
+
 from __future__ import annotations
 
 import json
@@ -226,11 +227,13 @@ def lief_parse(data: bytes) -> dict | None:
     out["section_count"] = len(sections)
     out["sections_truncated"] = len(sections) > MAX_SECTIONS
     for section in sections[:MAX_SECTIONS]:
-        out["sections"].append({
-            "name": section.name,
-            "size": int(section.size),
-            "entropy": _section_entropy(section),
-        })
+        out["sections"].append(
+            {
+                "name": section.name,
+                "size": int(section.size),
+                "entropy": _section_entropy(section),
+            }
+        )
 
     extra = _FORMAT_EXTRA.get(out["format"])
     if extra:
@@ -274,8 +277,7 @@ _CAPA_UNSUPPORTED_EXIT_CODES = {
     13: "corrupt or unrecognised file",
     14: "file limitation short-circuited analysis (e.g. packed input)",
     16: "unsupported file format",
-    17: "unsupported architecture -- capa's default backend covers only "
-        "x86/amd64/arm64",
+    17: "unsupported architecture -- capa's default backend covers only x86/amd64/arm64",
     18: "unsupported OS",
 }
 
@@ -300,11 +302,13 @@ def _capa_summarise(doc: dict) -> dict:
             # their own right -- capa's own default (non -v) text rendering
             # excludes these from the top-level view the same way.
             continue
-        capabilities.append({
-            "name": meta.get("name") or rule_name,
-            "namespace": meta.get("namespace") or "",
-            "matches": len(entry.get("matches") or []),
-        })
+        capabilities.append(
+            {
+                "name": meta.get("name") or rule_name,
+                "namespace": meta.get("namespace") or "",
+                "matches": len(entry.get("matches") or []),
+            }
+        )
         for a in meta.get("attack") or []:
             attacks[a.get("id") or a.get("tactic", "")] = a
         for m in meta.get("mbc") or []:
@@ -339,7 +343,9 @@ def capa_scan(data: bytes) -> dict:
             f.write(data)
         proc = subprocess.run(
             ["capa", "-j", "-q", "-r", CAPA_RULES_DIR, "-s", CAPA_SIGS_DIR, tmp_path],
-            capture_output=True, timeout=CAPA_TIMEOUT, text=True,
+            capture_output=True,
+            timeout=CAPA_TIMEOUT,
+            text=True,
         )
     finally:
         try:
@@ -351,8 +357,7 @@ def capa_scan(data: bytes) -> dict:
     if reason is not None:
         return {"unsupported": reason}
     if proc.returncode != 0:
-        raise RuntimeError(
-            f"capa exited {proc.returncode}: {(proc.stderr or '')[:2000]}")
+        raise RuntimeError(f"capa exited {proc.returncode}: {(proc.stderr or '')[:2000]}")
 
     return _capa_summarise(json.loads(proc.stdout))
 
@@ -376,8 +381,9 @@ MAX_STRINGS_PER_CATEGORY = 200  # same truncation reasoning as MAX_CAPABILITIES.
 # floss's one generic "analysis failed" code for this and other fatal
 # errors) -- the code alone can't distinguish "declined this format" from
 # "crashed for some other reason."
-_FLOSS_UNSUPPORTED_MARKER = ("FLOSS currently supports the following formats "
-                             "for string decoding and stackstrings")
+_FLOSS_UNSUPPORTED_MARKER = (
+    "FLOSS currently supports the following formats for string decoding and stackstrings"
+)
 
 
 def _floss_strings(entries: list | None) -> tuple[list[str], int]:
@@ -408,8 +414,10 @@ def _floss_summarise(doc: dict) -> dict:
         "decoded_strings": decoded,
         "decoded_strings_total": decoded_total,
         "truncated": (
-            len(static) < static_total or len(stack) < stack_total or
-            len(tight) < tight_total or len(decoded) < decoded_total
+            len(static) < static_total
+            or len(stack) < stack_total
+            or len(tight) < tight_total
+            or len(decoded) < decoded_total
         ),
     }
 
@@ -438,7 +446,9 @@ def floss_scan(data: bytes) -> dict:
             f.write(data)
         proc = subprocess.run(
             ["floss", "-j", tmp_path],
-            capture_output=True, timeout=FLOSS_TIMEOUT, text=True,
+            capture_output=True,
+            timeout=FLOSS_TIMEOUT,
+            text=True,
         )
     finally:
         try:
@@ -448,12 +458,13 @@ def floss_scan(data: bytes) -> dict:
 
     if proc.returncode != 0:
         if _FLOSS_UNSUPPORTED_MARKER in (proc.stderr or ""):
-            return {"unsupported": "unsupported format for string decoding "
-                                    "-- floss's decoding/stack-string "
-                                    "analysis covers PE and raw shellcode "
-                                    "only"}
-        raise RuntimeError(
-            f"floss exited {proc.returncode}: {(proc.stderr or '')[:2000]}")
+            return {
+                "unsupported": "unsupported format for string decoding "
+                "-- floss's decoding/stack-string "
+                "analysis covers PE and raw shellcode "
+                "only"
+            }
+        raise RuntimeError(f"floss exited {proc.returncode}: {(proc.stderr or '')[:2000]}")
 
     return _floss_summarise(json.loads(proc.stdout))
 
@@ -503,8 +514,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             parsed = lief_parse(data)
             if parsed is None:
-                return self._json(
-                    {"error": "lief did not recognise this file's format"}, 422)
+                return self._json({"error": "lief did not recognise this file's format"}, 422)
             return self._json(parsed)
         if self.path == "/v1/capa":
             data = self._read_body()
@@ -518,8 +528,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(e)}, 500)
             if "unsupported" in result:
                 return self._json(
-                    {"error": "capa cannot analyse this sample",
-                     "unsupported": result["unsupported"]}, 422)
+                    {
+                        "error": "capa cannot analyse this sample",
+                        "unsupported": result["unsupported"],
+                    },
+                    422,
+                )
             return self._json(result)
         if self.path == "/v1/embedded":
             # #4338 part C: nested PE/ELF images and ZIP archives inside the
@@ -544,8 +558,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(e)}, 500)
             if "unsupported" in result:
                 return self._json(
-                    {"error": "floss cannot decode strings for this sample",
-                     "unsupported": result["unsupported"]}, 422)
+                    {
+                        "error": "floss cannot decode strings for this sample",
+                        "unsupported": result["unsupported"],
+                    },
+                    422,
+                )
             return self._json(result)
         self._json({"error": "not found"}, 404)
 

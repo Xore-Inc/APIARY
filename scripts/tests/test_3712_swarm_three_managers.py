@@ -13,6 +13,7 @@
 The firewall tests run the real converge logic against a fake firewall-cmd
 that keeps the permanent rich rules of each zone in a file.
 """
+
 import os
 import re
 import subprocess
@@ -51,7 +52,9 @@ FAKE_FIREWALL_CMD = textwrap.dedent(
     """
 ).lstrip()
 
-ARCANE_RULE = 'rule family="ipv4" source address="10.8.0.0/24" port port="3552" protocol="tcp" accept'
+ARCANE_RULE = (
+    'rule family="ipv4" source address="10.8.0.0/24" port port="3552" protocol="tcp" accept'
+)
 
 
 def env_value(host: str, key: str) -> str:
@@ -74,14 +77,20 @@ class PlaneHarness:
         (self.dir / "fw").mkdir()
         body = PLANE.read_text()
         self.lib = self.dir / "lib.sh"
-        self.lib.write_text(body[: body.index("\ncase \"${1:-}\" in")] + "\n")
+        self.lib.write_text(body[: body.index('\ncase "${1:-}" in')] + "\n")
 
     def run(self, host: str, snippet: str, zone_rules: dict[str, list[str]] | None = None) -> str:
         for zone, rules in (zone_rules or {}).items():
             (self.dir / "fw" / zone).write_text("".join(r + "\n" for r in rules))
         script = f'source "{self.lib}"; load_env "{HOSTS / (host + ".env")}"; {snippet}'
-        env = dict(os.environ, PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", FAKE_FW=str(self.dir / "fw"))
-        out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True)
+        env = dict(
+            os.environ,
+            PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}",
+            FAKE_FW=str(self.dir / "fw"),
+        )
+        out = subprocess.run(
+            ["bash", "-c", script], env=env, capture_output=True, text=True, check=True
+        )
         return out.stdout
 
     def rules(self, zone: str) -> list[str]:
@@ -102,11 +111,18 @@ class EnvFilesTest(unittest.TestCase):
         self.assertNotIn("ens1f0", ifaces, "the LAN uplink must never be in apiary-swarm")
         nm = (ROOT / "ops/swarm/hosts/precision.nm").read_text()
         self.assertIn("ens1f1 connection.zone apiary-swarm", nm)
-        for path in ("ops/swarm/hosts/precision.nm", "ops/firewall/hosts/precision.env",
-                     "ops/swarm/hosts/precision-multihome.conf", "ops/swarm/README.md"):
+        for path in (
+            "ops/swarm/hosts/precision.nm",
+            "ops/firewall/hosts/precision.env",
+            "ops/swarm/hosts/precision-multihome.conf",
+            "ops/swarm/README.md",
+        ):
             # Comments may name the old interfaces; config and commands may not.
-            text = "\n".join(ln for ln in (ROOT / path).read_text().splitlines()
-                              if not ln.lstrip().startswith("#"))
+            text = "\n".join(
+                ln
+                for ln in (ROOT / path).read_text().splitlines()
+                if not ln.lstrip().startswith("#")
+            )
             self.assertNotRegex(text, r"enp4s0f[01]", path)
 
 
@@ -120,8 +136,11 @@ class SwarmPlaneOwnershipTest(unittest.TestCase):
     def test_every_desired_rule_is_owned(self) -> None:
         # Otherwise a rule dropped from an env file would never be removed.
         for host in ("homeserver", "precision", "vps"):
-            out = self.h.run(host, 'desired_swarm_rules | while IFS= read -r r; do '
-                                   'owned_swarm_rule "$r" || echo "UNOWNED $r"; done')
+            out = self.h.run(
+                host,
+                "desired_swarm_rules | while IFS= read -r r; do "
+                'owned_swarm_rule "$r" || echo "UNOWNED $r"; done',
+            )
             self.assertNotIn("UNOWNED", out, host)
 
     def test_vps_desired_rules_open_2377_to_both_peers(self) -> None:
@@ -130,8 +149,12 @@ class SwarmPlaneOwnershipTest(unittest.TestCase):
             self.assertIn(f'source address="{peer}" port port="2377" protocol="tcp" accept', out)
 
     def test_apply_keeps_unmanaged_and_removes_stale_owned(self) -> None:
-        stale = 'rule family="ipv4" source address="10.9.9.9/32" port port="2377" protocol="tcp" accept'
-        foreign = 'rule family="ipv4" source address="10.8.0.1/32" port port="9100" protocol="tcp" accept'
+        stale = (
+            'rule family="ipv4" source address="10.9.9.9/32" port port="2377" protocol="tcp" accept'
+        )
+        foreign = (
+            'rule family="ipv4" source address="10.8.0.1/32" port port="9100" protocol="tcp" accept'
+        )
         out = self.h.run(
             "homeserver",
             'converge_rules "$SWARM_ZONE" "$(desired_swarm_rules)" owned_swarm_rule',
@@ -148,22 +171,31 @@ class SwarmPlaneOwnershipTest(unittest.TestCase):
 
     def test_lan_zone_does_not_report_foreign_rules(self) -> None:
         foreign = 'rule family="ipv4" source address="103.21.244.0/22" port port="443" protocol="tcp" accept'
-        out = self.h.run("vps", 'converge_rules public "$(desired_lan_rules)" owned_lan_rule',
-                         {"public": [foreign]})
+        out = self.h.run(
+            "vps",
+            'converge_rules public "$(desired_lan_rules)" owned_lan_rule',
+            {"public": [foreign]},
+        )
         self.assertIn(foreign, self.h.rules("public"))
         self.assertNotIn("unmanaged", out)
 
     def test_converged_zone_is_a_no_op(self) -> None:
         desired = self.h.run("vps", "desired_swarm_rules").splitlines()
-        self.h.run("vps", 'converge_rules "$SWARM_ZONE" "$(desired_swarm_rules)" owned_swarm_rule',
-                   {"apiary-swarm": desired})
+        self.h.run(
+            "vps",
+            'converge_rules "$SWARM_ZONE" "$(desired_swarm_rules)" owned_swarm_rule',
+            {"apiary-swarm": desired},
+        )
         calls = (self.h.dir / "fw/calls.log").read_text().split("\n")
         self.assertFalse([c for c in calls if " add " in c or " remove " in c])
 
     def test_unmanaged_rules_lists_only_foreign(self) -> None:
         desired = self.h.run("homeserver", "desired_swarm_rules").splitlines()
-        out = self.h.run("homeserver", 'unmanaged_rules "$SWARM_ZONE" owned_swarm_rule',
-                         {"apiary-swarm": desired + [ARCANE_RULE]})
+        out = self.h.run(
+            "homeserver",
+            'unmanaged_rules "$SWARM_ZONE" owned_swarm_rule',
+            {"apiary-swarm": desired + [ARCANE_RULE]},
+        )
         self.assertEqual(out.splitlines(), [ARCANE_RULE])
 
 

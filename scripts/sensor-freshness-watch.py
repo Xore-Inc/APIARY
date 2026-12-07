@@ -19,6 +19,7 @@ data must not look like a clean run). Each finding is printed to stdout.
 
 Usage: ELASTICSEARCH_URL=http://elasticsearch:9200 python3 -I scripts/sensor-freshness-watch.py
 """
+
 from __future__ import annotations
 
 import base64
@@ -46,7 +47,6 @@ STEADY_SENSORS = [
     "http-honeypot",
     "hellpot",
 ]
-
 
 
 def _es_auth_header() -> str:
@@ -141,13 +141,17 @@ def refuse_es_decoy(url):
         return
     version = doc.get("version") if isinstance(doc, dict) else None
     number = version.get("number") if isinstance(version, dict) else None
-    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+    if number == "7.17.9" or (
+        isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"
+    ):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
             "reached through the shim, https://elasticsearch:9243, with credentials "
             "(docs/elasticsearch-security.md)."
         )
+
+
 # --- end es decoy guard ---
 
 
@@ -170,13 +174,19 @@ def main() -> int:
         seen = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
         silence = now - seen
         if silence > limit:
-            stale.append(f"{sensor}: last event {stamp} ({int(silence.total_seconds() // 60)} min ago)")
+            stale.append(
+                f"{sensor}: last event {stamp} ({int(silence.total_seconds() // 60)} min ago)"
+            )
     if stale:
-        print(f"sensor-freshness-watch: FAILED: {len(stale)} steady sensor(s) silent for more than {MAX_SILENCE_MIN} min")
+        print(
+            f"sensor-freshness-watch: FAILED: {len(stale)} steady sensor(s) silent for more than {MAX_SILENCE_MIN} min"
+        )
         for line in stale:
             print(f"  - {line}")
         return 1
-    print(f"sensor-freshness-watch: all {len(STEADY_SENSORS)} steady sensors wrote within {MAX_SILENCE_MIN} min")
+    print(
+        f"sensor-freshness-watch: all {len(STEADY_SENSORS)} steady sensors wrote within {MAX_SILENCE_MIN} min"
+    )
     return 0
 
 

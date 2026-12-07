@@ -23,7 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 _spec = importlib.util.spec_from_file_location(
-    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py"))
+    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py")
+)
 evaluate_models = importlib.util.module_from_spec(_spec)
 # Register before exec: dataclass processing looks its own module up in
 # sys.modules, which spec-created modules aren't in until inserted.
@@ -40,8 +41,7 @@ def capture_chat(model):
     def fake_request_json(url, body):
         captured["url"], captured["body"] = url, body
         return {
-            "message": {"role": "assistant",
-                        "content": json.dumps({"summary": "exfil over scp"})},
+            "message": {"role": "assistant", "content": json.dumps({"summary": "exfil over scp"})},
             "eval_count": 1405,
             "eval_duration": 9_000_000_000,
             "done_reason": "stop",
@@ -51,7 +51,12 @@ def capture_chat(model):
     evaluate_models.request_json = fake_request_json
     try:
         result = evaluate_models.chat(
-            "http://stub:11434", model, "system prompt", "user prompt", 16384, SCHEMA,
+            "http://stub:11434",
+            model,
+            "system prompt",
+            "user prompt",
+            16384,
+            SCHEMA,
             num_predict=evaluate_models.ANALYSIS_NUM_PREDICT,
             parser=evaluate_models.parse_object,
         )
@@ -67,8 +72,11 @@ class TestHarmonyFamilyDetection(unittest.TestCase):
     def test_hf_artifact_alias_matches(self):
         # #158: a model is its literal tag. Fine-tunes served from hf.co GGUFs
         # must ride the same serving adaptation as the upstream checkpoint.
-        self.assertTrue(evaluate_models.is_harmony_served(
-            "hf.co/mradermacher/GPT-OSS-Cybersecurity-20B-Merged-heretic-i1-GGUF:i1-Q4_K_M"))
+        self.assertTrue(
+            evaluate_models.is_harmony_served(
+                "hf.co/mradermacher/GPT-OSS-Cybersecurity-20B-Merged-heretic-i1-GGUF:i1-Q4_K_M"
+            )
+        )
 
     def test_qwen_family_does_not_match(self):
         self.assertFalse(evaluate_models.is_harmony_served("qwen3:14b"))
@@ -91,8 +99,9 @@ class TestHarmonyRequestShape(unittest.TestCase):
             self.assertEqual(self.body["options"][key], value)
 
     def test_output_budget_covers_analysis_spend(self):
-        self.assertGreaterEqual(self.body["options"]["num_predict"],
-                                evaluate_models.HARMONY_NUM_PREDICT)
+        self.assertGreaterEqual(
+            self.body["options"]["num_predict"], evaluate_models.HARMONY_NUM_PREDICT
+        )
 
     def test_shared_decoding_contract_intact(self):
         # The run-level decoding settings are explicit for every model.
@@ -115,9 +124,7 @@ class TestQwenShapeUnchanged(unittest.TestCase):
         self.assertFalse(body["think"])
         # A calibrated family gets the shared sampling contract and named
         # output budget; it does not inherit Harmony-only behavior.
-        self.assertEqual(
-            body["options"]["num_predict"], evaluate_models.ANALYSIS_NUM_PREDICT
-        )
+        self.assertEqual(body["options"]["num_predict"], evaluate_models.ANALYSIS_NUM_PREDICT)
         for key, value in evaluate_models.BENCHMARK_SAMPLING.items():
             self.assertEqual(body["options"][key], value)
         self.assertEqual(result["parsed"], {"summary": "exfil over scp"})
@@ -152,8 +159,10 @@ class TestHarmonyFloorCannotExceedTheDeclaredBudget(unittest.TestCase):
         def fake_request_json(url, body=None, timeout=300):
             bodies.append(body)
             return {
-                "message": {"content": "{}"}, "eval_count": 10,
-                "eval_duration": 9_000_000_000, "done_reason": "stop",
+                "message": {"content": "{}"},
+                "eval_count": 10,
+                "eval_duration": 9_000_000_000,
+                "done_reason": "stop",
             }
 
         original = evaluate_models.request_json
@@ -161,8 +170,12 @@ class TestHarmonyFloorCannotExceedTheDeclaredBudget(unittest.TestCase):
         try:
             with self.assertRaises(ValueError) as caught:
                 evaluate_models.chat(
-                    "http://stub:11434", "gpt-oss:20b", "system prompt", "user prompt",
-                    8192, SCHEMA,
+                    "http://stub:11434",
+                    "gpt-oss:20b",
+                    "system prompt",
+                    "user prompt",
+                    8192,
+                    SCHEMA,
                     num_predict=evaluate_models.HARMONY_NUM_PREDICT - 512,
                 )
         finally:
@@ -170,8 +183,7 @@ class TestHarmonyFloorCannotExceedTheDeclaredBudget(unittest.TestCase):
         # The declared budget is what it refuses to exceed, named in the error
         # so the operator knows which number and which floor.
         self.assertIn(str(evaluate_models.HARMONY_NUM_PREDICT), str(caught.exception))
-        self.assertIn(str(evaluate_models.HARMONY_NUM_PREDICT - 512),
-                      str(caught.exception))
+        self.assertIn(str(evaluate_models.HARMONY_NUM_PREDICT - 512), str(caught.exception))
         # A refused request is not a request: nothing reached the wire, so there
         # is no transcript record to disagree with the qualification_request.
         self.assertEqual(bodies, [])
@@ -206,22 +218,26 @@ class TestHarmonyFloorCannotExceedTheDeclaredBudget(unittest.TestCase):
         import test_truncation_outcome as truncation
 
         bodies = truncation.stub_transport(
-            self, "{}", "stop", module=evaluate_models, tag="gpt-oss:20b")
+            self, "{}", "stop", module=evaluate_models, tag="gpt-oss:20b"
+        )
         session = evaluate_models.ModelSession(
-            "gpt-oss:20b", "http://ollama",
+            "gpt-oss:20b",
+            "http://ollama",
             num_ctx=8192,
             request_json=evaluate_models.request_json,
             request_timeout=300,
         )
         session.engine, session.fallback_engine = "ollama", None
         session.transport = evaluate_models.serving_ollama_transport(
-            "http://ollama", evaluate_models.request_json)
+            "http://ollama", evaluate_models.request_json
+        )
         original = evaluate_models.OUTPUT_BUDGETS["sessions"]
-        evaluate_models.OUTPUT_BUDGETS["sessions"] = (
-            evaluate_models.HARMONY_NUM_PREDICT - 512)
+        evaluate_models.OUTPUT_BUDGETS["sessions"] = evaluate_models.HARMONY_NUM_PREDICT - 512
         try:
             result = evaluate_models.evaluate_slot(
-                "http://ollama", "sessions", "gpt-oss:20b",
+                "http://ollama",
+                "sessions",
+                "gpt-oss:20b",
                 evaluate_models.qualification_request("sessions", 8192),
                 session=session,
             )
@@ -252,10 +268,8 @@ class TestHarmonyFloorCannotExceedTheDeclaredBudget(unittest.TestCase):
         """The green side: every slot declares 16000, the floor is honoured,
         and the sent number is the declared one."""
         body, _result = capture_chat("gpt-oss:20b")
-        self.assertEqual(body["options"]["num_predict"],
-                         evaluate_models.budget_for("ghidra"))
-        self.assertGreaterEqual(body["options"]["num_predict"],
-                                evaluate_models.HARMONY_NUM_PREDICT)
+        self.assertEqual(body["options"]["num_predict"], evaluate_models.budget_for("ghidra"))
+        self.assertGreaterEqual(body["options"]["num_predict"], evaluate_models.HARMONY_NUM_PREDICT)
 
 
 if __name__ == "__main__":

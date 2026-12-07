@@ -56,6 +56,7 @@ Run by `apiary-live-file-drift-check.timer` on the backup host
 (`scripts/install-live-file-drift-check.sh`), which has ssh to both hosts and a
 logged-in `gh`.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -77,7 +78,9 @@ HOMESERVER_HOST = os.environ.get("LIVE_DRIFT_HOMESERVER_HOST", "homeserver")
 VPS_LIVE_ROOT = "/root/vps"
 STACKS_ROOT = "/var/dockge/stacks"
 ARCANE_URL = os.environ.get("ARCANE_URL", "http://10.8.0.2:3552")
-ARCANE_KEY_FILE = os.environ.get("ARCANE_API_KEY_FILE", str(Path.home() / ".config/apiary/arcane-api-key"))
+ARCANE_KEY_FILE = os.environ.get(
+    "ARCANE_API_KEY_FILE", str(Path.home() / ".config/apiary/arcane-api-key")
+)
 MARKER = "live-file-drift-set:"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
 
@@ -89,7 +92,7 @@ class Watch:
     host: str
     name: str
     live_path: str
-    repo: str          # owner/name on GitHub
+    repo: str  # owner/name on GitHub
     repo_path: str
     branch: str = "main"
     alt_live_paths: tuple[str, ...] = ()
@@ -102,7 +105,7 @@ class Watch:
 @dataclass
 class Result:
     watch: Watch
-    state: str                      # same | drift | pending | absent | unreadable
+    state: str  # same | drift | pending | absent | unreadable
     detail: str = ""
     live_sha: str = ""
     repo_sha: str = ""
@@ -117,11 +120,15 @@ def fail(message: str) -> None:
     sys.exit(2)
 
 
-def run(args: list[str], stdin: str | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
+def run(
+    args: list[str], stdin: str | None = None, timeout: int = 120
+) -> subprocess.CompletedProcess:
     return subprocess.run(args, input=stdin, capture_output=True, text=True, timeout=timeout)
 
 
-def ssh(host: str, command: str, stdin: str | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
+def ssh(
+    host: str, command: str, stdin: str | None = None, timeout: int = 120
+) -> subprocess.CompletedProcess:
     return run(["ssh", *SSH_OPTS, host, command], stdin=stdin, timeout=timeout)
 
 
@@ -130,6 +137,7 @@ def sha256(data: bytes) -> str:
 
 
 # --- the watch list --------------------------------------------------------
+
 
 def static_watches(repo: str) -> list[Watch]:
     return [
@@ -156,17 +164,41 @@ def parse_manifest(text: str, repo: str, default_host: str = HOMESERVER_HOST) ->
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         parts = line.rstrip("\n").split("\t")
-        if len(parts) != 3 or parts[0] not in hosts or not parts[1].startswith("/") or not parts[2] or ".." in parts[2]:
-            raise ValueError(f"{MANIFEST_PATH}:{number}: expected 'homeserver|vps<TAB>/live/path<TAB>repo/path'")
-        watches.append(Watch(host=hosts[parts[0]], name=parts[1], live_path=parts[1], repo=repo, repo_path=parts[2], required=True))
+        if (
+            len(parts) != 3
+            or parts[0] not in hosts
+            or not parts[1].startswith("/")
+            or not parts[2]
+            or ".." in parts[2]
+        ):
+            raise ValueError(
+                f"{MANIFEST_PATH}:{number}: expected 'homeserver|vps<TAB>/live/path<TAB>repo/path'"
+            )
+        watches.append(
+            Watch(
+                host=hosts[parts[0]],
+                name=parts[1],
+                live_path=parts[1],
+                repo=repo,
+                repo_path=parts[2],
+                required=True,
+            )
+        )
     return watches
 
 
 def host_file_watches(repo: str, branch: str = "main") -> list[Watch]:
     """The manifest, read from the repo on GitHub like every other repo side."""
     done = subprocess.run(
-        ["gh", "api", "-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/{MANIFEST_PATH}?ref={branch}"],
-        capture_output=True, timeout=60,
+        [
+            "gh",
+            "api",
+            "-H",
+            "Accept: application/vnd.github.raw",
+            f"repos/{repo}/contents/{MANIFEST_PATH}?ref={branch}",
+        ],
+        capture_output=True,
+        timeout=60,
     )
     if done.returncode != 0:
         raise RuntimeError(f"{MANIFEST_PATH} could not be read on {repo}@{branch}")
@@ -179,7 +211,7 @@ def repo_slug(url: str, fallback: str) -> str:
     text = (url or "").strip()
     for prefix in ("https://github.com/", "git@github.com:", "ssh://git@github.com/"):
         if text.startswith(prefix):
-            text = text[len(prefix):]
+            text = text[len(prefix) :]
             break
     else:
         return fallback
@@ -200,7 +232,9 @@ def watches_from_syncs(syncs: list[dict], fallback_repo: str) -> list[Watch]:
             continue
         base = f"{STACKS_ROOT}/{project}"
         primary = f"{base}/{Path(compose_path).name}"
-        alternates = tuple(p for p in (f"{base}/compose.yml", f"{base}/docker-compose.yml") if p != primary)
+        alternates = tuple(
+            p for p in (f"{base}/compose.yml", f"{base}/docker-compose.yml") if p != primary
+        )
         watches.append(
             Watch(
                 host=HOMESERVER_HOST,
@@ -225,15 +259,24 @@ def fetch_syncs() -> list[dict]:
     try:
         key = Path(ARCANE_KEY_FILE).read_text().strip()
     except OSError as error:
-        raise RuntimeError(f"cannot read the Arcane key file {ARCANE_KEY_FILE}: {error.strerror}") from None
+        raise RuntimeError(
+            f"cannot read the Arcane key file {ARCANE_KEY_FILE}: {error.strerror}"
+        ) from None
     url = f"{ARCANE_URL.rstrip('/')}/api/agents/0/gitops/syncs?limit=100"
-    done = ssh(HOMESERVER_HOST, f"curl -sS -m 30 -H @- {shlex.quote(url)}", stdin=f"X-API-Key: {key}\n", timeout=60)
+    done = ssh(
+        HOMESERVER_HOST,
+        f"curl -sS -m 30 -H @- {shlex.quote(url)}",
+        stdin=f"X-API-Key: {key}\n",
+        timeout=60,
+    )
     if done.returncode != 0:
         raise RuntimeError(f"Arcane syncs request failed (curl exit {done.returncode})")
     try:
         data = json.loads(done.stdout)
     except ValueError:
-        raise RuntimeError("Arcane syncs answered something that is not JSON (401? expired key?)") from None
+        raise RuntimeError(
+            "Arcane syncs answered something that is not JSON (401? expired key?)"
+        ) from None
     items = data.get("data") if isinstance(data, dict) else data
     if not isinstance(items, list) or not items:
         raise RuntimeError("Arcane listed no syncs")
@@ -241,6 +284,7 @@ def fetch_syncs() -> list[dict]:
 
 
 # --- reading both sides ----------------------------------------------------
+
 
 def live_digests(host: str, watches: list[Watch]) -> dict[str, tuple[str, int] | None]:
     """sha256 and size of each live file (first existing candidate path), one
@@ -265,7 +309,9 @@ def live_digests(host: str, watches: list[Watch]) -> dict[str, tuple[str, int] |
             found[parts[0]] = (parts[1], int(parts[2]))
     out: dict[str, tuple[str, int] | None] = {}
     for watch in watches:
-        out[watch.name] = next((found[p] for p in (watch.live_path, *watch.alt_live_paths) if p in found), None)
+        out[watch.name] = next(
+            (found[p] for p in (watch.live_path, *watch.alt_live_paths) if p in found), None
+        )
     return out
 
 
@@ -280,16 +326,28 @@ def live_text(watch: Watch) -> str | None:
 
 def repo_file(watch: Watch) -> bytes | None:
     done = subprocess.run(
-        ["gh", "api", "-H", "Accept: application/vnd.github.raw", f"repos/{watch.repo}/contents/{watch.repo_path}?ref={watch.branch}"],
-        capture_output=True, timeout=60,
+        [
+            "gh",
+            "api",
+            "-H",
+            "Accept: application/vnd.github.raw",
+            f"repos/{watch.repo}/contents/{watch.repo_path}?ref={watch.branch}",
+        ],
+        capture_output=True,
+        timeout=60,
     )
     return done.stdout if done.returncode == 0 else None
 
 
 def repo_last_change(watch: Watch) -> datetime | None:
     done = run(
-        ["gh", "api", f"repos/{watch.repo}/commits?path={watch.repo_path}&sha={watch.branch}&per_page=1",
-         "--jq", ".[0].commit.committer.date // empty"],
+        [
+            "gh",
+            "api",
+            f"repos/{watch.repo}/commits?path={watch.repo_path}&sha={watch.branch}&per_page=1",
+            "--jq",
+            ".[0].commit.committer.date // empty",
+        ],
         timeout=60,
     )
     text = done.stdout.strip()
@@ -303,12 +361,14 @@ def repo_last_change(watch: Watch) -> datetime | None:
 
 def changed_line_count(a: str, b: str) -> int:
     return sum(
-        1 for line in difflib.unified_diff(a.splitlines(), b.splitlines(), lineterm="", n=0)
+        1
+        for line in difflib.unified_diff(a.splitlines(), b.splitlines(), lineterm="", n=0)
         if line[:1] in "+-" and not line.startswith(("+++", "---"))
     )
 
 
 # --- classification --------------------------------------------------------
+
 
 def classify(
     watch: Watch,
@@ -321,13 +381,27 @@ def classify(
     if live is None:
         if watch.required:
             return Result(watch, "unreadable", "the live file is missing or unreadable")
-        return Result(watch, "absent", "no compose file on disk for this stack (not deployed from this directory)")
+        return Result(
+            watch,
+            "absent",
+            "no compose file on disk for this stack (not deployed from this directory)",
+        )
     if repo_bytes is None:
-        return Result(watch, "unreadable", f"{watch.repo_path} could not be read on {watch.repo}@{watch.branch}",
-                      live_sha=live[0], live_bytes=live[1])
+        return Result(
+            watch,
+            "unreadable",
+            f"{watch.repo_path} could not be read on {watch.repo}@{watch.branch}",
+            live_sha=live[0],
+            live_bytes=live[1],
+        )
     repo_sha = sha256(repo_bytes)
     result = Result(
-        watch, "same", live_sha=live[0], repo_sha=repo_sha, live_bytes=live[1], repo_bytes=len(repo_bytes),
+        watch,
+        "same",
+        live_sha=live[0],
+        repo_sha=repo_sha,
+        live_bytes=live[1],
+        repo_bytes=len(repo_bytes),
         repo_changed=repo_changed.strftime("%Y-%m-%dT%H:%MZ") if repo_changed else "",
     )
     if live[0] == repo_sha:
@@ -363,16 +437,22 @@ def sweep(watches: list[Watch], grace_hours: float, now: datetime) -> list[Resul
             if result.state in ("drift", "pending"):
                 text = live_text(watch)
                 if text is not None and repo_bytes is not None:
-                    result.changed_lines = changed_line_count(repo_bytes.decode("utf-8", "replace"), text)
+                    result.changed_lines = changed_line_count(
+                        repo_bytes.decode("utf-8", "replace"), text
+                    )
             results.append(result)
     return results
 
 
 # --- the report ------------------------------------------------------------
 
+
 def drift_set(results: list[Result]) -> str:
-    keys = sorted(f"{r.watch.host}/{r.watch.name}:{r.state}:{r.live_sha[:12]}:{r.repo_sha[:12]}"
-                  for r in results if r.state in ("drift", "unreadable"))
+    keys = sorted(
+        f"{r.watch.host}/{r.watch.name}:{r.state}:{r.live_sha[:12]}:{r.repo_sha[:12]}"
+        for r in results
+        if r.state in ("drift", "unreadable")
+    )
     return hashlib.sha1("\n".join(keys).encode(), usedforsecurity=False).hexdigest()[:16]
 
 
@@ -394,8 +474,15 @@ def render(results: list[Result], grace_hours: float, host: str) -> str:
     def table(title: str, rows: list[Result]) -> None:
         if not rows:
             return
-        lines.extend(["", f"### {title}", "", "| host | file | repo path | live (bytes, sha) | repo (bytes, sha) | differing lines | repo last changed |",
-                      "|---|---|---|---|---|---|---|"])
+        lines.extend(
+            [
+                "",
+                f"### {title}",
+                "",
+                "| host | file | repo path | live (bytes, sha) | repo (bytes, sha) | differing lines | repo last changed |",
+                "|---|---|---|---|---|---|---|",
+            ]
+        )
         for r in rows:
             lines.append(
                 f"| {r.watch.host} | `{r.watch.name}` | `{r.watch.repo}:{r.watch.repo_path}` | "
@@ -410,14 +497,16 @@ def render(results: list[Result], grace_hours: float, host: str) -> str:
     if absent:
         lines.extend(["", "### No compose file on disk (not drift)", ""])
         lines.extend(f"- {r.watch.host} `{r.watch.name}` (`{r.watch.repo_path}`)" for r in absent)
-    lines.extend([
-        "",
-        "To clear: decide per file which side is right. Repo behind live: port the live change through a PR. Live behind repo: "
-        "deploy surgically with a timestamped backup (VPS: copy the file; homeserver: Arcane sync then redeploy). "
-        "The next run closes this issue when nothing drifts.",
-        "",
-        f"<!-- {MARKER}{drift_set(results)} -->",
-    ])
+    lines.extend(
+        [
+            "",
+            "To clear: decide per file which side is right. Repo behind live: port the live change through a PR. Live behind repo: "
+            "deploy surgically with a timestamped backup (VPS: copy the file; homeserver: Arcane sync then redeploy). "
+            "The next run closes this issue when nothing drifts.",
+            "",
+            f"<!-- {MARKER}{drift_set(results)} -->",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -429,17 +518,47 @@ def gh(*args: str) -> str:
 
 
 def publish(repo: str, results: list[Result], body: str, host: str) -> None:
-    run(["gh", "label", "create", LABEL, "-R", repo, "-d",
-         "A live compose file differs from the repo (scripts/live-file-drift-check.py)", "--color", "B60205"])
-    existing = gh("issue", "list", "-R", repo, "--state", "open", "--label", LABEL, "--json", "number,body,comments").strip()
+    run(
+        [
+            "gh",
+            "label",
+            "create",
+            LABEL,
+            "-R",
+            repo,
+            "-d",
+            "A live compose file differs from the repo (scripts/live-file-drift-check.py)",
+            "--color",
+            "B60205",
+        ]
+    )
+    existing = gh(
+        "issue",
+        "list",
+        "-R",
+        repo,
+        "--state",
+        "open",
+        "--label",
+        LABEL,
+        "--json",
+        "number,body,comments",
+    ).strip()
     issues = json.loads(existing or "[]")
     marker_now = f"{MARKER}{drift_set(results)}"
     problems = [r for r in results if r.state in ("drift", "unreadable")]
     if not problems:
         for issue in issues:
-            gh("issue", "close", str(issue["number"]), "-R", repo, "--comment",
-               f"Recovered as of {datetime.now(UTC):%Y-%m-%dT%H:%MZ}: every watched live file matches the repo "
-               f"(or is inside the deploy grace). Closing; the next run that finds drift reopens.")
+            gh(
+                "issue",
+                "close",
+                str(issue["number"]),
+                "-R",
+                repo,
+                "--comment",
+                f"Recovered as of {datetime.now(UTC):%Y-%m-%dT%H:%MZ}: every watched live file matches the repo "
+                f"(or is inside the deploy grace). Closing; the next run that finds drift reopens.",
+            )
             print(f"closed live-file-drift-alarm issue #{issue['number']} (recovered)")
         return
     if issues:
@@ -455,13 +574,27 @@ def publish(repo: str, results: list[Result], body: str, host: str) -> None:
     names = ", ".join(sorted({r.watch.name for r in problems}))
     title = f"ops: live compose drift from the repo ({len(problems)} file(s): {names})"[:240]
     with open_body(body) as path:
-        gh("issue", "create", "-R", repo, "--title", title, "--label", LABEL, "--label", "ops", "--body-file", path)
+        gh(
+            "issue",
+            "create",
+            "-R",
+            repo,
+            "--title",
+            title,
+            "--label",
+            LABEL,
+            "--label",
+            "ops",
+            "--body-file",
+            path,
+        )
     print("opened live-file-drift-alarm issue")
 
 
 class open_body:
     def __init__(self, text: str):
         import tempfile
+
         self.file = tempfile.NamedTemporaryFile("w", suffix=".md", delete=False)
         self.file.write(text)
         self.file.close()
@@ -476,12 +609,25 @@ class open_body:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--repo", default=os.environ.get("LIVE_DRIFT_REPO", DEFAULT_REPO))
-    ap.add_argument("--grace-hours", type=float, default=float(os.environ.get("LIVE_DRIFT_GRACE_HOURS", "24")))
-    ap.add_argument("--dry-run", action="store_true", help="print the report, write nothing to GitHub")
-    ap.add_argument("--vps-only", action="store_true", help="skip the homeserver stacks (no Arcane key needed)")
-    ap.add_argument("--no-host-files", action="store_true", help=f"skip the installed host files ({MANIFEST_PATH})")
-    ap.add_argument("--ignore", default=os.environ.get("LIVE_DRIFT_IGNORE", ""),
-                    help="comma-separated watch names to skip (a known, accepted difference)")
+    ap.add_argument(
+        "--grace-hours", type=float, default=float(os.environ.get("LIVE_DRIFT_GRACE_HOURS", "24"))
+    )
+    ap.add_argument(
+        "--dry-run", action="store_true", help="print the report, write nothing to GitHub"
+    )
+    ap.add_argument(
+        "--vps-only", action="store_true", help="skip the homeserver stacks (no Arcane key needed)"
+    )
+    ap.add_argument(
+        "--no-host-files",
+        action="store_true",
+        help=f"skip the installed host files ({MANIFEST_PATH})",
+    )
+    ap.add_argument(
+        "--ignore",
+        default=os.environ.get("LIVE_DRIFT_IGNORE", ""),
+        help="comma-separated watch names to skip (a known, accepted difference)",
+    )
     args = ap.parse_args(argv)
 
     watches = static_watches(args.repo)
@@ -511,10 +657,14 @@ def main(argv: list[str] | None = None) -> int:
     drifted = [r for r in results if r.state in ("drift", "unreadable")]
     for r in results:
         if r.state != "same":
-            print(f"{r.state.upper():10} {r.watch.host}/{r.watch.name}: {r.detail} (differing lines: {r.changed_lines})")
-    print(f"{len(results)} watched, {sum(r.state == 'same' for r in results)} identical, "
-          f"{sum(r.state == 'drift' for r in results)} drift, {sum(r.state == 'pending' for r in results)} pending, "
-          f"{sum(r.state == 'unreadable' for r in results)} unreadable, {sum(r.state == 'absent' for r in results)} absent")
+            print(
+                f"{r.state.upper():10} {r.watch.host}/{r.watch.name}: {r.detail} (differing lines: {r.changed_lines})"
+            )
+    print(
+        f"{len(results)} watched, {sum(r.state == 'same' for r in results)} identical, "
+        f"{sum(r.state == 'drift' for r in results)} drift, {sum(r.state == 'pending' for r in results)} pending, "
+        f"{sum(r.state == 'unreadable' for r in results)} unreadable, {sum(r.state == 'absent' for r in results)} absent"
+    )
     if args.dry_run:
         print("\n" + body)
     else:

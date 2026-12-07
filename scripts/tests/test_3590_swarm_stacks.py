@@ -4,6 +4,7 @@ No Arcane, Docker or network: stackctl's API is replaced by an in-memory fake
 that models what the live proof on 2026-10-11 showed (a sync restores the stack
 file's replicas, update states, config labels).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 try:
     import yaml  # noqa: F401
+
     HAVE_YAML = True
 except ImportError:  # pragma: no cover - CI installs PyYAML
     HAVE_YAML = False
@@ -58,12 +60,19 @@ GOOD_SERVICE = """
 
 
 def good_stack(extra_service: str = "", top: str = "") -> str:
-    return "services:\n  app:" + textwrap.indent(textwrap.dedent(GOOD_SERVICE), "    ") + extra_service + top
+    return (
+        "services:\n  app:"
+        + textwrap.indent(textwrap.dedent(GOOD_SERVICE), "    ")
+        + extra_service
+        + top
+    )
 
 
 @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
 class LintTest(unittest.TestCase):
-    def write(self, body: str, name: str = "demo", files: dict[str, str] | None = None) -> tuple[Path, Path]:
+    def write(
+        self, body: str, name: str = "demo", files: dict[str, str] | None = None
+    ) -> tuple[Path, Path]:
         tmp = Path(tempfile.mkdtemp())
         d = tmp / "swarm" / "stacks" / name
         d.mkdir(parents=True)
@@ -95,55 +104,116 @@ class LintTest(unittest.TestCase):
         self.assertTrue(any(needle in e for e in errs), f"{needle!r} not in {errs}")
 
     def test_secret_must_be_external_and_versioned(self):
-        self.assertFlags(good_stack(top="secrets:\n  s: {file: ./s.txt, name: s_v1}\n"), "must be `external: true`")
+        self.assertFlags(
+            good_stack(top="secrets:\n  s: {file: ./s.txt, name: s_v1}\n"),
+            "must be `external: true`",
+        )
         self.assertFlags(good_stack(top="secrets:\n  s: {external: true, name: s}\n"), "versioned")
 
     def test_config_rules(self):
-        self.assertFlags(good_stack(top="configs:\n  c: {name: c_v1, file: ./c.txt}\n"), "prune",
-                         files={"c.txt": "x"})
-        self.assertFlags(good_stack(top="configs:\n  c: {external: true, name: c_v1}\n"), "x-apiary-file")
-        self.assertFlags(good_stack(top="configs:\n  c: {external: true, name: c_v1, x-apiary-file: ../../x}\n"),
-                         "leaves the stack directory")
-        self.assertFlags(good_stack(top="configs:\n  c: {external: true, name: c_v1, x-apiary-file: ./missing}\n"),
-                         "does not exist")
-        self.assertFlags(good_stack(top="configs:\n  c: {external: true, name: c, x-apiary-file: ./c}\n"),
-                         "versioned", files={"c": "x"})
+        self.assertFlags(
+            good_stack(top="configs:\n  c: {name: c_v1, file: ./c.txt}\n"),
+            "prune",
+            files={"c.txt": "x"},
+        )
+        self.assertFlags(
+            good_stack(top="configs:\n  c: {external: true, name: c_v1}\n"), "x-apiary-file"
+        )
+        self.assertFlags(
+            good_stack(top="configs:\n  c: {external: true, name: c_v1, x-apiary-file: ../../x}\n"),
+            "leaves the stack directory",
+        )
+        self.assertFlags(
+            good_stack(
+                top="configs:\n  c: {external: true, name: c_v1, x-apiary-file: ./missing}\n"
+            ),
+            "does not exist",
+        )
+        self.assertFlags(
+            good_stack(top="configs:\n  c: {external: true, name: c, x-apiary-file: ./c}\n"),
+            "versioned",
+            files={"c": "x"},
+        )
 
     def test_service_rules(self):
         body = good_stack()
-        self.assertFlags(body.replace('    healthcheck:\n      test: ["CMD", "true"]\n', ""), "healthcheck")
+        self.assertFlags(
+            body.replace('    healthcheck:\n      test: ["CMD", "true"]\n', ""), "healthcheck"
+        )
         self.assertFlags(body + "    restart: unless-stopped\n", "restart")
-        self.assertFlags(body.replace("apiary.pause.reason: test", "apiary.pause.reason: test\n        autoheal: 'true'"),
-                         "autoheal")
-        self.assertFlags(body.replace("failure_action: rollback", "failure_action: pause"), "must be `rollback`")
+        self.assertFlags(
+            body.replace(
+                "apiary.pause.reason: test", "apiary.pause.reason: test\n        autoheal: 'true'"
+            ),
+            "autoheal",
+        )
+        self.assertFlags(
+            body.replace("failure_action: rollback", "failure_action: pause"), "must be `rollback`"
+        )
         self.assertFlags(body.replace("monitor: 30s", "delay: 1s"), "monitor")
-        self.assertFlags(body.replace("{failure_action: pause, order: start-first}", "{order: start-first}"),
-                         "rollback_config.failure_action")
-        self.assertFlags(body.replace("apiary.pause: safe", "apiary.pause: maybe"), "safe|unit|never")
-        self.assertFlags(body.replace("restart_policy: {condition: any}", "replicas: 1"), "restart_policy")
-        self.assertFlags(body.replace("APP_TOKEN_FILE: /run/secrets/app_token", "DB_PASSWORD: hunter2"),
-                         "use DB_PASSWORD_FILE")
-        self.assertFlags(body.replace("deploy:\n", "deploy:\n      mode: global\n"), "global service")
-        self.assertFlags(body.replace("apiary.pause.reason: test", "apiary.pause.reason: test\n        apiary.probe: udp:53"),
-                         "apiary.probe")
+        self.assertFlags(
+            body.replace("{failure_action: pause, order: start-first}", "{order: start-first}"),
+            "rollback_config.failure_action",
+        )
+        self.assertFlags(
+            body.replace("apiary.pause: safe", "apiary.pause: maybe"), "safe|unit|never"
+        )
+        self.assertFlags(
+            body.replace("restart_policy: {condition: any}", "replicas: 1"), "restart_policy"
+        )
+        self.assertFlags(
+            body.replace("APP_TOKEN_FILE: /run/secrets/app_token", "DB_PASSWORD: hunter2"),
+            "use DB_PASSWORD_FILE",
+        )
+        self.assertFlags(
+            body.replace("deploy:\n", "deploy:\n      mode: global\n"), "global service"
+        )
+        self.assertFlags(
+            body.replace(
+                "apiary.pause.reason: test",
+                "apiary.pause.reason: test\n        apiary.probe: udp:53",
+            ),
+            "apiary.probe",
+        )
 
     def test_homeserver_placement_is_explicit(self):
         # #3722: the homeserver is an Active node; placement, not availability,
         # keeps generic services off it.
         body = good_stack()
-        no_sensor = body.replace("[node.labels.role == manager, node.labels.sensor == false]",
-                                 "[node.labels.role == manager]")
+        no_sensor = body.replace(
+            "[node.labels.role == manager, node.labels.sensor == false]",
+            "[node.labels.role == manager]",
+        )
         self.assertFlags(no_sensor, "placement must decide the homeserver")
-        for pin in ("node.labels.sensor == true", "node.labels.gpu==true", "node.hostname == supermicro"):
-            self.assertEqual(self.errors(no_sensor.replace("[node.labels.role == manager]",
-                                                           f"[node.labels.role == manager, {pin}]")), [], pin)
-        allowed = no_sensor.replace("apiary.pause.reason: test",
-                                    "apiary.pause.reason: test\n        apiary.homeserver: allow")
+        for pin in (
+            "node.labels.sensor == true",
+            "node.labels.gpu==true",
+            "node.hostname == supermicro",
+        ):
+            self.assertEqual(
+                self.errors(
+                    no_sensor.replace(
+                        "[node.labels.role == manager]", f"[node.labels.role == manager, {pin}]"
+                    )
+                ),
+                [],
+                pin,
+            )
+        allowed = no_sensor.replace(
+            "apiary.pause.reason: test",
+            "apiary.pause.reason: test\n        apiary.homeserver: allow",
+        )
         self.assertFlags(allowed, "apiary.homeserver.reason")
-        self.assertEqual(self.errors(allowed + "        apiary.homeserver.reason: cross-host canary\n"), [])
-        self.assertFlags(no_sensor.replace("apiary.pause.reason: test",
-                                           "apiary.pause.reason: test\n        apiary.homeserver: 'yes'"),
-                         "must be `allow`")
+        self.assertEqual(
+            self.errors(allowed + "        apiary.homeserver.reason: cross-host canary\n"), []
+        )
+        self.assertFlags(
+            no_sensor.replace(
+                "apiary.pause.reason: test",
+                "apiary.pause.reason: test\n        apiary.homeserver: 'yes'",
+            ),
+            "must be `allow`",
+        )
 
     def test_sensor_ports_host_mode_and_guarded(self):
         # #3593: a sensor publishes in host mode, and the LAN guard lists the port.
@@ -163,10 +233,17 @@ class LintTest(unittest.TestCase):
     def test_homeserver_pinned_ports_host_mode_guarded(self):
         # #3596: phase 9 stacks pinned by hostname follow the sensor port rules.
         body = good_stack().replace("node.labels.sensor == false", "node.hostname == supermicro")
-        self.assertFlags(body + "    ports: ['19601:5601']\n", "every node, the VPS public address included")
-        self.assertFlags(body + "    ports:\n      - {target: 5601, published: 19601, mode: ingress}\n",
-                         "every node, the VPS public address included")
-        host = body + "    ports:\n      - {target: 5601, published: 19601, mode: host, protocol: tcp}\n"
+        self.assertFlags(
+            body + "    ports: ['19601:5601']\n", "every node, the VPS public address included"
+        )
+        self.assertFlags(
+            body + "    ports:\n      - {target: 5601, published: 19601, mode: ingress}\n",
+            "every node, the VPS public address included",
+        )
+        host = (
+            body
+            + "    ports:\n      - {target: 5601, published: 19601, mode: host, protocol: tcp}\n"
+        )
         self.assertFlags(host, "homeserver-swarm-host-ports.txt")
         root, path = self.write(host)
         guard = root / "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
@@ -180,23 +257,33 @@ class LintTest(unittest.TestCase):
     def test_published_port_needs_a_non_internal_network(self):
         # #3596 gate G1: swarm publishes no host-mode port for a task whose
         # networks are all internal.
-        nets = ("networks:\n  a: {driver: overlay, internal: true, ipam: {config: [{subnet: 10.200.97.0/24}]}}\n"
-                "  b: {driver: overlay, ipam: {config: [{subnet: 10.200.96.0/24}]}}\n")
+        nets = (
+            "networks:\n  a: {driver: overlay, internal: true, ipam: {config: [{subnet: 10.200.97.0/24}]}}\n"
+            "  b: {driver: overlay, ipam: {config: [{subnet: 10.200.96.0/24}]}}\n"
+        )
         port = "    ports: ['8080:8080']\n"
-        self.assertFlags(good_stack(port + "    networks: [a]\n", top=nets), "every network is internal")
+        self.assertFlags(
+            good_stack(port + "    networks: [a]\n", top=nets), "every network is internal"
+        )
         self.assertEqual(self.errors(good_stack(port + "    networks: [a, b]\n", top=nets)), [])
         self.assertEqual(self.errors(good_stack("    networks: [a]\n", top=nets)), [])
 
     def test_homeserver_stack_never_publishes_decoy_forwarded_ports(self):
         # #3596: portbridge forwards public 5432/6379/9200 to 10.8.0.2 for decoys.
         body = good_stack().replace("node.labels.sensor == false", "node.hostname == supermicro")
-        root, path = self.write(body + "    ports:\n      - {target: 5432, published: 5432, mode: host, protocol: tcp}\n")
+        root, path = self.write(
+            body
+            + "    ports:\n      - {target: 5432, published: 5432, mode: host, protocol: tcp}\n"
+        )
         guard = root / "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
         guard.parent.mkdir(parents=True)
         guard.write_text("tcp 5432\n")
         errs = lint.check_file(path, root)
         self.assertTrue(any("must not publish tcp 5432" in e for e in errs), errs)
-        root2, path2 = self.write(body + "    ports:\n      - {target: 5432, published: 15432, mode: host, protocol: tcp}\n")
+        root2, path2 = self.write(
+            body
+            + "    ports:\n      - {target: 5432, published: 15432, mode: host, protocol: tcp}\n"
+        )
         (root2 / "ops/firewall/hosts").mkdir(parents=True)
         (root2 / "ops/firewall/hosts/homeserver-swarm-host-ports.txt").write_text("tcp 15432\n")
         self.assertEqual(lint.check_file(path2, root2), [])
@@ -204,29 +291,46 @@ class LintTest(unittest.TestCase):
     def test_short_syntax_tmpfs_refused(self):
         # #3888: Arcane drops short-syntax tmpfs; long syntax is fine.
         self.assertFlags(good_stack("    tmpfs: ['/tmp:size=8m']\n"), "short-syntax `tmpfs:`")
-        self.assertEqual(self.errors(good_stack(
-            "    volumes:\n      - {type: tmpfs, target: /tmp, tmpfs: {size: 8388608}}\n")), [])
+        self.assertEqual(
+            self.errors(
+                good_stack(
+                    "    volumes:\n      - {type: tmpfs, target: /tmp, tmpfs: {size: 8388608}}\n"
+                )
+            ),
+            [],
+        )
         # #3888 converted the last two (backend-api, dashboard-sessions): no exceptions
         for name in ("backend-api", "dashboard-sessions"):
-            self.assertFlags(good_stack("    tmpfs: ['/tmp:size=8m']\n"), "short-syntax `tmpfs:`", name=name)
+            self.assertFlags(
+                good_stack("    tmpfs: ['/tmp:size=8m']\n"), "short-syntax `tmpfs:`", name=name
+            )
 
     def test_gpu_reservation_rules(self):
         # #3594: one GPU as a swarm generic resource.
-        body = good_stack().replace(
-            "[node.labels.role == manager, node.labels.sensor == false]",
-            "[node.labels.role == manager, node.labels.gpu == true]",
-        ).replace("restart_policy: {condition: any}",
-                  "restart_policy: {condition: any}\n      resources:\n        reservations:\n"
-                  "          generic_resources:\n            - discrete_resource_spec: {kind: NVIDIA-GPU, value: 1}")
+        body = (
+            good_stack()
+            .replace(
+                "[node.labels.role == manager, node.labels.sensor == false]",
+                "[node.labels.role == manager, node.labels.gpu == true]",
+            )
+            .replace(
+                "restart_policy: {condition: any}",
+                "restart_policy: {condition: any}\n      resources:\n        reservations:\n"
+                "          generic_resources:\n            - discrete_resource_spec: {kind: NVIDIA-GPU, value: 1}",
+            )
+        )
         self.assertFlags(body, "stop-first update_config")
         stop = body.replace("order: start-first", "order: stop-first")
         self.assertEqual(self.errors(stop), [])
-        self.assertFlags(stop.replace("node.labels.gpu == true", "node.labels.sensor == true"),
-                         "needs the constraint node.labels.gpu == true")
+        self.assertFlags(
+            stop.replace("node.labels.gpu == true", "node.labels.sensor == true"),
+            "needs the constraint node.labels.gpu == true",
+        )
         devices = good_stack().replace(
             "restart_policy: {condition: any}",
             "restart_policy: {condition: any}\n      resources:\n        reservations:\n"
-            "          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]")
+            "          devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]",
+        )
         self.assertFlags(devices, "ignored by swarm")
 
     def test_overlay_subnet_pinned_in_pool(self):
@@ -234,17 +338,24 @@ class LintTest(unittest.TestCase):
         net = "networks:\n  n:\n    driver: overlay\n"
         self.assertFlags(good_stack(top=net), "pin exactly one")
         for bad in ("10.0.1.0/24", "10.200.0.0/24", "10.200.8.0/23"):
-            self.assertFlags(good_stack(top=net + f"    ipam: {{config: [{{subnet: {bad}}}]}}\n"), "must be a /24")
+            self.assertFlags(
+                good_stack(top=net + f"    ipam: {{config: [{{subnet: {bad}}}]}}\n"),
+                "must be a /24",
+            )
         ok = net + "    ipam: {config: [{subnet: 10.200.9.0/24}]}\n"
         self.assertEqual(self.errors(good_stack(top=ok)), [])
-        self.assertEqual(self.errors(good_stack(top="networks:\n  x: {external: true, name: y}\n")), [])
+        self.assertEqual(
+            self.errors(good_stack(top="networks:\n  x: {external: true, name: y}\n")), []
+        )
 
     def test_overlay_long_encrypt_key_rejected(self):
         # #3890: the overlay driver only reads `encrypted`; the long key is ignored.
-        net = "networks:\n  n:\n    driver: overlay\n    ipam: {config: [{subnet: 10.200.9.0/24}]}\n"
-        long_key = net + "    driver_opts: {com.docker.network.driver.overlay.encrypt: \"true\"}\n"
+        net = (
+            "networks:\n  n:\n    driver: overlay\n    ipam: {config: [{subnet: 10.200.9.0/24}]}\n"
+        )
+        long_key = net + '    driver_opts: {com.docker.network.driver.overlay.encrypt: "true"}\n'
         self.assertFlags(good_stack(top=long_key), "only reads `encrypted`")
-        ok = net + "    driver_opts: {encrypted: \"true\"}\n"
+        ok = net + '    driver_opts: {encrypted: "true"}\n'
         self.assertEqual(self.errors(good_stack(top=ok)), [])
 
     def test_overlay_subnets_unique_across_stacks(self):
@@ -264,7 +375,9 @@ class LintTest(unittest.TestCase):
             self.skipTest("#3597 image lint not on this tree yet")
         mod = load("check_swarm_images_3590", "scripts/check-swarm-images.py")
         self.assertEqual(tuple(mod.SWARM_STACK_GLOBS), tuple(lint.SWARM_STACK_GLOBS))
-        self.assertEqual(tuple(stackctl.STACK_FILES), tuple(Path(g).name for g in lint.SWARM_STACK_GLOBS))
+        self.assertEqual(
+            tuple(stackctl.STACK_FILES), tuple(Path(g).name for g in lint.SWARM_STACK_GLOBS)
+        )
 
 
 class PlanSyncsTest(unittest.TestCase):
@@ -273,7 +386,10 @@ class PlanSyncsTest(unittest.TestCase):
         plans = stackctl.plan_syncs(stacks, [], "repo", "main")
         self.assertEqual(plans[0].action, "create")
         body = plans[0].body
-        self.assertEqual((body["targetType"], body["projectName"], body["name"]), ("swarm_stack", "probe", "swarm-probe"))
+        self.assertEqual(
+            (body["targetType"], body["projectName"], body["name"]),
+            ("swarm_stack", "probe", "swarm-probe"),
+        )
         self.assertIs(body["autoSync"], False)
         self.assertIs(body["syncDirectory"], True)
 
@@ -281,7 +397,10 @@ class PlanSyncsTest(unittest.TestCase):
         self.assertEqual(stackctl.plan_syncs(stacks, [existing], "repo", "main")[0].action, "ok")
         drift = dict(existing, branch="other", syncDirectory=False)
         plan = stackctl.plan_syncs(stacks, [drift], "repo", "main")[0]
-        self.assertEqual((plan.action, plan.body, plan.sync_id), ("update", {"branch": "main", "syncDirectory": True}, "s1"))
+        self.assertEqual(
+            (plan.action, plan.body, plan.sync_id),
+            ("update", {"branch": "main", "syncDirectory": True}, "s1"),
+        )
         with self.assertRaises(stackctl.Abort):
             stackctl.plan_syncs(stacks, [existing, dict(existing, id="s2")], "repo", "main")
 
@@ -295,29 +414,53 @@ class PlanSyncsTest(unittest.TestCase):
 
 class CommitRaceTest(unittest.TestCase):
     def test_deploy_reports_a_different_synced_commit_as_failure(self):
-        sync = {"id": "s1", "targetType": "swarm_stack", "projectName": "probe", "branch": "main",
-                    "composePath": "swarm/stacks/probe/stack.yml", "lastSyncCommit": "newer"}
+        sync = {
+            "id": "s1",
+            "targetType": "swarm_stack",
+            "projectName": "probe",
+            "branch": "main",
+            "composePath": "swarm/stacks/probe/stack.yml",
+            "lastSyncCommit": "newer",
+        }
         api = FakeArcane({})
         api.syncs_rows = [sync]
-        with mock.patch.object(stackctl, "fetch_ref", return_value="expected"), \
-             mock.patch.object(stackctl, "push_configs", return_value=[]), \
-             mock.patch.object(stackctl, "read_inventory", return_value=[]), \
-             mock.patch.object(stackctl, "run_sync"), \
-             mock.patch.object(stackctl, "wait_rollout", return_value=0), \
-             mock.patch.object(stackctl, "log"):
-            self.assertEqual(stackctl.cmd_deploy(api, argparse.Namespace(stack="probe", no_wait=False, timeout=30)), 1)
+        with (
+            mock.patch.object(stackctl, "fetch_ref", return_value="expected"),
+            mock.patch.object(stackctl, "push_configs", return_value=[]),
+            mock.patch.object(stackctl, "read_inventory", return_value=[]),
+            mock.patch.object(stackctl, "run_sync"),
+            mock.patch.object(stackctl, "wait_rollout", return_value=0),
+            mock.patch.object(stackctl, "log"),
+        ):
+            self.assertEqual(
+                stackctl.cmd_deploy(
+                    api, argparse.Namespace(stack="probe", no_wait=False, timeout=30)
+                ),
+                1,
+            )
 
     def test_ensure_reports_a_different_initial_commit_as_failure(self):
         api = FakeArcane({})
-        sync = {"id": "s1", "targetType": "swarm_stack", "projectName": "probe", "lastSyncCommit": "newer"}
-        with mock.patch.object(stackctl, "repo_stacks", return_value={"probe": "swarm/stacks/probe/stack.yml"}), \
-             mock.patch.object(stackctl, "resolve_repository", return_value="repo"), \
-             mock.patch.object(stackctl, "fetch_ref", return_value="expected"), \
-             mock.patch.object(stackctl, "push_configs", return_value=[]), \
-             mock.patch.object(stackctl, "find_sync", return_value=sync), \
-             mock.patch.object(stackctl, "wait_rollout", return_value=0), \
-             mock.patch.object(stackctl, "log"):
-            args = argparse.Namespace(stacks=["probe"], repository="apiary", branch="main", dry_run=False, timeout=30)
+        sync = {
+            "id": "s1",
+            "targetType": "swarm_stack",
+            "projectName": "probe",
+            "lastSyncCommit": "newer",
+        }
+        with (
+            mock.patch.object(
+                stackctl, "repo_stacks", return_value={"probe": "swarm/stacks/probe/stack.yml"}
+            ),
+            mock.patch.object(stackctl, "resolve_repository", return_value="repo"),
+            mock.patch.object(stackctl, "fetch_ref", return_value="expected"),
+            mock.patch.object(stackctl, "push_configs", return_value=[]),
+            mock.patch.object(stackctl, "find_sync", return_value=sync),
+            mock.patch.object(stackctl, "wait_rollout", return_value=0),
+            mock.patch.object(stackctl, "log"),
+        ):
+            args = argparse.Namespace(
+                stacks=["probe"], repository="apiary", branch="main", dry_run=False, timeout=30
+            )
             self.assertEqual(stackctl.cmd_ensure(api, args), 1)
 
 
@@ -344,14 +487,29 @@ class FakeArcane:
 
     def stack_services(self, stack):
         self.script(self)
-        return [{"id": sid, "name": s["name"], "replicas": s["replicas"], "runningReplicas": s["running"],
-                     "mode": s.get("mode", "replicated"), "labels": s.get("labels", {})}
-                for sid, s in self.services.items()]
+        return [
+            {
+                "id": sid,
+                "name": s["name"],
+                "replicas": s["replicas"],
+                "runningReplicas": s["running"],
+                "mode": s.get("mode", "replicated"),
+                "labels": s.get("labels", {}),
+            }
+            for sid, s in self.services.items()
+        ]
 
     def service(self, sid):
         s = self.services[sid]
-        return {"version": {"Index": s["version"]}, "updateStatus": s.get("update"),
-                "spec": {"TaskTemplate": {"ContainerSpec": {"Configs": [{"ConfigName": c} for c in s.get("configs", [])]}}}}
+        return {
+            "version": {"Index": s["version"]},
+            "updateStatus": s.get("update"),
+            "spec": {
+                "TaskTemplate": {
+                    "ContainerSpec": {"Configs": [{"ConfigName": c} for c in s.get("configs", [])]}
+                }
+            },
+        }
 
     def syncs(self):
         return self.syncs_rows
@@ -387,36 +545,60 @@ class WaitRolloutTest(unittest.TestCase):
         api = FakeArcane({"a": svc(update=None)})
         clock = Clock()
         with mock.patch.object(stackctl, "log"):
-            self.assertEqual(stackctl.wait_rollout(api, "probe", {}, sleep=clock.sleep, clock=clock), 0)
+            self.assertEqual(
+                stackctl.wait_rollout(api, "probe", {}, sleep=clock.sleep, clock=clock), 0
+            )
 
     def test_completed_update(self):
         old = {"State": "completed", "StartedAt": "t1"}
-        rc = self.run_wait({"a": svc(update=old)}, {"a": svc(version=11, update={"State": "completed", "StartedAt": "t2"})})
+        rc = self.run_wait(
+            {"a": svc(update=old)},
+            {"a": svc(version=11, update={"State": "completed", "StartedAt": "t2"})},
+        )
         self.assertEqual(rc, stackctl.EXIT_OK)
 
     def test_old_completed_status_is_not_mistaken_for_the_new_update(self):
         old = {"State": "completed", "StartedAt": "t1"}
-        steps = iter([{"State": "completed", "StartedAt": "t1"}] * 2 + [{"State": "rollback_completed", "StartedAt": "t2"}] * 20)
+        steps = iter(
+            [{"State": "completed", "StartedAt": "t1"}] * 2
+            + [{"State": "rollback_completed", "StartedAt": "t2"}] * 20
+        )
 
         def script(fake):
             fake.services["a"]["update"] = next(steps)
-        rc = self.run_wait({"a": svc(update=old)}, {"a": svc(version=11, update=old)}, script=script, grace=60)
+
+        rc = self.run_wait(
+            {"a": svc(update=old)}, {"a": svc(version=11, update=old)}, script=script, grace=60
+        )
         self.assertEqual(rc, stackctl.EXIT_ROLLED_BACK)
 
     def test_rollback_paused_is_failure(self):
-        rc = self.run_wait({"a": svc(update=None)},
-                           {"a": svc(version=11, update={"State": "rollback_paused", "StartedAt": "t2", "Message": "x"})})
+        rc = self.run_wait(
+            {"a": svc(update=None)},
+            {
+                "a": svc(
+                    version=11,
+                    update={"State": "rollback_paused", "StartedAt": "t2", "Message": "x"},
+                )
+            },
+        )
         self.assertEqual(rc, stackctl.EXIT_FAIL)
 
     def test_spec_change_without_rolling_update(self):
         # Seen live: a revert to the running spec bumps the version and clears UpdateStatus.
-        rc = self.run_wait({"a": svc(update={"State": "rollback_completed", "StartedAt": "t1"})},
-                           {"a": svc(version=11, update=None)}, grace=20)
+        rc = self.run_wait(
+            {"a": svc(update={"State": "rollback_completed", "StartedAt": "t1"})},
+            {"a": svc(version=11, update=None)},
+            grace=20,
+        )
         self.assertEqual(rc, stackctl.EXIT_OK)
 
     def test_timeout(self):
-        rc = self.run_wait({"a": svc()}, {"a": svc(version=11, running=0, update={"State": "updating", "StartedAt": "t2"})},
-                           timeout=30)
+        rc = self.run_wait(
+            {"a": svc()},
+            {"a": svc(version=11, running=0, update={"State": "updating", "StartedAt": "t2"})},
+            timeout=30,
+        )
         self.assertEqual(rc, stackctl.EXIT_FAIL)
 
 
@@ -434,17 +616,31 @@ class PauseTest(unittest.TestCase):
 
     def test_default_deny(self):
         with self.assertRaises(stackctl.Abort):
-            stackctl.pause_plan([{"name": "a", "mode": "replicated", "labels": {"apiary.pause": "never"}}])
+            stackctl.pause_plan(
+                [{"name": "a", "mode": "replicated", "labels": {"apiary.pause": "never"}}]
+            )
         with self.assertRaises(stackctl.Abort):
             stackctl.pause_plan([{"name": "a", "mode": "replicated", "labels": {}}])
         with self.assertRaises(stackctl.Abort):
-            stackctl.pause_plan([{"name": "a", "mode": "global", "labels": {"apiary.pause": "safe"}}])
+            stackctl.pause_plan(
+                [{"name": "a", "mode": "global", "labels": {"apiary.pause": "safe"}}]
+            )
         with self.assertRaises(stackctl.Abort):
             stackctl.pause_plan([])
-        order = stackctl.pause_plan([
-            {"name": "b", "mode": "replicated", "labels": {"apiary.pause": "unit", "apiary.pause.order": "2"}},
-            {"name": "a", "mode": "replicated", "labels": {"apiary.pause": "unit", "apiary.pause.order": "1"}},
-        ])
+        order = stackctl.pause_plan(
+            [
+                {
+                    "name": "b",
+                    "mode": "replicated",
+                    "labels": {"apiary.pause": "unit", "apiary.pause.order": "2"},
+                },
+                {
+                    "name": "a",
+                    "mode": "replicated",
+                    "labels": {"apiary.pause": "unit", "apiary.pause.order": "1"},
+                },
+            ]
+        )
         self.assertEqual([s["name"] for s in order], ["a", "b"])
 
     def test_pause_does_not_accept_a_disappeared_service_as_settled(self):
@@ -453,18 +649,37 @@ class PauseTest(unittest.TestCase):
             stackctl.settle_paused(FakeArcane({}), [entry], quiet=0)
 
     def fake(self, auto_sync=True, script=None):
-        api = FakeArcane({"s1": svc(name="probe_web", replicas=2, running=2,
-                                    labels={"apiary.pause": "safe", "apiary.probe": "tcp:8080"})}, script)
-        api.syncs_rows = [{"id": "sync1", "name": "swarm-probe", "targetType": "swarm_stack",
-                           "projectName": "probe", "autoSync": auto_sync}]
+        api = FakeArcane(
+            {
+                "s1": svc(
+                    name="probe_web",
+                    replicas=2,
+                    running=2,
+                    labels={"apiary.pause": "safe", "apiary.probe": "tcp:8080"},
+                )
+            },
+            script,
+        )
+        api.syncs_rows = [
+            {
+                "id": "sync1",
+                "name": "swarm-probe",
+                "targetType": "swarm_stack",
+                "projectName": "probe",
+                "autoSync": auto_sync,
+            }
+        ]
         return api
 
     def run_pause(self, api):
         clock = Clock()
         real = stackctl.settle_paused
-        with mock.patch.object(stackctl, "settle_paused",
-                               lambda a, e: real(a, e, sleep=clock.sleep, clock=clock)), \
-             mock.patch.object(stackctl, "wait_replicas", lambda *a, **k: True):
+        with (
+            mock.patch.object(
+                stackctl, "settle_paused", lambda a, e: real(a, e, sleep=clock.sleep, clock=clock)
+            ),
+            mock.patch.object(stackctl, "wait_replicas", lambda *a, **k: True),
+        ):
             return stackctl.cmd_pause(api, mock.Mock(stacks=["probe"]), runner=self.no_cold)
 
     def test_pause_gate_and_resume_reverse(self):
@@ -479,11 +694,16 @@ class PauseTest(unittest.TestCase):
 
         api.calls.clear()
         probe = mock.Mock(return_value=mock.Mock(returncode=0, stdout=""))
-        rc = stackctl.cmd_resume(api, mock.Mock(timeout=5, probe_host="10.8.0.2", probe_via="homeserver"), runner=probe)
+        rc = stackctl.cmd_resume(
+            api, mock.Mock(timeout=5, probe_host="10.8.0.2", probe_via="homeserver"), runner=probe
+        )
         self.assertEqual(rc, 0)
         self.assertEqual(api.services["s1"]["replicas"], 2)
         # service first, gate last
-        self.assertEqual([(c[0], c[1].split("/")[3]) for c in api.calls], [("PATCH", "swarm"), ("PATCH", "gitops")])
+        self.assertEqual(
+            [(c[0], c[1].split("/")[3]) for c in api.calls],
+            [("PATCH", "swarm"), ("PATCH", "gitops")],
+        )
         self.assertEqual(api.calls[-1][2], {"autoSync": True})
         self.assertIn("/dev/tcp/10.8.0.2/8080", probe.call_args[0][1])
         self.assertEqual(stackctl.read_inventory(), [])
@@ -495,6 +715,7 @@ class PauseTest(unittest.TestCase):
             hits["n"] += 1
             if hits["n"] == 3:  # an in-flight sync deploys the file's replicas
                 fake.services["s1"]["replicas"] = fake.services["s1"]["running"] = 2
+
         api = self.fake(auto_sync=False, script=sync_lands_late)
         self.assertEqual(self.run_pause(api), 0)
         scales = [c for c in api.calls if c[0] == "PATCH" and "/swarm/services/" in c[1]]
@@ -509,8 +730,10 @@ class PauseTest(unittest.TestCase):
         with self.assertRaises(stackctl.Abort):
             stackctl.cmd_deploy(api, mock.Mock(stack="probe"))
         (self.state / stackctl.INVENTORY).unlink()
+
         def busy(host, script):
             return mock.Mock(stdout="123 bash coldrun.sh\n", returncode=0)
+
         with self.assertRaises(stackctl.Abort):
             stackctl.cmd_pause(api, mock.Mock(stacks=["probe"]), runner=busy)
 
@@ -528,36 +751,65 @@ class ConfigsTest(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
     def test_push_creates_then_refuses_changed_content(self):
-        files = {"swarm/stacks/probe/stack.yml": self.STACK, "swarm/stacks/probe/configs/index.html": b"v3\n"}
+        files = {
+            "swarm/stacks/probe/stack.yml": self.STACK,
+            "swarm/stacks/probe/configs/index.html": b"v3\n",
+        }
         api = FakeArcane({})
         with mock.patch.object(stackctl, "log"):
-            out = stackctl.push_configs(api, "probe", "swarm/stacks/probe/stack.yml", "abc12345", self.reader(files))
+            out = stackctl.push_configs(
+                api, "probe", "swarm/stacks/probe/stack.yml", "abc12345", self.reader(files)
+            )
         self.assertEqual(len(api.configs), 1)
         spec = api.configs[0]["spec"]
         self.assertEqual(spec["Name"], "probe_index_v3")
         self.assertEqual(base64.b64decode(spec["Data"]), b"v3\n")
-        self.assertEqual(spec["Labels"]["apiary.config.sha256"], hashlib.sha256(b"v3\n").hexdigest())
-        self.assertEqual((spec["Labels"]["apiary.stack"], spec["Labels"]["apiary.config.version"]), ("probe", "3"))
+        self.assertEqual(
+            spec["Labels"]["apiary.config.sha256"], hashlib.sha256(b"v3\n").hexdigest()
+        )
+        self.assertEqual(
+            (spec["Labels"]["apiary.stack"], spec["Labels"]["apiary.config.version"]),
+            ("probe", "3"),
+        )
         self.assertIn("created", out[0])
         # same content again: no second create
-        stackctl.push_configs(api, "probe", "swarm/stacks/probe/stack.yml", "abc12345", self.reader(files))
+        stackctl.push_configs(
+            api, "probe", "swarm/stacks/probe/stack.yml", "abc12345", self.reader(files)
+        )
         self.assertEqual(len(api.configs), 1)
         files["swarm/stacks/probe/configs/index.html"] = b"edited\n"
         with self.assertRaisesRegex(stackctl.Abort, "probe_index_v4"):
-            stackctl.push_configs(api, "probe", "swarm/stacks/probe/stack.yml", "abc12346", self.reader(files))
+            stackctl.push_configs(
+                api, "probe", "swarm/stacks/probe/stack.yml", "abc12346", self.reader(files)
+            )
 
     @unittest.skipUnless(HAVE_YAML, "PyYAML not installed")
     def test_escaping_source_refused(self):
-        files = {"swarm/stacks/probe/stack.yml":
-                 b"configs:\n  c: {external: true, name: c_v1, x-apiary-file: ../../../etc/passwd}\n"}
+        files = {
+            "swarm/stacks/probe/stack.yml": b"configs:\n  c: {external: true, name: c_v1, x-apiary-file: ../../../etc/passwd}\n"
+        }
         with self.assertRaises(stackctl.Abort):
             stackctl.stack_configs("swarm/stacks/probe/stack.yml", "abc", self.reader(files))
 
     def test_prune_keeps_in_use_rollback_target_and_newer(self):
         def cfg(v, stack="probe", base="probe_index"):
-            return {"id": f"id{v}", "spec": {"Name": f"{base}_v{v}", "Labels": {
-                "apiary.stack": stack, "apiary.config.base": base, "apiary.config.version": str(v)}}}
-        configs = [cfg(v) for v in (2, 3, 5, 6, 7)] + [cfg(1, stack="other")] + [cfg(v, base="unused") for v in (1, 2, 3)]
+            return {
+                "id": f"id{v}",
+                "spec": {
+                    "Name": f"{base}_v{v}",
+                    "Labels": {
+                        "apiary.stack": stack,
+                        "apiary.config.base": base,
+                        "apiary.config.version": str(v),
+                    },
+                },
+            }
+
+        configs = (
+            [cfg(v) for v in (2, 3, 5, 6, 7)]
+            + [cfg(1, stack="other")]
+            + [cfg(v, base="unused") for v in (1, 2, 3)]
+        )
         doomed = stackctl.prune_plan(configs, "probe", 2, in_use={"probe_index_v5"})
         self.assertEqual(sorted(c["spec"]["Name"] for c in doomed), ["probe_index_v2", "unused_v1"])
         doomed = stackctl.prune_plan(configs, "probe", 3, in_use={"probe_index_v5"})
@@ -565,19 +817,38 @@ class ConfigsTest(unittest.TestCase):
 
     def test_prune_keeps_previous_spec_after_skipped_versions(self):
         api = FakeArcane({"s1": svc(configs=["index_v8"])})
-        api.configs = [{"id": f"id{v}", "spec": {"Name": f"index_v{v}", "Labels": {
-            "apiary.stack": "probe", "apiary.config.base": "index", "apiary.config.version": str(v)}}}
-                       for v in (2, 3, 5, 6, 7, 8)]
-        prior = json.dumps({"TaskTemplate": {"ContainerSpec": {"Configs": [{"ConfigName": "index_v5"}]}}})
+        api.configs = [
+            {
+                "id": f"id{v}",
+                "spec": {
+                    "Name": f"index_v{v}",
+                    "Labels": {
+                        "apiary.stack": "probe",
+                        "apiary.config.base": "index",
+                        "apiary.config.version": str(v),
+                    },
+                },
+            }
+            for v in (2, 3, 5, 6, 7, 8)
+        ]
+        prior = json.dumps(
+            {"TaskTemplate": {"ContainerSpec": {"Configs": [{"ConfigName": "index_v5"}]}}}
+        )
+
         def runner(host, script):
             return mock.Mock(returncode=0, stdout=prior, stderr="")
+
         with mock.patch.object(stackctl, "log"):
-            self.assertEqual(stackctl.cmd_prune(api, argparse.Namespace(stack="probe", keep=2), runner=runner), 0)
+            self.assertEqual(
+                stackctl.cmd_prune(api, argparse.Namespace(stack="probe", keep=2), runner=runner), 0
+            )
         removed = [path.rsplit("/", 1)[-1] for method, path, _ in api.calls if method == "DELETE"]
         self.assertEqual(removed, ["id2"])
         api.calls.clear()
+
         def broken(host, script):
             return mock.Mock(returncode=1, stdout="", stderr="manager unavailable")
+
         with self.assertRaisesRegex(stackctl.Abort, "manager unavailable"):
             stackctl.cmd_prune(api, argparse.Namespace(stack="probe", keep=2), runner=broken)
         self.assertFalse(any(method == "DELETE" for method, _, _ in api.calls))
@@ -598,6 +869,7 @@ class SecretTest(unittest.TestCase):
             if method == "GET" and path.endswith("/swarm/secrets"):
                 return {"data": api.secret_rows}
             return orig(method, path, body, timeout)
+
         api.call = call
         return api
 
@@ -608,19 +880,33 @@ class SecretTest(unittest.TestCase):
 
     def test_create_versioned_from_stdin(self):
         api = self.api()
-        stackctl.cmd_secret(api, argparse.Namespace(action="create", name="tok_v2"), stdin=self.stdin(b"s3cret"))
+        stackctl.cmd_secret(
+            api, argparse.Namespace(action="create", name="tok_v2"), stdin=self.stdin(b"s3cret")
+        )
         method, path, body = api.calls[-1]
         self.assertEqual((method, path), ("POST", "/agents/{env}/swarm/secrets"))
         self.assertEqual(base64.b64decode(body["spec"]["Data"]), b"s3cret")
-        self.assertEqual(body["spec"]["Labels"], {"apiary.secret.base": "tok", "apiary.secret.version": "2"})
+        self.assertEqual(
+            body["spec"]["Labels"], {"apiary.secret.base": "tok", "apiary.secret.version": "2"}
+        )
 
     def test_refusals(self):
         with self.assertRaisesRegex(stackctl.Abort, "_vN"):
-            stackctl.cmd_secret(self.api(), argparse.Namespace(action="create", name="tok"), stdin=self.stdin(b"x"))
+            stackctl.cmd_secret(
+                self.api(), argparse.Namespace(action="create", name="tok"), stdin=self.stdin(b"x")
+            )
         with self.assertRaisesRegex(stackctl.Abort, "tok_v3"):
-            stackctl.cmd_secret(self.api(["tok_v2"]), argparse.Namespace(action="create", name="tok_v2"), stdin=self.stdin(b"x"))
+            stackctl.cmd_secret(
+                self.api(["tok_v2"]),
+                argparse.Namespace(action="create", name="tok_v2"),
+                stdin=self.stdin(b"x"),
+            )
         with self.assertRaisesRegex(stackctl.Abort, "empty"):
-            stackctl.cmd_secret(self.api(), argparse.Namespace(action="create", name="tok_v1"), stdin=self.stdin(b""))
+            stackctl.cmd_secret(
+                self.api(),
+                argparse.Namespace(action="create", name="tok_v1"),
+                stdin=self.stdin(b""),
+            )
 
 
 if __name__ == "__main__":

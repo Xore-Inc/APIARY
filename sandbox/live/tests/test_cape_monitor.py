@@ -26,7 +26,11 @@ def _element(name: str, value) -> bytes:
     if isinstance(value, bool):
         return b"\x08" + key + (b"\x01" if value else b"\x00")
     if isinstance(value, int):
-        return b"\x10" + key + struct.pack("<i", value) if -2**31 <= value < 2**31 else b"\x12" + key + struct.pack("<q", value)
+        return (
+            b"\x10" + key + struct.pack("<i", value)
+            if -(2**31) <= value < 2**31
+            else b"\x12" + key + struct.pack("<q", value)
+        )
     if isinstance(value, str):
         raw = value.encode() + b"\0"
         return b"\x02" + key + struct.pack("<i", len(raw)) + raw
@@ -44,7 +48,7 @@ def doc(fields: dict) -> bytes:
     return struct.pack("<i", len(body) + 4) + body
 
 
-START = 1796540000.0   # the guest's clock, five hours ahead of this host's in the real task
+START = 1796540000.0  # the guest's clock, five hours ahead of this host's in the real task
 FILETIME = int((START + 11644473600) * 1e7)
 
 
@@ -53,16 +57,53 @@ class Log:
 
     def __init__(self, pid: int, ppid: int, exe: str, cmd: str):
         self.pid, self.index, self.parts = pid, {}, []
-        self.call("__process__", "__notification__", ["is_success", "retval", "TimeLow", "TimeHigh", "ProcessIdentifier",
-                                                       "ParentProcessIdentifier", "ModulePath"],
-                  [1, 0, FILETIME & 0xFFFFFFFF if FILETIME & 0xFFFFFFFF < 2**31 else (FILETIME & 0xFFFFFFFF) - 2**32,
-                   FILETIME >> 32, pid, ppid, exe.encode()], 0)
-        self.call("__environ__", "__notification__", ["is_success", "retval", "UserName", "CommandLine"], [1, 0, b"analyst", cmd.encode()], 1)
+        self.call(
+            "__process__",
+            "__notification__",
+            [
+                "is_success",
+                "retval",
+                "TimeLow",
+                "TimeHigh",
+                "ProcessIdentifier",
+                "ParentProcessIdentifier",
+                "ModulePath",
+            ],
+            [
+                1,
+                0,
+                FILETIME & 0xFFFFFFFF
+                if FILETIME & 0xFFFFFFFF < 2**31
+                else (FILETIME & 0xFFFFFFFF) - 2**32,
+                FILETIME >> 32,
+                pid,
+                ppid,
+                exe.encode(),
+            ],
+            0,
+        )
+        self.call(
+            "__environ__",
+            "__notification__",
+            ["is_success", "retval", "UserName", "CommandLine"],
+            [1, 0, b"analyst", cmd.encode()],
+            1,
+        )
 
     def call(self, api: str, category: str, names: list, args: list, t_ms: int, **extra):
         if api not in self.index:
             self.index[api] = len(self.index)
-            self.parts.append(doc({"I": self.index[api], "name": api, "type": "info", "category": category, "args": names}))
+            self.parts.append(
+                doc(
+                    {
+                        "I": self.index[api],
+                        "name": api,
+                        "type": "info",
+                        "category": category,
+                        "args": names,
+                    }
+                )
+            )
         self.parts.append(doc({"I": self.index[api], "T": 4242, "t": t_ms, "args": args, **extra}))
 
     def bytes(self) -> bytes:
@@ -70,40 +111,151 @@ class Log:
 
 
 def sample_log() -> Log:
-    log = Log(4404, 9392, "C:\\Windows\\SysWOW64\\curl.exe", "curl.exe -s http://apiary-ids-selftest.example.com/")
+    log = Log(
+        4404,
+        9392,
+        "C:\\Windows\\SysWOW64\\curl.exe",
+        "curl.exe -s http://apiary-ids-selftest.example.com/",
+    )
     ok = [1, 0]
-    log.call("getaddrinfo", "network", ["is_success", "retval", "NodeName", "ServiceName"], ok + [b"apiary-ids-selftest.example.com", b"80"], 100)
-    log.call("connect", "network", ["is_success", "retval", "socket", "ip", "port"], [0, -1, 812, b"10.40.50.2", 80], 120)
-    for t in (130, 131):   # the same file twice: one event
-        log.call("NtCreateFile", "filesystem", ["is_success", "retval", "FileHandle", "DesiredAccess", "FileName", "CreateDisposition", "ExistedBefore"],
-                 ok + [872, 1074790528, b"C:\\Users\\analyst\\AppData\\Local\\Temp\\run.bat", 5, b"no"], t)
-    log.call("NtCreateFile", "filesystem", ["is_success", "retval", "FileHandle", "DesiredAccess", "FileName", "CreateDisposition", "ExistedBefore"],
-             ok + [873, 1, b"C:\\Windows\\System32\\kernel32.dll", 1, b"yes"], 132)   # an open of an existing file: no event
-    log.call("NtWriteFile", "filesystem", ["is_success", "retval", "FileHandle", "HandleName", "Buffer", "Length"],
-             ok + [872, b"C:\\Users\\analyst\\AppData\\Local\\Temp\\run.bat", b"@echo off\r\n", 11], 140)
-    log.call("NtWriteFile", "filesystem", ["is_success", "retval", "FileHandle", "HandleName", "Buffer", "Length"],
-             ok + [160, b"\\Device\\ConDrv", b"x", 1], 141)   # the console: no event
-    log.call("NtSetValueKey", "registry", ["is_success", "retval", "KeyHandle", "ValueName", "Type", "Buffer", "FullName"],
-             ok + [648, b"Updater", 1, "C:\\run.bat".encode("utf-16-le") + b"\0\0",
-                   b"HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater"], 150)
-    log.call("NtQueryValueKey", "registry", ["is_success", "retval", "KeyHandle", "ValueName", "FullName"], ok + [648, b"x", b"HKLM\\x"], 151)
-    log.call("CreateProcessW", "process", ["is_success", "retval", "ApplicationName", "CommandLine", "ProcessId"],
-             [1, 1, b"C:\\Windows\\system32\\cmd.exe", b"cmd.exe /c run.bat", 5000], 160)
-    log.call("NtWriteVirtualMemory", "process", ["is_success", "retval", "ProcessHandle", "BaseAddress", "Buffer", "ProcessId"],
-             ok + [720, 4096, b"\x90\x90", 5000], 170)
-    log.call("NtTerminateProcess", "process", ["is_success", "retval", "ProcessHandle", "ExitCode"], ok + [-1, 0], 200)
+    log.call(
+        "getaddrinfo",
+        "network",
+        ["is_success", "retval", "NodeName", "ServiceName"],
+        ok + [b"apiary-ids-selftest.example.com", b"80"],
+        100,
+    )
+    log.call(
+        "connect",
+        "network",
+        ["is_success", "retval", "socket", "ip", "port"],
+        [0, -1, 812, b"10.40.50.2", 80],
+        120,
+    )
+    for t in (130, 131):  # the same file twice: one event
+        log.call(
+            "NtCreateFile",
+            "filesystem",
+            [
+                "is_success",
+                "retval",
+                "FileHandle",
+                "DesiredAccess",
+                "FileName",
+                "CreateDisposition",
+                "ExistedBefore",
+            ],
+            ok + [872, 1074790528, b"C:\\Users\\analyst\\AppData\\Local\\Temp\\run.bat", 5, b"no"],
+            t,
+        )
+    log.call(
+        "NtCreateFile",
+        "filesystem",
+        [
+            "is_success",
+            "retval",
+            "FileHandle",
+            "DesiredAccess",
+            "FileName",
+            "CreateDisposition",
+            "ExistedBefore",
+        ],
+        ok + [873, 1, b"C:\\Windows\\System32\\kernel32.dll", 1, b"yes"],
+        132,
+    )  # an open of an existing file: no event
+    log.call(
+        "NtWriteFile",
+        "filesystem",
+        ["is_success", "retval", "FileHandle", "HandleName", "Buffer", "Length"],
+        ok + [872, b"C:\\Users\\analyst\\AppData\\Local\\Temp\\run.bat", b"@echo off\r\n", 11],
+        140,
+    )
+    log.call(
+        "NtWriteFile",
+        "filesystem",
+        ["is_success", "retval", "FileHandle", "HandleName", "Buffer", "Length"],
+        ok + [160, b"\\Device\\ConDrv", b"x", 1],
+        141,
+    )  # the console: no event
+    log.call(
+        "NtSetValueKey",
+        "registry",
+        ["is_success", "retval", "KeyHandle", "ValueName", "Type", "Buffer", "FullName"],
+        ok
+        + [
+            648,
+            b"Updater",
+            1,
+            "C:\\run.bat".encode("utf-16-le") + b"\0\0",
+            b"HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater",
+        ],
+        150,
+    )
+    log.call(
+        "NtQueryValueKey",
+        "registry",
+        ["is_success", "retval", "KeyHandle", "ValueName", "FullName"],
+        ok + [648, b"x", b"HKLM\\x"],
+        151,
+    )
+    log.call(
+        "CreateProcessW",
+        "process",
+        ["is_success", "retval", "ApplicationName", "CommandLine", "ProcessId"],
+        [1, 1, b"C:\\Windows\\system32\\cmd.exe", b"cmd.exe /c run.bat", 5000],
+        160,
+    )
+    log.call(
+        "NtWriteVirtualMemory",
+        "process",
+        ["is_success", "retval", "ProcessHandle", "BaseAddress", "Buffer", "ProcessId"],
+        ok + [720, 4096, b"\x90\x90", 5000],
+        170,
+    )
+    log.call(
+        "NtTerminateProcess",
+        "process",
+        ["is_success", "retval", "ProcessHandle", "ExitCode"],
+        ok + [-1, 0],
+        200,
+    )
     return log
 
 
 class Bson(unittest.TestCase):
     def test_round_trip_of_the_types_capemon_writes(self):
-        raw = doc({"i": 7, "q": 2**40, "s": "text", "b": b"\x00\x01", "t": True, "a": [1, b"x"], "d": {"k": "v"}})
-        self.assertEqual(cape_monitor.decode_doc(raw), {"i": 7, "q": 2**40, "s": "text", "b": b"\x00\x01", "t": True, "a": [1, b"x"], "d": {"k": "v"}})
+        raw = doc(
+            {
+                "i": 7,
+                "q": 2**40,
+                "s": "text",
+                "b": b"\x00\x01",
+                "t": True,
+                "a": [1, b"x"],
+                "d": {"k": "v"},
+            }
+        )
+        self.assertEqual(
+            cape_monitor.decode_doc(raw),
+            {
+                "i": 7,
+                "q": 2**40,
+                "s": "text",
+                "b": b"\x00\x01",
+                "t": True,
+                "a": [1, b"x"],
+                "d": {"k": "v"},
+            },
+        )
 
     def test_malformed_documents_are_refused(self):
         good = doc({"s": "text"})
-        for bad in (good[:-1], struct.pack("<i", 3) + good[4:], good[:4] + b"\x07s\0" + b"\0" * 12 + b"\0",
-                    doc({"s": "x"}).replace(struct.pack("<i", 2), struct.pack("<i", 999))):
+        for bad in (
+            good[:-1],
+            struct.pack("<i", 3) + good[4:],
+            good[:4] + b"\x07s\0" + b"\0" * 12 + b"\0",
+            doc({"s": "x"}).replace(struct.pack("<i", 2), struct.pack("<i", 999)),
+        ):
             with self.assertRaises(cape_monitor.BsonError):
                 cape_monitor.decode_doc(bad)
 
@@ -138,26 +290,44 @@ class Monitor(unittest.TestCase):
     def test_a_process_log_becomes_feed_events(self):
         path = self.logs / "4404.bson"
         path.write_bytes(sample_log().bytes())
-        host_arrival = 1796522000.0     # this host's clock when the last message (t=200 ms) arrived
+        host_arrival = 1796522000.0  # this host's clock when the last message (t=200 ms) arrived
         os.utime(path, (host_arrival, host_arrival))
         monitor = cape_monitor.CapeMonitor(self.logs, None)
         events = self.drain(monitor, now=1796529999.0)
         kinds = [(e["k"], e.get("op", e.get("what", ""))) for e in events]
-        self.assertEqual(kinds, [("proc", ""), ("gdns", ""), ("gnet", ""), ("file", "create"), ("file", "write"), ("reg", "set"),
-                                 ("proc", ""), ("gsys", "Writes another process's memory"), ("proc_exit", "")])
+        self.assertEqual(
+            kinds,
+            [
+                ("proc", ""),
+                ("gdns", ""),
+                ("gnet", ""),
+                ("file", "create"),
+                ("file", "write"),
+                ("reg", "set"),
+                ("proc", ""),
+                ("gsys", "Writes another process's memory"),
+                ("proc_exit", ""),
+            ],
+        )
         proc = events[0]
-        self.assertEqual((proc["pid"], proc["ppid"], proc["name"], proc["user"], proc["source"], proc["origin"]),
-                         (4404, 9392, "curl.exe", "analyst", "cape", "sample"))
+        self.assertEqual(
+            (proc["pid"], proc["ppid"], proc["name"], proc["user"], proc["source"], proc["origin"]),
+            (4404, 9392, "curl.exe", "analyst", "cape", "sample"),
+        )
         self.assertIn("apiary-ids-selftest.example.com", proc["cmd"])
         reg = events[5]
         self.assertEqual(reg["details"], "C:\\run.bat")
         self.assertTrue(reg["key"].endswith("\\Run\\Updater"))
         self.assertEqual(reg["data"]["Api"], "NtSetValueKey")
         child = events[6]
-        self.assertEqual((child["pid"], child["ppid"], child["cmd"]), (5000, 4404, "cmd.exe /c run.bat"))
+        self.assertEqual(
+            (child["pid"], child["ppid"], child["cmd"]), (5000, 4404, "cmd.exe /c run.bat")
+        )
         self.assertEqual(events[7]["target_pid"], 5000)
         write = events[4]
-        self.assertEqual(write["data"]["Buffer"], "@echo off  ")       # text stays text, control characters out
+        self.assertEqual(
+            write["data"]["Buffer"], "@echo off  "
+        )  # text stays text, control characters out
         # Times: the guest's clock moved onto this host's by the file's last write.
         offset = host_arrival - (START + 0.2)
         self.assertAlmostEqual(monitor.offset, offset, places=2)
@@ -208,13 +378,27 @@ class Monitor(unittest.TestCase):
     def test_files_json_lines_become_file_events(self):
         files = self.root / "files.json"
         sha = "ea8bc7dca2ede81e72de33c398d1d47b60d1e1c90040ef56e8acdc4182ef0253"
-        files.write_text(json.dumps({"path": f"files/{sha}", "filepath": "C:\\Windows\\mssecsvc.exe", "pids": [8056], "ppids": [],
-                                     "metadata": "", "category": "files"}) + "\n" + '{"path": "files/x", "filepath": "C:\\\\y", "pids": [1], "categ')
+        files.write_text(
+            json.dumps(
+                {
+                    "path": f"files/{sha}",
+                    "filepath": "C:\\Windows\\mssecsvc.exe",
+                    "pids": [8056],
+                    "ppids": [],
+                    "metadata": "",
+                    "category": "files",
+                }
+            )
+            + "\n"
+            + '{"path": "files/x", "filepath": "C:\\\\y", "pids": [1], "categ'
+        )
         monitor = cape_monitor.CapeMonitor(None, files)
         events = self.drain(monitor)
         self.assertEqual(len(events), 1)
-        self.assertEqual((events[0]["sha256"], events[0]["path"], events[0]["pid"], events[0]["op"]),
-                         (sha, "C:\\Windows\\mssecsvc.exe", 8056, "uploaded (files)"))
+        self.assertEqual(
+            (events[0]["sha256"], events[0]["path"], events[0]["pid"], events[0]["op"]),
+            (sha, "C:\\Windows\\mssecsvc.exe", 8056, "uploaded (files)"),
+        )
         with files.open("a") as handle:
             handle.write('ory": "procdump"}\n')
         later = self.drain(monitor)
@@ -227,7 +411,11 @@ class FeedWiring(unittest.TestCase):
             logs = Path(tmp) / "logs"
             logs.mkdir()
             (logs / "4404.bson").write_bytes(sample_log().bytes())
-            state = {"route": "cape", "run_id": "run_0123abcd", "feeds": {"cape_logs": str(logs), "cape_files": str(Path(tmp) / "files.json")}}
+            state = {
+                "route": "cape",
+                "run_id": "run_0123abcd",
+                "feeds": {"cape_logs": str(logs), "cape_files": str(Path(tmp) / "files.json")},
+            }
             sources = live_feed.sources_of(state)
             for tab in ("processes", "files", "registry", "guest_network"):
                 self.assertTrue(sources[tab]["live"], tab)
@@ -245,14 +433,34 @@ class FixedEnd(unittest.TestCase):
     def test_cape_refuses_added_time_and_stop_but_hands_control_over(self):
         with tempfile.TemporaryDirectory() as tmp:
             sent = []
-            ctl = live_control.Control(route="cape", run_id="run_0123abcd", domain="win11-cape", control_mode="hybrid", duration=120,
-                                       extend_max=300, idle_fallback=60, boot_allowance=0, actions=Path(tmp) / "a.jsonl", now=1000.0,
-                                       sender=lambda d, k: sent.append(k) or True, directory=Path(tmp), fixed_end=True)
-            for action in ({"action": "extend", "seconds": 60}, {"action": "stop"}, {"action": "take"}, {"action": "release"}):
+            ctl = live_control.Control(
+                route="cape",
+                run_id="run_0123abcd",
+                domain="win11-cape",
+                control_mode="hybrid",
+                duration=120,
+                extend_max=300,
+                idle_fallback=60,
+                boot_allowance=0,
+                actions=Path(tmp) / "a.jsonl",
+                now=1000.0,
+                sender=lambda d, k: sent.append(k) or True,
+                directory=Path(tmp),
+                fixed_end=True,
+            )
+            for action in (
+                {"action": "extend", "seconds": 60},
+                {"action": "stop"},
+                {"action": "take"},
+                {"action": "release"},
+            ):
                 ctl.apply({"run_id": "run_0123abcd", "actor": "rachel", **action}, 1001.0)
-            ctl.tick(5000.0)        # long past the end: nothing is sent, CAPE ends the task itself
+            ctl.tick(5000.0)  # long past the end: nothing is sent, CAPE ends the task itself
             log = [json.loads(line) for line in (Path(tmp) / "a.jsonl").read_text().splitlines()]
-            self.assertEqual([e["action"] for e in log], ["session", "refused", "refused", "take-control", "hand-back"])
+            self.assertEqual(
+                [e["action"] for e in log],
+                ["session", "refused", "refused", "take-control", "hand-back"],
+            )
             self.assertTrue(log[0]["detail"]["fixed_end"])
             self.assertEqual(sent, ["KEY_F13", "KEY_F14"])
             self.assertEqual(ctl.cap_ends_by, ctl.ends_by)

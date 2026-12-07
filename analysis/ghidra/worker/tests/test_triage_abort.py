@@ -54,7 +54,9 @@ class StreamReassembly(unittest.TestCase):
         self.assertFalse(WORKER._prompt_was_truncated(resp["usage"], 1000))
 
     def test_unparseable_chunk_is_skipped_not_fatal(self):
-        body = io.BytesIO(b"data: not json\n\ndata: " + json.dumps(delta("ok")).encode() + b"\n\ndata: [DONE]\n\n")
+        body = io.BytesIO(
+            b"data: not json\n\ndata: " + json.dumps(delta("ok")).encode() + b"\n\ndata: [DONE]\n\n"
+        )
         resp = WORKER._read_streamed_completion(body, lambda: False)
         self.assertEqual(resp["choices"][0]["message"]["content"], "ok")
 

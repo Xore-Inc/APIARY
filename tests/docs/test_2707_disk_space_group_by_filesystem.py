@@ -28,6 +28,7 @@ like /logs and /state on the home server) and asserts exactly one alert
 line comes out, naming both labels and picking the larger directory as the
 top contributor.
 """
+
 import json
 import os
 import pathlib

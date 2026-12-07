@@ -6,6 +6,7 @@ contract, the same way test_schema_contract.py proves it for the point
 
 Run: python3 -m pytest ml-worker/tests/test_temporal_features.py -v
 """
+
 import os
 import sys
 import tempfile
@@ -42,7 +43,6 @@ def _placeholder_model_dir(name: str) -> str:
     return os.path.join(_PLACEHOLDER_MODEL_ROOT, name)
 
 
-
 class TestFeaturiseTemporalReadsTheRealSchema:
     """featurise_temporal() must read the same real fields
     models/isolation_forest.py's _get_* helpers do (#62), not the flat
@@ -51,13 +51,13 @@ class TestFeaturiseTemporalReadsTheRealSchema:
     def test_port_and_proto_resolve_against_a_real_cowrie_event(self):
         src = fixtures.COWRIE_LOGIN_FAILED["_source"]
         vec = featurise_temporal(src, inter_arrival_s=60.0)
-        assert vec[1] == pytest.approx(22 / 65535.0)   # dst_port_norm
-        assert vec[2] == pytest.approx(0 / 3.0)         # tcp -> 0
+        assert vec[1] == pytest.approx(22 / 65535.0)  # dst_port_norm
+        assert vec[2] == pytest.approx(0 / 3.0)  # tcp -> 0
 
     def test_inter_arrival_is_log_normalised_and_caller_supplied(self):
         src = fixtures.COWRIE_LOGIN_FAILED["_source"]
         near_zero = featurise_temporal(src, inter_arrival_s=0.0)[4]
-        one_hour  = featurise_temporal(src, inter_arrival_s=3600.0)[4]
+        one_hour = featurise_temporal(src, inter_arrival_s=3600.0)[4]
         assert near_zero < one_hour, "a longer gap between events must score higher, not be ignored"
 
 
@@ -83,7 +83,7 @@ class TestLSTMScoreTakesTheRealSourceDict:
         # exercises the featurise+forward path it always covered.
         model._trained = True
         scores = [model.score(src) for _ in range(SEQ_LEN + 1)]
-        assert scores[:SEQ_LEN - 1] == [None] * (SEQ_LEN - 1)
+        assert scores[: SEQ_LEN - 1] == [None] * (SEQ_LEN - 1)
         assert 0.0 <= scores[-1] <= 1.0
 
     def test_untrained_net_never_scores_even_with_a_full_window(self):
@@ -140,7 +140,9 @@ class TestBoundedCPUFallback:
         monkeypatch.setattr(lstm_mod, "MAX_TRAIN_WINDOWS", 40)
         monkeypatch.setattr(lstm_mod, "HOLDOUT_MIN", 5)
         model = LSTMAEModel(model_dir=_placeholder_model_dir("does-not-matter-5"))
-        sources = [doc["_source"] for doc in fixtures.COWRIE_SAME_IP_SEQUENCE] * 5  # far over the patched cap
+        sources = [
+            doc["_source"] for doc in fixtures.COWRIE_SAME_IP_SEQUENCE
+        ] * 5  # far over the patched cap
 
         seen_dataset_sizes = []
         orig_loader = torch.utils.data.DataLoader
@@ -152,10 +154,13 @@ class TestBoundedCPUFallback:
         monkeypatch.setattr(torch.utils.data, "DataLoader", spy_loader)
         result = model.retrain(sources)
 
-        assert seen_dataset_sizes, "retrain() must have actually trained given >BATCH_SIZE+HOLDOUT_MIN windows"
+        assert seen_dataset_sizes, (
+            "retrain() must have actually trained given >BATCH_SIZE+HOLDOUT_MIN windows"
+        )
         assert seen_dataset_sizes[0] <= 40
-        assert result.train_samples + result.holdout_samples <= 40, \
+        assert result.train_samples + result.holdout_samples <= 40, (
             "MAX_TRAIN_WINDOWS must still bound the total (train + holdout) considered"
+        )
 
 
 class TestComputeCompositeIsTheSingleSourceOfTruth:

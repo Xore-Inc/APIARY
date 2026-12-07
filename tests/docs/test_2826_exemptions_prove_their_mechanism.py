@@ -24,6 +24,7 @@ Pinned here:
 (A fourth case pinned frontend-next's self-bounding BFF writer; it left with
 that frontend in #3749.)
 """
+
 import pathlib
 import shutil
 import subprocess
@@ -71,7 +72,9 @@ def build_root(tmp_path: pathlib.Path, *, maintenance_text: str | None = None) -
 def run(root: pathlib.Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(root / "scripts" / SCRIPT.name)],
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -92,9 +95,11 @@ def test_deleting_the_rotate_lines_fails_the_exemptions_that_name_them(tmp_path)
 
     assert result.returncode == 1, result.stdout
     assert result.stderr.count("exemption unproven") == 3, result.stderr
-    for claimed in ("/logs/hellpot/HellPot.log",
-                    "/logs/canarytokens/frontend/frontend.log",
-                    "/logs/canarytokens/switchboard/switchboard.log"):
+    for claimed in (
+        "/logs/hellpot/HellPot.log",
+        "/logs/canarytokens/frontend/frontend.log",
+        "/logs/canarytokens/switchboard/switchboard.log",
+    ):
         assert claimed in result.stderr
 
 
@@ -113,5 +118,3 @@ def test_a_rotate_line_for_a_neighbouring_directory_does_not_satisfy_the_claim(t
     assert result.returncode == 1, result.stdout
     assert "exemption unproven" in result.stderr
     assert "/logs/hellpot" in result.stderr
-
-

@@ -212,24 +212,29 @@ def server_flags(num_ctx: int, *, kv_offload: bool = False) -> list[str]:
     """
     del kv_offload  # the KV axis is not the one we need; fit owns placement
     return [
-        "--fit-ctx", str(num_ctx),
+        "--fit-ctx",
+        str(num_ctx),
         # The placement lines -- `offloaded N/M layers to GPU`, the CUDA0 buffer
         # sizes -- are emitted at verbosity 4 and this build defaults to 3. So
         # without this the log says only "model loaded", identically for a CPU
         # run and a GPU one, and residency() has nothing to measure: the
         # RAM-only guard silently never fires.
-        "-lv", "4",
+        "-lv",
+        "4",
         # Tool calling is rendered through the model's jinja chat template. This
         # build defaults it to on, but a default is a property of the image, not
         # of our contract: pin it so a llama.cpp upgrade that flips it cannot
         # silently turn every tool call into plain prose.
         "--jinja",
-        "--host", "0.0.0.0",  # noqa: S104 - listens inside the llama.cpp container
-        "--port", str(LLAMA_CONTAINER_PORT),
+        "--host",
+        "0.0.0.0",  # noqa: S104 - listens inside the llama.cpp container
+        "--port",
+        str(LLAMA_CONTAINER_PORT),
     ]
 
 
 # --- Remote plumbing -------------------------------------------------------
+
 
 def free_port() -> int:
     """An unused local port for one model's tunnel.
@@ -266,7 +271,9 @@ class Remote:
     def run(self, *argv: str, timeout: int = 120) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", self.host, *argv],
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
         )
 
     def docker(self, *argv: str, timeout: int = 120) -> subprocess.CompletedProcess:
@@ -280,15 +287,21 @@ class Remote:
         volume somewhere else on the host.
         """
         completed = self.docker(
-            "run", "--rm", "--network", "none",
-            "-v", f"{volume}:/root/.ollama:ro",
-            "--entrypoint", "cat", LLAMA_IMAGE, path,
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "-v",
+            f"{volume}:/root/.ollama:ro",
+            "--entrypoint",
+            "cat",
+            LLAMA_IMAGE,
+            path,
             timeout=180,
         )
         if completed.returncode != 0:
             raise OSError(
-                f"could not read {path} from {volume}: "
-                f"{' '.join(completed.stderr.split())[-200:]}"
+                f"could not read {path} from {volume}: {' '.join(completed.stderr.split())[-200:]}"
             )
         return completed.stdout
 
@@ -300,10 +313,21 @@ class Remote:
         every interface.
         """
         proc = subprocess.Popen(
-            ["ssh", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30",
-             "-o", "ConnectTimeout=10", "-N",
-             "-L", f"{local_port}:127.0.0.1:{remote_port}", self.host],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            [
+                "ssh",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-o",
+                "ServerAliveInterval=30",
+                "-o",
+                "ConnectTimeout=10",
+                "-N",
+                "-L",
+                f"{local_port}:127.0.0.1:{remote_port}",
+                self.host,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         deadline = time.monotonic() + LLAMA_TUNNEL_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
@@ -436,8 +460,7 @@ def installed_tags(base_url: str, request_json) -> list[dict[str, Any]]:
     record for what is an unreadable metadata endpoint. That is the same
     misreading `require_ollama_endpoint()` exists to prevent one layer up.
     """
-    payload = request_json(f"{base_url}/api/tags",
-                          timeout=ENDPOINT_PROBE_TIMEOUT_SECONDS)
+    payload = request_json(f"{base_url}/api/tags", timeout=ENDPOINT_PROBE_TIMEOUT_SECONDS)
     if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
         raise WrongEndpoint(
             f"{base_url}/api/tags did not answer with an Ollama tag list "
@@ -446,7 +469,9 @@ def installed_tags(base_url: str, request_json) -> list[dict[str, Any]]:
     return payload["models"]
 
 
-def resolve_gguf(remote: Remote, model: str, tags: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def resolve_gguf(
+    remote: Remote, model: str, tags: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     """The GGUF to load for `model`, plus what the record needs to name it."""
     path = manifest_path(model, tags)
     gguf = gguf_from_manifest(json.loads(remote.read_in_container(path)))
@@ -506,22 +531,51 @@ def canonical_tag(tags: list[dict[str, Any]], model: str) -> str | None:
 # session schema is a reviewed artifact pinned by
 # SESSION_EFFECTIVE_SCHEMA_SHA256, so pinning what it may contain here is the
 # same contract by another name.
-SCHEMA_KEYWORDS = frozenset({
-    "type", "properties", "required", "additionalProperties",
-    "items", "enum", "const", "description", "title", "default",
-    "minItems", "maxItems", "minLength", "maxLength", "pattern",
-    "anyOf", "oneOf", "allOf", "not", "definitions", "$defs", "$ref",
-})
+SCHEMA_KEYWORDS = frozenset(
+    {
+        "type",
+        "properties",
+        "required",
+        "additionalProperties",
+        "items",
+        "enum",
+        "const",
+        "description",
+        "title",
+        "default",
+        "minItems",
+        "maxItems",
+        "minLength",
+        "maxLength",
+        "pattern",
+        "anyOf",
+        "oneOf",
+        "allOf",
+        "not",
+        "definitions",
+        "$defs",
+        "$ref",
+    }
+)
 # These are *keywords*, checked at keyword positions only. A schema's own property
 # names sit under `properties` as keys of the very same dict, so walking every
 # key would read `intent`, `summary` and `mitre_attack` as keywords and reject the
 # shipped session schema -- which is the failure this guard must not have.
 # SCHEMA_VALUE_KEYWORDS names the keys whose *values* are schemas (or lists/maps
 # of them), and only those get walked.
-SCHEMA_VALUE_KEYWORDS = frozenset({
-    "properties", "items", "additionalProperties", "not",
-    "anyOf", "oneOf", "allOf", "definitions", "$defs",
-})
+SCHEMA_VALUE_KEYWORDS = frozenset(
+    {
+        "properties",
+        "items",
+        "additionalProperties",
+        "not",
+        "anyOf",
+        "oneOf",
+        "allOf",
+        "definitions",
+        "$defs",
+    }
+)
 SCHEMA_MAP_KEYWORDS = frozenset({"properties", "definitions", "$defs"})
 # `"$ref": "#/$defs/x"` is the one indirection a reviewable schema uses and the
 # grammar builder resolves the pointer against the same document, so a local
@@ -811,6 +865,7 @@ def from_wire(payload: dict[str, Any]) -> dict[str, Any]:
 
 # --- The server ------------------------------------------------------------
 
+
 class EngineUnavailable(RuntimeError):
     """This model cannot be served by llama.cpp; the caller may fall back."""
 
@@ -843,9 +898,7 @@ class LlamaCppServer:
         # would be a cycle.
         self._request_timeout = request_timeout
         self.log = log or (lambda _message: None)
-        self.name = "ghidra-llamacpp-" + "".join(
-            char if char.isalnum() else "-" for char in model
-        )
+        self.name = "ghidra-llamacpp-" + "".join(char if char.isalnum() else "-" for char in model)
         self.port = LLAMA_CONTAINER_PORT
         self.local_port = free_port()
         # The one endpoint this server answers on, reached through the tunnel.
@@ -912,14 +965,25 @@ class LlamaCppServer:
         # Kill any leftover containers from previous models that still hold port 8080.
         self.remote.docker("ps", "-q", "--filter", "name=ghidra-llamacpp-", timeout=30)
         # ^ prints nothing when none exist; docker rm -f on empty input is a no-op.
-        self.remote.docker("rm", "-f", "$(docker ps -q --filter name=ghidra-llamacpp-)", timeout=180)
+        self.remote.docker(
+            "rm", "-f", "$(docker ps -q --filter name=ghidra-llamacpp-)", timeout=180
+        )
         argv = [
-            "run", "-d", "--name", self.name, "--gpus", "all",
-            "-v", f"{OLLAMA_VOLUME}:/root/.ollama:ro",
-            "-p", f"127.0.0.1:{self.port}:{self.port}",
-            "--entrypoint", LLAMA_BINARY,
+            "run",
+            "-d",
+            "--name",
+            self.name,
+            "--gpus",
+            "all",
+            "-v",
+            f"{OLLAMA_VOLUME}:/root/.ollama:ro",
+            "-p",
+            f"127.0.0.1:{self.port}:{self.port}",
+            "--entrypoint",
+            LLAMA_BINARY,
             LLAMA_IMAGE,
-            "-m", self.gguf["gguf"],
+            "-m",
+            self.gguf["gguf"],
             *server_flags(self.num_ctx, kv_offload=kv_offload),
         ]
         completed = self.remote.docker(*argv, timeout=180)
@@ -999,9 +1063,7 @@ class LlamaCppServer:
             if self.healthy():
                 return
             time.sleep(5)
-        raise RuntimeError(
-            f"llama-server was still loading after {LLAMA_LOAD_TIMEOUT_SECONDS}s"
-        )
+        raise RuntimeError(f"llama-server was still loading after {LLAMA_LOAD_TIMEOUT_SECONDS}s")
 
     def exit_code(self) -> Any:
         completed = self.remote.docker(
@@ -1011,9 +1073,7 @@ class LlamaCppServer:
 
     def healthy(self) -> bool:
         try:
-            with urllib.request.urlopen(
-                f"{self.api_root}/health", timeout=5
-            ) as response:
+            with urllib.request.urlopen(f"{self.api_root}/health", timeout=5) as response:
                 return json.loads(response.read()).get("status") == "ok"
         except (urllib.error.URLError, TimeoutError, ValueError, OSError):
             return False
@@ -1059,7 +1119,9 @@ class LlamaCppServer:
 
     def vram_used_mib(self) -> int | None:
         completed = self.remote.run(
-            "nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits",
+            "nvidia-smi",
+            "--query-gpu=memory.used",
+            "--format=csv,noheader,nounits",
             timeout=20,
         )
         if completed.returncode != 0:
@@ -1070,9 +1132,7 @@ class LlamaCppServer:
             return None
 
     def container_state(self) -> str | None:
-        completed = self.remote.docker(
-            "inspect", "-f", "{{.State.Status}}", self.name, timeout=30
-        )
+        completed = self.remote.docker("inspect", "-f", "{{.State.Status}}", self.name, timeout=30)
         value = completed.stdout.strip()
         return value if completed.returncode == 0 and value else None
 
@@ -1154,7 +1214,7 @@ class LlamaCppServer:
         # CPU-only run is then recorded as a full GPU offload.
         placements = list(re.finditer(r"offloaded (\d+)/(\d+) layers", text))
         layers = placements[-1] if placements else None
-        final = text[layers.start():] if layers else text
+        final = text[layers.start() :] if layers else text
         vram = re.search(r"CUDA0 model buffer size = ([\d.]+) MiB", final)
         kv = re.search(r"CUDA0 KV buffer size =\s*([\d.]+) MiB", final)
         ctx = re.search(r"n_ctx\s*=\s*(\d+)", text)
@@ -1222,8 +1282,9 @@ class LlamaCppServer:
         }
 
     # -- the transport -----------------------------------------------------
-    def request_json(self, _url: str, body: dict[str, Any] | None = None,
-                     timeout: int | None = None) -> dict[str, Any]:
+    def request_json(
+        self, _url: str, body: dict[str, Any] | None = None, timeout: int | None = None
+    ) -> dict[str, Any]:
         """Drop-in for the harness's `request_json(url, body, timeout)`.
 
         `url` is ignored: this is one model on one server, so there is exactly
@@ -1238,7 +1299,8 @@ class LlamaCppServer:
         data = json.dumps(to_wire(body or {})).encode()
         request = urllib.request.Request(
             self.endpoint or f"{self.api_root}/v1/chat/completions",
-            data=data, headers={"Content-Type": "application/json"},
+            data=data,
+            headers={"Content-Type": "application/json"},
         )
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return from_wire(json.loads(response.read()))
@@ -1250,9 +1312,12 @@ def ollama_transport(base_url: str, request_json) -> Any:
     Not a class. The fallback has no lifecycle and no translation, so anything
     more would be a second implementation of nothing.
     """
-    def post(url: str, body: dict[str, Any] | None = None,
-             timeout: int | None = None) -> dict[str, Any]:
+
+    def post(
+        url: str, body: dict[str, Any] | None = None, timeout: int | None = None
+    ) -> dict[str, Any]:
         return request_json(url, body, timeout)
+
     return post
 
 
@@ -1264,15 +1329,18 @@ def colibri_transport(base_url: str, request_json) -> Any:
     """
     endpoint = f"{base_url.rstrip('/')}/v1/chat/completions"
 
-    def post(url: str, body: dict[str, Any] | None = None,
-             timeout: int | None = None) -> dict[str, Any]:
+    def post(
+        url: str, body: dict[str, Any] | None = None, timeout: int | None = None
+    ) -> dict[str, Any]:
         data = json.dumps(to_wire(body or {})).encode()
         request = urllib.request.Request(
-            endpoint, data=data,
+            endpoint,
+            data=data,
             headers={"Content-Type": "application/json"},
         )
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return from_wire(json.loads(response.read()))
+
     return post
 
 
@@ -1334,6 +1402,7 @@ def probe_ollama_endpoint(base_url: str, request_json) -> dict[str, Any]:
 
 
 # --- Selection -------------------------------------------------------------
+
 
 class ModelSession:
     """One model, served by whichever engine can serve it, for one slot's run.
@@ -1404,8 +1473,7 @@ class ModelSession:
             # verbatim in the record, because "fell back" without the cause is
             # not reproducible.
             self.fallback_reason = f"{type(exc).__name__}: {exc}"
-            self.log(f"{self.model}: llama.cpp unavailable ({self.fallback_reason}); "
-                     f"falling back")
+            self.log(f"{self.model}: llama.cpp unavailable ({self.fallback_reason}); falling back")
             # Tear down here rather than leaving it to close(). A start that
             # raises *after* `docker run -d` leaves a live container holding
             # whatever VRAM it allocated, and this function is about to return a
@@ -1417,21 +1485,24 @@ class ModelSession:
             try:
                 self.close()
             except Exception as teardown_exc:  # noqa: BLE001 -- best-effort
-                self.log(f"{self.model}: llama-server teardown after a failed "
-                         f"start did not complete: {teardown_exc}")
+                self.log(
+                    f"{self.model}: llama-server teardown after a failed "
+                    f"start did not complete: {teardown_exc}"
+                )
             # Try colibri as intermediate fallback for big models
             if self.colibri_base_url:
                 try:
                     self.engine = "colibri"
                     self.fallback_engine = "ollama"
-                    self.transport = colibri_transport(
-                        self.colibri_base_url, self.request_json)
+                    self.transport = colibri_transport(self.colibri_base_url, self.request_json)
                     self.log(f"{self.model}: serving on colibri")
                     return self.transport
                 except Exception as colibri_exc:
-                    self.log(f"{self.model}: colibri unavailable "
-                             f"({type(colibri_exc).__name__}: {colibri_exc}); "
-                             f"falling back to Ollama")
+                    self.log(
+                        f"{self.model}: colibri unavailable "
+                        f"({type(colibri_exc).__name__}: {colibri_exc}); "
+                        f"falling back to Ollama"
+                    )
             self.fallback_engine = "ollama"
             self.engine = "ollama"
             self.transport = ollama_transport(self.base_url, self.request_json)
@@ -1449,7 +1520,9 @@ class ModelSession:
         tags = installed_tags(self.base_url, self.request_json)
         gguf = resolve_gguf(remote, self.model, tags)
         server = LlamaCppServer(
-            remote, self.model, gguf,
+            remote,
+            self.model,
+            gguf,
             num_ctx=self.num_ctx,
             request_timeout=self.request_timeout,
             log=self.log,
@@ -1521,17 +1594,29 @@ class ModelSession:
             # Nothing was ever opened (a caller that pinned the engine without
             # serving). Still the same shape, so a comparison does not have to
             # special-case it.
-            record.update({
-                "image": None, "binary": None, "gguf": None, "gguf_sha256": None,
-                "flags": None, "kv_offload_disabled": False,
-                "vram_oom_on_first_attempt": False, "gpu_wait": {}, "started_at": None,
-                # Unmeasured, and stated as such rather than left absent: the
-                # shape of a serving record cannot depend on which branch filled
-                # it in.
-                "gpu_layers": None, "layers_total": None, "vram_mib": None,
-                "kv_cache_mib": None, "n_ctx": None, "ram_offloaded": None,
-                "n_ctx_requested": self.num_ctx,
-            })
+            record.update(
+                {
+                    "image": None,
+                    "binary": None,
+                    "gguf": None,
+                    "gguf_sha256": None,
+                    "flags": None,
+                    "kv_offload_disabled": False,
+                    "vram_oom_on_first_attempt": False,
+                    "gpu_wait": {},
+                    "started_at": None,
+                    # Unmeasured, and stated as such rather than left absent: the
+                    # shape of a serving record cannot depend on which branch filled
+                    # it in.
+                    "gpu_layers": None,
+                    "layers_total": None,
+                    "vram_mib": None,
+                    "kv_cache_mib": None,
+                    "n_ctx": None,
+                    "ram_offloaded": None,
+                    "n_ctx_requested": self.num_ctx,
+                }
+            )
         record["engine"] = self.engine
         record["fallback_engine"] = self.fallback_engine
         record["fallback_reason"] = self.fallback_reason

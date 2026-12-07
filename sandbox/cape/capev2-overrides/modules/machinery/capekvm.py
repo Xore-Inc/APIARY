@@ -52,14 +52,30 @@ def require_isolation(label):
     The bridge sysctls are re-pinned first (a NAT network or Docker turning
     ip_forward on resets forwarding on every interface)."""
     try:
-        subprocess.run(ISOLATION_GATE + ["pin-sysctl", "cape"], capture_output=True, text=True, timeout=60, check=False)
-        result = subprocess.run(ISOLATION_GATE + ["verify", "cape"], capture_output=True, text=True, timeout=120, check=False)
+        subprocess.run(
+            ISOLATION_GATE + ["pin-sysctl", "cape"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        result = subprocess.run(
+            ISOLATION_GATE + ["verify", "cape"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise CuckooMachineError(f"virbr-cape isolation could not be verified ({error}); refusing to start {label}") from error
+        raise CuckooMachineError(
+            f"virbr-cape isolation could not be verified ({error}); refusing to start {label}"
+        ) from error
     if result.returncode != 0:
         failed = [line for line in result.stdout.splitlines() if line.startswith("FAIL")]
         detail = "; ".join(failed[:5]) or result.stderr.strip() or "verify failed"
-        raise CuckooMachineError(f"virbr-cape isolation is not in place; refusing to start {label}: {detail}")
+        raise CuckooMachineError(
+            f"virbr-cape isolation is not in place; refusing to start {label}: {detail}"
+        )
     log.info("virbr-cape isolation verified before starting %s", label)
 
 
@@ -104,7 +120,9 @@ class CapeKVM(LibVirtMachinery):
             raise CuckooMachineError(f"Unable to find machine with label {label} in database.")
 
         if self._status(label) != self.POWEROFF:
-            raise CuckooMachineError(f"Trying to start a virtual machine that has not been turned off {label}")
+            raise CuckooMachineError(
+                f"Trying to start a virtual machine that has not been turned off {label}"
+            )
 
         # `label` here is the libvirt domain label (e.g. "win11-cape"), NOT
         # the config section id (e.g. "cuckoo1") -- machinery_manager.py
@@ -155,13 +173,26 @@ class CapeKVM(LibVirtMachinery):
             os.remove(vm_disk)
         try:
             subprocess.run(
-                ["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", golden_image, vm_disk],
+                [
+                    "qemu-img",
+                    "create",
+                    "-q",
+                    "-f",
+                    "qcow2",
+                    "-F",
+                    "qcow2",
+                    "-b",
+                    golden_image,
+                    vm_disk,
+                ],
                 check=True,
                 capture_output=True,
                 text=True,
             )
         except subprocess.CalledProcessError as e:
-            raise CuckooMachineError(f"Unable to recreate overlay disk for {label}: {e.stderr}") from e
+            raise CuckooMachineError(
+                f"Unable to recreate overlay disk for {label}: {e.stderr}"
+            ) from e
 
     def stop(self, label=None):
         """Power the guest off, then revert it straight away (#4049): the

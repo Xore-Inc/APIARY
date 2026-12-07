@@ -27,6 +27,7 @@ reference spelling. wordpot had the same exposure but was retired in
 
 Usage: hellpot/tests/test_xff_trust_patch.py
 """
+
 import importlib.util
 import re
 import subprocess
@@ -46,8 +47,7 @@ XFF_PATCH = HERE.parent / "xff_trust_patch.py"
 HELLPOT_COMPOSE = HERE.parents[1] / "compose.yml"
 VPS_COMPOSE = HERE.parents[4] / "vps" / "docker-compose.yml"
 WORKER_SENSORS = (
-    HERE.parents[4]
-    / "arcane/home/honeypot-dashboard/backend-service/src/ip_enrichment/sensors.rs"
+    HERE.parents[4] / "arcane/home/honeypot-dashboard/backend-service/src/ip_enrichment/sensors.rs"
 )
 
 # galah has the same second-door split (#1891) and the same cross-file
@@ -68,9 +68,7 @@ def galah_proxied_port():
     either number here."""
     ports = re.findall(r"^\s*-\s*port:\s*(\d+)\s*$", GALAH_CONFIG.read_text(), re.M)
     if len(ports) != 2:
-        raise AssertionError(
-            "expected exactly 2 ports in galah/config.yaml, found %d" % len(ports)
-        )
+        raise AssertionError("expected exactly 2 ports in galah/config.yaml, found %d" % len(ports))
     return ports[-1]
 
 
@@ -84,7 +82,7 @@ def vps_service_block(service):
         (i for i in range(starts[0] + 1, len(lines)) if re.match(r"^  \S", lines[i])),
         len(lines),
     )
-    return "\n".join(lines[starts[0]:end])
+    return "\n".join(lines[starts[0] : end])
 
 
 # Upstream yunginnanet/HellPot internal/http/router.go at the pinned ref:
@@ -92,7 +90,7 @@ def vps_service_block(service):
 # abbreviated. The patches match on exact text, so a fixture that is merely
 # similar would pass while the real build failed -- and it did, when #1908
 # added two anchors this fixture had trimmed away as scenery.
-UPSTREAM = '''package http
+UPSTREAM = """package http
 
 import (
 	"bufio"
@@ -149,13 +147,13 @@ func Serve() error {
 
 	return nil
 }
-'''
+"""
 
 
 def load(path: Path, target: Path):
     """Load a patch module with its TARGET pointed at a fixture."""
     source = path.read_text().replace(
-        'Path("/build/internal/http/router.go")', f'Path({str(target)!r})'
+        'Path("/build/internal/http/router.go")', f"Path({str(target)!r})"
     )
     spec = importlib.util.spec_from_loader(path.stem, loader=None)
     module = importlib.util.module_from_spec(spec)
@@ -198,7 +196,6 @@ class XffTrustPatch(unittest.TestCase):
         load(XFF_PATCH, self.target).main()
         self.assertEqual(first, self.target.read_text())
 
-
     def test_the_two_doors_become_separate_listeners(self):
         # The reason the sensor can answer "which way in" at all. While
         # both paths landed on config.HTTPPort, portbridge's connection log
@@ -234,11 +231,13 @@ class XffTrustPatch(unittest.TestCase):
         # gofmt is enforced on the real tree, and an import spliced at the
         # top of the block would fail it long after this patch ran.
         result = self.apply_both()
-        block = result[result.index("import ("):result.index(")", result.index("import ("))]
+        block = result[result.index("import (") : result.index(")", result.index("import ("))]
         # gofmt sorts within each blank-line-separated group, not across
         # them; the additions belong to the stdlib group, which is first.
         stdlib = block.split("\n\n")[0]
-        names = [line.strip().strip('"') for line in stdlib.splitlines() if line.strip().startswith('"')]
+        names = [
+            line.strip().strip('"') for line in stdlib.splitlines() if line.strip().startswith('"')
+        ]
         self.assertIn("net", names)
         self.assertIn("strconv", names)
         self.assertEqual(names, sorted(names), "gofmt keeps the stdlib group sorted")
@@ -248,9 +247,7 @@ class XffTrustPatch(unittest.TestCase):
         # gofmt -e parses and reports syntax errors; a patch that produces
         # unparseable Go fails the image build with a far less obvious
         # message than this one.
-        proc = subprocess.run(
-            ["gofmt", "-e", str(self.target)], capture_output=True, text=True
-        )
+        proc = subprocess.run(["gofmt", "-e", str(self.target)], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_each_added_import_appears_exactly_once(self):
@@ -259,7 +256,7 @@ class XffTrustPatch(unittest.TestCase):
         # this turns a logging change into a compile error, and a re-run
         # over an already-patched file is exactly how it would happen.
         result = self.apply_both()
-        block = result[result.index("import ("):result.index(")", result.index("import ("))]
+        block = result[result.index("import (") : result.index(")", result.index("import ("))]
         for name in ('"net"', '"strconv"'):
             self.assertEqual(block.count(name + "\n"), 1, name)
 
@@ -309,9 +306,7 @@ class ProxiedPortAgreement(unittest.TestCase):
 
     def test_the_socat_dial_matches_the_listener(self):
         port = self.module.HELLPOT_PROXIED_PORT
-        dialed = re.findall(
-            r"TCP4:[0-9.]+:(\d+)", vps_service_block("socat-hp-hellpot")
-        )
+        dialed = re.findall(r"TCP4:[0-9.]+:(\d+)", vps_service_block("socat-hp-hellpot"))
         # The VPS half of the same door: a dial at any other port is
         # connection refused on the Traefik-only path, invisible to the raw
         # path and to the healthcheck, which both stay green.
@@ -360,9 +355,7 @@ class GalahProxiedPortAgreement(unittest.TestCase):
 
     def test_the_socat_dial_matches_the_listener(self):
         port = galah_proxied_port()
-        dialed = re.findall(
-            r"TCP4:[0-9.]+:(\d+)", vps_service_block("socat-hp-galah")
-        )
+        dialed = re.findall(r"TCP4:[0-9.]+:(\d+)", vps_service_block("socat-hp-galah"))
         self.assertEqual(
             [port],
             dialed,

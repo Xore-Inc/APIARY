@@ -21,6 +21,7 @@ containers and the two protected sets and deletes the difference.
 These tests run the real script with a stand-in curl that behaves like the
 daemon's /containers/json and DELETE /containers/{id}, and a stand-in sleep.
 """
+
 import json
 import os
 import pathlib
@@ -159,7 +160,9 @@ def test_only_unprotected_stopped_containers_are_removed(tmp_path):
     # #3841: apiary.hygiene=keep survives, alone or together with a compose
     # label, and so does anything running.
     assert KEEP in remaining and BOTH in remaining and RUNNING in remaining
-    assert "2 removed, 2 kept (apiary.hygiene=keep), 1 kept (compose-managed), 0 failed" in proc.stderr
+    assert (
+        "2 removed, 2 kept (apiary.hygiene=keep), 1 kept (compose-managed), 0 failed" in proc.stderr
+    )
 
 
 def test_candidate_list_asks_for_stopped_states_only(tmp_path):
@@ -175,7 +178,11 @@ def test_candidate_list_asks_for_stopped_states_only(tmp_path):
 
 
 def test_failed_listing_skips_the_pass_without_removing_anything(tmp_path):
-    for fragment in ("%22status%22", "apiary.hygiene%3Dkeep", "com.docker.compose.project%22%5D%7D"):
+    for fragment in (
+        "%22status%22",
+        "apiary.hygiene%3Dkeep",
+        "com.docker.compose.project%22%5D%7D",
+    ):
         sub = tmp_path / fragment[:6].strip("%")
         sub.mkdir()
         urls, proc, remaining = _run_one_pass(sub, fail=fragment)

@@ -26,6 +26,7 @@ out of sync from.
 
 Usage: python arcane/home/honeypot-cowrie/cowrie/tests/test_txtcmds_priority_patch.py
 """
+
 import importlib.util
 import re
 import tempfile
@@ -39,7 +40,7 @@ GEN_SCRIPT = COWRIE_DIR / "bin" / "gen-dynamic-txtcmds.py"
 TXTCMDS = COWRIE_DIR / "txtcmds"
 
 # Verbatim from cowrie v3.0.12 (ced855a), src/cowrie/shell/protocol.py.
-UPSTREAM_FIXTURE = '''    def getCommand(self, cmd, paths, cwd):
+UPSTREAM_FIXTURE = """    def getCommand(self, cmd, paths, cwd):
         if not cmd.strip():
             return None
         path = None
@@ -47,13 +48,13 @@ UPSTREAM_FIXTURE = '''    def getCommand(self, cmd, paths, cwd):
             return self.commands[cmd]
         if cmd[0] in (".", "/"):
             path = self.fs.resolve_path(cmd, cwd)
-'''
+"""
 
 # Enough of cowrie's surroundings to execute the patched getCommand():
 # CowrieConfig for txtcmds_path, Path (both are already imported in the
 # real protocol.py, at :21 and :11), and stubs for the two collaborators
 # the patched block touches.
-HARNESS = '''
+HARNESS = """
 from pathlib import Path
 
 
@@ -74,7 +75,7 @@ class Proto:
     def txtcmd(self, data):
         return ("overlay", data)
 
-'''
+"""
 
 
 def _patched_proto(txtcmds_path):
@@ -129,9 +130,7 @@ class TxtcmdsPriorityPatchTest(unittest.TestCase):
             root = Path(d) / "txtcmds"
             (root / "usr" / "bin").mkdir(parents=True)
             (root / "usr" / "bin" / "free").write_bytes(b"persona free\n")
-            proto = _patched_proto(root)(
-                {"free": "BUILTIN_FREE", "/usr/bin/free": "BUILTIN_FREE"}
-            )
+            proto = _patched_proto(root)({"free": "BUILTIN_FREE", "/usr/bin/free": "BUILTIN_FREE"})
             self.assertEqual(
                 proto.getCommand("free", [], "/root"),
                 ("overlay", b"persona free\n"),
@@ -148,9 +147,7 @@ class TxtcmdsPriorityPatchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "txtcmds"
             (root / "bin").mkdir(parents=True)
-            proto = _patched_proto(root)(
-                {"echo": "BUILTIN_ECHO", "/bin/echo": "BUILTIN_ECHO"}
-            )
+            proto = _patched_proto(root)({"echo": "BUILTIN_ECHO", "/bin/echo": "BUILTIN_ECHO"})
             self.assertEqual(proto.getCommand("/bin/echo", [], "/root"), "BUILTIN_ECHO")
 
     def test_builtins_outside_the_allow_list_keep_winning(self):
@@ -195,16 +192,17 @@ class PersonaConsistencyTest(unittest.TestCase):
         self.assertTrue(nproc_path.is_file(), "txtcmds/usr/bin/nproc is missing (#2926)")
         nproc_count = nproc_path.read_text().strip()
         self.assertEqual(
-            nproc_count, lscpu_count,
+            nproc_count,
+            lscpu_count,
             f"nproc says {nproc_count} but lscpu says {lscpu_count} -- "
             "same contradiction #2926 was filed for",
         )
 
         gen_text = GEN_SCRIPT.read_text()
         self.assertIn(
-            "gen_nproc(root)", gen_text,
-            "gen-dynamic-txtcmds.py's main() no longer regenerates nproc "
-            "at container startup",
+            "gen_nproc(root)",
+            gen_text,
+            "gen-dynamic-txtcmds.py's main() no longer regenerates nproc at container startup",
         )
 
     def test_free_static_seed_is_persona_scale_not_a_few_gb(self):
@@ -217,7 +215,8 @@ class PersonaConsistencyTest(unittest.TestCase):
         self.assertIsNotNone(m, "free fixture has no Mem: line")
         total_kb = int(m.group(1))
         self.assertGreater(
-            total_kb, 400_000_000,
+            total_kb,
+            400_000_000,
             f"free's static seed total is {total_kb} kB, too small for the "
             "~503GB gpu01 persona (#2926)",
         )

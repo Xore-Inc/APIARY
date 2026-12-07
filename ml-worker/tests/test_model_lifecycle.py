@@ -5,6 +5,7 @@ proves against.
 
 Run: python3 -m pytest ml-worker/tests/test_model_lifecycle.py -v
 """
+
 import json
 import math
 import os
@@ -89,7 +90,9 @@ class TestAcceptDecisionPolicy:
         previous = 0.02
         ceiling = previous * iso_mod.ACCEPT_TOLERANCE
         accepted, _ = iso_mod._accept_decision(candidate_rate=ceiling, previous_rate=previous)
-        assert accepted is True, "the boundary itself must accept, not just values strictly below it"
+        assert accepted is True, (
+            "the boundary itself must accept, not just values strictly below it"
+        )
 
     def test_no_previous_model_falls_back_to_contamination_as_reference(self):
         # First-ever retrain: nothing to compare against, so CONTAMINATION
@@ -150,8 +153,9 @@ class TestRetrainAcceptanceGate:
         second = model.retrain(self._sources())
 
         assert second.accepted is False
-        assert model.iso is active_iso and model.hbos is active_hbos, \
+        assert model.iso is active_iso and model.hbos is active_hbos, (
             "a rejected candidate must never replace the currently active model"
+        )
 
     def test_rejected_candidate_writes_no_new_version_files(self, tmp_path, monkeypatch):
         model = IsoForestModel(model_dir=str(tmp_path))
@@ -200,31 +204,44 @@ class TestPercentileCalibration:
     instead of a fixed formula, so it can't go stale the same way."""
 
     def test_p50_maps_to_the_typical_anchor(self):
-        assert iso_mod._percentile_normalize(-0.48, p50=-0.48, p99=-0.68, lower_is_more_anomalous=True) == pytest.approx(0.2)
+        assert iso_mod._percentile_normalize(
+            -0.48, p50=-0.48, p99=-0.68, lower_is_more_anomalous=True
+        ) == pytest.approx(0.2)
 
     def test_p99_maps_to_the_tail_anchor(self):
-        assert iso_mod._percentile_normalize(-0.68, p50=-0.48, p99=-0.68, lower_is_more_anomalous=True) == pytest.approx(0.95)
+        assert iso_mod._percentile_normalize(
+            -0.68, p50=-0.48, p99=-0.68, lower_is_more_anomalous=True
+        ) == pytest.approx(0.95)
 
     def test_beyond_p99_asymptotically_approaches_but_never_hard_clips_at_one(self):
         # #3169: genuinely extreme raw scores should still read as
         # "very anomalous" (near 1.0) -- but via an asymptote, not a
         # hard clip, so they stay distinguishable from each other.
-        value = iso_mod._percentile_normalize(-0.90, p50=-0.48, p99=-0.68, lower_is_more_anomalous=True)
+        value = iso_mod._percentile_normalize(
+            -0.90, p50=-0.48, p99=-0.68, lower_is_more_anomalous=True
+        )
         assert 0.95 < value < 1.0
         # frac=2.9, still short of the ~3.25 float64 underflow point where
         # exp() rounds to exactly 0.0 -- see _TAIL_DECAY's rationale comment.
-        far_value = iso_mod._percentile_normalize(-1.06, p50=-0.48, p99=-0.68, lower_is_more_anomalous=True)
+        far_value = iso_mod._percentile_normalize(
+            -1.06, p50=-0.48, p99=-0.68, lower_is_more_anomalous=True
+        )
         assert far_value < 1.0
 
     def test_below_p50_extrapolates_and_clips_at_zero(self):
-        assert iso_mod._percentile_normalize(-0.10, p50=-0.48, p99=-0.68, lower_is_more_anomalous=True) == 0.0
+        assert (
+            iso_mod._percentile_normalize(-0.10, p50=-0.48, p99=-0.68, lower_is_more_anomalous=True)
+            == 0.0
+        )
 
     def test_moderately_beyond_p99_no_longer_hard_clips_to_the_ceiling(self):
         # #3169: 52.4% of live alerts sat at an indistinguishable
         # ceiling because the OLD linear formula (0.2 + frac * 0.75)
         # hit its hard clip the moment frac >= 1.0667 -- barely past
         # p99. frac=1.3 here used to clip to exactly 1.0.
-        value = iso_mod._percentile_normalize(-0.565, p50=-0.5, p99=-0.55, lower_is_more_anomalous=True)
+        value = iso_mod._percentile_normalize(
+            -0.565, p50=-0.5, p99=-0.55, lower_is_more_anomalous=True
+        )
         assert value < 1.0
         assert value == pytest.approx(1.0 - 0.05 * math.exp(-15 * 0.3))
 
@@ -239,7 +256,10 @@ class TestPercentileCalibration:
         # truly extreme outliers should read as the ceiling itself.
         fracs = [1.0, 1.1, 1.3, 1.6, 2.0, 3.0]
         raws = [p50 - f * (p50 - p99) for f in fracs]
-        values = [iso_mod._percentile_normalize(r, p50=p50, p99=p99, lower_is_more_anomalous=True) for r in raws]
+        values = [
+            iso_mod._percentile_normalize(r, p50=p50, p99=p99, lower_is_more_anomalous=True)
+            for r in raws
+        ]
         assert values == sorted(values)
         assert len(set(values)) == len(values)
         assert all(v < 1.0 for v in values)
@@ -252,21 +272,33 @@ class TestPercentileCalibration:
     def test_hbos_direction_is_reversed_higher_raw_is_more_anomalous(self):
         # pyod convention: higher decision_function = more anomalous,
         # opposite of sklearn's IsolationForest.
-        typical = iso_mod._percentile_normalize(26.66, p50=26.66, p99=30.94, lower_is_more_anomalous=False)
-        tail = iso_mod._percentile_normalize(30.94, p50=26.66, p99=30.94, lower_is_more_anomalous=False)
+        typical = iso_mod._percentile_normalize(
+            26.66, p50=26.66, p99=30.94, lower_is_more_anomalous=False
+        )
+        tail = iso_mod._percentile_normalize(
+            30.94, p50=26.66, p99=30.94, lower_is_more_anomalous=False
+        )
         assert typical == pytest.approx(0.2)
         assert tail == pytest.approx(0.95)
 
     def test_degenerate_equal_anchors_returns_neutral(self):
-        assert iso_mod._percentile_normalize(5.0, p50=5.0, p99=5.0, lower_is_more_anomalous=False) == 0.5
+        assert (
+            iso_mod._percentile_normalize(5.0, p50=5.0, p99=5.0, lower_is_more_anomalous=False)
+            == 0.5
+        )
 
     def test_batch_normalize_matches_scalar_past_p99(self):
         # #3169: the vectorized np.where path must apply the same
         # asymptote as the scalar path, not just up to frac == 1.
         p50, p99 = -0.5, -0.55
         raws = np.array([-0.5, -0.55, -0.565, -0.6, -0.75])
-        batch = iso_mod._percentile_normalize_batch(raws, p50=p50, p99=p99, lower_is_more_anomalous=True)
-        scalar = [iso_mod._percentile_normalize(r, p50=p50, p99=p99, lower_is_more_anomalous=True) for r in raws]
+        batch = iso_mod._percentile_normalize_batch(
+            raws, p50=p50, p99=p99, lower_is_more_anomalous=True
+        )
+        scalar = [
+            iso_mod._percentile_normalize(r, p50=p50, p99=p99, lower_is_more_anomalous=True)
+            for r in raws
+        ]
         assert list(batch) == pytest.approx(scalar)
 
 
@@ -296,19 +328,29 @@ class TestRetrainAttachesCalibration:
         out = []
         for i in range(n):
             ip = f"203.0.113.{(i % 250) + 1}"
-            out.append({
-                **fixtures.COWRIE_LOGIN_FAILED["_source"],
-                "source": {"ip": ip},
-                "destination": {"port": self._PORT_CLUSTERS[i % len(self._PORT_CLUSTERS)]},
-            })
+            out.append(
+                {
+                    **fixtures.COWRIE_LOGIN_FAILED["_source"],
+                    "source": {"ip": ip},
+                    "destination": {"port": self._PORT_CLUSTERS[i % len(self._PORT_CLUSTERS)]},
+                }
+            )
         return out
 
     def test_accepted_retrain_attaches_calibration_to_both_models(self, tmp_path):
         model = IsoForestModel(model_dir=str(tmp_path))
         result = model.retrain(self._varied_sources())
         assert result.accepted is True
-        assert hasattr(model.iso, "hp_calib") and "p50" in model.iso.hp_calib and "p99" in model.iso.hp_calib
-        assert hasattr(model.hbos, "hp_calib") and "p50" in model.hbos.hp_calib and "p99" in model.hbos.hp_calib
+        assert (
+            hasattr(model.iso, "hp_calib")
+            and "p50" in model.iso.hp_calib
+            and "p99" in model.iso.hp_calib
+        )
+        assert (
+            hasattr(model.hbos, "hp_calib")
+            and "p50" in model.hbos.hp_calib
+            and "p99" in model.hbos.hp_calib
+        )
 
     def test_calibration_survives_a_save_and_reload(self, tmp_path):
         model = IsoForestModel(model_dir=str(tmp_path))
@@ -327,16 +369,22 @@ class TestRetrainAttachesCalibration:
 
         iso_scores, hbos_scores = [], []
         for port in self._PORT_CLUSTERS:
-            features = model.extract_features({
-                **fixtures.COWRIE_LOGIN_FAILED["_source"],
-                "destination": {"port": port},
-            })
+            features = model.extract_features(
+                {
+                    **fixtures.COWRIE_LOGIN_FAILED["_source"],
+                    "destination": {"port": port},
+                }
+            )
             iso_scores.append(model.score(features))
             hbos_scores.append(model.hbos_score(features))
 
         for name, values in [("iso", iso_scores), ("hbos", hbos_scores)]:
-            assert not all(v == 1.0 for v in values), f"{name} scores must not all saturate at the ceiling post-calibration"
-            assert len(set(values)) > 1, f"{name} scores must show real spread across genuinely different inputs, not a single tied value"
+            assert not all(v == 1.0 for v in values), (
+                f"{name} scores must not all saturate at the ceiling post-calibration"
+            )
+            assert len(set(values)) > 1, (
+                f"{name} scores must show real spread across genuinely different inputs, not a single tied value"
+            )
 
 
 class TestCalibrationDirectionIsHonest:
@@ -365,25 +413,29 @@ class TestCalibrationDirectionIsHonest:
         bulk = []
         for i in range(n_bulk):
             ip = f"203.0.113.{(i % 250) + 1}"
-            bulk.append({
-                **fixtures.COWRIE_LOGIN_FAILED["_source"],
-                "@timestamp": f"2026-09-01T00:{i % 60:02d}:00Z",
-                "source": {"ip": ip},
-                "destination": {"port": 22},
-                "honeypot": {"duration": rng.uniform(10.0, 60.0)},
-            })
+            bulk.append(
+                {
+                    **fixtures.COWRIE_LOGIN_FAILED["_source"],
+                    "@timestamp": f"2026-09-01T00:{i % 60:02d}:00Z",
+                    "source": {"ip": ip},
+                    "destination": {"port": 22},
+                    "honeypot": {"duration": rng.uniform(10.0, 60.0)},
+                }
+            )
         # Planted: one IP hammering many distinct ports within the same
         # rolling hour -- a real port-scan signature, genuinely rare
         # relative to the bulk (#277's unique_ports_1h feature).
         planted = []
         scan_ip = "198.51.100.7"
         for i in range(n_planted):
-            planted.append({
-                **fixtures.COWRIE_LOGIN_FAILED["_source"],
-                "@timestamp": f"2026-09-01T01:00:{i % 60:02d}Z",
-                "source": {"ip": scan_ip},
-                "destination": {"port": 1024 + i},
-            })
+            planted.append(
+                {
+                    **fixtures.COWRIE_LOGIN_FAILED["_source"],
+                    "@timestamp": f"2026-09-01T01:00:{i % 60:02d}Z",
+                    "source": {"ip": scan_ip},
+                    "destination": {"port": 1024 + i},
+                }
+            )
         # Planted first: retrain()'s holdout is the LIST tail (sources[n -
         # holdout_n:]), not a time sort. Putting the planted cluster in
         # train and leaving holdout pure bulk keeps the acceptance gate's
@@ -409,10 +461,15 @@ class TestCalibrationDirectionIsHonest:
         # overrides, or scoring would drift from what the model was
         # actually fit on.
         from models.session_features import compute_batch_session_features
-        planted_scores = [model.score(model.extract_features(s, **f))
-                          for s, f in zip(planted, compute_batch_session_features(planted), strict=False)]
-        bulk_scores = [model.score(model.extract_features(s, **f))
-                       for s, f in zip(bulk, compute_batch_session_features(bulk), strict=False)]
+
+        planted_scores = [
+            model.score(model.extract_features(s, **f))
+            for s, f in zip(planted, compute_batch_session_features(planted), strict=False)
+        ]
+        bulk_scores = [
+            model.score(model.extract_features(s, **f))
+            for s, f in zip(bulk, compute_batch_session_features(bulk), strict=False)
+        ]
 
         # Median not max: a handful of tiny-sample IsolationForest artifacts
         # scoring like outliers is a separate, real precision concern (not
@@ -421,8 +478,12 @@ class TestCalibrationDirectionIsHonest:
         # noise floor puts a few individual bulk points high.
         bulk_scores.sort()
         median_bulk = bulk_scores[len(bulk_scores) // 2]
-        assert min(planted_scores) >= 0.95, f"planted outliers must score near the ceiling, got {planted_scores}"
-        assert median_bulk <= 0.5, f"bulk traffic must score well below the outliers, got {bulk_scores}"
+        assert min(planted_scores) >= 0.95, (
+            f"planted outliers must score near the ceiling, got {planted_scores}"
+        )
+        assert median_bulk <= 0.5, (
+            f"bulk traffic must score well below the outliers, got {bulk_scores}"
+        )
 
 
 class TestLstmRetrainAttachesCalibration:
@@ -468,7 +529,18 @@ class TestLstmRetrainAttachesCalibration:
         # calibration attaches and survives reload; this proves the
         # SATURATION claim itself, old formula vs new, on the same inputs).
         old_threshold = 0.05
-        losses = [0.06, 0.30, 0.45, 0.60, 0.90, 1.20, 1.80, 2.20, 2.50, 4.00]  # mirrors the live shape: mostly saturating
+        losses = [
+            0.06,
+            0.30,
+            0.45,
+            0.60,
+            0.90,
+            1.20,
+            1.80,
+            2.20,
+            2.50,
+            4.00,
+        ]  # mirrors the live shape: mostly saturating
 
         old_scores = [min(loss / (old_threshold * 4), 1.0) for loss in losses]
         saturated_fraction = sum(1 for s in old_scores if s == 1.0) / len(old_scores)
@@ -478,12 +550,17 @@ class TestLstmRetrainAttachesCalibration:
         )
 
         p50, p99 = float(np.percentile(losses, 50)), float(np.percentile(losses, 99))
-        new_scores = [iso_mod._percentile_normalize(loss, p50, p99, lower_is_more_anomalous=False) for loss in losses]
+        new_scores = [
+            iso_mod._percentile_normalize(loss, p50, p99, lower_is_more_anomalous=False)
+            for loss in losses
+        ]
 
-        assert not all(s == 1.0 for s in new_scores), \
+        assert not all(s == 1.0 for s in new_scores), (
             "percentile-calibrated scores must not all saturate at the ceiling the way the old formula did"
-        assert len(set(new_scores)) > 1, \
+        )
+        assert len(set(new_scores)) > 1, (
             "percentile-calibrated scores must show real spread across genuinely different loss values"
+        )
         # The formula comparison above is arithmetic, not coverage -- it
         # never calls LSTMAEModel.score(). The test below does, and is what
         # fails if score()'s calibration branch is disabled.
@@ -524,7 +601,9 @@ class TestLstmRetrainAttachesCalibration:
         # below is derived instead of being hardcoded.
         model.threshold = 0.25
         raw_loss = _replay_window(model, window)
-        assert 0.0 < raw_loss < 1.0, f"raw reconstruction loss out of the range this derivation assumes: {raw_loss}"
+        assert 0.0 < raw_loss < 1.0, (
+            f"raw reconstruction loss out of the range this derivation assumes: {raw_loss}"
+        )
         assert calibrated == pytest.approx(
             iso_mod._percentile_normalize(raw_loss, p50, p99, lower_is_more_anomalous=False)
         ), "score() must normalise this loss through self.calib's p50/p99 anchors"
@@ -553,10 +632,12 @@ class TestBatchedScoringMatchesPerRow:
 
     def _feature_matrix(self, model, n=12):
         rows = [
-            model.extract_features({
-                **fixtures.COWRIE_LOGIN_FAILED["_source"],
-                "destination": {"port": 1000 + i},
-            })
+            model.extract_features(
+                {
+                    **fixtures.COWRIE_LOGIN_FAILED["_source"],
+                    "destination": {"port": 1000 + i},
+                }
+            )
             for i in range(n)
         ]
         return rows, np.vstack(rows)
@@ -640,14 +721,17 @@ class TestAtomicSymlinkPromotion:
             iso_mod._symlink(str(new_target), str(link))
 
         assert os.path.lexists(str(link)), "link must never be missing, even mid-crash"
-        assert os.readlink(str(link)) == str(old_target), \
+        assert os.readlink(str(link)) == str(old_target), (
             "a crash before the atomic rename must leave the PREVIOUS promotion intact"
+        )
 
     def test_lstm_save_uses_the_same_atomic_helper(self):
         import inspect
+
         source = inspect.getsource(lstm_mod.LSTMAEModel._save)
-        assert "_symlink(" in source, \
+        assert "_symlink(" in source, (
             "LSTMAEModel._save must use the shared atomic _symlink(), not its own remove-then-symlink"
+        )
         assert "os.remove(link)" not in source and "os.symlink(path, link)" not in source
 
 
@@ -676,19 +760,26 @@ class TestLifecycleHelpers:
         lifecycle.prune_old_versions(str(tmp_path), "isoforest", keep=2)
 
         remaining = sorted(p.name for p in tmp_path.glob("isoforest_*"))
-        assert remaining == ["isoforest_400.joblib", "isoforest_400.meta.json",
-                              "isoforest_500.joblib", "isoforest_500.meta.json"], \
-            "must keep exactly the 2 newest versions (by embedded timestamp) and their sidecars"
+        assert remaining == [
+            "isoforest_400.joblib",
+            "isoforest_400.meta.json",
+            "isoforest_500.joblib",
+            "isoforest_500.meta.json",
+        ], "must keep exactly the 2 newest versions (by embedded timestamp) and their sidecars"
 
     def test_prune_ignores_unrelated_prefixes(self, tmp_path):
         (tmp_path / "isoforest_100.joblib").write_text("x")
         (tmp_path / "hbos_100.joblib").write_text("x")
         lifecycle.prune_old_versions(str(tmp_path), "isoforest", keep=0)
         assert not (tmp_path / "isoforest_100.joblib").exists()
-        assert (tmp_path / "hbos_100.joblib").exists(), "pruning one model's prefix must not touch another's files"
+        assert (tmp_path / "hbos_100.joblib").exists(), (
+            "pruning one model's prefix must not touch another's files"
+        )
 
     def test_write_version_metadata_round_trips(self, tmp_path):
-        lifecycle.write_version_metadata(str(tmp_path), "isoforest", 123, {"accepted": True, "rate": 0.02})
+        lifecycle.write_version_metadata(
+            str(tmp_path), "isoforest", 123, {"accepted": True, "rate": 0.02}
+        )
         data = json.loads((tmp_path / "isoforest_123.meta.json").read_text())
         assert data == {"accepted": True, "rate": 0.02}
 
@@ -714,8 +805,9 @@ class TestRetrainRetentionIntegration:
             assert result.accepted is True
 
         joblib_files = list(tmp_path.glob("isoforest_*.joblib"))
-        assert len(joblib_files) == lifecycle.MAX_RETAINED_VERSIONS, \
+        assert len(joblib_files) == lifecycle.MAX_RETAINED_VERSIONS, (
             f"expected pruning to {lifecycle.MAX_RETAINED_VERSIONS} retained versions, found {len(joblib_files)}"
+        )
 
 
 class TestLSTMRetrainAcceptanceGate:
@@ -790,8 +882,9 @@ class TestLSTMRetrainAcceptanceGate:
         assert second.accepted is False
         assert model.threshold == original_threshold
         for key, value in model.net.state_dict().items():
-            assert torch.equal(value, original_state[key]), \
+            assert torch.equal(value, original_state[key]), (
                 f"parameter {key} was left mutated by a rejected fine-tune instead of being rolled back"
+            )
 
     def test_rejected_finetune_writes_no_new_version_files(self, tmp_path, monkeypatch):
         model = LSTMAEModel(model_dir=str(tmp_path))
@@ -845,8 +938,12 @@ class TestWriteRetrainMetric:
     def test_accepted_result_is_written_with_both_rates(self):
         es = MagicMock()
         result = RetrainResult(
-            accepted=True, reason="accepted", train_samples=900, holdout_samples=100,
-            anomaly_rate_new=0.012, anomaly_rate_previous=0.009,
+            accepted=True,
+            reason="accepted",
+            train_samples=900,
+            holdout_samples=100,
+            anomaly_rate_new=0.012,
+            anomaly_rate_previous=0.009,
         )
         worker.write_retrain_metric(es, "isolation_forest_hbos", result)
 
@@ -860,8 +957,12 @@ class TestWriteRetrainMetric:
     def test_first_ever_retrain_has_no_previous_rate(self):
         es = MagicMock()
         result = RetrainResult(
-            accepted=True, reason="accepted", train_samples=900, holdout_samples=100,
-            anomaly_rate_new=0.012, anomaly_rate_previous=None,
+            accepted=True,
+            reason="accepted",
+            train_samples=900,
+            holdout_samples=100,
+            anomaly_rate_new=0.012,
+            anomaly_rate_previous=None,
         )
         worker.write_retrain_metric(es, "isolation_forest_hbos", result)
         assert es.index.call_args.kwargs["document"]["anomaly_rate_previous"] is None
@@ -870,8 +971,12 @@ class TestWriteRetrainMetric:
         es = MagicMock()
         es.index.side_effect = ConnectionError("ES unreachable")
         result = RetrainResult(
-            accepted=False, reason="candidate failed to fit", train_samples=10, holdout_samples=5,
-            anomaly_rate_new=0.0, anomaly_rate_previous=None,
+            accepted=False,
+            reason="candidate failed to fit",
+            train_samples=10,
+            holdout_samples=5,
+            anomaly_rate_new=0.0,
+            anomaly_rate_previous=None,
         )
         worker.write_retrain_metric(es, "lstm_ae", result)  # must not raise
 
@@ -983,6 +1088,7 @@ class TestDriftRetrainCooldown:
     POLL_INTERVAL re-triggered on the very next cycle with zero spacing.
     drift_retrain_allowed() adds that spacing as a separate, directly
     testable gate."""
+
     def test_first_ever_drift_is_allowed(self):
         now = datetime(2026, 9, 8, 3, 0, tzinfo=UTC)
         assert worker.drift_retrain_allowed(None, now, cooldown_minutes=60) is True
@@ -1038,6 +1144,7 @@ class _StageWarnCapture:
 
     def __init__(self):
         from loguru import logger
+
         self._logger = logger
         self.lines = []
         self._hid = logger.add(lambda m: self.lines.append(m), level="WARNING")
@@ -1073,13 +1180,16 @@ class TestPruneProtectsTheLivePointerTarget:
 
         lifecycle.prune_old_versions(str(tmp_path), "isoforest", keep=2)
 
-        assert (tmp_path / "isoforest_100.joblib").exists(), \
+        assert (tmp_path / "isoforest_100.joblib").exists(), (
             "the version the live pointer is staged onto must survive pruning"
-        assert (tmp_path / "isoforest_100.meta.json").exists(), \
+        )
+        assert (tmp_path / "isoforest_100.meta.json").exists(), (
             "the protected version's metadata sidecar must survive too (re-staging needs it)"
+        )
         remaining = sorted(_version_ts(p) for p in tmp_path.glob("isoforest_*.joblib"))
-        assert remaining == [100, 400, 500], \
+        assert remaining == [100, 400, 500], (
             f"expected newest keep(2)=400,500 plus protected 100, got {remaining}"
+        )
 
     def test_prune_without_a_live_pointer_is_pure_newest_n(self, tmp_path):
         # Regression guard for the original contract: no pointer, no effect.
@@ -1091,16 +1201,19 @@ class TestPruneProtectsTheLivePointerTarget:
         self._make_versions(tmp_path, [100, 200])
         current = tmp_path / "current_isoforest.joblib"
 
-        assert lifecycle.staged_rollback_version(str(tmp_path), "isoforest") is None, \
+        assert lifecycle.staged_rollback_version(str(tmp_path), "isoforest") is None, (
             "no pointer at all is not a staged rollback"
+        )
 
         lifecycle._symlink(str(tmp_path / "isoforest_200.joblib"), str(current))
-        assert lifecycle.staged_rollback_version(str(tmp_path), "isoforest") is None, \
+        assert lifecycle.staged_rollback_version(str(tmp_path), "isoforest") is None, (
             "pointer naming the newest version is normal state, not a stage"
+        )
 
         lifecycle._symlink(str(tmp_path / "isoforest_100.joblib"), str(current))
-        assert lifecycle.staged_rollback_version(str(tmp_path), "isoforest") == 100, \
+        assert lifecycle.staged_rollback_version(str(tmp_path), "isoforest") == 100, (
             "pointer below the newest retained version is rollback.py's fingerprint"
+        )
 
     def test_marker_protects_the_staged_target_even_after_pointer_moved_on(self, tmp_path):
         # The steady state from the FIRST post-staging accept onward: the
@@ -1114,8 +1227,9 @@ class TestPruneProtectsTheLivePointerTarget:
         lifecycle.prune_old_versions(str(tmp_path), "isoforest", keep=2)
 
         remaining = sorted(_version_ts(p) for p in tmp_path.glob("isoforest_*.joblib"))
-        assert remaining == [100, 400, 500], \
+        assert remaining == [100, 400, 500], (
             f"marker-staged 100 must survive though pointer already moved to 500: {remaining}"
+        )
 
 
 class TestStagedRollbackSurvivesAcceptedRetrains:
@@ -1142,8 +1256,9 @@ class TestStagedRollbackSurvivesAcceptedRetrains:
             results.append(result)
         return counter[0]
 
-    def test_staged_file_survives_n_accepted_retrains_and_retention_stays_bounded(self,
-            tmp_path, monkeypatch):
+    def test_staged_file_survives_n_accepted_retrains_and_retention_stays_bounded(
+        self, tmp_path, monkeypatch
+    ):
         model = IsoForestModel(model_dir=str(tmp_path))
         sources = [fixtures.COWRIE_LOGIN_FAILED["_source"]] * 120
 
@@ -1160,18 +1275,22 @@ class TestStagedRollbackSurvivesAcceptedRetrains:
         warn = _StageWarnCapture()
         try:
             last = self._accept_retrains(
-                model, sources, lifecycle.MAX_RETAINED_VERSIONS + 2, monkeypatch, last)
+                model, sources, lifecycle.MAX_RETAINED_VERSIONS + 2, monkeypatch, last
+            )
         finally:
             warn.stop()
 
-        assert (tmp_path / f"isoforest_{oldest}.joblib").exists(), \
+        assert (tmp_path / f"isoforest_{oldest}.joblib").exists(), (
             "staged target survived MAX_RETAINED_VERSIONS+2 accepted retrains"
-        assert (tmp_path / f"isoforest_{oldest}.meta.json").exists(), \
+        )
+        assert (tmp_path / f"isoforest_{oldest}.meta.json").exists(), (
             "its sidecar survives too, so re-staging the identical rollback works"
+        )
         deletable = sorted(_version_ts(p) for p in tmp_path.glob("isoforest_*.joblib"))
         deletable.remove(oldest)
-        assert len(deletable) == lifecycle.MAX_RETAINED_VERSIONS, \
+        assert len(deletable) == lifecycle.MAX_RETAINED_VERSIONS, (
             f"non-live retention bounded at {lifecycle.MAX_RETAINED_VERSIONS}, got {deletable}"
+        )
 
     def test_first_poststaging_accept_warns_exactly_once(self, tmp_path, monkeypatch):
         model = IsoForestModel(model_dir=str(tmp_path))
@@ -1179,8 +1298,9 @@ class TestStagedRollbackSurvivesAcceptedRetrains:
 
         last = self._accept_retrains(model, sources, 2, monkeypatch, 1_700_000_000)
         oldest = min(_version_ts(p) for p in tmp_path.glob("isoforest_*.joblib"))
-        lifecycle._symlink(str(tmp_path / f"isoforest_{oldest}.joblib"),
-                           str(tmp_path / "current_isoforest.joblib"))
+        lifecycle._symlink(
+            str(tmp_path / f"isoforest_{oldest}.joblib"), str(tmp_path / "current_isoforest.joblib")
+        )
 
         counter = [last]
 
@@ -1200,17 +1320,23 @@ class TestStagedRollbackSurvivesAcceptedRetrains:
 
         assert r1.accepted and r2.accepted
         assert first_count == 1, "the accept overriding a staged rollback must say so loudly"
-        assert second_count == first_count, \
+        assert second_count == first_count, (
             "once the pointer names this retrain's own promotion, no further warnings"
+        )
 
     def test_lstm_save_surfaces_the_same_override_warning(self, tmp_path, monkeypatch):
         # LSTMAEModel._save() directly rather than through retrain(): the
         # staging-surfaces contract lives in _save either way, and this
         # also pins lstm's _symlink/staged_rollback_version import wiring.
         model = LSTMAEModel(model_dir=str(tmp_path))
-        result = RetrainResult(accepted=True, reason="test",
-                               train_samples=10, holdout_samples=2,
-                               anomaly_rate_new=0.01, anomaly_rate_previous=0.02)
+        result = RetrainResult(
+            accepted=True,
+            reason="test",
+            train_samples=10,
+            holdout_samples=2,
+            anomaly_rate_new=0.01,
+            anomaly_rate_previous=0.02,
+        )
         for ts in (1_700_000_100, 1_700_000_200):
             path = tmp_path / f"lstm_ae_{ts}.pt"
             torch.save({"model": model.net.state_dict(), "threshold": 1.0}, str(path))
@@ -1229,8 +1355,7 @@ class TestStagedRollbackSurvivesAcceptedRetrains:
         # Now stage backwards like rollback.py would: swap + durable marker.
         newest_before_save = max(_version_ts(p) for p in tmp_path.glob("lstm_ae_*.pt"))
         older = min(_version_ts(p) for p in tmp_path.glob("lstm_ae_*.pt"))
-        stage_link(str(tmp_path / f"lstm_ae_{older}.pt"),
-                   str(tmp_path / "current_lstm_ae.pt"))
+        stage_link(str(tmp_path / f"lstm_ae_{older}.pt"), str(tmp_path / "current_lstm_ae.pt"))
         lifecycle.mark_staged(str(tmp_path), "lstm_ae", older)
         monkeypatch.setattr(lstm_mod.time, "time", lambda: newest_before_save + 10)
 
@@ -1242,8 +1367,9 @@ class TestStagedRollbackSurvivesAcceptedRetrains:
             warn.stop()
 
         assert override_warnings == 1
-        assert (tmp_path / f"lstm_ae_{older}.pt").exists(), \
+        assert (tmp_path / f"lstm_ae_{older}.pt").exists(), (
             "the file behind the overridden staging still isn't deleted by prune"
+        )
 
 
 class TestRollbackScriptUsesTheSharedAtomicSwap:
@@ -1252,8 +1378,11 @@ class TestRollbackScriptUsesTheSharedAtomicSwap:
     from models.lifecycle. It now imports the one shared implementation;
     these pin both the mechanics and the operator-facing notes."""
 
-    def test_staging_repoints_atomically_and_notes_newer_versions(self, tmp_path, monkeypatch, capsys):
+    def test_staging_repoints_atomically_and_notes_newer_versions(
+        self, tmp_path, monkeypatch, capsys
+    ):
         import rollback as rollback_mod
+
         monkeypatch.setattr(rollback_mod, "MODEL_DIR", str(tmp_path))
         for ts in (100, 200, 300):
             (tmp_path / f"isoforest_{ts}.joblib").write_text("x")
@@ -1262,18 +1391,21 @@ class TestRollbackScriptUsesTheSharedAtomicSwap:
 
         captured = capsys.readouterr().out
         assert rc == 0
-        assert os.path.realpath(tmp_path / "current_isoforest.joblib") \
-            .endswith("isoforest_100.joblib")
+        assert os.path.realpath(tmp_path / "current_isoforest.joblib").endswith(
+            "isoforest_100.joblib"
+        )
         marker = tmp_path / "staged_rollback_isoforest.txt"
         assert marker.exists(), "staging must be recorded durably for prune's exemption"
         assert marker.read_text().strip() == "100"
         assert "3 newer accepted version(s)" not in captured, "300 vs 100 => exactly 2 newer"
-        assert "2 newer accepted version(s) exist" in captured, \
+        assert "2 newer accepted version(s) exist" in captured, (
             "operator must know what can override their staging before restart"
+        )
         assert "Restart ml-worker" in captured
 
     def test_listing_marks_the_current_target(self, tmp_path, monkeypatch, capsys):
         import rollback as rollback_mod
+
         monkeypatch.setattr(rollback_mod, "MODEL_DIR", str(tmp_path))
         for ts in (100, 200):
             (tmp_path / f"isoforest_{ts}.joblib").write_text("x")

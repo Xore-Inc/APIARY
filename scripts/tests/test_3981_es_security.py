@@ -4,6 +4,7 @@ A role pattern that misses an index does not fail loudly: a wildcard search
 just leaves the index out. So every index constant the backend declares must
 match a pattern the backend role grants, and every user's roles must exist.
 """
+
 from __future__ import annotations
 
 import fnmatch
@@ -26,14 +27,23 @@ class EsSecurityMatrixTest(unittest.TestCase):
         src = ROOT / "arcane/home/honeypot-dashboard/backend-service/src"
         names = set()
         for path in src.rglob("*.rs"):
-            for m in re.finditer(r'const [A-Z0-9_]*INDEX[A-Z0-9_]*: &str = "([^"]+)"', path.read_text()):
+            for m in re.finditer(
+                r'const [A-Z0-9_]*INDEX[A-Z0-9_]*: &str = "([^"]+)"', path.read_text()
+            ):
                 names.add(m.group(1))
         self.assertGreater(len(names), 20)
         patterns = granted("apiary_backend")
-        missing = sorted(n for n in names
-                         if not any(fnmatch.fnmatchcase(n.rstrip("*") or n, p) or fnmatch.fnmatchcase(n, p)
-                                    for p in patterns))
-        self.assertEqual(missing, [], "add these to apiary_backend in ops/elasticsearch/security.json")
+        missing = sorted(
+            n
+            for n in names
+            if not any(
+                fnmatch.fnmatchcase(n.rstrip("*") or n, p) or fnmatch.fnmatchcase(n, p)
+                for p in patterns
+            )
+        )
+        self.assertEqual(
+            missing, [], "add these to apiary_backend in ops/elasticsearch/security.json"
+        )
 
     def test_every_user_role_exists_and_no_password_is_stored(self) -> None:
         for user, entry in SPEC["users"].items():
@@ -79,12 +89,20 @@ class CaMountedWhereItIsNamedTest(unittest.TestCase):
 
     def test_every_service_naming_the_ca_mounts_the_ca_directory(self) -> None:
         import yaml
+
         for path in sorted((ROOT / "arcane/home").glob("*/compose.yml")):
             doc = yaml.safe_load(path.read_text())
             for name, svc in (doc.get("services") or {}).items():
                 env = svc.get("environment") or []
-                env_text = " ".join(env) if isinstance(env, list) else " ".join(f"{k}={v}" for k, v in env.items())
+                env_text = (
+                    " ".join(env)
+                    if isinstance(env, list)
+                    else " ".join(f"{k}={v}" for k, v in env.items())
+                )
                 if "es-ca" not in env_text and "APIARY_ES_CA_CERT" not in env_text:
                     continue
-                mounts = " ".join(v if isinstance(v, str) else str(v.get("source")) for v in svc.get("volumes") or [])
+                mounts = " ".join(
+                    v if isinstance(v, str) else str(v.get("source"))
+                    for v in svc.get("volumes") or []
+                )
                 self.assertIn("/etc/apiary/es-ca", mounts, f"{path.parent.name}/{name}")

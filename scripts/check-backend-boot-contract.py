@@ -32,6 +32,7 @@ this repo uses one uniform layout style.
 
 Usage: python scripts/check-backend-boot-contract.py
 """
+
 from __future__ import annotations
 
 import re

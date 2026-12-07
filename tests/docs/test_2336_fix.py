@@ -21,6 +21,7 @@ script is extracted live from compose.yml and actually executed under `sh`
 to prove the gate really exits non-zero, not just that the right substrings
 are present in the YAML.
 """
+
 import os
 import pathlib
 import re
@@ -70,7 +71,7 @@ def _zeek_proxy_service_block():
     start = next((i for i, ln in enumerate(lines) if re.match(r"^  zeek-proxy:\s*$", ln)), None)
     assert start is not None, f"no top-level `zeek-proxy:` service found in {COMPOSE_YML}"
     block = [lines[start]]
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if line.strip() == "":
             block.append(line)
             continue
@@ -89,7 +90,7 @@ def _extract_literal_block(block_text, anchor_regex):
     assert anchor_idx is not None, f"no line matching {anchor_regex!r} in service block"
     base_indent = None
     content = []
-    for line in lines[anchor_idx + 1:]:
+    for line in lines[anchor_idx + 1 :]:
         if line.strip() == "":
             content.append("")
             continue
@@ -109,7 +110,7 @@ def _first_if_block(script_text, assign_prefix):
     lines = script_text.splitlines()
     start = next(i for i, ln in enumerate(lines) if ln.strip().startswith(assign_prefix))
     end = next(i for i, ln in enumerate(lines[start:], start) if ln.strip() == "fi")
-    return "\n".join(lines[start:end + 1])
+    return "\n".join(lines[start : end + 1])
 
 
 def _iface_gate_script():
@@ -136,7 +137,11 @@ def test_every_zeek_proxy_var_is_documented_in_env_example():
 
 def test_zeek_proxy_env_entries_have_an_explanatory_comment():
     lines = ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
-    zeek_keys = [m.group(1) for m in (KEY_LINE.match(ln.strip()) for ln in lines) if m and m.group(1).startswith("ZEEK_PROXY_")]
+    zeek_keys = [
+        m.group(1)
+        for m in (KEY_LINE.match(ln.strip()) for ln in lines)
+        if m and m.group(1).startswith("ZEEK_PROXY_")
+    ]
     assert zeek_keys, f"no ZEEK_PROXY_* key found in {ENV_EXAMPLE}"
     for i, line in enumerate(lines):
         match = KEY_LINE.match(line.strip())
@@ -154,7 +159,9 @@ def test_zeek_proxy_service_has_a_startup_gate():
     assert any(key in block for key in ("entrypoint:", "command:", "healthcheck:")), (
         "zeek-proxy service has no entrypoint/command/healthcheck to gate boot on (#2336)"
     )
-    assert "ZEEK_PROXY_IFACE" in block, "zeek-proxy service never references ZEEK_PROXY_IFACE (#2336)"
+    assert "ZEEK_PROXY_IFACE" in block, (
+        "zeek-proxy service never references ZEEK_PROXY_IFACE (#2336)"
+    )
     assert "exit 1" in block, "zeek-proxy startup gate has no non-zero exit path (#2336)"
 
 
@@ -166,7 +173,9 @@ def test_gate_script_exits_nonzero_when_iface_unset():
         f"gate did not exit non-zero for unset ZEEK_PROXY_IFACE (#2336); "
         f"stdout={result.stdout!r} stderr={result.stderr!r}"
     )
-    assert "ZEEK_PROXY_IFACE" in result.stderr, f"error message doesn't name the missing variable: {result.stderr!r}"
+    assert "ZEEK_PROXY_IFACE" in result.stderr, (
+        f"error message doesn't name the missing variable: {result.stderr!r}"
+    )
 
 
 def test_gate_script_exits_nonzero_when_iface_empty_string():

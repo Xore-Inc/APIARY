@@ -63,8 +63,10 @@ class CapabilityProbeTest(unittest.TestCase):
             ValueError("expected object"),
             OSError("broken pipe"),
         ):
-            with self.subTest(failure=type(failure).__name__), \
-                 patch.object(evaluate_models, "request_json", side_effect=failure):
+            with (
+                self.subTest(failure=type(failure).__name__),
+                patch.object(evaluate_models, "request_json", side_effect=failure),
+            ):
                 self.assertIsNone(evaluate_models.model_capabilities("http://ollama", "m:t"))
 
     def test_it_posts_a_body_because_get_is_rejected(self):
@@ -91,27 +93,32 @@ class CoderSlotPreflightTest(unittest.TestCase):
         """
         request = evaluate_models.qualification_request("coder", 8192)
         stub = patch.object(
-            evaluate_models, "score_coder",
+            evaluate_models,
+            "score_coder",
             side_effect=raises if raises is not None else [self.clean_cases()],
         )
-        with patch.object(evaluate_models, "model_artifact", return_value={"tag": "m:t"}), \
-             patch.object(evaluate_models, "model_capabilities", return_value=capabilities), \
-             stub as scored, \
-             patch.object(evaluate_models, "ollama_ps", return_value={}), \
-             patch.object(evaluate_models, "nvidia_memory", return_value=None), \
-             patch.object(evaluate_models, "system_memory_used", return_value=None), \
-             patch.object(evaluate_models, "unload"):
+        with (
+            patch.object(evaluate_models, "model_artifact", return_value={"tag": "m:t"}),
+            patch.object(evaluate_models, "model_capabilities", return_value=capabilities),
+            stub as scored,
+            patch.object(evaluate_models, "ollama_ps", return_value={}),
+            patch.object(evaluate_models, "nvidia_memory", return_value=None),
+            patch.object(evaluate_models, "system_memory_used", return_value=None),
+            patch.object(evaluate_models, "unload"),
+        ):
             result = evaluate_models.evaluate_slot("http://ollama", "coder", "m:t", request)
         self.slot_ran = scored.called
         return result
 
     def clean_cases(self):
         """One finished coder case, so an attempted slot reports ok."""
-        return [{
-            "case": evaluate_models.CODER_CASES[0].name,
-            "capped": False,
-            "output": {"tokens_per_second": 1.0},
-        }]
+        return [
+            {
+                "case": evaluate_models.CODER_CASES[0].name,
+                "capped": False,
+                "output": {"tokens_per_second": 1.0},
+            }
+        ]
 
     def test_a_model_without_tools_is_skipped_without_the_slot_running(self):
         result = self.run_slot(["completion"])
@@ -125,8 +132,7 @@ class CoderSlotPreflightTest(unittest.TestCase):
         self.assertIn("does not support tools", result["skip_reason"])
         self.assertIn("[completion]", result["skip_reason"])
         # The existing roster contract reads skip_reason; run() prints it.
-        self.assertEqual(evaluate_models.slot_summary(result),
-                         f"skipped: {result['skip_reason']}")
+        self.assertEqual(evaluate_models.slot_summary(result), f"skipped: {result['skip_reason']}")
 
     def test_a_tools_capable_model_still_runs_the_slot(self):
         result = self.run_slot(["completion", "tools"])
@@ -151,7 +157,10 @@ class CoderSlotPreflightTest(unittest.TestCase):
         # The probe is a fast path, not a replacement: a model can claim tools
         # and reject them, and that handler is what turns it into a skip.
         rejection = urllib.error.HTTPError(
-            "http://ollama/api/chat", 400, "Bad Request", {},
+            "http://ollama/api/chat",
+            400,
+            "Bad Request",
+            {},
             io.BytesIO(b'{"error":"model does not support tools"}'),
         )
         result = self.run_slot(["tools"], raises=rejection)
@@ -162,7 +171,10 @@ class CoderSlotPreflightTest(unittest.TestCase):
 
     def test_the_existing_catch_is_unconditional_about_the_probe(self):
         source = (BENCHMARKS_DIR / "evaluate-models.py").read_text(encoding="utf-8")
-        self.assertIn('exc.code == 400 and "does not support tools" in error.lower()', source)
+        # Whitespace-insensitive: the formatter may wrap the condition.
+        self.assertRegex(
+            source, r'exc\.code == 400\s+and\s+"does not support tools" in error\.lower\(\)'
+        )
 
 
 class NonCoderSlotsAreUntouchedTest(unittest.TestCase):
@@ -170,17 +182,22 @@ class NonCoderSlotsAreUntouchedTest(unittest.TestCase):
         # ghidra/sessions/revdeck send plain text. A probe there would skip a
         # capable model over a capability none of them need.
         for slot in ("ghidra", "sessions", "revdeck"):
-            with self.subTest(slot=slot), \
-                 patch.object(evaluate_models, "model_artifact", return_value={"tag": "m:t"}), \
-                 patch.object(evaluate_models, "model_capabilities") as probe, \
-                 patch.object(evaluate_models, "ollama_ps", return_value={}), \
-                 patch.object(evaluate_models, "nvidia_memory", return_value=None), \
-                 patch.object(evaluate_models, "system_memory_used", return_value=None), \
-                 patch.object(evaluate_models, "unload"):
+            with (
+                self.subTest(slot=slot),
+                patch.object(evaluate_models, "model_artifact", return_value={"tag": "m:t"}),
+                patch.object(evaluate_models, "model_capabilities") as probe,
+                patch.object(evaluate_models, "ollama_ps", return_value={}),
+                patch.object(evaluate_models, "nvidia_memory", return_value=None),
+                patch.object(evaluate_models, "system_memory_used", return_value=None),
+                patch.object(evaluate_models, "unload"),
+            ):
                 evaluate_models.evaluate_slot(
-                    "http://ollama", slot, "m:t",
+                    "http://ollama",
+                    slot,
+                    "m:t",
                     evaluate_models.qualification_request(
-                        slot, 16384 if slot == "ghidra" else 8192),
+                        slot, 16384 if slot == "ghidra" else 8192
+                    ),
                 )
         probe.assert_not_called()
 
@@ -198,20 +215,26 @@ class ProbeIsRecordedTest(unittest.TestCase):
         request = evaluate_models.qualification_request("coder", 8192)
         with tempfile.TemporaryDirectory() as tmp:
             writer = evaluate_models.TranscriptWriter(
-                tmp, evaluate_models.RunMetadata(
+                tmp,
+                evaluate_models.RunMetadata(
                     benchmark=evaluate_models.BENCHMARK_VERSION,
                     provenance=transcripts.PROVENANCE_LIVE_MODEL,
-                ))
-            with patch.object(evaluate_models, "model_artifact", return_value={"tag": "m:t"}), \
-                 patch.object(evaluate_models, "model_capabilities", return_value=capabilities), \
-                 patch.object(evaluate_models, "score_coder") as score_coder, \
-                 patch.object(evaluate_models, "unload"):
-                evaluate_models.evaluate_slot(
-                    "http://ollama", "coder", "m:t", request, writer)
+                ),
+            )
+            with (
+                patch.object(evaluate_models, "model_artifact", return_value={"tag": "m:t"}),
+                patch.object(evaluate_models, "model_capabilities", return_value=capabilities),
+                patch.object(evaluate_models, "score_coder") as score_coder,
+                patch.object(evaluate_models, "unload"),
+            ):
+                evaluate_models.evaluate_slot("http://ollama", "coder", "m:t", request, writer)
             slot_ran = score_coder.called
             summary = writer.close()
-            records = [json.loads(line) for line in
-                       Path(summary["transcripts"]).read_text().splitlines() if line.strip()]
+            records = [
+                json.loads(line)
+                for line in Path(summary["transcripts"]).read_text().splitlines()
+                if line.strip()
+            ]
         return records, slot_ran
 
     def probe_records(self, records):
@@ -239,8 +262,7 @@ class ProbeIsRecordedTest(unittest.TestCase):
         self.assertTrue(slot_ran)
 
         record = self.probe_records(records)
-        self.assertEqual(record["response"]["message"]["capabilities"],
-                         ["tools", "completion"])
+        self.assertEqual(record["response"]["message"]["capabilities"], ["tools", "completion"])
 
     def test_an_unknown_verdict_is_stored_as_unknown_rather_than_omitted(self):
         # "The probe could not reach a verdict" is itself the evidence, and it

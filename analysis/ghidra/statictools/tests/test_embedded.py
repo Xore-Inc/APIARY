@@ -32,14 +32,14 @@ def pe(size: int, marker: bytes = b"") -> bytes:
     head = bytearray(0x200)
     head[0:2] = b"MZ"
     struct.pack_into("<I", head, 0x3C, e_lfanew)
-    head[e_lfanew:e_lfanew + 4] = b"PE\x00\x00"
-    struct.pack_into("<H", head, e_lfanew + 6, 1)          # one section
-    struct.pack_into("<H", head, e_lfanew + 20, 0xE0)      # optional header size
+    head[e_lfanew : e_lfanew + 4] = b"PE\x00\x00"
+    struct.pack_into("<H", head, e_lfanew + 6, 1)  # one section
+    struct.pack_into("<H", head, e_lfanew + 20, 0xE0)  # optional header size
     sec = e_lfanew + 24 + 0xE0
-    head[sec:sec + 5] = b".text"
+    head[sec : sec + 5] = b".text"
     struct.pack_into("<II", head, sec + 16, size - 0x200, 0x200)  # raw size, raw pointer
     body = bytearray(size - 0x200)
-    body[:len(marker)] = marker
+    body[: len(marker)] = marker
     return bytes(head) + bytes(body)
 
 
@@ -58,26 +58,37 @@ def elf64(size: int) -> bytes:
 
 def test_nested_pe_found_top_level_only():
     inner = pe(4096, b"inner-payload")
-    middle = pe(4096 + len(inner)) [: 0x200] + inner + bytes(4096 - 0x200)
+    middle = pe(4096 + len(inner))[:0x200] + inner + bytes(4096 - 0x200)
     middle = pe(len(middle))[:0x200] + middle[0x200:]
     outer = pe(8192) + middle + b"tail"
     r = embedded.carve(outer)
     kinds = [(c["kind"], c["offset"]) for c in r["children"]]
-    check(kinds == [("pe", 8192)], f"one top-level child at the nested image's offset (got {kinds})")
+    check(
+        kinds == [("pe", 8192)], f"one top-level child at the nested image's offset (got {kinds})"
+    )
     child = r["children"][0]
     blob = base64.b64decode(child["data_b64"])
-    check(child["size"] == len(middle) and blob == middle and child["sha256"] == hashlib.sha256(middle).hexdigest(),
-          "the child's bytes, size and SHA-256 are exactly the nested image")
+    check(
+        child["size"] == len(middle)
+        and blob == middle
+        and child["sha256"] == hashlib.sha256(middle).hexdigest(),
+        "the child's bytes, size and SHA-256 are exactly the nested image",
+    )
     again = embedded.carve(blob)
-    check([c["kind"] for c in again["children"]] == ["pe"], "carving the child finds its own nested image (worker recursion)")
+    check(
+        [c["kind"] for c in again["children"]] == ["pe"],
+        "carving the child finds its own nested image (worker recursion)",
+    )
 
 
 def test_elf_and_labels():
     host = pe(4096)
     data = host + elf64(2048) + bytes(100)
     r = embedded.carve(data, labels=[(4096, 4096 + 2048, "resource:BIN/101")])
-    check([(c["kind"], c["source"]) for c in r["children"]] == [("elf", "resource:BIN/101")],
-          "a nested ELF is found and tagged with the resource it lies in")
+    check(
+        [(c["kind"], c["source"]) for c in r["children"]] == [("elf", "resource:BIN/101")],
+        "a nested ELF is found and tagged with the resource it lies in",
+    )
 
 
 def test_zip_listed_not_extracted():
@@ -95,10 +106,14 @@ def test_zip_listed_not_extracted():
     r = embedded.carve(data)
     z = [c for c in r["children"] if c["kind"] == "zip"]
     entries = z[0]["archive"]["entries"] if z else []
-    check(len(z) == 1 and [e["name"] for e in entries] == ["r.wnry", "msg/m_english.wnry"],
-          "an appended ZIP is reported with its member names")
-    check(entries and entries[0]["encrypted"] is True and entries[1]["encrypted"] is False,
-          "the encrypted flag is reported; nothing is decrypted")
+    check(
+        len(z) == 1 and [e["name"] for e in entries] == ["r.wnry", "msg/m_english.wnry"],
+        "an appended ZIP is reported with its member names",
+    )
+    check(
+        entries and entries[0]["encrypted"] is True and entries[1]["encrypted"] is False,
+        "the encrypted flag is reported; nothing is decrypted",
+    )
 
 
 def test_zip_without_central_directory():
@@ -108,22 +123,33 @@ def test_zip_without_central_directory():
         zf.writestr("c.wnry", b"C" * 900)
         zf.writestr("t.wnry", b"T" * 900)
     blob = buf.getvalue()
-    local_only = blob[:blob.find(b"PK\x01\x02")]  # no central directory, no EOCD
+    local_only = blob[: blob.find(b"PK\x01\x02")]  # no central directory, no EOCD
     r = embedded.carve(pe(4096) + local_only + bytes(64))
     z = [c for c in r["children"] if c["kind"] == "zip"]
-    check(len(z) == 1 and [e["name"] for e in z[0]["archive"]["entries"]] == ["b.wnry", "c.wnry", "t.wnry"]
-          and z[0]["archive"]["listed_from"] == "local headers",
-          "a ZIP without a central directory is listed from its local headers")
+    check(
+        len(z) == 1
+        and [e["name"] for e in z[0]["archive"]["entries"]] == ["b.wnry", "c.wnry", "t.wnry"]
+        and z[0]["archive"]["listed_from"] == "local headers",
+        "a ZIP without a central directory is listed from its local headers",
+    )
 
 
 def test_bounds_and_garbage():
     fake = b"MZ" + b"\x00" * 0x3A + struct.pack("<I", 0x7FFFFFFF) + bytes(200)
-    check(embedded.carve(pe(4096) + fake)["children"] == [], "an MZ without a valid PE header is ignored")
+    check(
+        embedded.carve(pe(4096) + fake)["children"] == [],
+        "an MZ without a valid PE header is ignored",
+    )
     many = pe(2048) + b"".join(pe(2048) for _ in range(embedded.MAX_CHILDREN + 3))
     r = embedded.carve(many)
-    check(len(r["children"]) == embedded.MAX_CHILDREN and r["truncated"], "the child count is capped and reported")
-    check("data_b64" not in embedded.carve(pe(4096) + pe(4096), include_data=False)["children"][0],
-          "include_data=False returns metadata only")
+    check(
+        len(r["children"]) == embedded.MAX_CHILDREN and r["truncated"],
+        "the child count is capped and reported",
+    )
+    check(
+        "data_b64" not in embedded.carve(pe(4096) + pe(4096), include_data=False)["children"][0],
+        "include_data=False returns metadata only",
+    )
 
 
 if __name__ == "__main__":

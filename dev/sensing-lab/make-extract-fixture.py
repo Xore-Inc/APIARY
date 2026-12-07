@@ -18,19 +18,28 @@ runs against the VPS's offload-enabled capture.
 import struct
 import sys
 
-ATTACKER = bytes([203, 0, 113, 9])       # RFC 5737 documentation ranges, so
-DECOY = bytes([198, 51, 100, 20])        # the fixture can never look like real
-ATTACKER_PORT = 51544                    # captured traffic.
+ATTACKER = bytes([203, 0, 113, 9])  # RFC 5737 documentation ranges, so
+DECOY = bytes([198, 51, 100, 20])  # the fixture can never look like real
+ATTACKER_PORT = 51544  # captured traffic.
 DECOY_PORT = 80
 
-PAYLOAD = bytes(range(256)) * 8          # 2048 bytes, no recognisable magic
+PAYLOAD = bytes(range(256)) * 8  # 2048 bytes, no recognisable magic
 
 
 def ipv4(payload, src, dst, proto=6):
     total = 20 + len(payload)
     header = struct.pack(
         "!BBHHHBBH4s4s",
-        0x45, 0, total, 0x1234, 0x4000, 64, proto, 0, src, dst,
+        0x45,
+        0,
+        total,
+        0x1234,
+        0x4000,
+        64,
+        proto,
+        0,
+        src,
+        dst,
     )
     return header + payload
 
@@ -39,14 +48,26 @@ def tcp(payload, sport, dport, seq, ack, flags):
     # data offset 5 (20 bytes), no options
     header = struct.pack(
         "!HHIIBBHHH",
-        sport, dport, seq, ack, 5 << 4, flags, 65535, 0, 0,
+        sport,
+        dport,
+        seq,
+        ack,
+        5 << 4,
+        flags,
+        65535,
+        0,
+        0,
     )
     return header + payload
 
 
 def ethernet(payload):
-    return (bytes.fromhex("020000000002") + bytes.fromhex("020000000001")
-            + struct.pack("!H", 0x0800) + payload)
+    return (
+        bytes.fromhex("020000000002")
+        + bytes.fromhex("020000000001")
+        + struct.pack("!H", 0x0800)
+        + payload
+    )
 
 
 def frame(src, dst, sport, dport, seq, ack, flags, payload=b""):
@@ -67,19 +88,29 @@ def build():
     sseq += 1
     packets.append(frame(ATTACKER, DECOY, ATTACKER_PORT, DECOY_PORT, cseq, sseq, ACK))
 
-    request = (b"GET /update.bin HTTP/1.1\r\n"
-               b"Host: news.honeypot.example\r\n"
-               b"User-Agent: curl/8.5.0\r\n"
-               b"Accept: */*\r\n\r\n")
-    packets.append(frame(ATTACKER, DECOY, ATTACKER_PORT, DECOY_PORT, cseq, sseq, PSH | ACK, request))
+    request = (
+        b"GET /update.bin HTTP/1.1\r\n"
+        b"Host: news.honeypot.example\r\n"
+        b"User-Agent: curl/8.5.0\r\n"
+        b"Accept: */*\r\n\r\n"
+    )
+    packets.append(
+        frame(ATTACKER, DECOY, ATTACKER_PORT, DECOY_PORT, cseq, sseq, PSH | ACK, request)
+    )
     cseq += len(request)
 
-    response = (b"HTTP/1.1 200 OK\r\n"
-                b"Server: nginx\r\n"
-                b"Content-Type: application/octet-stream\r\n"
-                + b"Content-Length: " + str(len(PAYLOAD)).encode() + b"\r\n"
-                b"Connection: close\r\n\r\n") + PAYLOAD
-    packets.append(frame(DECOY, ATTACKER, DECOY_PORT, ATTACKER_PORT, sseq, cseq, PSH | ACK, response))
+    response = (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Server: nginx\r\n"
+        b"Content-Type: application/octet-stream\r\n"
+        + b"Content-Length: "
+        + str(len(PAYLOAD)).encode()
+        + b"\r\n"
+        b"Connection: close\r\n\r\n"
+    ) + PAYLOAD
+    packets.append(
+        frame(DECOY, ATTACKER, DECOY_PORT, ATTACKER_PORT, sseq, cseq, PSH | ACK, response)
+    )
     sseq += len(response)
 
     packets.append(frame(DECOY, ATTACKER, DECOY_PORT, ATTACKER_PORT, sseq, cseq, FIN | ACK))

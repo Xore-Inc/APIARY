@@ -18,6 +18,7 @@ with free space, and the passphrase file must be root-only.
 Inputs are the same as scripts/export-payload-samples.py (inventory JSON, --store NAME=DIR), plus
 --dest, --mount, --passphrase-file and --evidence.
 """
+
 import argparse
 import base64
 import csv
@@ -32,13 +33,24 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location(
-    "export_payload_samples", os.path.join(HERE, "export-payload-samples.py"))
+    "export_payload_samples", os.path.join(HERE, "export-payload-samples.py")
+)
 export = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(export)
 
 INDEX_FIELDS = [
-    "sha256", "md5", "size_bytes", "kind", "platform", "family", "truncated",
-    "first_seen", "source_sensor", "store_path", "enc_sha256", "verified_utc",
+    "sha256",
+    "md5",
+    "size_bytes",
+    "kind",
+    "platform",
+    "family",
+    "truncated",
+    "first_seen",
+    "source_sensor",
+    "store_path",
+    "enc_sha256",
+    "verified_utc",
 ]
 CHUNK = 1 << 20
 
@@ -52,18 +64,40 @@ def sha256_file(path):
 
 
 def gpg_encrypt(src, out_path, passphrase_file):
-    cmd = ["gpg", "--batch", "--yes", "--quiet", "--no-tty", "--symmetric",
-           "--cipher-algo", "AES256", "--passphrase-file", passphrase_file,
-           "--output", out_path, src]
+    cmd = [
+        "gpg",
+        "--batch",
+        "--yes",
+        "--quiet",
+        "--no-tty",
+        "--symmetric",
+        "--cipher-algo",
+        "AES256",
+        "--passphrase-file",
+        passphrase_file,
+        "--output",
+        out_path,
+        src,
+    ]
     subprocess.run(cmd, check=True)
 
 
 def gpg_decrypt_sha256(enc_path, passphrase_file):
     """Decrypt to a pipe and hash the plaintext; the plaintext never touches disk."""
     proc = subprocess.Popen(
-        ["gpg", "--batch", "--quiet", "--no-tty", "--decrypt",
-         "--passphrase-file", passphrase_file, enc_path],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        [
+            "gpg",
+            "--batch",
+            "--quiet",
+            "--no-tty",
+            "--decrypt",
+            "--passphrase-file",
+            passphrase_file,
+            enc_path,
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     h = hashlib.sha256()
     size = 0
     for block in iter(lambda: proc.stdout.read(CHUNK), b""):
@@ -101,9 +135,12 @@ def fetch_es_bytes(worker, es, shas, curlrc="", ca=""):
     root-only work directory.
     """
     for i in range(0, len(shas), 20):
-        chunk = shas[i:i + 20]
-        body = {"size": 100, "_source": ["hash", "size_bytes", "data_base64"],
-                "query": {"terms": {"hash": chunk}}}
+        chunk = shas[i : i + 20]
+        body = {
+            "size": 100,
+            "_source": ["hash", "size_bytes", "data_base64"],
+            "query": {"terms": {"hash": chunk}},
+        }
         # #3981: the credential goes to curl on stdin (-K -), never in argv.
         config = ""
         if curlrc and os.path.isfile(curlrc) and os.path.getsize(curlrc):
@@ -112,8 +149,16 @@ def fetch_es_bytes(worker, es, shas, curlrc="", ca=""):
         argv = ["docker", "exec", "-i", worker, "curl"] + (["-K", "-"] if config else [])
         if es.startswith("https:") and ca:
             argv += ["--cacert", ca]
-        argv += ["-sf", "-m", "300", "-H", "Content-Type: application/json",
-                 f"{es}/dashboard-payload-bytes-v1/_search", "-d", json.dumps(body)]
+        argv += [
+            "-sf",
+            "-m",
+            "300",
+            "-H",
+            "Content-Type: application/json",
+            f"{es}/dashboard-payload-bytes-v1/_search",
+            "-d",
+            json.dumps(body),
+        ]
         out = subprocess.run(argv, input=config, check=True, capture_output=True, text=True).stdout
         for hit in json.loads(out)["hits"]["hits"]:
             yield hit["_source"]
@@ -165,31 +210,49 @@ def refuse_es_decoy(url):
         return
     version = doc.get("version") if isinstance(doc, dict) else None
     number = version.get("number") if isinstance(version, dict) else None
-    if number == "7.17.9" or (isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"):
+    if number == "7.17.9" or (
+        isinstance(doc, dict) and doc.get("cluster_name") == "nexusai-logging-prod"
+    ):
         raise SystemExit(
             f"refusing {host}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', "
             "which is the multipot decoy (#4012), not the real cluster. The real cluster is only "
             "reached through the shim, https://elasticsearch:9243, with credentials "
             "(docs/elasticsearch-security.md)."
         )
+
+
 # --- end es decoy guard ---
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--inventory", required=True)
     ap.add_argument("--store", action="append", required=True, metavar="NAME=DIR")
     ap.add_argument("--yara")
-    ap.add_argument("--dest", required=True, help="store root, e.g. /mnt/usb-recovery/apiary-payload-samples")
-    ap.add_argument("--mount", default="/mnt/usb-recovery", help="must be a mount point ('' to skip, tests only)")
+    ap.add_argument(
+        "--dest", required=True, help="store root, e.g. /mnt/usb-recovery/apiary-payload-samples"
+    )
+    ap.add_argument(
+        "--mount",
+        default="/mnt/usb-recovery",
+        help="must be a mount point ('' to skip, tests only)",
+    )
     ap.add_argument("--passphrase-file", default="/etc/apiary-payload-store-v2.pass")
     ap.add_argument("--evidence", required=True)
     ap.add_argument("--min-free-gb", type=float, default=20.0)
     ap.add_argument("--limit", type=int, default=0, help="store at most N new samples (testing)")
-    ap.add_argument("--work", default="", help="root-only scratch dir (tmpfs) for bytes recovered from ES")
+    ap.add_argument(
+        "--work", default="", help="root-only scratch dir (tmpfs) for bytes recovered from ES"
+    )
     ap.add_argument("--es-worker", default="", help="container to read the bytes mirror through")
-    ap.add_argument("--es-curlrc", default="", help="root 0600 curl config with the ES user (#3981)")
-    ap.add_argument("--es-ca", default="", help="CA path inside the worker for an https --es (#3981)")
+    ap.add_argument(
+        "--es-curlrc", default="", help="root 0600 curl config with the ES user (#3981)"
+    )
+    ap.add_argument(
+        "--es-ca", default="", help="CA path inside the worker for an https --es (#3981)"
+    )
     ap.add_argument("--es", default="http://elasticsearch:9200")
     args = ap.parse_args(argv)
     refuse_es_decoy(args.es)
@@ -206,7 +269,9 @@ def main(argv=None):
     # no verdict column yet, so the result is not stored (#4461).
     export.load_yara(args.yara)
     index_path = os.path.join(args.dest, "INDEX.csv")
-    check_destination(args.dest, args.mount, args.passphrase_file, int(args.min_free_gb * (1 << 30)))
+    check_destination(
+        args.dest, args.mount, args.passphrase_file, int(args.min_free_gb * (1 << 30))
+    )
     rows = load_existing(index_path)
 
     on_disk, raw_files = export.scan_stores(stores, set(inventory))
@@ -216,8 +281,12 @@ def main(argv=None):
     # Each one is decoded, checked against its hash and size, and written to the
     # root-only work dir (tmpfs) as if it had been found on disk.
     recovered = []
-    needed = [sha for sha in sorted(inventory)
-              if sha not in on_disk and not (sha in rows and os.path.exists(os.path.join(args.dest, rows[sha]["store_path"])))]
+    needed = [
+        sha
+        for sha in sorted(inventory)
+        if sha not in on_disk
+        and not (sha in rows and os.path.exists(os.path.join(args.dest, rows[sha]["store_path"])))
+    ]
     if args.es_worker and needed:
         wanted = set(needed)
         for doc in fetch_es_bytes(args.es_worker, args.es, needed, args.es_curlrc, args.es_ca):
@@ -225,7 +294,9 @@ def main(argv=None):
             if sha not in wanted or sha in on_disk:
                 continue
             data = base64.b64decode(doc.get("data_base64") or "")
-            if len(data) != int(inventory[sha]["Size"]) or len(data) != int(doc.get("size_bytes") or -1):
+            if len(data) != int(inventory[sha]["Size"]) or len(data) != int(
+                doc.get("size_bytes") or -1
+            ):
                 print(f"bytes mirror size mismatch, not used: {sha}", file=sys.stderr)
                 continue
             if hashlib.sha256(data).hexdigest() != sha:
@@ -235,8 +306,13 @@ def main(argv=None):
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-            on_disk[sha] = {"path": path, "md5": hashlib.md5(data, usedforsecurity=False).hexdigest(), "size": len(data),
-                            "source": "es-bytes", "copies": 1}
+            on_disk[sha] = {
+                "path": path,
+                "md5": hashlib.md5(data, usedforsecurity=False).hexdigest(),
+                "size": len(data),
+                "source": "es-bytes",
+                "copies": 1,
+            }
             recovered.append(sha)
             del data
     for sha, src in sorted(inventory.items()):
@@ -249,15 +325,24 @@ def main(argv=None):
             # Logged and listed; it never fails the run.
             if rec is not None:
                 print(f"vanished before storing, skipped: {rec['path']}", file=sys.stderr)
-            missing.append({"sha256": sha, "truncated": bool(src.get("Truncated")),
-                            "sources": src.get("Sources") or []})
+            missing.append(
+                {
+                    "sha256": sha,
+                    "truncated": bool(src.get("Truncated")),
+                    "sources": src.get("Sources") or [],
+                }
+            )
             continue
         if rec["size"] != int(src["Size"]):
             raise SystemExit(f"size mismatch for {sha}")
         kind_code = src.get("KindCode", "binary")
         if kind_code == "pe-dll":
             is_dll = export.pe_is_dll(rec["path"])
-            kind_dir, ext = ("binary", ".bin") if is_dll is None else (("dll", ".dll") if is_dll else ("exe", ".exe"))
+            kind_dir, ext = (
+                ("binary", ".bin")
+                if is_dll is None
+                else (("dll", ".dll") if is_dll else ("exe", ".exe"))
+            )
         else:
             kind_dir, ext = export.KIND_DIR.get(kind_code, ("binary", ".bin"))
         platform_dir = export.PLATFORM_DIR.get(src.get("Platform", "Unknown"), "unknown")
@@ -282,8 +367,13 @@ def main(argv=None):
                 # The sensor removed the source while gpg was reading it: a missing
                 # sample, not a store failure.
                 print(f"vanished while storing, skipped: {rec['path']}", file=sys.stderr)
-                missing.append({"sha256": sha, "truncated": bool(src.get("Truncated")),
-                                "sources": src.get("Sources") or []})
+                missing.append(
+                    {
+                        "sha256": sha,
+                        "truncated": bool(src.get("Truncated")),
+                        "sources": src.get("Sources") or [],
+                    }
+                )
                 continue
             failed.append({"sha256": sha, "error": str(exc)[:300]})
             continue
@@ -291,12 +381,17 @@ def main(argv=None):
             if rec["source"] == "es-bytes" and os.path.exists(rec["path"]):
                 os.remove(rec["path"])  # scratch copy, never kept
         new_rows[sha] = {
-            "sha256": sha, "md5": src.get("md5") or rec["md5"], "size_bytes": rec["size"],
-            "kind": kind_dir, "platform": platform_dir, "family": "unknown",
+            "sha256": sha,
+            "md5": src.get("md5") or rec["md5"],
+            "size_bytes": rec["size"],
+            "kind": kind_dir,
+            "platform": platform_dir,
+            "family": "unknown",
             "truncated": "true" if src.get("Truncated") else "false",
             "first_seen": (src.get("MtimeUTC") or "")[:10],
             "source_sensor": (src.get("Sources") or [""])[0],
-            "store_path": rel, "enc_sha256": enc_sha,
+            "store_path": rel,
+            "enc_sha256": enc_sha,
             "verified_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         stored += 1
@@ -341,7 +436,10 @@ def main(argv=None):
     sys.stdout.write("\n")
     for m in missing:
         kind = "truncated capture, expected" if m["truncated"] else "MISSING"
-        print(f"missing on disk ({kind}): {m['sha256']} from {','.join(m['sources']) or '?'}", file=sys.stderr)
+        print(
+            f"missing on disk ({kind}): {m['sha256']} from {','.join(m['sources']) or '?'}",
+            file=sys.stderr,
+        )
     # Only a failed encrypt/verify fails the run. A sample that is gone is logged and listed.
     return 1 if failed else 0
 
@@ -355,8 +453,12 @@ def restore_test(dest, sha, passphrase_file, evidence):
     enc = os.path.join(dest, row["store_path"])
     got, size = gpg_decrypt_sha256(enc, passphrase_file)
     proof = {
-        "sha256_expected": sha, "sha256_restored": got, "match": got == sha,
-        "size_restored": size, "size_index": int(row["size_bytes"]), "store_path": row["store_path"],
+        "sha256_expected": sha,
+        "sha256_restored": got,
+        "match": got == sha,
+        "size_restored": size,
+        "size_index": int(row["size_bytes"]),
+        "store_path": row["store_path"],
         "enc_sha256_matches_index": sha256_file(enc) == row["enc_sha256"],
         "run_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
@@ -364,7 +466,13 @@ def restore_test(dest, sha, passphrase_file, evidence):
     with open(os.path.join(evidence, f"restore-{sha}.json"), "w", encoding="utf-8") as f:
         json.dump(proof, f, indent=2)
     print(json.dumps(proof, indent=2))
-    return 0 if proof["match"] and proof["size_restored"] == proof["size_index"] and proof["enc_sha256_matches_index"] else 1
+    return (
+        0
+        if proof["match"]
+        and proof["size_restored"] == proof["size_index"]
+        and proof["enc_sha256_matches_index"]
+        else 1
+    )
 
 
 if __name__ == "__main__":

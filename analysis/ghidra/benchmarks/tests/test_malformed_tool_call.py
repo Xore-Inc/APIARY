@@ -26,7 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 # evaluate-models.py is hyphenated; the tests load it under a plain name.
 _spec = importlib.util.spec_from_file_location(
-    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py"))
+    "evaluate_models", str(Path(__file__).resolve().parents[1] / "evaluate-models.py")
+)
 em = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("evaluate_models", em)
 _spec.loader.exec_module(em)
@@ -44,7 +45,7 @@ def _peg_body() -> dict:
         "error": {
             "code": 500,
             "message": "The model produced output that does not match the "
-                       "expected peg-native format",
+            "expected peg-native format",
             "type": "server_error",
         }
     }
@@ -57,8 +58,11 @@ def _peg_error() -> urllib.error.HTTPError:
     the same shape as a real urlopen failure.
     """
     return urllib.error.HTTPError(
-        "http://stub:8080/v1/chat/completions", 500, "Internal Server Error",
-        {}, io.BytesIO(json.dumps(_peg_body()).encode()),
+        "http://stub:8080/v1/chat/completions",
+        500,
+        "Internal Server Error",
+        {},
+        io.BytesIO(json.dumps(_peg_body()).encode()),
     )
 
 
@@ -68,21 +72,28 @@ def _raise_peg_error(url, body=None, timeout=None):
 
 class ClassificationTest(unittest.TestCase):
     def test_the_live_500_body_is_a_malformed_tool_call(self):
-        self.assertTrue(serving.is_malformed_tool_call(
-            "The model produced output that does not match the expected "
-            "peg-native format"))
+        self.assertTrue(
+            serving.is_malformed_tool_call(
+                "The model produced output that does not match the expected peg-native format"
+            )
+        )
 
     def test_a_transport_failure_is_not_a_malformed_tool_call(self):
         """Only the PEG rejection is a capability. A timeout, an OOM and a
         connection reset are not, and recording one of those as a model
         capability would be a different wrong substitution."""
-        for text in ("timed out", "CUDA error: out of memory",
-                     "Connection reset by peer", "model is not loaded"):
+        for text in (
+            "timed out",
+            "CUDA error: out of memory",
+            "Connection reset by peer",
+            "model is not loaded",
+        ):
             self.assertFalse(serving.is_malformed_tool_call(text), text)
 
     def test_the_live_json_parser_error_is_a_malformed_tool_call(self):
-        self.assertTrue(serving.is_malformed_tool_call(
-            "invalid character ']' after object key:value pair"))
+        self.assertTrue(
+            serving.is_malformed_tool_call("invalid character ']' after object key:value pair")
+        )
 
 
 class ErrorBodyShapeTest(unittest.TestCase):
@@ -108,14 +119,20 @@ class ErrorBodyShapeTest(unittest.TestCase):
 
     def test_the_flat_ollama_shape_is_read(self):
         exc = urllib.error.HTTPError(
-            "http://stub:11434/api/chat", 400, "Bad Request", {},
+            "http://stub:11434/api/chat",
+            400,
+            "Bad Request",
+            {},
             io.BytesIO(json.dumps({"error": "model does not support tools"}).encode()),
         )
         self.assertEqual(em._http_error_detail(exc), "model does not support tools")
 
     def test_a_bodyless_error_is_none(self):
         exc = urllib.error.HTTPError(
-            "http://stub:11434/api/chat", 500, "Internal Server Error", {},
+            "http://stub:11434/api/chat",
+            500,
+            "Internal Server Error",
+            {},
             io.BytesIO(b""),
         )
         self.assertIsNone(em._http_error_detail(exc))
@@ -135,8 +152,13 @@ class ChatAbsorbsTheRejectionTest(unittest.TestCase):
             }
 
         result = em.chat(
-            "http://stub:11434", "test-model:latest", em.CODER_TOOL_SYSTEM,
-            "write main.rs", 8192, False, num_predict=512,
+            "http://stub:11434",
+            "test-model:latest",
+            em.CODER_TOOL_SYSTEM,
+            "write main.rs",
+            8192,
+            False,
+            num_predict=512,
             tools=list(__import__("bench_tools").FILE_TOOLS),
             transport=reject_tools,
         )
@@ -148,23 +170,42 @@ class ChatAbsorbsTheRejectionTest(unittest.TestCase):
     def test_a_transport_failure_still_raises(self):
         """The fix is narrow on purpose: a timeout is a real transport failure
         and the slot's existing error path still owns it."""
+
         def boom(url, body=None, timeout=None):
             raise TimeoutError("timed out")
 
         with self.assertRaises(TimeoutError):
-            em.chat("http://stub:11434", "test-model:latest", em.CODER_TOOL_SYSTEM,
-                    "write main.rs", 8192, False, num_predict=512,
-                    tools=[{"type": "function", "function": {"name": "write_file",
-                              "parameters": {"type": "object"}}}],
-                    transport=boom)
+            em.chat(
+                "http://stub:11434",
+                "test-model:latest",
+                em.CODER_TOOL_SYSTEM,
+                "write main.rs",
+                8192,
+                False,
+                num_predict=512,
+                tools=[
+                    {
+                        "type": "function",
+                        "function": {"name": "write_file", "parameters": {"type": "object"}},
+                    }
+                ],
+                transport=boom,
+            )
 
     def test_a_no_tools_slot_is_unaffected(self):
         """A slot that offered no tools cannot have emitted a malformed tool
         call, so the same 500 stays a transport failure there."""
         with self.assertRaises(urllib.error.HTTPError):
-            em.chat("http://stub:11434", "test-model:latest", em.REV_SYSTEM,
-                    "analyse", 8192, False, num_predict=512,
-                    transport=_raise_peg_error)
+            em.chat(
+                "http://stub:11434",
+                "test-model:latest",
+                em.REV_SYSTEM,
+                "analyse",
+                8192,
+                False,
+                num_predict=512,
+                transport=_raise_peg_error,
+            )
 
 
 class TheRecordTest(unittest.TestCase):
@@ -175,17 +216,22 @@ class TheRecordTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with TranscriptWriter(tmp, run) as writer:
                 recorder = SlotRecorder(
-                    writer=writer, slot="coder",
+                    writer=writer,
+                    slot="coder",
                     model={"tag": "test-model:latest", "digest": "d" * 64},
                     # The real slot always passes `engine=session.engine`; this
                     # mirrors it, so the record here is shaped like the records
                     # a run writes rather than like a recorder that forgot it.
                     reproducibility=Reproducibility(tier="A", engine="llama.cpp"),
                 )
-                cases = em.score_coder("http://stub:11434", "test-model:latest",
-                                       8192, recorder, None, transport)
-            lines = [json.loads(line) for line
-                     in writer.path.read_text(encoding="utf-8").splitlines() if line]
+                cases = em.score_coder(
+                    "http://stub:11434", "test-model:latest", 8192, recorder, None, transport
+                )
+            lines = [
+                json.loads(line)
+                for line in writer.path.read_text(encoding="utf-8").splitlines()
+                if line
+            ]
         return cases, lines
 
     def test_the_slot_finishes_and_every_case_is_scored(self):
@@ -204,15 +250,13 @@ class TheRecordTest(unittest.TestCase):
         first = cases[0]
         self.assertEqual(first["stopped_because"], "malformed_tool_call")
         self.assertIn("peg-native", first["malformed_tool_call"])
-        self.assertEqual(first["capability"],
-                         "emits_tool_calls_the_server_rejects")
+        self.assertEqual(first["capability"], "emits_tool_calls_the_server_rejects")
         # The round loop stopped rather than re-sending the same prompt to a
         # model that 500s every time.
         self.assertEqual(first["round_count"], 1)
         # And the transcript line carries the same cause, so a reader of the
         # run file is not left with a bare 500.
-        peg = [line for line in lines if line.get("error")
-               and "peg-native" in line["error"]]
+        peg = [line for line in lines if line.get("error") and "peg-native" in line["error"]]
         self.assertTrue(peg, "the rejection reached the transcript")
         self.assertNotEqual(peg[0]["outcome"], "ok")
 
@@ -221,8 +265,7 @@ class TheRecordTest(unittest.TestCase):
         must name the one that produced it, or a llama.cpp row that was refused
         by llama.cpp reads as an unattributed gap."""
         _, lines = self._run_coder_slot(_raise_peg_error)
-        peg = [line for line in lines if line.get("error")
-               and "peg-native" in line["error"]]
+        peg = [line for line in lines if line.get("error") and "peg-native" in line["error"]]
         self.assertTrue(peg[0]["reproducibility"]["engine"])
 
 

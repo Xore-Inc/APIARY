@@ -191,11 +191,13 @@ def _post_json(url: str, body: dict[str, Any], *, timeout: int, retries: int = 3
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             last_exc = exc
             if attempt < retries - 1:
-                time.sleep(2 ** attempt)
+                time.sleep(2**attempt)
     raise ClaimError(f"{url} failed after {retries} attempts: {last_exc}")
 
 
-def ollama_embedder(api_base: str, model: str = "nomic-embed-text:latest") -> Callable[[str], list[float]]:
+def ollama_embedder(
+    api_base: str, model: str = "nomic-embed-text:latest"
+) -> Callable[[str], list[float]]:
     """Embeddings from the local Ollama, for semantic deduplication.
 
     Local by contract, like every other model call in this stack. The model is
@@ -211,7 +213,9 @@ def ollama_embedder(api_base: str, model: str = "nomic-embed-text:latest") -> Ca
         if key in cache:
             return cache[key]
         payload = _post_json(f"{base}/api/embed", {"model": model, "input": key}, timeout=120)
-        vectors = payload.get("embeddings") or ([payload["embedding"]] if "embedding" in payload else [])
+        vectors = payload.get("embeddings") or (
+            [payload["embedding"]] if "embedding" in payload else []
+        )
         if not vectors:
             raise ClaimError(f"no embedding returned for {key[:60]!r}")
         cache[key] = vectors[0]
@@ -243,7 +247,7 @@ def extract_claims(answer: str, case: str, *, chat: Callable[[str, str], str]) -
     if start < 0 or end <= start:
         raise ClaimError(f"extractor returned no JSON object for {case}: {raw[:200]!r}")
     try:
-        parsed = json.loads(raw[start:end + 1])
+        parsed = json.loads(raw[start : end + 1])
     except ValueError as exc:
         raise ClaimError(f"extractor JSON did not parse for {case}: {exc}") from exc
     claims = []
@@ -254,8 +258,15 @@ def extract_claims(answer: str, case: str, *, chat: Callable[[str, str], str]) -
     return claims
 
 
-def merge_into_pool(pool: list[Claim], incoming: Iterable[Claim], embed: Callable[[str], list[float]],
-                    *, model: str, run_id: str, threshold: float = DEDUP_THRESHOLD) -> dict[str, int]:
+def merge_into_pool(
+    pool: list[Claim],
+    incoming: Iterable[Claim],
+    embed: Callable[[str], list[float]],
+    *,
+    model: str,
+    run_id: str,
+    threshold: float = DEDUP_THRESHOLD,
+) -> dict[str, int]:
     """Add a model's claims to the pool, merging semantic duplicates.
 
     Deduplication is by meaning, not string: "encrypts each byte" and "XORs every
@@ -285,8 +296,11 @@ def merge_into_pool(pool: list[Claim], incoming: Iterable[Claim], embed: Callabl
             stats["merged"] += 1
             continue
         claim.made_by = [model]
-        claim.first_seen = {"model": model, "run_id": run_id,
-                            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        claim.first_seen = {
+            "model": model,
+            "run_id": run_id,
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
         siblings.append(claim)
         pool.append(claim)
         stats["new"] += 1
@@ -311,8 +325,9 @@ def split_ground_truth(ground_truth: str) -> list[str]:
     return [s.strip() for s in _SENTENCE_SPLIT_RE.split(stripped) if s.strip()]
 
 
-def adjudicate_deterministic(claim: Claim, ground_truth: str, embed: Callable[[str], list[float]],
-                             *, threshold: float = 0.80) -> bool:
+def adjudicate_deterministic(
+    claim: Claim, ground_truth: str, embed: Callable[[str], list[float]], *, threshold: float = 0.80
+) -> bool:
     """Cheapest rung: does the case's own ground_truth already assert this?
 
     ground_truth is compound prose, so the claim is checked against each of
@@ -353,10 +368,13 @@ FORBIDDEN_DENIAL = "the code prevents {term}"
 POLARITY_MARGIN = 0.03
 
 
-def forbidden_claim_adjudicator(embed: Callable[[str], list[float]],
-                                chat: Callable[[str, str], str],
-                                *, case: str = "", margin: float = POLARITY_MARGIN
-                                ) -> Callable[[str, str], bool | None]:
+def forbidden_claim_adjudicator(
+    embed: Callable[[str], list[float]],
+    chat: Callable[[str, str], str],
+    *,
+    case: str = "",
+    margin: float = POLARITY_MARGIN,
+) -> Callable[[str, str], bool | None]:
     """Structural polarity for a rubric `forbidden` occurrence (#2408, #1805-f).
 
     Returns the callable `polarity.forbidden_hit` takes as `adjudicate`: given
@@ -377,6 +395,7 @@ def forbidden_claim_adjudicator(embed: Callable[[str], list[float]],
     unnegated occurrence is enough -- an answer that both denies and asserts the
     hazard has still asserted it.
     """
+
     def adjudicate(clause: str, term: str) -> bool | None:
         clause = (clause or "").strip()
         if not clause or not (term or "").strip():
@@ -402,8 +421,13 @@ def forbidden_claim_adjudicator(embed: Callable[[str], list[float]],
     return adjudicate
 
 
-def adjudicate_pool(pool: list[Claim], rubric: dict[str, Any], embed: Callable[[str], list[float]],
-                    *, review_queue: Path | None = None) -> dict[str, int]:
+def adjudicate_pool(
+    pool: list[Claim],
+    rubric: dict[str, Any],
+    embed: Callable[[str], list[float]],
+    *,
+    review_queue: Path | None = None,
+) -> dict[str, int]:
     """Run the adjudication ladder over every pending claim."""
     counts = {VERDICT_TRUE: 0, VERDICT_FALSE: 0, VERDICT_UNSUPPORTED: 0, VERDICT_PENDING: 0}
     pending = []
@@ -437,11 +461,17 @@ def adjudicate_pool(pool: list[Claim], rubric: dict[str, Any], embed: Callable[[
             except (ValueError, OSError):
                 pass  # a corrupt/missing existing file loses nothing new
         rows = [
-            previously_ruled.get(c.claim_id) or
-            {"claim_id": c.claim_id, "case": c.case, "text": c.text, "kind": c.kind,
-             "first_seen": c.first_seen, "made_by": c.made_by,
-             "ground_truth": (rubric.get(c.case) or {}).get("ground_truth", ""),
-             "verdict": "<< true | false | unsupported >>"}
+            previously_ruled.get(c.claim_id)
+            or {
+                "claim_id": c.claim_id,
+                "case": c.case,
+                "text": c.text,
+                "kind": c.kind,
+                "first_seen": c.first_seen,
+                "made_by": c.made_by,
+                "ground_truth": (rubric.get(c.case) or {}).get("ground_truth", ""),
+                "verdict": "<< true | false | unsupported >>",
+            }
             for c in pending
         ]
         review_queue.write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
@@ -474,8 +504,9 @@ def apply_rulings(pool: list[Claim], rulings: Path) -> int:
         claim.verdict_note = row.get("note")
         applied += 1
     if dropped:
-        print(f"  {len(dropped)} ruling(s) skipped, claim_id not in pool: {dropped}",
-              file=sys.stderr)
+        print(
+            f"  {len(dropped)} ruling(s) skipped, claim_id not in pool: {dropped}", file=sys.stderr
+        )
     return applied
 
 
@@ -530,22 +561,28 @@ def pool_version(pool: list[Claim]) -> str:
     by appending to `made_by`, and the version must move with it or two reports
     can cite the same version while disagreeing.
     """
-    payload = sorted(
-        f"{c.claim_id}:{c.verdict}:{','.join(sorted(c.made_by))}" for c in pool
-    )
+    payload = sorted(f"{c.claim_id}:{c.verdict}:{','.join(sorted(c.made_by))}" for c in pool)
     return _sha256("|".join(payload))[:16]
 
 
 def save_pool(path: Path, pool: list[Claim], meta: dict[str, Any]) -> str:
     version = pool_version(pool)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
-        "schema_version": POOL_SCHEMA_VERSION,
-        "pool_version": version,
-        "frozen_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "meta": meta,
-        "claims": [c.as_dict() for c in pool],
-    }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": POOL_SCHEMA_VERSION,
+                "pool_version": version,
+                "frozen_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "meta": meta,
+                "claims": [c.as_dict() for c in pool],
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     return version
 
 
@@ -594,14 +631,22 @@ def load_transcripts(run_dir: Path) -> list[dict[str, Any]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("runs", nargs="+", type=Path, help="committed transcript run directories")
-    parser.add_argument("--pool", type=Path, required=True, help="claim pool JSON to build or extend")
-    parser.add_argument("--adjudicator", default="qwen3:14b",
-                        help="model that extracts claims; must not be scored in this round")
+    parser.add_argument(
+        "--pool", type=Path, required=True, help="claim pool JSON to build or extend"
+    )
+    parser.add_argument(
+        "--adjudicator",
+        default="qwen3:14b",
+        help="model that extracts claims; must not be scored in this round",
+    )
     parser.add_argument("--api-base", default="http://127.0.0.1:11434")
-    parser.add_argument("--review-queue", type=Path, help="write unadjudicated claims here for a human")
+    parser.add_argument(
+        "--review-queue", type=Path, help="write unadjudicated claims here for a human"
+    )
     parser.add_argument("--rulings", type=Path, help="apply a completed review file, then rescore")
     args = parser.parse_args()
 
@@ -632,16 +677,25 @@ def main() -> int:
         # no claims, and which this producer has no adaptation to prevent.
         # Checked before the closure below exists, so no request can be built.
         refuse_harmony_model_without_adaptation(
-            args.adjudicator, producer="claims.py", num_predict=EXTRACTION_NUM_PREDICT)
+            args.adjudicator, producer="claims.py", num_predict=EXTRACTION_NUM_PREDICT
+        )
 
         def chat(system: str, prompt: str) -> str:
             body = {
                 "model": args.adjudicator,
-                "messages": [{"role": "system", "content": system},
-                             {"role": "user", "content": prompt}],
-                "stream": False, "think": False, "format": "json",
-                "options": {"temperature": 0, "seed": 144, "num_ctx": 8192,
-                            "num_predict": EXTRACTION_NUM_PREDICT},
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                "stream": False,
+                "think": False,
+                "format": "json",
+                "options": {
+                    "temperature": 0,
+                    "seed": 144,
+                    "num_ctx": 8192,
+                    "num_predict": EXTRACTION_NUM_PREDICT,
+                },
             }
             payload = _post_json(f"{args.api_base.rstrip('/')}/api/chat", body, timeout=300)
             return payload.get("message", {}).get("content", "")
@@ -662,9 +716,11 @@ def main() -> int:
             model_tag = (record.get("model") or {}).get("tag")
             run_id = record.get("run_id")
             raw = (record.get("response") or {}).get("raw")
-            missing = [name for name, val in
-                       (("case", case), ("model.tag", model_tag), ("run_id", run_id))
-                       if not val]
+            missing = [
+                name
+                for name, val in (("case", case), ("model.tag", model_tag), ("run_id", run_id))
+                if not val
+            ]
             if missing:
                 print(f"  skipping record missing {missing}: {json.dumps(record)[:120]!r}")
                 continue
@@ -694,12 +750,18 @@ def main() -> int:
             stats = merge_into_pool(pool, claims, embed, model=model_tag, run_id=run_id)
             totals["new"] += stats["new"]
             totals["merged"] += stats["merged"]
-            print(f"  {case:24s} {model_tag:34s} "
-                  f"+{stats['new']} new, {stats['merged']} merged")
-            save_pool(args.pool, pool, {**meta, "scored_models": list(scored_models),
-                                        "adjudicator": args.adjudicator,
-                                        "runs": [str(r) for r in args.runs],
-                                        "extraction_in_progress": True})
+            print(f"  {case:24s} {model_tag:34s} +{stats['new']} new, {stats['merged']} merged")
+            save_pool(
+                args.pool,
+                pool,
+                {
+                    **meta,
+                    "scored_models": list(scored_models),
+                    "adjudicator": args.adjudicator,
+                    "runs": [str(r) for r in args.runs],
+                    "extraction_in_progress": True,
+                },
+            )
         print(f"\n{totals['new']} new claims, {totals['merged']} merged into existing")
 
     counts = adjudicate_pool(pool, rubric, embed, review_queue=args.review_queue)
@@ -711,8 +773,13 @@ def main() -> int:
     # complete ones. Clear it here: reaching this line means the extraction
     # loop finished, so the marker is false by construction.
     meta.pop("extraction_in_progress", None)
-    meta.update({"scored_models": list(scored_models), "adjudicator": args.adjudicator,
-                 "runs": [str(r) for r in args.runs]})
+    meta.update(
+        {
+            "scored_models": list(scored_models),
+            "adjudicator": args.adjudicator,
+            "runs": [str(r) for r in args.runs],
+        }
+    )
     version = save_pool(args.pool, pool, meta)
     print(f"pool {version} saved to {args.pool} ({len(pool)} claims)")
 
@@ -720,9 +787,11 @@ def main() -> int:
     for model in scored_models:
         result = score_model(pool, model)
         print(f"  {result['model']}")
-        print(f"    coverage={result['coverage']} precision={result['precision']} "
-              f"unique_true={result['unique_true']} missed_true={result['missed_true']} "
-              f"unadjudicated={result['unadjudicated']}")
+        print(
+            f"    coverage={result['coverage']} precision={result['precision']} "
+            f"unique_true={result['unique_true']} missed_true={result['missed_true']} "
+            f"unadjudicated={result['unadjudicated']}"
+        )
     if args.review_queue and counts[VERDICT_PENDING]:
         print(f"\n{counts[VERDICT_PENDING]} claims need a human ruling: {args.review_queue}")
         print("Scores above exclude them; they are not assumed true or false.")

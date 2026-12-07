@@ -51,7 +51,9 @@ class KeyPermissionError(RuntimeError):
 
 def read_api_key(path: Path = KEY_PATH) -> str:
     if not path.exists():
-        raise FileNotFoundError(f"OpenRouter key not found at {path} (host-side, 0600, never committed)")
+        raise FileNotFoundError(
+            f"OpenRouter key not found at {path} (host-side, 0600, never committed)"
+        )
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
         raise KeyPermissionError(f"{path} is {oct(mode)} -- must be 0600 (chmod 600 {path})")
@@ -64,14 +66,18 @@ def read_api_key(path: Path = KEY_PATH) -> str:
 def _post(payload: dict, *, api_key: str, timeout: int) -> dict:
     body = json.dumps(payload).encode()
     req = urllib.request.Request(
-        API_URL, data=body, method="POST",
+        API_URL,
+        data=body,
+        method="POST",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read())
 
 
-def openrouter_chat(api_key: str, *, timeout: int = 120, retries: int = 4, backoff: float = 2.0) -> Callable[[str], str]:
+def openrouter_chat(
+    api_key: str, *, timeout: int = 120, retries: int = 4, backoff: float = 2.0
+) -> Callable[[str], str]:
     """Returns a `prompt -> completion text` callable, retrying transient failures."""
 
     def chat(prompt: str) -> str:
@@ -91,14 +97,19 @@ def openrouter_chat(api_key: str, *, timeout: int = 120, retries: int = 4, backo
             except (urllib.error.URLError, urllib.error.HTTPError, KeyError, IndexError) as exc:
                 last_err = exc
                 if attempt < retries - 1:
-                    time.sleep(backoff ** attempt)
+                    time.sleep(backoff**attempt)
         raise RuntimeError(f"OpenRouter call failed after {retries} attempts: {last_err}")
 
     return chat
 
 
-def label_records(records: list[Record], *, chat_fn: Callable[[str], str],
-                   transcript_dir: Path, batch_size: int = 20) -> list[Record]:
+def label_records(
+    records: list[Record],
+    *,
+    chat_fn: Callable[[str], str],
+    transcript_dir: Path,
+    batch_size: int = 20,
+) -> list[Record]:
     transcript_dir.mkdir(parents=True, exist_ok=True)
     labelled: list[Record] = []
     for i, rec in enumerate(records):
@@ -108,15 +119,33 @@ def label_records(records: list[Record], *, chat_fn: Callable[[str], str],
             continue
         completion = chat_fn(rec.prompt)
         transcript_path = transcript_dir / f"{rec.id}.json"
-        transcript_path.write_text(json.dumps({
-            "id": rec.id, "model": TEACHER_MODEL, "reasoning_effort": "high",
-            "prompt": rec.prompt, "completion": completion,
-        }, indent=2))
-        labelled.append(Record(
-            id=rec.id, slice=rec.slice, family=rec.family, source_path=rec.source_path,
-            prompt=rec.prompt, completion=completion,
-            meta={**rec.meta, "teacher": TEACHER_MODEL, "transcript": str(transcript_path.name)},
-        ))
+        transcript_path.write_text(
+            json.dumps(
+                {
+                    "id": rec.id,
+                    "model": TEACHER_MODEL,
+                    "reasoning_effort": "high",
+                    "prompt": rec.prompt,
+                    "completion": completion,
+                },
+                indent=2,
+            )
+        )
+        labelled.append(
+            Record(
+                id=rec.id,
+                slice=rec.slice,
+                family=rec.family,
+                source_path=rec.source_path,
+                prompt=rec.prompt,
+                completion=completion,
+                meta={
+                    **rec.meta,
+                    "teacher": TEACHER_MODEL,
+                    "transcript": str(transcript_path.name),
+                },
+            )
+        )
         if (i + 1) % batch_size == 0:
             print(f"labelled {i + 1}/{len(records)}", file=sys.stderr)
     return labelled
@@ -129,8 +158,12 @@ def demo() -> None:
         return f"[stub label for: {prompt[:20]}...]"
 
     records = [
-        Record(id="s3-a", slice="S3", family="dispatch-table", source_path="a.c", prompt="decompiled a"),
-        Record(id="s3-b", slice="S3", family="persistence", source_path="b.c", prompt=None),  # not decompiled yet
+        Record(
+            id="s3-a", slice="S3", family="dispatch-table", source_path="a.c", prompt="decompiled a"
+        ),
+        Record(
+            id="s3-b", slice="S3", family="persistence", source_path="b.c", prompt=None
+        ),  # not decompiled yet
     ]
     with tempfile.TemporaryDirectory() as td:
         out = label_records(records, chat_fn=stub_chat, transcript_dir=Path(td))
@@ -141,6 +174,7 @@ def demo() -> None:
         assert transcript["model"] == TEACHER_MODEL
 
     from slices import NotBuiltHereError
+
     bad = [Record(id="s1-x", slice="S1", family="session", source_path="x", prompt="captured")]
     try:
         with tempfile.TemporaryDirectory() as td:
@@ -157,7 +191,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path, help="s3_manifest.jsonl")
     parser.add_argument("transcript_dir", type=Path)
-    parser.add_argument("--out", type=Path, default=None, help="defaults to <manifest>.labelled.jsonl")
+    parser.add_argument(
+        "--out", type=Path, default=None, help="defaults to <manifest>.labelled.jsonl"
+    )
     args = parser.parse_args()
 
     api_key = read_api_key()

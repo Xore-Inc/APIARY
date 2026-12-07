@@ -111,10 +111,8 @@ def read_pcap(path):
 
 def main():
     if len(sys.argv) < 3:
-        print("usage: pcap-port-filter.py <out.pcap> <ports-csv> <in.pcap>...",
-              file=sys.stderr)
-        print("env: MAX_OUT_BYTES=N stops writing once the output reaches N",
-              file=sys.stderr)
+        print("usage: pcap-port-filter.py <out.pcap> <ports-csv> <in.pcap>...", file=sys.stderr)
+        print("env: MAX_OUT_BYTES=N stops writing once the output reaches N", file=sys.stderr)
         return 2
 
     out_path = sys.argv[1]
@@ -135,8 +133,7 @@ def main():
     with open(out_path, "wb") as out:
         # One global header for the merged output: little-endian, microsecond,
         # Ethernet, no snaplen limit.
-        out.write(struct.pack("<IHHiIII", PCAP_MAGIC_LE, 2, 4, 0, 0, 262144,
-                              LINKTYPE_ETHERNET))
+        out.write(struct.pack("<IHHiIII", PCAP_MAGIC_LE, 2, 4, 0, 0, 262144, LINKTYPE_ETHERNET))
         for path in inputs:
             if truncated:
                 break
@@ -161,18 +158,22 @@ def main():
                 files_with_hits += 1
                 matched += hits
 
-    print(f"scanned_packets={scanned} matched_packets={matched} "
-          f"files_with_hits={files_with_hits} files_unreadable={unreadable} "
-          f"files_total={len(inputs)} output_bytes={written} "
-          f"truncated={truncated}", file=sys.stderr)
+    print(
+        f"scanned_packets={scanned} matched_packets={matched} "
+        f"files_with_hits={files_with_hits} files_unreadable={unreadable} "
+        f"files_total={len(inputs)} output_bytes={written} "
+        f"truncated={truncated}",
+        file=sys.stderr,
+    )
     if truncated:
-        print("output cap reached -- this sample is a bounded slice, not the "
-              "complete match set", file=sys.stderr)
+        print(
+            "output cap reached -- this sample is a bounded slice, not the complete match set",
+            file=sys.stderr,
+        )
 
     # A run where nothing could be read is a failure, not an empty result.
     if unreadable == len(inputs) and inputs:
-        print("every input was unreadable — this is a failure, not 'no traffic'",
-              file=sys.stderr)
+        print("every input was unreadable — this is a failure, not 'no traffic'", file=sys.stderr)
         return 1
     return 0
 

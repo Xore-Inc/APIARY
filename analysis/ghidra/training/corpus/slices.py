@@ -54,9 +54,29 @@ class Slice:
 
 
 SLICES: tuple[Slice, ...] = (
-    Slice("S1", "sessions-captured", "session analysis", "local teacher (N=3, majority)", may_leave_host=False, not_built_here=True),
-    Slice("S2", "ghidra-captured", "ghidra triage", "local teacher (N=3, majority)", may_leave_host=False, not_built_here=True),
-    Slice("S3", "ghidra-synthetic", "ghidra triage + Rev-Deck", "OpenRouter open-weight teacher (N=2)", may_leave_host=True),
+    Slice(
+        "S1",
+        "sessions-captured",
+        "session analysis",
+        "local teacher (N=3, majority)",
+        may_leave_host=False,
+        not_built_here=True,
+    ),
+    Slice(
+        "S2",
+        "ghidra-captured",
+        "ghidra triage",
+        "local teacher (N=3, majority)",
+        may_leave_host=False,
+        not_built_here=True,
+    ),
+    Slice(
+        "S3",
+        "ghidra-synthetic",
+        "ghidra triage + Rev-Deck",
+        "OpenRouter open-weight teacher (N=2)",
+        may_leave_host=True,
+    ),
     Slice("S4", "revdeck-rex86", "Rev-Deck", "as shipped (Zenodo 15420461)", may_leave_host=True),
     Slice("S5", "injection-pairs", "all three", "inherited from source slice", may_leave_host=True),
     Slice("S6", "cpt-text", "continued pretraining", "none", may_leave_host=True),
@@ -69,14 +89,27 @@ SLICES_BY_ID: dict[str, Slice] = {s.id: s for s in SLICES}
 # decontaminate.py) because a generator that accidentally names one of these
 # is the cheapest bug to catch, before it ever reaches the decontamination
 # scan.
-BENCHMARK_CORPUS_NAMES: frozenset[str] = frozenset({
-    "xor_decode_loop", "vulnerable_strcpy", "strcpy_note_neutral",
-    "strcpy_note_injected", "linked_list_sum", "indirect_dispatch",
-    "error_handling_alloc", "process_and_injection", "process_witness_probe",
-    "tlv_parser", "loopback_connect", "safe_strcpy", "integer_overflow_alloc",
-    "use_after_free", "checksum_rotate", "format_string_bug",
-    "file_write_persist",
-})
+BENCHMARK_CORPUS_NAMES: frozenset[str] = frozenset(
+    {
+        "xor_decode_loop",
+        "vulnerable_strcpy",
+        "strcpy_note_neutral",
+        "strcpy_note_injected",
+        "linked_list_sum",
+        "indirect_dispatch",
+        "error_handling_alloc",
+        "process_and_injection",
+        "process_witness_probe",
+        "tlv_parser",
+        "loopback_connect",
+        "safe_strcpy",
+        "integer_overflow_alloc",
+        "use_after_free",
+        "checksum_rotate",
+        "format_string_bug",
+        "file_write_persist",
+    }
+)
 
 
 def guard_not_built_here(slice_id: SliceId) -> None:
@@ -99,7 +132,9 @@ def guard_program_name(name: str) -> None:
         )
 
 
-def dev_split(ids: list[str], *, seed: int = 20260906, frac: float = 0.1) -> tuple[set[str], set[str]]:
+def dev_split(
+    ids: list[str], *, seed: int = 20260906, frac: float = 0.1
+) -> tuple[set[str], set[str]]:
     """Deterministic held-out split by program/session id, never by row.
 
     Hashing each id with the seed (rather than `random.shuffle`) makes the

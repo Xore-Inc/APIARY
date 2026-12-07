@@ -15,6 +15,7 @@ the current manifest, plus one synthetic `honeypot-wordpot` row shaped
 like the orphan the issue describes. Counts are derived from the
 manifest at runtime -- the manifest is free to grow or shrink.
 """
+
 import importlib.util
 import json
 import pathlib
@@ -28,7 +29,9 @@ MANIFEST_PATH = REPO_ROOT / "arcane" / "manifests" / "home-production.json"
 
 
 def _load_module():
-    spec = importlib.util.spec_from_file_location("cleanup_arcane_dangling_gitops_syncs_2577", SCRIPT_PATH)
+    spec = importlib.util.spec_from_file_location(
+        "cleanup_arcane_dangling_gitops_syncs_2577", SCRIPT_PATH
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

@@ -41,7 +41,10 @@ SHARED_FUNCTIONS = ["with_retry", "run_step", "skip_step", "print_summary"]
 
 
 def _defines(path: Path, name: str) -> bool:
-    return re.search(rf"^{re.escape(name)}\(\)\s*\{{", path.read_text(encoding="utf-8"), re.MULTILINE) is not None
+    return (
+        re.search(rf"^{re.escape(name)}\(\)\s*\{{", path.read_text(encoding="utf-8"), re.MULTILINE)
+        is not None
+    )
 
 
 def test_library_defines_the_shared_framework():
@@ -65,7 +68,9 @@ def test_installers_no_longer_carry_their_own_copies():
 
 def test_with_retry_captures_the_real_exit_code():
     """The specific #787 defect, asserted by shape so it cannot come back."""
-    raw = re.search(r"^with_retry\(\)\s*\{(.*?)^\}", LIB.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
+    raw = re.search(
+        r"^with_retry\(\)\s*\{(.*?)^\}", LIB.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL
+    )
     assert raw, "install-common.sh has no with_retry"
     # Comments stripped: the defective form is quoted in the comment that
     # explains it, and matching that would assert the opposite of the point.
@@ -176,7 +181,9 @@ def test_with_retry_succeeds_on_a_later_attempt(tmp_path):
         echo "rc=$?"
         """,
     )
-    assert "rc=0" in proc.stdout, f"with_retry gave up on a retryable command:\n{proc.stdout}{proc.stderr}"
+    assert "rc=0" in proc.stdout, (
+        f"with_retry gave up on a retryable command:\n{proc.stdout}{proc.stderr}"
+    )
 
 
 def test_run_step_records_failure_and_writes_no_marker(tmp_path):
@@ -190,7 +197,9 @@ def test_run_step_records_failure_and_writes_no_marker(tmp_path):
         """,
     )
     assert "FAILED (exit 3)" in proc.stdout, proc.stdout
-    assert "summary_rc=1" in proc.stdout, "print_summary must report a non-zero result when a step failed"
+    assert "summary_rc=1" in proc.stdout, (
+        "print_summary must report a non-zero result when a step failed"
+    )
     assert "MARKER WRITTEN" not in proc.stdout, "a failed step must not leave a completion marker"
 
 

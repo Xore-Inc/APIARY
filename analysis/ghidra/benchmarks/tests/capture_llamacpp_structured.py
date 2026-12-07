@@ -42,8 +42,7 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "llamacpp_structured_ca
 
 def post(url: str, body: dict, timeout: int = 900) -> dict:
     data = json.dumps(body).encode()
-    req = urllib.request.Request(url, data=data,
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read())
 
@@ -76,8 +75,12 @@ def main() -> None:
     parser.add_argument("--model", default="qwen3.5:4b")
     parser.add_argument("--base-url", default="http://127.0.0.1:11435")
     parser.add_argument("--context", type=int, default=8192)
-    parser.add_argument("--reuse-port", type=int, default=0,
-                        help="probe an already-running server instead of loading one")
+    parser.add_argument(
+        "--reuse-port",
+        type=int,
+        default=0,
+        help="probe an already-running server instead of loading one",
+    )
     args = parser.parse_args()
 
     em = _load(BENCHMARKS_DIR / "evaluate-models.py", "evaluate_models")
@@ -92,7 +95,8 @@ def main() -> None:
         print(f"reusing llama-server at {api_root}", flush=True)
     else:
         session = serving.ModelSession(
-            args.model, args.base_url,
+            args.model,
+            args.base_url,
             num_ctx=num_ctx,
             request_json=em.request_json,
             request_timeout=em.request_timeout,
@@ -128,43 +132,86 @@ def main() -> None:
 
     probes = [
         # -- sessions: the schema-shaped format that 400s today.
-        ("sessions-schema-asis", harness(msgs2(em.SESSION_SYSTEM, "Analyze this session. "
-                                              "Return JSON matching the schema."), fmt=schema)),
-        ("sessions-schema-json_object", harness(msgs2(em.SESSION_SYSTEM, "Analyze this session. "
-                                                    "Return JSON matching the schema."),
-                                               fmt={"type": "json_object"})),
-        ("sessions-json-string", harness(msgs2(em.SESSION_SYSTEM, "Return {\"intent\": string}."),
-                                         fmt="json")),
+        (
+            "sessions-schema-asis",
+            harness(
+                msgs2(em.SESSION_SYSTEM, "Analyze this session. Return JSON matching the schema."),
+                fmt=schema,
+            ),
+        ),
+        (
+            "sessions-schema-json_object",
+            harness(
+                msgs2(em.SESSION_SYSTEM, "Analyze this session. Return JSON matching the schema."),
+                fmt={"type": "json_object"},
+            ),
+        ),
+        (
+            "sessions-json-string",
+            harness(msgs2(em.SESSION_SYSTEM, 'Return {"intent": string}.'), fmt="json"),
+        ),
         # -- ghidra, the one that already works: the control.
-        ("ghidra-json-object", harness(msgs2(em.TRIAGE_SYSTEM, "Return JSON {\"risk\": string}."),
-                                       fmt="json")),
+        (
+            "ghidra-json-object",
+            harness(msgs2(em.TRIAGE_SYSTEM, 'Return JSON {"risk": string}.'), fmt="json"),
+        ),
         # -- coder: tools on the wire.
-        ("coder-tools", harness(msgs2(em.CODER_TOOL_SYSTEM,
-                                       "Write a Rust program to main.rs with write_file."),
-                                tools=coder_tools)),
-        ("coder-first-case-tools", harness(msgs2(
-            em.CODER_TOOL_SYSTEM, em.CODER_CASES[0].prompt), tools=coder_tools,
-            num_predict=em.budget_for("coder"))),
+        (
+            "coder-tools",
+            harness(
+                msgs2(em.CODER_TOOL_SYSTEM, "Write a Rust program to main.rs with write_file."),
+                tools=coder_tools,
+            ),
+        ),
+        (
+            "coder-first-case-tools",
+            harness(
+                msgs2(em.CODER_TOOL_SYSTEM, em.CODER_CASES[0].prompt),
+                tools=coder_tools,
+                num_predict=em.budget_for("coder"),
+            ),
+        ),
         # -- coder: a raw PEG grammar, which has no OpenAI equivalent.
-        ("coder-peg-grammar", harness(msgs2(em.CODER_TOOL_SYSTEM, "Write main.rs."),
-                                      fmt={"type": "object",
-                                            "properties": {"path": {"type": "string"}},
-                                            "required": ["path"]})),
+        (
+            "coder-peg-grammar",
+            harness(
+                msgs2(em.CODER_TOOL_SYSTEM, "Write main.rs."),
+                fmt={
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                    "required": ["path"],
+                },
+            ),
+        ),
         # -- revdeck: plain prose, no format at all.
-        ("revdeck-prose", harness(msgs2(em.REV_SYSTEM,
-                                        "Analyse the following x86 function and explain it."),
-                                 num_predict=1024)),
-        ("revdeck-process-injection-default", harness(msgs2(
-            em.REV_SYSTEM,
-            next(case.prompt for case in em.REV_CASES
-                 if case.name == "process-injection")),
-            num_predict=em.budget_for("revdeck"))),
-        ("revdeck-process-injection-repeat-penalty", harness(msgs2(
-            em.REV_SYSTEM,
-            next(case.prompt for case in em.REV_CASES
-                 if case.name == "process-injection")),
-            num_predict=em.budget_for("revdeck"),
-            sampling=em.REVDECK_SAMPLING)),
+        (
+            "revdeck-prose",
+            harness(
+                msgs2(em.REV_SYSTEM, "Analyse the following x86 function and explain it."),
+                num_predict=1024,
+            ),
+        ),
+        (
+            "revdeck-process-injection-default",
+            harness(
+                msgs2(
+                    em.REV_SYSTEM,
+                    next(case.prompt for case in em.REV_CASES if case.name == "process-injection"),
+                ),
+                num_predict=em.budget_for("revdeck"),
+            ),
+        ),
+        (
+            "revdeck-process-injection-repeat-penalty",
+            harness(
+                msgs2(
+                    em.REV_SYSTEM,
+                    next(case.prompt for case in em.REV_CASES if case.name == "process-injection"),
+                ),
+                num_predict=em.budget_for("revdeck"),
+                sampling=em.REVDECK_SAMPLING,
+            ),
+        ),
     ]
 
     captures = []
@@ -173,17 +220,22 @@ def main() -> None:
             print(f"probing {label}", flush=True)
             captures.append(probe(label, api_root, body))
             FIXTURE.parent.mkdir(parents=True, exist_ok=True)
-            FIXTURE.write_text(json.dumps({
-                "captured_against": {
-                    "model": args.model,
-                    "image": serving.LLAMA_IMAGE,
-                    "binary": serving.LLAMA_BINARY,
-                    "num_ctx": num_ctx,
-                    "flags": serving.server_flags(num_ctx),
-                    "gguf": session.provenance().get("gguf") if session else None,
-                },
-                "captures": captures,
-            }, indent=2))
+            FIXTURE.write_text(
+                json.dumps(
+                    {
+                        "captured_against": {
+                            "model": args.model,
+                            "image": serving.LLAMA_IMAGE,
+                            "binary": serving.LLAMA_BINARY,
+                            "num_ctx": num_ctx,
+                            "flags": serving.server_flags(num_ctx),
+                            "gguf": session.provenance().get("gguf") if session else None,
+                        },
+                        "captures": captures,
+                    },
+                    indent=2,
+                )
+            )
     finally:
         if session is not None:
             print("provenance:", json.dumps(session.provenance(), indent=2)[:1500], flush=True)

@@ -1,4 +1,5 @@
 """#3329 attribution check: real hits from main's history, and near-misses that must pass."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -52,14 +53,20 @@ class FindingsTests(unittest.TestCase):
         # #3784: a clean message whose author is the assistant's noreply identity.
         text = "author: Claude <noreply@anthropic.com>\ncommitter: Claude <noreply@anthropic.com>\n\nfix: x"
         self.assertTrue(caa.findings(text))
-        self.assertTrue(caa.findings("author: Claude <dev@example.com>\ncommitter: Xore <Xore@users.noreply.github.com>\n\nfix: x"))
+        self.assertTrue(
+            caa.findings(
+                "author: Claude <dev@example.com>\ncommitter: Xore <Xore@users.noreply.github.com>\n\nfix: x"
+            )
+        )
 
     def test_human_and_bot_identities_pass(self):
         text = "author: Xore <Xore@users.noreply.github.com>\ncommitter: GitHub <noreply@github.com>\n\nfix: x"
         self.assertEqual(caa.findings(text), [])
 
     def test_finding_quotes_the_offending_line(self):
-        [hit, *_] = caa.findings("fix: x\n\nbody\nCo-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>\n")
+        [hit, *_] = caa.findings(
+            "fix: x\n\nbody\nCo-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>\n"
+        )
         self.assertIn("Co-Authored-By: Claude Sonnet 5", hit)
 
 
@@ -74,13 +81,18 @@ class PullRequestTests(unittest.TestCase):
             json.dump(event, fh)
         env = {"GITHUB_EVENT_PATH": fh.name, "GITHUB_TOKEN": "t"}
         try:
-            with mock.patch.dict(os.environ, env), mock.patch.object(caa, "_api", return_value=commits):
+            with (
+                mock.patch.dict(os.environ, env),
+                mock.patch.object(caa, "_api", return_value=commits),
+            ):
                 return caa.main([])
         finally:
             os.unlink(fh.name)
 
     def test_clean_pr_passes(self):
-        self.assertEqual(self.run_main(self.event(), [{"sha": "a" * 40, "commit": {"message": "fix: x"}}]), 0)
+        self.assertEqual(
+            self.run_main(self.event(), [{"sha": "a" * 40, "commit": {"message": "fix: x"}}]), 0
+        )
 
     def test_attributed_commit_fails(self):
         commits = [{"sha": "b" * 40, "commit": {"message": HITS[0]}}]
@@ -113,7 +125,9 @@ class PullRequestTests(unittest.TestCase):
 
     def test_dependabot_is_exempt(self):
         event = self.event(body=HITS[4], user={"login": "dependabot[bot]"})
-        self.assertEqual(self.run_main(event, [{"sha": "c" * 40, "commit": {"message": HITS[0]}}]), 0)
+        self.assertEqual(
+            self.run_main(event, [{"sha": "c" * 40, "commit": {"message": HITS[0]}}]), 0
+        )
 
     def test_non_pr_event_is_a_no_op(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:

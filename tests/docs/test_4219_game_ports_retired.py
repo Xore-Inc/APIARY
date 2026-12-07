@@ -9,6 +9,7 @@ entrypoints and the routers are removed, and the probe expects 25565 closed.
 
 Plain-text checks only: the CI runner does not install PyYAML.
 """
+
 import pathlib
 import re
 

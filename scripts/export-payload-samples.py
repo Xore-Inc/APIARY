@@ -25,6 +25,7 @@ Behaviour
   * Incremental: samples already in INDEX.csv are skipped and existing archives are never rewritten.
   * Writes payloads/INDEX.csv and payloads/README.md (regenerated from the full index).
 """
+
 import argparse
 import csv
 import datetime as dt
@@ -36,7 +37,12 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 
-PLATFORM_DIR = {"Windows": "windows", "Linux": "linux", "Cross-platform": "cross-platform", "Unknown": "unknown"}
+PLATFORM_DIR = {
+    "Windows": "windows",
+    "Linux": "linux",
+    "Cross-platform": "cross-platform",
+    "Unknown": "unknown",
+}
 KIND_DIR = {
     "pe-dll": None,  # refined from the PE header: dll or exe
     "elf-exe": ("elf", ".elf"),
@@ -49,8 +55,17 @@ KIND_DIR = {
     "binary": ("binary", ".bin"),
 }
 INDEX_FIELDS = [
-    "sha256", "md5", "size_bytes", "kind", "platform", "family", "verdict",
-    "first_seen", "source_sensor", "archive", "member",
+    "sha256",
+    "md5",
+    "size_bytes",
+    "kind",
+    "platform",
+    "family",
+    "verdict",
+    "first_seen",
+    "source_sensor",
+    "archive",
+    "member",
 ]
 CHUNK = 1 << 20
 
@@ -99,7 +114,8 @@ def _search_hits(path, what):
         if relation != "eq" or value > len(hits):
             raise SystemExit(
                 f"{what} dump is truncated: {len(hits)} hits of {value}"
-                f"{'+' if relation != 'eq' else ''}; page through the index instead")
+                f"{'+' if relation != 'eq' else ''}; page through the index instead"
+            )
     return hits
 
 
@@ -154,7 +170,13 @@ def scan_stores(stores, wanted):
             if sha not in wanted:
                 continue
             if sha not in on_disk:
-                on_disk[sha] = {"path": entry.path, "md5": md5, "size": size, "source": name, "copies": 1}
+                on_disk[sha] = {
+                    "path": entry.path,
+                    "md5": md5,
+                    "size": size,
+                    "source": name,
+                    "copies": 1,
+                }
             else:
                 on_disk[sha]["copies"] += 1
     return on_disk, raw_files
@@ -191,21 +213,25 @@ def build_plan(inventory, on_disk, existing, exclude, yara, allow_missing):
             kind_dir, ext = mapped
         platform_dir = PLATFORM_DIR.get(src.get("Platform", "Unknown"), "unknown")
         month = (src.get("MtimeUTC") or "")[:7] or "unknown"
-        plan.append({
-            "sha256": sha,
-            "md5": src.get("md5") or rec["md5"],
-            "size_bytes": rec["size"],
-            "kind": kind_dir,
-            "platform": platform_dir,
-            "family": "unknown",
-            "verdict": ";".join(yara[sha]) if sha in yara and yara[sha] else ("none" if sha in yara else ""),
-            "first_seen": (src.get("MtimeUTC") or "")[:10],
-            "source_sensor": (src.get("Sources") or [""])[0],
-            "leaf": f"payloads/{platform_dir}/{kind_dir}/unknown/{month}",
-            "ext": ext,
-            "month": month,
-            "disk_path": rec["path"],
-        })
+        plan.append(
+            {
+                "sha256": sha,
+                "md5": src.get("md5") or rec["md5"],
+                "size_bytes": rec["size"],
+                "kind": kind_dir,
+                "platform": platform_dir,
+                "family": "unknown",
+                "verdict": ";".join(yara[sha])
+                if sha in yara and yara[sha]
+                else ("none" if sha in yara else ""),
+                "first_seen": (src.get("MtimeUTC") or "")[:10],
+                "source_sensor": (src.get("Sources") or [""])[0],
+                "leaf": f"payloads/{platform_dir}/{kind_dir}/unknown/{month}",
+                "ext": ext,
+                "month": month,
+                "disk_path": rec["path"],
+            }
+        )
     if missing and not allow_missing:
         raise SystemExit(f"{len(missing)} inventory items not found on disk, first: {missing[0]}")
     return plan, excluded, missing
@@ -213,12 +239,24 @@ def build_plan(inventory, on_disk, existing, exclude, yara, allow_missing):
 
 def leaf_rel(leaf):
     """Path inside an archive: the leaf without the repository's payloads/ prefix."""
-    return leaf[len("payloads/"):]
+    return leaf[len("payloads/") :]
 
 
 def sevenz(args, cwd, listfile, out_path, password):
-    cmd = ["7za", "a", "-t7z", "-m0=lzma2", "-mx=9", "-mhe=on", "-mhc=on",
-           f"-p{password}", "-mmt=on", "-y", out_path, f"@{listfile}"]
+    cmd = [
+        "7za",
+        "a",
+        "-t7z",
+        "-m0=lzma2",
+        "-mx=9",
+        "-mhe=on",
+        "-mhc=on",
+        f"-p{password}",
+        "-mmt=on",
+        "-y",
+        out_path,
+        f"@{listfile}",
+    ]
     subprocess.run(cmd, cwd=cwd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
@@ -242,8 +280,13 @@ def pack_leaf(leaf_items, repo, staging, limit_bytes, password):
         size = os.path.getsize(out_path)
         if size > limit_bytes:
             raise SystemExit(f"archive over limit: {item['sha256']} {size} bytes")
-        rows.append({**{k: item[k] for k in INDEX_FIELDS if k not in ("archive", "member")},
-                     "archive": f"{leaf}/{name}", "member": member})
+        rows.append(
+            {
+                **{k: item[k] for k in INDEX_FIELDS if k not in ("archive", "member")},
+                "archive": f"{leaf}/{name}",
+                "member": member,
+            }
+        )
     return rows
 
 
@@ -320,7 +363,11 @@ def write_readme(repo, rows, generated):
     ]
     for (platform, kind), n in sorted(kinds.items()):
         lines.append(f"| {platform} | {kind} | {n} |")
-    lines += ["", f"Archives: one per sample, {len(archives)} in total; `INDEX.csv` gives each archive path.", ""]
+    lines += [
+        "",
+        f"Archives: one per sample, {len(archives)} in total; `INDEX.csv` gives each archive path.",
+        "",
+    ]
     lines += [
         "",
         "## Exclusions",
@@ -341,7 +388,9 @@ def write_readme(repo, rows, generated):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--inventory", required=True)
     ap.add_argument("--store", action="append", required=True, metavar="NAME=DIR")
     ap.add_argument("--yara")
@@ -351,7 +400,9 @@ def main(argv=None):
     ap.add_argument("--staging", required=True)
     ap.add_argument("--archive-limit-mb", type=int, default=90)
     ap.add_argument("--password", default=os.environ.get("PAYLOAD_ARCHIVE_PASSWORD", "infected"))
-    ap.add_argument("--max-samples", type=int, default=0, help="pack at most N new samples (batches)")
+    ap.add_argument(
+        "--max-samples", type=int, default=0, help="pack at most N new samples (batches)"
+    )
     ap.add_argument("--allow-missing", action="store_true")
     ap.add_argument("--keep-staging", action="store_true")
     args = ap.parse_args(argv)
@@ -370,7 +421,9 @@ def main(argv=None):
     existing = load_existing_index(args.repo)
 
     on_disk, raw_files = scan_stores(stores, set(inventory))
-    plan, excluded, missing = build_plan(inventory, on_disk, existing, exclude, yara, args.allow_missing)
+    plan, excluded, missing = build_plan(
+        inventory, on_disk, existing, exclude, yara, args.allow_missing
+    )
     if args.max_samples:
         plan = plan[: args.max_samples]
 
@@ -392,13 +445,13 @@ def main(argv=None):
         stage_dir = os.path.join(args.staging, leaf_rel(leaf))
         os.makedirs(stage_dir, exist_ok=True)
         for item in items:
-            shutil.copyfile(item["disk_path"], os.path.join(stage_dir, item["sha256"] + item["ext"]))
+            shutil.copyfile(
+                item["disk_path"], os.path.join(stage_dir, item["sha256"] + item["ext"])
+            )
         new_rows.extend(pack_leaf(items, args.repo, args.staging, limit, args.password))
         shutil.rmtree(stage_dir, ignore_errors=True)
 
-    all_rows = existing + [
-        {k: r[k] for k in INDEX_FIELDS} for r in new_rows
-    ]
+    all_rows = existing + [{k: r[k] for k in INDEX_FIELDS} for r in new_rows]
     all_rows = write_index(args.repo, all_rows)
     generated = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%MZ")
     write_readme(args.repo, all_rows, generated)

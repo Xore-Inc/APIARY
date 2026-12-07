@@ -66,9 +66,9 @@ import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
-MAX_FRAME = 160 * 1024            # one encoded line, bytes
-MAX_JSON = 96 * 1024              # one inflated message, bytes
-MAX_OUTPUT = 512 * 1024 * 1024    # telemetry.jsonl per run (#4370 full capture: ~0.7 KiB an event)
+MAX_FRAME = 160 * 1024  # one encoded line, bytes
+MAX_JSON = 96 * 1024  # one inflated message, bytes
+MAX_OUTPUT = 512 * 1024 * 1024  # telemetry.jsonl per run (#4370 full capture: ~0.7 KiB an event)
 LINES_PER_SEC, LINES_BURST = 1500, 4000
 BYTES_PER_SEC, BYTES_BURST = 4 * 1024 * 1024, 8 * 1024 * 1024
 STATS_EVERY = 2.0
@@ -77,20 +77,30 @@ MAX_VALUE = 8192
 FRAME = re.compile(rb"APIARYZ ([0-9a-f]{8}) ([A-Za-z0-9+/=]{4,%d})" % MAX_FRAME)
 KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 MESSAGE_KINDS = ("hello", "ev", "evs", "tick", "note")
-MAX_BATCH = 500                   # events in one "evs" frame
+MAX_BATCH = 500  # events in one "evs" frame
 DROP_REASONS = ("noise", "too_long", "bad_frame", "bad_crc", "bad_json", "unknown", "rate", "cap")
 
 # The guest's own instrumentation: the orchestrator and everything it starts in
 # C:\Analysis, the collector, the tools the orchestrator runs before and after
 # the sample. Shown, marked `tooling`, never counted as the sample's behaviour
 # (the same list winsbx.behaviour_from_sysmon uses for the end-of-run tree).
-TOOLING = re.compile(r"\\analysis\\|autorunsc|\\wevtutil\.exe|\\sysmon64\.exe|\\microsoft\\devicesync\\devsyncsvc\.exe|"
-                     r"\\csc\.exe.*devsyncsvc|\\cvtres\.exe", re.I)
+TOOLING = re.compile(
+    r"\\analysis\\|autorunsc|\\wevtutil\.exe|\\sysmon64\.exe|\\microsoft\\devicesync\\devsyncsvc\.exe|"
+    r"\\csc\.exe.*devsyncsvc|\\cvtres\.exe",
+    re.I,
+)
 # The orchestrator's one-shot task that starts the sample at medium integrity
 # (its file and its TaskCache keys are written by svchost, not by the orchestrator).
 ORCH_TASK = re.compile(r"\\onedrive standalone update task-s-1-5-21", re.I)
 
-TOOLING_CHILDREN = {"csc.exe", "cvtres.exe", "conhost.exe", "netstat.exe", "autorunsc64.exe", "wevtutil.exe"}
+TOOLING_CHILDREN = {
+    "csc.exe",
+    "cvtres.exe",
+    "conhost.exe",
+    "netstat.exe",
+    "autorunsc64.exe",
+    "wevtutil.exe",
+}
 # #4400: what a URL run's launcher (open-link.ps1) starts for itself: Add-Type's
 # compiler, its console host and the taskkill that closes the browser. Anything
 # else it starts (the browser, or in download mode the file it saved) is the sample.
@@ -98,17 +108,39 @@ LAUNCHER_HELPERS = {"csc.exe", "cvtres.exe", "conhost.exe", "taskkill.exe"}
 # The launcher's own browser log (--log-net-log): written by the browser, asked for by the sandbox.
 LAUNCHER_LOGS = re.compile(r"^[a-z]:\\analysis\\logs\\browser\\", re.I)
 ORIGINS = ("sample", "tooling", "baseline", "system")
-MAX_SCOPE = 200_000               # processes and written paths remembered per run
+MAX_SCOPE = 200_000  # processes and written paths remembered per run
 
 SYSMON_NAMES = {
-    1: "process created", 2: "file creation time changed", 3: "network connection", 4: "Sysmon state changed",
-    5: "process ended", 6: "driver loaded", 7: "image loaded", 8: "remote thread created", 9: "raw disk read",
-    10: "process accessed", 11: "file created", 12: "registry key created or deleted", 13: "registry value set",
-    14: "registry key or value renamed", 15: "file stream created", 16: "Sysmon configuration changed",
-    17: "named pipe created", 18: "named pipe connected", 19: "WMI event filter", 20: "WMI event consumer",
-    21: "WMI consumer bound to filter", 22: "DNS query", 23: "file deleted (archived)", 24: "clipboard changed",
-    25: "process tampering", 26: "file deleted", 27: "executable file blocked", 28: "file shredding blocked",
-    29: "executable file detected", 255: "Sysmon error",
+    1: "process created",
+    2: "file creation time changed",
+    3: "network connection",
+    4: "Sysmon state changed",
+    5: "process ended",
+    6: "driver loaded",
+    7: "image loaded",
+    8: "remote thread created",
+    9: "raw disk read",
+    10: "process accessed",
+    11: "file created",
+    12: "registry key created or deleted",
+    13: "registry value set",
+    14: "registry key or value renamed",
+    15: "file stream created",
+    16: "Sysmon configuration changed",
+    17: "named pipe created",
+    18: "named pipe connected",
+    19: "WMI event filter",
+    20: "WMI event consumer",
+    21: "WMI consumer bound to filter",
+    22: "DNS query",
+    23: "file deleted (archived)",
+    24: "clipboard changed",
+    25: "process tampering",
+    26: "file deleted",
+    27: "executable file blocked",
+    28: "file shredding blocked",
+    29: "executable file detected",
+    255: "Sysmon error",
 }
 
 
@@ -123,7 +155,7 @@ def num(value, default=None):
     if isinstance(value, bool):
         return default
     if isinstance(value, int):
-        return value if -2**63 <= value < 2**63 else default
+        return value if -(2**63) <= value < 2**63 else default
     if isinstance(value, str) and re.fullmatch(r"-?\d{1,19}", value.strip()):
         return int(value.strip())
     return default
@@ -156,7 +188,12 @@ def bounded_data(raw) -> dict:
     for key, value in raw.items():
         if len(out) >= MAX_DATA_KEYS:
             break
-        if isinstance(key, str) and KEY.fullmatch(key) and isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        if (
+            isinstance(key, str)
+            and KEY.fullmatch(key)
+            and isinstance(value, (str, int, float))
+            and not isinstance(value, bool)
+        ):
             out[key] = clean(value, MAX_VALUE)
     return out
 
@@ -165,7 +202,9 @@ def is_tooling(*texts: str) -> bool:
     return bool(TOOLING.search(" ".join(t for t in texts if t)))
 
 
-def sysmon_to_feed(eid: int, data: dict, t: float, rid: int | None = None, source: str = "guest") -> dict:
+def sysmon_to_feed(
+    eid: int, data: dict, t: float, rid: int | None = None, source: str = "guest"
+) -> dict:
     """One Sysmon event as the workspace's feed event. The same mapping serves
     the live channel and the end-of-run export, so the two can be compared and
     the replay fills gaps with events of the same shape."""
@@ -176,47 +215,122 @@ def sysmon_to_feed(eid: int, data: dict, t: float, rid: int | None = None, sourc
         ev["rid"] = rid
     pid = num(d.get("ProcessId"))
     if eid == 1:
-        ev.update(k="proc", pid=pid if pid is not None else -1, ppid=num(d.get("ParentProcessId"), 0), name=clean(base(image), 256),
-                  exe=clean(image, 4096), cmd=clean(d.get("CommandLine", ""), 4096), cwd=clean(d.get("CurrentDirectory", ""), 1024),
-                  user=clean(d.get("User", ""), 128), integrity=clean(d.get("IntegrityLevel", ""), 32),
-                  parent_exe=clean(d.get("ParentImage", ""), 4096), parent_cmd=clean(d.get("ParentCommandLine", ""), 4096),
-                  hashes=clean(d.get("Hashes", ""), 512), guid=clean(d.get("ProcessGuid", ""), 64),
-                  company=clean(d.get("Company", ""), 256), description=clean(d.get("Description", ""), 256),
-                  original_name=clean(d.get("OriginalFileName", ""), 256))
-        ev["tooling"] = is_tooling(image, ev["cmd"]) or is_tooling(ev["parent_exe"], ev["parent_cmd"])
+        ev.update(
+            k="proc",
+            pid=pid if pid is not None else -1,
+            ppid=num(d.get("ParentProcessId"), 0),
+            name=clean(base(image), 256),
+            exe=clean(image, 4096),
+            cmd=clean(d.get("CommandLine", ""), 4096),
+            cwd=clean(d.get("CurrentDirectory", ""), 1024),
+            user=clean(d.get("User", ""), 128),
+            integrity=clean(d.get("IntegrityLevel", ""), 32),
+            parent_exe=clean(d.get("ParentImage", ""), 4096),
+            parent_cmd=clean(d.get("ParentCommandLine", ""), 4096),
+            hashes=clean(d.get("Hashes", ""), 512),
+            guid=clean(d.get("ProcessGuid", ""), 64),
+            company=clean(d.get("Company", ""), 256),
+            description=clean(d.get("Description", ""), 256),
+            original_name=clean(d.get("OriginalFileName", ""), 256),
+        )
+        ev["tooling"] = is_tooling(image, ev["cmd"]) or is_tooling(
+            ev["parent_exe"], ev["parent_cmd"]
+        )
     elif eid == 5:
-        ev.update(k="proc_exit", pid=pid if pid is not None else -1, exe=clean(image, 4096), name=clean(base(image), 256))
+        ev.update(
+            k="proc_exit",
+            pid=pid if pid is not None else -1,
+            exe=clean(image, 4096),
+            name=clean(base(image), 256),
+        )
     elif eid in (11, 23, 26, 15, 2, 29):
-        op = {11: "create", 23: "delete", 26: "delete", 15: "stream", 2: "time_change", 29: "executable"}[eid]
-        ev.update(k="file", op=op, path=clean(d.get("TargetFilename", ""), 4096), process=clean(image, 4096), pid=pid,
-                  hashes=clean(d.get("Hashes", d.get("Hash", "")), 512))
+        op = {
+            11: "create",
+            23: "delete",
+            26: "delete",
+            15: "stream",
+            2: "time_change",
+            29: "executable",
+        }[eid]
+        ev.update(
+            k="file",
+            op=op,
+            path=clean(d.get("TargetFilename", ""), 4096),
+            process=clean(image, 4096),
+            pid=pid,
+            hashes=clean(d.get("Hashes", d.get("Hash", "")), 512),
+        )
         # The path counts too: the export's events (the replay's gap fill) have no
         # pid context, and the collector's executable or C:\Analysis are the sandbox's own.
-        ev["tooling"] = is_tooling(image) or is_tooling(ev["path"]) or bool(ORCH_TASK.search(ev["path"]))
+        ev["tooling"] = (
+            is_tooling(image) or is_tooling(ev["path"]) or bool(ORCH_TASK.search(ev["path"]))
+        )
     elif eid in (12, 13, 14):
         etype = clean(d.get("EventType", ""), 32)
-        op = {"CreateKey": "create", "DeleteKey": "delete", "DeleteValue": "delete_value", "SetValue": "set",
-              "RenameKey": "rename"}.get(etype, etype.lower() or "change")
-        ev.update(k="reg", op=op, key=clean(d.get("TargetObject", ""), 4096), details=clean(d.get("Details", ""), 4096),
-                  new_name=clean(d.get("NewName", ""), 4096), process=clean(image, 4096), pid=pid)
+        op = {
+            "CreateKey": "create",
+            "DeleteKey": "delete",
+            "DeleteValue": "delete_value",
+            "SetValue": "set",
+            "RenameKey": "rename",
+        }.get(etype, etype.lower() or "change")
+        ev.update(
+            k="reg",
+            op=op,
+            key=clean(d.get("TargetObject", ""), 4096),
+            details=clean(d.get("Details", ""), 4096),
+            new_name=clean(d.get("NewName", ""), 4096),
+            process=clean(image, 4096),
+            pid=pid,
+        )
         ev["tooling"] = is_tooling(image) or bool(ORCH_TASK.search(ev["key"]))
     elif eid == 3:
-        ev.update(k="gnet", proto=clean(d.get("Protocol", ""), 8), initiated=d.get("Initiated", "").lower() == "true",
-                  src=clean(d.get("SourceIp", ""), 64), sport=num(d.get("SourcePort")), dst=clean(d.get("DestinationIp", ""), 64),
-                  dport=num(d.get("DestinationPort")), dst_host=clean(d.get("DestinationHostname", ""), 256),
-                  process=clean(image, 4096), pid=pid, user=clean(d.get("User", ""), 128))
+        ev.update(
+            k="gnet",
+            proto=clean(d.get("Protocol", ""), 8),
+            initiated=d.get("Initiated", "").lower() == "true",
+            src=clean(d.get("SourceIp", ""), 64),
+            sport=num(d.get("SourcePort")),
+            dst=clean(d.get("DestinationIp", ""), 64),
+            dport=num(d.get("DestinationPort")),
+            dst_host=clean(d.get("DestinationHostname", ""), 256),
+            process=clean(image, 4096),
+            pid=pid,
+            user=clean(d.get("User", ""), 128),
+        )
         ev["tooling"] = is_tooling(image)
     elif eid == 22:
-        ev.update(k="gdns", qname=clean(d.get("QueryName", ""), 253), status=num(d.get("QueryStatus"), -1),
-                  results=clean(d.get("QueryResults", ""), 2048), process=clean(image, 4096), pid=pid)
+        ev.update(
+            k="gdns",
+            qname=clean(d.get("QueryName", ""), 253),
+            status=num(d.get("QueryStatus"), -1),
+            results=clean(d.get("QueryResults", ""), 2048),
+            process=clean(image, 4096),
+            pid=pid,
+        )
         ev["tooling"] = is_tooling(image)
     else:
         source_image = d.get("SourceImage", "")
-        target = d.get("TargetImage") or d.get("ImageLoaded") or d.get("PipeName") or d.get("Device") or d.get("Destination") or d.get("Query") or ""
-        ev.update(k="gsys", what=SYSMON_NAMES.get(eid, f"Sysmon event {eid}"), process=clean(image or source_image, 4096),
-                  pid=pid if pid is not None else num(d.get("SourceProcessId")), target=clean(target, 4096),
-                  target_pid=num(d.get("TargetProcessId")), access=clean(d.get("GrantedAccess", ""), 32),
-                  signed=clean(d.get("Signed", ""), 8), signature=clean(d.get("Signature", ""), 256))
+        target = (
+            d.get("TargetImage")
+            or d.get("ImageLoaded")
+            or d.get("PipeName")
+            or d.get("Device")
+            or d.get("Destination")
+            or d.get("Query")
+            or ""
+        )
+        ev.update(
+            k="gsys",
+            what=SYSMON_NAMES.get(eid, f"Sysmon event {eid}"),
+            process=clean(image or source_image, 4096),
+            pid=pid if pid is not None else num(d.get("SourceProcessId")),
+            target=clean(target, 4096),
+            target_pid=num(d.get("TargetProcessId")),
+            access=clean(d.get("GrantedAccess", ""), 32),
+            signed=clean(d.get("Signed", ""), 8),
+            signature=clean(d.get("Signature", ""), 256),
+        )
         ev["tooling"] = is_tooling(image or source_image)
     ev["data"] = d
     return ev
@@ -236,7 +350,10 @@ def norm_baseline(text: str) -> str:
     t = clean(text, 2048).lower()
     t = _USER_DIR.sub(r"\1*", t)
     t = _GUID.sub("{guid}", t)
-    t = " ".join(_DIGITS.sub("0", _HEXRUN.sub(lambda m: "#" if len(m.group(0)) >= 4 else m.group(0), w)) for w in t.split())
+    t = " ".join(
+        _DIGITS.sub("0", _HEXRUN.sub(lambda m: "#" if len(m.group(0)) >= 4 else m.group(0), w))
+        for w in t.split()
+    )
     return t[:1024]
 
 
@@ -284,14 +401,16 @@ class Scope:
     and gives each event its origin (see the module docstring). The same class
     serves the live pump and the end-of-run export, so both say the same."""
 
-    def __init__(self, sample_name: str = "", launcher: bool = False, baseline: Baseline | None = None):
+    def __init__(
+        self, sample_name: str = "", launcher: bool = False, baseline: Baseline | None = None
+    ):
         self.name = clean(sample_name, 260).lower()
         self.launcher = bool(launcher) and bool(self.name)
         self.baseline = baseline or Baseline()
-        self.procs: dict = {}            # process key -> origin
-        self.helpers: set = set()        # tooling processes whose helper children are tooling too
-        self.launchers: set = set()      # the URL run's launcher process(es)
-        self.written: set = set()        # paths the sample's tree wrote, lower case
+        self.procs: dict = {}  # process key -> origin
+        self.helpers: set = set()  # tooling processes whose helper children are tooling too
+        self.launchers: set = set()  # the URL run's launcher process(es)
+        self.written: set = set()  # paths the sample's tree wrote, lower case
         self.found = False
 
     @staticmethod
@@ -339,17 +458,27 @@ class Scope:
         if k == "proc":
             origin = self._process(ev, data, boot, pid)
         else:
-            key, origin = self._lookup(data.get("ProcessGuid") or data.get("SourceProcessGuid"), boot, pid)
+            key, origin = self._lookup(
+                data.get("ProcessGuid") or data.get("SourceProcessGuid"), boot, pid
+            )
             if origin is None:
                 image = str(ev.get("process") or ev.get("exe") or "")
-                origin = "baseline" if (self.baseline and image and self.baseline.image(image)) else "system"
+                origin = (
+                    "baseline"
+                    if (self.baseline and image and self.baseline.image(image))
+                    else "system"
+                )
             if origin != "sample" and ev.get("tooling"):
                 origin = "tooling"
             if k == "file" and origin == "sample":
                 path = str(ev.get("path", ""))
                 if LAUNCHER_LOGS.search(path):
                     origin = "tooling"
-                elif ev.get("op") in ("create", "stream", "executable") and path and len(self.written) < MAX_SCOPE:
+                elif (
+                    ev.get("op") in ("create", "stream", "executable")
+                    and path
+                    and len(self.written) < MAX_SCOPE
+                ):
                     self.written.add(path.lower())
             if k == "proc_exit" and key in self.procs:
                 del self.procs[key]
@@ -367,16 +496,18 @@ class Scope:
         exe = str(ev.get("exe", "")).lower()
         cmd = str(ev.get("cmd", "")).lower()
         if self.launcher and name in ("powershell.exe", "pwsh.exe") and self._is_root(exe, cmd):
-            origin = "tooling"                       # the URL run's launcher itself
+            origin = "tooling"  # the URL run's launcher itself
             self.launchers.add(key)
         elif parent in self.launchers:
-            origin = "tooling" if name in LAUNCHER_HELPERS else "sample"   # the browser, or the file it saved
+            origin = (
+                "tooling" if name in LAUNCHER_HELPERS else "sample"
+            )  # the browser, or the file it saved
         elif parent_origin == "sample":
             origin = "sample"
         elif not self.launcher and self._is_root(exe, cmd):
             origin = "sample"
         elif self.written and self._runs_written(exe, cmd):
-            origin = "sample"                        # runs what the sample wrote (a Run key's command, a task)
+            origin = "sample"  # runs what the sample wrote (a Run key's command, a task)
         elif ev.get("tooling") or (parent in self.helpers and name in TOOLING_CHILDREN):
             origin = "tooling"
         elif self.baseline and self.baseline.process(exe, cmd):
@@ -430,27 +561,106 @@ def normalize(msg: dict, arrived: float, boot: int):
         ev["ht"] = round(arrived, 3)
         return ev
     if k == "hello":
-        return {"k": "boot", "source": "guest", "t": round(arrived, 3), "boot": max(0, min(num(msg.get("boot"), 0), 99)),
-                "since": max(0, num(msg.get("since"), 0)), "collector_pid": num(msg.get("pid"), 0),
-                "port": clean(msg.get("port", ""), 16), "version": clean(msg.get("v", ""), 16), "ht": round(arrived, 3)}
+        return {
+            "k": "boot",
+            "source": "guest",
+            "t": round(arrived, 3),
+            "boot": max(0, min(num(msg.get("boot"), 0), 99)),
+            "since": max(0, num(msg.get("since"), 0)),
+            "collector_pid": num(msg.get("pid"), 0),
+            "port": clean(msg.get("port", ""), 16),
+            "version": clean(msg.get("v", ""), 16),
+            "ht": round(arrived, 3),
+        }
     if k == "tick":
-        return {"k": "telemetry", "source": "guest", "t": round(arrived, 3), "boot": boot, "sent_rid": max(0, num(msg.get("rid"), 0)),
-                "head_rid": max(0, num(msg.get("head"), 0)), "own_skipped": max(0, num(msg.get("own"), 0)),
-                "guest_errors": max(0, num(msg.get("err"), 0))}
+        return {
+            "k": "telemetry",
+            "source": "guest",
+            "t": round(arrived, 3),
+            "boot": boot,
+            "sent_rid": max(0, num(msg.get("rid"), 0)),
+            "head_rid": max(0, num(msg.get("head"), 0)),
+            "own_skipped": max(0, num(msg.get("own"), 0)),
+            "guest_errors": max(0, num(msg.get("err"), 0)),
+        }
     if k == "note":
-        return {"k": "note", "source": "guest", "t": round(arrived, 3), "msg": "guest collector: " + clean(msg.get("msg", ""), 512)}
+        return {
+            "k": "note",
+            "source": "guest",
+            "t": round(arrived, 3),
+            "msg": "guest collector: " + clean(msg.get("msg", ""), 512),
+        }
     return None
 
 
-FEED_KINDS = {"proc", "proc_exit", "file", "reg", "gnet", "gdns", "gsys", "boot", "telemetry", "note", "telemetry_host"}
+FEED_KINDS = {
+    "proc",
+    "proc_exit",
+    "file",
+    "reg",
+    "gnet",
+    "gdns",
+    "gsys",
+    "boot",
+    "telemetry",
+    "note",
+    "telemetry_host",
+}
 _FEED_FIELDS = {
-    "str": {"source": 16, "name": 256, "exe": 4096, "cmd": 4096, "cwd": 1024, "user": 128, "integrity": 32, "parent_exe": 4096,
-            "parent_cmd": 4096, "hashes": 512, "guid": 64, "company": 256, "description": 256, "original_name": 256, "op": 32,
-            "path": 4096, "process": 4096, "key": 4096, "details": 4096, "new_name": 4096, "proto": 8, "src": 64, "dst": 64,
-            "dst_host": 256, "qname": 253, "results": 2048, "what": 128, "target": 4096, "access": 32, "signed": 8,
-            "signature": 256, "port": 16, "version": 16, "msg": 1024, "origin": 16},
-    "int": ("pid", "ppid", "rid", "eid", "boot", "sport", "dport", "status", "target_pid", "since", "collector_pid", "sent_rid",
-            "head_rid", "own_skipped", "guest_errors"),
+    "str": {
+        "source": 16,
+        "name": 256,
+        "exe": 4096,
+        "cmd": 4096,
+        "cwd": 1024,
+        "user": 128,
+        "integrity": 32,
+        "parent_exe": 4096,
+        "parent_cmd": 4096,
+        "hashes": 512,
+        "guid": 64,
+        "company": 256,
+        "description": 256,
+        "original_name": 256,
+        "op": 32,
+        "path": 4096,
+        "process": 4096,
+        "key": 4096,
+        "details": 4096,
+        "new_name": 4096,
+        "proto": 8,
+        "src": 64,
+        "dst": 64,
+        "dst_host": 256,
+        "qname": 253,
+        "results": 2048,
+        "what": 128,
+        "target": 4096,
+        "access": 32,
+        "signed": 8,
+        "signature": 256,
+        "port": 16,
+        "version": 16,
+        "msg": 1024,
+        "origin": 16,
+    },
+    "int": (
+        "pid",
+        "ppid",
+        "rid",
+        "eid",
+        "boot",
+        "sport",
+        "dport",
+        "status",
+        "target_pid",
+        "since",
+        "collector_pid",
+        "sent_rid",
+        "head_rid",
+        "own_skipped",
+        "guest_errors",
+    ),
     "bool": ("tooling", "initiated"),
 }
 
@@ -480,7 +690,9 @@ def from_feed_line(line: bytes):
     if isinstance(ev.get("data"), dict):
         out["data"] = bounded_data(ev["data"])
     if isinstance(ev.get("dropped"), dict):
-        out["dropped"] = {r: ev["dropped"][r] for r in DROP_REASONS if isinstance(ev["dropped"].get(r), int)}
+        out["dropped"] = {
+            r: ev["dropped"][r] for r in DROP_REASONS if isinstance(ev["dropped"].get(r), int)
+        }
     for key in ("received", "written", "bytes", "connects"):
         if isinstance(ev.get(key), int) and not isinstance(ev.get(key), bool):
             out[key] = ev[key]
@@ -512,7 +724,9 @@ class Pump:
     """Bytes from the guest's serial line in, checked events out. Feed it with
     `data()`; it never holds more than one partial line (MAX_FRAME)."""
 
-    def __init__(self, out: Path, max_output: int = MAX_OUTPUT, clock=time.time, scope: Scope | None = None):
+    def __init__(
+        self, out: Path, max_output: int = MAX_OUTPUT, clock=time.time, scope: Scope | None = None
+    ):
         self.out = out
         self.scope = scope or Scope()
         self.max_output = max_output
@@ -616,8 +830,16 @@ class Pump:
         return True
 
     def stats(self) -> dict:
-        return {"k": "telemetry_host", "source": "host", "t": round(self.clock(), 3), "received": self.received,
-                "written": self.written, "bytes": self.output, "connects": self.connects, "dropped": dict(self.dropped)}
+        return {
+            "k": "telemetry_host",
+            "source": "host",
+            "t": round(self.clock(), 3),
+            "received": self.received,
+            "written": self.written,
+            "bytes": self.output,
+            "connects": self.connects,
+            "dropped": dict(self.dropped),
+        }
 
     def flush(self) -> None:
         self.handle.flush()
@@ -638,7 +860,14 @@ def write_json(path: Path, data: dict) -> None:
     os.replace(part, path)
 
 
-def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=None, scope: Scope | None = None) -> dict:
+def pump(
+    sock_path: Path,
+    out: Path,
+    stats_path: Path,
+    deadline: float,
+    stop=None,
+    scope: Scope | None = None,
+) -> dict:
     """Reads the guest's serial socket until `deadline` (epoch) or SIGTERM,
     reconnecting while the socket comes and goes. Returns the final stats."""
     p = Pump(out, scope=scope)
@@ -646,6 +875,7 @@ def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=Non
 
     def term(*_):
         running[0] = False
+
     if stop is None:
         signal.signal(signal.SIGTERM, term)
         signal.signal(signal.SIGINT, term)
@@ -672,7 +902,7 @@ def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=Non
                     if not chunk:
                         conn.close()
                         conn = None
-                        time.sleep(0.5)       # the socket went away (domain stopped): no busy reconnect
+                        time.sleep(0.5)  # the socket went away (domain stopped): no busy reconnect
                     else:
                         p.data(chunk)
                 except TimeoutError:
@@ -699,9 +929,17 @@ def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=Non
 
 
 def summary(p: Pump) -> dict:
-    return {"received": p.received, "written": p.written, "bytes": p.output, "connects": p.connects,
-            "dropped": dict(p.dropped), "boots": p.boots[:20], "last_tick": p.last_tick,
-            "sample_found": p.scope.found, "origins": dict(p.origins)}
+    return {
+        "received": p.received,
+        "written": p.written,
+        "bytes": p.output,
+        "connects": p.connects,
+        "dropped": dict(p.dropped),
+        "boots": p.boots[:20],
+        "last_tick": p.last_tick,
+        "sample_found": p.scope.found,
+        "origins": dict(p.origins),
+    }
 
 
 # --- after the run ------------------------------------------------------------------------------
@@ -740,14 +978,23 @@ def crosscheck(live: list[dict], sysmon: list[dict], pump_stats: dict | None = N
     live_ev = [e for e in live if isinstance(e.get("rid"), int) and isinstance(e.get("eid"), int)]
     live_rids = {e["rid"]: e for e in live_ev}
     # The collector does not send its own process's events (counted in its ticks).
-    collectors = {e.get("collector_pid") for e in live if e.get("k") == "boot" and isinstance(e.get("collector_pid"), int) and e.get("collector_pid")}
+    collectors = {
+        e.get("collector_pid")
+        for e in live
+        if e.get("k") == "boot"
+        and isinstance(e.get("collector_pid"), int)
+        and e.get("collector_pid")
+    }
     export, own = {}, 0
     for e in sysmon:
         rid = num(e.get("rid"))
         if rid is None:
             continue
         data = e.get("data") if isinstance(e.get("data"), dict) else {}
-        if rid not in live_rids and (num(data.get("ProcessId")) in collectors or num(data.get("SourceProcessId")) in collectors):
+        if rid not in live_rids and (
+            num(data.get("ProcessId")) in collectors
+            or num(data.get("SourceProcessId")) in collectors
+        ):
             own += 1
             continue
         export[rid] = e
@@ -758,17 +1005,29 @@ def crosscheck(live: list[dict], sysmon: list[dict], pump_stats: dict | None = N
     last_export = max((num(e.get("rid")) or 0 for e in sysmon), default=0)
     after = sorted(r for r in set(live_rids) - set(export) if r > last_export)
     extra = sorted(r for r in set(live_rids) - set(export) if r <= last_export)
+
     def latency(e):
-        if isinstance(e.get("ht"), (int, float)) and isinstance(e.get("t"), (int, float)) and e["t"]:
+        if (
+            isinstance(e.get("ht"), (int, float))
+            and isinstance(e.get("t"), (int, float))
+            and e["t"]
+        ):
             return e["ht"] - e["t"]
         return None
+
     lat = [x for x in (latency(e) for e in live_ev) if x is not None]
-    starts = {e.get("boot"): e.get("t") for e in live if e.get("k") == "boot" and isinstance(e.get("t"), (int, float))}
+    starts = {
+        e.get("boot"): e.get("t")
+        for e in live
+        if e.get("k") == "boot" and isinstance(e.get("t"), (int, float))
+    }
     by_boot: dict = {}
     boot_lat: dict = {}
     for e in live_ev:
         key = str(e.get("boot", 0))
-        b = by_boot.setdefault(key, {"events": 0, "first_at": None, "last_at": None, "backfilled_at_start": 0})
+        b = by_boot.setdefault(
+            key, {"events": 0, "first_at": None, "last_at": None, "backfilled_at_start": 0}
+        )
         b["events"] += 1
         at = e.get("ht")
         if isinstance(at, (int, float)):
@@ -782,29 +1041,58 @@ def crosscheck(live: list[dict], sysmon: list[dict], pump_stats: dict | None = N
         elif latency(e) is not None:
             boot_lat.setdefault(key, []).append(latency(e))
     for key, values in boot_lat.items():
-        by_boot[key]["latency_seconds"] = {"p50": _pct(values, 0.5), "p95": _pct(values, 0.95), "max": round(max(values), 3)}
+        by_boot[key]["latency_seconds"] = {
+            "p50": _pct(values, 0.5),
+            "p95": _pct(values, 0.95),
+            "max": round(max(values), 3),
+        }
     live_only = [x for values in boot_lat.values() for x in values]
     missing_kinds: dict = {}
     for rid in missing:
         eid = num(export[rid].get("id"), 0)
-        missing_kinds[SYSMON_NAMES.get(eid, str(eid))] = missing_kinds.get(SYSMON_NAMES.get(eid, str(eid)), 0) + 1
+        missing_kinds[SYSMON_NAMES.get(eid, str(eid))] = (
+            missing_kinds.get(SYSMON_NAMES.get(eid, str(eid)), 0) + 1
+        )
     last_live = max(live_rids) if live_rids else 0
     return {
-        "export_events": len(export), "export_has_record_ids": bool(export) or not sysmon, "collector_own_not_sent": own,
-        "live_events": len(live_ev), "matched": len(set(export) & set(live_rids)),
-        "missing_live": len(missing), "missing_by_kind": missing_kinds,
+        "export_events": len(export),
+        "export_has_record_ids": bool(export) or not sysmon,
+        "collector_own_not_sent": own,
+        "live_events": len(live_ev),
+        "matched": len(set(export) & set(live_rids)),
+        "missing_live": len(missing),
+        "missing_by_kind": missing_kinds,
         "missing_after_last_live": sum(1 for r in missing if r > last_live),
-        "missing_sample": [{"rid": r, "id": num(export[r].get("id"), 0), "time": clean(export[r].get("time", ""), 40)} for r in missing[:25]],
-        "live_not_in_export": len(extra), "live_not_in_export_sample": extra[:25],
+        "missing_sample": [
+            {
+                "rid": r,
+                "id": num(export[r].get("id"), 0),
+                "time": clean(export[r].get("time", ""), 40),
+            }
+            for r in missing[:25]
+        ],
+        "live_not_in_export": len(extra),
+        "live_not_in_export_sample": extra[:25],
         "live_after_export": len(after),
-        "latency_seconds": {"p50": _pct(lat, 0.5), "p95": _pct(lat, 0.95), "max": round(max(lat), 3) if lat else None},
+        "latency_seconds": {
+            "p50": _pct(lat, 0.5),
+            "p95": _pct(lat, 0.95),
+            "max": round(max(lat), 3) if lat else None,
+        },
         # The same without the logon backfill: how far behind the guest the live view ran.
-        "live_latency_seconds": {"p50": _pct(live_only, 0.5), "p95": _pct(live_only, 0.95), "max": round(max(live_only), 3) if live_only else None},
-        "boots": by_boot, "pump": pump_stats or {},
+        "live_latency_seconds": {
+            "p50": _pct(live_only, 0.5),
+            "p95": _pct(live_only, 0.95),
+            "max": round(max(live_only), 3) if live_only else None,
+        },
+        "boots": by_boot,
+        "pump": pump_stats or {},
     }
 
 
-def export_feed(sysmon: list[dict], scope: Scope | None = None, limit: int = 2_000_000) -> list[dict]:
+def export_feed(
+    sysmon: list[dict], scope: Scope | None = None, limit: int = 2_000_000
+) -> list[dict]:
     """The end-of-run Sysmon export as feed events (source "sysmon"), each with its
     origin. The export has no boot marker of its own: Sysmon's own "service state
     changed: Started" (event 4), logged when the service starts at the next boot,
@@ -818,20 +1106,32 @@ def export_feed(sysmon: list[dict], scope: Scope | None = None, limit: int = 2_0
         data = e.get("data") or {}
         if eid == 4 and str(data.get("State", "")).lower() == "started":
             boot += 1
-        ev = sysmon_to_feed(eid, data, sysmon_time(e.get("time") or data.get("UtcTime")), num(e.get("rid")), source="sysmon")
+        ev = sysmon_to_feed(
+            eid,
+            data,
+            sysmon_time(e.get("time") or data.get("UtcTime")),
+            num(e.get("rid")),
+            source="sysmon",
+        )
         ev["boot"] = boot
         scope.classify(ev, boot)
         out.append(ev)
     return out
 
 
-def gap_events(sysmon: list[dict], live: list[dict], limit: int = 20000, scope: Scope | None = None, feed: list[dict] | None = None) -> list[dict]:
+def gap_events(
+    sysmon: list[dict],
+    live: list[dict],
+    limit: int = 20000,
+    scope: Scope | None = None,
+    feed: list[dict] | None = None,
+) -> list[dict]:
     """End-of-run Sysmon events the live channel did not deliver, as feed
     events (source "sysmon"), for the recorded replay. The whole export goes
     through the scope (a gap's origin depends on the processes before it)."""
     seen = {e["rid"] for e in live if isinstance(e.get("rid"), int)}
     out = []
-    for ev in (feed if feed is not None else export_feed(sysmon, scope)):
+    for ev in feed if feed is not None else export_feed(sysmon, scope):
         if len(out) >= limit:
             break
         rid = ev.get("rid")
@@ -845,6 +1145,7 @@ def gap_events(sysmon: list[dict], live: list[dict], limit: int = 20000, scope: 
 def main(argv=None) -> int:
     """`guest_telemetry.py pump --socket S --out F --stats F --seconds N`"""
     import argparse
+
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pump")
@@ -853,7 +1154,9 @@ def main(argv=None) -> int:
     p.add_argument("--stats", required=True)
     p.add_argument("--seconds", type=int, required=True)
     p.add_argument("--sample-name", default="")
-    p.add_argument("--launcher", action="store_true", help="the sample name is the URL run's launcher")
+    p.add_argument(
+        "--launcher", action="store_true", help="the sample name is the URL run's launcher"
+    )
     p.add_argument("--baseline", default="")
     args = parser.parse_args(argv)
     if not 1 <= args.seconds <= 6 * 3600:
@@ -861,8 +1164,21 @@ def main(argv=None) -> int:
     for path in (args.socket, args.out, args.stats) + ((args.baseline,) if args.baseline else ()):
         if not path.startswith("/") or ".." in path.split("/"):
             parser.error(f"bad path {path}")
-    scope = Scope(args.sample_name, args.launcher, load_baseline(args.baseline) if args.baseline else None)
-    print(json.dumps(pump(Path(args.socket), Path(args.out), Path(args.stats), time.time() + args.seconds, scope=scope)), flush=True)
+    scope = Scope(
+        args.sample_name, args.launcher, load_baseline(args.baseline) if args.baseline else None
+    )
+    print(
+        json.dumps(
+            pump(
+                Path(args.socket),
+                Path(args.out),
+                Path(args.stats),
+                time.time() + args.seconds,
+                scope=scope,
+            )
+        ),
+        flush=True,
+    )
     return 0
 
 

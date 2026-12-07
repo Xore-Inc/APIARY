@@ -24,6 +24,7 @@ out of scope here (no network path to the lab from this checkout); this
 file only pins the file-level contract that check-runtime and the installer
 both depend on.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -59,7 +60,7 @@ def _ollama_service_block(text: str) -> str:
     start = next((i for i, line in enumerate(lines) if line == "  ollama:"), None)
     assert start is not None, f"no top-level `  ollama:` service found in {COMPOSE_PATH}"
     block = [lines[start]]
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if line.strip() == "" or line.startswith(("    ", "\t")):
             block.append(line)
             continue
@@ -134,12 +135,19 @@ def test_approved_models_runtime_pin_matches_the_currently_served_model(tmp_path
 
     completed = subprocess.run(
         [
-            sys.executable, str(GOVERNANCE_SCRIPT), "check-runtime",
-            "--manifest", str(manifest_path),
-            "--snapshot", str(snapshot_path),
-            "--status-file", str(status_path),
+            sys.executable,
+            str(GOVERNANCE_SCRIPT),
+            "check-runtime",
+            "--manifest",
+            str(manifest_path),
+            "--snapshot",
+            str(snapshot_path),
+            "--status-file",
+            str(status_path),
         ],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     status = json.loads(status_path.read_text(encoding="utf-8"))
 

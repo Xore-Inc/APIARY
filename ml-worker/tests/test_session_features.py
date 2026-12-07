@@ -11,6 +11,7 @@ and models/session_features.py's module docstring for why.
 
 Run: python3 -m pytest ml-worker/tests/test_session_features.py -v
 """
+
 import os
 import sys
 import tempfile
@@ -51,13 +52,13 @@ def _placeholder_model_dir(name: str) -> str:
     return os.path.join(_PLACEHOLDER_MODEL_ROOT, name)
 
 
-
 def _cowrie_login_failed_at(offset_s, src_ip="203.0.113.9"):
     src = dict(fixtures.COWRIE_LOGIN_FAILED["_source"])
     src["honeypot"] = dict(src["honeypot"])
     src["honeypot"]["src_ip"] = src_ip
     src["source"] = {"ip": src_ip}
     from datetime import datetime, timedelta
+
     base = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
     ts = (base + timedelta(seconds=offset_s)).isoformat().replace("+00:00", "Z")
     src["@timestamp"] = ts
@@ -74,16 +75,22 @@ class TestComputeBatchSessionFeaturesCmdCount:
         docs = [d["_source"] for d in fixtures.COWRIE_SAME_IP_SEQUENCE]  # 16 same-session commands
         feats = compute_batch_session_features(docs)
         counts = [f["cmd_count"] for f in feats]
-        assert counts == list(range(1, 17)), "cmd_count must increase by exactly 1 per command, in time order"
+        assert counts == list(range(1, 17)), (
+            "cmd_count must increase by exactly 1 per command, in time order"
+        )
 
     def test_non_command_events_do_not_increment_and_carry_the_running_count(self):
         commands = [d["_source"] for d in fixtures.COWRIE_SAME_IP_SEQUENCE[:3]]
-        login = _cowrie_login_failed_at(-10)  # before the sequence starts, same session? different session actually
+        login = _cowrie_login_failed_at(
+            -10
+        )  # before the sequence starts, same session? different session actually
         # A login-failed event has its own session id (fixture default),
         # distinct from COWRIE_SAME_IP_SEQUENCE's "seq-session-1" -- proves
         # cmd_count is scoped per-session, not per-IP.
         feats = compute_batch_session_features([login] + commands)
-        assert feats[0]["cmd_count"] == 0, "a failed-login event in an unrelated session must not carry a command count"
+        assert feats[0]["cmd_count"] == 0, (
+            "a failed-login event in an unrelated session must not carry a command count"
+        )
         assert [f["cmd_count"] for f in feats[1:]] == [1, 2, 3]
 
     def test_different_sessions_count_independently(self):
@@ -97,8 +104,9 @@ class TestComputeBatchSessionFeaturesCmdCount:
 
         feats = compute_batch_session_features(session_a + session_b)
         assert [f["cmd_count"] for f in feats[:5]] == [1, 2, 3, 4, 5]
-        assert [f["cmd_count"] for f in feats[5:]] == [1, 2, 3], \
+        assert [f["cmd_count"] for f in feats[5:]] == [1, 2, 3], (
             "a different session must start its own count from zero, not continue session_a's"
+        )
 
     def test_result_order_matches_input_order_even_when_events_are_out_of_order(self):
         docs = [d["_source"] for d in fixtures.COWRIE_SAME_IP_SEQUENCE[:4]]
@@ -123,11 +131,14 @@ class TestComputeBatchSessionFeaturesRollingWindows:
 
     def test_failed_logins_outside_the_window_are_pruned(self):
         far_past = _cowrie_login_failed_at(0)
-        within_window = _cowrie_login_failed_at(1800)     # 30 min later
-        outside_window = _cowrie_login_failed_at(4000)    # ~66 min later -- past the 1h window from t=0
+        within_window = _cowrie_login_failed_at(1800)  # 30 min later
+        outside_window = _cowrie_login_failed_at(
+            4000
+        )  # ~66 min later -- past the 1h window from t=0
         feats = compute_batch_session_features([far_past, within_window, outside_window])
-        assert feats[2]["failed_logins_1h"] == 2, \
+        assert feats[2]["failed_logins_1h"] == 2, (
             "the event at t=0 is more than 1h before t=4000 and must have aged out"
+        )
 
     def test_different_src_ips_have_independent_windows(self):
         a1 = _cowrie_login_failed_at(0, src_ip="203.0.113.1")
@@ -135,7 +146,9 @@ class TestComputeBatchSessionFeaturesRollingWindows:
         a2 = _cowrie_login_failed_at(20, src_ip="203.0.113.1")
         feats = compute_batch_session_features([a1, b1, a2])
         assert feats[0]["failed_logins_1h"] == 1
-        assert feats[1]["failed_logins_1h"] == 1, "a different src_ip must not see the first IP's failed logins"
+        assert feats[1]["failed_logins_1h"] == 1, (
+            "a different src_ip must not see the first IP's failed logins"
+        )
         assert feats[2]["failed_logins_1h"] == 2
 
     def test_unique_ports_counts_distinct_ports_touched_by_one_ip(self):
@@ -170,7 +183,9 @@ class TestSessionFeatureTrackerLivePath:
 
         restarted = SessionFeatureTracker(model_dir=str(tmp_path))
         next_result = restarted.observe(fixtures.COWRIE_SAME_IP_SEQUENCE[3]["_source"])
-        assert next_result["cmd_count"] == 4, "the running count must continue from the persisted state, not reset to 1"
+        assert next_result["cmd_count"] == 4, (
+            "the running count must continue from the persisted state, not reset to 1"
+        )
 
     def test_restart_without_a_prior_save_starts_cold(self, tmp_path):
         restarted = SessionFeatureTracker(model_dir=str(tmp_path))
@@ -182,8 +197,11 @@ class TestSessionFeatureTrackerLivePath:
     # the _WindowState dicts they key) grew for every distinct src_ip/session
     # ever observed, unbounded, for the whole process lifetime. Proven here
     # with no save()/restart involved at all.
-    def test_live_state_is_bounded_during_a_run_not_only_at_persist_time(self, tmp_path, monkeypatch):
+    def test_live_state_is_bounded_during_a_run_not_only_at_persist_time(
+        self, tmp_path, monkeypatch
+    ):
         import models.session_features as sf_mod
+
         monkeypatch.setattr(sf_mod, "MAX_PERSISTED_IPS", 2)
         monkeypatch.setattr(sf_mod, "MAX_PERSISTED_SESSIONS", 2)
 
@@ -200,11 +218,15 @@ class TestSessionFeatureTrackerLivePath:
             tracker.observe(doc)
 
         assert len(tracker._ip_last_seen) == 2, "live _ip_last_seen must stay bounded during a run"
-        assert len(tracker._session_last_seen) == 2, "live _session_last_seen must stay bounded during a run"
-        assert "203.0.113.1" not in tracker._ip_last_seen, \
+        assert len(tracker._session_last_seen) == 2, (
+            "live _session_last_seen must stay bounded during a run"
+        )
+        assert "203.0.113.1" not in tracker._ip_last_seen, (
             "the least-recently-active IP must be the one evicted"
-        assert "session-1" not in tracker._session_last_seen, \
+        )
+        assert "session-1" not in tracker._session_last_seen, (
             "the least-recently-active session must be the one evicted"
+        )
         assert "203.0.113.1" not in tracker._state.ip_ports
         assert "203.0.113.1" not in tracker._state.ip_failed_logins
         assert "session-1" not in tracker._state.session_counts
@@ -279,10 +301,13 @@ class TestScoreAndWriteEventsWiresSessionTracker:
         iso_model.extract_features = spy_extract
 
         event = {
-            "_id": "1", "_index": "honeypot-v2-2026.08.01",
+            "_id": "1",
+            "_index": "honeypot-v2-2026.08.01",
             "_source": dict(fixtures.COWRIE_LOGIN_FAILED["_source"]),
         }
-        worker.score_and_write_events(es, None, iso_model, lstm_model, [event], recent_flags, tracker)
+        worker.score_and_write_events(
+            es, None, iso_model, lstm_model, [event], recent_flags, tracker
+        )
 
         assert tracker.observe.call_count == 1
         assert captured == [{"cmd_count": 7, "failed_logins_1h": 3, "unique_ports_1h": 9}]
@@ -295,7 +320,8 @@ class TestScoreAndWriteEventsWiresSessionTracker:
         es = MagicMock()
         recent_flags = []
         event = {
-            "_id": "1", "_index": "honeypot-v2-2026.08.01",
+            "_id": "1",
+            "_index": "honeypot-v2-2026.08.01",
             "_source": dict(fixtures.COWRIE_LOGIN_FAILED["_source"]),
         }
         worker.score_and_write_events(es, None, iso_model, lstm_model, [event], recent_flags)

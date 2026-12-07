@@ -22,6 +22,7 @@ Each test drives the real scripts/isolation-audit.sh against a synthesised
 host (every external command is a PATH stub), so what is asserted here is the
 behaviour on a host, not the presence of a string in the source.
 """
+
 from __future__ import annotations
 
 import os
@@ -174,6 +175,7 @@ def _can_sandbox() -> bool:
 
 
 SANDBOX_OK = _can_sandbox()
+
 
 # The stand-down declaration is written as root by scripts/sandbox-standdown.sh
 # and read as the unprivileged runner user, so 0644 root:root is a contract the
@@ -377,7 +379,9 @@ def test_declaration_never_excuses_a_planted_forward_accept(fake_bin, tmp_path):
     """Same rule on the iptables side, which is the barrier that actually
     keeps a NAT-mode sandbox off the internet."""
     bindir, rules_file = fake_bin
-    rules_file.write_text(CLEAN_RULES + "-A FORWARD -i virbr-sandbox -o eth0 -j ACCEPT\n", encoding="utf-8")
+    rules_file.write_text(
+        CLEAN_RULES + "-A FORWARD -i virbr-sandbox -o eth0 -j ACCEPT\n", encoding="utf-8"
+    )
     result = _run(
         fake_bin,
         tmp_path,
@@ -421,9 +425,7 @@ def test_sshd_check_says_so_when_ss_cannot_run(fake_bin, tmp_path):
 @pytest.mark.skipif(not SANDBOX_OK, reason="needs a user+mount namespace to stage /var/run/libvirt")
 def test_sshd_on_a_honeypot_facing_address_is_still_a_fault(fake_bin, tmp_path):
     """Splitting the stages must not weaken the finding that matters."""
-    result = _run(
-        fake_bin, tmp_path, state="healthy", extra_env={"FAKE_SS_22": "10.8.0.2:22"}
-    )
+    result = _run(fake_bin, tmp_path, state="healthy", extra_env={"FAKE_SS_22": "10.8.0.2:22"})
     assert "sshd appears to be listening on a honeypot-facing address" in result.stdout
     assert result.returncode == 1, result.stdout
 
@@ -461,7 +463,12 @@ def test_every_line_carries_a_category_prefix():
     without counting columns, and the four labels have to stay stable, because
     the workflow's summary quotes them."""
     audit = AUDIT.read_text(encoding="utf-8")
-    for label in ("'  OK      %s\\n'", "'  FAIL    %s\\n'", "'  EXPECT  %s\\n'", "'  UNMEAS  %s\\n'"):
+    for label in (
+        "'  OK      %s\\n'",
+        "'  FAIL    %s\\n'",
+        "'  EXPECT  %s\\n'",
+        "'  UNMEAS  %s\\n'",
+    ):
         assert label in audit, f"the {label} label is gone -- the category vocabulary moved"
 
 
@@ -535,7 +542,9 @@ def test_declare_refuses_what_the_audit_would_refuse_too_honour(tmp_path):
             capture_output=True,
             text=True,
         )
-        assert proc.returncode == 2, f"{why}: expected a refusal, got {proc.returncode}\n{proc.stderr}"
+        assert proc.returncode == 2, (
+            f"{why}: expected a refusal, got {proc.returncode}\n{proc.stderr}"
+        )
         assert not declaration.exists(), f"{why}: a refused declaration wrote a file anyway"
 
 
@@ -601,8 +610,7 @@ def test_workflow_prints_a_category_ledger():
         r"- name: Category ledger \(#3312\).*?(?=\n      - name:|\n  \w+:)", workflow, re.S
     ):
         assert "if: always()" in step, (
-            "a ledger step gated on success would print nothing on exactly the "
-            "runs that need it"
+            "a ledger step gated on success would print nothing on exactly the runs that need it"
         )
         assert "exit 1" not in step, (
             "the ledger step is the triage view, not the verdict -- the fatal "
@@ -684,7 +692,7 @@ exit "$schedule_failed"
         )
         summary = pathlib.Path(f"{tmp}/summary.md").read_text(encoding="utf-8")
     # A title ends at the first "::", not at the first ":" -- the titles here
-# are "<category>: <check>".
+    # are "<category>: <check>".
     annotations = re.findall(r"^::(error|warning) title=(.*?)::", proc.stdout, re.MULTILINE)
     return proc, summary, annotations
 
@@ -703,7 +711,10 @@ def test_the_library_keeps_a_runner_config_gap_distinct_and_still_fatal():
     assert not any(title.startswith("fault:") for _, title in annotations), (
         f"the gap was filed as a pipeline fault: {annotations}"
     )
-    assert "| runner-config | sensor -> ES -> dashboard | metrics unavailable: helper not installed |" in summary
+    assert (
+        "| runner-config | sensor -> ES -> dashboard | metrics unavailable: helper not installed |"
+        in summary
+    )
     assert "1 runner-config gap(s)" in summary
 
 

@@ -11,6 +11,7 @@ emits at all, e.g. Conpot's transport or HTTP-honeypot's own port).
 
 Run: python3 -m pytest ml-worker/tests/test_schema_contract.py -v
 """
+
 import ipaddress
 import os
 import sys
@@ -44,7 +45,6 @@ def _placeholder_model_dir(name: str) -> str:
     return os.path.join(_PLACEHOLDER_MODEL_ROOT, name)
 
 
-
 @pytest.fixture
 def model():
     return IsoForestModel(model_dir=_placeholder_model_dir("does-not-matter"))
@@ -57,22 +57,33 @@ class TestIpAndPortNowCorrectlyResolvedPerSource:
     is_known_scanner()/normalised-port, so the assertion can't accidentally
     pass just because a synthetic fixture IP isn't scanner-listed."""
 
-    @pytest.mark.parametrize("doc", [
-        fixtures.COWRIE_LOGIN_FAILED, fixtures.COWRIE_COMMAND_INPUT,
-        fixtures.DIONAEA_CONNECTION_ACCEPT, fixtures.CONPOT_MODBUS_REQUEST,
-        fixtures.HTTP_HONEYPOT_LOGIN_ATTEMPT, fixtures.SURICATA_ALERT,
-    ], ids=lambda d: d["_id"])
+    @pytest.mark.parametrize(
+        "doc",
+        [
+            fixtures.COWRIE_LOGIN_FAILED,
+            fixtures.COWRIE_COMMAND_INPUT,
+            fixtures.DIONAEA_CONNECTION_ACCEPT,
+            fixtures.CONPOT_MODBUS_REQUEST,
+            fixtures.HTTP_HONEYPOT_LOGIN_ATTEMPT,
+            fixtures.SURICATA_ALERT,
+        ],
+        ids=lambda d: d["_id"],
+    )
     def test_ip_resolves_to_the_real_address(self, doc):
         src = doc["_source"]
         assert _get_ip(src) == src["source"]["ip"]
 
-    @pytest.mark.parametrize("doc,expected_port", [
-        (fixtures.COWRIE_LOGIN_FAILED, 22),
-        (fixtures.COWRIE_COMMAND_INPUT, 22),
-        (fixtures.DIONAEA_CONNECTION_ACCEPT, 445),
-        (fixtures.CONPOT_MODBUS_REQUEST, 502),
-        (fixtures.SURICATA_ALERT, 22),
-    ], ids=lambda x: x if isinstance(x, int) else x["_id"])
+    @pytest.mark.parametrize(
+        "doc,expected_port",
+        [
+            (fixtures.COWRIE_LOGIN_FAILED, 22),
+            (fixtures.COWRIE_COMMAND_INPUT, 22),
+            (fixtures.DIONAEA_CONNECTION_ACCEPT, 445),
+            (fixtures.CONPOT_MODBUS_REQUEST, 502),
+            (fixtures.SURICATA_ALERT, 22),
+        ],
+        ids=lambda x: x if isinstance(x, int) else x["_id"],
+    )
     def test_port_resolves_to_the_real_value(self, doc, expected_port):
         assert _get_port(doc["_source"]) == expected_port
 
@@ -105,8 +116,10 @@ class TestTransportProtocolPerSource:
 
     def test_dionaea_reads_the_actual_transport_field_not_the_app_layer_one(self):
         src = fixtures.DIONAEA_CONNECTION_ACCEPT["_source"]
-        assert src["honeypot"]["connection"]["protocol"] == "smbd"  # app-layer, must NOT be returned
-        assert _get_transport_proto(src) == "tcp"                   # connection.transport, the real field
+        assert (
+            src["honeypot"]["connection"]["protocol"] == "smbd"
+        )  # app-layer, must NOT be returned
+        assert _get_transport_proto(src) == "tcp"  # connection.transport, the real field
 
     def test_conpot_has_no_honest_transport_inference_available(self):
         # data_type ("modbus") is application-layer; Conpot's personas span
@@ -145,7 +158,9 @@ class TestPerSourceFieldLocations:
         # event.sensor:dionaea will never match this real, common event.
         src = fixtures.DIONAEA_CONNECTION_ACCEPT["_source"]
         assert src["event"].get("sensor") is None
-        assert src["source"]["ip"] == src["honeypot"]["src_ip"], "ip IS promoted correctly, just not filterable by sensor"
+        assert src["source"]["ip"] == src["honeypot"]["src_ip"], (
+            "ip IS promoted correctly, just not filterable by sensor"
+        )
 
     def test_dionaea_incident_stream_has_sensor_but_no_parsed_fields(self):
         # The other dionaea stream (dionaea_incident.json) gets sensor=dionaea

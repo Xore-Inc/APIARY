@@ -16,6 +16,7 @@ enumeration must match the real repo inventory in *both* directions
 (nothing missing, nothing stale), and the dashboard compose files it
 claims are ungated must actually carry no live `profiles:` key.
 """
+
 import pathlib
 import re
 import subprocess
@@ -50,7 +51,9 @@ def _tracked_yml_files():
     try:
         out = subprocess.run(
             ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "*.yml"],
-            capture_output=True, check=True, text=True,
+            capture_output=True,
+            check=True,
+            text=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError) as exc:  # pragma: no cover
         pytest.skip(f"git ls-files unavailable: {exc}")
@@ -182,8 +185,7 @@ def test_no_tracked_file_asserts_still_behind_next_profile():
     Only files that pair the literal with present-tense "isn't"/"still
     behind" language (rather than documenting the past removal) fail."""
     offenders = []
-    for relpath in _tracked_yml_files() + ["docs/DASHBOARD-CUTOVER.md",
-                                            "docs/ARCHITECTURE.md"]:
+    for relpath in _tracked_yml_files() + ["docs/DASHBOARD-CUTOVER.md", "docs/ARCHITECTURE.md"]:
         path = REPO_ROOT / relpath
         if not path.is_file():
             continue
@@ -197,7 +199,7 @@ def test_no_tracked_file_asserts_still_behind_next_profile():
             offenders.append(relpath)
     assert not offenders, (
         f"these tracked files still assert dashboard-next isn't cut "
-        f"over, alongside a `profiles: [\"next\"]` reference: {offenders} "
+        f'over, alongside a `profiles: ["next"]` reference: {offenders} '
         "-- #1628 completed the cutover 2026-08-22 (#2353)"
     )
 

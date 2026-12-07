@@ -38,8 +38,19 @@ KEY = b"k" * 64
 
 def token(kind="apiary-feed", mode="read", now=None, **extra):
     now = int(time.time()) if now is None else now
-    payload = {"v": 1, "kind": kind, "run": "run_" + "a" * 16, "route": "linux-sandbox", "actor": "alice",
-               "mode": mode, "iat": now, "exp": now + 60, "sess": now + 600, "nonce": "ab" * 16, **extra}
+    payload = {
+        "v": 1,
+        "kind": kind,
+        "run": "run_" + "a" * 16,
+        "route": "linux-sandbox",
+        "actor": "alice",
+        "mode": mode,
+        "iat": now,
+        "exp": now + 60,
+        "sess": now + 600,
+        "nonce": "ab" * 16,
+        **extra,
+    }
     return live_common.sign(payload, KEY)
 
 
@@ -52,8 +63,19 @@ def csum(data: bytes) -> int:
 
 def ipv4(src, dst, proto, payload):
     total = 20 + len(payload)
-    head = struct.pack(">BBHHHBBH4s4s", 0x45, 0, total, 1, 0, 64, proto, 0,
-                       bytes(int(x) for x in src.split(".")), bytes(int(x) for x in dst.split(".")))
+    head = struct.pack(
+        ">BBHHHBBH4s4s",
+        0x45,
+        0,
+        total,
+        1,
+        0,
+        64,
+        proto,
+        0,
+        bytes(int(x) for x in src.split(".")),
+        bytes(int(x) for x in dst.split(".")),
+    )
     return head + payload
 
 
@@ -78,7 +100,10 @@ class Pcap:
 
     def add(self, frame: bytes, partial=False):
         self.t += 0.01
-        rec = struct.pack("<IIII", int(self.t), int((self.t % 1) * 1e6), len(frame), len(frame)) + frame
+        rec = (
+            struct.pack("<IIII", int(self.t), int((self.t % 1) * 1e6), len(frame), len(frame))
+            + frame
+        )
         self.handle.write(rec[: len(rec) // 2] if partial else rec)
         self.handle.flush()
         return rec
@@ -88,11 +113,19 @@ class Pcap:
 
 
 def dns_query(name, tid=0x1234, response=False, answer=None):
-    q = b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\x00" + struct.pack(">HH", 1, 1)
+    q = (
+        b"".join(bytes([len(p)]) + p.encode() for p in name.split("."))
+        + b"\x00"
+        + struct.pack(">HH", 1, 1)
+    )
     flags = 0x8180 if response else 0x0100
     msg = struct.pack(">HHHHHH", tid, flags, 1, 1 if answer else 0, 0, 0) + q
     if answer:
-        msg += b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + bytes(int(x) for x in answer.split("."))
+        msg += (
+            b"\xc0\x0c"
+            + struct.pack(">HHIH", 1, 1, 60, 4)
+            + bytes(int(x) for x in answer.split("."))
+        )
     return msg
 
 
@@ -106,7 +139,10 @@ def http_exchange(pcap: Pcap, body=b"hello world"):
     req = b"POST /upload?id=7 HTTP/1.1\r\nHost: evil.example\r\nContent-Length: 5\r\nUser-Agent: t\r\n\r\nABCDE"
     pcap.add(eth(ipv4(GUEST, SERVER, 6, tcp(c, s, 101, 501, 0x18, req[:30]))))
     pcap.add(eth(ipv4(GUEST, SERVER, 6, tcp(c, s, 101 + 30, 501, 0x18, req[30:]))))
-    resp = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+    resp = (
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n" % len(body)
+        + body
+    )
     pcap.add(eth(ipv4(SERVER, GUEST, 6, tcp(s, c, 501, 101 + len(req), 0x18, resp))))
     pcap.add(eth(ipv4(GUEST, SERVER, 6, tcp(c, s, 101 + len(req), 501 + len(resp), 0x11))))
     return req, resp
@@ -124,23 +160,41 @@ class TokenKinds(unittest.TestCase):
             live_common.verify(token("apiary-live", "interact"), KEY, kind="apiary-feed")
         ctl = token("apiary-ctl", "control", action="extend", seconds=120)
         self.assertEqual(live_common.verify(ctl, KEY, kind="apiary-ctl")["seconds"], 120)
-        for bad in ({"action": "reboot"}, {"action": "extend", "seconds": 0}, {"action": "extend", "seconds": 9999}):
+        for bad in (
+            {"action": "reboot"},
+            {"action": "extend", "seconds": 0},
+            {"action": "extend", "seconds": 9999},
+        ):
             with self.assertRaises(live_common.TokenError):
                 live_common.verify(token("apiary-ctl", "control", **bad), KEY, kind="apiary-ctl")
 
     def test_feeds_are_checked_when_published(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = live_common.publish_active("linux-sandbox", run_id="run_" + "a" * 16, job="j1", interactive=True,
-                                              vnc={"kind": "libvirt", "domain": "d1"}, ends_by=time.time() + 60,
-                                              directory=Path(tmp), feeds={"pcap": "/r/net.pcap", "unknown": "/x", "guest_net": "198.18.0.2"},
-                                              control={"control_mode": "hybrid", "duration": 60, "secret": 1})
+            path = live_common.publish_active(
+                "linux-sandbox",
+                run_id="run_" + "a" * 16,
+                job="j1",
+                interactive=True,
+                vnc={"kind": "libvirt", "domain": "d1"},
+                ends_by=time.time() + 60,
+                directory=Path(tmp),
+                feeds={"pcap": "/r/net.pcap", "unknown": "/x", "guest_net": "198.18.0.2"},
+                control={"control_mode": "hybrid", "duration": 60, "secret": 1},
+            )
             state = json.loads(path.read_text())
             self.assertEqual(state["feeds"], {"pcap": "/r/net.pcap", "guest_net": "198.18.0.2"})
             self.assertNotIn("secret", state["control"])
             with self.assertRaises(ValueError):
-                live_common.publish_active("linux-sandbox", run_id="run_" + "a" * 16, job="j1", interactive=True,
-                                           vnc={"kind": "libvirt", "domain": "d1"}, ends_by=1, directory=Path(tmp),
-                                           feeds={"pcap": "/r/../etc/shadow"})
+                live_common.publish_active(
+                    "linux-sandbox",
+                    run_id="run_" + "a" * 16,
+                    job="j1",
+                    interactive=True,
+                    vnc={"kind": "libvirt", "domain": "d1"},
+                    ends_by=1,
+                    directory=Path(tmp),
+                    feeds={"pcap": "/r/../etc/shadow"},
+                )
 
 
 class ControlMachine(unittest.TestCase):
@@ -153,17 +207,34 @@ class ControlMachine(unittest.TestCase):
         self.tmp.cleanup()
 
     def make(self, mode="hybrid", now=1000.0, **kw):
-        args = {"route": "linux-sandbox", "run_id": "run_" + "b" * 16, "domain": "d1", "control_mode": mode, "duration": 120,
-                    "extend_max": 300, "idle_fallback": 60, "boot_allowance": 20, "actions": self.dir / "actions.jsonl", "now": now,
-                    "sender": lambda d, k: self.keys.append(k) or True, "directory": self.dir}
+        args = {
+            "route": "linux-sandbox",
+            "run_id": "run_" + "b" * 16,
+            "domain": "d1",
+            "control_mode": mode,
+            "duration": 120,
+            "extend_max": 300,
+            "idle_fallback": 60,
+            "boot_allowance": 20,
+            "actions": self.dir / "actions.jsonl",
+            "now": now,
+            "sender": lambda d, k: self.keys.append(k) or True,
+            "directory": self.dir,
+        }
         args.update(kw)
         return live_control.Control(**args)
 
     def request(self, action, seconds=0, run="run_" + "b" * 16):
-        live_common.append_request("linux-sandbox", {"run_id": run, "action": action, "seconds": seconds, "actor": "alice"}, self.dir)
+        live_common.append_request(
+            "linux-sandbox",
+            {"run_id": run, "action": action, "seconds": seconds, "actor": "alice"},
+            self.dir,
+        )
 
     def actions(self):
-        return [json.loads(x)["action"] for x in (self.dir / "actions.jsonl").read_text().splitlines()]
+        return [
+            json.loads(x)["action"] for x in (self.dir / "actions.jsonl").read_text().splitlines()
+        ]
 
     def test_hybrid_take_and_hand_back(self):
         ctl = self.make()
@@ -230,28 +301,49 @@ class FeedOverPcap(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "net.pcap"
             pcap = Pcap(path)
-            feed = live_feed.Feed({"route": "linux-sandbox", "run_id": "run_x", "feeds": {"pcap": str(path), "guest_net": GUEST}})
+            feed = live_feed.Feed(
+                {
+                    "route": "linux-sandbox",
+                    "run_id": "run_x",
+                    "feeds": {"pcap": str(path), "guest_net": GUEST},
+                }
+            )
             self.assertEqual(feed.poll(time.time()), [])
             pcap.add(eth(ipv4(GUEST, SERVER, 17, udp(5353, 53, dns_query("evil.example")))))
-            pcap.add(eth(ipv4(SERVER, GUEST, 17, udp(53, 5353, dns_query("evil.example", response=True, answer="198.18.0.1")))))
+            pcap.add(
+                eth(
+                    ipv4(
+                        SERVER,
+                        GUEST,
+                        17,
+                        udp(
+                            53, 5353, dns_query("evil.example", response=True, answer="198.18.0.1")
+                        ),
+                    )
+                )
+            )
             events = feed.poll(time.time())
             dns = [e for e in events if e["k"] == "dns"]
             self.assertEqual([d["response"] for d in dns], [False, True])
             self.assertEqual(dns[1]["answers"][0]["value"], "198.18.0.1")
             req, resp = http_exchange(pcap)
             # A record cut in half by the writer waits for the rest.
-            rec = pcap.add(eth(ipv4(GUEST, SERVER, 17, udp(5353, 53, dns_query("late.example")))), partial=True)
+            rec = pcap.add(
+                eth(ipv4(GUEST, SERVER, 17, udp(5353, 53, dns_query("late.example")))), partial=True
+            )
             events = feed.poll(time.time())
             http = [e for e in events if e["k"] == "http"]
             done = [e for e in events if e["k"] == "http_response"]
             self.assertEqual(len(http), 1)
-            self.assertEqual((http[0]["method"], http[0]["url"]), ("POST", "http://evil.example/upload?id=7"))
+            self.assertEqual(
+                (http[0]["method"], http[0]["url"]), ("POST", "http://evil.example/upload?id=7")
+            )
             self.assertEqual(base64.b64decode(http[0]["req_body_preview"]), b"ABCDE")
             self.assertEqual(done[0]["status"], 200)
             self.assertEqual(base64.b64decode(done[0]["resp_body_preview"]), b"hello world")
             conns = [e for e in events if e["k"] == "conn"]
             self.assertEqual(conns[0]["client"], f"{GUEST}:40000")
-            pcap.handle.write(rec[len(rec) // 2:])
+            pcap.handle.write(rec[len(rec) // 2 :])
             pcap.handle.flush()
             late = feed.poll(time.time())
             self.assertTrue(any(e["k"] == "dns" and e["qname"] == "late.example" for e in late))
@@ -265,7 +357,9 @@ class FeedOverPcap(unittest.TestCase):
             self.assertIn("error", live_feed.stream_dump(path, "../etc", GUEST))
 
     def test_hello_says_which_sources_are_missing(self):
-        feed = live_feed.Feed({"route": "windows-sandbox", "run_id": "run_x", "feeds": {"pcap": "/nonexistent.pcap"}})
+        feed = live_feed.Feed(
+            {"route": "windows-sandbox", "run_id": "run_x", "feeds": {"pcap": "/nonexistent.pcap"}}
+        )
         sources = feed.hello()["sources"]
         self.assertTrue(sources["network"]["live"])
         self.assertFalse(sources["processes"]["live"])
@@ -273,17 +367,34 @@ class FeedOverPcap(unittest.TestCase):
         self.assertFalse(sources["registry"]["live"])
         self.assertFalse(sources["threats"]["live"])
         # #4370: with the guest's telemetry channel, processes, files and registry are live.
-        live = live_feed.Feed({"route": "windows-sandbox", "run_id": "run_x", "feeds": {"telemetry": "/nonexistent.jsonl"}}).hello()["sources"]
-        self.assertTrue(live["processes"]["live"] and live["files"]["live"] and live["registry"]["live"] and live["guest_network"]["live"])
+        live = live_feed.Feed(
+            {
+                "route": "windows-sandbox",
+                "run_id": "run_x",
+                "feeds": {"telemetry": "/nonexistent.jsonl"},
+            }
+        ).hello()["sources"]
+        self.assertTrue(
+            live["processes"]["live"]
+            and live["files"]["live"]
+            and live["registry"]["live"]
+            and live["guest_network"]["live"]
+        )
         self.assertIn("serial line", live["processes"]["note"])
         # #4369: with the run's Suricata log the Threats tab is live.
-        eve = live_feed.Feed({"route": "linux-sandbox", "run_id": "run_x", "feeds": {"eve": "/nonexistent/eve.json"}}).hello()["sources"]
+        eve = live_feed.Feed(
+            {"route": "linux-sandbox", "run_id": "run_x", "feeds": {"eve": "/nonexistent/eve.json"}}
+        ).hello()["sources"]
         self.assertTrue(eve["threats"]["live"])
         self.assertIn("rules are loaded", eve["threats"]["note"])
 
     def test_stats_from_domstats(self):
-        values = iter([{"cpu.time": "1000000000", "vcpu.current": "2", "balloon.rss": "2048"},
-                       {"cpu.time": "3000000000", "vcpu.current": "2", "balloon.rss": "4096"}])
+        values = iter(
+            [
+                {"cpu.time": "1000000000", "vcpu.current": "2", "balloon.rss": "2048"},
+                {"cpu.time": "3000000000", "vcpu.current": "2", "balloon.rss": "4096"},
+            ]
+        )
         stats = live_feed.Stats("d1", reader=lambda d: next(values))
         self.assertIsNone(stats.sample(10.0)["cpu_pct"])
         second = stats.sample(12.0)
@@ -293,13 +404,22 @@ class FeedOverPcap(unittest.TestCase):
 class LineSources(unittest.TestCase):
     def frame(self, event):
         raw = json.dumps(event).encode()
-        return b"[  3.1] junk APIARY1 %08x %s" % (zlib.crc32(raw) & 0xFFFFFFFF, base64.b64encode(raw))
+        return b"[  3.1] junk APIARY1 %08x %s" % (
+            zlib.crc32(raw) & 0xFFFFFFFF,
+            base64.b64encode(raw),
+        )
 
     def test_guest_frames_are_checked(self):
-        good = live_feed.guest_event(self.frame({"k": "proc", "pid": 42, "ppid": 1, "cmd": "sh -c curl x", "evil": "x"}))
+        good = live_feed.guest_event(
+            self.frame({"k": "proc", "pid": 42, "ppid": 1, "cmd": "sh -c curl x", "evil": "x"})
+        )
         self.assertEqual((good["k"], good["pid"], good["cmd"]), ("proc", 42, "sh -c curl x"))
         self.assertNotIn("evil", good)
-        bad = self.frame({"k": "proc", "pid": 42}).replace(b"APIARY1 ", b"APIARY1 0").replace(b"APIARY1 0", b"APIARY1 ", 1)
+        bad = (
+            self.frame({"k": "proc", "pid": 42})
+            .replace(b"APIARY1 ", b"APIARY1 0")
+            .replace(b"APIARY1 0", b"APIARY1 ", 1)
+        )
         tampered = bytearray(self.frame({"k": "proc", "pid": 42}))
         tampered[-3] ^= 1
         self.assertIsNone(live_feed.guest_event(bytes(tampered)))
@@ -308,22 +428,56 @@ class LineSources(unittest.TestCase):
         self.assertIsNotNone(bad)
 
     def test_eve_alerts_and_mitm_flows(self):
-        alert = live_feed.eve_event(json.dumps({"event_type": "alert", "src_ip": "10.10.10.2", "src_port": 4000, "dest_ip": "1.2.3.4",
-                                                "dest_port": 80, "proto": "TCP", "alert": {"signature": "ET MALWARE x", "severity": 1, "signature_id": 7}}).encode())
+        alert = live_feed.eve_event(
+            json.dumps(
+                {
+                    "event_type": "alert",
+                    "src_ip": "10.10.10.2",
+                    "src_port": 4000,
+                    "dest_ip": "1.2.3.4",
+                    "dest_port": 80,
+                    "proto": "TCP",
+                    "alert": {"signature": "ET MALWARE x", "severity": 1, "signature_id": 7},
+                }
+            ).encode()
+        )
         self.assertEqual((alert["level"], alert["sid"]), ("high", 7))
         # #4369: the whole EVE record rides along for the detail view.
         self.assertEqual(alert["raw"]["alert"]["signature"], "ET MALWARE x")
         self.assertEqual(alert["raw"]["dest_port"], 80)
-        big = live_feed.eve_event(json.dumps({"event_type": "alert", "src_ip": "10.10.10.2", "dest_ip": "1.2.3.4", "payload": "A" * 200000,
-                                              "packet": "B" * 10, "http": {"hostname": "x.example", "http_response_body": "C" * 10},
-                                              "alert": {"signature": "big", "severity": 2}}).encode())
+        big = live_feed.eve_event(
+            json.dumps(
+                {
+                    "event_type": "alert",
+                    "src_ip": "10.10.10.2",
+                    "dest_ip": "1.2.3.4",
+                    "payload": "A" * 200000,
+                    "packet": "B" * 10,
+                    "http": {"hostname": "x.example", "http_response_body": "C" * 10},
+                    "alert": {"signature": "big", "severity": 2},
+                }
+            ).encode()
+        )
         self.assertNotIn("payload", big["raw"])
         self.assertEqual(big["raw"]["http"], {"hostname": "x.example"})
         self.assertEqual(big["raw"]["_dropped"], ["packet", "payload", "http.http_response_body"])
         self.assertIsNone(live_feed.eve_event(b'{"event_type": "flow"}'))
-        flow = live_feed.mitm_events(json.dumps({"kind": "http", "method": "GET", "url": "https://x.example/a", "status": 200,
-                                                 "request_headers": [["Host", "x.example"]], "response_body": {"size": 3, "preview_b64": "YWJj"}}).encode(), 1)
-        self.assertEqual((flow["source"], flow["status"], flow["resp_body_preview"]), ("mitm", 200, "YWJj"))
+        flow = live_feed.mitm_events(
+            json.dumps(
+                {
+                    "kind": "http",
+                    "method": "GET",
+                    "url": "https://x.example/a",
+                    "status": 200,
+                    "request_headers": [["Host", "x.example"]],
+                    "response_body": {"size": 3, "preview_b64": "YWJj"},
+                }
+            ).encode(),
+            1,
+        )
+        self.assertEqual(
+            (flow["source"], flow["status"], flow["resp_body_preview"]), ("mitm", 200, "YWJj")
+        )
 
     def test_line_follower_keeps_partial_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -332,7 +486,7 @@ class LineSources(unittest.TestCase):
             follower = live_feed.LineFollower(path)
             self.assertEqual(follower.lines(), [b'{"a": 1}'])
             with path.open("ab") as h:
-                h.write(b': 2}\n')
+                h.write(b": 2}\n")
             self.assertEqual(follower.lines(), [b'{"b": 2}'])
 
 
@@ -341,13 +495,17 @@ class BridgeGate(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
             run = "run_" + "d" * 16
-            live_common.write_json_atomic(live_common.control_path("linux-sandbox", "state.json", d),
-                                          {"run_id": run, "controllable": True, "mode": "automation", "stopping": False})
+            live_common.write_json_atomic(
+                live_common.control_path("linux-sandbox", "state.json", d),
+                {"run_id": run, "controllable": True, "mode": "automation", "stopping": False},
+            )
             gate = bridge.InputGate(True, route="linux-sandbox", run_id=run, control_dir=d)
             self.assertFalse(gate.allow())
             self.assertEqual(gate.held, 1)
-            live_common.write_json_atomic(live_common.control_path("linux-sandbox", "state.json", d),
-                                          {"run_id": run, "controllable": True, "mode": "analyst", "stopping": False})
+            live_common.write_json_atomic(
+                live_common.control_path("linux-sandbox", "state.json", d),
+                {"run_id": run, "controllable": True, "mode": "analyst", "stopping": False},
+            )
             gate._mode = (0.0, False)
             self.assertTrue(gate.allow())
             self.assertTrue(live_common.control_path("linux-sandbox", "input", d).exists())
@@ -389,7 +547,9 @@ class BridgeGate(unittest.TestCase):
     def test_hellos(self):
         a, b = socket.socketpair()
         a.sendall(b"APIARY-STREAM/1 tok tcp-0123456789abcd\n")
-        self.assertEqual(bridge.read_any_hello(b)[:2], ("APIARY-STREAM/1", ["tok", "tcp-0123456789abcd"]))
+        self.assertEqual(
+            bridge.read_any_hello(b)[:2], ("APIARY-STREAM/1", ["tok", "tcp-0123456789abcd"])
+        )
         a.sendall(b"APIARY-FEED/1 a b\n")
         with self.assertRaises(bridge.Refused):
             bridge.read_any_hello(b)

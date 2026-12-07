@@ -12,6 +12,7 @@ after a version is accepted is shared.
 See docs/ml-worker-plan.md §11 for the full design and the reasoning behind
 each constant below.
 """
+
 import glob
 import json
 import os
@@ -24,8 +25,7 @@ _VERSION_PATTERN_CACHE: "dict[str, re.Pattern]" = {}
 
 
 def _version_pattern(prefix: str) -> "re.Pattern":
-    return _VERSION_PATTERN_CACHE.setdefault(
-        prefix, re.compile(re.escape(prefix) + r"_(\d+)\."))
+    return _VERSION_PATTERN_CACHE.setdefault(prefix, re.compile(re.escape(prefix) + r"_(\d+)\."))
 
 
 def _live_target_version(model_dir: str, prefix: str) -> "int | None":
@@ -112,8 +112,10 @@ def prune_old_versions(model_dir: str, prefix: str, keep: int = MAX_RETAINED_VER
             continue
         versions.setdefault(int(m.group(1)), []).append(path)
 
-    protected_ts = {_live_target_version(model_dir, prefix),
-                    read_staged_marker(model_dir, prefix)} - {None}
+    protected_ts = {
+        _live_target_version(model_dir, prefix),
+        read_staged_marker(model_dir, prefix),
+    } - {None}
 
     for ts in sorted(versions.keys(), reverse=True)[keep:]:
         if ts in protected_ts:
@@ -143,9 +145,11 @@ def staged_rollback_version(model_dir: str, prefix: str) -> "int | None":
     if live is None:
         return None
     pattern = _version_pattern(prefix)
-    stored = [int(m.group(1))
-              for path in glob.glob(os.path.join(model_dir, f"{prefix}_*"))
-              if (m := pattern.search(os.path.basename(path)))]
+    stored = [
+        int(m.group(1))
+        for path in glob.glob(os.path.join(model_dir, f"{prefix}_*"))
+        if (m := pattern.search(os.path.basename(path)))
+    ]
     if stored and live != max(stored):
         return live
     return None
@@ -181,6 +185,8 @@ def _symlink(target: str, link: str) -> None:
     two independently-maintained copies (this module's stated contract).
     """
     directory = os.path.dirname(link) or "."
-    temp_link = os.path.join(directory, f".{os.path.basename(link)}.tmp-{os.getpid()}-{time.time_ns()}")
+    temp_link = os.path.join(
+        directory, f".{os.path.basename(link)}.tmp-{os.getpid()}-{time.time_ns()}"
+    )
     os.symlink(target, temp_link)
     os.replace(temp_link, link)

@@ -20,6 +20,7 @@ credential value -- but the allowlist stays explicit rather than "store
 whatever Keycloak sends" so a future Keycloak version adding a more
 sensitive detail key doesn't silently start leaking it.
 """
+
 import argparse
 import json
 import os
@@ -46,7 +47,9 @@ POLL_INTERVAL = int(os.getenv("POLL_INTERVAL", "60"))  # seconds
 PAGE_SIZE = int(os.getenv("AUTH_EVENTS_PAGE_SIZE", "1000"))
 MAX_PAGES_PER_DAY = int(os.getenv("AUTH_EVENTS_MAX_PAGES_PER_DAY", "100"))
 
-KEYCLOAK_ISSUER_URL = os.getenv("KEYCLOAK_ISSUER_URL", "")  # e.g. https://auth.honeypot.example/realms/apiary
+KEYCLOAK_ISSUER_URL = os.getenv(
+    "KEYCLOAK_ISSUER_URL", ""
+)  # e.g. https://auth.honeypot.example/realms/apiary
 KEYCLOAK_REALM = os.getenv("KEYCLOAK_REALM", "apiary")
 KEYCLOAK_CLIENT_ID = os.getenv("KEYCLOAK_CLIENT_ID", "auth-events-poller")
 KEYCLOAK_CLIENT_SECRET_FILE = os.getenv("KEYCLOAK_CLIENT_SECRET_FILE", "/run/secrets/client-secret")
@@ -66,15 +69,23 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 # cycle attempt, success or caught failure; --healthcheck fails once it
 # goes stale for longer than a few missed polls, which is what actually
 # catches "the loop stopped iterating" instead of just "the process exited."
-STATUS_PATH = Path(os.getenv("AUTH_EVENTS_STATUS_PATH", str(Path(tempfile.gettempdir()) / "auth-events-worker-status.json")))
+STATUS_PATH = Path(
+    os.getenv(
+        "AUTH_EVENTS_STATUS_PATH",
+        str(Path(tempfile.gettempdir()) / "auth-events-worker-status.json"),
+    )
+)
 
 # Explicit allowlist -- see module docstring. Anything Keycloak's `details`
 # object carries outside this list is dropped, not stored.
 DETAILS_ALLOWLIST = {
-    "auth_method", "auth_type", "redirect_uri", "code_id",
-    "username", "selected_credential_id",
+    "auth_method",
+    "auth_type",
+    "redirect_uri",
+    "code_id",
+    "username",
+    "selected_credential_id",
 }
-
 
 
 def es_auth_kwargs(env=None) -> dict:
@@ -102,6 +113,7 @@ def es_auth_kwargs(env=None) -> dict:
     if ca:
         kwargs["ca_certs"] = ca
     return kwargs
+
 
 def read_client_secret() -> str:
     with open(KEYCLOAK_CLIENT_SECRET_FILE) as f:
@@ -197,9 +209,13 @@ def fetch_login_errors(
     """
     all_events: list = []
     for pages_fetched in range(1, max_pages + 1):
-        page = fetch_login_errors_page(token, date_from, first=(pages_fetched - 1) * page_size, page_size=page_size)
+        page = fetch_login_errors_page(
+            token, date_from, first=(pages_fetched - 1) * page_size, page_size=page_size
+        )
         if not isinstance(page, list):
-            raise ValueError(f"unexpected non-list response from Keycloak events API: {type(page).__name__}")
+            raise ValueError(
+                f"unexpected non-list response from Keycloak events API: {type(page).__name__}"
+            )
         all_events.extend(page)
         if len(page) < page_size:
             if pages_fetched > 1:
@@ -303,21 +319,25 @@ def run_worker() -> None:
     else:
         raise SystemExit("Elasticsearch never became reachable")
 
-    ensure_index(es, EVENTS_INDEX, {
-        "mappings": {
-            "properties": {
-                "@timestamp": {"type": "date"},
-                "event_id": {"type": "keyword"},
-                "type": {"type": "keyword"},
-                "realm": {"type": "keyword"},
-                "client_id": {"type": "keyword"},
-                "user_id": {"type": "keyword"},
-                "ip_address": {"type": "ip"},
-                "error": {"type": "keyword"},
-                "details": {"type": "object", "enabled": True},
+    ensure_index(
+        es,
+        EVENTS_INDEX,
+        {
+            "mappings": {
+                "properties": {
+                    "@timestamp": {"type": "date"},
+                    "event_id": {"type": "keyword"},
+                    "type": {"type": "keyword"},
+                    "realm": {"type": "keyword"},
+                    "client_id": {"type": "keyword"},
+                    "user_id": {"type": "keyword"},
+                    "ip_address": {"type": "ip"},
+                    "error": {"type": "keyword"},
+                    "details": {"type": "object", "enabled": True},
+                }
             }
-        }
-    })
+        },
+    )
     ensure_index(es, STATE_INDEX, {"mappings": {"properties": {"last_time_ms": {"type": "long"}}}})
 
     client_secret = read_client_secret()
@@ -357,7 +377,9 @@ def run_worker() -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--healthcheck", action="store_true", help="check the bounded status heartbeat")
+    parser.add_argument(
+        "--healthcheck", action="store_true", help="check the bounded status heartbeat"
+    )
     args = parser.parse_args()
     if args.healthcheck:
         sys.exit(healthcheck())

@@ -27,7 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import serving  # noqa: E402 -- imported by path, so the path comes first
 
 _spec = importlib.util.spec_from_file_location(
-    "evaluate_models", str(BENCHMARKS_DIR / "evaluate-models.py"))
+    "evaluate_models", str(BENCHMARKS_DIR / "evaluate-models.py")
+)
 evaluate_models = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("evaluate_models", evaluate_models)
 _spec.loader.exec_module(evaluate_models)
@@ -42,7 +43,8 @@ def _pristine_serving():
     which is what makes the identity comparison below mean something.
     """
     spec = importlib.util.spec_from_file_location(
-        "serving_pristine", str(BENCHMARKS_DIR / "serving.py"))
+        "serving_pristine", str(BENCHMARKS_DIR / "serving.py")
+    )
     module = importlib.util.module_from_spec(spec)
     sys.modules["serving_pristine"] = module
     spec.loader.exec_module(module)
@@ -51,9 +53,12 @@ def _pristine_serving():
 
 class TheGuardIsInstalledTest(unittest.TestCase):
     def test_remote_is_not_the_one_that_would_reach_ssh(self):
-        self.assertIsNot(serving.Remote, _pristine_serving().Remote,
-                         "conftest's guard has stopped applying; a test can now "
-                         "reach ssh, docker or the GPU card")
+        self.assertIsNot(
+            serving.Remote,
+            _pristine_serving().Remote,
+            "conftest's guard has stopped applying; a test can now "
+            "reach ssh, docker or the GPU card",
+        )
 
     def test_the_real_constructor_is_still_ssh_and_docker(self):
         """The guard patches a name; it does not redefine the route.
@@ -64,6 +69,7 @@ class TheGuardIsInstalledTest(unittest.TestCase):
         and `docker` is the argv prefix every container call carries.
         """
         import inspect
+
         real = _pristine_serving().Remote
         self.assertIn('"ssh"', inspect.getsource(real.run))
         self.assertIn('"docker"', inspect.getsource(real.docker))
@@ -81,20 +87,19 @@ class TheHangCannotComeBackTest(unittest.TestCase):
     def test_a_resolvable_tag_without_a_session_returns_instead_of_polling(self):
         import test_truncation_outcome as truncation
 
-        truncation.stub_transport(
-            self, "{}", "stop", module=evaluate_models, tag="gpt-oss:20b")
-        evaluate_models.OUTPUT_BUDGETS["sessions"] = (
-            evaluate_models.HARMONY_NUM_PREDICT - 512)
+        truncation.stub_transport(self, "{}", "stop", module=evaluate_models, tag="gpt-oss:20b")
+        evaluate_models.OUTPUT_BUDGETS["sessions"] = evaluate_models.HARMONY_NUM_PREDICT - 512
         try:
             started = time.monotonic()
             result = evaluate_models.evaluate_slot(
-                "http://ollama", "sessions", "gpt-oss:20b",
+                "http://ollama",
+                "sessions",
+                "gpt-oss:20b",
                 evaluate_models.qualification_request("sessions", 8192),
             )
             elapsed = time.monotonic() - started
         finally:
-            evaluate_models.OUTPUT_BUDGETS["sessions"] = (
-                evaluate_models.HARMONY_NUM_PREDICT)
+            evaluate_models.OUTPUT_BUDGETS["sessions"] = evaluate_models.HARMONY_NUM_PREDICT
 
         # The assertion this call exists for is unchanged: a slot under the
         # floor is not ok and says why.
@@ -103,8 +108,11 @@ class TheHangCannotComeBackTest(unittest.TestCase):
         self.assertNotIn("score", result, "a refused slot publishes no score")
         # And it got there on the Ollama transport, having reached no engine.
         self.assertEqual(result["serving"]["engine"], "ollama")
-        self.assertLess(elapsed, 10, f"evaluate_slot took {elapsed:.1f}s; a slot "
-                                     f"that opens an engine waits on wait_for_gpu")
+        self.assertLess(
+            elapsed,
+            10,
+            f"evaluate_slot took {elapsed:.1f}s; a slot that opens an engine waits on wait_for_gpu",
+        )
 
 
 if __name__ == "__main__":

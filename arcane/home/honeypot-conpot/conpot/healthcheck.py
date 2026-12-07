@@ -17,6 +17,7 @@ protocol docs -- see the commit that added this file.
 
 Usage: healthcheck.py <modbus|iec104|guardian_ast|kamstrup> [port]
 """
+
 import socket
 import struct
 import sys
@@ -45,9 +46,7 @@ def probe_modbus(port):
     # 40001 is the one block these templates actually populate (confirmed
     # live against hp-conpot/-s7-1200/-s7-1500), so this probe now gets a
     # real 0x03 success reply and produces zero exception-path log noise.
-    req = struct.pack(">HHHB", 0x4842, 0x0000, 6, 0x02) + bytes(
-        [0x03, 0x9C, 0x41, 0x00, 0x01]
-    )
+    req = struct.pack(">HHHB", 0x4842, 0x0000, 6, 0x02) + bytes([0x03, 0x9C, 0x41, 0x00, 0x01])
     with socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT) as s:
         s.sendall(req)
         resp = _recv(s, minimum=8)

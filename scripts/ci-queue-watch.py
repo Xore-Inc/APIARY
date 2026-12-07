@@ -39,6 +39,7 @@ Usage (the .github/workflows/ci-queue-watch.yml cron runs the first form):
   --dry-run prints the would-be action and exits (no issue writes) -- used
   for the #2499 live validation.
 """
+
 from __future__ import annotations
 
 import json
@@ -94,9 +95,7 @@ def stalled_runs() -> list[dict]:
         fail("GITHUB_REPOSITORY must be set")
     scan_since = (datetime.now(UTC) - timedelta(days=SCAN_DAYS)).strftime("%Y-%m-%d")
     cutoff = datetime.now(UTC) - timedelta(minutes=STALL_MINUTES)
-    pages = gh_json_pages(
-        f"repos/{REPO}/actions/runs?per_page=100&created=>={scan_since}"
-    )
+    pages = gh_json_pages(f"repos/{REPO}/actions/runs?per_page=100&created=>={scan_since}")
     runs = [r for page in pages for r in page.get("workflow_runs", [])]
     if not runs:
         fail(
@@ -129,8 +128,18 @@ def stalled_runs() -> list[dict]:
 
 def open_stall_issue() -> str:
     out = gh(
-        "issue", "list", "-R", REPO, "--state", "open",
-        "--label", LABEL, "--json", "number", "--jq", ".[0].number // \"\"",
+        "issue",
+        "list",
+        "-R",
+        REPO,
+        "--state",
+        "open",
+        "--label",
+        LABEL,
+        "--json",
+        "number",
+        "--jq",
+        '.[0].number // ""',
     ).strip()
     return out or ""
 
@@ -146,7 +155,8 @@ def runner_capacity_line() -> str:
     try:
         out = subprocess.run(
             ["gh", "api", f"repos/{REPO}/actions/runners", "--paginate"],
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
         )
         if out.returncode != 0:
             return f"Runner capacity: could not query ({out.stderr.strip()[:120]})"
@@ -187,7 +197,11 @@ def main() -> int:
         if open_issue:
             now = datetime.now(UTC).strftime("%FT%TZ")
             gh(
-                "issue", "close", open_issue, "-R", REPO,
+                "issue",
+                "close",
+                open_issue,
+                "-R",
+                REPO,
                 "--comment",
                 f"Queue recovered as of {now}: no runs parked beyond "
                 f"{STALL_MINUTES}m. Closing the alarm; the next stalled "
@@ -205,23 +219,26 @@ def main() -> int:
     print("\n".join(lines))
 
     now = datetime.now(UTC).strftime("%FT%TZ")
-    body = "\n".join(
-        [
-            f"Sweep at {now}: **{len(stale)}** run(s) queued for more than "
-            f"{STALL_MINUTES} minutes.",
-            "",
-            runner_capacity_line(),
-            "",
-            "Context: #2499 — the router job every quality matrix waits on shares one",
-            "GitHub-hosted pool with all matrices, so repo-wide saturation turns into a",
-            "head-of-line block; delayed-start degradation produces the same observable.",
-            "Check <https://www.githubstatus.com> for an active Actions incident before",
-            "assuming a repo-side cause. Once the queue drains, rerun failed legs",
-            "individually (never trust the aggregate) per the house flake rule.",
-            "",
-            *lines,
-        ]
-    ) + "\n"
+    body = (
+        "\n".join(
+            [
+                f"Sweep at {now}: **{len(stale)}** run(s) queued for more than "
+                f"{STALL_MINUTES} minutes.",
+                "",
+                runner_capacity_line(),
+                "",
+                "Context: #2499 — the router job every quality matrix waits on shares one",
+                "GitHub-hosted pool with all matrices, so repo-wide saturation turns into a",
+                "head-of-line block; delayed-start degradation produces the same observable.",
+                "Check <https://www.githubstatus.com> for an active Actions incident before",
+                "assuming a repo-side cause. Once the queue drains, rerun failed legs",
+                "individually (never trust the aggregate) per the house flake rule.",
+                "",
+                *lines,
+            ]
+        )
+        + "\n"
+    )
 
     if DRY_RUN:
         print(f"--- dry run: would open/update {LABEL} issue with the body above")
@@ -233,10 +250,20 @@ def main() -> int:
 
     # Label creation is best-effort: it exists after the first sweep.
     subprocess.run(
-        ["gh", "label", "create", LABEL, "-R", REPO,
-         "-d", "CI queue stall alarm (scripts/ci-queue-watch.py)",
-         "--color", "D93F0B"],
-        capture_output=True, text=True,
+        [
+            "gh",
+            "label",
+            "create",
+            LABEL,
+            "-R",
+            REPO,
+            "-d",
+            "CI queue stall alarm (scripts/ci-queue-watch.py)",
+            "--color",
+            "D93F0B",
+        ],
+        capture_output=True,
+        text=True,
     )
     open_issue = open_stall_issue()
     if open_issue:
@@ -244,9 +271,16 @@ def main() -> int:
         print(f"appended to stall issue #{open_issue}")
     else:
         gh(
-            "issue", "create", "-R", REPO, "--title",
+            "issue",
+            "create",
+            "-R",
+            REPO,
+            "--title",
             f"CI queue stalled — runs parked beyond {STALL_MINUTES}m (#2499 watch)",
-            "--label", LABEL, "--body-file", str(body_path),
+            "--label",
+            LABEL,
+            "--body-file",
+            str(body_path),
         )
         print("opened stall issue")
     body_path.unlink(missing_ok=True)

@@ -29,6 +29,7 @@ against a snapshot file) reports clean for a host running that pin, and a
 planted mismatch (manifest reverted to 0.32.0, compose left at 0.32.13)
 reproduces the original bug and is caught as drift.
 """
+
 from __future__ import annotations
 
 import copy
@@ -66,7 +67,7 @@ def _ollama_service_block(text: str) -> str:
     start = next((i for i, line in enumerate(lines) if line == "  ollama:"), None)
     assert start is not None, f"no top-level `  ollama:` service found in {COMPOSE_PATH}"
     block = [lines[start]]
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         if line.strip() == "" or line.startswith(("    ", "\t")):
             block.append(line)
             continue
@@ -142,12 +143,19 @@ def _run_check_runtime_cli(tmp_path, manifest: dict, snapshot: dict) -> tuple[in
     snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
     completed = subprocess.run(
         [
-            sys.executable, str(GOVERNANCE_SCRIPT), "check-runtime",
-            "--manifest", str(manifest_path),
-            "--snapshot", str(snapshot_path),
-            "--status-file", str(status_path),
+            sys.executable,
+            str(GOVERNANCE_SCRIPT),
+            "check-runtime",
+            "--manifest",
+            str(manifest_path),
+            "--snapshot",
+            str(snapshot_path),
+            "--status-file",
+            str(status_path),
         ],
-        capture_output=True, text=True, timeout=30,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     status = json.loads(status_path.read_text(encoding="utf-8"))
     return completed.returncode, status
@@ -235,7 +243,9 @@ def test_check_runtime_cli_flags_drift_when_manifest_is_stale():
 
 def test_manifest_documents_the_bump_policy():
     policy = _manifest()["runtime"].get("bump_policy", "")
-    assert policy, "runtime.bump_policy is missing -- JSON has no comment syntax, so this is where a future editor learns a bump needs re-qualification (#2062)"
+    assert policy, (
+        "runtime.bump_policy is missing -- JSON has no comment syntax, so this is where a future editor learns a bump needs re-qualification (#2062)"
+    )
     lowered = policy.lower()
     assert "evaluate-models.py" in policy, policy
     assert "promote" in lowered, policy

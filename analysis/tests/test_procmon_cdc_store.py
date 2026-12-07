@@ -28,6 +28,7 @@ def _make_csv(rows: list) -> bytes:
 class RoundTripTest(unittest.TestCase):
     def test_store_and_reconstruct_is_byte_exact(self, tmp_path=None):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MODULE.RowChunkStore(Path(tmp) / "store")
             rows = [_procmon_row(i) for i in range(500)]
@@ -37,6 +38,7 @@ class RoundTripTest(unittest.TestCase):
 
     def test_trailing_separator_round_trips(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MODULE.RowChunkStore(Path(tmp) / "store")
             data = b"row1\r\nrow2\r\nrow3\r\n"  # trailing \r\n -> one trailing empty row
@@ -45,6 +47,7 @@ class RoundTripTest(unittest.TestCase):
 
     def test_empty_bytes_round_trips(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MODULE.RowChunkStore(Path(tmp) / "store")
             manifest_id = store.store_bytes(b"")
@@ -52,6 +55,7 @@ class RoundTripTest(unittest.TestCase):
 
     def test_unknown_manifest_raises(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MODULE.RowChunkStore(Path(tmp) / "store")
             with self.assertRaises(KeyError):
@@ -65,6 +69,7 @@ class DedupTest(unittest.TestCase):
         Measured via the index directly (live_chunk_bytes), not just
         round-trip correctness."""
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MODULE.RowChunkStore(Path(tmp) / "store")
             rng = random.Random(7)
@@ -91,7 +96,9 @@ class DedupTest(unittest.TestCase):
 
             # Second run adds ~100 new unique rows' worth of bytes, not a
             # second full copy of the ~900 shared noise rows.
-            new_bytes = stats_after_second["live_chunk_bytes"] - stats_after_first["live_chunk_bytes"]
+            new_bytes = (
+                stats_after_second["live_chunk_bytes"] - stats_after_first["live_chunk_bytes"]
+            )
             self.assertLess(new_bytes, len(data2) * 0.3)
 
             # And both still reconstruct exactly regardless of sharing.
@@ -102,6 +109,7 @@ class DedupTest(unittest.TestCase):
 
     def test_storing_same_content_twice_is_idempotent(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MODULE.RowChunkStore(Path(tmp) / "store")
             data = _make_csv([_procmon_row(i) for i in range(50)])
@@ -116,6 +124,7 @@ class DedupTest(unittest.TestCase):
 class GarbageCollectionTest(unittest.TestCase):
     def test_release_then_compact_reclaims_orphaned_chunk_bytes(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MODULE.RowChunkStore(Path(tmp) / "store")
             data = _make_csv([_procmon_row(i) for i in range(300)])
@@ -137,6 +146,7 @@ class GarbageCollectionTest(unittest.TestCase):
         """Two files sharing rows; releasing one must not break the other's
         reconstruction, even after compaction physically rewrites the pack."""
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MODULE.RowChunkStore(Path(tmp) / "store")
             shared = [_procmon_row(i) for i in range(200)]
@@ -156,6 +166,7 @@ class GarbageCollectionTest(unittest.TestCase):
 
     def test_compact_all_skips_packs_below_dead_fraction_threshold(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MODULE.RowChunkStore(Path(tmp) / "store")
             data = _make_csv([_procmon_row(i) for i in range(100)])
@@ -169,6 +180,7 @@ class GarbageCollectionTest(unittest.TestCase):
 class PackRotationTest(unittest.TestCase):
     def test_pack_rotates_past_the_size_limit(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MODULE.RowChunkStore(Path(tmp) / "store")
             original_max = MODULE.PACK_MAX_BYTES

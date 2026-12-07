@@ -1,5 +1,6 @@
 """guest-interact.py (#4227): the Linux guest's simulated user. The keyboard is
 replaced by a recorder; nothing here needs /dev/uinput or a guest."""
+
 import importlib.util
 import json
 import random
@@ -31,7 +32,9 @@ def _tmp_counts_as_root_owned(monkeypatch):
 
 
 def session(tmp_path, seconds=60):
-    return gi.Session(FakeKeyboard(), str(tmp_path), random.Random(7), time.time() + seconds, "sandbox", 3)
+    return gi.Session(
+        FakeKeyboard(), str(tmp_path), random.Random(7), time.time() + seconds, "sandbox", 3
+    )
 
 
 def test_keys_for_ascii_text():
@@ -46,7 +49,13 @@ def test_keys_for_ascii_text():
 
 
 def test_every_character_of_every_typed_line_has_a_key():
-    lines = ["ls -la", "df -h | head -5", "cat Documents/notes.txt", "mkdir -p Documents && cd Documents", "history | tail -5"]
+    lines = [
+        "ls -la",
+        "df -h | head -5",
+        "cat Documents/notes.txt",
+        "mkdir -p Documents && cd Documents",
+        "history | tail -5",
+    ]
     lines += [line for note in gi.NOTES for line in note]
     for line in lines:
         for char in line:
@@ -97,7 +106,9 @@ def test_without_uinput_it_says_so_and_exits_zero(tmp_path, monkeypatch, capsys)
         raise OSError("no such device")
 
     monkeypatch.setattr(gi, "Keyboard", no_keyboard)
-    monkeypatch.setattr(sys, "argv", ["honeypot-interact", "--seconds", "5", "--out", str(tmp_path)])
+    monkeypatch.setattr(
+        sys, "argv", ["honeypot-interact", "--seconds", "5", "--out", str(tmp_path)]
+    )
     assert gi.main() == 0
     summary = json.loads((tmp_path / "interaction-summary.json").read_text())
     assert summary["applied"] is False
@@ -111,16 +122,26 @@ def test_the_opening_is_a_person_sitting_down_and_writing_a_note(tmp_path, monke
     assert s.commands[0] == "mkdir -p Documents"
     assert "nano Documents/notes.txt" in s.commands
     assert s.commands[-1] == "cat Documents/notes.txt"
-    actions = [json.loads(x)["action"] for x in (tmp_path / "interaction.log").read_text().splitlines()]
+    actions = [
+        json.loads(x)["action"] for x in (tmp_path / "interaction.log").read_text().splitlines()
+    ]
     assert actions.count("chord") == 2  # save, exit
 
 
 def test_every_scripted_line_can_be_typed():
-    for line in ["PROMPT_COMMAND='history -a'", "mkdir -p Documents", "nano Documents/notes.txt", "cat Documents/notes.txt", "ls -la Documents"]:
+    for line in [
+        "PROMPT_COMMAND='history -a'",
+        "mkdir -p Documents",
+        "nano Documents/notes.txt",
+        "cat Documents/notes.txt",
+        "ls -la Documents",
+    ]:
         assert all(gi.keys_for(c) is not None for c in line), line
 
 
 def test_result_files_stay_inside_the_result_directory(tmp_path):
-    assert gi.result_path(str(tmp_path), "interaction.log") == str(tmp_path.resolve() / "interaction.log")
+    assert gi.result_path(str(tmp_path), "interaction.log") == str(
+        tmp_path.resolve() / "interaction.log"
+    )
     with pytest.raises(SystemExit):
         gi.result_path(str(tmp_path), "../escape")

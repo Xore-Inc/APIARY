@@ -45,6 +45,7 @@ PyYAML cross-check where PyYAML happens to be available. The Node tests are
 skipped where Node is not, the same way test_3321_fix.py guards its optional
 pieces.
 """
+
 from __future__ import annotations
 
 import json
@@ -76,7 +77,12 @@ SESSIONS_LEGACY = {
         "properties": {"firstPacket": {"type": "date"}, "node": {"type": "keyword"}},
         "dynamic_templates": [
             {"*Ip": {"match_mapping_type": "ip", "mapping": {"type": "ip"}}},
-            {"*Tokens": {"match_mapping_type": "string", "mapping": {"type": "text", "analyzer": "wordSplit"}}},
+            {
+                "*Tokens": {
+                    "match_mapping_type": "string",
+                    "mapping": {"type": "text", "analyzer": "wordSplit"},
+                }
+            },
         ],
     },
 }
@@ -113,7 +119,11 @@ IP_FIX = {
 }
 # Neither of these has anything to do with Arkime. Losing them is the failure
 # mode a too-eager shadow would cause.
-DIONAEA = {"index_patterns": ["dionaea-*"], "priority": 5, "template": {"settings": {"index.number_of_shards": 1}}}
+DIONAEA = {
+    "index_patterns": ["dionaea-*"],
+    "priority": 5,
+    "template": {"settings": {"index.number_of_shards": 1}},
+}
 ML = {"index_patterns": ["ml-anomalies", "ml-worker-*"], "priority": 5, "template": {}}
 
 # A sessions index that predates the generated template and carries no
@@ -139,8 +149,11 @@ def unfold_service_command(text: str, service: str) -> str:
     # Exactly two spaces of indent: a service key directly under `services:`,
     # not a nested mapping that happens to share the name.
     start = next(
-        (i for i, ln in enumerate(lines)
-         if ln.strip() == f"{service}:" and ln.startswith("  ") and not ln.startswith("   ")),
+        (
+            i
+            for i, ln in enumerate(lines)
+            if ln.strip() == f"{service}:" and ln.startswith("  ") and not ln.startswith("   ")
+        ),
         None,
     )
     assert start is not None, f"service {service} not found"
@@ -218,7 +231,9 @@ def test_composable_templates_call_is_not_folded_into_a_comment(arkime_init_comm
     On main this rendered as a single `fi` line whose trailing comment
     happened to contain the whole invocation, so the script never ran.
     """
-    commands = [ln for ln in arkime_init_command.splitlines() if ln.startswith("/opt/arkime/bin/node")]
+    commands = [
+        ln for ln in arkime_init_command.splitlines() if ln.startswith("/opt/arkime/bin/node")
+    ]
     assert commands == ["/opt/arkime/bin/node /opt/arkime/composable-templates.js"], (
         "composable-templates.js is not a standalone command in the rendered "
         f"arkime-init script; it is folded into a comment. Rendered lines "
@@ -260,8 +275,9 @@ def test_render_matches_pyyaml_when_available(arkime_init_command):
     yaml = pytest.importorskip("yaml", reason="PyYAML not installed")
     parsed = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
     real = parsed["services"]["arkime-init"]["command"][2]
-    assert [ln for ln in real.splitlines() if ln.strip()] == \
-        [ln for ln in arkime_init_command.splitlines() if ln.strip()]
+    assert [ln for ln in real.splitlines() if ln.strip()] == [
+        ln for ln in arkime_init_command.splitlines() if ln.strip()
+    ]
 
 
 def test_rendered_arkime_init_is_valid_shell(arkime_init_command):
@@ -276,16 +292,26 @@ def test_rendered_arkime_init_is_valid_shell(arkime_init_command):
 def test_shadow_runs_before_db_pl_and_restore_after(arkime_init_command):
     lines = [ln.strip() for ln in arkime_init_command.splitlines() if ln.strip()]
 
-    shadow = next(i for i, ln in enumerate(lines) if ln.startswith("until /opt/arkime/bin/node") and ln.endswith("; do"))
+    shadow = next(
+        i
+        for i, ln in enumerate(lines)
+        if ln.startswith("until /opt/arkime/bin/node") and ln.endswith("; do")
+    )
     db_run = next(i for i, ln in enumerate(lines) if ln.startswith("arkime_db_run()"))
-    generate = next(i for i, ln in enumerate(lines) if ln == "/opt/arkime/bin/node /opt/arkime/composable-templates.js")
+    generate = next(
+        i
+        for i, ln in enumerate(lines)
+        if ln == "/opt/arkime/bin/node /opt/arkime/composable-templates.js"
+    )
 
     assert " shadow && arkime_db_run" in lines[shadow], lines[shadow]
     assert db_run < shadow, "the db.pl helper must be defined before the loop that calls it"
     assert generate > shadow, "the restore/regenerate pass must come after the shadow"
     # Exactly two invocations: one shadow, one generate. A third would mean a
     # subcommand crept in un-reviewed.
-    invocations = [ln for ln in lines if "/opt/arkime/bin/node /opt/arkime/composable-templates.js" in ln]
+    invocations = [
+        ln for ln in lines if "/opt/arkime/bin/node /opt/arkime/composable-templates.js" in ln
+    ]
     assert len(invocations) == 2, invocations
     assert invocations[0].endswith(" shadow && arkime_db_run; do")
     assert invocations[1] == "/opt/arkime/bin/node /opt/arkime/composable-templates.js"
@@ -301,9 +327,9 @@ def test_db_pl_retry_is_bounded_and_fails_loudly(arkime_init_command):
     lines = [ln.strip() for ln in arkime_init_command.splitlines() if ln.strip()]
     loop = lines.index(next(ln for ln in lines if ln.startswith("until /opt/arkime/bin/node")))
     end = lines.index("done", loop)
-    body = lines[loop + 1:end]
+    body = lines[loop + 1 : end]
 
-    assert any('-ge 3' in ln for ln in body), body
+    assert any("-ge 3" in ln for ln in body), body
     assert "exit 1" in body, "a persistent db.pl failure must abort arkime-init, not loop forever"
     marker = lines.index("mkdir -p /markers && touch /markers/arkime-init.done")
     assert end < marker
@@ -339,21 +365,29 @@ def test_catch_all_no_longer_claims_an_arkime_exclusion_it_cannot_express():
     excluded below" -- so the next reader believed Arkime was untouched.
     """
     text = ES_SETUP.read_text(encoding="utf-8")
-    put = next(ln for ln in text.splitlines() if "_index_template/single-node-replica-default" in ln)
-    body = text[text.index(put):][:400]
+    put = next(
+        ln for ln in text.splitlines() if "_index_template/single-node-replica-default" in ln
+    )
+    body = text[text.index(put) :][:400]
 
     assert '"-arkime_sessions3-*"' not in text, "the inert exclusion entry is back in the catch-all"
     assert '"-arkime_history_v1-*"' not in text
-    assert "explicitly excluded below" not in text, "the false exclusion claim is back in the comment"
+    assert "explicitly excluded below" not in text, (
+        "the false exclusion claim is back in the comment"
+    )
 
     # What it does now, and the reason, must be stated where a reader lands.
     assert '"index_patterns":["*"]' in body, "the catch-all should be a plain [*] wildcard now"
     assert "no exclusion syntax" in text
-    assert "arkime/composable-templates.js" in text, "the comment should point at the real mechanism"
+    assert "arkime/composable-templates.js" in text, (
+        "the comment should point at the real mechanism"
+    )
 
 
 def test_elasticsearch_setup_is_still_valid_shell():
-    out = subprocess.run(["bash", "-n"], input=ES_SETUP.read_text(encoding="utf-8"), capture_output=True, text=True)
+    out = subprocess.run(
+        ["bash", "-n"], input=ES_SETUP.read_text(encoding="utf-8"), capture_output=True, text=True
+    )
     assert out.returncode == 0, out.stderr
 
 
@@ -388,9 +422,10 @@ def test_script_uses_elasticsearch_glob_semantics_not_a_hardcoded_list():
     assert "function simpleMatch(pattern, value)" in text
     assert "STEMS" in text, "coverage has to be decided per family, not by one invented name"
     assert "coversStem" in text
-    assert "single-node-replica-default" not in text.split("async function shadow()")[1].split("async function restore")[0], (
-        "shadow() must decide what to delete by pattern, not by name"
-    )
+    assert (
+        "single-node-replica-default"
+        not in text.split("async function shadow()")[1].split("async function restore")[0]
+    ), "shadow() must decide what to delete by pattern, not by name"
 
 
 def test_script_does_not_resurrect_what_generate_just_rebuilt():
@@ -439,9 +474,12 @@ class _StubElasticsearch:
     def handle(self, method: str, path: str, body) -> tuple[int, dict]:
         self.calls.append(f"{method} {path}")
         if method == "GET" and path == "/_index_template":
-            return 200, {"index_templates": [
-                {"name": name, "index_template": tmpl} for name, tmpl in self.index_templates.items()
-            ]}
+            return 200, {
+                "index_templates": [
+                    {"name": name, "index_template": tmpl}
+                    for name, tmpl in self.index_templates.items()
+                ]
+            }
         if method == "DELETE" and path.startswith("/_index_template/"):
             name = path.rsplit("/", 1)[1]
             self.deleted.append(name)
@@ -522,7 +560,9 @@ def _serving(stub: _StubElasticsearch):
 
 def _run(url: str, shadow_file: pathlib.Path, *args: str) -> subprocess.CompletedProcess:
     env = {**os.environ, "ARKIME__elasticsearch": url, "SHADOW_FILE": str(shadow_file)}
-    return subprocess.run([NODE, str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60)
+    return subprocess.run(
+        [NODE, str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60
+    )
 
 
 @contextmanager
@@ -556,8 +596,12 @@ def test_shadow_deletes_only_arkime_covering_templates_and_stashes_their_bodies(
         out = _run(url, shadow_file, "shadow")
         assert out.returncode == 0, out.stderr
 
-        assert set(stub.deleted) == {"single-node-replica-default", "arkime-sessions3-ip-fix"}, stub.deleted
-        assert set(stub.index_templates) == {"dionaea-30d", "ml-anomalies"}, "a non-Arkime template was deleted"
+        assert set(stub.deleted) == {"single-node-replica-default", "arkime-sessions3-ip-fix"}, (
+            stub.deleted
+        )
+        assert set(stub.index_templates) == {"dionaea-30d", "ml-anomalies"}, (
+            "a non-Arkime template was deleted"
+        )
 
         stashed = json.loads(shadow_file.read_text())
         assert set(stashed) == {"single-node-replica-default", "arkime-sessions3-ip-fix"}
@@ -582,8 +626,13 @@ def test_generate_rebuilds_arkimes_templates_and_restores_everything_else(tmp_pa
         # Everything that is not Arkime's own generated template came back...
         assert "single-node-replica-default" in installed
         assert installed["single-node-replica-default"] == CATCH_ALL
-        assert set(stub.index_templates) == {"dionaea-30d", "ml-anomalies", "arkime-sessions3", "arkime-history-v1",
-                                             "single-node-replica-default"}
+        assert set(stub.index_templates) == {
+            "dionaea-30d",
+            "ml-anomalies",
+            "arkime-sessions3",
+            "arkime-history-v1",
+            "single-node-replica-default",
+        }
         # ...and the stash is empty, so a crash later cannot replay a stale body.
         assert json.loads(shadow_file.read_text()) == {}
 
@@ -611,12 +660,14 @@ def test_the_restoring_run_is_also_the_one_that_installs_retention(tmp_path):
             f"{stub.indices[PRE_EXISTING_SESSIONS]!r}"
         )
 
-        order = [c for c in stub.calls
-                 if c.startswith(("PUT /_ilm/policy/", "PUT /_index_template/arkime-sessions3"))]
-        assert order.index(f"PUT /_ilm/policy/{SESSIONS_POLICY}") < \
-               order.index("PUT /_index_template/arkime-sessions3"), (
-            f"the policy was installed after the template naming it: {order}"
-        )
+        order = [
+            c
+            for c in stub.calls
+            if c.startswith(("PUT /_ilm/policy/", "PUT /_index_template/arkime-sessions3"))
+        ]
+        assert order.index(f"PUT /_ilm/policy/{SESSIONS_POLICY}") < order.index(
+            "PUT /_index_template/arkime-sessions3"
+        ), f"the policy was installed after the template naming it: {order}"
 
 
 @node_only
@@ -635,8 +686,13 @@ def test_generated_sessions_template_carries_arkimes_real_mappings(tmp_path):
         assert tmpl["template"]["mappings"]["properties"]["firstPacket"]["type"] == "date"
         assert tmpl["template"]["mappings"]["properties"]["node"]["type"] == "keyword"
         # The ip typing Arkime's ECS template provides and the #1191 fragment used to fake.
-        assert tmpl["template"]["mappings"]["properties"]["source"]["properties"]["ip"]["type"] == "ip"
-        assert tmpl["template"]["mappings"]["properties"]["destination"]["properties"]["ip"]["type"] == "ip"
+        assert (
+            tmpl["template"]["mappings"]["properties"]["source"]["properties"]["ip"]["type"] == "ip"
+        )
+        assert (
+            tmpl["template"]["mappings"]["properties"]["destination"]["properties"]["ip"]["type"]
+            == "ip"
+        )
 
         names = [next(iter(e)) for e in tmpl["template"]["mappings"]["dynamic_templates"]]
         # Higher order (99) first, so its *Ip/*Tokens rules are not shadowed by
@@ -661,9 +717,21 @@ def test_shadow_uses_glob_semantics_not_a_name_list(tmp_path):
     stub = _StubElasticsearch(
         index_templates={
             "renamed-defaults": CATCH_ALL,
-            "sessions-day-2": {"index_patterns": ["arkime_sessions3-2*"], "priority": 3, "template": {}},
-            "history-one": {"index_patterns": ["arkime_history_v1-?"], "priority": 3, "template": {}},
-            "sessions-any-year": {"index_patterns": ["arkime_sessions3?*"], "priority": 3, "template": {}},
+            "sessions-day-2": {
+                "index_patterns": ["arkime_sessions3-2*"],
+                "priority": 3,
+                "template": {},
+            },
+            "history-one": {
+                "index_patterns": ["arkime_history_v1-?"],
+                "priority": 3,
+                "template": {},
+            },
+            "sessions-any-year": {
+                "index_patterns": ["arkime_sessions3?*"],
+                "priority": 3,
+                "template": {},
+            },
             "arkime-stem-glob": {"index_patterns": ["arkime_*"], "priority": 3, "template": {}},
             "dionaea-30d": DIONAEA,
             "ml-anomalies": ML,
@@ -674,15 +742,23 @@ def test_shadow_uses_glob_semantics_not_a_name_list(tmp_path):
         out = _run(url, tmp_path / "shadow.json", "shadow")
         assert out.returncode == 0, out.stderr
         assert set(stub.deleted) == {
-            "renamed-defaults", "sessions-day-2", "history-one", "sessions-any-year", "arkime-stem-glob",
+            "renamed-defaults",
+            "sessions-day-2",
+            "history-one",
+            "sessions-any-year",
+            "arkime-stem-glob",
         }, stub.deleted
-        assert set(stub.index_templates) == {"dionaea-30d", "ml-anomalies"}, "a non-Arkime template was deleted"
+        assert set(stub.index_templates) == {"dionaea-30d", "ml-anomalies"}, (
+            "a non-Arkime template was deleted"
+        )
 
 
 @node_only
 def test_shadow_is_a_noop_on_a_cluster_with_nothing_to_shadow(tmp_path):
     """The first deploy on a clean cluster must not fail for lack of templates."""
-    stub = _StubElasticsearch(index_templates={"dionaea-30d": DIONAEA, "ml-anomalies": ML}, legacy_templates={})
+    stub = _StubElasticsearch(
+        index_templates={"dionaea-30d": DIONAEA, "ml-anomalies": ML}, legacy_templates={}
+    )
     with _serving(stub) as url:
         out = _run(url, tmp_path / "shadow.json", "shadow")
         assert out.returncode == 0, out.stderr
@@ -708,7 +784,9 @@ def test_shadow_is_idempotent_across_the_retry_loop(tmp_path):
         assert stub.deleted == ["single-node-replica-default"]
         out = _run(url, shadow_file, "shadow")
         assert out.returncode == 0, out.stderr
-        assert stub.deleted == ["single-node-replica-default"], "a second shadow re-deleted something"
+        assert stub.deleted == ["single-node-replica-default"], (
+            "a second shadow re-deleted something"
+        )
         assert "nothing to delete" in out.stdout
         assert json.loads(shadow_file.read_text()) == {"single-node-replica-default": CATCH_ALL}
 
@@ -745,10 +823,19 @@ def test_generate_survives_a_crash_in_the_middle(tmp_path):
 
 @node_only
 def test_dry_run_changes_nothing(tmp_path):
-    stub = _StubElasticsearch(index_templates={"single-node-replica-default": CATCH_ALL}, legacy_templates={})
+    stub = _StubElasticsearch(
+        index_templates={"single-node-replica-default": CATCH_ALL}, legacy_templates={}
+    )
     with _serving(stub) as url:
-        env = {**os.environ, "ARKIME__elasticsearch": url, "SHADOW_FILE": str(tmp_path / "s.json"), "DRY_RUN": "1"}
-        out = subprocess.run([NODE, str(SCRIPT), "shadow"], capture_output=True, text=True, env=env, timeout=60)
+        env = {
+            **os.environ,
+            "ARKIME__elasticsearch": url,
+            "SHADOW_FILE": str(tmp_path / "s.json"),
+            "DRY_RUN": "1",
+        }
+        out = subprocess.run(
+            [NODE, str(SCRIPT), "shadow"], capture_output=True, text=True, env=env, timeout=60
+        )
         assert out.returncode == 0, out.stderr
         assert "dry run" in out.stdout
         assert stub.deleted == []

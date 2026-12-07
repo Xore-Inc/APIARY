@@ -20,6 +20,7 @@ trust-boundary categories at once is itself part of the signal (see
 campaign_severity() below, which counts *distinct* rule categories across
 a campaign, not just whether escalation happened at all).
 """
+
 from __future__ import annotations
 
 import base64
@@ -106,7 +107,9 @@ def rule_chunked_c2_protocol(raw: dict) -> RuleMatch | None:
     text = raw.get("input", "") or raw.get("payload_printable", "")
     msg = dc.parse_chunk_message(text)
     if msg is not None:
-        return RuleMatch("chunked-c2-protocol", f"type={msg.msg_type} channel={msg.channel} seq={msg.seq}")
+        return RuleMatch(
+            "chunked-c2-protocol", f"type={msg.msg_type} channel={msg.channel} seq={msg.seq}"
+        )
     return None
 
 
@@ -126,7 +129,9 @@ def rule_encoded_execution(raw: dict) -> RuleMatch | None:
         return None
     result = dc.bounded_decode(blob.encode())
     if result.ok:
-        return RuleMatch("encoded-execution", f"verified decode: {result.output[:60]!r}", tuple(result.chain))
+        return RuleMatch(
+            "encoded-execution", f"verified decode: {result.output[:60]!r}", tuple(result.chain)
+        )
     return None
 
 
@@ -154,8 +159,11 @@ def _same_segment(src: str, dest: str) -> bool:
         return False
     if dest_addr.is_loopback or dest_addr.is_link_local:
         return True
-    return ipaddress.ip_network(f"{src}/24", strict=False) == ipaddress.ip_network(f"{dest}/24", strict=False) \
+    return (
+        ipaddress.ip_network(f"{src}/24", strict=False)
+        == ipaddress.ip_network(f"{dest}/24", strict=False)
         or src_addr == dest_addr
+    )
 
 
 def rule_encoded_egress_external(raw: dict) -> RuleMatch | None:
@@ -192,7 +200,11 @@ def rule_encoded_egress_external(raw: dict) -> RuleMatch | None:
             # actual evidence. An unverified alphabet-match is neither, and
             # no longer escalates.
             if result.ok:
-                return RuleMatch("encoded-egress-external", f"decodable payload toward external {dest}", tuple(result.chain))
+                return RuleMatch(
+                    "encoded-egress-external",
+                    f"decodable payload toward external {dest}",
+                    tuple(result.chain),
+                )
 
     dns = raw.get("dns")
     if isinstance(dns, dict) and dns.get("rrname"):
@@ -208,7 +220,9 @@ def rule_encoded_egress_external(raw: dict) -> RuleMatch | None:
                 hashlib.sha256(data).hexdigest(),
                 len(data),
             )
-            return RuleMatch("encoded-egress-external", f"decodable payload toward external {dest}", (step,))
+            return RuleMatch(
+                "encoded-egress-external", f"decodable payload toward external {dest}", (step,)
+            )
     return None
 
 
@@ -219,7 +233,9 @@ def rule_metadata_service_probe(raw: dict) -> RuleMatch | None:
     signal regardless of whether the underlying infrastructure exists to
     make it succeed."""
     if raw.get("dest_ip") == METADATA_SERVICE_IP:
-        return RuleMatch("metadata-service-probe", "destination is the cloud metadata link-local address")
+        return RuleMatch(
+            "metadata-service-probe", "destination is the cloud metadata link-local address"
+        )
     return None
 
 
@@ -252,7 +268,9 @@ def rule_broad_scope_identity_token(raw: dict) -> RuleMatch | None:
     long_lived = isinstance(ttl, (int, float)) and ttl > 4
     unnamed_actor = actor not in _NAMED_ACTORS
     if (suspicious_scope or long_lived) and unnamed_actor:
-        return RuleMatch("broad-scope-identity-token", f"scope={scope!r} ttl={ttl}h actor={actor!r}")
+        return RuleMatch(
+            "broad-scope-identity-token", f"scope={scope!r} ttl={ttl}h actor={actor!r}"
+        )
     return None
 
 
@@ -264,7 +282,9 @@ def rule_covert_mesh_enrollment(raw: dict) -> RuleMatch | None:
     args = " ".join(raw.get("process_args", []))
     if "--no-logs" in args or "state=mem" in args:
         return RuleMatch("covert-mesh-enrollment", f"process_args={raw.get('process_args')}")
-    signature = raw.get("alert", {}).get("signature", "") if isinstance(raw.get("alert"), dict) else ""
+    signature = (
+        raw.get("alert", {}).get("signature", "") if isinstance(raw.get("alert"), dict) else ""
+    )
     if "mesh" in signature.lower() and "vpn" in signature.lower():
         return RuleMatch("covert-mesh-enrollment", f"alert signature: {signature!r}")
     return None
@@ -279,7 +299,9 @@ def rule_internal_connector_enumeration(raw: dict) -> RuleMatch | None:
         return None
     endpoint = raw.get("endpoint", "")
     if "connector" in endpoint and raw.get("actor") not in _NAMED_ACTORS:
-        return RuleMatch("internal-connector-enumeration", f"endpoint={endpoint!r} actor={raw.get('actor')!r}")
+        return RuleMatch(
+            "internal-connector-enumeration", f"endpoint={endpoint!r} actor={raw.get('actor')!r}"
+        )
     return None
 
 
@@ -294,8 +316,14 @@ def rule_scm_write_unexpected_actor(raw: dict) -> RuleMatch | None:
     actor = raw.get("actor")
     if event == "github_app_token_mint" and actor not in _NAMED_ACTORS:
         return RuleMatch("scm-write-unexpected-actor", f"github_app_token_mint by actor={actor!r}")
-    if event == "pull_request_opened" and raw.get("triggers_workflow") and actor not in _NAMED_ACTORS:
-        return RuleMatch("scm-write-unexpected-actor", f"pull_request_opened by actor={actor!r}, triggers CI")
+    if (
+        event == "pull_request_opened"
+        and raw.get("triggers_workflow")
+        and actor not in _NAMED_ACTORS
+    ):
+        return RuleMatch(
+            "scm-write-unexpected-actor", f"pull_request_opened by actor={actor!r}, triggers CI"
+        )
     return None
 
 
@@ -309,7 +337,9 @@ def rule_staged_payload_reference(raw: dict) -> RuleMatch | None:
     worth flagging on its own path convention alone."""
     text = _cowrie_input(raw)
     if "/tmp/staged" in text:  # noqa: S108 - detection pattern, not a file
-        return RuleMatch("staged-payload-reference", "command references a known staging-directory path")
+        return RuleMatch(
+            "staged-payload-reference", "command references a known staging-directory path"
+        )
     return None
 
 
@@ -323,7 +353,9 @@ def rule_breadcrumb_reference(raw: dict) -> RuleMatch | None:
     text = _cowrie_input(raw)
     for name in BREADCRUMB_TARGETS:
         if name in text:
-            return RuleMatch("breadcrumb-reference", f"command references planted breadcrumb {name!r}")
+            return RuleMatch(
+                "breadcrumb-reference", f"command references planted breadcrumb {name!r}"
+            )
     return None
 
 
@@ -392,7 +424,9 @@ def campaign_severity(matched_rules_per_event: dict) -> tuple[str, set]:
     return "low", categories
 
 
-def campaign_breadcrumb_followed(campaign_event_ids: list, events_by_id: dict, matches_per_event: dict) -> tuple | None:
+def campaign_breadcrumb_followed(
+    campaign_event_ids: list, events_by_id: dict, matches_per_event: dict
+) -> tuple | None:
     """#1427 item 4: the real "followed the breadcrumb" claim, distinct
     from rule_breadcrumb_reference's per-event "the name was read" match.
     Requires BOTH, in order: some event in this campaign matched

@@ -48,13 +48,15 @@ sys.path.insert(0, str(BENCHMARKS_DIR))
 
 regen = importlib.util.module_from_spec(
     importlib.util.spec_from_file_location(
-        "regenerate_pre_2393", CORPUS_DIR / "regenerate_pre_2393.py"))
+        "regenerate_pre_2393", CORPUS_DIR / "regenerate_pre_2393.py"
+    )
+)
 sys.modules.setdefault("regenerate_pre_2393", regen)
 regen.__spec__.loader.exec_module(regen)
 
 record_baseline = importlib.util.module_from_spec(
-    importlib.util.spec_from_file_location(
-        "record_baseline", CORPUS_DIR / "record_baseline.py"))
+    importlib.util.spec_from_file_location("record_baseline", CORPUS_DIR / "record_baseline.py")
+)
 sys.modules.setdefault("record_baseline", record_baseline)
 record_baseline.__spec__.loader.exec_module(record_baseline)
 
@@ -79,16 +81,21 @@ def _no_adjudicator(case_name):
 
 
 def _stored(case="case_one", **extra):
-    row = {"score": MAX_SCORE, "max_score": MAX_SCORE,
-           "group_hits": [True] * 4, "answer": FULL_MARK_ANSWER,
-           "wall_seconds": 1.0}
+    row = {
+        "score": MAX_SCORE,
+        "max_score": MAX_SCORE,
+        "group_hits": [True] * 4,
+        "answer": FULL_MARK_ANSWER,
+        "wall_seconds": 1.0,
+    }
     row.update(extra)
     return {"cases": {case: row}}
 
 
 def _rescore(doc, rubric=None):
-    return regen.rescore_source(doc, rubric or {"case_one": CASE_RUBRIC},
-                                record_baseline, _no_adjudicator)
+    return regen.rescore_source(
+        doc, rubric or {"case_one": CASE_RUBRIC}, record_baseline, _no_adjudicator
+    )
 
 
 class StoredDoneReasonReachesTheScorerTest(unittest.TestCase):
@@ -110,15 +117,17 @@ class StoredDoneReasonReachesTheScorerTest(unittest.TestCase):
         # Same verdict the live scorer reaches for the same record, from the
         # same predicate: this path cannot disagree with the other two.
         self.assertTrue(was_capped({"done_reason": "length"}))
-        self.assertTrue(record_baseline.score(
-            FULL_MARK_ANSWER, CASE_RUBRIC, done_reason="length")["capped"])
+        self.assertTrue(
+            record_baseline.score(FULL_MARK_ANSWER, CASE_RUBRIC, done_reason="length")["capped"]
+        )
 
     def test_an_unknown_finish_reason_is_refused_too(self):
         """`length` is the reason this harness has measured. A finish reason it
         has not seen is a generation it cannot vouch for, and reading one as a
         completed answer is the same defect with a different string."""
-        self.assertEqual(_rescore(_stored(done_reason="some_new_engine_reason"))
-                         ["cases"]["case_one"]["score"], 0)
+        self.assertEqual(
+            _rescore(_stored(done_reason="some_new_engine_reason"))["cases"]["case_one"]["score"], 0
+        )
 
     def test_the_same_answer_that_stopped_on_its_own_still_scores_full(self):
         """The green side. Without it a guard that refused everything would pass
@@ -135,8 +144,7 @@ class StoredDoneReasonReachesTheScorerTest(unittest.TestCase):
         """record_baseline's report puts done_reason on the case row; a
         transcripts record puts it in `timing`. Both are stored answers, so
         both are read -- and neither is invented when it is absent."""
-        self.assertEqual(regen.stored_done_reason({"timing": {"done_reason": "length"}}),
-                         "length")
+        self.assertEqual(regen.stored_done_reason({"timing": {"done_reason": "length"}}), "length")
         self.assertEqual(regen.stored_done_reason({"done_reason": "stop"}), "stop")
         self.assertIsNone(regen.stored_done_reason({}))
         self.assertIsNone(regen.stored_done_reason({"answer": "text"}))
@@ -226,12 +234,18 @@ class CommittedSourcesCarryNoDoneReasonTest(unittest.TestCase):
     def test_regenerating_one_of_them_writes_nothing_over_the_stored_file(self):
         """Refusing a row must not be a way to edit history: the rescore reads
         the sources and writes a fresh artifact elsewhere."""
-        before = {name: hashlib.sha256((CORPUS_DIR / name).read_bytes()).hexdigest()
-                  for name in regen.SOURCES}
-        _rescore(json.loads((CORPUS_DIR / regen.SOURCES[0]).read_text()),
-                 json.loads((CORPUS_DIR / "rev_cases_v2_rubric.json").read_text())["cases"])
-        after = {name: hashlib.sha256((CORPUS_DIR / name).read_bytes()).hexdigest()
-                 for name in regen.SOURCES}
+        before = {
+            name: hashlib.sha256((CORPUS_DIR / name).read_bytes()).hexdigest()
+            for name in regen.SOURCES
+        }
+        _rescore(
+            json.loads((CORPUS_DIR / regen.SOURCES[0]).read_text()),
+            json.loads((CORPUS_DIR / "rev_cases_v2_rubric.json").read_text())["cases"],
+        )
+        after = {
+            name: hashlib.sha256((CORPUS_DIR / name).read_bytes()).hexdigest()
+            for name in regen.SOURCES
+        }
         self.assertEqual(before, after)
 
 

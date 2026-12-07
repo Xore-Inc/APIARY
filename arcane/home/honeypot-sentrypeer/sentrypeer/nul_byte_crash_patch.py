@@ -24,6 +24,7 @@ keeps the sensor up, but a "." cannot be told apart from a real dot in the
 captured payload, so the patch now re-targets that one replacement to the
 visible "\\x00" escape this sensor has always logged.
 """
+
 import sys
 
 PATH = "sentrypeer_rust/src/sip.rs"

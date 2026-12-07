@@ -130,7 +130,9 @@ class Config:
             embedding_enabled=env_bool("VAULT_EMBEDDING_ENABLED", False),
             ollama_url=os.getenv("OLLAMA_URL", "http://ollama:11434").rstrip("/"),
             embedding_model=os.getenv("VAULT_EMBEDDING_MODEL", "nomic-embed-text:latest").strip(),
-            embedding_expected_digest=os.getenv("VAULT_EMBEDDING_EXPECTED_DIGEST", "").strip().lower(),
+            embedding_expected_digest=os.getenv("VAULT_EMBEDDING_EXPECTED_DIGEST", "")
+            .strip()
+            .lower(),
         )
 
     def validate_mode(self) -> None:
@@ -145,7 +147,9 @@ class Config:
                 "non-dry-run mode requires both VAULT_ENABLED=true and "
                 "VAULT_ALLOW_CAPTURED_DATA=true; #2289 owns that authorization"
             )
-        if self.embedding_expected_digest and not MODEL_DIGEST_RE.fullmatch(self.embedding_expected_digest):
+        if self.embedding_expected_digest and not MODEL_DIGEST_RE.fullmatch(
+            self.embedding_expected_digest
+        ):
             raise ValueError("VAULT_EMBEDDING_EXPECTED_DIGEST must be an exact lowercase SHA-256")
         if self.embedding_enabled and not self.embedding_expected_digest:
             raise ValueError("VAULT_EMBEDDING_ENABLED requires VAULT_EMBEDDING_EXPECTED_DIGEST")
@@ -219,7 +223,9 @@ class OllamaEmbedder:
                     if not MODEL_DIGEST_RE.fullmatch(found):
                         raise ModelRequestError("Ollama returned an invalid embedding model digest")
                     if self.configured_digest and found != self.configured_digest:
-                        raise ModelRequestError("configured embedding digest does not match the installed model")
+                        raise ModelRequestError(
+                            "configured embedding digest does not match the installed model"
+                        )
                     self._digest = found
                     return found
         except (requests.RequestException, ValueError, TypeError) as error:
@@ -273,7 +279,9 @@ class VaultIndex:
             if campaign:
                 self.by_campaign.setdefault(campaign, set()).add(stem)
 
-    def related(self, stem: str, hashes: list[str], ips: list[str], campaign: str | None) -> list[str]:
+    def related(
+        self, stem: str, hashes: list[str], ips: list[str], campaign: str | None
+    ) -> list[str]:
         found: set[str] = set()
         for h in hashes:
             found |= self.by_hash.get(h, set())
@@ -294,7 +302,12 @@ class VaultIndex:
 
 
 class VaultWorker:
-    def __init__(self, config: Config, es: Elasticsearch | None = None, embedder: OllamaEmbedder | None = None):
+    def __init__(
+        self,
+        config: Config,
+        es: Elasticsearch | None = None,
+        embedder: OllamaEmbedder | None = None,
+    ):
         self.config = config
         self.es = es or Elasticsearch(config.es_host, request_timeout=30)
         self.index = VaultIndex(config.output_dir)
@@ -456,7 +469,14 @@ class VaultWorker:
         try:
             result = self.es.search(
                 index=LLM_ANALYSIS_INDEX,
-                query={"bool": {"filter": [{"term": {"doc_type": "payload"}}, {"term": {"payload_sha256": sha256}}]}},
+                query={
+                    "bool": {
+                        "filter": [
+                            {"term": {"doc_type": "payload"}},
+                            {"term": {"payload_sha256": sha256}},
+                        ]
+                    }
+                },
                 size=1,
             )
             hits = result["hits"]["hits"]
@@ -502,7 +522,9 @@ class VaultWorker:
         if related:
             body += "\n## Linked notes\n\n" + "\n".join(f"- [[{r}]]" for r in related) + "\n"
 
-        changed = atomic_write(self.config.output_dir / f"{stem}.md", frontmatter_dump(frontmatter) + "\n" + body)
+        changed = atomic_write(
+            self.config.output_dir / f"{stem}.md", frontmatter_dump(frontmatter) + "\n" + body
+        )
         self.index.register(stem, hashes, ips, None)
         if changed:
             self.index_note_embedding(stem, "payload", sha256, body)
@@ -553,7 +575,9 @@ class VaultWorker:
         if related:
             body += "\n## Linked notes\n\n" + "\n".join(f"- [[{r}]]" for r in related) + "\n"
 
-        changed = atomic_write(self.config.output_dir / f"{stem}.md", frontmatter_dump(frontmatter) + "\n" + body)
+        changed = atomic_write(
+            self.config.output_dir / f"{stem}.md", frontmatter_dump(frontmatter) + "\n" + body
+        )
         self.index.register(stem, hashes, ips, None)
         if changed:
             self.index_note_embedding(stem, "llm-session", session_id, body)
@@ -597,7 +621,9 @@ class VaultWorker:
                     touched_payload_hashes.add(sha256)
             if hits and not self.config.dry_run:
                 last = hits[-1]
-                self.save_checkpoint(source_index, last["_source"]["@timestamp"], last["_seq_no"], last["_id"])
+                self.save_checkpoint(
+                    source_index, last["_source"]["@timestamp"], last["_seq_no"], last["_id"]
+                )
 
         llm_hits = self.scroll_new(LLM_ANALYSIS_INDEX)
         docs_scanned += len(llm_hits)
@@ -609,7 +635,9 @@ class VaultWorker:
                 session_hits.append(hit)
         if llm_hits and not self.config.dry_run:
             last = llm_hits[-1]
-            self.save_checkpoint(LLM_ANALYSIS_INDEX, last["_source"]["@timestamp"], last["_seq_no"], last["_id"])
+            self.save_checkpoint(
+                LLM_ANALYSIS_INDEX, last["_source"]["@timestamp"], last["_seq_no"], last["_id"]
+            )
 
         if not self.config.dry_run:
             for sha256 in touched_payload_hashes:

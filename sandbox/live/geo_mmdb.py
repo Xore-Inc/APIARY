@@ -129,7 +129,10 @@ class Reader:
             elif ss == 1:
                 ptr, pos = ((vvv << 16) | (b[pos] << 8) | b[pos + 1]) + 2048, pos + 2
             elif ss == 2:
-                ptr, pos = ((vvv << 24) | (b[pos] << 16) | (b[pos + 1] << 8) | b[pos + 2]) + 526336, pos + 3
+                ptr, pos = (
+                    ((vvv << 24) | (b[pos] << 16) | (b[pos + 1] << 8) | b[pos + 2]) + 526336,
+                    pos + 3,
+                )
             else:
                 ptr, pos = struct.unpack_from(">I", b, pos)[0], pos + 4
             value, _ = self._decode(base + ptr, base, depth + 1)
@@ -139,15 +142,17 @@ class Reader:
             pos += 1
         size, pos = self._size(ctrl, pos)
         if kind == 2:
-            return b[pos:pos + size].decode("utf-8", "replace"), pos + size
+            return b[pos : pos + size].decode("utf-8", "replace"), pos + size
         if kind == 3:
             return struct.unpack_from(">d", b, pos)[0], pos + 8
         if kind == 4:
-            return bytes(b[pos:pos + size]), pos + size
+            return bytes(b[pos : pos + size]), pos + size
         if kind in (5, 6, 9, 10):
-            return int.from_bytes(b[pos:pos + size], "big"), pos + size
+            return int.from_bytes(b[pos : pos + size], "big"), pos + size
         if kind == 8:
-            return int.from_bytes(b[pos:pos + size].rjust(4, b"\0"), "big", signed=True), pos + size
+            return int.from_bytes(
+                b[pos : pos + size].rjust(4, b"\0"), "big", signed=True
+            ), pos + size
         if kind == 7:
             out = {}
             for _ in range(size):

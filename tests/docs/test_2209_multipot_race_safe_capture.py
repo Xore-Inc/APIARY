@@ -24,6 +24,7 @@ Two layers of coverage here:
   inside a held critical section, and neither of the two behavioural
   assertions from #1677 was weakened while the race was being fixed.
 """
+
 import os
 import pathlib
 import re
@@ -74,7 +75,7 @@ def _func_body(src: str) -> str:
         elif src[i] == "}":
             depth -= 1
             if depth == 0:
-                return src[start.start(): i + 1]
+                return src[start.start() : i + 1]
     raise AssertionError(f"unbalanced braces in {FUNC_NAME}")
 
 
@@ -96,8 +97,7 @@ def _unlocked_buffer_accesses(body: str, buf: str, mu: str) -> list:
     depth = 0
     offenders = []
     access = re.compile(
-        r"\b%s\s*\.\s*(String|Bytes|Len|Write|WriteString|Read|Reset)\b"
-        % re.escape(buf)
+        r"\b%s\s*\.\s*(String|Bytes|Len|Write|WriteString|Read|Reset)\b" % re.escape(buf)
     )
     strings_re = re.compile(r'"(?:[^"\\]|\\.)*"|`[^`]*`')
     for lineno, line in enumerate(body.splitlines(), start=1):
@@ -170,9 +170,7 @@ def test_capture_buffer_is_guarded_by_a_mutex():
     happens-before edge; a mutex is what supplies it."""
     body = _func_body(_src())
     mu = _name(r"var\s+(\w+)\s+sync\.Mutex\b", body, "a sync.Mutex")
-    assert re.search(r"\b%s\.Lock\(\)" % re.escape(mu), body), (
-        f"{mu} is declared but never locked"
-    )
+    assert re.search(r"\b%s\.Lock\(\)" % re.escape(mu), body), f"{mu} is declared but never locked"
     assert re.search(r"\b%s\.Unlock\(\)" % re.escape(mu), body), (
         f"{mu} is locked but never unlocked -- the test would deadlock"
     )
@@ -203,9 +201,8 @@ def test_every_buffer_access_is_inside_the_critical_section():
     buf = _name(r"var\s+(\w+)\s+bytes\.Buffer\b", body, "a bytes.Buffer capture")
     mu = _name(r"var\s+(\w+)\s+sync\.Mutex\b", body, "a sync.Mutex")
     offenders = _unlocked_buffer_accesses(body, buf, mu)
-    assert not offenders, (
-        f"{buf} is accessed without holding {mu} at:\n"
-        + "\n".join(f"  line {n} of {FUNC_NAME}: {text}" for n, text in offenders)
+    assert not offenders, f"{buf} is accessed without holding {mu} at:\n" + "\n".join(
+        f"  line {n} of {FUNC_NAME}: {text}" for n, text in offenders
     )
 
 
@@ -227,9 +224,7 @@ def test_handler_skip_assertion_preserved():
     for a loopback-sourced (healthcheck) connection. The #2209 fix touches
     buffer access only and must not weaken this."""
     body = _func_body(_src())
-    assert re.search(
-        r"case\s*<-\s*handlerCalled\s*:\s*\n\s*t\.Fatal", body
-    ), (
+    assert re.search(r"case\s*<-\s*handlerCalled\s*:\s*\n\s*t\.Fatal", body), (
         "the assertion that the protocol handler never runs for the "
         "container's own healthcheck must remain -- #2209 guards the race, "
         "it does not relax the #1677 contract"
@@ -241,14 +236,9 @@ def test_connect_event_assertion_preserved():
     sensor interaction. serve()'s one-time startup 'listening' event is
     expected; a per-connection 'connect' event is the failure."""
     body = _func_body(_src())
-    assert "decodeEvents" in body, (
-        "the test must still decode the captured log lines"
-    )
-    assert re.search(
-        r"if\s+ev\.Event\s*==\s*\"connect\"\s*\{[^}]*t\.Fatalf", body, re.DOTALL
-    ), (
-        "the t.Fatalf on a 'connect' event for the container's own "
-        "healthcheck must remain"
+    assert "decodeEvents" in body, "the test must still decode the captured log lines"
+    assert re.search(r"if\s+ev\.Event\s*==\s*\"connect\"\s*\{[^}]*t\.Fatalf", body, re.DOTALL), (
+        "the t.Fatalf on a 'connect' event for the container's own healthcheck must remain"
     )
 
 

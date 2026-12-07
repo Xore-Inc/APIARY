@@ -13,6 +13,7 @@ rather than routed.
 
 Usage: python arcane/home/honeypot-cowrie/cowrie/tests/test_service_request_log_patch.py
 """
+
 import importlib.util
 import struct
 import tempfile
@@ -30,7 +31,7 @@ _spec.loader.exec_module(patch)
 # HoneyPotSSHTransport now extends the new KexMessageTransport mixin instead
 # of transport.SSHServerTransport directly; ssh_KEXINIT and dispatchMessage
 # below are byte-identical to the v3.0.12 text this fixture always had).
-UPSTREAM_FIXTURE = '''class HoneyPotSSHTransport(KexMessageTransport, TimeoutMixin):
+UPSTREAM_FIXTURE = """class HoneyPotSSHTransport(KexMessageTransport, TimeoutMixin):
     def ssh_KEXINIT(self, packet: bytes) -> Any:
         k = getNS(packet[16:], 10)
         strings, _ = k[:-1], k[-1]
@@ -79,10 +80,10 @@ UPSTREAM_FIXTURE = '''class HoneyPotSSHTransport(KexMessageTransport, TimeoutMix
                     data=payload[:256].hex(),
                 )
             self.transport.loseConnection()
-'''
+"""
 
 # Stand-ins for the names transport.py imports, and for Twisted's base class.
-HARNESS = '''
+HARNESS = """
 from typing import Any
 
 def NS(b):
@@ -122,7 +123,7 @@ class transport:
 # comment) -- the patched source references the name bare, so the harness
 # must provide it too.
 KexMessageTransport = _Base
-'''
+"""
 
 
 class Events:
@@ -142,8 +143,18 @@ class Wire:
 
 
 def kexinit_packet():
-    lists = [b"curve25519-sha256", b"ssh-ed25519", b"aes128-ctr", b"aes128-ctr", b"hmac-sha2-256",
-             b"hmac-sha2-256", b"none", b"none", b"", b""]
+    lists = [
+        b"curve25519-sha256",
+        b"ssh-ed25519",
+        b"aes128-ctr",
+        b"aes128-ctr",
+        b"hmac-sha2-256",
+        b"hmac-sha2-256",
+        b"none",
+        b"none",
+        b"",
+        b"",
+    ]
     ns = lambda b: struct.pack(">L", len(b)) + b  # noqa: E731
     return b"\x00" * 16 + b"".join(ns(x) for x in lists) + b"\x00" + b"\x00\x00\x00\x00"
 
@@ -187,12 +198,15 @@ class PatchTests(unittest.TestCase):
         self.request(t, b"ssh-connection")
         eventid, fields = t.events.sent[-1]
         self.assertEqual(eventid, "cowrie.client.service_request")
-        self.assertEqual(fields, {"service": "ssh-connection", "authenticated": False, "kex_count": 2})
+        self.assertEqual(
+            fields, {"service": "ssh-connection", "authenticated": False, "kex_count": 2}
+        )
         self.assertEqual(len(t.base_calls), 1, "Twisted still decides -- the refusal is unchanged")
 
     def test_authenticated_state_is_reported(self):
         class Conn:
             name = b"ssh-connection"
+
         t = self.transport(service=Conn())
         self.request(t, b"ssh-connection")
         self.assertTrue(t.events.sent[-1][1]["authenticated"])

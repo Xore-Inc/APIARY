@@ -122,15 +122,19 @@ def archive_one(zip_path: Path, store: RowChunkStore) -> dict:
                 f"procmon.csv bytes -- refusing to touch the zip"
             )
 
-        stub = json.dumps({
-            "manifest_id": manifest_id,
-            "original_size": len(original),
-            "original_sha256": hashlib.sha256(original).hexdigest(),
-            "archived_at": datetime.now(UTC).isoformat(),
-        }).encode()
+        stub = json.dumps(
+            {
+                "manifest_id": manifest_id,
+                "original_size": len(original),
+                "original_sha256": hashlib.sha256(original).hexdigest(),
+                "archived_at": datetime.now(UTC).isoformat(),
+            }
+        ).encode()
 
-        with zipfile.ZipFile(zip_path, "r") as src, \
-                zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as dst:
+        with (
+            zipfile.ZipFile(zip_path, "r") as src,
+            zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as dst,
+        ):
             # This is a second, separate read of the zip; the verified
             # bytes came from the first one (#1987). If the file changed
             # between the two opens, copying from here would promote a
@@ -194,8 +198,10 @@ def rehydrate_one(zip_path: Path, store: RowChunkStore) -> dict:
         )
 
     tmp_path = zip_path.with_name(zip_path.name + ".rehydrating.tmp")
-    with zipfile.ZipFile(zip_path, "r") as src, \
-            zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as dst:
+    with (
+        zipfile.ZipFile(zip_path, "r") as src,
+        zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as dst,
+    ):
         for info in src.infolist():
             if info.filename == _stub_name(TARGET_MEMBER):
                 continue
@@ -227,18 +233,23 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("command", choices=["archive", "rehydrate", "status"])
     ap.add_argument(
-        "--results-dir", type=Path,
+        "--results-dir",
+        type=Path,
         default=Path(os.environ.get("SANDBOX_RESULTS_DIR", "/results")),
     )
     ap.add_argument(
-        "--store-dir", type=Path,
+        "--store-dir",
+        type=Path,
         default=Path(os.environ.get("CDC_STORE_DIR", "/state/procmon-cdc-store")),
     )
     ap.add_argument(
-        "--after-days", type=int,
-        default=int(os.environ.get(
-            "RESULTS_ARCHIVE_AFTER_DAYS", os.environ.get("HONEYPOT_RETENTION_DAYS", "30")
-        )),
+        "--after-days",
+        type=int,
+        default=int(
+            os.environ.get(
+                "RESULTS_ARCHIVE_AFTER_DAYS", os.environ.get("HONEYPOT_RETENTION_DAYS", "30")
+            )
+        ),
     )
     ap.add_argument("--zip", type=Path, help="operate on exactly this zip (rehydrate)")
     args = ap.parse_args()
@@ -266,14 +277,18 @@ def main():
                 else:
                     archived += 1
             compacted = store.compact_all()
-            print(json.dumps({
-                "summary": True,
-                "zips_processed": archived,
-                "zips_skipped": skipped,
-                "zips_errored": errored,
-                "bytes_reclaimed": total_reclaimed,
-                "packs_compacted": len(compacted),
-            }))
+            print(
+                json.dumps(
+                    {
+                        "summary": True,
+                        "zips_processed": archived,
+                        "zips_skipped": skipped,
+                        "zips_errored": errored,
+                        "bytes_reclaimed": total_reclaimed,
+                        "packs_compacted": len(compacted),
+                    }
+                )
+            )
         elif args.command == "rehydrate":
             if not args.zip:
                 ap.error("--zip is required for rehydrate")

@@ -40,18 +40,34 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-PENDING = Path(os.environ.get("SANDBOX_PURGE_PENDING", "/var/lib/honeypot-sandbox/requests/pending"))
-REJECTED = Path(os.environ.get("SANDBOX_PURGE_REJECTED", "/var/lib/honeypot-sandbox/requests/rejected"))
+PENDING = Path(
+    os.environ.get("SANDBOX_PURGE_PENDING", "/var/lib/honeypot-sandbox/requests/pending")
+)
+REJECTED = Path(
+    os.environ.get("SANDBOX_PURGE_REJECTED", "/var/lib/honeypot-sandbox/requests/rejected")
+)
 RECEIPTS = Path(os.environ.get("SANDBOX_PURGE_RECEIPTS", "/var/lib/honeypot-sandbox/export"))
 ROOTS = {
-    "linux-export": Path(os.environ.get("SANDBOX_LINUX_EXPORT", "/var/lib/honeypot-sandbox/export")),
-    "linux-results": Path(os.environ.get("SANDBOX_LINUX_RESULTS", "/var/lib/honeypot-sandbox/results")),
-    "windows-export": Path(os.environ.get("SANDBOX_WINDOWS_EXPORT", "/var/lib/honeypot-windows-sandbox/export")),
-    "windows-runs": Path(os.environ.get("SANDBOX_WINDOWS_RUNS", "/var/lib/honeypot-windows-sandbox/runs")),
+    "linux-export": Path(
+        os.environ.get("SANDBOX_LINUX_EXPORT", "/var/lib/honeypot-sandbox/export")
+    ),
+    "linux-results": Path(
+        os.environ.get("SANDBOX_LINUX_RESULTS", "/var/lib/honeypot-sandbox/results")
+    ),
+    "windows-export": Path(
+        os.environ.get("SANDBOX_WINDOWS_EXPORT", "/var/lib/honeypot-windows-sandbox/export")
+    ),
+    "windows-runs": Path(
+        os.environ.get("SANDBOX_WINDOWS_RUNS", "/var/lib/honeypot-windows-sandbox/runs")
+    ),
     "samples": Path(os.environ.get("SANDBOX_SAMPLES", "/var/lib/honeypot-sandbox/inbox/samples")),
     "cape-results": Path(os.environ.get("SANDBOX_CAPE_RESULTS", "/var/lib/honeypot-cape/results")),
-    "ghidra-results": Path(os.environ.get("SANDBOX_GHIDRA_RESULTS", "/var/lib/honeypot-ghidra/results")),
-    "revdeck-results": Path(os.environ.get("SANDBOX_REVDECK_RESULTS", "/var/lib/honeypot-revdeck/results")),
+    "ghidra-results": Path(
+        os.environ.get("SANDBOX_GHIDRA_RESULTS", "/var/lib/honeypot-ghidra/results")
+    ),
+    "revdeck-results": Path(
+        os.environ.get("SANDBOX_REVDECK_RESULTS", "/var/lib/honeypot-revdeck/results")
+    ),
     "tools": Path(os.environ.get("RUN_TOOLS_DIR", "/var/lib/apiary-uploads/tools")),
     "downloads": Path(os.environ.get("RUN_DOWNLOADS_DIR", "/var/lib/apiary-uploads/run-downloads")),
 }
@@ -64,12 +80,34 @@ SHA = re.compile(r"^[0-9a-f]{64}$")
 KIND = "purge-run-artifacts"
 MAX_ARTIFACTS = 64
 
-LINUX_SUFFIXES = (".json", ".diagnostics.zip", ".host.pcap", ".guest.pcap", ".sslkeys.log", ".screen.webm", ".screen.meta")
-WINDOWS_SUFFIXES = (".json", ".diagnostics.zip", ".host.pcap", ".sslkeys.log", ".screenshots.zip", ".screenshots.png",
-                    ".screen.webm", ".screen.meta")
+LINUX_SUFFIXES = (
+    ".json",
+    ".diagnostics.zip",
+    ".host.pcap",
+    ".guest.pcap",
+    ".sslkeys.log",
+    ".screen.webm",
+    ".screen.meta",
+)
+WINDOWS_SUFFIXES = (
+    ".json",
+    ".diagnostics.zip",
+    ".host.pcap",
+    ".sslkeys.log",
+    ".screenshots.zip",
+    ".screenshots.png",
+    ".screen.webm",
+    ".screen.meta",
+)
 CAPE_SUFFIXES = ("_cape.json", ".host.pcap", ".sslkeys.log", ".screen.webm", ".screen.meta")
-GHIDRA_SUFFIXES = ("_ghidra.json", "_ghidra_report.html", "_callgraph.svg", "_callgraph.dot", "_ghidra_revdeck_transcript.json",
-                   "_ghidra_report.pdf")
+GHIDRA_SUFFIXES = (
+    "_ghidra.json",
+    "_ghidra_report.html",
+    "_callgraph.svg",
+    "_callgraph.dot",
+    "_ghidra_revdeck_transcript.json",
+    "_ghidra_report.pdf",
+)
 REVDECK_SUFFIXES = ("_revdeck.json", "_revdeck_transcript.json")
 
 
@@ -133,7 +171,7 @@ def referenced_downloads(skip_job: str) -> set[str]:
         if path.name == f"{skip_job}.json" or path.is_symlink():
             continue
         try:
-            data = json.loads(path.read_bytes()[:16 << 20])
+            data = json.loads(path.read_bytes()[: 16 << 20])
         except (OSError, ValueError):
             continue
         for item in data.get("downloads") or []:
@@ -147,10 +185,14 @@ def windows_job(purge: Purge, job: str) -> None:
     data = {}
     if result.is_file() and not result.is_symlink():
         try:
-            data = json.loads(result.read_bytes()[:16 << 20])
+            data = json.loads(result.read_bytes()[: 16 << 20])
         except (OSError, ValueError):
             data = {}
-    downloads = [d["sha256"] for d in data.get("downloads") or [] if isinstance(d, dict) and SHA.match(str(d.get("sha256", "")))]
+    downloads = [
+        d["sha256"]
+        for d in data.get("downloads") or []
+        if isinstance(d, dict) and SHA.match(str(d.get("sha256", "")))
+    ]
     if downloads:
         keep = referenced_downloads(job)
         for sha in downloads:
@@ -187,7 +229,7 @@ def cape_result(purge: Purge, sha: str) -> None:
     task_id = None
     if result.is_file() and not result.is_symlink():
         try:
-            task_id = json.loads(result.read_bytes()[:64 << 20]).get("task_id")
+            task_id = json.loads(result.read_bytes()[: 64 << 20]).get("task_id")
         except (OSError, ValueError):
             task_id = None
     if isinstance(task_id, int) and task_id > 0:
@@ -197,12 +239,18 @@ def cape_result(purge: Purge, sha: str) -> None:
         elif purge.dry_run:
             purge.removed.append(f"cape task {task_id}")
         else:
-            request = urllib.request.Request(f"{base}/apiv2/tasks/delete/{task_id}/", method="GET",
-                                             headers={"Authorization": f"Token {token}"} if token else {})
+            request = urllib.request.Request(
+                f"{base}/apiv2/tasks/delete/{task_id}/",
+                method="GET",
+                headers={"Authorization": f"Token {token}"} if token else {},
+            )
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
                     body = json.loads(response.read(1 << 20) or b"{}")
-                if body.get("error") and "not found" not in str(body.get("error_value", "")).lower():
+                if (
+                    body.get("error")
+                    and "not found" not in str(body.get("error_value", "")).lower()
+                ):
                     purge.errors.append(f"cape task {task_id}: {body.get('error_value')}")
                 else:
                     purge.removed.append(f"cape task {task_id}")
@@ -226,7 +274,13 @@ def apply(artifact: dict, purge: Purge) -> None:
         purge.remove("linux-results", job)
     elif kind == "windows-job" and WINDOWS_JOB.match(str(artifact.get("job", ""))):
         windows_job(purge, artifact["job"])
-    elif kind in ("cape-result", "ghidra-result", "revdeck-result", "statictools-result", "tool") and SHA.match(str(artifact.get("sha256", ""))):
+    elif kind in (
+        "cape-result",
+        "ghidra-result",
+        "revdeck-result",
+        "statictools-result",
+        "tool",
+    ) and SHA.match(str(artifact.get("sha256", ""))):
         sha = artifact["sha256"]
         if kind == "cape-result":
             cape_result(purge, sha)
@@ -256,7 +310,11 @@ def validate(name: str, body: dict) -> tuple[int, str, list]:
         if not RUN_ID.match(stem) or body.get("run_id") != stem:
             raise ValueError("marker body does not match its name")
         artifacts = body.get("artifacts")
-        if not isinstance(artifacts, list) or len(artifacts) > MAX_ARTIFACTS or not all(isinstance(a, dict) for a in artifacts):
+        if (
+            not isinstance(artifacts, list)
+            or len(artifacts) > MAX_ARTIFACTS
+            or not all(isinstance(a, dict) for a in artifacts)
+        ):
             raise ValueError("artifacts are not a list of at most 64 objects")
         return 2, stem, artifacts
     raise ValueError("unknown marker version")
@@ -277,7 +335,7 @@ def handle(marker: Path, force_dry_run: bool = False) -> dict:
     name = marker.name
     if marker.is_symlink() or not marker.is_file():
         raise ValueError("marker is not a regular file")
-    body = json.loads(marker.read_bytes()[:1 << 20])
+    body = json.loads(marker.read_bytes()[: 1 << 20])
     version, key, artifacts = validate(name, body)
     dry_run = force_dry_run or bool(body.get("dry_run"))
     purge = Purge(dry_run)
@@ -285,18 +343,27 @@ def handle(marker: Path, force_dry_run: bool = False) -> dict:
         apply(artifact, purge)  # shapes were all checked by precheck() first
     left = purge.remaining()
     receipt = {
-        "run_id": key if version == 2 else "", "job": key if version == 1 else "", "version": version, "dry_run": dry_run,
+        "run_id": key if version == 2 else "",
+        "job": key if version == 1 else "",
+        "version": version,
+        "dry_run": dry_run,
         "purged_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "removed": purge.removed if not dry_run else [], "would_remove": purge.removed if dry_run else [],
-        "downloads_removed": purge.downloads_removed if not dry_run else [], "kept": purge.kept, "errors": purge.errors,
-        "remaining": left, "verified": (not dry_run) and not left and not purge.errors,
+        "removed": purge.removed if not dry_run else [],
+        "would_remove": purge.removed if dry_run else [],
+        "downloads_removed": purge.downloads_removed if not dry_run else [],
+        "kept": purge.kept,
+        "errors": purge.errors,
+        "remaining": left,
+        "verified": (not dry_run) and not left and not purge.errors,
         "reason": "" if (not left and not purge.errors) else "; ".join((left + purge.errors)[:5]),
     }
     # A command-line dry run only prints; the backend's own dry run (marker
     # flag) gets its receipt.
     if version == 2 and not force_dry_run:
         write_receipt(key, receipt)
-    log(f"purge {key}: {'would remove' if dry_run else 'removed'} {len(purge.removed)} item(s), kept {len(purge.kept)}, errors {len(purge.errors)}")
+    log(
+        f"purge {key}: {'would remove' if dry_run else 'removed'} {len(purge.removed)} item(s), kept {len(purge.kept)}, errors {len(purge.errors)}"
+    )
     return receipt
 
 
@@ -312,20 +379,30 @@ def reject(marker: Path, reason: str) -> None:
 
 def precheck(marker: Path) -> None:
     """Every artifact's shape is checked before any of them is applied."""
-    body = json.loads(marker.read_bytes()[:1 << 20])
+    body = json.loads(marker.read_bytes()[: 1 << 20])
     _, _, artifacts = validate(marker.name, body)
     for artifact in artifacts:
         kind = artifact.get("type")
-        ok = (kind == "linux-job" and LINUX_JOB.match(str(artifact.get("job", "")))) or \
-             (kind == "windows-job" and WINDOWS_JOB.match(str(artifact.get("job", "")))) or \
-             (kind in ("cape-result", "ghidra-result", "revdeck-result", "statictools-result", "tool") and SHA.match(str(artifact.get("sha256", ""))))
+        ok = (
+            (kind == "linux-job" and LINUX_JOB.match(str(artifact.get("job", ""))))
+            or (kind == "windows-job" and WINDOWS_JOB.match(str(artifact.get("job", ""))))
+            or (
+                kind
+                in ("cape-result", "ghidra-result", "revdeck-result", "statictools-result", "tool")
+                and SHA.match(str(artifact.get("sha256", "")))
+            )
+        )
         if not ok or set(artifact) - {"type", "job", "sha256"}:
             raise ValueError(f"artifact {artifact!r} has no known shape")
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--dry-run", action="store_true", help="list what would be removed; remove nothing, keep the marker")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="list what would be removed; remove nothing, keep the marker",
+    )
     parser.add_argument("--marker", type=Path, help="one marker file instead of the spool")
     args = parser.parse_args(argv)
     markers = [args.marker] if args.marker else sorted(PENDING.glob("*.purge"))

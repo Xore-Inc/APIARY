@@ -23,6 +23,7 @@ drift; this is the same thing for main itself:
 
 Usage: main-health-watch.py [--dry-run] [--before ISO8601]   (needs gh, GITHUB_REPOSITORY)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -62,16 +63,29 @@ def gh_json(*args: str):
 
 def push_runs(repo: str, workflow: str, before: str | None = None) -> list[dict]:
     runs = gh_json(
-        "run", "list", "-R", repo, "--workflow", workflow, "--branch", "main",
-        "--status", "completed", "--limit", str(HISTORY * (4 if before else 2)),
-        "--json", "databaseId,headSha,conclusion,url,createdAt,event",
+        "run",
+        "list",
+        "-R",
+        repo,
+        "--workflow",
+        workflow,
+        "--branch",
+        "main",
+        "--status",
+        "completed",
+        "--limit",
+        str(HISTORY * (4 if before else 2)),
+        "--json",
+        "databaseId,headSha,conclusion,url,createdAt,event",
     )
     # push runs, the workflow_dispatch runs this watch starts for heads no
     # push run ever tested (see untested_head), and the scheduled runs (the
     # weekly base-image scan is the only thing that notices upstream drift).
     runs = [
-        r for r in runs
-        if r["event"] in ("push", "workflow_dispatch", "schedule") and r["conclusion"] not in ("cancelled", "skipped")
+        r
+        for r in runs
+        if r["event"] in ("push", "workflow_dispatch", "schedule")
+        and r["conclusion"] not in ("cancelled", "skipped")
     ]
     if before:  # replay: judge main as it stood at that moment
         runs = [r for r in runs if r["createdAt"] < before]
@@ -95,7 +109,9 @@ def assess(repo: str, before: str | None = None, workflows: tuple[str, ...] = WO
         if entry["red"]:
             green = next((r for r in runs if r["conclusion"] == "success"), None)
             streak = runs[: runs.index(green)] if green else runs
-            entry.update(first_red=streak[-1], last_green=green, jobs=failed_jobs(repo, latest["databaseId"]))
+            entry.update(
+                first_red=streak[-1], last_green=green, jobs=failed_jobs(repo, latest["databaseId"])
+            )
         state[wf] = entry
     return state
 
@@ -115,24 +131,45 @@ def untested_head(repo: str, before: str | None = None) -> dict | None:
     if now - committed < UNTESTED_AFTER:
         return None
     missing = [
-        wf for wf in UNTESTED_WORKFLOWS
-        if not gh_json("run", "list", "-R", repo, "--workflow", wf, "--commit", head["sha"], "--json", "databaseId")
+        wf
+        for wf in UNTESTED_WORKFLOWS
+        if not gh_json(
+            "run",
+            "list",
+            "-R",
+            repo,
+            "--workflow",
+            wf,
+            "--commit",
+            head["sha"],
+            "--json",
+            "databaseId",
+        )
     ]
     if not missing:
         return None
-    return {"headSha": head["sha"], "committed": head["commit"]["committer"]["date"],
-            "subject": head["commit"]["message"].splitlines()[0][:100], "missing": missing}
+    return {
+        "headSha": head["sha"],
+        "committed": head["commit"]["committer"]["date"],
+        "subject": head["commit"]["message"].splitlines()[0][:100],
+        "missing": missing,
+    }
 
 
 def suspects(repo: str, last_green: dict | None, first_red: dict) -> list[str]:
     if not last_green:
         return []
     cmp = gh_json("api", f"repos/{repo}/compare/{last_green['headSha']}...{first_red['headSha']}")
-    return [f"{c['sha'][:10]} {c['commit']['message'].splitlines()[0][:100]}" for c in cmp["commits"]][-15:]
+    return [
+        f"{c['sha'][:10]} {c['commit']['message'].splitlines()[0][:100]}" for c in cmp["commits"]
+    ][-15:]
 
 
 def report(repo: str, state: dict) -> str:
-    lines = ["`main`'s own gates are red. Found by `scripts/main-health-watch.py` (#3324); this issue closes itself when they are green again.", ""]
+    lines = [
+        "`main`'s own gates are red. Found by `scripts/main-health-watch.py` (#3324); this issue closes itself when they are green again.",
+        "",
+    ]
     for wf, e in state.items():
         if not e["red"]:
             lines.append(f"- **{wf}**: green ({e['latest']['url']})")
@@ -142,7 +179,9 @@ def report(repo: str, state: dict) -> str:
             f"- **{wf}**: {e['latest']['conclusion']} on `{e['latest']['headSha'][:10]}` ({e['latest']['url']})",
             f"  - failing jobs: {', '.join(e['jobs']) or '(none reported)'}",
             f"  - first red: `{e['first_red']['headSha'][:10]}` ({e['first_red']['createdAt']})",
-            f"  - last green: `{lg['headSha'][:10]}` ({lg['createdAt']})" if lg else f"  - no green run in the last {HISTORY}",
+            f"  - last green: `{lg['headSha'][:10]}` ({lg['createdAt']})"
+            if lg
+            else f"  - no green run in the last {HISTORY}",
         ]
         if sus := suspects(repo, lg, e["first_red"]):
             lines += ["  - commits since last green (suspects):", *[f"    - {s}" for s in sus]]
@@ -152,7 +191,18 @@ def report(repo: str, state: dict) -> str:
 
 
 def open_issue(repo: str) -> dict | None:
-    found = gh_json("issue", "list", "-R", repo, "--label", LABEL, "--state", "open", "--json", "number,comments,body")
+    found = gh_json(
+        "issue",
+        "list",
+        "-R",
+        repo,
+        "--label",
+        LABEL,
+        "--state",
+        "open",
+        "--json",
+        "number,comments,body",
+    )
     return found[0] if found else None
 
 
@@ -167,7 +217,9 @@ def last_marker(issue: dict) -> str | None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--before", metavar="ISO8601", help="replay: judge main as of this time (implies --dry-run)")
+    parser.add_argument(
+        "--before", metavar="ISO8601", help="replay: judge main as of this time (implies --dry-run)"
+    )
     args = parser.parse_args(argv)
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if not repo:
@@ -181,7 +233,9 @@ def main(argv: list[str] | None = None) -> int:
     if untested:
         # workflow_dispatch is the one event GITHUB_TOKEN may start runs with,
         # so test the head instead of alarming; the next sweep judges the runs.
-        print(f"untested head {untested['headSha'][:10]} ({untested['subject']}): no run of {', '.join(untested['missing'])}")
+        print(
+            f"untested head {untested['headSha'][:10]} ({untested['subject']}): no run of {', '.join(untested['missing'])}"
+        )
         for wf in untested["missing"]:
             if args.dry_run:
                 print(f"  dry run: would dispatch {wf} on main")
@@ -192,10 +246,24 @@ def main(argv: list[str] | None = None) -> int:
     issue = None if args.dry_run else open_issue(repo)
 
     if not red:
-        print("main is green: " + ", ".join(f"{wf} {e['latest']['headSha'][:10]}" for wf, e in state.items()))
+        print(
+            "main is green: "
+            + ", ".join(f"{wf} {e['latest']['headSha'][:10]}" for wf, e in state.items())
+        )
         if issue:
-            evidence = "\n".join(f"- {wf}: green on `{e['latest']['headSha'][:10]}` ({e['latest']['url']})" for wf, e in state.items())
-            gh("issue", "close", str(issue["number"]), "-R", repo, "--comment", f"`main` is green again.\n\n{evidence}")
+            evidence = "\n".join(
+                f"- {wf}: green on `{e['latest']['headSha'][:10]}` ({e['latest']['url']})"
+                for wf, e in state.items()
+            )
+            gh(
+                "issue",
+                "close",
+                str(issue["number"]),
+                "-R",
+                repo,
+                "--comment",
+                f"`main` is green again.\n\n{evidence}",
+            )
             print(f"closed #{issue['number']}")
         return 0
 
@@ -209,8 +277,20 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     head = marker.group(1)
     subprocess.run(
-        ["gh", "label", "create", LABEL, "-R", repo, "-d", "main's own gates are red (scripts/main-health-watch.py)", "--color", "B60205"],
-        capture_output=True, text=True,
+        [
+            "gh",
+            "label",
+            "create",
+            LABEL,
+            "-R",
+            repo,
+            "-d",
+            "main's own gates are red (scripts/main-health-watch.py)",
+            "--color",
+            "B60205",
+        ],
+        capture_output=True,
+        text=True,
     )
     if issue:
         if last_marker(issue) == head:
@@ -219,8 +299,22 @@ def main(argv: list[str] | None = None) -> int:
         gh("issue", "comment", str(issue["number"]), "-R", repo, "--body", body)
         print(f"updated #{issue['number']}")
     else:
-        gh("issue", "create", "-R", repo, "--label", LABEL, "--label", "ops", "--label", "bug",
-           "--title", "ci: main is red -- a main gate is failing (#3324 watch)", "--body", body)
+        gh(
+            "issue",
+            "create",
+            "-R",
+            repo,
+            "--label",
+            LABEL,
+            "--label",
+            "ops",
+            "--label",
+            "bug",
+            "--title",
+            "ci: main is red -- a main gate is failing (#3324 watch)",
+            "--body",
+            body,
+        )
         print("opened main-red-alarm issue")
     return 0
 

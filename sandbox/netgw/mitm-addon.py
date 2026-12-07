@@ -81,41 +81,49 @@ class Netgw:
         request = flow.request
         response = flow.response
         client = flow.client_conn
-        self._emit({
-            "kind": "http",
-            "ts_start": request.timestamp_start,
-            "ts_end": (response.timestamp_end if response else None) or request.timestamp_end,
-            "client": f"{client.peername[0]}:{client.peername[1]}" if client.peername else "",
-            "server_addr": f"{flow.server_conn.peername[0]}:{flow.server_conn.peername[1]}" if flow.server_conn and flow.server_conn.peername else "",
-            "sni": client.sni or "",
-            "tls_version": client.tls_version or "",
-            "cipher": client.cipher or "",
-            "http_version": request.http_version,
-            "method": request.method,
-            "scheme": request.scheme,
-            "host": request.pretty_host,
-            "port": request.port,
-            "path": request.path,
-            "url": request.pretty_url,
-            "status": response.status_code if response else 0,
-            "reason": response.reason if response else "",
-            "content_type": (response.headers.get("content-type", "") if response else ""),
-            "request_headers": _headers(request),
-            "response_headers": _headers(response) if response else [],
-            "request_body": _body(request),
-            "response_body": _body(response) if response else {"size": 0},
-            "error": error or "",
-        })
+        self._emit(
+            {
+                "kind": "http",
+                "ts_start": request.timestamp_start,
+                "ts_end": (response.timestamp_end if response else None) or request.timestamp_end,
+                "client": f"{client.peername[0]}:{client.peername[1]}" if client.peername else "",
+                "server_addr": f"{flow.server_conn.peername[0]}:{flow.server_conn.peername[1]}"
+                if flow.server_conn and flow.server_conn.peername
+                else "",
+                "sni": client.sni or "",
+                "tls_version": client.tls_version or "",
+                "cipher": client.cipher or "",
+                "http_version": request.http_version,
+                "method": request.method,
+                "scheme": request.scheme,
+                "host": request.pretty_host,
+                "port": request.port,
+                "path": request.path,
+                "url": request.pretty_url,
+                "status": response.status_code if response else 0,
+                "reason": response.reason if response else "",
+                "content_type": (response.headers.get("content-type", "") if response else ""),
+                "request_headers": _headers(request),
+                "response_headers": _headers(response) if response else [],
+                "request_body": _body(request),
+                "response_body": _body(response) if response else {"size": 0},
+                "error": error or "",
+            }
+        )
 
     def _tls_failure(self, data, side):
         conn = data.conn
-        self._emit({
-            "kind": f"tls_failed_{side}",
-            "ts_start": time.time(),
-            "sni": getattr(conn, "sni", "") or "",
-            "client": f"{data.context.client.peername[0]}:{data.context.client.peername[1]}" if data.context.client.peername else "",
-            "error": getattr(data, "error", "") or "",
-        })
+        self._emit(
+            {
+                "kind": f"tls_failed_{side}",
+                "ts_start": time.time(),
+                "sni": getattr(conn, "sni", "") or "",
+                "client": f"{data.context.client.peername[0]}:{data.context.client.peername[1]}"
+                if data.context.client.peername
+                else "",
+                "error": getattr(data, "error", "") or "",
+            }
+        )
 
     def tls_failed_client(self, data):
         self._tls_failure(data, "client")

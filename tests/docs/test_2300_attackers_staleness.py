@@ -11,6 +11,7 @@ Fix: alert-notifier's INGEST_FEEDS now contains an `attackers` feed with
 will detect the next freeze within ~4h instead of after 4 days.
 """
 
+
 def test_attackers_v1_in_ingest_feeds():
     """attackers-v1 must be present in INGEST_FEEDS so the alert loop covers it."""
     with open("arcane/home/honeypot-dashboard/backend-service/src/worker.rs") as f:

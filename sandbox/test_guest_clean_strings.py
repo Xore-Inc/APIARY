@@ -74,7 +74,9 @@ class MainTest(unittest.TestCase):
             stderr=subprocess.PIPE,
         )
         producer.stdout.close()
-        head_out = subprocess.run(["head", "-n", "5"], stdin=cleaner.stdout, capture_output=True, text=True)
+        head_out = subprocess.run(
+            ["head", "-n", "5"], stdin=cleaner.stdout, capture_output=True, text=True
+        )
         cleaner.stdout.close()
         _, cleaner_err = cleaner.communicate(timeout=10)
         producer.wait(timeout=10)

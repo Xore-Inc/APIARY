@@ -21,6 +21,7 @@ sometimes up -- a WARN, not a FAIL, per dynamic.yml/docker-compose.yml),
 and fixes the Snare remediation text to name the post-#124 project split
 (snare-clone lives in honeypot-init, snare itself in honeypot-tanner).
 """
+
 import contextlib
 import http.server
 import os
@@ -137,7 +138,9 @@ def test_fictional_home_ports_removed():
 def test_fictional_labels_removed():
     text = _script_text()
     present = [label for label in FICTIONAL_LABELS if label in text]
-    assert not present, f"debug-backends.sh still references fictional service labels {present!r} (#2297)"
+    assert not present, (
+        f"debug-backends.sh still references fictional service labels {present!r} (#2297)"
+    )
 
 
 def test_wg_is_env_overridable():
@@ -243,7 +246,9 @@ def test_always_up_port_defaults_are_the_live_ports():
     """The env overrides must not change what the script probes by default."""
     text = _script_text()
     for name, port in ALWAYS_UP_PORTS.items():
-        assert f'{name}="${{{name}:-{port}}}"' in text, f"{name} must default to {port} in debug-backends.sh"
+        assert f'{name}="${{{name}:-{port}}}"' in text, (
+            f"{name} must default to {port} in debug-backends.sh"
+        )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="uses /dev/tcp and bash")
@@ -267,7 +272,9 @@ def test_exits_nonzero_when_an_always_up_port_is_down():
     names = list(ALWAYS_UP_PORTS)
     with _servers_on(names[1:], closed=names[:1]) as ports:  # dashboard stays closed
         result = _run_script(ports)
-    assert result.returncode != 0, f"script must fail when a real backend is down (stdout follows):\n{result.stdout}"
+    assert result.returncode != 0, (
+        f"script must fail when a real backend is down (stdout follows):\n{result.stdout}"
+    )
     assert "[FAIL]" in result.stdout
 
 

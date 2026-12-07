@@ -122,48 +122,60 @@ def compare_sequential(paths, avg_size, names=None):
         for h, n in chunks.items():
             seen_chunks[h] = seen_chunks.get(h, 0) + n
 
-        results.append({
-            'name': name, 'size': size, 'num_chunks': len(chunks),
-            'whole_file_dedup': whole_dedup,
-            'shared_chunks': len(shared_hashes), 'shared_bytes': shared_bytes,
-            'new_bytes': new_bytes,
-        })
+        results.append(
+            {
+                "name": name,
+                "size": size,
+                "num_chunks": len(chunks),
+                "whole_file_dedup": whole_dedup,
+                "shared_chunks": len(shared_hashes),
+                "shared_bytes": shared_bytes,
+                "new_bytes": new_bytes,
+            }
+        )
     return results
 
 
 def print_report(results):
-    total_size = sum(r['size'] for r in results)
-    total_new = sum(r['new_bytes'] for r in results)
+    total_size = sum(r["size"] for r in results)
+    total_new = sum(r["new_bytes"] for r in results)
     for r in results:
-        pct = 100 * r['shared_bytes'] / r['size'] if r['size'] else 0
-        print(f"{r['name']}: {r['size']:,} bytes, {r['num_chunks']:,} chunks -- "
-              f"whole-file dedup: {'MATCH' if r['whole_file_dedup'] else 'no match'}; "
-              f"chunk dedup against everything stored so far: "
-              f"{r['shared_bytes']:,} bytes avoided ({pct:.1f}%), "
-              f"{r['new_bytes']:,} new bytes to store")
+        pct = 100 * r["shared_bytes"] / r["size"] if r["size"] else 0
+        print(
+            f"{r['name']}: {r['size']:,} bytes, {r['num_chunks']:,} chunks -- "
+            f"whole-file dedup: {'MATCH' if r['whole_file_dedup'] else 'no match'}; "
+            f"chunk dedup against everything stored so far: "
+            f"{r['shared_bytes']:,} bytes avoided ({pct:.1f}%), "
+            f"{r['new_bytes']:,} new bytes to store"
+        )
     print()
-    print(f"aggregate: {total_size:,} bytes across {len(results)} file(s) -- "
-          f"whole-file approach stores {total_size:,} bytes "
-          f"(0% reduction unless byte-identical), "
-          f"chunk-dedup stores {total_new:,} bytes "
-          f"({100 * (1 - total_new / total_size):.1f}% reduction)")
+    print(
+        f"aggregate: {total_size:,} bytes across {len(results)} file(s) -- "
+        f"whole-file approach stores {total_size:,} bytes "
+        f"(0% reduction unless byte-identical), "
+        f"chunk-dedup stores {total_new:,} bytes "
+        f"({100 * (1 - total_new / total_size):.1f}% reduction)"
+    )
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('files', type=Path, nargs='+',
-                     help='2 or more files to compare, in arrival order '
-                          '(each measured against everything before it)')
-    ap.add_argument('--avg-chunk-kb', type=int, default=8)
+    ap.add_argument(
+        "files",
+        type=Path,
+        nargs="+",
+        help="2 or more files to compare, in arrival order "
+        "(each measured against everything before it)",
+    )
+    ap.add_argument("--avg-chunk-kb", type=int, default=8)
     args = ap.parse_args()
     if len(args.files) < 2:
-        ap.error('need at least 2 files to compare')
+        ap.error("need at least 2 files to compare")
 
     avg_size = args.avg_chunk_kb * 1024
-    results = compare_sequential(args.files, avg_size,
-                                  names=[f.name for f in args.files])
+    results = compare_sequential(args.files, avg_size, names=[f.name for f in args.files])
     print_report(results)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

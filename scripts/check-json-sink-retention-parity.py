@@ -48,6 +48,7 @@ Two supporting rules keep that enumeration from rotting:
 
 Usage: python scripts/check-json-sink-retention-parity.py
 """
+
 from __future__ import annotations
 
 import re
@@ -109,7 +110,9 @@ def _tracked_files() -> set[Path] | None:
         try:
             proc = subprocess.run(
                 ["git", "ls-files", "-z"],
-                cwd=ROOT, capture_output=True, check=False,
+                cwd=ROOT,
+                capture_output=True,
+                check=False,
             )
         except OSError:  # no git binary at all
             _tracked_cache = _NO_GIT
@@ -119,11 +122,13 @@ def _tracked_files() -> set[Path] | None:
             else:
                 _tracked_cache = {
                     (ROOT / part.decode("utf-8", "replace"))
-                    for part in proc.stdout.split(b"\0") if part
+                    for part in proc.stdout.split(b"\0")
+                    if part
                 }
     if _tracked_cache is _NO_GIT:
         return None
     return _tracked_cache  # type: ignore[return-value]
+
 
 # Host side of every sensor log bind mount, and where the maintenance
 # container sees it (honeypot-utilities/compose.yml mounts the whole parent).
@@ -144,38 +149,44 @@ ROWS: list[dict[str, Any]] = [
     {
         "dir": "/logs/multipot",
         "globs": ["'multipot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-multipot/multipot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-multipot/multipot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/http-honeypot",
         "globs": ["'http.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-http/http-honeypot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-http/http-honeypot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/api-honeypot",
         "globs": ["'api.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-http/http-honeypot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-http/http-honeypot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/enriched",
         "globs": ["'*.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-dashboard/backend-service/src/ip_enrichment",
-                   ["OUTPUT_MAX_BYTES"]),
+        "writer": (
+            "arcane/home/honeypot-dashboard/backend-service/src/ip_enrichment",
+            ["OUTPUT_MAX_BYTES"],
+        ),
     },
     {
         "dir": "/logs/dionaea",
         "globs": ["'dionaea.json.[0-9]*'", "'dionaea_incident.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-dionaea/dionaea",
-                   ["DIONAEA_LOG_MAX_BYTES"]),
+        "writer": ("arcane/home/honeypot-dionaea/dionaea", ["DIONAEA_LOG_MAX_BYTES"]),
     },
     {
         "dir": "/logs/mailoney",
         "globs": ["'mailoney.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-mailoney/mailoney",
-                   ["MAILONEY_JSON_MAX_BYTES"]),
+        "writer": ("arcane/home/honeypot-mailoney/mailoney", ["MAILONEY_JSON_MAX_BYTES"]),
     },
     # #2323: the two zeek-proxy directories prune on the same two-sided
     # contract, but their writer half is Zeek's own rotation/extraction
@@ -184,14 +195,12 @@ ROWS: list[dict[str, Any]] = [
     {
         "dir": "/logs/zeek-proxy",
         "globs": ["'*.log'"],
-        "writer": ("arcane/home/honeypot-elk/zeek-proxy",
-                   ["Log::default_rotation_interval"]),
+        "writer": ("arcane/home/honeypot-elk/zeek-proxy", ["Log::default_rotation_interval"]),
     },
     {
         "dir": "/logs/zeek-proxy-extract",
         "globs": ["'*.bin'"],
-        "writer": ("arcane/home/honeypot-elk/zeek-proxy",
-                   ["extract_filename"]),
+        "writer": ("arcane/home/honeypot-elk/zeek-proxy", ["extract_filename"]),
     },
     # #2216: nine writers had neither half at all until this pass -- see
     # that issue for the fleet-wide audit. Each got the same self-rotator
@@ -200,62 +209,82 @@ ROWS: list[dict[str, Any]] = [
     {
         "dir": "/logs/rdp-honeypot",
         "globs": ["'rdp-honeypot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-rdp-honeypot/rdp-honeypot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-rdp-honeypot/rdp-honeypot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/citrix-honeypot",
         "globs": ["'citrix-honeypot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-citrix-honeypot/citrix-honeypot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-citrix-honeypot/citrix-honeypot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/sonicwall-sma-honeypot",
         "globs": ["'sonicwall-sma-honeypot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-sonicwall-sma/sonicwall-sma-honeypot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-sonicwall-sma/sonicwall-sma-honeypot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/dns-honeypot",
         "globs": ["'dns-honeypot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-dns-honeypot/dns-honeypot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-dns-honeypot/dns-honeypot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/cisco-asa-honeypot",
         "globs": ["'cisco-asa-honeypot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/dicompot",
         "globs": ["'dicompot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-dicompot/dicompot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-dicompot/dicompot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/dnp3",
         "globs": ["'dnp3.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-dnp3/dnp3-honeypot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-dnp3/dnp3-honeypot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/endlessh",
         "globs": ["'endlessh.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-endlessh/endlessh-honeypot",
-                   ["LOG_MAX_BYTES", "func (l *logger) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-endlessh/endlessh-honeypot",
+            ["LOG_MAX_BYTES", "func (l *logger) rotate()"],
+        ),
     },
     {
         "dir": "/logs/canarytokens",
         "globs": ["'canarytokens.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-canarytokens/canarytokens-adapter",
-                   ["LOG_MAX_BYTES", "func rotateLog()"]),
+        "writer": (
+            "arcane/home/honeypot-canarytokens/canarytokens-adapter",
+            ["LOG_MAX_BYTES", "func rotateLog()"],
+        ),
     },
     {
         "dir": "/logs/tftp-relay",
         "globs": ["'sessions.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-dionaea/tftp-relay",
-                   ["LOG_MAX_BYTES", "func (r *relay) rotateSessionLog()"]),
+        "writer": (
+            "arcane/home/honeypot-dionaea/tftp-relay",
+            ["LOG_MAX_BYTES", "func (r *relay) rotateSessionLog()"],
+        ),
     },
     # #2892: conpot.json had neither half of the #120 contract -- only
     # conpot.log rotated. conpot/json_log_rotation_patch.py gives JsonLogger
@@ -268,38 +297,50 @@ ROWS: list[dict[str, Any]] = [
     {
         "dir": "/logs/conpot",
         "globs": ["'conpot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-conpot/conpot",
-                   ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"]),
+        "writer": (
+            "arcane/home/honeypot-conpot/conpot",
+            ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
+        ),
     },
     {
         "dir": "/logs/conpot-s7-1200",
         "globs": ["'conpot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-conpot/conpot",
-                   ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"]),
+        "writer": (
+            "arcane/home/honeypot-conpot/conpot",
+            ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
+        ),
     },
     {
         "dir": "/logs/conpot-s7-1500",
         "globs": ["'conpot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-conpot/conpot",
-                   ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"]),
+        "writer": (
+            "arcane/home/honeypot-conpot/conpot",
+            ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
+        ),
     },
     {
         "dir": "/logs/conpot-iec104",
         "globs": ["'conpot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-conpot/conpot",
-                   ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"]),
+        "writer": (
+            "arcane/home/honeypot-conpot/conpot",
+            ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
+        ),
     },
     {
         "dir": "/logs/conpot-guardian",
         "globs": ["'conpot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-conpot/conpot",
-                   ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"]),
+        "writer": (
+            "arcane/home/honeypot-conpot/conpot",
+            ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
+        ),
     },
     {
         "dir": "/logs/conpot-kamstrup",
         "globs": ["'conpot.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-conpot/conpot",
-                   ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"]),
+        "writer": (
+            "arcane/home/honeypot-conpot/conpot",
+            ["CONPOT_JSON_LOG_MAX_BYTES", "def _rotate(self)"],
+        ),
     },
     # #2826: elasticpot self-rotates daily to elasticpot.json.<date>, but the
     # implementation is vendor-internal (baked into the pinned
@@ -313,8 +354,8 @@ ROWS: list[dict[str, Any]] = [
         "globs": ["'elasticpot.json.[0-9]*'"],
         "writer": None,
         "writer_note": "vendor-internal daily logrotate, confirmed live "
-                        "(elasticpot.json.<YYYY-MM-DD> generations present "
-                        "back to 2026-08-15 on the homeserver, #2826)",
+        "(elasticpot.json.<YYYY-MM-DD> generations present "
+        "back to 2026-08-15 on the homeserver, #2826)",
     },
     # #2892: event_log.json had neither half of the #120 contract --
     # internal/logger/logger.go's New() os.OpenFile()s it once and hands
@@ -332,8 +373,10 @@ ROWS: list[dict[str, Any]] = [
     {
         "dir": "/logs/galah",
         "globs": ["'event_log.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-galah/galah",
-                   ["GALAH_JSON_LOG_MAX_BYTES", "func (w *rotatingWriter) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-galah/galah",
+            ["GALAH_JSON_LOG_MAX_BYTES", "func (w *rotatingWriter) rotate()"],
+        ),
     },
     # #2892: beelzebub.json (core.yaml's logsPath) had neither half either --
     # internal/builder/builder.go's buildLogger() os.OpenFile()s it once and
@@ -349,8 +392,10 @@ ROWS: list[dict[str, Any]] = [
     {
         "dir": "/logs/beelzebub",
         "globs": ["'beelzebub.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-beelzebub/beelzebub",
-                   ["BEELZEBUB_JSON_LOG_MAX_BYTES", "func (w *rotatingWriter) rotate()"]),
+        "writer": (
+            "arcane/home/honeypot-beelzebub/beelzebub",
+            ["BEELZEBUB_JSON_LOG_MAX_BYTES", "func (w *rotatingWriter) rotate()"],
+        ),
     },
     # #2892: sentrypeer.json, 94MB and growing, had neither half -- the
     # vendored C/Rust build's live writer (sentrypeer_rust::json_logger's
@@ -369,8 +414,10 @@ ROWS: list[dict[str, Any]] = [
     {
         "dir": "/logs/sentrypeer",
         "globs": ["'sentrypeer.json.[0-9]*'"],
-        "writer": ("arcane/home/honeypot-sentrypeer/sentrypeer",
-                   ["SENTRYPEER_JSON_LOG_MAX_BYTES", "fn rotate_json_log_if_needed("]),
+        "writer": (
+            "arcane/home/honeypot-sentrypeer/sentrypeer",
+            ["SENTRYPEER_JSON_LOG_MAX_BYTES", "fn rotate_json_log_if_needed("],
+        ),
     },
 ]
 
@@ -392,80 +439,66 @@ ROWS: list[dict[str, Any]] = [
 # - "writer": (subtree, [grep tokens]) proving a self-bounding writer, the
 #   same proof shape ROWS uses for its own writer half.
 EXEMPT: dict[str, str | dict[str, Any]] = {
-    "/logs/cowrie/downloads":
-        "attacker payload corpus, not an event sink -- files are content-"
-        "addressed by hash and are the evidence the payload workers index; "
-        "deleting them on a log schedule would delete the samples.",
-    "/logs/cowrie/lib-cowrie":
-        "cowrie's own state directory (userdb, fs pickle), not a log stream.",
-    "/logs/cowrie/tty":
-        "recorded TTY session casts, served by the dashboard's replay view; "
-        "same evidence reasoning as downloads/.",
-    "/logs/mailoney/mail":
-        "captured .eml bodies, already pruned by their own retention line "
-        "(MAILONEY_MAIL_RETENTION_DAYS, #2196 part 2) rather than a JSON glob.",
-    "/logs/dashboard-backend":
-        "backend-service's own durable JSONL sink (obs.rs). Self-bounded "
-        "rather than pruned: audit::rotate_if_oversized keeps exactly one "
-        "retired .1 generation and deletes the previous one, capping the "
-        "directory at 2 x MAX_SINK_BYTES (<=50MiB) with nothing left to age "
-        "out (#2468).",
-    "/logs/dashboard-backend-mounted":
-        "the same obs.rs sink under the honeypot-dashboard project's own "
-        "mount name; identical self-bounding (#2468).",
+    "/logs/cowrie/downloads": "attacker payload corpus, not an event sink -- files are content-"
+    "addressed by hash and are the evidence the payload workers index; "
+    "deleting them on a log schedule would delete the samples.",
+    "/logs/cowrie/lib-cowrie": "cowrie's own state directory (userdb, fs pickle), not a log stream.",
+    "/logs/cowrie/tty": "recorded TTY session casts, served by the dashboard's replay view; "
+    "same evidence reasoning as downloads/.",
+    "/logs/mailoney/mail": "captured .eml bodies, already pruned by their own retention line "
+    "(MAILONEY_MAIL_RETENTION_DAYS, #2196 part 2) rather than a JSON glob.",
+    "/logs/dashboard-backend": "backend-service's own durable JSONL sink (obs.rs). Self-bounded "
+    "rather than pruned: audit::rotate_if_oversized keeps exactly one "
+    "retired .1 generation and deletes the previous one, capping the "
+    "directory at 2 x MAX_SINK_BYTES (<=50MiB) with nothing left to age "
+    "out (#2468).",
+    "/logs/dashboard-backend-mounted": "the same obs.rs sink under the honeypot-dashboard project's own "
+    "mount name; identical self-bounding (#2468).",
     # /logs/dashboard-bff left this ledger with frontend-next (#3749): no
     # APIARY compose mounts it any more. Its writer is now apiary-dashboard
     # (Xore-Inc/apiary-dashboard compose.honeynet.yml), whose
     # src/server/obs.ts bounds rewrite.jsonl itself (MAX_SINK_BYTES 25MiB plus
     # one renamed .1 generation), the same shape this entry used to prove.
     "/logs/canarytokens/frontend": {
-        "reason":
-            "vendored Canarytokens app's own frontend.log -- a plain text log, "
-            "not a JSON sink, so it is rotated by log-maintenance.sh's "
-            "copytruncate rotate() (added by #2826) rather than the "
-            "find-glob/ROWS mechanism the JSON sinks above use; frontend/ is "
-            "empty on the live host today so there is nothing to rotate yet, "
-            "but the line is in place.",
+        "reason": "vendored Canarytokens app's own frontend.log -- a plain text log, "
+        "not a JSON sink, so it is rotated by log-maintenance.sh's "
+        "copytruncate rotate() (added by #2826) rather than the "
+        "find-glob/ROWS mechanism the JSON sinks above use; frontend/ is "
+        "empty on the live host today so there is nothing to rotate yet, "
+        "but the line is in place.",
         "rotates": ["/logs/canarytokens/frontend/frontend.log"],
     },
     "/logs/canarytokens/switchboard": {
-        "reason":
-            "vendored Canarytokens app's own switchboard.log, same "
-            "copytruncate-rotate() treatment as frontend.log above (#2826). "
-            "Bounded at MAX_LOG_BYTES (256MiB default) plus four gzipped "
-            "generations, not rotated on a schedule: 1.7MB after ~3 weeks "
-            "live, so the first rotation is a long way out.",
+        "reason": "vendored Canarytokens app's own switchboard.log, same "
+        "copytruncate-rotate() treatment as frontend.log above (#2826). "
+        "Bounded at MAX_LOG_BYTES (256MiB default) plus four gzipped "
+        "generations, not rotated on a schedule: 1.7MB after ~3 weeks "
+        "live, so the first rotation is a long way out.",
         "rotates": ["/logs/canarytokens/switchboard/switchboard.log"],
     },
     "/logs/hellpot": {
-        "reason":
-            "HellPot.log is a plain human-readable text log (not a JSON event "
-            "sink), so #2826 gave it log-maintenance.sh's copytruncate rotate() "
-            "the same way dionaea.log/cowrie.log/conpot.log already get it, "
-            "rather than a find-glob/ROWS entry. Same caveat as switchboard "
-            "above: the cap is 256MiB and the file is 11.4MB after ~18 days, "
-            "so this bounds the directory rather than shrinking it today.",
+        "reason": "HellPot.log is a plain human-readable text log (not a JSON event "
+        "sink), so #2826 gave it log-maintenance.sh's copytruncate rotate() "
+        "the same way dionaea.log/cowrie.log/conpot.log already get it, "
+        "rather than a find-glob/ROWS entry. Same caveat as switchboard "
+        "above: the cap is 256MiB and the file is 11.4MB after ~18 days, "
+        "so this bounds the directory rather than shrinking it today.",
         "rotates": ["/logs/hellpot/HellPot.log"],
     },
-    "/logs/suricata":
-        "written on the VPS, mounted read-only here for Filebeat. Its "
-        "retention is vps/suricata-log-maintenance.sh's eve-*.json prune, "
-        "which is where the writer is (#79/#113).",
-    "/logs/suricata/pcap":
-        "VPS-written pcap, read-only here; retention is the pcap sync "
-        "window, not a JSON glob (#1737).",
-    "/logs/arkime-raw":
-        "Arkime's own pcap store (log.pcap.<epoch>), reclaimed by Arkime's "
-        "freeSpaceG rather than by find -- deleting these behind its back "
-        "would leave its session index pointing at nothing (#1737).",
-    "/logs/zeek-extract":
-        "legacy read-only mount kept for honeypot-payload-analysis; nothing "
-        "in the fleet mounts it writable and it is empty on the live host -- "
-        "carved files land in /logs/zeek-proxy-extract, which has its own "
-        "row above (#2323).",
-    "/logs/tanner":
-        "tanner.log/tanner.err text logs plus a static tanner_report.json "
-        "the app writes once at startup; no appended event stream.",
+    "/logs/suricata": "written on the VPS, mounted read-only here for Filebeat. Its "
+    "retention is vps/suricata-log-maintenance.sh's eve-*.json prune, "
+    "which is where the writer is (#79/#113).",
+    "/logs/suricata/pcap": "VPS-written pcap, read-only here; retention is the pcap sync "
+    "window, not a JSON glob (#1737).",
+    "/logs/arkime-raw": "Arkime's own pcap store (log.pcap.<epoch>), reclaimed by Arkime's "
+    "freeSpaceG rather than by find -- deleting these behind its back "
+    "would leave its session index pointing at nothing (#1737).",
+    "/logs/zeek-extract": "legacy read-only mount kept for honeypot-payload-analysis; nothing "
+    "in the fleet mounts it writable and it is empty on the live host -- "
+    "carved files land in /logs/zeek-proxy-extract, which has its own "
+    "row above (#2323).",
+    "/logs/tanner": "tanner.log/tanner.err text logs plus a static tanner_report.json "
+    "the app writes once at startup; no appended event stream.",
 }
 
 # Mounted log directories that DO carry an unbounded or half-covered sink and
@@ -505,8 +538,10 @@ KNOWN_UNCOVERED: dict[str, tuple[str, str]] = {}
 VOLUME_SINKS: list[dict[str, Any]] = [
     {
         "name": "reporter-data/audit.json",
-        "writer": ("arcane/home/honeypot-utilities/reporter",
-                   ["rotatingWriter", "REPORTER_AUDIT_MAX_BYTES"]),
+        "writer": (
+            "arcane/home/honeypot-utilities/reporter",
+            ["rotatingWriter", "REPORTER_AUDIT_MAX_BYTES"],
+        ),
     },
 ]
 
@@ -526,8 +561,7 @@ def pruner_find_lines(text: str) -> dict[str, set[str]]:
         if not match:
             continue
         globs = {
-            name.strip("'\"")
-            for name in re.findall(r"-name\s+('[^']*'|\"[^\"]*\"|\S+)", line)
+            name.strip("'\"") for name in re.findall(r"-name\s+('[^']*'|\"[^\"]*\"|\S+)", line)
         }
         found.setdefault(match.group(1), set()).update(globs)
     return found
@@ -545,10 +579,7 @@ def rotate_targets(text: str) -> set[str]:
     """
     return {
         match.group(1)
-        for match in (
-            re.search(r"^\s*rotate\s+(/logs/\S+)", line)
-            for line in text.splitlines()
-        )
+        for match in (re.search(r"^\s*rotate\s+(/logs/\S+)", line) for line in text.splitlines())
         if match
     }
 
@@ -568,9 +599,7 @@ def mounted_log_dirs() -> dict[str, list[str]]:
     log-maintenance, Filebeat and ip-enrichment to see everything at once)
     names no individual sink and is skipped.
     """
-    mount = re.compile(
-        rf"^\s*-\s*[\"']?({re.escape(LOGS_HOST_ROOT)}(?:/[^:\"'\s]+)?)\s*:"
-    )
+    mount = re.compile(rf"^\s*-\s*[\"']?({re.escape(LOGS_HOST_ROOT)}(?:/[^:\"'\s]+)?)\s*:")
     mounts: dict[str, list[str]] = {}
     for compose in sorted(STACKS.glob("*/compose.yml")):
         for number, line in enumerate(compose.read_text().splitlines(), 1):
@@ -580,9 +609,8 @@ def mounted_log_dirs() -> dict[str, list[str]]:
             host = match.group(1)
             if host == LOGS_HOST_ROOT:
                 continue
-            container = LOGS_CONTAINER_ROOT + host[len(LOGS_HOST_ROOT):]
-            mounts.setdefault(container, []).append(
-                f"{compose.relative_to(ROOT)}:{number}")
+            container = LOGS_CONTAINER_ROOT + host[len(LOGS_HOST_ROOT) :]
+            mounts.setdefault(container, []).append(f"{compose.relative_to(ROOT)}:{number}")
     return mounts
 
 
@@ -714,8 +742,7 @@ def main() -> int:
 
     # Reverse direction: claim every find line the pruner actually carries.
     for find_dir in sorted(pruned):
-        if not any(find_dir == row["dir"] or find_dir.startswith(row["dir"] + "/")
-                   for row in ROWS):
+        if not any(find_dir == row["dir"] or find_dir.startswith(row["dir"] + "/") for row in ROWS):
             findings.append(
                 f"unledgered pruner line: log-maintenance.sh runs `find {find_dir}` "
                 f"but no ROW claims it -- add a parity row for it"
@@ -737,9 +764,11 @@ def main() -> int:
 
     # ...and drop the entry when the stack goes. A ledger nobody prunes
     # starts describing a fleet that no longer exists (wordpot, #2469).
-    for stale, source in (("ROWS", {row["dir"] for row in ROWS}),
-                          ("EXEMPT", set(EXEMPT)),
-                          ("KNOWN_UNCOVERED", set(KNOWN_UNCOVERED))):
+    for stale, source in (
+        ("ROWS", {row["dir"] for row in ROWS}),
+        ("EXEMPT", set(EXEMPT)),
+        ("KNOWN_UNCOVERED", set(KNOWN_UNCOVERED)),
+    ):
         for entry in sorted(source - set(mounts)):
             findings.append(
                 f"stale ledger entry: {stale} claims {entry} but no "
@@ -751,11 +780,13 @@ def main() -> int:
         for finding in findings:
             print(f"  - {finding}", file=sys.stderr)
         return 1
-    print(f"JSON sink retention parity check passed "
-          f"({len(ROWS)} rotating directories, both halves present; "
-          f"{len(mounts)} mounted log directories all accounted for, "
-          f"{len(KNOWN_UNCOVERED)} of them known-uncovered; "
-          f"{len(VOLUME_SINKS)} volume-backed sink(s) outside /logs proven).")
+    print(
+        f"JSON sink retention parity check passed "
+        f"({len(ROWS)} rotating directories, both halves present; "
+        f"{len(mounts)} mounted log directories all accounted for, "
+        f"{len(KNOWN_UNCOVERED)} of them known-uncovered; "
+        f"{len(VOLUME_SINKS)} volume-backed sink(s) outside /logs proven)."
+    )
     return 0
 
 

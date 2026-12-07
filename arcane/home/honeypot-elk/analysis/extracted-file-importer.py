@@ -43,7 +43,6 @@ INTERVAL = int(os.environ.get("IMPORT_INTERVAL", "60"))
 MAX_BYTES = int(os.environ.get("MAX_FILE_BYTES", str(16 * 1024 * 1024)))
 
 
-
 def _es_auth_header() -> str:
     """#3981: ES_USERNAME with ES_PASSWORD or ES_PASSWORD_FILE, or a curl
     config file (ES_CURL_CONFIG, `user = "name:password"`). Empty = anonymous."""
@@ -77,6 +76,7 @@ def _es_ssl_context(url: str):
     else:
         ctx.load_default_certs()
     return ctx
+
 
 def log(message: str) -> None:
     print(f"extracted-file-importer: {message}", file=sys.stderr, flush=True)

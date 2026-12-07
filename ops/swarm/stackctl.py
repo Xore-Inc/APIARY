@@ -39,6 +39,7 @@ stays the single deploy path; nothing here runs `docker stack deploy`.
 Arcane: --arcane-url or ARCANE_URL. Without either, an SSH forward to the
 manager (homeserver -> 10.8.0.2:3552) is opened for the duration of the run.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -63,13 +64,23 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STACKS_DIR = "swarm/stacks"
 STACK_FILES = ("stack.yml", "stack.yaml")
-KEY_FILE = Path(os.environ.get("ARCANE_API_KEY_FILE", "~/.config/apiary/arcane-api-key")).expanduser()
-STATE_DIR = Path(os.environ.get("APIARY_SWARM_STATE", "~/.local/state/apiary/swarm-pause")).expanduser()
+KEY_FILE = Path(
+    os.environ.get("ARCANE_API_KEY_FILE", "~/.config/apiary/arcane-api-key")
+).expanduser()
+STATE_DIR = Path(
+    os.environ.get("APIARY_SWARM_STATE", "~/.local/state/apiary/swarm-pause")
+).expanduser()
 TUNNEL_HOST = os.environ.get("ARCANE_TUNNEL_HOST", "homeserver")
 TUNNEL_TARGET = os.environ.get("ARCANE_TUNNEL_TARGET", "10.8.0.2:3552")
 # Same patterns as scripts/honeypot-pause.sh: the cold-run protocol owns the
 # homeserver while one of these runs.
-COLD_RUN_PATTERNS = ("sweep_extra.sh", "record_baseline.py", "round7_sweep.sh", "coldrun.sh", "round7_coldrun.sh")
+COLD_RUN_PATTERNS = (
+    "sweep_extra.sh",
+    "record_baseline.py",
+    "round7_sweep.sh",
+    "coldrun.sh",
+    "round7_coldrun.sh",
+)
 
 DONE_STATES = {"completed"}
 ROLLED_BACK_STATES = {"rollback_completed"}
@@ -116,7 +127,9 @@ class Arcane:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")[:400]
             if exc.code == 401:
-                raise Abort("Arcane answered 401: the API key is not accepted. Get a fresh key; do not debug the header.") from exc
+                raise Abort(
+                    "Arcane answered 401: the API key is not accepted. Get a fresh key; do not debug the header."
+                ) from exc
             if exc.code == 404:
                 raise NotFound(f"{method} {path} -> 404: {detail}") from exc
             raise Abort(f"{method} {path} -> HTTP {exc.code}: {detail}") from exc
@@ -163,11 +176,16 @@ class Arcane:
 
 
 def find_sync(api: Arcane, stack: str, syncs: list[dict] | None = None) -> dict | None:
-    matches = [s for s in (syncs if syncs is not None else api.syncs())
-               if s.get("targetType") == "swarm_stack" and s.get("projectName") == stack]
+    matches = [
+        s
+        for s in (syncs if syncs is not None else api.syncs())
+        if s.get("targetType") == "swarm_stack" and s.get("projectName") == stack
+    ]
     if len(matches) > 1:
-        raise Abort(f"{len(matches)} swarm_stack syncs deploy {stack!r}; delete the extra ones first: "
-                    + ", ".join(s["id"] for s in matches))
+        raise Abort(
+            f"{len(matches)} swarm_stack syncs deploy {stack!r}; delete the extra ones first: "
+            + ", ".join(s["id"] for s in matches)
+        )
     return matches[0] if matches else None
 
 
@@ -220,19 +238,31 @@ def desired_sync(stack: str, compose_path: str, repository_id: str, branch: str)
     }
 
 
-def plan_syncs(stacks: dict[str, str], existing: list[dict], repository_id: str, branch: str) -> list[SyncPlan]:
+def plan_syncs(
+    stacks: dict[str, str], existing: list[dict], repository_id: str, branch: str
+) -> list[SyncPlan]:
     plans = []
     for stack, path in stacks.items():
         want = desired_sync(stack, path, repository_id, branch)
-        have = [s for s in existing if s.get("targetType") == "swarm_stack" and s.get("projectName") == stack]
+        have = [
+            s
+            for s in existing
+            if s.get("targetType") == "swarm_stack" and s.get("projectName") == stack
+        ]
         if len(have) > 1:
-            raise Abort(f"{len(have)} swarm_stack syncs deploy {stack!r}; delete the extra ones first")
+            raise Abort(
+                f"{len(have)} swarm_stack syncs deploy {stack!r}; delete the extra ones first"
+            )
         if not have:
             plans.append(SyncPlan(stack, "create", want))
             continue
         cur = have[0]
         # autoSync is left alone on an existing sync: pause may hold it off.
-        diff = {k: v for k, v in want.items() if k not in ("autoSync", "syncInterval", "mode") and cur.get(k) != v}
+        diff = {
+            k: v
+            for k, v in want.items()
+            if k not in ("autoSync", "syncInterval", "mode") and cur.get(k) != v
+        }
         plans.append(SyncPlan(stack, "update" if diff else "ok", diff, cur["id"]))
     return plans
 
@@ -241,7 +271,9 @@ def resolve_repository(api: Arcane, name: str) -> str:
     repos = api.repositories()
     hits = [r for r in repos if r.get("name") == name]
     if len(hits) != 1:
-        raise Abort(f"Arcane git repository {name!r}: {len(hits)} match(es) among {[r.get('name') for r in repos]}")
+        raise Abort(
+            f"Arcane git repository {name!r}: {len(hits)} match(es) among {[r.get('name') for r in repos]}"
+        )
     return hits[0]["id"]
 
 
@@ -262,7 +294,9 @@ VERSIONED_NAME = re.compile(r"^([a-z0-9][a-z0-9_.-]*)_v([0-9]+)$")
 
 
 def git(*args: str, root: Path = REPO_ROOT) -> str:
-    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(
+        ["git", "-C", str(root), *args], check=True, capture_output=True, text=True
+    ).stdout
 
 
 def fetch_ref(branch: str, root: Path = REPO_ROOT) -> str:
@@ -272,13 +306,17 @@ def fetch_ref(branch: str, root: Path = REPO_ROOT) -> str:
 
 
 def show(commit: str, path: str, root: Path = REPO_ROOT) -> bytes:
-    return subprocess.run(["git", "-C", str(root), "show", f"{commit}:{path}"],
-                          check=True, capture_output=True).stdout
+    return subprocess.run(
+        ["git", "-C", str(root), "show", f"{commit}:{path}"], check=True, capture_output=True
+    ).stdout
 
 
-def stack_configs(compose_path: str, commit: str, reader: Callable[[str, str], bytes] = show) -> list[dict]:
+def stack_configs(
+    compose_path: str, commit: str, reader: Callable[[str, str], bytes] = show
+) -> list[dict]:
     """External configs with an x-apiary-file in the stack file at `commit`."""
     import yaml  # the workstation has PyYAML; only this path needs it
+
     doc = yaml.safe_load(reader(commit, compose_path)) or {}
     stack_dir = Path(compose_path).parent
     out = []
@@ -294,8 +332,17 @@ def stack_configs(compose_path: str, commit: str, reader: Callable[[str, str], b
         if not rel.startswith(str(stack_dir) + os.sep):
             raise Abort(f"config {key}: {src!r} leaves the stack directory")
         data = reader(commit, rel)
-        out.append({"key": key, "name": cfg["name"], "base": m.group(1), "version": m.group(2),
-                    "path": rel, "data": data, "sha256": hashlib.sha256(data).hexdigest()})
+        out.append(
+            {
+                "key": key,
+                "name": cfg["name"],
+                "base": m.group(1),
+                "version": m.group(2),
+                "path": rel,
+                "data": data,
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        )
     return out
 
 
@@ -303,8 +350,13 @@ def config_list(api: Arcane) -> list[dict]:
     return api.call("GET", "/agents/{env}/swarm/configs").get("data") or []
 
 
-def push_configs(api: Arcane, stack: str, compose_path: str, commit: str,
-                 reader: Callable[[str, str], bytes] = show) -> list[str]:
+def push_configs(
+    api: Arcane,
+    stack: str,
+    compose_path: str,
+    commit: str,
+    reader: Callable[[str, str], bytes] = show,
+) -> list[str]:
     wanted = stack_configs(compose_path, commit, reader)
     existing = {(c.get("spec") or {}).get("Name"): c for c in config_list(api)}
     done = []
@@ -313,15 +365,24 @@ def push_configs(api: Arcane, stack: str, compose_path: str, commit: str,
         if have:
             label = ((have.get("spec") or {}).get("Labels") or {}).get("apiary.config.sha256")
             if label != c["sha256"]:
-                raise Abort(f"config {c['name']} exists with different content (sha256 {str(label)[:12]} != "
-                            f"{c['sha256'][:12]} of {c['path']} at {commit[:8]}). Configs are immutable: "
-                            f"bump the name to {c['base']}_v{int(c['version']) + 1}.")
+                raise Abort(
+                    f"config {c['name']} exists with different content (sha256 {str(label)[:12]} != "
+                    f"{c['sha256'][:12]} of {c['path']} at {commit[:8]}). Configs are immutable: "
+                    f"bump the name to {c['base']}_v{int(c['version']) + 1}."
+                )
             done.append(f"{c['name']} (exists)")
             continue
-        spec = {"Name": c["name"], "Data": base64.b64encode(c["data"]).decode(),
-                "Labels": {"apiary.stack": stack, "apiary.config.base": c["base"],
-                           "apiary.config.version": c["version"], "apiary.config.sha256": c["sha256"],
-                           "apiary.config.commit": commit}}
+        spec = {
+            "Name": c["name"],
+            "Data": base64.b64encode(c["data"]).decode(),
+            "Labels": {
+                "apiary.stack": stack,
+                "apiary.config.base": c["base"],
+                "apiary.config.version": c["version"],
+                "apiary.config.sha256": c["sha256"],
+                "apiary.config.commit": commit,
+            },
+        }
         api.call("POST", "/agents/{env}/swarm/configs", {"spec": spec})
         done.append(f"{c['name']} (created from {c['path']}@{commit[:8]})")
     return done
@@ -351,7 +412,7 @@ def prune_plan(configs: list[dict], stack: str, keep: int, in_use: set[str]) -> 
         if used:
             floor = min(used)
             below = [c for c in items if version(c) < floor]
-            doomed += below[keep - 1:]
+            doomed += below[keep - 1 :]
         else:
             doomed += items[keep:]
     return doomed
@@ -377,9 +438,16 @@ def snapshot(api: Arcane, stack: str) -> dict[str, dict]:
     return out
 
 
-def wait_rollout(api: Arcane, stack: str, before: dict[str, dict], timeout: int = 900, poll: float = 5,
-                 grace: float = 20, sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.monotonic) -> int:
+def wait_rollout(
+    api: Arcane,
+    stack: str,
+    before: dict[str, dict],
+    timeout: int = 900,
+    poll: float = 5,
+    grace: float = 20,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> int:
     """Wait until every service settled. Returns EXIT_OK / EXIT_ROLLED_BACK / EXIT_FAIL.
 
     A service whose spec version did not change is settled once its replicas
@@ -427,7 +495,9 @@ def wait_rollout(api: Arcane, stack: str, before: dict[str, dict], timeout: int 
         if line != last:
             log(f"{stack}: {line}")
             last = line
-        if verdicts and all(v in ("ok", "rolled_back") or v.startswith("stuck") for v in verdicts.values()):
+        if verdicts and all(
+            v in ("ok", "rolled_back") or v.startswith("stuck") for v in verdicts.values()
+        ):
             if any(v.startswith("stuck") for v in verdicts.values()):
                 return EXIT_FAIL
             return EXIT_ROLLED_BACK if "rolled_back" in verdicts.values() else EXIT_OK
@@ -457,9 +527,11 @@ def cmd_list(api: Arcane, args) -> int:
     print(f"{'stack':24} {'repo':5} {'sync':40} {'last':8} {'commit':9} services")
     for n in names:
         s = next((x for x in syncs if x.get("projectName") == n), None)
-        print(f"{n:24} {'yes' if n in stacks else 'NO':5} "
-              f"{(s or {}).get('id', '-'):40} {(s or {}).get('lastSyncStatus') or '-':8} "
-              f"{((s or {}).get('lastSyncCommit') or '-')[:8]:9} {live.get(n, '-')}")
+        print(
+            f"{n:24} {'yes' if n in stacks else 'NO':5} "
+            f"{(s or {}).get('id', '-'):40} {(s or {}).get('lastSyncStatus') or '-':8} "
+            f"{((s or {}).get('lastSyncCommit') or '-')[:8]:9} {live.get(n, '-')}"
+        )
     return 0
 
 
@@ -484,7 +556,9 @@ def cmd_ensure(api: Arcane, args) -> int:
             continue
         if plan.action == "update":
             api.call("PATCH", f"/agents/{{env}}/gitops/syncs/{plan.sync_id}", plan.body)
-            log(f"{plan.stack}: sync {plan.sync_id} updated {sorted(plan.body)}; run `deploy {plan.stack}` to apply")
+            log(
+                f"{plan.stack}: sync {plan.sync_id} updated {sorted(plan.body)}; run `deploy {plan.stack}` to apply"
+            )
             continue
         commit = fetch_ref(args.branch)
         for line in push_configs(api, plan.stack, stacks[plan.stack], commit):
@@ -498,7 +572,9 @@ def cmd_ensure(api: Arcane, args) -> int:
             continue
         deployed = (find_sync(api, plan.stack) or {}).get("lastSyncCommit")
         if deployed != commit:
-            log(f"{plan.stack}: Arcane deployed {str(deployed)[:8]}, configs came from {commit[:8]}; retry ensure/deploy")
+            log(
+                f"{plan.stack}: Arcane deployed {str(deployed)[:8]}, configs came from {commit[:8]}; retry ensure/deploy"
+            )
             rc = EXIT_FAIL
         rc = max(rc, wait_rollout(api, plan.stack, {}, timeout=args.timeout))
     return rc
@@ -509,7 +585,9 @@ def cmd_deploy(api: Arcane, args) -> int:
     if not sync:
         raise Abort(f"no swarm_stack sync for {args.stack!r}; run `ensure {args.stack}` first")
     if args.stack in {e["stack"] for e in read_inventory()}:
-        raise Abort(f"{args.stack} is recorded as paused; a deploy would restore its replicas. `resume` first.")
+        raise Abort(
+            f"{args.stack} is recorded as paused; a deploy would restore its replicas. `resume` first."
+        )
     commit = fetch_ref(sync["branch"])
     for line in push_configs(api, args.stack, sync["composePath"], commit):
         log(f"config {line}")
@@ -518,14 +596,18 @@ def cmd_deploy(api: Arcane, args) -> int:
     deployed = (find_sync(api, args.stack) or {}).get("lastSyncCommit") or ""
     mismatch = deployed != commit
     if mismatch:
-        log(f"Arcane deployed {deployed[:8]}, configs were prepared from {commit[:8]} "
-            "(a push landed in between). Run deploy again.")
+        log(
+            f"Arcane deployed {deployed[:8]}, configs were prepared from {commit[:8]} "
+            "(a push landed in between). Run deploy again."
+        )
     if args.no_wait:
         return EXIT_FAIL if mismatch else EXIT_OK
     rc = wait_rollout(api, args.stack, before, timeout=args.timeout)
     if rc == EXIT_ROLLED_BACK:
-        log(f"{args.stack}: swarm ROLLED BACK the update (failure_action: rollback). "
-            "The previous spec is running; fix or revert the commit before the next deploy.")
+        log(
+            f"{args.stack}: swarm ROLLED BACK the update (failure_action: rollback). "
+            "The previous spec is running; fix or revert the commit before the next deploy."
+        )
     return EXIT_FAIL if mismatch else rc
 
 
@@ -536,8 +618,10 @@ def cmd_status(api: Arcane, args) -> int:
         return EXIT_FAIL
     for _sid, s in sorted(snap.items(), key=lambda kv: kv[1]["name"]):
         u = s["update"]
-        print(f"{s['name']:40} {s['mode']:10} {s['running']}/{s['replicas']} v{s['version']} "
-              f"update={u.get('State') or '-'} {u.get('Message') or ''}")
+        print(
+            f"{s['name']:40} {s['mode']:10} {s['running']}/{s['replicas']} v{s['version']} "
+            f"update={u.get('State') or '-'} {u.get('Message') or ''}"
+        )
     return 0
 
 
@@ -601,16 +685,29 @@ def pause_plan(services: list[dict]) -> list[dict]:
         labels = s.get("labels") or {}
         verdict = labels.get("apiary.pause")
         if verdict not in ("safe", "unit"):
-            raise Abort(f"service {s.get('name')}: apiary.pause={verdict!r}; only safe/unit may be paused "
-                        f"({labels.get('apiary.pause.reason', 'no reason given')})")
+            raise Abort(
+                f"service {s.get('name')}: apiary.pause={verdict!r}; only safe/unit may be paused "
+                f"({labels.get('apiary.pause.reason', 'no reason given')})"
+            )
         if s.get("mode") != "replicated":
             raise Abort(f"service {s.get('name')}: mode {s.get('mode')} cannot be scaled to 0")
         plan.append(s)
-    return sorted(plan, key=lambda s: (int((s.get("labels") or {}).get("apiary.pause.order", 0)), s.get("name")))
+    return sorted(
+        plan,
+        key=lambda s: (int((s.get("labels") or {}).get("apiary.pause.order", 0)), s.get("name")),
+    )
 
 
-def wait_replicas(api: Arcane, stack: str, sid: str, want: int, timeout: int = 300, poll: float = 3,
-                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> bool:
+def wait_replicas(
+    api: Arcane,
+    stack: str,
+    sid: str,
+    want: int,
+    timeout: int = 300,
+    poll: float = 3,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> bool:
     t0 = clock()
     while clock() - t0 <= timeout:
         for s in api.stack_services(stack):
@@ -620,8 +717,15 @@ def wait_replicas(api: Arcane, stack: str, sid: str, want: int, timeout: int = 3
     return False
 
 
-def settle_paused(api: Arcane, entries: list[dict], quiet: float = 45, timeout: float = 300, poll: float = 3,
-                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> None:
+def settle_paused(
+    api: Arcane,
+    entries: list[dict],
+    quiet: float = 45,
+    timeout: float = 300,
+    poll: float = 3,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
     """Hold every paused service at 0 for `quiet` seconds in a row.
 
     Switching the gate off does not stop a sync that is already running, and
@@ -644,7 +748,9 @@ def settle_paused(api: Arcane, entries: list[dict], quiet: float = 45, timeout: 
             if not cur:
                 raise Abort(f"{e['name']} disappeared while pausing; inventory kept for recovery")
             if cur.get("replicas") != 0:
-                log(f"  {e['name']}: a sync set replicas back to {cur.get('replicas')}; scaling to 0 again")
+                log(
+                    f"  {e['name']}: a sync set replicas back to {cur.get('replicas')}; scaling to 0 again"
+                )
                 api.call("PATCH", f"/agents/{{env}}/swarm/services/{e['id']}", {"replicas": 0})
                 disturbed = True
             elif cur.get("runningReplicas"):
@@ -654,7 +760,9 @@ def settle_paused(api: Arcane, entries: list[dict], quiet: float = 45, timeout: 
         elif clock() - calm_since >= quiet:
             return
         if clock() - t0 > timeout:
-            raise Abort("services did not stay at 0; the inventory is kept, run `resume` to restore")
+            raise Abort(
+                "services did not stay at 0; the inventory is kept, run `resume` to restore"
+            )
         sleep(poll)
 
 
@@ -662,9 +770,14 @@ def probe(spec: str, host: str, via: str, runner: Callable = ssh_run) -> tuple[b
     if spec.startswith("tcp:"):
         port = int(spec[4:])
         res = runner(via, f"timeout 5 bash -c 'exec 3<>/dev/tcp/{host}/{port}'")
-        return res.returncode == 0, f"tcp/{port} {'connected' if res.returncode == 0 else 'refused'}"
+        return (
+            res.returncode == 0,
+            f"tcp/{port} {'connected' if res.returncode == 0 else 'refused'}",
+        )
     port, _, path = spec[5:].partition("/")
-    res = runner(via, f"curl -s -o /dev/null -m 8 -w '%{{http_code}}' http://{host}:{int(port)}/{path}")
+    res = runner(
+        via, f"curl -s -o /dev/null -m 8 -w '%{{http_code}}' http://{host}:{int(port)}/{path}"
+    )
     code = res.stdout.strip()
     return code == "200", f"http/{port}/{path} -> {code or 'no answer'}"
 
@@ -672,29 +785,43 @@ def probe(spec: str, host: str, via: str, runner: Callable = ssh_run) -> tuple[b
 def cmd_pause(api: Arcane, args, runner: Callable = ssh_run) -> int:
     if read_inventory():
         raise Abort(f"a pause is already recorded in {STATE_DIR / INVENTORY}; `resume` it first")
-    if (cold := cold_run_active(runner)):
-        raise Abort(f"cold-run protocol is active on homeserver ({cold}); it owns STOP_WORKERS. Wait for it.")
+    if cold := cold_run_active(runner):
+        raise Abort(
+            f"cold-run protocol is active on homeserver ({cold}); it owns STOP_WORKERS. Wait for it."
+        )
     plans = {stack: pause_plan(api.stack_services(stack)) for stack in args.stacks}
     syncs = api.syncs()
     entries: list[dict] = []
     log("=== PAUSE (swarm, #3135): scale to 0; frees CPU and RAM (the tasks stop) ===")
     for stack in args.stacks:
         sync = find_sync(api, stack, syncs)
-        gate = {"stack": stack, "kind": "gate", "sync": sync["id"] if sync else None,
-                "autoSync": bool(sync and sync.get("autoSync"))}
+        gate = {
+            "stack": stack,
+            "kind": "gate",
+            "sync": sync["id"] if sync else None,
+            "autoSync": bool(sync and sync.get("autoSync")),
+        }
         if gate["autoSync"]:
             api.call("PATCH", f"/agents/{{env}}/gitops/syncs/{sync['id']}", {"autoSync": False})
             log(f"GATE: autoSync off for {sync['name']} (an auto-sync would redeploy the replicas)")
         entries.append(gate)
         write_inventory(entries)
         for s in plans[stack]:
-            entry = {"stack": stack, "kind": "service", "id": s["id"], "name": s["name"],
-                     "replicas": s.get("replicas"), "probe": (s.get("labels") or {}).get("apiary.probe")}
+            entry = {
+                "stack": stack,
+                "kind": "service",
+                "id": s["id"],
+                "name": s["name"],
+                "replicas": s.get("replicas"),
+                "probe": (s.get("labels") or {}).get("apiary.probe"),
+            }
             api.call("PATCH", f"/agents/{{env}}/swarm/services/{s['id']}", {"replicas": 0})
             entries.append(entry)
             write_inventory(entries)
             ok = wait_replicas(api, stack, s["id"], 0)
-            log(f"  {s['name']}: {s.get('replicas')} -> 0 {'(stopped)' if ok else '(NOT confirmed stopped)'}")
+            log(
+                f"  {s['name']}: {s.get('replicas')} -> 0 {'(stopped)' if ok else '(NOT confirmed stopped)'}"
+            )
     settle_paused(api, entries)
     log("held at 0 through the quiet window; no sync is restoring replicas")
     append_record(f"pause stacks={','.join(args.stacks)} entries={len(entries)}")
@@ -747,6 +874,7 @@ def cmd_pause_status(api: Arcane, args) -> int:
 
 # -- configs --------------------------------------------------------------------
 
+
 def cmd_configs(api: Arcane, args) -> int:
     sync = find_sync(api, args.stack)
     branch = args.branch or (sync or {}).get("branch") or "main"
@@ -765,9 +893,15 @@ def cmd_prune(api: Arcane, args, runner: Callable = ssh_run) -> int:
     in_use = set()
     for svc in api.stack_services(args.stack):
         # Arcane's service-inspect response omits PreviousSpec; Docker exposes it.
-        previous = runner("homeserver", "sudo -n docker service inspect --format '{{json .PreviousSpec}}' " + shlex.quote(svc["id"]))
+        previous = runner(
+            "homeserver",
+            "sudo -n docker service inspect --format '{{json .PreviousSpec}}' "
+            + shlex.quote(svc["id"]),
+        )
         if previous.returncode:
-            raise Abort(f"cannot inspect {svc['name']} rollback target: {previous.stderr.strip()[:200]}")
+            raise Abort(
+                f"cannot inspect {svc['name']} rollback target: {previous.stderr.strip()[:200]}"
+            )
         try:
             prior_spec = json.loads(previous.stdout) or {}
         except json.JSONDecodeError as exc:
@@ -775,11 +909,15 @@ def cmd_prune(api: Arcane, args, runner: Callable = ssh_run) -> int:
         if not isinstance(prior_spec, dict):
             raise Abort(f"cannot parse {svc['name']} rollback target: expected an object")
         for spec in (api.service(svc["id"]).get("spec") or {}, prior_spec):
-            for ref in ((spec.get("TaskTemplate") or {}).get("ContainerSpec") or {}).get("Configs") or []:
+            for ref in ((spec.get("TaskTemplate") or {}).get("ContainerSpec") or {}).get(
+                "Configs"
+            ) or []:
                 in_use.add(ref.get("ConfigName"))
     doomed = prune_plan(config_list(api), args.stack, args.keep, in_use)
     if not doomed:
-        log(f"{args.stack}: nothing to prune (keeping the in-use version, {args.keep - 1} below it, and newer ones)")
+        log(
+            f"{args.stack}: nothing to prune (keeping the in-use version, {args.keep - 1} below it, and newer ones)"
+        )
     for c in doomed:
         name = c["spec"]["Name"]
         try:
@@ -792,6 +930,7 @@ def cmd_prune(api: Arcane, args, runner: Callable = ssh_run) -> int:
 
 # -- secrets -------------------------------------------------------------------
 
+
 def list_swarm_entries(api: Arcane) -> list[dict]:
     return api.call("GET", "/agents/{env}/swarm/secrets").get("data") or []
 
@@ -802,8 +941,12 @@ def cmd_secret(api: Arcane, args, stdin=None) -> int:
             spec = s.get("spec") or {}
             # Metadata only: the list API never returns the payload, and only the
             # apiary.* bookkeeping labels are shown.
-            labels = {k: v for k, v in (spec.get("Labels") or {}).items() if str(k).startswith("apiary.")}
-            print(f"{spec.get('Name')!s:40} {s.get('createdAt')} {json.dumps(labels, sort_keys=True)}")
+            labels = {
+                k: v for k, v in (spec.get("Labels") or {}).items() if str(k).startswith("apiary.")
+            }
+            print(
+                f"{spec.get('Name')!s:40} {s.get('createdAt')} {json.dumps(labels, sort_keys=True)}"
+            )
         return 0
     if not args.name:
         raise Abort("secret NAME is required")
@@ -818,7 +961,9 @@ def cmd_secret(api: Arcane, args, stdin=None) -> int:
         log(f"removed {args.name}")
         return 0
     if args.name in existing:
-        raise Abort(f"{args.name} exists; secrets are immutable. Create {m.group(1)}_v{int(m.group(2)) + 1} instead.")
+        raise Abort(
+            f"{args.name} exists; secrets are immutable. Create {m.group(1)}_v{int(m.group(2)) + 1} instead."
+        )
     stdin = stdin or sys.stdin
     if stdin.isatty():
         value = getpass.getpass(f"value for {args.name}: ").encode()
@@ -826,8 +971,11 @@ def cmd_secret(api: Arcane, args, stdin=None) -> int:
         value = stdin.buffer.read() if hasattr(stdin, "buffer") else stdin.read().encode()
     if not value:
         raise Abort("empty secret value")
-    spec = {"Name": args.name, "Data": base64.b64encode(value).decode(),
-            "Labels": {"apiary.secret.base": m.group(1), "apiary.secret.version": m.group(2)}}
+    spec = {
+        "Name": args.name,
+        "Data": base64.b64encode(value).decode(),
+        "Labels": {"apiary.secret.base": m.group(1), "apiary.secret.version": m.group(2)},
+    }
     api.call("POST", "/agents/{env}/swarm/secrets", {"spec": spec})
     log(f"created {args.name} ({len(value)} bytes); the value was not printed")
     return 0
@@ -868,7 +1016,9 @@ def cmd_remove(api: Arcane, args) -> int:
                 log(f"removed config {spec.get('Name')}")
             except Abort as exc:
                 log(f"kept config {spec.get('Name')}: {exc}")
-    log("secrets are not stack-owned; remove the stack's ones with `secret rm NAME` once nothing else uses them")
+    log(
+        "secrets are not stack-owned; remove the stack's ones with `secret rm NAME` once nothing else uses them"
+    )
     return 0
 
 
@@ -882,8 +1032,18 @@ def open_tunnel() -> tuple[str, subprocess.Popen]:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     proc = subprocess.Popen(
-        ["ssh", "-N", "-o", "ExitOnForwardFailure=yes", "-L", f"127.0.0.1:{port}:{TUNNEL_TARGET}", TUNNEL_HOST],
-        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        [
+            "ssh",
+            "-N",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-L",
+            f"127.0.0.1:{port}:{TUNNEL_TARGET}",
+            TUNNEL_HOST,
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
     for _ in range(100):
         if proc.poll() is not None:
             raise Abort(f"ssh forward to {TUNNEL_HOST} failed: {proc.stderr.read().decode()[:300]}")
@@ -897,9 +1057,15 @@ def open_tunnel() -> tuple[str, subprocess.Popen]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--arcane-url", default=os.environ.get("ARCANE_URL"))
-    ap.add_argument("--env", default=os.environ.get("ARCANE_ENV", "0"), help="Arcane environment of a swarm manager")
+    ap.add_argument(
+        "--env",
+        default=os.environ.get("ARCANE_ENV", "0"),
+        help="Arcane environment of a swarm manager",
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     p = sub.add_parser("ensure")
@@ -941,10 +1107,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {
-    "list": cmd_list, "ensure": cmd_ensure, "deploy": cmd_deploy, "status": cmd_status,
-    "rollback": cmd_rollback, "pause": cmd_pause, "resume": cmd_resume,
-    "pause-status": cmd_pause_status, "secret": cmd_secret, "remove": cmd_remove,
-    "configs": cmd_configs, "prune": cmd_prune,
+    "list": cmd_list,
+    "ensure": cmd_ensure,
+    "deploy": cmd_deploy,
+    "status": cmd_status,
+    "rollback": cmd_rollback,
+    "pause": cmd_pause,
+    "resume": cmd_resume,
+    "pause-status": cmd_pause_status,
+    "secret": cmd_secret,
+    "remove": cmd_remove,
+    "configs": cmd_configs,
+    "prune": cmd_prune,
 }
 
 

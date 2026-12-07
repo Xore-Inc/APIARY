@@ -170,8 +170,13 @@ class Report:
             "candidate": self.candidate,
             "passed": self.passed,
             "checks": [
-                {"name": c.name, "passed": c.passed, "skipped": c.skipped,
-                 "detail": c.detail, "observed": c.observed}
+                {
+                    "name": c.name,
+                    "passed": c.passed,
+                    "skipped": c.skipped,
+                    "detail": c.detail,
+                    "observed": c.observed,
+                }
                 for c in self.checks
             ],
             "caps": self.caps,
@@ -185,7 +190,11 @@ class Report:
 
 
 def _bounded(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0.0 <= float(value) <= 1.0
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 0.0 <= float(value) <= 1.0
+    )
 
 
 def check_scores_are_bounded(candidate: Candidate, documents: list[dict]) -> CheckResult:
@@ -210,7 +219,9 @@ def check_scores_are_bounded(candidate: Candidate, documents: list[dict]) -> Che
         if not _bounded(value):
             bad.append(f"doc[{index}] -> {value!r}")
     if bad:
-        return CheckResult("scores_are_bounded", False, f"out of range: {bad[:5]}", observed=len(documents))
+        return CheckResult(
+            "scores_are_bounded", False, f"out of range: {bad[:5]}", observed=len(documents)
+        )
     return CheckResult(
         "scores_are_bounded",
         True,
@@ -219,7 +230,9 @@ def check_scores_are_bounded(candidate: Candidate, documents: list[dict]) -> Che
     )
 
 
-def check_survives_every_sensor_schema(candidate: Candidate, by_sensor: dict[str, dict]) -> CheckResult:
+def check_survives_every_sensor_schema(
+    candidate: Candidate, by_sensor: dict[str, dict]
+) -> CheckResult:
     """No sensor's document shape may raise.
 
     A detector that throws on one sensor stops scoring it, and the alert count
@@ -244,13 +257,18 @@ def check_survives_malformed_document(candidate: Candidate, malformed: dict) -> 
     try:
         value = candidate.score_event(malformed, 0)
     except Exception as exc:
-        return CheckResult("survives_malformed_document", False,
-                           f"raised {type(exc).__name__}: {exc}")
+        return CheckResult(
+            "survives_malformed_document", False, f"raised {type(exc).__name__}: {exc}"
+        )
     # None (absence) is a legal outcome on a hopeless document; a raise is
     # not, and neither is a non-[0,1] opinion (#1969 contract).
     passed = value is None or _bounded(value)
-    return CheckResult("survives_malformed_document", passed,
-                       "malformed document scored without raising", observed=value)
+    return CheckResult(
+        "survives_malformed_document",
+        passed,
+        "malformed document scored without raising",
+        observed=value,
+    )
 
 
 def check_abstains_without_history(candidate: Candidate, doc: dict) -> CheckResult:
@@ -260,22 +278,24 @@ def check_abstains_without_history(candidate: Candidate, doc: dict) -> CheckResu
     no accuracy metric would show it (#1969: absence is None, never 0.0).
     """
     if not candidate.abstains:
-        return CheckResult("abstains_without_history", True,
-                           "candidate declares it does not abstain",
-                           skipped=True)
+        return CheckResult(
+            "abstains_without_history", True, "candidate declares it does not abstain", skipped=True
+        )
     value = candidate.score_event(doc, 0)
     passed = value is None
     return CheckResult(
-        "abstains_without_history", passed,
-        "first event for a source returns no opinion (None)" if passed
+        "abstains_without_history",
+        passed,
+        "first event for a source returns no opinion (None)"
+        if passed
         else f"returned {value!r}, which asserts normality about an unseen source",
         observed=repr(value),
     )
 
 
-def check_abstains_on_inference_failure(candidate: Candidate, doc: dict,
-                                        break_inference: Callable[[], None] | None,
-                                        prime: int = 0) -> CheckResult:
+def check_abstains_on_inference_failure(
+    candidate: Candidate, doc: dict, break_inference: Callable[[], None] | None, prime: int = 0
+) -> CheckResult:
     """An inference error must abstain (None), never return a confident value.
 
     Failing to a low score reads as "confirmed normal" -- the one answer a broken
@@ -293,36 +313,52 @@ def check_abstains_on_inference_failure(candidate: Candidate, doc: dict,
     allowed to pass vacuously -- pre-fault and post-fault would both be None.
     """
     if break_inference is None:
-        return CheckResult("abstains_on_inference_failure", True,
-                           "candidate supplied no fault injector", skipped=True)
+        return CheckResult(
+            "abstains_on_inference_failure",
+            True,
+            "candidate supplied no fault injector",
+            skipped=True,
+        )
     if not getattr(candidate, "trained", False):
-        return CheckResult("abstains_on_inference_failure", True,
-                           "candidate is untrained; it never reaches inference, so the "
-                           "fault cannot be exercised (skipped, not vacuously passed)",
-                           skipped=True)
+        return CheckResult(
+            "abstains_on_inference_failure",
+            True,
+            "candidate is untrained; it never reaches inference, so the "
+            "fault cannot be exercised (skipped, not vacuously passed)",
+            skipped=True,
+        )
     for _ in range(prime):
         try:
             candidate.score_event(doc, 0)
         except Exception as exc:
-            return CheckResult("abstains_on_inference_failure", False,
-                               f"raised {type(exc).__name__} while priming, before any fault")
+            return CheckResult(
+                "abstains_on_inference_failure",
+                False,
+                f"raised {type(exc).__name__} while priming, before any fault",
+            )
     break_inference()
     try:
         value = candidate.score_event(doc, 0)
     except Exception as exc:
-        return CheckResult("abstains_on_inference_failure", False,
-                           f"propagated {type(exc).__name__} instead of abstaining")
+        return CheckResult(
+            "abstains_on_inference_failure",
+            False,
+            f"propagated {type(exc).__name__} instead of abstaining",
+        )
     passed = value is None
     return CheckResult(
-        "abstains_on_inference_failure", passed,
-        "inference failure abstains (None), excluded from the composite" if passed
+        "abstains_on_inference_failure",
+        passed,
+        "inference failure abstains (None), excluded from the composite"
+        if passed
         else f"returned {value!r}; a scoring error must not read as any confidence",
         observed=repr(value),
     )
 
 
-def check_score_direction_is_sane(candidate: Candidate, normal_doc: dict,
-                                  anomalous_doc: dict) -> CheckResult:
+def check_score_direction_is_sane(
+    candidate: Candidate, normal_doc: dict, anomalous_doc: dict
+) -> CheckResult:
     """A trained detector must not score a failed-login attempt below a
     routine single command (#3097).
 
@@ -334,26 +370,37 @@ def check_score_direction_is_sane(candidate: Candidate, normal_doc: dict,
     otherwise indistinguishable from a working one until it is live.
     """
     if not getattr(candidate, "trained", False):
-        return CheckResult("score_direction_is_sane", True,
-                           "candidate is untrained; scores are all abstention (None), "
-                           "direction cannot be exercised (skipped, not vacuously passed)",
-                           skipped=True)
+        return CheckResult(
+            "score_direction_is_sane",
+            True,
+            "candidate is untrained; scores are all abstention (None), "
+            "direction cannot be exercised (skipped, not vacuously passed)",
+            skipped=True,
+        )
     try:
         normal_score = candidate.score_event(normal_doc, 0)
         anomalous_score = candidate.score_event(anomalous_doc, 0)
     except Exception as exc:
-        return CheckResult("score_direction_is_sane", False,
-                           f"raised {type(exc).__name__} while scoring direction fixtures")
+        return CheckResult(
+            "score_direction_is_sane",
+            False,
+            f"raised {type(exc).__name__} while scoring direction fixtures",
+        )
     if normal_score is None or anomalous_score is None:
-        return CheckResult("score_direction_is_sane", True,
-                           "one side abstained (None); direction cannot be exercised",
-                           skipped=True)
+        return CheckResult(
+            "score_direction_is_sane",
+            True,
+            "one side abstained (None); direction cannot be exercised",
+            skipped=True,
+        )
     passed = anomalous_score >= normal_score
     return CheckResult(
-        "score_direction_is_sane", passed,
-        f"anomalous={anomalous_score!r} >= normal={normal_score!r}" if passed
+        "score_direction_is_sane",
+        passed,
+        f"anomalous={anomalous_score!r} >= normal={normal_score!r}"
+        if passed
         else f"BACKWARDS: anomalous (failed login) scored {anomalous_score!r}, "
-             f"lower than normal (single command) {normal_score!r}",
+        f"lower than normal (single command) {normal_score!r}",
         observed={"normal": normal_score, "anomalous": anomalous_score},
     )
 
@@ -378,10 +425,10 @@ def check_composite_renormalises_over_present_detectors() -> CheckResult:
     cases = [
         ({}, 0.0),
         ({"isolation_forest": None, "lstm_ae": None, "hbos": None}, 0.0),
-        ({"isolation_forest": 1.0, "lstm_ae": None, "hbos": 1.0}, 1.0),   # renorm over {iso,hbos}
+        ({"isolation_forest": 1.0, "lstm_ae": None, "hbos": 1.0}, 1.0),  # renorm over {iso,hbos}
         ({"isolation_forest": 1.0, "lstm_ae": None, "hbos": None}, 1.0),  # single-opinion stands
         ({"isolation_forest": 0.5, "lstm_ae": None, "hbos": None}, 0.5),
-        ({"isolation_forest": 1.0, "lstm_ae": 1.0, "hbos": 1.0}, 1.0),    # full ensemble unchanged
+        ({"isolation_forest": 1.0, "lstm_ae": 1.0, "hbos": 1.0}, 1.0),  # full ensemble unchanged
     ]
     bad = []
     for scores, expected in cases:
@@ -395,24 +442,34 @@ def check_composite_renormalises_over_present_detectors() -> CheckResult:
         "composite_renormalises_over_present_detectors",
         passed,
         "absent detectors excluded from numerator AND denominator; all-absent -> 0.0"
-        if passed else f"violations: {bad}",
+        if passed
+        else f"violations: {bad}",
         observed=len(cases),
     )
 
 
-def run_checks(candidate: Candidate, fixtures: dict[str, Any],
-               break_inference: Callable[[], None] | None = None) -> Report:
+def run_checks(
+    candidate: Candidate,
+    fixtures: dict[str, Any],
+    break_inference: Callable[[], None] | None = None,
+) -> Report:
     report = Report(candidate=candidate.name)
     documents = fixtures["documents"]
     report.checks.append(check_abstains_without_history(candidate, fixtures["single_event"]))
     report.checks.append(check_scores_are_bounded(candidate, documents))
     report.checks.append(check_survives_every_sensor_schema(candidate, fixtures["by_sensor"]))
     report.checks.append(check_survives_malformed_document(candidate, fixtures["malformed"]))
-    report.checks.append(check_abstains_on_inference_failure(
-        candidate, fixtures["single_event"], break_inference, candidate.prime_events))
+    report.checks.append(
+        check_abstains_on_inference_failure(
+            candidate, fixtures["single_event"], break_inference, candidate.prime_events
+        )
+    )
     report.checks.append(check_composite_renormalises_over_present_detectors())
-    report.checks.append(check_score_direction_is_sane(
-        candidate, fixtures["direction_normal"], fixtures["direction_anomalous"]))
+    report.checks.append(
+        check_score_direction_is_sane(
+            candidate, fixtures["direction_normal"], fixtures["direction_anomalous"]
+        )
+    )
     report.caps.append(f"{len(documents)} contract fixtures; this tier does not measure accuracy")
     return report
 
@@ -421,7 +478,9 @@ def write_atomic(path: str, value: dict[str, Any]) -> str:
     destination = os.path.abspath(path)
     os.makedirs(os.path.dirname(destination) or ".", exist_ok=True)
     payload = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
-    handle, temporary = tempfile.mkstemp(prefix=".detectors-", dir=os.path.dirname(destination) or ".")
+    handle, temporary = tempfile.mkstemp(
+        prefix=".detectors-", dir=os.path.dirname(destination) or "."
+    )
     try:
         with os.fdopen(handle, "wb") as output:
             output.write(payload)
@@ -491,33 +550,51 @@ def build_candidates(names: list[str]) -> list[tuple[Candidate, Callable[[], Non
 
             from models.lstm_autoencoder import SEQ_LEN
 
-            built.append((Candidate("lstm-ae", lambda src, n, m=model: m.score(src, n),
-                                    abstains=True, prime_events=SEQ_LEN,
-                                    trained=bool(getattr(model, "_trained", False)),
-                                    notes="abstains (None) untrained/below SEQ_LEN/on failure (#1969)"),
-                          broken))
+            built.append(
+                (
+                    Candidate(
+                        "lstm-ae",
+                        lambda src, n, m=model: m.score(src, n),
+                        abstains=True,
+                        prime_events=SEQ_LEN,
+                        trained=bool(getattr(model, "_trained", False)),
+                        notes="abstains (None) untrained/below SEQ_LEN/on failure (#1969)",
+                    ),
+                    broken,
+                )
+            )
         elif name == "isolation-forest":
             from models.isolation_forest import IsoForestModel
 
             model = IsoForestModel()
             trained = bool(getattr(model, "iso", None))
-            built.append((Candidate(
-                "isolation-forest",
-                lambda src, n, m=model: m.score(m.extract_features(src, n)),
-                abstains=True,
-                trained=trained,
-                notes="abstains (None) before first retrain; takes a feature vector, not a raw doc",
-            ), None))
+            built.append(
+                (
+                    Candidate(
+                        "isolation-forest",
+                        lambda src, n, m=model: m.score(m.extract_features(src, n)),
+                        abstains=True,
+                        trained=trained,
+                        notes="abstains (None) before first retrain; takes a feature vector, not a raw doc",
+                    ),
+                    None,
+                )
+            )
         else:
             raise SystemExit(f"unknown candidate: {name}")
     return built
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("candidates", nargs="*", default=["lstm-ae", "isolation-forest"],
-                        help="detectors to check (default: the deployed set)")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "candidates",
+        nargs="*",
+        default=["lstm-ae", "isolation-forest"],
+        help="detectors to check (default: the deployed set)",
+    )
     parser.add_argument("--output", help="path for the JSON report")
     args = parser.parse_args()
 
@@ -536,8 +613,8 @@ def main() -> int:
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "tier": 1,
         "tier_2_status": "not blocked; see evaluate_accuracy.py (BETH sanity rail + "
-                         "disposition-corpus calibration). This run still measures behaviour "
-                         "only, never accuracy.",
+        "disposition-corpus calibration). This run still measures behaviour "
+        "only, never accuracy.",
         "reports": reports,
     }
     if args.output:

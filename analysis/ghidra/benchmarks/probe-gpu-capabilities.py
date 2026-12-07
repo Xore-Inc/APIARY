@@ -77,7 +77,10 @@ def nvidia_smi_field(query: str) -> str | None:
     try:
         completed = subprocess.run(
             ["nvidia-smi", f"--query-gpu={query}", "--format=csv,noheader"],
-            check=True, capture_output=True, text=True, timeout=10,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         return completed.stdout.splitlines()[0].strip()
     except (OSError, subprocess.SubprocessError, IndexError):
@@ -120,13 +123,15 @@ def context_sweep(base_url: str, model: str, sizes: list[int]) -> list[dict[str,
         started = time.time()
         probe = context_probe(base_url, model, size)
         loaded = ollama_ps(base_url, model)
-        results.append({
-            "context_tokens": size,
-            "passed": probe["passed"],
-            "loaded_model": loaded,
-            "nvidia_memory_used_mib": nvidia_memory(),
-            "elapsed_seconds": round(time.time() - started, 2),
-        })
+        results.append(
+            {
+                "context_tokens": size,
+                "passed": probe["passed"],
+                "loaded_model": loaded,
+                "nvidia_memory_used_mib": nvidia_memory(),
+                "elapsed_seconds": round(time.time() - started, 2),
+            }
+        )
         unload(base_url, model)
     return results
 
@@ -140,8 +145,13 @@ def concurrent_load_probe(base_url: str, models: list[str]) -> dict[str, Any]:
     for model in models:
         request_json(
             f"{base_url}/api/generate",
-            {"model": model, "prompt": "reply with one word: ok", "stream": False,
-             "think": False, "keep_alive": "5m"},
+            {
+                "model": model,
+                "prompt": "reply with one word: ok",
+                "stream": False,
+                "think": False,
+                "keep_alive": "5m",
+            },
         )
     loaded = request_json(f"{base_url}/api/ps").get("models", [])
     resident = {item.get("name") or item.get("model") for item in loaded}
@@ -167,14 +177,15 @@ def main() -> int:
     parser.add_argument("--manifest", help="approved-models.json to diff live host facts against")
     parser.add_argument("--context-sweep-model", help="installed model tag to context-sweep")
     parser.add_argument(
-        "--context-sizes", default="4096,8192,16384,32768,65536",
+        "--context-sizes",
+        default="4096,8192,16384,32768,65536",
         help="comma-separated context_tokens values to probe",
     )
     parser.add_argument(
         "--concurrent-load-models",
         help="comma-separated already-installed model tags to load together "
-             "(no unload between loads) and check residency/combined VRAM for. "
-             "Point --base-url at a disposable test server, not production.",
+        "(no unload between loads) and check residency/combined VRAM for. "
+        "Point --base-url at a disposable test server, not production.",
     )
     args = parser.parse_args()
 
@@ -186,7 +197,10 @@ def main() -> int:
         if drift:
             print(f"HOST DRIFT DETECTED vs {args.manifest}:", file=sys.stderr)
             for field, values in drift.items():
-                print(f"  {field}: recorded={values['recorded']!r} live={values['live']!r}", file=sys.stderr)
+                print(
+                    f"  {field}: recorded={values['recorded']!r} live={values['live']!r}",
+                    file=sys.stderr,
+                )
         else:
             print("no host drift vs manifest's approved_host", file=sys.stderr)
 

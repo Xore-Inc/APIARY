@@ -24,6 +24,7 @@ Usage:
   check-git-secrets.py --json FILE     # write gitleaks' own JSON report here
   check-git-secrets.py --allow-missing # skip the allowlist fail-closed check (tests only)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -65,56 +66,40 @@ ALLOWED_FILES: dict[str, str] = {
     # Canary tokens the honeypot's own tests assert on: a fake credential
     # whose entire purpose is to be emitted to the dashboard and detected.
     # Committing the value is what makes the assertion possible at all.
-    "arcane/home/honeypot-http/http-honeypot/credentials_test.go":
-        "honeypot canary token fixture, asserted on by the credentials_test.go suite",
-    "arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot/credentials_test.go":
-        "honeypot canary token fixture, asserted on by the credentials_test.go suite",
-    "arcane/home/honeypot-canarytokens/canarytokens-http-router/main_test.go":
-        "canarytoken router fixture; the token is generated per-deployment and this is a fixed test value",
+    "arcane/home/honeypot-http/http-honeypot/credentials_test.go": "honeypot canary token fixture, asserted on by the credentials_test.go suite",
+    "arcane/home/honeypot-cisco-asa-honeypot/cisco-asa-honeypot/credentials_test.go": "honeypot canary token fixture, asserted on by the credentials_test.go suite",
+    "arcane/home/honeypot-canarytokens/canarytokens-http-router/main_test.go": "canarytoken router fixture; the token is generated per-deployment and this is a fixed test value",
     # A syntactically valid, cryptographically meaningless JWT literal used as
     # a request fixture. Payload decodes to {"sub":"1"}; no key exists for it
     # anywhere in this repo or its history.
-    "arcane/home/honeypot-citrix-honeypot/citrix-honeypot/cve_2026_88771_test.go":
-        "structurally valid but unsigned JWT used as a request-body fixture for CVE-2026-88771",
+    "arcane/home/honeypot-citrix-honeypot/citrix-honeypot/cve_2026_88771_test.go": "structurally valid but unsigned JWT used as a request-body fixture for CVE-2026-88771",
     # Same canary literal as the http/cisco fixtures above, asserted on by the
     # dashboard backend's own credential-redaction tests.
     # The file left with frontend-next (#3749) but stays in history, which the
     # full-history scan still reads.
-    "arcane/home/honeypot-dashboard/frontend-next/src/lib/credentialState.test.ts":
-        "credential-state unit-test constant; asserts redacted-vs-plain classification, not a live secret",
-    "arcane/home/honeypot-dashboard/backend-service/src/stores.rs":
-        "honeypot canary literal asserted on by the Rust credential-redaction tests",
+    "arcane/home/honeypot-dashboard/frontend-next/src/lib/credentialState.test.ts": "credential-state unit-test constant; asserts redacted-vs-plain classification, not a live secret",
+    "arcane/home/honeypot-dashboard/backend-service/src/stores.rs": "honeypot canary literal asserted on by the Rust credential-redaction tests",
     # JA4 TLS client fingerprints (public, derived from a ClientHello; the
     # issue #4075 example t12i280900_0df5e5c63df4_f30da352415d) used as IOC
     # catalog fixtures. gitleaks' generic-api-key reads the underscore-joined
     # hex runs as a key.
-    "arcane/home/honeypot-dashboard/backend-service/src/entity_details.rs":
-        "JA4 fingerprint values in the IOC catalog test fixture (#4075), not secrets",
+    "arcane/home/honeypot-dashboard/backend-service/src/entity_details.rs": "JA4 fingerprint values in the IOC catalog test fixture (#4075), not secrets",
     # A truncated attacker-command log line, quoted as a fixture for the
     # criticality rules. Not a key: gitleaks reads `token=` plus the
     # high-entropy JWT-shaped run that follows it.
-    "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py":
-        "captured attacker command line used as a scoring fixture for the criticality rules",
+    "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py": "captured attacker command line used as a scoring fixture for the criticality rules",
     # Dependency pins and prose. `uec_key_fpr` is a CloudFormation instance
     # fingerprint (a 40-hex public key id), not a secret; the other three are
     # a requirements line, a docker image tag and a research-note sentence
     # that gitleaks' keyword+entropy heuristic reads as a key.
-    "sandbox/prepare-linux-base.sh":
-        "uec_key_fpr is a CloudFormation EC2 instance key FINGERPRINT (public half), not a credential",
-    "auth-events-worker/requirements.txt":
-        "pinned dependency version line; no credential in this file",
-    "arcane/home/honeypot-canarytokens/canarytokens/Dockerfile":
-        "build ARG default naming the canarytoken service; not a credential",
-    "analysis/ghidra/benchmarks/evaluate-models.py":
-        "benchmark prose mentioning a model name after the token= keyword",
-    "docs/canarytoken-live-fire-checklist.md":
-        "operator checklist documenting the CANARYTOKENS_REF variable by name",
-    "docs/research/2777-litellm-mcp-starlette.md":
-        "research-note prose quoting a CANARYTOKENS_REF= assignment in an example",
-    "tests/docs/test_2314_fix.py":
-        "docs regression test fixture asserting on a compose image tag",
-    "tests/docs/test_2433_fix.py":
-        "docs regression test fixture asserting on an HP_BIND address",
+    "sandbox/prepare-linux-base.sh": "uec_key_fpr is a CloudFormation EC2 instance key FINGERPRINT (public half), not a credential",
+    "auth-events-worker/requirements.txt": "pinned dependency version line; no credential in this file",
+    "arcane/home/honeypot-canarytokens/canarytokens/Dockerfile": "build ARG default naming the canarytoken service; not a credential",
+    "analysis/ghidra/benchmarks/evaluate-models.py": "benchmark prose mentioning a model name after the token= keyword",
+    "docs/canarytoken-live-fire-checklist.md": "operator checklist documenting the CANARYTOKENS_REF variable by name",
+    "docs/research/2777-litellm-mcp-starlette.md": "research-note prose quoting a CANARYTOKENS_REF= assignment in an example",
+    "tests/docs/test_2314_fix.py": "docs regression test fixture asserting on a compose image tag",
+    "tests/docs/test_2433_fix.py": "docs regression test fixture asserting on an HP_BIND address",
     # Historical-only findings. These files were deleted from the tree but a
     # full-history scan still reads the commits that carried them, so they
     # need an entry to stay reachable. Each is a build artifact or a
@@ -128,16 +113,11 @@ ALLOWED_FILES: dict[str, str] = {
     # pinned to the commit under scan the scan reports 0 findings under either
     # path and the entries covered nothing. A rot entry is worse than no entry:
     # it fails the gate on every run while protecting nothing.
-    "dashboard/static/xterm.js":
-        "vendored minified xterm.js bundle, superseded by the npm package (74005ba3); entropy heuristic on minified code",
-    "dashboard/scanner_fingerprints_test.go":
-        "deleted with the old dashboard tree; fixture asserting on scanner fingerprint constants",
-    "dashboard/problem_reports_test.go":
-        "deleted with the old dashboard tree; fixture asserting on problem-report field names",
-    "canarytokens/Dockerfile":
-        "pre-migration copy of the canarytokens Dockerfile; same build ARG as the current one",
-    "pihole/dnscrypt-proxy.toml":
-        "deleted with the old pihole stack; a minisign PUBLIC verification key, which is public by definition",
+    "dashboard/static/xterm.js": "vendored minified xterm.js bundle, superseded by the npm package (74005ba3); entropy heuristic on minified code",
+    "dashboard/scanner_fingerprints_test.go": "deleted with the old dashboard tree; fixture asserting on scanner fingerprint constants",
+    "dashboard/problem_reports_test.go": "deleted with the old dashboard tree; fixture asserting on problem-report field names",
+    "canarytokens/Dockerfile": "pre-migration copy of the canarytokens Dockerfile; same build ARG as the current one",
+    "pihole/dnscrypt-proxy.toml": "deleted with the old pihole stack; a minisign PUBLIC verification key, which is public by definition",
     # ponytail: this is the ONE allowlist entry that is path-wide rather than
     # value-specific, and it is a real ceiling worth stating. The finding is
     # not in the working tree -- REPORT.md:1354 was redacted in 175800d4 -- but
@@ -149,8 +129,7 @@ ALLOWED_FILES: dict[str, str] = {
     # session against a local Keycloak, not a production credential.
     # If a future secret lands in REPORT.md, this entry hides it. If that starts
     # to matter, replace this with commit-pinned allowlisting.
-    "REPORT.md":
-        "unreachable test-harness Keycloak cookie in commit a7cb77e5 only; redacted in 175800d4 and the session is rotated",
+    "REPORT.md": "unreachable test-harness Keycloak cookie in commit a7cb77e5 only; redacted in 175800d4 and the session is rotated",
 }
 
 
@@ -158,7 +137,9 @@ def _is_shallow(root: Path | None = None) -> bool:
     """Is this clone truncated, so `git log <path>` cannot see the whole history?"""
     result = subprocess.run(
         ["git", "rev-parse", "--is-shallow-repository"],
-        cwd=root or ROOT, capture_output=True, text=True,
+        cwd=root or ROOT,
+        capture_output=True,
+        text=True,
     )
     return result.returncode != 0 or result.stdout.strip() != "false"
 
@@ -204,7 +185,9 @@ def _verify_allowlist() -> list[str]:
             continue
         if subprocess.run(
             ["git", "log", "--all", "--format=%H", "-1", "--", relative],
-            cwd=ROOT, capture_output=True, text=True,
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
         ).stdout.strip():
             continue
         problems.append(
@@ -233,12 +216,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", help="gitleaks to drive instead of resolving one from PATH")
     parser.add_argument("--json", dest="json_path", help="write gitleaks' JSON report here")
-    parser.add_argument("--allow-missing", action="store_true",
-                        help="skip the allowlist fail-closed check (tests only)")
+    parser.add_argument(
+        "--allow-missing",
+        action="store_true",
+        help="skip the allowlist fail-closed check (tests only)",
+    )
     args = parser.parse_args()
 
     binary = _resolve_binary(args.binary)
-    report_path = Path(args.json_path) if args.json_path else ROOT / ".ci-artifacts" / "gitleaks.json"
+    report_path = (
+        Path(args.json_path) if args.json_path else ROOT / ".ci-artifacts" / "gitleaks.json"
+    )
     # The workflow exports CI_ARTIFACTS_DIR for the vitest reporter, but that is
     # a different gate's convention; nothing else creates this path, and a
     # missing directory would surface as "gitleaks failed to run" -- the exact
@@ -249,13 +237,18 @@ def main() -> int:
     # gate that prints the secret it found has leaked it a second time. The
     # finding is still fully actionable from RuleID + File + line.
     command = [
-        binary, "detect",
-        "--source", str(ROOT),
+        binary,
+        "detect",
+        "--source",
+        str(ROOT),
         "--no-banner",
         "--redact",
-        "--exit-code", "0",   # never trust the binary's own exit code; classify below
-        "--report-format", "json",
-        "--report-path", str(report_path),
+        "--exit-code",
+        "0",  # never trust the binary's own exit code; classify below
+        "--report-format",
+        "json",
+        "--report-path",
+        str(report_path),
     ]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     if result.returncode != 0:
@@ -264,7 +257,9 @@ def main() -> int:
         # operators to ignore the gate -- the same failure mode #2763 recorded
         # for trivy, where an unresolvable reference and a real finding share
         # an exit code.
-        print(f"check-git-secrets: gitleaks failed to run: {result.stderr.strip()}", file=sys.stderr)
+        print(
+            f"check-git-secrets: gitleaks failed to run: {result.stderr.strip()}", file=sys.stderr
+        )
         return 2
 
     if not report_path.is_file():
