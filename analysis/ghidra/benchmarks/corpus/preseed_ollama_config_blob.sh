@@ -27,18 +27,28 @@
 set -u
 B="${OLLAMA_BLOB_DIR:-/var/lib/docker/volumes/ghidra_ollama_models/_data/models/blobs}"
 LIST="${1:?usage: preseed_ollama_config_blob.sh <model-list>}"
-ok=0; skip=0; fail=0
+ok=0
+skip=0
+fail=0
 while read -r TAG; do
-  case "$TAG" in ''|\#*) continue;; esac
-  case "$TAG" in hf.co/*) ;; *) continue;; esac
-  body="${TAG#hf.co/}"; repo="${body%:*}"; tag="${body##*:}"
+  case "$TAG" in '' | \#*) continue ;; esac
+  case "$TAG" in hf.co/*) ;; *) continue ;; esac
+  body="${TAG#hf.co/}"
+  repo="${body%:*}"
+  tag="${body##*:}"
   man=$(curl -s -m 30 "https://huggingface.co/v2/$repo/manifests/$tag")
   dig=$(printf '%s' "$man" | python3 -c "import json,sys
 try: print(json.load(sys.stdin).get('config',{}).get('digest',''))
 except Exception: print('')" 2>/dev/null)
-  [ -z "$dig" ] && { echo "NOMANIFEST $TAG"; fail=$((fail+1)); continue; }
+  [ -z "$dig" ] && {
+    echo "NOMANIFEST $TAG"
+    fail=$((fail + 1)); continue
+  }
   short="${dig#sha256:}"
-  if sudo -n test -f "$B/sha256-$short"; then echo "PRESENT   $TAG"; skip=$((skip+1)); continue; fi
+  if sudo -n test -f "$B/sha256-$short"; then
+    echo "PRESENT   $TAG"
+    skip=$((skip + 1)); continue
+  fi
   # A fixed staging path races: two overlapping preseed runs (a re-triggered
   # sweep while a previous one is still finishing) can interleave writes to
   # the same file and corrupt each other's download -- which the digest check
@@ -49,10 +59,16 @@ except Exception: print('')" 2>/dev/null)
   trap 'rm -f "$tmp"' EXIT
   t0=$(date +%s)
   if ! curl -sL -o "$tmp" -m 180 "https://huggingface.co/v2/$repo/blobs/$dig"; then
-    echo "FETCHFAIL $TAG"; fail=$((fail+1)); rm -f "$tmp"; continue
+    echo "FETCHFAIL $TAG"
+    fail=$((fail + 1))
+    rm -f "$tmp"; continue
   fi
   got=$(sha256sum "$tmp" | cut -d' ' -f1)
-  if [ "$got" != "$short" ]; then echo "DIGESTMISMATCH $TAG (want $short got $got)"; fail=$((fail+1)); rm -f "$tmp"; continue; fi
+  if [ "$got" != "$short" ]; then
+    echo "DIGESTMISMATCH $TAG (want $short got $got)"
+    fail=$((fail + 1))
+    rm -f "$tmp"; continue
+  fi
   # Both must succeed before we call it seeded -- a failed `sudo -n` (no
   # NOPASSWD rule for this exact command, target path unwritable, whatever)
   # previously fell through to SEEDED/failed=0 with nothing actually
@@ -65,12 +81,12 @@ except Exception: print('')" 2>/dev/null)
     # no match, and passes the literal unexpanded string to `rm -f`, which -f
     # then swallows as a no-op. `find -delete` runs the listing as root instead.
     sudo -n find "$B" -maxdepth 1 -name "sha256-$short-partial*" -delete
-    echo "SEEDED    $TAG ($(( $(date +%s) - t0 ))s)"
-    ok=$((ok+1))
+    echo "SEEDED    $TAG ($(($(date +%s) - t0))s)"
+    ok=$((ok + 1))
   else
     echo "INSTALLFAIL $TAG"
-    fail=$((fail+1))
+    fail=$((fail + 1))
   fi
   rm -f "$tmp"
-done < "$LIST"
+done <"$LIST"
 echo "PRESEED_DONE seeded=$ok present=$skip failed=$fail"

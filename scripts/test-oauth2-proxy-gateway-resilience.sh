@@ -76,12 +76,12 @@ reap_stale_fixtures() {
   now="$(date -u +%s)"
   for id in $(docker ps -aq --filter "name=^/${prefix}" 2>/dev/null); do
     epoch="$(fixture_created_epoch "$(docker inspect -f '{{.Created}}' "${id}" 2>/dev/null)")" || continue
-    [ "$(( now - epoch ))" -ge "${reap_min_age_s}" ] || continue
+    [ "$((now - epoch))" -ge "${reap_min_age_s}" ] || continue
     docker rm -fv "${id}" >/dev/null 2>&1 || true
   done
   for id in $(docker network ls -q --filter "name=^${prefix}" 2>/dev/null); do
     epoch="$(fixture_created_epoch "$(docker network inspect -f '{{.Created}}' "${id}" 2>/dev/null)")" || continue
-    [ "$(( now - epoch ))" -ge "${reap_min_age_s}" ] || continue
+    [ "$((now - epoch))" -ge "${reap_min_age_s}" ] || continue
     docker network rm "${id}" >/dev/null 2>&1 || true
   done
 }
@@ -131,8 +131,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-ok()   { printf '  OK    %s\n' "$*"; }
-bad()  { printf '  FAIL  %s\n' "$*"; fail=1; }
+ok() { printf '  OK    %s\n' "$*"; }
+bad() {
+  printf '  FAIL  %s\n' "$*"
+  fail=1
+}
 
 # #982: every other service booted below (Postgres, Keycloak, the dashboard
 # binary in the companion scripts) is confirmed ready with a real bounded
@@ -161,7 +164,10 @@ docker network create "${network}" >/dev/null
 docker run -d --name "${pg}" --network "${network}" \
   -e POSTGRES_DB=keycloak -e POSTGRES_USER=keycloak -e POSTGRES_PASSWORD=test-only-not-real \
   postgres:18.4-bookworm@sha256:882236b897e39051d2368c5ccc6cda944904723506b2dfc97f2a8f5bc9afa382 >/dev/null
-for _ in $(seq 1 30); do docker exec "${pg}" pg_isready -U keycloak -d keycloak >/dev/null 2>&1 && break; sleep 1; done
+for _ in $(seq 1 30); do
+  docker exec "${pg}" pg_isready -U keycloak -d keycloak >/dev/null 2>&1 && break
+  sleep 1
+done
 
 docker run -d --name "${kc}" --network "${network}" \
   -e KC_DB=postgres -e KC_DB_URL_HOST="${pg}" -e KC_DB_URL_PORT=5432 -e KC_DB_URL_DATABASE=keycloak \
@@ -180,8 +186,8 @@ done
 
 admin_token() {
   docker run --rm --network "${network}" ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84 -s -X POST "http://${kc}:8080/realms/master/protocol/openid-connect/token" \
-    -d grant_type=password -d client_id=admin-cli -d username=test-admin -d password=test-only-not-real \
-    | python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])"
+    -d grant_type=password -d client_id=admin-cli -d username=test-admin -d password=test-only-not-real |
+    python3 -c "import json,sys; print(json.load(sys.stdin)['access_token'])"
 }
 TOKEN="$(admin_token)"
 
@@ -212,7 +218,9 @@ EOF
 import_status=$(docker run --rm --network "${network}" ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84 -s -o /dev/null -w '%{http_code}' \
   -X POST "http://${kc}:8080/admin/realms" -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" \
   --data-binary "${realm_json}")
-[ "${import_status}" = "201" ] || { printf 'realm import failed: HTTP %s\n' "${import_status}" >&2; exit 1; }
+[ "${import_status}" = "201" ] || {
+  printf 'realm import failed: HTTP %s\n' "${import_status}" >&2; exit 1
+}
 
 docker run -d --name "${upstream}" --network "${network}" python:3.12-alpine \
   sh -c "echo 'protected content' > /tmp/index.html && cd /tmp && python3 -m http.server 8000" >/dev/null
@@ -244,11 +252,12 @@ chmod 777 "${flow_dir}"
 trap 'cleanup; rm -rf "${flow_dir}"' EXIT
 
 # --- 1: unauthenticated redirects only to the real Keycloak authorize endpoint ---
-auth_location=$(docker run --rm --network "${network}" ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84 -s -c /tmp/j1 -D - -o /dev/null "http://${proxy}:4180/oauth2/start?rd=/" \
-  | grep -i '^location:' | sed 's/^[Ll]ocation: //' | tr -d '\r')
+auth_location=$(docker run --rm --network "${network}" ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84 -s -c /tmp/j1 -D - -o /dev/null "http://${proxy}:4180/oauth2/start?rd=/" |
+  grep -i '^location:' | sed 's/^[Ll]ocation: //' | tr -d '\r')
 case "${auth_location}" in
   "http://${kc}:8080/realms/gwtest/protocol/openid-connect/auth?"*"client_id=gwtest-client"*"code_challenge_method=S256"*)
-    ok "unauthenticated request redirects to the real Keycloak authorize endpoint with PKCE S256" ;;
+    ok "unauthenticated request redirects to the real Keycloak authorize endpoint with PKCE S256"
+    ;;
   *) bad "unexpected redirect target: ${auth_location}" ;;
 esac
 
@@ -264,7 +273,7 @@ fi
 drive_login() {
   # $1=username $2=password $3=cookie-jar-name -> prints final protected-page status
   local user="$1" pass="$2" jar="$3"
-  cat > "${flow_dir}/login.sh" <<SCRIPT
+  cat >"${flow_dir}/login.sh" <<SCRIPT
 set -e
 JAR=/w/${jar}
 AUTH_URL=\$(curl -s -c "\${JAR}" -D - -o /dev/null "http://${proxy}:4180/oauth2/start?rd=/" | grep -i '^location:' | sed 's/^[Ll]ocation: //' | tr -d '\r')
@@ -278,7 +287,7 @@ SCRIPT
 }
 
 # --- 3: real login, correct role -> granted ---
-read -r callback_status protected_status <<< "$(drive_login authorized-user 'TestPass123!' jar-authorized.txt)"
+read -r callback_status protected_status <<<"$(drive_login authorized-user 'TestPass123!' jar-authorized.txt)"
 if [ "${callback_status}" = "302" ] && [ "${protected_status}" = "200" ]; then
   ok "authorized real login: callback 302, protected page 200"
 else
@@ -332,7 +341,7 @@ else
 fi
 
 # --- 4: real login, correct password but missing client role -> denied ---
-read -r norole_callback_status norole_protected_status <<< "$(drive_login no-role-user 'TestPass123!' jar-norole.txt)"
+read -r norole_callback_status norole_protected_status <<<"$(drive_login no-role-user 'TestPass123!' jar-norole.txt)"
 if [ "${norole_callback_status}" = "403" ] && [ "${norole_protected_status}" = "403" ]; then
   ok "login without the required client role denied (403) despite valid credentials"
 else
@@ -388,7 +397,7 @@ wait_for_proxy_ready "${proxy_short}"
 drive_login_against() {
   # same as drive_login above but targets an arbitrary proxy container name
   local proxy_target="$1" user="$2" pass="$3" jar="$4"
-  cat > "${flow_dir}/login-short.sh" <<SCRIPT
+  cat >"${flow_dir}/login-short.sh" <<SCRIPT
 set -e
 JAR=/w/${jar}
 AUTH_URL=\$(curl -s -c "\${JAR}" -D - -o /dev/null "http://${proxy_target}:4180/oauth2/start?rd=/" | grep -i '^location:' | sed 's/^[Ll]ocation: //' | tr -d '\r')
@@ -400,7 +409,7 @@ curl -s -b "\${JAR}" -o /dev/null -w '%{http_code}' "http://${proxy_target}:4180
 SCRIPT
   docker run --rm --network "${network}" -v "${flow_dir}:/w" ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84 sh /w/login-short.sh
 }
-read -r short_callback_status short_protected_status <<< "$(drive_login_against "${proxy_short}" authorized-user 'TestPass123!' jar-shortlived.txt)"
+read -r short_callback_status short_protected_status <<<"$(drive_login_against "${proxy_short}" authorized-user 'TestPass123!' jar-shortlived.txt)"
 if [ "${short_callback_status}" = "302" ] && [ "${short_protected_status}" = "200" ]; then
   ok "short-lived-session login succeeded before expiry: callback 302, protected page 200"
 else
@@ -453,7 +462,7 @@ docker run -d --name "${proxy_logout}" --network "${network}" -p "127.0.0.1:${pr
   quay.io/oauth2-proxy/oauth2-proxy:v7.15.3@sha256:10a1165743a192e1940b4708fb9647027185ce11a681a1c5519b442ff7f1f561 >/dev/null
 wait_for_proxy_ready "${proxy_logout}"
 
-read -r logout_callback_status logout_protected_status <<< "$(drive_login_against "${proxy_logout}" authorized-user 'TestPass123!' jar-logout.txt)"
+read -r logout_callback_status logout_protected_status <<<"$(drive_login_against "${proxy_logout}" authorized-user 'TestPass123!' jar-logout.txt)"
 if [ "${logout_callback_status}" != "302" ] || [ "${logout_protected_status}" != "200" ]; then
   bad "logout-scenario login did not even succeed: callback=${logout_callback_status} protected=${logout_protected_status}"
 else
@@ -540,7 +549,7 @@ docker run -d --name "${proxy_outage}" --network "${network}" -p "127.0.0.1:${pr
   quay.io/oauth2-proxy/oauth2-proxy:v7.15.3@sha256:10a1165743a192e1940b4708fb9647027185ce11a681a1c5519b442ff7f1f561 >/dev/null
 wait_for_proxy_ready "${proxy_outage}"
 
-read -r outage_login_callback outage_login_protected <<< "$(drive_login_against "${proxy_outage}" authorized-user 'TestPass123!' jar-outage.txt)"
+read -r outage_login_callback outage_login_protected <<<"$(drive_login_against "${proxy_outage}" authorized-user 'TestPass123!' jar-outage.txt)"
 outage_login_epoch=$(date +%s)
 if [ "${outage_login_callback}" != "302" ] || [ "${outage_login_protected}" != "200" ]; then
   bad "outage-scenario login did not even succeed: callback=${outage_login_callback} protected=${outage_login_protected}"

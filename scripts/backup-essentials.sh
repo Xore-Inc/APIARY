@@ -95,7 +95,9 @@ INSTALL_STAMP=${INSTALL_STAMP:-$SELF.src-sha256}
 TASK_CONTAINER_LIB=${TASK_CONTAINER_LIB:-}
 if [ -z "$TASK_CONTAINER_LIB" ]; then
   for candidate in "$(dirname -- "$SELF")/lib/task-container.sh" "$(dirname -- "$SELF")/apiary-task-container.sh"; do
-    [ -f "$candidate" ] && { TASK_CONTAINER_LIB=$candidate; break; }
+    [ -f "$candidate" ] && {
+      TASK_CONTAINER_LIB=$candidate; break
+    }
   done
 fi
 # The operator-state exporter (#4212): shipped to the homeserver with the
@@ -105,7 +107,9 @@ fi
 ES_STATE_PY=${ES_STATE_PY:-}
 if [ -z "$ES_STATE_PY" ]; then
   for candidate in "$(dirname -- "$SELF")/es-operator-state-backup.py" "$(dirname -- "$SELF")/apiary-es-operator-state-backup.py"; do
-    [ -f "$candidate" ] && { ES_STATE_PY=$candidate; break; }
+    [ -f "$candidate" ] && {
+      ES_STATE_PY=$candidate; break
+    }
   done
 fi
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15)
@@ -116,15 +120,21 @@ check_only=0
 for arg in "$@"; do
   case $arg in
     --dry-run) dry_run=1 ;;
-    --list)    list_only=1 ;;
-    --check)   check_only=1 ;;
-    -h|--help) sed -n '2,60p' "$0"; exit 0 ;;
-    *) echo "unknown argument: $arg" >&2; exit 2 ;;
+    --list) list_only=1 ;;
+    --check) check_only=1 ;;
+    -h | --help)
+      sed -n '2,60p' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument: $arg" >&2; exit 2
+      ;;
   esac
 done
 
-log()  { printf '[backup-essentials] %s\n' "$*" >&2; }
-fail() { printf '[backup-essentials] ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '[backup-essentials] %s\n' "$*" >&2; }
+fail() {
+  printf '[backup-essentials] ERROR: %s\n' "$*" >&2; exit 1
+}
 
 # --- installed-copy staleness (#3709) ---------------------------------------
 #
@@ -206,9 +216,9 @@ if [ "$check_only" -eq 1 ]; then
   [ -n "$remote_t" ] && [ "$remote_t" -gt "$newest" ] && newest=$remote_t
 
   [ "$newest" -gt 0 ] || fail "no essentials archive found on any of the three destinations"
-  age_h=$(( ($(date +%s) - newest) / 3600 ))
-  [ "$age_h" -le "$MAX_AGE_HOURS" ] \
-    || fail "newest essentials archive is ${age_h}h old (> ${MAX_AGE_HOURS}h) — check apiary-backup-essentials.timer"
+  age_h=$((($(date +%s) - newest) / 3600))
+  [ "$age_h" -le "$MAX_AGE_HOURS" ] ||
+    fail "newest essentials archive is ${age_h}h old (> ${MAX_AGE_HOURS}h) — check apiary-backup-essentials.timer"
   [ "$installed_stale" -eq 0 ] || fail "installed copy of this script is stale (see WARNING above) -- the timer is not running the code in the checkout"
   log "newest essentials archive is ${age_h}h old — OK"
   exit 0
@@ -218,20 +228,20 @@ fi
 
 check_installed_copy
 
-[ -n "$TASK_CONTAINER_LIB" ] && [ -r "$TASK_CONTAINER_LIB" ] \
-  || fail "task-container helper not found next to $SELF (scripts/lib/task-container.sh or apiary-task-container.sh); re-run: sudo $REPO_DIR/scripts/install-backup-essentials.sh"
+[ -n "$TASK_CONTAINER_LIB" ] && [ -r "$TASK_CONTAINER_LIB" ] ||
+  fail "task-container helper not found next to $SELF (scripts/lib/task-container.sh or apiary-task-container.sh); re-run: sudo $REPO_DIR/scripts/install-backup-essentials.sh"
 
 for host in "$HOMESERVER_SSH" "$VPS_SSH"; do
-  ssh "${SSH_OPTS[@]}" "$host" true 2>/dev/null \
-    || fail "cannot reach '$host' over SSH — check the alias and that ~/.ssh/id_ed25519_honeypot is in place"
+  ssh "${SSH_OPTS[@]}" "$host" true 2>/dev/null ||
+    fail "cannot reach '$host' over SSH — check the alias and that ~/.ssh/id_ed25519_honeypot is in place"
 done
-ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" 'sudo -n true' 2>/dev/null \
-  || fail "passwordless sudo is not available on '$HOMESERVER_SSH'; the stack .env files are root-owned and unreadable without it"
+ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" 'sudo -n true' 2>/dev/null ||
+  fail "passwordless sudo is not available on '$HOMESERVER_SSH'; the stack .env files are root-owned and unreadable without it"
 
 if [ "$BACKUP_ENCRYPT" -eq 1 ] && [ "$dry_run" -eq 0 ]; then
   command -v gpg >/dev/null || fail "gpg not installed but BACKUP_ENCRYPT=1"
-  [ -s "$PASSPHRASE_FILE" ] \
-    || fail "passphrase file '$PASSPHRASE_FILE' missing or empty — run scripts/install-backup-essentials.sh, or set BACKUP_ENCRYPT=0 to write plaintext archives"
+  [ -s "$PASSPHRASE_FILE" ] ||
+    fail "passphrase file '$PASSPHRASE_FILE' missing or empty — run scripts/install-backup-essentials.sh, or set BACKUP_ENCRYPT=0 to write plaintext archives"
 fi
 
 staging=$(mktemp -d -t apiary-essentials.XXXXXX)
@@ -252,11 +262,11 @@ log "collecting homeserver state"
 mkdir -p "$staging/homeserver"
 # task_container (scripts/lib/task-container.sh, #3596) is prepended to the
 # remote script: the far side has no checkout to source it from.
-{ cat -- "$TASK_CONTAINER_LIB"
-  printf 'ES_STATE_PY_B64=%s\n' "$( [ -n "$ES_STATE_PY" ] && base64 -w0 -- "$ES_STATE_PY" )"
-  cat; } <<'REMOTE' \
-  | ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" 'sudo bash -s' \
-  | tar -C "$staging/homeserver" -xf -
+{
+  cat -- "$TASK_CONTAINER_LIB"
+  printf 'ES_STATE_PY_B64=%s\n' "$([ -n "$ES_STATE_PY" ] && base64 -w0 -- "$ES_STATE_PY")"
+  cat
+} <<'REMOTE' |
 set -euo pipefail
 exec 3>&1 1>&2
 
@@ -450,13 +460,13 @@ mkdir -p "$stage/manifest"
 
 tar -C "$stage" -cf - . >&3
 REMOTE
+  ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" 'sudo bash -s' | tar -C "$staging/homeserver" -xf -
 
 # --- vps --------------------------------------------------------------------
 
 log "collecting VPS state"
 mkdir -p "$staging/vps"
-ssh "${SSH_OPTS[@]}" "$VPS_SSH" 'bash -s' <<'REMOTE' \
-  | tar -C "$staging/vps" -xf -
+ssh "${SSH_OPTS[@]}" "$VPS_SSH" 'bash -s' <<'REMOTE' |
 set -euo pipefail
 exec 3>&1 1>&2
 
@@ -496,6 +506,7 @@ mkdir -p "$stage/manifest"
 
 tar -C "$stage" -cf - . >&3
 REMOTE
+  tar -C "$staging/vps" -xf -
 
 # --- required items (#3709) --------------------------------------------------
 #
@@ -510,14 +521,14 @@ REMOTE
 missing=()
 nonempty_dir() { [ -d "$1" ] && [ -n "$(find "$1" -type f -size +0 -print -quit 2>/dev/null)" ]; }
 hs=$staging/homeserver
-nonempty_dir "$hs/installer"        || missing+=("installer answers file (homeserver/installer/)")
-[ -s "$hs/es-operator-state/MANIFEST.txt" ] \
-                                    || missing+=("dashboard operator-state export (homeserver/es-operator-state/)")
-[ -s "$hs/keycloak/keycloak.sql.gz" ] \
-                                    || missing+=("Keycloak dump (homeserver/keycloak/keycloak.sql.gz)")
-[ -n "$(find "$hs/env" -name '*.env' -size +0 -print -quit 2>/dev/null)" ] \
-                                    || missing+=("stack .env files (homeserver/env/)")
-nonempty_dir "$hs/wireguard"        || missing+=("WireGuard keys (homeserver/wireguard/)")
+nonempty_dir "$hs/installer" || missing+=("installer answers file (homeserver/installer/)")
+[ -s "$hs/es-operator-state/MANIFEST.txt" ] ||
+  missing+=("dashboard operator-state export (homeserver/es-operator-state/)")
+[ -s "$hs/keycloak/keycloak.sql.gz" ] ||
+  missing+=("Keycloak dump (homeserver/keycloak/keycloak.sql.gz)")
+[ -n "$(find "$hs/env" -name '*.env' -size +0 -print -quit 2>/dev/null)" ] ||
+  missing+=("stack .env files (homeserver/env/)")
+nonempty_dir "$hs/wireguard" || missing+=("WireGuard keys (homeserver/wireguard/)")
 for item in "${missing[@]+"${missing[@]}"}"; do
   [ -n "$item" ] && log "ERROR: REQUIRED item missing: $item"
 done
@@ -541,8 +552,8 @@ if [ -d "$REPO_DIR/docs" ]; then
   mkdir -p "$staging/repo"
   tar -C "$REPO_DIR" -cf - \
     --exclude='.git' \
-    docs README.md SECURITY.md factory-reset.sh scripts analysis 2>/dev/null \
-    | tar -C "$staging/repo" -xf - 2>/dev/null || true
+    docs README.md SECURITY.md factory-reset.sh scripts analysis 2>/dev/null |
+    tar -C "$staging/repo" -xf - 2>/dev/null || true
   # Keep only what a human reads or runs during a rebuild.
   find "$staging/repo" -type f \
     ! -name '*.md' ! -name '*.sh' ! -name '*.py' ! -name '*.yml' ! -name '*.yaml' \
@@ -558,12 +569,15 @@ fi
 
 # --- manifest ---------------------------------------------------------------
 
-cat > "$staging/MANIFEST.txt" <<EOF
+cat >"$staging/MANIFEST.txt" <<EOF
 APIARY essentials backup
 created    $(date -u +%FT%TZ)
 by         $(id -un)@$(hostname)
 stamp      $stamp
-status     $([ "${#missing[@]}" -eq 0 ] && echo complete || echo "INCOMPLETE -- missing: $(IFS=';'; echo "${missing[*]}")")
+status     $([ "${#missing[@]}" -eq 0 ] && echo complete || echo "INCOMPLETE -- missing: $(
+  IFS=';'
+  echo "${missing[*]}"
+)")
 
 This archive holds only what is needed to rebuild the stack: secrets, keys,
 certificates, the Keycloak identity database, operator-edited config, small
@@ -611,7 +625,7 @@ tar -C "$staging" -czf "$archive" .
 
 if [ "$dry_run" -eq 1 ]; then
   log "dry run — collected tree:"
-  ( cd "$staging" && du -ah --max-depth=2 . | sort -k2 ) >&2
+  (cd "$staging" && du -ah --max-depth=2 . | sort -k2) >&2
   log "archive would be $(du -h "$archive" | cut -f1); nothing written to any destination"
   [ "${#missing[@]}" -eq 0 ] || fail "dry run: ${#missing[@]} required item(s) missing (listed above)"
   exit 0
@@ -626,7 +640,7 @@ if [ "$BACKUP_ENCRYPT" -eq 1 ]; then
 fi
 artifact=$(basename "$archive")
 chmod 600 "$archive"
-( cd "$workdir" && sha256sum "$artifact" > "$artifact.sha256" )
+(cd "$workdir" && sha256sum "$artifact" >"$artifact.sha256")
 
 log "packaged $artifact ($(du -h "$archive" | cut -f1))"
 
@@ -650,7 +664,7 @@ failed=0
 # forgotten is how to open it. This one file is deliberately not encrypted and
 # deliberately contains no secret -- just the command.
 readme=$workdir/RESTORE-README.txt
-cat > "$readme" <<'NOTE'
+cat >"$readme" <<'NOTE'
 APIARY essentials backup
 ========================
 
@@ -700,9 +714,9 @@ prune_local() {
   local dir=$1 keep=$2
   find "$dir" -maxdepth 1 -name 'apiary-essentials-*.tar.gz*' ! -name '*.sha256' \
     -printf '%f\n' 2>/dev/null | sort -r | tail -n "+$((keep + 1))" |
-  while IFS= read -r old; do
-    rm -f -- "$dir/$old" "$dir/$old.sha256"
-  done
+    while IFS= read -r old; do
+      rm -f -- "$dir/$old" "$dir/$old.sha256"
+    done
 }
 
 copy_local() {
@@ -712,25 +726,33 @@ copy_local() {
   # root filesystem and report success, and the "backup" would be invisible
   # the next time the drive was mounted over the top of it.
   case $dir in
-    /run/media/*|/media/*|/mnt/*)
+    /run/media/* | /media/* | /mnt/*)
       local mnt=$dir
       while [ "$mnt" != "/" ] && ! mountpoint -q "$mnt"; do mnt=$(dirname "$mnt"); done
       # /run is a tmpfs mountpoint on every systemd host, so climbing to it
       # (an unplugged drive: /run/media/<user>/<label> absent) used to count as
       # "mounted" and the mkdir below wrote into RAM. Those are not USB mounts.
-      case $mnt in /|/run|/run/media|/media|/mnt) mnt=/ ;; esac
+      case $mnt in / | /run | /run/media | /media | /mnt) mnt=/ ;; esac
       if [ "$mnt" = "/" ]; then
         log "WARNING: $label ($dir) is not on a mounted filesystem — skipping"
         return 1
-      fi ;;
+      fi
+      ;;
   esac
-  mkdir -p "$dir" || { log "WARNING: $label ($dir) not writable — skipping"; return 1; }
+  mkdir -p "$dir" || {
+    log "WARNING: $label ($dir) not writable — skipping"; return 1
+  }
   chmod 700 "$dir" 2>/dev/null || true
-  cp -- "$workdir/$artifact" "$workdir/$artifact.sha256" "$dir/" \
-    || { log "WARNING: $label copy failed — skipping"; return 1; }
+  cp -- "$workdir/$artifact" "$workdir/$artifact.sha256" "$dir/" ||
+    {
+      log "WARNING: $label copy failed — skipping"; return 1
+    }
   cp -- "$readme" "$dir/RESTORE-README.txt" 2>/dev/null || true
-  ( cd "$dir" && sha256sum -c "$artifact.sha256" >/dev/null ) \
-    || { log "WARNING: $label checksum mismatch after copy — removing"; rm -f "$dir/$artifact" "$dir/$artifact.sha256"; return 1; }
+  (cd "$dir" && sha256sum -c "$artifact.sha256" >/dev/null) ||
+    {
+      log "WARNING: $label checksum mismatch after copy — removing"
+      rm -f "$dir/$artifact" "$dir/$artifact.sha256"; return 1
+    }
   prune_local "$dir" "$RETENTION"
   log "wrote $label: $dir/$artifact"
   return 0
@@ -750,11 +772,11 @@ if copy_local "local disk" "$DEST_LOCAL_DISK"; then written=$((written + 1)); el
 # missing mount, not a boot failure, and that has to be caught here.
 server_usb_mount=$(dirname "$DEST_SERVER_USB")
 if ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "mountpoint -q '$server_usb_mount'" 2>/dev/null; then
-  if ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "mkdir -p '$DEST_SERVER_USB'" 2>/dev/null \
-     && scp "${SSH_OPTS[@]}" -q "$workdir/$artifact" "$workdir/$artifact.sha256" \
-          "$readme" "$HOMESERVER_SSH:$DEST_SERVER_USB/" 2>/dev/null \
-     && ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" \
-          "cd '$DEST_SERVER_USB' && sha256sum -c '$artifact.sha256' >/dev/null" 2>/dev/null; then
+  if ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "mkdir -p '$DEST_SERVER_USB'" 2>/dev/null &&
+    scp "${SSH_OPTS[@]}" -q "$workdir/$artifact" "$workdir/$artifact.sha256" \
+      "$readme" "$HOMESERVER_SSH:$DEST_SERVER_USB/" 2>/dev/null &&
+    ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" \
+      "cd '$DEST_SERVER_USB' && sha256sum -c '$artifact.sha256' >/dev/null" 2>/dev/null; then
     ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "
       cd '$DEST_SERVER_USB' || exit 0
       ls -1 apiary-essentials-*.tar.gz* 2>/dev/null | grep -v '\.sha256\$' | sort -r \

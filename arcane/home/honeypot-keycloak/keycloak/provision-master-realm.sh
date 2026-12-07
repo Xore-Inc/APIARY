@@ -20,12 +20,14 @@ ADMIN_ID="${KEYCLOAK_ADMIN_CLIENT_ID:-apiary-ops-admin}"
 SETTINGS="${kc_lib_dir}/realm/master-realm-settings.json"
 
 case "${KEYCLOAK_PUBLIC_DOMAIN}" in
-  ""|*[!A-Za-z0-9.-]*) echo "invalid KEYCLOAK_PUBLIC_DOMAIN" >&2; exit 1 ;;
+  "" | *[!A-Za-z0-9.-]*)
+    echo "invalid KEYCLOAK_PUBLIC_DOMAIN" >&2; exit 1
+    ;;
 esac
 
 kc_login "${ADMIN_ID}" "${KEYCLOAK_SECRETS_DIR}/admin-client-secret"
 
-python3 - "${SETTINGS}" "${KEYCLOAK_PUBLIC_DOMAIN}" > "${kc_tmp}/master.json" <<'EOF'
+python3 - "${SETTINGS}" "${KEYCLOAK_PUBLIC_DOMAIN}" >"${kc_tmp}/master.json" <<'EOF'
 import json, sys
 rep = {k: v for k, v in json.load(open(sys.argv[1])).items() if not k.startswith("_")}
 print(json.dumps(rep).replace("example.invalid", sys.argv[2]))
@@ -34,8 +36,8 @@ kc_api PUT /master "${kc_tmp}/master.json" >/dev/null
 echo "applied $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "${kc_tmp}/master.json") master realm settings"
 
 flow_path="/master/authentication/flows/browser/executions"
-kc_api GET "${flow_path}" > "${kc_tmp}/execs.json"
-python3 - "${kc_tmp}/execs.json" > "${kc_tmp}/exec.json" <<'EOF'
+kc_api GET "${flow_path}" >"${kc_tmp}/execs.json"
+python3 - "${kc_tmp}/execs.json" >"${kc_tmp}/exec.json" <<'EOF'
 import json, sys
 execs = json.load(open(sys.argv[1]))
 hit = [e for e in execs if e.get("providerId") == "webauthn-authenticator"]

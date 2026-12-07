@@ -36,11 +36,19 @@ git_ref=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --apply) apply=true; shift ;;
-    --wipe) wipe=true; shift ;;
-    --no-restart) restart=false; shift ;;
-    --git-ref) git_ref="${2:?--git-ref requires a value}"; shift 2 ;;
-    -h|--help)
+    --apply)
+      apply=true; shift
+      ;;
+    --wipe)
+      wipe=true; shift
+      ;;
+    --no-restart)
+      restart=false; shift
+      ;;
+    --git-ref)
+      git_ref="${2:?--git-ref requires a value}"; shift 2
+      ;;
+    -h | --help)
       sed -n '4,24p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
@@ -114,7 +122,9 @@ stop_stacks() {
   local name dir
   for name in "${STOP_ORDER[@]}"; do
     dir="/opt/stacks/$name"
-    [[ -d "$dir" ]] || { log "skip $name (not deployed here)"; continue; }
+    [[ -d "$dir" ]] || {
+      log "skip $name (not deployed here)"; continue
+    }
     log "stopping $name"
     (cd "$dir" && docker compose -f compose.yml down) || log "WARNING: $name did not stop cleanly, continuing"
   done
@@ -126,7 +136,9 @@ start_stacks() {
   # elasticsearch-setup/arkime-init hang forever on a cold start otherwise.
   for name in honeypot-elk honeypot-init; do
     dir="/opt/stacks/$name"
-    [[ -d "$dir" ]] || { log "skip $name (not deployed here)"; continue; }
+    [[ -d "$dir" ]] || {
+      log "skip $name (not deployed here)"; continue
+    }
     log "starting $name"
     (cd "$dir" && docker compose -f compose.yml up -d) || log "WARNING: $name did not start cleanly, continuing"
     if [[ "$name" == "honeypot-elk" ]]; then
@@ -142,7 +154,9 @@ start_stacks() {
   for name in "${STOP_ORDER[@]}"; do
     [[ "$name" == "honeypot-elk" || "$name" == "honeypot-init" ]] && continue
     dir="/opt/stacks/$name"
-    [[ -d "$dir" ]] || { log "skip $name (not deployed here)"; continue; }
+    [[ -d "$dir" ]] || {
+      log "skip $name (not deployed here)"; continue
+    }
     log "starting $name"
     (cd "$dir" && docker compose -f compose.yml up -d) || log "WARNING: $name did not start cleanly, continuing"
   done

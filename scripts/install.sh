@@ -54,22 +54,42 @@ PASSTHROUGH=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --profile) PROFILE="${2:-}"; shift 2 ;;
-    --config)  CONFIG="${2:-}"; shift 2 ;;
-    -h|--help)
+    --profile)
+      PROFILE="${2:-}"; shift 2
+      ;;
+    --config)
+      CONFIG="${2:-}"; shift 2
+      ;;
+    -h | --help)
       # Only ours if no profile has been named yet; once one has, the
       # installer's own --help is the more useful answer.
-      if [[ -z "$PROFILE" ]]; then usage; exit 0; fi
-      PASSTHROUGH+=("$1"); shift ;;
-    *) PASSTHROUGH+=("$1"); shift ;;
+      if [[ -z "$PROFILE" ]]; then
+        usage; exit 0
+      fi
+      PASSTHROUGH+=("$1"); shift
+      ;;
+    *)
+      PASSTHROUGH+=("$1"); shift
+      ;;
   esac
 done
 
 case "$PROFILE" in
-  home) INSTALLER="$SCRIPT_DIR/install-homeserver.sh"; DEFAULT_CONF="$DEFAULT_CONF_DIR/install-home.conf" ;;
-  vps)  INSTALLER="$SCRIPT_DIR/install-vps.sh";        DEFAULT_CONF="$DEFAULT_CONF_DIR/install-vps.conf" ;;
-  "")   echo "--profile is required (home or vps)." >&2; usage >&2; exit 2 ;;
-  *)    echo "Unknown profile: $PROFILE (expected home or vps)." >&2; exit 2 ;;
+  home)
+    INSTALLER="$SCRIPT_DIR/install-homeserver.sh"
+    DEFAULT_CONF="$DEFAULT_CONF_DIR/install-home.conf"
+    ;;
+  vps)
+    INSTALLER="$SCRIPT_DIR/install-vps.sh"
+    DEFAULT_CONF="$DEFAULT_CONF_DIR/install-vps.conf"
+    ;;
+  "")
+    echo "--profile is required (home or vps)." >&2
+    usage >&2; exit 2
+    ;;
+  *)
+    echo "Unknown profile: $PROFILE (expected home or vps)." >&2; exit 2
+    ;;
 esac
 
 if [[ ! -x "$INSTALLER" ]]; then
@@ -84,7 +104,7 @@ NEEDS_CONFIG=1
 # installer would reject it as an unknown flag.
 for arg in "${PASSTHROUGH[@]}"; do
   case "$arg" in
-    --install-self|-h|--help) NEEDS_CONFIG=0 ;;
+    --install-self | -h | --help) NEEDS_CONFIG=0 ;;
   esac
 done
 

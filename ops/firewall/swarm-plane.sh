@@ -45,7 +45,9 @@ LOG_PREFIX_DENY="apiary-swarm-deny: "
 LOG_PREFIX_LAN="apiary-swarm-lan: "
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-die() { echo "swarm-plane: $*" >&2; exit 1; }
+die() {
+  echo "swarm-plane: $*" >&2; exit 1
+}
 log() { echo "swarm-plane: $*"; }
 
 need_root() { [ "$(id -u)" -eq 0 ] || die "run as root"; }
@@ -200,7 +202,9 @@ nm_connection_for() {
 
 bind_interface() {
   local ifc="$1" con
-  ip link show "$ifc" >/dev/null 2>&1 || { log "skip $ifc: interface does not exist yet"; return 0; }
+  ip link show "$ifc" >/dev/null 2>&1 || {
+    log "skip $ifc: interface does not exist yet"; return 0
+  }
   con="$(nm_connection_for "$ifc")"
   if [ -n "$con" ]; then
     # NetworkManager owns the zone binding of the interfaces it manages.
@@ -232,8 +236,8 @@ cmd_apply() {
   fi
   # target default = reject what no rule accepts; the priority-32767 rule
   # turns that into a logged drop.
-  [ "$(firewall-cmd --permanent --zone="$SWARM_ZONE" --get-target)" = "default" ] \
-    || firewall-cmd --permanent --zone="$SWARM_ZONE" --set-target=default >/dev/null
+  [ "$(firewall-cmd --permanent --zone="$SWARM_ZONE" --get-target)" = "default" ] ||
+    firewall-cmd --permanent --zone="$SWARM_ZONE" --set-target=default >/dev/null
   # No services: the stock zone template adds none, and ssh is peer-scoped.
   local s
   for s in $(firewall-cmd --permanent --zone="$SWARM_ZONE" --list-services); do
@@ -271,7 +275,11 @@ cmd_status_loaded() {
   firewall-cmd --check-config >/dev/null && echo "check-config: ok"
 }
 
-cmd_status() { need_root; load_env "$1"; cmd_status_loaded; }
+cmd_status() {
+  need_root
+  load_env "$1"
+  cmd_status_loaded
+}
 
 cmd_backup() {
   need_root
@@ -308,10 +316,27 @@ cmd_disarm() {
 }
 
 case "${1:-}" in
-  apply)  shift; cmd_apply "$@" ;;
-  status) shift; cmd_status "$@" ;;
-  backup) shift; cmd_backup "$@" ;;
-  arm)    shift; cmd_arm "$@" ;;
-  disarm) shift; cmd_disarm ;;
-  *) sed -n '2,40p' "$0" | sed -n '/^# Usage/,/^# Every/p'; exit 2 ;;
+  apply)
+    shift
+    cmd_apply "$@"
+    ;;
+  status)
+    shift
+    cmd_status "$@"
+    ;;
+  backup)
+    shift
+    cmd_backup "$@"
+    ;;
+  arm)
+    shift
+    cmd_arm "$@"
+    ;;
+  disarm)
+    shift
+    cmd_disarm
+    ;;
+  *)
+    sed -n '2,40p' "$0" | sed -n '/^# Usage/,/^# Every/p'; exit 2
+    ;;
 esac

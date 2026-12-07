@@ -28,18 +28,18 @@
 set -u
 
 PORT="${1:-5060}"
-WINDOW=2  # below the compose healthcheck's own 5s kill window
+WINDOW=2 # below the compose healthcheck's own 5s kill window
 
 request='OPTIONS sip:sentrypeer@127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1:50701;branch=z9hG4bKhealthcheck\r\nFrom: <sip:probe@127.0.0.1>;tag=healthcheck\r\nTo: <sip:sentrypeer@127.0.0.1>\r\nCall-ID: healthcheck@127.0.0.1\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n'
 
 reply=$(printf '%b' "$request" | nc -u -w "$WINDOW" 127.0.0.1 "$PORT" 2>/dev/null | head -c 256)
 
 case $reply in
-    *"SIP/"*)
-        exit 0
-        ;;
-    *)
-        echo "probe: no timely SIP response on :$PORT/udp" >&2
-        exit 1
-        ;;
+  *"SIP/"*)
+    exit 0
+    ;;
+  *)
+    echo "probe: no timely SIP response on :$PORT/udp" >&2
+    exit 1
+    ;;
 esac

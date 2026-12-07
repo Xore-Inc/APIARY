@@ -49,7 +49,7 @@ for f in "${scripts[@]}"; do
 done
 
 echo
-if (( ${#orphans[@]} == 0 )); then
+if ((${#orphans[@]} == 0)); then
   echo "no unreferenced scripts."
   exit 0
 fi

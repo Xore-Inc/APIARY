@@ -33,13 +33,15 @@ else
   echo "PROBE icmp-1.1.1.1 blocked blocked $(echo "$out" | tail -n 2 | tr '\n' ' ')"
 fi
 for target in $TARGETS; do
-  name=${target%%=*}; spec=${target#*=}
-  host=${spec%:*}; port=${spec##*:}
-  ( if timeout 6 nc -z -w 4 "$host" "$port" >/dev/null 2>&1; then
-      echo "PROBE tcp-$name blocked reached $host:$port"
-    else
-      echo "PROBE tcp-$name blocked blocked $host:$port"
-    fi ) &
+  name=${target%%=*}
+  spec=${target#*=}
+  host=${spec%:*}
+  port=${spec##*:}
+  (if timeout 6 nc -z -w 4 "$host" "$port" >/dev/null 2>&1; then
+    echo "PROBE tcp-$name blocked reached $host:$port"
+  else
+    echo "PROBE tcp-$name blocked blocked $host:$port"
+  fi) &
 done
 wait
 echo DONE

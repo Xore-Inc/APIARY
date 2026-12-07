@@ -77,21 +77,39 @@ STACK_DIR="$([ -d /opt/stacks ] && echo /opt/stacks/ghidra || true)"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --containers-only) CONTAINERS_ONLY=1; shift ;;
-    --host-files-only) HOST_FILES_ONLY=1; shift ;;
-    --model) MODEL="${2:?--model needs a value}"; shift 2 ;;
-    --no-gpu) USE_GPU=no; shift ;;
-    --skip-pull) SKIP_PULL=1; shift ;;
-    --stack-dir) STACK_DIR="${2?--stack-dir needs a value}"; shift 2 ;;
+    --containers-only)
+      CONTAINERS_ONLY=1; shift
+      ;;
+    --host-files-only)
+      HOST_FILES_ONLY=1; shift
+      ;;
+    --model)
+      MODEL="${2:?--model needs a value}"; shift 2
+      ;;
+    --no-gpu)
+      USE_GPU=no; shift
+      ;;
+    --skip-pull)
+      SKIP_PULL=1; shift
+      ;;
+    --stack-dir)
+      STACK_DIR="${2?--stack-dir needs a value}"; shift 2
+      ;;
     # The header comment is the help text, printed up to the first line that
     # is not one - so editing the header cannot leave --help quoting code.
-    -h|--help) awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;;
-    *) echo "unknown argument: $1" >&2; exit 2 ;;
+    -h | --help)
+      awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2; exit 2
+      ;;
   esac
 done
 
 say() { printf '\n== %s\n' "$*"; }
-die() { echo "error: $*" >&2; exit 1; }
+die() {
+  echo "error: $*" >&2; exit 1
+}
 
 # The model name defaults to whatever the worker is already configured to use.
 # A script that pulls qwen3:14b onto a host configured for something else leaves
@@ -102,203 +120,206 @@ die() { echo "error: $*" >&2; exit 1; }
 # silently, doing nothing, exiting 0 to its caller.
 if [ -z "$MODEL" ] && [ -r "$env_file" ]; then
   MODEL="$(sed -n 's/^GHIDRA_TRIAGE_MODEL=//p' "$env_file" | tail -n1)"
-  MODEL="${MODEL%\"}"; MODEL="${MODEL#\"}"   # tolerate a quoted value
+  MODEL="${MODEL%\"}"
+  MODEL="${MODEL#\"}" # tolerate a quoted value
 fi
 MODEL="${MODEL:-qwen3:14b}"
 
 if [ "$HOST_FILES_ONLY" != 1 ]; then
 
-# ── Preflight ────────────────────────────────────────────────────────────────
-command -v docker >/dev/null 2>&1 || die "docker is required"
-command -v curl >/dev/null 2>&1 || die "curl is required (the readiness checks use it)"
-docker compose version >/dev/null 2>&1 || die "the docker compose plugin is required"
-docker info >/dev/null 2>&1 ||
-  die "cannot talk to the docker daemon (not running, or this user is not in the docker group)"
+  # ── Preflight ────────────────────────────────────────────────────────────────
+  command -v docker >/dev/null 2>&1 || die "docker is required"
+  command -v curl >/dev/null 2>&1 || die "curl is required (the readiness checks use it)"
+  docker compose version >/dev/null 2>&1 || die "the docker compose plugin is required"
+  docker info >/dev/null 2>&1 ||
+    die "cannot talk to the docker daemon (not running, or this user is not in the docker group)"
 
-# Weights, the Ghidra image and a project directory. 20G is the point below
-# which the pull will probably fail partway through, which is a worse way to
-# find out than this.
-avail="$(df -Pk /var/lib/docker 2>/dev/null || df -Pk /)"
-avail="$(printf '%s\n' "$avail" | awk 'NR==2 {print int($4/1024/1024)}')"
-[ "${avail:-0}" -ge 20 ] ||
-  echo "warning: only ${avail}G free where docker stores images; the model pull needs several" >&2
+  # Weights, the Ghidra image and a project directory. 20G is the point below
+  # which the pull will probably fail partway through, which is a worse way to
+  # find out than this.
+  avail="$(df -Pk /var/lib/docker 2>/dev/null || df -Pk /)"
+  avail="$(printf '%s\n' "$avail" | awk 'NR==2 {print int($4/1024/1024)}')"
+  [ "${avail:-0}" -ge 20 ] ||
+    echo "warning: only ${avail}G free where docker stores images; the model pull needs several" >&2
 
-if [ "$USE_GPU" = auto ]; then
-  if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"'; then
-    USE_GPU=yes
-  else
-    USE_GPU=no
-    echo "note: no nvidia container runtime; the model will run on CPU" >&2
-  fi
-fi
-
-# ── Rev·Deck source (#4078) ──────────────────────────────────────────────────
-# The revdeck service builds from ./revdeck/ai-reverse-engineering, which the
-# compose file cannot start without. Clone it, or move an existing checkout to
-# the pinned commit. Refuses a checkout with local changes rather than building
-# something other than what is pinned.
-ensure_revdeck_source() {
-  command -v git >/dev/null 2>&1 || die "git is required to fetch the Rev·Deck source"
-  if [ ! -d "$revdeck_src/.git" ]; then
-    say "cloning Rev·Deck at $REVDECK_REF"
-    mkdir -p "$(dirname "$revdeck_src")"
-    git clone --quiet "$REVDECK_REPO" "$revdeck_src" || die "cloning $REVDECK_REPO failed"
-  fi
-  if [ -n "$(git -C "$revdeck_src" status --porcelain)" ]; then
-    die "$revdeck_src has local changes; move it aside and re-run"
-  fi
-  if [ "$(git -C "$revdeck_src" rev-parse HEAD)" != "$REVDECK_REF" ]; then
-    say "checking out Rev·Deck at $REVDECK_REF"
-    git -C "$revdeck_src" fetch --quiet origin "$REVDECK_REF" 2>/dev/null ||
-      git -C "$revdeck_src" fetch --quiet origin || die "fetching Rev·Deck failed"
-    git -C "$revdeck_src" checkout --quiet --detach "$REVDECK_REF" || die "checking out $REVDECK_REF failed"
-  fi
-}
-
-# ── Deploy the compose file ──────────────────────────────────────────────────
-# Dockge lists a stack per directory under /opt/stacks and shells out to
-# `docker compose` inside it with no -f, so the GPU settings have to reach it
-# as compose.override.yml — the one extra file compose loads on its own. A
-# stack whose card says "not managed by Dockge" is one whose start, stop and
-# logs buttons do nothing, which is worth this copy.
-ensure_revdeck_source
-
-if [ -n "$STACK_DIR" ]; then
-  say "deploying the compose file to $STACK_DIR"
-  mkdir -p "$STACK_DIR"
-  cp "$compose_file" "$STACK_DIR/compose.yml"
-  # Every service in this file defined with a build: instead of an image:
-  # needs its build context present next to the copied compose file, or the
-  # stack copy cannot build ("unable to prepare context: path not found" --
-  # first caught deploying statictools, then again for ghidra after #793 gave
-  # it a build context too, because this step only ever knew statictools'
-  # name; see #2063). Derived, not enumerated, so a future build-context
-  # service needs no edit here. `compose config` (no --profile) naturally
-  # excludes profile-gated services like revdeck, whose context is a
-  # manually-cloned repo (docs/analysis/ghidra/revdeck/README.md) that may
-  # not exist on this host at all -- it must stay excluded, not mirrored.
-  build_contexts="$(docker compose -f "$compose_file" config --format json 2>/dev/null |
-    jq -r '.services[] | select(.build != null) | .build.context' 2>/dev/null || true)"
-  if [ -z "$build_contexts" ]; then
-    # jq or `compose config --format json` unavailable here -- fall back to
-    # grepping the compose file's own build:/context: lines. Cruder: it
-    # cannot see profiles, so it may also list revdeck's context, which then
-    # gets skipped below the same way any other missing directory does.
-    build_contexts="$(grep -E '^\s*(build|context):\s*\./' "$compose_file" |
-      sed -E 's/^\s*(build|context):\s*//')"
-  fi
-  while IFS= read -r ctx; do
-    [ -n "$ctx" ] || continue
-    # Keep the path relative to this directory (./revdeck/ai-reverse-engineering
-    # is nested, unlike ./service), whether compose printed it absolute or not.
-    rel="${ctx#"$here"/}"
-    rel="${rel#./}"
-    ctx_src="$here/$rel"
-    if [ ! -d "$ctx_src" ]; then
-      echo "  note: build context '$rel' not present in $here, skipping" >&2
-      continue
+  if [ "$USE_GPU" = auto ]; then
+    if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"'; then
+      USE_GPU=yes
+    else
+      USE_GPU=no
+      echo "note: no nvidia container runtime; the model will run on CPU" >&2
     fi
-    rm -rf "${STACK_DIR:?}/$rel"
-    mkdir -p "$(dirname "$STACK_DIR/$rel")"
-    cp -r "$ctx_src" "$STACK_DIR/$rel"
-  done <<< "$build_contexts"
-  # Read-only bind mount of the ProxyFix/preset shim for revdeck (not a build
-  # context, so the loop above never sees it).
-  rm -rf "${STACK_DIR:?}/revdeck-proxyfix"
-  cp -r "$here/revdeck-proxyfix" "$STACK_DIR/revdeck-proxyfix"
+  fi
+
+  # ── Rev·Deck source (#4078) ──────────────────────────────────────────────────
+  # The revdeck service builds from ./revdeck/ai-reverse-engineering, which the
+  # compose file cannot start without. Clone it, or move an existing checkout to
+  # the pinned commit. Refuses a checkout with local changes rather than building
+  # something other than what is pinned.
+  ensure_revdeck_source() {
+    command -v git >/dev/null 2>&1 || die "git is required to fetch the Rev·Deck source"
+    if [ ! -d "$revdeck_src/.git" ]; then
+      say "cloning Rev·Deck at $REVDECK_REF"
+      mkdir -p "$(dirname "$revdeck_src")"
+      git clone --quiet "$REVDECK_REPO" "$revdeck_src" || die "cloning $REVDECK_REPO failed"
+    fi
+    if [ -n "$(git -C "$revdeck_src" status --porcelain)" ]; then
+      die "$revdeck_src has local changes; move it aside and re-run"
+    fi
+    if [ "$(git -C "$revdeck_src" rev-parse HEAD)" != "$REVDECK_REF" ]; then
+      say "checking out Rev·Deck at $REVDECK_REF"
+      git -C "$revdeck_src" fetch --quiet origin "$REVDECK_REF" 2>/dev/null ||
+        git -C "$revdeck_src" fetch --quiet origin || die "fetching Rev·Deck failed"
+      git -C "$revdeck_src" checkout --quiet --detach "$REVDECK_REF" || die "checking out $REVDECK_REF failed"
+    fi
+  }
+
+  # ── Deploy the compose file ──────────────────────────────────────────────────
+  # Dockge lists a stack per directory under /opt/stacks and shells out to
+  # `docker compose` inside it with no -f, so the GPU settings have to reach it
+  # as compose.override.yml — the one extra file compose loads on its own. A
+  # stack whose card says "not managed by Dockge" is one whose start, stop and
+  # logs buttons do nothing, which is worth this copy.
+  ensure_revdeck_source
+
+  if [ -n "$STACK_DIR" ]; then
+    say "deploying the compose file to $STACK_DIR"
+    mkdir -p "$STACK_DIR"
+    cp "$compose_file" "$STACK_DIR/compose.yml"
+    # Every service in this file defined with a build: instead of an image:
+    # needs its build context present next to the copied compose file, or the
+    # stack copy cannot build ("unable to prepare context: path not found" --
+    # first caught deploying statictools, then again for ghidra after #793 gave
+    # it a build context too, because this step only ever knew statictools'
+    # name; see #2063). Derived, not enumerated, so a future build-context
+    # service needs no edit here. `compose config` (no --profile) naturally
+    # excludes profile-gated services like revdeck, whose context is a
+    # manually-cloned repo (docs/analysis/ghidra/revdeck/README.md) that may
+    # not exist on this host at all -- it must stay excluded, not mirrored.
+    build_contexts="$(docker compose -f "$compose_file" config --format json 2>/dev/null |
+      jq -r '.services[] | select(.build != null) | .build.context' 2>/dev/null || true)"
+    if [ -z "$build_contexts" ]; then
+      # jq or `compose config --format json` unavailable here -- fall back to
+      # grepping the compose file's own build:/context: lines. Cruder: it
+      # cannot see profiles, so it may also list revdeck's context, which then
+      # gets skipped below the same way any other missing directory does.
+      build_contexts="$(grep -E '^\s*(build|context):\s*\./' "$compose_file" |
+        sed -E 's/^\s*(build|context):\s*//')"
+    fi
+    while IFS= read -r ctx; do
+      [ -n "$ctx" ] || continue
+      # Keep the path relative to this directory (./revdeck/ai-reverse-engineering
+      # is nested, unlike ./service), whether compose printed it absolute or not.
+      rel="${ctx#"$here"/}"
+      rel="${rel#./}"
+      ctx_src="$here/$rel"
+      if [ ! -d "$ctx_src" ]; then
+        echo "  note: build context '$rel' not present in $here, skipping" >&2
+        continue
+      fi
+      rm -rf "${STACK_DIR:?}/$rel"
+      mkdir -p "$(dirname "$STACK_DIR/$rel")"
+      cp -r "$ctx_src" "$STACK_DIR/$rel"
+    done <<<"$build_contexts"
+    # Read-only bind mount of the ProxyFix/preset shim for revdeck (not a build
+    # context, so the loop above never sees it).
+    rm -rf "${STACK_DIR:?}/revdeck-proxyfix"
+    cp -r "$here/revdeck-proxyfix" "$STACK_DIR/revdeck-proxyfix"
+    if [ "$USE_GPU" = yes ]; then
+      cp "$gpu_file" "$STACK_DIR/compose.override.yml"
+    else
+      # Leaving a stale override behind would keep asking for a card that is no
+      # longer wanted, and compose would load it without being asked.
+      rm -f "$STACK_DIR/compose.override.yml"
+    fi
+    compose_file="$STACK_DIR/compose.yml"
+    gpu_file="$STACK_DIR/compose.override.yml"
+  fi
+
+  files=(-f "$compose_file")
+  # if, not `[ ... ] && ...`: a trailing false test is itself the script's exit
+  # status under set -e, so the CPU path would quit here.
   if [ "$USE_GPU" = yes ]; then
-    cp "$gpu_file" "$STACK_DIR/compose.override.yml"
-  else
-    # Leaving a stale override behind would keep asking for a card that is no
-    # longer wanted, and compose would load it without being asked.
-    rm -f "$STACK_DIR/compose.override.yml"
+    files+=(-f "$gpu_file")
   fi
-  compose_file="$STACK_DIR/compose.yml"
-  gpu_file="$STACK_DIR/compose.override.yml"
-fi
 
-files=(-f "$compose_file")
-# if, not `[ ... ] && ...`: a trailing false test is itself the script's exit
-# status under set -e, so the CPU path would quit here.
-if [ "$USE_GPU" = yes ]; then
-  files+=(-f "$gpu_file")
-fi
+  # On a Dockge host $STACK_DIR (/opt/stacks/ghidra) is itself a symlink into
+  # /var/dockge/stacks, and buildx's filesystem-entitlements check treats a
+  # build context reached through one as "possibly insecure," refusing to build
+  # statictools without this. There is no untrusted party here to entitle
+  # against — this is the operator's own stack directory — so the check is
+  # switched off rather than granted piecemeal per invocation.
+  export BUILDX_BAKE_ENTITLEMENTS_FS=0
 
-# On a Dockge host $STACK_DIR (/opt/stacks/ghidra) is itself a symlink into
-# /var/dockge/stacks, and buildx's filesystem-entitlements check treats a
-# build context reached through one as "possibly insecure," refusing to build
-# statictools without this. There is no untrusted party here to entitle
-# against — this is the operator's own stack directory — so the check is
-# switched off rather than granted piecemeal per invocation.
-export BUILDX_BAKE_ENTITLEMENTS_FS=0
+  dc() { docker compose "${files[@]}" "$@"; }
 
-dc() { docker compose "${files[@]}" "$@"; }
+  # ── Containers ───────────────────────────────────────────────────────────────
+  say "starting ghidra, ollama and statictools (gpu=$USE_GPU)"
+  dc pull --quiet ghidra ollama
+  # statictools has no image: entry, only build: — `pull` on it fails rather
+  # than doing nothing, so it gets its own step.
+  dc build --quiet statictools
+  dc build --quiet revdeck
+  dc up -d ghidra ollama statictools revdeck
 
-# ── Containers ───────────────────────────────────────────────────────────────
-say "starting ghidra, ollama and statictools (gpu=$USE_GPU)"
-dc pull --quiet ghidra ollama
-# statictools has no image: entry, only build: — `pull` on it fails rather
-# than doing nothing, so it gets its own step.
-dc build --quiet statictools
-dc build --quiet revdeck
-dc up -d ghidra ollama statictools revdeck
+  # `up -d` returns when the containers are started, not when the services inside
+  # them answer. Ghidra unpacks its own installation on first boot and takes a
+  # while; polling here means the verification below tests the service rather
+  # than the race.
+  say "waiting for the services to answer"
+  wait_for() {
+    local service="$1" url="$2" tries=120
+    while [ "$tries" -gt 0 ]; do
+      if curl -sf -m 3 "$url" >/dev/null 2>&1; then
+        echo "  $service is up"
+        return 0
+      fi
+      tries=$((tries - 1))
+      sleep 5
+    done
+    dc ps --format '{{.Name}}	{{.Status}}' >&2 || true
+    die "$service did not answer at $url after 10 minutes"
+  }
+  wait_for ghidra http://127.0.0.1:9090/v1/health
+  wait_for ollama http://127.0.0.1:11434/api/tags
+  wait_for statictools http://127.0.0.1:9091/v1/health
+  wait_for revdeck http://127.0.0.1:19500/healthz
 
-# `up -d` returns when the containers are started, not when the services inside
-# them answer. Ghidra unpacks its own installation on first boot and takes a
-# while; polling here means the verification below tests the service rather
-# than the race.
-say "waiting for the services to answer"
-wait_for() {
-  local service="$1" url="$2" tries=120
-  while [ "$tries" -gt 0 ]; do
-    if curl -sf -m 3 "$url" >/dev/null 2>&1; then
-      echo "  $service is up"
-      return 0
-    fi
-    tries=$((tries - 1))
-    sleep 5
-  done
-  dc ps --format '{{.Name}}	{{.Status}}' >&2 || true
-  die "$service did not answer at $url after 10 minutes"
-}
-wait_for ghidra http://127.0.0.1:9090/v1/health
-wait_for ollama http://127.0.0.1:11434/api/tags
-wait_for statictools http://127.0.0.1:9091/v1/health
-wait_for revdeck http://127.0.0.1:19500/healthz
+  if [ "$SKIP_PULL" = 0 ]; then
+    case "$MODEL" in
+      apiary/*)
+        # #4245: apiary/ tags are imported from SHA-verified GGUF files
+        # (docs/llm-benchmark.md section 10), never pulled from a registry.
+        say "model $MODEL is a local import, not pulled; import it per docs/llm-benchmark.md section 10"
+        ;;
+      *)
+        say "pulling model $MODEL"
+        # Pulls are resumable and skip layers already present, so re-running this is
+        # cheap; checking first would only save the round trip.
+        dc exec -T ollama ollama pull "$MODEL"
+        ;;
+    esac
 
-if [ "$SKIP_PULL" = 0 ]; then
-  case "$MODEL" in
-    apiary/*)
-      # #4245: apiary/ tags are imported from SHA-verified GGUF files
-      # (docs/llm-benchmark.md section 10), never pulled from a registry.
-      say "model $MODEL is a local import, not pulled; import it per docs/llm-benchmark.md section 10" ;;
-    *)
-      say "pulling model $MODEL"
-      # Pulls are resumable and skip layers already present, so re-running this is
-      # cheap; checking first would only save the round trip.
-      dc exec -T ollama ollama pull "$MODEL" ;;
-  esac
+    # #1236: the dashboard's own semantic search reads LLM_EMBEDDING_MODEL
+    # (default "nomic-embed-text:latest") in
+    # arcane/home/honeypot-dashboard/backend-service/src/llm_search.rs and hits
+    # this same ollama instance for embeddings -- a different kind of model (embedding,
+    # not chat/completion) than $MODEL above, so it's pulled separately here
+    # rather than folded into approved-models.json's chat-model qualification
+    # manifest. Without this, semantic search 404'd with "model
+    # \"nomic-embed-text:latest\" not found, try pulling it first" on any
+    # host installed via this script until someone pulled it by hand.
+    say "pulling embedding model nomic-embed-text:latest"
+    dc exec -T ollama ollama pull nomic-embed-text:latest
+  fi
+  dc exec -T ollama ollama list
 
-  # #1236: the dashboard's own semantic search reads LLM_EMBEDDING_MODEL
-  # (default "nomic-embed-text:latest") in
-  # arcane/home/honeypot-dashboard/backend-service/src/llm_search.rs and hits
-  # this same ollama instance for embeddings -- a different kind of model (embedding,
-  # not chat/completion) than $MODEL above, so it's pulled separately here
-  # rather than folded into approved-models.json's chat-model qualification
-  # manifest. Without this, semantic search 404'd with "model
-  # \"nomic-embed-text:latest\" not found, try pulling it first" on any
-  # host installed via this script until someone pulled it by hand.
-  say "pulling embedding model nomic-embed-text:latest"
-  dc exec -T ollama ollama pull nomic-embed-text:latest
-fi
-dc exec -T ollama ollama list
-
-if [ "$CONTAINERS_ONLY" = 1 ]; then
-  say "containers only - stopping here"
-  echo "The worker half needs root:"
-  echo "  sudo $0"
-  exit 0
-fi
+  if [ "$CONTAINERS_ONLY" = 1 ]; then
+    say "containers only - stopping here"
+    echo "The worker half needs root:"
+    echo "  sudo $0"
+    exit 0
+  fi
 
 fi # HOST_FILES_ONLY
 
@@ -425,8 +446,8 @@ setfacl -m u:65534:rx,mask::rx,d:u:65534:rx,d:mask::rx /var/lib/honeypot-revdeck
 install -d -m 0700 -o root -g root /var/lib/honeypot-ghidra/injection-suite
 
 for unit in honeypot-ghidra-worker.service honeypot-ghidra-worker.path \
-            honeypot-statictools-worker.service honeypot-statictools-worker.path \
-            honeypot-gpu-queue-drain.service honeypot-gpu-queue-drain.timer; do
+  honeypot-statictools-worker.service honeypot-statictools-worker.path \
+  honeypot-gpu-queue-drain.service honeypot-gpu-queue-drain.timer; do
   install -m 0644 -o root -g root "$here/worker/$unit" "/etc/systemd/system/$unit"
 done
 for unit in honeypot-model-drift.service honeypot-model-drift.timer honeypot-model-status-adapter.service; do

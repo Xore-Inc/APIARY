@@ -28,7 +28,10 @@ rex86_wait_for_gpu_drivers
 echo "=== RETRY QUEUE: GPU free, starting $(date -u +%FT%TZ) ==="
 
 retry() {
-  name="$1"; adapter_dir="$2"; base_repo="$3"; base_rev="$4"
+  name="$1"
+  adapter_dir="$2"
+  base_repo="$3"
+  base_rev="$4"
   if [[ -f "$WORK/other-models/${name}.corpus_eval.out" ]]; then
     echo "=== ${name}: already has a corpus_eval result, skipping ==="
     return 0
@@ -46,8 +49,8 @@ retry() {
 # retried result describes -- the pinning hook already existed on
 # rex86_run_one.sh but nothing here was passing it (#2055 item 4).
 retry codellama-13B "codellama-13B_adapter/codellama-13B-fine-tuned" "codellama/CodeLlama-13b-hf" 8da65ff4ee20f74ecd107ca9d54f9f121b279860
-retry qwen-14B      "qwen-14B_adapter/qwen-14B-fine-tuned"           "unsloth/Qwen2.5-Coder-14B"   2918ea29941f20821b1ec4087d774ac0e5fa83e2
-retry codellama-34B "codellama-34B_adapter/codellama-34B-fine-tuned" "codellama/CodeLlama-34b-hf"  6008b9656730b71c7d19a15370c7ff6d2902f4ef
-retry qwen-32B      "qwen-32B_adapter/qwen-32B-fine-tuned"           "unsloth/Qwen2.5-Coder-32B"   8254c9d762e71c50966e6b0da5a0bcf72fa6fc23
+retry qwen-14B "qwen-14B_adapter/qwen-14B-fine-tuned" "unsloth/Qwen2.5-Coder-14B" 2918ea29941f20821b1ec4087d774ac0e5fa83e2
+retry codellama-34B "codellama-34B_adapter/codellama-34B-fine-tuned" "codellama/CodeLlama-34b-hf" 6008b9656730b71c7d19a15370c7ff6d2902f4ef
+retry qwen-32B "qwen-32B_adapter/qwen-32B-fine-tuned" "unsloth/Qwen2.5-Coder-32B" 8254c9d762e71c50966e6b0da5a0bcf72fa6fc23
 
 echo "=== RETRY QUEUE DONE $(date -u +%FT%TZ) ==="

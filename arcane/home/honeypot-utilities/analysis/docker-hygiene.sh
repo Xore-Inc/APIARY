@@ -40,9 +40,9 @@ set -eu
 # socket -- same trust boundary autoheal already uses, IMAGES=1 added
 # alongside its existing CONTAINERS=1/POST=1 grant for this job specifically.
 
-interval="${HYGIENE_INTERVAL:-604800}"   # weekly by default
+interval="${HYGIENE_INTERVAL:-604800}" # weekly by default
 start_delay="${HYGIENE_START_DELAY:-300}"
-image_max_age_hours="${HYGIENE_IMAGE_MAX_AGE_HOURS:-168}"  # 1 week
+image_max_age_hours="${HYGIENE_IMAGE_MAX_AGE_HOURS:-168}" # 1 week
 keep_label="apiary.hygiene=keep"
 compose_label="com.docker.compose.project"
 # Optional extra label (key=value) every removal candidate must carry. Unset
@@ -77,16 +77,28 @@ prune_containers() {
   stopped='{"status":["created","exited","dead"]'
   [ -z "$scope_label" ] || stopped="$stopped,\"label\":[\"$scope_label\"]"
   stopped="$stopped}"
-  candidates="$(list_ids "$stopped")" || { log "container list request failed, skipping container pass"; return 0; }
-  keep="$(list_ids "{\"label\":[\"$keep_label\"]}")" || { log "keep-label list request failed, skipping container pass"; return 0; }
-  compose="$(list_ids "{\"label\":[\"$compose_label\"]}")" || { log "compose-label list request failed, skipping container pass"; return 0; }
+  candidates="$(list_ids "$stopped")" || {
+    log "container list request failed, skipping container pass"; return 0
+  }
+  keep="$(list_ids "{\"label\":[\"$keep_label\"]}")" || {
+    log "keep-label list request failed, skipping container pass"; return 0
+  }
+  compose="$(list_ids "{\"label\":[\"$compose_label\"]}")" || {
+    log "compose-label list request failed, skipping container pass"; return 0
+  }
   keep=" $(printf '%s ' $keep) "
   compose=" $(printf '%s ' $compose) "
 
   removed=0 kept=0 managed=0 failed=0
   for id in $candidates; do
-    case "$keep" in *" $id "*) kept=$((kept + 1)); continue ;; esac
-    case "$compose" in *" $id "*) managed=$((managed + 1)); continue ;; esac
+    case "$keep" in *" $id "*)
+      kept=$((kept + 1)); continue
+      ;;
+    esac
+    case "$compose" in *" $id "*)
+      managed=$((managed + 1)); continue
+      ;;
+    esac
     # Plain DELETE: no force (a container that started since the list is
     # refused with 409) and no volume removal, like prune.
     if curl -fsS -X DELETE "$docker_host/containers/$id" >/dev/null 2>&1; then

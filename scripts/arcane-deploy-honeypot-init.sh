@@ -83,8 +83,8 @@ arcane_api() {
 # find_project_id -- resolves honeypot-init's project id by name so this
 # script survives a project being recreated (a fresh id) without editing.
 find_project_id() {
-  arcane_api GET "/agents/0/projects?limit=100" \
-    | jq -r --arg n "$PROJECT_NAME" '(.data // .) | .[] | select(.name == $n) | .id' | head -1
+  arcane_api GET "/agents/0/projects?limit=100" |
+    jq -r --arg n "$PROJECT_NAME" '(.data // .) | .[] | select(.name == $n) | .id' | head -1
 }
 
 # verify_one_shots_completed -- the actual safety check. Queries docker
@@ -114,7 +114,7 @@ verify_one_shots_completed() {
   local timeout_sec="${VERIFY_TIMEOUT_SEC:-120}"
   local waited=0
   local ps_json=""
-  while (( waited < timeout_sec )); do
+  while ((waited < timeout_sec)); do
     ps_json=$(cd "$project_dir" && docker compose -f compose.yml ps -a --format json) || {
       echo "FAIL  cannot verify: docker compose ps failed in $project_dir" >&2
       return 1
@@ -125,11 +125,11 @@ verify_one_shots_completed() {
       st=$(jq -r --arg s "$svc" 'select(.Service == $s) | .State' <<<"$ps_json" 2>/dev/null | head -1)
       [[ "$st" == "running" || "$st" == "created" || -z "$st" ]] && still_running=1
     done
-    (( still_running == 0 )) && break
+    ((still_running == 0)) && break
     sleep 3
-    waited=$(( waited + 3 ))
+    waited=$((waited + 3))
   done
-  if (( waited >= timeout_sec )); then
+  if ((waited >= timeout_sec)); then
     echo "-- timed out after ${timeout_sec}s waiting for all one-shot jobs to reach a terminal state; judging on whatever's there now" >&2
   fi
 
@@ -159,11 +159,13 @@ main() {
   for arg in "$@"; do
     case "$arg" in
       --apply) apply=1 ;;
-      -h|--help)
+      -h | --help)
         sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
         exit 0
         ;;
-      *) echo "unknown argument: $arg" >&2; exit 2 ;;
+      *)
+        echo "unknown argument: $arg" >&2; exit 2
+        ;;
     esac
   done
 
@@ -190,9 +192,9 @@ main() {
   redeploy_resp=$(curl -sS -N -m 600 -X POST \
     "${ARCANE_URL%/}/api/agents/0/projects/$project_id/deploy?action=redeploy" \
     -H "X-API-Key: $ARCANE_API_KEY" -H "Content-Type: application/json") || {
-    echo "FAIL  $PROJECT_NAME: redeploy request itself failed (network/HTTP-level)"
-    exit 1
-  }
+      echo "FAIL  $PROJECT_NAME: redeploy request itself failed (network/HTTP-level)"
+      exit 1
+    }
 
   if grep -q '"done":[[:space:]]*true' <<<"$redeploy_resp"; then
     echo "PASS  $PROJECT_NAME: redeploy completed clean, no override needed"

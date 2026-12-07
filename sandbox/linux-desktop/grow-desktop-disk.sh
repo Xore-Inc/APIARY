@@ -10,9 +10,13 @@
 # replaces it with a new .sha256 while the Linux worker lock is held, and the
 # inventory is rewritten. The persona sidecar's disk size is updated to match.
 set -euo pipefail
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 size=${1:-120G}
-[[ $size =~ ^[0-9]+G$ ]] || { echo "SIZE must look like 120G" >&2; exit 2; }
+[[ $size =~ ^[0-9]+G$ ]] || {
+  echo "SIZE must look like 120G" >&2; exit 2
+}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 sandbox_dir=${SANDBOX_DIR:-$(cd -- "$here/.." && pwd)}
 base_dir=/var/lib/honeypot-sandbox/base
@@ -29,7 +33,9 @@ cp -a -- "$image" "$image.sha256" "$persona" "$backup/"
 part=$(virt-filesystems --filesystems --long -a "$image" |
   awk 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "Size") c = i; next} $2 == "filesystem" && $3 == "ext4" && c {print $c, $1}' |
   sort -nr | awk 'NR == 1 {print $2}')
-[[ $part == /dev/* ]] || { echo "no root filesystem found" >&2; exit 1; }
+[[ $part == /dev/* ]] || {
+  echo "no root filesystem found" >&2; exit 1
+}
 qemu-img create -q -f qcow2 -o cluster_size=65536 "$work/grown.qcow2" "$size"
 virt-resize --quiet --expand "$part" "$image" "$work/grown.qcow2"
 sha256sum "$work/grown.qcow2" | awk '{print $1"  ubuntu-desktop.qcow2"}' >"$work/grown.qcow2.sha256"

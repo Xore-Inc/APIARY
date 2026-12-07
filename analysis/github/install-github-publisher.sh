@@ -10,7 +10,9 @@
 # header, and WORK-LEDGER.md rule 7.
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 # #2083: each of these is load-bearing downstream -- setfacl is what
 # re-grants uid 65534 write access to the spool on every drain run
 # (process-github-requests.sh; without the 'acl' package that grant
@@ -25,29 +27,33 @@ for cmd in git jq zip file setfacl; do
   fi
 done
 # #4141: rule validation runs under the build-box venv with yara-python (see the collect unit).
-[[ -x /opt/apiary-rules-tools/bin/python ]] || { echo "/opt/apiary-rules-tools/bin/python is required" \
-  "(yara-python, sigma-cli; see docs/PAYLOAD-EXPORT.md)" >&2; exit 1; }
-[[ -x /usr/bin/python3 ]] || { echo "/usr/bin/python3 is required" \
-  "(honeypot-github-collect.service hardcodes that path)" >&2; exit 1; }
+[[ -x /opt/apiary-rules-tools/bin/python ]] || {
+  echo "/opt/apiary-rules-tools/bin/python is required" \
+    "(yara-python, sigma-cli; see docs/PAYLOAD-EXPORT.md)" >&2; exit 1
+}
+[[ -x /usr/bin/python3 ]] || {
+  echo "/usr/bin/python3 is required" \
+    "(honeypot-github-collect.service hardcodes that path)" >&2; exit 1
+}
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 target=/usr/local/libexec/honeypot-github
 install -d -m 0755 -o root -g root "$target"
 for file in process-github-requests.sh publish-sample.sh resolve-sample.sh check-denylist.sh \
-            publish-archive.py build-sample-archive.py gh_analysis_lib.py gh_rules.py collect-artifacts.py; do
+  publish-archive.py build-sample-archive.py gh_analysis_lib.py gh_rules.py collect-artifacts.py; do
   install -m 0755 -o root -g root "$script_dir/$file" "$target/$file"
 done
 
 if [[ ! -e /etc/honeypot-github.env ]]; then
   install -m 0600 -o root -g root "$script_dir/github.env.example" /etc/honeypot-github.env
   echo "Wrote /etc/honeypot-github.env from the example. GITHUB_PUBLISH_ENABLED=0" \
-       "and GH_PAT is empty -- both need an operator's hand before real publication works."
+    "and GH_PAT is empty -- both need an operator's hand before real publication works."
 else
   echo "/etc/honeypot-github.env already exists, leaving it alone."
 fi
 
 for unit in honeypot-github-publish.service honeypot-github-publish.path \
-            honeypot-github-collect.service honeypot-github-collect.timer; do
+  honeypot-github-collect.service honeypot-github-collect.timer; do
   install -m 0644 -o root -g root "$script_dir/$unit" "/etc/systemd/system/$unit"
 done
 
@@ -71,13 +77,15 @@ install -d -m 0700 -o root -g root \
 # collapses the ACL mask down again, which is exactly why the per-run
 # reassertion stays necessary too -- this is belt AND suspenders by design.
 for spool_dir in /var/lib/honeypot-github/requests/pending \
-                 /var/lib/honeypot-github/requests/rejected; do
-  setfacl -m u:65534:rwx,mask::rwx "$spool_dir" \
-    || { echo "FAILED to grant uid 65534 write access on $spool_dir." \
-             "setfacl itself is present (checked above), so this is almost" \
-             "certainly a filesystem without ACL support -- the publisher" \
-             "cannot work from there; install onto an ACL-capable mount." >&2
-         exit 1; }
+  /var/lib/honeypot-github/requests/rejected; do
+  setfacl -m u:65534:rwx,mask::rwx "$spool_dir" ||
+    {
+      echo "FAILED to grant uid 65534 write access on $spool_dir." \
+        "setfacl itself is present (checked above), so this is almost" \
+        "certainly a filesystem without ACL support -- the publisher" \
+        "cannot work from there; install onto an ACL-capable mount." >&2
+      exit 1
+    }
 done
 
 # #2415 self-check: prove the write property rather than assume it. An
@@ -90,30 +98,36 @@ probe_name=".acl-probe.$$.tmp"
 # setpriv, not runuser: runuser -u '#65534' fails on hosts where the uid has a passwd entry
 # but runuser rejects the numeric form (seen on the store host, #4141). setpriv needs no lookup.
 if command -v setpriv >/dev/null; then
-  setpriv --reuid=65534 --regid=65534 --clear-groups touch "$pending_spool/$probe_name" \
-    || { echo "Drop-privilege write probe FAILED: uid 65534 could not create" \
-              "a file in $pending_spool even after the setfacl grant above" \
-              "(ACL on an unsupported mount is one suspect). Dashboard" \
-              "submissions would fail to land here; refusing to install a" \
-              "silently-dead publisher (#2415)." >&2
-         exit 1; }
+  setpriv --reuid=65534 --regid=65534 --clear-groups touch "$pending_spool/$probe_name" ||
+    {
+      echo "Drop-privilege write probe FAILED: uid 65534 could not create" \
+        "a file in $pending_spool even after the setfacl grant above" \
+        "(ACL on an unsupported mount is one suspect). Dashboard" \
+        "submissions would fail to land here; refusing to install a" \
+        "silently-dead publisher (#2415)." >&2
+      exit 1
+    }
 elif [[ $(id -u nobody 2>/dev/null) == 65534 ]]; then
-  su -s /bin/sh nobody -c "touch '$pending_spool/$probe_name'" \
-    || { echo "Drop-privilege write probe FAILED: user nobody(65534) could" \
-              "not create a file in $pending_spool even after the setfacl" \
-              "grant above. Dashboard submissions would fail to land here;" \
-              "refusing to install a silently-dead publisher (#2415)." >&2
-         exit 1; }
+  su -s /bin/sh nobody -c "touch '$pending_spool/$probe_name'" ||
+    {
+      echo "Drop-privilege write probe FAILED: user nobody(65534) could" \
+        "not create a file in $pending_spool even after the setfacl" \
+        "grant above. Dashboard submissions would fail to land here;" \
+        "refusing to install a silently-dead publisher (#2415)." >&2
+      exit 1
+    }
 else
   echo "Cannot verify uid 65534 write access: neither runuser nor the" \
-       "nobody(==65534) account is available for the drop-privilege probe." >&2
+    "nobody(==65534) account is available for the drop-privilege probe." >&2
   exit 1
 fi
-[[ -f $pending_spool/$probe_name ]] \
-  || { echo "uid 65534 could NOT create a probe file in $pending_spool;" \
-            "dashboard submissions will fail to land on this host. Refusing" \
-            "to leave a silently-dead publisher installed (#2415)." >&2
-       exit 1; }
+[[ -f $pending_spool/$probe_name ]] ||
+  {
+    echo "uid 65534 could NOT create a probe file in $pending_spool;" \
+      "dashboard submissions will fail to land on this host. Refusing" \
+      "to leave a silently-dead publisher installed (#2415)." >&2
+    exit 1
+  }
 rm -f "$pending_spool/$probe_name"
 
 # shellcheck disable=SC1091
@@ -144,13 +158,13 @@ if [[ ! -d $clone_dir/.git ]]; then
     rm -f "$askpass"
     trap - EXIT
     echo "Cloned $repo to $clone_dir using the GH_PAT from /etc/honeypot-github.env" \
-         "(via a one-shot askpass helper; nothing credential-bearing persists)."
+      "(via a one-shot askpass helper; nothing credential-bearing persists)."
   else
     git clone --quiet "https://github.com/$repo.git" "$clone_dir"
     echo "Cloned $repo to $clone_dir anonymously -- works only for a public repo." \
-         "If GITHUB_REPO is private, arm GH_PAT in /etc/honeypot-github.env and re-run" \
-         "this script; either way wire push credentials (a credential helper or an" \
-         "https remote carrying the token) before setting GITHUB_PUBLISH_ENABLED=1."
+      "If GITHUB_REPO is private, arm GH_PAT in /etc/honeypot-github.env and re-run" \
+      "this script; either way wire push credentials (a credential helper or an" \
+      "https remote carrying the token) before setting GITHUB_PUBLISH_ENABLED=1."
   fi
 fi
 

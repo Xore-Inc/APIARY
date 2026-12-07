@@ -89,21 +89,41 @@ case "$action" in
     issue='' until='' reason=''
     while [ $# -gt 0 ]; do
       case "$1" in
-        --issue) issue=${2:-}; shift 2 ;;
-        --until) until=${2:-}; shift 2 ;;
-        --reason) reason=${2:-}; shift 2 ;;
-        *) echo "unknown argument: $1" >&2; usage ;;
+        --issue)
+          issue=${2:-}; shift 2
+          ;;
+        --until)
+          until=${2:-}; shift 2
+          ;;
+        --reason)
+          reason=${2:-}; shift 2
+          ;;
+        *)
+          echo "unknown argument: $1" >&2
+          usage
+          ;;
       esac
     done
-    [ -n "$issue" ] || { echo "declare needs --issue '#NNNN'" >&2; usage; }
-    [ -n "$until" ] || { echo "declare needs --until YYYY-MM-DD" >&2; usage; }
-    [ -n "$reason" ] || { echo "declare needs --reason 'why'" >&2; usage; }
+    [ -n "$issue" ] || {
+      echo "declare needs --issue '#NNNN'" >&2
+      usage
+    }
+    [ -n "$until" ] || {
+      echo "declare needs --until YYYY-MM-DD" >&2
+      usage
+    }
+    [ -n "$reason" ] || {
+      echo "declare needs --reason 'why'" >&2
+      usage
+    }
     # An owner issue is mandatory and must look like one: the audit's own
     # capability-gap lists work the same way, and an untraceable exception is
     # the thing that rots into a permanent excuse.
     case "$issue" in
       '#'[0-9]*) ;;
-      *) echo "--issue must be an issue reference like '#1234', got: $issue" >&2; exit 2 ;;
+      *)
+        echo "--issue must be an issue reference like '#1234', got: $issue" >&2; exit 2
+        ;;
     esac
     # Validate the date the same way the audit does, before writing anything:
     # a declaration that cannot be parsed is one the audit must treat as a
@@ -113,7 +133,7 @@ case "$action" in
       exit 2
     fi
     now_epoch=$(date +%s)
-    max_epoch=$(( now_epoch + STANDDOWN_MAX_DAYS * 86400 ))
+    max_epoch=$((now_epoch + STANDDOWN_MAX_DAYS * 86400))
     if [ "$until_epoch" -le "$now_epoch" ]; then
       echo "--until is in the past ($until): the audit would treat this as an expired exception and fail" >&2
       exit 2
@@ -141,7 +161,7 @@ case "$action" in
     # declaration and never has to tolerate one.
     tmp=$(mktemp "${STANDDOWN_FILE}.XXXXXX")
     trap 'rm -f "$tmp"' EXIT
-    cat > "$tmp" <<EOF
+    cat >"$tmp" <<EOF
 # Sandbox isolation stand-down, written by scripts/sandbox-standdown.sh (#3312).
 # Read by scripts/isolation-audit.sh. Remove with: $0 clear
 issue: $issue
@@ -185,7 +205,7 @@ EOF
       echo "status: INACTIVE (expired $until -- the audit is failing the sandbox checks again)"
       exit 1
     fi
-    if [ "$until_epoch" -gt $(( now_epoch + STANDDOWN_MAX_DAYS * 86400 )) ]; then
+    if [ "$until_epoch" -gt $((now_epoch + STANDDOWN_MAX_DAYS * 86400)) ]; then
       echo "status: INACTIVE (until $until is more than $STANDDOWN_MAX_DAYS days out)"
       exit 1
     fi

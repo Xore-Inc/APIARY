@@ -26,10 +26,10 @@ if [[ -n $strings_csv ]]; then
     # narrower than what the operator typed. Fixed strings eliminate both.
     status=0
     grep -qaiF -- "$needle" "$sample" 2>/dev/null || status=$?
-    if (( status == 0 )); then
+    if ((status == 0)); then
       echo "sample contains denylisted string" >&2
       exit 1
-    elif (( status >= 2 )); then
+    elif ((status >= 2)); then
       # grep could not run the check (unreadable sample, internal error).
       # On the one gate whose job is to refuse, "could not check" must not
       # read as a pass (#2078).
@@ -56,7 +56,9 @@ if [[ -n $cidrs_csv ]]; then
       found=$(grep -F "$hash" "$log" 2>/dev/null | tail -n 1 || true)
       [[ -n $found ]] || continue
       ip=$(printf '%s' "$found" | jq -r '.src_ip // empty' 2>/dev/null || true)
-      [[ -n $ip ]] && { source_ip=$ip; break 2; }
+      [[ -n $ip ]] && {
+        source_ip=$ip; break 2
+      }
     done
   done
 
@@ -73,14 +75,14 @@ if [[ -n $cidrs_csv ]]; then
         return
       fi
       IFS='.' read -r a b c d <<<"$1"
-      if (( 10#$a > 255 || 10#$b > 255 || 10#$c > 255 || 10#$d > 255 )); then
+      if ((10#$a > 255 || 10#$b > 255 || 10#$c > 255 || 10#$d > 255)); then
         echo -1
         return
       fi
-      printf '%s\n' "$(( (10#$a << 24) + (10#$b << 16) + (10#$c << 8) + 10#$d ))"
+      printf '%s\n' "$(((10#$a << 24) + (10#$b << 16) + (10#$c << 8) + 10#$d))"
     }
     ip_int=$(ip_to_int "$source_ip" 2>/dev/null || echo -1)
-    if (( ip_int < 0 )); then
+    if ((ip_int < 0)); then
       # The range check cannot apply to what it cannot parse (IPv6 sources
       # today). Log the skip so a future denylist audit starts from visible
       # data, not silence (#2078).
@@ -94,20 +96,21 @@ if [[ -n $cidrs_csv ]]; then
         # (#2078) -- an operator writing 203.0.113.5 meant a block, not a
         # no-op that only /32 would have delivered.
         [[ $cidr == */* ]] || cidr+="/32"
-        net=${cidr%/*}; bits=${cidr#*/}
+        net=${cidr%/*}
+        bits=${cidr#*/}
         net_int=$(ip_to_int "$net" 2>/dev/null || echo -1)
-        if (( net_int < 0 )); then
+        if ((net_int < 0)); then
           echo "check-denylist: denylist entry '$cidr' is not parseable as IPv4 -- skipped, fix the config" >&2
           continue
         fi
         # A negative shift count is another fatal arithmetic abort; keep
         # malformed prefix lengths out of $(( )) entirely (#2078).
-        if ! [[ $bits =~ ^[0-9]+$ ]] || (( bits > 32 )); then
+        if ! [[ $bits =~ ^[0-9]+$ ]] || ((bits > 32)); then
           echo "check-denylist: denylist entry '$cidr' has an invalid prefix length -- skipped, fix the config" >&2
           continue
         fi
-        mask=$(( bits == 0 ? 0 : (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF ))
-        if (( (ip_int & mask) == (net_int & mask) )); then
+        mask=$((bits == 0 ? 0 : (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF))
+        if (((ip_int & mask) == (net_int & mask))); then
           echo "originating source $source_ip is inside denylisted range $cidr" >&2
           exit 1
         fi

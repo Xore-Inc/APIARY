@@ -49,10 +49,10 @@ fi
 tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 if grep -q '^CAPTURE_INTERFACE=' "$ENV_FILE"; then
-  sed "s|^CAPTURE_INTERFACE=.*|CAPTURE_INTERFACE=${iface}|" "$ENV_FILE" > "$tmp"
+  sed "s|^CAPTURE_INTERFACE=.*|CAPTURE_INTERFACE=${iface}|" "$ENV_FILE" >"$tmp"
 else
-  cat "$ENV_FILE" > "$tmp"
-  printf '\n# Written by detect-capture-interface.service at boot (#1929).\nCAPTURE_INTERFACE=%s\n' "$iface" >> "$tmp"
+  cat "$ENV_FILE" >"$tmp"
+  printf '\n# Written by detect-capture-interface.service at boot (#1929).\nCAPTURE_INTERFACE=%s\n' "$iface" >>"$tmp"
 fi
 chmod --reference="$ENV_FILE" "$tmp"
 mv "$tmp" "$ENV_FILE"

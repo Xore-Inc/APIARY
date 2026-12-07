@@ -37,18 +37,24 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_dir=${REPO_DIR:-$(cd -- "$script_dir/.." && pwd)}
 run_as=${RUN_AS:-${SUDO_USER:-xore}}
 
-id "$run_as" >/dev/null 2>&1 || { echo "user '$run_as' does not exist" >&2; exit 1; }
+id "$run_as" >/dev/null 2>&1 || {
+  echo "user '$run_as' does not exist" >&2; exit 1
+}
 run_group=$(id -gn "$run_as")
 passphrase_file=/etc/apiary-backup.pass
 libexec=/usr/local/libexec/apiary-backup-essentials.sh
 
-command -v gpg >/dev/null || { echo "gpg is required but not installed" >&2; exit 1; }
+command -v gpg >/dev/null || {
+  echo "gpg is required but not installed" >&2; exit 1
+}
 
 # --- passphrase -------------------------------------------------------------
 #
@@ -78,8 +84,8 @@ else
   homeserver_unreachable=0
   if [[ -z $existing ]]; then
     if remote=$(sudo -u "$run_as" ssh -o BatchMode=yes -o ConnectTimeout=10 homeserver \
-        "find '$server_usb_dir' -maxdepth 1 -name 'apiary-essentials-*.tar.gz.gpg' -print -quit" \
-        2>/dev/null); then
+      "find '$server_usb_dir' -maxdepth 1 -name 'apiary-essentials-*.tar.gz.gpg' -print -quit" \
+      2>/dev/null); then
       existing=$remote
     else
       homeserver_unreachable=1
@@ -103,7 +109,7 @@ EOF
   fi
   umask 077
   # 32 bytes of base64 from the kernel CSPRNG.
-  openssl rand -base64 32 > "$passphrase_file"
+  openssl rand -base64 32 >"$passphrase_file"
   created_passphrase=1
 fi
 chown "$run_as:$run_group" "$passphrase_file"
@@ -125,8 +131,8 @@ install -m 0755 -o root -g root "$script_dir/backup-essentials.sh" "$libexec"
 # loudly when they differ -- otherwise a `git pull` without a re-run leaves the
 # timer on old code with nothing noticing (the copy that missed the
 # es-operator-state export in #3708 was six weeks stale).
-sha256sum "$script_dir/backup-essentials.sh" | cut -d' ' -f1 \
-  | install -m 0644 -o root -g root /dev/stdin "$libexec.src-sha256"
+sha256sum "$script_dir/backup-essentials.sh" | cut -d' ' -f1 |
+  install -m 0644 -o root -g root /dev/stdin "$libexec.src-sha256"
 # Belt and braces: install(1) already gives it bin_t under /usr/local/libexec,
 # but a restorecon makes that explicit and repairs the label if the file was
 # copied in some other way first.
@@ -138,9 +144,9 @@ install -m 0644 -o root -g root "$script_dir/es-operator-state-backup.py" /usr/l
 command -v restorecon >/dev/null && restorecon "$libexec" /usr/local/libexec/apiary-task-container.sh /usr/local/libexec/apiary-es-operator-state-backup.py 2>/dev/null || true
 
 sed -e "s|^User=.*|User=$run_as|" \
-    -e "s|^Group=.*|Group=$run_group|" \
-    -e "s|^ExecStart=.*|ExecStart=$libexec|" \
-    "$script_dir/apiary-backup-essentials.service" > "$tmp_unit"
+  -e "s|^Group=.*|Group=$run_group|" \
+  -e "s|^ExecStart=.*|ExecStart=$libexec|" \
+  "$script_dir/apiary-backup-essentials.service" >"$tmp_unit"
 install -m 0644 -o root -g root "$tmp_unit" /etc/systemd/system/apiary-backup-essentials.service
 install -m 0644 -o root -g root "$script_dir/apiary-backup-essentials.timer" \
   /etc/systemd/system/apiary-backup-essentials.timer
@@ -148,7 +154,7 @@ install -m 0644 -o root -g root "$script_dir/apiary-backup-essentials.timer" \
 # Pin the checkout the runbooks are collected from, so the unit does not have
 # to guess it from $HOME.
 if [[ ! -f /etc/default/apiary-backup-essentials ]]; then
-  printf 'REPO_DIR=%s\n' "$repo_dir" > /etc/default/apiary-backup-essentials
+  printf 'REPO_DIR=%s\n' "$repo_dir" >/etc/default/apiary-backup-essentials
   chmod 0644 /etc/default/apiary-backup-essentials
 else
   echo "keeping existing /etc/default/apiary-backup-essentials"

@@ -49,11 +49,11 @@ if [ "$1" = "clean" -o "$1" = "publish" ]; then
   echo "[*] Cleaning up build environment..."
   rm -f -- "$PROGNAME" *.exe *.o a.out *~ core core.[1-9][0-9]* *.stackdump COMPILER-WARNINGS 2>/dev/null
 
-  ( cd tools && make clean ) &>/dev/null
+  (cd tools && make clean) &>/dev/null
 
   if [ "$1" = "publish" ]; then
 
-    if [ ! "`basename -- \"$PWD\"`" = "$PROGNAME" ]; then
+    if [ ! "$(basename -- "$PWD")" = "$PROGNAME" ]; then
       echo "[-] Invalid working directory."
       exit 1
     fi
@@ -89,7 +89,7 @@ elif [ "$1" = "debug" ]; then
   echo "[+] Configuring debug build."
   BASIC_CFLAGS="$BASIC_CFLAGS -DDEBUG_BUILD=1"
   USE_CFLAGS="$USE_CFLAGS -DDEBUG_BUILD=1"
-  
+
 else
 
   echo "[-] Unrecognized build target '$1', sorry."
@@ -231,7 +231,6 @@ else
 
 fi
 
-
 echo -n "[*] Checking for working libpcap... "
 
 rm -f "$TMP" "$TMP.c" "$TMP.log" || exit 1
@@ -246,7 +245,7 @@ if [ ! -x "$TMP" ]; then
   if [ "$OSTYPE" = "cygwin" ]; then
 
     echo "You need a functioning install of winpcap. Download both of those:"
-    echo 
+    echo
     echo "  Main library    : http://www.winpcap.org/install/default.htm"
     echo "  Developer tools : http://www.winpcap.org/devel.htm"
     echo
@@ -258,7 +257,7 @@ if [ ! -x "$TMP" ]; then
 
     echo "You need a functioning installation of libpcap (including development headers)."
     echo "You can download it from here:"
-    echo 
+    echo
     echo "  http://www.tcpdump.org/#latest-release"
     echo
 

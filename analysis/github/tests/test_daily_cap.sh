@@ -9,7 +9,9 @@
 # armed quota_exceeded path end-to-end with stubbed siblings.
 set -euo pipefail
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 pass() { echo "pass: $*"; }
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -117,13 +119,13 @@ STUB
 chmod +x "$bin/publish-sample.sh"
 export STUB_CALLED_MARKER="$work/PUBLISH_SAMPLE_WAS_CALLED"
 
-mkdir -p "$work/logs/cowrie"   # hermetic denylist log lookup: nothing to find
+mkdir -p "$work/logs/cowrie" # hermetic denylist log lookup: nothing to find
 export HONEYPOT_LOGS_DIR="$work/logs"
 export COWRIE_DOWNLOADS_DIR="$work/cowrie-downloads"
 export GITHUB_ANALYSIS_REQUEST_DIR="$work/requests/pending"
 export GITHUB_ANALYSIS_LOCK="$work/publish.lock"
 export GITHUB_PUBLISH_ENABLED=1
-export GITHUB_ANALYSIS_DAILY_CAP=4   # the counter already reads 4 above
+export GITHUB_ANALYSIS_DAILY_CAP=4 # the counter already reads 4 above
 install -d -m 0700 "$COWRIE_DOWNLOADS_DIR" "$GITHUB_ANALYSIS_REQUEST_DIR"
 
 sample_content="APIARY daily-cap fixture, not a real sample"

@@ -48,7 +48,9 @@ T0_TAGS=${T0_TAGS:-"rex86-merged:q4_k_m rex86-merged:q8_0 qwen2.5-coder-7b-base:
 T0_CASES=${T0_CASES:-"vulnerable_strcpy tlv_parser indirect_dispatch"}
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
-die() { log "ABORT: $*"; exit 1; }
+die() {
+  log "ABORT: $*"; exit 1
+}
 slug_of() { echo "$1" | tr ':/' '__'; }
 
 # ---------------------------------------------------------------------------
@@ -80,12 +82,12 @@ for t in sys.argv[2:]:
 EOF
 }
 slot_busy() {
-  pgrep -f "sweep_extra[.]sh"     >/dev/null 2>&1 \
-    || pgrep -f "record_baseline[.]py" >/dev/null 2>&1 \
-    || pgrep -f "round7_coldrun[.]sh"  >/dev/null 2>&1
+  pgrep -f "sweep_extra[.]sh" >/dev/null 2>&1 ||
+    pgrep -f "record_baseline[.]py" >/dev/null 2>&1 ||
+    pgrep -f "round7_coldrun[.]sh" >/dev/null 2>&1
 }
 log "T0_SCORE_ARMED waiting for the round-7 cold baseline to finish"
-MAX_WAIT_MIN=${MAX_WAIT_MIN:-4320}   # 72h, same as chain_cold.sh
+MAX_WAIT_MIN=${MAX_WAIT_MIN:-4320} # 72h, same as chain_cold.sh
 for _ in $(seq 1 "$MAX_WAIT_MIN"); do
   if roster_settled && ! slot_busy; then
     log "T0 tags settled and the slot is idle -- starting T0 scoring"
@@ -146,7 +148,8 @@ do_run() { # tier slug tag n
     log "skip tier$tier $slug run$n (already scored)"
     return 0
   fi
-  local extra=""; [ "$tier" = "B" ] && extra="--ghidra-cache $GHIDRA_CACHE"
+  local extra=""
+  [ "$tier" = "B" ] && extra="--ghidra-cache $GHIDRA_CACHE"
   local try=1
   while [ $try -le $MAXTRY ]; do
     docker exec ghidra-ollama-1 ollama stop "$tag" >/dev/null 2>&1
@@ -157,9 +160,9 @@ do_run() { # tier slug tag n
       --tier "$tier" $extra --model "$tag" \
       --operator "$OPERATOR" --provenance synthetic \
       --output "$out" \
-      > "$OUT/logs/t0_tier${tier}_${slug}_run${n}_try${try}.log" 2>&1
+      >"$OUT/logs/t0_tier${tier}_${slug}_run${n}_try${try}.log" 2>&1
     local rc=$?
-    local wall=$(( $(date +%s) - start ))
+    local wall=$(($(date +%s) - start))
     if [ $rc -eq 0 ] && [ -f "$out" ]; then
       log "done  tier$tier $slug run$n wall=${wall}s score=$(score_of "$out")"
       return 0
@@ -171,10 +174,11 @@ do_run() { # tier slug tag n
       curl -sf -m 5 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 && break
       sleep 10
     done
-    sleep $((try * 20)); try=$((try + 1))
+    sleep $((try * 20))
+    try=$((try + 1))
   done
   log "GIVEUP tier$tier $slug $tag"
-  echo "GIVEUP $tag tier$tier" >> "$OUT/failures.txt"
+  echo "GIVEUP $tag tier$tier" >>"$OUT/failures.txt"
   return 1
 }
 
@@ -187,7 +191,9 @@ extract_cases() { # tier slug n
   local log="$OUT/logs/t0_tier${tier}_${slug}_run${n}_try1.log"
   local tpath
   tpath=$(grep -m1 '^transcripts:' "$log" 2>/dev/null | awk '{print $2}')
-  [ -n "$tpath" ] && [ -f "$tpath" ] || { log "no transcript for tier$tier $slug run$n -- per-case read skipped"; return 0; }
+  [ -n "$tpath" ] && [ -f "$tpath" ] || {
+    log "no transcript for tier$tier $slug run$n -- per-case read skipped"; return 0
+  }
   python3 - "$tpath" "$OUT" "$tier" "$slug" $T0_CASES <<'EOF'
 import json, sys, pathlib
 tpath, out, tier, slug = sys.argv[1:5]
@@ -240,7 +246,7 @@ for TAG in $T0_TAGS; do
       s2=$(score_of "$OUT/tier${TIER}_${slug}_run2.json")
       if [ "$s1" != "$s2" ]; then
         log "ESCALATE tier$TIER $slug ($s1 != $s2)"
-        echo "$TIER $slug $s1 $s2" >> "$OUT/escalated.txt"
+        echo "$TIER $slug $s1 $s2" >>"$OUT/escalated.txt"
         do_run "$TIER" "$slug" "$TAG" 3
         # run 3 is decisive only if it AGREES with one of the first two
         # (#3036); otherwise two more runs, then the UNRESOLVED marker.

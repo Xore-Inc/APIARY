@@ -55,8 +55,8 @@ trap cleanup EXIT
     i=$((i + 1))
   done
   echo "-- PostgreSQL database dump complete"
-} > "$HEALTHY_DUMP"
-head -c 30000 "$HEALTHY_DUMP" > "$FAIL_DUMP"   # dies without its footer
+} >"$HEALTHY_DUMP"
+head -c 30000 "$HEALTHY_DUMP" >"$FAIL_DUMP" # dies without its footer
 
 # --- docker stub ------------------------------------------------------------
 # Knobs: KEYCLOAK_UP / PG_DUMP_RC / FAIL_DUMP drive the pg_dump stages,
@@ -66,7 +66,7 @@ head -c 30000 "$HEALTHY_DUMP" > "$FAIL_DUMP"   # dies without its footer
 # #3596: the script resolves the container with `docker ps` (swarm label
 # first, Compose name second); KEYCLOAK_UP=1 answers the Compose name,
 # KEYCLOAK_SWARM=1 the swarm label.
-cat > "$FAKE_BIN/docker" <<STUB
+cat >"$FAKE_BIN/docker" <<STUB
 #!/bin/sh
 [ "\$1" = compose ] && exit \${COMPOSE_RC:-0}
 if [ "\$1" = ps ]; then
@@ -99,23 +99,27 @@ new_case() { # new_case -> prints "<case_dir> <stack_dir>"; caller appends /back
   _d="$TD/case$3"
   rm -rf "$_d"
   mkdir -p "$_d/stack"
-  : > "$_d/stack/compose.yml"
+  : >"$_d/stack/compose.yml"
 }
 
 run() { # run KEYCLOAK_UP PG_DUMP_RC CASEDIR [stderr-file] [dump-source]
-  _up=$1; _rc=$2; _d=$3; _err=${4:-/dev/null}; _dump=${5:-$FAIL_DUMP}
+  _up=$1
+  _rc=$2
+  _d=$3
+  _err=${4:-/dev/null}
+  _dump=${5:-$FAIL_DUMP}
   KEYCLOAK_UP=$_up PG_DUMP_RC=$_rc FAIL_DUMP="$_dump" \
     PATH="$FAKE_BIN:$PATH" RETENTION_DAYS=14 \
     STACK_DIR="$_d/stack" BACKUP_ROOT="$_d/backups" \
-    sh "$SCRIPT" > "$_d/dest.txt" 2>"$_err"
+    sh "$SCRIPT" >"$_d/dest.txt" 2>"$_err"
 }
 
 run_with() { # run_with CASEDIR ENV=VAL... -- arbitrary stub knobs, real rc
   _d=$1
   shift
   env PATH="$FAKE_BIN:$PATH" RETENTION_DAYS=14 \
-      STACK_DIR="$_d/stack" BACKUP_ROOT="$_d/backups" \
-      "$@" sh "$SCRIPT" >"$_d/dest.txt" 2>"$_d/stderr.txt"
+    STACK_DIR="$_d/stack" BACKUP_ROOT="$_d/backups" \
+    "$@" sh "$SCRIPT" >"$_d/dest.txt" 2>"$_d/stderr.txt"
 }
 
 seed_stamp() { # seed_stamp CASEDIR DAYS_AGO -> prints the stamp dir name
@@ -133,7 +137,7 @@ run 1 0 "$TD/case1" "$ERR1" "$HEALTHY_DUMP"
 DEST="$(cat "$TD/case1/dest.txt")"
 t "[ -s '$DEST/keycloak.sql.gz' ]"
 t "[ ! -e '$DEST/keycloak.sql' ]"
-gzip -dc "$DEST/keycloak.sql.gz" > "$TD/decompressed.sql"
+gzip -dc "$DEST/keycloak.sql.gz" >"$TD/decompressed.sql"
 t "cmp -s '$TD/decompressed.sql' '$HEALTHY_DUMP'"
 t "grep -q 'keycloak.sql.gz' '$DEST/SHA256SUMS'"
 t "[ -s '$DEST/stack-config-state.tar.gz' ]"
@@ -153,7 +157,7 @@ t "[ -s '$DEST/stack-config-state.tar.gz' ]"
 echo "# case 3: rc lost, but footer missing (truncation alone refuses)"
 
 new_case x x 3
-head -c 10000 "$HEALTHY_DUMP" > "$TD/footless"
+head -c 10000 "$HEALTHY_DUMP" >"$TD/footless"
 run 1 0 "$TD/case3" "" "$TD/footless"
 DEST="$(cat "$TD/case3/dest.txt")"
 t "[ ! -e '$DEST/keycloak.sql.gz' ]"
@@ -177,7 +181,7 @@ echo "# case 5: a step later in the run fails -- retention already pruned (#2025
 
 new_case x x 5
 D5="$TD/case5"
-STALE=$(seed_stamp "$D5" 20)   # beyond RETENTION_DAYS=14
+STALE=$(seed_stamp "$D5" 20) # beyond RETENTION_DAYS=14
 FRESH=$(seed_stamp "$D5" 1)
 run_with "$D5" VOLUME_UP=1 VOLUME_RUN_RC=1
 RC5=$?
@@ -205,7 +209,7 @@ D6="$TD/case6"
 # sitting world-readable forever. Assert against the whole backups root,
 # since no echo'd destination exists for an aborted run.
 (umask 022 && run_with "$D6" KEYCLOAK_UP=1 PG_DUMP_RC=0 FAIL_DUMP="$HEALTHY_DUMP" \
-    VOLUME_UP=1 VOLUME_RUN_RC=1)
+  VOLUME_UP=1 VOLUME_RUN_RC=1)
 RC6=$?
 t "[ $RC6 -ne 0 ]"
 GZ=$(cd "$D6/backups" && ls -1 */keycloak.sql.gz | head -n 1)
@@ -251,7 +255,7 @@ LIBX="$D10/libexec"
 mkdir -p "$LIBX"
 cp "$SCRIPT" "$LIBX/apiary-backup-honeypot.sh"
 cp ../scripts/lib/task-container.sh "$LIBX/apiary-task-container.sh"
-cat > "$LIBX/apiary-es-operator-state-backup.py" <<'PY'
+cat >"$LIBX/apiary-es-operator-state-backup.py" <<'PY'
 import os, sys
 dest = sys.argv[sys.argv.index("--dest") + 1]
 os.makedirs(dest)
@@ -274,18 +278,18 @@ D11="$TD/case11"
 rm -rf "$D11"
 mkdir -p "$D11/libexec" "$D11/repo/analysis" "$D11/repo/scripts/lib" "$D11/stack" "$D11/bin"
 cp "$SCRIPT" "$D11/libexec/apiary-backup-honeypot.sh"
-echo "old" > "$D11/libexec/apiary-es-operator-state-backup.py"
-echo "new" > "$D11/repo/scripts/es-operator-state-backup.py"
+echo "old" >"$D11/libexec/apiary-es-operator-state-backup.py"
+echo "new" >"$D11/repo/scripts/es-operator-state-backup.py"
 cp "$SCRIPT" "$D11/repo/analysis/backup-honeypot.sh"
-sha256sum "$D11/repo/analysis/backup-honeypot.sh" | cut -d' ' -f1 > "$D11/libexec/apiary-backup-honeypot.sh.src-sha256"
-echo "stale-sha" > "$D11/libexec/apiary-es-operator-state-backup.py.src-sha256"
+sha256sum "$D11/repo/analysis/backup-honeypot.sh" | cut -d' ' -f1 >"$D11/libexec/apiary-backup-honeypot.sh.src-sha256"
+echo "stale-sha" >"$D11/libexec/apiary-es-operator-state-backup.py.src-sha256"
 REPO_DIR="$D11/repo" sh "$D11/libexec/apiary-backup-honeypot.sh" --check >"$D11/out.txt" 2>"$D11/err.txt"
 RC11=$?
 t "[ $RC11 -eq 3 ]"
 t "grep -q 'WARNING.*apiary-es-operator-state-backup.py differs' '$D11/err.txt'"
 t "! grep -q 'apiary-backup-honeypot.sh differs' '$D11/err.txt'"
 # make the stamp current: --check passes
-sha256sum "$D11/repo/scripts/es-operator-state-backup.py" | cut -d' ' -f1 > "$D11/libexec/apiary-es-operator-state-backup.py.src-sha256"
+sha256sum "$D11/repo/scripts/es-operator-state-backup.py" | cut -d' ' -f1 >"$D11/libexec/apiary-es-operator-state-backup.py.src-sha256"
 REPO_DIR="$D11/repo" sh "$D11/libexec/apiary-backup-honeypot.sh" --check >"$D11/out.txt" 2>"$D11/err.txt"
 t "[ $? -eq 0 ]"
 t "grep -q 'current' '$D11/out.txt'"

@@ -15,7 +15,9 @@
 set -euo pipefail
 
 dir="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-[ -f "$dir/etc-firewalld.tar" ] || { echo "rollback: no etc-firewalld.tar in $dir" >&2; exit 1; }
+[ -f "$dir/etc-firewalld.tar" ] || {
+  echo "rollback: no etc-firewalld.tar in $dir" >&2; exit 1
+}
 
 echo "rollback: restoring firewalld config from $dir"
 # Remove zones added since the backup, then unpack the saved tree over it.
@@ -23,7 +25,10 @@ saved_zones="$(tar -tf "$dir/etc-firewalld.tar" | sed -n 's#^etc/firewalld/zones
 for f in /etc/firewalld/zones/*.xml; do
   [ -e "$f" ] || continue
   b="$(basename "$f")"
-  grep -qxF -- "$b" <<<"$saved_zones" || { echo "rollback: remove $f"; rm -f -- "$f"; }
+  grep -qxF -- "$b" <<<"$saved_zones" || {
+    echo "rollback: remove $f"
+    rm -f -- "$f"
+  }
 done
 tar -C / -xpf "$dir/etc-firewalld.tar"
 restorecon -R /etc/firewalld 2>/dev/null || true

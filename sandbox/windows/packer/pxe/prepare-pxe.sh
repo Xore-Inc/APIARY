@@ -94,7 +94,9 @@ trap 'rm -rf "$tmpdir"' EXIT
 if command -v 7z >/dev/null; then
   7z x -tudf "$iso" -o"$tmpdir" boot/bcd boot/boot.sdi sources/boot.wim -y >/dev/null
 else
-  [[ ${EUID} -eq 0 ]] || { echo "no 7z: run as root to loop-mount the ISO instead" >&2; exit 1; }
+  [[ ${EUID} -eq 0 ]] || {
+    echo "no 7z: run as root to loop-mount the ISO instead" >&2; exit 1
+  }
   mkdir -p "$tmpdir/iso" "$tmpdir/boot" "$tmpdir/sources"
   mount -o loop,ro "$iso" "$tmpdir/iso"
   trap 'umount "$tmpdir/iso" 2>/dev/null || true; rm -rf "$tmpdir"' EXIT
@@ -142,7 +144,7 @@ if [[ ! -f "$dir/ipxe.efi.unsigned" ]]; then
   cp "$dir/ipxe/src/bin-x86_64-efi/ipxe.efi" "$dir/ipxe.efi.unsigned"
 fi
 
-if (( no_secureboot )); then
+if ((no_secureboot)); then
   cp "$dir/ipxe.efi.unsigned" "$dir/ipxe.efi"
   echo "==> PXE staging ready in $dir (unsigned ipxe.efi, for non-secboot OVMF)"
   ls -la "$dir"/{BCD,BOOT.SDI,boot.wim,wimboot,ipxe.efi}
@@ -162,7 +164,7 @@ sbverify --cert "$dir/pxe-cert.pem" "$dir/ipxe.efi" >/dev/null
 
 echo "==> Building OVMF vars: our cert + Microsoft's win11 db/KEK, Secure Boot on"
 if [[ ! -f "$dir/pxe-cert-guid.txt" ]]; then
-  uuidgen > "$dir/pxe-cert-guid.txt"
+  uuidgen >"$dir/pxe-cert-guid.txt"
 fi
 guid="$(cat "$dir/pxe-cert-guid.txt")"
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$dir/OVMF_VARS_4M.honeypot-pxe.fd"

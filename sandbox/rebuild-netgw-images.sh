@@ -41,7 +41,9 @@
 # leaves the images as they are and restores the proofs.
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root (a root login shell: sudo -i)" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root (a root login shell: sudo -i)" >&2; exit 1
+}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 libexec=/usr/local/libexec/honeypot-sandbox
 lock=${KVM_DETONATION_LOCK:-/run/lock/honeypot-kvm-detonation.lock}
@@ -62,15 +64,30 @@ build=1
 locked=0
 while (($#)); do
   case $1 in
-    --evidence) evidence=${2:?}; shift ;;
-    --windows-guests) windows_guests=${2:?}; shift ;;
-    --linux-guests) linux_guests=${2:?}; shift ;;
-    --routes) routes=${2:?}; shift ;;
+    --evidence)
+      evidence=${2:?}; shift
+      ;;
+    --windows-guests)
+      windows_guests=${2:?}; shift
+      ;;
+    --linux-guests)
+      linux_guests=${2:?}; shift
+      ;;
+    --routes)
+      routes=${2:?}; shift
+      ;;
     --no-promote) promote=0 ;;
-    --no-build) build=0; promote=0 ;;
+    --no-build)
+      build=0
+      promote=0
+      ;;
     --locked) locked=1 ;;
-    -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
-    *) echo "rebuild-netgw-images: unknown argument $1" >&2; exit 2 ;;
+    -h | --help)
+      sed -n '2,41p' "$0"; exit 0
+      ;;
+    *)
+      echo "rebuild-netgw-images: unknown argument $1" >&2; exit 2
+      ;;
   esac
   shift
 done
@@ -82,7 +99,9 @@ if [[ $locked = 0 ]]; then
   exec flock "$lock" flock "$worker_lock" "$0" "${args[@]}"
 fi
 
-grep -q SBX_NETGW_IMAGE "$libexec/netgw.py" || { echo "the installed netgw.py predates the image override: run sandbox/install-netgw.sh --files-only first" >&2; exit 1; }
+grep -q SBX_NETGW_IMAGE "$libexec/netgw.py" || {
+  echo "the installed netgw.py predates the image override: run sandbox/install-netgw.sh --files-only first" >&2; exit 1
+}
 mkdir -p "$evidence"
 chmod 0700 "$evidence"
 proofs=/var/lib/honeypot-sandbox/netgw/proofs
@@ -103,7 +122,7 @@ restore_proofs() {
   cp -a "$evidence/proofs-before" "$proofs"
 }
 drop_candidates() {
-  [[ $build = 1 ]] || return 0   # --no-build: the candidates ARE :local
+  [[ $build = 1 ]] || return 0 # --no-build: the candidates ARE :local
   docker rmi "$inetsim_cand" "$netgw_cand" >/dev/null 2>&1 || true
 }
 rollback() {
@@ -125,13 +144,22 @@ rollback() {
 cp -a "$proofs" "$evidence/proofs-before"
 # #4394: the own-address deny set may predate the WireGuard tunnels (the guard loads at boot);
 # reload it before anything is checked. A reload that fails stops the gate, nothing changed.
-python3 -I "$libexec/netgw.py" guard refresh >"$evidence/guard-refresh.txt" 2>&1 || { cat "$evidence/guard-refresh.txt"; echo "the own-address deny set could not be reloaded; gate not started" >&2; exit 1; }
+python3 -I "$libexec/netgw.py" guard refresh >"$evidence/guard-refresh.txt" 2>&1 || {
+  cat "$evidence/guard-refresh.txt"
+  echo "the own-address deny set could not be reloaded; gate not started" >&2; exit 1
+}
 python3 -I "$libexec/netgw.py" readiness >"$evidence/readiness-before.json" 2>&1 || true
 log "starting: candidates $inetsim_cand $netgw_cand, evidence $evidence"
 
 if [[ $build = 1 ]]; then
-  docker build -q -t "$inetsim_cand" "$here/windows/gateway/inetsim" >"$evidence/build-inetsim.txt" 2>&1 || { cat "$evidence/build-inetsim.txt"; drop_candidates; exit 1; }
-  docker build -q -t "$netgw_cand" "$here/netgw" >"$evidence/build-netgw.txt" 2>&1 || { cat "$evidence/build-netgw.txt"; drop_candidates; exit 1; }
+  docker build -q -t "$inetsim_cand" "$here/windows/gateway/inetsim" >"$evidence/build-inetsim.txt" 2>&1 || {
+    cat "$evidence/build-inetsim.txt"
+    drop_candidates; exit 1
+  }
+  docker build -q -t "$netgw_cand" "$here/netgw" >"$evidence/build-netgw.txt" 2>&1 || {
+    cat "$evidence/build-netgw.txt"
+    drop_candidates; exit 1
+  }
 fi
 log "images under test: $(docker image inspect -f '{{.Id}}' "$inetsim_cand") and $(docker image inspect -f '{{.Id}}' "$netgw_cand")"
 
@@ -147,7 +175,7 @@ export SBX_INETSIM_IMAGE=$inetsim_cand SBX_NETGW_IMAGE=$netgw_cand
 : >"$evidence/matrix.tsv"
 printf 'route\tguest\tmode\tresult\n' >>"$evidence/matrix.tsv"
 
-gate() {  # route guest mode [verify-netgw args...]
+gate() { # route guest mode [verify-netgw args...]
   local route=$1 guest=$2 mode=$3
   shift 3
   local dir="$evidence/$route-$guest-$mode" result
@@ -173,28 +201,35 @@ for route in $routes; do
           if [[ $first = 1 ]]; then gate windows "$guest" "$mode" --guest-image "$guest" || break 2; else gate windows "$guest" "$mode" --guest-image "$guest" --no-proof || break 2; fi
           first=0
         done
-      done ;;
+      done
+      ;;
     linux)
       for mode in fakenet mitm tor guarded; do
         first=1
         for guest in $linux_guests; do
           # #4182: as on windows, the first guest writes the proof, the others prove themselves.
-          extra=(--guest-image "$guest"); [[ $first = 1 ]] || extra+=(--no-proof)
+          extra=(--guest-image "$guest")
+          [[ $first = 1 ]] || extra+=(--no-proof)
           [[ $mode = guarded && $first = 1 ]] && extra+=(--kill-test --cap-test)
           gate linux "$guest" "$mode" "${extra[@]}" || break 2
           first=0
         done
-      done ;;
+      done
+      ;;
     cape)
-      for mode in fakenet mitm tor guarded; do gate cape - "$mode" || break; done ;;
+      for mode in fakenet mitm tor guarded; do gate cape - "$mode" || break; done
+      ;;
     ghosts)
       # No GHOSTS guest image exists (no consumer yet): the bridge, the gateway and the host guard are proven (Part A).
       mkdir -p "$evidence/ghosts--guarded"
       python3 "$here/netgw/verify-netgw.py" ghosts guarded --evidence "$evidence/ghosts--guarded" >"$evidence/ghosts--guarded/stdout.txt" 2>&1 || true
       result=$(grep -E '^RESULT: ' "$evidence/ghosts--guarded/isolation-probe.txt" 2>/dev/null | tail -1 || true)
       printf 'ghosts\t-\tguarded (bridge only)\t%s\n' "${result:-RESULT: FAIL (no report)}" >>"$evidence/matrix.tsv"
-      [[ $result == "RESULT: PASS"* ]] || failed+=("ghosts/-/guarded") ;;
-    *) echo "unknown route $route" >&2; exit 2 ;;
+      [[ $result == "RESULT: PASS"* ]] || failed+=("ghosts/-/guarded")
+      ;;
+    *)
+      echo "unknown route $route" >&2; exit 2
+      ;;
   esac
 done
 unset SBX_INETSIM_IMAGE SBX_NETGW_IMAGE
@@ -237,27 +272,40 @@ for route in $routes; do
     windows)
       first=1
       for guest in $windows_guests; do
-        dir="$evidence/windows-$guest-isolated"; mkdir -p "$dir"
+        dir="$evidence/windows-$guest-isolated"
+        mkdir -p "$dir"
         log "gate windows/$guest/isolated"
         python3 "$here/netgw/verify-netgw.py" windows isolated --guest --guest-image "$guest" --evidence "$dir" >"$dir/stdout.txt" 2>&1 || true
         result=$(grep -E '^RESULT: ' "$dir/isolation-probe.txt" 2>/dev/null | tail -1 || true)
         printf 'windows\t%s\tisolated\t%s\n' "$guest" "${result:-RESULT: FAIL (no report)}" >>"$evidence/matrix.tsv"
         [[ $result == "RESULT: PASS"* ]] || iso_fail+=("windows/$guest/isolated")
-      done ;;
+      done
+      ;;
     linux)
       # #4182: every Linux guest image, the Android guest included (isolated is its only mode).
-      for guest in $linux_guests $( [[ -e /var/lib/honeypot-sandbox/android/golden/android14.avd/SHA256SUMS && ! -e /var/lib/honeypot-sandbox/android/UNAVAILABLE ]] && echo android14 ); do
-        dir="$evidence/linux-$guest-isolated"; mkdir -p "$dir"
+      for guest in $linux_guests $([[ -e /var/lib/honeypot-sandbox/android/golden/android14.avd/SHA256SUMS && ! -e /var/lib/honeypot-sandbox/android/UNAVAILABLE ]] && echo android14); do
+        dir="$evidence/linux-$guest-isolated"
+        mkdir -p "$dir"
         log "gate linux/$guest/isolated"
-        gi=(); [[ $guest = default ]] || gi=(--guest-image "$guest")
-        if bash "$here/verify-linux-isolation.sh" --guest "${gi[@]}" --evidence "$dir" >"$dir/stdout.txt" 2>&1; then r="RESULT: PASS (verify-linux-isolation.sh --guest ${gi[*]})"; else r="RESULT: FAIL (verify-linux-isolation.sh --guest ${gi[*]})"; iso_fail+=("linux/$guest/isolated"); fi
+        gi=()
+        [[ $guest = default ]] || gi=(--guest-image "$guest")
+        if bash "$here/verify-linux-isolation.sh" --guest "${gi[@]}" --evidence "$dir" >"$dir/stdout.txt" 2>&1; then r="RESULT: PASS (verify-linux-isolation.sh --guest ${gi[*]})"; else
+          r="RESULT: FAIL (verify-linux-isolation.sh --guest ${gi[*]})"
+          iso_fail+=("linux/$guest/isolated")
+        fi
         printf 'linux\t%s\tisolated\t%s\n' "$guest" "$r" >>"$evidence/matrix.tsv"
-      done ;;
+      done
+      ;;
     cape)
-      dir="$evidence/cape--isolated"; mkdir -p "$dir"
+      dir="$evidence/cape--isolated"
+      mkdir -p "$dir"
       log "gate cape/isolated"
-      if python3 "$here/cape/verify-cape-isolation.py" --guest --evidence "$dir" >"$dir/stdout.txt" 2>&1; then r="RESULT: PASS (verify-cape-isolation.py --guest)"; else r="RESULT: FAIL (verify-cape-isolation.py --guest)"; iso_fail+=("cape/-/isolated"); fi
-      printf 'cape\t-\tisolated\t%s\n' "$r" >>"$evidence/matrix.tsv" ;;
+      if python3 "$here/cape/verify-cape-isolation.py" --guest --evidence "$dir" >"$dir/stdout.txt" 2>&1; then r="RESULT: PASS (verify-cape-isolation.py --guest)"; else
+        r="RESULT: FAIL (verify-cape-isolation.py --guest)"
+        iso_fail+=("cape/-/isolated")
+      fi
+      printf 'cape\t-\tisolated\t%s\n' "$r" >>"$evidence/matrix.tsv"
+      ;;
   esac
 done
 cat "$evidence/matrix.tsv"
@@ -265,7 +313,7 @@ cat "$evidence/matrix.tsv"
 
 python3 -I "$libexec/netgw.py" readiness >"$evidence/readiness-after.json" 2>&1 || true
 # What the dashboard would offer now: every proven mode of every proven route must be ready.
-if ! python3 - "$evidence/readiness-after.json" "$routes" <<'PY'; then
+if ! python3 - "$evidence/readiness-after.json" "$routes" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 want = {"windows": "windows-sandbox", "linux": "linux-sandbox", "cape": "cape"}
@@ -281,6 +329,7 @@ for route in sys.argv[2].split():
 print("\n".join(bad))
 sys.exit(1 if bad else 0)
 PY
+then
   rollback "the readiness report does not offer every proven mode (see $evidence/readiness-after.json)"
 fi
 log "done: promoted, every route and mode proven and offered; readiness in $evidence/readiness-after.json"

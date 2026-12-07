@@ -17,7 +17,9 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 base=/var/lib/honeypot-sandbox/base/ubuntu-noble.qcow2
@@ -28,9 +30,15 @@ overlay="/var/lib/honeypot-sandbox/overlays/${vm}.qcow2"
 work="$(mktemp -d)"
 mac="52:54:00:ee:$(printf '%02x' $((RANDOM % 256))):$(printf '%02x' $((RANDOM % 256)))"
 
-[[ -f $base ]] || { echo "missing $base -- run sandbox/prepare-linux-base.sh first" >&2; exit 1; }
-[[ -f $kernel && -f $initrd ]] || { echo "missing extracted kernel/initrd -- run sandbox/extract-linux-boot.sh first" >&2; exit 1; }
-virsh net-info ghosts >/dev/null 2>&1 || { echo "libvirt network 'ghosts' does not exist -- run install-network.sh net-setup first" >&2; exit 1; }
+[[ -f $base ]] || {
+  echo "missing $base -- run sandbox/prepare-linux-base.sh first" >&2; exit 1
+}
+[[ -f $kernel && -f $initrd ]] || {
+  echo "missing extracted kernel/initrd -- run sandbox/extract-linux-boot.sh first" >&2; exit 1
+}
+virsh net-info ghosts >/dev/null 2>&1 || {
+  echo "libvirt network 'ghosts' does not exist -- run install-network.sh net-setup first" >&2; exit 1
+}
 
 cleanup() {
   virsh destroy "$vm" >/dev/null 2>&1 || true
@@ -68,7 +76,7 @@ virt-install --name "$vm" --import --transient --noautoconsole \
 
 echo "== waiting for the guest to finish and power off"
 deadline=$((SECONDS + 180))
-while virsh domstate "$vm" >/dev/null 2>&1 && (( SECONDS < deadline )); do
+while virsh domstate "$vm" >/dev/null 2>&1 && ((SECONDS < deadline)); do
   sleep 3
 done
 if virsh domstate "$vm" >/dev/null 2>&1; then
@@ -87,7 +95,11 @@ fi
 virt-copy-out --ro -a "$overlay" /root/netcheck-diag.txt "$work" 2>/dev/null || true
 
 echo
-[[ -f "$work/netcheck-diag.txt" ]] && { echo "-- diagnostics --"; cat "$work/netcheck-diag.txt"; echo; }
+[[ -f "$work/netcheck-diag.txt" ]] && {
+  echo "-- diagnostics --"
+  cat "$work/netcheck-diag.txt"
+  echo
+}
 cat "$work/netcheck-result.txt"
 echo
 

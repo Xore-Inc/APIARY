@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 # The account QEMU runs as is libvirt-qemu on Debian and qemu on EL -- this
 # script assumed Debian's and aborted the whole sandbox-host-foundation step
 # with "libvirt-qemu account is missing" on the rebuilt Rocky homeserver
@@ -16,9 +18,12 @@ root_dir=/var/lib/honeypot-sandbox
 # apt-get made it exit 127 on EL and take sandbox-host-foundation with it
 # (#1609).
 command -v setfacl >/dev/null 2>&1 || {
-  if command -v apt-get >/dev/null 2>&1; then apt-get install -y acl
-  elif command -v dnf >/dev/null 2>&1; then dnf install -y acl
-  else echo "setfacl is missing and no apt-get/dnf to install it" >&2; exit 1
+  if command -v apt-get >/dev/null 2>&1; then
+    apt-get install -y acl
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y acl
+  else
+    echo "setfacl is missing and no apt-get/dnf to install it" >&2; exit 1
   fi
 }
 

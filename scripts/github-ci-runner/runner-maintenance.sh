@@ -24,7 +24,9 @@
 # are deliberately left alone. DRY_RUN=1 prints what would be removed.
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "runner-maintenance: run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "runner-maintenance: run as root" >&2; exit 1
+}
 
 root=${RUNNERS_ROOT:-/var/lib/github-runners}
 diag_days=${RUNNER_DIAG_DAYS:-7}
@@ -49,7 +51,10 @@ for dir in "$root"/github-*runner*; do
   fi
   if [[ -d $dir/_diag ]]; then
     n=$(find "$dir/_diag" -type f -mtime +"$diag_days" | wc -l)
-    [[ $n -eq 0 ]] || { say "$(basename "$dir"): $n log file(s) older than ${diag_days}d"; run find "$dir/_diag" -type f -mtime +"$diag_days" -delete; }
+    [[ $n -eq 0 ]] || {
+      say "$(basename "$dir"): $n log file(s) older than ${diag_days}d"
+      run find "$dir/_diag" -type f -mtime +"$diag_days" -delete
+    }
   fi
   if [[ -d $dir/_work/_update ]]; then
     say "$(basename "$dir"): removing _work/_update"

@@ -26,9 +26,9 @@ BACKUP_DIR="${BACKUP_DIR:-/opt/stacks/apiary/state/backups}"
 KEEP="${KEEP:-14}"
 
 if ! docker volume inspect "$VOLUME" >/dev/null 2>&1; then
-    echo "backup-state: docker volume '$VOLUME' not found" >&2
-    echo "usage: $0 [volume-name]  (e.g. \$(docker volume ls --format '{{.Name}}' | grep dashboard-state))" >&2
-    exit 1
+  echo "backup-state: docker volume '$VOLUME' not found" >&2
+  echo "usage: $0 [volume-name]  (e.g. \$(docker volume ls --format '{{.Name}}' | grep dashboard-state))" >&2
+  exit 1
 fi
 
 mkdir -p "$BACKUP_DIR"
@@ -36,12 +36,12 @@ stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 target="$BACKUP_DIR/dashboard-state-$stamp.tar.gz"
 
 docker run --rm \
-    -v "$VOLUME:/state:ro" \
-    -v "$BACKUP_DIR:/backup" \
-    alpine:3 tar czf "/backup/dashboard-state-$stamp.tar.gz" -C /state .
+  -v "$VOLUME:/state:ro" \
+  -v "$BACKUP_DIR:/backup" \
+  alpine:3 tar czf "/backup/dashboard-state-$stamp.tar.gz" -C /state .
 
 # Prune oldest archives beyond KEEP, newest first.
-find "$BACKUP_DIR" -maxdepth 1 -name 'dashboard-state-*.tar.gz' -printf '%T@ %p\n' \
-    | sort -rn | tail -n "+$((KEEP + 1))" | cut -d' ' -f2- | xargs -r rm -f
+find "$BACKUP_DIR" -maxdepth 1 -name 'dashboard-state-*.tar.gz' -printf '%T@ %p\n' |
+  sort -rn | tail -n "+$((KEEP + 1))" | cut -d' ' -f2- | xargs -r rm -f
 
 echo "backup-state: wrote $target"

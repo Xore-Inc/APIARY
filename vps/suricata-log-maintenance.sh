@@ -34,15 +34,15 @@ set -eu
 
 # #261: default derives from the shared HONEYPOT_RETENTION_DAYS knob, same
 # ratio and reasoning as analysis/log-maintenance.sh's json_retention_min.
-retention_min="${RETENTION_MINUTES:-$(( ${HONEYPOT_RETENTION_DAYS:-30} * 1440 / 10 ))}"
+retention_min="${RETENTION_MINUTES:-$((${HONEYPOT_RETENTION_DAYS:-30} * 1440 / 10))}"
 interval="${CHECK_INTERVAL:-3600}"
 start_delay="${START_DELAY:-60}"
 log_dir="${LOG_DIR:-/logs/suricata}"
-max_bytes="${MAX_TEXT_LOG_BYTES:-268435456}"  # 256 MiB, matches log-maintenance.sh
+max_bytes="${MAX_TEXT_LOG_BYTES:-268435456}" # 256 MiB, matches log-maintenance.sh
 rotations="${ROTATIONS:-4}"
 
 size_of() {
-  stat -c %s "$1" 2>/dev/null || wc -c < "$1"
+  stat -c %s "$1" 2>/dev/null || wc -c <"$1"
 }
 
 rotate() {
@@ -59,7 +59,7 @@ rotate() {
   done
 
   cp -p "$file" "$file.1"
-  : > "$file"
+  : >"$file"
   gzip -f "$file.1"
   echo "suricata-log-maintenance: rotated $file ($size bytes)" >&2
 }

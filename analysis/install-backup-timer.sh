@@ -32,7 +32,9 @@
 # one. Revisit if either fact changes.
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
@@ -41,12 +43,15 @@ libexec=/usr/local/libexec
 install -d -m 0755 -o root -g root "$libexec"
 # source file : installed name
 for pair in "$script_dir/backup-honeypot.sh:apiary-backup-honeypot.sh" \
-            "$repo_dir/scripts/es-operator-state-backup.py:apiary-es-operator-state-backup.py" \
-            "$repo_dir/scripts/lib/task-container.sh:apiary-task-container.sh"; do
+  "$repo_dir/scripts/es-operator-state-backup.py:apiary-es-operator-state-backup.py" \
+  "$repo_dir/scripts/lib/task-container.sh:apiary-task-container.sh"; do
   src=${pair%%:*}
   dst="$libexec/${pair#*:}"
-  [[ -f $src ]] || { echo "missing $src (run from a full checkout layout)" >&2; exit 1; }
-  mode=0755; [[ $dst == *task-container.sh ]] && mode=0644
+  [[ -f $src ]] || {
+    echo "missing $src (run from a full checkout layout)" >&2; exit 1
+  }
+  mode=0755
+  [[ $dst == *task-container.sh ]] && mode=0644
   install -m "$mode" -o root -g root "$src" "$dst"
   sha256sum "$src" | cut -d' ' -f1 | install -m 0644 -o root -g root /dev/stdin "$dst.src-sha256"
   command -v restorecon >/dev/null && restorecon "$dst" 2>/dev/null || true

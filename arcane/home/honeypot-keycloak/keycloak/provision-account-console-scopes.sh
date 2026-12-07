@@ -59,11 +59,13 @@ OPTIONAL_SCOPES=(offline_access)
 kc_login "${ADMIN_ID}" "${KEYCLOAK_SECRETS_DIR}/admin-client-secret"
 
 client_uuid="$(kc_client_uuid "${REALM}" account-console)"
-[[ -n "$client_uuid" ]] || { echo "account-console client not found in realm $REALM -- import the realm first" >&2; exit 1; }
+[[ -n "$client_uuid" ]] || {
+  echo "account-console client not found in realm $REALM -- import the realm first" >&2; exit 1
+}
 
 # One listing, resolved by exact name (#1697: a per-name kcadm query did not
 # filter and silently returned the first scope every time).
-kc_api GET "/${REALM}/client-scopes" > "${kc_tmp}/scopes.json"
+kc_api GET "/${REALM}/client-scopes" >"${kc_tmp}/scopes.json"
 scope_id_for() {
   python3 -c 'import json,sys; m=[s["id"] for s in json.load(open(sys.argv[1])) if s["name"]==sys.argv[2]]; print(m[0] if m else "")' \
     "${kc_tmp}/scopes.json" "$1"
@@ -89,6 +91,8 @@ echo "account-console default scopes now: ${applied:-<none>}"
 for scope in "${DEFAULT_SCOPES[@]}"; do
   case " $applied " in
     *" $scope "*) ;;
-    *) echo "account-console is still missing the '$scope' scope -- the account console will 403 (#1690)" >&2; exit 1 ;;
+    *)
+      echo "account-console is still missing the '$scope' scope -- the account console will 403 (#1690)" >&2; exit 1
+      ;;
   esac
 done

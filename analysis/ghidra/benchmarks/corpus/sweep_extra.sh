@@ -85,7 +85,9 @@ restore_workers() {
   local c was_running running failed=0
   while IFS=$'\t' read -r c was_running; do
     [ "$was_running" = true ] || continue
-    running=$(docker inspect -f '{{.State.Running}}' "$c") || { failed=1; continue; }
+    running=$(docker inspect -f '{{.State.Running}}' "$c") || {
+      failed=1; continue
+    }
     [ "$running" = true ] && continue
     if docker start "$c" >/dev/null 2>&1; then
       echo "$(date -u +%H:%M:%S) restored $c"
@@ -93,7 +95,7 @@ restore_workers() {
       echo "$(date -u +%H:%M:%S) WARN could not restart $c -- do it by hand"
       failed=1
     fi
-  done < "$WORKER_STATE_FILE"
+  done <"$WORKER_STATE_FILE"
   if [ "$failed" -eq 0 ]; then
     rm -f "$WORKER_STATE_FILE"
   else
@@ -109,7 +111,7 @@ stop_running_workers() {
       docker stop "$c" >/dev/null || return 1
       echo "$(date -u +%FT%TZ) cold protocol: stopped $c"
     fi
-  done < "$WORKER_STATE_FILE"
+  done <"$WORKER_STATE_FILE"
 }
 if [ "$STOP_WORKERS" = "1" ]; then
   WORKER_STATE_FILE=$(mktemp "${TMPDIR:-/tmp}/sweep-extra-workers.XXXXXXXX") || exit 1
@@ -118,7 +120,7 @@ if [ "$STOP_WORKERS" = "1" ]; then
   trap 'exit 143' TERM
   for c in $LIVE_WORKERS; do
     running=$(docker inspect -f '{{.State.Running}}' "$c") || exit 1
-    printf '%s\t%s\n' "$c" "$running" >> "$WORKER_STATE_FILE"
+    printf '%s\t%s\n' "$c" "$running" >>"$WORKER_STATE_FILE"
   done
   stop_running_workers || exit 1
 fi
@@ -180,19 +182,24 @@ EOF
 do_run() { # tier slug tag n
   local tier="$1" slug="$2" tag="$3" n="$4"
   local out="$BASE/tier${tier}_${slug}_run${n}.json"
-  [ -f "$out" ] && { echo "$(date -u +%H:%M:%S) skip $tier $slug run$n"; return 0; }
-  local extra=""; [ "$tier" = "B" ] && extra="--ghidra-cache $GHIDRA_CACHE"
+  [ -f "$out" ] && {
+    echo "$(date -u +%H:%M:%S) skip $tier $slug run$n"; return 0
+  }
+  local extra=""
+  [ "$tier" = "B" ] && extra="--ghidra-cache $GHIDRA_CACHE"
   local try=1
   while [ $try -le $MAXTRY ]; do
     # Re-isolate before every attempt, even if a worker was restarted mid-sweep.
-    stop_running_workers || { echo "cold protocol: worker stop failed" >&2; exit 1; }
+    stop_running_workers || {
+      echo "cold protocol: worker stop failed" >&2; exit 1
+    }
     docker exec ghidra-ollama-1 ollama stop "$tag" >/dev/null 2>&1
     sleep 5
     echo "$(date -u +%H:%M:%S) start $tier $slug run$n try$try"
     timeout 10800 python3 analysis/ghidra/benchmarks/corpus/record_baseline.py \
       --tier "$tier" $extra --model "$tag" \
       --operator "$OPERATOR" --provenance synthetic \
-      --output "$out" > "$BASE/logs/x_tier${tier}_${slug}_run${n}_try${try}.log" 2>&1
+      --output "$out" >"$BASE/logs/x_tier${tier}_${slug}_run${n}_try${try}.log" 2>&1
     local rc=$?
     if [ $rc -eq 0 ] && [ -f "$out" ]; then
       echo "$(date -u +%H:%M:%S) done  $tier $slug run$n score=$(score_of "$out")"
@@ -204,9 +211,10 @@ do_run() { # tier slug tag n
       curl -sf -m 5 http://127.0.0.1:11434/api/tags >/dev/null 2>&1 && break
       sleep 10
     done
-    sleep $((try * 20)); try=$((try + 1))
+    sleep $((try * 20))
+    try=$((try + 1))
   done
-  echo "GIVEUP $tag tier$tier run$n" >> "$BASE/failures.txt"
+  echo "GIVEUP $tag tier$tier run$n" >>"$BASE/failures.txt"
   return 1
 }
 
@@ -214,7 +222,7 @@ echo "$(date -u +%FT%TZ) EXTRA_START models=$(grep -cve '^\s*$' "$LIST")"
 
 while read -r TAG; do
   [ -z "$TAG" ] && continue
-  case "$TAG" in \#*) continue;; esac
+  case "$TAG" in \#*) continue ;; esac
   slug=$(echo "$TAG" | tr ':/' '__')
   # already fully measured? then skip without pulling
   if [ -f "$BASE/tierA_${slug}_run1.json" ] && [ -f "$BASE/tierB_${slug}_run1.json" ]; then
@@ -240,7 +248,7 @@ while read -r TAG; do
     if ! docker exec ghidra-ollama-1 ollama pull "$TAG" >"$pull_log" 2>&1; then
       reason=$(tail -1 "$pull_log" | tr -d '\r')
       echo "$(date -u +%H:%M:%S) PULL_FAILED $TAG ($reason) log=$pull_log"
-      echo "PULL_FAILED $TAG: $reason" >> "$BASE/failures.txt"
+      echo "PULL_FAILED $TAG: $reason" >>"$BASE/failures.txt"
       mark_unmeasured "$slug" "$TAG" "pull_failed: $reason"
       continue
     fi
@@ -292,7 +300,7 @@ while read -r TAG; do
     s2=$(score_of "$BASE/tier${tier}_${slug}_run2.json")
     if [ "$s1" != "$s2" ]; then
       echo "$(date -u +%H:%M:%S) ESCALATE $tier $slug ($s1 != $s2)"
-      echo "$tier $slug $s1 $s2" >> "$BASE/escalated.txt"
+      echo "$tier $slug $s1 $s2" >>"$BASE/escalated.txt"
       do_run "$tier" "$slug" "$TAG" 3
       # #3036: run 3 is decisive only if it AGREES with one of the first two.
       # Nothing used to check that. A cell whose three runs are all distinct has
@@ -317,8 +325,8 @@ while read -r TAG; do
     docker exec ghidra-ollama-1 ollama stop "$TAG" >/dev/null 2>&1
     free_now=$(df --output=avail -BG /var | tail -1 | tr -dc '0-9')
     if [ "$free_now" -lt "$KEEP_WEIGHTS_ABOVE_GB" ]; then
-      docker exec ghidra-ollama-1 ollama rm "$TAG" >/dev/null 2>&1 \
-        && echo "$(date -u +%H:%M:%S) removed $TAG (free was ${free_now}G, floor ${KEEP_WEIGHTS_ABOVE_GB}G)"
+      docker exec ghidra-ollama-1 ollama rm "$TAG" >/dev/null 2>&1 &&
+        echo "$(date -u +%H:%M:%S) removed $TAG (free was ${free_now}G, floor ${KEEP_WEIGHTS_ABOVE_GB}G)"
     else
       echo "$(date -u +%H:%M:%S) kept $TAG (${free_now}G free, above the ${KEEP_WEIGHTS_ABOVE_GB}G floor)"
     fi
@@ -332,6 +340,6 @@ while read -r TAG; do
     echo "$(date -u +%H:%M:%S) UNMEASURED $TAG (pulled, no run produced a result)"
   fi
   echo "$(date -u +%H:%M:%S) MODEL_DONE $TAG"
-done < "$LIST"
+done <"$LIST"
 
 echo "$(date -u +%FT%TZ) EXTRA_COMPLETE"

@@ -25,7 +25,9 @@ stall_min=${PCAP_STALL_MIN:-30}
 
 log() { echo "pcap-sync-watchdog: $*"; }
 
-state=$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null) || { log "$name does not exist; nothing to do (deploy honeypot-elk)"; exit 0; }
+state=$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null) || {
+  log "$name does not exist; nothing to do (deploy honeypot-elk)"; exit 0
+}
 if ! timeout 10 stat -c %Y "$src" >/dev/null 2>&1; then
   log "source $src not answering (sshfs/VPS); $name is $state, left alone"
   exit 0
@@ -37,15 +39,20 @@ newest() { # newest mtime (epoch) of a regular file in $1, empty if none
 
 if [ "$state" != running ]; then
   log "$name is $state with a reachable source: starting it"
-  docker start "$name" >/dev/null && log "started" || { log "start failed"; exit 1; }
+  docker start "$name" >/dev/null && log "started" || {
+    log "start failed"; exit 1
+  }
   exit 0
 fi
 
 now=$(date +%s)
-s=$(newest "$src"); d=$(newest "$dst")
+s=$(newest "$src")
+d=$(newest "$dst")
 if [ -n "$s" ] && [ $((now - s)) -lt $((stall_min * 60)) ] && { [ -z "$d" ] || [ $((now - d)) -ge $((stall_min * 60)) ]; }; then
-  log "VPS side fresh ($(( (now - s) / 60 )) min) but arkime-raw stale (${d:+$(( (now - d) / 60 )) min}): restarting $name"
-  docker restart -t 30 "$name" >/dev/null && log "restarted" || { log "restart failed"; exit 1; }
+  log "VPS side fresh ($(((now - s) / 60)) min) but arkime-raw stale (${d:+$(((now - d) / 60)) min}): restarting $name"
+  docker restart -t 30 "$name" >/dev/null && log "restarted" || {
+    log "restart failed"; exit 1
+  }
   exit 0
 fi
-log "$name running; source $(( (now - ${s:-now}) / 60 )) min, arkime-raw $(( (now - ${d:-now}) / 60 )) min"
+log "$name running; source $(((now - ${s:-now}) / 60)) min, arkime-raw $(((now - ${d:-now}) / 60)) min"

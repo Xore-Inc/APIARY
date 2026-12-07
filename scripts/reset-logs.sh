@@ -67,7 +67,7 @@ declare -A SPLIT_STACK_DIR=(
   [dicompot]="/opt/stacks/honeypot-dicompot"
   [dns]="/opt/stacks/honeypot-dns-honeypot"
   [citrix]="/opt/stacks/honeypot-citrix-honeypot"
-  [cisco-asa]="/opt/stacks/honeypot-cisco-asa-honeypot"
+  [cisco - asa]="/opt/stacks/honeypot-cisco-asa-honeypot"
   [rdp]="/opt/stacks/honeypot-rdp-honeypot"
   [dionaea]="/opt/stacks/honeypot-dionaea"
   [tanner]="/opt/stacks/honeypot-tanner"
@@ -81,7 +81,7 @@ declare -A SPLIT_STACK_SERVICES=(
   [dicompot]="dicompot"
   [dns]="dns-honeypot"
   [citrix]="citrix-honeypot"
-  [cisco-asa]="cisco-asa-honeypot"
+  [cisco - asa]="cisco-asa-honeypot"
   [rdp]="rdp-honeypot"
   [dionaea]="dionaea tftp-relay"
   # tanner_docker/tanner_redis/tanner_phpox are deliberately excluded here,
@@ -114,10 +114,13 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY=true ;;
     --wipe-suricata-pcap) WIPE_SURICATA_PCAP=true ;;
-    cowrie|conpot|multipot|http|dionaea|dnp3|dicompot|dns|citrix|cisco-asa|rdp|tanner|suricata|all)
+    cowrie | conpot | multipot | http | dionaea | dnp3 | dicompot | dns | citrix | cisco-asa | rdp | tanner | suricata | all)
       TARGETS["$arg"]=1
-      have_target=true ;;
-    *) echo "Unknown argument: $arg" >&2; exit 1 ;;
+      have_target=true
+      ;;
+    *)
+      echo "Unknown argument: $arg" >&2; exit 1
+      ;;
   esac
 done
 
@@ -137,7 +140,10 @@ run() {
   if $DRY; then echo "[dry-run] $*"; else "$@"; fi
 }
 
-STEP() { echo; echo "===> $*"; }
+STEP() {
+  echo
+  echo "===> $*"
+}
 
 wipe_dir() {
   local dir="$1" exclude="${2:-}"
@@ -183,8 +189,11 @@ ES_URL="http://elasticsearch:9200"
 es_refuse_decoy() {
   local url="$1"; shift
   local banner scheme rest hostport
-  scheme="${url%%://*}"; rest="${url#*://}"; rest="${rest##*@}"; hostport="${rest%%/*}"  # no userinfo in the probe or the message
-  [ "$scheme" = "http" ] || return 0  # the decoy is plain HTTP; the real cluster and its shim are https
+  scheme="${url%%://*}"
+  rest="${url#*://}"
+  rest="${rest##*@}"
+  hostport="${rest%%/*}"             # no userinfo in the probe or the message
+  [ "$scheme" = "http" ] || return 0 # the decoy is plain HTTP; the real cluster and its shim are https
   banner="$("$@" curl -sS -m 5 "http://${hostport}/" 2>/dev/null || true)"
   if printf '%s' "$banner" | grep -Eq '"cluster_name" *: *"nexusai-logging-prod"|"number" *: *"7\.17\.9"'; then
     echo "refusing ${hostport}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', which is the multipot decoy (#4012), not the real cluster. The real cluster is only reached through the shim, https://elasticsearch:9243, with credentials (docs/elasticsearch-security.md)." >&2
@@ -194,7 +203,10 @@ es_refuse_decoy() {
 # --- end es decoy guard ---
 
 # The probe runs from the same throwaway container the deletes do.
-es_refuse_decoy_via_container() { ( curl() { es_curl "$@"; }; es_refuse_decoy "$ES_URL" ) || exit $?; }
+es_refuse_decoy_via_container() { (
+  curl() { es_curl "$@"; }
+  es_refuse_decoy "$ES_URL"
+) || exit $?; }
 
 # honeypot-v2-* is a single shared data stream for every sensor
 # (analysis/elasticsearch-setup.sh), not one index per sensor -- a plain
@@ -217,8 +229,8 @@ delete_es_by_path() {
   es_curl -sf -X POST "${ES_URL}/honeypot-v2-*/_delete_by_query?conflicts=proceed" \
     -H 'Content-Type: application/json' \
     -d "{\"query\":{\"wildcard\":{\"log.file.path.keyword\":\"${path_glob}\"}}}" \
-    -o /dev/null \
-    || echo "  (ES down or query failed — skipped)"
+    -o /dev/null ||
+    echo "  (ES down or query failed — skipped)"
 }
 
 # Suricata is the one target where a plain index-pattern DELETE is correct:
@@ -230,8 +242,8 @@ delete_es_index() {
   echo "  DELETE ${ES_URL}/${pattern}"
   $DRY && return
   es_refuse_decoy_via_container
-  es_curl -sf -X DELETE "${ES_URL}/${pattern}" -o /dev/null \
-    || echo "  (not found or ES down — skipped)"
+  es_curl -sf -X DELETE "${ES_URL}/${pattern}" -o /dev/null ||
+    echo "  (not found or ES down — skipped)"
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -261,7 +273,7 @@ split_stack_compose() {
     echo "  (skip $target: $dir does not exist -- honeypot-$target not deployed here)"
     return 0
   fi
-  ( cd "$dir" && run docker compose "$@" "${services[@]}" )
+  (cd "$dir" && run docker compose "$@" "${services[@]}")
 }
 
 # Shared by payload-dedupe/yara-scanner (arcane/home/honeypot-payload-analysis/compose.yml)
@@ -279,7 +291,7 @@ foreign_stack_compose() {
   fi
   # shellcheck disable=SC2206
   local services=(${services_str})
-  ( cd "$dir" && run docker compose "$@" "${services[@]}" )
+  (cd "$dir" && run docker compose "$@" "${services[@]}")
 }
 
 split_targets_wanted() {
@@ -294,7 +306,7 @@ split_targets_wanted() {
 STEP "Stopping: ${SERVICES[*]} $(split_targets_wanted)$(wants cowrie && echo " $PAYLOAD_ANALYSIS_SERVICES")$(wants suricata && echo " $ELK_SURICATA_SERVICES")"
 [[ ${#SERVICES[@]} -gt 0 ]] && run docker compose stop "${SERVICES[@]}"
 for t in "${SPLIT_TARGETS[@]}"; do wants "$t" && split_stack_compose "$t" stop; done
-wants cowrie   && foreign_stack_compose payload-analysis "$PAYLOAD_ANALYSIS_DIR" "$PAYLOAD_ANALYSIS_SERVICES" stop
+wants cowrie && foreign_stack_compose payload-analysis "$PAYLOAD_ANALYSIS_DIR" "$PAYLOAD_ANALYSIS_SERVICES" stop
 wants suricata && foreign_stack_compose elk "$ELK_DIR" "$ELK_SURICATA_SERVICES" stop
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -414,7 +426,7 @@ fi
 
 if wants http; then
   mkown "${LOGS_BASE}/http-honeypot" 65534:65534
-  mkown "${LOGS_BASE}/api-honeypot"  65534:65534
+  mkown "${LOGS_BASE}/api-honeypot" 65534:65534
 fi
 
 if wants dionaea; then
@@ -466,30 +478,30 @@ fi
 # ─────────────────────────────────────────────────────────────────────────────
 STEP "Deleting Elasticsearch documents (non-fatal)"
 
-wants cowrie   && delete_es_by_path "/logs/cowrie/*"
-wants conpot   && delete_es_by_path "/logs/conpot*"
+wants cowrie && delete_es_by_path "/logs/cowrie/*"
+wants conpot && delete_es_by_path "/logs/conpot*"
 wants multipot && delete_es_by_path "/logs/multipot/*"
-wants http     && delete_es_by_path "/logs/http-honeypot/*" && delete_es_by_path "/logs/api-honeypot/*"
-wants dionaea  && delete_es_by_path "/logs/dionaea/*"
-wants dnp3     && delete_es_by_path "/logs/dnp3/*"
+wants http && delete_es_by_path "/logs/http-honeypot/*" && delete_es_by_path "/logs/api-honeypot/*"
+wants dionaea && delete_es_by_path "/logs/dionaea/*"
+wants dnp3 && delete_es_by_path "/logs/dnp3/*"
 wants dicompot && delete_es_by_path "/logs/dicompot/*"
-wants dns        && delete_es_by_path "/logs/dns-honeypot/*"
-wants citrix     && delete_es_by_path "/logs/citrix-honeypot/*"
-wants cisco-asa  && delete_es_by_path "/logs/cisco-asa-honeypot/*"
-wants rdp        && delete_es_by_path "/logs/rdp-honeypot/*"
-wants tanner   && delete_es_by_path "/logs/tanner/*"
+wants dns && delete_es_by_path "/logs/dns-honeypot/*"
+wants citrix && delete_es_by_path "/logs/citrix-honeypot/*"
+wants cisco-asa && delete_es_by_path "/logs/cisco-asa-honeypot/*"
+wants rdp && delete_es_by_path "/logs/rdp-honeypot/*"
+wants tanner && delete_es_by_path "/logs/tanner/*"
 wants suricata && delete_es_index "suricata-*"
 
 # ─────────────────────────────────────────────────────────────────────────────
 STEP "Starting: ${SERVICES[*]} $(split_targets_wanted)$(wants cowrie && echo " $PAYLOAD_ANALYSIS_SERVICES")$(wants suricata && echo " $ELK_SURICATA_SERVICES")"
 [[ ${#SERVICES[@]} -gt 0 ]] && run docker compose up -d "${SERVICES[@]}"
 for t in "${SPLIT_TARGETS[@]}"; do wants "$t" && split_stack_compose "$t" up -d; done
-wants cowrie   && foreign_stack_compose payload-analysis "$PAYLOAD_ANALYSIS_DIR" "$PAYLOAD_ANALYSIS_SERVICES" up -d
+wants cowrie && foreign_stack_compose payload-analysis "$PAYLOAD_ANALYSIS_DIR" "$PAYLOAD_ANALYSIS_SERVICES" up -d
 wants suricata && foreign_stack_compose elk "$ELK_DIR" "$ELK_SURICATA_SERVICES" up -d
 
 STEP "Done"
 echo "Tail logs with:  docker compose logs -f ${SERVICES[*]}"
-wants cowrie   && echo "  (cd $PAYLOAD_ANALYSIS_DIR && docker compose logs -f $PAYLOAD_ANALYSIS_SERVICES)"
+wants cowrie && echo "  (cd $PAYLOAD_ANALYSIS_DIR && docker compose logs -f $PAYLOAD_ANALYSIS_SERVICES)"
 wants suricata && echo "  (cd $ELK_DIR && docker compose logs -f $ELK_SURICATA_SERVICES)"
 for t in "${SPLIT_TARGETS[@]}"; do
   wants "$t" && echo "  (cd ${SPLIT_STACK_DIR[$t]} && docker compose logs -f ${SPLIT_STACK_SERVICES[$t]})"

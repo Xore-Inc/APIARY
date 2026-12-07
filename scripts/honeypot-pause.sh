@@ -47,8 +47,8 @@
 set -euo pipefail
 
 PAUSE_DIR="${APIARY_PAUSE_DIR:-/var/lib/apiary/honeypot-pause}"
-INVENTORY="$PAUSE_DIR/inventory"      # pause order, one container per line
-RECORD="$PAUSE_DIR/record.log"        # append-only what/when log
+INVENTORY="$PAUSE_DIR/inventory" # pause order, one container per line
+RECORD="$PAUSE_DIR/record.log"   # append-only what/when log
 PROBE_HOST="${APIARY_PAUSE_PROBE_HOST:-10.8.0.2}"
 
 # The gate. Paused before any decoy, resumed after every one of them.
@@ -116,9 +116,11 @@ NEVER|ghosts|ghosts-ghosts-api-1,ghosts-ghosts-postgres-1|-|Belongs to the sandb
 NEVER|dashkcnext-dashkcchaos|dashkcnext-pg-414734,dashkcnext-kc-414734,dashkcnext-redis-414734,dashkcchaos-pg-404812,dashkcchaos-kc-404812,dashkcchaos-redis-404812|-|OIDC chaos-test fixtures. These ARE an active test. "Depended on by an active test" is an explicit NOT pause-safe condition in the issue; pausing them breaks a run in progress.
 EOF
 
-log()  { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 warn() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
-die()  { warn "ABORT: $*"; exit 1; }
+die() {
+  warn "ABORT: $*"; exit 1
+}
 
 # ---------------------------------------------------------------------------
 # table accessors
@@ -137,7 +139,9 @@ all_stacks() { printf '%s\n' "$CLASSIFICATION" | awk -F'|' '{print $2}'; }
 cold_run_active() {
   local p
   for p in "${COLD_RUN_PATTERNS[@]}"; do
-    if pgrep -f "$p" >/dev/null 2>&1; then printf '%s' "$p"; return 0; fi
+    if pgrep -f "$p" >/dev/null 2>&1; then
+      printf '%s' "$p"; return 0
+    fi
   done
   return 1
 }
@@ -160,7 +164,8 @@ is_pauseable() {
 probe_stack() {
   local stack=$1 spec host port path code body
   spec=$(probe_of SAFE "$stack" 2>/dev/null || probe_of UNIT "$stack" 2>/dev/null) || {
-    echo "fail no probe defined"; return 1; }
+    echo "fail no probe defined"; return 1
+  }
   host=$PROBE_HOST
   case "$spec" in
     tcp:*)
@@ -168,16 +173,21 @@ probe_stack() {
       if timeout 5 bash -c "exec 3<>/dev/tcp/$host/$port" 2>/dev/null; then
         echo "ok tcp/$port connected"; return 0
       fi
-      echo "fail tcp/$port did not connect"; return 1 ;;
+      echo "fail tcp/$port did not connect"; return 1
+      ;;
     http:*)
-      rest=${spec#http:}; port=${rest%%/*}; path=/${rest#*/}
-      body=$(mktemp); trap 'rm -f "$body"' RETURN
+      rest=${spec#http:}
+      port=${rest%%/*}
+      path=/${rest#*/}
+      body=$(mktemp)
+      trap 'rm -f "$body"' RETURN
       code=$(curl -s --max-time 8 -o "$body" -w '%{http_code}' "http://$host:$port$path" 2>/dev/null) || code=000
       if [ "$code" = "200" ] && [ -s "$body" ]; then
         echo "ok http/$port$path -> $code, $(wc -c <"$body") bytes"
         return 0
       fi
-      echo "fail http/$port$path -> $code (expected 200)"; return 1 ;;
+      echo "fail http/$port$path -> $code (expected 200)"; return 1
+      ;;
   esac
   echo "fail unrecognised probe spec: $spec"; return 1
 }
@@ -251,7 +261,7 @@ cmd_status() {
   log "recorded pause order ($INVENTORY), $(wc -l <"$INVENTORY") containers:"
   local n=0 c paused h
   while read -r c; do
-    n=$((n+1))
+    n=$((n + 1))
     paused=$(docker inspect -f '{{.State.Paused}}' "$c" 2>/dev/null || echo missing)
     h=$(container_healthy "$c" || true)
     printf '  %2d  %-34s paused=%-6s health=%s\n' "$n" "$c" "$paused" "${h:-unreachable}"
@@ -268,8 +278,9 @@ cmd_pause() {
     if [ "$v" = NEVER ]; then
       reason=$(reason_of NEVER "$stack" 2>/dev/null)
       case "$stack" in
-        ghidra|rex86-eval)
-          die "refusing to pause stack '$stack' (contains a GPU/training/eval leg). $reason" ;;
+        ghidra | rex86-eval)
+          die "refusing to pause stack '$stack' (contains a GPU/training/eval leg). $reason"
+          ;;
       esac
       die "refusing to pause stack '$stack': verdict NEVER. $reason"
     fi
@@ -352,7 +363,8 @@ cmd_resume() {
   command -v docker >/dev/null 2>&1 || die "docker not on PATH"
 
   # Reverse the inventory into a temp list; resume is strictly reverse order.
-  tmp=$(mktemp); trap 'rm -f "$tmp"' RETURN
+  tmp=$(mktemp)
+  trap 'rm -f "$tmp"' RETURN
   tac "$INVENTORY" >"$tmp"
 
   log "=== RESUME START (issue #3135) -- reverse order ==="
@@ -360,7 +372,7 @@ cmd_resume() {
   total=$(wc -l <"$tmp")
   local n=0
   while read -r c; do
-    n=$((n+1))
+    n=$((n + 1))
     if docker inspect "$c" >/dev/null 2>&1; then
       if [ "$(docker inspect -f '{{.State.Paused}}' "$c")" = "true" ]; then
         docker unpause "$c" >/dev/null
@@ -379,20 +391,23 @@ cmd_resume() {
         sleep 5
       done
       log "[$n/$total] $c health=${h:-unreachable}"
-      [ "$h" = healthy ] || [ "$h" = none ] || { warn "WARN: $c did not return to healthy (got '${h:-unreachable}')"; failed=$((failed+1)); }
+      [ "$h" = healthy ] || [ "$h" = none ] || {
+        warn "WARN: $c did not return to healthy (got '${h:-unreachable}')"
+        failed=$((failed + 1))
+      }
       if stack=$(stack_of_container "$c"); then
         if result=$(probe_stack "$stack"); then
           log "[$n/$total] $c probe $result"
         else
           warn "WARN: $c probe $result -- the decoy is NOT answering"
-          failed=$((failed+1))
+          failed=$((failed + 1))
         fi
       else
         log "[$n/$total] $c has no per-stack probe (not a decoy); health check only"
       fi
     else
       warn "[$n/$total] WARN: $c is not present on this host; cannot verify"
-      failed=$((failed+1))
+      failed=$((failed + 1))
     fi
   done <"$tmp"
 
@@ -415,9 +430,13 @@ stack_of_container() { # reverse lookup: container -> stack
   local v s
   while IFS= read -r s; do
     for v in SAFE UNIT; do
-      if [ "$v" = SAFE ]; then c_list=$(containers_of SAFE "$s" 2>/dev/null || true)
+      if [ "$v" = SAFE ]; then
+        c_list=$(containers_of SAFE "$s" 2>/dev/null || true)
       else c_list=$(containers_of UNIT "$s" 2>/dev/null || true); fi
-      case ",$c_list," in *",$1,"*) printf '%s' "$s"; return 0 ;; esac
+      case ",$c_list," in *",$1,"*)
+        printf '%s' "$s"; return 0
+        ;;
+      esac
     done
   done < <(all_stacks)
   return 1
@@ -426,10 +445,13 @@ stack_of_container() { # reverse lookup: container -> stack
 [ $# -gt 0 ] || usage
 action=$1; shift
 case "$action" in
-  list)   cmd_list ;;
+  list) cmd_list ;;
   status) cmd_status ;;
-  pause)  cmd_pause "$@" ;;
+  pause) cmd_pause "$@" ;;
   resume) cmd_resume ;;
-  -h|--help|help) usage ;;
-  *) echo "unknown subcommand: $action" >&2; usage ;;
+  -h | --help | help) usage ;;
+  *)
+    echo "unknown subcommand: $action" >&2
+    usage
+    ;;
 esac

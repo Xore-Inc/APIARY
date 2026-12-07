@@ -2521,6 +2521,34 @@ ruff check .          # add --fix for the safe autofixes
 ruff format .
 ```
 
+## Shell format (shfmt, #4460)
+
+[shfmt](https://github.com/mvdan/sh) (BSD-3-Clause) formats every tracked
+shell script. ShellCheck (`Shell syntax and high-severity ShellCheck`) stays
+the shell linter; shfmt only formats.
+
+- **Style:** `-i 2 -ci` (two-space indent, indented `case` branches), the
+  setting with the least churn against how the scripts were already written.
+  `.editorconfig` carries the same settings for editors.
+- **Files:** every tracked `*.sh`/`*.bash` plus extensionless files whose
+  shebang names a shell (git hooks, `honeypot-sandbox-netctl`). Skipped:
+  `*/vendor/*` and `.sh` files with a non-shell shebang (the Python
+  `sandbox/windows/packer/pxe/*.sh`). The list lives in
+  `scripts/shell-format.sh`, which the CI row and developers both run.
+- **The one-time reformat** (#4460) changed 261 files. A position-free AST
+  comparison (`shfmt --to-json`) of every file before and after showed no
+  difference: formatting only. Installed copies on the hosts were reinstalled
+  from the same commit so `scripts/host-files.manifest` stays without drift.
+- **Version:** shfmt v3.15.0, downloaded by the `Shell format (shfmt)` row
+  and checked against its sha256.
+
+Locally:
+
+```sh
+scripts/shell-format.sh          # check, prints the diff
+scripts/shell-format.sh --write  # reformat
+```
+
 ## Python type checking (ty, #4460)
 
 [ty](https://github.com/astral-sh/ty) (Astral, MIT; 1.0 released 2026-12-01)

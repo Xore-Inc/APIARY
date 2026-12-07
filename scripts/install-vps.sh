@@ -69,7 +69,9 @@ for _cand in \
   "${APIARY_INSTALL_LIB:-}" \
   "$(dirname "$INSTALLER_SELF_PATH")/lib/install-common.sh" \
   "/usr/local/lib/apiary/install-common.sh"; do
-  if [[ -n "$_cand" && -r "$_cand" ]]; then APIARY_INSTALL_LIB_RESOLVED="$_cand"; break; fi
+  if [[ -n "$_cand" && -r "$_cand" ]]; then
+    APIARY_INSTALL_LIB_RESOLVED="$_cand"; break
+  fi
 done
 if [[ -z "$APIARY_INSTALL_LIB_RESOLVED" ]]; then
   echo "Cannot find install-common.sh (the shared installer framework)." >&2
@@ -91,14 +93,18 @@ for _cand in \
   "${APIARY_HUB_PEER_SH_OVERRIDE:-}" \
   "$(dirname "$INSTALLER_SELF_PATH")/../ops/swarm/vps-hub-peer.sh" \
   "$INSTALL_SELF_LIB_DIR/vps-hub-peer.sh"; do
-  if [[ -n "$_cand" && -r "$_cand" ]]; then APIARY_HUB_PEER_SH="$(readlink -f "$_cand")"; break; fi
+  if [[ -n "$_cand" && -r "$_cand" ]]; then
+    APIARY_HUB_PEER_SH="$(readlink -f "$_cand")"; break
+  fi
 done
 APIARY_HUB_PEERS=""
 for _cand in \
   "${APIARY_HUB_PEERS_OVERRIDE:-}" \
   "$(dirname "$INSTALLER_SELF_PATH")/../ops/swarm/hosts/hub-peers.txt" \
   "$INSTALL_SELF_LIB_DIR/hub-peers.txt"; do
-  if [[ -n "$_cand" && -r "$_cand" ]]; then APIARY_HUB_PEERS="$(readlink -f "$_cand")"; break; fi
+  if [[ -n "$_cand" && -r "$_cand" ]]; then
+    APIARY_HUB_PEERS="$(readlink -f "$_cand")"; break
+  fi
 done
 # shellcheck disable=SC2034  # consumed by install_common_install_self
 INSTALL_SELF_EXTRA_FILES=("$APIARY_HUB_PEER_SH" "$APIARY_HUB_PEERS")
@@ -118,7 +124,7 @@ print_summary_extra() {
       [[ -z "$name" || "$name" == '#'* ]] && continue
       grep -Eq "^AllowedIPs[[:space:]]*=[[:space:]]*${addr//./\\.}/32\$" /etc/wireguard/wg0.conf ||
         echo "WARNING: hub peer $name ($addr) is missing from wg0.conf -- see ops/swarm/README.md."
-    done < "${APIARY_HUB_PEERS:-/dev/null}"
+    done <"${APIARY_HUB_PEERS:-/dev/null}"
   fi
 }
 
@@ -143,7 +149,7 @@ fi
 source "$CONFIG_FILE"
 
 for var in GIT_REPO_URL GIT_REF VPS_WG_ADDRESS HOME_WG_ADDRESS \
-           BACKUP_HOST BACKUP_HOST_USER BACKUP_HOST_KEY BACKUP_HOST_PATH; do
+  BACKUP_HOST BACKUP_HOST_USER BACKUP_HOST_KEY BACKUP_HOST_PATH; do
   if [[ -z "${!var:-}" || "${!var}" == *'<'*'>'* ]]; then
     echo "Config value $var is unset or still a <PLACEHOLDER> in $CONFIG_FILE." >&2
     echo "Fill in every field before running unattended." >&2
@@ -198,8 +204,8 @@ install_common_open_run_log
 install_common_detect_distro
 case "$DISTRO_FAMILY" in
   debian) PKG=apt ;;
-  rhel)   PKG=dnf ;;
-  *)      PKG="" ;;
+  rhel) PKG=dnf ;;
+  *) PKG="" ;;
 esac
 
 # ---------------------------------------------------------------------------
@@ -257,7 +263,7 @@ step_docker_repo() {
       chmod a+r /etc/apt/keyrings/docker.asc
       . /etc/os-release
       echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
-        > /etc/apt/sources.list.d/docker.list
+        >/etc/apt/sources.list.d/docker.list
       with_retry 3 10 apt-get update -y
       ;;
     dnf)
@@ -362,8 +368,11 @@ EOF
   case "$rc" in
     0) ;;
     3) echo "WARNING: wg0.conf is missing at least one hub spoke (see above); the" \
-            "homeserver peer is written, the tunnel comes up without the others." ;;
-    *) rm -f "$new"; echo "Rendering the hub peers failed (exit $rc)." >&2; return 1 ;;
+      "homeserver peer is written, the tunnel comes up without the others." ;;
+    *)
+      rm -f "$new"
+      echo "Rendering the hub peers failed (exit $rc)." >&2; return 1
+      ;;
   esac
   chmod 600 "$new"
   [[ -f "$conf" ]] && cp -p "$conf" "$conf.bak.$(date +%s)"
@@ -386,61 +395,61 @@ EOF
 # ---------------------------------------------------------------------------
 step_firewall_base() {
   case "$PKG" in
-  apt)
-    ufw --force reset
-    ufw default deny incoming
-    ufw default allow outgoing
-    ufw default deny routed
+    apt)
+      ufw --force reset
+      ufw default deny incoming
+      ufw default allow outgoing
+      ufw default deny routed
 
-    ufw allow 51820/udp comment 'WireGuard'
-    ufw allow "${SSH_ADMIN_PORT:-2222}/tcp" comment 'REAL admin SSH'
+      ufw allow 51820/udp comment 'WireGuard'
+      ufw allow "${SSH_ADMIN_PORT:-2222}/tcp" comment 'REAL admin SSH'
 
-    # Cloudflare's published IPv4 ranges (https://www.cloudflare.com/ips-v4/,
-    # captured 2026-08-09 from this VPS's own live ufw state) -- Traefik's
-    # public HTTPS listener only accepts 443 from these, since Cloudflare
-    # proxies every real hostname and a direct-origin connection bypassing it
-    # would skip Cloudflare's own WAF/rate-limiting. Cloudflare does add/retire
-    # ranges occasionally; re-fetch and diff against the live list if a real
-    # request starts getting refused that shouldn't be.
-    for cidr in 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 \
-                141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 \
-                197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 \
-                104.24.0.0/14 172.64.0.0/13 131.0.72.0/22; do
-      ufw allow from "$cidr" to any port 443 proto tcp comment 'Traefik (Cloudflare)'
-    done
+      # Cloudflare's published IPv4 ranges (https://www.cloudflare.com/ips-v4/,
+      # captured 2026-08-09 from this VPS's own live ufw state) -- Traefik's
+      # public HTTPS listener only accepts 443 from these, since Cloudflare
+      # proxies every real hostname and a direct-origin connection bypassing it
+      # would skip Cloudflare's own WAF/rate-limiting. Cloudflare does add/retire
+      # ranges occasionally; re-fetch and diff against the live list if a real
+      # request starts getting refused that shouldn't be.
+      for cidr in 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 \
+        141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 \
+        197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 \
+        104.24.0.0/14 172.64.0.0/13 131.0.72.0/22; do
+        ufw allow from "$cidr" to any port 443 proto tcp comment 'Traefik (Cloudflare)'
+      done
 
-    ufw --force enable
-    ;;
-  dnf)
-    # firewalld equivalent of the ufw rule set above. The honeypot decoy
-    # ports come from vps/honeypot-firewall.sh (its dnf branch below uses
-    # firewall-cmd against the same zone), so this base set must also live
-    # in that zone.
-    #
-    # The default here must match the ufw branch's 2222. It briefly defaulted
-    # to 22 instead, which is the honeypot's own port (cowrie via
-    # hp-portbridge) -- the two branches disagreeing is how the 2026-09-03
-    # Rocky rebuild ended up with admin sshd sitting on 22 and portbridge
-    # unable to bind it (#2923). The built-in `ssh` service is removed for the
-    # same reason: it pins 22 to sshd. Port 22 still gets opened, by
-    # vps/honeypot-firewall.sh, which lists it as a decoy port for cowrie.
-    systemctl enable --now firewalld
-    firewall-cmd --permanent --zone=public --remove-service=ssh \
-      --add-port="${SSH_ADMIN_PORT:-2222}/tcp" 2>/dev/null || \
-    firewall-cmd --permanent --zone=public --add-port="${SSH_ADMIN_PORT:-2222}/tcp"
-    firewall-cmd --permanent --zone=public --add-port=51820/udp
-    # Cloudflare's published IPv4 ranges -- same list, same rationale as the
-    # ufw branch (443 restricted to Cloudflare because everything real is
-    # proxied; a direct-origin hit would bypass Cloudflare's WAF).
-    for cidr in 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 \
-                141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 \
-                197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 \
-                104.24.0.0/14 172.64.0.0/13 131.0.72.0/22; do
-      firewall-cmd --permanent --zone=public \
-        --add-rich-rule="rule family=ipv4 source address='$cidr' port port=443 protocol=tcp accept"
-    done
-    firewall-cmd --reload
-    ;;
+      ufw --force enable
+      ;;
+    dnf)
+      # firewalld equivalent of the ufw rule set above. The honeypot decoy
+      # ports come from vps/honeypot-firewall.sh (its dnf branch below uses
+      # firewall-cmd against the same zone), so this base set must also live
+      # in that zone.
+      #
+      # The default here must match the ufw branch's 2222. It briefly defaulted
+      # to 22 instead, which is the honeypot's own port (cowrie via
+      # hp-portbridge) -- the two branches disagreeing is how the 2026-09-03
+      # Rocky rebuild ended up with admin sshd sitting on 22 and portbridge
+      # unable to bind it (#2923). The built-in `ssh` service is removed for the
+      # same reason: it pins 22 to sshd. Port 22 still gets opened, by
+      # vps/honeypot-firewall.sh, which lists it as a decoy port for cowrie.
+      systemctl enable --now firewalld
+      firewall-cmd --permanent --zone=public --remove-service=ssh \
+        --add-port="${SSH_ADMIN_PORT:-2222}/tcp" 2>/dev/null ||
+        firewall-cmd --permanent --zone=public --add-port="${SSH_ADMIN_PORT:-2222}/tcp"
+      firewall-cmd --permanent --zone=public --add-port=51820/udp
+      # Cloudflare's published IPv4 ranges -- same list, same rationale as the
+      # ufw branch (443 restricted to Cloudflare because everything real is
+      # proxied; a direct-origin hit would bypass Cloudflare's WAF).
+      for cidr in 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 \
+        141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 \
+        197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 \
+        104.24.0.0/14 172.64.0.0/13 131.0.72.0/22; do
+        firewall-cmd --permanent --zone=public \
+          --add-rich-rule="rule family=ipv4 source address='$cidr' port port=443 protocol=tcp accept"
+      done
+      firewall-cmd --reload
+      ;;
   esac
 }
 
@@ -469,8 +478,8 @@ step_admin_ssh_port() {
   fi
 
   local dropin=/etc/ssh/sshd_config.d/10-apiary-admin-port.conf
-  if [[ -f "$dropin" ]] && grep -qx "Port $port" "$dropin" && \
-     ss -ltn "sport = :$port" 2>/dev/null | grep -q LISTEN; then
+  if [[ -f "$dropin" ]] && grep -qx "Port $port" "$dropin" &&
+    ss -ltn "sport = :$port" 2>/dev/null | grep -q LISTEN; then
     echo "sshd already on $port"
     return 0
   fi
@@ -479,19 +488,22 @@ step_admin_ssh_port() {
   # ssh_port_t covers 22 only, so writing the config alone leaves sshd
   # logging "Bind to port $port failed: Permission denied" and still holding
   # 22 -- measured on the live Rocky 9 VPS. Label the port before restarting.
-  if [[ "$PKG" == "dnf" ]] && command -v getenforce >/dev/null 2>&1 && \
-     [[ "$(getenforce 2>/dev/null)" != "Disabled" ]]; then
-    command -v semanage >/dev/null 2>&1 || \
+  if [[ "$PKG" == "dnf" ]] && command -v getenforce >/dev/null 2>&1 &&
+    [[ "$(getenforce 2>/dev/null)" != "Disabled" ]]; then
+    command -v semanage >/dev/null 2>&1 ||
       with_retry 3 10 dnf install -y policycoreutils-python-utils
-    semanage port -a -t ssh_port_t -p tcp "$port" 2>/dev/null || \
+    semanage port -a -t ssh_port_t -p tcp "$port" 2>/dev/null ||
       semanage port -m -t ssh_port_t -p tcp "$port" 2>/dev/null || true
   fi
 
   local backup=""
-  [[ -f "$dropin" ]] && { backup="$(mktemp)"; cp "$dropin" "$backup"; }
+  [[ -f "$dropin" ]] && {
+    backup="$(mktemp)"
+    cp "$dropin" "$backup"
+  }
 
   mkdir -p /etc/ssh/sshd_config.d
-  cat > "$dropin" <<EOF
+  cat >"$dropin" <<EOF
 # Managed by install-vps.sh (step_admin_ssh_port, #2923). Real admin SSH lives
 # here so hp-portbridge can bind 22 for cowrie. Port 22 stays OPEN in the
 # firewall on purpose -- it belongs to the honeypot, not to sshd.
@@ -628,7 +640,7 @@ step_container_watchdog() {
 step_restore_env() {
   local src="${BACKUP_HOST_PATH}/vps/.env"
   if with_retry 3 5 scp -i "$BACKUP_HOST_KEY" -P 22 -o StrictHostKeyChecking=accept-new \
-      -o ConnectTimeout=10 "${BACKUP_HOST_USER}@${BACKUP_HOST}:${src}" /root/vps/.env 2>/dev/null; then
+    -o ConnectTimeout=10 "${BACKUP_HOST_USER}@${BACKUP_HOST}:${src}" /root/vps/.env 2>/dev/null; then
     chmod 600 /root/vps/.env
     echo "restored .env from $src"
   else
@@ -647,8 +659,8 @@ step_restore_certs() {
   local ok=1
   for f in origin.pem origin-key.pem; do
     if ! with_retry 3 5 scp -i "$BACKUP_HOST_KEY" -P 22 -o StrictHostKeyChecking=accept-new \
-        -o ConnectTimeout=10 "${BACKUP_HOST_USER}@${BACKUP_HOST}:${BACKUP_HOST_PATH}/vps/traefik/certs/${f}" \
-        "/root/vps/traefik/certs/${f}" 2>/dev/null; then
+      -o ConnectTimeout=10 "${BACKUP_HOST_USER}@${BACKUP_HOST}:${BACKUP_HOST_PATH}/vps/traefik/certs/${f}" \
+      "/root/vps/traefik/certs/${f}" 2>/dev/null; then
       ok=0
     fi
   done
@@ -689,13 +701,13 @@ step_render_traefik_dynamic() {
     return 1
   }
   sed "s/honeypot\.example/${DOMAIN}/g" "${REPO_DIR}/vps/traefik/dynamic.yml" \
-    > /tmp/dynamic.yml.deployable
+    >/tmp/dynamic.yml.deployable
   python3 -c "import yaml; yaml.safe_load(open('/tmp/dynamic.yml.deployable'))"
   if grep -q "honeypot.example" /tmp/dynamic.yml.deployable; then
     echo "generated dynamic.yml still contains placeholder domains after substitution" >&2
     return 1
   fi
-  cat /tmp/dynamic.yml.deployable > /root/vps/traefik/dynamic.yml
+  cat /tmp/dynamic.yml.deployable >/root/vps/traefik/dynamic.yml
   rm -f /tmp/dynamic.yml.deployable
 }
 
@@ -724,14 +736,14 @@ step_wireguard_verify() {
   # verification -- this step only confirms wg-quick itself started
   # cleanly.
   local waited=0
-  while (( waited < 30 )); do
+  while ((waited < 30)); do
     if ip link show wg0 &>/dev/null; then
       echo "wg0 interface is up (this does not confirm a handshake -- see this"
       echo "function's own comment for why that check doesn't belong here)."
       return 0
     fi
     sleep 3
-    waited=$(( waited + 3 ))
+    waited=$((waited + 3))
   done
   echo "wg0 interface did not come up within 30s" >&2
   return 1
@@ -740,8 +752,8 @@ step_wireguard_verify() {
 step_verify_containers_healthy() {
   cd /root/vps || return 1
   local unhealthy
-  unhealthy="$(docker compose -f docker-compose.yml ps --format '{{.Name}} {{.Status}}' \
-    | grep -iE 'unhealthy|restarting' || true)"
+  unhealthy="$(docker compose -f docker-compose.yml ps --format '{{.Name}} {{.Status}}' |
+    grep -iE 'unhealthy|restarting' || true)"
   if [[ -n "$unhealthy" ]]; then
     echo "Unhealthy/restarting containers:" >&2
     echo "$unhealthy" >&2
@@ -760,7 +772,7 @@ step_verify_containers_healthy() {
   while IFS= read -r name; do
     [[ -z "$name" ]] && continue
     count="$(docker inspect "$name" --format '{{.RestartCount}}' 2>/dev/null || echo 0)"
-    if [[ "$count" =~ ^[0-9]+$ ]] && (( count > 0 )); then
+    if [[ "$count" =~ ^[0-9]+$ ]] && ((count > 0)); then
       echo "  ${name}: RestartCount=${count} (crash-looping, even though currently reported healthy/Up)" >&2
       crashed=1
     fi
@@ -775,29 +787,29 @@ step_verify_containers_healthy() {
 # ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
-run_step preflight-os            "Detect OS (ubuntu/rocky) + package manager" step_preflight_os
-run_step pkg-update              "Update package index"                    step_pkg_update
-run_step base-packages           "Install base packages"                   step_base_packages
-run_step docker-repo             "Add Docker repo"                         step_docker_repo
-run_step docker-install          "Install Docker Engine + Compose"         step_docker_install
-run_step docker-daemon-config    "Write /etc/docker/daemon.json"           step_docker_daemon_config
-run_step wireguard-config        "Write wg0.conf and enable tunnel"        step_wireguard_config
-run_step firewall-base           "Apply base firewall rules"               step_firewall_base
-run_step admin-ssh-port          "Move admin sshd off 22 (cowrie owns it)" step_admin_ssh_port
-run_step clone-repo              "Clone/update APIARY to $REPO_DIR"        step_clone_repo
+run_step preflight-os "Detect OS (ubuntu/rocky) + package manager" step_preflight_os
+run_step pkg-update "Update package index" step_pkg_update
+run_step base-packages "Install base packages" step_base_packages
+run_step docker-repo "Add Docker repo" step_docker_repo
+run_step docker-install "Install Docker Engine + Compose" step_docker_install
+run_step docker-daemon-config "Write /etc/docker/daemon.json" step_docker_daemon_config
+run_step wireguard-config "Write wg0.conf and enable tunnel" step_wireguard_config
+run_step firewall-base "Apply base firewall rules" step_firewall_base
+run_step admin-ssh-port "Move admin sshd off 22 (cowrie owns it)" step_admin_ssh_port
+run_step clone-repo "Clone/update APIARY to $REPO_DIR" step_clone_repo
 run_step firewall-honeypot-ports "Open honeypot ports (vps/honeypot-firewall.sh)" step_firewall_honeypot_ports
-run_step nic-gro-fix             "Disable virtio-net hardware GRO (#342)"  step_nic_gro_fix
-run_step stage-vps-dir           "Stage vps/ into /root/vps"               step_stage_vps_dir
-run_step restore-env             "Restore .env from LAN backup"            step_restore_env
-run_step capture-interface       "Pin the capture NIC to this host's own name" step_capture_interface
-run_step container-watchdog      "Force-start containers dockerd's restart policy failed to bring back (#2898)" step_container_watchdog
-run_step restore-certs           "Restore Traefik origin certs from LAN backup" step_restore_certs
-run_step render-traefik-dynamic  "Substitute real domain into dynamic.yml" step_render_traefik_dynamic
-run_step prepare-log-dirs        "Create host-side log/pcap directories"   step_prepare_log_dirs
-run_step compose-up              "docker compose up -d --build --remove-orphans" step_compose_up
-run_step cf-origin-guard         "Only Cloudflare may open published 80/443 (#4189)" step_cf_origin_guard
-run_step wireguard-verify        "Verify wg0 interface is up"              step_wireguard_verify
-run_step verify-containers       "Verify no unhealthy/restarting containers" step_verify_containers_healthy
+run_step nic-gro-fix "Disable virtio-net hardware GRO (#342)" step_nic_gro_fix
+run_step stage-vps-dir "Stage vps/ into /root/vps" step_stage_vps_dir
+run_step restore-env "Restore .env from LAN backup" step_restore_env
+run_step capture-interface "Pin the capture NIC to this host's own name" step_capture_interface
+run_step container-watchdog "Force-start containers dockerd's restart policy failed to bring back (#2898)" step_container_watchdog
+run_step restore-certs "Restore Traefik origin certs from LAN backup" step_restore_certs
+run_step render-traefik-dynamic "Substitute real domain into dynamic.yml" step_render_traefik_dynamic
+run_step prepare-log-dirs "Create host-side log/pcap directories" step_prepare_log_dirs
+run_step compose-up "docker compose up -d --build --remove-orphans" step_compose_up
+run_step cf-origin-guard "Only Cloudflare may open published 80/443 (#4189)" step_cf_origin_guard
+run_step wireguard-verify "Verify wg0 interface is up" step_wireguard_verify
+run_step verify-containers "Verify no unhealthy/restarting containers" step_verify_containers_healthy
 
 print_summary
 exit $?

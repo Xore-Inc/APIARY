@@ -26,7 +26,9 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 rules="$script_dir/linux-isolation.nft"
 bridge=virbr-hpsbx
@@ -36,7 +38,9 @@ network=honeypot-sandbox
 . "$script_dir/isolation-lib.sh"
 
 apply() {
-  [[ -r $rules ]] || { echo "missing $rules" >&2; exit 1; }
+  [[ -r $rules ]] || {
+    echo "missing $rules" >&2; exit 1
+  }
   nft -c -f "$rules"
   nft delete table inet "$table" 2>/dev/null || true
   nft delete table arp "$table" 2>/dev/null || true
@@ -195,7 +199,7 @@ counters() {
 }
 
 reset_counters() {
-  nft reset rules table inet "$table" >/dev/null  # inline counters: "reset counters" only zeroes named counter objects
+  nft reset rules table inet "$table" >/dev/null # inline counters: "reset counters" only zeroes named counter objects
   nft reset rules table arp "$table" >/dev/null  # inline counters: "reset counters" only zeroes named counter objects
   echo "reset: inet/arp $table counters"
 }
@@ -208,5 +212,7 @@ case "${1:-}" in
   counters) counters ;;
   reset-counters) reset_counters ;;
   teardown) teardown ;;
-  *) echo "Usage: $0 <apply|verify|verify-controlled|pin-sysctl|counters|reset-counters|teardown>" >&2; exit 2 ;;
+  *)
+    echo "Usage: $0 <apply|verify|verify-controlled|pin-sysctl|counters|reset-counters|teardown>" >&2; exit 2
+    ;;
 esac

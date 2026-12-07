@@ -15,10 +15,11 @@ pcap_dir="${PCAP_DIR:-var/pcap}"
 log_dir="${LOG_DIR:-}"
 [[ "$pcap_dir" = /* ]] || pcap_dir="${here}/${pcap_dir}"
 if [[ -z "$log_dir" ]]; then
-    # Default the log directory to match the sample, so var/pcap-ics parses
-    # into var/logs-ics rather than silently mixing with the general run.
-    suffix="$(basename "$pcap_dir")"; suffix="${suffix#pcap}"
-    log_dir="${here}/var/logs${suffix}"
+  # Default the log directory to match the sample, so var/pcap-ics parses
+  # into var/logs-ics rather than silently mixing with the general run.
+  suffix="$(basename "$pcap_dir")"
+  suffix="${suffix#pcap}"
+  log_dir="${here}/var/logs${suffix}"
 fi
 [[ "$log_dir" = /* ]] || log_dir="${here}/${log_dir}"
 
@@ -27,8 +28,8 @@ LOGS_MAX_BYTES="${LOGS_MAX_BYTES:-$((500 * 1024 * 1024))}"
 ENGINE="${ENGINE:-podman}"
 
 if [[ ! -d "$pcap_dir" ]] || [[ -z "$(ls -A "$pcap_dir" 2>/dev/null)" ]]; then
-    echo "sensing-lab: no pcap sample yet — run ./fetch-sample.sh first" >&2
-    exit 1
+  echo "sensing-lab: no pcap sample yet — run ./fetch-sample.sh first" >&2
+  exit 1
 fi
 
 # Budget against ALL logs* directories, not just this run's. With more than
@@ -36,13 +37,13 @@ fi
 # let the aggregate drift past the cap while each half looked fine.
 used=0
 for d in "${here}"/var/logs*; do
-    [[ -d "$d" ]] || continue
-    used=$(( used + $(du -sb "$d" 2>/dev/null | cut -f1 || echo 0) ))
+  [[ -d "$d" ]] || continue
+  used=$((used + $(du -sb "$d" 2>/dev/null | cut -f1 || echo 0)))
 done
-if (( used >= LOGS_MAX_BYTES )); then
-    echo "sensing-lab: var/logs* total $((used / 1024 / 1024)) MB, over the" \
-         "$((LOGS_MAX_BYTES / 1024 / 1024)) MB cap. Run ./clean.sh." >&2
-    exit 1
+if ((used >= LOGS_MAX_BYTES)); then
+  echo "sensing-lab: var/logs* total $((used / 1024 / 1024)) MB, over the" \
+    "$((LOGS_MAX_BYTES / 1024 / 1024)) MB cap. Run ./clean.sh." >&2
+  exit 1
 fi
 
 mkdir -p "$log_dir"
@@ -68,9 +69,9 @@ mkdir -p "$log_dir"
 # would otherwise discard them.
 echo "sensing-lab: running Zeek over $(ls "$pcap_dir" | wc -l) pcap file(s)"
 "$ENGINE" run --rm \
-    -v "${pcap_dir}:/work/pcap:ro,Z" \
-    -v "${log_dir}:/work/logs:Z" \
-    "$IMAGE" -c '
+  -v "${pcap_dir}:/work/pcap:ro,Z" \
+  -v "${log_dir}:/work/logs:Z" \
+  "$IMAGE" -c '
         set -o pipefail
         # -c, not -lc: a login shell re-reads /etc/profile and discards the
         # image PATH, so zeek is simply "command not found". PATH is exported
@@ -80,26 +81,26 @@ echo "sensing-lab: running Zeek over $(ls "$pcap_dir" | wc -l) pcap file(s)"
         mergecap -w - -F pcap /work/pcap/* \
             | zeek -C -r - /usr/local/share/zeek-lab/local.zeek 2>&1 | tail -20
     ' || {
-        # Fail loudly. A harness that reports success when the parse failed is
-        # worse than no harness: the record counts below would read as "this
-        # traffic contains nothing" rather than "nothing ran".
-        echo "sensing-lab: Zeek run FAILED — see output above" >&2
-        exit 1
-    }
+    # Fail loudly. A harness that reports success when the parse failed is
+    # worse than no harness: the record counts below would read as "this
+    # traffic contains nothing" rather than "nothing ran".
+    echo "sensing-lab: Zeek run FAILED — see output above" >&2
+    exit 1
+  }
 
 echo
 echo "sensing-lab: per-log record counts"
 printf '  %-28s %10s\n' "LOG" "RECORDS"
 for f in "$log_dir"/*.log; do
-    [[ -e "$f" ]] || continue
-    printf '  %-28s %10s\n' "$(basename "$f")" "$(wc -l < "$f")"
+  [[ -e "$f" ]] || continue
+  printf '  %-28s %10s\n' "$(basename "$f")" "$(wc -l <"$f")"
 done
 
 after=$(du -sb "$log_dir" 2>/dev/null | cut -f1 || echo 0)
-if (( after >= LOGS_MAX_BYTES )); then
-    echo
-    echo "sensing-lab: WARNING — var/logs now $((after / 1024 / 1024)) MB," \
-         "at/over the cap. Next run will refuse until ./clean.sh."
+if ((after >= LOGS_MAX_BYTES)); then
+  echo
+  echo "sensing-lab: WARNING — var/logs now $((after / 1024 / 1024)) MB," \
+    "at/over the cap. Next run will refuse until ./clean.sh."
 fi
 
 "${here}/usage.sh"

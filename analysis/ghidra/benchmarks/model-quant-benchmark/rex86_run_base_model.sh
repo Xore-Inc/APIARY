@@ -114,17 +114,22 @@ run_eval() {
   # the model's real layer count (~64 here) -- a small fixed decrement
   # off of 99 can land on a value still >= the real layer count and
   # therefore be a no-op, confirmed live for this exact model.
-  local half=$(( ngl / 2 )); [[ "$half" -lt 5 ]] && half=5
-  local quarter=$(( ngl / 4 )); [[ "$quarter" -lt 2 ]] && quarter=2
+  local half=$((ngl / 2))
+  [[ "$half" -lt 5 ]] && half=5
+  local quarter=$((ngl / 4))
+  [[ "$quarter" -lt 2 ]] && quarter=2
   local attempts=("$ngl" "$half" "$quarter")
   local up=0
   local attempt_ngl
   for attempt_ngl in "${attempts[@]}"; do
-    free_gpu; wait_gpu_free
+    free_gpu
+    wait_gpu_free
     docker exec -d rex86-eval bash -lc "cd /work && ./llama.cpp/build/bin/llama-server -m ${gguf} -ngl ${attempt_ngl} --port 8080 --host 0.0.0.0 > /tmp/${name}_${tag}_server.log 2>&1"
     up=0
     for i in $(seq 1 120); do
-      if docker exec rex86-eval curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1; then up=1; break; fi
+      if docker exec rex86-eval curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1; then
+        up=1; break
+      fi
       sleep 3
     done
     if [[ "$up" -eq 1 ]]; then

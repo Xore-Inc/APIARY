@@ -14,7 +14,9 @@
 set -u
 
 roster="${1:?usage: check-roster-name-lengths.sh ROSTER_FILE}"
-[[ -f "$roster" ]] || { echo "FATAL: roster file not found: $roster" >&2; exit 1; }
+[[ -f "$roster" ]] || {
+  echo "FATAL: roster file not found: $roster" >&2; exit 1
+}
 
 over=0
 while read -r t; do

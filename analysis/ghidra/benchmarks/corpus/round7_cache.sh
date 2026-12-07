@@ -15,7 +15,9 @@ CORPUS=${CORPUS:-$BASE/corpus-round7}
 CACHE=${CACHE:-$BASE/tierb-cache-round7}
 export GHIDRA_VERSION=${GHIDRA_VERSION:-11.3.2}
 docker exec ghidra-ghidra-1 grep ^application.version /opt/ghidra/Ghidra/application.properties
-[ -f "$CORPUS/manifest.json" ] || { echo "ABORT: $CORPUS has no manifest.json -- run round7_build_corpus.sh first"; exit 1; }
+[ -f "$CORPUS/manifest.json" ] || {
+  echo "ABORT: $CORPUS has no manifest.json -- run round7_build_corpus.sh first"; exit 1
+}
 cd "$REPO"
 PYTHONDONTWRITEBYTECODE=1 python3 analysis/ghidra/benchmarks/ghidra_cache.py \
   --corpus "$CORPUS" --cache "$CACHE" --service http://127.0.0.1:9090 2>&1 | tail -25

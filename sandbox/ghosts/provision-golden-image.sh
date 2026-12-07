@@ -32,16 +32,22 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GOLDEN_IMAGE="${1:-/var/dockge/sandbox/golden-images/win11-ghosts.qcow2}"
 GHOSTS_TAG=v9.0.0
 BUILD_TAG=ghosts-client-win-build
 
-[[ -f "$GOLDEN_IMAGE" ]] || { echo "error: $GOLDEN_IMAGE not found" >&2; exit 1; }
+[[ -f "$GOLDEN_IMAGE" ]] || {
+  echo "error: $GOLDEN_IMAGE not found" >&2; exit 1
+}
 case "$GOLDEN_IMAGE" in
-  *win11-analysis.qcow2) echo "error: refusing to provision win11-analysis.qcow2 -- see this script's header" >&2; exit 1 ;;
+  *win11-analysis.qcow2)
+    echo "error: refusing to provision win11-analysis.qcow2 -- see this script's header" >&2; exit 1
+    ;;
 esac
 if pgrep -af qemu-system | grep -qF -- "$GOLDEN_IMAGE"; then
   echo "error: refusing to touch $GOLDEN_IMAGE -- a qemu-system process has it open right now" >&2

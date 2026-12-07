@@ -32,15 +32,27 @@ out="$HOME/apiary-rebuild-20261018/evidence/win-sandbox-antivm"
 compare=1
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out) out="$2"; shift 2 ;;
-    --no-compare) compare=0; shift ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
-    *) echo "unknown argument: $1" >&2; exit 2 ;;
+    --out)
+      out="$2"; shift 2
+      ;;
+    --no-compare)
+      compare=0; shift
+      ;;
+    -h | --help)
+      sed -n '2,24p' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2; exit 2
+      ;;
   esac
 done
 
-command -v "$CC" >/dev/null || { echo "missing $CC (see header for the dnf line)" >&2; exit 1; }
-command -v git >/dev/null || { echo "missing git" >&2; exit 1; }
+command -v "$CC" >/dev/null || {
+  echo "missing $CC (see header for the dnf line)" >&2; exit 1
+}
+command -v git >/dev/null || {
+  echo "missing git" >&2; exit 1
+}
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -75,10 +87,14 @@ mkdir -p "$out"
     CFLAGS="-Wall -Wextra -Wpedantic -O0 -Wno-cast-function-type -std=gnu17" \
     LINK="$CC" WINDRES="${CC%-gcc}-windres" \
     LIBS="-lwsock32 -liphlpapi -lsetupapi -lmpr -lole32 -lwbemuuid -loleaut32 -lws2_32 -s -Wl,--no-insert-timestamp" \
-    >"$work/make.log" 2>&1 || { tail -30 "$work/make.log" >&2; exit 1; }
+    >"$work/make.log" 2>&1 || {
+      tail -30 "$work/make.log" >&2; exit 1
+    }
 )
 exe="$work/src/pafish/Output/MingW/pafish64.exe"
-[ -s "$exe" ] || { echo "build produced no pafish64.exe" >&2; exit 1; }
+[ -s "$exe" ] || {
+  echo "build produced no pafish64.exe" >&2; exit 1
+}
 install -m 0644 "$exe" "$out/pafish64.exe"
 (cd "$out" && sha256sum pafish64.exe >pafish64.exe.sha256)
 sha="$(cut -d' ' -f1 "$out/pafish64.exe.sha256")"

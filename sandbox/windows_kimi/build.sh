@@ -14,9 +14,9 @@ sudo apt install -y qemu-kvm libvirt-daemon-system libguestfs-tools \
 
 if ! command -v packer >/dev/null; then
   echo "==> Installing Packer"
-  wget -O- https://apt.releases.hashicorp.com/gpg | \
+  wget -O- https://apt.releases.hashicorp.com/gpg |
     sudo gpg --dearmor -o /usr/share/keyrings/hashicorp.gpg
-  echo "deb [signed-by=/usr/share/keyrings/hashicorp.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | \
+  echo "deb [signed-by=/usr/share/keyrings/hashicorp.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" |
     sudo tee /etc/apt/sources.list.d/hashicorp.list >/dev/null
   sudo apt update && sudo apt install -y packer
 fi
@@ -29,14 +29,18 @@ fi
 # Locate OVMF firmware
 OVMF=""
 for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd \
-         /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd; do
+  /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd; do
   [ -f "$f" ] && OVMF="$f" && break
 done
-[ -n "$OVMF" ] || { echo "!! OVMF firmware not found (apt install ovmf)"; exit 1; }
+[ -n "$OVMF" ] || {
+  echo "!! OVMF firmware not found (apt install ovmf)"; exit 1
+}
 echo "==> OVMF: $OVMF"
 
 # ISO checksum
-[ -f "$ISO_URL" ] || { echo "!! ISO missing: $ISO_URL (set ISO_URL=...)"; exit 1; }
+[ -f "$ISO_URL" ] || {
+  echo "!! ISO missing: $ISO_URL (set ISO_URL=...)"; exit 1
+}
 if [ -z "$ISO_SUM" ]; then
   echo "==> Computing ISO sha256 (one-time, slow)..."
   ISO_SUM="sha256:$(sha256sum "$ISO_URL" | cut -d' ' -f1)"

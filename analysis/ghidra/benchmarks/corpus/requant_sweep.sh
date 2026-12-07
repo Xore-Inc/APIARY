@@ -112,7 +112,9 @@ LEVEL_MIN_MB=${LEVEL_MIN_MB:-200}
 MIN_FREE_GB=${MIN_FREE_GB:-400}
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
-die() { log "ABORT: $*"; exit 1; }
+die() {
+  log "ABORT: $*"; exit 1
+}
 
 free_gb() { df --output=avail -BG "$1" | tail -1 | tr -dc '0-9'; }
 
@@ -143,7 +145,10 @@ if [ -n "$IMATRIX" ] && ! cmp -s "$IMATRIX" "$WORK/$(basename "$IMATRIX")" 2>/de
 fi
 docker ps --format '{{.Names}}' | grep -qx "$OLLAMA" || die "$OLLAMA is not running"
 [ -r "$HOME/.cache/huggingface/token" ] || die "no HF token at ~/.cache/huggingface/token -- snapshot downloads need it"
-docker image inspect "$IMAGE" >/dev/null 2>&1 || { log "pulling $IMAGE"; docker pull "$IMAGE" >/dev/null || die "cannot pull $IMAGE"; }
+docker image inspect "$IMAGE" >/dev/null 2>&1 || {
+  log "pulling $IMAGE"
+  docker pull "$IMAGE" >/dev/null || die "cannot pull $IMAGE"
+}
 
 mkdir -p "$WORK" "$RESULTS"
 # Deliberately NOT truncated here. A plan run is often partial -- one base at a
@@ -232,13 +237,21 @@ print('snapshot ok')
 # Trim with bash builtins, not `xargs`: xargs treats quotes as special, so an
 # apostrophe anywhere in this file's prose comments makes it error out --
 # noisily and, worse, it would mangle any plan value that contained one.
-trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+trim() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  printf '%s' "${s%"${s##*[![:space:]]}"}"
+}
 
 while IFS='|' read -r REPO_ID LEVELS PREFIX; do
   # comment/blank check happens BEFORE any processing of the line
-  case "$(trim "${REPO_ID:-}")" in \#*|'') continue;; esac
-  REPO_ID=$(trim "${REPO_ID:-}"); LEVELS=$(trim "${LEVELS:-}"); PREFIX=$(trim "${PREFIX:-}")
-  [ -n "$LEVELS" ] && [ -n "$PREFIX" ] || { log "SKIP malformed plan line for '$REPO_ID'"; continue; }
+  case "$(trim "${REPO_ID:-}")" in \#* | '') continue ;; esac
+  REPO_ID=$(trim "${REPO_ID:-}")
+  LEVELS=$(trim "${LEVELS:-}")
+  PREFIX=$(trim "${PREFIX:-}")
+  [ -n "$LEVELS" ] && [ -n "$PREFIX" ] || {
+    log "SKIP malformed plan line for '$REPO_ID'"; continue
+  }
 
   name=$(echo "$REPO_ID" | tr '/' '_')
   f16="$WORK/${name}-f16.gguf"
@@ -249,18 +262,24 @@ while IFS='|' read -r REPO_ID LEVELS PREFIX; do
   # --- 1+2. snapshot -> f16, both skipped once the f16 exists ---------------
   if [ ! -f "$f16" ]; then
     free=$(free_gb "$WORK")
-    [ "$free" -ge "$MIN_FREE_GB" ] || { log "SKIP $REPO_ID: only ${free}G free, need ${MIN_FREE_GB}G"; continue; }
+    [ "$free" -ge "$MIN_FREE_GB" ] || {
+      log "SKIP $REPO_ID: only ${free}G free, need ${MIN_FREE_GB}G"; continue
+    }
     if [ ! -d "$snap" ]; then
       log "downloading snapshot $REPO_ID (${free}G free)"
-      snapshot_dl "$REPO_ID" "/work/${name}-snapshot" || { log "SNAPSHOT_FAILED $REPO_ID"; rm -rf "$snap"; continue; }
+      snapshot_dl "$REPO_ID" "/work/${name}-snapshot" || {
+        log "SNAPSHOT_FAILED $REPO_ID"
+        rm -rf "$snap"; continue
+      }
     else
       log "snapshot already present, reusing"
     fi
     normalize_snapshot "$snap" | while read -r l; do log "$l"; done
     log "converting to f16"
     if ! llama python3 /app/convert_hf_to_gguf.py "/work/${name}-snapshot" \
-           --outfile "/work/${name}-f16.gguf" --outtype f16; then
-      log "CONVERT_FAILED $REPO_ID"; rm -f "$f16"; continue
+      --outfile "/work/${name}-f16.gguf" --outtype f16; then
+      log "CONVERT_FAILED $REPO_ID"
+      rm -f "$f16"; continue
     fi
     # The snapshot is quantize input only and is the bulk of the disk cost.
     rm -rf "$snap"
@@ -280,7 +299,8 @@ while IFS='|' read -r REPO_ID LEVELS PREFIX; do
     if [ ! -s "$imatrix_dat" ]; then
       log "building imatrix from $(basename "$IMATRIX")"
       if ! llama /app/llama-imatrix -m "/work/${name}-f16.gguf" -f "$IMATRIX_IN_WORK" -o "/work/${name}-imatrix.dat"; then
-        log "IMATRIX_FAILED $REPO_ID"; rm -f "$imatrix_dat"; continue
+        log "IMATRIX_FAILED $REPO_ID"
+        rm -f "$imatrix_dat"; continue
       fi
     else
       log "imatrix already present: $(du -h "$imatrix_dat" | cut -f1)"
@@ -294,7 +314,7 @@ while IFS='|' read -r REPO_ID LEVELS PREFIX; do
     # Resume-safe per level, content-checked: an output below the floor is a
     # partial write from an interrupted run -- delete it and rebuild.
     if [ -f "$out" ]; then
-      mb=$(( $(stat -c%s "$out") / 1024 / 1024 ))
+      mb=$(($(stat -c%s "$out") / 1024 / 1024))
       if [ "$mb" -lt "$LEVEL_MIN_MB" ]; then
         log "$lvl output only ${mb}MB -- truncated leftover, rebuilding"
         rm -f "$out"
@@ -303,8 +323,9 @@ while IFS='|' read -r REPO_ID LEVELS PREFIX; do
     if [ ! -f "$out" ]; then
       log "quantizing -> $lvl"
       if ! llama /app/llama-quantize ${imatrix_dat:+--imatrix "/work/${name}-imatrix.dat"} \
-           $TENSOR_TYPE_FLAGS "/work/${name}-f16.gguf" "/work/${name}-${lvl}.gguf" "$lvl"; then
-        log "QUANT_FAILED $REPO_ID $lvl"; rm -f "$out"; continue
+        $TENSOR_TYPE_FLAGS "/work/${name}-f16.gguf" "/work/${name}-${lvl}.gguf" "$lvl"; then
+        log "QUANT_FAILED $REPO_ID $lvl"
+        rm -f "$out"; continue
       fi
     fi
     log "$lvl on disk: $(du -h "$out" | cut -f1)"
@@ -314,8 +335,12 @@ while IFS='|' read -r REPO_ID LEVELS PREFIX; do
     else
       # ollama create needs the GGUF inside its own volume; copy, import, drop.
       vol=$(docker inspect "$OLLAMA" --format '{{range .Mounts}}{{if eq .Destination "/root/.ollama"}}{{.Source}}{{end}}{{end}}')
-      [ -n "$vol" ] || { log "cannot locate the ollama volume; skipping $tag"; continue; }
-      sudo -n cp "$out" "$vol/requant-import.gguf" || { log "IMPORT_COPY_FAILED $tag"; continue; }
+      [ -n "$vol" ] || {
+        log "cannot locate the ollama volume; skipping $tag"; continue
+      }
+      sudo -n cp "$out" "$vol/requant-import.gguf" || {
+        log "IMPORT_COPY_FAILED $tag"; continue
+      }
       printf 'FROM /root/.ollama/requant-import.gguf\n' | sudo -n tee "$vol/requant-import.Modelfile" >/dev/null
       if docker exec "$OLLAMA" ollama create "$tag" -f /root/.ollama/requant-import.Modelfile >/dev/null 2>&1; then
         log "created $tag"
@@ -332,7 +357,7 @@ while IFS='|' read -r REPO_ID LEVELS PREFIX; do
     rm -f "$f16"
     log "removed f16 master for $REPO_ID (free now $(free_gb "$WORK")G)"
   fi
-done < "$PLAN"
+done <"$PLAN"
 
 # Rebuild by discovery rather than by accumulation: ask Ollama which tags for
 # this plan's prefixes actually exist. Idempotent, correct after a partial run or
@@ -341,13 +366,15 @@ done < "$PLAN"
 # roster entries, and scoring them would duplicate every row.
 prefixes=$(grep -v '^[[:space:]]*#' "$PLAN" | awk -F'|' 'NF>=3 {gsub(/^[ \t]+|[ \t]+$/,"",$3); if ($3!="") print $3}')
 if [ -n "$prefixes" ]; then
-  docker exec "$OLLAMA" ollama list 2>/dev/null | awk '{print $1}' \
-    | grep -v '^keep/' \
-    | grep -F -f <(printf '%s\n' "$prefixes") \
-    | sort -u > "$TAGLIST"
+  docker exec "$OLLAMA" ollama list 2>/dev/null | awk '{print $1}' |
+    grep -v '^keep/' |
+    grep -F -f <(printf '%s\n' "$prefixes") |
+    sort -u >"$TAGLIST"
 fi
-log "LADDER_BUILT tags=$(wc -l < "$TAGLIST") (discovered from ollama, not accumulated)"
-[ -s "$TAGLIST" ] || { log "REQUANT_SWEEP_COMPLETE (nothing built)"; exit 0; }
+log "LADDER_BUILT tags=$(wc -l <"$TAGLIST") (discovered from ollama, not accumulated)"
+[ -s "$TAGLIST" ] || {
+  log "REQUANT_SWEEP_COMPLETE (nothing built)"; exit 0
+}
 
 if [ "$BUILD_ONLY" = "1" ]; then
   log "BUILD_ONLY set -- not scoring. Tags in $TAGLIST"
@@ -361,7 +388,7 @@ fi
 # these rows comparable to the as-published ones. Locally created tags are never
 # `ollama pull`ed, so its own "already local -> will not delete" branch protects
 # the ladder we just spent hours building.
-log "scoring $(wc -l < "$TAGLIST") tags via sweep_extra.sh"
+log "scoring $(wc -l <"$TAGLIST") tags via sweep_extra.sh"
 LIST="$TAGLIST" BASE="$RESULTS" REPO="$REPO" bash "$BASE/sweep_extra.sh"
 
 log "REQUANT_SWEEP_COMPLETE"

@@ -14,11 +14,12 @@ TAG=${TAG:-qwen2.5:7b-instruct-q4_K_M}
 mkdir -p "$OUT"
 cd "$REPO" || exit 1
 for tier in A B; do
-  extra=""; [ "$tier" = "B" ] && extra="--ghidra-cache $CACHE"
+  extra=""
+  [ "$tier" = "B" ] && extra="--ghidra-cache $CACHE"
   docker exec ghidra-ollama-1 ollama stop "$TAG" >/dev/null 2>&1
   timeout 3600 python3 analysis/ghidra/benchmarks/corpus/record_baseline.py \
     --tier "$tier" $extra --model "$TAG" --operator smoke-round7 --provenance synthetic \
-    --output "$OUT/tier${tier}_smoke.json" > "$OUT/tier${tier}.log" 2>&1
+    --output "$OUT/tier${tier}_smoke.json" >"$OUT/tier${tier}.log" 2>&1
   rc=$?
   summary=$(python3 - "$OUT/tier${tier}_smoke.json" <<'PY' 2>&1
 import json, sys
@@ -27,7 +28,7 @@ cases = d["cases"]
 empty = sum(1 for c in cases.values() if c.get("empty_answer"))
 print(f"score {d['total_score']}/{d['total_max_score']} cases {d['case_count']} empty_answers {empty} digest {d.get('model_digest','?')[:12]}")
 PY
-)
+  )
   echo "$(date -u +%FT%TZ) tier $tier rc=$rc $summary"
 done
 docker exec ghidra-ollama-1 ollama stop "$TAG" >/dev/null 2>&1

@@ -13,7 +13,7 @@ if [ -n "${ES_USERNAME:-}" ] || [ -n "${ES_CA_CERT:-}" ]; then
     umask 077
     [ -z "${ES_USERNAME:-}" ] || printf 'user = "%s:%s"\n' "$ES_USERNAME" "${ES_PASSWORD:?ES_PASSWORD is required with ES_USERNAME}"
     [ -z "${ES_CA_CERT:-}" ] || printf 'cacert = "%s"\n' "$ES_CA_CERT"
-  ) > "$CURL_HOME/.curlrc"
+  ) >"$CURL_HOME/.curlrc"
 fi
 
 until curl -fsS "$es_url/_cluster/health" >/dev/null; do
@@ -107,14 +107,14 @@ retention_days="${HONEYPOT_RETENTION_DAYS:-30}"
 # was written while the matching honeypot-v2 events stayed 21 days, so an alert
 # could not be followed back to its flow, DNS or TLS records.
 for spec in "suricata-7d:${retention_days}d" \
-            "dead-letter-60d:$(( retention_days * 2 ))d" "portbridge-30d:${retention_days}d" \
-            "dionaea-incidents-30d:${retention_days}d" \
-            "traefik-30d:${retention_days}d" \
-            "zeek-30d:${retention_days}d" "zeek-proxy-30d:${retention_days}d" "huginn-30d:${retention_days}d" \
-            "zeek-60d:$(( retention_days * 2 ))d" "zeek-proxy-60d:$(( retention_days * 2 ))d" \
-            "extracted-files-30d:${retention_days}d" \
-            "dashboard-app-30d:${retention_days}d" \
-            "analysis-results-180d:$(( retention_days * 6 ))d"; do
+  "dead-letter-60d:$((retention_days * 2))d" "portbridge-30d:${retention_days}d" \
+  "dionaea-incidents-30d:${retention_days}d" \
+  "traefik-30d:${retention_days}d" \
+  "zeek-30d:${retention_days}d" "zeek-proxy-30d:${retention_days}d" "huginn-30d:${retention_days}d" \
+  "zeek-60d:$((retention_days * 2))d" "zeek-proxy-60d:$((retention_days * 2))d" \
+  "extracted-files-30d:${retention_days}d" \
+  "dashboard-app-30d:${retention_days}d" \
+  "analysis-results-180d:$((retention_days * 6))d"; do
   name=${spec%%:*}
   age=${spec#*:}
   curl -fsS -X PUT "$es_url/_ilm/policy/$name" \
@@ -194,14 +194,14 @@ if [ "${ES_SETUP_ALLOW_EMPTY_HOME_NET:-0}" != 1 ]; then
   live_geoip=$(curl -fsS "$es_url/_ingest/pipeline/geoip-honeypot" 2>/dev/null || true)
   if [ -z "${ES_HOME_NET:-}" ] && printf '%s' "$live_geoip" | grep -q '"home_net":\["'; then
     echo "elasticsearch-setup: ES_HOME_NET is empty but the live geoip-honeypot pipeline has home_net set;" \
-         "refusing to clear it. Run through the honeypot-init Compose service (its .env carries the value)," \
-         "export ES_HOME_NET, or set ES_SETUP_ALLOW_EMPTY_HOME_NET=1." >&2
+      "refusing to clear it. Run through the honeypot-init Compose service (its .env carries the value)," \
+      "export ES_HOME_NET, or set ES_SETUP_ALLOW_EMPTY_HOME_NET=1." >&2
     exit 1
   fi
   if [ -z "$es_public_ip" ] && printf '%s' "$live_geoip" | grep -q '"public_ip":"[^"]'; then
     echo "elasticsearch-setup: PUBLIC_IP is empty but the live geoip-honeypot pipeline has public_ip set;" \
-         "refusing to clear it. Run through the honeypot-init Compose service, export PUBLIC_IP," \
-         "or set ES_SETUP_ALLOW_EMPTY_HOME_NET=1." >&2
+      "refusing to clear it. Run through the honeypot-init Compose service, export PUBLIC_IP," \
+      "or set ES_SETUP_ALLOW_EMPTY_HOME_NET=1." >&2
     exit 1
   fi
 fi
@@ -234,11 +234,14 @@ for knowledge_index in apiary-knowledge-attack-v1 apiary-knowledge-cve-v1 apiary
   if ! curl -fs -o /dev/null "$es_url/$knowledge_index"; then
     case "$knowledge_index" in
       apiary-knowledge-attack-v1)
-        knowledge_mapping='{"dynamic": false, "properties": {"kind": {"type": "keyword"}, "id": {"type": "keyword"}, "name": {"type": "keyword"}, "own_name": {"type": "keyword"}, "shortname": {"type": "keyword"}, "domain": {"type": "keyword"}, "order": {"type": "integer"}, "parent": {"type": "keyword"}, "subtechnique": {"type": "boolean"}, "tactic_ids": {"type": "keyword"}, "tactic_names": {"type": "keyword"}, "revoked": {"type": "boolean"}, "deprecated": {"type": "boolean"}, "current": {"type": "boolean"}, "url": {"type": "keyword"}, "attack_version": {"type": "keyword"}}}' ;;
+        knowledge_mapping='{"dynamic": false, "properties": {"kind": {"type": "keyword"}, "id": {"type": "keyword"}, "name": {"type": "keyword"}, "own_name": {"type": "keyword"}, "shortname": {"type": "keyword"}, "domain": {"type": "keyword"}, "order": {"type": "integer"}, "parent": {"type": "keyword"}, "subtechnique": {"type": "boolean"}, "tactic_ids": {"type": "keyword"}, "tactic_names": {"type": "keyword"}, "revoked": {"type": "boolean"}, "deprecated": {"type": "boolean"}, "current": {"type": "boolean"}, "url": {"type": "keyword"}, "attack_version": {"type": "keyword"}}}'
+        ;;
       apiary-knowledge-cve-v1)
-        knowledge_mapping='{"dynamic": false, "properties": {"id": {"type": "keyword"}, "state": {"type": "keyword"}, "valid": {"type": "boolean"}, "published": {"type": "keyword"}, "updated": {"type": "keyword"}, "title": {"type": "text"}, "description": {"type": "text"}, "kev": {"type": "boolean"}, "kev_date_added": {"type": "keyword"}, "kev_due_date": {"type": "keyword"}, "kev_ransomware": {"type": "boolean"}, "kev_name": {"type": "keyword"}, "kev_vendor": {"type": "keyword"}, "kev_product": {"type": "keyword"}, "cvss_version": {"type": "keyword"}, "cvss_score": {"type": "float"}, "cvss_severity": {"type": "keyword"}, "cvss_vector": {"type": "keyword"}, "cvss_source": {"type": "keyword"}, "cvelist_version": {"type": "keyword"}, "kev_version": {"type": "keyword"}, "nvd_version": {"type": "keyword"}}}' ;;
+        knowledge_mapping='{"dynamic": false, "properties": {"id": {"type": "keyword"}, "state": {"type": "keyword"}, "valid": {"type": "boolean"}, "published": {"type": "keyword"}, "updated": {"type": "keyword"}, "title": {"type": "text"}, "description": {"type": "text"}, "kev": {"type": "boolean"}, "kev_date_added": {"type": "keyword"}, "kev_due_date": {"type": "keyword"}, "kev_ransomware": {"type": "boolean"}, "kev_name": {"type": "keyword"}, "kev_vendor": {"type": "keyword"}, "kev_product": {"type": "keyword"}, "cvss_version": {"type": "keyword"}, "cvss_score": {"type": "float"}, "cvss_severity": {"type": "keyword"}, "cvss_vector": {"type": "keyword"}, "cvss_source": {"type": "keyword"}, "cvelist_version": {"type": "keyword"}, "kev_version": {"type": "keyword"}, "nvd_version": {"type": "keyword"}}}'
+        ;;
       *)
-        knowledge_mapping='{"dynamic": false, "properties": {"source": {"type": "keyword"}, "upstream": {"type": "keyword"}, "version": {"type": "keyword"}, "upstream_release": {"type": "keyword"}, "retrieved_at": {"type": "date"}, "loaded_at": {"type": "date"}, "loaded_rows": {"type": "long"}}}' ;;
+        knowledge_mapping='{"dynamic": false, "properties": {"source": {"type": "keyword"}, "upstream": {"type": "keyword"}, "version": {"type": "keyword"}, "upstream_release": {"type": "keyword"}, "retrieved_at": {"type": "date"}, "loaded_at": {"type": "date"}, "loaded_rows": {"type": "long"}}}'
+        ;;
     esac
     curl -fsS -X PUT "$es_url/$knowledge_index" -H 'Content-Type: application/json' \
       --data-binary "{\"settings\": {\"number_of_shards\": 1, \"number_of_replicas\": 0}, \"mappings\": $knowledge_mapping}" >/dev/null
@@ -300,7 +303,10 @@ curl -fsS -X POST "$es_url/_enrich/policy/apiary-attack-v1/_execute?wait_for_com
 # events by apiary-reputation-enrich below as ECS threat.enrichments.
 rep_enrich_fields='["source", "type", "value", "verdict", "threat", "malware", "tags", "confidence", "reference", "ioc_version", "first_seen", "last_seen", "pulse_id", "pulse_name"]'
 for rep_policy in "apiary-ioc-ip-v1:range:network" "apiary-ioc-sha256-v1:match:sha256" "apiary-ioc-ja3-v1:match:ja3" "apiary-ioc-certsha1-v1:match:cert_sha1"; do
-  rep_name=${rep_policy%%:*}; rep_rest=${rep_policy#*:}; rep_kind=${rep_rest%%:*}; rep_field=${rep_rest#*:}
+  rep_name=${rep_policy%%:*}
+  rep_rest=${rep_policy#*:}
+  rep_kind=${rep_rest%%:*}
+  rep_field=${rep_rest#*:}
   if ! curl -fs "$es_url/_enrich/policy/$rep_name" | grep -q "\"$rep_name\""; then
     curl -fsS -X PUT "$es_url/_enrich/policy/$rep_name" -H 'Content-Type: application/json' \
       --data-binary "{\"$rep_kind\": {\"indices\": \"apiary-knowledge-ioc-v1\", \"match_field\": \"$rep_field\", \"enrich_fields\": $rep_enrich_fields, \"query\": {\"exists\": {\"field\": \"$rep_field\"}}}}" >/dev/null
@@ -544,9 +550,9 @@ JSON
 )"
 curl -fsS -X PUT "$es_url/_ingest/pipeline/apiary-reputation-enrich" \
   -H 'Content-Type: application/json' \
-  --data-binary "$(printf '%s' "$reputation_pipeline_body" \
-      | sed "s#__ES_HOME_NET_JSON__#$es_home_net_json#" \
-      | sed "s#__ES_PUBLIC_IP__#$es_public_ip#")" >/dev/null
+  --data-binary "$(printf '%s' "$reputation_pipeline_body" |
+    sed "s#__ES_HOME_NET_JSON__#$es_home_net_json#" |
+    sed "s#__ES_PUBLIC_IP__#$es_public_ip#")" >/dev/null
 
 # llm-analysis is created by the llm-worker, not by a template here, so its
 # default pipeline and the correlation mapping are set on the live index when
@@ -778,9 +784,9 @@ JSON
 )"
 curl -fsS -X PUT "$es_url/_ingest/pipeline/geoip-honeypot" \
   -H 'Content-Type: application/json' \
-  --data-binary "$(printf '%s' "$geoip_pipeline_body" \
-      | sed "s#__ES_HOME_NET_JSON__#$es_home_net_json#" \
-      | sed "s#__ES_PUBLIC_IP__#$es_public_ip#")" >/dev/null
+  --data-binary "$(printf '%s' "$geoip_pipeline_body" |
+    sed "s#__ES_HOME_NET_JSON__#$es_home_net_json#" |
+    sed "s#__ES_PUBLIC_IP__#$es_public_ip#")" >/dev/null
 
 echo
 
@@ -1594,7 +1600,7 @@ do
   }
 }
 JSON
-)" >/dev/null
+    )" >/dev/null
 done
 
 # #638/#763: Ghidra per-sample report HTML + call-graph SVG, mirrored by
@@ -2104,7 +2110,8 @@ curl -fsS "$es_url/_cat/indices/dionaea-incidents-v1-*?h=index&allow_no_indices=
     case "$lifecycle" in
       *'"index.lifecycle.name":"dionaea-incidents-30d"'*) continue ;;
       *'"index.lifecycle.name":"honeypot-30d"'*)
-        curl -fsS -X POST "$es_url/$index/_ilm/remove" >/dev/null ;;
+        curl -fsS -X POST "$es_url/$index/_ilm/remove" >/dev/null
+        ;;
     esac
     curl -fsS -X PUT "$es_url/$index/_settings" \
       -H 'Content-Type: application/json' \
@@ -2170,19 +2177,19 @@ curl -fsS -X PUT "$es_url/_all/_settings?expand_wildcards=all" \
 # depend on arkime-init succeeding, or one Arkime failure would block every
 # template here.
 arkime_legacy_wait=60
-while (( arkime_legacy_wait > 0 )); do
+while ( (arkime_legacy_wait >0) ); do
   if curl -fsS -o /dev/null "$es_url/_template/arkime_sessions3_template" 2>/dev/null; then
     echo "elasticsearch-setup: Arkime legacy template present, adding the composable catch-all"
     break
   fi
   sleep 2
-  arkime_legacy_wait=$(( arkime_legacy_wait - 2 ))
+  arkime_legacy_wait=$((arkime_legacy_wait - 2))
 done
-if (( arkime_legacy_wait <= 0 )); then
+if ( (arkime_legacy_wait <= 0) ); then
   echo "elasticsearch-setup: Arkime legacy template did not appear within 60s --" \
-       "adding the composable catch-all anyway (arkime-init may be disabled; if it" \
-       "runs later it shadows this template and regenerates Arkime's own, so the" \
-       "worst case is a needless shadow/restore cycle, not a failure -- #3343)"
+    "adding the composable catch-all anyway (arkime-init may be disabled; if it" \
+    "runs later it shadows this template and regenerates Arkime's own, so the" \
+    "worst case is a needless shadow/restore cycle, not a failure -- #3343)"
 fi
 
 curl -fsS -X PUT "$es_url/_index_template/single-node-replica-default" \

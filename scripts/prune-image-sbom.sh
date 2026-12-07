@@ -30,7 +30,9 @@ set -euo pipefail
 root=${1:?usage: prune-image-sbom.sh <root-dir>}
 KEEP=${KEEP:-10}
 
-[ -d "$root" ] || { echo "prune-image-sbom: $root does not exist, nothing to do"; exit 0; }
+[ -d "$root" ] || {
+  echo "prune-image-sbom: $root does not exist, nothing to do"; exit 0
+}
 
 # Sorted by mtime descending, and only the digest-named records: latest.sbom.json
 # is a pointer, not a record, and is rewritten below rather than counted.

@@ -45,7 +45,9 @@ set -euo pipefail
 checksum="${1:?usage: build-with-retry.sh <iso_checksum> [max_attempts]}"
 max_attempts="${2:-3}"
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[[ ${EUID} -eq 0 ]] || { echo "Run as root (the password file and build area are root-only)" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root (the password file and build area are root-only)" >&2; exit 1
+}
 
 build_root="${BUILD_ROOT:-/var/lib/apiary-cape-build}"
 password_file="${PASSWORD_FILE:-/etc/apiary/cape-guest-analyst}"
@@ -55,10 +57,14 @@ staged_qcow2_path="$staging_dir/$vm_name.qcow2"
 qmp_sock="/tmp/win11-cape-qmp.sock"
 
 [[ -f $password_file && $(stat -c '%u %a' "$password_file") == "0 600" ]] ||
-  { echo "need $password_file, root-owned, mode 0600 (the sandbox-only guest password)" >&2; exit 1; }
+  {
+    echo "need $password_file, root-owned, mode 0600 (the sandbox-only guest password)" >&2; exit 1
+  }
 PKR_VAR_winrm_pass=$(head -n1 "$password_file")
 [[ -n $PKR_VAR_winrm_pass && $PKR_VAR_winrm_pass != *[\<\>\&\"\'\$%]* ]] ||
-  { echo "$password_file is empty or holds characters autounattend.xml cannot carry verbatim" >&2; exit 1; }
+  {
+    echo "$password_file is empty or holds characters autounattend.xml cannot carry verbatim" >&2; exit 1
+  }
 export PKR_VAR_winrm_pass
 export PKR_VAR_output_dir="$staging_dir" PKR_VAR_offline_dir="$build_root/offline" PKR_VAR_pxe_dir="$build_root/pxe"
 [[ -n ${ISO_PATH:-} ]] && export PKR_VAR_iso_path="$ISO_PATH"
@@ -68,7 +74,7 @@ elif [[ -x /usr/libexec/qemu-kvm ]]; then
   export PKR_VAR_qemu_binary=/usr/libexec/qemu-kvm
 fi
 for pair in "${OVMF_CODE:-}:${OVMF_VARS:-}" /usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd \
-            /usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd; do
+  /usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd; do
   code=${pair%%:*} vars=${pair#*:}
   if [[ -n $code && -f $code && -f $vars ]]; then
     export PKR_VAR_efi_firmware_code="$code" PKR_VAR_efi_firmware_vars="$vars"
@@ -76,9 +82,13 @@ for pair in "${OVMF_CODE:-}:${OVMF_VARS:-}" /usr/share/edk2/ovmf/OVMF_CODE.fd:/u
   fi
 done
 for need in "$build_root/offline/python-3.11.9.exe" "$build_root/pxe/ipxe.efi" "$build_root/pxe/wimboot" "$build_root/pxe/boot.wim"; do
-  [[ -f $need ]] || { echo "missing $need: stage the build area first (runbook)" >&2; exit 1; }
+  [[ -f $need ]] || {
+    echo "missing $need: stage the build area first (runbook)" >&2; exit 1
+  }
 done
-ls "$build_root"/offline/wheels/*.whl >/dev/null 2>&1 || { echo "missing $build_root/offline/wheels/*.whl" >&2; exit 1; }
+ls "$build_root"/offline/wheels/*.whl >/dev/null 2>&1 || {
+  echo "missing $build_root/offline/wheels/*.whl" >&2; exit 1
+}
 
 # The PXE build area's own copy of the unplug script (see pxe_dir in the
 # template: a different ISO means a separate copy of sandbox/windows/packer/pxe).
@@ -97,7 +107,7 @@ unplug_iso_device="ide1-cd0"
 cd "$dir"
 
 attempt=1
-while (( attempt <= max_attempts )); do
+while ((attempt <= max_attempts)); do
   echo "=== build-with-retry (cape): attempt ${attempt}/${max_attempts} starting $(date -u +%FT%TZ) ==="
 
   # Same socket-path staleness concern applies here as it did for the
@@ -124,7 +134,7 @@ while (( attempt <= max_attempts )); do
     echo "=== unplug-pxe-after-delay.sh: waiting for ${qmp_sock}, then disabling pxenet0 + ejecting ${unplug_iso_device} after ${unplug_delay}s (wrapper pid ${unplug_pid}) ==="
   else
     echo "=== WARNING: ${unplug_script} not found -- PXE NIC will not be" \
-         "disabled after boot; build may loop back into PXE on Setup's own restarts ===" >&2
+      "disabled after boot; build may loop back into PXE on Setup's own restarts ===" >&2
   fi
 
   # Guaranteed-empty per Packer's own requirement -- rm -rf only ever
@@ -147,7 +157,7 @@ while (( attempt <= max_attempts )); do
       final="$build_root/$vm_name-$(date -u +%Y%m%dT%H%M%SZ).qcow2"
       mv -n "$staged_qcow2_path" "$final"
       rm -rf "$staging_dir"
-      ( cd "$build_root" && sha256sum "$(basename "$final")" > "$final.sha256" )
+      (cd "$build_root" && sha256sum "$(basename "$final")" >"$final.sha256")
       chmod 0400 "$final" "$final.sha256"
       echo "=== build-with-retry (cape): built $final ($(cut -c1-16 "$final.sha256")...) ==="
       echo "=== next: harden-defender-offline.sh $final, activate-golden.py --image $final, then install-host.sh --golden-only (runbook) ==="
@@ -156,8 +166,8 @@ while (( attempt <= max_attempts )); do
     fi
     exit 0
   fi
-  echo "=== build-with-retry (cape): attempt ${attempt} failed $(date -u +%FT%TZ), $(( max_attempts - attempt )) attempt(s) left ==="
-  attempt=$(( attempt + 1 ))
+  echo "=== build-with-retry (cape): attempt ${attempt} failed $(date -u +%FT%TZ), $((max_attempts - attempt)) attempt(s) left ==="
+  attempt=$((attempt + 1))
 done
 
 echo "=== build-with-retry (cape): all ${max_attempts} attempts failed ===" >&2

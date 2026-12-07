@@ -23,7 +23,7 @@ APPROVED_MODELS="$REPO_ROOT/analysis/ghidra/models/approved-models.json"
 ROSTER_FILES=("$@")
 
 live_tags() {
-	python3 - "$APPROVED_MODELS" <<'PY'
+  python3 - "$APPROVED_MODELS" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 for slot in d.get("slots", {}).values():
@@ -31,26 +31,29 @@ for slot in d.get("slots", {}).values():
     if tag:
         print(tag)
 PY
-	grep -h '^\s*LLM_MODEL=' "$REPO_ROOT/llm-worker/.env.example" 2>/dev/null | cut -d= -f2-
-	# CAUTION: this reads the live tag out of compose by pattern, not by
-	# parsing YAML. A quoting or line-wrapping change upstream makes the
-	# sed produce nothing, which drops a live model out of the "known" set
-	# and *over*-classifies it as prunable. That is harmless today because
-	# this script only reports and has no removal mode. It must not gain
-	# one without a test that fails when this extraction returns empty.
-	grep -h 'LLM_MODEL=' "$REPO_ROOT/arcane/home/honeypot-galah/compose.yml" 2>/dev/null \
-		| sed -n 's/.*LLM_MODEL=\([^"]*\)".*/\1/p; s/.*LLM_MODEL=\([^[:space:]"]*\)$/\1/p'
-	grep -h '^\s*VAULT_EMBEDDING_MODEL=' "$REPO_ROOT/vault-worker/.env.example" 2>/dev/null | cut -d= -f2-
+  grep -h '^\s*LLM_MODEL=' "$REPO_ROOT/llm-worker/.env.example" 2>/dev/null | cut -d= -f2-
+  # CAUTION: this reads the live tag out of compose by pattern, not by
+  # parsing YAML. A quoting or line-wrapping change upstream makes the
+  # sed produce nothing, which drops a live model out of the "known" set
+  # and *over*-classifies it as prunable. That is harmless today because
+  # this script only reports and has no removal mode. It must not gain
+  # one without a test that fails when this extraction returns empty.
+  grep -h 'LLM_MODEL=' "$REPO_ROOT/arcane/home/honeypot-galah/compose.yml" 2>/dev/null |
+    sed -n 's/.*LLM_MODEL=\([^"]*\)".*/\1/p; s/.*LLM_MODEL=\([^[:space:]"]*\)$/\1/p'
+  grep -h '^\s*VAULT_EMBEDDING_MODEL=' "$REPO_ROOT/vault-worker/.env.example" 2>/dev/null | cut -d= -f2-
 }
 
 roster_tags() {
-	for f in "${ROSTER_FILES[@]:-}"; do
-		[ -f "$f" ] || continue
-		grep -v '^\s*#' "$f" | grep -v '^\s*$'
-	done
+  for f in "${ROSTER_FILES[@]:-}"; do
+    [ -f "$f" ] || continue
+    grep -v '^\s*#' "$f" | grep -v '^\s*$'
+  done
 }
 
-{ live_tags; roster_tags; } | LC_ALL=C sort -u > /tmp/audit-known-tags.$$
+{
+  live_tags
+  roster_tags
+} | LC_ALL=C sort -u >/tmp/audit-known-tags.$$
 KNOWN_TAGS=/tmp/audit-known-tags.$$
 trap 'rm -f "$KNOWN_TAGS"' EXIT
 
@@ -59,7 +62,7 @@ cat "$KNOWN_TAGS"
 echo
 
 echo "== Currently pulled models =="
-docker exec "$CONTAINER" ollama list | tail -n +2 | awk '{print $1}' | LC_ALL=C sort -u > /tmp/audit-pulled.$$
+docker exec "$CONTAINER" ollama list | tail -n +2 | awk '{print $1}' | LC_ALL=C sort -u >/tmp/audit-pulled.$$
 cat /tmp/audit-pulled.$$
 echo
 
