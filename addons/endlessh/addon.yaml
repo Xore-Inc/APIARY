@@ -1,0 +1,89 @@
+# endlessh: the SSH pre-auth tarpit as an add-on (#4112, ported in #4457).
+# scripts/apiary addon render turns this file into swarm/stacks/sensor-endlessh/stack.yml,
+# its guard-list rows, its Filebeat path and its catalog entry. Edit this file, not those.
+apiVersion: apiary.addon/v1
+name: endlessh
+kind: sensor
+status: live
+description: >-
+  SSH pre-auth tarpit, a Go port of skeeto/endlessh's core trick: it sends random
+  non-"SSH-" banner lines forever, so the real handshake never begins, and logs how
+  long each client was held (held_ms, the endlessh chart). Own port, not cowrie's.
+issues: [246, 1509, 3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-endlessh-honeypot@sha256:3ac6064a8ce7c565e02e6ff8fc11783631914dc3182fe9025153711cdcf79768
+  source: arcane/home/honeypot-endlessh/endlessh-honeypot
+stack:
+  name: sensor-endlessh
+  service: endlessh
+  subnet: 10.200.9.0/24
+  header: |
+    #3593 (phase 6): the endlessh SSH tarpit as a sensor stack, pinned to the homeserver.
+    arcane/home/honeypot-endlessh/compose.yml stays defined as the Compose rollback
+    (swarm/stacks/sensor-endlessh/README.md).
+
+    Differences a stack forces, and what covers them:
+    - The port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW flows to 19024 unless
+      they come from the VPS hub on wg0 (the guard-list rows are rendered from
+      this manifest).
+    - `security_opt` is not used. Non-root (65534), cap_drop ALL, read_only, and
+      no setuid/setgid file in the image (FROM scratch, checked on this digest
+      2026-11-01).
+    - The image has no HEALTHCHECK; the stack states it.
+    - autoheal does not act on swarm tasks; the restart policy and the
+      healthcheck replace it. Host-mode port: updates and rollbacks are
+      stop-first, so two tasks never contend for 19024.
+    - portbridge forwards public 2022 to 19024 with a PROXY header (":pp"), so
+      events carry the attacker's address instead of the hub peer.
+  environment:
+    LISTEN_ADDR: ":2222"
+    LOG_PATH: /var/log/honeypot/endlessh.json
+    PROXY_PROTOCOL: "1"
+    DELAY_MS: "10000"
+    MAX_CLIENTS: "4096"
+    TZ: Europe/Berlin
+  read_only: true
+  cap_drop: [ALL]
+  healthcheck:
+    test: ["CMD", "/endlessh-honeypot", "-healthcheck"]
+    interval: 30s
+    timeout: 3s
+    retries: 3
+    start_period: 5s
+  resources:
+    cpus: "1.0"
+    memory: 256M
+  pause_reason: standalone endlessh SSH tarpit, no dependents (scripts/honeypot-pause.sh)
+ports:
+  # Public 2022, not 2222: 2222 is the VPS's own sshd (#1509).
+  - proto: tcp
+    public: 2022
+    host: 19024
+    container: 2222
+    attribution: proxy-protocol
+logs:
+  dir: endlessh
+  file: endlessh.json
+ingest:
+  # Not in the enrichment roster: PROXY protocol already gives the attacker address,
+  # so Filebeat tails the raw file.
+  read_from: raw
+  index: honeypot-v2
+enrichment:
+  roster: none
+dashboard:
+  kind: Endlessh
+  what: "SSH tarpit: how long a client was held on a banner that never ends"
+  protocols: [ssh]
+  ingress: [portbridge]
+  columns:
+    - { header: event, field: event, mono: true }
+    - { header: held for, field: held_ms }
+    - { header: banner lines, field: lines }
+  artefacts: []
+  tops:
+    - { label: events, field: event }
+  measures:
+    - { label: clients trapped, match: { eq: { field: event, values: [connect] } } }
+    - { label: clients released, match: { eq: { field: event, values: [disconnect] } } }

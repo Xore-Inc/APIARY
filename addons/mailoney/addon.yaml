@@ -1,0 +1,100 @@
+# mailoney: the SMTP decoy as an add-on (#4112, ported in #4457).
+# scripts/apiary addon render turns this file into swarm/stacks/sensor-mailoney/stack.yml,
+# its guard-list rows and its catalog entry. Edit this file, not those.
+apiVersion: apiary.addon/v1
+name: mailoney
+kind: sensor
+status: live
+description: >-
+  SMTP decoy, vendored awhitehatter/mailoney (#1422): EHLO and AUTH PLAIN credential
+  capture (login events with username and password), MAIL FROM / RCPT TO envelopes
+  and DATA bodies (mail-body events, the body saved under the log directory).
+  json_log_patch.py adds the JSON event sink.
+issues: [1422, 3593, 4112]
+image:
+  ref: ghcr.io/xore-inc/honeypot-mailoney@sha256:2b0d72380531bf3a8ac683428c663cb85b25d45b9e265912c26326bed2a08e2e
+  source: arcane/home/honeypot-mailoney/mailoney
+stack:
+  name: sensor-mailoney
+  service: mailoney
+  subnet: 10.200.25.0/24
+  header: |
+    #3593 (phase 6): the SMTP decoy hp-mailoney as a sensor stack, pinned to the
+    homeserver. arcane/home/honeypot-mailoney/compose.yml stays defined as the
+    Compose rollback (swarm/stacks/sensor-mailoney/README.md).
+
+    Differences a stack forces, and what covers them:
+    - The port publishes in `mode: host` on every node address (Compose bound
+      10.8.0.2 only). home-swarm-host-guard.sh drops NEW DNATed flows to 25
+      unless they come from the VPS hub on wg0 (#3769).
+    - no-new-privileges: Arcane's stack deploy carries security_opt into the
+      service spec as Privileges.NoNewPrivileges (checked on the task,
+      NoNewPrivs 1). The image keeps Debian's stock setuid/setgid tools (su,
+      passwd, mount, ...), which the flag makes inert; the service never execs
+      them (#3593 audit, 2026-11-08). Non-root (65534), cap_drop ALL, no file
+      capability.
+    - /data (mailoney's disposable SQLite session DB) is a tmpfs without
+      uid/gid (a stack cannot set them); /data is absent from the image, so the
+      mount is 1777 and uid 65534 writes it. Every task is a fresh container,
+      so the reused-container case behind the Compose mode=1770 fix does not
+      arise.
+    - autoheal is replaced by swarm's own unhealthy-task replacement. Host-mode
+      port: updates and rollbacks are stop-first, so two tasks never contend
+      for 25.
+
+    Reached from the VPS on public 25 (portbridge, no PROXY header; the
+    ip_enrichment tunnel join attributes by via_port, which host mode keeps).
+  environment:
+    TZ: Europe/Berlin
+    MAILONEY_MAIL_DIR: /var/log/honeypot/mail
+  volumes:
+    - { type: tmpfs, target: /data }
+  read_only: true
+  cap_drop: [ALL]
+  no_new_privileges: true
+  healthcheck:
+    test: ["CMD", "nc", "-z", "127.0.0.1", "25"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+  resources:
+    cpus: "1.0"
+    memory: 512M
+  pause_reason: standalone SMTP decoy, no dependents (scripts/honeypot-pause.sh)
+ports:
+  - proto: tcp
+    public: 25
+    host: 25
+    container: 25
+    attribution: tunnel-join
+logs:
+  dir: mailoney
+  file: mailoney.json
+ingest:
+  # The enrichment worker joins the tunnel peer to the attacker address and writes
+  # /logs/enriched/mailoney.json; the raw file is never tailed.
+  read_from: enriched
+  index: honeypot-v2
+enrichment:
+  roster: enrich_line
+dashboard:
+  kind: Mailoney
+  what: "SMTP: the envelopes and messages spammers and relay testers send"
+  protocols: [smtp]
+  ingress: [portbridge]
+  columns:
+    - { header: event, field: event, mono: true }
+    - { header: AUTH login, field: auth_user, mono: true }
+    - { header: command or message, field: [command, body_preview], mono: true }
+    - { header: size, field: body_size }
+  artefacts:
+    - { label: SMTP exchange, field: [command, body_preview] }
+  tops:
+    - { label: senders, field: mail_from }
+    - { label: recipients, field: rcpt_to }
+    - { label: AUTH logins, field: auth_user }
+  measures:
+    - { label: envelopes, match: { eq: { field: event, values: [envelope] } } }
+    - { label: messages, match: { eq: { field: event, values: [mail-body] } } }
+    - { label: AUTH PLAIN logins, match: { equals: { field: logged_in, value: true } } }

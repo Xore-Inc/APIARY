@@ -75,3 +75,13 @@ tcp 19800
 tcp 19880
 # phase 6 (#3593): dns-honeypot (swarm/stacks/sensor-dns-honeypot), remapped; the public port is udp 53 on the VPS
 udp 19053
+# Sensor add-ons (#4112): rows rendered from addons/*/addon.yaml by
+# `scripts/apiary addon render`. Edit the manifest, not this region.
+# BEGIN GENERATED apiary-addon:guard-rows
+# addon dns-honeypot (swarm/stacks/sensor-dns-honeypot/stack.yml)
+udp 19053
+# addon endlessh (swarm/stacks/sensor-endlessh/stack.yml)
+tcp 19024
+# addon mailoney (swarm/stacks/sensor-mailoney/stack.yml)
+tcp 25
+# END GENERATED apiary-addon:guard-rows

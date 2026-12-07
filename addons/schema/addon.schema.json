@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Xore-Inc/APIARY/addons/schema/addon.schema.json",
+  "title": "APIARY sensor add-on manifest (apiary.addon/v1)",
+  "description": "One file describes one sensor. scripts/apiary addon render turns it into the Swarm stack, the guard-list rows, the Filebeat input and persona entries and the dashboard catalog entry; scripts/apiary addon validate checks it against this schema and against the files it cannot generate (portbridge RULES, the VPS firewall list, the enrichment roster). See docs/addons/EXAMPLE.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "name", "kind", "status", "description", "image", "stack", "ports", "logs", "ingest", "enrichment", "dashboard"],
+  "properties": {
+    "apiVersion": { "const": "apiary.addon/v1" },
+    "name": {
+      "description": "The sensor id: the value of event.sensor / honeypot.sensor in every document it produces.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,40}$"
+    },
+    "kind": { "const": "sensor" },
+    "status": {
+      "description": "live: a deployed sensor; its stack renders to swarm/stacks/<stack.name>/stack.yml and its rows, paths and catalog entry into the shared files. example: documentation only, validated and rendered by CI, never deployed (its stack renders under addons/<name>/generated/ instead of swarm/stacks/).",
+      "enum": ["live", "example"]
+    },
+    "description": { "type": "string", "minLength": 10 },
+    "issues": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "source"],
+      "properties": {
+        "ref": {
+          "description": "Image reference pinned by digest (scripts/check-swarm-images.py requires it for every swarm stack).",
+          "type": "string",
+          "pattern": "^[a-z0-9.-]+(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$"
+        },
+        "source": {
+          "description": "Repository path of the image's build context (the Containers workflow builds it). Informational until the repo split (#4111) moves the source next to the manifest.",
+          "type": "string"
+        }
+      }
+    },
+    "stack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "service", "subnet", "healthcheck", "resources", "pause_reason"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^sensor-[a-z0-9-]+$" },
+        "service": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "subnet": {
+          "description": "The overlay's pinned /24 inside the fleet pool 10.200.0.0/16, unique across stacks (#3763).",
+          "type": "string",
+          "pattern": "^10\\.200\\.([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])\\.0/24$"
+        },
+        "header": { "description": "Rationale comment rendered at the top of the generated stack.yml.", "type": "string" },
+        "environment": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "propertyNames": { "not": { "pattern": "(PASSWORD|TOKEN|SECRET|API_KEY)$" } }
+        },
+        "volumes": {
+          "description": "Mounts beyond the two every sensor gets (its log directory and the read-only init markers). Long syntax only.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "target"],
+            "properties": {
+              "type": { "enum": ["bind", "tmpfs", "volume"] },
+              "source": { "type": "string" },
+              "target": { "type": "string" },
+              "read_only": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "read_only": { "type": "boolean", "default": true },
+        "cap_drop": { "type": "array", "items": { "type": "string" }, "default": ["ALL"] },
+        "cap_add": { "type": "array", "items": { "type": "string" } },
+        "user": { "type": "string" },
+        "no_new_privileges": { "type": "boolean", "default": false },
+        "healthcheck": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["test"],
+          "properties": {
+            "test": { "type": "array", "minItems": 2, "items": { "type": "string" } },
+            "interval": { "type": "string" },
+            "timeout": { "type": "string" },
+            "retries": { "type": "integer" },
+            "start_period": { "type": "string" }
+          }
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cpus", "memory"],
+          "properties": {
+            "cpus": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" },
+            "memory": { "type": "string", "pattern": "^[0-9]+[KMG]$" }
+          }
+        },
+        "pause_reason": { "type": "string", "minLength": 5 }
+      }
+    },
+    "ports": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["proto", "public", "host", "container", "attribution"],
+        "properties": {
+          "proto": { "enum": ["tcp", "udp"] },
+          "public": { "description": "Port attackers reach on the VPS (portbridge listens here).", "type": "integer", "minimum": 1, "maximum": 65535 },
+          "host": { "description": "Port the stack publishes on the homeserver in mode: host; portbridge dials 10.8.0.2:<host>.", "type": "integer", "minimum": 1, "maximum": 65535 },
+          "container": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "attribution": {
+            "description": "proxy-protocol: portbridge prepends a PROXY header (the RULES token carries :pp) and the sensor reads the attacker address itself. tunnel-join: no header; the sensor sees 10.8.0.1 and the enrichment worker joins portbridge's connection log by via_port at ingest.",
+            "enum": ["proxy-protocol", "tunnel-join"]
+          }
+        }
+      }
+    },
+    "logs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dir", "file"],
+      "properties": {
+        "dir": { "description": "Directory under /opt/stacks/apiary/logs (mounted at /logs in Filebeat and the enrichment worker).", "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "file": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$" },
+        "mount": { "type": "string", "default": "/var/log/honeypot" }
+      }
+    },
+    "ingest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["read_from", "index"],
+      "properties": {
+        "read_from": {
+          "description": "raw: Filebeat tails logs.dir/*.json in the shared honeypot-json input. enriched: the enrichment worker rewrites the log to /logs/enriched/<name>.json, which the same input already tails; the raw path must then never be tailed (no double shipping).",
+          "enum": ["raw", "enriched"]
+        },
+        "index": {
+          "description": "honeypot-v2: the shared honeypot-v2-* data stream, its template, the geoip-honeypot default pipeline and the honeypot-30d ILM policy. custom is reserved for a sensor that needs its own template (the dionaea incident stream is the first, phase 2) and is rejected by the phase-1 renderer.",
+          "enum": ["honeypot-v2", "custom"]
+        },
+        "persona": {
+          "description": "Fields Filebeat adds under honeypot.* for this sensor's file, for sensors that do not write persona fields themselves.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["persona_id", "site_id", "asset_id", "organization"],
+          "properties": {
+            "persona_id": { "type": "string" },
+            "site_id": { "type": "string" },
+            "asset_id": { "type": "string" },
+            "organization": { "type": "string" }
+          }
+        }
+      }
+    },
+    "enrichment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["roster"],
+      "properties": {
+        "roster": {
+          "description": "none, or the enrich function the Rust enrichment roster (backend-service/src/ip_enrichment/mod.rs discover_sources) runs on this sensor's raw log. validate checks the roster matches.",
+          "type": "string",
+          "pattern": "^(none|enrich_[a-z_]+)$"
+        }
+      }
+    },
+    "dashboard": {
+      "description": "The sensor's catalog entry, the same fields as apiary-dashboard src/lib/sensorSpecs.ts, with measures as data instead of closures. Rendered into addons/catalog.json, the payload of the planned GET /api/v1/sensors/catalog.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "what", "protocols", "ingress", "columns", "artefacts", "tops", "measures"],
+      "properties": {
+        "kind": { "type": "string" },
+        "what": { "type": "string" },
+        "protocols": { "type": "array", "items": { "type": "string" } },
+        "ingress": { "type": "array", "items": { "enum": ["portbridge", "traefik", "direct"] } },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["header", "field"],
+            "properties": {
+              "header": { "type": "string" },
+              "field": { "$ref": "#/$defs/fieldRef" },
+              "mono": { "type": "boolean" },
+              "badge": { "enum": ["danger", "warning", "success", "muted", "info"] }
+            }
+          }
+        },
+        "artefacts": { "type": "array", "items": { "$ref": "#/$defs/labelled" } },
+        "tops": { "type": "array", "items": { "$ref": "#/$defs/labelled" } },
+        "measures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "match"],
+            "properties": {
+              "label": { "type": "string" },
+              "match": { "$ref": "#/$defs/matcher" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "fieldRef": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      ]
+    },
+    "labelled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "field"],
+      "properties": { "label": { "type": "string" }, "field": { "$ref": "#/$defs/fieldRef" } }
+    },
+    "matcher": {
+      "description": "eq: field equals one of the values (compared as strings). has: field present and non-empty. type_in: the event's classified type is one of these. equals: field strictly equals the JSON value (number, boolean).",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "eq": {
+          "type": "object",
+          "required": ["field", "values"],
+          "additionalProperties": false,
+          "properties": { "field": { "type": "string" }, "values": { "type": "array", "minItems": 1, "items": { "type": "string" } } }
+        },
+        "has": { "type": "string" },
+        "type_in": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "equals": {
+          "type": "object",
+          "required": ["field", "value"],
+          "additionalProperties": false,
+          "properties": { "field": { "type": "string" }, "value": { "type": ["number", "boolean", "string"] } }
+        }
+      }
+    }
+  }
+}

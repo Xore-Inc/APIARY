@@ -67,6 +67,12 @@ filebeat.inputs:
       - /logs/dnp3/*.json
       - /logs/dicompot/*.json
       - /logs/endlessh/*.json
+      # #4112: raw-read sensor add-ons (addons/*/addon.yaml, ingest.read_from: raw),
+      # rendered by `scripts/apiary addon render`; edit the manifest, not this region.
+      # The hand-kept endlessh line above is removed once the add-on is verified live (#4457).
+      # BEGIN GENERATED apiary-addon:filebeat-paths
+      - /logs/endlessh/*.json
+      # END GENERATED apiary-addon:filebeat-paths
       # #1426: canarytokens-adapter already writes fully-correct fields
       # (sensor/src_ip/timestamp/etc, canarytokens-adapter/main.go's
       # buildEvent) straight to /logs/canarytokens/canarytokens.json --
@@ -682,6 +688,10 @@ processors:
   # With per-event-type indices (see output below) they are contained in
   # their own suricata-stats-* index, so they are shipped again. The
   # suricata-* index template raises total_fields.limit to 5000.
+  # #4112: persona fields of sensor add-ons that set ingest.persona, rendered by
+  # `scripts/apiary addon render`; edit the manifest, not this region.
+  # BEGIN GENERATED apiary-addon:filebeat-personas
+  # END GENERATED apiary-addon:filebeat-personas
   - add_fields:
       target: ""
       fields:
