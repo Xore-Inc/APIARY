@@ -35,7 +35,7 @@ rejects the run:
     the path the script writes to the path the gateway reads and the realm
     client the secret belongs to -- the three ends of the rotation.
 
-Only the key set itself is pinned to a literal (the six clients as of
+Only the key set itself is pinned to a literal (the five clients as of
 #2368), so an intentional gateway addition fails one explicit test with a
 readable diff instead of silently widening the contract.
 
@@ -60,14 +60,13 @@ SCRIPT = KEYCLOAK_DIR / "sync-client-secrets.sh"
 COMPOSE = REPO_ROOT / "vps/docker-compose.yml"
 RUNBOOK = REPO_ROOT / "docs/KEYCLOAK-OPERATIONS.md"
 
-# The six VPS-fronted oauth2-proxy gateway clients as of #2368. Pinned so
+# The five VPS-fronted oauth2-proxy gateway clients as of #2368. Pinned so
 # that adding or dropping a gateway has to be a deliberate edit here.
 EXPECTED_GATEWAY_CLIENTS = {
     "kibana",
     "evebox",
     "arkime",
     "tanner",
-    "revdeck",
     "traefik-dashboard",
 }
 
@@ -316,19 +315,19 @@ def test_non_gateway_client_is_documented_and_its_provisioner_exists(client, pro
 
 
 def test_script_preamble_states_the_realm_client_total():
-    """6 handled here + 3 elsewhere = 9 (#3834, #4072). The count is what makes a future
+    """5 handled here + 3 elsewhere = 8 (#3834, #4072, #4152). The count is what makes a future
     reader notice the script is not the all-secrets rotater."""
-    assert re.search(r"\b9 confidential clients\b", SCRIPT_TEXT), (
-        "the preamble must state the realm's 9-confidential-client total"
+    assert re.search(r"\b8 confidential clients\b", SCRIPT_TEXT), (
+        "the preamble must state the realm's 8-confidential-client total"
     )
-    assert re.search(r"\b6 VPS oauth2-proxy gateway\b", SCRIPT_TEXT), (
+    assert re.search(r"\b5 VPS oauth2-proxy gateway\b", SCRIPT_TEXT), (
         "the preamble must state how many of them this script handles"
     )
 
 
 def test_runbook_gateway_table_matches_the_script_map():
     """§3's per-client directory table is the manual fallback for the same
-    six clients; if it and the map disagree, one of them is wrong."""
+    five clients; if it and the map disagree, one of them is wrong."""
     rows = _markdown_table_after(r"^\| Directory/client \| Public consumer \|")
     listed = {row[0] for row in rows}
     assert listed == set(CLIENT_CONTAINERS), (
@@ -364,17 +363,17 @@ def test_runbook_carries_no_stale_gateway_or_client_counts():
     """The counting mismatch #2368 flagged: the runbook claimed 8 gateways
     against 9 confidential clients, so neither number could be trusted."""
     stale = re.findall(
-        r"\b(?:7|8|9|seven|eight|nine)\s+(?:VPS\s+)?gateway\w*"
-        r"|\b(?:7|8|10|11|seven|eight|ten|eleven)\s+confidential\w*",
+        r"\b(?:6|7|8|9|six|seven|eight|nine)\s+(?:VPS\s+)?gateway\w*"
+        r"|\b(?:7|9|10|11|seven|nine|ten|eleven)\s+confidential\w*",
         RUNBOOK_TEXT,
         re.IGNORECASE,
     )
     assert not stale, (
-        f"the runbook still carries pre-#2368 counts: {stale!r}. There are six "
-        f"VPS gateways and nine confidential clients."
+        f"the runbook still carries pre-#2368 counts: {stale!r}. There are five "
+        f"VPS gateways and eight confidential clients."
     )
-    assert re.search(r"\b(?:6|six)\s+(?:VPS\s+)?gateway", RUNBOOK_TEXT, re.IGNORECASE)
-    assert re.search(r"\b(?:9|nine)\s+confidential", RUNBOOK_TEXT, re.IGNORECASE)
+    assert re.search(r"\b(?:5|five)\s+(?:VPS\s+)?gateway", RUNBOOK_TEXT, re.IGNORECASE)
+    assert re.search(r"\b(?:8|eight)\s+confidential", RUNBOOK_TEXT, re.IGNORECASE)
 
 
 def test_runbook_never_names_dockge_as_a_client():

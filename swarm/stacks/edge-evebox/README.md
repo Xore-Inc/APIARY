@@ -3,7 +3,8 @@
 The socat between the `oidc-evebox` gateway and EveBox on the homeserver
 (`10.8.0.2:19636`, evebox `:5636`), as a swarm stack pinned to the VPS
 (`node.labels.edge == true`). Third edge service after `edge-unsloth` and
-`edge-revdeck`, and the first with a live upstream.
+`edge-revdeck` (both since retired, #4072 and #4152), and the first with a live
+upstream.
 
 Network: the stack owns the attachable overlay `edge-evebox_gw`
 (`10.200.12.0/24`). The socat answers there as `socat-hp-evebox`, the name

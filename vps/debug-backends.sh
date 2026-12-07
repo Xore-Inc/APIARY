@@ -118,13 +118,8 @@ else
   echo "      cd /opt/stacks/honeypot-tanner && docker compose up -d snare"
 fi
 
-# RevDeck — behind the opt-in 'revdeck' compose profile, not started by default
-echo -e "  Checking revdeck 10.8.0.2:19500..."
-if tcp_open $WG 19500; then
-  probe $WG 19500 "RevDeck"
-else
-  warn "RevDeck (10.8.0.2:19500) CLOSED — behind the 'revdeck' compose profile, not started by default"
-fi
+# RevDeck is not probed: it is loopback-only on the analysis host since #4078
+# and has no VPS route since #4152.
 
 # ============================================================
 info "Diagnosing 502s: TCP-open-but-HTTP-broken"
