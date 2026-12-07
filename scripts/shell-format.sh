@@ -61,3 +61,12 @@ done < <(git ls-files -z)
 
 echo "shell-format: $("$shfmt_bin" --version), ${#files[@]} files"
 "$shfmt_bin" -i 2 -ci "${mode[@]}" -- "${files[@]}"
+
+# shfmt parses an unquoted array-literal key as arithmetic, so an associative
+# key like [cisco-asa]= comes out as [cisco - asa]=, which bash stores as the
+# key "cisco - asa". The #4460 reformat did exactly that to three maps. Quote
+# hyphenated keys (["cisco-asa"]=); this refuses the mangled form.
+if grep -n -E '^[[:space:]]*\[[A-Za-z0-9_]+( - [A-Za-z0-9_]+)+\]=' -- "${files[@]}"; then
+  echo 'shell-format: an associative-array key above was split by shfmt: quote it, e.g. ["cisco-asa"]=' >&2
+  exit 1
+fi

@@ -67,7 +67,7 @@ declare -A SPLIT_STACK_DIR=(
   [dicompot]="/opt/stacks/honeypot-dicompot"
   [dns]="/opt/stacks/honeypot-dns-honeypot"
   [citrix]="/opt/stacks/honeypot-citrix-honeypot"
-  [cisco - asa]="/opt/stacks/honeypot-cisco-asa-honeypot"
+  ["cisco-asa"]="/opt/stacks/honeypot-cisco-asa-honeypot"
   [rdp]="/opt/stacks/honeypot-rdp-honeypot"
   [dionaea]="/opt/stacks/honeypot-dionaea"
   [tanner]="/opt/stacks/honeypot-tanner"
@@ -81,7 +81,7 @@ declare -A SPLIT_STACK_SERVICES=(
   [dicompot]="dicompot"
   [dns]="dns-honeypot"
   [citrix]="citrix-honeypot"
-  [cisco - asa]="cisco-asa-honeypot"
+  ["cisco-asa"]="cisco-asa-honeypot"
   [rdp]="rdp-honeypot"
   [dionaea]="dionaea tftp-relay"
   # tanner_docker/tanner_redis/tanner_phpox are deliberately excluded here,

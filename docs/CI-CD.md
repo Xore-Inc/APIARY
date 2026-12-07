@@ -2535,10 +2535,20 @@ the shell linter; shfmt only formats.
   `*/vendor/*` and `.sh` files with a non-shell shebang (the Python
   `sandbox/windows/packer/pxe/*.sh`). The list lives in
   `scripts/shell-format.sh`, which the CI row and developers both run.
-- **The one-time reformat** (#4460) changed 261 files. A position-free AST
-  comparison (`shfmt --to-json`) of every file before and after showed no
-  difference: formatting only. Installed copies on the hosts were reinstalled
-  from the same commit so `scripts/host-files.manifest` stays without drift.
+- **Quote hyphenated associative-array keys** (`["cisco-asa"]=`). shfmt
+  parses an unquoted key as arithmetic and prints `[cisco - asa]=`, which bash
+  stores as the key `cisco - asa`. The reformat did this to three maps
+  (`sync-client-secrets.sh`, `reset-logs.sh`, `validate-deploy-profile.sh`)
+  before review caught it. Their keys are quoted now, and
+  `scripts/shell-format.sh` refuses the split form.
+- **The one-time reformat** (#4460) changed 261 files. Checks:
+  - A position-free AST comparison (`shfmt --to-json`) found no difference
+    except the three quoted maps. The AST check cannot see the key problem
+    above, because shfmt parses both forms the same way.
+  - Every `declare -A` literal, evaluated in bash before and after, is
+    identical.
+  - Installed copies on the hosts were reinstalled from the same commit, so
+    `scripts/host-files.manifest` shows no drift.
 - **Version:** shfmt v3.15.0, downloaded by the `Shell format (shfmt)` row
   and checked against its sha256.
 

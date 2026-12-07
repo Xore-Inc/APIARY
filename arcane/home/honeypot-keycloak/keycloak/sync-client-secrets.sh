@@ -59,7 +59,7 @@ declare -A CLIENT_CONTAINERS=(
   [evebox]=oidc-evebox               # EveBox's oauth2-proxy gateway
   [arkime]=oidc-arkime               # Arkime's oauth2-proxy gateway
   [tanner]=oidc-tanner               # TANNER's oauth2-proxy gateway
-  [traefik - dashboard]=oidc-traefik # Traefik dashboard's oauth2-proxy gateway
+  ["traefik-dashboard"]=oidc-traefik # Traefik dashboard's oauth2-proxy gateway
 )
 CLIENTS=("${!CLIENT_CONTAINERS[@]}")
 
