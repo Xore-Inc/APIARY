@@ -173,7 +173,7 @@ FEEDS: dict[str, dict] = {
                     "notice": "Copyright cudeso.be, Botvrij.eu."},
     },
 }
-FEED_SCHEDULE = {k: "daily" for k in FEEDS}
+FEED_SCHEDULE = dict.fromkeys(FEEDS, "daily")
 MISP_RECENT_DAYS = 900
 MISP_MAX_EVENTS = 500
 # One run downloads for at most this long; what it fetched stays in the event
@@ -1180,8 +1180,8 @@ def lookup_pass(root: str, candidates_path: str | None, max_seconds: float, only
         if st["key_fp"] != fp:
             set_state(db, name, key_fp=fp, key_status="", fails=0)
         active[name] = key
-    done = {n: 0 for n in active}
-    next_ok = {n: 0.0 for n in active}
+    done = dict.fromkeys(active, 0)
+    next_ok = dict.fromkeys(active, 0.0)
     while True:
         ts = clock()
         if ts >= deadline:
@@ -1403,7 +1403,7 @@ def load(root: str, es, mode: str = "all") -> dict:
                 if not os.path.exists(K.confined(root, path)):
                     continue
                 with K.confined_open(root, path) as f:
-                    docs = [(f'{name}:{json.loads(l)["indicator"]}', json.loads(l)) for l in f if l.strip()]
+                    docs = [(f'{name}:{json.loads(ln)["indicator"]}', json.loads(ln)) for ln in f if ln.strip()]
                 n = es.bulk(REP_INDEX, iter(docs))
                 es.req("POST", f"/{REP_INDEX}/_refresh")
                 es.req("POST", f"/{REP_INDEX}/_delete_by_query?refresh=true&conflicts=proceed",

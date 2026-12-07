@@ -29,7 +29,7 @@ def _bootstrap():
 def test_bootstrap_list_renders_one_return_per_range(tmp_path):
     res = _render(_bootstrap(), tmp_path)
     assert res.returncode == 0, res.stderr
-    ranges = [l for l in _bootstrap().splitlines() if l and not l.startswith("#")]
+    ranges = [ln for ln in _bootstrap().splitlines() if ln and not ln.startswith("#")]
     assert len(ranges) >= 10
     for cidr in ranges:
         assert f"-A APIARY-CF-ORIGIN -s {cidr} -j RETURN" in res.stdout
@@ -42,17 +42,17 @@ def test_bootstrap_list_renders_one_return_per_range(tmp_path):
 def test_only_public_interface_and_dnat_flows_to_80_443_are_dropped(tmp_path):
     out = _render(_bootstrap(), tmp_path).stdout.splitlines()
     assert "-A APIARY-CF-ORIGIN ! -i eth0 -j RETURN" in out
-    drops = [l for l in out if l.endswith("-j DROP")]
+    drops = [ln for ln in out if ln.endswith("-j DROP")]
     assert len(drops) == 2
     for port, line in zip(("80", "443"), drops):
         assert f"--ctorigdstport {port}" in line
         assert "--ctstate NEW" in line and "--ctstate DNAT" in line
     # Every CF RETURN and the interface RETURN come before the first DROP.
     first_drop = out.index(drops[0])
-    returns = [i for i, l in enumerate(out) if l.endswith("-j RETURN") and "comment" not in l]
+    returns = [i for i, ln in enumerate(out) if ln.endswith("-j RETURN") and "comment" not in ln]
     assert max(returns) < first_drop
     # The game ports were retired in #4219; the guard never renders them.
-    assert not any("25565" in l or "27015" in l for l in out)
+    assert not any("25565" in ln or "27015" in ln for ln in out)
 
 
 def test_guard_ports_are_configurable(tmp_path):

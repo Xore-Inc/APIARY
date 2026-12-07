@@ -102,7 +102,7 @@ class BackupEssentialsTest(unittest.TestCase):
         return root
 
     def _hs_tar(self, omit: str | None = None) -> pathlib.Path:
-        files = {rel: "placeholder\n" for rel in REQUIRED.values()}
+        files = dict.fromkeys(REQUIRED.values(), "placeholder\n")
         if omit:
             files.pop(REQUIRED[omit])
         out = self.tmp / "hs.tar"

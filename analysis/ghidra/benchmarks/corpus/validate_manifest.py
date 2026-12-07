@@ -130,7 +130,7 @@ def check_manifest() -> dict:
             # original C source -- including comment lines starting with
             # "/*" -- deeper in the blob, and those are not a path leak.
             first_line = next(
-                (l for l in artifact["disassembly"].splitlines() if l.strip()), "")
+                (ln for ln in artifact["disassembly"].splitlines() if ln.strip()), "")
             if first_line.startswith("/"):
                 fail(f"builds[{i}].{kind}: disassembly's first line starts with '/' "
                      f"(looks like an unnormalized absolute-path objdump header): "

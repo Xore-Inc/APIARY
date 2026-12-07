@@ -521,9 +521,9 @@ class Pump:
         self.skipping = False
         self.lines = Bucket(LINES_PER_SEC, LINES_BURST)
         self.bytes = Bucket(BYTES_PER_SEC, BYTES_BURST)
-        self.dropped = {r: 0 for r in DROP_REASONS}
+        self.dropped = dict.fromkeys(DROP_REASONS, 0)
         self.received = self.written = self.output = self.connects = 0
-        self.origins = {o: 0 for o in ORIGINS}
+        self.origins = dict.fromkeys(ORIGINS, 0)
         self.boot = 0
         self.boots: list[dict] = []
         self.last_tick: dict = {}

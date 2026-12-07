@@ -77,7 +77,7 @@ def galah_proxied_port():
 def vps_service_block(service):
     """One top-level service block out of vps/docker-compose.yml."""
     lines = VPS_COMPOSE.read_text().splitlines()
-    starts = [i for i, l in enumerate(lines) if l.startswith("  %s:" % service)]
+    starts = [i for i, ln in enumerate(lines) if ln.startswith("  %s:" % service)]
     if len(starts) != 1:
         raise AssertionError("expected one %s service, found %d" % (service, len(starts)))
     end = next(

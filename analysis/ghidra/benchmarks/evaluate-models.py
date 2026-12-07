@@ -4180,8 +4180,7 @@ def _copy_tool_written_files(
         "text_blocks_written": record.get("text_blocks_written"),
         "text_blocks_refused": record.get("text_blocks_refused"),
         # Every file's source, so a grader can tell which mechanism produced it.
-        "sources": {name: {p: "text_block" if name == "text" else "api_tool"
-                           for p in paths}
+        "sources": {name: dict.fromkeys(paths, "text_block" if name == "text" else "api_tool")
                     for name, paths in manifest.items()},
         # Paths both mechanisms wrote: only the later one survives on disk, so
         # the tool's earlier version is named rather than silently dropped.

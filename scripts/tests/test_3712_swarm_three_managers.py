@@ -105,8 +105,8 @@ class EnvFilesTest(unittest.TestCase):
         for path in ("ops/swarm/hosts/precision.nm", "ops/firewall/hosts/precision.env",
                      "ops/swarm/hosts/precision-multihome.conf", "ops/swarm/README.md"):
             # Comments may name the old interfaces; config and commands may not.
-            text = "\n".join(l for l in (ROOT / path).read_text().splitlines()
-                              if not l.lstrip().startswith("#"))
+            text = "\n".join(ln for ln in (ROOT / path).read_text().splitlines()
+                              if not ln.lstrip().startswith("#"))
             self.assertNotRegex(text, r"enp4s0f[01]", path)
 
 

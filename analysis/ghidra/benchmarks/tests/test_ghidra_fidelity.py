@@ -339,11 +339,11 @@ class TriageSlotDivergenceTest(unittest.TestCase):
         produce the same prompt. The gate's fixture lists them in a human's
         order, so its block is not reproducible by construction."""
         production_block, _ = worker._evidence(self.PRODUCTION_PARTS)
-        production_imports = [l.strip() for l in production_block.splitlines()
-                              if l.startswith("  ") and l.strip() in self.PRODUCTION_PARTS["imports"]]
+        production_imports = [ln.strip() for ln in production_block.splitlines()
+                              if ln.startswith("  ") and ln.strip() in self.PRODUCTION_PARTS["imports"]]
         self.assertEqual(production_imports, sorted(self.PRODUCTION_PARTS["imports"]))
-        gate_imports = [l.strip() for l in gate.TRIAGE_CASES[0].evidence.splitlines()
-                        if l.strip() in self.PRODUCTION_PARTS["imports"]]
+        gate_imports = [ln.strip() for ln in gate.TRIAGE_CASES[0].evidence.splitlines()
+                        if ln.strip() in self.PRODUCTION_PARTS["imports"]]
         self.assertNotEqual(gate_imports, sorted(gate_imports))
 
     def test_the_shared_half_is_still_shared(self):

@@ -67,7 +67,7 @@ def _zeek_proxy_service_block():
     dedented back to service level (a sibling service) or below (a
     top-level compose key like `networks:`)."""
     lines = _compose_text().splitlines()
-    start = next((i for i, l in enumerate(lines) if re.match(r"^  zeek-proxy:\s*$", l)), None)
+    start = next((i for i, ln in enumerate(lines) if re.match(r"^  zeek-proxy:\s*$", ln)), None)
     assert start is not None, f"no top-level `zeek-proxy:` service found in {COMPOSE_YML}"
     block = [lines[start]]
     for line in lines[start + 1:]:
@@ -85,7 +85,7 @@ def _extract_literal_block(block_text, anchor_regex):
     """Contents of a YAML `|` literal block scalar, dedented, given a regex
     matching the `- |` indicator line."""
     lines = block_text.splitlines()
-    anchor_idx = next((i for i, l in enumerate(lines) if re.match(anchor_regex, l)), None)
+    anchor_idx = next((i for i, ln in enumerate(lines) if re.match(anchor_regex, ln)), None)
     assert anchor_idx is not None, f"no line matching {anchor_regex!r} in service block"
     base_indent = None
     content = []
@@ -107,8 +107,8 @@ def _first_if_block(script_text, assign_prefix):
     it -- i.e. just the unset/empty gate, not the rest of the startup
     script (interface-existence check, af_packet/libpcap selection, exec)."""
     lines = script_text.splitlines()
-    start = next(i for i, l in enumerate(lines) if l.strip().startswith(assign_prefix))
-    end = next(i for i, l in enumerate(lines[start:], start) if l.strip() == "fi")
+    start = next(i for i, ln in enumerate(lines) if ln.strip().startswith(assign_prefix))
+    end = next(i for i, ln in enumerate(lines[start:], start) if ln.strip() == "fi")
     return "\n".join(lines[start:end + 1])
 
 
@@ -136,7 +136,7 @@ def test_every_zeek_proxy_var_is_documented_in_env_example():
 
 def test_zeek_proxy_env_entries_have_an_explanatory_comment():
     lines = ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
-    zeek_keys = [m.group(1) for m in (KEY_LINE.match(l.strip()) for l in lines) if m and m.group(1).startswith("ZEEK_PROXY_")]
+    zeek_keys = [m.group(1) for m in (KEY_LINE.match(ln.strip()) for ln in lines) if m and m.group(1).startswith("ZEEK_PROXY_")]
     assert zeek_keys, f"no ZEEK_PROXY_* key found in {ENV_EXAMPLE}"
     for i, line in enumerate(lines):
         match = KEY_LINE.match(line.strip())

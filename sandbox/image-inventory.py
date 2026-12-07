@@ -199,7 +199,7 @@ def linux_applications(disk: Path) -> list[dict]:
         apps.append({"name": label, "version": version[:60], "publisher": publisher[:120], "key": pkg[:200]})
     for name, data in _tar(disk, "/opt").items():
         if name.endswith("thunderbird/application.ini"):
-            version = next((l.split("=", 1)[1] for l in data.decode("utf-8", "replace").splitlines() if l.startswith("Version=")), "")
+            version = next((ln.split("=", 1)[1] for ln in data.decode("utf-8", "replace").splitlines() if ln.startswith("Version=")), "")
             for app in apps:
                 if app["name"].startswith("Thunderbird"):
                     app.update(version=version[:60], publisher="Mozilla", key="thunderbird")

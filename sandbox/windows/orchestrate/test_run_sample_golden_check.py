@@ -21,7 +21,7 @@ SPEC.loader.exec_module(MODULE)
 # verify_golden_image_contents(), split out for exactly this reason.
 class EvaluateGoldenToolsCheckTest(unittest.TestCase):
     def _all_present(self):
-        return {label: True for label in MODULE.GOLDEN_TOOL_FILES}
+        return dict.fromkeys(MODULE.GOLDEN_TOOL_FILES, True)
 
     def test_passes_when_every_tool_and_share_present(self):
         missing = MODULE.evaluate_golden_tools_check(
@@ -91,7 +91,7 @@ class DecodeSmbShareNamesTest(unittest.TestCase):
 
     def test_real_export_fails_the_required_share_check(self):
         missing = MODULE.evaluate_golden_tools_check(
-            {label: True for label in MODULE.GOLDEN_TOOL_FILES},
+            dict.fromkeys(MODULE.GOLDEN_TOOL_FILES, True),
             MODULE.decode_smb_share_names(self._fixture()),
         )
         self.assertEqual(missing, ["SMB share 'Inbox'"])

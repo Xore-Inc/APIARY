@@ -172,7 +172,7 @@ def xlsx_bytes(rows: list[list]) -> bytes:
 
 
 def pdf_bytes(lines: list[str]) -> bytes:
-    text = "BT /F1 11 Tf 72 740 Td 14 TL " + " ".join(f"({_pdf(l)}) '" for l in lines) + " ET"
+    text = "BT /F1 11 Tf 72 740 Td 14 TL " + " ".join(f"({_pdf(ln)}) '" for ln in lines) + " ET"
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
             f"<< /Length {len(text)} >>\nstream\n{text}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
@@ -768,7 +768,7 @@ def build_debian_arm(seed: int, out: Path) -> dict:
     _tar_add(tar, f"{home}/.ssh/known_hosts", known.encode(), when(), uid, uid, 0o600)
     _tar_add(tar, f"{home}/bin/rotate-logs.sh", b"#!/bin/sh\n# keep 30 days of app logs\nfind /srv/www/logs -name '*.log' -mtime +30 -delete\n",
              when(), uid, uid, 0o755)
-    _tar_add(tar, f"{home}/bin/backup-www.sh", "#!/bin/sh\nset -e\nstamp=$(date +%F)\ntar -czf /srv/backup/www-$stamp.tar.gz -C /srv www\nfind /srv/backup -name 'www-*.tar.gz' -mtime +14 -delete\necho \"$stamp ok\" >> /srv/backup/backup.log\n".encode(),
+    _tar_add(tar, f"{home}/bin/backup-www.sh", b"#!/bin/sh\nset -e\nstamp=$(date +%F)\ntar -czf /srv/backup/www-$stamp.tar.gz -C /srv www\nfind /srv/backup -name 'www-*.tar.gz' -mtime +14 -delete\necho \"$stamp ok\" >> /srv/backup/backup.log\n",
              when(), uid, uid, 0o755)
     todo = [f"- [ ] renew intranet.{dom} certificate before {(REFERENCE + timedelta(days=g.r.randrange(10, 60))).strftime('%b %d')}",
             "- [x] move nightly backup to 01:30", f"- [ ] ask {g.pick(GIVEN)} about the {g.pick(['UPS', 'switch firmware', 'rack PDU'])} replacement",

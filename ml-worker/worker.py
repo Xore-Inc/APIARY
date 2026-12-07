@@ -1123,7 +1123,7 @@ def run_worker() -> None:
     last_fired_slot_id = load_last_fired_slot(es)  # #172: persisted, not restart-relative
     last_drift_retrain_at = load_last_drift_retrain(es)  # #3168: persisted, not restart-relative
     recent_flags: deque[tuple[str, float]] = deque(maxlen=DRIFT_WINDOW)  # composite >= THRESHOLD, drift detection (#65)
-    consecutive_es_failures = {idx: 0 for idx in SOURCE_INDICES}  # #188
+    consecutive_es_failures = dict.fromkeys(SOURCE_INDICES, 0)  # #188
 
     logger.info(f"Worker ready. Poll={POLL_INTERVAL}s Threshold={THRESHOLD}")
 

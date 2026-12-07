@@ -299,7 +299,7 @@ def wilson_interval(successes: int, total: int) -> tuple[float, float] | None:
 
 
 def status_counts(rows: Sequence[LabelledRow]) -> dict[str, int]:
-    counts = {status: 0 for status in LABEL_MAPPING}
+    counts = dict.fromkeys(LABEL_MAPPING, 0)
     for row in rows:
         counts[row.status] = counts.get(row.status, 0) + 1
     return counts

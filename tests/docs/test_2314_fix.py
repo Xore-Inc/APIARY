@@ -425,7 +425,7 @@ def test_conpot_run_executes_every_copied_patch_script():
     instructions = _instruction_lines(_conpot_dockerfile_text())
     patches = [(s, d) for s, d in _copy_pairs(instructions) if s.endswith("_patch.py")]
     assert patches, f"{CONPOT_DOCKERFILE} COPYs no *_patch.py scripts"
-    run_text = " ".join(l for l in instructions if re.match(r"^RUN\s", l, re.IGNORECASE))
+    run_text = " ".join(ln for ln in instructions if re.match(r"^RUN\s", ln, re.IGNORECASE))
     never_run = [
         src for src, dest in patches
         if not re.search(rf"python[0-9.]*\s+{re.escape(dest)}(?:\s|$)", run_text)

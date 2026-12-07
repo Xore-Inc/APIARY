@@ -38,6 +38,11 @@ select = [
     "S",   # flake8-bandit
 ]
 ignore = [
+    # assert outside tests is used for type narrowing (`assert self.es is not
+    # None`) and in the workers' built-in self-tests. Nothing here runs with
+    # -O or PYTHONOPTIMIZE (checked 2026-12-07), and no access decision rests
+    # on an assert.
+    "S101",
     # The formatter owns line length. What it cannot split (long strings,
     # URLs, comments) is left to review rather than wrapped by hand.
     "E501",
@@ -59,9 +64,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# Tests: assert is the test idiom; fixture credentials and /tmp paths are
-# fake by construction.
-"**/tests/**" = ["S101", "S105", "S106", "S108"]
-"**/test_*.py" = ["S101", "S105", "S106", "S108"]
-"**/*_test.py" = ["S101", "S105", "S106", "S108"]
-"**/conftest.py" = ["S101"]
+# Tests: fixture credentials and /tmp paths are fake by construction.
+"**/tests/**" = ["S105", "S106", "S108"]
+"**/test_*.py" = ["S105", "S106", "S108"]
+"**/*_test.py" = ["S105", "S106", "S108"]

@@ -202,7 +202,7 @@ def label(score):
 def plain(raw):
     """Last meaningful line of tool output, ANSI stripped, for one-line warnings."""
     text = re.sub(r"\x1b\[[0-9;]*m", "", raw.decode(errors="replace"))
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     return (lines[-1] if lines else "no output")[:160]
 
 

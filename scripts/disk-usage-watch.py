@@ -71,7 +71,7 @@ def disk_usage(path: str) -> tuple[int, str, str]:
     )
     if out.returncode != 0:
         fail(f"df {path} failed: {out.stderr.strip()}")
-    lines = [l for l in out.stdout.splitlines() if l.strip()]
+    lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
     if len(lines) < 2:
         fail(f"df {path} returned no data row -- refusing to read this as healthy")
     pcent, size, avail = lines[1].split()

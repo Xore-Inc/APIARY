@@ -2241,7 +2241,7 @@ def main():
     paths = []
     if args.file_list:
         with open(args.file_list) as f:
-            paths = [Path(l.strip()) for l in f if l.strip()]
+            paths = [Path(ln.strip()) for ln in f if ln.strip()]
     elif args.sample:
         paths = [Path(args.sample)]
     else:

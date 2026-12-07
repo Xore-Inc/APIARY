@@ -160,7 +160,7 @@ def live_catalogue(repo: str) -> dict[str, str]:
             file=sys.stderr,
         )
         return {}
-    return {l["name"]: (l.get("description") or "") for l in labels}
+    return {label["name"]: (label.get("description") or "") for label in labels}
 
 
 def main() -> int:

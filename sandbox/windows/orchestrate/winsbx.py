@@ -1709,7 +1709,7 @@ def parse_moz_log(directory: Path, target: str) -> dict:
     for block in blocks:
         if block['kind'] == 'request' and block['lines']:
             first = block['lines'][0].split()
-            host = next((l.split(':', 1)[1].strip() for l in block['lines'] if l.lower().startswith('host:')), '')
+            host = next((ln.split(':', 1)[1].strip() for ln in block['lines'] if ln.lower().startswith('host:')), '')
             path = first[1] if len(first) > 1 else ''
             url = path if path.startswith('http') else (f'https://{host}{path}' if host else path)
             pending.append({'url': url[:2048], 'method': first[0] if first else '', 'request_headers': block['lines'][:200],
@@ -1718,7 +1718,7 @@ def parse_moz_log(directory: Path, target: str) -> dict:
             hop = pending.pop(0)
             hop['response_headers'] = block['lines'][:200]
             hop['status'] = _status_of(block['lines'])
-            hop['redirect_to'] = next((l.split(':', 1)[1].strip() for l in block['lines'] if l.lower().startswith('location:')), '')
+            hop['redirect_to'] = next((ln.split(':', 1)[1].strip() for ln in block['lines'] if ln.lower().startswith('location:')), '')
             hops.append(hop)
     hops += pending
     chain = []
@@ -1730,7 +1730,7 @@ def parse_moz_log(directory: Path, target: str) -> dict:
                 break
             want = hop['redirect_to'] if hop['redirect_to'].startswith('http') else want
     listing = [{'url': h['url'], 'final_url': h['url'], 'method': h['method'], 'status': h['status'], 'redirects': 0,
-                'content_type': next((l.split(':', 1)[1].strip() for l in h['response_headers'] if l.lower().startswith('content-type:')), '')}
+                'content_type': next((ln.split(':', 1)[1].strip() for ln in h['response_headers'] if ln.lower().startswith('content-type:')), '')}
                for h in hops[:MAX_REQUESTS]]
     return {'source': 'firefox-nshttp-log', 'chain': chain, 'final_url': chain[-1]['url'] if chain else '', 'requests': listing,
             'request_count': len(hops), 'pairing': 'request and response blocks paired in log order'}

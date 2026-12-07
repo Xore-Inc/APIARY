@@ -81,7 +81,7 @@ class TestToolRounds(unittest.TestCase):
     def setUp(self):
         self.calls = []
         self._orig = bt._SEARCH_BACKEND
-        bt.set_search_backend(lambda q, l: [
+        bt.set_search_backend(lambda q, limit: [
             {"title": "Advisory", "url": "https://example.invalid/a", "description": "d"}])
 
     def tearDown(self):
@@ -150,7 +150,7 @@ class TestToolRounds(unittest.TestCase):
         self.assertEqual(len(out["tool_turns"]), 3)
 
     def test_tool_failure_is_reported_not_raised(self):
-        def boom(q, l):
+        def boom(q, limit):
             raise RuntimeError("backend down")
 
         bt.set_search_backend(boom)
@@ -856,7 +856,7 @@ class TestBackends(unittest.TestCase):
 
     def test_empty_results_render(self):
         orig = bt._SEARCH_BACKEND
-        bt.set_search_backend(lambda q, l: [])
+        bt.set_search_backend(lambda q, limit: [])
         try:
             self.assertEqual(bt.search_results("x"), "no results")
         finally:

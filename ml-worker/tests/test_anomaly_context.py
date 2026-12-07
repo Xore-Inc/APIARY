@@ -21,6 +21,7 @@ from elasticsearch import NotFoundError  # noqa: E402
 
 SCORES = {"isolation_forest": 1.0, "lstm_ae": 1.0, "hbos": 1.0}  # composite well above THRESHOLD
 
+
 # Synthetic RFC5737 source against a home-LAN decoy: no captured indicators.
 def _event(**src_extra):
     src = {
@@ -51,18 +52,24 @@ def _written_doc(es):
 class TestNewAlertAnswersWithoutSecondQuery:
     def test_context_fields_are_stamped(self):
         es = _writing_es(get_error=NotFoundError("absent", None, {"found": False}))
-        worker.write_anomaly(es, None, _event(), SCORES, "explanation",
-                             checkpoint_id="iso:1756000000|hbos:1756000000|lstm:1756000001")
+        worker.write_anomaly(
+            es,
+            None,
+            _event(),
+            SCORES,
+            "explanation",
+            checkpoint_id="iso:1756000000|hbos:1756000000|lstm:1756000001",
+        )
         doc = _written_doc(es)
 
-        assert doc["dst_ip"] == "192.168.1.50"         # our side of the flow
-        assert doc["src_port"] == 51234                # remote ephemeral port
+        assert doc["dst_ip"] == "192.168.1.50"  # our side of the flow
+        assert doc["src_port"] == 51234  # remote ephemeral port
         assert doc["sensor"] == "cowrie"
         assert doc["community_id"] == "1:synthetic-flow-key"
         assert doc["alert_threshold"] == pytest.approx(worker.THRESHOLD)
         assert doc["model_state_id"] == "iso:1756000000|hbos:1756000000|lstm:1756000001"
-        assert doc["src_internal"] is False            # external source wrote the alert
-        assert doc["status"] == "open"                 # lifecycle starts here
+        assert doc["src_internal"] is False  # external source wrote the alert
+        assert doc["status"] == "open"  # lifecycle starts here
         # Unset disposition detail stays absent rather than null-padded.
         assert "disposition_reason" not in doc
         assert "disposed_at" not in doc
@@ -106,16 +113,19 @@ class TestNewAlertAnswersWithoutSecondQuery:
 
 class TestDispositionSurvivesScoringRewrites:
     def test_operator_verdict_survives_a_deterministic_replay(self):
-        existing = {"status": "true_positive",
-                    "disposition_reason": "matches known campaign",
-                    "disposed_at": "2026-08-27T10:00:00Z"}
+        existing = {
+            "status": "true_positive",
+            "disposition_reason": "matches known campaign",
+            "disposed_at": "2026-08-27T10:00:00Z",
+        }
         es = _writing_es(existing=existing)
         worker.write_anomaly(es, None, _event(), SCORES, "re-scored explanation")
         doc = _written_doc(es)
         for key, value in existing.items():
-            assert doc[key] == value          # analyst input intact
+            assert doc[key] == value  # analyst input intact
         assert doc["composite_score"] == pytest.approx(
-            round(sum(SCORES.values()) / len(SCORES), 4))  # score itself stays fresh
+            round(sum(SCORES.values()) / len(SCORES), 4)
+        )  # score itself stays fresh
 
     def test_absent_previous_doc_defaults_open(self):
         es = _writing_es(get_error=NotFoundError("absent", None, {"found": False}))
@@ -125,8 +135,8 @@ class TestDispositionSurvivesScoringRewrites:
     def test_transient_read_failure_never_blocks_the_alert(self):
         es = _writing_es(get_error=ConnectionError("es flapped"))
         worker.write_anomaly(es, None, _event(), SCORES, "still must land")
-        doc = _written_doc(es)                 # alert written ...
-        assert doc["status"] == "open"         # ... conservatively fresh, not stale-silent
+        doc = _written_doc(es)  # alert written ...
+        assert doc["status"] == "open"  # ... conservatively fresh, not stale-silent
 
 
 class TestModelStateId:
@@ -138,12 +148,13 @@ class TestModelStateId:
     def model_dirs(self, tmp_path):
         iso = tmp_path / "iso"
         lstm = tmp_path / "lstm"
-        iso.mkdir(); lstm.mkdir()
+        iso.mkdir()
+        lstm.mkdir()
         # _save() promotes through realpath'd timestamped files behind the
         # atomic symlink pointer -- mirror exactly that shape.
         self._promote(iso, "current_isoforest.joblib", "isoforest_1756000000.joblib")
-        self._promote(iso, "current_hbos.joblib",     "hbos_1756000000.joblib")
-        self._promote(lstm, "current_lstm_ae.pt",     "lstm_ae_1756000001.pt")
+        self._promote(iso, "current_hbos.joblib", "hbos_1756000000.joblib")
+        self._promote(lstm, "current_lstm_ae.pt", "lstm_ae_1756000001.pt")
         return str(iso), str(lstm)
 
     @staticmethod
@@ -152,30 +163,36 @@ class TestModelStateId:
         link = directory / link_name
         try:
             link.symlink_to(target_name)
-        except OSError:                            # CI filesystem without symlinks
+        except OSError:  # CI filesystem without symlinks
             import os
+
             os.link((directory / target_name).resolve(), link)
 
     def test_identity_names_the_promoted_trio(self, model_dirs):
         iso_dir, lstm_dir = model_dirs
-        assert worker.model_state_id(self._FakeModel(iso_dir), self._FakeModel(lstm_dir)) == \
-            "iso:1756000000|hbos:1756000000|lstm:1756000001"
+        assert (
+            worker.model_state_id(self._FakeModel(iso_dir), self._FakeModel(lstm_dir))
+            == "iso:1756000000|hbos:1756000000|lstm:1756000001"
+        )
 
     def test_untrained_detectors_read_as_none(self, tmp_path):
         # Nothing promoted yet -- exactly the condition whose invisibility
         # made #1959's constant scores hard to attribute afterwards.
-        iso_dir = tmp_path / "empty-a"; iso_dir.mkdir()
-        lstm_dir = tmp_path / "empty-b"; lstm_dir.mkdir()
-        assert worker.model_state_id(self._FakeModel(str(iso_dir)),
-                                     self._FakeModel(str(lstm_dir))) is None
+        iso_dir = tmp_path / "empty-a"
+        iso_dir.mkdir()
+        lstm_dir = tmp_path / "empty-b"
+        lstm_dir.mkdir()
+        assert (
+            worker.model_state_id(self._FakeModel(str(iso_dir)), self._FakeModel(str(lstm_dir)))
+            is None
+        )
 
     def test_partial_trio_also_reads_as_none(self, model_dirs):
         # One pointer wiped (e.g. manual rollback mid-flight) must not yield
         # an id that pretends the remaining pair is the full picture.
         iso_dir, lstm_dir = model_dirs
         (Path(lstm_dir) / "current_lstm_ae.pt").unlink()
-        assert worker.model_state_id(self._FakeModel(iso_dir),
-                                     self._FakeModel(lstm_dir)) is None
+        assert worker.model_state_id(self._FakeModel(iso_dir), self._FakeModel(lstm_dir)) is None
 
 
 class TestRetentionPolicies:
@@ -200,4 +217,5 @@ class TestRetentionPolicies:
         # parses PUT _ilm/policy unwrapped); the {"policy": ...} envelope is
         # stripped by ensure_ilm_policy before the client call.
         es.ilm.put_lifecycle.assert_called_once_with(
-            name="ml-worker-metrics-retention", policy=policy["policy"])
+            name="ml-worker-metrics-retention", policy=policy["policy"]
+        )

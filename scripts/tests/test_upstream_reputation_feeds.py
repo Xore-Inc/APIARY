@@ -224,7 +224,7 @@ def test_a_pass_looks_up_only_allowed_indicators_caches_and_never_sends_a_secret
         for secret in ("ABUSE-KEY-0001", "VT-KEY-000002", "MALSHARE-KEY-3"):
             assert secret not in dump, "no key in a report, status file or export"
         # results are normalised and exported with their source and version
-        rows = [json.loads(l) for l in Path(root, "reputation", "export", "abuseipdb.jsonl").read_text().splitlines()]
+        rows = [json.loads(ln) for ln in Path(root, "reputation", "export", "abuseipdb.jsonl").read_text().splitlines()]
         assert rows[0]["indicator"] == "8.8.4.4" and rows[0]["verdict"] == "malicious" and rows[0]["source"] == "abuseipdb" and rows[0]["source_version"] == "v2"
         # cache: a second pass looks nothing up again
         n_before = len(fake.calls)

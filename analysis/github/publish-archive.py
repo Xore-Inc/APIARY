@@ -71,7 +71,7 @@ def publish(sha: str) -> int:
             shutil.copy2(built["archive"], dest)
             os.chmod(dest, 0o600)  # git records the mode as 100644 regardless
 
-        new = {k: "" for k in fields}
+        new = dict.fromkeys(fields, "")
         new.update({
             "sha256": sha,
             "md5": row.get("md5", ""),

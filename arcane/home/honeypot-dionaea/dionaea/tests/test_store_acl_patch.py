@@ -182,8 +182,8 @@ class ApplyAcl(unittest.TestCase):
 
         after = subprocess.run(["getfacl", "-p", str(linked)],
                                capture_output=True, text=True).stdout
-        named = [l for l in after.splitlines()
-                 if l.startswith("user:") and not l.startswith("user::")]
+        named = [ln for ln in after.splitlines()
+                 if ln.startswith("user:") and not ln.startswith("user::")]
         self.assertTrue(named, f"expected a named user entry after the fix, got:\n{after}")
 
     def test_falls_back_to_the_directory_access_acl(self):
@@ -215,8 +215,8 @@ class ApplyAcl(unittest.TestCase):
 
         after = subprocess.run(["getfacl", "-p", str(linked)],
                                capture_output=True, text=True).stdout
-        named = [l for l in after.splitlines()
-                 if l.startswith(f"user:{who}")]
+        named = [ln for ln in after.splitlines()
+                 if ln.startswith(f"user:{who}")]
         self.assertTrue(
             named,
             f"expected the directory's access entry to be copied onto the file, got:\n{after}",
