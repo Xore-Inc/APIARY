@@ -519,7 +519,8 @@ class ImageRebuildGuards(unittest.TestCase):
         self.assertIn("if mode in FAKE_MODES:\n        dns_burst_checks(profile)", source)
         burst = int(source.split("DNS_BURST_QUERIES = ")[1].split()[0])
         self.assertGreater(burst, 256, "the burst must exceed the pids limit of the INetSim container")
-        self.assertIn('"--pids-limit", "256"', (HERE / "netgw.py").read_text())
+        # Whitespace-tolerant: the formatter puts each argv item on its own line.
+        self.assertRegex((HERE / "netgw.py").read_text(), r'"--pids-limit",\s*"256"')
 
     def test_the_candidate_images_are_selectable_and_default_to_local(self):
         self.assertEqual(netgw.NETGW_IMAGE, "honeypot-sandbox-netgw:local")

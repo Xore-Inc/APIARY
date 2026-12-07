@@ -98,7 +98,7 @@ class WatchTests(unittest.TestCase):
         self.assertEqual([c for c in fake.calls if c[0] == "issue"], [])
 
     def test_fresh_head_gets_a_grace_period(self):
-        now = mhw.datetime.now(mhw.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now = mhw.datetime.now(mhw.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         fake = FakeGh([run(GREEN_SHA, "success", OLD)], head_sha=HEAD_SHA, head_date=now, runs_for_head=False)
         self.go(fake)
         self.assertEqual([c for c in fake.calls if c[:2] == ["workflow", "run"]], [])
