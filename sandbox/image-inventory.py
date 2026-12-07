@@ -38,7 +38,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 OUT = Path(os.environ.get("IMAGE_INVENTORY_DIR", "/var/lib/apiary-image-inventory"))
@@ -249,7 +249,7 @@ def build(route: str, image: str, disk: Path) -> dict:
         "image": image,
         "disk": disk.name,
         "image_sha256": image_sha256(disk),
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "os": product,
         "os_version": version,
         "arch": text(os_el, "arch"),
@@ -295,7 +295,7 @@ def current(route: str, image: str, disk: Path, out: Path) -> bool:
     if sha:
         return data.get("image_sha256") == sha
     try:
-        generated = datetime.strptime(data.get("generated_at", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        generated = datetime.strptime(data.get("generated_at", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         return disk.stat().st_mtime <= generated.timestamp()
     except (OSError, ValueError):
         return False

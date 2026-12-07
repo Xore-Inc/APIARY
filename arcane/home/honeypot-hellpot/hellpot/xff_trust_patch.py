@@ -175,7 +175,7 @@ def _replace_once(text, old, new, what):
     count = text.count(old)
     if count != 1:
         raise SystemExit(
-            "xff_trust_patch.py: expected exactly 1 match for {}, found {}".format(what, count)
+            f"xff_trust_patch.py: expected exactly 1 match for {what}, found {count}"
         )
     return text.replace(old, new, 1)
 

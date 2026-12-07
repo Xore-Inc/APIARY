@@ -68,7 +68,7 @@ class ApplyPatchTest(unittest.TestCase):
 
         # Everything the patch adds ahead of the (unchanged-signature) New()
         # function -- the rotatingWriter type plus its constructor/methods.
-        marker_line = "// --- {} ---\n".format(MODULE.MARKER)
+        marker_line = f"// --- {MODULE.MARKER} ---\n"
         added = MODULE.NEW_NEW_FUNC.split("// New creates a new Logger instance")[0]
         self.assertIn("rotatingWriter", added)
         self.assertNotIn("func New(", added)
@@ -130,9 +130,7 @@ class ApplyPatchTest(unittest.TestCase):
             )
             self.assertEqual(
                 result.returncode, 0,
-                "go run failed:\nstdout: {}\nstderr: {}".format(
-                    result.stdout, result.stderr
-                ),
+                f"go run failed:\nstdout: {result.stdout}\nstderr: {result.stderr}",
             )
             self.assertIn("OK", result.stdout)
 

@@ -32,7 +32,7 @@ TARGETS = [
 ]
 
 OLD_IMPORT = "from urllib.parse import urlparse"
-NEW_IMPORT = "from urllib.parse import urlparse\nimport os  # --- {marker} ---".format(marker=MARKER)
+NEW_IMPORT = f"from urllib.parse import urlparse\nimport os  # --- {MARKER} ---"
 
 OLD_CLASS = '''class FileHandler(object):
     handle_schemes = ["file"]
@@ -51,14 +51,14 @@ OLD_CLASS = '''class FileHandler(object):
         self.fp.write("\\n")
         self.fp.flush()'''
 
-NEW_CLASS = '''class FileHandler(object):
+NEW_CLASS = f'''class FileHandler(object):
     handle_schemes = ["file"]
 
     def __init__(self, url):
         self.url = url
         url = urlparse(url)
         self.path = url.path
-        # --- {marker} ---
+        # --- {MARKER} ---
         # max_bytes=0 disables rotation, same "0 means unbounded" contract
         # as every other self-rotating writer in this repo (e.g.
         # multipot/main.go's newLogger).
@@ -99,7 +99,7 @@ NEW_CLASS = '''class FileHandler(object):
             pass
         self.fp = open(self.path, "a")
         self.size = 0
-        # --- end {marker} ---
+        # --- end {MARKER} ---
 
     def submit(self, data):
         if self.max_bytes > 0 and self.size >= self.max_bytes:
@@ -108,7 +108,7 @@ NEW_CLASS = '''class FileHandler(object):
         line = data + "\\n"
         self.fp.write(line)
         self.fp.flush()
-        self.size += len(line.encode("utf-8"))'''.format(marker=MARKER)
+        self.size += len(line.encode("utf-8"))'''
 
 def apply_patch(target: Path) -> str:
     """Patch one target file in place; returns a one-line status message.

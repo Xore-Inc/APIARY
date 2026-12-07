@@ -12,6 +12,7 @@ import importlib.util
 import unittest
 from pathlib import Path
 from unittest import mock
+from datetime import UTC
 
 SCRIPT = Path(__file__).resolve().parent.parent / "analyzer-readiness-probe.py"
 spec = importlib.util.spec_from_file_location("readiness_probe", SCRIPT)
@@ -161,18 +162,18 @@ class CapeAndWindowsRouteTests(unittest.TestCase):
 
     def test_cape_eval_far_from_expiry_is_ready_without_warning(self):
         from datetime import datetime, timezone
-        result = self._cape_with_eval("expires_utc=2027-02-28T01:00Z\n", datetime(2026, 11, 30, tzinfo=timezone.utc))
+        result = self._cape_with_eval("expires_utc=2027-02-28T01:00Z\n", datetime(2026, 11, 30, tzinfo=UTC))
         self.assertEqual(result, {"ready": True, "reason": ""})
 
     def test_cape_eval_close_to_expiry_warns_but_stays_ready(self):
         from datetime import datetime, timezone
-        result = self._cape_with_eval("expires_utc=2027-02-28T01:00Z\n", datetime(2027, 2, 20, tzinfo=timezone.utc))
+        result = self._cape_with_eval("expires_utc=2027-02-28T01:00Z\n", datetime(2027, 2, 20, tzinfo=UTC))
         self.assertTrue(result["ready"])
         self.assertIn("expires on 2027-02-28T01:00Z (8 days)", result["warning"])
 
     def test_cape_expired_eval_is_not_ready(self):
         from datetime import datetime, timezone
-        result = self._cape_with_eval("expires_utc=2027-02-28T01:00Z\n", datetime(2027, 3, 1, tzinfo=timezone.utc))
+        result = self._cape_with_eval("expires_utc=2027-02-28T01:00Z\n", datetime(2027, 3, 1, tzinfo=UTC))
         self.assertFalse(result["ready"])
         self.assertIn("expired on 2027-02-28T01:00Z", result["reason"])
         self.assertIn("golden-image-rebuild.md", result["reason"])
@@ -180,7 +181,7 @@ class CapeAndWindowsRouteTests(unittest.TestCase):
     def test_unparseable_eval_sidecar_is_ignored(self):
         self.assertIsNone(probe.golden_eval("/nonexistent/win11-cape.qcow2.eval"))
         from datetime import datetime, timezone
-        result = self._cape_with_eval("expires_utc=soon\n", datetime(2026, 11, 30, tzinfo=timezone.utc))
+        result = self._cape_with_eval("expires_utc=soon\n", datetime(2026, 11, 30, tzinfo=UTC))
         self.assertEqual(result, {"ready": True, "reason": ""})
 
     def test_windows_sandbox_images_use_their_own_domains(self):

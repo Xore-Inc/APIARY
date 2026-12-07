@@ -243,7 +243,7 @@ class VerifyDeploy(unittest.TestCase):
         # fixture made entirely of commits written "now" has no age to measure,
         # so every lag assertion here would be testing a zero.
         thirty_days_ago = (
-            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=30)
+            datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=30)
         ).strftime("%Y-%m-%dT%H:%M:%S+00:00")
         self.git(
             "commit", "-qm", "one",

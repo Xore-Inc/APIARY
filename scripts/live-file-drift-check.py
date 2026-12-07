@@ -68,7 +68,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 LABEL = "live-file-drift-alarm"
@@ -439,7 +439,7 @@ def publish(repo: str, results: list[Result], body: str, host: str) -> None:
     if not problems:
         for issue in issues:
             gh("issue", "close", str(issue["number"]), "-R", repo, "--comment",
-               f"Recovered as of {datetime.now(timezone.utc):%Y-%m-%dT%H:%MZ}: every watched live file matches the repo "
+               f"Recovered as of {datetime.now(UTC):%Y-%m-%dT%H:%MZ}: every watched live file matches the repo "
                f"(or is inside the deploy grace). Closing; the next run that finds drift reopens.")
             print(f"closed live-file-drift-alarm issue #{issue['number']} (recovered)")
         return
@@ -507,7 +507,7 @@ def main(argv: list[str] | None = None) -> int:
         fail("nothing to watch")
 
     host = os.uname().nodename
-    results = sweep(watches, args.grace_hours, datetime.now(timezone.utc))
+    results = sweep(watches, args.grace_hours, datetime.now(UTC))
     body = render(results, args.grace_hours, host)
     drifted = [r for r in results if r.state in ("drift", "unreadable")]
     for r in results:

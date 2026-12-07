@@ -88,7 +88,7 @@ MAX_TRAIN_WINDOWS = 4_000
 MAX_PERSISTED_IPS = 2_000
 
 
-def _ts_to_epoch(ts_str: Optional[str]) -> Optional[float]:
+def _ts_to_epoch(ts_str: str | None) -> float | None:
     if not ts_str:
         return None
     try:
@@ -198,7 +198,7 @@ class LSTMAEModel:
         # None until the first accepted retrain (or a model saved before
         # this existed is loaded); score() falls back to the old formula
         # in that case, same posture isolation_forest.py's hp_calib takes.
-        self.calib: "dict | None" = None
+        self.calib: dict | None = None
         # Per-IP sliding window buffers: ip → deque of feature vectors
         self._buffers: dict = collections.defaultdict(
             lambda: collections.deque(maxlen=SEQ_LEN)

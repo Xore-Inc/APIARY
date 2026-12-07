@@ -212,7 +212,7 @@ class XffTrustPatch(unittest.TestCase):
         # fifth copy of the port until #2192, so a change there would have
         # "passed" while guarding the old value.
         port = load(XFF_PATCH, self.target).HELLPOT_PROXIED_PORT
-        self.assertIn('proxied := config.HTTPBind + ":" + "{}"'.format(port), result)
+        self.assertIn(f'proxied := config.HTTPBind + ":" + "{port}"', result)
         self.assertIn("go func() {", result)
         # The raw listener still runs, and still returns.
         self.assertIn("return srv.ListenAndServe(l)", result)
@@ -309,9 +309,7 @@ class ProxiedPortAgreement(unittest.TestCase):
         self.assertIn(
             (port, port),
             published,
-            "compose.yml publishes {} but the patched listener is on {}".format(
-                published, port
-            ),
+            f"compose.yml publishes {published} but the patched listener is on {port}",
         )
 
     def test_the_socat_dial_matches_the_listener(self):
@@ -325,9 +323,7 @@ class ProxiedPortAgreement(unittest.TestCase):
         self.assertEqual(
             [port],
             dialed,
-            "socat-hp-hellpot dials {} but the patched listener is on {}".format(
-                dialed, port
-            ),
+            f"socat-hp-hellpot dials {dialed} but the patched listener is on {port}",
         )
 
     def test_the_worker_adjudicates_on_the_same_port(self):
@@ -340,9 +336,7 @@ class ProxiedPortAgreement(unittest.TestCase):
         self.assertEqual(
             port,
             declared.group(1),
-            "sensors.rs adjudicates DST_PORT {} but the patched listener is on {}".format(
-                declared.group(1), port
-            ),
+            f"sensors.rs adjudicates DST_PORT {declared.group(1)} but the patched listener is on {port}",
         )
 
 
@@ -366,9 +360,7 @@ class GalahProxiedPortAgreement(unittest.TestCase):
         self.assertIn(
             (port, port),
             published,
-            "compose.yml publishes {} but config.yaml's second door is {}".format(
-                published, port
-            ),
+            f"compose.yml publishes {published} but config.yaml's second door is {port}",
         )
 
     def test_the_socat_dial_matches_the_listener(self):
@@ -379,9 +371,7 @@ class GalahProxiedPortAgreement(unittest.TestCase):
         self.assertEqual(
             [port],
             dialed,
-            "socat-hp-galah dials {} but config.yaml's second door is {}".format(
-                dialed, port
-            ),
+            f"socat-hp-galah dials {dialed} but config.yaml's second door is {port}",
         )
 
     def test_the_worker_adjudicates_on_the_same_port(self):
@@ -394,9 +384,7 @@ class GalahProxiedPortAgreement(unittest.TestCase):
         self.assertEqual(
             port,
             declared.group(1),
-            "sensors.rs adjudicates port {} but config.yaml's second door is {}".format(
-                declared.group(1), port
-            ),
+            f"sensors.rs adjudicates port {declared.group(1)} but config.yaml's second door is {port}",
         )
 
 

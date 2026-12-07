@@ -59,7 +59,7 @@ import os
 import subprocess
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 try:
@@ -368,10 +368,10 @@ def collect_artifacts(sha: str, out_dir: Path) -> dict:
 
 def detonate(sample_path: Path, results_dir: Path):
     sha = sha256_of(sample_path)
-    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    stamp = datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
     job = f'windows-ghosts-{stamp}-{sha[:12]}'
     out = results_dir / sha
-    started_at = datetime.now(timezone.utc)
+    started_at = datetime.now(UTC)
 
     log.info(f'=== Detonating (GHOSTS route): {sample_path} ({sha[:16]}...) ===')
 
@@ -399,7 +399,7 @@ def detonate(sample_path: Path, results_dir: Path):
         start_ghosts_client()
         sysmon_snapshot('before')
 
-        row['started_at'] = datetime.now(timezone.utc).isoformat()
+        row['started_at'] = datetime.now(UTC).isoformat()
         execute_sample(vm_path)
         log.info(f'Observing for {OBS_SECS} seconds...')
         time.sleep(OBS_SECS)
@@ -415,8 +415,8 @@ def detonate(sample_path: Path, results_dir: Path):
         row['exit_status'] = 'unknown'
         row['run_status'] = 'failed'
     finally:
-        row['completed_at'] = datetime.now(timezone.utc).isoformat()
-        row['duration_seconds'] = (datetime.now(timezone.utc) - started_at).total_seconds()
+        row['completed_at'] = datetime.now(UTC).isoformat()
+        row['duration_seconds'] = (datetime.now(UTC) - started_at).total_seconds()
         log.info('Resetting VM to golden image (cleanup)...')
         try:
             revert_to_golden()

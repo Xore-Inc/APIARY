@@ -102,7 +102,7 @@ def _str_entropy(s: str) -> float:
     return _shannon_entropy(s.encode("utf-8", errors="replace"))
 
 
-def _ts_to_hour(ts_str: Optional[str]) -> int:
+def _ts_to_hour(ts_str: str | None) -> int:
     if not ts_str:
         return 0
     try:
@@ -112,7 +112,7 @@ def _ts_to_hour(ts_str: Optional[str]) -> int:
         return 0
 
 
-def _ts_to_dow(ts_str: Optional[str]) -> int:
+def _ts_to_dow(ts_str: str | None) -> int:
     if not ts_str:
         return 0
     try:
@@ -122,11 +122,11 @@ def _ts_to_dow(ts_str: Optional[str]) -> int:
         return 0
 
 
-def _proto_enc(proto: Optional[str]) -> int:
+def _proto_enc(proto: str | None) -> int:
     return {"tcp": 0, "udp": 1, "icmp": 2}.get((proto or "").lower(), 3)
 
 
-def _is_known_scanner(ip: Optional[str]) -> int:
+def _is_known_scanner(ip: str | None) -> int:
     if not ip:
         return 0
     prefix = ".".join(ip.split(".")[:2])
@@ -310,7 +310,7 @@ def _get_port(src: dict) -> int:
     return 0
 
 
-def _get_transport_proto(src: dict) -> Optional[str]:
+def _get_transport_proto(src: dict) -> str | None:
     """Transport-layer protocol (tcp/udp/icmp) for _proto_enc -- distinct
     from application-layer identifiers like Cowrie's "ssh", multipot's
     "vnc"/"redis"/"mysql"/etc (its own `proto` field is the *application*
@@ -403,16 +403,16 @@ class RetrainResult:
     train_samples: int
     holdout_samples: int
     anomaly_rate_new: float
-    anomaly_rate_previous: Optional[float]
+    anomaly_rate_previous: float | None
     # #3097 PR-1 step 4: forensic evidence for A4 (training slice covers the
     # day) -- per-index sample counts and the distinct @timestamp hours seen,
     # so "was this retrain trained on a skewed slice" is one `cat *.meta.json`
     # instead of re-deriving it from HBOS bin edges (§1.3 of the research doc).
-    train_index_counts: Optional[dict] = None
-    train_hours: Optional[list] = None
+    train_index_counts: dict | None = None
+    train_hours: list | None = None
 
 
-def _accept_decision(candidate_rate: float, previous_rate: Optional[float]) -> tuple:
+def _accept_decision(candidate_rate: float, previous_rate: float | None) -> tuple:
     """The acceptance policy itself (#65, docs/ml-worker-plan.md §11.1),
     isolated from fitting/scoring so it's testable with plain floats rather
     than needing a real stochastic model fit to land on a particular
@@ -524,8 +524,8 @@ class IsoForestModel:
 
     def __init__(self, model_dir: str = "/models") -> None:
         self.model_dir  = model_dir
-        self.iso: Optional[IsolationForest] = None
-        self.hbos: Optional[HBOS] = None
+        self.iso: IsolationForest | None = None
+        self.hbos: HBOS | None = None
         self._load_latest()
 
     # ------------------------------------------------------------------
@@ -683,7 +683,7 @@ class IsoForestModel:
 
         return ". ".join(parts) + "."
 
-    def retrain(self, sources: list, source_index_counts: Optional[dict] = None) -> RetrainResult:
+    def retrain(self, sources: list, source_index_counts: dict | None = None) -> RetrainResult:
         """Retrain candidate IsoForest/HBOS models and gate promotion on the
         acceptance bar (#65, docs/ml-worker-plan.md §11.1) -- fit on a train
         split, evaluate label-free on a holdout split never trained on, and

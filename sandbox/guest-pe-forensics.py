@@ -59,7 +59,7 @@ def main():
     timestamp = ""
     try:
         timestamp = datetime.datetime.fromtimestamp(
-            int(pe.FILE_HEADER.TimeDateStamp), datetime.timezone.utc
+            int(pe.FILE_HEADER.TimeDateStamp), datetime.UTC
         ).isoformat()
     except (OverflowError, OSError, ValueError):
         pass

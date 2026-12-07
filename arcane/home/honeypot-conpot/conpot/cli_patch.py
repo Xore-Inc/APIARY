@@ -22,7 +22,7 @@ MARKER = "honeypot-stack: cli.py except-tuple syntax fix"
 TARGET = Path("/usr/local/lib/python3.15/site-packages/conpot/cli.py")
 
 OLD = "except NoSectionError, NoOptionError:"
-NEW = "except (NoSectionError, NoOptionError):  # {marker}".format(marker=MARKER)
+NEW = f"except (NoSectionError, NoOptionError):  # {MARKER}"
 
 
 def apply_patch(target: Path) -> str:

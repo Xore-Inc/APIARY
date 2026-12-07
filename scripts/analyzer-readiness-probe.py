@@ -61,7 +61,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 
 DEFAULT_OUT = "/var/lib/docker/volumes/dashboard-state/_data/analyzer-readiness.json"
 DEFAULT_DEFAULTS = "/etc/default/honeypot-ghidra"
@@ -418,8 +418,8 @@ def golden_eval(path, now=None):
             except ValueError:
                 return None
             if expires.tzinfo is None:
-                expires = expires.replace(tzinfo=timezone.utc)
-            now = now or datetime.now(timezone.utc)
+                expires = expires.replace(tzinfo=UTC)
+            now = now or datetime.now(UTC)
             return {"expires_utc": expires.strftime("%Y-%m-%dT%H:%MZ"), "days_left": int((expires - now).total_seconds() // 86400)}
     return None
 
@@ -519,7 +519,7 @@ def _inventory_current(route, data):
         if os.path.isfile(sidecar):
             with open(sidecar) as fh:
                 return fh.read().split()[0].lower() == str(data.get("image_sha256", "")).lower()
-        generated = datetime.strptime(str(data.get("generated_at", "")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        generated = datetime.strptime(str(data.get("generated_at", "")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         return os.stat(disk).st_mtime <= generated.timestamp()
     except (OSError, ValueError, IndexError):
         return False
@@ -586,7 +586,7 @@ def statictools_probe(defaults_path):
 def build_report(defaults_path):
     isolation = isolation_report()
     return {
-        "probed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "probed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "routes": {route: (statictools_probe(defaults_path) if route == "statictools" else route_probe(route, defaults_path, isolation)) for route in ROUTES},
         "isolation": isolation,
         "network_modes": network_mode_readiness(),

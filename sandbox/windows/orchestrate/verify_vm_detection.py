@@ -51,7 +51,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 try:
@@ -424,7 +424,7 @@ def main():
         parser.error('at least one of --pafish / --al-khaser is required')
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H%M%SZ')
+    ts = datetime.now(UTC).strftime('%Y-%m-%dT%H%M%SZ')
     report_path = RESULTS_DIR / f'{ts}.md'
 
     sections = [f'# VM detection verification — {ts}\n']

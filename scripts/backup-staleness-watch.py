@@ -62,7 +62,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 LABEL = "backup-staleness-alarm"
@@ -71,7 +71,7 @@ GLOB = "apiary-essentials-*.tar.gz.gpg"
 FRESHNESS_HELPER = "/opt/github-ci-runner-helpers/backup-freshness-check.py"
 
 
-def fail(msg: str) -> "None":
+def fail(msg: str) -> None:
     print(f"FAIL: {msg}", file=sys.stderr)
     sys.exit(1)
 
@@ -158,7 +158,7 @@ def main() -> int:
             fail("GITHUB_REPOSITORY must be set")
         open_issue = open_alarm_issue()
         if open_issue:
-            now = datetime.now(timezone.utc).strftime("%FT%TZ")
+            now = datetime.now(UTC).strftime("%FT%TZ")
             gh(
                 "issue", "close", open_issue, "-R", REPO,
                 "--comment",
@@ -176,7 +176,7 @@ def main() -> int:
         f"newest archive is {age_h:.1f}h old"
     )
     print(f"ALARM: {reason}, threshold {args.max_age_hours}h")
-    now = datetime.now(timezone.utc).strftime("%FT%TZ")
+    now = datetime.now(UTC).strftime("%FT%TZ")
     body = (
         f"Sweep at {now} on `{host}`: {reason} under `{args.path}` -- at or "
         f"above the {args.max_age_hours}h staleness threshold.\n\n"

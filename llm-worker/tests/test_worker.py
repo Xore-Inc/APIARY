@@ -10,7 +10,7 @@ import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime as dt
-from datetime import timedelta, timezone
+from datetime import timedelta, timezone, UTC
 from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -737,7 +737,7 @@ class HealthcheckSinkErrorTests(unittest.TestCase):
         self.assertEqual(document["sink_errors"], {"daily_report": "ApiError"})
         self.assertNotIn("stage_errors", document)
         self.assertLessEqual(
-            (dt.now(timezone.utc) - dt.fromisoformat(document["updated_at"].replace("Z", "+00:00"))).total_seconds(),
+            (dt.now(UTC) - dt.fromisoformat(document["updated_at"].replace("Z", "+00:00"))).total_seconds(),
             60,
             "the status document must be fresh, or this test would pass for the wrong reason",
         )
@@ -758,7 +758,7 @@ class HealthcheckSinkErrorTests(unittest.TestCase):
     def test_healthcheck_failure_surfaces_sink_errors_alongside_a_real_failure(self):
         status = {
             "ok": False,
-            "updated_at": dt.now(timezone.utc).isoformat(),
+            "updated_at": dt.now(UTC).isoformat(),
             "stage_errors": {"sessions": "ValueError"},
             "sink_errors": {"daily_report": "ApiError"},
         }
@@ -960,7 +960,7 @@ class HealthcheckDiagnosticsTests(unittest.TestCase):
         self.cfg = config()
 
     def _stamp(self, age_seconds):
-        return (dt.now(timezone.utc) - timedelta(seconds=age_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return (dt.now(UTC) - timedelta(seconds=age_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def _write(self, **status):
         self.status_path.write_text(json.dumps(status), encoding="utf-8")

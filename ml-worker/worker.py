@@ -14,7 +14,7 @@ import os
 import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
-from datetime import time as dt_time
+from datetime import time as dt_time, UTC
 
 # #1971: the poll/checkpoint mechanics below (#168 boundary semantics,
 # #188 failure-vs-empty shape, #190 batch caps) are the reference
@@ -271,7 +271,7 @@ def ensure_index(es: Elasticsearch, index: str, mapping: dict) -> None:
 def _bootstrap_checkpoint() -> dict:
     """First-run default: start from 1 hour ago."""
     return {
-        "last_timestamp": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+        "last_timestamp": (datetime.now(UTC) - timedelta(hours=1)).isoformat(),
         "seen_ids": [],
     }
 
@@ -449,7 +449,7 @@ def write_retrain_metric(es: Elasticsearch, model_name: str, result, dropped_cou
     surfaced as a count here since a retrain batch is scored as one unit, not
     per-row."""
     doc = {
-        "@timestamp": datetime.now(timezone.utc).isoformat(),
+        "@timestamp": datetime.now(UTC).isoformat(),
         "kind": "retrain",
         "model": model_name,
         "accepted": result.accepted,
@@ -482,7 +482,7 @@ def write_es_unavailable_metric(es: Elasticsearch, index_pattern: str,
     not measured wall-clock time, since nothing here observes ES going down
     the instant it happens."""
     doc = {
-        "@timestamp":           datetime.now(timezone.utc).isoformat(),
+        "@timestamp":           datetime.now(UTC).isoformat(),
         "kind":                 "es_unavailable",
         "source_index":         index_pattern,
         "consecutive_failures": consecutive_failures,
@@ -517,7 +517,7 @@ def backlog_count(es: Elasticsearch, index_pattern: str, since: str) -> "int | N
 
 def write_backlog_metric(es: Elasticsearch, index_pattern: str, backlog: int) -> None:
     doc = {
-        "@timestamp":    datetime.now(timezone.utc).isoformat(),
+        "@timestamp":    datetime.now(UTC).isoformat(),
         "kind":          "backlog",
         "source_index":  index_pattern,
         "backlog_count": backlog,
@@ -535,7 +535,7 @@ def write_malformed_event_metric(es: Elasticsearch, event: dict, exc: Exception)
     write_drift_metric(): a metrics-write failure must never make a
     skip-and-continue decision take anything else down with it."""
     doc = {
-        "@timestamp":      datetime.now(timezone.utc).isoformat(),
+        "@timestamp":      datetime.now(UTC).isoformat(),
         "kind":            "malformed_event",
         "source_event_id": event.get("_id"),
         "source_index":    event.get("_index"),
@@ -731,13 +731,13 @@ def next_retrain_slot_id(now: datetime, slots: list) -> "str | None":
     if not slots:
         return None
     today = now.date()
-    candidates = [datetime.combine(today, dt_time(h, m), tzinfo=timezone.utc) for h, m in slots]
+    candidates = [datetime.combine(today, dt_time(h, m), tzinfo=UTC) for h, m in slots]
     passed = [c for c in candidates if c <= now]
     if passed:
         boundary = max(passed)
     else:
         h, m = slots[-1]
-        boundary = datetime.combine(today - timedelta(days=1), dt_time(h, m), tzinfo=timezone.utc)
+        boundary = datetime.combine(today - timedelta(days=1), dt_time(h, m), tzinfo=UTC)
     return boundary.isoformat()
 
 
@@ -822,7 +822,7 @@ def write_drift_metric(es: Elasticsearch, window: int, rate: float) -> None:
     """Evidence for one drift-detection trigger (#65, docs/ml-worker-plan.md
     §11.4). Best-effort, same rationale as write_retrain_metric()."""
     doc = {
-        "@timestamp": datetime.now(timezone.utc).isoformat(),
+        "@timestamp": datetime.now(UTC).isoformat(),
         "kind": "drift",
         "drift_window": window,
         "drift_rate": round(rate, 4),
@@ -917,7 +917,7 @@ def write_anomaly(es: Elasticsearch, rdb: "redis.Redis | None",
     # one field an operator actually needs to act on it.
     src_ip = _get_ip(src) or None
     doc = {
-        "@timestamp":        src.get("@timestamp", datetime.now(timezone.utc).isoformat()),
+        "@timestamp":        src.get("@timestamp", datetime.now(UTC).isoformat()),
         "source_event_id":   event.get("_id"),
         "source_index":      event.get("_index"),
         "src_ip":            src_ip,
@@ -1122,7 +1122,7 @@ def run_worker() -> None:
     retrain_slots = parse_retrain_slots(RETRAIN_SLOTS_UTC)
     last_fired_slot_id = load_last_fired_slot(es)  # #172: persisted, not restart-relative
     last_drift_retrain_at = load_last_drift_retrain(es)  # #3168: persisted, not restart-relative
-    recent_flags: "deque[tuple[str, float]]" = deque(maxlen=DRIFT_WINDOW)  # composite >= THRESHOLD, drift detection (#65)
+    recent_flags: deque[tuple[str, float]] = deque(maxlen=DRIFT_WINDOW)  # composite >= THRESHOLD, drift detection (#65)
     consecutive_es_failures = {idx: 0 for idx in SOURCE_INDICES}  # #188
 
     logger.info(f"Worker ready. Poll={POLL_INTERVAL}s Threshold={THRESHOLD}")
@@ -1224,7 +1224,7 @@ def run_worker() -> None:
         drift_due = False
         if drift_rate is not None:
             write_drift_metric(es, DRIFT_WINDOW, drift_rate)
-            if drift_retrain_allowed(last_drift_retrain_at, datetime.now(timezone.utc),
+            if drift_retrain_allowed(last_drift_retrain_at, datetime.now(UTC),
                                       DRIFT_RETRAIN_COOLDOWN_MINUTES):
                 logger.warning(
                     f"Drift detected: {drift_rate:.1%} anomaly rate over the last "
@@ -1245,7 +1245,7 @@ def run_worker() -> None:
         # interval -- see parse_retrain_slots()/next_retrain_slot_id()'s own
         # docstrings for why this makes the schedule coordinable rather
         # than dependent on when this process happened to (re)start.
-        due_slot_id = next_retrain_slot_id(datetime.now(timezone.utc), retrain_slots)
+        due_slot_id = next_retrain_slot_id(datetime.now(UTC), retrain_slots)
         scheduled_due = due_slot_id is not None and due_slot_id != last_fired_slot_id
 
         # #190: this runs synchronously in the same loop as event polling --
@@ -1272,7 +1272,7 @@ def run_worker() -> None:
             # of day can dominate the training batch.
             per_index_quota = max(1, MAX_TRAIN_SAMPLES // len(SOURCE_INDICES))
             hourly_quota = max(1, per_index_quota // 24)
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             all_events = []
             index_counts = {}
             for idx in SOURCE_INDICES:
@@ -1312,7 +1312,7 @@ def run_worker() -> None:
                 # now regardless of the 100-event floor, so a quiet cycle
                 # can't immediately re-arm (recent_flags was already
                 # cleared above the moment drift was accepted).
-                last_drift_retrain_at = datetime.now(timezone.utc)
+                last_drift_retrain_at = datetime.now(UTC)
                 _persist_best_effort(
                     "save_last_drift_retrain", save_last_drift_retrain,
                     es, last_drift_retrain_at)

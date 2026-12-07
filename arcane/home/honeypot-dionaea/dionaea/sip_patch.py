@@ -45,13 +45,13 @@ TARGET = Path("/opt/dionaea/lib/dionaea/python/dionaea/sip/__init__.py")
 OLD_CALLBACK = """    def __handle_timeout_idle(self, watcher, events):
         logger.debug("{!s} __handle_timeout_idle".format(self))"""
 
-NEW_CALLBACK = """    # --- {marker} ---
+NEW_CALLBACK = f"""    # --- {MARKER} ---
     # See #724: Timer/SubTimer (dionaea/__init__.py) no longer supplies a
     # (watcher, events) pair the way pyev's real event loop used to --
     # every fire raised TypeError before this fix.
     def __handle_timeout_idle(self):
         logger.debug("{{!s}} __handle_timeout_idle".format(self))
-    # --- end {marker} ---""".format(marker=MARKER)
+    # --- end {MARKER} ---"""
 
 OLD_CLOSE = """            logger.debug("SipCall timer {} active {} pending {}".format(timer,timer.active,timer.pending))
             #if timer.active == True or timer.pending == True:
@@ -59,13 +59,13 @@ OLD_CLOSE = """            logger.debug("SipCall timer {} active {} pending {}".
 
             timer.stop()"""
 
-NEW_CLOSE = """            # --- {marker} ---
+NEW_CLOSE = f"""            # --- {MARKER} ---
             # See #724: the new Timer class has no active/pending
             # attributes and no stop() method (only start/cancel/reset) --
             # both the debug line above and timer.stop() raised
             # AttributeError on every call teardown before this fix.
             timer.cancel()
-            # --- end {marker} ---""".format(marker=MARKER)
+            # --- end {MARKER} ---"""
 
 text = TARGET.read_text()
 if MARKER in text:

@@ -40,7 +40,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 BRIDGE = "virbr-cape"
@@ -441,7 +441,7 @@ def main():
         sys.exit("Run as root")
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
-    note(f"# CAPE isolation gate, {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}")
+    note(f"# CAPE isolation gate, {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}")
     gate = run([GATE, "verify", "cape"], timeout=120)
     for line in gate.stdout.splitlines():
         note(f"#   {line}")

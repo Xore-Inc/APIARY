@@ -16,7 +16,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 DEFAULT_DAYS = 30
@@ -26,7 +26,7 @@ def expiry_of(video: Path) -> float:
     sidecar = video.with_name(video.name.removesuffix(".webm") + ".meta")
     try:
         text = json.loads(sidecar.read_text())["expires_at"]
-        return datetime.strptime(text.replace("+00:00", "Z")[:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        return datetime.strptime(text.replace("+00:00", "Z")[:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
     except (OSError, ValueError, KeyError, TypeError):
         return video.stat().st_mtime + DEFAULT_DAYS * 86400
 

@@ -29,6 +29,7 @@ from models.session_features import (  # noqa: E402
     SessionFeatureTracker,
     compute_batch_session_features,
 )
+from datetime import UTC
 
 # #1609: these model_dir values are placeholders -- most tests using them never
 # write. But `/tmp/does-not-matter*` is a SHARED path, and CI now runs seven
@@ -56,7 +57,7 @@ def _cowrie_login_failed_at(offset_s, src_ip="203.0.113.9"):
     src["honeypot"]["src_ip"] = src_ip
     src["source"] = {"ip": src_ip}
     from datetime import datetime, timedelta, timezone
-    base = datetime(2026, 8, 1, 12, 0, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
     ts = (base + timedelta(seconds=offset_s)).isoformat().replace("+00:00", "Z")
     src["@timestamp"] = ts
     return src

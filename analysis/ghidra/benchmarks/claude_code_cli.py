@@ -23,7 +23,8 @@ import urllib.error
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 # #3706 cause 3. The gateway used to answer a streaming Claude Code request only
 # once the whole backend answer existed, so the CLI saw no byte at all for as
@@ -111,7 +112,7 @@ class _UpstreamCall:
         _install_upstream_tracking()
         self._thread = threading.Thread(target=self._work, daemon=True)
 
-    def start(self) -> "_UpstreamCall":
+    def start(self) -> _UpstreamCall:
         self._thread.start()
         return self
 

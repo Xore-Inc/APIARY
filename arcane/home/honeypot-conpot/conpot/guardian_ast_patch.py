@@ -77,7 +77,7 @@ else:
         )
 
     replacement = (
-        "                # --- {marker} (conpot/guardian_ast_patch.py) ---\n"
+        f"                # --- {MARKER_RESET} (conpot/guardian_ast_patch.py) ---\n"
         "                # See #333: an abrupt disconnect after the session's\n"
         "                # last command (this image's own healthcheck.py is one\n"
         "                # such peer) is ordinary teardown, not an error --\n"
@@ -93,9 +93,9 @@ else:
         "                        session.id,\n"
         "                    )\n"
         "                    break\n"
-        "                # --- end {marker} ---\n"
-        "{anchor}"
-    ).format(marker=MARKER_RESET, anchor=anchor)
+        f"                # --- end {MARKER_RESET} ---\n"
+        f"{anchor}"
+    )
 
     text = text.replace(anchor, replacement, 1)
     changed = True
@@ -113,7 +113,7 @@ else:
             "guardian_ast_patch: expected exactly one occurrence of the recv(4096) accumulation loop"
         )
     new = (
-        "                    # --- {marker} ---\n"
+        f"                    # --- {MARKER_DOS} ---\n"
         "                    # See #617 (same class as #111): a peer that sends a\n"
         "                    # partial command (no terminating \\n or 00) and then\n"
         "                    # closes makes recv(4096) return b\"\" (EOF) forever.\n"
@@ -125,8 +125,8 @@ else:
         "                        if not new_data:\n"
         "                            break\n"
         "                        request += new_data\n"
-        "                    # --- end {marker} ---"
-    ).format(marker=MARKER_DOS)
+        f"                    # --- end {MARKER_DOS} ---"
+    )
     text = text.replace(old, new, 1)
     changed = True
     print(f"guardian_ast_patch: fixed the recv(4096) EOF spin in {TARGET}")

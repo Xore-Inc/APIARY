@@ -72,7 +72,7 @@ MAX_HITS_PER_RULE = 500
 
 
 def now() -> str:
-    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _urf():
@@ -285,7 +285,7 @@ def sigma_build(root: str) -> dict:
             if not converted:
                 quarantine.append({"package": package, "path": path, "rule_id": rid, "title": rule.title, "reason": "; ".join(errors)[:600]})
     digest = hashlib.sha256(json.dumps(queries, sort_keys=True, default=str).encode()).hexdigest()[:10]
-    version = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%MZ") + "-" + digest
+    version = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%MZ") + "-" + digest
     rdir = os.path.join(root, "sigma", "releases", version)
     urf.write_json(root, os.path.join(rdir, "queries.json"), queries)
     with urf.confined_open(root, os.path.join(rdir, "quarantine.jsonl"), "w") as f:
@@ -433,7 +433,7 @@ def sigma_run(root: str, es: Es, lookback_min: int = 1440, lag_s: int = 60, over
     queries = urf.read_json(root, os.path.join(rdir, "queries.json"))
     state_path = os.path.join(root, "sigma", "run-state.json")
     state = urf.read_json(root, state_path) if os.path.exists(state_path) else {}
-    end = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=lag_s)
+    end = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=lag_s)
     if state.get("until"):
         start = dt.datetime.fromisoformat(state["until"].replace("Z", "+00:00")) - dt.timedelta(seconds=overlap_s)
     else:

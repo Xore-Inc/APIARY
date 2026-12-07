@@ -28,7 +28,7 @@ import hashlib
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 
 MAX_FLOWS = 3000
 MAX_BODY = 4 * 1024 * 1024
@@ -62,8 +62,8 @@ def iso(dt) -> str:
     if dt is None:
         return ""
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def cert_facts(cert) -> dict:
@@ -113,7 +113,7 @@ def verify_chain(chain, server_name: str, at: float) -> dict:
         with open(certifi.where(), "rb") as handle:
             roots = x509.load_pem_x509_certificates(handle.read())
         certs = [c.to_cryptography() for c in chain]
-        when = datetime.fromtimestamp(at or 0, timezone.utc) if at else datetime.now(timezone.utc)
+        when = datetime.fromtimestamp(at or 0, UTC) if at else datetime.now(UTC)
         builder = PolicyBuilder().store(Store(roots)).time(when)
         try:
             subject = x509.IPAddress(ipaddress.ip_address(server_name))

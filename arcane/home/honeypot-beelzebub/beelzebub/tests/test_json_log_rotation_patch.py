@@ -127,9 +127,7 @@ class ApplyPatchTest(unittest.TestCase):
             )
             self.assertEqual(
                 result.returncode, 0,
-                "go run failed:\nstdout: {}\nstderr: {}".format(
-                    result.stdout, result.stderr
-                ),
+                f"go run failed:\nstdout: {result.stdout}\nstderr: {result.stderr}",
             )
             self.assertIn("OK", result.stdout)
 

@@ -296,7 +296,7 @@ def main(argv=None):
             "first_seen": (src.get("MtimeUTC") or "")[:10],
             "source_sensor": (src.get("Sources") or [""])[0],
             "store_path": rel, "enc_sha256": enc_sha,
-            "verified_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "verified_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         stored += 1
         if stored % 200 == 0:
@@ -325,7 +325,7 @@ def main(argv=None):
         "recovered_from_es_bytes": recovered,
         "index_rows_total": len(rows),
         "truncated_rows_total": sum(1 for r in rows.values() if r.get("truncated") == "true"),
-        "run_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     with open(os.path.join(args.evidence, "store-summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
@@ -357,7 +357,7 @@ def restore_test(dest, sha, passphrase_file, evidence):
         "sha256_expected": sha, "sha256_restored": got, "match": got == sha,
         "size_restored": size, "size_index": int(row["size_bytes"]), "store_path": row["store_path"],
         "enc_sha256_matches_index": sha256_file(enc) == row["enc_sha256"],
-        "run_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     os.makedirs(evidence, exist_ok=True)
     with open(os.path.join(evidence, f"restore-{sha}.json"), "w", encoding="utf-8") as f:

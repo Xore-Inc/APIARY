@@ -24,7 +24,8 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any
+from collections.abc import Callable, Sequence
 
 # Running this as a script puts its own directory on sys.path, but
 # analysis/ghidra/worker/tests/test_ghidra_worker.py loads it through an
@@ -4436,7 +4437,7 @@ def evaluate_slot(
     request: dict[str, Any],
     writer: TranscriptWriter | None = None,
     tier: str = "A",
-    session: "ModelSession | None" = None,
+    session: ModelSession | None = None,
 ) -> dict[str, Any]:
     started = time.time()
     context = int(request["context_tokens"])

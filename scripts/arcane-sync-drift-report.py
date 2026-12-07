@@ -58,7 +58,7 @@ import os
 import subprocess
 import sys
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 ARCANE_URL = os.environ.get("ARCANE_URL", "http://10.8.0.2:3552")
@@ -78,7 +78,7 @@ KNOWN_STRUCTURAL_FAILURES: dict[str, str] = {
 }
 
 
-def fail(msg: str) -> "None":
+def fail(msg: str) -> None:
     print(f"FAIL: {msg}", file=sys.stderr)
     sys.exit(2)
 
@@ -147,7 +147,7 @@ def main() -> int:
         )
 
     recs = fetch_syncs(api_key)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     rows = []
     # `.get(k, "")` is not enough: Arcane returns the key present-and-null for a

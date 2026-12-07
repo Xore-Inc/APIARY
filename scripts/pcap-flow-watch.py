@@ -83,7 +83,7 @@ def main(argv=None) -> int:
     p.add_argument("--max-age-min", type=float, default=60)
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args(argv)
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     pc = assess_pcap(now, a.pcap_src, a.pcap_dst, a.max_age_min)
     stale = [f"pcap:{pc['reason'][:20]}"] if pc["state"] == "stale" else []
     pc["action"] = ffw.sync_issue(LABEL, "PCAP flow stalled: no new pcap in arkime-raw", stale, pcap_body(pc), a.dry_run)

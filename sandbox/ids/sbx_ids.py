@@ -54,7 +54,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -84,7 +84,7 @@ READY_MARK = "engine started"  # matched case-insensitively in suricata.log
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def sha256_file(path: Path) -> str:
@@ -122,7 +122,7 @@ def active_release(root: Path = RULES_ROOT) -> dict:
 
 def count_rules(path: Path) -> int:
     n = 0
-    with open(path, "r", errors="replace") as handle:
+    with open(path, errors="replace") as handle:
         for line in handle:
             if re.match(r"^(alert|drop|reject|rejectsrc|rejectdst|rejectboth|pass|config)\s", line):
                 n += 1
@@ -216,7 +216,7 @@ def update_rules(root: Path = RULES_ROOT, status_file: Path = STATUS_FILE) -> di
             release = current
             note = "unchanged"
         else:
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
             version = f"{stamp}-{digest[:12]}"
             target = root / "releases" / version
             target.mkdir(mode=0o750)

@@ -51,7 +51,7 @@ import struct
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 
 # linux/uinput.h
 UI_SET_EVBIT = 0x40045564
@@ -156,7 +156,7 @@ def result_path(out, name):
 
 
 def stamp():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 class Session:

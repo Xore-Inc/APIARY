@@ -187,12 +187,12 @@ def apply_patch(target: Path = TARGET) -> str:
     if text.count(OLD_IMPORTS) != 1:
         raise SystemExit(
             "json_log_rotation_patch.py: expected exactly 1 match for the "
-            "import block, found {}".format(text.count(OLD_IMPORTS))
+            f"import block, found {text.count(OLD_IMPORTS)}"
         )
     if text.count(OLD_NEW_FUNC) != 1:
         raise SystemExit(
             "json_log_rotation_patch.py: expected exactly 1 match for "
-            "New(), found {}".format(text.count(OLD_NEW_FUNC))
+            f"New(), found {text.count(OLD_NEW_FUNC)}"
         )
 
     text = text.replace(OLD_IMPORTS, NEW_IMPORTS, 1)

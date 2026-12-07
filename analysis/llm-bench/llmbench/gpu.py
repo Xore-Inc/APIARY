@@ -40,7 +40,7 @@ class PeakSampler:
                 self.samples += 1
             self._stop.wait(self.interval)
 
-    def start(self) -> "PeakSampler":
+    def start(self) -> PeakSampler:
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
         return self

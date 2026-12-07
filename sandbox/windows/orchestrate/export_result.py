@@ -33,7 +33,7 @@ Known gaps, deliberately not solved here (see #53's PR/issue thread):
 
 import json
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 MAX_TEXT = 32768
@@ -113,7 +113,7 @@ def build_result(out_dir: Path) -> dict:
 
     sha256 = meta.get('sha256', out_dir.name)
     detonated_at = meta.get('detonated_at', '')
-    completed_at = datetime.now(timezone.utc).isoformat()
+    completed_at = datetime.now(UTC).isoformat()
     try:
         started = datetime.fromisoformat(detonated_at) if detonated_at else None
         completed = datetime.fromisoformat(completed_at)
@@ -201,7 +201,7 @@ def build_result(out_dir: Path) -> dict:
     procmon_missing = not (out_dir / 'procmon.csv').exists()
 
     stamp = detonated_at.replace('-', '').replace(':', '').split('.')[0].replace('T', 'T') if detonated_at else \
-        datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')
+        datetime.now(UTC).strftime('%Y%m%dT%H%M%S')
     job = f'windows-{stamp}-{sha256[:12]}'
     # #4227: the runner names the job before the run (netgw, exports use it).
     job = meta.get('job') or job

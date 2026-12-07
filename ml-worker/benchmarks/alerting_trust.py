@@ -113,7 +113,8 @@ import math
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
+from collections.abc import Iterable, Sequence
 
 # The label mapping, the snapshot loader and the precision-only constant are
 # imported, not restated: two consumers of one snapshot must not disagree about

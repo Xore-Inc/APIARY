@@ -16,6 +16,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import UTC
 
 MODULE_PATH = Path(__file__).resolve().parent.parent / "json_log_rotation_patch.py"
 SPEC = importlib.util.spec_from_file_location("json_log_rotation_patch", MODULE_PATH)
@@ -89,7 +90,7 @@ class ApplyPatchTest(unittest.TestCase):
 
                     for i in range(10):
                         logger.log({
-                            "timestamp": datetime.now(timezone.utc),
+                            "timestamp": datetime.now(UTC),
                             "id": str(i),
                             "remote": ("1.2.3.4", 1111),
                             "local": ("5.6.7.8", 22),

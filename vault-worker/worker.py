@@ -43,7 +43,7 @@ import re
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any
 
@@ -70,7 +70,7 @@ EPOCH = "1970-01-01T00:00:00.000Z"
 
 
 def iso_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def env_bool(name: str, default: bool) -> bool:
@@ -113,7 +113,7 @@ class Config:
     embedding_expected_digest: str
 
     @classmethod
-    def from_env(cls) -> "Config":
+    def from_env(cls) -> Config:
         return cls(
             es_host=os.getenv("ES_HOST", "http://elasticsearch:9200").rstrip("/"),
             enabled=env_bool("VAULT_ENABLED", False),

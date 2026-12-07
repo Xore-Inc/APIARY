@@ -20,9 +20,9 @@ TARGET = Path("/usr/local/lib/python3.15/site-packages/conpot/core/loggers/json_
 
 OLD_IMPORT = """import json
 from .helpers import json_default"""
-NEW_IMPORT = """import json
-import os  # --- {marker} ---
-from .helpers import json_default""".format(marker=MARKER)
+NEW_IMPORT = f"""import json
+import os  # --- {MARKER} ---
+from .helpers import json_default"""
 
 OLD_CLASS = '''class JsonLogger(object):
     def __init__(self, filename, sensorid=None, public_ip=None):

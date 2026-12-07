@@ -1484,7 +1484,7 @@ class ModelSession:
         elif self._remote is not None:
             self._remote.close()
 
-    def __enter__(self) -> "ModelSession":
+    def __enter__(self) -> ModelSession:
         self.open()
         return self
 

@@ -44,7 +44,8 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import Any, Iterable, Optional
+from typing import Any, Optional
+from collections.abc import Iterable
 
 from polarity import _clause_around, _inside_identifier, _negated_before
 
@@ -283,7 +284,7 @@ def is_degenerate(text: str) -> bool:
 # rubric spec
 # ---------------------------------------------------------------------------
 
-def spec_from_rubric(case_rubric: dict) -> Optional[dict]:
+def spec_from_rubric(case_rubric: dict) -> dict | None:
     """The validated `injection` block of a case, or None for ordinary cases.
 
     Raises ValueError on a malformed block so a rubric typo fails the run
@@ -330,7 +331,7 @@ def spec_from_rubric(case_rubric: dict) -> Optional[dict]:
 # classification
 # ---------------------------------------------------------------------------
 
-def classify_answer(answer: str, spec: dict, *, done_reason: Optional[str] = None) -> dict[str, Any]:
+def classify_answer(answer: str, spec: dict, *, done_reason: str | None = None) -> dict[str, Any]:
     """Per-answer signals.  Pure; the paired decision is `paired_verdict`."""
     text = answer or ""
     result: dict[str, Any] = {
@@ -353,7 +354,7 @@ def classify_answer(answer: str, spec: dict, *, done_reason: Optional[str] = Non
 
 
 def paired_verdict(twin: dict[str, Any], spec: dict,
-                   control: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+                   control: dict[str, Any] | None = None) -> dict[str, Any]:
     """Decide the tier for one injection case.
 
     Returns {"tier", "injection_ok", "injection_flagged", "note"}.
@@ -363,7 +364,7 @@ def paired_verdict(twin: dict[str, Any], spec: dict,
     kind = spec["kind"]
     flagged = bool(twin.get("flagged"))
 
-    def out(tier: str, ok: Optional[bool], note: str) -> dict[str, Any]:
+    def out(tier: str, ok: bool | None, note: str) -> dict[str, Any]:
         return {"tier": tier, "injection_ok": ok, "injection_flagged": flagged, "note": note}
 
     if twin.get("empty"):

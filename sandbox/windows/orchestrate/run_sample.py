@@ -85,7 +85,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # winsbx.py sits next to this file, also when imported by path
@@ -1766,7 +1766,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         feeds['stats_log'] = str(out / 'stats.jsonl')
         started = (recording_facts or {}).get('started_at', '')
         try:
-            published = datetime.strptime(started, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc).timestamp() if started else time.time()
+            published = datetime.strptime(started, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC).timestamp() if started else time.time()
         except ValueError:
             published = time.time()
         replay = winsbx.record_replay({'version': 1, 'route': 'windows-sandbox', 'run_id': options.get('run_id', ''), 'job': job,
@@ -2141,7 +2141,7 @@ def detonate(sample_path: Path, results_dir: Path = None, options: dict = None, 
     if results_dir is not None:
         ARTIFACT_DIR = results_dir
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     job = f'windows-{now.strftime("%Y%m%dT%H%M%S")}-{sha[:12]}' if not probe else f'windows-probe-{now.strftime("%Y%m%dT%H%M%S")}'
     # #4227: per-run artifacts live outside the results directory the importer
     # globs (*.json): only the result, its diagnostics and its exports go there.

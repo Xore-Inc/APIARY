@@ -42,7 +42,7 @@ import threading
 import time
 import zipfile
 import zlib
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 LIBEXEC = Path(os.environ.get('SANDBOX_LIBEXEC', '/usr/local/libexec/honeypot-sandbox'))
@@ -168,7 +168,7 @@ def domain_has_telemetry(domain_xml: str, domain: str) -> bool:
 
 
 def log(msg: str) -> None:
-    print(f'{datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")} winsbx {msg}', flush=True)
+    print(f'{datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")} winsbx {msg}', flush=True)
 
 
 # --- run options -----------------------------------------------------------------------------
@@ -972,7 +972,7 @@ class Screenshots:
             self.stop_event.wait(self.interval)
 
     def take(self):
-        at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        at = datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
         path = self.dir / f'frame-{len(self.frames):03d}'
         done = _run(['virsh', 'screenshot', self.domain, '--file', str(path)], timeout=30)
         if done.returncode == 0 and path.exists() and path.stat().st_size > 0:
@@ -1293,7 +1293,7 @@ def csv_lines(path: Path, limit: int = 400) -> list[str]:
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def shell_join(argv: list[str]) -> str:

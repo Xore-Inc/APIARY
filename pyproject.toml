@@ -52,6 +52,10 @@ ignore = [
     # Non-cryptographic randomness is used for jitter, sampling and persona
     # realism. Secrets and tokens come from `secrets`/os.urandom.
     "S311",
+    # printf-style formatting is not a defect, and ruff's rewrite of it is an
+    # unsafe fix: several patch scripts build source templates with `%` where
+    # str.format/f-strings would need every literal brace escaped.
+    "UP031",
 ]
 
 [tool.ruff.lint.per-file-ignores]

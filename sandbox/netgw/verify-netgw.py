@@ -52,7 +52,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -981,7 +981,7 @@ def main():
         sys.exit("isolated has its own gate on the other routes: verify-linux-isolation.sh --guest, cape/verify-cape-isolation.py --guest")
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
-    note(f"# netgw isolation probe {args.profile}/{mode}, {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}")
+    note(f"# netgw isolation probe {args.profile}/{mode}, {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}")
     tor_country = args.tor_country if mode == "tor" else "any"
     # isolated (windows only): no gateway of ours, INetSim is the long-running one of
     # honeypot-windows-gateway.service; the bridge gate (static) plus the in-guest probe is the check.

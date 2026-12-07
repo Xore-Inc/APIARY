@@ -22,7 +22,7 @@ import re
 import subprocess
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 HASH_NAME = re.compile(r"^[0-9a-fA-F]{32,64}$")
@@ -240,7 +240,7 @@ def scan_all(rules: RuleSet) -> dict:
     for start in range(0, len(todo), 100):
         batch = todo[start:start + 100]
         hits, errs, fatal = scan_batch(rules, [p for p, *_ in batch])
-        scanned_at = datetime.now(timezone.utc).isoformat()
+        scanned_at = datetime.now(UTC).isoformat()
         for path, stat, key, source in batch:
             keys = sorted(hits.get(str(path), set()))
             result = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "scanned_at": scanned_at, "source": source,
@@ -268,7 +268,7 @@ def scan_all(rules: RuleSet) -> dict:
 
 
 def build_report(rules: RuleSet, samples: dict, errors: list) -> dict:
-    report = {"version": 2, "scanner": "YARA", "updated_at": datetime.now(timezone.utc).isoformat(),
+    report = {"version": 2, "scanner": "YARA", "updated_at": datetime.now(UTC).isoformat(),
               "rules_mode": rules.mode, "rules_version": rules.version, "auto_rules": auto_rules(),
               "samples": samples, "errors": errors[:50]}
     if rules.mode == "feed":

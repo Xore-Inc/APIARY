@@ -103,7 +103,7 @@ class Budget:
     step_budget: int
 
     @classmethod
-    def from_env(cls) -> "Budget":
+    def from_env(cls) -> Budget:
         return cls(
             enabled=os.environ.get("REVDECK_FOLLOWUP_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off", ""),
             turns=max(0, _env_int("REVDECK_FOLLOWUP_MAX_TURNS", 4)),

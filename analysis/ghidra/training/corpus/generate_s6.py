@@ -22,7 +22,7 @@ from schema import Record, write_jsonl  # noqa: E402
 from slices import SLICES_BY_ID, guard_not_built_here  # noqa: E402
 
 
-def extract_text(record: Record) -> Optional[str]:
+def extract_text(record: Record) -> str | None:
     guard_not_built_here(record.slice)  # raises for S1/S2 -- see module docstring
     parts = [p for p in (record.prompt, record.completion) if p]
     if not parts:

@@ -22,7 +22,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
@@ -156,7 +156,7 @@ def es_auth_kwargs(env=None) -> dict:
     return kwargs
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def iso_now() -> str:
@@ -274,7 +274,7 @@ class Config:
     transcript_cache_ttl_hours: int = 168
 
     @classmethod
-    def from_env(cls) -> "Config":
+    def from_env(cls) -> Config:
         roots = tuple(
             Path(value)
             for value in os.getenv(
@@ -856,7 +856,7 @@ class SessionAccumulator:
     attempts: int = 0
 
     @classmethod
-    def from_document(cls, source: dict[str, Any], session_id: str) -> "SessionAccumulator":
+    def from_document(cls, source: dict[str, Any], session_id: str) -> SessionAccumulator:
         terminal_observation = source.get("terminal_observation")
         if terminal_observation not in TERMINAL_OBSERVATION_VALUES:
             terminal_observation = TERMINAL_OBSERVATION_OPEN

@@ -39,14 +39,14 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 LABEL = "disk-usage-alarm"
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 
 
-def fail(msg: str) -> "None":
+def fail(msg: str) -> None:
     print(f"FAIL: {msg}", file=sys.stderr)
     sys.exit(1)
 
@@ -107,7 +107,7 @@ def main() -> int:
             fail("GITHUB_REPOSITORY must be set")
         open_issue = open_alarm_issue()
         if open_issue:
-            now = datetime.now(timezone.utc).strftime("%FT%TZ")
+            now = datetime.now(UTC).strftime("%FT%TZ")
             gh(
                 "issue", "close", open_issue, "-R", REPO,
                 "--comment",
@@ -120,7 +120,7 @@ def main() -> int:
         return 0
 
     print(f"ALARM: {used_pct}% >= {args.warn_percent}% threshold")
-    now = datetime.now(timezone.utc).strftime("%FT%TZ")
+    now = datetime.now(UTC).strftime("%FT%TZ")
     body = (
         f"Sweep at {now}: `{args.path}` on `{host}` is **{used_pct}%** used "
         f"({avail} available of {size} total) -- at or above the "

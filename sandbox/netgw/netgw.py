@@ -50,7 +50,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 VERSION = 1
@@ -270,7 +270,7 @@ def docker(*args: str, check: bool = True, timeout: int = 120) -> subprocess.Com
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def sha256_text(*parts: str) -> str:

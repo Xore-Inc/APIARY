@@ -47,12 +47,12 @@ import json
 import random
 import sqlite3
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 
 # A fixed reference date keeps the output reproducible; the guest script
 # shifts every timestamp so the newest one lands at the build time.
-REFERENCE = datetime(2026, 12, 1, 17, 0, tzinfo=timezone.utc)
+REFERENCE = datetime(2026, 12, 1, 17, 0, tzinfo=UTC)
 
 GIVEN = ["Daniel", "Laura", "Michael", "Sarah", "Thomas", "Julia", "Kevin", "Emily", "Brian", "Rachel", "Steven", "Megan",
          "Gregory", "Natalie", "Patrick", "Hannah", "Jason", "Olivia", "Martin", "Claire"]
@@ -102,7 +102,7 @@ FORBIDDEN = ("analyst", "sandbox", "malware", "virus", "sample", "qemu", "vbox",
 
 def chrome_time(dt: datetime) -> int:
     """Microseconds since 1601-01-01 (WebKit/Chromium epoch)."""
-    return int((dt - datetime(1601, 1, 1, tzinfo=timezone.utc)).total_seconds() * 1_000_000)
+    return int((dt - datetime(1601, 1, 1, tzinfo=UTC)).total_seconds() * 1_000_000)
 
 
 def pr_time(dt: datetime) -> int:
@@ -111,7 +111,7 @@ def pr_time(dt: datetime) -> int:
 
 
 def iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class Gen:
@@ -906,7 +906,7 @@ def main(argv=None) -> int:
         if args.os not in ("ubuntu", "debian-arm64", "android14"):
             parser.error("--reference applies to --os ubuntu, debian-arm64 and android14")
         global REFERENCE
-        REFERENCE = datetime.fromisoformat(args.reference.replace("Z", "+00:00")).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        REFERENCE = datetime.fromisoformat(args.reference.replace("Z", "+00:00")).astimezone(UTC).replace(minute=0, second=0, microsecond=0)
     out = Path(args.out)
     if out.exists() and any(out.iterdir()):
         parser.error(f"{out} is not empty")

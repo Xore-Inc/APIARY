@@ -76,10 +76,10 @@ elif parsed.path == "/images/prune":
 """
 
 # The start delay is 0; the first interval sleep after a pass ends the run.
-FAKE_SLEEP = """#!/bin/sh
-[ "$1" = "{interval}" ] && exit 3
+FAKE_SLEEP = f"""#!/bin/sh
+[ "$1" = "{INTERVAL}" ] && exit 3
 exit 0
-""".format(interval=INTERVAL)
+"""
 
 
 def _write_exec(path, text):

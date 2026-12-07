@@ -80,7 +80,7 @@ class BuildSampleArchiveTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(extracted).hexdigest(), self.sha)
         # headers are encrypted: the member name is not visible without the password
         listing = subprocess.run([self.sevenz, "l", "-p-wrong", str(archive)],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                 capture_output=True)
         self.assertNotIn(f"{self.sha}.bin".encode(), listing.stdout)
         # no plaintext and no temp file left behind
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), [f"{self.sha}.7z"])

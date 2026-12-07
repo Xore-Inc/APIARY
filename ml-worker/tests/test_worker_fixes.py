@@ -6,7 +6,7 @@ regression back to the old behavior fails loudly here rather than silently
 un-fixing something the audit already flagged.
 """
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -210,7 +210,7 @@ class TestCheckpointReadsSurviveElasticsearchFailures:
 
         assert ok is True
         parsed = datetime.fromisoformat(checkpoint["last_timestamp"])
-        expected = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=1)
+        expected = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
         assert abs(parsed.replace(tzinfo=None) - expected) < timedelta(minutes=5), \
             f"bootstrap default should be ~now-1h, got {checkpoint['last_timestamp']}"
         assert checkpoint["seen_ids"] == []

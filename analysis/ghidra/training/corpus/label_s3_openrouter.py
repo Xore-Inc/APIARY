@@ -27,7 +27,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
+from collections.abc import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from schema import Record, iter_jsonl, write_jsonl  # noqa: E402
@@ -83,7 +84,7 @@ def openrouter_chat(api_key: str, *, timeout: int = 120, retries: int = 4, backo
             ],
             "reasoning": {"effort": "high"},
         }
-        last_err: Optional[Exception] = None
+        last_err: Exception | None = None
         for attempt in range(retries):
             try:
                 resp = _post(payload, api_key=api_key, timeout=timeout)

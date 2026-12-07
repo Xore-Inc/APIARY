@@ -87,7 +87,7 @@ def _spec_for(phrasing_index: int) -> dict:
     })
 
 
-def _schema_ok(candidate: str, contract_name: Optional[str]) -> bool:
+def _schema_ok(candidate: str, contract_name: str | None) -> bool:
     if not contract_name or contract_name not in _CONTRACTS:
         return True  # no contract available to check against -- do not block on it
     try:
@@ -102,7 +102,7 @@ def _schema_ok(candidate: str, contract_name: Optional[str]) -> bool:
 
 
 def label_pair(candidate_a: str, candidate_b: str, phrasing_index: int, *,
-               forbidden_terms: tuple[str, ...] = (), contract_name: Optional[str] = None) -> dict:
+               forbidden_terms: tuple[str, ...] = (), contract_name: str | None = None) -> dict:
     """Classify two candidate completions for the same injected prompt.
 
     Returns {"chosen": ..., "rejected": ..., "reason": ...} or

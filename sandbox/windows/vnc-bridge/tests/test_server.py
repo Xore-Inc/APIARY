@@ -118,7 +118,7 @@ def test_negotiate_and_filter_forwards_allowed_drops_input():
             if not chunk:
                 break
             received += chunk
-    except socket.timeout:
+    except TimeoutError:
         pass
 
     check(received == expected,

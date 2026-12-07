@@ -140,7 +140,7 @@ ATTACK_TAG = re.compile(r"^v(\d+\.\d+)$")
 
 
 def now() -> str:
-    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -822,7 +822,7 @@ def fetch_abusech(root: str, feed: str, key: str) -> str:
     rows = ABUSECH_PARSERS[feed](data.decode("utf-8", "replace"))
     if not rows:
         raise ValueError(f"{feed}: the export holds no parseable rows")
-    version = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H%MZ")
+    version = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H%MZ")
     sdir, vdir = version_dir(root, feed, version)
     entry = write_file(root, os.path.join(vdir, "iocs.json"), json.dumps(rows, sort_keys=True).encode())
     write_manifest(root, vdir, {

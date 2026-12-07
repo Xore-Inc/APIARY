@@ -75,7 +75,8 @@ import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
+from collections.abc import Callable, Iterable
 
 BENCHMARKS_DIR = Path(__file__).resolve().parent
 CORPUS_DIR = BENCHMARKS_DIR / "corpus"

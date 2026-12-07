@@ -400,7 +400,7 @@ def main(argv=None):
         {k: r[k] for k in INDEX_FIELDS} for r in new_rows
     ]
     all_rows = write_index(args.repo, all_rows)
-    generated = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%MZ")
+    generated = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%MZ")
     write_readme(args.repo, all_rows, generated)
 
     if not args.keep_staging:

@@ -155,7 +155,7 @@ def verify_archive(sevenz: str, archive: Path, member: str, sha256: str, fail, p
     if ok.returncode != 0:
         raise fail("archive integrity test failed")
     wrong = subprocess.run([sevenz, "l", "-p-wrong", str(archive)],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                           capture_output=True)
     if wrong.returncode == 0 and member.encode() in wrong.stdout:
         raise fail("archive headers are not encrypted (member name visible without the password)")
     extracted = subprocess.Popen([sevenz, "x", "-so", f"-p{password}", str(archive)],

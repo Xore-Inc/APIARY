@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from datetime import UTC
 
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
@@ -394,7 +395,7 @@ class RecorderTests(unittest.TestCase):
 
     def test_default_expiry_is_30_days(self):
         from datetime import datetime, timezone
-        self.assertEqual(recorder.default_expiry(datetime(2026, 12, 2, tzinfo=timezone.utc)), "2027-01-01T00:00:00Z")
+        self.assertEqual(recorder.default_expiry(datetime(2026, 12, 2, tzinfo=UTC)), "2027-01-01T00:00:00Z")
 
 
 class PurgeTests(unittest.TestCase):

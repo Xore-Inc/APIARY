@@ -30,7 +30,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 
 VIRSH = os.environ.get("VIRSH_PATH", "/usr/bin/virsh")
@@ -53,8 +53,8 @@ def clamp_bytes(value: int) -> int:
 
 
 def default_expiry(now: datetime | None = None) -> str:
-    when = (now or datetime.now(timezone.utc)) + timedelta(days=DEFAULT_RETENTION_DAYS)
-    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    when = (now or datetime.now(UTC)) + timedelta(days=DEFAULT_RETENTION_DAYS)
+    return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def ffmpeg_argv(out_dir: Path, name: str, fps: float, max_bytes: int, image: str = FFMPEG_IMAGE) -> list[str]:
@@ -250,7 +250,7 @@ class Recorder:
                 "file": "", "bytes": 0, "frames": self.frames, "fps": self.fps, "seconds": seconds,
                 "max_bytes": self.max_bytes, "truncated": False, "stopped_by": self.stopped_by,
                 "content_type": "video/webm", "expires_at": self.expires_at,
-                "started_at": datetime.fromtimestamp(self.started or time.time(), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "started_at": datetime.fromtimestamp(self.started or time.time(), UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "error": self.error}
 
 

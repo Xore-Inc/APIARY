@@ -7,7 +7,7 @@ import json
 import re
 import subprocess
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 MAX_TEXT = 32768
@@ -281,7 +281,7 @@ def files_written(changed: list, limit: int = 300):
         if len(parts) < 3 or any(n in parts[0] for n in noise):
             continue
         try:
-            at = datetime.fromtimestamp(float(parts[2]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            at = datetime.fromtimestamp(float(parts[2]), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         except (ValueError, OverflowError, OSError):
             at = ""
         out.append({"path": parts[0][:1024], "process": "", "at": at, "op": "written"})

@@ -48,9 +48,9 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
-from typing import Callable
+from collections.abc import Callable
 
 try:
     import yaml
@@ -481,7 +481,7 @@ def build_manifest(
         "repository": repository,
         "commit": sha,
         "run_id": run_id,
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "images": images,
     }
 

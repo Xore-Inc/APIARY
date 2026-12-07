@@ -269,7 +269,7 @@ def evaluate_drift(manifest: dict[str, Any], snapshot: dict[str, Any]) -> dict[s
         overall = "drift"
     return {
         "schema_version": 1,
-        "checked_at": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "checked_at": dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z"),
         "overall": overall,
         "slots": slot_status,
         "runtime": {"status": "approved" if not runtime_codes else "drift", "codes": runtime_codes},
@@ -383,7 +383,7 @@ def approval_record(manifest: dict[str, Any]) -> str:
 
 
 def backup_pair(manifest_path: Path, record_path: Path, backup_root: Path) -> str:
-    backup_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup_id = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
     destination = backup_root / backup_id
     suffix = 0
     while destination.exists():
@@ -452,7 +452,7 @@ def command_check(args: argparse.Namespace) -> int:
     except Exception as exc:
         status = {
             "schema_version": 1,
-            "checked_at": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+            "checked_at": dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z"),
             "overall": "unavailable",
             "codes": _inspection_codes(exc),
             "advisory_only": True,

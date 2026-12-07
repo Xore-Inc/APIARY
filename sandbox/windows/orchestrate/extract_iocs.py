@@ -20,7 +20,7 @@ import json
 import logging
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -282,7 +282,7 @@ def extract_all(run_dir: Path, sample_path: Path = None) -> dict:
     """
     iocs = {
         'sha256':      run_dir.name,
-        'extracted_at': datetime.now(timezone.utc).isoformat(),
+        'extracted_at': datetime.now(UTC).isoformat(),
         'sysmon':      {},
         'powershell':  {},
         'fakenet':     {},

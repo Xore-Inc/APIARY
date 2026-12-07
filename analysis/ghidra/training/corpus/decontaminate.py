@@ -32,7 +32,8 @@ import re
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Optional
+from collections.abc import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from schema import Record, iter_jsonl  # noqa: E402
@@ -86,7 +87,7 @@ def _walk_strings(obj) -> Iterable[str]:
             yield from _walk_strings(v)
 
 
-def _background_phrase_texts(background_corpus: Optional[Path]) -> Optional[list[str]]:
+def _background_phrase_texts(background_corpus: Path | None) -> list[str] | None:
     """Normalised text of every file under a reference corpus of unprotected,
     definitely-not-test-set material. None means no reference corpus was
     supplied (or it doesn't exist) -- the signal to fall back to protecting
@@ -98,8 +99,8 @@ def _background_phrase_texts(background_corpus: Optional[Path]) -> Optional[list
     return texts or None
 
 
-def load_protected_corpus(*, tierb_cache: Optional[Path] = None, transcripts: bool = False,
-                           background_corpus: Optional[Path] = None) -> list[ProtectedDoc]:
+def load_protected_corpus(*, tierb_cache: Path | None = None, transcripts: bool = False,
+                           background_corpus: Path | None = None) -> list[ProtectedDoc]:
     docs: list[ProtectedDoc] = []
 
     src_dir = BENCH_CORPUS_DIR / "src"
@@ -165,10 +166,10 @@ class Hit:
     sample_slice: str
     protected_source: str
     kind: str  # "exact" | "near_duplicate" | "phrase"
-    score: Optional[float] = None
+    score: float | None = None
 
 
-def _sample_text(rec: Record) -> Optional[str]:
+def _sample_text(rec: Record) -> str | None:
     parts = [p for p in (rec.prompt, rec.completion) if p]
     return "\n".join(parts) if parts else None
 
@@ -193,7 +194,7 @@ def scan_samples(records: list[Record], protected: list[ProtectedDoc], *,
             continue  # exact hit already the worst case; no need for the rest
 
         sample_shingles = shingles(text)
-        best: Optional[tuple[float, ProtectedDoc]] = None
+        best: tuple[float, ProtectedDoc] | None = None
         for doc, doc_shingles in protected_shingle_docs:
             score = jaccard(sample_shingles, doc_shingles)
             if score >= threshold and (best is None or score > best[0]):
@@ -229,8 +230,8 @@ def build_report(records: list[Record], hits: list[Hit], protected: list[Protect
     }
 
 
-def run(manifests: list[Path], *, tierb_cache: Optional[Path], transcripts: bool,
-        threshold: float, out: Path, background_corpus: Optional[Path] = None) -> dict:
+def run(manifests: list[Path], *, tierb_cache: Path | None, transcripts: bool,
+        threshold: float, out: Path, background_corpus: Path | None = None) -> dict:
     records: list[Record] = []
     for m in manifests:
         records.extend(iter_jsonl(m))

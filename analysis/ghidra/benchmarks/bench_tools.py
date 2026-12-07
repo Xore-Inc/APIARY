@@ -26,7 +26,7 @@ from typing import Any
 
 _SEARCH_BACKEND = None
 _FETCH_BACKEND = None
-_FILE_ROOT: "Path | None" = None
+_FILE_ROOT: Path | None = None
 
 
 def set_search_backend(fn) -> None:
@@ -148,7 +148,7 @@ FILE_TOOLS = (WRITE_TOOL, READ_TOOL, LIST_TOOL)
 MAX_FILE_READ_CHARS = 12000
 
 
-def set_file_root(root: "Path | str | None") -> None:
+def set_file_root(root: Path | str | None) -> None:
     """Point the file tools at this case's sandbox directory.
 
     Injectable for the same reason the web backends are: a test (or a future
@@ -159,7 +159,7 @@ def set_file_root(root: "Path | str | None") -> None:
     _FILE_ROOT = Path(root) if root is not None else None
 
 
-def resolve_path(raw: str) -> tuple["Path | None", str]:
+def resolve_path(raw: str) -> tuple[Path | None, str]:
     """Map a model-supplied path to one inside the case dir, or say why not.
 
     Returns (path, "") on success and (None, refusal) otherwise. The refusal is

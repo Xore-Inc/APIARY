@@ -205,7 +205,7 @@ def parse_ts(text: str) -> float:
 
 
 def iso(ts: float) -> str:
-    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return dt.datetime.fromtimestamp(ts, dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 # ---- tiny HTTP layer ------------------------------------------------------
@@ -646,7 +646,7 @@ def fetch_feed(root: str, source: str, own: set[str], abusech_key_path: str) -> 
             prev = {}
         if prev.get("content_sha256") == content_hash:
             return cur + " (unchanged)"
-    version = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H%MZ")
+    version = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H%MZ")
     sdir, vdir = K.version_dir(root, source, version)
     for (u, r), f in zip(raws, [x for x in files if "bytes" in x and x.get("name") != "events"]):
         if len(r.body) <= 8 << 20:
@@ -1054,7 +1054,7 @@ def open_db(root: str) -> sqlite3.Connection:
 
 
 def day_of(ts: float) -> str:
-    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%d")
+    return dt.datetime.fromtimestamp(ts, dt.UTC).strftime("%Y-%m-%d")
 
 
 def used(db, source: str, window: str, ts: float) -> int:
