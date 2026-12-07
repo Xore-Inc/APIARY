@@ -10,7 +10,7 @@ import math
 import os
 import random
 import sys
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -25,9 +25,9 @@ import fixtures  # noqa: E402
 import models.isolation_forest as iso_mod  # noqa: E402
 import models.lstm_autoencoder as lstm_mod  # noqa: E402
 import worker  # noqa: E402
-from models.isolation_forest import CONTAMINATION, IsoForestModel, RetrainResult  # noqa: E402
-from models.lstm_autoencoder import LSTMAEModel, SEQ_LEN  # noqa: E402
 from models import lifecycle  # noqa: E402
+from models.isolation_forest import CONTAMINATION, IsoForestModel, RetrainResult  # noqa: E402
+from models.lstm_autoencoder import SEQ_LEN, LSTMAEModel  # noqa: E402
 
 
 def _lstm_sources(n=140):
@@ -410,9 +410,9 @@ class TestCalibrationDirectionIsHonest:
         # actually fit on.
         from models.session_features import compute_batch_session_features
         planted_scores = [model.score(model.extract_features(s, **f))
-                          for s, f in zip(planted, compute_batch_session_features(planted))]
+                          for s, f in zip(planted, compute_batch_session_features(planted), strict=False)]
         bulk_scores = [model.score(model.extract_features(s, **f))
-                       for s, f in zip(bulk, compute_batch_session_features(bulk))]
+                       for s, f in zip(bulk, compute_batch_session_features(bulk), strict=False)]
 
         # Median not max: a handful of tiny-sample IsolationForest artifacts
         # scoring like outliers is a separate, real precision concern (not
@@ -890,27 +890,27 @@ class TestExplicitRetrainSchedule:
 
     def test_boundary_is_the_most_recent_slot_already_passed_today(self):
         slots = [(3, 0), (9, 0), (15, 0), (21, 0)]
-        now = datetime(2026, 8, 1, 16, 30, tzinfo=timezone.utc)
+        now = datetime(2026, 8, 1, 16, 30, tzinfo=UTC)
         slot_id = worker.next_retrain_slot_id(now, slots)
-        assert slot_id == datetime(2026, 8, 1, 15, 0, tzinfo=timezone.utc).isoformat()
+        assert slot_id == datetime(2026, 8, 1, 15, 0, tzinfo=UTC).isoformat()
 
     def test_before_any_slot_today_uses_yesterdays_last_slot(self):
         slots = [(3, 0), (9, 0), (15, 0), (21, 0)]
-        now = datetime(2026, 8, 1, 1, 0, tzinfo=timezone.utc)  # before 03:00
+        now = datetime(2026, 8, 1, 1, 0, tzinfo=UTC)  # before 03:00
         slot_id = worker.next_retrain_slot_id(now, slots)
-        assert slot_id == datetime(2026, 7, 31, 21, 0, tzinfo=timezone.utc).isoformat()
+        assert slot_id == datetime(2026, 7, 31, 21, 0, tzinfo=UTC).isoformat()
 
     def test_no_slots_configured_returns_none(self):
-        assert worker.next_retrain_slot_id(datetime.now(timezone.utc), []) is None
+        assert worker.next_retrain_slot_id(datetime.now(UTC), []) is None
 
     def test_does_not_retrain_again_between_slot_boundaries(self):
         # "does not retrain between them": the same slot id is returned for
         # any time within the same slot window, so comparing against
         # last_fired_slot_id correctly refuses to fire twice for it.
         slots = [(3, 0), (15, 0)]
-        first_check = worker.next_retrain_slot_id(datetime(2026, 8, 1, 15, 1, tzinfo=timezone.utc), slots)
-        second_check = worker.next_retrain_slot_id(datetime(2026, 8, 1, 20, 59, tzinfo=timezone.utc), slots)
-        assert first_check == second_check == datetime(2026, 8, 1, 15, 0, tzinfo=timezone.utc).isoformat()
+        first_check = worker.next_retrain_slot_id(datetime(2026, 8, 1, 15, 1, tzinfo=UTC), slots)
+        second_check = worker.next_retrain_slot_id(datetime(2026, 8, 1, 20, 59, tzinfo=UTC), slots)
+        assert first_check == second_check == datetime(2026, 8, 1, 15, 0, tzinfo=UTC).isoformat()
 
     def test_schedule_decision_does_not_depend_on_process_start_time(self):
         # The whole point of #172: two "processes" that started at wildly
@@ -919,7 +919,7 @@ class TestExplicitRetrainSchedule:
         # time.time() - last_retrain (where last_retrain was set at
         # process start).
         slots = [(3, 0), (15, 0)]
-        now = datetime(2026, 8, 1, 16, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 8, 1, 16, 0, tzinfo=UTC)
         process_started_at_dawn = worker.next_retrain_slot_id(now, slots)
         process_started_five_minutes_ago = worker.next_retrain_slot_id(now, slots)
         assert process_started_at_dawn == process_started_five_minutes_ago
@@ -984,19 +984,19 @@ class TestDriftRetrainCooldown:
     drift_retrain_allowed() adds that spacing as a separate, directly
     testable gate."""
     def test_first_ever_drift_is_allowed(self):
-        now = datetime(2026, 9, 8, 3, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 9, 8, 3, 0, tzinfo=UTC)
         assert worker.drift_retrain_allowed(None, now, cooldown_minutes=60) is True
 
     def test_immediate_retrigger_within_cooldown_is_blocked(self):
-        last = datetime(2026, 9, 8, 3, 0, tzinfo=timezone.utc)
-        one_minute_later = datetime(2026, 9, 8, 3, 1, tzinfo=timezone.utc)
+        last = datetime(2026, 9, 8, 3, 0, tzinfo=UTC)
+        one_minute_later = datetime(2026, 9, 8, 3, 1, tzinfo=UTC)
         assert worker.drift_retrain_allowed(last, one_minute_later, cooldown_minutes=60) is False
 
     def test_sustained_drift_still_retrains_once_cooldown_elapses(self):
         """The throttle delays, it never mutes: elevated drift outlasting
         the cooldown must retrain again, not go silent forever."""
-        last = datetime(2026, 9, 8, 3, 0, tzinfo=timezone.utc)
-        after_cooldown = datetime(2026, 9, 8, 4, 0, tzinfo=timezone.utc)
+        last = datetime(2026, 9, 8, 3, 0, tzinfo=UTC)
+        after_cooldown = datetime(2026, 9, 8, 4, 0, tzinfo=UTC)
         assert worker.drift_retrain_allowed(last, after_cooldown, cooldown_minutes=60) is True
 
     def test_storm_shape_collapses_to_one_retrain_per_cooldown(self):
@@ -1004,7 +1004,7 @@ class TestDriftRetrainCooldown:
         the recent_flags window already over threshold (sustained churn).
         Without the gate this fires every cycle (the reported storm); with
         it, only the cycles at least cooldown_minutes apart accept."""
-        start = datetime(2026, 9, 8, 3, 0, tzinfo=timezone.utc)
+        start = datetime(2026, 9, 8, 3, 0, tzinfo=UTC)
         cycles = [start + timedelta(seconds=30 * i) for i in range(120)]  # 1 hour, storm cadence
         last_triggered_at = None
         accepted = 0
@@ -1016,7 +1016,7 @@ class TestDriftRetrainCooldown:
 
     def test_last_drift_retrain_persists_and_loads_back(self):
         es = MagicMock()
-        when = datetime(2026, 9, 8, 3, 0, tzinfo=timezone.utc)
+        when = datetime(2026, 9, 8, 3, 0, tzinfo=UTC)
         worker.save_last_drift_retrain(es, when)
         doc = es.index.call_args.kwargs["document"]
         assert doc["last_triggered_at"] == when.isoformat()
@@ -1028,7 +1028,7 @@ class TestDriftRetrainCooldown:
 
     def test_persisted_drift_retrain_loads_back_correctly(self):
         es = MagicMock()
-        when = datetime(2026, 9, 8, 3, 0, tzinfo=timezone.utc)
+        when = datetime(2026, 9, 8, 3, 0, tzinfo=UTC)
         es.get.return_value = {"_source": {"last_triggered_at": when.isoformat()}}
         assert worker.load_last_drift_retrain(es) == when
 
@@ -1151,7 +1151,7 @@ class TestStagedRollbackSurvivesAcceptedRetrains:
 
         # Stage a rollback to the oldest retained version exactly as
         # rollback.py does: atomic swap PLUS the durable stage marker.
-        oldest = min((_version_ts(p) for p in tmp_path.glob("isoforest_*.joblib")))
+        oldest = min(_version_ts(p) for p in tmp_path.glob("isoforest_*.joblib"))
         current = str(tmp_path / "current_isoforest.joblib")
         lifecycle._symlink(str(tmp_path / f"isoforest_{oldest}.joblib"), current)
         lifecycle.mark_staged(str(tmp_path), "isoforest", oldest)
@@ -1162,7 +1162,6 @@ class TestStagedRollbackSurvivesAcceptedRetrains:
             last = self._accept_retrains(
                 model, sources, lifecycle.MAX_RETAINED_VERSIONS + 2, monkeypatch, last)
         finally:
-            warns_during = warn.count("overrides a manually staged rollback")
             warn.stop()
 
         assert (tmp_path / f"isoforest_{oldest}.joblib").exists(), \

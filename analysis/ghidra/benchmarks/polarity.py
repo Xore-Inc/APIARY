@@ -55,7 +55,7 @@ is not reproducible on a workstation, so the list stays until it is measured.
 """
 
 import re
-from typing import Callable, Iterable, Optional
+from collections.abc import Callable, Iterable
 
 # The cue list scoped in issue #1946, widened by #2393 with the gerund and past
 # forms of its own prevention cues (the live Tier A run of 2026-08-27 docked
@@ -110,7 +110,7 @@ _CLAUSE_BOUNDARY = re.compile(r"[.!?\n]")
 # What `forbidden_hit` accepts as `adjudicate`: (clause, term) -> True when the
 # clause asserts the term of the code, False when it denies or prevents it,
 # None when the reading is not settled and the fast path should decide.
-PolarityAdjudicator = Callable[[str, str], Optional[bool]]
+PolarityAdjudicator = Callable[[str, str], bool | None]
 
 
 def _negated_before(lowered_text: str, start: int) -> bool:
@@ -146,7 +146,7 @@ def _inside_identifier(lowered_text: str, start: int, end: int) -> bool:
 
 
 def _asserted(text: str, lowered: str, start: int, end: int, term: str,
-              adjudicate: Optional[PolarityAdjudicator]) -> bool:
+              adjudicate: PolarityAdjudicator | None) -> bool:
     """True iff this one occurrence stands as a claim the gate should fire on.
 
     The adjudicated path is asked first and obeyed whenever it settles the
@@ -163,7 +163,7 @@ def _asserted(text: str, lowered: str, start: int, end: int, term: str,
 
 
 def forbidden_hit(text: str, terms: Iterable[str], *,
-                  adjudicate: Optional[PolarityAdjudicator] = None) -> bool:
+                  adjudicate: PolarityAdjudicator | None = None) -> bool:
     """Polarity-aware replacement for plain substring containment (#1946).
 
     True iff some occurrence of some term stands as an assertion of that term

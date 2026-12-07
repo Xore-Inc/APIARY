@@ -38,7 +38,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 OUT = Path(os.environ.get("IMAGE_INVENTORY_DIR", "/var/lib/apiary-image-inventory"))
@@ -64,7 +64,7 @@ def run(argv: list[str], timeout: int = 1800) -> str:
 
 def inspect(disk: Path) -> ET.Element:
     xml = run(["virt-inspector", "--no-icon", "--format=qcow2", "-a", str(disk)])
-    root = ET.fromstring(xml)
+    root = ET.fromstring(xml)  # noqa: S314 - virt-inspector output for our own image
     os_el = root.find("operatingsystem")
     if os_el is None:
         raise RuntimeError("virt-inspector found no operating system")
@@ -199,7 +199,7 @@ def linux_applications(disk: Path) -> list[dict]:
         apps.append({"name": label, "version": version[:60], "publisher": publisher[:120], "key": pkg[:200]})
     for name, data in _tar(disk, "/opt").items():
         if name.endswith("thunderbird/application.ini"):
-            version = next((l.split("=", 1)[1] for l in data.decode("utf-8", "replace").splitlines() if l.startswith("Version=")), "")
+            version = next((ln.split("=", 1)[1] for ln in data.decode("utf-8", "replace").splitlines() if ln.startswith("Version=")), "")
             for app in apps:
                 if app["name"].startswith("Thunderbird"):
                     app.update(version=version[:60], publisher="Mozilla", key="thunderbird")
@@ -249,7 +249,7 @@ def build(route: str, image: str, disk: Path) -> dict:
         "image": image,
         "disk": disk.name,
         "image_sha256": image_sha256(disk),
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "os": product,
         "os_version": version,
         "arch": text(os_el, "arch"),
@@ -295,7 +295,7 @@ def current(route: str, image: str, disk: Path, out: Path) -> bool:
     if sha:
         return data.get("image_sha256") == sha
     try:
-        generated = datetime.strptime(data.get("generated_at", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        generated = datetime.strptime(data.get("generated_at", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         return disk.stat().st_mtime <= generated.timestamp()
     except (OSError, ValueError):
         return False

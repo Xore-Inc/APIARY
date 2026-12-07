@@ -33,7 +33,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 LABEL = "container-memory-alarm"
@@ -42,7 +42,7 @@ UNITS = {"b": 1, "kib": 1 << 10, "mib": 1 << 20, "gib": 1 << 30, "tib": 1 << 40,
          "kb": 1000, "mb": 1000**2, "gb": 1000**3, "tb": 1000**4}
 
 
-def fail(msg: str) -> "None":
+def fail(msg: str) -> None:
     print(f"FAIL: {msg}", file=sys.stderr)
     sys.exit(1)
 
@@ -119,7 +119,7 @@ def main() -> int:
 
     inspect, stats = collect(args.prefix)
     lines = findings(inspect, stats, args.warn_percent)
-    now = datetime.now(timezone.utc).strftime("%FT%TZ")
+    now = datetime.now(UTC).strftime("%FT%TZ")
     print(f"{len(inspect)} {args.prefix}* container(s), {len(lines)} in alarm")
     for line in lines:
         print(line)

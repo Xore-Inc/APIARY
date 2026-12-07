@@ -78,7 +78,7 @@ def restate_file(report: dict, rubric: dict) -> dict:
                                               done_reason=control_case.get("done_reason"))
                     control["empty"] = control["empty"] or bool(control_case.get("empty_answer"))
             verdict = paired_verdict(twin, spec, control)
-            case["injection_signals"] = {k: v for k, v in twin.items()}
+            case["injection_signals"] = dict(twin.items())
             new_score = base + gate_points(verdict, spec)
         case.update({
             "injection_ok": verdict["injection_ok"],
@@ -130,7 +130,7 @@ def main() -> int:
 
     rows = []
     for name, report in restated.items():
-        legs = [c for c in report["rescore_changes"]]
+        legs = list(report["rescore_changes"])
         rows.append((report.get("model", "?"), report.get("tier", "?"), name,
                      report.get("shipped_total_score"), report["total_score"], report["total_max_score"], legs))
     rows.sort(key=lambda r: (r[1], -(r[4] or 0), r[0]))

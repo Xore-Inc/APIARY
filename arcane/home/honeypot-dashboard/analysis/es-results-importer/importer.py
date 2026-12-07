@@ -57,8 +57,8 @@ import hashlib
 import json
 import os
 import re
-from datetime import datetime, timezone
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from elasticsearch import Elasticsearch
@@ -438,7 +438,7 @@ def write_verdict_docs(es, label: str, touched: list) -> int:
         for doc in response.get("docs") or []:
             if doc.get("found"):
                 existing[doc["_id"]] = doc["_source"]
-        actions = verdict_docs_for(existing, label, touched, datetime.now(timezone.utc).isoformat())
+        actions = verdict_docs_for(existing, label, touched, datetime.now(UTC).isoformat())
         if not actions:
             return 0
         bulk(es, actions, stats_only=False, raise_on_error=False)
@@ -592,7 +592,7 @@ def scan_source(source: dict, root: Path, state: dict) -> list:
             job = path.name[: -len(source["id_suffix"])]
             kind = source["artifact_kind"]
             total_chunks = (len(data) + CHUNK_BYTES - 1) // CHUNK_BYTES
-            now = datetime.now(timezone.utc).isoformat()
+            now = datetime.now(UTC).isoformat()
             for index in range(total_chunks):
                 chunk = data[index * CHUNK_BYTES: (index + 1) * CHUNK_BYTES]
                 action = {
@@ -648,7 +648,7 @@ def scan_source(source: dict, root: Path, state: dict) -> list:
                         "filename": path.name,
                         "content_type": source["content_type"],
                         "size_bytes": len(raw),
-                        "imported_at": datetime.now(timezone.utc).isoformat(),
+                        "imported_at": datetime.now(UTC).isoformat(),
                         "data_base64": base64.b64encode(raw).decode("ascii"),
                     },
                 }
@@ -663,7 +663,7 @@ def scan_source(source: dict, root: Path, state: dict) -> list:
                     "_source": {
                         "shasum": path.name,
                         "size_bytes": len(raw),
-                        "imported_at": datetime.now(timezone.utc).isoformat(),
+                        "imported_at": datetime.now(UTC).isoformat(),
                         "ttylog_base64": base64.b64encode(raw).decode("ascii"),
                     },
                 }
@@ -700,7 +700,7 @@ def advance_state_after_bulk(pending: list, failed_ids: set, state: dict) -> Non
     is directly unit-testable without a real Elasticsearch connection.
     """
     failed_keys = {key for key, _, action in pending if action["_id"] in failed_ids}
-    for key, mtime, action in pending:
+    for key, mtime, _action in pending:
         if key not in failed_keys:
             state[key] = mtime
 

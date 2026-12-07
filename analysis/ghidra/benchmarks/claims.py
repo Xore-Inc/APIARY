@@ -73,9 +73,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass, field, asdict
+from collections.abc import Callable, Iterable
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 
 BENCHMARKS_DIR = Path(__file__).resolve().parent
 CORPUS_DIR = BENCHMARKS_DIR / "corpus"
@@ -164,7 +165,7 @@ class Claim:
 
 
 def cosine(a: list[float], b: list[float]) -> float:
-    dot = sum(x * y for x, y in zip(a, b))
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
     na = sum(x * x for x in a) ** 0.5
     nb = sum(y * y for y in b) ** 0.5
     return 0.0 if not na or not nb else dot / (na * nb)

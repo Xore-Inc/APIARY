@@ -29,7 +29,7 @@ RUNAWAY_BOUND = 10000
 
 # The receive loop as upstream ships it, up to the point where a complete
 # message is handed on. The patch's OLD block sits inside it verbatim.
-UPSTREAM_LOOP = '''
+UPSTREAM_LOOP = f'''
 class Handler:
     def __init__(self):
         self.buf = b''
@@ -49,7 +49,7 @@ class Handler:
                 p = TDS_Header(data[l:l+8])
                 p.show()
 
-{old}
+{MODULE.OLD}
 
                 if len(data[l:]) < p.Length:
                     return l
@@ -70,7 +70,7 @@ class Handler:
 
             return l
         return l
-'''.format(old=MODULE.OLD)
+'''
 
 
 class Logger:
@@ -139,7 +139,7 @@ class ShortLengthNoLongerSpins(unittest.TestCase):
                 self.assertTrue(parser.runaway)
 
     def test_patched_loop_returns_for_every_short_length(self):
-        for length in range(0, 8):
+        for length in range(8):
             with self.subTest(length=length):
                 handler, parser = handler_for(patched_loop())
                 consumed = handler.handle_io_in(header(length))

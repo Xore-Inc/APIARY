@@ -28,9 +28,8 @@
 # x_host=1: Host is already passed through byte-for-byte end to end
 # (passHostHeader: true on the same Traefik router), so this is a no-op in
 # practice today -- kept for correctness if that ever stops being true.
-from werkzeug.middleware.proxy_fix import ProxyFix
-
 import ghidra_assistant
+from werkzeug.middleware.proxy_fix import ProxyFix
 from wsgi import app
 
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)

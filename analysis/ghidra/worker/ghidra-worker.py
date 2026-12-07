@@ -53,7 +53,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -507,7 +507,7 @@ CRYPTO_SIGNATURES = [
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def log(msg: str) -> None:
@@ -2320,7 +2320,7 @@ def run_revdeck_followup(sha: str, target: str) -> tuple[bool, str, bool]:
     return True, fu["stop_reason"], False
 
 
-def build_call_graph(client: "GhidraClient", job: str, functions: list,
+def build_call_graph(client: GhidraClient, job: str, functions: list,
                      sha: str) -> str | None:
     """Fail-soft wrapper (#1186), same two-tier shape as
     revdeck_triage/_revdeck_triage and generate_report: a call-graph bug
@@ -2336,7 +2336,7 @@ def build_call_graph(client: "GhidraClient", job: str, functions: list,
         return None
 
 
-def _build_call_graph(client: "GhidraClient", job: str, functions: list,
+def _build_call_graph(client: GhidraClient, job: str, functions: list,
                       sha: str) -> str | None:
     """Walk the call graph and render it, returning the SVG filename or None.
 
@@ -3432,7 +3432,6 @@ def sweep_stranded_claims(request_dir: Path, on_stranded) -> int:
     2x ANALYSIS_TIMEOUT rather than one).
     """
     recovered = 0
-    cutoff = time.time() - STALE_RUNNING_SECS
     for claimed in sorted(request_dir.glob("*.request.running")):
         base = claimed.name[: -len(".running")]
         sha = base[: -len(".request")] if base.endswith(".request") else ""
@@ -3449,7 +3448,7 @@ def sweep_stranded_claims(request_dir: Path, on_stranded) -> int:
         except OSError:
             continue
         requested_at = datetime.fromtimestamp(
-            mtime, timezone.utc).isoformat(timespec="seconds")
+            mtime, UTC).isoformat(timespec="seconds")
         log(f"  [!] {claimed.name}: stranded claim recovered "
             f"(no owner for {int(age)}s > {STALE_RUNNING_SECS}s)")
         on_stranded(sha, requested_at, age)
@@ -3579,7 +3578,7 @@ def drain_revdeck() -> int:
 
         try:
             requested_at = datetime.fromtimestamp(
-                request.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+                request.stat().st_mtime, UTC).isoformat(timespec="seconds")
         except OSError:
             requested_at = now()
 
@@ -3936,7 +3935,7 @@ def drain_statictools() -> int:
             continue
         sha, sample = resolved
         try:
-            requested_at = datetime.fromtimestamp(request.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+            requested_at = datetime.fromtimestamp(request.stat().st_mtime, UTC).isoformat(timespec="seconds")
         except OSError:
             requested_at = now()
         claimed = REQUEST_DIR / f"{sha}{STATICTOOLS_SUFFIX}.running"
@@ -4010,7 +4009,7 @@ def drain() -> int:
 
         try:
             requested_at = datetime.fromtimestamp(
-                request.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+                request.stat().st_mtime, UTC).isoformat(timespec="seconds")
         except OSError:
             requested_at = now()
 
@@ -4114,9 +4113,9 @@ def selftest() -> int:
         # a real bounded LLM conversation on shared infrastructure, not a
         # cheap contract probe like the three calls above it. revdeck_state()
         # already reports reachability/readiness without spending that.
-        print(f"  revdeck        : configured but skipped here - see REVDECK "
-              f"line above; revdeck_triage() itself is exercised by an "
-              f"actual analysis, not --selftest")
+        print("  revdeck        : configured but skipped here - see REVDECK "
+              "line above; revdeck_triage() itself is exercised by an "
+              "actual analysis, not --selftest")
     print("\ncontract OK")
     return 0
 

@@ -12,8 +12,8 @@ import http.client
 import json
 import os
 import select
-import signal
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -21,10 +21,10 @@ import threading
 import time
 import urllib.error
 import uuid
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
-
+from typing import Any
 
 # #3706 cause 3. The gateway used to answer a streaming Claude Code request only
 # once the whole backend answer existed, so the CLI saw no byte at all for as
@@ -112,7 +112,7 @@ class _UpstreamCall:
         _install_upstream_tracking()
         self._thread = threading.Thread(target=self._work, daemon=True)
 
-    def start(self) -> "_UpstreamCall":
+    def start(self) -> _UpstreamCall:
         self._thread.start()
         return self
 
@@ -886,7 +886,6 @@ class ClaudeCodeCLI:
         if error:
             (root / "error.txt").write_text(error + "\n", encoding="utf-8")
         run_root = self.artifact_root.parent.parent
-        paths = sorted(str(path.relative_to(run_root)) for path in root.rglob("*") if path.is_file())
         with (self.artifact_root / "cli-index.jsonl").open("a", encoding="utf-8") as index:
             index.write(json.dumps({"slot": self.slot, "case": self.case, "round": self.round,
                                     "artifacts": str(root), "error": error}) + "\n")

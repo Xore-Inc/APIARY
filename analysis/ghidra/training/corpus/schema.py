@@ -20,9 +20,10 @@ Every generator in this package writes records through `write_jsonl` /
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any
 
 SCHEMA_VERSION = "corpus-v1-record-1"
 
@@ -33,8 +34,8 @@ class Record:
     slice: str
     family: str
     source_path: str
-    prompt: Optional[str] = None
-    completion: Optional[str] = None
+    prompt: str | None = None
+    completion: str | None = None
     meta: dict[str, Any] = field(default_factory=dict)
     schema_version: str = SCHEMA_VERSION
 

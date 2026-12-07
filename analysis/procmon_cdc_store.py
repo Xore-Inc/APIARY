@@ -74,7 +74,7 @@ design already relies on).
 
 import hashlib
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROW_SEPARATOR = b"\r\n"
@@ -87,7 +87,7 @@ def chunk_hash(row: bytes) -> bytes:
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class RowChunkStore:
@@ -189,7 +189,7 @@ class RowChunkStore:
         pack_f = pack_path.open("ab")
         new_bytes = 0
         try:
-            for row, h in zip(rows, hashes):
+            for row, h in zip(rows, hashes, strict=False):
                 existing_chunk = self.db.execute(
                     "SELECT 1 FROM chunks WHERE hash = ?", (h,)
                 ).fetchone()

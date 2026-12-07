@@ -12,11 +12,10 @@ import urllib.request
 from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode, urlsplit
-
 
 BENCHMARK_VERSION = "apiary-ml-worker-disposition-corpus-v1"
 INDEX = "ml-anomalies"
@@ -52,7 +51,7 @@ class Census:
 
 
 def now_utc() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def present(value: Any) -> bool:
@@ -82,10 +81,10 @@ def normalise_row(hit: dict[str, Any], redact_reason: bool = True) -> dict[str, 
     if source.get("status") not in CLOSED_STATUSES:
         raise CorpusError(f"corpus hit {hit['_id']} is not a closed disposition")
     row = {"_id": hit["_id"]}
-    for field in EXPORT_FIELDS:
-        value = source_value(source, field)
+    for name in EXPORT_FIELDS:
+        value = source_value(source, name)
         if value is not None:
-            row[field] = deepcopy(value)
+            row[name] = deepcopy(value)
     if redact_reason and "disposition_reason" in row:
         row["disposition_reason"] = REASON_REDACTION
     return row
@@ -134,8 +133,8 @@ def census_from_hits(hits: Any, redact_reason: bool = True) -> Census:
 
 
 def _range(rows: list[dict[str, Any]]) -> dict[str, str | None] | None:
-    for field in ("@timestamp", "disposed_at"):
-        values = [str(row[field]) for row in rows if present(row.get(field))]
+    for name in ("@timestamp", "disposed_at"):
+        values = [str(row[name]) for row in rows if present(row.get(name))]
         if values:
             return {"min": min(values), "max": max(values)}
     return None

@@ -42,14 +42,14 @@ every prior file's chunks), plus an aggregate reduction figure.
 
 import argparse
 import hashlib
-import sys
-from pathlib import Path
 
 # Gear hash table: 256 random-looking 64-bit values, one per possible byte.
 # Standard FastCDC construction -- a precomputed table, not derived from
 # input data, so it's identical (and thus produces identical chunk
 # boundaries) for any input this script ever processes.
 import random as _random
+from pathlib import Path
+
 _rng = _random.Random(1337)  # fixed seed: deterministic table, not a secret
 GEAR = [_rng.getrandbits(64) for _ in range(256)]
 
@@ -108,7 +108,7 @@ def compare_sequential(paths, avg_size, names=None):
     seen_chunks = {}
     seen_whole_hashes = set()
     results = []
-    for name, path in zip(names, paths):
+    for name, path in zip(names, paths, strict=False):
         data = path.read_bytes() if isinstance(path, Path) else path
         size = len(data)
         whole_hash = hashlib.sha256(data).hexdigest()

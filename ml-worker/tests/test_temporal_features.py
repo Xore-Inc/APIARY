@@ -6,12 +6,11 @@ contract, the same way test_schema_contract.py proves it for the point
 
 Run: python3 -m pytest ml-worker/tests/test_temporal_features.py -v
 """
-import tempfile
 import os
 import sys
+import tempfile
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -19,9 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fixtures  # noqa: E402
 import worker  # noqa: E402
 from models.lstm_autoencoder import (  # noqa: E402
-    LSTMAEModel, MAX_TRAIN_WINDOWS, SEQ_LEN, featurise_temporal,
+    SEQ_LEN,
+    LSTMAEModel,
+    featurise_temporal,
 )
-
 
 # #1609: these model_dir values are placeholders -- most tests using them never
 # write. But `/tmp/does-not-matter*` is a SHARED path, and CI now runs seven
@@ -129,8 +129,8 @@ class TestBoundedCPUFallback:
         assert model.score(src) is None
 
     def test_retrain_never_fits_more_than_max_train_windows(self, monkeypatch):
-        import torch
         import models.lstm_autoencoder as lstm_mod
+        import torch
 
         # #65 split retrain() into train/holdout: MAX_TRAIN_WINDOWS still
         # bounds the total considered, but what DataLoader actually sees is

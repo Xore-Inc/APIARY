@@ -29,10 +29,10 @@ as-is and only `eval()`s a `{ value = "..." }` table -- so every value this
 patch writes is a bare TOML literal, never a `{ value = ... }` wrapper: no
 eval, no quoting-inside-quoting pitfall.
 """
-from pathlib import Path
 import re
 import shutil
 import tomllib
+from pathlib import Path
 
 ROOT = Path("/usr/local/lib/python3.15/site-packages/conpot/templates")
 BASE = ROOT / "default"

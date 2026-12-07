@@ -11,9 +11,9 @@ and models/session_features.py's module docstring for why.
 
 Run: python3 -m pytest ml-worker/tests/test_session_features.py -v
 """
-import tempfile
 import os
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -21,14 +21,16 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from datetime import UTC
+
 import fixtures  # noqa: E402
 import worker  # noqa: E402
-from models.isolation_forest import IsoForestModel, MAX_CMD_COUNT  # noqa: E402
+from models.isolation_forest import MAX_CMD_COUNT, IsoForestModel  # noqa: E402
 from models.lstm_autoencoder import LSTMAEModel  # noqa: E402
 from models.session_features import (  # noqa: E402
-    SessionFeatureTracker, compute_batch_session_features,
+    SessionFeatureTracker,
+    compute_batch_session_features,
 )
-
 
 # #1609: these model_dir values are placeholders -- most tests using them never
 # write. But `/tmp/does-not-matter*` is a SHARED path, and CI now runs seven
@@ -55,8 +57,8 @@ def _cowrie_login_failed_at(offset_s, src_ip="203.0.113.9"):
     src["honeypot"] = dict(src["honeypot"])
     src["honeypot"]["src_ip"] = src_ip
     src["source"] = {"ip": src_ip}
-    from datetime import datetime, timedelta, timezone
-    base = datetime(2026, 8, 1, 12, 0, 0, tzinfo=timezone.utc)
+    from datetime import datetime, timedelta
+    base = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
     ts = (base + timedelta(seconds=offset_s)).isoformat().replace("+00:00", "Z")
     src["@timestamp"] = ts
     return src

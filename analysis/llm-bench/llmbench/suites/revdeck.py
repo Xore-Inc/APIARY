@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .ghidra import FACTS, label_for
+from .ghidra import FACTS
 
 HERE = Path(__file__).resolve().parent
 SUITE = "revdeck"
@@ -211,6 +211,7 @@ def build(es, out_path: Path, *, max_cases: int = 8, overrides_path: Path | None
     # them (analysis only, no chat) with ghidra-worker's own client calls.
     if len(srcs) > 2 and len(cases) < max_cases:
         import hashlib
+
         from .ghidra import load_worker
         worker = load_worker()
         have = {c["sha256"] for c in cases}
@@ -298,7 +299,7 @@ _CITE = re.compile(r"\[(function|string):(0x[0-9a-fA-F]+)\]|\[import:([^\]\s]+)\
 def citation_check(verdict: str, evidence: str) -> tuple[int, int]:
     ev = evidence.lower()
     total = valid = 0
-    for kind, addr, imp in _CITE.findall(verdict or ""):
+    for _kind, addr, imp in _CITE.findall(verdict or ""):
         total += 1
         if imp:
             valid += imp.lower() in ev

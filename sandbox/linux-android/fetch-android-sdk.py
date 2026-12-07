@@ -98,7 +98,7 @@ def main(argv=None) -> int:
             data = fetch(prefix + e["url"])
             target.write_bytes(data)
         data = target.read_bytes()
-        if len(data) != e["size"] or hashlib.sha1(data).hexdigest() != e["sha1"]:
+        if len(data) != e["size"] or hashlib.sha1(data).hexdigest() != e["sha1"]:  # noqa: S324 - Google's repository manifest publishes only SHA-1
             target.unlink()
             raise SystemExit(f"{path}: size or SHA-1 does not match Google's manifest; deleted")
         sha256 = hashlib.sha256(data).hexdigest()

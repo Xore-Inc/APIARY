@@ -95,9 +95,10 @@ import os
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 BENCHMARK_VERSION = "apiary-ml-worker-tier1-v2"
 

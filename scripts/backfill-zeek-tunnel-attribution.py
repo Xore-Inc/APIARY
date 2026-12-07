@@ -56,7 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
-from typing import Iterable, Iterator
+from collections.abc import Iterable, Iterator
 
 TUNNEL_PEER_IP = "10.8.0.1"
 FLOW_INDICES = "zeek-v1-*,zeek-proxy-v1-*"
@@ -191,7 +191,8 @@ class Elasticsearch:
 
 
 def window_query(start: float, end: float, extra_filter: list, must_not: list) -> dict:
-    iso = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    def iso(t):
+        return dt.datetime.fromtimestamp(t, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"bool": {"filter": [{"range": {"@timestamp": {"gte": iso(start), "lt": iso(end)}}}] + extra_filter,
                      "must_not": must_not}}
 
@@ -286,7 +287,7 @@ def run(es: Elasticsearch, since: float, until: float, apply: bool, rps: float, 
             flush(writes)
             if writes:
                 es.request("POST", f"/{FLOW_INDICES}/_refresh?ignore_unavailable=true")
-        log(f"{dt.datetime.fromtimestamp(start, dt.timezone.utc):%Y-%m-%dT%H:%MZ} "
+        log(f"{dt.datetime.fromtimestamp(start, dt.UTC):%Y-%m-%dT%H:%MZ} "
             f"conn {stats['conn_attributed']}/{stats['conn_candidates']} "
             f"protocol {stats['protocol_attributed']}/{stats['protocol_candidates']} "
             f"writes_total={sent} failed={stats['write_failed']}")

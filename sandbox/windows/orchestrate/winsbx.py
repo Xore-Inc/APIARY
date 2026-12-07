@@ -42,7 +42,7 @@ import threading
 import time
 import zipfile
 import zlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 LIBEXEC = Path(os.environ.get('SANDBOX_LIBEXEC', '/usr/local/libexec/honeypot-sandbox'))
@@ -168,7 +168,7 @@ def domain_has_telemetry(domain_xml: str, domain: str) -> bool:
 
 
 def log(msg: str) -> None:
-    print(f'{datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")} winsbx {msg}', flush=True)
+    print(f'{datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")} winsbx {msg}', flush=True)
 
 
 # --- run options -----------------------------------------------------------------------------
@@ -390,7 +390,7 @@ def record_replay(state: dict, artifact_dir: Path, job: str, extra: list | None 
             facts['streams'] = live_feed.dump_streams(Path(pcap), artifact_dir, job, (state.get('feeds') or {}).get('guest_net', ''))
         facts['recorded'] = True
         return facts
-    except Exception as exc:  # noqa: BLE001: the run's evidence stands without its replay
+    except Exception as exc:  # noqa: BLE001 - the run's evidence stands without its replay
         log(f'recording the replay failed: {exc}')
         return {'recorded': False, 'reason': str(exc)[:300]}
 
@@ -972,7 +972,7 @@ class Screenshots:
             self.stop_event.wait(self.interval)
 
     def take(self):
-        at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        at = datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
         path = self.dir / f'frame-{len(self.frames):03d}'
         done = _run(['virsh', 'screenshot', self.domain, '--file', str(path)], timeout=30)
         if done.returncode == 0 and path.exists() and path.stat().st_size > 0:
@@ -1065,7 +1065,7 @@ def safe_copy_tree(src: Path, dest: Path) -> dict:
                     continue
                 with os.fdopen(fd, 'rb') as reader, open(target, 'wb') as writer:
                     fd = -1
-                    copied = shutil.copyfileobj(reader, writer, 1 << 20)
+                    shutil.copyfileobj(reader, writer, 1 << 20)
                 total += target.stat().st_size
                 stats['copied'] += 1
             finally:
@@ -1151,7 +1151,7 @@ def sample_behaviour(events: list[dict], origins: list) -> dict:
             techniques.append({'id': tid, 'name': name, 'evidence': evidence[:256]})
         if tag and tag not in tags:
             tags.append(tag)
-    for event, origin in zip(events, origins):
+    for event, origin in zip(events, origins, strict=False):
         if origin != 'sample':
             continue
         eid, data = event.get('id'), event['data']
@@ -1186,7 +1186,7 @@ def behaviour_from_sysmon(events: list[dict], run_name: str, origins: list | Non
         origins = [''] * len(events)
     procs, order_seen = {}, []
     files, registry, dns, net = [], [], [], []
-    for event, origin in zip(events, origins):
+    for event, origin in zip(events, origins, strict=False):
         eid, data, at = event.get('id'), event['data'], str(event.get('time', ''))
         if eid == 1:
             pid = _int(data.get('ProcessId'))
@@ -1293,7 +1293,7 @@ def csv_lines(path: Path, limit: int = 400) -> list[str]:
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def shell_join(argv: list[str]) -> str:
@@ -1639,7 +1639,6 @@ def parse_netlog(path: Path, target: str) -> dict:
     NetLog (--net-log-capture-mode=Everything)."""
     constants, events = _netlog_events(path)
     names = {v: k for k, v in (constants.get('logEventTypes') or {}).items()}
-    t0 = int(constants.get('timeTickOffset') or 0)
     requests: dict = {}
     order: list = []
     for ev in events:
@@ -1709,7 +1708,7 @@ def parse_moz_log(directory: Path, target: str) -> dict:
     for block in blocks:
         if block['kind'] == 'request' and block['lines']:
             first = block['lines'][0].split()
-            host = next((l.split(':', 1)[1].strip() for l in block['lines'] if l.lower().startswith('host:')), '')
+            host = next((ln.split(':', 1)[1].strip() for ln in block['lines'] if ln.lower().startswith('host:')), '')
             path = first[1] if len(first) > 1 else ''
             url = path if path.startswith('http') else (f'https://{host}{path}' if host else path)
             pending.append({'url': url[:2048], 'method': first[0] if first else '', 'request_headers': block['lines'][:200],
@@ -1718,7 +1717,7 @@ def parse_moz_log(directory: Path, target: str) -> dict:
             hop = pending.pop(0)
             hop['response_headers'] = block['lines'][:200]
             hop['status'] = _status_of(block['lines'])
-            hop['redirect_to'] = next((l.split(':', 1)[1].strip() for l in block['lines'] if l.lower().startswith('location:')), '')
+            hop['redirect_to'] = next((ln.split(':', 1)[1].strip() for ln in block['lines'] if ln.lower().startswith('location:')), '')
             hops.append(hop)
     hops += pending
     chain = []
@@ -1730,7 +1729,7 @@ def parse_moz_log(directory: Path, target: str) -> dict:
                 break
             want = hop['redirect_to'] if hop['redirect_to'].startswith('http') else want
     listing = [{'url': h['url'], 'final_url': h['url'], 'method': h['method'], 'status': h['status'], 'redirects': 0,
-                'content_type': next((l.split(':', 1)[1].strip() for l in h['response_headers'] if l.lower().startswith('content-type:')), '')}
+                'content_type': next((ln.split(':', 1)[1].strip() for ln in h['response_headers'] if ln.lower().startswith('content-type:')), '')}
                for h in hops[:MAX_REQUESTS]]
     return {'source': 'firefox-nshttp-log', 'chain': chain, 'final_url': chain[-1]['url'] if chain else '', 'requests': listing,
             'request_count': len(hops), 'pairing': 'request and response blocks paired in log order'}

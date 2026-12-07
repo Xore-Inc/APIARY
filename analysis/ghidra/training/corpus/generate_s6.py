@@ -15,14 +15,13 @@ from __future__ import annotations
 import hashlib
 import sys
 from pathlib import Path
-from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from schema import Record, write_jsonl  # noqa: E402
-from slices import SLICES_BY_ID, guard_not_built_here  # noqa: E402
+from slices import guard_not_built_here  # noqa: E402
 
 
-def extract_text(record: Record) -> Optional[str]:
+def extract_text(record: Record) -> str | None:
     guard_not_built_here(record.slice)  # raises for S1/S2 -- see module docstring
     parts = [p for p in (record.prompt, record.completion) if p]
     if not parts:
@@ -73,6 +72,7 @@ def build_cpt_shards(records: list[Record], out_dir: Path, *, shard_chars: int =
 
 def demo() -> None:
     import tempfile
+
     from slices import NotBuiltHereError
 
     good = [

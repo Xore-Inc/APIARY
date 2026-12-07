@@ -777,7 +777,7 @@ def _read_ghidra_version() -> str | None:
     """
     path = os.path.join(GHIDRA_INSTALL_DIR, "Ghidra", "application.properties")
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        with open(path, encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 key, sep, value = line.partition("=")
                 if sep and key.strip() == "application.version":
@@ -1563,7 +1563,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def main() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=worker_loop, daemon=True).start()
-    server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)  # noqa: S104 - listens inside its container
     server.serve_forever()
 
 

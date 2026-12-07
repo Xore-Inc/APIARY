@@ -63,10 +63,10 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
-import shutil
 import mimetypes
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -74,7 +74,7 @@ import traceback
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -178,7 +178,7 @@ INETSIM_UNIT = os.environ.get("CAPE_INETSIM_UNIT", "honeypot-cape-inetsim.servic
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 # #4102: run options. The dashboard writes them as JSON into the request
@@ -285,7 +285,7 @@ class RunPlan:
             raise CapeError("tls_intercept applies to guarded mode only")
 
     @classmethod
-    def from_request(cls, request: Path, sample: Path) -> "RunPlan | None":
+    def from_request(cls, request: Path, sample: Path) -> RunPlan | None:
         """The plan for one request file, or None when it carries no options."""
         try:
             body = request.read_text(encoding="utf-8").strip()
@@ -423,7 +423,7 @@ class CapeClient:
         except CapeError:
             return False
 
-    def submit(self, sample: Path, plan: "RunPlan | None" = None) -> int:
+    def submit(self, sample: Path, plan: RunPlan | None = None) -> int:
         """Upload a sample. Returns the numeric task id.
 
         Multipart POST, field "file" plus the routing-mode option -- the
@@ -619,7 +619,7 @@ def live_feeds(task_id: int, run_dir: Path, ids_eve: str = "") -> dict:
     return feeds
 
 
-def live_start(plan: "RunPlan", sha: str, job: str, task_id: int | None = None, run_dir: Path | None = None,
+def live_start(plan: RunPlan, sha: str, job: str, task_id: int | None = None, run_dir: Path | None = None,
                ids_eve: str = "") -> str:
     """Starts the task's live view + recording unit; returns its name, or "" when
     it could not start (the analysis goes on without it). #4370: with the task
@@ -682,7 +682,7 @@ def netgw_log_tail(job: str, lines: int = 3) -> str:
     return "; ".join(text.strip().splitlines()[-lines:])
 
 
-def netgw_up(plan: "RunPlan", sha: str, job: str, run_dir: Path) -> None:
+def netgw_up(plan: RunPlan, sha: str, job: str, run_dir: Path) -> None:
     """Starts the mode's gateway for one analysis. Fails closed: when the gate or the
     gateway does not come up the analysis does not start."""
     cap = int(plan.timeout) + 300
@@ -714,7 +714,7 @@ def read_json(path: Path) -> dict:
         return {}
 
 
-def collect_netgw(sha: str, plan: "RunPlan", run_dir: Path, task_id: int) -> dict:
+def collect_netgw(sha: str, plan: RunPlan, run_dir: Path, task_id: int) -> dict:
     """What the network mode produced, in the shape the run report reads (the same
     object the Linux sandbox export carries), plus the TLS key log and the
     capture as downloads next to the result."""
@@ -871,11 +871,11 @@ def ids_offline(task_id: int, job: str) -> dict | None:
 
 
 def analyse_one(client: CapeClient, sha: str, sample: Path,
-                 requested_at: str, plan: "RunPlan | None" = None) -> dict:
+                 requested_at: str, plan: RunPlan | None = None) -> dict:
     started_at = now()
     kvm_lock = acquire_kvm_lock()
     net_mode = plan.network_mode if plan is not None else "isolated"
-    job = f"cape-{sha[:12]}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    job = f"cape-{sha[:12]}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
     run_dir = NETGW_RUNS / job
     gateway_up = False
     live_unit = ""
@@ -1048,7 +1048,6 @@ def sweep_stranded_claims(request_dir: Path) -> int:
     2x ANALYSIS_TIMEOUT rather than one).
     """
     recovered = 0
-    cutoff = time.time() - STALE_RUNNING_SECS
     for claimed in sorted(request_dir.glob("*.request.running")):
         base = claimed.name[: -len(".running")]
         sha = base[: -len(".request")] if base.endswith(".request") else ""
@@ -1062,7 +1061,7 @@ def sweep_stranded_claims(request_dir: Path) -> int:
             if age < STALE_RUNNING_SECS:
                 continue
             requested_at = datetime.fromtimestamp(
-                claimed.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+                claimed.stat().st_mtime, UTC).isoformat(timespec="seconds")
         except OSError:
             continue
         log(f"  [!] {sha}: stranded claim recovered "
@@ -1145,8 +1144,8 @@ def resolve_sample(sha: str) -> Path | None:
     return None
 
 
-def drain_cape_one(client: 'CapeClient', sha: str, sample: Path, claimed: Path,
-                   requested_at: str, plan: "RunPlan | None" = None) -> bool:
+def drain_cape_one(client: CapeClient, sha: str, sample: Path, claimed: Path,
+                   requested_at: str, plan: RunPlan | None = None) -> bool:
     """Analyse one sample and dispose of its claim. True when it completed.
 
     Both failure layers live here (#2246): the anticipated CapeError path
@@ -1258,7 +1257,7 @@ def drain() -> int:
 
         try:
             requested_at = datetime.fromtimestamp(
-                request.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+                request.stat().st_mtime, UTC).isoformat(timespec="seconds")
         except OSError:
             requested_at = now()
 

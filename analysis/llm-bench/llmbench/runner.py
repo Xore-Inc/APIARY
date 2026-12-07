@@ -7,11 +7,12 @@ import re
 import statistics
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from . import gpu
-from .ollama import Client, ChatResult, Stopped
+from .ollama import ChatResult, Client, Stopped
 
 
 def slug(model: str) -> str:

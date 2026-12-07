@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import timedelta, timezone
+from datetime import UTC, timedelta
 from datetime import datetime as dt
 from io import StringIO
 from pathlib import Path
@@ -23,38 +23,38 @@ from contracts import SessionAnalysis  # noqa: E402
 
 
 def config(**changes):
-    values = dict(
-        enabled=False,
-        dry_run=True,
-        allow_captured_data=False,
-        session_enabled=False,
-        payload_enabled=False,
-        daily_report_enabled=False,
-        es_host="http://elasticsearch:9200",
-        ollama_url="http://ollama:11434",
-        model="qwen3.5:4b",
-        expected_model_digest="a" * 64,
-        embedding_enabled=False,
-        embedding_model="nomic-embed-text",
-        embedding_expected_digest="b" * 64,
-        poll_interval=60,
-        max_content_chars=12000,
-        max_payload_bytes=1 << 20,
-        max_events_per_cycle=2000,
-        max_jobs_per_cycle=20,
-        max_payload_scan_files=5000,
-        max_payload_scan_bytes=64 << 20,
-        session_idle_seconds=300,
-        session_lookback_seconds=3600,
-        daily_report_hour=6,
-        context_length=8192,
+    values = {
+        "enabled": False,
+        "dry_run": True,
+        "allow_captured_data": False,
+        "session_enabled": False,
+        "payload_enabled": False,
+        "daily_report_enabled": False,
+        "es_host": "http://elasticsearch:9200",
+        "ollama_url": "http://ollama:11434",
+        "model": "qwen3.5:4b",
+        "expected_model_digest": "a" * 64,
+        "embedding_enabled": False,
+        "embedding_model": "nomic-embed-text",
+        "embedding_expected_digest": "b" * 64,
+        "poll_interval": 60,
+        "max_content_chars": 12000,
+        "max_payload_bytes": 1 << 20,
+        "max_events_per_cycle": 2000,
+        "max_jobs_per_cycle": 20,
+        "max_payload_scan_files": 5000,
+        "max_payload_scan_bytes": 64 << 20,
+        "session_idle_seconds": 300,
+        "session_lookback_seconds": 3600,
+        "daily_report_hour": 6,
+        "context_length": 8192,
         # Exercise the worker's deployable ceiling. The sessions benchmark's
         # 16000-token qualification budget is separate from this runtime cap.
-        output_tokens=2048,
-        keep_alive="10m",
-        payload_roots=(),
-        log_level="INFO",
-    )
+        "output_tokens": 2048,
+        "keep_alive": "10m",
+        "payload_roots": (),
+        "log_level": "INFO",
+    }
     values.update(changes)
     return worker.Config(**values)
 
@@ -737,7 +737,7 @@ class HealthcheckSinkErrorTests(unittest.TestCase):
         self.assertEqual(document["sink_errors"], {"daily_report": "ApiError"})
         self.assertNotIn("stage_errors", document)
         self.assertLessEqual(
-            (dt.now(timezone.utc) - dt.fromisoformat(document["updated_at"].replace("Z", "+00:00"))).total_seconds(),
+            (dt.now(UTC) - dt.fromisoformat(document["updated_at"].replace("Z", "+00:00"))).total_seconds(),
             60,
             "the status document must be fresh, or this test would pass for the wrong reason",
         )
@@ -758,7 +758,7 @@ class HealthcheckSinkErrorTests(unittest.TestCase):
     def test_healthcheck_failure_surfaces_sink_errors_alongside_a_real_failure(self):
         status = {
             "ok": False,
-            "updated_at": dt.now(timezone.utc).isoformat(),
+            "updated_at": dt.now(UTC).isoformat(),
             "stage_errors": {"sessions": "ValueError"},
             "sink_errors": {"daily_report": "ApiError"},
         }
@@ -960,7 +960,7 @@ class HealthcheckDiagnosticsTests(unittest.TestCase):
         self.cfg = config()
 
     def _stamp(self, age_seconds):
-        return (dt.now(timezone.utc) - timedelta(seconds=age_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return (dt.now(UTC) - timedelta(seconds=age_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def _write(self, **status):
         self.status_path.write_text(json.dumps(status), encoding="utf-8")

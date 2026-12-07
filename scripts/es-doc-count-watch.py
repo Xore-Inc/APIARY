@@ -41,7 +41,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ES_URL = os.environ.get("ELASTICSEARCH_URL", "https://elasticsearch:9243").rstrip("/")
@@ -128,7 +128,7 @@ def compare(previous: dict[str, dict], current: dict[str, dict], now_ms: int) ->
                     else "index is gone and no ILM delete phase covered it"
                 )
                 if due is not None:
-                    entry["delete_due"] = datetime.fromtimestamp(due / 1000, timezone.utc).strftime("%FT%TZ")
+                    entry["delete_due"] = datetime.fromtimestamp(due / 1000, UTC).strftime("%FT%TZ")
                 findings.append(entry)
         elif after["docs"] < before["docs"]:
             findings.append({
@@ -217,7 +217,7 @@ def refuse_es_decoy(url):
 def collect(state_dir: Path) -> int:
     refuse_es_decoy(ES_URL)
     targets = ",".join(FAMILIES)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     try:
         stats = es_get(f"/{targets}/_stats/docs?level=indices&expand_wildcards=open,hidden&ignore_unavailable=true&allow_no_indices=true")
         explain = es_get(f"/{targets}/_ilm/explain?expand_wildcards=open,hidden&filter_path=indices.*.managed,indices.*.policy,indices.*.lifecycle_date_millis")

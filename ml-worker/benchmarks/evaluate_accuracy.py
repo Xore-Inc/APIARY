@@ -23,16 +23,16 @@ import platform
 import sys
 import tempfile
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import numpy as np
 import pandas as pd
 from sklearn.decomposition import PCA
 from sklearn.ensemble import IsolationForest
 from sklearn.metrics import average_precision_score, roc_auc_score
-
 
 BENCHMARK_VERSION = "apiary-ml-worker-beth-tier2-v1"
 REPORT_VERSION = 1
@@ -243,7 +243,7 @@ def _inside_repository(path: Path) -> bool:
 
 
 def _md5(path: Path) -> str:
-    digest = hashlib.md5()
+    digest = hashlib.md5(usedforsecurity=False)
     with path.open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(chunk)
@@ -753,16 +753,20 @@ def _run_disposition_command(args: argparse.Namespace) -> int:
     try:
         from benchmarks.disposition_tier2 import (
             DispositionError,
-            print_report as print_disposition_report,
             run_disposition,
+        )
+        from benchmarks.disposition_tier2 import (
+            print_report as print_disposition_report,
         )
     except ImportError:
         # Already the __main__ copy: import the sibling module directly rather
         # than instantiating a second copy of this harness.
         from disposition_tier2 import (  # type: ignore[no-redef]
             DispositionError,
-            print_report as print_disposition_report,
             run_disposition,
+        )
+        from disposition_tier2 import (
+            print_report as print_disposition_report,
         )
 
     try:
@@ -793,14 +797,18 @@ def _run_alerting_trust_command(args: argparse.Namespace) -> int:
     try:
         from benchmarks.alerting_trust import (
             AlertingTrustError,
-            print_report as print_trust_report,
             run_alerting_trust,
+        )
+        from benchmarks.alerting_trust import (
+            print_report as print_trust_report,
         )
     except ImportError:
         from alerting_trust import (  # type: ignore[no-redef]
             AlertingTrustError,
-            print_report as print_trust_report,
             run_alerting_trust,
+        )
+        from alerting_trust import (
+            print_report as print_trust_report,
         )
 
     try:

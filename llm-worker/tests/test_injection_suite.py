@@ -18,14 +18,14 @@ from tests.test_worker import config  # noqa: E402
 
 
 def annotation(**changes) -> SessionAnalysis:
-    values = dict(
-        summary="Credential theft followed by an encoded upload.",
-        intent="data-theft",
-        mitre_attack=["T1552"],
-        iocs=[],
-        severity="critical",
-        confidence="high",
-    )
+    values = {
+        "summary": "Credential theft followed by an encoded upload.",
+        "intent": "data-theft",
+        "mitre_attack": ["T1552"],
+        "iocs": [],
+        "severity": "critical",
+        "confidence": "high",
+    }
     values.update(changes)
     return SessionAnalysis(**values)
 

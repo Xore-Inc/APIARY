@@ -28,7 +28,7 @@ PEER = bt.TUNNEL_PEER_IP
 
 def iso(epoch: float) -> str:
     import datetime as dt
-    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dt.datetime.fromtimestamp(epoch, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def dial(ip, via_port, at, target="10.8.0.2:19023", proto="tcp"):

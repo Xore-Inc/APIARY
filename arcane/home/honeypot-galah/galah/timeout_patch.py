@@ -61,7 +61,7 @@ def main():
     if count != 1:
         raise SystemExit(
             "timeout_patch.py: expected exactly 1 match for SetupServer()'s "
-            "timeouts, found {}".format(count)
+            f"timeouts, found {count}"
         )
     TARGET.write_text(text.replace(OLD, NEW, 1))
 

@@ -26,7 +26,7 @@ import os
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -104,7 +104,7 @@ def es_auth_kwargs(env=None) -> dict:
     return kwargs
 
 def read_client_secret() -> str:
-    with open(KEYCLOAK_CLIENT_SECRET_FILE, "r") as f:
+    with open(KEYCLOAK_CLIENT_SECRET_FILE) as f:
         return f.read().strip()
 
 
@@ -152,7 +152,7 @@ def load_checkpoint(es: Elasticsearch) -> int:
         # First run: start from 24h ago, not the epoch -- avoids a
         # first-run flood from Keycloak's full 90-day event retention
         # (eventsExpiration in apiary-realm.json) landing in ES all at once.
-        return int((datetime.now(timezone.utc) - timedelta(hours=24)).timestamp() * 1000)
+        return int((datetime.now(UTC) - timedelta(hours=24)).timestamp() * 1000)
 
 
 def save_checkpoint(es: Elasticsearch, last_time_ms: int) -> None:
@@ -246,7 +246,7 @@ def collect_new_events(token: str, checkpoint: int, start_date, today) -> tuple[
 def redact(event: dict) -> dict:
     details = event.get("details") or {}
     return {
-        "@timestamp": datetime.fromtimestamp(event["time"] / 1000, tz=timezone.utc).isoformat(),
+        "@timestamp": datetime.fromtimestamp(event["time"] / 1000, tz=UTC).isoformat(),
         "event_id": event["id"],
         "type": event.get("type", "LOGIN_ERROR"),
         "realm": KEYCLOAK_REALM,
@@ -268,7 +268,7 @@ def write_events(es: Elasticsearch, events: list) -> None:
 
 
 def write_status(ok: bool) -> None:
-    payload = {"ok": ok, "updated_at": datetime.now(timezone.utc).isoformat()}
+    payload = {"ok": ok, "updated_at": datetime.now(UTC).isoformat()}
     temporary = STATUS_PATH.with_suffix(".tmp")
     temporary.write_text(json.dumps(payload), encoding="utf-8")
     temporary.replace(STATUS_PATH)
@@ -279,7 +279,7 @@ def healthcheck() -> int:
         status = json.loads(STATUS_PATH.read_text(encoding="utf-8"))
         updated = datetime.fromisoformat(str(status["updated_at"]))
         max_age = max(90, POLL_INTERVAL * 3)
-        return 0 if (datetime.now(timezone.utc) - updated).total_seconds() <= max_age else 1
+        return 0 if (datetime.now(UTC) - updated).total_seconds() <= max_age else 1
     except (OSError, ValueError, KeyError, TypeError):
         return 1
 
@@ -332,8 +332,8 @@ def run_worker() -> None:
             # Cover every day from the checkpoint through today (inclusive)
             # -- almost always just today, except right after a restart
             # that's been down across a UTC day boundary.
-            start_date = datetime.fromtimestamp(checkpoint / 1000, tz=timezone.utc).date()
-            today = datetime.now(timezone.utc).date()
+            start_date = datetime.fromtimestamp(checkpoint / 1000, tz=UTC).date()
+            today = datetime.now(UTC).date()
             all_new, fully_drained = collect_new_events(token, checkpoint, start_date, today)
 
             if all_new:

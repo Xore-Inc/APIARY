@@ -30,8 +30,8 @@ import glob
 import json
 import os
 import pathlib
-import re
 import queue
+import re
 import shutil
 import signal
 import socket
@@ -91,7 +91,7 @@ def jload(path):
 
 
 def now():
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def say(msg=""):
@@ -202,7 +202,7 @@ def label(score):
 def plain(raw):
     """Last meaningful line of tool output, ANSI stripped, for one-line warnings."""
     text = re.sub(r"\x1b\[[0-9;]*m", "", raw.decode(errors="replace"))
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     return (lines[-1] if lines else "no output")[:160]
 
 
@@ -576,7 +576,7 @@ def _mcp_scan(tools, headdir, files, repo):
                         "fp": (f, line_fp(headdir, f, i["issue_start_line"]))})
         return out
     except (ValueError, KeyError) as e:
-        raise ToolUnavailable("MCP answer unreadable: %s" % e)
+        raise ToolUnavailable("MCP answer unreadable: %s" % e) from e
     finally:
         kill_group(proc)
 

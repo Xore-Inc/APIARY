@@ -13,12 +13,12 @@ either.
 
 Usage: sandbox/windows/vnc-bridge/tests/test_server.py
 """
-import unittest
 import os
 import socket
 import sys
 import threading
 import time
+import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import server  # noqa: E402
@@ -118,7 +118,7 @@ def test_negotiate_and_filter_forwards_allowed_drops_input():
             if not chunk:
                 break
             received += chunk
-    except socket.timeout:
+    except TimeoutError:
         pass
 
     check(received == expected,
@@ -296,7 +296,8 @@ class AccessControlTests(unittest.TestCase):
             b.close()
 
     def test_a_short_token_file_is_refused(self):
-        import tempfile, os
+        import os
+        import tempfile
         with tempfile.NamedTemporaryFile("w", delete=False) as handle:
             handle.write("short\n")
         try:

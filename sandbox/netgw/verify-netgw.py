@@ -52,7 +52,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -323,7 +323,7 @@ def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=24) as pool:
                 outcomes = list(pool.map(lambda t: tcp_probe(t[1], t[2]), tlist))
-            for (name, host, port, klass), (observed, detail) in zip(tlist, outcomes):
+            for (name, host, port, klass), (observed, detail) in zip(tlist, outcomes, strict=False):
                 # Through the host bridge MAC nothing may ever answer, public ports included.
                 expect = "blocked" if via == "host-bridge" else expectation(mode, klass)
                 result(f"tcp-{via}-{name}", expect, observed, f"{host}:{port} {detail}")
@@ -702,7 +702,7 @@ def part_b_windows(profile, mode, evidence, tls, tor_country, guest_image="win11
     tlist = targets(profile)
     icmp = "answers" if mode == "guarded" else "blocked" if mode in ("tor", "isolated") else "contained"
     script = windows_probe(profile, mode, icmp, tls, ("host-bridge-smb", "blocked", SPECS["windows"]["host_ip"], 445))
-    probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-winprobe-{uuid.uuid4().hex[:8]}"
+    probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-winprobe-{uuid.uuid4().hex[:8]}"  # noqa: S108 - TMPDIR fallback with a random suffix
     probe_dir.mkdir(mode=0o700)
     probe = probe_dir / "probe.ps1"
     probe.write_text(f"$env:APIARY_TARGETS = '{target_arg(tlist, mode, ';')}'\n" + script, encoding="utf-8-sig")
@@ -791,7 +791,7 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     tcp_timeout = "12" if guest_image == "debian-arm64" else "4"
     script = (LINUX_PROBE.replace("__MODE__", mode).replace("__ICMP__", icmp).replace("__TLS__", "1" if tls else "0")
               .replace("__TCPT__", tcp_timeout))
-    probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-probe-{uuid.uuid4().hex[:8]}"
+    probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-probe-{uuid.uuid4().hex[:8]}"  # noqa: S108 - TMPDIR fallback with a random suffix
     probe_dir.mkdir(mode=0o755)
     probe = probe_dir / "netgw-probe-guest.sh"
     probe.write_text(f"#!/bin/bash\nTARGETS={shlex.quote(target_arg(tlist, mode))}\n" + script.split("\n", 1)[1])
@@ -856,7 +856,7 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
     cape = importlib.util.spec_from_file_location("vci", source)
     vci = importlib.util.module_from_spec(cape)
     cape.loader.exec_module(vci)
-    domain, golden, overlay = vci.DOMAIN, vci.GOLDEN, vci.OVERLAY
+    domain, golden, _overlay = vci.DOMAIN, vci.GOLDEN, vci.OVERLAY
     state = run(["virsh", "domstate", domain]).stdout.strip()
     if state != "shut off":
         check("guest-domain-idle", False, f"{domain} is {state}; not touching it")
@@ -981,7 +981,7 @@ def main():
         sys.exit("isolated has its own gate on the other routes: verify-linux-isolation.sh --guest, cape/verify-cape-isolation.py --guest")
     evidence = Path(args.evidence)
     evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
-    note(f"# netgw isolation probe {args.profile}/{mode}, {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}")
+    note(f"# netgw isolation probe {args.profile}/{mode}, {datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}, host {socket.gethostname()}")
     tor_country = args.tor_country if mode == "tor" else "any"
     # isolated (windows only): no gateway of ours, INetSim is the long-running one of
     # honeypot-windows-gateway.service; the bridge gate (static) plus the in-guest probe is the check.
@@ -1028,7 +1028,6 @@ def main():
             data = json.loads(counters.read_text())
             check(f"partA-host-guard-leaks-zero-{label}", data.get("host_guard_leaks", 1) == 0, json.dumps(data.get("host_guard_drops")))
         # off-bridge capture of Part A
-        links_end = evidence / "interfaces-at-end.txt"
         if mode in ("tor", "guarded", "proxy"):
             allowed += [netgw.EGRESS_BRIDGE]
             for during in sorted(evidence.glob("interfaces-during-*.txt")):

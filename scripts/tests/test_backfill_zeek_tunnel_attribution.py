@@ -11,7 +11,6 @@ from __future__ import annotations
 import importlib.util
 import sys
 import unittest
-from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,7 +25,7 @@ ATTACKER = "203.0.113.9"
 
 def iso(epoch: int) -> str:
     import datetime as dt
-    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dt.datetime.fromtimestamp(epoch, dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def dial(at, ip=ATTACKER, via=51000, target="10.8.0.2:19023", proto="tcp", event="connect"):

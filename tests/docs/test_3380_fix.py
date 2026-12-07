@@ -129,7 +129,7 @@ def test_the_written_config_is_keyed_to_the_verdict_not_the_variable():
         f"`mirror` must start empty so an unprobed run cannot inherit it "
         f"(#3380); got {assignments[0]!r}"
     )
-    assert f'mirror="$MIRROR"' in run, (
+    assert 'mirror="$MIRROR"' in run, (
         "the verified mirror must be carried from the variable after a 200 (#3380)"
     )
     verdict_pos = run.index('= "200"')

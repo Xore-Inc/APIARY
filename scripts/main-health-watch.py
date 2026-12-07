@@ -31,7 +31,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 LABEL = "main-red-alarm"
 # Every workflow that runs on main. The base-image scan and CodeQL were not
@@ -111,7 +111,7 @@ def untested_head(repo: str, before: str | None = None) -> dict | None:
     query = f"repos/{repo}/commits?sha=main&per_page=1" + (f"&until={before}" if before else "")
     [head] = gh_json("api", query)
     committed = datetime.fromisoformat(head["commit"]["committer"]["date"].replace("Z", "+00:00"))
-    now = datetime.fromisoformat(before.replace("Z", "+00:00")) if before else datetime.now(timezone.utc)
+    now = datetime.fromisoformat(before.replace("Z", "+00:00")) if before else datetime.now(UTC)
     if now - committed < UNTESTED_AFTER:
         return None
     missing = [

@@ -133,7 +133,7 @@ def main() -> int:
     attack = sorted(glob.glob(f"{ATTACK_DIR}/enterprise-attack*.json"))
     if attack:
         from sigma.data import mitre_attack
-        mitre_attack.set_cache_dir("/tmp/pysigma-attack")
+        mitre_attack.set_cache_dir("/tmp/pysigma-attack")  # noqa: S108 - the worker unit runs with PrivateTmp=true
         mitre_attack.set_url(attack[-1])
     else:
         skipped["attacktag"] = "no local MITRE ATT&CK release mounted"
@@ -143,7 +143,7 @@ def main() -> int:
     docs = split_documents(request.get("yaml") or "")
     limit = int(request.get("max_rules") or 5)
     rules = [lint_one(d, str(request.get("model") or ""), validators, backend) for d in docs[:limit]]
-    for extra in docs[limit:]:
+    for _extra in docs[limit:]:
         rules.append({"title": "", "ok": False, "errors": [f"more than {limit} rules; the rest are not checked"],
                       "warnings": [], "rule": ""})
     print(json.dumps({

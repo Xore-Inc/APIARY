@@ -49,9 +49,9 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import pathlib
 import shutil
+import stat
 import subprocess
 import threading
 from contextlib import contextmanager
@@ -416,7 +416,7 @@ class _StubElasticsearch:
         # A name maps to whatever index.lifecycle.name it currently carries, or
         # to None for "unmanaged, adopt me". A list is also accepted and reads
         # as all-unmanaged, so the fixtures above stay terse.
-        self.indices = {name: None for name in indices} if not isinstance(indices, dict) else dict(indices)
+        self.indices = dict.fromkeys(indices) if not isinstance(indices, dict) else dict(indices)
         self.deleted: list[str] = []
         self.put_index_templates: dict = {}
         self.put_ilm_policies: dict = {}

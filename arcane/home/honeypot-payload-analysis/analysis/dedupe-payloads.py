@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import time
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 
@@ -41,7 +41,7 @@ def prune_old_directories(root: Path, retention_days: int, today: date | None = 
     """
     if retention_days <= 0 or not root.exists():
         return {"directories_removed": 0, "bytes_removed": 0}
-    today = today or datetime.now(timezone.utc).date()
+    today = today or datetime.now(UTC).date()
     removed_dirs = 0
     removed_bytes = 0
     for entry in sorted(root.iterdir()):
@@ -145,7 +145,7 @@ def dedupe(roots, state: Path) -> dict:
                 errors.append(f"{path}: {error}")
 
     result = {
-        "completed_at": datetime.now(timezone.utc).isoformat(),
+        "completed_at": datetime.now(UTC).isoformat(),
         "paths_examined": paths_examined,
         "files_hashed": hashed,
         "bytes_hashed": bytes_hashed,

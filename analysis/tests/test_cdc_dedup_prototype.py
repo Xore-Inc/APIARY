@@ -180,7 +180,7 @@ def _row_aware_dedup(runs: list, seen: set = None):
     for data in runs:
         rows = data.split(b"\r\n")
         row_hashes = [hashlib.blake2b(r, digest_size=16).digest() for r in rows]
-        shared_bytes = sum(len(r) + 2 for r, h in zip(rows, row_hashes) if h in seen)
+        shared_bytes = sum(len(r) + 2 for r, h in zip(rows, row_hashes, strict=False) if h in seen)
         results.append({'size': len(data), 'shared_bytes': shared_bytes,
                          'new_bytes': len(data) - shared_bytes})
         seen.update(row_hashes)

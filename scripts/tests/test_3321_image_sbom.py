@@ -296,7 +296,7 @@ exit {rc}
     def test_the_flags_match_the_base_image_scan(self) -> None:
         """Same policy as image-security-scan.yml, or a digest's finding and
         a base image's finding get graded two different ways."""
-        trivy = self.stub_trivy("clean")
+        self.stub_trivy("clean")
         recorder = self.tmp / "recorder"
         _write_exec(
             recorder,

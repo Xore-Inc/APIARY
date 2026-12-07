@@ -7,7 +7,7 @@ import json
 import re
 import subprocess
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 MAX_TEXT = 32768
@@ -274,14 +274,14 @@ def process_tree(trace_dir: Path, day: str, user: str, max_files: int = 4000, ma
 def files_written(changed: list, limit: int = 300):
     """#4182: the files the run created or changed (path, size, mtime) for the
     dashboard's Files panel; browser caches and the result folder left out."""
-    noise = ("/.cache/", "/var/lib/honeypot-result", "/.mozilla/firefox/", "/.config/mozilla/", "/.config/google-chrome/", "/.config/libreoffice/", "/proc/", "/tmp/.X11-unix")
+    noise = ("/.cache/", "/var/lib/honeypot-result", "/.mozilla/firefox/", "/.config/mozilla/", "/.config/google-chrome/", "/.config/libreoffice/", "/proc/", "/tmp/.X11-unix")  # noqa: S108 - noise path filter, not a file
     out = []
     for row in changed:
         parts = row.split("\t")
         if len(parts) < 3 or any(n in parts[0] for n in noise):
             continue
         try:
-            at = datetime.fromtimestamp(float(parts[2]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            at = datetime.fromtimestamp(float(parts[2]), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         except (ValueError, OverflowError, OSError):
             at = ""
         out.append({"path": parts[0][:1024], "process": "", "at": at, "op": "written"})

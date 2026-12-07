@@ -51,7 +51,9 @@ STRFTIME_LINE = re.compile(r"\bstrftime\s*\(")
 # and %SZ together, so prose examples get policed right along with code.
 DATE_LINE = re.compile(r"\bdate\b")
 # Explicit UTC sources acceptable on the same logical line.
-PY_OK = re.compile(r"\bgmtime\b|timezone\.utc|datetime\.UTC|\butcnow\b")
+# `UTC` alone is `from datetime import UTC` (pyupgrade's spelling of
+# timezone.utc since 3.11, #4460), passed as an argument or tz= value.
+PY_OK = re.compile(r"\bgmtime\b|timezone\.utc|\b\w+\.UTC\b|[(,=]\s*UTC\b|\butcnow\b")
 SH_OK = re.compile(r"\bdate\s+(?:-[a-zA-Z]*u|--utc)")
 # Inline exemption: the reason travels with the excused line.
 WAIVER = "utc-verified"

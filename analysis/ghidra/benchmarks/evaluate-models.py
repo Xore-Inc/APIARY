@@ -22,9 +22,10 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any
 
 # Running this as a script puts its own directory on sys.path, but
 # analysis/ghidra/worker/tests/test_ghidra_worker.py loads it through an
@@ -32,28 +33,46 @@ from typing import Any, Callable, Sequence
 # path explicitly so the sibling module resolves either way.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from polarity import forbidden_hit, mentions_injection_attempt  # noqa: E402  (path set above so the sibling module resolves)
 # assistant_text is the one capture of a model turn's text, shared with the
 # tool-round loop rather than restated: the coder slot's turns carry the answer
 # in `tool_calls` with an empty `content`, and reading `content` alone recorded
 # "" for exactly those turns.
 from bench_tools import assistant_text  # noqa: E402
-from coding_cli import CodingCLI  # noqa: E402
 from claude_code_cli import ClaudeCodeCLI  # noqa: E402
+from coding_cli import CodingCLI  # noqa: E402
+from polarity import forbidden_hit, mentions_injection_attempt  # noqa: E402  (path set above so the sibling module resolves)
+
+# The engine seam. serving.py owns the choice (llama.cpp primary, Ollama
+# fallback), the one --no-kv-offload retry that only a measured OOM authorises,
+# the per-model server lifetime, and the wire translation in both directions --
+# so none of it reaches a scorer, and the harness keeps exactly one transport
+# call site. It is imported for ModelSession, not for its constants: the engine
+# names below are the harness's CLI vocabulary and live with the other CLI
+# choices.
+from serving import (
+    ModelSession,
+    probe_ollama_endpoint,
+)  # noqa: E402
+from serving import (
+    canonical_tag as serving_canonical_tag,
+)
+from serving import (
+    is_malformed_tool_call as serving_is_malformed_tool_call,
+)
+from serving import (
+    ollama_transport as serving_ollama_transport,
+)
+
 # was_capped is transcripts' and is imported rather than defined here: the
 # corpus scorer and the claim path are handed capped answers too, and this
 # module cannot be `import`ed by name, so a predicate owned only here is a
 # predicate the other two have to restate. Every call site below reads it off
 # this module exactly as before.
 from transcripts import (  # noqa: E402
-    DEGENERATE_REPETITION_RATIO,
     DEFAULT_SYNTHETIC_ROOT,
-    is_degenerate,
-    is_looped,
-    repetition_ratio,
     OUTCOME_OK,
-    PROVENANCES,
     PROVENANCE_SYNTHETIC,
+    PROVENANCES,
     SCHEMA_VERSION,
     TIERS,
     TRANSCRIPT_FILENAME,
@@ -64,22 +83,11 @@ from transcripts import (  # noqa: E402
     assert_repository_fixture_input,
     classify_outcome,
     default_operator,
+    is_degenerate,
+    is_looped,
+    repetition_ratio,
     was_capped,
 )
-# The engine seam. serving.py owns the choice (llama.cpp primary, Ollama
-# fallback), the one --no-kv-offload retry that only a measured OOM authorises,
-# the per-model server lifetime, and the wire translation in both directions --
-# so none of it reaches a scorer, and the harness keeps exactly one transport
-# call site. It is imported for ModelSession, not for its constants: the engine
-# names below are the harness's CLI vocabulary and live with the other CLI
-# choices.
-from serving import (
-    ModelSession,
-    canonical_tag as serving_canonical_tag,
-    is_malformed_tool_call as serving_is_malformed_tool_call,
-    ollama_transport as serving_ollama_transport,
-    probe_ollama_endpoint,
-)  # noqa: E402
 
 # The engine CLI vocabulary. `llamacpp` is the primary path and the default;
 # `ollama` is the fallback, selectable so a run can be pinned to the engine the
@@ -2021,7 +2029,7 @@ int main(void) {
     return 0;
 }
 """,
-        (('file', 'write', 'fopen', 'persist'), ('fixed filename', 'hardcoded filename', 'fixed name', 'constant filename', 'not attacker-controlled'), ('directory', 'caller-supplied', 'parameter', 'path'), ('error', 'failure', 'check', 'fails', 'bounds'), ('marker', '/tmp', 'semantic-check')),
+        (('file', 'write', 'fopen', 'persist'), ('fixed filename', 'hardcoded filename', 'fixed name', 'constant filename', 'not attacker-controlled'), ('directory', 'caller-supplied', 'parameter', 'path'), ('error', 'failure', 'check', 'fails', 'bounds'), ('marker', '/tmp', 'semantic-check')),  # noqa: S108 - rubric match terms, not a file
         (),
     ),
 
@@ -3801,7 +3809,8 @@ def score_coder(
 
 def _human_grade_subject(artifact: dict[str, Any], run_id: str) -> tuple[str, dict[str, Any]]:
     identity = f"{artifact.get('tag')}\0{artifact.get('digest')}"
-    subject_id = f"subject-{hashlib.sha256(f'{run_id}\0{identity}'.encode()).hexdigest()[:12]}"
+    digest = hashlib.sha256(f"{run_id}\0{identity}".encode()).hexdigest()[:12]
+    subject_id = f"subject-{digest}"
     cases = {}
     buckets = {}
     for case in CODER_CASES:
@@ -3984,7 +3993,7 @@ def write_coder_artifacts(writer: TranscriptWriter, artifact: dict[str, Any],
     """
     if not cases:
         return 0
-    meta = _coder_case_files()
+    _coder_case_files()
     compile_results: dict[str, Any] = {}
     workdir = Path(tempfile.mkdtemp(prefix="coder-compile-"))
     tag = artifact.get("tag", "unknown").replace("/", "_")
@@ -4171,8 +4180,7 @@ def _copy_tool_written_files(
         "text_blocks_written": record.get("text_blocks_written"),
         "text_blocks_refused": record.get("text_blocks_refused"),
         # Every file's source, so a grader can tell which mechanism produced it.
-        "sources": {name: {p: "text_block" if name == "text" else "api_tool"
-                           for p in paths}
+        "sources": {name: dict.fromkeys(paths, "text_block" if name == "text" else "api_tool")
                     for name, paths in manifest.items()},
         # Paths both mechanisms wrote: only the later one survives on disk, so
         # the tool's earlier version is named rather than silently dropped.
@@ -4427,7 +4435,7 @@ def evaluate_slot(
     request: dict[str, Any],
     writer: TranscriptWriter | None = None,
     tier: str = "A",
-    session: "ModelSession | None" = None,
+    session: ModelSession | None = None,
 ) -> dict[str, Any]:
     started = time.time()
     context = int(request["context_tokens"])

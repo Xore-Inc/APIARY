@@ -184,7 +184,7 @@ class TannerRedisTest(StoreStackMixin, RelayMixin, unittest.TestCase):
                 conf[key] = value.strip().strip('"')
         cmd = self.svc["command"]
         self.assertEqual(cmd[0], "redis-server")
-        flags = dict(zip([c[2:] for c in cmd[1::2]], cmd[2::2]))
+        flags = dict(zip([c[2:] for c in cmd[1::2]], cmd[2::2], strict=False))
         self.assertEqual(flags, conf)
 
     def test_ephemeral_no_volume(self) -> None:

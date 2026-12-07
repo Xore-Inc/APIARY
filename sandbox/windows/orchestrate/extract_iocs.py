@@ -15,13 +15,12 @@ Outputs:
 Requires: pip install python-evtx lxml
 """
 
-import re
 import json
-import csv
-import sys
 import logging
+import re
+import sys
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, timezone
 
 log = logging.getLogger(__name__)
 
@@ -67,13 +66,14 @@ def parse_sysmon_evtx(evtx_path: Path) -> dict:
     iocs = {'dns_queries': [], 'network_connections': [], 'processes': [],
             'dns_domains': set(), 'remote_ips': set()}
     try:
+        import xml.etree.ElementTree as ET
+
         from Evtx.Evtx import Evtx
         from Evtx.Views import evtx_file_xml_view
-        import xml.etree.ElementTree as ET
 
         with Evtx(str(evtx_path)) as log_file:
             for xml_str, _ in evtx_file_xml_view(log_file):
-                root = ET.fromstring(xml_str)
+                root = ET.fromstring(xml_str)  # noqa: S314 - ElementTree resolves no external entities; expat caps entity expansion
                 ns   = {'e': 'http://schemas.microsoft.com/win/2004/08/events/event'}
                 eid  = root.find('.//e:EventID', ns)
                 if eid is None:
@@ -135,9 +135,10 @@ def parse_ps_scriptblock(evtx_path: Path, url_run: bool = False) -> dict:
     """Extract URLs and suspicious patterns from PowerShell ScriptBlock logs."""
     iocs = {'ps_urls': [], 'ps_scripts': [], 'download_cradles': [], 'own_script_blocks': 0}
     try:
+        import xml.etree.ElementTree as ET
+
         from Evtx.Evtx import Evtx
         from Evtx.Views import evtx_file_xml_view
-        import xml.etree.ElementTree as ET
 
         CRADLE_PATTERNS = [
             r'DownloadString', r'DownloadFile', r'Invoke-WebRequest',
@@ -148,7 +149,7 @@ def parse_ps_scriptblock(evtx_path: Path, url_run: bool = False) -> dict:
 
         with Evtx(str(evtx_path)) as lf:
             for xml_str, _ in evtx_file_xml_view(lf):
-                root = ET.fromstring(xml_str)
+                root = ET.fromstring(xml_str)  # noqa: S314 - ElementTree resolves no external entities; expat caps entity expansion
                 ns   = {'e': 'http://schemas.microsoft.com/win/2004/08/events/event'}
                 eid  = root.find('.//e:EventID', ns)
                 if eid is None or int(eid.text) != 4104:
@@ -280,7 +281,7 @@ def extract_all(run_dir: Path, sample_path: Path = None) -> dict:
     """
     iocs = {
         'sha256':      run_dir.name,
-        'extracted_at': datetime.now(timezone.utc).isoformat(),
+        'extracted_at': datetime.now(UTC).isoformat(),
         'sysmon':      {},
         'powershell':  {},
         'fakenet':     {},

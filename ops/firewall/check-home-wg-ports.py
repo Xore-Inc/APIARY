@@ -4,12 +4,13 @@ import re
 import sys
 from pathlib import Path
 
+import yaml  # Already used by the repository's Compose checks.
+
 root = Path(__file__).resolve().parents[2]
 allowlist = Path(__file__).with_name("hosts") / "homeserver-wg-ports.txt"
 allowed = {tuple(line.split()) for line in allowlist.read_text().splitlines() if line and not line.startswith("#")}
 required = set()
 
-import yaml  # Already used by the repository's Compose checks.
 
 for path in (root / "arcane/home").rglob("compose.y*ml"):
     for service in (yaml.safe_load(path.read_text()).get("services") or {}).values():
@@ -20,7 +21,7 @@ for path in (root / "arcane/home").rglob("compose.y*ml"):
             if "${" in spec:
                 raise ValueError(f"unresolved Compose port in {path}: {spec}")
             host, published, target = spec.rsplit(":", 2)
-            if host in {"10.8.0.2", "0.0.0.0"}:
+            if host in {"10.8.0.2", "0.0.0.0"}:  # noqa: S104 - compares a compose bind address
                 required.add((target.partition("/")[2] or "tcp", published))
 
 if len(sys.argv) > 2:

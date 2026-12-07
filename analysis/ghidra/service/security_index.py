@@ -259,8 +259,8 @@ def build_security_index(functions, imports, xrefs, max_decompile_functions=None
     for i, entry in enumerate(scored, start=1):
         entry["rank"] = i
 
-    bands = {b: 0 for b in BANDS}
-    categories = {c: 0 for c in CATEGORIES}
+    bands = dict.fromkeys(BANDS, 0)
+    categories = dict.fromkeys(CATEGORIES, 0)
     root_count = 0
     for entry in scored:
         bands[entry["band"]] += 1

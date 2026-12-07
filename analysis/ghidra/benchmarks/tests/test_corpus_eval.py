@@ -64,7 +64,7 @@ def make_manifest(tmp):
 
 def make_rubric(tmp):
     path = Path(tmp) / "rubric.json"
-    path.write_text(json.dumps({"cases": {case: RUBRIC_ENTRY for case in corpus_eval.CASES8}}))
+    path.write_text(json.dumps({"cases": dict.fromkeys(corpus_eval.CASES8, RUBRIC_ENTRY)}))
     return str(path)
 
 

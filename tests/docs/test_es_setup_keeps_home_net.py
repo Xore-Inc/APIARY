@@ -36,7 +36,7 @@ def _run(tmp_path, live, **env):
     run_env = {k: v for k, v in os.environ.items() if k not in ("ES_HOME_NET", "PUBLIC_IP")}
     run_env.update(PATH=f"{bindir}:{os.environ['PATH']}", FAKE_CURL_LOG=str(log), FAKE_GEOIP=live, **env)
     res = subprocess.run(["sh", str(SETUP)], capture_output=True, text=True, env=run_env, timeout=120)
-    puts = [l for l in log.read_text().splitlines() if "-X PUT" in l and "_ingest/pipeline/geoip-honeypot" in l]
+    puts = [ln for ln in log.read_text().splitlines() if "-X PUT" in ln and "_ingest/pipeline/geoip-honeypot" in ln]
     return res, puts
 
 

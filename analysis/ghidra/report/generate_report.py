@@ -581,7 +581,7 @@ def main() -> int:
     try:
         result = json.loads(result_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise SystemExit(f"could not read {result_path}: {exc}")
+        raise SystemExit(f"could not read {result_path}: {exc}") from exc
 
     filename = build_report(result, results_dir)
     if filename is None:

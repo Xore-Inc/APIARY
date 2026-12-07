@@ -264,7 +264,7 @@ def lint(rules_yaml: str, model: str, ref: str, runner=subprocess.run) -> dict:
     no capabilities) over the model's YAML. Returns its JSON answer."""
     image = sigma_image()
     cmd = ["docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
-           "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:size=96m", "-e", "HOME=/tmp",
+           "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:size=96m", "-e", "HOME=/tmp",  # noqa: S108 - tmpfs mount inside the container
            "--mount", f"type=bind,source={SIGMA_LINT},target=/opt/sigma_lint.py,readonly"]
     if os.path.isdir(ATTACK_DIR):
         cmd += ["--mount", f"type=bind,source={os.path.realpath(ATTACK_DIR)},target=/opt/attack,readonly"]

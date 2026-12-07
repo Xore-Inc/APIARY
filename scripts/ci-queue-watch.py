@@ -46,7 +46,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 STALL_MINUTES = int(os.environ.get("CI_QUEUE_STALL_MINUTES", "60"))
@@ -57,7 +57,7 @@ HEARTBEAT_NAME = "CI heartbeat"
 SCAN_DAYS = 1
 
 
-def fail(msg: str) -> "None":
+def fail(msg: str) -> None:
     print(f"FAIL: {msg}", file=sys.stderr)
     sys.exit(1)
 
@@ -92,8 +92,8 @@ def gh_json_pages(endpoint: str) -> list[dict]:
 def stalled_runs() -> list[dict]:
     if not REPO:
         fail("GITHUB_REPOSITORY must be set")
-    scan_since = (datetime.now(timezone.utc) - timedelta(days=SCAN_DAYS)).strftime("%Y-%m-%d")
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=STALL_MINUTES)
+    scan_since = (datetime.now(UTC) - timedelta(days=SCAN_DAYS)).strftime("%Y-%m-%d")
+    cutoff = datetime.now(UTC) - timedelta(minutes=STALL_MINUTES)
     pages = gh_json_pages(
         f"repos/{REPO}/actions/runs?per_page=100&created=>={scan_since}"
     )
@@ -185,7 +185,7 @@ def main() -> int:
             return 0
         open_issue = open_stall_issue()
         if open_issue:
-            now = datetime.now(timezone.utc).strftime("%FT%TZ")
+            now = datetime.now(UTC).strftime("%FT%TZ")
             gh(
                 "issue", "close", open_issue, "-R", REPO,
                 "--comment",
@@ -204,7 +204,7 @@ def main() -> int:
     ]
     print("\n".join(lines))
 
-    now = datetime.now(timezone.utc).strftime("%FT%TZ")
+    now = datetime.now(UTC).strftime("%FT%TZ")
     body = "\n".join(
         [
             f"Sweep at {now}: **{len(stale)}** run(s) queued for more than "

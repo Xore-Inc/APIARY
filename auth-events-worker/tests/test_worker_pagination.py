@@ -20,7 +20,7 @@ service behind them) and pin four behaviors:
    incompletely-drained one, so the checkpoint can never sprint past a gap.
 """
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -46,7 +46,7 @@ class FakeResponse:
 def synth_day(day_iso: str, count: int) -> list:
     """A synthetic LOGIN_ERROR array for one UTC day: stable unique ids,
     strictly increasing epoch-millis times inside that day."""
-    base = int(datetime.fromisoformat(day_iso).replace(tzinfo=timezone.utc).timestamp() * 1000)
+    base = int(datetime.fromisoformat(day_iso).replace(tzinfo=UTC).timestamp() * 1000)
     return [{"id": f"{day_iso}-{i:06d}", "time": base + i * 1000, "type": "LOGIN_ERROR"} for i in range(count)]
 
 
@@ -150,7 +150,7 @@ def test_completeness_does_not_depend_on_keycloaks_return_order(kc):
     # positions, so overlap between windows would be harmless too.
     day = "2026-08-23"
     events_in_day = synth_day(day, 2500)
-    server = kc(FakeKeycloak({day: list(reversed(events_in_day))}))
+    kc(FakeKeycloak({day: list(reversed(events_in_day))}))
 
     fetched, drained = worker.fetch_login_errors("token", day, page_size=PAGE_SIZE, max_pages=50)
 
@@ -217,7 +217,7 @@ def test_collect_new_events_filters_sub_day_and_survives_overlapping_refetches(m
     # spanned midnight); only events above the new checkpoint may come back,
     # keeping the pipeline duplicate-free via the _id-overwrite contract
     # even though fetch windows overlap by design.
-    day = datetime(2026, 8, 26, tzinfo=timezone.utc)
+    day = datetime(2026, 8, 26, tzinfo=UTC)
     next_day = day + timedelta(days=1)
     day_events = synth_day(day.date().isoformat(), 30)
     checkpoint = day_events[-1]["time"]
@@ -249,7 +249,7 @@ def test_collect_new_events_holds_back_at_an_undrained_day(monkeypatch):
     # The checkpoint-honesty rule: the walk must NOT continue past a day
     # whose pager could not finish, or the missing tail of that day gets
     # fenced behind the watermark forever (the original failure mode).
-    start = datetime(2026, 8, 24, tzinfo=timezone.utc).date()
+    start = datetime(2026, 8, 24, tzinfo=UTC).date()
     blocked = start + timedelta(days=1)
     after_block = start + timedelta(days=2)
     requested: list[str] = []
@@ -277,8 +277,7 @@ def test_collect_new_events_holds_back_at_an_undrained_day(monkeypatch):
 def test_multi_day_catchup_fully_drains_every_day_before_the_pager_advances(monkeypatch):
     # The normal restart-after-midnight catchup: three stacked days, all
     # drained, all their events above the checkpoint collected in order.
-    start = datetime(2026, 8, 22, tzinfo=timezone.utc).date()
-    mid = start + timedelta(days=1)
+    start = datetime(2026, 8, 22, tzinfo=UTC).date()
     last = start + timedelta(days=2)
 
     def fake_fetch(token, date_from, **kwargs):

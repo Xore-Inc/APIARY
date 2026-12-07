@@ -132,7 +132,6 @@ class RescoreSessionsTest(unittest.TestCase):
         self.assertEqual(report["models"], {})
 
     def test_malformed_transcript_line_is_skipped_not_fatal(self):
-        run = RunMetadata(benchmark="test", provenance=PROVENANCE_SYNTHETIC)
         with tempfile.TemporaryDirectory() as tmp:
             case = evaluate_models.SESSION_CASES[0]
             parsed = {"summary": "x", "intent": "unknown", "mitre_attack": [],
@@ -166,7 +165,7 @@ def write_legacy_revdeck_run(root, content, done_reason):
             "done_reason": done_reason,
         }
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory():
         with TranscriptWriter(root, run) as writer:
             recorder = SlotRecorder(
                 writer=writer, slot="revdeck",

@@ -25,13 +25,12 @@ import dataclasses
 import hashlib
 import os
 import time
-from datetime import datetime, timedelta, timezone
-
-from elasticsearch import Elasticsearch
-from loguru import logger
+from datetime import UTC, datetime, timedelta
 
 import campaign_correlator as corr
 import criticality_rules as rules
+from elasticsearch import Elasticsearch
+from loguru import logger
 
 ES_HOST = os.getenv("ES_HOST", "http://elasticsearch:9200")
 SOURCE_INDICES = ["honeypot-v2-*", "suricata-v2-*"]
@@ -146,8 +145,8 @@ def _normalize_timestamp(ts: str) -> str:
     cleaned = ts.replace("Z", "+00:00")
     dt = datetime.fromisoformat(cleaned)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def build_campaign_verdict(campaign: corr.Campaign, events_by_id: dict) -> dict | None:
@@ -207,7 +206,7 @@ def build_campaign_verdict(campaign: corr.Campaign, events_by_id: dict) -> dict 
         })
 
     return {
-        "@timestamp": datetime.now(timezone.utc).isoformat(),
+        "@timestamp": datetime.now(UTC).isoformat(),
         "campaign_id": campaign_id,
         "start": campaign.start,
         "end": campaign.end,
@@ -232,7 +231,7 @@ def run_cycle(es: Elasticsearch) -> int:
     -- an unreachable ES or a malformed document degrades this cycle's
     output, not the worker process itself, matching every other worker in
     this tree's own "poll again next cycle" resilience posture."""
-    since = (datetime.now(timezone.utc) - FETCH_WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (datetime.now(UTC) - FETCH_WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
     events = []
     for index_pattern in SOURCE_INDICES:
         events.extend(fetch_window_events(es, index_pattern, since))

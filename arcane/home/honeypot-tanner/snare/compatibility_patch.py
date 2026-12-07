@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-
 cloner = Path("/opt/snare/snare/cloner.py")
 source = cloner.read_text()
 needle = '            "content-length",\n            "date",'

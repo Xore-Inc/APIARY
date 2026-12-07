@@ -217,7 +217,7 @@ class CommittedSourcesCarryNoDoneReasonTest(unittest.TestCase):
         total = 0
         for name in regen.SOURCES:
             doc = json.loads((CORPUS_DIR / name).read_text())
-            for case_name, stored in doc.get("cases", {}).items():
+            for _case_name, stored in doc.get("cases", {}).items():
                 total += 1
                 if regen.stored_done_reason(stored) is None:
                     absent += 1

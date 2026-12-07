@@ -47,16 +47,16 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable
 
 try:
     import yaml
 except ImportError:  # pragma: no cover - exercised only on a bare interpreter
     sys.stderr.write("check-swarm-images.py needs PyYAML: python3 -m pip install pyyaml\n")
-    raise SystemExit(2)
+    raise SystemExit(2) from None
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/containers.yml"
@@ -481,7 +481,7 @@ def build_manifest(
         "repository": repository,
         "commit": sha,
         "run_id": run_id,
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "images": images,
     }
 

@@ -152,7 +152,7 @@ def main() -> int:
 
     indices = [row["index"] for row in es("GET", "/_cat/indices?format=json&h=index&expand_wildcards=open")
                if not row["index"].startswith(".")]
-    report = {"generated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "families": {}}
+    report = {"generated": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "families": {}}
     caps_cache: dict[str, dict[str, str]] = {}
     for fam_id, pattern, query in families(indices):
         total = count(pattern, query)
@@ -161,7 +161,6 @@ def main() -> int:
         docs = sample(pattern, query, args.size)
         seen: Counter = Counter()
         kinds: dict[str, str] = {}
-        examples: dict[str, str] = {}
         for doc in docs:
             paths = leaf_paths(doc)
             seen.update(paths.keys())

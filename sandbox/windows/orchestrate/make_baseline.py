@@ -26,7 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -35,6 +35,7 @@ for candidate in (HERE.parent.parent / 'live', Path('/usr/local/libexec/honeypot
         sys.path.insert(0, str(candidate))
         break
 import guest_telemetry as gt  # noqa: E402
+
 sys.path.insert(0, str(HERE))
 import winsbx  # noqa: E402
 
@@ -101,7 +102,7 @@ def main(argv=None) -> int:
         else:
             top = sorted(cmds.items(), key=lambda kv: (-kv[1], kv[0]))[:args.max_cmds]
             processes.extend({'image': img, 'cmd': cmd, 'seen': n} for cmd, n in sorted(top))
-    out = {'image': args.image, 'version': 1, 'generated_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+    out = {'image': args.image, 'version': 1, 'generated_at': datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ'),
            'generated_from': used, 'note': 'Benign background processes of this guest image (#4400); make_baseline.py.',
            'processes': processes}
     Path(args.out).write_text(json.dumps(out, indent=1) + '\n', encoding='utf-8')

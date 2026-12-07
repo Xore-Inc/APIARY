@@ -69,7 +69,7 @@ def test_with_retry_captures_the_real_exit_code():
     assert raw, "install-common.sh has no with_retry"
     # Comments stripped: the defective form is quoted in the comment that
     # explains it, and matching that would assert the opposite of the point.
-    body = "\n".join(l for l in raw.group(1).splitlines() if not l.strip().startswith("#"))
+    body = "\n".join(ln for ln in raw.group(1).splitlines() if not ln.strip().startswith("#"))
     assert '"$@" && return 0' in body, (
         'with_retry must use `"$@" && return 0` so the following `rc=$?` sees '
         "the real exit code (#787, and again in install-vps.sh per #1609)."

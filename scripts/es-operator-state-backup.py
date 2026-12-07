@@ -91,9 +91,9 @@ import shlex
 import subprocess
 import sys
 import time
-from typing import Any
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 # --- the ledger -------------------------------------------------------------
 #
@@ -474,7 +474,7 @@ def parse_bulk(text: str) -> list[tuple[str, dict]]:
         raise ValueError(f"bulk body has {len(lines)} lines -- not whole "
                          f"action/document pairs (truncated file?)")
     pairs = []
-    for action, source in zip(lines[0::2], lines[1::2]):
+    for action, source in zip(lines[0::2], lines[1::2], strict=False):
         parsed = json.loads(action)
         operation, metadata = next(iter(parsed.items()))
         pairs.append((metadata["_id"], json.loads(source)))
@@ -603,7 +603,7 @@ def positive_int(name: str, default: int) -> int:
     try:
         value = int(raw)
     except ValueError:
-        raise SystemExit(f"{name}={raw!r} is not an integer")
+        raise SystemExit(f"{name}={raw!r} is not an integer") from None
     if value <= 0:
         raise SystemExit(f"{name}={raw!r} must be positive")
     return value

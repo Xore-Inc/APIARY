@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -21,14 +21,14 @@ ldc = importlib.util.module_from_spec(_spec)
 sys.modules["live_file_drift_check"] = ldc  # dataclasses resolve annotations through it
 _spec.loader.exec_module(ldc)
 
-NOW = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 REPO_BYTES = b"services:\n  a:\n    image: x:1\n"
 SECRET_LIVE = "services:\n  a:\n    image: x:1\n    environment:\n      TOKEN: hunter2-not-for-an-issue\n"
 
 
-def watch(**kw) -> "ldc.Watch":
-    base = dict(host="vps", name="docker-compose.yml", live_path="/root/vps/docker-compose.yml",
-                repo="Xore-Inc/APIARY", repo_path="vps/docker-compose.yml")
+def watch(**kw) -> ldc.Watch:
+    base = {"host": "vps", "name": "docker-compose.yml", "live_path": "/root/vps/docker-compose.yml",
+                "repo": "Xore-Inc/APIARY", "repo_path": "vps/docker-compose.yml"}
     base.update(kw)
     return ldc.Watch(**base)
 

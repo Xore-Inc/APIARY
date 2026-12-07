@@ -62,8 +62,6 @@ import base64
 import hashlib
 import hmac
 import http.server
-import time
-import urllib.parse
 import os
 import re
 import socket
@@ -71,6 +69,8 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
+import urllib.parse
 
 BIND = os.environ.get("VNC_BRIDGE_BIND", "127.0.0.1")
 PORT = int(os.environ.get("VNC_BRIDGE_PORT", "6090"))
@@ -161,7 +161,7 @@ def resolve_vnc_port() -> int:
 # ---------------------------------------------------------------------------
 
 def ws_accept_key(client_key: str) -> str:
-    digest = hashlib.sha1((client_key.strip() + WS_MAGIC.decode()).encode()).digest()
+    digest = hashlib.sha1((client_key.strip() + WS_MAGIC.decode()).encode(), usedforsecurity=False).digest()
     return base64.b64encode(digest).decode()
 
 

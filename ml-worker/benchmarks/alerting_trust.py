@@ -111,9 +111,10 @@ from __future__ import annotations
 import json
 import math
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 # The label mapping, the snapshot loader and the precision-only constant are
 # imported, not restated: two consumers of one snapshot must not disagree about
@@ -298,7 +299,7 @@ def wilson_interval(successes: int, total: int) -> tuple[float, float] | None:
 
 
 def status_counts(rows: Sequence[LabelledRow]) -> dict[str, int]:
-    counts = {status: 0 for status in LABEL_MAPPING}
+    counts = dict.fromkeys(LABEL_MAPPING, 0)
     for row in rows:
         counts[row.status] = counts.get(row.status, 0) + 1
     return counts
@@ -452,7 +453,6 @@ def make_report(rows: Sequence[LabelledRow], *, source: dict[str, Any],
     }
     records = {name: as_record(leg) for name, leg in legs.items()}
     counts = status_counts(rows)
-    precision = records["precision"]
     return {
         "benchmark": ALERTING_TRUST_VERSION,
         "issue": ISSUE,

@@ -50,7 +50,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 VERSION = 1
@@ -88,35 +88,87 @@ REAL_NET_MODES = ("tor", "guarded", "proxy")
 # Exit countries a run may ask for. A small fixed list: it is validated on the
 # host as well as by the backend, and nothing in it is a shell or torrc
 # metacharacter.
-TOR_COUNTRIES = ("any", "at", "ca", "ch", "cz", "de", "es", "fi", "fr", "gb", "ie", "is", "it", "nl", "no", "pl", "ro", "se", "us")
+TOR_COUNTRIES = (
+    "any",
+    "at",
+    "ca",
+    "ch",
+    "cz",
+    "de",
+    "es",
+    "fi",
+    "fr",
+    "gb",
+    "ie",
+    "is",
+    "it",
+    "nl",
+    "no",
+    "pl",
+    "ro",
+    "se",
+    "us",
+)
 
 # Everything an internet-bound packet from a sample must never be sent to:
 # RFC 1918, CGNAT (overlay/VPN ranges), loopback, link-local (cloud metadata),
 # the benchmarking range both sandbox subnets live in, documentation ranges,
 # multicast and reserved.
 PRIVATE4 = (
-    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-    "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16",
-    "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.88.99.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
 )
 
 # TCP destination ports blocked in every real-network mode (see
 # docs/sandbox/network-modes.md for the reason behind each group).
 ABUSE_TCP_BASE = (
-    22,                       # SSH brute force
-    23, 2323,                 # telnet scanning (Mirai, Mozi families)
-    25, 465, 587, 2525,       # SMTP and submission: spam
-    135, 137, 138, 139, 445,  # RPC, NetBIOS, SMB: worms (WannaCry, Conficker)
-    1433, 3306, 5432,         # SQL servers
-    2375, 2376,               # Docker API
-    3389,                     # RDP
-    5555,                     # Android Debug Bridge
-    5900, 5901,               # VNC
-    6379, 9200, 11211, 27017,  # Redis, Elasticsearch, Memcached, MongoDB
-    7547,                     # TR-069 (router hijacking)
-    37215, 52869, 49152, 49153, 60001, 81,  # IoT exploit and UPnP ports (Huawei HG532, Realtek SDK, UPnP SOAP,
-                              # camera web panels): what a Mozi sample scanned in the first guarded detonation
-    853,                      # DNS over TLS: DNS must go through the logged resolver
+    22,  # SSH brute force
+    23,
+    2323,  # telnet scanning (Mirai, Mozi families)
+    25,
+    465,
+    587,
+    2525,  # SMTP and submission: spam
+    135,
+    137,
+    138,
+    139,
+    445,  # RPC, NetBIOS, SMB: worms (WannaCry, Conficker)
+    1433,
+    3306,
+    5432,  # SQL servers
+    2375,
+    2376,  # Docker API
+    3389,  # RDP
+    5555,  # Android Debug Bridge
+    5900,
+    5901,  # VNC
+    6379,
+    9200,
+    11211,
+    27017,  # Redis, Elasticsearch, Memcached, MongoDB
+    7547,  # TR-069 (router hijacking)
+    37215,
+    52869,
+    49152,
+    49153,
+    60001,
+    81,  # IoT exploit and UPnP ports (Huawei HG532, Realtek SDK, UPnP SOAP,
+    # camera web panels): what a Mozi sample scanned in the first guarded detonation
+    853,  # DNS over TLS: DNS must go through the logged resolver
 )
 ABUSE_TCP_IRC = (6660, 6661, 6662, 6663, 6664, 6665, 6666, 6667, 6668, 6669, 6697, 7000)
 # UDP is closed except NTP and QUIC (plus DNS, which is redirected to the
@@ -171,29 +223,57 @@ class Profile:
 
 PROFILES = {
     "linux": Profile(
-        name="linux", bridge="virbr-hpsbx", subnet="198.18.0.0/24", gw_ip="198.18.0.1", guest_ip="198.18.0.2",
-        docker_net="sbx-net-linux", net_managed=True, ipam_gateway="198.18.0.254",
-        gate=(str(LIBEXEC / "linux-isolation.sh"), "verify"), gw_container="sbx-gw-linux",
+        name="linux",
+        bridge="virbr-hpsbx",
+        subnet="198.18.0.0/24",
+        gw_ip="198.18.0.1",
+        guest_ip="198.18.0.2",
+        docker_net="sbx-net-linux",
+        net_managed=True,
+        ipam_gateway="198.18.0.254",
+        gate=(str(LIBEXEC / "linux-isolation.sh"), "verify"),
+        gw_container="sbx-gw-linux",
     ),
     "cape": Profile(
-        name="cape", bridge="virbr-cape", subnet="10.40.50.0/24", gw_ip="10.40.50.2", guest_ip="10.40.50.50",
-        docker_net="honeypot-cape-inetsim_cape-sandbox", net_managed=False, ipam_gateway="10.40.50.254",
-        gate=(str(LIBEXEC / "bridge-isolation.sh"), "verify", "cape"), gw_container="sbx-gw-cape",
+        name="cape",
+        bridge="virbr-cape",
+        subnet="10.40.50.0/24",
+        gw_ip="10.40.50.2",
+        guest_ip="10.40.50.50",
+        docker_net="honeypot-cape-inetsim_cape-sandbox",
+        net_managed=False,
+        ipam_gateway="10.40.50.254",
+        gate=(str(LIBEXEC / "bridge-isolation.sh"), "verify", "cape"),
+        gw_container="sbx-gw-cape",
         legacy_container="sbx-cape-inetsim",
         restore=("systemctl", "restart", "honeypot-cape-inetsim.service"),
     ),
     "ghosts": Profile(
-        name="ghosts", bridge="virbr-ghosts", subnet="10.20.30.0/24", gw_ip="10.20.30.2", guest_ip="10.20.30.50",
-        docker_net="honeypot-ghosts-dhcp_ghosts-sandbox", net_managed=False, ipam_gateway="10.20.30.254",
-        gate=(str(LIBEXEC / "bridge-isolation.sh"), "verify", "ghosts"), gw_container="sbx-gw-ghosts",
+        name="ghosts",
+        bridge="virbr-ghosts",
+        subnet="10.20.30.0/24",
+        gw_ip="10.20.30.2",
+        guest_ip="10.20.30.50",
+        docker_net="honeypot-ghosts-dhcp_ghosts-sandbox",
+        net_managed=False,
+        ipam_gateway="10.20.30.254",
+        gate=(str(LIBEXEC / "bridge-isolation.sh"), "verify", "ghosts"),
+        gw_container="sbx-gw-ghosts",
     ),
     # #4227: the Windows sandbox (win11-sandbox and the other images on virbr-sandbox).
     # Isolated mode is the long-running INetSim of honeypot-windows-gateway.service at
     # the same address; a run's gateway replaces it and the service is restarted after.
     "windows": Profile(
-        name="windows", bridge="virbr-sandbox", subnet="10.10.10.0/24", gw_ip="10.10.10.1", guest_ip="10.10.10.2",
-        docker_net="honeypot-windows-gateway_windows-sandbox", net_managed=False, ipam_gateway="10.10.10.253",
-        gate=(str(LIBEXEC / "bridge-isolation.sh"), "verify", "windows"), gw_container="sbx-gw-windows",
+        name="windows",
+        bridge="virbr-sandbox",
+        subnet="10.10.10.0/24",
+        gw_ip="10.10.10.1",
+        guest_ip="10.10.10.2",
+        docker_net="honeypot-windows-gateway_windows-sandbox",
+        net_managed=False,
+        ipam_gateway="10.10.10.253",
+        gate=(str(LIBEXEC / "bridge-isolation.sh"), "verify", "windows"),
+        gw_container="sbx-gw-windows",
         legacy_container="sbx-windows-inetsim",
         restore=("systemctl", "restart", "honeypot-windows-gateway.service"),
     ),
@@ -202,7 +282,13 @@ PROFILES = {
 ROUTE_OF_PROFILE = {"linux": "linux-sandbox", "cape": "cape", "windows": "windows-sandbox"}
 
 # Libvirt domains a run on each bridge can be: the kill switch destroys them.
-SANDBOX_DOMAINS = ("win11-cape", "win11-ghosts", "win11-sandbox", "win10-sandbox", "server2025-sandbox")
+SANDBOX_DOMAINS = (
+    "win11-cape",
+    "win11-ghosts",
+    "win11-sandbox",
+    "win10-sandbox",
+    "server2025-sandbox",
+)
 
 # --- config -----------------------------------------------------------------------------
 
@@ -258,10 +344,14 @@ def parse_cidrs(text: str) -> list[str]:
 # --- shell helpers ---------------------------------------------------------------------
 
 
-def run(argv: list[str], *, check: bool = True, timeout: int = 60, input_text: str | None = None) -> subprocess.CompletedProcess:
+def run(
+    argv: list[str], *, check: bool = True, timeout: int = 60, input_text: str | None = None
+) -> subprocess.CompletedProcess:
     proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, input=input_text)
     if check and proc.returncode != 0:
-        raise NetgwError(f"{' '.join(shlex.quote(a) for a in argv[:4])} failed: {(proc.stderr or proc.stdout).strip()[:400]}")
+        raise NetgwError(
+            f"{' '.join(shlex.quote(a) for a in argv[:4])} failed: {(proc.stderr or proc.stdout).strip()[:400]}"
+        )
     return proc
 
 
@@ -270,7 +360,7 @@ def docker(*args: str, check: bool = True, timeout: int = 120) -> subprocess.Com
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def sha256_text(*parts: str) -> str:
@@ -295,7 +385,9 @@ def wg_endpoints() -> list[str]:
     out = []
     proc = run(["wg", "show", "all", "endpoints"], check=False)
     if proc.returncode != 0:
-        raise NetgwError(f"wg show all endpoints failed: {(proc.stderr or proc.stdout).strip()[:200]}")
+        raise NetgwError(
+            f"wg show all endpoints failed: {(proc.stderr or proc.stdout).strip()[:200]}"
+        )
     for line in proc.stdout.splitlines():
         parts = line.split()
         if len(parts) == 3 and re.match(r"^\d+\.\d+\.\d+\.\d+:\d+$", parts[2]):
@@ -311,7 +403,9 @@ def ours_addresses(cfg: dict[str, str]) -> list[str]:
     return sorted(set(items))
 
 
-def render_host_guard(cfg: dict[str, str], ours: list[str], abuse_ports: list[int] | None = None) -> str:
+def render_host_guard(
+    cfg: dict[str, str], ours: list[str], abuse_ports: list[int] | None = None
+) -> str:
     """The host egress guard. Priority -300 runs ahead of Docker and firewalld;
     a drop here is final. Only the gateway's egress address may send, and only
     while it is in `armed` (entries carry a timeout: the per-run time cap)."""
@@ -403,12 +497,28 @@ def render_gateway(plan: GwPlan) -> str:
     lines: list[str] = []
     add = lines.append
     add(f"table inet {GW_TABLE} {{")
-    add("  set private4 {\n    type ipv4_addr\n    flags interval\n    elements = { " + nft_set(PRIVATE4) + " }\n  }")
+    add(
+        "  set private4 {\n    type ipv4_addr\n    flags interval\n    elements = { "
+        + nft_set(PRIVATE4)
+        + " }\n  }"
+    )
     ours = f"\n    elements = {{ {nft_set(plan.ours)} }}" if plan.ours else ""
     add("  set ours4 {\n    type ipv4_addr\n    flags interval" + ours + "\n  }")
-    add("  set abuse_tcp {\n    type inet_service\n    elements = { " + nft_set(plan.abuse or [0]) + " }\n  }")
-    add("  set served_tcp {\n    type inet_service\n    elements = { " + nft_set(INETSIM_TCP) + " }\n  }")
-    add("  set served_udp {\n    type inet_service\n    elements = { " + nft_set(INETSIM_UDP) + " }\n  }")
+    add(
+        "  set abuse_tcp {\n    type inet_service\n    elements = { "
+        + nft_set(plan.abuse or [0])
+        + " }\n  }"
+    )
+    add(
+        "  set served_tcp {\n    type inet_service\n    elements = { "
+        + nft_set(INETSIM_TCP)
+        + " }\n  }"
+    )
+    add(
+        "  set served_udp {\n    type inet_service\n    elements = { "
+        + nft_set(INETSIM_UDP)
+        + " }\n  }"
+    )
 
     # 1. stateless guard on arrival, before NAT and conntrack
     add("  chain guard {")
@@ -417,7 +527,9 @@ def render_gateway(plan: GwPlan) -> str:
     add(f'    iifname "{g}" meta nfproto ipv6 counter drop comment "ipv6"')
     add(f'    iifname "{g}" ip saddr != {{ {guest}, 0.0.0.0 }} counter drop comment "spoof"')
     if real:
-        add(f'    iifname "{g}" ip daddr != {gw} ip daddr @private4 counter drop comment "private-dst"')
+        add(
+            f'    iifname "{g}" ip daddr != {gw} ip daddr @private4 counter drop comment "private-dst"'
+        )
         add(f'    iifname "{g}" ip daddr @ours4 counter drop comment "ours-dst"')
         add(f'    iifname "{g}" tcp dport @abuse_tcp counter drop comment "abuse-tcp"')
     if plan.mode == "tor":
@@ -473,7 +585,9 @@ def render_gateway(plan: GwPlan) -> str:
     add("    type filter hook forward priority filter; policy drop;")
     if plan.mode in ("guarded", "proxy"):
         out_if = plan.vpn_if or e
-        add(f'    iifname "{out_if}" oifname "{g}" ct state established,related limit rate over {plan.mbps} mbytes/second counter drop comment "rate-down"')
+        add(
+            f'    iifname "{out_if}" oifname "{g}" ct state established,related limit rate over {plan.mbps} mbytes/second counter drop comment "rate-down"'
+        )
         add(f'    iifname "{out_if}" oifname "{g}" ct state established,related accept')
         add("    ct state invalid drop")
         add(f'    iifname "{g}" oifname "{out_if}" ip saddr {guest} jump egress_guard')
@@ -485,11 +599,15 @@ def render_gateway(plan: GwPlan) -> str:
         add('    ip daddr @private4 counter drop comment "private-dst"')
         add('    ip daddr @ours4 counter drop comment "ours-dst"')
         add('    tcp dport @abuse_tcp counter drop comment "abuse-tcp"')
-        add(f'    meta l4proto udp udp dport != {{ {nft_set(UDP_ALLOWED)} }} counter drop comment "udp-closed"')
-        add(f'    meta l4proto {{ tcp, udp }} ct state new limit rate over {plan.conn_rate}/second burst {plan.conn_burst} packets counter drop comment "conn-rate"')
+        add(
+            f'    meta l4proto udp udp dport != {{ {nft_set(UDP_ALLOWED)} }} counter drop comment "udp-closed"'
+        )
+        add(
+            f'    meta l4proto {{ tcp, udp }} ct state new limit rate over {plan.conn_rate}/second burst {plan.conn_burst} packets counter drop comment "conn-rate"'
+        )
         add(f'    limit rate over {plan.pps}/second burst 100 packets counter drop comment "pps"')
         add(f'    limit rate over {plan.mbps} mbytes/second counter drop comment "bps"')
-        add("    icmp type echo-request limit rate 5/second counter accept comment \"icmp-echo\"")
+        add('    icmp type echo-request limit rate 5/second counter accept comment "icmp-echo"')
         add('    meta l4proto { tcp, udp } counter accept comment "egress"')
         add('    counter drop comment "other-protocol"')
         add("  }")
@@ -507,15 +625,27 @@ def render_gateway(plan: GwPlan) -> str:
             # Intercepted traffic leaves from mitmproxy (this chain), not through forward, so the
             # rate limits have to apply here too. Without them a large download through the
             # interceptor ran past the guard (the host guard's pps backstop counted it).
-            add(f'    oifname "{e}" limit rate over {plan.pps}/second burst 100 packets counter drop comment "out-pps"')
-            add(f'    oifname "{e}" limit rate over {plan.mbps} mbytes/second counter drop comment "out-bps"')
-            ups = nft_set(plan.dns_upstreams) if plan.dns_upstreams else "0.0.0.0"
-            add(f'    oifname "{out_if}" meta skuid {UID_DNS} ip daddr {{ {ups} }} meta l4proto {{ tcp, udp }} th dport 53 accept')
-            add(f'    oifname "{out_if}" meta skuid {UID_DNS} counter drop comment "resolver-other"')
-            add(f'    oifname "{e}" meta l4proto udp udp dport != {{ {nft_set(UDP_ALLOWED)} }} counter drop comment "out-udp-closed"')
+            add(
+                f'    oifname "{e}" limit rate over {plan.pps}/second burst 100 packets counter drop comment "out-pps"'
+            )
+            add(
+                f'    oifname "{e}" limit rate over {plan.mbps} mbytes/second counter drop comment "out-bps"'
+            )
+            ups = nft_set(plan.dns_upstreams) if plan.dns_upstreams else "0.0.0.0"  # noqa: S104 - nft placeholder when no DNS upstream is set
+            add(
+                f'    oifname "{out_if}" meta skuid {UID_DNS} ip daddr {{ {ups} }} meta l4proto {{ tcp, udp }} th dport 53 accept'
+            )
+            add(
+                f'    oifname "{out_if}" meta skuid {UID_DNS} counter drop comment "resolver-other"'
+            )
+            add(
+                f'    oifname "{e}" meta l4proto udp udp dport != {{ {nft_set(UDP_ALLOWED)} }} counter drop comment "out-udp-closed"'
+            )
         if plan.mode == "tor":
             add(f'    oifname "{e}" meta l4proto != tcp counter drop comment "out-not-tcp"')
-        add(f'    oifname "{e}" meta l4proto {{ tcp, udp }} ct state new limit rate over {plan.conn_rate * 2}/second burst {plan.conn_burst * 2} packets counter drop comment "out-conn-rate"')
+        add(
+            f'    oifname "{e}" meta l4proto {{ tcp, udp }} ct state new limit rate over {plan.conn_rate * 2}/second burst {plan.conn_burst * 2} packets counter drop comment "out-conn-rate"'
+        )
     add("  }")
 
     if plan.mode in ("guarded", "proxy"):
@@ -630,11 +760,6 @@ def container_exists(name: str) -> bool:
     return docker("inspect", "-f", "{{.Id}}", name, check=False).returncode == 0
 
 
-def container_running(name: str) -> bool:
-    proc = docker("inspect", "-f", "{{.State.Running}}", name, check=False)
-    return proc.returncode == 0 and proc.stdout.strip() == "true"
-
-
 def container_pid(name: str) -> int:
     pid = int(docker("inspect", "-f", "{{.State.Pid}}", name).stdout.strip() or "0")
     if pid <= 0:
@@ -647,8 +772,20 @@ def image_id(image: str) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
-def netns(pid: int, argv: list[str], *, check: bool = True, input_text: str | None = None, timeout: int = 30) -> subprocess.CompletedProcess:
-    return run(["nsenter", "-t", str(pid), "-n", *argv], check=check, input_text=input_text, timeout=timeout)
+def netns(
+    pid: int,
+    argv: list[str],
+    *,
+    check: bool = True,
+    input_text: str | None = None,
+    timeout: int = 30,
+) -> subprocess.CompletedProcess:
+    return run(
+        ["nsenter", "-t", str(pid), "-n", *argv],
+        check=check,
+        input_text=input_text,
+        timeout=timeout,
+    )
 
 
 def namespace_ifaces(pid: int, profile: Profile) -> dict[str, str]:
@@ -671,9 +808,31 @@ def remove_container(name: str) -> None:
 
 def common_flags(name: str, *, user: str, mem: str = "512m", pids: int = 256) -> list[str]:
     return [
-        "--name", name, "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-        "--read-only", "--tmpfs", "/tmp:rw,size=64m", "--pids-limit", str(pids), "--memory", mem, "--cpus", "1.0",
-        "--restart", "no", "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=2",
+        "--name",
+        name,
+        "--user",
+        user,
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,size=64m",  # noqa: S108 - tmpfs mount inside the container
+        "--pids-limit",
+        str(pids),
+        "--memory",
+        mem,
+        "--cpus",
+        "1.0",
+        "--restart",
+        "no",
+        "--log-driver",
+        "json-file",
+        "--log-opt",
+        "max-size=10m",
+        "--log-opt",
+        "max-file=2",
     ]
 
 
@@ -706,7 +865,13 @@ def provider_summary() -> dict:
         except NetgwError as error:
             result = {"configured": False, "reason": f"provider {path.stem}: {error}"}
             continue
-        return {"configured": True, "name": path.stem, "type": data["type"], "endpoint": data["endpoint"], "reason": ""}
+        return {
+            "configured": True,
+            "name": path.stem,
+            "type": data["type"],
+            "endpoint": data["endpoint"],
+            "reason": "",
+        }
     return result
 
 
@@ -741,16 +906,55 @@ def parse_provider(path: Path) -> dict:
     if st.st_uid != 0 or (st.st_mode & 0o777) != 0o600:
         raise NetgwError("credentials_file must be owned by root with mode 0600")
     if data["type"] not in PROVIDER_RUNTIME:
-        raise NetgwError(f"type {data['type']} is accepted in the configuration but this build has no runtime for it yet")
-    return {"type": data["type"], "endpoint": endpoint, "credentials_file": cred, "address": data.get("address", ""), "peer_public_key": data.get("peer_public_key", "")}
+        raise NetgwError(
+            f"type {data['type']} is accepted in the configuration but this build has no runtime for it yet"
+        )
+    return {
+        "type": data["type"],
+        "endpoint": endpoint,
+        "credentials_file": cred,
+        "address": data.get("address", ""),
+        "peer_public_key": data.get("peer_public_key", ""),
+    }
 
 
 # The abuse list as it stood when the modes that cannot egress (fakenet, mitm) were proven.
 # Those modes' rules never use the list, so their proof must not depend on it: the list is
 # frozen here for their fingerprint, and growing it re-proves only the modes that use it.
-FINGERPRINT_ABUSE_NO_EGRESS = sorted(set(
-    (22, 23, 2323, 25, 465, 587, 2525, 135, 137, 138, 139, 445, 1433, 3306, 5432, 2375, 2376, 3389, 5555, 5900, 5901,
-     6379, 9200, 11211, 27017, 7547, 853) + ABUSE_TCP_IRC))
+FINGERPRINT_ABUSE_NO_EGRESS = sorted(
+    set(
+        (
+            22,
+            23,
+            2323,
+            25,
+            465,
+            587,
+            2525,
+            135,
+            137,
+            138,
+            139,
+            445,
+            1433,
+            3306,
+            5432,
+            2375,
+            2376,
+            3389,
+            5555,
+            5900,
+            5901,
+            6379,
+            9200,
+            11211,
+            27017,
+            7547,
+            853,
+        )
+        + ABUSE_TCP_IRC
+    )
+)
 
 
 def config_fingerprint(profile: Profile, mode: str, cfg: dict[str, str]) -> str:
@@ -762,18 +966,40 @@ def config_fingerprint(profile: Profile, mode: str, cfg: dict[str, str]) -> str:
     texts = []
     for intercept in variants:
         plan = GwPlan(
-            profile=profile, mode=mode, abuse=abuse_tcp_ports(cfg) if mode in REAL_NET_MODES else list(FINGERPRINT_ABUSE_NO_EGRESS), pps=int(cfg["SBX_GUARD_PPS"]), mbps=int(cfg["SBX_GUARD_MBPS"]),
-            conn_rate=int(cfg["SBX_GUARD_NEW_CONN_PER_SEC"]), conn_burst=int(cfg["SBX_GUARD_NEW_CONN_BURST"]),
-            dns_upstreams=cfg["SBX_DNS_UPSTREAM" + "S"].split(), tls_intercept=intercept,
+            profile=profile,
+            mode=mode,
+            abuse=abuse_tcp_ports(cfg)
+            if mode in REAL_NET_MODES
+            else list(FINGERPRINT_ABUSE_NO_EGRESS),
+            pps=int(cfg["SBX_GUARD_PPS"]),
+            mbps=int(cfg["SBX_GUARD_MBPS"]),
+            conn_rate=int(cfg["SBX_GUARD_NEW_CONN_PER_SEC"]),
+            conn_burst=int(cfg["SBX_GUARD_NEW_CONN_BURST"]),
+            dns_upstreams=cfg["SBX_DNS_UPSTREAM" + "S"].split(),
+            tls_intercept=intercept,
         )
-        texts += [render_gateway(plan), render_inetsim(plan), render_torrc(plan) if mode == "tor" else "", render_dnsmasq(plan)]
+        texts += [
+            render_gateway(plan),
+            render_inetsim(plan),
+            render_torrc(plan) if mode == "tor" else "",
+            render_dnsmasq(plan),
+        ]
     ca = ""
     if (CA_DIR / "ca.pem").exists():
         ca = hashlib.sha256((CA_DIR / "ca.pem").read_bytes()).hexdigest()
-    provider = json.dumps({k: v for k, v in provider_summary().items() if k != "reason"}, sort_keys=True)
+    provider = json.dumps(
+        {k: v for k, v in provider_summary().items() if k != "reason"}, sort_keys=True
+    )
     # The host guard only matters to the modes that can reach it.
     return sha256_text(
-        str(VERSION), *texts, render_host_guard(cfg, [], None if mode in REAL_NET_MODES else list(FINGERPRINT_ABUSE_NO_EGRESS)), image_id(NETGW_IMAGE), image_id(INETSIM_IMAGE), ca,
+        str(VERSION),
+        *texts,
+        render_host_guard(
+            cfg, [], None if mode in REAL_NET_MODES else list(FINGERPRINT_ABUSE_NO_EGRESS)
+        ),
+        image_id(NETGW_IMAGE),
+        image_id(INETSIM_IMAGE),
+        ca,
         provider if mode == "proxy" else "",
     )
 
@@ -819,18 +1045,29 @@ def host_guard_counters() -> dict[str, int]:
     return nft_counters(json.loads(proc.stdout))
 
 
-LEAK_COMMENTS = ("host-input", "inbound-initiated", "private-dst", "ours-dst", "wrong-uplink", "protocol", "abuse-tcp", "pps")
+LEAK_COMMENTS = (
+    "host-input",
+    "inbound-initiated",
+    "private-dst",
+    "ours-dst",
+    "wrong-uplink",
+    "protocol",
+    "abuse-tcp",
+    "pps",
+)
 
 
 def guard_counters_lines() -> str:
-    """"<family> <chain> <packets>" for the readiness probe. `forward` and
+    """ "<family> <chain> <packets>" for the readiness probe. `forward` and
     `input` are leaks (layer 1 let something through that layer 2 had to
     stop) and raise the alert; `output` counts packets dropped because the
     time cap had run out, which is the cap working, not a leak."""
     counts = host_guard_counters()
     leak_in = counts.get("host-input", 0)
     leak_fwd = sum(counts.get(k, 0) for k in LEAK_COMMENTS if k != "host-input")
-    return f"inet input {leak_in}\ninet forward {leak_fwd}\ninet output {counts.get('unarmed', 0)}\n"
+    return (
+        f"inet input {leak_in}\ninet forward {leak_fwd}\ninet output {counts.get('unarmed', 0)}\n"
+    )
 
 
 def guard_loaded_text() -> str:
@@ -852,7 +1089,9 @@ def canonical_in_scratch_netns(rules: str, table: str) -> str:
     run(["ip", "netns", "add", name])
     try:
         run(["ip", "netns", "exec", name, "nft", "-f", "-"], input_text=rules)
-        return strip_counters(run(["ip", "netns", "exec", name, "nft", "list", "table", "inet", table]).stdout)
+        return strip_counters(
+            run(["ip", "netns", "exec", name, "nft", "list", "table", "inet", table]).stdout
+        )
     finally:
         run(["ip", "netns", "del", name], check=False)
 
@@ -884,22 +1123,57 @@ def check_egress_layer(c: Checks, cfg: dict[str, str]) -> None:
     """The host side of every real-network mode: the guard table, the egress
     bridge, the uplink and the own-address deny set."""
     guard = strip_set_elements(strip_counters(guard_loaded_text()))
-    want = strip_set_elements(canonical_in_scratch_netns(render_host_guard(cfg, []), GUARD_TABLE)) if shutil.which("ip") else ""
-    c.check(bool(guard) and guard == want, f"host egress guard table matches the repository ({GUARD_TABLE})")
-    c.check(docker("network", "inspect", EGRESS_NET, check=False).returncode == 0, f"docker network {EGRESS_NET} exists")
-    info = docker("network", "inspect", "-f", "{{index .Options \"com.docker.network.bridge.name\"}} {{(index .IPAM.Config 0).Subnet}}", EGRESS_NET, check=False).stdout.split()
-    c.check(info == [EGRESS_BRIDGE, EGRESS_SUBNET], f"{EGRESS_NET} is {EGRESS_BRIDGE} {EGRESS_SUBNET}")
-    route = run(["ip", "-4", "route", "get", "1.1.1.1", "from", EGRESS_GW_IP, "iif", EGRESS_BRIDGE], check=False)
+    want = (
+        strip_set_elements(canonical_in_scratch_netns(render_host_guard(cfg, []), GUARD_TABLE))
+        if shutil.which("ip")
+        else ""
+    )
+    c.check(
+        bool(guard) and guard == want,
+        f"host egress guard table matches the repository ({GUARD_TABLE})",
+    )
+    c.check(
+        docker("network", "inspect", EGRESS_NET, check=False).returncode == 0,
+        f"docker network {EGRESS_NET} exists",
+    )
+    info = docker(
+        "network",
+        "inspect",
+        "-f",
+        '{{index .Options "com.docker.network.bridge.name"}} {{(index .IPAM.Config 0).Subnet}}',
+        EGRESS_NET,
+        check=False,
+    ).stdout.split()
+    c.check(
+        info == [EGRESS_BRIDGE, EGRESS_SUBNET], f"{EGRESS_NET} is {EGRESS_BRIDGE} {EGRESS_SUBNET}"
+    )
+    route = run(
+        ["ip", "-4", "route", "get", "1.1.1.1", "from", EGRESS_GW_IP, "iif", EGRESS_BRIDGE],
+        check=False,
+    )
     dev = re.search(r"\bdev (\S+)", route.stdout)
-    c.check(bool(dev) and dev.group(1) == cfg["SBX_EGRESS_UPLINK"], f"public traffic from {EGRESS_BRIDGE} routes out {cfg['SBX_EGRESS_UPLINK']} only")
+    c.check(
+        bool(dev) and dev.group(1) == cfg["SBX_EGRESS_UPLINK"],
+        f"public traffic from {EGRESS_BRIDGE} routes out {cfg['SBX_EGRESS_UPLINK']} only",
+    )
     fwd = Path("/proc/sys/net/ipv4/ip_forward").read_text().strip()
     c.check(fwd == "1", "ip_forward is on (the guard, not forwarding, is the control)")
     ours = ours_addresses(cfg)
-    c.check(ours_covered(ours, loaded_ours()), f"own-infrastructure deny set holds the {len(ours)} WireGuard/extra addresses")
+    c.check(
+        ours_covered(ours, loaded_ours()),
+        f"own-infrastructure deny set holds the {len(ours)} WireGuard/extra addresses",
+    )
     c.check(not killed(), "kill switch is not engaged")
 
 
-def verify_static(profile: Profile, mode: str, cfg: dict[str, str], *, allow_unproven: bool = False, gate_ok: bool | None = None) -> Checks:
+def verify_static(
+    profile: Profile,
+    mode: str,
+    cfg: dict[str, str],
+    *,
+    allow_unproven: bool = False,
+    gate_ok: bool | None = None,
+) -> Checks:
     c = Checks()
     if mode not in MODES:
         c.check(False, f"mode {mode} is known")
@@ -907,7 +1181,10 @@ def verify_static(profile: Profile, mode: str, cfg: dict[str, str], *, allow_unp
     # The bridge's own gate (table, sysctl, zone, XML, no NAT) always applies.
     if gate_ok is None:
         gate_ok = run(list(profile.gate), check=False, timeout=60).returncode == 0
-    c.check(gate_ok, f"{profile.bridge} isolation gate ({' '.join(Path(profile.gate[0]).name.split()[:1])} {' '.join(profile.gate[1:])})")
+    c.check(
+        gate_ok,
+        f"{profile.bridge} isolation gate ({' '.join(Path(profile.gate[0]).name.split()[:1])} {' '.join(profile.gate[1:])})",
+    )
     if mode == "isolated":
         return c
     c.check(not killed(), "kill switch is not engaged")
@@ -917,8 +1194,17 @@ def verify_static(profile: Profile, mode: str, cfg: dict[str, str], *, allow_unp
     if mode == "mitm" or mode == "guarded":
         ca = CA_DIR / "ca.pem"
         key = CA_DIR / "mitmproxy-ca.pem"
-        ok = ca.exists() and key.exists() and (key.stat().st_mode & 0o777) == 0o640 and key.stat().st_uid == 0 and key.stat().st_gid == UID_MITM
-        c.check(ok or mode == "guarded", "interception CA exists and its key is readable only by root and the mitm uid (0640)")
+        ok = (
+            ca.exists()
+            and key.exists()
+            and (key.stat().st_mode & 0o777) == 0o640
+            and key.stat().st_uid == 0
+            and key.stat().st_gid == UID_MITM
+        )
+        c.check(
+            ok or mode == "guarded",
+            "interception CA exists and its key is readable only by root and the mitm uid (0640)",
+        )
     if mode in REAL_NET_MODES:
         check_egress_layer(c, cfg)
     if mode == "proxy":
@@ -933,8 +1219,12 @@ def verify_static(profile: Profile, mode: str, cfg: dict[str, str], *, allow_unp
             proof = json.loads(proof_path(profile.name, mode).read_text())
         except (OSError, ValueError):
             pass
-        c.check(proof.get("config_sha256") == want_hash and proof.get("fail", 1) == 0 and proof.get("pass", 0) > 0,
-                f"benign probe passed for this exact configuration ({profile.name}/{mode})")
+        c.check(
+            proof.get("config_sha256") == want_hash
+            and proof.get("fail", 1) == 0
+            and proof.get("pass", 0) > 0,
+            f"benign probe passed for this exact configuration ({profile.name}/{mode})",
+        )
     return c
 
 
@@ -948,7 +1238,13 @@ def ruleset_matches_live(pid: int, plan: GwPlan) -> bool:
 
 def listeners(pid: int) -> list[str]:
     out = netns(pid, ["ss", "-Hlntu"], check=False).stdout
-    return sorted({f"{line.split()[0]}:{line.split()[4]}" for line in out.splitlines() if len(line.split()) >= 5})
+    return sorted(
+        {
+            f"{line.split()[0]}:{line.split()[4]}"
+            for line in out.splitlines()
+            if len(line.split()) >= 5
+        }
+    )
 
 
 def verify_live(profile: Profile, mode: str, cfg: dict[str, str]) -> Checks:
@@ -963,16 +1259,29 @@ def verify_live(profile: Profile, mode: str, cfg: dict[str, str]) -> Checks:
     plan = plan_from_state(profile, state, cfg)
     c.check(ruleset_matches_live(pid, plan), "gateway namespace ruleset matches the repository")
     fwd = netns(pid, ["sysctl", "-n", "net.ipv4.ip_forward"], check=False).stdout.strip()
-    c.check(fwd == ("1" if plan.mode in ("guarded", "proxy") else "0"), f"gateway ip_forward is {'on' if plan.mode in ('guarded', 'proxy') else 'off'}")
+    c.check(
+        fwd == ("1" if plan.mode in ("guarded", "proxy") else "0"),
+        f"gateway ip_forward is {'on' if plan.mode in ('guarded', 'proxy') else 'off'}",
+    )
     ifaces = namespace_ifaces(pid, profile)
     c.check(ifaces.get("guest") == plan.guest_if, f"guest interface is {plan.guest_if}")
-    c.check(("egress" in ifaces) == plan.real_net, "egress interface present exactly when the mode is a real-network mode")
+    c.check(
+        ("egress" in ifaces) == plan.real_net,
+        "egress interface present exactly when the mode is a real-network mode",
+    )
     for role in state.get("roles", []):
         c.check(container_running(role), f"{role} is running")
     seen = listeners(pid)
     allowed = allowed_listener_ports(plan)
-    stray = [s for s in seen if s.split(":")[-1] not in allowed and not s.split(":")[1].startswith("127.")]
-    c.check(not stray, f"gateway listens only on expected ports ({', '.join(sorted(allowed))}){'; stray ' + ', '.join(stray) if stray else ''}")
+    stray = [
+        s
+        for s in seen
+        if s.split(":")[-1] not in allowed and not s.split(":")[1].startswith("127.")
+    ]
+    c.check(
+        not stray,
+        f"gateway listens only on expected ports ({', '.join(sorted(allowed))}){'; stray ' + ', '.join(stray) if stray else ''}",
+    )
     return c
 
 
@@ -1016,26 +1325,53 @@ def write_state(profile: str, state: dict) -> None:
 
 def plan_from_state(profile: Profile, state: dict, cfg: dict[str, str]) -> GwPlan:
     return make_plan(
-        profile, state["mode"], cfg, tls_intercept=state.get("tls_intercept", False), tor_country=state.get("tor_country", "any"),
-        guest_if=state.get("guest_if", "eth0"), egress_if=state.get("egress_if", "eth1"), ours=state.get("ours", []),
+        profile,
+        state["mode"],
+        cfg,
+        tls_intercept=state.get("tls_intercept", False),
+        tor_country=state.get("tor_country", "any"),
+        guest_if=state.get("guest_if", "eth0"),
+        egress_if=state.get("egress_if", "eth1"),
+        ours=state.get("ours", []),
     )
 
 
-def make_plan(profile: Profile, mode: str, cfg: dict[str, str], *, tls_intercept=False, tor_country="any", guest_if="eth0", egress_if="eth1", ours=None) -> GwPlan:
+def make_plan(
+    profile: Profile,
+    mode: str,
+    cfg: dict[str, str],
+    *,
+    tls_intercept=False,
+    tor_country="any",
+    guest_if="eth0",
+    egress_if="eth1",
+    ours=None,
+) -> GwPlan:
     if mode not in MODES or mode == "isolated":
         raise NetgwError(f"mode {mode} has no gateway")
     if tor_country not in TOR_COUNTRIES:
         raise NetgwError(f"tor exit country {tor_country!r} is not allowed")
     if tls_intercept and mode != "guarded":
-        raise NetgwError("tls_intercept applies to guarded mode only (mitm mode intercepts by definition; Tor and provider modes are not intercepted)")
+        raise NetgwError(
+            "tls_intercept applies to guarded mode only (mitm mode intercepts by definition; Tor and provider modes are not intercepted)"
+        )
     dns = cfg["SBX_DNS_UPSTREAMS"].split()
     for server in dns:
         ipaddress.ip_address(server)
     return GwPlan(
-        profile=profile, mode=mode, guest_if=guest_if, egress_if=egress_if, tls_intercept=tls_intercept, tor_country=tor_country,
-        pps=cfg_int(cfg, "SBX_GUARD_PPS", 100, 20000), mbps=cfg_int(cfg, "SBX_GUARD_MBPS", 1, 100),
-        conn_rate=cfg_int(cfg, "SBX_GUARD_NEW_CONN_PER_SEC", 1, 500), conn_burst=cfg_int(cfg, "SBX_GUARD_NEW_CONN_BURST", 1, 1000),
-        abuse=abuse_tcp_ports(cfg), ours=list(ours or []), dns_upstreams=dns,
+        profile=profile,
+        mode=mode,
+        guest_if=guest_if,
+        egress_if=egress_if,
+        tls_intercept=tls_intercept,
+        tor_country=tor_country,
+        pps=cfg_int(cfg, "SBX_GUARD_PPS", 100, 20000),
+        mbps=cfg_int(cfg, "SBX_GUARD_MBPS", 1, 100),
+        conn_rate=cfg_int(cfg, "SBX_GUARD_NEW_CONN_PER_SEC", 1, 500),
+        conn_burst=cfg_int(cfg, "SBX_GUARD_NEW_CONN_BURST", 1, 1000),
+        abuse=abuse_tcp_ports(cfg),
+        ours=list(ours or []),
+        dns_upstreams=dns,
     )
 
 
@@ -1050,13 +1386,17 @@ def guard_apply(cfg: dict[str, str]) -> None:
         # bridge shut). With the WireGuard endpoints unknown the own-address check
         # cannot pass, so the real-network modes stay refused until `guard refresh`
         # (or a run start, or the readiness probe) computes the full set.
-        log(f"warning: {error}; own-address deny set loaded from SBX_DENY_EXTRA only, real-network modes stay refused until it can be refreshed")
+        log(
+            f"warning: {error}; own-address deny set loaded from SBX_DENY_EXTRA only, real-network modes stay refused until it can be refreshed"
+        )
         ours = sorted(set(parse_cidrs(cfg.get("SBX_DENY_EXTRA", ""))))
     rules = render_host_guard(cfg, ours)
     run(["nft", "-c", "-f", "-"], input_text=rules)
     run(["nft", "delete", "table", "inet", GUARD_TABLE], check=False)
     run(["nft", "-f", "-"], input_text=rules)
-    log(f"applied: inet {GUARD_TABLE} (uplink {cfg['SBX_EGRESS_UPLINK']}, {len(ours)} own addresses denied, armed set empty)")
+    log(
+        f"applied: inet {GUARD_TABLE} (uplink {cfg['SBX_EGRESS_UPLINK']}, {len(ours)} own addresses denied, armed set empty)"
+    )
 
 
 def guard_teardown() -> None:
@@ -1080,7 +1420,9 @@ def refresh_ours(cfg: dict[str, str]) -> list[str]:
         batch.append(f"add element inet {GUARD_TABLE} ours4 {{ {nft_set(ours)} }}")
     run(["nft", "-f", "-"], input_text="\n".join(batch) + "\n")
     if not ours_covered(ours, loaded_ours()):
-        raise NetgwError(f"own-address deny set reload did not take: inet {GUARD_TABLE} ours4 does not hold the {len(ours)} addresses")
+        raise NetgwError(
+            f"own-address deny set reload did not take: inet {GUARD_TABLE} ours4 does not hold the {len(ours)} addresses"
+        )
     return ours
 
 
@@ -1113,14 +1455,26 @@ def ours_covered(wanted: list[str], loaded: list[str]) -> bool:
         spans.append((low, high))
     for item in wanted:
         net = ipaddress.ip_network(item, strict=False)
-        if not any(low <= net.network_address and net.broadcast_address <= high for low, high in spans):
+        if not any(
+            low <= net.network_address and net.broadcast_address <= high for low, high in spans
+        ):
             return False
     return True
 
 
 def arm(seconds: int) -> None:
     run(["nft", "flush", "set", "inet", GUARD_TABLE, "armed"], check=False)
-    run(["nft", "add", "element", "inet", GUARD_TABLE, "armed", f"{{ {EGRESS_GW_IP} timeout {seconds}s }}"])
+    run(
+        [
+            "nft",
+            "add",
+            "element",
+            "inet",
+            GUARD_TABLE,
+            "armed",
+            f"{{ {EGRESS_GW_IP} timeout {seconds}s }}",
+        ]
+    )
 
 
 def disarm() -> None:
@@ -1142,16 +1496,28 @@ def ensure_egress_network() -> None:
     if docker("network", "inspect", EGRESS_NET, check=False).returncode == 0:
         return
     docker(
-        "network", "create", "-d", "bridge", "--subnet", EGRESS_SUBNET, "--gateway", EGRESS_HOST_IP,
-        "-o", f"com.docker.network.bridge.name={EGRESS_BRIDGE}", "-o", "com.docker.network.bridge.enable_icc=true",
-        "--label", "org.apiary.sandbox=egress", EGRESS_NET,
+        "network",
+        "create",
+        "-d",
+        "bridge",
+        "--subnet",
+        EGRESS_SUBNET,
+        "--gateway",
+        EGRESS_HOST_IP,
+        "-o",
+        f"com.docker.network.bridge.name={EGRESS_BRIDGE}",
+        "-o",
+        "com.docker.network.bridge.enable_icc=true",
+        "--label",
+        "org.apiary.sandbox=egress",
+        EGRESS_NET,
     )
     log(f"created docker network {EGRESS_NET} ({EGRESS_BRIDGE}, {EGRESS_SUBNET})")
 
 
 # --- up / down -------------------------------------------------------------------------------
 
-TOR_CHECK = r'''
+TOR_CHECK = r"""
 import json, socket, ssl, struct, sys
 def socks(host, port, isolation):
     # A distinct SOCKS username per attempt: Tor isolates streams by SOCKS auth
@@ -1198,7 +1564,7 @@ try:
 except Exception:
     pass
 print(json.dumps({"IsTor": bool(body.get("IsTor")), "IP": ip, "country": cc}))
-'''
+"""
 
 
 def chown_tree(path: Path, uid: int, gid: int) -> None:
@@ -1209,7 +1575,12 @@ def make_out_dirs(out: Path, plan: GwPlan) -> dict[str, Path]:
     out.mkdir(parents=True, exist_ok=True)
     out.chmod(0o700)
     dirs = {}
-    for name, uid, gid in (("inetsim", 0, 0), ("mitm", UID_MITM, UID_MITM), ("tor", 100, 101), ("dns", UID_DNS, UID_DNS)):
+    for name, uid, gid in (
+        ("inetsim", 0, 0),
+        ("mitm", UID_MITM, UID_MITM),
+        ("tor", 100, 101),
+        ("dns", UID_DNS, UID_DNS),
+    ):
         d = out / name
         d.mkdir(exist_ok=True)
         d.chmod(0o700)
@@ -1231,19 +1602,46 @@ def create_network(profile: Profile) -> None:
     if profile.net_managed:
         docker("network", "rm", profile.docker_net, check=False)
         docker(
-            "network", "create", "-d", "macvlan", "--internal", "-o", f"parent={profile.bridge}", "--subnet", profile.subnet,
-            "--gateway", profile.ipam_gateway, "--label", "org.apiary.sandbox=gateway", profile.docker_net,
+            "network",
+            "create",
+            "-d",
+            "macvlan",
+            "--internal",
+            "-o",
+            f"parent={profile.bridge}",
+            "--subnet",
+            profile.subnet,
+            "--gateway",
+            profile.ipam_gateway,
+            "--label",
+            "org.apiary.sandbox=gateway",
+            profile.docker_net,
         )
     elif docker("network", "inspect", profile.docker_net, check=False).returncode != 0:
-        raise NetgwError(f"docker network {profile.docker_net} does not exist (is {profile.legacy_container or 'the bridge DHCP service'} up?)")
+        raise NetgwError(
+            f"docker network {profile.docker_net} does not exist (is {profile.legacy_container or 'the bridge DHCP service'} up?)"
+        )
 
 
 def stop_legacy(profile: Profile) -> None:
     if profile.name == "linux":
         # run-linux-sample.sh's own INetSim project and its network: they hold the same
         # address and subnet and are never up while a gateway is.
-        run(["docker", "compose", "-p", "honeypot-linux-inetsim", "-f", str(LIBEXEC / "linux-inetsim.compose.yml"), "down", "--timeout", "5"],
-            check=False, timeout=60) if (LIBEXEC / "linux-inetsim.compose.yml").exists() else None
+        run(
+            [
+                "docker",
+                "compose",
+                "-p",
+                "honeypot-linux-inetsim",
+                "-f",
+                str(LIBEXEC / "linux-inetsim.compose.yml"),
+                "down",
+                "--timeout",
+                "5",
+            ],
+            check=False,
+            timeout=60,
+        ) if (LIBEXEC / "linux-inetsim.compose.yml").exists() else None
         remove_container("sbx-linux-inetsim")
     if profile.legacy_container and container_exists(profile.legacy_container):
         stop_container(profile.legacy_container)
@@ -1276,10 +1674,18 @@ def start_holder(profile: Profile, plan: GwPlan, dirs: dict[str, Path], out: Pat
     name = profile.gw_container
     fake = plan.mode in ("fakenet", "mitm")
     sysctls = [
-        "--sysctl", f"net.ipv4.ip_forward={'1' if plan.mode in ('guarded', 'proxy') else '0'}",
-        "--sysctl", "net.ipv6.conf.all.disable_ipv6=1", "--sysctl", "net.ipv4.conf.all.rp_filter=1",
-        "--sysctl", "net.ipv4.conf.all.accept_redirects=0", "--sysctl", "net.ipv4.conf.all.send_redirects=0",
-        "--sysctl", "net.ipv4.conf.all.accept_source_route=0",
+        "--sysctl",
+        f"net.ipv4.ip_forward={'1' if plan.mode in ('guarded', 'proxy') else '0'}",
+        "--sysctl",
+        "net.ipv6.conf.all.disable_ipv6=1",
+        "--sysctl",
+        "net.ipv4.conf.all.rp_filter=1",
+        "--sysctl",
+        "net.ipv4.conf.all.accept_redirects=0",
+        "--sysctl",
+        "net.ipv4.conf.all.send_redirects=0",
+        "--sysctl",
+        "net.ipv4.conf.all.accept_source_route=0",
     ]
     net = ["--network", profile.docker_net, "--ip", profile.gw_ip]
     if fake:
@@ -1287,13 +1693,54 @@ def start_holder(profile: Profile, plan: GwPlan, dirs: dict[str, Path], out: Pat
         conf.write_text(render_inetsim(plan))
         conf.chmod(0o644)
         args = [
-            "create", "--name", name, "--init", *net, *sysctls, "--cap-drop", "ALL", "--cap-add", "NET_BIND_SERVICE", "--cap-add", "SETUID",
-            "--cap-add", "SETGID", "--security-opt", "no-new-privileges:true", "--pids-limit", "256", "--memory", "512m", "--cpus", "1.0",
-            "--restart", "no", "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=2",
-            "-v", f"{conf}:/etc/inetsim/inetsim.conf:ro", "-v", f"{dirs['inetsim']}:/var/log/inetsim", INETSIM_IMAGE,
+            "create",
+            "--name",
+            name,
+            "--init",
+            *net,
+            *sysctls,
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "NET_BIND_SERVICE",
+            "--cap-add",
+            "SETUID",
+            "--cap-add",
+            "SETGID",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--pids-limit",
+            "256",
+            "--memory",
+            "512m",
+            "--cpus",
+            "1.0",
+            "--restart",
+            "no",
+            "--log-driver",
+            "json-file",
+            "--log-opt",
+            "max-size=10m",
+            "--log-opt",
+            "max-file=2",
+            "-v",
+            f"{conf}:/etc/inetsim/inetsim.conf:ro",
+            "-v",
+            f"{dirs['inetsim']}:/var/log/inetsim",
+            INETSIM_IMAGE,
         ]
     else:
-        args = ["create", "--init", *net, *sysctls, *common_flags(name, user="65534:65534", mem="128m", pids=32), "--entrypoint", "sleep", NETGW_IMAGE, "infinity"]
+        args = [
+            "create",
+            "--init",
+            *net,
+            *sysctls,
+            *common_flags(name, user="65534:65534", mem="128m", pids=32),
+            "--entrypoint",
+            "sleep",
+            NETGW_IMAGE,
+            "infinity",
+        ]
         # `create` must not repeat --name given by common_flags.
     docker(*args)
     if plan.real_net:
@@ -1302,15 +1749,33 @@ def start_holder(profile: Profile, plan: GwPlan, dirs: dict[str, Path], out: Pat
     return name
 
 
-def start_role(holder: str, role: str, plan: GwPlan, dirs: dict[str, Path], image_args: list[str], extra: list[str], user: str) -> str:
+def start_role(
+    holder: str,
+    role: str,
+    plan: GwPlan,
+    dirs: dict[str, Path],
+    image_args: list[str],
+    extra: list[str],
+    user: str,
+) -> str:
     name = f"{holder}-{role}"
     remove_container(name)
-    args = ["run", "-d", "--network", f"container:{holder}", *common_flags(name, user=user), *extra, *image_args]
+    args = [
+        "run",
+        "-d",
+        "--network",
+        f"container:{holder}",
+        *common_flags(name, user=user),
+        *extra,
+        *image_args,
+    ]
     docker(*args)
     return name
 
 
-def start_collectors(profile: Profile, plan: GwPlan, out: Path, cfg: dict[str, str]) -> dict[str, str]:
+def start_collectors(
+    profile: Profile, plan: GwPlan, out: Path, cfg: dict[str, str]
+) -> dict[str, str]:
     """The run's capture of the egress bridge and its conntrack events, as transient units.
 
     A unit of their own, not child processes: when `up` itself runs as a transient unit (the CAPE
@@ -1330,23 +1795,60 @@ def start_collectors(profile: Profile, plan: GwPlan, out: Path, cfg: dict[str, s
     specs = {
         # -w - and the shell's redirect: tcpdump chowns a savefile it opens itself, which SELinux
         # refuses to a transient unit (initrc_t).
-        "tcpdump": ["tcpdump", "-Z", "root", "--immediate-mode", "-i", EGRESS_BRIDGE, "-n", "-s", "0", "-U", "-c", packets, "-w", "-"],
-        "conntrack": ["conntrack", "-E", "-o", "timestamp", "-e", "NEW,DESTROY", "--orig-src", EGRESS_GW_IP],
+        "tcpdump": [
+            "tcpdump",
+            "-Z",
+            "root",
+            "--immediate-mode",
+            "-i",
+            EGRESS_BRIDGE,
+            "-n",
+            "-s",
+            "0",
+            "-U",
+            "-c",
+            packets,
+            "-w",
+            "-",
+        ],
+        "conntrack": [
+            "conntrack",
+            "-E",
+            "-o",
+            "timestamp",
+            "-e",
+            "NEW,DESTROY",
+            "--orig-src",
+            EGRESS_GW_IP,
+        ],
     }
-    redirect = {"tcpdump": f'>"{capdir / "egress-bridge.pcap"}" 2>"{capdir / "tcpdump-egress.log"}"', "conntrack": f'>"{capdir / "conntrack-events.log"}" 2>"{capdir / "conntrack-events.err"}"'}
+    redirect = {
+        "tcpdump": f'>"{capdir / "egress-bridge.pcap"}" 2>"{capdir / "tcpdump-egress.log"}"',
+        "conntrack": f'>"{capdir / "conntrack-events.log"}" 2>"{capdir / "conntrack-events.err"}"',
+    }
     for name, argv in specs.items():
         unit = f"sbx-collect-{profile.name}-{name}"
         run(["systemctl", "stop", f"{unit}.service"], check=False)
         run(["systemctl", "reset-failed", f"{unit}.service"], check=False)
         # The redirect is the shell's: systemd's own file: output could not open files in the run's directory.
-        run(["systemd-run", "--quiet", "--collect", f"--unit={unit}", "--property=KillSignal=SIGINT", "/bin/sh", "-c",
-             f"exec {' '.join(shlex.quote(a) for a in argv)} {redirect[name]}"])
+        run(
+            [
+                "systemd-run",
+                "--quiet",
+                "--collect",
+                f"--unit={unit}",
+                "--property=KillSignal=SIGINT",
+                "/bin/sh",
+                "-c",
+                f"exec {' '.join(shlex.quote(a) for a in argv)} {redirect[name]}",
+            ]
+        )
         units[name] = f"{unit}.service"
     return units
 
 
 def capture_dir(profile: Profile) -> Path:
-    return Path("/tmp") / f"sbx-capture-{profile.name}"
+    return Path("/tmp") / f"sbx-capture-{profile.name}"  # noqa: S108 - predictable path, tracked in #4462
 
 
 def bring_back_captures(profile: Profile, out: Path | None) -> None:
@@ -1364,6 +1866,7 @@ def stop_unit(unit: str) -> None:
 
 def stop_pid(pid: int) -> None:
     import signal
+
     try:
         os.kill(pid, signal.SIGINT)
     except ProcessLookupError:
@@ -1382,7 +1885,14 @@ def stop_pid(pid: int) -> None:
 
 def egress_holder(own: str) -> str:
     """The other profile whose gateway is attached to the egress network, or ""."""
-    done = docker("network", "inspect", EGRESS_NET, "--format", "{{range .Containers}}{{.Name}} {{end}}", check=False)
+    done = docker(
+        "network",
+        "inspect",
+        EGRESS_NET,
+        "--format",
+        "{{range .Containers}}{{.Name}} {{end}}",
+        check=False,
+    )
     for name in done.stdout.split():
         for pname, prof in PROFILES.items():
             if pname != own and name == prof.gw_container:
@@ -1390,8 +1900,17 @@ def egress_holder(own: str) -> str:
     return ""
 
 
-def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept: bool = False, tor_country: str = "any",
-       cap_seconds: int = 300, allow_unproven: bool = False) -> dict:
+def up(
+    profile_name: str,
+    mode: str,
+    *,
+    job: str,
+    result_dir: str,
+    tls_intercept: bool = False,
+    tor_country: str = "any",
+    cap_seconds: int = 300,
+    allow_unproven: bool = False,
+) -> dict:
     profile = PROFILES[profile_name]
     cfg = load_config()
     ensure_dirs()
@@ -1412,21 +1931,36 @@ def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept
         ours = refresh_ours(cfg) if guard_loaded_text() else ours_addresses(cfg)
     checks = verify_static(profile, mode, cfg, allow_unproven=allow_unproven)
     if checks.failures:
-        raise NetgwError("gate failed, refusing to start the gateway: " + "; ".join(checks.failures))
+        raise NetgwError(
+            "gate failed, refusing to start the gateway: " + "; ".join(checks.failures)
+        )
     if mode in REAL_NET_MODES:
         # One egress path for every bridge (EGRESS_GW_IP on sbx-egress): a second
         # real-network run on another bridge would collide on the address.
         busy = egress_holder(profile_name)
         if busy:
-            raise NetgwError(f"the egress gateway is in use by the {busy} sandbox (one real-network run at a time); try again when it ends")
+            raise NetgwError(
+                f"the egress gateway is in use by the {busy} sandbox (one real-network run at a time); try again when it ends"
+            )
     down(profile_name, quiet=True)
     out = Path(result_dir) / "netgw"
-    plan = make_plan(profile, mode, cfg, tls_intercept=tls_intercept, tor_country=tor_country, ours=ours)
+    plan = make_plan(
+        profile, mode, cfg, tls_intercept=tls_intercept, tor_country=tor_country, ours=ours
+    )
     dirs = make_out_dirs(out, plan)
     state = {
-        "profile": profile_name, "mode": mode, "job": job, "started_at": now_iso(), "tls_intercept": tls_intercept,
-        "tor_country": tor_country, "cap_seconds": cap_seconds if plan.real_net else 0, "result_dir": str(result_dir),
-        "holder": profile.gw_container, "roles": [], "ours": ours, "collectors": {},
+        "profile": profile_name,
+        "mode": mode,
+        "job": job,
+        "started_at": now_iso(),
+        "tls_intercept": tls_intercept,
+        "tor_country": tor_country,
+        "cap_seconds": cap_seconds if plan.real_net else 0,
+        "result_dir": str(result_dir),
+        "holder": profile.gw_container,
+        "roles": [],
+        "ours": ours,
+        "collectors": {},
         "host_counters_at_up": host_guard_counters() if plan.real_net else {},
     }
     try:
@@ -1446,18 +1980,43 @@ def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept
         (out / "gateway.nft").write_text(rules)
         roles: list[str] = state["roles"]
         if mode in ("fakenet", "mitm"):
-            wait_for(lambda: "tcp:0.0.0.0:80" in listeners(pid) or any(x.endswith(":80") for x in listeners(pid)), 30, "INetSim to listen")
+            wait_for(
+                lambda: (
+                    "tcp:0.0.0.0:80" in listeners(pid)
+                    or any(x.endswith(":80") for x in listeners(pid))
+                ),
+                30,
+                "INetSim to listen",
+            )
         if plan.intercept:
             roles.append(start_mitm(holder, plan, dirs, profile))
             write_state(profile_name, {**state, "pending": True})
-            wait_for(lambda: any(x.endswith(f":{MITM_PORT}") for x in listeners(pid)), 40, "mitmproxy to listen")
+            wait_for(
+                lambda: any(x.endswith(f":{MITM_PORT}") for x in listeners(pid)),
+                40,
+                "mitmproxy to listen",
+            )
         if mode == "guarded":
             cfgfile = dirs["dns"] / "dnsmasq.conf"
             cfgfile.write_text(render_dnsmasq(plan))
             cfgfile.chmod(0o644)
-            roles.append(start_role(holder, "dns", plan, dirs, [NETGW_IMAGE, "dnsmasq", "-C", "/out/dnsmasq.conf"], ["-v", f"{dirs['dns']}:/out"], f"{UID_DNS}:{UID_DNS}"))
+            roles.append(
+                start_role(
+                    holder,
+                    "dns",
+                    plan,
+                    dirs,
+                    [NETGW_IMAGE, "dnsmasq", "-C", "/out/dnsmasq.conf"],
+                    ["-v", f"{dirs['dns']}:/out"],
+                    f"{UID_DNS}:{UID_DNS}",
+                )
+            )
             write_state(profile_name, {**state, "pending": True})
-            wait_for(lambda: any(x.endswith(f":{DNS_PORT}") for x in listeners(pid)), 30, "the resolver to listen")
+            wait_for(
+                lambda: any(x.endswith(f":{DNS_PORT}") for x in listeners(pid)),
+                30,
+                "the resolver to listen",
+            )
         if mode == "tor":
             arm(cap_seconds)
             torrc = dirs["tor"] / "torrc"
@@ -1467,12 +2026,36 @@ def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept
             data.mkdir(exist_ok=True)
             os.chown(data, 100, 101)
             data.chmod(0o700)
-            roles.append(start_role(holder, "tor", plan, dirs, [NETGW_IMAGE, "tor", "-f", "/out/torrc"],
-                                    ["-v", f"{dirs['tor']}:/out", "-v", f"{data}:/data"], "debian-tor"))
+            roles.append(
+                start_role(
+                    holder,
+                    "tor",
+                    plan,
+                    dirs,
+                    [NETGW_IMAGE, "tor", "-f", "/out/torrc"],
+                    ["-v", f"{dirs['tor']}:/out", "-v", f"{data}:/data"],
+                    "debian-tor",
+                )
+            )
             tor_log = dirs["tor"] / "tor.log"
-            wait_for(lambda: tor_log.exists() and "Bootstrapped 100%" in tor_log.read_text(errors="replace"), 150, "Tor to bootstrap")
-            wait_for(lambda: any(x.endswith(f":{TOR_TRANS_PORT}") for x in listeners(pid)), 20, "Tor's TransPort")
-            check = run(["docker", "exec", "-i", roles[-1], "/opt/mitm/bin/python", "-"], input_text=TOR_CHECK, check=False, timeout=300)
+            wait_for(
+                lambda: (
+                    tor_log.exists() and "Bootstrapped 100%" in tor_log.read_text(errors="replace")
+                ),
+                150,
+                "Tor to bootstrap",
+            )
+            wait_for(
+                lambda: any(x.endswith(f":{TOR_TRANS_PORT}") for x in listeners(pid)),
+                20,
+                "Tor's TransPort",
+            )
+            check = run(
+                ["docker", "exec", "-i", roles[-1], "/opt/mitm/bin/python", "-"],
+                input_text=TOR_CHECK,
+                check=False,
+                timeout=300,
+            )
             try:
                 tor_state = json.loads(check.stdout.strip().splitlines()[-1])
             except (ValueError, IndexError):
@@ -1481,7 +2064,9 @@ def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept
             if not tor_state.get("IsTor"):
                 raise NetgwError(f"Tor self-test failed: {tor_state}")
             if tor_country != "any" and tor_state.get("country") != tor_country:
-                raise NetgwError(f"Tor exit is in {tor_state.get('country') or 'an unknown country'}, not {tor_country}")
+                raise NetgwError(
+                    f"Tor exit is in {tor_state.get('country') or 'an unknown country'}, not {tor_country}"
+                )
             state["tor_check"] = tor_state
             arm(cap_seconds)
         live = verify_live_with(profile, mode, cfg, state)
@@ -1493,8 +2078,13 @@ def up(profile_name: str, mode: str, *, job: str, result_dir: str, tls_intercept
         state.pop("pending", None)
         state["ready_at"] = now_iso()
         write_state(profile_name, state)
-        (out / "netgw-run.json").write_text(json.dumps({k: v for k, v in state.items() if k not in ("collectors",)}, indent=1))
-        log(f"gateway up: {profile_name}/{mode} job {job}" + (f", egress armed for {cap_seconds}s" if plan.real_net else ", no egress"))
+        (out / "netgw-run.json").write_text(
+            json.dumps({k: v for k, v in state.items() if k not in ("collectors",)}, indent=1)
+        )
+        log(
+            f"gateway up: {profile_name}/{mode} job {job}"
+            + (f", egress armed for {cap_seconds}s" if plan.real_net else ", no egress")
+        )
         return state
     except Exception:
         down(profile_name, quiet=True, result_dir=result_dir)
@@ -1508,20 +2098,59 @@ def verify_live_with(profile: Profile, mode: str, cfg: dict[str, str], state: di
 
 def start_mitm(holder: str, plan: GwPlan, dirs: dict[str, Path], profile: Profile) -> str:
     mitm = [
-        "/opt/mitm/bin/mitmdump", "--mode", "transparent", "--listen-host", "0.0.0.0", "--listen-port", str(MITM_PORT),
-        "--set", "confdir=/tmp/conf", "--set", "ssl_insecure=true", "--set", "body_size_limit=2m", "--set", "flow_detail=0",
-        "-s", "/opt/netgw/mitm-addon.py", "--set", "netgw_out=/out/flows.jsonl", "-w", "/out/flows.mitm", "-q",
+        "/opt/mitm/bin/mitmdump",
+        "--mode",
+        "transparent",
+        "--listen-host",
+        "0.0.0.0",  # noqa: S104 - mitmdump listens inside the gateway namespace
+        "--listen-port",
+        str(MITM_PORT),
+        "--set",
+        "confdir=/tmp/conf",
+        "--set",
+        "ssl_insecure=true",
+        "--set",
+        "body_size_limit=2m",
+        "--set",
+        "flow_detail=0",
+        "-s",
+        "/opt/netgw/mitm-addon.py",
+        "--set",
+        "netgw_out=/out/flows.jsonl",
+        "-w",
+        "/out/flows.mitm",
+        "-q",
     ]
     # mitmproxy writes its confdir (DH parameters); the CA is mounted read-only
     # and copied into the container's tmpfs, which goes away with the container.
-    script = "umask 077; mkdir /tmp/conf && cp /ca/mitmproxy-ca.pem /tmp/conf/ && exec " + " ".join(shlex.quote(a) for a in mitm)
-    env = ["-e", "SSLKEYLOGFILE=/out/sslkeys.log", "-e", "NETGW_PIN_UPSTREAM=" + (profile.gw_ip if plan.mode == "mitm" else "")]
-    return start_role(holder, "mitm", plan, dirs, [NETGW_IMAGE, "sh", "-c", script], ["-v", f"{CA_DIR}:/ca:ro", "-v", f"{dirs['mitm']}:/out", *env], f"{UID_MITM}:{UID_MITM}")
+    script = "umask 077; mkdir /tmp/conf && cp /ca/mitmproxy-ca.pem /tmp/conf/ && exec " + " ".join(
+        shlex.quote(a) for a in mitm
+    )
+    env = [
+        "-e",
+        "SSLKEYLOGFILE=/out/sslkeys.log",
+        "-e",
+        "NETGW_PIN_UPSTREAM=" + (profile.gw_ip if plan.mode == "mitm" else ""),
+    ]
+    return start_role(
+        holder,
+        "mitm",
+        plan,
+        dirs,
+        [NETGW_IMAGE, "sh", "-c", script],
+        ["-v", f"{CA_DIR}:/ca:ro", "-v", f"{dirs['mitm']}:/out", *env],
+        f"{UID_MITM}:{UID_MITM}",
+    )
 
 
 def collect(profile: Profile, state: dict, out: Path, cfg: dict[str, str]) -> dict:
     """Counters and logs worth keeping, gathered before the namespace goes away."""
-    summary: dict = {"profile": profile.name, "mode": state.get("mode"), "job": state.get("job"), "killed": killed()}
+    summary: dict = {
+        "profile": profile.name,
+        "mode": state.get("mode"),
+        "job": state.get("job"),
+        "killed": killed(),
+    }
     holder = state.get("holder", profile.gw_container)
     try:
         if container_running(holder):
@@ -1529,35 +2158,54 @@ def collect(profile: Profile, state: dict, out: Path, cfg: dict[str, str]) -> di
             table = netns(pid, ["nft", "-j", "list", "table", "inet", GW_TABLE], check=False)
             if table.returncode == 0:
                 summary["gateway_drops"] = nft_counters(json.loads(table.stdout))
-            (out / "gateway-final.nft").write_text(netns(pid, ["nft", "list", "table", "inet", GW_TABLE], check=False).stdout)
+            (out / "gateway-final.nft").write_text(
+                netns(pid, ["nft", "list", "table", "inet", GW_TABLE], check=False).stdout
+            )
     except (NetgwError, ValueError, OSError):
         pass
     if state.get("mode") in REAL_NET_MODES:
         now = host_guard_counters()
         base = state.get("host_counters_at_up", {})
         summary["host_guard_drops"] = {k: now.get(k, 0) - base.get(k, 0) for k in now}
-        summary["host_guard_leaks"] = sum(v for k, v in summary["host_guard_drops"].items() if k in LEAK_COMMENTS)
+        summary["host_guard_leaks"] = sum(
+            v for k, v in summary["host_guard_drops"].items() if k in LEAK_COMMENTS
+        )
         ct = run(["conntrack", "-L", "--orig-src", EGRESS_GW_IP, "-o", "extended"], check=False)
         (out / "conntrack-end.txt").write_text(ct.stdout)
     if state.get("mode") == "tor":
         consensus = STATE_DIR / "tor-data" / "cached-microdesc-consensus"
         if consensus.exists():
-            lines = [line for line in consensus.read_text(errors="replace").splitlines() if line.startswith("r ")]
+            lines = [
+                line
+                for line in consensus.read_text(errors="replace").splitlines()
+                if line.startswith("r ")
+            ]
             (out / "tor-relays.txt").write_text("\n".join(lines) + "\n")
     try:
         import importlib.util
-        spec = importlib.util.spec_from_file_location("egress_verdict", Path(__file__).with_name("egress-verdict.py"))
+
+        spec = importlib.util.spec_from_file_location(
+            "egress_verdict", Path(__file__).with_name("egress-verdict.py")
+        )
         module = importlib.util.module_from_spec(spec)
         sys.modules["egress_verdict"] = module
         spec.loader.exec_module(module)
         deny = [ipaddress.ip_network(x) for x in state.get("ours", [])]
         pcap = out / "egress-bridge.pcap"
         found = module.verdict(
-            state.get("mode", ""), pcap if pcap.exists() else None, str(out / "tor-relays.txt") if (out / "tor-relays.txt").exists() else "",
-            set(cfg["SBX_DNS_UPSTREAMS"].split()), deny,
+            state.get("mode", ""),
+            pcap if pcap.exists() else None,
+            str(out / "tor-relays.txt") if (out / "tor-relays.txt").exists() else "",
+            set(cfg["SBX_DNS_UPSTREAMS"].split()),
+            deny,
         )
         (out / "egress-verdict.json").write_text(json.dumps(found, indent=1))
-        summary["egress"] = {"match": found["match"], "reasons": found["reasons"], "packets": found["packets"], "expectation": found.get("expectation", "")}
+        summary["egress"] = {
+            "match": found["match"],
+            "reasons": found["reasons"],
+            "packets": found["packets"],
+            "expectation": found.get("expectation", ""),
+        }
     except Exception as error:  # the verdict is evidence, its failure must not stop teardown
         summary["egress"] = {"match": False, "reasons": [f"verdict failed: {error}"]}
     for role in state.get("roles", []):
@@ -1586,7 +2234,9 @@ def down(profile_name: str, *, quiet: bool = False, result_dir: str | None = Non
             log(f"warning: collecting gateway artifacts failed: {error}")
     if disarm_needed:
         disarm()
-    names = [f"{profile.gw_container}-{role}" for role in ("mitm", "tor", "dns")] + [profile.gw_container]
+    names = [f"{profile.gw_container}-{role}" for role in ("mitm", "tor", "dns")] + [
+        profile.gw_container
+    ]
     for name in names:
         remove_container(name)
     if profile.net_managed:
@@ -1640,8 +2290,10 @@ def kill(stop_guests: bool = False, reason: str = "") -> None:
         for dom in listing:
             if dom.startswith("hpsbx-") or dom in SANDBOX_DOMAINS:
                 run(["virsh", "destroy", dom], check=False)
-    log("KILLED: egress set emptied, egress bridge blocked at priority -310, conntrack flushed, gateway containers killed"
-        + (", running sandbox guests destroyed" if stop_guests else ""))
+    log(
+        "KILLED: egress set emptied, egress bridge blocked at priority -310, conntrack flushed, gateway containers killed"
+        + (", running sandbox guests destroyed" if stop_guests else "")
+    )
     log("real-network modes stay refused until: netgw.py reset-kill")
 
 
@@ -1655,7 +2307,10 @@ def reset_kill() -> None:
 
 REASONS = (
     ("kill switch", "the kill switch is engaged"),
-    ("benign probe", "the isolation probe has not passed for this mode on this configuration (run verify-netgw)"),
+    (
+        "benign probe",
+        "the isolation probe has not passed for this mode on this configuration (run verify-netgw)",
+    ),
     ("no provider", "no provider configured"),
 )
 
@@ -1670,6 +2325,7 @@ def explain(failures: list[str]) -> str:
 def readiness() -> dict:
     import contextlib
     import io
+
     with contextlib.redirect_stdout(io.StringIO()):
         return _readiness()
 
@@ -1718,12 +2374,30 @@ def ca_init(force: bool = False) -> None:
     if cert.exists() and (CA_DIR / "mitmproxy-ca.pem").exists() and not force:
         log(f"interception CA already exists ({cert})")
         return
-    run([
-        "openssl", "req", "-x509", "-newkey", "rsa:4096", "-nodes", "-sha256", "-days", "3650",
-        "-keyout", str(key), "-out", str(cert),
-        "-subj", "/CN=APIARY Sandbox Interception CA/O=APIARY sandbox (detonation guests only)",
-        "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign,cRLSign",
-    ], timeout=120)
+    run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:4096",
+            "-nodes",
+            "-sha256",
+            "-days",
+            "3650",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-subj",
+            "/CN=APIARY Sandbox Interception CA/O=APIARY sandbox (detonation guests only)",
+            "-addext",
+            "basicConstraints=critical,CA:TRUE,pathlen:0",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+        ],
+        timeout=120,
+    )
     key.chmod(0o600)
     cert.chmod(0o644)
     combined = CA_DIR / "mitmproxy-ca.pem"
@@ -1736,7 +2410,9 @@ def ca_init(force: bool = False) -> None:
     (CA_DIR / "mitmproxy-ca-cert.pem").write_bytes(cert.read_bytes())
     run(["openssl", "x509", "-in", str(cert), "-outform", "DER", "-out", str(CA_DIR / "ca.der")])
     (CA_DIR / "ca.der").chmod(0o644)
-    log(f"created the interception CA in {CA_DIR} (key in mitmproxy-ca.pem, root:1100 0640; certificate ca.pem/ca.der for the images)")
+    log(
+        f"created the interception CA in {CA_DIR} (key in mitmproxy-ca.pem, root:1100 0640; certificate ca.pem/ca.der for the images)"
+    )
 
 
 # --- install -----------------------------------------------------------------------------------------
@@ -1746,7 +2422,9 @@ def install(uplink: str | None) -> None:
     ensure_dirs()
     CONF_DIR.mkdir(parents=True, exist_ok=True)
     if not CONF_FILE.exists():
-        lines = ["# netgw.conf: per-run network modes (#4102 phase 3). KEY=VALUE, root-owned, never sourced by a shell."]
+        lines = [
+            "# netgw.conf: per-run network modes (#4102 phase 3). KEY=VALUE, root-owned, never sourced by a shell."
+        ]
         for key, value in DEFAULTS.items():
             if key == "SBX_EGRESS_UPLINK" and uplink:
                 value = uplink
@@ -1771,27 +2449,63 @@ def install(uplink: str | None) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="netgw.py", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("install"); s.add_argument("--uplink")
-    g = sub.add_parser("guard"); g.add_argument("action", choices=("apply", "teardown", "counters", "counters-lines", "reset-counters", "verify", "show", "refresh"))
-    u = sub.add_parser("up"); u.add_argument("profile", choices=PROFILES); u.add_argument("--mode", required=True, choices=MODES)
-    u.add_argument("--job", required=True); u.add_argument("--result-dir", required=True)
-    u.add_argument("--tls-intercept", action="store_true"); u.add_argument("--tor-country", default="any")
-    u.add_argument("--cap-seconds", type=int, default=300); u.add_argument("--allow-unproven", action="store_true")
-    d = sub.add_parser("down"); d.add_argument("profile", choices=PROFILES); d.add_argument("--result-dir")
-    v = sub.add_parser("verify"); v.add_argument("profile", choices=PROFILES); v.add_argument("--mode", required=True, choices=MODES)
-    v.add_argument("--live", action="store_true"); v.add_argument("--allow-unproven", action="store_true")
-    k = sub.add_parser("kill"); k.add_argument("--stop-guests", action="store_true"); k.add_argument("--reason", default="")
+    s = sub.add_parser("install")
+    s.add_argument("--uplink")
+    g = sub.add_parser("guard")
+    g.add_argument(
+        "action",
+        choices=(
+            "apply",
+            "teardown",
+            "counters",
+            "counters-lines",
+            "reset-counters",
+            "verify",
+            "show",
+            "refresh",
+        ),
+    )
+    u = sub.add_parser("up")
+    u.add_argument("profile", choices=PROFILES)
+    u.add_argument("--mode", required=True, choices=MODES)
+    u.add_argument("--job", required=True)
+    u.add_argument("--result-dir", required=True)
+    u.add_argument("--tls-intercept", action="store_true")
+    u.add_argument("--tor-country", default="any")
+    u.add_argument("--cap-seconds", type=int, default=300)
+    u.add_argument("--allow-unproven", action="store_true")
+    d = sub.add_parser("down")
+    d.add_argument("profile", choices=PROFILES)
+    d.add_argument("--result-dir")
+    v = sub.add_parser("verify")
+    v.add_argument("profile", choices=PROFILES)
+    v.add_argument("--mode", required=True, choices=MODES)
+    v.add_argument("--live", action="store_true")
+    v.add_argument("--allow-unproven", action="store_true")
+    k = sub.add_parser("kill")
+    k.add_argument("--stop-guests", action="store_true")
+    k.add_argument("--reason", default="")
     sub.add_parser("reset-kill")
-    st = sub.add_parser("status"); st.add_argument("profile", nargs="?", choices=PROFILES)
-    pr = sub.add_parser("proof"); pr.add_argument("action", choices=("write", "show", "hash")); pr.add_argument("profile", choices=PROFILES)
-    pr.add_argument("mode", choices=MODES); pr.add_argument("--passes", type=int, default=0); pr.add_argument("--fails", type=int, default=0)
+    st = sub.add_parser("status")
+    st.add_argument("profile", nargs="?", choices=PROFILES)
+    pr = sub.add_parser("proof")
+    pr.add_argument("action", choices=("write", "show", "hash"))
+    pr.add_argument("profile", choices=PROFILES)
+    pr.add_argument("mode", choices=MODES)
+    pr.add_argument("--passes", type=int, default=0)
+    pr.add_argument("--fails", type=int, default=0)
     pr.add_argument("--evidence", default="")
     sub.add_parser("readiness")
-    c = sub.add_parser("ca"); c.add_argument("action", choices=("init", "show")); c.add_argument("--force", action="store_true")
+    c = sub.add_parser("ca")
+    c.add_argument("action", choices=("init", "show"))
+    c.add_argument("--force", action="store_true")
     sub.add_parser("provider")
-    r = sub.add_parser("render"); r.add_argument("what", choices=("guard", "gateway", "torrc", "dnsmasq", "inetsim"))
-    r.add_argument("--profile", default="linux", choices=PROFILES); r.add_argument("--mode", default="guarded", choices=MODES[1:])
-    r.add_argument("--tls-intercept", action="store_true"); r.add_argument("--tor-country", default="any")
+    r = sub.add_parser("render")
+    r.add_argument("what", choices=("guard", "gateway", "torrc", "dnsmasq", "inetsim"))
+    r.add_argument("--profile", default="linux", choices=PROFILES)
+    r.add_argument("--mode", default="guarded", choices=MODES[1:])
+    r.add_argument("--tls-intercept", action="store_true")
+    r.add_argument("--tor-country", default="any")
     args = parser.parse_args(argv)
     try:
         cfg = load_config()
@@ -1819,8 +2533,16 @@ def main(argv: list[str] | None = None) -> int:
                 if args.action == "reset-counters":
                     run(["nft", "reset", "rules", "table", "inet", GUARD_TABLE], check=False)
         elif args.cmd == "up":
-            up(args.profile, args.mode, job=args.job, result_dir=args.result_dir, tls_intercept=args.tls_intercept,
-               tor_country=args.tor_country, cap_seconds=args.cap_seconds, allow_unproven=args.allow_unproven)
+            up(
+                args.profile,
+                args.mode,
+                job=args.job,
+                result_dir=args.result_dir,
+                tls_intercept=args.tls_intercept,
+                tor_country=args.tor_country,
+                cap_seconds=args.cap_seconds,
+                allow_unproven=args.allow_unproven,
+            )
         elif args.cmd == "down":
             down(args.profile, result_dir=args.result_dir)
         elif args.cmd == "verify":
@@ -1838,7 +2560,16 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "status":
             names = [args.profile] if args.profile else list(PROFILES)
             print(json.dumps({n: read_state(n) for n in names}, indent=1))
-            print(json.dumps({"killed": killed(), "armed_seconds_left": armed_left(), "host_guard": host_guard_counters()}, indent=1))
+            print(
+                json.dumps(
+                    {
+                        "killed": killed(),
+                        "armed_seconds_left": armed_left(),
+                        "host_guard": host_guard_counters(),
+                    },
+                    indent=1,
+                )
+            )
         elif args.cmd == "proof":
             profile = PROFILES[args.profile]
             if args.action == "hash":
@@ -1846,8 +2577,13 @@ def main(argv: list[str] | None = None) -> int:
             elif args.action == "write":
                 ensure_dirs()
                 data = {
-                    "profile": args.profile, "mode": args.mode, "config_sha256": config_fingerprint(profile, args.mode, cfg),
-                    "pass": args.passes, "fail": args.fails, "probed_at": now_iso(), "evidence": args.evidence,
+                    "profile": args.profile,
+                    "mode": args.mode,
+                    "config_sha256": config_fingerprint(profile, args.mode, cfg),
+                    "pass": args.passes,
+                    "fail": args.fails,
+                    "probed_at": now_iso(),
+                    "evidence": args.evidence,
                 }
                 if args.fails:
                     proof_path(args.profile, args.mode).unlink(missing_ok=True)
@@ -1864,17 +2600,42 @@ def main(argv: list[str] | None = None) -> int:
             if args.action == "init":
                 ca_init(args.force)
             else:
-                print(run(["openssl", "x509", "-in", str(CA_DIR / "ca.pem"), "-noout", "-subject", "-fingerprint", "-sha256", "-dates"]).stdout, end="")
+                print(
+                    run(
+                        [
+                            "openssl",
+                            "x509",
+                            "-in",
+                            str(CA_DIR / "ca.pem"),
+                            "-noout",
+                            "-subject",
+                            "-fingerprint",
+                            "-sha256",
+                            "-dates",
+                        ]
+                    ).stdout,
+                    end="",
+                )
         elif args.cmd == "provider":
             summary = provider_summary()
             print(json.dumps(summary, indent=1))
             return 0 if summary["configured"] else 1
         elif args.cmd == "render":
             profile = PROFILES[args.profile]
-            plan = make_plan(profile, args.mode, cfg, tls_intercept=args.tls_intercept, tor_country=args.tor_country, ours=[])
+            plan = make_plan(
+                profile,
+                args.mode,
+                cfg,
+                tls_intercept=args.tls_intercept,
+                tor_country=args.tor_country,
+                ours=[],
+            )
             text = {
-                "guard": lambda: render_host_guard(cfg, []), "gateway": lambda: render_gateway(plan), "torrc": lambda: render_torrc(plan),
-                "dnsmasq": lambda: render_dnsmasq(plan), "inetsim": lambda: render_inetsim(plan),
+                "guard": lambda: render_host_guard(cfg, []),
+                "gateway": lambda: render_gateway(plan),
+                "torrc": lambda: render_torrc(plan),
+                "dnsmasq": lambda: render_dnsmasq(plan),
+                "inetsim": lambda: render_inetsim(plan),
             }[args.what]()
             print(text, end="")
     except NetgwError as error:

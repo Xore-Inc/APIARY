@@ -116,7 +116,7 @@ PATTERNS = (
 URL_CREDENTIAL_REASON = "credential embedded in URL"
 
 
-def _is_exempt(reason: str, match: "re.Match[str]") -> bool:
+def _is_exempt(reason: str, match: re.Match[str]) -> bool:
     """True when a pattern hit is provably not a real leak."""
     if reason != URL_CREDENTIAL_REASON:
         return False

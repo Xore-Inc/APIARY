@@ -74,20 +74,20 @@ Env vars:
                      rather than sitting at the measured floor)
 """
 
+import argparse
+import hashlib
+import json
+import logging
 import os
 import re
-import time
-import json
-import hashlib
-import argparse
-import logging
-import subprocess
 import shutil
-import tempfile
-from pathlib import Path
-from datetime import datetime, timezone
-
+import subprocess
 import sys
+import tempfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # winsbx.py sits next to this file, also when imported by path
 import winsbx  # noqa: E402
 
@@ -671,7 +671,7 @@ def regenerate_registry_baseline():
     edit_domain = f'{VM_DOMAIN}-baseline-regen'
     nvram_src = Path(f'/var/lib/libvirt/qemu/nvram/{VM_DOMAIN}_VARS.qcow2')
     nvram_dst = Path(f'/var/lib/libvirt/qemu/nvram/{edit_domain}_VARS.qcow2')
-    xml_tmp = Path(f'/tmp/{edit_domain}.xml')
+    xml_tmp = Path(f'/tmp/{edit_domain}.xml')  # noqa: S108 - predictable path, tracked in #4462
     clone_disk = VM_DISK.with_name(f'{edit_domain}.qcow2')
 
     require_bridge_isolation()
@@ -836,7 +836,7 @@ def winrm_run(ps_command: str, timeout: int = 60) -> dict:
             f'WinRM command did not return within {timeout}s -- likely hung '
             f'on the guest or mid-connect. The underlying thread is '
             f'abandoned, not killed.'
-        )
+        ) from None
     return {
         'stdout': result.std_out.decode('utf-8', errors='replace'),
         'stderr': result.std_err.decode('utf-8', errors='replace'),
@@ -1766,7 +1766,7 @@ def detonate_inguest(sample_path: Path, sha: str, out: Path, options: dict = Non
         feeds['stats_log'] = str(out / 'stats.jsonl')
         started = (recording_facts or {}).get('started_at', '')
         try:
-            published = datetime.strptime(started, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc).timestamp() if started else time.time()
+            published = datetime.strptime(started, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC).timestamp() if started else time.time()
         except ValueError:
             published = time.time()
         replay = winsbx.record_replay({'version': 1, 'route': 'windows-sandbox', 'run_id': options.get('run_id', ''), 'job': job,
@@ -2141,7 +2141,7 @@ def detonate(sample_path: Path, results_dir: Path = None, options: dict = None, 
     if results_dir is not None:
         ARTIFACT_DIR = results_dir
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     job = f'windows-{now.strftime("%Y%m%dT%H%M%S")}-{sha[:12]}' if not probe else f'windows-probe-{now.strftime("%Y%m%dT%H%M%S")}'
     # #4227: per-run artifacts live outside the results directory the importer
     # globs (*.json): only the result, its diagnostics and its exports go there.
@@ -2241,7 +2241,7 @@ def main():
     paths = []
     if args.file_list:
         with open(args.file_list) as f:
-            paths = [Path(l.strip()) for l in f if l.strip()]
+            paths = [Path(ln.strip()) for ln in f if ln.strip()]
     elif args.sample:
         paths = [Path(args.sample)]
     else:

@@ -44,8 +44,8 @@ class FakeDocker(oa.Docker):
         self.anchor_fails = False
 
     def add(self, name, nets, running=False, error="", policy="unless-stopped", compose=True):
-        self.containers[name] = dict(running=running, error=error, policy=policy,
-                                     nets=list(nets), compose=compose)
+        self.containers[name] = {"running": running, "error": error, "policy": policy,
+                                     "nets": list(nets), "compose": compose}
 
     def run(self, *args, timeout=120):
         self.calls.append(args)
@@ -186,7 +186,7 @@ class ReconcileTest(unittest.TestCase):
                              clock=lambda: t[0])
         self.assertFalse(ok)
         self.assertEqual(sum(1 for c in d.calls if c == ("start", "hp-tanner")), 8)
-        self.assertEqual(sum("still not startable" in l for l in logs), 1, logs)
+        self.assertEqual(sum("still not startable" in ln for ln in logs), 1, logs)
         # Once the overlay appears (sensor task scheduled), the next pass succeeds.
         d.anchor_fails = False
         self.assertTrue(a.reconcile())
@@ -235,7 +235,7 @@ class ReconcileTest(unittest.TestCase):
         a, logs = attacher("start hp-tanner sensor-snare_decoy", d)
         self.assertFalse(a.reconcile())
         self.assertFalse(a.reconcile())
-        self.assertEqual(sum("ERROR hp-tanner: running without sensor-snare_decoy" in l for l in logs), 1, logs)
+        self.assertEqual(sum("ERROR hp-tanner: running without sensor-snare_decoy" in ln for ln in logs), 1, logs)
         self.assertFalse([c for c in d.calls if c[:2] == ("network", "connect")])
         d.containers["hp-tanner"]["nets"].append("sensor-snare_decoy")  # recreated
         self.assertTrue(a.reconcile())
@@ -245,7 +245,7 @@ class ReconcileTest(unittest.TestCase):
         d.add("hp-new", ["edge-x_gw"], error=NETWORK_ERROR.format("edge-x_gw"))
         a, logs = attacher("start hp-tanner sensor-snare_decoy", d)
         a.report_unlisted()
-        self.assertTrue(any("WARNING hp-new" in l for l in logs), logs)
+        self.assertTrue(any("WARNING hp-new" in ln for ln in logs), logs)
         self.assertNotIn(("start", "hp-new"), d.calls)
 
 
@@ -274,7 +274,7 @@ def compose_overlay_users(overlays: set[str]):
             continue
         nets = {k: (v or {}).get("name", k) for k, v in (doc.get("networks") or {}).items()
                 if isinstance(v, dict) and v.get("external")}
-        for svc_name, svc in (doc.get("services") or {}).items():
+        for _svc_name, svc in (doc.get("services") or {}).items():
             svc_nets = (svc or {}).get("networks") or []
             keys = svc_nets if isinstance(svc_nets, list) else list(svc_nets)
             for key in keys:
@@ -310,7 +310,7 @@ class RepoTest(unittest.TestCase):
         # side reaches it through hp-elasticsearch-shim, the only Compose
         # member of the overlay. The D2 connect line is retired.
         lines = CONFIG.read_text().splitlines()
-        self.assertEqual([l for l in lines if "apiary-es" in l and not l.startswith("#")],
+        self.assertEqual([ln for ln in lines if "apiary-es" in ln and not ln.startswith("#")],
                          ["start hp-elasticsearch-shim apiary-es"])
         self.assertNotIn("hp-elasticsearch", self.cfg.targets)
         compose = yaml.safe_load((ROOT / "arcane/home/honeypot-elk/compose.yml").read_text())

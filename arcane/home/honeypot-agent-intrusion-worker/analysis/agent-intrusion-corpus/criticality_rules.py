@@ -308,7 +308,7 @@ def rule_staged_payload_reference(raw: dict) -> RuleMatch | None:
     access -- the kind of low-effort "is anything still there" check
     worth flagging on its own path convention alone."""
     text = _cowrie_input(raw)
-    if "/tmp/staged" in text:
+    if "/tmp/staged" in text:  # noqa: S108 - detection pattern, not a file
         return RuleMatch("staged-payload-reference", "command references a known staging-directory path")
     return None
 

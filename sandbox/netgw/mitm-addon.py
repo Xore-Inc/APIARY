@@ -32,7 +32,7 @@ def _headers(message):
 def _body(message):
     try:
         raw = message.raw_content or b""
-    except Exception:  # noqa: BLE001: a body that cannot be read is recorded as empty
+    except Exception:  # noqa: BLE001 - a body that cannot be read is recorded as empty
         raw = b""
     try:
         decoded = message.get_content(strict=False) or b""

@@ -54,10 +54,10 @@ governance = importlib.util.module_from_spec(_governance_spec)
 _governance_spec.loader.exec_module(governance)
 
 from transcripts import (  # noqa: E402
-    PROVENANCE_SYNTHETIC,
     OUTCOME_ERROR,
     OUTCOME_OK,
     OUTCOME_TRUNCATED,
+    PROVENANCE_SYNTHETIC,
     REPO_ROOT,
     Reproducibility,
     RunMetadata,

@@ -686,7 +686,7 @@ def test_arkime_init_receives_the_retention_knob():
     """
     body = _service_block(COMPOSE.read_text(encoding="utf-8"), "arkime-init")
     line = next(
-        (l.strip() for l in body.splitlines() if "HONEYPOT_RETENTION_DAYS" in l and not l.strip().startswith("#")),
+        (ln.strip() for ln in body.splitlines() if "HONEYPOT_RETENTION_DAYS" in ln and not ln.strip().startswith("#")),
         None,
     )
     assert line == "- HONEYPOT_RETENTION_DAYS=${HONEYPOT_RETENTION_DAYS:-30}", (

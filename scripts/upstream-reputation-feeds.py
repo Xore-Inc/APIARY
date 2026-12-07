@@ -58,7 +58,6 @@ import csv
 import datetime as dt
 import hashlib
 import importlib.util
-import io
 import ipaddress
 import json
 import os
@@ -174,7 +173,7 @@ FEEDS: dict[str, dict] = {
                     "notice": "Copyright cudeso.be, Botvrij.eu."},
     },
 }
-FEED_SCHEDULE = {k: "daily" for k in FEEDS}
+FEED_SCHEDULE = dict.fromkeys(FEEDS, "daily")
 MISP_RECENT_DAYS = 900
 MISP_MAX_EVENTS = 500
 # One run downloads for at most this long; what it fetched stays in the event
@@ -205,7 +204,7 @@ def parse_ts(text: str) -> float:
 
 
 def iso(ts: float) -> str:
-    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return dt.datetime.fromtimestamp(ts, dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 # ---- tiny HTTP layer ------------------------------------------------------
@@ -376,7 +375,7 @@ def net_row(token: str, **extra) -> dict | None:
 def parse_iplist(text: str) -> list[dict]:
     rows = []
     for line in _clean_lines(text):
-        row = net_row(re.split(r"[\s;,#]", line, 1)[0])
+        row = net_row(re.split(r"[\s;,#]", line, maxsplit=1)[0])
         if row:
             rows.append(row)
     return rows
@@ -437,7 +436,7 @@ def parse_sslbl(ja3: str, certs: str, ips: str) -> list[dict]:
                          "reference": f"https://sslbl.abuse.ch/ssl-certificates/sha1/{r[1].lower()}/"})
     for r in csv.reader(_clean_lines(ips), skipinitialspace=True):
         if len(r) >= 3:
-            row = net_row(r[1], first_seen=r[0], threat="botnet C2", tags=[f"port:{r[2]}"], reference=f"https://sslbl.abuse.ch/ssl-certificates/")
+            row = net_row(r[1], first_seen=r[0], threat="botnet C2", tags=[f"port:{r[2]}"], reference="https://sslbl.abuse.ch/ssl-certificates/")
             if row:
                 rows.append(row)
     return rows
@@ -646,9 +645,9 @@ def fetch_feed(root: str, source: str, own: set[str], abusech_key_path: str) -> 
             prev = {}
         if prev.get("content_sha256") == content_hash:
             return cur + " (unchanged)"
-    version = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H%MZ")
+    version = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H%MZ")
     sdir, vdir = K.version_dir(root, source, version)
-    for (u, r), f in zip(raws, [x for x in files if "bytes" in x and x.get("name") != "events"]):
+    for (_u, r), f in zip(raws, [x for x in files if "bytes" in x and x.get("name") != "events"], strict=False):
         if len(r.body) <= 8 << 20:
             K.write_file(root, os.path.join(vdir, "raw-" + K.safe_name(f["name"])), r.body)
     entry = K.write_file(root, os.path.join(vdir, "iocs.json"), json.dumps(rows, sort_keys=True).encode())
@@ -1054,7 +1053,7 @@ def open_db(root: str) -> sqlite3.Connection:
 
 
 def day_of(ts: float) -> str:
-    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).strftime("%Y-%m-%d")
+    return dt.datetime.fromtimestamp(ts, dt.UTC).strftime("%Y-%m-%d")
 
 
 def used(db, source: str, window: str, ts: float) -> int:
@@ -1077,13 +1076,13 @@ def set_state(db, source: str, **kw) -> None:
     for k, v in kw.items():
         if k not in STATE_COLUMNS:
             raise ValueError(f"no state column {k}")
-        db.execute(f"UPDATE state SET {k}=? WHERE source=?", (v, source))
+        db.execute(f"UPDATE state SET {k}=? WHERE source=?", (v, source))  # noqa: S608 - k is checked against STATE_COLUMNS above
 
 
 def get_state(db, source: str) -> dict:
     db.execute("INSERT OR IGNORE INTO state(source) VALUES(?)", (source,))
     cur = db.execute("SELECT * FROM state WHERE source=?", (source,))
-    return dict(zip([c[0] for c in cur.description], cur.fetchone()))
+    return dict(zip([c[0] for c in cur.description], cur.fetchone(), strict=False))
 
 
 def read_candidates(path: str) -> list[dict]:
@@ -1181,8 +1180,8 @@ def lookup_pass(root: str, candidates_path: str | None, max_seconds: float, only
         if st["key_fp"] != fp:
             set_state(db, name, key_fp=fp, key_status="", fails=0)
         active[name] = key
-    done = {n: 0 for n in active}
-    next_ok = {n: 0.0 for n in active}
+    done = dict.fromkeys(active, 0)
+    next_ok = dict.fromkeys(active, 0.0)
     while True:
         ts = clock()
         if ts >= deadline:
@@ -1404,7 +1403,7 @@ def load(root: str, es, mode: str = "all") -> dict:
                 if not os.path.exists(K.confined(root, path)):
                     continue
                 with K.confined_open(root, path) as f:
-                    docs = [(f'{name}:{json.loads(l)["indicator"]}', json.loads(l)) for l in f if l.strip()]
+                    docs = [(f'{name}:{json.loads(ln)["indicator"]}', json.loads(ln)) for ln in f if ln.strip()]
                 n = es.bulk(REP_INDEX, iter(docs))
                 es.req("POST", f"/{REP_INDEX}/_refresh")
                 es.req("POST", f"/{REP_INDEX}/_delete_by_query?refresh=true&conflicts=proceed",

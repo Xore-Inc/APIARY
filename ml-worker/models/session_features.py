@@ -33,7 +33,6 @@ import json
 import os
 import time
 from datetime import datetime
-from typing import Optional
 
 from loguru import logger
 
@@ -79,7 +78,7 @@ def _is_failed_login_event(src: dict) -> bool:
     return (src.get("honeypot") or {}).get("eventid") == "cowrie.login.failed"
 
 
-def _event_epoch(src: dict) -> Optional[float]:
+def _event_epoch(src: dict) -> float | None:
     ts = src.get("@timestamp") or src.get("timestamp")
     if not ts:
         return None

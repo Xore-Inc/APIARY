@@ -1,5 +1,6 @@
 """Tests for scripts/payload-samples-store.py using synthetic files only (no real samples)."""
 import base64
+import contextlib
 import csv
 import hashlib
 import importlib.util
@@ -7,11 +8,8 @@ import io
 import json
 import os
 import shutil
-import stat
-import subprocess
 import tempfile
 import unittest
-import contextlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent

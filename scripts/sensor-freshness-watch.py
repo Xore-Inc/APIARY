@@ -27,7 +27,7 @@ import os
 import ssl
 import sys
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 ES_URL = os.environ.get("ELASTICSEARCH_URL", "http://elasticsearch:9200").rstrip("/")
 MAX_SILENCE_MIN = 120
@@ -159,7 +159,7 @@ def main() -> int:
         print(f"sensor-freshness-watch: FAILED: cannot read Elasticsearch: {exc}")
         return 1
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     limit = timedelta(minutes=MAX_SILENCE_MIN)
     stale: list[str] = []
     for sensor in STEADY_SENSORS:

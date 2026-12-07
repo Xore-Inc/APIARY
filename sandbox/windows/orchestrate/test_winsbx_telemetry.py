@@ -5,7 +5,6 @@ orchestrator's collector start, resume step and record ids in the export."""
 
 import importlib.util
 import json
-import re
 import sys
 import unittest
 from pathlib import Path
@@ -97,6 +96,7 @@ class ReplayExtra(unittest.TestCase):
 class ExportsTelemetry(unittest.TestCase):
     def test_the_result_carries_the_telemetry_record(self):
         import tempfile
+
         import export_result  # noqa: E402
         with tempfile.TemporaryDirectory() as tmp:
             record = {"enabled": True, "delivered": True, "crosscheck": {"matched": 3}}
@@ -106,6 +106,7 @@ class ExportsTelemetry(unittest.TestCase):
     def test_the_result_carries_the_actions_and_who_drove(self):
         """#4370: the report's Actions page reads them from the stored result."""
         import tempfile
+
         import export_result  # noqa: E402
         with tempfile.TemporaryDirectory() as tmp:
             actions = [{"seq": 1, "t": 1.0, "actor": "system", "by": "system", "action": "session", "detail": {"drives": "automation"}},
@@ -122,7 +123,7 @@ class FullCaptureSysmon(unittest.TestCase):
 
     def test_the_configuration_logs_everything_but_never_blocks(self):
         import xml.etree.ElementTree as ET
-        root = ET.parse(HERE / "sysmon-full.xml").getroot()
+        root = ET.parse(HERE / "sysmon-full.xml").getroot()  # noqa: S314 - repository fixture
         self.assertEqual(root.get("schemaversion"), "4.90")
         self.assertEqual(root.findtext("DnsLookup"), "False")
         rules = {el.tag: el for el in root.iter() if el.get("onmatch")}
@@ -212,6 +213,7 @@ class SampleScope(unittest.TestCase):
 
     def test_the_export_takes_the_samples_techniques(self):
         import tempfile
+
         import export_result
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "extra.json").write_text(json.dumps({"behaviour": {"techniques": [{"id": "T1547.001", "name": "Run keys", "evidence": "x"}]}}))
@@ -229,6 +231,7 @@ class SampleScope(unittest.TestCase):
 
     def test_iocs_read_the_json_export(self):
         import tempfile
+
         import extract_iocs
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sysmon-events.jsonl"

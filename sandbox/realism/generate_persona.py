@@ -47,12 +47,12 @@ import json
 import random
 import sqlite3
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 # A fixed reference date keeps the output reproducible; the guest script
 # shifts every timestamp so the newest one lands at the build time.
-REFERENCE = datetime(2026, 12, 1, 17, 0, tzinfo=timezone.utc)
+REFERENCE = datetime(2026, 12, 1, 17, 0, tzinfo=UTC)
 
 GIVEN = ["Daniel", "Laura", "Michael", "Sarah", "Thomas", "Julia", "Kevin", "Emily", "Brian", "Rachel", "Steven", "Megan",
          "Gregory", "Natalie", "Patrick", "Hannah", "Jason", "Olivia", "Martin", "Claire"]
@@ -102,7 +102,7 @@ FORBIDDEN = ("analyst", "sandbox", "malware", "virus", "sample", "qemu", "vbox",
 
 def chrome_time(dt: datetime) -> int:
     """Microseconds since 1601-01-01 (WebKit/Chromium epoch)."""
-    return int((dt - datetime(1601, 1, 1, tzinfo=timezone.utc)).total_seconds() * 1_000_000)
+    return int((dt - datetime(1601, 1, 1, tzinfo=UTC)).total_seconds() * 1_000_000)
 
 
 def pr_time(dt: datetime) -> int:
@@ -111,7 +111,7 @@ def pr_time(dt: datetime) -> int:
 
 
 def iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class Gen:
@@ -172,7 +172,7 @@ def xlsx_bytes(rows: list[list]) -> bytes:
 
 
 def pdf_bytes(lines: list[str]) -> bytes:
-    text = "BT /F1 11 Tf 72 740 Td 14 TL " + " ".join(f"({_pdf(l)}) '" for l in lines) + " ET"
+    text = "BT /F1 11 Tf 72 740 Td 14 TL " + " ".join(f"({_pdf(ln)}) '" for ln in lines) + " ET"
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
             f"<< /Length {len(text)} >>\nstream\n{text}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
@@ -768,7 +768,7 @@ def build_debian_arm(seed: int, out: Path) -> dict:
     _tar_add(tar, f"{home}/.ssh/known_hosts", known.encode(), when(), uid, uid, 0o600)
     _tar_add(tar, f"{home}/bin/rotate-logs.sh", b"#!/bin/sh\n# keep 30 days of app logs\nfind /srv/www/logs -name '*.log' -mtime +30 -delete\n",
              when(), uid, uid, 0o755)
-    _tar_add(tar, f"{home}/bin/backup-www.sh", f"#!/bin/sh\nset -e\nstamp=$(date +%F)\ntar -czf /srv/backup/www-$stamp.tar.gz -C /srv www\nfind /srv/backup -name 'www-*.tar.gz' -mtime +14 -delete\necho \"$stamp ok\" >> /srv/backup/backup.log\n".encode(),
+    _tar_add(tar, f"{home}/bin/backup-www.sh", b"#!/bin/sh\nset -e\nstamp=$(date +%F)\ntar -czf /srv/backup/www-$stamp.tar.gz -C /srv www\nfind /srv/backup -name 'www-*.tar.gz' -mtime +14 -delete\necho \"$stamp ok\" >> /srv/backup/backup.log\n",
              when(), uid, uid, 0o755)
     todo = [f"- [ ] renew intranet.{dom} certificate before {(REFERENCE + timedelta(days=g.r.randrange(10, 60))).strftime('%b %d')}",
             "- [x] move nightly backup to 01:30", f"- [ ] ask {g.pick(GIVEN)} about the {g.pick(['UPS', 'switch firmware', 'rack PDU'])} replacement",
@@ -906,7 +906,7 @@ def main(argv=None) -> int:
         if args.os not in ("ubuntu", "debian-arm64", "android14"):
             parser.error("--reference applies to --os ubuntu, debian-arm64 and android14")
         global REFERENCE
-        REFERENCE = datetime.fromisoformat(args.reference.replace("Z", "+00:00")).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        REFERENCE = datetime.fromisoformat(args.reference.replace("Z", "+00:00")).astimezone(UTC).replace(minute=0, second=0, microsecond=0)
     out = Path(args.out)
     if out.exists() and any(out.iterdir()):
         parser.error(f"{out} is not empty")

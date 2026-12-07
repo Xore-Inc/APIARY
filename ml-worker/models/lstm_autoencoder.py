@@ -7,14 +7,13 @@ Anomaly = reconstruction loss above threshold.
 Based on: CNN-BiLSTM-AE architecture (Park et al., MDPI 2025)
 See docs/ml-worker-plan.md §4.2 and §5.2.
 """
+import collections
 import copy
 import json
 import os
 import time
-import collections
 from dataclasses import asdict
 from datetime import datetime
-from typing import Optional
 
 import numpy as np
 import torch
@@ -36,15 +35,29 @@ from loguru import logger
 # pin this process to one thread rather than tune it to match "2.0".
 torch.set_num_threads(1)
 
-from models.isolation_forest import (
-    _get_ip, _get_port, _get_transport_proto, _proto_enc, _ts_to_hour,
-    _accept_decision, _percentile_normalize, HOLDOUT_FRACTION, HOLDOUT_MIN, MAX_CMD_COUNT,
+from models.isolation_forest import (  # noqa: E402 - after torch's thread pin
+    HOLDOUT_FRACTION,
+    HOLDOUT_MIN,
+    MAX_CMD_COUNT,
     RetrainResult,
+    _accept_decision,
+    _get_ip,
+    _get_port,
+    _get_transport_proto,
+    _percentile_normalize,
+    _proto_enc,
+    _ts_to_hour,
 )
-from models.session_features import compute_batch_session_features
+
 # _symlink comes from lifecycle directly since #2230 (it moved there so
 # rollback.py can share it); previously re-imported via isolation_forest.
-from models.lifecycle import prune_old_versions, staged_rollback_version, write_version_metadata, _symlink
+from models.lifecycle import (  # noqa: E402 - after torch's thread pin
+    _symlink,
+    prune_old_versions,
+    staged_rollback_version,
+    write_version_metadata,
+)
+from models.session_features import compute_batch_session_features  # noqa: E402 - after torch's thread pin
 
 SEQ_LEN   = 15    # sliding window length (events per sequence)
 INPUT_DIM = 6     # features per timestep (see §5.2 in plan)
@@ -74,7 +87,7 @@ MAX_TRAIN_WINDOWS = 4_000
 MAX_PERSISTED_IPS = 2_000
 
 
-def _ts_to_epoch(ts_str: Optional[str]) -> Optional[float]:
+def _ts_to_epoch(ts_str: str | None) -> float | None:
     if not ts_str:
         return None
     try:
@@ -184,7 +197,7 @@ class LSTMAEModel:
         # None until the first accepted retrain (or a model saved before
         # this existed is loaded); score() falls back to the old formula
         # in that case, same posture isolation_forest.py's hp_calib takes.
-        self.calib: "dict | None" = None
+        self.calib: dict | None = None
         # Per-IP sliding window buffers: ip → deque of feature vectors
         self._buffers: dict = collections.defaultdict(
             lambda: collections.deque(maxlen=SEQ_LEN)
@@ -315,13 +328,13 @@ class LSTMAEModel:
         batch_features = compute_batch_session_features(sources)
 
         by_ip: dict = collections.defaultdict(list)
-        for src, feats in zip(sources, batch_features):
+        for src, feats in zip(sources, batch_features, strict=False):
             ip = _get_ip(src) or "unknown"
             ts = _ts_to_epoch(src.get("@timestamp") or src.get("timestamp"))
             by_ip[ip].append((ts if ts is not None else 0.0, src, feats["cmd_count"]))
 
         sequences = []
-        for ip, events in by_ip.items():
+        for events in by_ip.values():
             events.sort(key=lambda triple: triple[0])
             vecs = []
             last_ts = None
@@ -329,7 +342,7 @@ class LSTMAEModel:
                 inter = (ts - last_ts) if (last_ts is not None and ts >= last_ts) else 60.0
                 vecs.append(featurise_temporal(src, inter, cmd_count=cmd_count))
                 last_ts = ts
-            for i in range(0, len(vecs) - SEQ_LEN + 1):
+            for i in range(len(vecs) - SEQ_LEN + 1):
                 sequences.append(np.array(vecs[i:i + SEQ_LEN], dtype=np.float32))
 
         if len(sequences) > MAX_TRAIN_WINDOWS:
@@ -375,7 +388,7 @@ class LSTMAEModel:
 
         optimiser = torch.optim.Adam(self.net.parameters(), lr=LR_FINETUNE)
         self.net.train()
-        for epoch in range(FINETUNE_EPOCHS):
+        for _epoch in range(FINETUNE_EPOCHS):
             for batch in loader:
                 batch = batch.to(self.device)
                 optimiser.zero_grad()

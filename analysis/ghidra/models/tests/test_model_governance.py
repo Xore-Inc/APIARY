@@ -14,7 +14,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-
 HERE = Path(__file__).resolve().parent.parent
 # #670 moved approval-record.md into docs/ alongside every other README/plan
 # doc, but left this drift-detection test reading it from the code

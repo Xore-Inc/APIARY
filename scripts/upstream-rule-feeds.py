@@ -67,7 +67,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -124,7 +123,7 @@ SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
 def now() -> str:
-    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -859,7 +858,7 @@ def build_yara(root: str, benign_list: str | None, local_index: str, yarac: str 
     for source in ns_files:
         with confined_open(root, os.path.join(stage, f"{source}.yar"), "rb") as f:
             digest.update(source.encode() + b"\0" + f.read())
-    version = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%MZ") + "-" + digest.hexdigest()[:10]
+    version = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%MZ") + "-" + digest.hexdigest()[:10]
     rdir = os.path.join(root, "yara", "releases", version)
     os.makedirs(confined(root, os.path.join(rdir, "rules")))
     for source in ns_files:

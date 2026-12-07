@@ -66,8 +66,8 @@ class GuardTest(unittest.TestCase):
         self.assertIn("-I DOCKER-USER 1 -j APIARY-SWARM-HOST", log)
         # The hub RETURN must come before any DROP.
         lines = log.splitlines()
-        hub = next(i for i, l in enumerate(lines) if "-i wg0 -s 10.8.0.1/32" in l)
-        first_drop = next(i for i, l in enumerate(lines) if l.endswith("-j DROP"))
+        hub = next(i for i, ln in enumerate(lines) if "-i wg0 -s 10.8.0.1/32" in ln)
+        first_drop = next(i for i, ln in enumerate(lines) if ln.endswith("-j DROP"))
         self.assertLess(hub, first_drop)
 
     def test_only_dnat_flows_are_dropped(self) -> None:
@@ -77,7 +77,7 @@ class GuardTest(unittest.TestCase):
         ports = self.dir / "ports.txt"
         ports.write_text("tcp 8080\ntcp 3389\n")
         self.assertEqual(self.run_guard("apply", str(ports)).returncode, 0)
-        rules = [l for l in self.calls().splitlines() if l.endswith(("-j DROP", "--log-level 4"))]
+        rules = [ln for ln in self.calls().splitlines() if ln.endswith(("-j DROP", "--log-level 4"))]
         self.assertEqual(len(rules), 4)
         for rule in rules:
             self.assertIn("-m conntrack --ctstate DNAT", rule)
@@ -89,7 +89,7 @@ class GuardTest(unittest.TestCase):
         ports.write_text("tcp 18083\n")
         self.assertEqual(self.run_guard("apply", str(ports)).returncode, 0)
         lines = self.calls().splitlines()
-        first_drop = next(i for i, l in enumerate(lines) if l.endswith("-j DROP"))
+        first_drop = next(i for i, ln in enumerate(lines) if ln.endswith("-j DROP"))
         for ifname in ("docker0", "docker_gwbridge", "br-+"):
             rule = f"-w -A APIARY-SWARM-HOST -i {ifname} -m conntrack --ctorigdst 10.8.0.2 -j RETURN"
             self.assertIn(rule, lines)
@@ -113,7 +113,7 @@ class GuardTest(unittest.TestCase):
         ports.write_text("tcp 25\n")
         self.assertEqual(self.run_guard("apply", str(ports)).returncode, 0)
         file_only = subprocess.run(["sha256sum", str(ports)], capture_output=True, text=True).stdout[:12]
-        comment = next(l for l in self.calls().splitlines() if "-m comment --comment" in l)
+        comment = next(ln for ln in self.calls().splitlines() if "-m comment --comment" in ln)
         self.assertNotIn(file_only, comment)
 
     def test_invalid_rows_change_nothing(self) -> None:

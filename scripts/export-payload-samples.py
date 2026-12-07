@@ -56,7 +56,7 @@ CHUNK = 1 << 20
 
 
 def hash_file(path):
-    h256, h5 = hashlib.sha256(), hashlib.md5()
+    h256, h5 = hashlib.sha256(), hashlib.md5(usedforsecurity=False)
     size = 0
     with open(path, "rb") as f:
         while True:
@@ -400,7 +400,7 @@ def main(argv=None):
         {k: r[k] for k in INDEX_FIELDS} for r in new_rows
     ]
     all_rows = write_index(args.repo, all_rows)
-    generated = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%MZ")
+    generated = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%MZ")
     write_readme(args.repo, all_rows, generated)
 
     if not args.keep_staging:

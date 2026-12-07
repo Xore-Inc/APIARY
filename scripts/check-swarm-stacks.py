@@ -94,7 +94,7 @@ try:
     import yaml
 except ImportError:  # pragma: no cover
     sys.stderr.write("check-swarm-stacks.py needs PyYAML: python3 -m pip install pyyaml\n")
-    raise SystemExit(2)
+    raise SystemExit(2) from None
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -16,7 +16,6 @@ import tempfile
 import time
 import unittest
 import zipfile
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 STORE_PATH = Path(__file__).resolve().parent.parent / "procmon_cdc_store.py"
@@ -184,8 +183,8 @@ class ArchiveFailureDisciplineTest(unittest.TestCase):
         # procmon.csv content, while the stub pins the OLD bytes in the
         # store). archive_one() must detect the divergence and abort
         # before tmp_path.replace(), releasing the stored manifest.
-        import unittest.mock
         import types
+        import unittest.mock
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

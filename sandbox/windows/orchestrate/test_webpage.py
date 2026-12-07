@@ -61,9 +61,9 @@ def fixture(tmp: Path) -> Namespace:
     feed.write_text(json.dumps({"k": "dns", "response": True, "qname": "login.evil.example", "answers": [{"type": "A", "value": "1.2.3.4"}], "t": 99.9}) + "\n")
     tech = tmp / "webtech" / "technologies"
     tech.mkdir(parents=True)
-    (tech / "n.json").write_text(json.dumps({"Nginx": {"cats": [22], "headers": {"Server": "nginx(?:/([\\d.]+))?\;version:\\1"}},
+    (tech / "n.json").write_text(json.dumps({"Nginx": {"cats": [22], "headers": {"Server": "nginx(?:/([\\d.]+))?\\;version:\\1"}},
                                              "Broken": {"html": "(unclosed"}}))
-    (tech / "w.json").write_text(json.dumps({"WordPress": {"cats": [1], "meta": {"generator": "^WordPress ?([\\d.]+)?\;version:\\1"}, "implies": "PHP"},
+    (tech / "w.json").write_text(json.dumps({"WordPress": {"cats": [1], "meta": {"generator": "^WordPress ?([\\d.]+)?\\;version:\\1"}, "implies": "PHP"},
                                              "PHP": {"cats": [27]}}))
     (tmp / "webtech" / "categories.json").write_text(json.dumps({"22": {"name": "Web servers"}, "1": {"name": "CMS"}}))
     frames = tmp / "frames.json"
@@ -119,7 +119,7 @@ class WebPage(unittest.TestCase):
                 webpage.main(["--out", str(out), "--job", "../x", "--target", ns.target])
 
     def test_no_interception_says_what_is_missing(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory():
             ns = Namespace(target="https://example.com/", job="j", extract=None, browser_dir=None, browser_json=None,
                            feed=None, frames=None, webtech=None, geo=None)
             data = webpage.build(ns)
@@ -134,7 +134,7 @@ class WebPage(unittest.TestCase):
 
 class Fingerprints(unittest.TestCase):
     def test_patterns(self):
-        regex, version, confidence = webtech.parse_pattern("jquery-([\\d.]+)\\.js\;version:\\1\;confidence:50")
+        regex, version, confidence = webtech.parse_pattern("jquery-([\\d.]+)\\.js\\;version:\\1\\;confidence:50")
         self.assertEqual((version, confidence), ("\\1", 50))
         self.assertIsNone(webtech.parse_pattern("(unclosed"))
         self.assertEqual(webtech.meta_tags('<meta name="Generator" content="Hugo 0.1">'), {"generator": "Hugo 0.1"})

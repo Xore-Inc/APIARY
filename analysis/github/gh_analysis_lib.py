@@ -28,7 +28,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO = os.environ.get("GITHUB_REPO", "Xore/Honeypot")
@@ -63,7 +63,7 @@ class StepError(RuntimeError):
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def month_of(first_seen: str) -> str:

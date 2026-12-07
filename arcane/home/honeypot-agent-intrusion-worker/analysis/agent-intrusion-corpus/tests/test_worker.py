@@ -12,7 +12,7 @@ real Elasticsearch needed to run these.
 """
 import sys
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -227,7 +227,7 @@ class TestBuildCampaignVerdict(unittest.TestCase):
 
 class TestRunCycle(unittest.TestCase):
     def test_end_to_end_writes_only_escalating_campaigns(self):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # utc-verified below: the zone lives in `now`, an aware UTC
         # datetime, so this stamp renders true UTC -- but the zone sits
         # one line up where grep cannot see it, hence the waiver.
@@ -353,7 +353,7 @@ class TestInterruptedCycleUpsert(unittest.TestCase):
     cycle would have written."""
 
     def _corpus(self):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         def ts(seconds_ago):
             # utc-verified below: the zone lives in `now`, an aware UTC
             # datetime, so this stamp renders true UTC -- but the zone sits

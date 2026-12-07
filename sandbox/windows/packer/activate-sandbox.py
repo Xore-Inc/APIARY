@@ -31,15 +31,15 @@ Never prints a product key (ospp /dstatus shows only the last five characters).
 import argparse
 import importlib.util
 import json
-import re
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -221,7 +221,7 @@ def main():
                 print("# Office is NOT activated on this image (recorded; --office-best-effort)", flush=True)
         # An evaluation edition counts down; a retail or volume key does not.
         evaluation = "EVAL" in fields.get("channel", "").upper()
-        expires = datetime.now(timezone.utc) + timedelta(minutes=int(fields["grace_minutes"]))
+        expires = datetime.now(UTC) + timedelta(minutes=int(fields["grace_minutes"]))
         # Remove every trace of the job from the image.
         # virt-customize mounts the Windows volume the way virt-copy-in does
         # (guestfish's plain mount refuses this NTFS volume on EL's appliance).

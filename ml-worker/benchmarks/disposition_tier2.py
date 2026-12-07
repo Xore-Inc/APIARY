@@ -47,9 +47,10 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
@@ -60,8 +61,8 @@ from sklearn.linear_model import LogisticRegression
 # disposition ...` and as `benchmarks.evaluate_accuracy` under the tests.
 try:
     from benchmarks.evaluate_accuracy import (
-        BethError,
         BannedMetricError,
+        BethError,
         _inside_repository,
         _md5,
         _summary,
@@ -72,8 +73,8 @@ try:
     )
 except ImportError:  # executed as a script, with benchmarks/ on sys.path
     from evaluate_accuracy import (  # type: ignore[no-redef]
-        BethError,
         BannedMetricError,
+        BethError,
         _inside_repository,
         _md5,
         _summary,
@@ -513,7 +514,7 @@ def evaluate_gates(snapshot: Snapshot, seed_results: Sequence[dict[str, Any]],
     exercised = [entry for entry in monotonicity if entry["exercised"]]
     monotonicity_violations = [
         result["seed"]
-        for result, entry in zip(seed_results, monotonicity)
+        for result, entry in zip(seed_results, monotonicity, strict=False)
         if entry["exercised"] and entry["monotonic"] is not True
     ]
     precisions = [result["precision_within_alerts"] for result in seed_results]
@@ -545,7 +546,7 @@ def evaluate_gates(snapshot: Snapshot, seed_results: Sequence[dict[str, Any]],
             "exercised_seeds": len(exercised),
             "passed": not monotonicity_violations,
             "failed_seeds": monotonicity_violations,
-            "not_exercised": [result["seed"] for result, entry in zip(seed_results, monotonicity)
+            "not_exercised": [result["seed"] for result, entry in zip(seed_results, monotonicity, strict=False)
                               if not entry["exercised"]],
         },
         "precision_regression": precision,

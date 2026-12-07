@@ -20,24 +20,23 @@ import stat
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
+import gpu_queue
+import injection_suite
 import requests
-from elasticsearch import ApiError, Elasticsearch, NotFoundError
-from pydantic import ValidationError
-
 from contracts import (
-    DailyReport,
     PAYLOAD_PROMPT_VERSION,
     REPORT_PROMPT_VERSION,
     SCHEMA_VERSION,
     SESSION_PROMPT_VERSION,
     SYSTEM_PROMPT,
+    DailyReport,
     PayloadAnalysis,
     SanitizedText,
     SessionAnalysis,
@@ -48,13 +47,12 @@ from contracts import (
     postprocess_annotation,
     report_prompt,
     sanitize_commands,
-    transcript_key,
     sanitize_text,
     session_prompt,
+    transcript_key,
 )
-import gpu_queue
-import injection_suite
-
+from elasticsearch import ApiError, Elasticsearch, NotFoundError
+from pydantic import ValidationError
 
 WORKER_VERSION = "0.4.0"
 ANALYSIS_INDEX = "llm-analysis"
@@ -158,7 +156,7 @@ def es_auth_kwargs(env=None) -> dict:
     return kwargs
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def iso_now() -> str:
@@ -276,7 +274,7 @@ class Config:
     transcript_cache_ttl_hours: int = 168
 
     @classmethod
-    def from_env(cls) -> "Config":
+    def from_env(cls) -> Config:
         roots = tuple(
             Path(value)
             for value in os.getenv(
@@ -858,7 +856,7 @@ class SessionAccumulator:
     attempts: int = 0
 
     @classmethod
-    def from_document(cls, source: dict[str, Any], session_id: str) -> "SessionAccumulator":
+    def from_document(cls, source: dict[str, Any], session_id: str) -> SessionAccumulator:
         terminal_observation = source.get("terminal_observation")
         if terminal_observation not in TERMINAL_OBSERVATION_VALUES:
             terminal_observation = TERMINAL_OBSERVATION_OPEN

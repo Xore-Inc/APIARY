@@ -34,9 +34,9 @@ OLD = """            if self.mode == 'recv_file' and self.file:
                 self.file.close()
                 self.ctrl.reply("txfr_complete_ok")"""
 
-NEW = """            if self.mode == 'recv_file' and self.file:
+NEW = f"""            if self.mode == 'recv_file' and self.file:
                 self.file.close()
-                # --- {marker} ---
+                # --- {MARKER} ---
                 # See #621: SMB/TFTP downloads both fire
                 # dionaea.download.complete here and let store.py's
                 # storehandler do the hashing/dedup; FTP uploads never
@@ -48,8 +48,8 @@ NEW = """            if self.mode == 'recv_file' and self.file:
                 icd.path = self.file.name
                 icd.con = self.ctrl
                 icd.report()
-                # --- end {marker} ---
-                self.ctrl.reply("txfr_complete_ok")""".format(marker=MARKER)
+                # --- end {MARKER} ---
+                self.ctrl.reply("txfr_complete_ok")"""
 
 text = TARGET.read_text()
 if MARKER in text:

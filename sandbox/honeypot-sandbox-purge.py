@@ -37,7 +37,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 PENDING = Path(os.environ.get("SANDBOX_PURGE_PENDING", "/var/lib/honeypot-sandbox/requests/pending"))
@@ -286,7 +286,7 @@ def handle(marker: Path, force_dry_run: bool = False) -> dict:
     left = purge.remaining()
     receipt = {
         "run_id": key if version == 2 else "", "job": key if version == 1 else "", "version": version, "dry_run": dry_run,
-        "purged_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "purged_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "removed": purge.removed if not dry_run else [], "would_remove": purge.removed if dry_run else [],
         "downloads_removed": purge.downloads_removed if not dry_run else [], "kept": purge.kept, "errors": purge.errors,
         "remaining": left, "verified": (not dry_run) and not left and not purge.errors,

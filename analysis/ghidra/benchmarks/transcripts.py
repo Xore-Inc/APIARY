@@ -661,7 +661,7 @@ class TranscriptWriter:
         )
         return summary
 
-    def __enter__(self) -> "TranscriptWriter":
+    def __enter__(self) -> TranscriptWriter:
         return self
 
     def __exit__(self, *_exc: object) -> None:

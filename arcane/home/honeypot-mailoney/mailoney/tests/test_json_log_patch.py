@@ -31,9 +31,9 @@ import os
 import re
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from time import gmtime, strftime, tzset
+from time import strftime, tzset
 
 HERE = Path(__file__).resolve().parent
 PATCH = HERE.parent / "json_log_patch.py"
@@ -113,7 +113,7 @@ class BerlinPinnedTimestamp(unittest.TestCase):
             restore()
         self.assertRegex(record["timestamp"], STAMP_FORMAT)
         got = datetime.fromisoformat(record["timestamp"].replace("Z", "+00:00"))
-        skew = abs((datetime.now(timezone.utc) - got).total_seconds())
+        skew = abs((datetime.now(UTC) - got).total_seconds())
         # Whole-second truncation contributes up to 1.0s on its own; the
         # defect this guards against is >=3599s (#2197), so 2.0s keeps the
         # regression caught while not flaking at second boundaries.
@@ -145,10 +145,10 @@ class BerlinPinnedTimestamp(unittest.TestCase):
             # scripts/check-timestamp-utc.py.
             old_behavior = datetime.strptime(
                 strftime("%Y-%m-%dT%H:%M:%SZ"), "%Y-%m-%dT%H:%M:%SZ"  # utc-verified: deliberate localtime repro, negative control
-            ).replace(tzinfo=timezone.utc)
+            ).replace(tzinfo=UTC)
         finally:
             restore()
-        skew = abs((datetime.now(timezone.utc) - old_behavior).total_seconds())
+        skew = abs((datetime.now(UTC) - old_behavior).total_seconds())
         self.assertGreaterEqual(skew, 1800, "TZ=Europe/Berlin did not localize; "
                                              "this suite's UTC proof is vacuous")
 

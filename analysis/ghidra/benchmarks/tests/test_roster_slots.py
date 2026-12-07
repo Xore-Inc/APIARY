@@ -12,7 +12,6 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-
 BENCHMARKS_DIR = Path(__file__).resolve().parents[1]
 ROSTER_RUNNER = Path("/home/xore/roster_run.py")
 

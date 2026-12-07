@@ -102,7 +102,7 @@ def parse_file(path: Path) -> tuple[list[str], dict[str, str]]:
             i = 0
             while i < len(rest):
                 token = rest[i]
-                if token == "--version":
+                if token == "--version":  # noqa: S105 - a CLI flag, not a secret
                     if version is not None or i + 1 >= len(rest):
                         raise SystemExit(
                             f"{path.name}: malformed --version in: {command}"

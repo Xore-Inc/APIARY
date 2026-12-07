@@ -420,7 +420,7 @@ class CapeMonitor:
             return []
         api, category, names = info
         values = msg.get("args") if isinstance(msg.get("args"), list) else []
-        args = dict(zip(names, values))
+        args = dict(zip(names, values, strict=False))
         out: list = []
         if api == "__process__":
             low, high = _int(args, "TimeLow"), _int(args, "TimeHigh")

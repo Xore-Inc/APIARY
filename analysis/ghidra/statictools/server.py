@@ -138,7 +138,7 @@ def _architecture(fmt: str, header) -> str | None:
     return machine.name
 
 
-def _elf_extra(b: "lief.ELF.Binary") -> dict:
+def _elf_extra(b: lief.ELF.Binary) -> dict:
     # Per-field guards (same shape as _pe_extra below): one rotten accessor
     # must not take its neighbours down with it, which is what a single
     # whole-block try would do (#2072).
@@ -157,7 +157,7 @@ def _elf_extra(b: "lief.ELF.Binary") -> dict:
     return out
 
 
-def _pe_extra(b: "lief.PE.Binary") -> dict:
+def _pe_extra(b: lief.PE.Binary) -> dict:
     out = {}
     try:
         libs = sorted({imp.name for imp in b.imports if imp.name})
@@ -183,7 +183,7 @@ def _pe_extra(b: "lief.PE.Binary") -> dict:
     return out
 
 
-def _macho_extra(b: "lief.MachO.Binary") -> dict:
+def _macho_extra(b: lief.MachO.Binary) -> dict:
     out = {}
     try:
         out["libraries"] = sorted(set(b.libraries))[:MAX_LIBRARIES]
@@ -553,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     port = 9091
-    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)  # noqa: S104 - listens inside its container
     logging.info("statictools listening on :%d", port)
     try:
         server.serve_forever()

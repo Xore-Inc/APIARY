@@ -18,7 +18,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "scripts" / "install-homeserver.sh"
 MANIFEST = ROOT / "arcane" / "manifests" / "home-production.json"

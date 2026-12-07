@@ -8,7 +8,6 @@ for the container runtime: it records its argv and copies stdin into eve.json.""
 import json
 import os
 import stat
-import subprocess
 import sys
 import tempfile
 import threading
@@ -227,7 +226,7 @@ class SummaryTests(Base):
         out.mkdir()
         (out / "facts.json").write_text("{}")
         with (out / "eve.json").open("w") as h:
-            for i in range(sbx_ids.MAX_ALERTS + 5):
+            for _i in range(sbx_ids.MAX_ALERTS + 5):
                 h.write(json.dumps({"event_type": "alert", "alert": {"signature_id": 1, "signature": "s"}}) + "\n")
         record = sbx_ids.summary(out)
         self.assertEqual((record["alerts_total"], len(record["alerts"]), record["alerts_truncated"]),

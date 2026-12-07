@@ -9,7 +9,6 @@ from pathlib import Path
 
 import bench_tools
 
-
 TOOLS = [
     {"name": "write_file", "description": "Write a file inside this benchmark case workspace.",
      "inputSchema": {"type": "object", "properties": {

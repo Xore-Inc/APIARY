@@ -22,7 +22,6 @@ What this does NOT do, on purpose:
 """
 
 import base64
-import base64
 import hashlib
 import json
 import os

@@ -100,7 +100,7 @@ def test_parse_stream_metrics_and_ttft():
              json.dumps({"done": True, "done_reason": "stop", "prompt_eval_count": 100, "eval_count": 50,
                          "prompt_eval_duration": 50_000_000, "eval_duration": 2_000_000_000, "load_duration": 0})]
     first = []
-    res = ollama.parse_stream([l.encode() for l in lines], lambda: first.append(1), None)
+    res = ollama.parse_stream([ln.encode() for ln in lines], lambda: first.append(1), None)
     check(res.content == "{\"a\":1}" and res.thinking == "hm" and len(res.tool_calls) == 1,
           "stream: content, thinking and tool calls are reassembled")
     check(first == [1] and res.gen_tps == 25.0 and res.prefill_tps == 2000.0 and res.context_tokens == 150,

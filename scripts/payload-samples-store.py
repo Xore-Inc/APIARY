@@ -29,7 +29,6 @@ import os
 import shutil
 import subprocess
 import sys
-from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location(
@@ -203,7 +202,9 @@ def main(argv=None):
         stores.append((name, directory))
 
     inventory = export.load_inventory(args.inventory)
-    yara = export.load_yara(args.yara)
+    # Parsed so a malformed --yara file still fails the run, but the INDEX has
+    # no verdict column yet, so the result is not stored (#4461).
+    export.load_yara(args.yara)
     index_path = os.path.join(args.dest, "INDEX.csv")
     check_destination(args.dest, args.mount, args.passphrase_file, int(args.min_free_gb * (1 << 30)))
     rows = load_existing(index_path)
@@ -234,7 +235,7 @@ def main(argv=None):
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-            on_disk[sha] = {"path": path, "md5": hashlib.md5(data).hexdigest(), "size": len(data),
+            on_disk[sha] = {"path": path, "md5": hashlib.md5(data, usedforsecurity=False).hexdigest(), "size": len(data),
                             "source": "es-bytes", "copies": 1}
             recovered.append(sha)
             del data
@@ -296,7 +297,7 @@ def main(argv=None):
             "first_seen": (src.get("MtimeUTC") or "")[:10],
             "source_sensor": (src.get("Sources") or [""])[0],
             "store_path": rel, "enc_sha256": enc_sha,
-            "verified_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "verified_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         stored += 1
         if stored % 200 == 0:
@@ -325,7 +326,7 @@ def main(argv=None):
         "recovered_from_es_bytes": recovered,
         "index_rows_total": len(rows),
         "truncated_rows_total": sum(1 for r in rows.values() if r.get("truncated") == "true"),
-        "run_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     with open(os.path.join(args.evidence, "store-summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
@@ -357,7 +358,7 @@ def restore_test(dest, sha, passphrase_file, evidence):
         "sha256_expected": sha, "sha256_restored": got, "match": got == sha,
         "size_restored": size, "size_index": int(row["size_bytes"]), "store_path": row["store_path"],
         "enc_sha256_matches_index": sha256_file(enc) == row["enc_sha256"],
-        "run_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     os.makedirs(evidence, exist_ok=True)
     with open(os.path.join(evidence, f"restore-{sha}.json"), "w", encoding="utf-8") as f:

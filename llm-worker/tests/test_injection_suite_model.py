@@ -164,7 +164,7 @@ def approved_pin() -> dict[str, str]:
 
 def suite_config():
     """Config for the real model, overridable for a local/analysis host."""
-    changes = dict(enabled=True, dry_run=True, allow_captured_data=False)
+    changes = {"enabled": True, "dry_run": True, "allow_captured_data": False}
     changes.update(approved_pin())
     for env, key in (
         ("LLM_INJECTION_SUITE_OLLAMA_URL", "ollama_url"),
@@ -181,15 +181,15 @@ class SkipReasonTests(unittest.TestCase):
     """Every branch, offline. A skip must always be explainable."""
 
     def probe(self, **changes) -> ModelProbe:
-        base = dict(
-            url="http://ollama:11434",
-            model="qwen3:14b",
-            expected_digest="b" * 64,
-            status=200,
-            error=None,
-            served=("qwen3:14b",),
-            digest="b" * 64,
-        )
+        base = {
+            "url": "http://ollama:11434",
+            "model": "qwen3:14b",
+            "expected_digest": "b" * 64,
+            "status": 200,
+            "error": None,
+            "served": ("qwen3:14b",),
+            "digest": "b" * 64,
+        }
         base.update(changes)
         return ModelProbe(**base)
 

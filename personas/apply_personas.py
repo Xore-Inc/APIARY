@@ -6,7 +6,7 @@ import json
 import os
 import runpy
 import shutil
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -31,7 +31,7 @@ def apply(stack: Path, dionaea: Path, state: Path) -> dict:
 
     manifest = stack / "personas" / "personas.json"
     result = {
-        "applied_at": datetime.now(timezone.utc).isoformat(),
+        "applied_at": datetime.now(UTC).isoformat(),
         "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(),
         "runtime_files": copied,
     }

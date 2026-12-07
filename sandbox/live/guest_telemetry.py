@@ -63,7 +63,7 @@ import socket
 import sys
 import time
 import zlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 MAX_FRAME = 160 * 1024            # one encoded line, bytes
@@ -144,7 +144,7 @@ def sysmon_time(text) -> float:
     except ValueError:
         return 0.0
     if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
+        stamp = stamp.replace(tzinfo=UTC)
     return stamp.timestamp()
 
 
@@ -521,9 +521,9 @@ class Pump:
         self.skipping = False
         self.lines = Bucket(LINES_PER_SEC, LINES_BURST)
         self.bytes = Bucket(BYTES_PER_SEC, BYTES_BURST)
-        self.dropped = {r: 0 for r in DROP_REASONS}
+        self.dropped = dict.fromkeys(DROP_REASONS, 0)
         self.received = self.written = self.output = self.connects = 0
-        self.origins = {o: 0 for o in ORIGINS}
+        self.origins = dict.fromkeys(ORIGINS, 0)
         self.boot = 0
         self.boots: list[dict] = []
         self.last_tick: dict = {}
@@ -675,7 +675,7 @@ def pump(sock_path: Path, out: Path, stats_path: Path, deadline: float, stop=Non
                         time.sleep(0.5)       # the socket went away (domain stopped): no busy reconnect
                     else:
                         p.data(chunk)
-                except socket.timeout:
+                except TimeoutError:
                     pass
                 except OSError:
                     conn.close()

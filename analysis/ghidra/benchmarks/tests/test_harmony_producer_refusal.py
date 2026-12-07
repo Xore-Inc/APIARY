@@ -167,7 +167,7 @@ class OneRefusalReachesEveryProducerTest(unittest.TestCase):
     def test_a_model_these_producers_can_serve_is_not_refused(self):
         """The green side, without which a guard that refuses everything would
         satisfy the test above."""
-        for name, module in PRODUCERS:
+        for name, _module in PRODUCERS:
             with self.subTest(producer=name):
                 self.assertIsNone(harmony_policy.refuse_harmony_model_without_adaptation(
                     PLAIN_TAG, producer=name, num_predict=150))

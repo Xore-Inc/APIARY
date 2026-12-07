@@ -16,7 +16,7 @@ import os
 import re
 import socket
 import ssl
-from typing import Iterator
+from collections.abc import Iterator
 
 from .lease import load_gpu_queue
 

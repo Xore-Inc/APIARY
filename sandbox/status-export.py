@@ -5,7 +5,7 @@ import argparse
 import json
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path("/var/lib/honeypot-sandbox")
@@ -53,7 +53,7 @@ def main():
     states = {name: request_rows(name) for name in ("queued", "running", "completed", "failed")}
     payload = {
         "version": 1,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
         "worker_state": args.worker_state,
         "counts": {name: request_count(name) for name in states},
         "jobs": states["running"] + states["queued"] + states["failed"][:20],

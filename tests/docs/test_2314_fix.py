@@ -151,8 +151,10 @@ SAME_VERSION_REFRESHES = {
     # `superseded` is the refreshed 9.1.1 digest this bump replaced.
     "valkey/valkey:9.1.2-alpine3.24": {
         "old": "sha256:ee91f7a174ac4d6a6b0685b3a60e321f0a9dbbb691f9b0e285be2ba1d1be8328",
-        "superseded": "sha256:de31910896150d5e754a07d57d227cfdde4e258ddd0d1aa4607f2d2f95843715",
-        "superseded": "sha256:ccfa19b0d743e48927e1c8c14e39e0acb97b5cea347fef0bfe340247fea920cd",
+        "superseded": [
+            "sha256:de31910896150d5e754a07d57d227cfdde4e258ddd0d1aa4607f2d2f95843715",
+            "sha256:ccfa19b0d743e48927e1c8c14e39e0acb97b5cea347fef0bfe340247fea920cd",
+        ],
         "new": "sha256:48332870af354a799964c0012ae1194a0bf2bf894eb508f945810596dc2d8d11",
         "files": [
             "arcane/home/honeypot-dashboard/compose.yml",
@@ -338,9 +340,12 @@ def test_same_version_refresh_applied(image, spec):
         )
         # An entry that has since been superseded by a real version bump also
         # names the digest that bump replaced; it must not come back either.
-        if "superseded" in spec:
-            assert spec["superseded"] not in text, (
-                f"{relpath} pins {image} at {spec['superseded']}, the digest a later "
+        # A list when more than one bump has replaced it (the duplicate dict key
+        # this used to be silently kept only the last digest).
+        superseded = spec.get("superseded", [])
+        for digest in [superseded] if isinstance(superseded, str) else superseded:
+            assert digest not in text, (
+                f"{relpath} pins {image} at {digest}, the digest a later "
                 f"version bump replaced -- #2314"
             )
         # #3720: later bumps move both tags and digests on, so the exact
@@ -425,7 +430,7 @@ def test_conpot_run_executes_every_copied_patch_script():
     instructions = _instruction_lines(_conpot_dockerfile_text())
     patches = [(s, d) for s, d in _copy_pairs(instructions) if s.endswith("_patch.py")]
     assert patches, f"{CONPOT_DOCKERFILE} COPYs no *_patch.py scripts"
-    run_text = " ".join(l for l in instructions if re.match(r"^RUN\s", l, re.IGNORECASE))
+    run_text = " ".join(ln for ln in instructions if re.match(r"^RUN\s", ln, re.IGNORECASE))
     never_run = [
         src for src, dest in patches
         if not re.search(rf"python[0-9.]*\s+{re.escape(dest)}(?:\s|$)", run_text)

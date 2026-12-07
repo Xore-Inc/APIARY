@@ -132,13 +132,12 @@ def verdict(mode, pcap, consensus, upstreams, deny):
         return result
     dst_ips, ports, protos = Counter(), Counter(), Counter()
     private = ours = abuse = other_proto = udp_bad = icmp_bad = 0
-    for proto, src, dst, sport, dport, flags, icmp_type in packets(pcap):
+    for proto, src, dst, _sport, dport, flags, icmp_type in packets(pcap):
         result["packets"] += 1
         outbound = src == GATEWAY
         if not outbound and dst != GATEWAY:
             continue
         peer = dst if outbound else src
-        peer_port = dport if outbound else sport
         protos[proto] += 1
         if proto not in (1, 6, 17):
             other_proto += 1

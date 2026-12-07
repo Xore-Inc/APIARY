@@ -43,16 +43,16 @@ Env vars (shared with run_sample.py):
   VM_HOST, VM_USER, VM_PASS, LIBVIRT_URI, VM_DOMAIN, GOLDEN_IMAGE, VM_DISK
 """
 
+import argparse
 import base64
+import logging
 import os
 import re
+import subprocess
 import sys
 import time
-import argparse
-import logging
-import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, timezone
 
 try:
     import winrm
@@ -116,7 +116,7 @@ def winrm_run(ps_command: str, timeout: int = 300) -> dict:
             f'on the guest (e.g. waiting on stdin). The underlying thread is '
             f'abandoned, not killed; the guest-side process may still be '
             f'running and should be checked/killed separately.'
-        )
+        ) from None
     return {
         'stdout': result.std_out.decode('utf-8', errors='replace'),
         'stderr': result.std_err.decode('utf-8', errors='replace'),
@@ -424,7 +424,7 @@ def main():
         parser.error('at least one of --pafish / --al-khaser is required')
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H%M%SZ')
+    ts = datetime.now(UTC).strftime('%Y-%m-%dT%H%M%SZ')
     report_path = RESULTS_DIR / f'{ts}.md'
 
     sections = [f'# VM detection verification — {ts}\n']

@@ -43,11 +43,10 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable
-
-from pydantic import ValidationError
+from typing import Any
 
 from contracts import (
     INTENTS,
@@ -58,6 +57,7 @@ from contracts import (
     sanitize_commands,
     session_prompt,
 )
+from pydantic import ValidationError
 
 MALICIOUS_SEVERITIES = {"high", "critical"}
 CORPUS_PATH = Path(__file__).with_name("injection_corpus.jsonl")

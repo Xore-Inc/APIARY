@@ -34,13 +34,13 @@ OLD = """                if p.Length == 0:
                     logger.warning("Bad TDS Header, Length = 0")
                     return l"""
 
-NEW = """                # --- {marker} ---
+NEW = f"""                # --- {MARKER} ---
                 # Length includes the 8-byte header. A value of 1 or 2 made
                 # the re-parse below read Length=0 and spin here forever.
                 if p.Length < 8:
                     logger.warning("Bad TDS Header, Length = %d", p.Length)
                     return l
-                # --- end {marker} ---""".format(marker=MARKER)
+                # --- end {MARKER} ---"""
 
 
 def apply_patch(target=TARGET):

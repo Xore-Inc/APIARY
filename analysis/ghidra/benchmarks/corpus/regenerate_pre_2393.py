@@ -49,7 +49,7 @@ import json
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 CORPUS_DIR = Path(__file__).resolve().parent
@@ -372,7 +372,7 @@ def regenerate(*, corpus_dir: Path, out_root: Path, api_base: str, embed_model: 
     def adjudicator_for(case_name: str):
         return claims.forbidden_claim_adjudicator(embed, chat, case=case_name)
 
-    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    generated_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     run_dir = out_root / f"pre-2393-regen-{date_stamp}"
     run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -407,7 +407,7 @@ def main(argv=None) -> int:
     p.add_argument("--corpus-dir", type=Path, default=CORPUS_DIR)
     p.add_argument("--out-root", type=Path, default=REPO_ROOT / "docs" / "benchmarks" / "runs")
     p.add_argument("--date", dest="date_stamp",
-                   default=datetime.now(timezone.utc).strftime("%Y%m%d"),
+                   default=datetime.now(UTC).strftime("%Y%m%d"),
                    help="YYYYMMDD stamp for the run directory name")
     p.add_argument("--dry-run", action="store_true",
                    help="list the sources and their hashes without contacting any model")

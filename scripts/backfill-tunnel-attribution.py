@@ -81,8 +81,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import Iterable, Iterator
 
 # -- the join rule; keep in step with backend-service ip_enrichment/viamap.rs
 TUNNEL_PEER_IP = "10.8.0.1"
@@ -150,7 +150,7 @@ def parse_time(raw) -> float:
         return 0
     y, mo, d, h, mi, s, frac, tz = m.groups()
     try:
-        base = dt.datetime(int(y), int(mo), int(d), int(h), int(mi), int(s), tzinfo=dt.timezone.utc)
+        base = dt.datetime(int(y), int(mo), int(d), int(h), int(mi), int(s), tzinfo=dt.UTC)
     except ValueError:
         return 0
     seconds = base.timestamp() + (float("0." + frac) if frac else 0.0)
@@ -228,7 +228,7 @@ class Portbridge:
     def finish(self, gap_seconds: int = GAP_SECONDS) -> None:
         self._seen = set()
         self.times.sort()
-        self.gaps = [(a, b) for a, b in zip(self.times, self.times[1:]) if b - a > gap_seconds]
+        self.gaps = [(a, b) for a, b in zip(self.times, self.times[1:], strict=False) if b - a > gap_seconds]
         self._gap_starts = [a for a, _ in self.gaps]
 
     def covered(self, lo: float, hi: float) -> bool:
@@ -694,8 +694,8 @@ def render(report: dict) -> str:
     lines.append(f"anchor minus dial (s), attributed joins: {report['dial_lag_seconds']}")
     pbinfo = report["portbridge"]
     if pbinfo["first"]:
-        first = dt.datetime.fromtimestamp(pbinfo["first"], dt.timezone.utc).isoformat()
-        last = dt.datetime.fromtimestamp(pbinfo["last"], dt.timezone.utc).isoformat()
+        first = dt.datetime.fromtimestamp(pbinfo["first"], dt.UTC).isoformat()
+        last = dt.datetime.fromtimestamp(pbinfo["last"], dt.UTC).isoformat()
         lines.append(f"portbridge-v2: {pbinfo['dials']} dials, {first} .. {last}, {pbinfo['gaps']} gaps")
     if report["written"] is not None:
         lines.append(f"written: {report['written']}")

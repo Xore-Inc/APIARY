@@ -223,7 +223,7 @@ def _removes_a_result(line, result_vars):
     if not m:
         return False
     target = m.group("target")
-    if target.endswith(".tmp") or target.endswith('.tmp"'):
+    if target.endswith((".tmp", '.tmp"')):
         return False
     if ".corpus_eval.out" in target:
         return True

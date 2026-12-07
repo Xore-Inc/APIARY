@@ -6,11 +6,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from reportlab.lib.colors import HexColor
-from reportlab.lib.pagesizes import landscape, A4
+from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
-
 
 ROOT = Path(__file__).resolve().parents[2]
 BRAND = ROOT / "branding"
@@ -104,7 +103,10 @@ def label(c: canvas.Canvas, text: str, x: float, y: float, color=None) -> None:
     c.drawString(x, y, text.upper())
 
 
-def rounded_panel(c: canvas.Canvas, x: float, y: float, w: float, h: float, fill, stroke=HexColor("#dedad2"), radius: float = 10) -> None:
+PANEL_STROKE = HexColor("#dedad2")
+
+
+def rounded_panel(c: canvas.Canvas, x: float, y: float, w: float, h: float, fill, stroke=PANEL_STROKE, radius: float = 10) -> None:
     c.setFillColor(fill)
     c.setStrokeColor(stroke)
     c.setLineWidth(0.7)

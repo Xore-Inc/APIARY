@@ -44,7 +44,7 @@ def parse_ts(value: str) -> dt.datetime | None:
         t = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+    return t if t.tzinfo else t.replace(tzinfo=dt.UTC)
 
 
 def read_statuses(dirs: list[str]) -> list[dict]:
@@ -137,7 +137,7 @@ def main(argv=None) -> int:
     p.add_argument("--status-dir", action="append", default=None)
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args(argv)
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     rows = [assess(r, now) for r in read_statuses(a.status_dir or STATUS_DIRS)]
     stale = [r["source"] for r in rows if r["state"] == "stale"]
     report = {"checked_at": now.isoformat(), "sources": rows, "stale": stale}

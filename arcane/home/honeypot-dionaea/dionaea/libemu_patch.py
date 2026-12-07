@@ -55,20 +55,20 @@ MARKER = "honeypot-stack: #4013"
 
 HASHTABLE_OLD = """	eh->size = size;
 """
-HASHTABLE_NEW = """	/* {marker}: a table needs at least one bucket. emu_source.c asks for
+HASHTABLE_NEW = f"""	/* {MARKER}: a table needs at least one bucket. emu_source.c asks for
 	 * datasize/2, which is 0 for a one-byte chunk, and every lookup does
 	 * `hash % eh->size` (SIGFPE for a size of 0). */
 	if (size == 0)
 		size = 1;
 	eh->size = size;
-""".format(marker=MARKER)
+"""
 
 # The malloc/memset that size the bucket array read `size` after this point,
 # so they allocate the same (non-zero) count the modulo uses.
 
 IDIV_OLD = """	INTOF(dbits) q_result = (INTOF(dbits))dividend / (INTOF(bits))divisor; \\
 """
-IDIV_NEW = """	/* {marker}: INT_MIN / -1 overflows the host's own idiv (#DE) just as it \\
+IDIV_NEW = f"""	/* {MARKER}: INT_MIN / -1 overflows the host's own idiv (#DE) just as it \\
 	 * does the guest's; fail the emulated instruction before dividing. */ \\
 	if ( (INTOF(bits))divisor == -1 && \\
 		 (INTOF(dbits))dividend == (INTOF(dbits))((UINTOF(dbits))1 << ((dbits) - 1)) ) \\
@@ -78,7 +78,7 @@ IDIV_NEW = """	/* {marker}: INT_MIN / -1 overflows the host's own idiv (#DE) jus
 		return -1; \\
 	}} \\
 	INTOF(dbits) q_result = (INTOF(dbits))dividend / (INTOF(bits))divisor; \\
-""".format(marker=MARKER)
+"""
 
 
 def patch_file(path, old, new, label):

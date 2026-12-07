@@ -2222,7 +2222,7 @@ class TranscriptAttributionTest(unittest.TestCase):
             with mock.patch.object(evaluate_models, "request_json", request_json), \
                  mock.patch.object(serving, "Remote", return_value=FakeRemote(
                      state="exited", log_text="unsupported model architecture")):
-                result = evaluate_models.evaluate_slot(
+                evaluate_models.evaluate_slot(
                     "http://ollama", "revdeck", "gemma2:27b",
                     evaluate_models.qualification_request("revdeck", 8192), writer)
             lines = list(Path(tmpdir).rglob("transcripts.jsonl"))
@@ -2282,7 +2282,6 @@ class EngineFlagTest(unittest.TestCase):
         that matters is simply that no container was ever launched for a run the
         operator pinned to Ollama.
         """
-        launched = []
 
         def request_json(url, body=None, timeout=None):
             if url.endswith("/api/tags"):

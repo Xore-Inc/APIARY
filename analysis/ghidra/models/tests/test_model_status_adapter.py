@@ -83,7 +83,7 @@ def _manifest():
 
 def _snapshot_for(manifest):
     models = []
-    for name, slot in manifest["slots"].items():
+    for _name, slot in manifest["slots"].items():
         artifact = slot["artifact"]
         models.append({"model": artifact["tag"], "digest": artifact["digest"],
                        "size": artifact["size_bytes"],

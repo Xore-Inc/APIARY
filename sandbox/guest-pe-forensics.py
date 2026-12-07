@@ -8,7 +8,6 @@ import sys
 
 import pefile
 
-
 MAX_DLLS = 128
 MAX_SYMBOLS_PER_DLL = 256
 MAX_EXPORTS = 512
@@ -60,7 +59,7 @@ def main():
     timestamp = ""
     try:
         timestamp = datetime.datetime.fromtimestamp(
-            int(pe.FILE_HEADER.TimeDateStamp), datetime.timezone.utc
+            int(pe.FILE_HEADER.TimeDateStamp), datetime.UTC
         ).isoformat()
     except (OverflowError, OSError, ValueError):
         pass

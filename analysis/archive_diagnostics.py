@@ -62,7 +62,7 @@ import json
 import os
 import sys
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -126,7 +126,7 @@ def archive_one(zip_path: Path, store: RowChunkStore) -> dict:
             "manifest_id": manifest_id,
             "original_size": len(original),
             "original_sha256": hashlib.sha256(original).hexdigest(),
-            "archived_at": datetime.now(timezone.utc).isoformat(),
+            "archived_at": datetime.now(UTC).isoformat(),
         }).encode()
 
         with zipfile.ZipFile(zip_path, "r") as src, \
@@ -213,7 +213,7 @@ def find_archivable(results_dir: Path, after_days: int, now=None):
     results aren't named by date the way Dionaea's bistreams/ are)."""
     if not results_dir.exists():
         return
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     cutoff = now.timestamp() - after_days * 86400
     for path in sorted(results_dir.glob("*.diagnostics.zip")):
         try:

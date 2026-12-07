@@ -88,7 +88,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 LABEL = "compose-drift-alarm"
@@ -191,7 +191,7 @@ def swarm_migrated_ok(project: str, service: str) -> bool:
     return state is None or state
 
 
-def fail(msg: str) -> "None":
+def fail(msg: str) -> None:
     print(f"FAIL: {msg}", file=sys.stderr)
     sys.exit(1)
 
@@ -966,7 +966,7 @@ def main() -> int:
             fail("GITHUB_REPOSITORY must be set")
         open_issue = open_alarm_issue()
         if open_issue:
-            now = datetime.now(timezone.utc).strftime("%FT%TZ")
+            now = datetime.now(UTC).strftime("%FT%TZ")
             gh(
                 "issue", "close", open_issue, "-R", REPO,
                 "--comment",
@@ -1001,7 +1001,7 @@ def main() -> int:
     ]
     print("\n".join(lines + retired_lines + streak_lines + resource_lines + ([arcane_drift] if arcane_drift else [])))
 
-    now = datetime.now(timezone.utc).strftime("%FT%TZ")
+    now = datetime.now(UTC).strftime("%FT%TZ")
     body_sections = [
         f"Sweep at {now} on `{host}`: **{len(findings)}** compose-defined, "
         "always-on service(s) have no container at all (not even stopped), "

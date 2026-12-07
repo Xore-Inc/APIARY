@@ -56,9 +56,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STACKS_DIR = "swarm/stacks"
@@ -116,10 +116,10 @@ class Arcane:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")[:400]
             if exc.code == 401:
-                raise Abort("Arcane answered 401: the API key is not accepted. Get a fresh key; do not debug the header.")
+                raise Abort("Arcane answered 401: the API key is not accepted. Get a fresh key; do not debug the header.") from exc
             if exc.code == 404:
-                raise NotFound(f"{method} {path} -> 404: {detail}")
-            raise Abort(f"{method} {path} -> HTTP {exc.code}: {detail}")
+                raise NotFound(f"{method} {path} -> 404: {detail}") from exc
+            raise Abort(f"{method} {path} -> HTTP {exc.code}: {detail}") from exc
         return json.loads(raw) if raw else {}
 
     def paged(self, path: str) -> list[dict]:
@@ -534,7 +534,7 @@ def cmd_status(api: Arcane, args) -> int:
     if not snap:
         log(f"{args.stack}: no services in the swarm")
         return EXIT_FAIL
-    for sid, s in sorted(snap.items(), key=lambda kv: kv[1]["name"]):
+    for _sid, s in sorted(snap.items(), key=lambda kv: kv[1]["name"]):
         u = s["update"]
         print(f"{s['name']:40} {s['mode']:10} {s['running']}/{s['replicas']} v{s['version']} "
               f"update={u.get('State') or '-'} {u.get('Message') or ''}")

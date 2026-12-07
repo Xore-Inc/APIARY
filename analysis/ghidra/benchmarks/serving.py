@@ -224,7 +224,7 @@ def server_flags(num_ctx: int, *, kv_offload: bool = False) -> list[str]:
         # of our contract: pin it so a llama.cpp upgrade that flips it cannot
         # silently turn every tool call into plain prose.
         "--jinja",
-        "--host", "0.0.0.0",
+        "--host", "0.0.0.0",  # noqa: S104 - listens inside the llama.cpp container
         "--port", str(LLAMA_CONTAINER_PORT),
     ]
 
@@ -1484,7 +1484,7 @@ class ModelSession:
         elif self._remote is not None:
             self._remote.close()
 
-    def __enter__(self) -> "ModelSession":
+    def __enter__(self) -> ModelSession:
         self.open()
         return self
 

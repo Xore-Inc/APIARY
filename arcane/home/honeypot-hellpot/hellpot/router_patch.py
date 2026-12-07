@@ -52,7 +52,7 @@ def main():
     count = text.count(OLD)
     if count != 1:
         raise SystemExit(
-            "router_patch.py: expected exactly 1 match for getRealRemote(), found {}".format(count)
+            f"router_patch.py: expected exactly 1 match for getRealRemote(), found {count}"
         )
     TARGET.write_text(text.replace(OLD, NEW, 1))
 

@@ -43,7 +43,7 @@ import tempfile
 import time
 import urllib.request
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 DOMAIN = "win11-cape"
@@ -209,7 +209,7 @@ def main():
         fields = dict(kv.split("=", 1) for kv in line.split()[1:] if "=" in kv)
         if fields.get("status") != "1":
             sys.exit("activation failed (see activation-proxy.log); nothing written")
-        expires = datetime.now(timezone.utc) + timedelta(minutes=int(fields["grace_minutes"]))
+        expires = datetime.now(UTC) + timedelta(minutes=int(fields["grace_minutes"]))
         print(f"eval_expires_utc={expires.strftime('%Y-%m-%dT%H:%MZ')}", flush=True)
         # Clean the staged script, then a clean shutdown so the licence store is on disk.
         agent("/execute", fields={"command": "cmd /c rmdir /s /q C:\\apiary-activate & shutdown /s /t 5 /f"}, timeout=60)

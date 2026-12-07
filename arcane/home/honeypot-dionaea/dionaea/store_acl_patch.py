@@ -48,13 +48,13 @@ TARGET = Path("/opt/dionaea/lib/dionaea/python/dionaea/store.py")
 
 ANCHOR = "            os.link(p, n)\n"
 
-INJECTED = '''            os.link(p, n)
-            # {marker}
+INJECTED = f'''            os.link(p, n)
+            # {MARKER}
             # A hardlink inherits the inode's permissions, not the directory's
             # default ACL, so apply that default explicitly -- see this
             # patch's own docstring for why the ACL is load-bearing.
             _apply_download_dir_acl(n)
-'''.format(marker=MARKER)
+'''
 
 HELPER = '''
 

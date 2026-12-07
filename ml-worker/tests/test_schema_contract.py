@@ -11,20 +11,19 @@ emits at all, e.g. Conpot's transport or HTTP-honeypot's own port).
 
 Run: python3 -m pytest ml-worker/tests/test_schema_contract.py -v
 """
-import tempfile
-import os
 import ipaddress
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import fixtures  # noqa: E402
 import models.isolation_forest as iso_mod  # noqa: E402
 from models.isolation_forest import IsoForestModel, _get_ip, _get_port, _get_transport_proto  # noqa: E402
-import fixtures  # noqa: E402
-
 
 # #1609: these model_dir values are placeholders -- most tests using them never
 # write. But `/tmp/does-not-matter*` is a SHARED path, and CI now runs seven

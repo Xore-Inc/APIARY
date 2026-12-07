@@ -10,7 +10,6 @@ import sys
 import unittest
 from pathlib import Path
 
-
 BENCH_DIR = Path(__file__).resolve().parents[1]
 CORPUS_DIR = BENCH_DIR / "corpus"
 FIXTURE_DIR = CORPUS_DIR / "src"
@@ -391,7 +390,7 @@ class TestExpandedCorpus(unittest.TestCase):
                 blocks = evidence_blocks(case.evidence)
                 self.assertEqual(tuple(blocks), ("IMPORTS", "STRINGS", "FUNCTIONS"))
                 for block_name, expected_count in zip(
-                        ("IMPORTS", "STRINGS", "FUNCTIONS"), expected["counts"]):
+                        ("IMPORTS", "STRINGS", "FUNCTIONS"), expected["counts"], strict=False):
                     declared_count, _ = blocks[block_name]
                     self.assertEqual(declared_count, (expected_count, expected_count))
                 for block_name in ("IMPORTS", "STRINGS"):

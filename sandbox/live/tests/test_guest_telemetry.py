@@ -219,7 +219,7 @@ class PumpSocket(unittest.TestCase):
                     conn.settimeout(1.0)
                     try:
                         heard.append(conn.recv(10))
-                    except socket.timeout:
+                    except TimeoutError:
                         heard.append(None)                    # the pump never writes
                     conn.close()
                 time.sleep(0.5)

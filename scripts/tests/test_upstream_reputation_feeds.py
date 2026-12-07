@@ -6,7 +6,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import sqlite3
 import stat
 import tempfile
 from pathlib import Path
@@ -225,7 +224,7 @@ def test_a_pass_looks_up_only_allowed_indicators_caches_and_never_sends_a_secret
         for secret in ("ABUSE-KEY-0001", "VT-KEY-000002", "MALSHARE-KEY-3"):
             assert secret not in dump, "no key in a report, status file or export"
         # results are normalised and exported with their source and version
-        rows = [json.loads(l) for l in Path(root, "reputation", "export", "abuseipdb.jsonl").read_text().splitlines()]
+        rows = [json.loads(ln) for ln in Path(root, "reputation", "export", "abuseipdb.jsonl").read_text().splitlines()]
         assert rows[0]["indicator"] == "8.8.4.4" and rows[0]["verdict"] == "malicious" and rows[0]["source"] == "abuseipdb" and rows[0]["source_version"] == "v2"
         # cache: a second pass looks nothing up again
         n_before = len(fake.calls)
@@ -318,7 +317,8 @@ def test_validate_reports_each_key_without_printing_it():
 
 def test_provider_parsers_map_to_the_four_verdicts():
     R = urf.Resp
-    j = lambda o, s=200: R(s, {}, json.dumps(o).encode())
+    def j(o, s=200):
+        return R(s, {}, json.dumps(o).encode())
     assert urf.p_greynoise("ip", "1.2.3.4", j({"noise": True, "riot": False, "classification": "malicious"}))["verdict"] == "malicious"
     assert urf.p_greynoise("ip", "1.2.3.4", j({"noise": False, "riot": True, "classification": "benign", "name": "Google"}))["verdict"] == "benign"
     assert urf.p_greynoise("ip", "1.2.3.4", j({}, 404))["found"] is False
