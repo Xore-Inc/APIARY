@@ -392,6 +392,10 @@ stop_ids() {
 # while the guest ran (egress-summary.py says why tcpdump -r cannot).
 summarize_egress() {
   ip -o link show >"$result/interfaces-at-end.txt" 2>/dev/null || true
+  # #4182: the Android guest's bridge port can come and go between the two
+  # snapshots; android-guest.sh records its link line when it creates it.
+  android_port_links=()
+  [[ -s $result/android-port.txt ]] && android_port_links=(--links "$result/android-port.txt")
   # The real-network modes' own egress path (the egress bridge and the
   # gateway's veth) is the one place besides the sandbox bridge the sandbox
   # subnets may appear; everything else is still egress.
@@ -406,6 +410,7 @@ summarize_egress() {
   python3 -I "$script_dir/egress-summary.py" "$result/egress-any.pcap" \
     --allowed "$allowed" \
     --links "$result/interfaces-at-boot.txt" --links "$result/interfaces-at-end.txt" \
+    ${android_port_links[@]+"${android_port_links[@]}"} \
     --cap "$egress_cap" --filter "$egress_filter" >"$result/egress-summary.json" ||
     printf '{"packets":0,"off_bridge_packets":-1,"error":"egress-summary.py failed"}\n' >"$result/egress-summary.json"
 }

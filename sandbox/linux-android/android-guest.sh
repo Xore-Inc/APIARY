@@ -56,6 +56,9 @@ ns_up() {  # ns [mac]: a namespace with loopback, a dummy IPv6 address and, with
   if [[ -n $mac ]]; then
     ip link add "hpv$short" type veth peer name eth0 netns "$ns"
     ip -n "$ns" link set eth0 address "$mac"
+    # No IGMP/multicast reports from the namespace onto the detonation bridge
+    # (the host table counts them as isolation alerts, like the desktop's mDNS, #4379).
+    ip -n "$ns" link set eth0 multicast off
     ip netns exec "$ns" sysctl -q -w net.ipv6.conf.eth0.disable_ipv6=1
     sysctl -q -w "net.ipv6.conf.hpv$short.disable_ipv6=1"
     ip link set "hpv$short" master "$bridge"
@@ -223,6 +226,8 @@ run() {
   done
   chown -R "$user:$user" "$avdhome"; chmod -R u+w "$avdhome"
   avd_ini "$avdhome" "$avdhome/android14.avd"
+  # The worker runs with UMask=0077: everything the emulator reads goes to its user.
+  chown "$user:$user" "$avdhome/android14.ini"
   install -m 0644 -o "$user" -g "$user" "$sample" "$work/sample.apk"
   ns_up "$ns" "$mac"
   ip -o link show "hpv$short" >"$result/android-port.txt"
