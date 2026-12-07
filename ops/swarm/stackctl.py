@@ -804,7 +804,7 @@ def cmd_pause(api: Arcane, args, runner: Callable = ssh_run) -> int:
             "sync": sync["id"] if sync else None,
             "autoSync": bool(sync and sync.get("autoSync")),
         }
-        if gate["autoSync"]:
+        if sync and gate["autoSync"]:
             api.call("PATCH", f"/agents/{{env}}/gitops/syncs/{sync['id']}", {"autoSync": False})
             log(f"GATE: autoSync off for {sync['name']} (an auto-sync would redeploy the replicas)")
         entries.append(gate)
@@ -1049,7 +1049,8 @@ def open_tunnel() -> tuple[str, subprocess.Popen]:
     )
     for _ in range(100):
         if proc.poll() is not None:
-            raise Abort(f"ssh forward to {TUNNEL_HOST} failed: {proc.stderr.read().decode()[:300]}")
+            err = proc.stderr.read().decode()[:300] if proc.stderr else ""
+            raise Abort(f"ssh forward to {TUNNEL_HOST} failed: {err}")
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.2):
                 return f"http://127.0.0.1:{port}/api", proc
