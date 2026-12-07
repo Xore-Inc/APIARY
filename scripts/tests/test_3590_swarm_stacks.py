@@ -17,6 +17,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -529,6 +530,27 @@ class FakeArcane:
 
 def svc(name="probe_web", replicas=1, running=1, version=10, update=None, **kw):
     return dict(name=name, replicas=replicas, running=running, version=version, update=update, **kw)
+
+
+class ListTest(unittest.TestCase):
+    """`stackctl list` must not crash on a sync row or live stack without a
+    name (found by ty, #4460): None used to reach sorted() next to str."""
+
+    def test_rows_without_a_name_are_skipped(self):
+        fake = FakeArcane({})
+        fake.syncs_rows = [
+            {"id": "s1", "targetType": "swarm_stack", "projectName": "probe"},
+            {"id": "s2", "targetType": "swarm_stack"},
+        ]
+        fake.stacks = lambda: [{"name": "probe", "services": 1}, {"services": 2}]
+        out = io.StringIO()
+        with (
+            mock.patch.object(stackctl, "repo_stacks", return_value={"probe": {}}),
+            redirect_stdout(out),
+        ):
+            self.assertEqual(stackctl.cmd_list(fake, argparse.Namespace()), 0)
+        rows = out.getvalue().splitlines()[1:]
+        self.assertEqual([r.split()[0] for r in rows], ["probe"])
 
 
 class WaitRolloutTest(unittest.TestCase):

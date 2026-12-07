@@ -523,7 +523,10 @@ def cmd_list(api: Arcane, args) -> int:
     stacks = repo_stacks()
     syncs = [s for s in api.syncs() if s.get("targetType") == "swarm_stack"]
     live = {s.get("name"): s.get("services") for s in api.stacks()}
-    names = sorted(set(stacks) | {s.get("projectName") for s in syncs} | set(live))
+    # A sync row without projectName or a live stack without a name has no
+    # stack to list under; None would also break sorted() and the f-string.
+    candidates = set(stacks) | {s.get("projectName") for s in syncs} | set(live)
+    names = sorted(n for n in candidates if n)
     print(f"{'stack':24} {'repo':5} {'sync':40} {'last':8} {'commit':9} services")
     for n in names:
         s = next((x for x in syncs if x.get("projectName") == n), None)
