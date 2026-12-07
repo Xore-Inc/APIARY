@@ -1,7 +1,7 @@
 # #3595 (phase 8): the third VPS edge service as a stack, the socat in front
 # of EveBox (oidc-evebox -> socat-hp-evebox -> 10.8.0.2:19636, evebox :5636
-# on the homeserver). Same shape as edge-unsloth and edge-revdeck, but the
-# first one with a live upstream.
+# on the homeserver). Same shape as edge-unsloth and edge-revdeck (both since
+# retired, #4072/#4152), but the first one with a live upstream.
 #
 # The Compose gateway oidc-evebox joins this stack's attachable overlay as an
 # external network and reaches the socat under its old name. The Compose

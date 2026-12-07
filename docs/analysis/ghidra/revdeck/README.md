@@ -109,7 +109,7 @@ analyst chat at http://127.0.0.1:19500, published for a person at a browser.
 The chain was `rev.<domain>` on the VPS Traefik (`honeypot-revdeck` router in
 `vps/traefik/dynamic.yml`) → `oidc-revdeck`, an oauth2-proxy gateway doing
 Keycloak SSO and requiring the `revdeck:access` role (`vps/docker-compose.yml`)
-→ the swarm service `edge-revdeck_socat` (stack `swarm/stacks/edge-revdeck`,
+→ the swarm service `edge-revdeck_socat` (stack `edge-revdeck`,
 #3595) → `10.8.0.2:19500` over WireGuard, which is why `HP_BIND` had to be
 the WireGuard address. Nothing automated used it: the worker always talked to
 the container directly, on the host.
@@ -125,10 +125,15 @@ If an operator UI ever has to be reached remotely, it binds to the
 WireGuard address only (never `0.0.0.0`) and is reached over WireGuard, not
 through a public hostname.
 
-**Leftover.** The route's three pieces on the VPS (`honeypot-revdeck` router,
-`oidc-revdeck`, `edge-revdeck_socat`) and the `rev` DNS record are now dead
-configuration; their removal is tracked separately from this change (see the
-issue linked from #4078).
+**Retired (#4152, 2026-12-07).** The route's pieces are gone: the
+`honeypot-revdeck` router and the `oidc-revdeck`/`honeypot-revdeck` services
+are out of `vps/traefik/dynamic.yml`, the `oidc-revdeck` gateway and its
+network are out of `vps/docker-compose.yml`, and the `edge-revdeck` stack
+definition and its Arcane sync are deleted (its socat service was scaled to
+0). `rev.<domain>` has no dedicated DNS record: the public name resolves only
+through the domain's wildcard, so it now answers like any unknown host (the
+honeypot catch-all). The Keycloak `revdeck` client is dropped from the realm
+file.
 
 ## Automated Triage (#78)
 
