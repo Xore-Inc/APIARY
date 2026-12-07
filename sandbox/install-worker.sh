@@ -92,6 +92,9 @@ done
 systemctl daemon-reload
 systemctl reset-failed honeypot-sandbox-worker.service honeypot-sandbox-web-requests.service 2>/dev/null || true
 systemctl enable --now honeypot-sandbox-worker.path honeypot-sandbox-web-requests.path honeypot-sandbox-purge.path honeypot-sandbox-cleanup.timer
+# #4443: a running path unit keeps its old watch after daemon-reload; restart it
+# so a changed trigger (PathExistsGlob on inbox/queued/*.json) takes effect.
+systemctl restart honeypot-sandbox-worker.path
 /usr/local/libexec/honeypot-sandbox/status-export.py --worker-state idle
 systemctl start --no-block honeypot-sandbox-web-requests.service honeypot-sandbox-worker.service
 # #4102 phase 3: the per-run network modes (gateway tool, gate, image, CA, egress guard).

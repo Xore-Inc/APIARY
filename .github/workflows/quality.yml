@@ -1477,6 +1477,10 @@ jobs:
             home: true
             run: python3 sandbox/test_guest_clean_strings.py -v
 
+          - name: Sandbox Linux worker keeps a queued job when its lock is busy (#4443)
+            home: true
+            run: python3 sandbox/test_worker_lock.py -v
+
           - name: Sandbox Linux guest interaction module (#4227)
             home: true
             run: |

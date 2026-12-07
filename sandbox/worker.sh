@@ -1,9 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=/var/lib/honeypot-sandbox
-exec 9>/run/lock/honeypot-sandbox-worker.lock
-flock -n 9 || exit 0
+root=${SANDBOX_ROOT:-/var/lib/honeypot-sandbox}
+# #4443: other holders take this lock for minutes or hours (the netgw gate in
+# rebuild-netgw-images.sh, grow-desktop-disk.sh, an operator's maintenance
+# flock). A worker that gave up at once lost its wake-up: the job stayed in
+# inbox/queued/ and nothing started the worker again. Wait a short, bounded
+# time (the run itself still needs the unit's TimeoutStartSec), then leave the
+# job queued and exit 0. honeypot-sandbox-worker.path uses PathExistsGlob, so
+# systemd starts the worker again as soon as this run ends while a job is still
+# queued, about once per wait while the lock stays held, and the job runs as
+# soon as the holder lets go.
+exec 9>"${WORKER_LOCK:-/run/lock/honeypot-sandbox-worker.lock}"
+if ! flock -w "${WORKER_LOCK_WAIT_SECS:-60}" 9; then
+  echo "worker lock busy for ${WORKER_LOCK_WAIT_SECS:-60}s; leaving the queue for the next path trigger" >&2
+  exit 0
+fi
 mkdir -p "$root/inbox"/{queued,running,completed,failed,samples} "$root/export"
 chmod 0700 "$root/inbox"/{queued,running,completed,failed,samples}
 # The dashboard backend and the ES importer read export/ as uid 65534 (#4024,
