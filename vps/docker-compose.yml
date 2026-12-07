@@ -26,12 +26,12 @@ x-oidc-gateway: &oidc-gateway
     OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
     # #3120: oauth2-proxy answers its default /ping path unauthenticated,
     # ahead of its own auth handler -- a property of oauth2-proxy, not of
-    # any one Traefik host, so all six gateways sharing this anchor (kibana,
-    # tanner, evebox, arkime, revdeck, traefik) exposed it. Neither
+    # any one Traefik host, so all five gateways sharing this anchor (kibana,
+    # tanner, evebox, arkime, traefik) exposed it. Neither
     # healthcheck in this file depends on the default path: Traefik's own
     # liveness check hits the loopback traefik-local entrypoint directly
     # (not through this gateway), and oauth2-proxy's container healthcheck
-    # runs `--version`, not an HTTP call. One line here closes all six at
+    # runs `--version`, not an HTTP call. One line here closes all five at
     # once instead of a per-host Traefik deny router.
     OAUTH2_PROXY_PING_PATH: /__apiary_ping
     OAUTH2_PROXY_EMAIL_DOMAINS: "*"
@@ -146,7 +146,6 @@ services:
       - oidc-evebox
       - oidc-arkime
       - oidc-tanner
-      - oidc-revdeck
       - oidc-traefik
       - oidc-dashboard
     # #117: `traefik healthcheck` does a full binary re-exec (new Go runtime
@@ -868,40 +867,7 @@ services:
     labels:
       - autoheal=true
 
-  # Rev·Deck (analysis/ghidra/docker-compose.ghidra.yml, profile: revdeck) --
-  # not part of this stack's home-side compose file, but reachable the same
-  # way once its own HP_BIND is set: see that file's revdeck service comment.
-  socat-hp-revdeck:
-    # #3595: replaced by the swarm stack swarm/stacks/edge-revdeck. Kept for
-    # rollback behind the legacy profile: a plain `up` no longer starts it.
-    profiles: [legacy]
-    image: ghcr.io/xore-inc/honeypot-socat@sha256:e065084a74db16434db19687c3e3ca5a16e299c42b4fa4ba627531347e057813
-    container_name: socat-hp-revdeck
-    restart: unless-stopped
-    command: TCP4-LISTEN:5000,fork,reuseaddr TCP4:10.8.0.2:19500
-    networks: [oidc-revdeck]
 
-  oidc-revdeck:
-    <<: *oidc-gateway
-    container_name: oidc-revdeck
-    environment:
-      <<: *oidc-gateway-environment
-      OAUTH2_PROXY_CLIENT_ID: revdeck
-      OAUTH2_PROXY_CLIENT_SECRET_FILE: /run/oidc-secrets/client-secret
-      OAUTH2_PROXY_COOKIE_SECRET_FILE: /run/oidc-secrets/cookie-secret
-      OAUTH2_PROXY_REDIRECT_URL: https://rev.${OIDC_PUBLIC_DOMAIN:?set OIDC_PUBLIC_DOMAIN}/oauth2/callback
-      OAUTH2_PROXY_ALLOWED_ROLES: revdeck:access
-      OAUTH2_PROXY_COOKIE_NAME: __Host-apiary-revdeck
-      OAUTH2_PROXY_UPSTREAMS: http://socat-hp-revdeck:5000
-    volumes:
-      - ${OIDC_SECRETS_DIR:?set OIDC_SECRETS_DIR}/revdeck:/run/oidc-secrets:ro
-    # #3595: the socat behind this gateway is the swarm stack edge-revdeck,
-    # reached on its attachable overlay under the same name. Deploy that
-    # stack before this service starts (Compose refuses a missing external
-    # network).
-    networks: [oidc-revdeck, edge-revdeck]
-    labels:
-      - autoheal=true
 
   # #1185: Arcane, the homeserver's stack-management UI (Dockge's
   # replacement -- Dockge itself decommissioned, see the commit that
@@ -1261,11 +1227,6 @@ networks:
     driver: bridge
   oidc-tanner:
     driver: bridge
-  oidc-revdeck:
-    driver: bridge
-  edge-revdeck:
-    external: true
-    name: edge-revdeck_gw
   edge-evebox:
     external: true
     name: edge-evebox_gw

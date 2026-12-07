@@ -172,8 +172,8 @@ fixed back into this document and the install scripts themselves.
        access, admin-role enforcement, logout, a disabled/revoked
        session losing access, and fail-closed behavior when the identity
        provider is unreachable.
-     - Every gateway-fronted application — the six isolated `oidc-*`
-       gateways (Kibana, EveBox, Arkime, TANNER, RevDeck, the Traefik
+     - Every gateway-fronted application — the five isolated `oidc-*`
+       gateways (Kibana, EveBox, Arkime, TANNER, the Traefik
        dashboard): authorized access reaches
        real content, wrong-role denial, logout, callback/deep-link
        behavior, and direct-upstream bypass denial (confirm the

@@ -35,13 +35,13 @@ addresses, passwords, client secrets, cookies, and realm users out of Git.
   Do not add HTTP Basic: the admin SPA needs the `Authorization` header for its
   Bearer API calls.
 - Each VPS-fronted application has its own Keycloak client, oauth2-proxy
-  cookie, client secret, Docker network, and upstream bridge -- six gateways
+  cookie, client secret, Docker network, and upstream bridge -- five gateways
   total (§3). The dashboard's client, `apiary-dashboard-rewrite`, is the
   exception: the dashboard does native OIDC itself (#1026), so its secret
   goes straight to the dashboard's secrets file instead of a VPS gateway.
 - Two more confidential clients, `arcane` and `auth-events-poller`, live
   entirely on the homeserver side and never touch the VPS at all. Realm
-  total: nine confidential clients across three surfaces (§3).
+  total: eight confidential clients across three surfaces (§3).
 - `Xore/auth-backend` supplies only the read-only `themes/apiary` directory.
 
 ## Files and host paths
@@ -181,8 +181,8 @@ OIDC_PUBLIC_DOMAIN=honeypot.example
 OIDC_SECRETS_DIR=./secrets/oidc
 ```
 
-For each client below, create its own directory and files. This is six of
-the realm's nine confidential clients -- the ones with a VPS oauth2-proxy
+For each client below, create its own directory and files. This is five of
+the realm's eight confidential clients -- the ones with a VPS oauth2-proxy
 gateway; see "Non-gateway confidential clients" below for the other three:
 
 | Directory/client | Public consumer |
@@ -191,7 +191,6 @@ gateway; see "Non-gateway confidential clients" below for the other three:
 | `evebox` | EveBox |
 | `arkime` | Arkime |
 | `tanner` | TANNER |
-| `revdeck` | RevDeck |
 | `traefik-dashboard` | Traefik dashboard |
 
 `client-secret` is the value returned by Keycloak for that confidential client.
@@ -206,10 +205,10 @@ sudo chmod 440 ./secrets/oidc/<client>/*
 ```
 
 `client-secret` is different: since `apiary-realm.json` pins no client
-`secret`, Keycloak generates a fresh random one for all 9 confidential
+`secret`, Keycloak generates a fresh random one for all 8 confidential
 clients on every `--import-realm` (including a clean rebuild, #787). Use
 [`keycloak/sync-client-secrets.sh`](../arcane/home/honeypot-keycloak/keycloak/sync-client-secrets.sh) to
-fetch and install these 6 gateway secrets in one pass instead of the manual
+fetch and install these 5 gateway secrets in one pass instead of the manual
 per-client procedure below -- run from the homeserver with SSH access to the
 VPS:
 
@@ -223,7 +222,7 @@ script authenticates with `secrets/admin-client-secret`, §2).
 It writes each secret from a `0600` file in a private temp dir straight into
 SSH's stdin (never a command-line argument, never printed), fixes
 ownership/permissions to match the manual steps above, and restarts each of the
-6 gateways so the new secret takes effect immediately. Manual fallback for one
+5 gateways so the new secret takes effect immediately. Manual fallback for one
 client, with the same helpers (as root on the homeserver; `kc_write_secret`
 writes exact bytes without a newline):
 
@@ -238,7 +237,7 @@ rm -f /root/<client>.secret
 Transfer only the returned `value` into the matching VPS `client-secret` file
 over an encrypted administrative channel. Do not print it into CI logs, store it
 in `.env`, reuse it between clients, or commit it. A clean realm rebuild creates
-new client secrets; rotate all six VPS files and restart all six gateways.
+new client secrets; rotate all five VPS files and restart all five gateways.
 
 ### Non-gateway confidential clients
 
@@ -403,9 +402,9 @@ sudo KEYCLOAK_RESTORE_CONFIRM=restore-keycloak-database \
    - `keycloak/provision-admin-client.sh`, then
      `keycloak/provision-master-realm.sh` and
      `keycloak/provision-account-console-scopes.sh` (§2);
-   - rotate all nine confidential clients' secrets in two steps -- both
+   - rotate all eight confidential clients' secrets in two steps -- both
      required, either order:
-     - `keycloak/sync-client-secrets.sh` (§3): the six VPS gateway secrets,
+     - `keycloak/sync-client-secrets.sh` (§3): the five VPS gateway secrets,
        restarting every gateway.
      - `keycloak/provision-dashboard-oidc-secret.sh` (once per dashboard
        client: `apiary-dashboard` and `apiary-dashboard-rewrite`),
@@ -429,7 +428,7 @@ sudo KEYCLOAK_RESTORE_CONFIRM=restore-keycloak-database \
 | Endless HTTP password prompts | BasicAuth conflicts with Keycloak Bearer calls | Remove BasicAuth and its htpasswd mount; use Keycloak login + MFA. |
 | Password update returns internal error | Unsupported recovery-code required action was imported | Rebuild from the validated realm without that action; do not patch database state. |
 | All gateways restart with secret read errors | UID 65532 cannot traverse/read host secret paths | Use `root:65532`, directory `0750`, files `0440`. |
-| Gateways redirect but callback fails after rebuild | VPS client secrets belong to the old realm | Run `keycloak/sync-client-secrets.sh` to rotate all 6 gateway client-secret files and restart every gateway in one pass. |
+| Gateways redirect but callback fails after rebuild | VPS client secrets belong to the old realm | Run `keycloak/sync-client-secrets.sh` to rotate all 5 gateway client-secret files and restart every gateway in one pass. |
 | Dashboard, Arcane login, or the events poller fail after rebuild with the gateways otherwise fine | Their homeserver-side client secrets belong to the old realm -- `sync-client-secrets.sh` never touches them (§3) | Run `keycloak/provision-dashboard-oidc-secret.sh`, `keycloak/provision-arcane-oidc-secret.sh`, and/or `keycloak/provision-events-poller.sh` as applicable. |
 | A provisioner gets a token but every admin call returns `401` | Keycloak 26.8 only accepts admin REST calls whose token carries the admin-API audience, added by its built-in `kc-admin-api` client scope; a client created over REST does not get that scope (#3824) | `provision-admin-client.sh` assigns it, and `provision-events-poller.sh` does the same for `auth-events-poller` (its worker logs `Cycle failed: 401` otherwise). For any other tooling client, add `kc-admin-api` as a default client scope. |
 | WireGuard port is absent | Keycloak is attached only to an internal Docker network | Attach Keycloak to `keycloak-data` and `keycloak-egress`; PostgreSQL uses only `keycloak-data`. |

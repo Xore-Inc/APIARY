@@ -39,7 +39,6 @@
 # socat-hp-tanner         :8091   →  10.8.0.2:19091 (tanner_web :8091) [swarm stack edge-tanner, #3595]
 # socat-hp-evebox         :5636   →  10.8.0.2:19636 (evebox :5636) [swarm stack edge-evebox, #3595]
 # socat-hp-arkime         :8005   →  10.8.0.2:19080 (arkime viewer :8005) [swarm stack edge-arkime, #3595]
-# socat-hp-revdeck        :5000   →  10.8.0.2:19500 (revdeck :5000, ghidra stack) [swarm stack edge-revdeck, #3595]
 # socat-hp-keycloak       :8080   →  10.8.0.2:18080 (Keycloak :8080)
 # socat-hp-arcane         :3552   →  10.8.0.2:3552  (arcane :3552, host infra
 #                                     with root-equivalent /var/run/docker.sock
@@ -83,7 +82,7 @@ http:
 
     # Same api@internal service as traefik-api above, on the public entrypoint
     # instead of loopback-only traefik-local. No socat bridge needed — unlike
-    # every other honeypot-revdeck-style router, this points at a service that
+    # every other honeypot-kibana-style router, this points at a service that
     # lives inside this same Traefik instance, not something on the other end
     # of the WireGuard tunnel. api.insecure is still false in traefik.yml, and
     # Traefik's dashboard API has no write/mutate endpoints — it only reads
@@ -423,13 +422,6 @@ http:
         options: modern
       middlewares: [security-headers]
 
-    honeypot-revdeck:
-      rule: "Host(`rev.honeypot.example`)"
-      entryPoints: [websecure]
-      service: oidc-revdeck
-      tls:
-        options: modern
-      middlewares: [security-headers]
 
     # #1185: Arcane (Dockge's replacement, now decommissioned) authenticates
     # natively against Keycloak -- no oidc-<app> gateway hop, this routes
@@ -504,10 +496,6 @@ http:
         servers: [{url: "http://oidc-tanner:4180"}]
         passHostHeader: true
 
-    oidc-revdeck:
-      loadBalancer:
-        servers: [{url: "http://oidc-revdeck:4180"}]
-        passHostHeader: true
 
     oidc-traefik:
       loadBalancer:
@@ -632,11 +620,6 @@ http:
           - url: "http://socat-hp-arkime:8005"
         passHostHeader: true
 
-    honeypot-revdeck:
-      loadBalancer:
-        servers:
-          - url: "http://socat-hp-revdeck:5000"
-        passHostHeader: true
 
     honeypot-arcane:
       loadBalancer:

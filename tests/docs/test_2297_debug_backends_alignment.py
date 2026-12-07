@@ -158,14 +158,12 @@ def test_snare_remediation_names_current_projects():
     assert "cd /opt/stacks/honeypot-tanner" in text
 
 
-def test_revdeck_is_tcp_gated_not_hard_probed():
+def test_revdeck_is_not_probed():
+    """#4152: Rev·Deck is loopback-only on the analysis host (#4078) and the VPS
+    route is retired, so nothing on the VPS should probe 10.8.0.2:19500."""
     text = _script_text()
-    assert "tcp_open $WG 19500" in text, (
-        "RevDeck (#2297: profile-gated, not started by default -- see "
-        "analysis/ghidra/docker-compose.ghidra.yml's `profiles: ['revdeck']`) "
-        "must be tcp_open-guarded like Snare, not hard-probed -- a hard "
-        "probe() FAILs the exit gate whenever the optional profile is off"
-    )
+    assert "tcp_open $WG 19500" not in text
+    assert "probe $WG 19500" not in text
 
 
 class _OKHandler(http.server.BaseHTTPRequestHandler):
@@ -251,7 +249,7 @@ def test_always_up_port_defaults_are_the_live_ports():
 @pytest.mark.skipif(sys.platform == "win32", reason="uses /dev/tcp and bash")
 def test_exits_zero_when_every_always_up_port_answers():
     """Acceptance criterion from #2297: running against a healthy
-    deployment exits 0 with zero failures. Snare/RevDeck are left closed
+    deployment exits 0 with zero failures. Snare is left closed
     (they're WARN-tier optional) to prove those don't sink the gate."""
     with _servers_on(ALWAYS_UP_PORTS) as ports:
         result = _run_script(ports)
