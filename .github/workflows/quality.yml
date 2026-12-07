@@ -849,18 +849,7 @@ jobs:
             run: |
               python -m pip install -q --require-hashes -r .github/python-tools/requirements.txt
               ruff --version
-              # Advisory until the repository-wide `ruff format` commit lands
-              # (#4460): report what is unformatted, fail only if ruff itself
-              # breaks.
-              rc=0
-              ruff format --check . > "$RUNNER_TEMP/ruff-format.txt" 2>&1 || rc=$?
-              tail -n 1 "$RUNNER_TEMP/ruff-format.txt"
-              {
-                echo "### ruff format (advisory, #4460)"
-                echo
-                echo "$(tail -n 1 "$RUNNER_TEMP/ruff-format.txt")"
-              } >> "$GITHUB_STEP_SUMMARY"
-              if [[ "$rc" -gt 1 ]]; then cat "$RUNNER_TEMP/ruff-format.txt"; exit "$rc"; fi
+              ruff format --check --diff .
 
           - name: Dionaea log rotation patch (#1389)
             home: true

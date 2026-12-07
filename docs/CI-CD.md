@@ -2508,6 +2508,8 @@ covers the Jython post-scripts ruff skips).
   flake8-bandit (`S`). Every ignored rule carries its reason in
   `pyproject.toml`. A `# noqa` needs a code and a reason
   (`# noqa: S108 - tmpfs mount inside the container`).
+- Both rows block. Run `ruff format .` before pushing; the format row prints
+  the diff it wants.
 - **Version:** `.github/python-tools/requirements.txt`, installed with
   `--require-hashes`; Dependabot bumps it.
 
