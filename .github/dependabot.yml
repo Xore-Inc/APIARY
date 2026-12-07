@@ -319,3 +319,18 @@ updates:
       - dependency-name: elasticsearch
         update-types: ["version-update:semver-major"]
     labels: [dependencies, python]
+
+  # #4460: Python dev tools CI installs with --require-hashes (ruff).
+  # A ruff minor can stabilise new rules in the selected families, so its
+  # bump PR may need fixes before it goes green; that is the point.
+  - package-ecosystem: pip
+    directory: /.github/python-tools
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/Berlin
+    groups:
+      python-tools:
+        patterns: ["*"]
+    labels: [dependencies, python]

@@ -10,6 +10,9 @@ Every push to `main` and every pull request runs:
 - the public-repository leak and forbidden-artifact scanner;
 - Go formatting and tests for every Go module;
 - Python and shell syntax checks plus high-severity ShellCheck findings;
+- ruff over every Python file (`Python lint (ruff)`, `Python format (ruff)`
+  rows of **Scripts and Compose**, #4460). See
+  [Python lint and format](#python-lint-and-format-ruff-4460) below;
 - Docker Compose validation for the home and VPS stacks;
 - actionlint over every workflow (warning-level ShellCheck in `run:` blocks),
   plus a zizmor security audit that fails on anything except the four rules
@@ -2485,3 +2488,33 @@ If the home runner is offline, the home job remains queued. If an environment
 approval is missing, the job waits before gaining access to that environment's
 secrets or runner. A VPS authentication failure stops before the remote Compose
 command; a Compose validation failure stops before services are reconciled.
+
+## Python lint and format (ruff, #4460)
+
+`ruff check` and `ruff format` are the repository's Python linter and
+formatter. Before #4460 nothing linted Python: CI only byte-compiled it
+(`Python syntax`, which stays, because it uses the real 3.15 interpreter and
+covers the Jython post-scripts ruff skips).
+
+- **Config:** `[tool.ruff]` in the root `pyproject.toml`. Target `py311`
+  (CAPE's Windows guest runs 3.11.9), line length 100, `.py`/`.pyi` only.
+  `arcane/home/honeypot-dionaea/dionaea/ruff.toml` targets py37 for the code
+  that runs on the dionaea image's CPython 3.6.
+- **Excluded, never reformatted:** `sandbox/ghosts/vendor`, the upstream CAPE
+  agent (`sandbox/cape/packer/agent/agent.py`) and the two Jython Ghidra
+  post-scripts.
+- **Rules:** pyflakes (`F`), pycodestyle (`E`, `W`), isort (`I`), bugbear
+  (`B`), pyupgrade (`UP`), comprehensions (`C4`), flake8-pie (`PIE`) and
+  flake8-bandit (`S`). Every ignored rule carries its reason in
+  `pyproject.toml`. A `# noqa` needs a code and a reason
+  (`# noqa: S108 - tmpfs mount inside the container`).
+- **Version:** `.github/python-tools/requirements.txt`, installed with
+  `--require-hashes`; Dependabot bumps it.
+
+Locally:
+
+```sh
+uv tool install ruff==<version from .github/python-tools/requirements.txt>
+ruff check .          # add --fix for the safe autofixes
+ruff format .
+```
