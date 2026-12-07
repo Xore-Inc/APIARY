@@ -199,7 +199,7 @@ def test_label_mapping_is_shared_with_the_calibration_rail():
 
 def test_unlabelled_alerts_are_unmeasured_without_a_census(tmp_path):
     """The snapshot is closed-only: counting `open` there yields 0 every run."""
-    snapshot = write_snapshot(tmp_path, {"true_positive": 5, "false_positive": 5})
+    write_snapshot(tmp_path, {"true_positive": 5, "false_positive": 5})
     leg = trust.open_alerts_leg(None)
     assert leg.status == "UNMEASURED"
     assert leg.value is None

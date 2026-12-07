@@ -410,9 +410,9 @@ class TestCalibrationDirectionIsHonest:
         # actually fit on.
         from models.session_features import compute_batch_session_features
         planted_scores = [model.score(model.extract_features(s, **f))
-                          for s, f in zip(planted, compute_batch_session_features(planted))]
+                          for s, f in zip(planted, compute_batch_session_features(planted), strict=False)]
         bulk_scores = [model.score(model.extract_features(s, **f))
-                       for s, f in zip(bulk, compute_batch_session_features(bulk))]
+                       for s, f in zip(bulk, compute_batch_session_features(bulk), strict=False)]
 
         # Median not max: a handful of tiny-sample IsolationForest artifacts
         # scoring like outliers is a separate, real precision concern (not
@@ -1162,7 +1162,6 @@ class TestStagedRollbackSurvivesAcceptedRetrains:
             last = self._accept_retrains(
                 model, sources, lifecycle.MAX_RETAINED_VERSIONS + 2, monkeypatch, last)
         finally:
-            warns_during = warn.count("overrides a manually staged rollback")
             warn.stop()
 
         assert (tmp_path / f"isoforest_{oldest}.joblib").exists(), \

@@ -316,7 +316,7 @@ def merge_attack(domains: list[tuple[list[dict], list[dict]]]) -> dict:
         for t in tech:
             prev = techniques.get(t["id"])
             if prev and not (prev["revoked"] or prev["deprecated"]):
-                for tid, name in zip(t["tactic_ids"], t["tactic_names"]):
+                for tid, name in zip(t["tactic_ids"], t["tactic_names"], strict=False):
                     if tid not in prev["tactic_ids"]:
                         prev["tactic_ids"].append(tid)
                         prev["tactic_names"].append(name)

@@ -170,7 +170,6 @@ class CodingCLITest(unittest.TestCase):
     @unittest.skipUnless(RUN_OPENCODE_INTEGRATION, "set APIARY_OPENCODE_INTEGRATION=1")
     def test_external_write_is_denied(self):
         target = self.root / "outside.c"
-        workspace = self.root / "workspace"
         calls = [0]
 
         def backend(_url, _body):

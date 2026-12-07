@@ -150,7 +150,7 @@ def test_completeness_does_not_depend_on_keycloaks_return_order(kc):
     # positions, so overlap between windows would be harmless too.
     day = "2026-08-23"
     events_in_day = synth_day(day, 2500)
-    server = kc(FakeKeycloak({day: list(reversed(events_in_day))}))
+    kc(FakeKeycloak({day: list(reversed(events_in_day))}))
 
     fetched, drained = worker.fetch_login_errors("token", day, page_size=PAGE_SIZE, max_pages=50)
 
@@ -278,7 +278,6 @@ def test_multi_day_catchup_fully_drains_every_day_before_the_pager_advances(monk
     # The normal restart-after-midnight catchup: three stacked days, all
     # drained, all their events above the checkpoint collected in order.
     start = datetime(2026, 8, 22, tzinfo=UTC).date()
-    mid = start + timedelta(days=1)
     last = start + timedelta(days=2)
 
     def fake_fetch(token, date_from, **kwargs):

@@ -303,7 +303,7 @@ class TestRunbookMatchesTheScript(unittest.TestCase):
         text = RUNBOOK.read_text()
         section = text.split("#### Never pause", 1)
         self.assertEqual(len(section), 2, "runbook has no 'Never pause' table")
-        for verdict, stack, _c, _p, reason in classification():
+        for verdict, stack, _c, _p, _reason in classification():
             if verdict != "NEVER":
                 continue
             self.assertIn(stack, section[1], f"{stack} is NEVER but not in the table")

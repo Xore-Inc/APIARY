@@ -1065,7 +1065,7 @@ def safe_copy_tree(src: Path, dest: Path) -> dict:
                     continue
                 with os.fdopen(fd, 'rb') as reader, open(target, 'wb') as writer:
                     fd = -1
-                    copied = shutil.copyfileobj(reader, writer, 1 << 20)
+                    shutil.copyfileobj(reader, writer, 1 << 20)
                 total += target.stat().st_size
                 stats['copied'] += 1
             finally:
@@ -1151,7 +1151,7 @@ def sample_behaviour(events: list[dict], origins: list) -> dict:
             techniques.append({'id': tid, 'name': name, 'evidence': evidence[:256]})
         if tag and tag not in tags:
             tags.append(tag)
-    for event, origin in zip(events, origins):
+    for event, origin in zip(events, origins, strict=False):
         if origin != 'sample':
             continue
         eid, data = event.get('id'), event['data']
@@ -1186,7 +1186,7 @@ def behaviour_from_sysmon(events: list[dict], run_name: str, origins: list | Non
         origins = [''] * len(events)
     procs, order_seen = {}, []
     files, registry, dns, net = [], [], [], []
-    for event, origin in zip(events, origins):
+    for event, origin in zip(events, origins, strict=False):
         eid, data, at = event.get('id'), event['data'], str(event.get('time', ''))
         if eid == 1:
             pid = _int(data.get('ProcessId'))
@@ -1639,7 +1639,6 @@ def parse_netlog(path: Path, target: str) -> dict:
     NetLog (--net-log-capture-mode=Everything)."""
     constants, events = _netlog_events(path)
     names = {v: k for k, v in (constants.get('logEventTypes') or {}).items()}
-    t0 = int(constants.get('timeTickOffset') or 0)
     requests: dict = {}
     order: list = []
     for ev in events:

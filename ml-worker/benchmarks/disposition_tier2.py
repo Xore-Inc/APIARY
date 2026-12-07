@@ -514,7 +514,7 @@ def evaluate_gates(snapshot: Snapshot, seed_results: Sequence[dict[str, Any]],
     exercised = [entry for entry in monotonicity if entry["exercised"]]
     monotonicity_violations = [
         result["seed"]
-        for result, entry in zip(seed_results, monotonicity)
+        for result, entry in zip(seed_results, monotonicity, strict=False)
         if entry["exercised"] and entry["monotonic"] is not True
     ]
     precisions = [result["precision_within_alerts"] for result in seed_results]
@@ -546,7 +546,7 @@ def evaluate_gates(snapshot: Snapshot, seed_results: Sequence[dict[str, Any]],
             "exercised_seeds": len(exercised),
             "passed": not monotonicity_violations,
             "failed_seeds": monotonicity_violations,
-            "not_exercised": [result["seed"] for result, entry in zip(seed_results, monotonicity)
+            "not_exercised": [result["seed"] for result, entry in zip(seed_results, monotonicity, strict=False)
                               if not entry["exercised"]],
         },
         "precision_regression": precision,

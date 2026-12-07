@@ -299,7 +299,7 @@ _CITE = re.compile(r"\[(function|string):(0x[0-9a-fA-F]+)\]|\[import:([^\]\s]+)\
 def citation_check(verdict: str, evidence: str) -> tuple[int, int]:
     ev = evidence.lower()
     total = valid = 0
-    for kind, addr, imp in _CITE.findall(verdict or ""):
+    for _kind, addr, imp in _CITE.findall(verdict or ""):
         total += 1
         if imp:
             valid += imp.lower() in ev

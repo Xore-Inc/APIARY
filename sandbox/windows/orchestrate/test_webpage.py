@@ -119,7 +119,7 @@ class WebPage(unittest.TestCase):
                 webpage.main(["--out", str(out), "--job", "../x", "--target", ns.target])
 
     def test_no_interception_says_what_is_missing(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory():
             ns = Namespace(target="https://example.com/", job="j", extract=None, browser_dir=None, browser_json=None,
                            feed=None, frames=None, webtech=None, geo=None)
             data = webpage.build(ns)

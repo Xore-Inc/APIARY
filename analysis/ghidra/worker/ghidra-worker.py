@@ -3432,7 +3432,6 @@ def sweep_stranded_claims(request_dir: Path, on_stranded) -> int:
     2x ANALYSIS_TIMEOUT rather than one).
     """
     recovered = 0
-    cutoff = time.time() - STALE_RUNNING_SECS
     for claimed in sorted(request_dir.glob("*.request.running")):
         base = claimed.name[: -len(".running")]
         sha = base[: -len(".request")] if base.endswith(".request") else ""

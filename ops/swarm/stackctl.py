@@ -534,7 +534,7 @@ def cmd_status(api: Arcane, args) -> int:
     if not snap:
         log(f"{args.stack}: no services in the swarm")
         return EXIT_FAIL
-    for sid, s in sorted(snap.items(), key=lambda kv: kv[1]["name"]):
+    for _sid, s in sorted(snap.items(), key=lambda kv: kv[1]["name"]):
         u = s["update"]
         print(f"{s['name']:40} {s['mode']:10} {s['running']}/{s['replicas']} v{s['version']} "
               f"update={u.get('State') or '-'} {u.get('Message') or ''}")

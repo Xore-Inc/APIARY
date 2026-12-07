@@ -3993,7 +3993,7 @@ def write_coder_artifacts(writer: TranscriptWriter, artifact: dict[str, Any],
     """
     if not cases:
         return 0
-    meta = _coder_case_files()
+    _coder_case_files()
     compile_results: dict[str, Any] = {}
     workdir = Path(tempfile.mkdtemp(prefix="coder-compile-"))
     tag = artifact.get("tag", "unknown").replace("/", "_")

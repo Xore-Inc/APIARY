@@ -189,7 +189,7 @@ class RowChunkStore:
         pack_f = pack_path.open("ab")
         new_bytes = 0
         try:
-            for row, h in zip(rows, hashes):
+            for row, h in zip(rows, hashes, strict=False):
                 existing_chunk = self.db.execute(
                     "SELECT 1 FROM chunks WHERE hash = ?", (h,)
                 ).fetchone()

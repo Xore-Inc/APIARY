@@ -192,7 +192,7 @@ def main() -> int:
     # 2. A ledger entry nothing references. Either the label stopped being
     #    automated -- in which case its `why` is now a lie and the entry goes
     #    stale -- or the regex missed a reference, which is worse to find here.
-    for name, entry in sorted(LEDGER.items()):
+    for name in sorted(LEDGER):
         if name not in referenced:
             failures.append(
                 f"ledger: {name!r} is declared but nothing in dependabot.yml or a watcher references it; "

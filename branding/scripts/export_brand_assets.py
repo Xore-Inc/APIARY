@@ -59,7 +59,7 @@ def colorize(mask: Image.Image, top: tuple[int, int, int], bottom: tuple[int, in
     height = max(mask.height - 1, 1)
     for y in range(mask.height):
         t = y / height
-        color = tuple(round(a + (b - a) * t) for a, b in zip(top, bottom))
+        color = tuple(round(a + (b - a) * t) for a, b in zip(top, bottom, strict=False))
         for x in range(mask.width):
             pixels[x, y] = (*color, 255)
     gradient.putalpha(alpha)

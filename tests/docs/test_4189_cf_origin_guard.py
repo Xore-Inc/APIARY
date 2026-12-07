@@ -44,7 +44,7 @@ def test_only_public_interface_and_dnat_flows_to_80_443_are_dropped(tmp_path):
     assert "-A APIARY-CF-ORIGIN ! -i eth0 -j RETURN" in out
     drops = [ln for ln in out if ln.endswith("-j DROP")]
     assert len(drops) == 2
-    for port, line in zip(("80", "443"), drops):
+    for port, line in zip(("80", "443"), drops, strict=False):
         assert f"--ctorigdstport {port}" in line
         assert "--ctstate NEW" in line and "--ctstate DNAT" in line
     # Every CF RETURN and the interface RETURN come before the first DROP.

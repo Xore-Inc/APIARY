@@ -205,7 +205,6 @@ class TestTheRailCanFail:
 
     def test_a_reversed_calibrator_is_caught_by_the_monotonicity_gate(self, tmp_path):
         """A curve that slopes the wrong way is broken, not noisy."""
-        labels = np.array([0, 0, 1, 1, 0, 1, 0, 1, 1, 0] * 4)
         table = [
             {"bin": i, "low": i / 10, "high": (i + 1) / 10, "count": 4,
              "mean_predicted": 0.05 + 0.1 * i, "observed_precision": 0.95 - 0.1 * i}

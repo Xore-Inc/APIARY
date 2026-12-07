@@ -453,7 +453,6 @@ def make_report(rows: Sequence[LabelledRow], *, source: dict[str, Any],
     }
     records = {name: as_record(leg) for name, leg in legs.items()}
     counts = status_counts(rows)
-    precision = records["precision"]
     return {
         "benchmark": ALERTING_TRUST_VERSION,
         "issue": ISSUE,

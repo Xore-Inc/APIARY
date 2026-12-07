@@ -432,7 +432,7 @@ def test_every_routing_family_resolves_to_a_policy_that_deletes():
     tpls = templates(sh)
     ages = policy_ages(sh, 30)
     orphans = []
-    for pattern, logset in routing_rules(fb):
+    for pattern, _logset in routing_rules(fb):
         if cadence(pattern) == "none":
             continue
         family = _family(pattern)

@@ -68,7 +68,6 @@ class ApplyPatchTest(unittest.TestCase):
 
         # Everything the patch adds ahead of the (unchanged-signature) New()
         # function -- the rotatingWriter type plus its constructor/methods.
-        marker_line = f"// --- {MODULE.MARKER} ---\n"
         added = MODULE.NEW_NEW_FUNC.split("// New creates a new Logger instance")[0]
         self.assertIn("rotatingWriter", added)
         self.assertNotIn("func New(", added)

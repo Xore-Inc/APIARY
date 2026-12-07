@@ -647,7 +647,7 @@ def fetch_feed(root: str, source: str, own: set[str], abusech_key_path: str) -> 
             return cur + " (unchanged)"
     version = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H%MZ")
     sdir, vdir = K.version_dir(root, source, version)
-    for (u, r), f in zip(raws, [x for x in files if "bytes" in x and x.get("name") != "events"]):
+    for (_u, r), f in zip(raws, [x for x in files if "bytes" in x and x.get("name") != "events"], strict=False):
         if len(r.body) <= 8 << 20:
             K.write_file(root, os.path.join(vdir, "raw-" + K.safe_name(f["name"])), r.body)
     entry = K.write_file(root, os.path.join(vdir, "iocs.json"), json.dumps(rows, sort_keys=True).encode())
@@ -1082,7 +1082,7 @@ def set_state(db, source: str, **kw) -> None:
 def get_state(db, source: str) -> dict:
     db.execute("INSERT OR IGNORE INTO state(source) VALUES(?)", (source,))
     cur = db.execute("SELECT * FROM state WHERE source=?", (source,))
-    return dict(zip([c[0] for c in cur.description], cur.fetchone()))
+    return dict(zip([c[0] for c in cur.description], cur.fetchone(), strict=False))
 
 
 def read_candidates(path: str) -> list[dict]:

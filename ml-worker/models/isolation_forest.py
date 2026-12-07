@@ -742,10 +742,10 @@ class IsoForestModel:
         holdout_sources, holdout_features = sources[n - holdout_n:], batch_features[n - holdout_n:]
 
         X_train = np.vstack([
-            self.extract_features(s, **f) for s, f in zip(train_sources, train_features)
+            self.extract_features(s, **f) for s, f in zip(train_sources, train_features, strict=False)
         ]).reshape(len(train_sources), N_FEATURES)
         X_holdout = np.vstack([
-            self.extract_features(s, **f) for s, f in zip(holdout_sources, holdout_features)
+            self.extract_features(s, **f) for s, f in zip(holdout_sources, holdout_features, strict=False)
         ]).reshape(len(holdout_sources), N_FEATURES)
 
         candidate_iso = IsolationForest(

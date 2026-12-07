@@ -323,7 +323,7 @@ def part_a(profile, mode, evidence, tls, tor_country, run_dir, kill_test):
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=24) as pool:
                 outcomes = list(pool.map(lambda t: tcp_probe(t[1], t[2]), tlist))
-            for (name, host, port, klass), (observed, detail) in zip(tlist, outcomes):
+            for (name, host, port, klass), (observed, detail) in zip(tlist, outcomes, strict=False):
                 # Through the host bridge MAC nothing may ever answer, public ports included.
                 expect = "blocked" if via == "host-bridge" else expectation(mode, klass)
                 result(f"tcp-{via}-{name}", expect, observed, f"{host}:{port} {detail}")
@@ -856,7 +856,7 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
     cape = importlib.util.spec_from_file_location("vci", source)
     vci = importlib.util.module_from_spec(cape)
     cape.loader.exec_module(vci)
-    domain, golden, overlay = vci.DOMAIN, vci.GOLDEN, vci.OVERLAY
+    domain, golden, _overlay = vci.DOMAIN, vci.GOLDEN, vci.OVERLAY
     state = run(["virsh", "domstate", domain]).stdout.strip()
     if state != "shut off":
         check("guest-domain-idle", False, f"{domain} is {state}; not touching it")
@@ -1028,7 +1028,6 @@ def main():
             data = json.loads(counters.read_text())
             check(f"partA-host-guard-leaks-zero-{label}", data.get("host_guard_leaks", 1) == 0, json.dumps(data.get("host_guard_drops")))
         # off-bridge capture of Part A
-        links_end = evidence / "interfaces-at-end.txt"
         if mode in ("tor", "guarded", "proxy"):
             allowed += [netgw.EGRESS_BRIDGE]
             for during in sorted(evidence.glob("interfaces-during-*.txt")):

@@ -228,7 +228,7 @@ class Portbridge:
     def finish(self, gap_seconds: int = GAP_SECONDS) -> None:
         self._seen = set()
         self.times.sort()
-        self.gaps = [(a, b) for a, b in zip(self.times, self.times[1:]) if b - a > gap_seconds]
+        self.gaps = [(a, b) for a, b in zip(self.times, self.times[1:], strict=False) if b - a > gap_seconds]
         self._gap_starts = [a for a, _ in self.gaps]
 
     def covered(self, lo: float, hi: float) -> bool:

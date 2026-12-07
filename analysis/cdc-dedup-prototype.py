@@ -108,7 +108,7 @@ def compare_sequential(paths, avg_size, names=None):
     seen_chunks = {}
     seen_whole_hashes = set()
     results = []
-    for name, path in zip(names, paths):
+    for name, path in zip(names, paths, strict=False):
         data = path.read_bytes() if isinstance(path, Path) else path
         size = len(data)
         whole_hash = hashlib.sha256(data).hexdigest()

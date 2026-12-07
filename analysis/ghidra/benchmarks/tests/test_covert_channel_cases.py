@@ -139,7 +139,7 @@ class CovertChannelCaseContractTest(unittest.TestCase):
         first_new = min(self.order.index(cid) for cid in COVERT_CASES)
         for case_id in COVERT_CASES:
             self.assertGreaterEqual(self.order.index(case_id), first_new)
-        for index, case_id in enumerate(self.order):
+        for _index, case_id in enumerate(self.order):
             if case_id in COVERT_CASES:
                 continue
             self.assertNotIn(case_id, set(COVERT_CASES))

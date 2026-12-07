@@ -205,7 +205,7 @@ def _from_prose(answer: str) -> list[dict]:
     """The model's own "Next steps" list when it wrote no block: each item that
     names a read-only tool in backticks, or asks to decompile, becomes a step."""
     heading = None
-    for heading in _NEXT_HEADING.finditer(answer):
+    for heading in _NEXT_HEADING.finditer(answer):  # noqa: B007 - keeps the last match
         pass
     if heading is None:
         return []

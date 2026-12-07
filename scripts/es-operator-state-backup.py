@@ -474,7 +474,7 @@ def parse_bulk(text: str) -> list[tuple[str, dict]]:
         raise ValueError(f"bulk body has {len(lines)} lines -- not whole "
                          f"action/document pairs (truncated file?)")
     pairs = []
-    for action, source in zip(lines[0::2], lines[1::2]):
+    for action, source in zip(lines[0::2], lines[1::2], strict=False):
         parsed = json.loads(action)
         operation, metadata = next(iter(parsed.items()))
         pairs.append((metadata["_id"], json.loads(source)))

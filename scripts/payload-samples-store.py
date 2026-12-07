@@ -202,7 +202,9 @@ def main(argv=None):
         stores.append((name, directory))
 
     inventory = export.load_inventory(args.inventory)
-    yara = export.load_yara(args.yara)
+    # Parsed so a malformed --yara file still fails the run, but the INDEX has
+    # no verdict column yet, so the result is not stored (#4461).
+    export.load_yara(args.yara)
     index_path = os.path.join(args.dest, "INDEX.csv")
     check_destination(args.dest, args.mount, args.passphrase_file, int(args.min_free_gb * (1 << 30)))
     rows = load_existing(index_path)

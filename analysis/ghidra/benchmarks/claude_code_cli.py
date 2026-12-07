@@ -886,7 +886,6 @@ class ClaudeCodeCLI:
         if error:
             (root / "error.txt").write_text(error + "\n", encoding="utf-8")
         run_root = self.artifact_root.parent.parent
-        paths = sorted(str(path.relative_to(run_root)) for path in root.rglob("*") if path.is_file())
         with (self.artifact_root / "cli-index.jsonl").open("a", encoding="utf-8") as index:
             index.write(json.dumps({"slot": self.slot, "case": self.case, "round": self.round,
                                     "artifacts": str(root), "error": error}) + "\n")

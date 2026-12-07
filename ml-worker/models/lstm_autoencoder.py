@@ -328,13 +328,13 @@ class LSTMAEModel:
         batch_features = compute_batch_session_features(sources)
 
         by_ip: dict = collections.defaultdict(list)
-        for src, feats in zip(sources, batch_features):
+        for src, feats in zip(sources, batch_features, strict=False):
             ip = _get_ip(src) or "unknown"
             ts = _ts_to_epoch(src.get("@timestamp") or src.get("timestamp"))
             by_ip[ip].append((ts if ts is not None else 0.0, src, feats["cmd_count"]))
 
         sequences = []
-        for ip, events in by_ip.items():
+        for events in by_ip.values():
             events.sort(key=lambda triple: triple[0])
             vecs = []
             last_ts = None
@@ -388,7 +388,7 @@ class LSTMAEModel:
 
         optimiser = torch.optim.Adam(self.net.parameters(), lr=LR_FINETUNE)
         self.net.train()
-        for epoch in range(FINETUNE_EPOCHS):
+        for _epoch in range(FINETUNE_EPOCHS):
             for batch in loader:
                 batch = batch.to(self.device)
                 optimiser.zero_grad()

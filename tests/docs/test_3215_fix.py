@@ -364,7 +364,7 @@ def test_certificate_material_keys_passwords_and_tokens_are_out_of_scope_with_re
     # these clauses are hard-wrapped, so a per-line split would measure the
     # first line of each reason and call it too short.
     starts = [m.start() for m in re.finditer(r"(?m)^\s*\d+\.\s+", section)]
-    clauses = [section[a:b] for a, b in zip(starts, starts[1:] + [len(section)])]
+    clauses = [section[a:b] for a, b in zip(starts, starts[1:] + [len(section)], strict=False)]
     assert len(clauses) >= len(EXCLUDED_MATERIAL), (
         f"expected at least {len(EXCLUDED_MATERIAL)} numbered exclusion clauses, "
         f"found {len(clauses)}"

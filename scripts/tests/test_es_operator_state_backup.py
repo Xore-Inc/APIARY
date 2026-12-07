@@ -250,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.cluster.indices.setdefault(index, {})
         items = []
-        for action, source in zip(lines[0::2], lines[1::2]):
+        for action, source in zip(lines[0::2], lines[1::2], strict=False):
             doc_id = json.loads(action)["index"]["_id"]
             self.cluster.documents.setdefault(index, {})[doc_id] = json.loads(source)
             items.append({"index": {"_id": doc_id, "status": 201}})
@@ -310,7 +310,7 @@ class Harness(unittest.TestCase):
         self.assertEqual(len(lines) % 2, 0,
                          f"{path} is not whole action/document pairs")
         return [(json.loads(action)["index"]["_id"], json.loads(source))
-                for action, source in zip(lines[0::2], lines[1::2])]
+                for action, source in zip(lines[0::2], lines[1::2], strict=False)]
 
 
 @unittest.skipUnless(shutil.which("curl"), "curl not installed")
@@ -362,7 +362,7 @@ class ExportTests(Harness):
     def test_an_index_that_was_never_created_is_reported_not_faked(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = pathlib.Path(tmp) / "out"
-            result = self.export(dest)
+            self.export(dest)
             self.assertFalse((dest / "dashboard-canarytokens-v1.docs.ndjson").exists())
             manifest = (dest / "MANIFEST.txt").read_text()
             self.assertIn("absent", manifest)
@@ -396,7 +396,7 @@ class ExportTests(Harness):
             dest = pathlib.Path(tmp) / "out"
             # Three documents per page and a cap below a full page's worth,
             # so the cap has to bite partway through the scroll.
-            result = self.export(dest, env={"ES_PAGE_SIZE": "3",
+            self.export(dest, env={"ES_PAGE_SIZE": "3",
                                             "ES_MAX_INDEX_BYTES": "400"})
             pairs = self.bulk_pairs(dest / "dashboard-alert-state-v1.docs.ndjson")
             self.assertGreater(len(pairs), 0)

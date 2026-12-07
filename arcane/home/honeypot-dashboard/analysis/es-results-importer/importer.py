@@ -700,7 +700,7 @@ def advance_state_after_bulk(pending: list, failed_ids: set, state: dict) -> Non
     is directly unit-testable without a real Elasticsearch connection.
     """
     failed_keys = {key for key, _, action in pending if action["_id"] in failed_ids}
-    for key, mtime, action in pending:
+    for key, mtime, _action in pending:
         if key not in failed_keys:
             state[key] = mtime
 

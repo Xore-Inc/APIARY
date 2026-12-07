@@ -161,7 +161,6 @@ def main() -> int:
         docs = sample(pattern, query, args.size)
         seen: Counter = Counter()
         kinds: dict[str, str] = {}
-        examples: dict[str, str] = {}
         for doc in docs:
             paths = leaf_paths(doc)
             seen.update(paths.keys())

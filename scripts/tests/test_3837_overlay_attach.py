@@ -274,7 +274,7 @@ def compose_overlay_users(overlays: set[str]):
             continue
         nets = {k: (v or {}).get("name", k) for k, v in (doc.get("networks") or {}).items()
                 if isinstance(v, dict) and v.get("external")}
-        for svc_name, svc in (doc.get("services") or {}).items():
+        for _svc_name, svc in (doc.get("services") or {}).items():
             svc_nets = (svc or {}).get("networks") or []
             keys = svc_nets if isinstance(svc_nets, list) else list(svc_nets)
             for key in keys:
