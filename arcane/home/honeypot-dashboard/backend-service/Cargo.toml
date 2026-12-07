@@ -50,7 +50,7 @@ data-encoding = "2"
 mail-parser = "1.0.2"
 # #4222: an uploaded Outlook .msg is an OLE compound file; cfb reads its
 # streams straight from the stored file (no whole-file read).
-cfb = "0.10"
+cfb = "0.16"
 # #4221: URL targets are parsed and normalized with the WHATWG URL parser
 # (already in the tree through reqwest), never fetched.
 url = "2"
