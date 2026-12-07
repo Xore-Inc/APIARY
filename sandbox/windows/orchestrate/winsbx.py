@@ -390,7 +390,7 @@ def record_replay(state: dict, artifact_dir: Path, job: str, extra: list | None 
             facts['streams'] = live_feed.dump_streams(Path(pcap), artifact_dir, job, (state.get('feeds') or {}).get('guest_net', ''))
         facts['recorded'] = True
         return facts
-    except Exception as exc:  # noqa: BLE001: the run's evidence stands without its replay
+    except Exception as exc:  # noqa: BLE001 - the run's evidence stands without its replay
         log(f'recording the replay failed: {exc}')
         return {'recorded': False, 'reason': str(exc)[:300]}
 

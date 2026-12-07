@@ -271,7 +271,7 @@ def build(args) -> dict:
         try:
             import geo_mmdb
             geo = geo_mmdb.Reader(args.geo)
-        except Exception:  # noqa: BLE001: no country data, the page says so
+        except Exception:  # noqa: BLE001 - no country data, the page says so
             geo = None
     fingerprints = None
     if args.webtech:
