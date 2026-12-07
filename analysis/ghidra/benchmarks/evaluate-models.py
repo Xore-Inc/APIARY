@@ -3801,7 +3801,8 @@ def score_coder(
 
 def _human_grade_subject(artifact: dict[str, Any], run_id: str) -> tuple[str, dict[str, Any]]:
     identity = f"{artifact.get('tag')}\0{artifact.get('digest')}"
-    subject_id = f"subject-{hashlib.sha256(f'{run_id}\0{identity}'.encode()).hexdigest()[:12]}"
+    digest = hashlib.sha256(f"{run_id}\0{identity}".encode()).hexdigest()[:12]
+    subject_id = f"subject-{digest}"
     cases = {}
     buckets = {}
     for case in CODER_CASES:

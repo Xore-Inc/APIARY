@@ -1,0 +1,63 @@
+# Repository-wide Python tooling config (#4460). This repo is not a Python
+# package; each worker keeps its own requirements.txt. This file only
+# carries tool settings, so `ruff` finds one config from any directory.
+
+[tool.ruff]
+# The oldest interpreter our Python actually runs on, outside the
+# exceptions below: CAPE's Windows guest analyzer (32-bit CPython 3.11.9).
+# Host scripts run on Rocky 10's 3.12, the worker images on 3.14/3.15.
+target-version = "py311"
+line-length = 100
+# Python sources only. ruff 0.17 also formats Python code blocks inside
+# Markdown; docs snippets are often partial and are not ours to reflow here.
+include = ["*.py", "*.pyi", "**/pyproject.toml"]
+extend-exclude = [
+    # Vendored upstream trees: excluded, never reformatted.
+    "sandbox/ghosts/vendor",
+    # Upstream CAPE/Cuckoo guest agent, copied verbatim into the golden image.
+    "sandbox/cape/packer/agent/agent.py",
+    # Ghidra headless post-scripts run under Jython (Python 2.7). ruff cannot
+    # target 2.7, and its formatter can add syntax 2.7 rejects (a trailing
+    # comma after *args/**kwargs in a split call). `Python syntax` still
+    # byte-compiles them.
+    "analysis/ghidra/service/export_json.py",
+    "analysis/ghidra/scripts/export_imports.py",
+    "graphify-out",
+]
+
+[tool.ruff.lint]
+select = [
+    "F",   # pyflakes
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+    "C4",  # flake8-comprehensions
+    "PIE", # flake8-pie
+    "S",   # flake8-bandit
+]
+ignore = [
+    # The formatter owns line length. What it cannot split (long strings,
+    # URLs, comments) is left to review rather than wrapped by hand.
+    "E501",
+    # S603/S607 flag every subprocess call that passes an argv list, which is
+    # the safe form. The unsafe forms stay on: S602 (shell=True), S604, S605
+    # (os.system/popen with a shell), S606.
+    "S603",
+    "S607",
+    # S310 flags every urllib.request.urlopen call. Our callers pass http(s)
+    # URLs they build themselves; the file:// risk it targets has no path in.
+    "S310",
+    # Non-cryptographic randomness is used for jitter, sampling and persona
+    # realism. Secrets and tokens come from `secrets`/os.urandom.
+    "S311",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests: assert is the test idiom; fixture credentials and /tmp paths are
+# fake by construction.
+"**/tests/**" = ["S101", "S105", "S106", "S108"]
+"**/test_*.py" = ["S101", "S105", "S106", "S108"]
+"**/*_test.py" = ["S101", "S105", "S106", "S108"]
+"**/conftest.py" = ["S101"]
