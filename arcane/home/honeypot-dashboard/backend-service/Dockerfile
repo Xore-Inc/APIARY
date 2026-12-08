@@ -2,7 +2,7 @@
 # release build, then a slim runtime with just the binary. rustls-only
 # (no OpenSSL); ca-certificates + curl for TLS trust and the container
 # healthcheck.
-FROM ghcr.io/xore-inc/base-rust:1-slim-trixie@sha256:dd966944cf54283073804cb855432d1505d38039b9ce3015d1fef52fdd7ef8ec AS build
+FROM ghcr.io/xore-inc/base-rust:1-slim-trixie@sha256:0c5ee255831b3f240b0fd8d4a89ebd62c2b3a62a0d72dfcf84ee1e688affbbac AS build
 # #3315: which revision of the repository this binary is built from. Declared
 # in the build stage as well as the runtime one because build.rs reads it from
 # the environment to compile it in (/healthz's `revision` field) and the
