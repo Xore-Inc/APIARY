@@ -2,7 +2,7 @@
 # #412) -- see main.go's own doc comment for why this is genuinely simple
 # despite RDP's reputation, and why that reverses #238's original "vendor,
 # don't port" call.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:d9970aa00f9481be25ed3c88c914a1b63f35e29f7b8ebe475122066b44128a98 AS build
 WORKDIR /src
 COPY go.mod .
 COPY *.go ./

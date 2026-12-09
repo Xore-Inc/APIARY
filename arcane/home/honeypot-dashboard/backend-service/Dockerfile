@@ -2,7 +2,7 @@
 # release build, then a slim runtime with just the binary. rustls-only
 # (no OpenSSL); ca-certificates + curl for TLS trust and the container
 # healthcheck.
-FROM ghcr.io/xore-inc/base-rust:1-slim-trixie@sha256:dd966944cf54283073804cb855432d1505d38039b9ce3015d1fef52fdd7ef8ec AS build
+FROM ghcr.io/xore-inc/base-rust:1-slim-trixie@sha256:ed7b2c96a2a3e8e8adadece281c02e2dd5631139ab4a831897e11b97c3f2074c AS build
 # #3315: which revision of the repository this binary is built from. Declared
 # in the build stage as well as the runtime one because build.rs reads it from
 # the environment to compile it in (/healthz's `revision` field) and the
@@ -29,7 +29,7 @@ COPY src ./src
 COPY assets_pdf ./assets_pdf
 RUN cargo build --release
 
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:90cc3b51ed0f4f19011ceb917f8abbd558f8a4fce54d624144bd2ca10fb2089b
 # Redeclared per stage: Docker scopes an ARG to the stage that declares it, so
 # the value the build stage compiled in is not in scope here on its own.
 ARG GIT_SHA

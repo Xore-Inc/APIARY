@@ -12,7 +12,7 @@
 # amd64 and arm64 alike, so lab and prod land on identical base bits however
 # each host pulls; moving it is a deliberate edit to this line, and that is
 # the point -- patch-level drift inside 8.0.x was invisible before the pin.
-FROM ghcr.io/xore-inc/base-zeek:9.0.2@sha256:62400a6edd1005b1ef30dbc9312f1e3827fcea4a422fd782d9eb429c9da859ca
+FROM ghcr.io/xore-inc/base-zeek:9.0.2@sha256:d88ece418fbf2fe28d59174b5ef14306e5a539b694489f35bca0820bd7fe3666
 
 # The official image installs under /usr/local/zeek, not the /opt/zeek that
 # source builds use. Naming it explicitly rather than relying on the base

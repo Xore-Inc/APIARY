@@ -26,7 +26,7 @@ services:
   postgres:
     # Same digest as the Compose rollback: the same PGDATA is opened by the
     # same server version either way, no conversion.
-    image: ghcr.io/xore-inc/base-postgres:18.7-bookworm@sha256:3663958aad2a15cec355a7070a95e6e5eac5a0106f908920c4681d77db8adbe6
+    image: ghcr.io/xore-inc/base-postgres:18.7-bookworm@sha256:b48894777369a237ce65e59564fbbf19470dbbb04c4bdd69d77cea490b10f0c5
     labels:
       apiary.swarm.migration: keycloak
     environment:
