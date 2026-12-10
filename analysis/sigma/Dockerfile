@@ -3,7 +3,7 @@
 # scripts/install-upstream-feeds.sh; runs with --network none for conversion
 # and on apiary-es-clients for the scheduled run. No rule content or network
 # access is baked in: rules come from /var/lib/apiary/rules at run time.
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:51d5d011a810df2fad952383e85a396359b2d2510091e114baa635658ae2ddcb
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
     && rm -rf /var/lib/apt/lists/*

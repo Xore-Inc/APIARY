@@ -10,7 +10,7 @@
 # exists from the upstream git clone -- to avoid the custom /cowrie/bin/
 # directory that caused 'exec: no such file or directory' on multi-stage builds.
 
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5 AS builder
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:51d5d011a810df2fad952383e85a396359b2d2510091e114baa635658ae2ddcb AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -152,7 +152,7 @@ RUN set -eu; venv_site=$(/cowrie/cowrie-env/bin/python3 -c 'import sysconfig; pr
 RUN chown -R cowrie:cowrie /cowrie
 
 # ---- Stage 2: lean runtime ----
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:51d5d011a810df2fad952383e85a396359b2d2510091e114baa635658ae2ddcb
 
 ENV DEBIAN_FRONTEND=noninteractive
 # #3964: upgrade the packages this layer inherits from the trixie-slim digest to

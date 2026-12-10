@@ -14,7 +14,7 @@
 # the dependency pins below lift msgpack, pyasn1, urllib3 and setuptools above
 # the fixed versions. Rebuild on a host WITH internet; the containers run on
 # an internal macvlan or the guarded egress bridge only.
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:51d5d011a810df2fad952383e85a396359b2d2510091e114baa635658ae2ddcb
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \

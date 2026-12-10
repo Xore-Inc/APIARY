@@ -1,6 +1,6 @@
 # mushorg/phpox — PHP sandbox for tanner (no published Docker Hub image)
 # Provides the PHP eval sandbox tanner uses for template-injection emulation.
-FROM ghcr.io/xore-inc/base-php:8.6-cli-alpine@sha256:214e625b01fd5edaf83df8e8eacc5f2c5bffd943aaa6013a911e3b7e60c7fad7
+FROM ghcr.io/xore-inc/base-php:8.6-cli-alpine@sha256:f7f4f0ff01248d3a840030b5227eefc08cf35d60c1d510dc90ec45e64e2d4122
 
 LABEL maintainer="honeypot-stack"
 
