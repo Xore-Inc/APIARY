@@ -110,6 +110,9 @@ fn page_answer(result: &Value, page: usize, size: usize, time: &TimeDisplay) -> 
         "pages": pages,
         "size": size,
         "total": total,
+        // What a pager may reach: the result window stops at 10,000 rows.
+        "pageable": pageable,
+        "offset": start,
         "total_text": format!("{} {}", display::count(total), if total == 1 { "identity" } else { "identities" }),
         "merged": merged,
         "merged_text": format!("{} merged across >1 IP", display::count(merged)),
@@ -198,6 +201,7 @@ mod tests {
         assert_eq!(answer["merged_text"], "91 merged across >1 IP");
         assert_eq!(answer["pages"], 200);
         assert_eq!(answer["range_text"], "101–101 of 77,180");
+        assert_eq!((answer["pageable"].as_u64(), answer["offset"].as_u64()), (Some(10_000), Some(100)));
         assert!(answer["capped_text"].is_string());
     }
 

@@ -115,6 +115,7 @@ fn summary(listing: &Listing, needle: &str, page: usize, size: usize, shown: usi
         "pages": pages,
         "size": size,
         "total": total,
+        "offset": start,
         "range_text": range_text,
         "filters": {"q": needle},
         "stats": {
@@ -263,6 +264,7 @@ mod tests {
         let answer = summary(&Listing { listed: &listed, matched, points: &points }, "", 3, 50, 20);
         assert_eq!(answer["pages"], 3);
         assert_eq!(answer["range_text"], "101–120 of 120");
+        assert_eq!(answer["offset"], 100);
         assert_eq!(answer["stats"]["unique_display"], "48,213");
         assert_eq!(answer["stats"]["sessions_display"], "240");
         assert_eq!(answer["stats"]["countries"], 1);
