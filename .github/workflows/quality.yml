@@ -857,6 +857,15 @@ jobs:
               ruff --version
               ruff format --check --diff .
 
+          # #4460: the Python images install a hash-pinned lock with uv
+          # (requirements.lock next to each requirements.txt). The lock has
+          # to follow the requirements file it was compiled from; a
+          # requirements.txt bump (Dependabot included) is red here until
+          # `scripts/python-locks.sh --write` is committed with it.
+          - name: Python image locks
+            home: true
+            run: scripts/python-locks.sh
+
           # #4460: ty (Astral's type checker). Blocking for the packages that
           # are clean, with their own requirements installed so imports
           # resolve; advisory for the rest, with per-package counts in the

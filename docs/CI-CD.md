@@ -2547,3 +2547,23 @@ The ml-worker row passes `--index-strategy unsafe-best-match`, which is
 pip's behaviour across the PyTorch CPU index and PyPI. Measured on hermes:
 ml-worker requirements 79 s with pip, 27 s with uv on a cold cache (the same
 package set); llm-worker 6.2 s against 2.0 s cold, 0.1 s warm.
+
+### Python images install a hash-pinned lock with uv
+
+The worker images (auth-events-worker, vault-worker, llm-worker, ml-worker,
+es-results-importer, agent-intrusion-corpus) no longer run `pip install -r
+requirements.txt`. Each directory has a `requirements.lock` next to its
+`requirements.txt`: `uv pip compile --generate-hashes` output with every
+package the image installs, transitive ones included, and the sha256 of each
+distribution. The Dockerfile copies uv from `ghcr.io/astral-sh/uv`, pinned by
+digest, into a `deps` stage, installs the lock there with `uv pip install
+--require-hashes --prefix /install`, and the final stage copies `/install`
+over `/usr/local`. uv itself does not ship in the image.
+
+`requirements.txt` stays the file to edit (and the one Dependabot bumps).
+After changing it, run `scripts/python-locks.sh --write` and commit the lock
+with it; Quality's "Python image locks" row (`scripts/python-locks.sh`)
+recompiles every lock and fails when one no longer matches its requirements
+file. Regenerating keeps the versions already locked and moves only what the
+requirements file changed; to move a transitive package on purpose, use
+`uv pip compile ... --upgrade-package NAME` with the flags in the script.
