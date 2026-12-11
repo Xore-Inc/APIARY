@@ -46,8 +46,10 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -1774,7 +1776,11 @@ def start_role(
 
 
 def start_collectors(
-    profile: Profile, plan: GwPlan, out: Path, cfg: dict[str, str]
+    profile: Profile,
+    plan: GwPlan,
+    out: Path,
+    cfg: dict[str, str],
+    state: dict | None = None,
 ) -> dict[str, str]:
     """The run's capture of the egress bridge and its conntrack events, as transient units.
 
@@ -1788,9 +1794,14 @@ def start_collectors(
     # tcpdump and conntrack run in their own SELinux domains, which may write /tmp but not the
     # run's directory (container_var_lib_t): a file created there by the shell stayed at 0 bytes.
     # They write here; down copies the files into the run's directory.
-    capdir = capture_dir(profile)
-    shutil.rmtree(capdir, ignore_errors=True)
-    capdir.mkdir(mode=0o700, parents=True)
+    # #4462: a private directory with a random name (mkdtemp makes it 0700, owned by this
+    # root process, and never reuses an existing path), recorded in the run state so `down`,
+    # a separate process, finds it. A predictable /tmp name could be pre-created or
+    # symlinked by a local user.
+    capdir = Path(tempfile.mkdtemp(prefix=f"sbx-capture-{profile.name}-", dir=CAPTURE_PARENT))
+    if state is not None:
+        state["capture_dir"] = str(capdir)
+        write_state(profile.name, state)
     packets = cfg["SBX_COLLECT_PCAP_PACKETS"]
     specs = {
         # -w - and the shell's redirect: tcpdump chowns a savefile it opens itself, which SELinux
@@ -1847,16 +1858,45 @@ def start_collectors(
     return units
 
 
-def capture_dir(profile: Profile) -> Path:
-    return Path("/tmp") / f"sbx-capture-{profile.name}"  # noqa: S108 - predictable path, tracked in #4462
+# The collector units are SELinux-confined to write /tmp, not the run's directory.
+CAPTURE_PARENT = "/tmp"  # noqa: S108 - the parent only; every run gets a private mkdtemp directory (#4462)
 
 
-def bring_back_captures(profile: Profile, out: Path | None) -> None:
+def capture_dir(profile: Profile, state: dict | None = None) -> Path | None:
+    """The run's private capture directory from its state, or None when it has none.
+
+    Only a real directory directly under CAPTURE_PARENT with this profile's prefix, owned by
+    the current user, counts: the state file is root's, but a path is never trusted blindly.
+    A state from before #4462 has no capture_dir; its old fixed name is used only when it is
+    a real root-owned directory, not a symlink or another user's."""
+    recorded = (state or {}).get("capture_dir")
+    candidates = []
+    if recorded:
+        candidates.append(Path(recorded))
+    candidates.append(Path(CAPTURE_PARENT) / f"sbx-capture-{profile.name}")
+    for path in candidates:
+        if path.parent != Path(CAPTURE_PARENT) or not path.name.startswith(
+            f"sbx-capture-{profile.name}"
+        ):
+            continue
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid():
+            return path
+    return None
+
+
+def bring_back_captures(profile: Profile, out: Path | None, state: dict | None = None) -> None:
     """Copies what the collector units wrote into the run's directory, then removes the scratch."""
-    capdir = capture_dir(profile)
-    if out is not None and out.exists() and capdir.is_dir():
+    capdir = capture_dir(profile, state)
+    if capdir is None:
+        return
+    if out is not None and out.exists():
         for item in capdir.iterdir():
-            shutil.copyfile(item, out / item.name)
+            if item.is_file() and not item.is_symlink():
+                shutil.copyfile(item, out / item.name)
     shutil.rmtree(capdir, ignore_errors=True)
 
 
@@ -2072,7 +2112,7 @@ def up(
         live = verify_live_with(profile, mode, cfg, state)
         if live.failures:
             raise NetgwError("gateway self-check failed: " + "; ".join(live.failures))
-        state["collectors"] = start_collectors(profile, plan, out, cfg)
+        state["collectors"] = start_collectors(profile, plan, out, cfg, state)
         if plan.real_net and mode != "tor":
             arm(cap_seconds)
         state.pop("pending", None)
@@ -2225,8 +2265,8 @@ def down(profile_name: str, *, quiet: bool = False, result_dir: str | None = Non
     disarm_needed = state.get("mode") in REAL_NET_MODES or not state
     for unit in state.get("collectors", {}).values():
         stop_unit(str(unit))
-    if state.get("collectors"):
-        bring_back_captures(profile, out)
+    if state.get("collectors") or state.get("capture_dir"):
+        bring_back_captures(profile, out, state)
     if state and out and out.exists():
         try:
             summary = collect(profile, state, out, cfg)
