@@ -37,7 +37,7 @@ fn default_size() -> u64 {
 
 // ── Attack sources (/ips): top source IPs with activity window ───────────
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct SourceRow {
     pub ip: String,
     pub country: String,
@@ -110,7 +110,7 @@ pub async fn sources(
 
 /// Adds the reputation badge to the busiest rows of a page (#4339 feeds-2):
 /// one read of the reputation tables for all of them, best effort.
-async fn with_reputation(state: &AppState, mut page: SourcesPage) -> SourcesPage {
+pub(crate) async fn with_reputation(state: &AppState, mut page: SourcesPage) -> SourcesPage {
     let ips: Vec<String> = page
         .rows
         .iter()
@@ -202,7 +202,7 @@ pub(crate) fn sources_body_for(size: u64, ips: Option<&[String]>) -> Value {
 /// The page for `offset` out of an answer to `sources_body`. `size` is the
 /// bucket count the live request asks for: a snapshot holds `SOURCES_CAP`
 /// buckets, and only its first `size` are the live answer's buckets.
-fn sources_page(result: &Value, offset: u64, size: u64) -> SourcesPage {
+pub(crate) fn sources_page(result: &Value, offset: u64, size: u64) -> SourcesPage {
     let empty = Vec::new();
     let buckets: Vec<&Value> = result["aggregations"]["ips"]["buckets"]
         .as_array()
