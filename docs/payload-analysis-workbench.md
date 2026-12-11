@@ -232,6 +232,7 @@ Routes are registered in `backend-service/src/main.rs:456-468`. The hash is a **
 | `GET /api/v1/workbench/analyzers?hash=…` | server-derived registry, applicability, external-publication notice, and advisory model health |
 | `GET /api/v1/workbench/recipes` | visible private/shared recipe revisions |
 | `POST /api/v1/workbench/recipes` | append an immutable recipe revision |
+| `GET /api/v1/workbench/targets?q=…&selected=…&size=…` | the new-run dialog's sample picker (apiary-dashboard#578): the newest matches of the operator's text (the payload list's free-text match) as picker options with their labels written out (`<hash16>… · kind · platform`), the `selected` SHA-256 listed first when the search misses it, the match total and the note under the list. Reads three inventory fields; `size` 20 by default, at most 50. |
 | `GET /api/v1/workbench/runs?hash=…&limit=…` | recent parent runs for the caller and payload (every account's for a verified administrator). With `paging=cursor&after=…` (apiary-dashboard#554) it walks them newest first on one point-in-time snapshot, `limit` being the page size (at most 100), and answers `total` and `next` (a full page always carries a cursor; `total` says whether anything is left). An expired cursor is 410, a cursor from another list 400. |
 | `POST /api/v1/workbench/runs` | submit a saved revision or typed one-off selection |
 | `GET /api/v1/workbench/runs/{id}` | reconcile and return one parent run |
