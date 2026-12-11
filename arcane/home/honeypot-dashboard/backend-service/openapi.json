@@ -15790,6 +15790,94 @@
         ]
       }
     },
+    "/api/v1/workbench/targets": {
+      "get": {
+        "operationId": "get_api_v1_workbench_targets",
+        "parameters": [
+          {
+            "description": "Free text, matched like the payload list's: hash prefix, kind, platform, MIME type, source, analysis path.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The SHA-256 the dialog has selected: its option is included even when the search does not list it.",
+            "in": "query",
+            "name": "selected",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Options per answer, default 20, at most 50.",
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The captured samples the new-run dialog offers: the newest matches of the operator's text as picker options, labels written out (apiary-dashboard#578).",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/workbench/tools": {
       "post": {
         "operationId": "post_api_v1_workbench_tools",
