@@ -117,8 +117,8 @@ fn run_report_href(reference: &str) -> String {
 /// result is. Moved here from the dashboard's `analysisPaths.ts` (#578). The
 /// drainer runs ghidra-triage, revdeck and vault-rag; the run report's
 /// summary and Sigma jobs (#4146) and the LLM benchmark's leases (#4245)
-/// queue here too. A type missing here shows by its raw name with "No page
-/// for this job type".
+/// queue here too, and so do the rules model's YARA jobs (llm_rules.py). A
+/// type missing here shows by its raw name with "No page for this job type".
 fn job_type(job_type: &str) -> Option<(&'static str, JobResult)> {
     Some(match job_type {
         "ghidra-triage" => {
@@ -128,6 +128,8 @@ fn job_type(job_type: &str) -> Option<(&'static str, JobResult)> {
         "sandbox-report-summary" => ("Run report summary", JobResult::Page { label: "Run report", href: run_report_href }),
         "sandbox-report-sigma" => ("Run report Sigma rules", JobResult::Page { label: "Run report", href: run_report_href }),
         "vault-rag" => ("Vault question", JobResult::None("The answer is on the job itself")),
+        // llm_rules.py (#4245 phase 3): the rule and its three checks land on the job.
+        "rules-yara" => ("YARA rule", JobResult::None("The rule and its checks are on the job itself")),
         "llm-bench" => {
             ("LLM benchmark", JobResult::None("Benchmark lease: the scores are in the benchmark run, not on a page"))
         }
@@ -440,6 +442,7 @@ mod tests {
 
         assert_eq!(job_row(&job("revdeck", "failed"), &utc, now())["result_note"], "Failed: no reason recorded");
         assert_eq!(job_row(&job("vault-rag", "completed"), &utc, now())["result_note"], "The answer is on the job itself");
+        assert_eq!(job_row(&job("rules-yara", "completed"), &utc, now())["type_label"], "YARA rule");
         let strange = job_row(&job("new-kind", "published"), &utc, now());
         assert_eq!((strange["type_label"].as_str(), strange["status"].as_str()), (Some("new-kind"), Some("unknown (published)")));
         assert_eq!(job_row(&job("new-kind", "completed"), &utc, now())["result_note"], "No page for this job type");
