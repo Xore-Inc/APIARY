@@ -16,7 +16,7 @@ example is #3708).
 
 ## What is and isn't in it
 
-**In**, roughly 23 MB uncompressed as of 2026-08-23:
+**In**, roughly 23 MB uncompressed as of 2026-08-23. By 2026-12-11 the archive was about 153 MB; see [Archive size](#archive-size):
 
 | | |
 |---|---|
@@ -24,7 +24,7 @@ example is #3708).
 | `homeserver/secrets/` | secret files kept beside a stack rather than in its `.env` |
 | `homeserver/wireguard/` | `wg0.conf` including the private key |
 | `homeserver/installer/` | the installer's answers file(s), which exist only on the root filesystem a reinstall wipes. Collected from every place it lives (`/etc/apiary/install-home.conf`, `/root/apiary-install/`, `/home/*/install/`, and the older `/root/`, `/home/*/`), named after the full source path with `_` for `/`, mtimes kept — restore the newest |
-| `homeserver/technitium/` | hand-maintained Technitium DNS config |
+| `homeserver/technitium/` | hand-maintained Technitium DNS config (not the `blocklists/` download cache or `cache.bin`, which Technitium rebuilds) |
 | `homeserver/keycloak/keycloak.sql.gz` | `pg_dump` of the identity DB — realm, clients, client secrets, users |
 | `homeserver/es-operator-state/` | the dashboard's operator-authored Elasticsearch documents, as mapping + NDJSON — see [Operator state](#operator-state) |
 | `homeserver/volumes/` | `dashboard-state`, `honeypot-arcane_arcane-data`, `honeypot-elk_evebox-config`, `honeypot-canarytokens_canarytokens-redis-data`, `honeypot-dashboard_es-importer-state` — the Arcane-prefixed names are the real volume names |
@@ -45,7 +45,7 @@ need any of them to come back up (sizes measured live 2026-08-23):
 | `arcane-trivy-cache` | 5.6 GB | rebuildable scanner cache |
 | `reporter-data` | 2.8 GB | generated reports |
 | `ghidra_ghidra_projects` | 158 MB | analysis output derived from payloads |
-| Technitium query logs, stats DBs | varies | recompiled blocklist hits, DNS query log |
+| Technitium query logs, stats DBs, `blocklists/`, `cache.bin` | ~115 MB | DNS query log, downloaded blocklist copies and the DNS answer cache, all re-created by Technitium |
 | sensor logs, PCAP, Filebeat registries | | |
 
 The runbooks ride along on purpose. Without them a rebuild that starts from one
@@ -355,7 +355,16 @@ back at the path you intend to pass to `scripts/install-homeserver.sh --config`.
 The installer will not run without it, and it is not reconstructible from the
 repository — `install-homeserver.conf.example` carries only placeholders.
 
-1. **Stack `.env` files.** Copy each `homeserver/env/<stack>.env` back to
+1. **Stack `.env` files.** `install-homeserver.sh` does this itself (#4495):
+   `step_restore_env_files` takes the newest `apiary-essentials-*.tar.gz.gpg` in
+   `RESTORE_ARCHIVE_DIR` (default `/mnt/usb-recovery/apiary-backups`, the backup
+   USB disk attached to the rebuilt host, which survives the reinstall), checks
+   its `.sha256`, decrypts it with the passphrase in `BACKUP_PASSPHRASE_FILE`
+   (default `/etc/apiary-backup.pass`, mode 0600, also in the password manager)
+   and writes each `.env` with mode 0600. Mount the disk before the run. Nothing
+   is fetched from another host; the old `BACKUP_HOST*` scp path is only a
+   fallback when no local archive exists. By hand: copy each
+   `homeserver/env/<stack>.env` back to
    `/var/dockge/stacks/<stack>/.env`. Restore ownership and mode
    (`root:deploy-runner`, `0600`). `ghidra.env` goes to
    `apiary/analysis/ghidra/.env`, with
@@ -515,6 +524,28 @@ rsync -a ~/apiary-bench-snapshots/homeserver-workarea/ <dest>
 Dry-run restore verified 2026-09-08 against a scratch directory: 5,489 files,
 154 MB, transferred clean; a full non-dry-run copy into the same scratch
 directory came back byte-identical to the source (`diff -rq`).
+
+## Archive size
+
+An archive was about 107 MB on 2026-11-18 and 153 MB on 2026-12-11, not the
+single-digit megabytes the first version of this page promised (#4495). Where
+the 153 MB went (2026-12-11, compressed sizes inside the outer archive):
+
+| | | |
+|---|---|---|
+| `homeserver/volumes/honeypot-arcane_arcane-data.tar.gz` | 108 MB | Arcane's SQLite database (435 MB raw). The project and gitops-sync definitions are a small part of it; 129 MB is `vulnerability_reports`, 38 MB `activity_messages`, 33 MB `vulnerability_scan_items`, 27 MB `vulnerability_scans`, 20 MB `events` |
+| `homeserver/technitium/` | ~119 MB raw | 107 MB `blocklists/` downloads and 8 MB `cache.bin`; no longer collected (this change) |
+| `homeserver/es-operator-state/` | 33 MB raw | `dashboard-alert-state-v1` alone is 33 MB (the section above says a few megabytes; it grew with the alert history) |
+| canarytokens redis data | 8 MB | the token definitions |
+| everything else (env, keycloak, repo, vps) | ~15 MB | |
+
+Dropping the Technitium downloads is safe: `blocklist.config` names the lists
+and Technitium fetches them again. The Arcane database is left whole on purpose:
+the scan reports and activity log in it are rebuildable, but they sit in the same
+SQLite file as the definitions, and pruning inside a database file that is
+backed up while Arcane writes to it is a restore risk that a 100 MB archive
+does not justify. If the archive size matters, the lever is Arcane's own
+retention for scan reports.
 
 ## History
 

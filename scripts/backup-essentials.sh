@@ -7,8 +7,9 @@
 # certificates, the identity database, operator-edited config, and the
 # operator-authored Elasticsearch documents the dashboard keeps — and
 # nothing else. Everything captured here is small; the whole archive is
-# single-digit megabytes, so many generations can be kept for a long
-# retention window.
+# on the order of 100 MB (the Arcane database dominates, see
+# docs/BACKUP-ESSENTIALS.md "Archive size"), so many generations can be kept for
+# a long retention window.
 #
 # Explicitly NOT backed up, because it is bulk capture data that the stack
 # does not need in order to come back up (sizes measured on the live
@@ -332,15 +333,18 @@ fi
 tns_src=$stacks/technitium/config
 if [ -d "$tns_src" ]; then
   mkdir -p "$stage/technitium"
-  # Everything except logs* and the stats databases.
+  # Everything except logs*, the stats databases, the blocklists/ download
+  # cache and cache.bin (the DNS answer cache): 2026-12-11 those two were 107 MB
+  # and 8 MB of the archive, and Technitium re-downloads the lists named in
+  # blocklist.config on its own (#4495).
   for f in "$tns_src"/*; do
     base=$(basename "$f")
     case "$base" in
-      log*|*queryLogs*|*stats*) continue ;;
+      log*|*queryLogs*|*stats*|blocklists|cache.bin) continue ;;
     esac
     cp -a "$f" "$stage/technitium/"
   done
-  echo "  technitium: config only (query logs and stats deliberately skipped)"
+  echo "  technitium: config only (query logs, stats, blocklist downloads and DNS cache deliberately skipped)"
 fi
 
 # Keycloak identity database. A pg_dump, not a tar of the live PGDATA: the
@@ -606,7 +610,7 @@ Layout:
   homeserver/secrets/         out-of-band secret files kept beside a stack
   homeserver/wireguard/       wg0.conf including the private key
   homeserver/installer/       install-homeserver.conf, the installer's answers file
-  homeserver/technitium/      hand-maintained Technitium DNS config only
+  homeserver/technitium/      hand-maintained Technitium DNS config only (no blocklist downloads, no DNS cache)
   homeserver/keycloak/        keycloak.sql.gz — pg_dump of the identity DB
   homeserver/es-operator-state/
                                dashboard config/users/alert acks and the rest

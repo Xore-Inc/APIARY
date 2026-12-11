@@ -34,6 +34,7 @@ use std::sync::Arc;
 
 pub mod aggregates;
 pub mod analysis_runs;
+pub mod attackers_page;
 pub mod artifacts;
 pub mod attacker_identity;
 pub mod audit;
@@ -135,6 +136,7 @@ pub mod services_control;
 pub mod session;
 pub mod payloads_page;
 pub mod shell_summary;
+pub mod sources_list;
 pub mod store_window;
 pub mod stores;
 pub mod ics_severity;
@@ -1084,6 +1086,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(gpu_queue::page))
         .routes(utoipa_axum::routes!(gpu_queue::abort))
         .routes(utoipa_axum::routes!(aggregates::sources))
+        // #578: the attack sources list, filtered, totalled and paged here.
+        .routes(utoipa_axum::routes!(sources_list::page))
         .routes(utoipa_axum::routes!(aggregates::filter_values))
         .routes(utoipa_axum::routes!(investigate::ip))
         .routes(utoipa_axum::routes!(investigate::cidr))
@@ -1193,6 +1197,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(stores::campaigns))
         .routes(utoipa_axum::routes!(stores::clusters))
         .routes(utoipa_axum::routes!(stores::attackers))
+        // #578: the attacker identities list, one formatted page at a time.
+        .routes(utoipa_axum::routes!(attackers_page::page))
         // #2045: the raw evidence behind an attacker entity.
         .routes(utoipa_axum::routes!(attacker_identity::entity_events))
         .routes(utoipa_axum::routes!(stores::recordings))
