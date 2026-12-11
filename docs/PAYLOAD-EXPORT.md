@@ -87,9 +87,15 @@ GPG symmetric file (AES-256), named by its SHA-256 and kept in the same sorted l
 - Plaintext never touches disk: GPG reads the sample from the store and writes only the encrypted file.
 - Every new file is decrypted again and its SHA-256 and size are compared with the name. A file that
   fails is removed and reported in `store-failures.json`; the run exits non-zero.
-- `INDEX.csv` has one row per sample: sha256, md5, size, kind, platform, family, `truncated`,
-  first_seen, source sensor, `store_path`, `enc_sha256` (the hash of the encrypted file) and
-  `verified_utc`. It holds no attacker addresses, hostnames or internal paths.
+- `INDEX.csv` has one row per sample: sha256, md5, size, kind, platform, family, `verdict`,
+  `truncated`, first_seen, source sensor, `store_path`, `enc_sha256` (the hash of the encrypted
+  file) and `verified_utc`.
+- `verdict` (#4461) is the same value the export writes: the YARA rule names from
+  `yara-analysis-v1` joined with `;`, `none` when the sample was scanned and nothing matched, empty
+  when the index has no result for it yet. Every run refreshes the verdict of rows already stored
+  (a sample scanned after it was stored, or a changed rule set), so the first run after the column
+  was added is also the backfill. A sample the YARA dump does not mention keeps its value. A run
+  without `--yara` leaves the column alone. It holds no attacker addresses, hostnames or internal paths.
 - Truncated captures are stored too, flagged `truncated=true`, because a backup should be complete.
 - Incremental: a sample already in the index with its file present is skipped.
 - A file that vanishes while the store runs (cowrie deletes its temp download after an aborted
