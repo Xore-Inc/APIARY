@@ -9,12 +9,21 @@ Documentation=file:/opt/honeypot-ghidra/DASHBOARD_INTEGRATION_PLAN.md
 [Path]
 # The dashboard writes {sha256}.request here; it never calls the Ghidra REST
 # service itself. Same trust boundary as the sandbox spools.
+# #4459: PathExistsGlob on the request suffix, not PathChanged on the directory,
+# so systemd re-checks after every run and a request that was left behind (lock
+# held, Ghidra not ready, arrived mid-drain) starts the worker again. Writers
+# publish by rename, so only a complete {key}.request matches; claims, rejects
+# and the .statictools markers do not.
+PathExistsGlob=/var/lib/honeypot-ghidra/requests/pending/*.request
+# Analyst action markers ({sha}.revdeck-action-<id>) have no suffix a glob can
+# tell from their own .claimed/.invalid leftovers, so the directory watch stays
+# for them: it fires on the marker's arrival, which is all they need.
 PathChanged=/var/lib/honeypot-ghidra/requests/pending
 # Standalone Rev·Deck spool (#78) -- a second, independent request directory
 # the same service also drains (drain_revdeck() in ghidra-worker.py). One
 # .path/.service pair watching two directories, rather than a second unit
 # pair, since both drains already run from the same script invocation.
-PathChanged=/var/lib/honeypot-revdeck/requests/pending
+PathExistsGlob=/var/lib/honeypot-revdeck/requests/pending/*.request
 Unit=honeypot-ghidra-worker.service
 
 [Install]

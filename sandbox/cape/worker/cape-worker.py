@@ -1656,17 +1656,57 @@ def selftest() -> int:
     return selftest_round_trip(client)
 
 
+# #4459: how long a trigger waits for a drain that is still running, and how
+# long a drain that could not consume its queue (CAPE not ready) pauses before it
+# ends. The pause keeps PathExistsGlob from restarting the unit in a hot loop.
+LOCK_WAIT_SECS = float(os.environ.get("CAPE_LOCK_WAIT_SECS", "60"))
+RETRY_PAUSE_SECS = float(os.environ.get("CAPE_RETRY_PAUSE_SECS", "60"))
+MAX_RESCANS = 50
+
+
+def acquire_lock(handle, wait_secs: float) -> bool:
+    """flock with a bounded wait (flock(1) -w has no Python counterpart)."""
+    deadline = time.monotonic() + wait_secs
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(min(1.0, max(0.05, deadline - time.monotonic())))
+
+
+def drain_until_quiet() -> int:
+    """#4459: drain, then list the spool again for requests written meanwhile.
+
+    A drain lists the queue once, so a request that landed during a long run
+    found the lock held, and its trigger ended without anyone picking it up. A
+    pass that could not consume the queue pauses before ending, so the path
+    unit retries about once per RETRY_PAUSE_SECS instead of in a hot loop.
+    """
+    code = drain()
+    rescans = 0
+    while code == 0 and rescans < MAX_RESCANS and any(REQUEST_DIR.glob("*.request")):
+        rescans += 1
+        code = drain()
+    if code != 0 and any(REQUEST_DIR.glob("*.request")):
+        time.sleep(RETRY_PAUSE_SECS)
+    return code
+
+
 def main() -> int:
     if "--selftest" in sys.argv:
         return selftest()
 
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     lock = open(LOCK_FILE, "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    if not acquire_lock(lock, LOCK_WAIT_SECS):
+        # #4459: the queue stays; honeypot-cape-worker.path uses PathExistsGlob,
+        # so systemd starts this worker again as soon as this run ends.
+        log(f"worker lock busy for {LOCK_WAIT_SECS}s; leaving the queue for the next trigger")
         return 0
-    return drain()
+    return drain_until_quiet()
 
 
 if __name__ == "__main__":

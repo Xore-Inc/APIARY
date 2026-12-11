@@ -466,6 +466,9 @@ done
 systemctl daemon-reload
 systemctl reset-failed honeypot-ghidra-worker.service honeypot-gpu-queue-drain.service 2>/dev/null || true
 systemctl enable --now honeypot-ghidra-worker.path
+# #4459: a running path unit keeps its old watch after daemon-reload; restart it so a
+# changed trigger (PathExistsGlob on the request spools) takes effect.
+systemctl restart honeypot-ghidra-worker.path
 # #4225: statictools-only requests have their own path unit.
 systemctl enable --now honeypot-statictools-worker.path
 systemctl enable --now honeypot-gpu-queue-drain.timer
