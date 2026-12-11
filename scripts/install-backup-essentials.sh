@@ -69,27 +69,22 @@ if [[ -s $passphrase_file ]]; then
   echo "keeping existing passphrase at $passphrase_file"
 else
   # The passphrase file is the only thing that opens archives already on any
-  # of the three fan-out destinations. A rebuild that wipes /etc (but not the
+  # of the backup destination. A rebuild that wipes /etc (but not the
   # backup destinations) must not silently mint a new one and orphan them --
   # require the operator to say so explicitly once they've confirmed the old
   # passphrase is saved elsewhere (it is not recoverable from this host).
-  # Same default paths as scripts/backup-essentials.sh's DEST_LOCAL_DISK /
-  # DEST_LOCAL_USB / DEST_SERVER_USB.
-  local_usb_dir=/run/media/xore/00586654-e69c-4513-b762-70dd6de80a62/apiary-backups
+  # Same default path as scripts/backup-essentials.sh's DEST_SERVER_USB: the
+  # homeserver USB disk is the only destination (#4456).
   server_usb_dir=/mnt/usb-recovery/apiary-backups
 
-  existing=$(find "/home/$run_as/apiary-backups" "$local_usb_dir" -maxdepth 1 \
-    -name 'apiary-essentials-*.tar.gz.gpg' -print -quit 2>/dev/null || true)
-
+  existing=
   homeserver_unreachable=0
-  if [[ -z $existing ]]; then
-    if remote=$(sudo -u "$run_as" ssh -o BatchMode=yes -o ConnectTimeout=10 homeserver \
-      "find '$server_usb_dir' -maxdepth 1 -name 'apiary-essentials-*.tar.gz.gpg' -print -quit" \
-      2>/dev/null); then
-      existing=$remote
-    else
-      homeserver_unreachable=1
-    fi
+  if remote=$(sudo -u "$run_as" ssh -o BatchMode=yes -o ConnectTimeout=10 homeserver \
+    "find '$server_usb_dir' -maxdepth 1 -name 'apiary-essentials-*.tar.gz.gpg' -print -quit" \
+    2>/dev/null); then
+    existing=$remote
+  else
+    homeserver_unreachable=1
   fi
 
   if [[ (-n $existing || $homeserver_unreachable -eq 1) && -z ${CONFIRM_NEW_PASSPHRASE:-} ]]; then
@@ -115,9 +110,11 @@ fi
 chown "$run_as:$run_group" "$passphrase_file"
 chmod 600 "$passphrase_file"
 
-# --- destinations -----------------------------------------------------------
-
-install -d -m 700 -o "$run_as" -g "$run_group" "/home/$run_as/apiary-backups"
+# --- destination ------------------------------------------------------------
+#
+# There is nothing to create on this host: the only destination is the
+# homeserver USB disk (homeserver:/mnt/usb-recovery/apiary-backups), reached
+# over SSH by the run itself.
 
 # --- units ------------------------------------------------------------------
 

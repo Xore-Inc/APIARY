@@ -226,8 +226,6 @@ class BackupEssentialsCollectorTest(Base):
             CAPTURE=str(cap),
             BACKUP_ENCRYPT="0",
             REPO_DIR=str(self.tmp / "none"),
-            DEST_LOCAL_DISK=str(self.tmp / "d"),
-            DEST_LOCAL_USB=str(self.tmp / "u"),
             DEST_SERVER_USB=str(self.tmp / "s"),
             **extra,
         )

@@ -117,19 +117,13 @@ class BackupEssentialsTest(unittest.TestCase):
         script: pathlib.Path = SCRIPT,
         env_extra: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess:
-        self.dest = {
-            "usb": self.tmp / "dest-usb",
-            "disk": self.tmp / "dest-disk",
-            "srv": self.tmp / "dest-srv" / "apiary-backups",
-        }
+        self.dest = {"srv": self.tmp / "dest-srv" / "apiary-backups"}
         (self.tmp / "dest-srv").mkdir(exist_ok=True)
         env = {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.tmp),
             "HOMESERVER_SSH": "fake-hs",
             "VPS_SSH": "fake-vps",
-            "DEST_LOCAL_USB": str(self.dest["usb"]),
-            "DEST_LOCAL_DISK": str(self.dest["disk"]),
             "DEST_SERVER_USB": str(self.dest["srv"]),
             "REPO_DIR": str(self.tmp / "no-checkout"),
             "BACKUP_ENCRYPT": "0",
@@ -146,14 +140,15 @@ class BackupEssentialsTest(unittest.TestCase):
 
     # -- the happy path ------------------------------------------------------
 
-    def test_complete_run_exits_zero_and_writes_all_three(self) -> None:
+    def test_complete_run_exits_zero_and_writes_the_homeserver_usb(self) -> None:
         r = self._run()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("stored in 3 of 3 locations", r.stderr)
-        for d in self.dest.values():
-            self.assertEqual(len(self._archives(d)), 1, d)
+        self.assertIn("stored on", r.stderr)
+        self.assertEqual(len(self._archives(self.dest["srv"])), 1)
+        # no other destination exists any more (#4456)
+        self.assertFalse((self.tmp / "apiary-backups").exists())
         # the archive self-describes as complete
-        arc = self._archives(self.dest["disk"])[0]
+        arc = self._archives(self.dest["srv"])[0]
         with tarfile.open(arc) as tf:
             manifest = tf.extractfile("./MANIFEST.txt").read().decode()
         self.assertIn("status     complete", manifest)
@@ -167,13 +162,13 @@ class BackupEssentialsTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 1, r.stderr)
                 self.assertIn("ERROR: REQUIRED item missing", r.stderr)
                 self.assertIn("archive is INCOMPLETE", r.stderr)
-                # a partial archive is still written to every destination
-                self.assertEqual(len(self._archives(self.dest["disk"])), 1)
-                arc = self._archives(self.dest["disk"])[0]
+                # a partial archive is still written to the USB disk
+                self.assertEqual(len(self._archives(self.dest["srv"])), 1)
+                arc = self._archives(self.dest["srv"])[0]
                 with tarfile.open(arc) as tf:
                     manifest = tf.extractfile("./MANIFEST.txt").read().decode()
                 self.assertIn("INCOMPLETE", manifest)
-                shutil.rmtree(self.dest["disk"])
+                shutil.rmtree(self.dest["srv"])
 
     def test_dry_run_also_fails_on_missing_item(self) -> None:
         r = self._run("--dry-run", omit="operator-state export")
@@ -182,25 +177,28 @@ class BackupEssentialsTest(unittest.TestCase):
 
     # -- destinations --------------------------------------------------------
 
-    def test_unwritable_destination_is_a_failed_destination(self) -> None:
-        blocker = self.tmp / "blocker"
-        blocker.write_text("a file, so mkdir -p beneath it fails")
-        r = self._run(env_extra={"DEST_LOCAL_DISK": str(blocker / "apiary-backups")})
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("not writable", r.stderr)
-        self.assertIn("1 destination(s) FAILED", r.stderr)
-        self.assertIn("stored in 2 of 3 locations", r.stderr)
-        # the other two still got the archive
-        self.assertEqual(len(self._archives(self.dest["usb"])), 1)
-        self.assertEqual(len(self._archives(self.dest["srv"])), 1)
+    def test_workstation_destinations_are_gone(self) -> None:
+        text = SCRIPT.read_text()
+        for gone in ("DEST_LOCAL_USB", "DEST_LOCAL_DISK", "00586654", "copy_local"):
+            self.assertNotIn(gone, text)
+        self.assertIn("mountpoint -q", text)
 
-    def test_unmounted_usb_path_is_failed_and_never_written(self) -> None:
-        ghost = pathlib.Path("/run/media/bkess-test-nonexistent/apiary-backups")
-        self.assertFalse(ghost.parent.exists())
-        r = self._run(env_extra={"DEST_LOCAL_USB": str(ghost)})
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("not on a mounted filesystem", r.stderr)
-        self.assertFalse(ghost.parent.exists(), "mountpoint -q safety must keep the path uncreated")
+    def test_runbooks_come_from_origin_main_not_the_working_tree(self) -> None:
+        checkout = self.tmp / "no-checkout"
+        (checkout / "docs").mkdir(parents=True)
+        (checkout / "docs" / "BACKUP-ESSENTIALS.md").write_text("from main\n")
+        self._git(checkout, "init", "-q")
+        self._git(checkout, "add", "-A")
+        self._git(checkout, "commit", "-q", "-m", "main")
+        self._git(checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+        (checkout / "docs" / "BACKUP-ESSENTIALS.md").write_text("dirty working tree\n")
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("runbooks from origin/main", r.stderr)
+        arc = self._archives(self.dest["srv"])[0]
+        with tarfile.open(arc) as tf:
+            body = tf.extractfile("./repo/docs/BACKUP-ESSENTIALS.md").read().decode()
+        self.assertEqual(body, "from main\n")
 
     def test_unmounted_server_usb_is_failed(self) -> None:
         r = self._run(env_extra={"FAKE_SERVER_MOUNTED": "0"})
@@ -289,8 +287,6 @@ class BackupEssentialsTest(unittest.TestCase):
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "HOME": str(self.tmp),
             "HOMESERVER_SSH": "fake-hs",
-            "DEST_LOCAL_USB": str(self.dest["usb"]),
-            "DEST_LOCAL_DISK": str(self.dest["disk"]),
             "DEST_SERVER_USB": str(self.dest["srv"]),
             "REPO_DIR": str(self.tmp / "no-checkout"),
         }

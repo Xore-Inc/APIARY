@@ -27,8 +27,8 @@ passphrase, token or API key into a command line, an issue or a log.
 ## What you need before you start
 
 - The newest essentials archive (`apiary-essentials-<stamp>.tar.gz.gpg` plus
-  its `.sha256`). Copies live on the backup host, the workstation USB and the
-  server USB (`/mnt/usb-recovery/apiary-backups` on the homeserver). Also
+  its `.sha256`). The only copy is on the homeserver's USB disk
+  (`/mnt/usb-recovery/apiary-backups`). Also
   `/opt/backups/honeypot/<stamp>/` on the homeserver's root filesystem, which
   usually survives.
 - The archive passphrase. It is stored on the backup host
