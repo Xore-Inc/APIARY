@@ -355,7 +355,16 @@ back at the path you intend to pass to `scripts/install-homeserver.sh --config`.
 The installer will not run without it, and it is not reconstructible from the
 repository — `install-homeserver.conf.example` carries only placeholders.
 
-1. **Stack `.env` files.** Copy each `homeserver/env/<stack>.env` back to
+1. **Stack `.env` files.** `install-homeserver.sh` does this itself (#4495):
+   `step_restore_env_files` takes the newest `apiary-essentials-*.tar.gz.gpg` in
+   `RESTORE_ARCHIVE_DIR` (default `/mnt/usb-recovery/apiary-backups`, the backup
+   USB disk attached to the rebuilt host, which survives the reinstall), checks
+   its `.sha256`, decrypts it with the passphrase in `BACKUP_PASSPHRASE_FILE`
+   (default `/etc/apiary-backup.pass`, mode 0600, also in the password manager)
+   and writes each `.env` with mode 0600. Mount the disk before the run. Nothing
+   is fetched from another host; the old `BACKUP_HOST*` scp path is only a
+   fallback when no local archive exists. By hand: copy each
+   `homeserver/env/<stack>.env` back to
    `/var/dockge/stacks/<stack>/.env`. Restore ownership and mode
    (`root:deploy-runner`, `0600`). `ghidra.env` goes to
    `apiary/analysis/ghidra/.env`, with

@@ -115,7 +115,7 @@ source "$CONFIG_FILE"
 for var in GIT_REPO_URL GIT_REF REPO_DIR HOME_WG_ADDRESS \
   VPS_WG_ADDRESS VPS_WG_ENDPOINT VPS_WG_PUBLIC_KEY \
   VPS_SSH_HOST VPS_SSH_PORT VPS_SSH_USER VPS_SSH_KEY ENABLE_GPU_STACK \
-  INSTALL_TIMEZONE BACKUP_HOST BACKUP_HOST_USER BACKUP_HOST_KEY BACKUP_HOST_PATH \
+  INSTALL_TIMEZONE \
   TECHNITIUM_LAN_IP ENABLE_SANDBOX_RESTORE AUTH_THEME_REPO_URL \
   KEYCLOAK_PUBLIC_DOMAIN ARCANE_URL ARCANE_API_TOKEN; do
   if [[ -z "${!var:-}" || "${!var}" == *'<'*'>'* ]]; then
@@ -1034,29 +1034,90 @@ env_restore_stacks() {
   fi
 }
 
+# The stack .env files come out of the newest essentials archive on the LOCAL
+# backup USB disk (#4495): it is the one copy that survives this host being
+# reinstalled, and it needs no other machine to be reachable. The archive is a
+# gpg-symmetric tar.gz (docs/BACKUP-ESSENTIALS.md); the passphrase is read from
+# a 0600 file, never from the command line. The old scp from BACKUP_HOST is kept
+# only as a fallback for a host with no local archive.
+RESTORE_ARCHIVE_DIR="${RESTORE_ARCHIVE_DIR:-/mnt/usb-recovery/apiary-backups}"
+BACKUP_PASSPHRASE_FILE="${BACKUP_PASSPHRASE_FILE:-/etc/apiary-backup.pass}"
+
+latest_local_essentials_archive() {
+  # The names carry a UTC stamp, so the lexical maximum is the newest.
+  { ls -1 "$RESTORE_ARCHIVE_DIR"/apiary-essentials-*.tar.gz.gpg 2>/dev/null || true; } | sort | tail -n 1
+}
+
+# Decrypts $1 and extracts homeserver/env/*.env into $2, after checking the
+# archive against its .sha256 when one sits beside it.
+extract_env_from_archive() {
+  local archive="$1" out="$2" sum
+  if [[ ! -r "$BACKUP_PASSPHRASE_FILE" ]]; then
+    echo "BACKUP_PASSPHRASE_FILE is not readable: $BACKUP_PASSPHRASE_FILE" >&2
+    echo "  Place the backup passphrase there (mode 0600) or point the config at it." >&2
+    return 1
+  fi
+  if [[ -r "$archive.sha256" ]]; then
+    (cd "$(dirname "$archive")" && sha256sum -c --quiet "$(basename "$archive").sha256") || {
+      echo "checksum mismatch for $archive" >&2
+      return 1
+    }
+  fi
+  gpg --batch --pinentry-mode loopback --passphrase-file "$BACKUP_PASSPHRASE_FILE" -d "$archive" |
+    tar -xz -C "$out" --wildcards './homeserver/env/*.env'
+}
+
 step_restore_env_files() {
   # A missing *individual* .env is a warning -- a stack may genuinely not have
   # existed before the rebuild. But *every* restore failing is not that: it
-  # means the backup host, key or path is wrong, and there are no real secrets
+  # means the archive or its passphrase is wrong, and there are no real secrets
   # on this host at all. That case used to return 0 anyway, so the step marked
   # itself done, step_bootstrap_missing_envs filled all 38 stacks in from
   # .env.example placeholders, and the whole stack came up authenticated
-  # against nothing with no failed step to show for it. Hit live on the
-  # 2026-09-03 Rocky 10 rebuild: BACKUP_HOST_KEY pointed at a key file that did
-  # not exist, all 38 scps failed, and the run reported restore-env-files OK.
-  # Fail closed instead, and say which of the three inputs to check.
-  local restored=0 missing=0
-  if [[ ! -r "$BACKUP_HOST_KEY" ]]; then
-    echo "BACKUP_HOST_KEY is not readable: $BACKUP_HOST_KEY" >&2
-    echo "  Nothing can be restored without it -- fix the path or place the key." >&2
-    return 1
+  # against nothing with no failed step to show for it (2026-09-03 rebuild).
+  # Fail closed instead.
+  local restored=0 missing=0 name stage="" archive
+  archive=$(latest_local_essentials_archive)
+  if [[ -n "$archive" ]]; then
+    echo "restoring .env files from the local backup archive: $archive"
+    stage=$(mktemp -d "${RESTORE_STAGE_PARENT:-/root}/.restore-env.XXXXXX")
+    chmod 700 "$stage"
+    if ! extract_env_from_archive "$archive" "$stage"; then
+      echo "FAILED: could not read .env files out of $archive" >&2
+      rm -rf "$stage"
+      return 1
+    fi
+  else
+    local var
+    for var in BACKUP_HOST BACKUP_HOST_USER BACKUP_HOST_KEY BACKUP_HOST_PATH; do
+      if [[ -z "${!var:-}" || "${!var}" == *'<'*'>'* ]]; then
+        echo "No essentials archive under $RESTORE_ARCHIVE_DIR (is the backup USB disk mounted?)" >&2
+        echo "  and $var is not set for the scp fallback. Nothing to restore from." >&2
+        return 1
+      fi
+    done
+    if [[ ! -r "$BACKUP_HOST_KEY" ]]; then
+      echo "BACKUP_HOST_KEY is not readable: $BACKUP_HOST_KEY" >&2
+      echo "  Nothing can be restored without it -- fix the path or place the key." >&2
+      return 1
+    fi
   fi
-  local name
   while read -r name; do
     [[ -n "$name" ]] || continue
-    local src="${BACKUP_HOST_PATH}/${name}.env"
-    local dest_dir="/var/dockge/stacks/${name}"
+    local dest_dir="${STACKS_ROOT:-/var/dockge/stacks}/${name}"
     mkdir -p "$dest_dir"
+    if [[ -n "$stage" ]]; then
+      if [[ -f "$stage/homeserver/env/${name}.env" ]]; then
+        install -m 600 "$stage/homeserver/env/${name}.env" "$dest_dir/.env"
+        echo "restored .env for $name"
+        restored=$((restored + 1))
+      else
+        echo "WARNING: no backed-up .env found for $name in the archive (may not have existed pre-rebuild)"
+        missing=$((missing + 1))
+      fi
+      continue
+    fi
+    local src="${BACKUP_HOST_PATH}/${name}.env"
     if with_retry 3 5 scp -i "$BACKUP_HOST_KEY" -P 22 -o StrictHostKeyChecking=accept-new \
       -o ConnectTimeout=10 "${BACKUP_HOST_USER}@${BACKUP_HOST}:${src}" "$dest_dir/.env" 2>/dev/null; then
       chmod 600 "$dest_dir/.env"
@@ -1067,11 +1128,10 @@ step_restore_env_files() {
       missing=$((missing + 1))
     fi
   done < <(env_restore_stacks)
+  [[ -z "$stage" ]] || rm -rf "$stage"
   echo "restored $restored .env file(s), $missing missing"
   if [[ $restored -eq 0 ]]; then
-    echo "FAILED: not a single .env was restored from ${BACKUP_HOST_USER}@${BACKUP_HOST}:${BACKUP_HOST_PATH}" >&2
-    echo "  Check BACKUP_HOST / BACKUP_HOST_PATH / BACKUP_HOST_KEY. The path must" >&2
-    echo "  hold one <stack>.env per stack (e.g. \$BACKUP_HOST_PATH/honeypot-elk.env)." >&2
+    echo "FAILED: not a single .env was restored." >&2
     echo "  Continuing would bootstrap every stack from .env.example placeholders." >&2
     return 1
   fi
@@ -3022,6 +3082,10 @@ step_sandbox_backup_restore() {
     return
   fi
 
+  if [[ -z "${BACKUP_HOST:-}" || -z "${BACKUP_HOST_USER:-}" || -z "${BACKUP_HOST_KEY:-}" ]]; then
+    echo "BACKUP_HOST_SANDBOX_PATH is not a local: path, so BACKUP_HOST, BACKUP_HOST_USER and BACKUP_HOST_KEY are required." >&2
+    return 1
+  fi
   with_retry 2 30 rsync -a -e "ssh -i $BACKUP_HOST_KEY -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10" \
     "${BACKUP_HOST_USER}@${BACKUP_HOST}:${BACKUP_HOST_SANDBOX_PATH}/" /var/dockge/sandbox/
 }
