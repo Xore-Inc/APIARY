@@ -2532,7 +2532,8 @@ the shell linter; shfmt only formats.
   `.editorconfig` carries the same settings for editors.
 - **Files:** every tracked `*.sh`/`*.bash` plus extensionless files whose
   shebang names a shell (git hooks, `honeypot-sandbox-netctl`). Skipped:
-  `*/vendor/*` and `.sh` files with a non-shell shebang (the Python
+  `*/vendor/*`, `vps/p0f/` (the upstream p0f source, kept byte-identical)
+  and `.sh` files with a non-shell shebang (the Python
   `sandbox/windows/packer/pxe/*.sh`). The list lives in
   `scripts/shell-format.sh`, which the CI row and developers both run.
 - **Quote hyphenated associative-array keys** (`["cisco-asa"]=`). shfmt
@@ -2541,7 +2542,7 @@ the shell linter; shfmt only formats.
   (`sync-client-secrets.sh`, `reset-logs.sh`, `validate-deploy-profile.sh`)
   before review caught it. Their keys are quoted now, and
   `scripts/shell-format.sh` refuses the split form.
-- **The one-time reformat** (#4460) changed 261 files. Checks:
+- **The one-time reformat** (#4460) changed 260 files. Checks:
   - A position-free AST comparison (`shfmt --to-json`) found no difference
     except the three quoted maps. The AST check cannot see the key problem
     above, because shfmt parses both forms the same way.

@@ -11,7 +11,8 @@
 #
 # Which files: every tracked *.sh / *.bash, plus tracked extensionless files
 # whose shebang names a shell (the git hooks, honeypot-sandbox-netctl).
-# Skipped: vendored trees (*/vendor/*), and *.sh files whose shebang names
+# Skipped: vendored trees (*/vendor/*, and vps/p0f/, the upstream p0f
+# source tree), and *.sh files whose shebang names
 # another interpreter (sandbox/windows/packer/pxe/*.sh are Python, named .sh
 # for packer's calling convention), the same filter the ShellCheck row uses.
 #
@@ -39,7 +40,7 @@ esac
 files=()
 while IFS= read -r -d '' f; do
   case "$f" in
-    */vendor/* | vendor/*) continue ;;
+    */vendor/* | vendor/* | vps/p0f/*) continue ;;
   esac
   [ -f "$f" ] || continue
   first=""
