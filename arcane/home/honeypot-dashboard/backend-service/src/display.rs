@@ -144,6 +144,37 @@ impl TimeDisplay {
     }
 }
 
+/// A length of time as the dashboard prints it: `850 ms`, `12.5 s`,
+/// `5 m 3 s`, `2 h 10 m`, `3 d 4 h` (the two largest units, the smaller
+/// dropped when it is zero).
+pub fn duration_ms(ms: i64) -> String {
+    if ms <= 0 {
+        return "0 ms".into();
+    }
+    if ms < 1000 {
+        return format!("{ms} ms");
+    }
+    if ms < 60_000 {
+        let seconds = (ms as f64 / 100.0).round() / 10.0;
+        return if seconds.fract() == 0.0 { format!("{} s", seconds as i64) } else { format!("{seconds} s") };
+    }
+    const UNITS: [(&str, i64); 4] = [("d", 86_400_000), ("h", 3_600_000), ("m", 60_000), ("s", 1000)];
+    let at = UNITS.iter().position(|(_, size)| ms >= *size).unwrap_or(UNITS.len() - 1);
+    let (big, big_size) = UNITS[at];
+    let whole = ms / big_size;
+    match UNITS.get(at + 1) {
+        Some((small, small_size)) if (ms - whole * big_size) / small_size > 0 => {
+            format!("{whole} {big} {} {small}", (ms - whole * big_size) / small_size)
+        }
+        _ => format!("{whole} {big}"),
+    }
+}
+
+/// Mebibytes as gigabytes with one decimal: `17.6 GB`.
+pub fn gib_from_mib(mib: i64) -> String {
+    format!("{:.1} GB", mib as f64 / 1024.0)
+}
+
 /// A count as the dashboard prints it: `1,234`.
 pub fn count(value: u64) -> String {
     let digits = value.to_string();
@@ -202,6 +233,19 @@ mod tests {
         assert_eq!(d.date_time(""), UNKNOWN_TIME);
         assert_eq!(d.date_time("yesterday"), UNKNOWN_TIME);
         assert_eq!(TimeDisplay::absolute_utc().absolute("2026-12-11T08:05:09.123"), "11 Dec, 08:05:09 UTC");
+    }
+
+    #[test]
+    fn durations_read_like_the_dashboard() {
+        assert_eq!(duration_ms(0), "0 ms");
+        assert_eq!(duration_ms(850), "850 ms");
+        assert_eq!(duration_ms(12_500), "12.5 s");
+        assert_eq!(duration_ms(12_000), "12 s");
+        assert_eq!(duration_ms(303_000), "5 m 3 s");
+        assert_eq!(duration_ms(300_000), "5 m");
+        assert_eq!(duration_ms(7_800_000), "2 h 10 m");
+        assert_eq!(duration_ms(273_600_000), "3 d 4 h");
+        assert_eq!(gib_from_mib(18_000), "17.6 GB");
     }
 
     #[test]
