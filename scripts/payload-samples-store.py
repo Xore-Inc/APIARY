@@ -45,6 +45,7 @@ INDEX_FIELDS = [
     "kind",
     "platform",
     "family",
+    "verdict",
     "truncated",
     "first_seen",
     "source_sensor",
@@ -164,6 +165,35 @@ def fetch_es_bytes(worker, es, shas, curlrc="", ca=""):
             yield hit["_source"]
 
 
+def verdict_for(sha, yara):
+    """The INDEX verdict of one sample, as in export-payload-samples.py (#4461).
+
+    The YARA rule names joined with ";"; "none" when the sample was scanned and
+    nothing matched; "" when the YARA index has no result for it (not scanned
+    yet, or the run was started without --yara).
+    """
+    if sha not in yara:
+        return ""
+    return ";".join(yara[sha]) if yara[sha] else "none"
+
+
+def apply_verdicts(rows, yara):
+    """Set the verdict of every stored row the YARA index knows about.
+
+    A row stored before its scan finished has an empty verdict and gets the
+    result on a later run; a rule change moves it. A row the YARA dump does not
+    mention keeps what it had. This is also the backfill: the first run after
+    the column was added fills every existing row.
+    """
+    changed = 0
+    for sha, row in rows.items():
+        verdict = verdict_for(sha, yara)
+        if verdict and row.get("verdict") != verdict:
+            row["verdict"] = verdict
+            changed += 1
+    return changed
+
+
 def load_existing(index_path):
     if not os.path.exists(index_path):
         return {}
@@ -265,14 +295,14 @@ def main(argv=None):
         stores.append((name, directory))
 
     inventory = export.load_inventory(args.inventory)
-    # Parsed so a malformed --yara file still fails the run, but the INDEX has
-    # no verdict column yet, so the result is not stored (#4461).
-    export.load_yara(args.yara)
+    # A malformed --yara file fails the run. The verdicts go into the INDEX (#4461).
+    yara = export.load_yara(args.yara)
     index_path = os.path.join(args.dest, "INDEX.csv")
     check_destination(
         args.dest, args.mount, args.passphrase_file, int(args.min_free_gb * (1 << 30))
     )
     rows = load_existing(index_path)
+    verdicts_updated = apply_verdicts(rows, yara)
 
     on_disk, raw_files = export.scan_stores(stores, set(inventory))
     stored, skipped, failed, missing = 0, 0, [], []
@@ -387,6 +417,7 @@ def main(argv=None):
             "kind": kind_dir,
             "platform": platform_dir,
             "family": "unknown",
+            "verdict": verdict_for(sha, yara),
             "truncated": "true" if src.get("Truncated") else "false",
             "first_seen": (src.get("MtimeUTC") or "")[:10],
             "source_sensor": (src.get("Sources") or [""])[0],
@@ -420,6 +451,7 @@ def main(argv=None):
         "missing_complete": sum(1 for m in missing if not m["truncated"]),
         "recovered_from_es_bytes": recovered,
         "index_rows_total": len(rows),
+        "verdicts_updated": verdicts_updated,
         "truncated_rows_total": sum(1 for r in rows.values() if r.get("truncated") == "true"),
         "run_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
