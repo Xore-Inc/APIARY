@@ -6,7 +6,7 @@ name: honeypot-keycloak
 
 services:
   postgres:
-    image: ghcr.io/xore-inc/base-postgres:18.7-bookworm@sha256:3663958aad2a15cec355a7070a95e6e5eac5a0106f908920c4681d77db8adbe6
+    image: ghcr.io/xore-inc/base-postgres:18.7-bookworm@sha256:b7e61c5c9d7ef1f0797dfc3454bf8bf881cdfb7fe2eeee40576a935eacad66a0
     container_name: hp-keycloak-postgres
     # #3596 (swarm phase 9 leg B): Postgres runs as keycloak_postgres in
     # swarm/stacks/keycloak on the same volume. This container is the rollback
