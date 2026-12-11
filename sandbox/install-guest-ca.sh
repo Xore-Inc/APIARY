@@ -16,7 +16,9 @@
 # the same virt-customize step on a copy.
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ca=${SANDBOX_MITM_CA:-/etc/honeypot-sandbox/ca/ca.pem}
 root_dir=/var/lib/honeypot-sandbox
@@ -27,7 +29,9 @@ if [[ ! -r $ca ]]; then
   [[ -f $netgw ]] || netgw=$script_dir/netgw/netgw.py
   python3 -I "$netgw" ca init
 fi
-[[ -r $ca ]] || { echo "interception CA $ca does not exist" >&2; exit 1; }
+[[ -r $ca ]] || {
+  echo "interception CA $ca does not exist" >&2; exit 1
+}
 openssl x509 -in "$ca" -noout -subject >/dev/null
 
 customize() {

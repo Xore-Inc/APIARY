@@ -7,7 +7,9 @@
 # explicitly starts the detonation worker once sample bytes actually exist).
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 target=/usr/local/libexec/honeypot-sandbox/ghosts

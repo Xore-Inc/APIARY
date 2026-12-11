@@ -16,11 +16,15 @@
 # Env: RUN_AS  user the timer runs as (default: the invoking sudo user)
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 run_as=${RUN_AS:-${SUDO_USER:-xore}}
-id "$run_as" >/dev/null 2>&1 || { echo "user '$run_as' does not exist" >&2; exit 1; }
+id "$run_as" >/dev/null 2>&1 || {
+  echo "user '$run_as' does not exist" >&2; exit 1
+}
 run_group=$(id -gn "$run_as")
 libexec=/usr/local/libexec/apiary-live-file-drift-check.py
 
@@ -29,20 +33,20 @@ home=$(getent passwd "$run_as" | cut -d: -f6)
 
 install -d -m 0755 -o root -g root /usr/local/libexec
 install -m 0755 -o root -g root "$script_dir/live-file-drift-check.py" "$libexec"
-sha256sum "$script_dir/live-file-drift-check.py" | cut -d' ' -f1 \
-  | install -m 0644 -o root -g root /dev/stdin "$libexec.src-sha256"
+sha256sum "$script_dir/live-file-drift-check.py" | cut -d' ' -f1 |
+  install -m 0644 -o root -g root /dev/stdin "$libexec.src-sha256"
 command -v restorecon >/dev/null && restorecon "$libexec" 2>/dev/null || true
 
 tmp_unit=$(mktemp)
 trap 'rm -f "$tmp_unit"' EXIT
 sed -e "s|^User=.*|User=$run_as|" -e "s|^Group=.*|Group=$run_group|" \
-  "$script_dir/apiary-live-file-drift-check.service" > "$tmp_unit"
+  "$script_dir/apiary-live-file-drift-check.service" >"$tmp_unit"
 install -m 0644 -o root -g root "$tmp_unit" /etc/systemd/system/apiary-live-file-drift-check.service
 install -m 0644 -o root -g root "$script_dir/apiary-live-file-drift-check.timer" \
   /etc/systemd/system/apiary-live-file-drift-check.timer
 
 if [[ ! -f /etc/default/apiary-live-file-drift-check ]]; then
-  cat > /etc/default/apiary-live-file-drift-check <<'ENV'
+  cat >/etc/default/apiary-live-file-drift-check <<'ENV'
 # Optional overrides for apiary-live-file-drift-check.service
 #LIVE_DRIFT_REPO=Xore-Inc/APIARY
 #LIVE_DRIFT_GRACE_HOURS=24

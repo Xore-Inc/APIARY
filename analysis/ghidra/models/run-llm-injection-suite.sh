@@ -54,11 +54,13 @@ set -euo pipefail
 : "${LLM_INJECTION_SUITE_RETENTION_DAYS:=30}"
 
 say() { printf '%s\n' "$*"; }
-die() { printf 'run-llm-injection-suite: %s\n' "$*" >&2; exit 2; }
+die() {
+  printf 'run-llm-injection-suite: %s\n' "$*" >&2; exit 2
+}
 
 mode="${1:-weekly}"
 case "$mode" in
-  weekly|onchange) ;;
+  weekly | onchange) ;;
   *) die "unknown mode '$mode' (expected weekly or onchange)" ;;
 esac
 

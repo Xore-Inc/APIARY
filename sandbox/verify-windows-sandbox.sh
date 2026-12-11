@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 base=${SANDBOX_LINUX_BASE:-/var/lib/honeypot-sandbox/base/ubuntu-noble.qcow2}
 work=$(mktemp -d /var/lib/honeypot-sandbox/base/.windows-smoke.XXXXXX)

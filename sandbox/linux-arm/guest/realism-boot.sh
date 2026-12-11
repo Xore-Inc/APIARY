@@ -23,7 +23,8 @@ if [ -n "$user" ] && getent group crontab >/dev/null; then
   chmod 0600 "/var/spool/cron/crontabs/$user" 2>/dev/null
 fi
 log "stage $stage: $(uptime)"
-systemctl start nginx 2>/dev/null; sleep 20
+systemctl start nginx 2>/dev/null
+sleep 20
 su - "$user" -c 'ls -la ~ >/dev/null; uptime >/dev/null' 2>/dev/null
 logrotate -f /etc/logrotate.conf 2>/dev/null
 sleep 20

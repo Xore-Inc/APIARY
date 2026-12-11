@@ -1827,6 +1827,18 @@ jobs:
                 printf '%s\0' "${shell_scripts[@]}" | xargs -0 shellcheck --severity=error
               fi
 
+          # #4460: one shfmt style (-i 2 -ci) for every tracked shell script.
+          # The file list and its exclusions live in scripts/shell-format.sh;
+          # the binary is a pinned release, checked against its sha256.
+          - name: Shell format (shfmt)
+            home: true
+            run: |
+              curl -sSfL -o "$RUNNER_TEMP/shfmt" \
+                https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
+              echo "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41  $RUNNER_TEMP/shfmt" | sha256sum -c -
+              chmod +x "$RUNNER_TEMP/shfmt"
+              SHFMT="$RUNNER_TEMP/shfmt" scripts/shell-format.sh
+
           - name: Validate Keycloak realm policy
             home: true
             run: ./arcane/home/honeypot-keycloak/keycloak/realm/validate.sh

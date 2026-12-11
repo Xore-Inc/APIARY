@@ -18,18 +18,18 @@
 set -eu
 
 if [ "$(id -u)" -ne 0 ]; then
-    echo "Run this installer as root: sudo ./disable-nic-hw-gro.sh [--apply]" >&2
-    exit 1
+  echo "Run this installer as root: sudo ./disable-nic-hw-gro.sh [--apply]" >&2
+  exit 1
 fi
 
 apply=false
 case "${1:-}" in
-    --apply) apply=true ;;
-    "") ;;
-    *)
-        echo "Usage: sudo ./disable-nic-hw-gro.sh [--apply]" >&2
-        exit 2
-        ;;
+  --apply) apply=true ;;
+  "") ;;
+  *)
+    echo "Usage: sudo ./disable-nic-hw-gro.sh [--apply]" >&2
+    exit 2
+    ;;
 esac
 
 install -d -m 0755 /etc/systemd/network
@@ -43,16 +43,16 @@ EOF
 chmod 0644 /etc/systemd/network/10-honeypot-disable-hw-gro.link
 
 if [ "$apply" = true ]; then
-    udevadm control --reload
-    udevadm trigger --settle --action=add --subsystem-match=net
-    for iface in /sys/class/net/*; do
-        name=$(basename "$iface")
-        driver=$(cat "$iface/device/uevent" 2>/dev/null | grep -o '^DRIVER=.*' | cut -d= -f2 || true)
-        [ "$driver" = "virtio_net" ] || continue
-        ethtool -k "$name" | grep -i gro-hw
-    done
+  udevadm control --reload
+  udevadm trigger --settle --action=add --subsystem-match=net
+  for iface in /sys/class/net/*; do
+    name=$(basename "$iface")
+    driver=$(cat "$iface/device/uevent" 2>/dev/null | grep -o '^DRIVER=.*' | cut -d= -f2 || true)
+    [ "$driver" = "virtio_net" ] || continue
+    ethtool -k "$name" | grep -i gro-hw
+  done
 else
-    echo "Configuration installed but not applied."
-    echo "Review /etc/systemd/network/10-honeypot-disable-hw-gro.link, then run:"
-    echo "  sudo ./disable-nic-hw-gro.sh --apply"
+  echo "Configuration installed but not applied."
+  echo "Review /etc/systemd/network/10-honeypot-disable-hw-gro.link, then run:"
+  echo "  sudo ./disable-nic-hw-gro.sh --apply"
 fi

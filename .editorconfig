@@ -1,0 +1,8 @@
+root = true
+
+# #4460: shfmt reads these when run without flags; scripts/shell-format.sh
+# passes the same settings explicitly (-i 2 -ci).
+[*.{sh,bash}]
+indent_style = space
+indent_size = 2
+switch_case_indent = true

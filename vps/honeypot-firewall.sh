@@ -34,34 +34,34 @@ set -eu
 # backend differs.
 BACKEND=ufw
 if [ "${1:-}" = "--backend" ]; then
-    BACKEND="$2"
-    shift 2
+  BACKEND="$2"
+  shift 2
 fi
 
 TCP_PORTS="21 22 23 25 102 110 135 143 389 445 502 1025 1080 1102 1433 1502 1723 1883 2022 2102 2200 2375 2404 2502 2575 3306 3389 4443 5060 5070 5432 5555 5900 6379 8000 8080 8081 8443 8543 8880 8888 8889 9100 9200 9201 10001 11112 11211 20000 27017 44818 50100"
 UDP_PORTS="53 69 161 500 623 1900 5060 5070 47808"
 
 case "$BACKEND" in
-apt|ufw)
+  apt | ufw)
     for port in $TCP_PORTS; do
-        ufw allow "${port}/tcp" comment honeypot
+      ufw allow "${port}/tcp" comment honeypot
     done
     for port in $UDP_PORTS; do
-        ufw allow "${port}/udp" comment honeypot
+      ufw allow "${port}/udp" comment honeypot
     done
     ;;
-dnf|firewalld)
+  dnf | firewalld)
     # firewalld: idempotent adds into the public zone. --permanent + reload,
     # same two-phase pattern the installer's own base step uses.
     for port in $TCP_PORTS; do
-        firewall-cmd --permanent --zone=public --add-port="${port}/tcp"
+      firewall-cmd --permanent --zone=public --add-port="${port}/tcp"
     done
     for port in $UDP_PORTS; do
-        firewall-cmd --permanent --zone=public --add-port="${port}/udp"
+      firewall-cmd --permanent --zone=public --add-port="${port}/udp"
     done
     firewall-cmd --reload
     ;;
-*)
+  *)
     echo "unknown backend: $BACKEND (use apt|ufw or dnf|firewalld)" >&2
     exit 1
     ;;

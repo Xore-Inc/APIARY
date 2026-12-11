@@ -56,9 +56,12 @@ echo "==> waiting for container"
 i=0
 while [ "$i" -lt 30 ]; do
   if docker exec rex86-eval true 2>/dev/null; then break; fi
-  i=$((i + 1)); sleep 2
+  i=$((i + 1))
+  sleep 2
 done
-docker exec rex86-eval true 2>/dev/null || { echo "FATAL: container did not come up" >&2; exit 1; }
+docker exec rex86-eval true 2>/dev/null || {
+  echo "FATAL: container did not come up" >&2; exit 1
+}
 
 echo "==> linking the scoring harness into /work"
 docker exec rex86-eval bash -lc '

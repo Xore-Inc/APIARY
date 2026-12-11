@@ -46,7 +46,9 @@ DRY_RUN=${DRY_RUN:-0}
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
 
-[ -d "$RESULTS" ] || { log "ABORT: no results dir at $RESULTS"; exit 1; }
+[ -d "$RESULTS" ] || {
+  log "ABORT: no results dir at $RESULTS"; exit 1
+}
 
 log "GPTOSS_FINALIZE_START results=$RESULTS dry_run=$DRY_RUN"
 

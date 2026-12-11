@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 hash=${1:-}
 hash=${hash,,}
-[[ $hash =~ ^[0-9a-f]{32,64}$ ]] || { echo "Usage: $0 <captured MD5/SHA-1/SHA-256 filename or SHA-256> [run-options.json]" >&2; exit 2; }
+[[ $hash =~ ^[0-9a-f]{32,64}$ ]] || {
+  echo "Usage: $0 <captured MD5/SHA-1/SHA-256 filename or SHA-256> [run-options.json]" >&2; exit 2
+}
 # #4102: an explicit run with options is a new detonation, so the analysed-
 # already skip below does not apply to it. The options object is checked again
 # here; the dashboard's validation is the first gate, this is the host's.
 options_file=${2:-}
 run_options=
 if [[ -n $options_file ]]; then
-  [[ -f $options_file && ! -L $options_file ]] || { echo "run options file is not a regular file" >&2; exit 2; }
-  jq -e 'type == "object"' "$options_file" >/dev/null || { echo "run options are not a JSON object" >&2; exit 2; }
+  [[ -f $options_file && ! -L $options_file ]] || {
+    echo "run options file is not a regular file" >&2; exit 2
+  }
+  jq -e 'type == "object"' "$options_file" >/dev/null || {
+    echo "run options are not a JSON object" >&2; exit 2
+  }
   run_options=$(jq -c . "$options_file")
 fi
 
@@ -31,11 +39,20 @@ roots=(/opt/stacks/apiary/logs/cowrie/downloads)
 labels=(cowrie)
 dionaea_root="$(docker volume inspect dionaea-lib --format '{{.Mountpoint}}' 2>/dev/null || true)/binaries"
 scripts_root="$(docker volume inspect dashboard-state --format '{{.Mountpoint}}' 2>/dev/null || true)/script-payloads"
-[[ $dionaea_root == /* && -d $dionaea_root ]] && { roots+=("$dionaea_root"); labels+=(dionaea); }
-[[ $scripts_root == /* && -d $scripts_root ]] && { roots+=("$scripts_root"); labels+=(scripts); }
+[[ $dionaea_root == /* && -d $dionaea_root ]] && {
+  roots+=("$dionaea_root")
+  labels+=(dionaea)
+}
+[[ $scripts_root == /* && -d $scripts_root ]] && {
+  roots+=("$scripts_root")
+  labels+=(scripts)
+}
 # #4222: operator-uploaded samples (the backend's /uploads/samples).
 upload_root=${APIARY_UPLOAD_DIR:-/var/lib/apiary-uploads/samples}
-[[ -d $upload_root ]] && { roots+=("$upload_root"); labels+=(uploaded); }
+[[ -d $upload_root ]] && {
+  roots+=("$upload_root")
+  labels+=(uploaded)
+}
 
 if [[ -e $queue/$hash.json ]]; then
   echo "Capture already queued: $hash"
@@ -53,8 +70,8 @@ if [[ -z $options_file && ${#hash} -eq 64 && -f $root_dir/inbox/completed/$hash.
     latest_export=$(printf '%s\n' "${matching_exports[@]}" | sort | tail -n 1)
   fi
   if [[ -z $latest_export ]] ||
-      [[ $(jq -r '.sha256 // empty' "$latest_export" 2>/dev/null) != "$hash" ]] ||
-      [[ $(jq -r '.run_status // "completed"' "$latest_export" 2>/dev/null) != failed ]]; then
+    [[ $(jq -r '.sha256 // empty' "$latest_export" 2>/dev/null) != "$hash" ]] ||
+    [[ $(jq -r '.run_status // "completed"' "$latest_export" 2>/dev/null) != failed ]]; then
     echo "Capture already analyzed: $hash"
     exit 0
   fi
@@ -69,7 +86,10 @@ if [[ -n $previous_request ]]; then
     for index in "${!roots[@]}"; do
       [[ ${labels[$index]} == "$previous_source" ]] || continue
       found=$(find "${roots[$index]}" -xdev -type f -name "$previous_name" -print -quit 2>/dev/null || true)
-      if [[ -n $found ]]; then candidate=$found; source_name=${labels[$index]}; break; fi
+      if [[ -n $found ]]; then
+        candidate=$found
+        source_name=${labels[$index]}; break
+      fi
     done
   fi
 fi
@@ -77,22 +97,28 @@ for index in "${!roots[@]}"; do
   [[ -z $candidate ]] || break
   root=${roots[$index]}
   found=$(find "$root" -xdev -type f -name "$hash" -print -quit 2>/dev/null || true)
-  if [[ -n $found ]]; then candidate=$found; source_name=${labels[$index]}; break; fi
+  if [[ -n $found ]]; then
+    candidate=$found
+    source_name=${labels[$index]}; break
+  fi
 done
 if [[ -z $candidate && ${#hash} -eq 64 ]]; then
   for index in "${!roots[@]}"; do
     root=${roots[$index]}
     while IFS= read -r -d '' path; do
       [[ $(sha256sum "$path" | awk '{print $1}') == "$hash" ]] || continue
-      candidate=$path; source_name=${labels[$index]}; break 2
+      candidate=$path
+      source_name=${labels[$index]}; break 2
     done < <(find "$root" -xdev -type f -regextype posix-extended -regex '.*/[0-9a-fA-F]{32,64}' -print0 2>/dev/null)
   done
 fi
-[[ -n $candidate ]] || { echo "No captured payload resolves to $hash" >&2; exit 1; }
+[[ -n $candidate ]] || {
+  echo "No captured payload resolves to $hash" >&2; exit 1
+}
 
 sha256=$(sha256sum "$candidate" | awk '{print $1}')
 if [[ $sha256 != "$hash" ]] &&
-    { [[ -e $root_dir/inbox/completed/$sha256.json ]] || [[ -e $queue/$sha256.json ]]; }; then
+  { [[ -e $root_dir/inbox/completed/$sha256.json ]] || [[ -e $queue/$sha256.json ]]; }; then
   echo "Capture already queued or analyzed: $sha256"
   exit 0
 fi

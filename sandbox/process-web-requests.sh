@@ -32,8 +32,8 @@ while true; do
     options_file=
     if [[ -s $request ]]; then
       if ! jq -e --arg hash "$hash" \
-          '.version == 1 and .sha256 == $hash and .route == "linux-sandbox" and (.options | type == "object")' \
-          "$request" >/dev/null 2>&1; then
+        '.version == 1 and .sha256 == $hash and .route == "linux-sandbox" and (.options | type == "object")' \
+        "$request" >/dev/null 2>&1; then
         mv -f "$request" "$rejected/$name"
         printf 'invalid run options at %s\n' "$(date -u +%FT%TZ)" >"$rejected/$name.error"
         logger -t honeypot-sandbox "rejected web request $hash: invalid run options"

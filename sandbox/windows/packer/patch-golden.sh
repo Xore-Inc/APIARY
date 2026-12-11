@@ -20,10 +20,14 @@
 # run on <out.qcow2> next. The caller then installs the result
 # (docs/sandbox/windows/golden-image-rebuild.md, "Patching").
 set -euo pipefail
-[[ ${EUID} -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "run as root" >&2; exit 1
+}
 golden=${1:?golden image}
 out=${2:?output image}
-[[ ! -e $out ]] || { echo "$out exists" >&2; exit 1; }
+[[ ! -e $out ]] || {
+  echo "$out exists" >&2; exit 1
+}
 dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export LIBGUESTFS_BACKEND=direct
 work=$(mktemp -d "$(dirname "$out")/patch-XXXXXX")
@@ -36,7 +40,7 @@ start = text.index("$orchestrator = @'") + len("$orchestrator = @'")
 body = text[start:text.index("\n'@", start)].lstrip("\r\n")
 open(sys.argv[2], "w", encoding="utf-8-sig", newline="\r\n").write(body + "\n")
 EOF
-cat > "$work/DefaultAssociations.xml" <<'EOF'
+cat >"$work/DefaultAssociations.xml" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <DefaultAssociations>
   <Association Identifier=".htm" ProgId="MSEdgeHTM" ApplicationName="Microsoft Edge" />
@@ -46,7 +50,7 @@ cat > "$work/DefaultAssociations.xml" <<'EOF'
   <Association Identifier=".pdf" ProgId="Acrobat.Document.DC" ApplicationName="Adobe Acrobat Reader" />
 </DefaultAssociations>
 EOF
-cat > "$work/policy.reg" <<'EOF'
+cat >"$work/policy.reg" <<'EOF'
 Windows Registry Editor Version 5.00
 
 [HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\System]
@@ -59,6 +63,6 @@ virt-copy-in -a "$work/overlay.qcow2" "$work/DefaultAssociations.xml" /ProgramDa
 virt-win-reg --merge "$work/overlay.qcow2" "$work/policy.reg"
 virt-win-reg --merge "$work/overlay.qcow2" "$dir/edge-policies.reg"
 qemu-img convert -O qcow2 "$work/overlay.qcow2" "$out"
-(cd "$(dirname "$out")" && sha256sum "$(basename "$out")" > "$out.sha256")
+(cd "$(dirname "$out")" && sha256sum "$(basename "$out")" >"$out.sha256")
 chmod 0400 "$out" "$out.sha256"
 echo "patched: $out $(cut -c1-16 "$out.sha256")"

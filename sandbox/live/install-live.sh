@@ -27,19 +27,41 @@ image="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import reco
 
 check() {
   local rc=0
-  getent group apiary-live >/dev/null && echo "group apiary-live gid $(getent group apiary-live | cut -d: -f3)" || { echo "group apiary-live missing"; rc=1; }
+  getent group apiary-live >/dev/null && echo "group apiary-live gid $(getent group apiary-live | cut -d: -f3)" || {
+    echo "group apiary-live missing"
+    rc=1
+  }
   for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py guest_telemetry.py cape_monitor.py; do
-    if cmp -s "$here/$f" "$dest/$f"; then echo "$dest/$f current"; else echo "$dest/$f differs or missing"; rc=1; fi
+    if cmp -s "$here/$f" "$dest/$f"; then echo "$dest/$f current"; else
+      echo "$dest/$f differs or missing"
+      rc=1
+    fi
   done
   if [[ -f $key ]]; then
-    stat -c '%U %a' "$key" | grep -qx 'root 600' && echo "$key root 0600" || { echo "$key has the wrong owner/mode"; rc=1; }
+    stat -c '%U %a' "$key" | grep -qx 'root 600' && echo "$key root 0600" || {
+      echo "$key has the wrong owner/mode"
+      rc=1
+    }
   else
-    echo "$key missing"; rc=1
+    echo "$key missing"
+    rc=1
   fi
-  systemctl is-active --quiet honeypot-sandbox-live.service && echo "honeypot-sandbox-live active" || { echo "honeypot-sandbox-live not active"; rc=1; }
-  systemctl is-active --quiet honeypot-sandbox-recordings-purge.timer && echo "recordings purge timer active" || { echo "recordings purge timer not active"; rc=1; }
-  [[ -S /run/apiary-live/sock/bridge.sock ]] && stat -c 'socket %U:%G %a' /run/apiary-live/sock/bridge.sock || { echo "no bridge socket"; rc=1; }
-  docker image inspect "$image" >/dev/null 2>&1 && echo "ffmpeg image present" || { echo "ffmpeg image missing ($image)"; rc=1; }
+  systemctl is-active --quiet honeypot-sandbox-live.service && echo "honeypot-sandbox-live active" || {
+    echo "honeypot-sandbox-live not active"
+    rc=1
+  }
+  systemctl is-active --quiet honeypot-sandbox-recordings-purge.timer && echo "recordings purge timer active" || {
+    echo "recordings purge timer not active"
+    rc=1
+  }
+  [[ -S /run/apiary-live/sock/bridge.sock ]] && stat -c 'socket %U:%G %a' /run/apiary-live/sock/bridge.sock || {
+    echo "no bridge socket"
+    rc=1
+  }
+  docker image inspect "$image" >/dev/null 2>&1 && echo "ffmpeg image present" || {
+    echo "ffmpeg image missing ($image)"
+    rc=1
+  }
   return $rc
 }
 
@@ -47,7 +69,9 @@ if [[ ${1:-} == --check ]]; then
   check
   exit $?
 fi
-[[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || {
+  echo "run as root" >&2; exit 1
+}
 
 getent group apiary-live >/dev/null || groupadd --system apiary-live
 
@@ -64,7 +88,10 @@ systemd-tmpfiles --create /etc/tmpfiles.d/apiary-live.conf
 
 install -d -m 0755 /etc/apiary
 if [[ ! -f $key ]]; then
-  (umask 077; openssl rand -hex 32 >"$key")
+  (
+    umask 077
+    openssl rand -hex 32 >"$key"
+  )
 fi
 chown root:root "$key"
 chmod 0600 "$key"

@@ -75,7 +75,7 @@ if $desktop; then
   done
   if pgrep -u "$sbx_uid" -x xfce4-session >/dev/null; then
     date -u +%FT%TZ >"$result/session-ready.txt"
-    sleep 5  # panel, desktop and autostart settle
+    sleep 5 # panel, desktop and autostart settle
   else
     echo "desktop session of $sbx_user did not start" >"$result/session-ready.txt"
   fi
@@ -227,14 +227,14 @@ if $has_run_config && [[ $target_kind != url ]]; then
     elf-exe) ext=.elf ;;
     shell) ext=.sh ;;
     python) ext=.py ;;
-    javascript|jscript) ext=.js ;;
+    javascript | jscript) ext=.js ;;
     php) ext=.php ;;
     pe-exe) ext=.exe ;;
     pe-dll) ext=.dll ;;
     vbscript) ext=.vbs ;;
     batch) ext=.bat ;;
     powershell) ext=.ps1 ;;
-    odf|ooxml) ext=$doc_ext ;;
+    odf | ooxml) ext=$doc_ext ;;
     *) ext= ;;
   esac
   stem=$capture_name
@@ -288,8 +288,14 @@ gui_app=false
 # #4221/#4182: a URL run: the browser opens the URL; there is no sample to run.
 if [[ $target_kind == url && $target_url =~ ^https?:// ]] && $desktop; then
   case $target_browser in
-    chrome) runner=(google-chrome --no-default-browser-check --new-window "$target_url"); printf 'browser-chrome\n' >"$result/execution-mode.txt" ;;
-    *) runner=(firefox --new-window "$target_url"); printf 'browser-firefox\n' >"$result/execution-mode.txt" ;;
+    chrome)
+      runner=(google-chrome --no-default-browser-check --new-window "$target_url")
+      printf 'browser-chrome\n' >"$result/execution-mode.txt"
+      ;;
+    *)
+      runner=(firefox --new-window "$target_url")
+      printf 'browser-firefox\n' >"$result/execution-mode.txt"
+      ;;
   esac
   printf '%s\n' "$target_url" >"$result/target-url.txt"
   gui_app=true
@@ -298,7 +304,7 @@ fi
 wine_sample='Z:\opt\honeypot\input\sample'
 case "$kind" in
   url) ;;
-  odf|ooxml)
+  odf | ooxml)
     if $desktop; then
       # #4182: the document opens in LibreOffice in the persona's session; its
       # macros run when the (simulated or live) user enables them.
@@ -368,10 +374,22 @@ case "$kind" in
       printf 'static-policy\n' >"$result/execution-mode.txt"
     fi
     ;;
-  shell) runner=(/bin/bash "$sample"); printf 'bash\n' >"$result/execution-mode.txt" ;;
-  python) runner=(/usr/bin/python3 "$sample"); printf 'python3\n' >"$result/execution-mode.txt" ;;
-  javascript) runner=(/usr/bin/node "$sample"); printf 'nodejs\n' >"$result/execution-mode.txt" ;;
-  php) runner=(/usr/bin/php "$sample"); printf 'php-cli\n' >"$result/execution-mode.txt" ;;
+  shell)
+    runner=(/bin/bash "$sample")
+    printf 'bash\n' >"$result/execution-mode.txt"
+    ;;
+  python)
+    runner=(/usr/bin/python3 "$sample")
+    printf 'python3\n' >"$result/execution-mode.txt"
+    ;;
+  javascript)
+    runner=(/usr/bin/node "$sample")
+    printf 'nodejs\n' >"$result/execution-mode.txt"
+    ;;
+  php)
+    runner=(/usr/bin/php "$sample")
+    printf 'php-cli\n' >"$result/execution-mode.txt"
+    ;;
   elf-exe)
     chmod 0500 "$sample"
     runner=("$sample")
@@ -379,7 +397,7 @@ case "$kind" in
     # handler (still inside this VM, same uid, same strace). Say so.
     # #4182: on the Debian ARM guest an aarch64 ELF is the native one.
     if grep -qE 'x86-64|80386' "$result/file-type.txt" && [[ $(uname -m) == x86_64 ]] ||
-       grep -qE 'ARM aarch64' "$result/file-type.txt" && [[ $(uname -m) == aarch64 ]]; then
+      grep -qE 'ARM aarch64' "$result/file-type.txt" && [[ $(uname -m) == aarch64 ]]; then
       printf 'linux-native\n' >"$result/execution-mode.txt"
     else
       printf 'linux-qemu-user\n' >"$result/execution-mode.txt"
@@ -495,7 +513,7 @@ if ${has_run_config:-false}; then
     --argjson extension_changed "$extension_changed" --arg locale "$locale" \
     --arg started "$(cat "$result/started-at.txt" 2>/dev/null)" --arg finished "$(cat "$result/finished-at.txt")" \
     --arg interactivity "${interactivity:-default}" --arg control_mode "${control_mode:-}" \
-    --arg target_kind "${target_kind:-file}" --arg browser "${target_browser:-}" --arg desktop_user "$( ${desktop:-false} && printf %s "${sbx_user:-sandbox}")" \
+    --arg target_kind "${target_kind:-file}" --arg browser "${target_browser:-}" --arg desktop_user "$(${desktop:-false} && printf %s "${sbx_user:-sandbox}")" \
     --argjson interaction "$(jq -c . "$result/interaction-summary.json" 2>/dev/null || printf null)" \
     '{version: 1, applied: {target: $target_kind, browser: (if $target_kind == "url" then $browser else "" end), desktop_user: $desktop_user, control_mode: $control_mode, interactivity: $interactivity, interaction: $interaction, window_seconds: $window, start_dir: $start_dir, sample_path: $sample_path,
       sample_name: $sample_name, command_line_argv: $argv, uid: $uid, user: $user, elevate: $elevate,

@@ -14,7 +14,7 @@ log() { echo "$(date -u +%FT%TZ) $*"; }
 log "step 1/3 pin"
 bash "$BASE/round7_prep_pin.sh"
 if [ -f "$BASE/corpus-round7/manifest.json" ] && diff -q "$BASE/corpus-round7/manifest.json" \
-     "$BASE/APIARY-round7/analysis/ghidra/benchmarks/corpus/manifest.json" >/dev/null 2>&1; then
+  "$BASE/APIARY-round7/analysis/ghidra/benchmarks/corpus/manifest.json" >/dev/null 2>&1; then
   log "step 2/3 corpus already built and identical to the pinned manifest -- skipping"
 else
   log "step 2/3 corpus (apt + 850 builds in debian:trixie-slim)"

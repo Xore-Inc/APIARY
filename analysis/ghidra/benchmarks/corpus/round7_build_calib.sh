@@ -51,7 +51,9 @@ MAX_TOKENS=${MAX_TOKENS:-10000000}
 CHARS_PER_TOKEN=${CHARS_PER_TOKEN:-4}
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
-die() { log "ABORT: $*"; exit 1; }
+die() {
+  log "ABORT: $*"; exit 1
+}
 
 [ -d "$CORPUS" ] || die "no corpus-v1 at $CORPUS"
 [ -d "$REPO" ] || die "no repo at $REPO"
@@ -90,7 +92,7 @@ fi
 
 REPO_CORPUS="$REPO/analysis/ghidra/training/corpus"
 CALIB_PY="$CALIB/.build_calib.py"
-cat > "$CALIB_PY" <<'PYEOF'
+cat >"$CALIB_PY" <<'PYEOF'
 import collections, hashlib, json, random, re, sys
 from pathlib import Path
 
@@ -310,8 +312,8 @@ manifest = {
 print(f"calib.txt: {est_tokens} est tokens from {len(order)} sources: {per_source}")
 PYEOF
 
-python3 "$CALIB_PY" "$CORPUS" "$CALIB" "$REPO_CORPUS" "$MIN_TOKENS" "$MAX_TOKENS" "$CHARS_PER_TOKEN" \
-  || die "calibration assembly failed"
+python3 "$CALIB_PY" "$CORPUS" "$CALIB" "$REPO_CORPUS" "$MIN_TOKENS" "$MAX_TOKENS" "$CHARS_PER_TOKEN" ||
+  die "calibration assembly failed"
 
 # --- decontamination: the round7-3 (#3082) tool, unchanged ------------------
 # The calibration set is training-adjacent text, so it goes through the same
@@ -329,8 +331,8 @@ import sys; sys.path.insert(0, '$REPO_CORPUS')
 import decontaminate; print(len(decontaminate.load_protected_corpus()))")
 [ "$ndocs" -gt 0 ] || die "decontaminate.py loaded 0 protected documents -- $REPO checkout is incomplete (missing benchmarks corpus src/rubric or claim pool)"
 (cd "$REPO_CORPUS" && python3 decontaminate.py "$CALIB/.calib_manifest.jsonl" --out "$REPORT" \
-  --background "$S3_SRC/src") \
-  || die "DECONTAMINATION FAILED -- see $REPORT; do not use this calibration set"
+  --background "$S3_SRC/src") ||
+  die "DECONTAMINATION FAILED -- see $REPORT; do not use this calibration set"
 hits=$(python3 -c "import json;print(json.load(open('$REPORT'))['total_hits'])")
 [ "$hits" = "0" ] || die "decontamination found $hits hits -- regenerate the set from clean slices"
 python3 - "$REPORT" "$CALIB" <<'PYEOF'
@@ -343,6 +345,6 @@ PYEOF
 
 rm -f "$CALIB_PY" "$CALIB/.calib_manifest.jsonl"
 # sha256 for every file that ships
-( cd "$CALIB" && sha256sum calib.txt manifest.json decontamination-report.json > sha256sums.txt )
+(cd "$CALIB" && sha256sum calib.txt manifest.json decontamination-report.json >sha256sums.txt)
 log "CALIB_BUILD_COMPLETE est_tokens=$(python3 -c "import json;print(json.load(open('$CALIB/manifest.json'))['est_tokens'])")"
 log "hand over with: IMATRIX=$CALIB/calib.txt bash requant_sweep.sh"

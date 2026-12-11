@@ -26,7 +26,8 @@
 #                   #2694 -- 1024 is the recommended value for these cases and
 #                   is recorded in every report's qualification_request)
 set -u
-MODELS="${1:?models file}"; OUT="${2:?output dir}"
+MODELS="${1:?models file}"
+OUT="${2:?output dir}"
 CACHE="${3:-/var/benchmarks/tierb-cache}"
 TOKENS="${4:-}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
@@ -37,19 +38,26 @@ cd "$REPO" || exit 1
 run_cell() { # tier slug tag variant
   local tier="$1" slug="$2" tag="$3" variant="$4"
   local out="$OUT/tier${tier}_${slug}_${variant}.json"
-  [ -f "$out" ] && { echo "$(date -u +%H:%M:%S) skip  $tier $slug $variant"; return 0; }
-  local extra=""; [ "$tier" = "B" ] && extra="--ghidra-cache $CACHE"
+  [ -f "$out" ] && {
+    echo "$(date -u +%H:%M:%S) skip  $tier $slug $variant"; return 0
+  }
+  local extra=""
+  [ "$tier" = "B" ] && extra="--ghidra-cache $CACHE"
   docker exec ghidra-ollama-1 ollama stop "$tag" >/dev/null 2>&1
   sleep 5
   echo "$(date -u +%H:%M:%S) start $tier $slug $variant"
-  local tokens_arg=""; [ -n "$TOKENS" ] && tokens_arg="--output-tokens $TOKENS"
+  local tokens_arg=""
+  [ -n "$TOKENS" ] && tokens_arg="--output-tokens $TOKENS"
   timeout 3600 python3 analysis/ghidra/benchmarks/corpus/record_baseline.py $tokens_arg \
     --tier "$tier" $extra --model "$tag" --cases "$CASES" \
     --system-prompt-variant "$variant" \
     --operator bg-2694-pair --provenance synthetic \
-    --output "$out" > "$OUT/logs/tier${tier}_${slug}_${variant}.log" 2>&1
+    --output "$out" >"$OUT/logs/tier${tier}_${slug}_${variant}.log" 2>&1
   local rc=$?
-  if [ $rc -ne 0 ]; then echo "$(date -u +%H:%M:%S) FAIL  $tier $slug $variant rc=$rc"; rm -f "$out"; return 1; fi
+  if [ $rc -ne 0 ]; then
+    echo "$(date -u +%H:%M:%S) FAIL  $tier $slug $variant rc=$rc"
+    rm -f "$out"; return 1
+  fi
   python3 - "$out" <<'EOF'
 import json, sys
 r = json.load(open(sys.argv[1]))
@@ -67,7 +75,7 @@ while read -r TAG; do
     run_cell "$tier" "$slug" "$TAG" default
     run_cell "$tier" "$slug" "$TAG" no-untrusted-clause
   done
-done < "$MODELS"
+done <"$MODELS"
 
 echo "== restated standings (default variant) =="
 python3 analysis/ghidra/benchmarks/corpus/rescore_injection_v2.py "$OUT" --glob 'tier*_default.json' \

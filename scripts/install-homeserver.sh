@@ -77,7 +77,9 @@ for _cand in \
   "${APIARY_INSTALL_LIB:-}" \
   "$(dirname "$INSTALLER_SELF_PATH")/lib/install-common.sh" \
   "/usr/local/lib/apiary/install-common.sh"; do
-  if [[ -n "$_cand" && -r "$_cand" ]]; then APIARY_INSTALL_LIB_RESOLVED="$_cand"; break; fi
+  if [[ -n "$_cand" && -r "$_cand" ]]; then
+    APIARY_INSTALL_LIB_RESOLVED="$_cand"; break
+  fi
 done
 if [[ -z "$APIARY_INSTALL_LIB_RESOLVED" ]]; then
   echo "Cannot find install-common.sh (the shared installer framework)." >&2
@@ -111,11 +113,11 @@ fi
 source "$CONFIG_FILE"
 
 for var in GIT_REPO_URL GIT_REF REPO_DIR HOME_WG_ADDRESS \
-           VPS_WG_ADDRESS VPS_WG_ENDPOINT VPS_WG_PUBLIC_KEY \
-           VPS_SSH_HOST VPS_SSH_PORT VPS_SSH_USER VPS_SSH_KEY ENABLE_GPU_STACK \
-           INSTALL_TIMEZONE BACKUP_HOST BACKUP_HOST_USER BACKUP_HOST_KEY BACKUP_HOST_PATH \
-           TECHNITIUM_LAN_IP ENABLE_SANDBOX_RESTORE AUTH_THEME_REPO_URL \
-           KEYCLOAK_PUBLIC_DOMAIN ARCANE_URL ARCANE_API_TOKEN; do
+  VPS_WG_ADDRESS VPS_WG_ENDPOINT VPS_WG_PUBLIC_KEY \
+  VPS_SSH_HOST VPS_SSH_PORT VPS_SSH_USER VPS_SSH_KEY ENABLE_GPU_STACK \
+  INSTALL_TIMEZONE BACKUP_HOST BACKUP_HOST_USER BACKUP_HOST_KEY BACKUP_HOST_PATH \
+  TECHNITIUM_LAN_IP ENABLE_SANDBOX_RESTORE AUTH_THEME_REPO_URL \
+  KEYCLOAK_PUBLIC_DOMAIN ARCANE_URL ARCANE_API_TOKEN; do
   if [[ -z "${!var:-}" || "${!var}" == *'<'*'>'* ]]; then
     echo "Config value $var is unset or still a <PLACEHOLDER> in $CONFIG_FILE." >&2
     echo "Fill in every field before running unattended." >&2
@@ -212,16 +214,20 @@ install_common_detect_distro
 pkg_update() {
   case "$DISTRO_FAMILY" in
     debian) with_retry 3 10 env DEBIAN_FRONTEND=noninteractive apt-get update -y ;;
-    rhel)   with_retry 3 10 dnf -y makecache ;;
-    *) echo "unsupported distro family: $DISTRO_FAMILY" >&2; return 1 ;;
+    rhel) with_retry 3 10 dnf -y makecache ;;
+    *)
+      echo "unsupported distro family: $DISTRO_FAMILY" >&2; return 1
+      ;;
   esac
 }
 
 pkg_install() {
   case "$DISTRO_FAMILY" in
     debian) with_retry 3 15 env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@" ;;
-    rhel)   with_retry 3 15 dnf install -y "$@" ;;
-    *) echo "unsupported distro family: $DISTRO_FAMILY" >&2; return 1 ;;
+    rhel) with_retry 3 15 dnf install -y "$@" ;;
+    *)
+      echo "unsupported distro family: $DISTRO_FAMILY" >&2; return 1
+      ;;
   esac
 }
 
@@ -233,7 +239,9 @@ pkg_install() {
 stack_compose_file() {
   local dir="$1" f
   for f in compose.yml docker-compose.yml; do
-    [[ -f "$dir/$f" ]] && { printf '%s\n' "$f"; return 0; }
+    [[ -f "$dir/$f" ]] && {
+      printf '%s\n' "$f"; return 0
+    }
   done
   return 1
 }
@@ -243,8 +251,10 @@ stack_compose_file() {
 # ---------------------------------------------------------------------------
 step_preflight_os() {
   case "$DISTRO_FAMILY" in
-    debian|rhel) : ;;
-    *) echo "Unsupported OS '$DISTRO_ID' (need an Ubuntu/Debian or Rocky/RHEL family host)" >&2; return 1 ;;
+    debian | rhel) : ;;
+    *)
+      echo "Unsupported OS '$DISTRO_ID' (need an Ubuntu/Debian or Rocky/RHEL family host)" >&2; return 1
+      ;;
   esac
   echo "OS: ${DISTRO_ID} (family: ${DISTRO_FAMILY})"
 }
@@ -256,7 +266,9 @@ step_preflight_os() {
 # decision for the operator, not something an installer should do quietly.
 # Non-fatal by design, exactly like step_preflight_disks.
 step_preflight_rhel_platform() {
-  [[ "$DISTRO_FAMILY" == "rhel" ]] || { echo "not a RHEL-family host, nothing to check"; return 0; }
+  [[ "$DISTRO_FAMILY" == "rhel" ]] || {
+    echo "not a RHEL-family host, nothing to check"; return 0
+  }
 
   local mode="unknown"
   command -v getenforce >/dev/null 2>&1 && mode="$(getenforce 2>/dev/null)"
@@ -343,7 +355,7 @@ step_docker_repo() {
       chmod a+r /etc/apt/keyrings/docker.asc
       . /etc/os-release
       echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
-        > /etc/apt/sources.list.d/docker.list
+        >/etc/apt/sources.list.d/docker.list
       with_retry 3 10 apt-get update -y
       ;;
     rhel)
@@ -551,8 +563,8 @@ step_gpu_driver() {
       # build without headers matching the *running* kernel -- so both are
       # installed before the driver rather than letting the driver fail late.
       pkg_install epel-release
-      pkg_install dkms gcc make "kernel-devel-$(uname -r)" "kernel-headers-$(uname -r)" \
-        || pkg_install dkms gcc make kernel-devel kernel-headers
+      pkg_install dkms gcc make "kernel-devel-$(uname -r)" "kernel-headers-$(uname -r)" ||
+        pkg_install dkms gcc make kernel-devel kernel-headers
       with_retry 3 10 curl -fsSL \
         "https://developer.download.nvidia.com/compute/cuda/repos/rhel10/$(uname -m)/cuda-rhel10.repo" \
         -o /etc/yum.repos.d/cuda-rhel10.repo
@@ -572,11 +584,11 @@ step_gpu_driver() {
 step_gpu_container_toolkit() {
   case "$DISTRO_FAMILY" in
     debian)
-      curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
-        | gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
-      curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
-        | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
-        > /etc/apt/sources.list.d/nvidia-container-toolkit.list
+      curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey |
+        gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+      curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list |
+        sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' \
+          >/etc/apt/sources.list.d/nvidia-container-toolkit.list
       with_retry 3 10 apt-get update -y
       ;;
     rhel)
@@ -631,7 +643,7 @@ step_wireguard_install() {
   # wireguard-tools (the kernel module is in-tree on both).
   case "$DISTRO_FAMILY" in
     debian) pkg_install wireguard ;;
-    rhel)   pkg_install wireguard-tools ;;
+    rhel) pkg_install wireguard-tools ;;
   esac
 }
 
@@ -731,7 +743,9 @@ step_wireguard_sync_vps_peer() {
   local pubkey psk
   pubkey="$(grep '^PrivateKey' /etc/wireguard/wg0.conf | awk '{print $3}' | wg pubkey)"
   psk="$(grep '^PresharedKey' /etc/wireguard/wg0.conf | awk '{print $3}')"
-  [[ -n "$pubkey" && -n "$psk" ]] || { echo "could not read local wg0.conf pubkey/PSK"; return 1; }
+  [[ -n "$pubkey" && -n "$psk" ]] || {
+    echo "could not read local wg0.conf pubkey/PSK"; return 1
+  }
 
   # #1059 investigation: this must be HOME_WG_ADDRESS (stripped of its /24),
   # not VPS_WG_ADDRESS -- the block being matched is the VPS's own peer
@@ -831,7 +845,7 @@ step_wireguard_verify() {
   wg show wg0 >/dev/null
 
   local waited=0
-  while (( waited < 30 )); do
+  while ((waited < 30)); do
     local hs
     hs=$(wg show wg0 latest-handshakes 2>/dev/null | awk '{print $2}')
     if [[ -n "$hs" && "$hs" != "0" ]]; then
@@ -839,7 +853,7 @@ step_wireguard_verify() {
       return 0
     fi
     sleep 3
-    waited=$(( waited + 3 ))
+    waited=$((waited + 3))
   done
   echo "No WireGuard handshake after ${waited}s -- tunnel interface is up but not" >&2
   echo "actually passing traffic. Check the peer's PublicKey/PresharedKey match on" >&2
@@ -939,7 +953,7 @@ step_arcane_install() {
     local issuer_url="https://auth.${KEYCLOAK_PUBLIC_DOMAIN}/realms/apiary"
     (
       umask 077
-      cat > "$env_file" <<EOF
+      cat >"$env_file" <<EOF
 # honeypot-arcane -- generated by install-homeserver.sh step_arcane_install
 # (#1504). ENCRYPTION_KEY is one-time-generated and MUST NOT be rotated
 # once arcane-data holds encrypted secrets (Arcane v3 signs sessions with
@@ -976,8 +990,8 @@ EOF
   [[ "$ENABLE_GPU_STACK" == "true" ]] && gpu_mode=auto
   GPU_SMOKE_IMAGE="$GPU_SMOKE_IMAGE" \
     sh "$REPO_DIR/scripts/render-arcane-compose.sh" "$REPO_DIR" "$dir/compose.yml" "$gpu_mode"
-  (cd "$dir" && docker compose -f compose.yml config --quiet \
-    && with_retry 3 15 docker compose -f compose.yml up -d --wait)
+  (cd "$dir" && docker compose -f compose.yml config --quiet &&
+    with_retry 3 15 docker compose -f compose.yml up -d --wait)
 }
 
 # ---------------------------------------------------------------------------
@@ -1007,7 +1021,10 @@ EOF
 env_restore_stacks() {
   local manifest="$REPO_DIR/arcane/manifests/home-production.json"
   if [[ -r "$manifest" ]]; then
-    { jq -r '.[].syncName' "$manifest"; echo honeypot-stack; } | sort -u
+    {
+      jq -r '.[].syncName' "$manifest"
+      echo honeypot-stack
+    } | sort -u
   else
     # Pre-clone fallback only -- the manifest lives in the repo checkout.
     printf '%s\n' honeypot-keycloak honeypot-init honeypot-cowrie honeypot-dionaea \
@@ -1041,7 +1058,7 @@ step_restore_env_files() {
     local dest_dir="/var/dockge/stacks/${name}"
     mkdir -p "$dest_dir"
     if with_retry 3 5 scp -i "$BACKUP_HOST_KEY" -P 22 -o StrictHostKeyChecking=accept-new \
-        -o ConnectTimeout=10 "${BACKUP_HOST_USER}@${BACKUP_HOST}:${src}" "$dest_dir/.env" 2>/dev/null; then
+      -o ConnectTimeout=10 "${BACKUP_HOST_USER}@${BACKUP_HOST}:${src}" "$dest_dir/.env" 2>/dev/null; then
       chmod 600 "$dest_dir/.env"
       echo "restored .env for $name"
       restored=$((restored + 1))
@@ -1158,7 +1175,7 @@ REVDECK_REPO_URL="${REVDECK_REPO_URL:-https://github.com/biniamf/ai-reverse-engi
 #   X-API-Key: <key>            -> 200 {"success":true,"data":[...]}
 arcane_api() {
   local method="$1" path="$2" body="${3:-}"
-  local -a curl_args=(-sS -X "$method" "${ARCANE_URL%/}/api${path}" \
+  local -a curl_args=(-sS -X "$method" "${ARCANE_URL%/}/api${path}"
     -H "X-API-Key: $ARCANE_API_TOKEN" -H "Content-Type: application/json")
   [[ -n "$body" ]] && curl_args+=(-d "$body")
   curl "${curl_args[@]}"
@@ -1175,11 +1192,13 @@ arcane_repo_id() {
   case "$repo" in
     apiary) url="$GIT_REPO_URL" ;;
     apiary-dashboard) url="https://github.com/Xore/apiary-dashboard.git" ;;
-    *) echo "unknown gitRepo '$repo' in $ARCANE_STACK_MANIFEST" >&2; return 1 ;;
+    *)
+      echo "unknown gitRepo '$repo' in $ARCANE_STACK_MANIFEST" >&2; return 1
+      ;;
   esac
   local existing
-  existing=$(arcane_api GET /gitops/repositories \
-    | jq -c --arg name "$repo" '[.data[] | select(.name==$name)][0] // empty')
+  existing=$(arcane_api GET /gitops/repositories |
+    jq -c --arg name "$repo" '[.data[] | select(.name==$name)][0] // empty')
   if [[ -n "$existing" ]]; then
     if [[ "$(jq -r '.url' <<<"$existing")" != "$url" ]]; then
       echo "Arcane git repository '$repo' points at $(jq -r '.url' <<<"$existing"), expected $url" >&2
@@ -1201,7 +1220,9 @@ arcane_repo_id() {
 }
 
 step_arcane_import_stacks() {
-  [[ -f "$ARCANE_STACK_MANIFEST" ]] || { echo "missing $ARCANE_STACK_MANIFEST"; return 1; }
+  [[ -f "$ARCANE_STACK_MANIFEST" ]] || {
+    echo "missing $ARCANE_STACK_MANIFEST"; return 1
+  }
 
   # Manifest entries name their source by gitRepo. apiary is this checkout's
   # own remote; apiary-dashboard is the standalone dashboard, whose compose
@@ -1230,7 +1251,9 @@ step_arcane_import_stacks() {
   local failures=0 name compose_path git_repo branch
   while IFS=$'\t' read -r name compose_path git_repo branch; do
     local dir="${ARCANE_STACKS_ROOT:-/var/dockge/stacks}/$name"
-    [[ -f "$dir/compose.yml" ]] && { echo "$name: already synced, skipping"; continue; }
+    [[ -f "$dir/compose.yml" ]] && {
+      echo "$name: already synced, skipping"; continue
+    }
 
     local staged_env=""
     if [[ -f "$dir/.env" ]]; then
@@ -1243,7 +1266,7 @@ step_arcane_import_stacks() {
     local resp status
     resp=$(arcane_api POST /agents/0/gitops/syncs \
       "$(jq -n --arg name "$name" --arg repo "${repo_ids[$git_repo]}" \
-             --arg branch "$branch" --arg path "$compose_path" \
+        --arg branch "$branch" --arg path "$compose_path" \
         '{name:$name, repositoryId:$repo, branch:$branch, composePath:$path,
           autoSync:false, syncDirectory:true, syncInterval:300}')")
     status=$(echo "$resp" | jq -r '.data.lastSyncStatus // "unknown"')
@@ -1278,14 +1301,14 @@ step_arcane_import_stacks() {
       echo "  $name: sync reported '$status' (often expected pre-secrets -- see: $resp)"
       failures=$((failures + 1))
     fi
-  # #1505: also imports auth-events-worker/llm-worker/ml-worker -- see this
-  # file's own header comment (Phase 8) for why those 3 of the 6 non-
-  # honeypot-* stacks were safe to fold in and the other 3 (pihole, ghidra,
-  # ghosts) deliberately weren't.
-  # Entries from another repository are always imported (that repository
-  # owns its own stack list). apiary entries sync the installer's GIT_REF, as
-  # the checkout itself does; other repositories sync the branch their entry
-  # names (apiary-dashboard has no production branch).
+    # #1505: also imports auth-events-worker/llm-worker/ml-worker -- see this
+    # file's own header comment (Phase 8) for why those 3 of the 6 non-
+    # honeypot-* stacks were safe to fold in and the other 3 (pihole, ghidra,
+    # ghosts) deliberately weren't.
+    # Entries from another repository are always imported (that repository
+    # owns its own stack list). apiary entries sync the installer's GIT_REF, as
+    # the checkout itself does; other repositories sync the branch their entry
+    # names (apiary-dashboard has no production branch).
   done < <(jq -r --arg ref "$GIT_REF" '.[] | select((.gitRepo != "apiary") or (.syncName | startswith("honeypot-")) or (.syncName as $n | ["auth-events-worker","llm-worker","ml-worker"] | index($n) != null)) | [.syncName, .dockerComposePath, .gitRepo, (if .gitRepo == "apiary" then $ref else .branch end)] | @tsv' "$ARCANE_STACK_MANIFEST")
 
   echo "$failures stack(s) reported a non-success initial sync (see above -- often just missing secrets, not a hard failure)."
@@ -1331,13 +1354,19 @@ step_provision_keycloak_secrets() {
   local dir="/var/dockge/stacks/honeypot-keycloak/secrets"
   install -d -m 750 "$dir"
   if [[ ! -f "$dir/postgres-password" ]]; then
-    (umask 027; openssl rand -base64 48 > "$dir/postgres-password")
+    (
+      umask 027
+      openssl rand -base64 48 >"$dir/postgres-password"
+    )
     echo "generated postgres-password"
   fi
   chown root:root "$dir"/postgres-password
   chmod 440 "$dir"/postgres-password
   if [[ ! -f "$dir/admin-client-secret" && ! -f "$dir/bootstrap-admin-client-secret" ]]; then
-    (umask 027; openssl rand -base64 48 | tr -d '\n' > "$dir/bootstrap-admin-client-secret")
+    (
+      umask 027
+      openssl rand -base64 48 | tr -d '\n' >"$dir/bootstrap-admin-client-secret"
+    )
     chown root:root "$dir/bootstrap-admin-client-secret"
     chmod 440 "$dir/bootstrap-admin-client-secret"
     echo "generated bootstrap-admin-client-secret (temporary; replaced by provision-keycloak-admin-client)"
@@ -1402,7 +1431,7 @@ step_seed_canary_public_hostname() {
   local current
   current=$(grep -E '^CANARY_PUBLIC_HOSTNAME=' "$env_file" | tail -1 | cut -d= -f2-)
   case "$current" in
-    ""|"honeypot.example")
+    "" | "honeypot.example")
       if grep -qE '^CANARY_PUBLIC_HOSTNAME=' "$env_file"; then
         sed -i "s|^CANARY_PUBLIC_HOSTNAME=.*|CANARY_PUBLIC_HOSTNAME=${KEYCLOAK_PUBLIC_DOMAIN}|" "$env_file"
         echo "seeded CANARY_PUBLIC_HOSTNAME=${KEYCLOAK_PUBLIC_DOMAIN} in honeypot-canarytokens/.env (replaced '${current}')"
@@ -1411,7 +1440,7 @@ step_seed_canary_public_hostname() {
           echo ""
           echo "# seeded by install-homeserver.sh (#2498) from KEYCLOAK_PUBLIC_DOMAIN"
           echo "CANARY_PUBLIC_HOSTNAME=${KEYCLOAK_PUBLIC_DOMAIN}"
-        } >> "$env_file"
+        } >>"$env_file"
         echo "seeded CANARY_PUBLIC_HOSTNAME=${KEYCLOAK_PUBLIC_DOMAIN} in honeypot-canarytokens/.env (key was absent)"
       fi
       chmod 600 "$env_file"
@@ -1453,7 +1482,7 @@ step_create_shared_resources() {
   # fresh host and a migrated host look the same.
   local v
   for v in honeypot-elk_es-data honeypot-keycloak_keycloak-postgres \
-           honeypot-canarytokens_canarytokens-redis-data; do
+    honeypot-canarytokens_canarytokens-redis-data; do
     docker volume inspect "$v" >/dev/null 2>&1 || docker volume create "$v"
   done
 
@@ -1612,7 +1641,9 @@ step_build_zeek_image() {
   # in no registry.  Building it here is what makes that reference resolve on
   # a clean install.
   local ctx="$REPO_DIR/vps/zeek"
-  [[ -d "$ctx" ]] || { echo "missing Zeek build context: $ctx" >&2; return 1; }
+  [[ -d "$ctx" ]] || {
+    echo "missing Zeek build context: $ctx" >&2; return 1
+  }
   docker build -f "$ctx/Containerfile" -t xore-zeek:local "$ctx"
   docker image inspect xore-zeek:local >/dev/null
 }
@@ -1651,8 +1682,8 @@ step_start_elasticsearch_first() {
     return
   fi
   local services=()
-  mapfile -t services < <(docker compose -f compose.yml --profile legacy config --services \
-                            | grep -vx -e elasticsearch-shim -e kibana)
+  mapfile -t services < <(docker compose -f compose.yml --profile legacy config --services |
+    grep -vx -e elasticsearch-shim -e kibana)
   with_retry 3 15 docker compose -f compose.yml --profile legacy up -d "${services[@]}"
   with_retry 3 15 docker compose -f compose.yml --profile legacy up -d --wait --no-recreate elasticsearch
 }
@@ -1688,11 +1719,11 @@ step_geoip_reload_elasticsearch() {
   local probe='{"docs":[{"_source":{"honeypot":{"src_ip":"8.8.8.8"}}}]}'
   local out
   out=$(docker run --rm --network honeynet curlimages/curl:latest -sS -m 20 \
-        -X POST "http://elasticsearch:9200/_ingest/pipeline/geoip-honeypot/_simulate" \
-        -H 'Content-Type: application/json' -d "$probe" 2>/dev/null) || {
-    echo "could not reach Elasticsearch to probe the geoip pipeline -- skipping"
-    return 0
-  }
+    -X POST "http://elasticsearch:9200/_ingest/pipeline/geoip-honeypot/_simulate" \
+    -H 'Content-Type: application/json' -d "$probe" 2>/dev/null) || {
+      echo "could not reach Elasticsearch to probe the geoip pipeline -- skipping"
+      return 0
+    }
 
   if ! grep -q '_geoip_database_unavailable' <<<"$out"; then
     echo "geoip pipeline already resolves its databases -- no restart needed"
@@ -1708,14 +1739,15 @@ step_geoip_reload_elasticsearch() {
     docker service update --force --detach=false --quiet elasticsearch_es >/dev/null
   else
     docker restart hp-elasticsearch >/dev/null
-    while (( waited < 180 )); do
+    while ((waited < 180)); do
       [[ "$(docker inspect hp-elasticsearch --format '{{.State.Health.Status}}' 2>/dev/null)" == healthy ]] && break
-      sleep 5; waited=$(( waited + 5 ))
+      sleep 5
+      waited=$((waited + 5))
     done
   fi
   out=$(docker run --rm --network honeynet curlimages/curl:latest -sS -m 20 \
-        -X POST "http://elasticsearch:9200/_ingest/pipeline/geoip-honeypot/_simulate" \
-        -H 'Content-Type: application/json' -d "$probe" 2>/dev/null) || true
+    -X POST "http://elasticsearch:9200/_ingest/pipeline/geoip-honeypot/_simulate" \
+    -H 'Content-Type: application/json' -d "$probe" 2>/dev/null) || true
   if grep -q '_geoip_database_unavailable' <<<"$out"; then
     echo "geoip STILL unavailable after restart -- check the mmdb mount and file modes" >&2
     return 1
@@ -1743,9 +1775,9 @@ step_start_init() {
   # #1218's correlator-worker Providers grouping) silently had no CIDR data
   # to classify against.
   local -a compose_profile_args=(--profile threat-intel)
-  if [[ -f "$init_env" ]] \
-    && grep -qE '^MAXMIND_ACCOUNT_ID=.+' "$init_env" \
-    && grep -qE '^MAXMIND_LICENSE_KEY=.+' "$init_env"; then
+  if [[ -f "$init_env" ]] &&
+    grep -qE '^MAXMIND_ACCOUNT_ID=.+' "$init_env" &&
+    grep -qE '^MAXMIND_LICENSE_KEY=.+' "$init_env"; then
     compose_profile_args+=(--profile geoip-update)
     echo "honeypot-init: MAXMIND_ACCOUNT_ID/LICENSE_KEY are set — enabling the geoip-update profile."
   else
@@ -1768,14 +1800,14 @@ step_start_init() {
   # init-complete sentinel (#4072): it only starts after every leaf job
   # exited 0, and then idles.
   local waited=0
-  while (( waited < 120 )); do
+  while ((waited < 120)); do
     local running
-    running=$(docker compose -f /var/dockge/stacks/honeypot-init/compose.yml ps --status running -q 2>/dev/null \
-      | xargs -r docker inspect --format '{{.Name}}' 2>/dev/null \
-      | grep -vE '/hp-(geoipupdate|threat-cidrs-refresh|init-complete)$' | wc -l)
-    (( running == 0 )) && return 0
+    running=$(docker compose -f /var/dockge/stacks/honeypot-init/compose.yml ps --status running -q 2>/dev/null |
+      xargs -r docker inspect --format '{{.Name}}' 2>/dev/null |
+      grep -vE '/hp-(geoipupdate|threat-cidrs-refresh|init-complete)$' | wc -l)
+    ((running == 0)) && return 0
     sleep 5
-    waited=$(( waited + 5 ))
+    waited=$((waited + 5))
   done
   echo "honeypot-init still has running containers after 120s — check for the"
   echo "Elasticsearch-not-ready trap described in docs/STACK-REBUILD.md."
@@ -1804,7 +1836,9 @@ step_start_init() {
 # is corrected.
 step_fix_snare_ownership() {
   local d="$REPO_DIR/logs/snare"
-  [[ -d "$d" ]] || { echo "logs/snare does not exist yet -- did start-init run?"; return 1; }
+  [[ -d "$d" ]] || {
+    echo "logs/snare does not exist yet -- did start-init run?"; return 1
+  }
   chown -R root:root "$d"
   echo "logs/snare (and its contents) set root:root for snare's pre-drop check_privileges()"
 }
@@ -1873,9 +1907,10 @@ step_start_remaining_stacks() {
     fi
     echo "-- $name: docker compose -f $compose_file ${profile_args[*]} up -d --wait ${service_args[*]}"
     local out rc
-    out=$( (cd "$dir" && with_retry 3 15 docker compose -f "$compose_file" "${profile_args[@]}" up -d --wait "${service_args[@]}") 2>&1 ); rc=$?
+    out=$( (cd "$dir" && with_retry 3 15 docker compose -f "$compose_file" "${profile_args[@]}" up -d --wait "${service_args[@]}") 2>&1)
+    rc=$?
     printf '%s\n' "$out"
-    if (( rc != 0 )); then
+    if ((rc != 0)); then
       if printf '%s' "$out" | grep -qi 'no service selected'; then
         echo "   $name: all services are profile-gated, nothing to start by default -- skipping"
       else
@@ -1931,7 +1966,9 @@ step_provision_events_poller_secrets() {
 step_pin_deploy_runner_gid() {
   local group="${DASHBOARD_SECRETS_GROUP:-deploy-runner}" gid env_file
   gid="$(getent group "$group" | cut -d: -f3)"
-  [[ -n "$gid" ]] || { echo "group '$group' does not exist -- cannot pin DEPLOY_RUNNER_GID" >&2; return 1; }
+  [[ -n "$gid" ]] || {
+    echo "group '$group' does not exist -- cannot pin DEPLOY_RUNNER_GID" >&2; return 1
+  }
   # The two directories the enrichment worker writes, group-owned by the same
   # group its container joins. It runs as nobody(65534) and both were left
   # root:root 755 by the rebuild, so it could not write either -- and it says so
@@ -1946,12 +1983,14 @@ step_pin_deploy_runner_gid() {
   local project
   for project in honeypot-backend-workers apiary-dashboard; do
     env_file=/var/dockge/stacks/$project/.env
-    [[ -f "$env_file" ]] || { echo "no $env_file yet -- skipping $project"; continue; }
+    [[ -f "$env_file" ]] || {
+      echo "no $env_file yet -- skipping $project"; continue
+    }
     if grep -q '^DEPLOY_RUNNER_GID=' "$env_file"; then
       sed -i "s/^DEPLOY_RUNNER_GID=.*/DEPLOY_RUNNER_GID=${gid}/" "$env_file"
     else
-      printf '\n# GID of %s on THIS host, for this compose group_add.\n' "$group" >> "$env_file"
-      printf 'DEPLOY_RUNNER_GID=%s\n' "$gid" >> "$env_file"
+      printf '\n# GID of %s on THIS host, for this compose group_add.\n' "$group" >>"$env_file"
+      printf 'DEPLOY_RUNNER_GID=%s\n' "$gid" >>"$env_file"
     fi
     echo "pinned DEPLOY_RUNNER_GID=$gid ($group) in $project"
   done
@@ -1973,12 +2012,12 @@ step_pin_deploy_runner_gid() {
   # tick forever -- a spin that ships no enrichment while `docker ps` shows
   # nothing wrong. Confirmed live on the 2026-09-04 rebuild: the container
   # carried GID 979 (the compose fallback) while deploy-runner was 977.
-  [[ -d /var/dockge/stacks/honeypot-backend-workers ]] && { (cd /var/dockge/stacks/honeypot-backend-workers \
-    && docker compose up -d backend-worker-enrichment) \
-    || echo "could not recreate backend-worker-enrichment -- DEPLOY_RUNNER_GID will not take effect until it is"; }
-  [[ -d /var/dockge/stacks/apiary-dashboard ]] && { (cd /var/dockge/stacks/apiary-dashboard \
-    && docker compose up -d dashboard) \
-    || echo "could not recreate the dashboard -- DEPLOY_RUNNER_GID will not take effect until it is"; }
+  [[ -d /var/dockge/stacks/honeypot-backend-workers ]] && { (cd /var/dockge/stacks/honeypot-backend-workers &&
+    docker compose up -d backend-worker-enrichment) ||
+    echo "could not recreate backend-worker-enrichment -- DEPLOY_RUNNER_GID will not take effect until it is"; }
+  [[ -d /var/dockge/stacks/apiary-dashboard ]] && { (cd /var/dockge/stacks/apiary-dashboard &&
+    docker compose up -d dashboard) ||
+    echo "could not recreate the dashboard -- DEPLOY_RUNNER_GID will not take effect until it is"; }
   return 0
 }
 
@@ -1999,8 +2038,8 @@ step_provision_dashboard_oidc_secret() {
     return 1
   }
   KEYCLOAK_STACK_DIR=/var/dockge/stacks/honeypot-keycloak \
-  DASHBOARD_CLIENT_ID=apiary-dashboard-rewrite \
-  DASHBOARD_SECRETS_DIR=/var/dockge/stacks/apiary-dashboard/secrets \
+    DASHBOARD_CLIENT_ID=apiary-dashboard-rewrite \
+    DASHBOARD_SECRETS_DIR=/var/dockge/stacks/apiary-dashboard/secrets \
     "$KEYCLOAK_PROVISION_DIR/provision-dashboard-oidc-secret.sh"
 }
 
@@ -2117,13 +2156,13 @@ step_auth_events_worker_start() {
   # log for the line worker.py actually emits once it's genuinely ready,
   # instead of trusting compose's "running" status.
   local waited=0 max_wait=60
-  while (( waited < max_wait )); do
+  while ((waited < max_wait)); do
     if docker logs hp-auth-events-worker 2>&1 | grep -q 'auth-events-worker starting'; then
       echo "auth-events-worker confirmed ready"
       return 0
     fi
     sleep 5
-    waited=$(( waited + 5 ))
+    waited=$((waited + 5))
   done
   echo "auth-events-worker container is running but never logged its startup line within ${max_wait}s" >&2
   return 1
@@ -2141,7 +2180,7 @@ step_sshfs_install() {
   # Debian calls it sshfs; RHEL ships the same FUSE client as fuse-sshfs.
   case "$DISTRO_FAMILY" in
     debian) pkg_install sshfs ;;
-    rhel)   pkg_install fuse-sshfs ;;
+    rhel) pkg_install fuse-sshfs ;;
   esac
   mkdir -p /root/.ssh
   # Skip the copy when the configured key already IS the destination. `install`
@@ -2199,14 +2238,13 @@ step_sshfs_mounts() {
 # other files across the repo (docs and other scripts) -- out of scope for
 # this fix, tracked separately.
 EOF
-
   # One fstab line per directory, appended only if absent, so re-running the
   # installer after adding a new sensor is safe and additive.
   local i
   for i in "${!SSHFS_LOG_DIRS[@]}"; do
     name="${SSHFS_LOG_DIRS[$i]}"
     dir="${dirs[$i]}"
-    grep -q " $dir " /etc/fstab || \
+    grep -q " $dir " /etc/fstab ||
       echo "root@${VPS_WG_ADDRESS}:/opt/stacks/apiary/logs/$name $dir fuse.sshfs $opts 0 0" >>/etc/fstab
   done
 
@@ -2230,7 +2268,10 @@ EOF
   local failed=0
   for dir in "${dirs[@]}"; do
     mountpoint -q "$dir" || mount "$dir" || failed=1
-    mountpoint -q "$dir" || { echo "sshfs mount failed: $dir" >&2; failed=1; }
+    mountpoint -q "$dir" || {
+      echo "sshfs mount failed: $dir" >&2
+      failed=1
+    }
   done
 
   # #3573: the check that would have caught the regression. The worker that
@@ -2289,7 +2330,7 @@ step_technitium_provision() {
     if grep -q '^LAN_IP=' "$dir/.env"; then
       sed -i "s|^LAN_IP=.*|LAN_IP=$lan_ip|" "$dir/.env"
     else
-      printf 'LAN_IP=%s\n' "$lan_ip" >> "$dir/.env"
+      printf 'LAN_IP=%s\n' "$lan_ip" >>"$dir/.env"
     fi
     chmod 600 "$dir/.env"
   fi
@@ -2327,14 +2368,14 @@ step_technitium_lan_route() {
   # about which NIC wins).
   prefix="${lan_cidr#*/}"
   IFS=. read -r a b c d <<<"${lan_cidr%/*}"
-  ip_int=$(( (a << 24) | (b << 16) | (c << 8) | d ))
-  mask=$(( prefix == 0 ? 0 : ((0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF) ))
-  base=$(( ip_int & mask ))
+  ip_int=$(((a << 24) | (b << 16) | (c << 8) | d))
+  mask=$((prefix == 0 ? 0 : ((0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF)))
+  base=$((ip_int & mask))
 
   probe=""
   for candidate in 1 2 3 4; do
-    try=$(( base + candidate ))
-    try_ip="$(( (try >> 24) & 255 )).$(( (try >> 16) & 255 )).$(( (try >> 8) & 255 )).$(( try & 255 ))"
+    try=$((base + candidate))
+    try_ip="$(((try >> 24) & 255)).$(((try >> 16) & 255)).$(((try >> 8) & 255)).$((try & 255))"
     route_out="$(ip route get "$try_ip" 2>/dev/null)" || continue
     [[ "$route_out" == local* ]] && continue
     probe="$try_ip"
@@ -2355,7 +2396,7 @@ step_technitium_lan_route() {
   default_gw="$(ip route show default | awk '{print $3; exit}')"
   if [[ -n "$default_gw" ]]; then
     IFS=. read -r a b c d <<<"$default_gw"
-    if (( ((((a << 24) | (b << 16) | (c << 8) | d)) & mask) != base )); then
+    if ((((((a << 24) | (b << 16) | (c << 8) | d)) & mask) != base)); then
       echo "note: TECHNITIUM_LAN_IP=$lan_ip sits on $iface ($lan_cidr), which does not contain the default gateway $default_gw -- if this host's home LAN is really elsewhere, Technitium is bound to the wrong network (a WireGuard/tunnel address will pass the route check below and still be unreachable from LAN peers)" >&2
     fi
   fi
@@ -2367,7 +2408,9 @@ step_technitium_lan_route() {
   fi
 }
 step_technitium_start() {
-  [[ -f /var/dockge/stacks/technitium/.env ]] || { echo "no technitium .env restored — skipping start"; return 1; }
+  [[ -f /var/dockge/stacks/technitium/.env ]] || {
+    echo "no technitium .env restored — skipping start"; return 1
+  }
   (cd /var/dockge/stacks/technitium && with_retry 3 15 docker compose -f compose.yml up -d --wait)
 }
 
@@ -2381,8 +2424,12 @@ step_technitium_verify() {
     dig @127.0.0.1 example.com A +time=3 +tries=1 +short)" || return
   lan_answer="$(dig @"$TECHNITIUM_LAN_IP" example.com A +time=3 +tries=1 +short)" || return
 
-  [[ -n "$container_answer" ]] || { echo "Technitium returned no recursive answer" >&2; return 1; }
-  [[ -n "$lan_answer" ]] || { echo "Technitium returned no LAN-side answer" >&2; return 1; }
+  [[ -n "$container_answer" ]] || {
+    echo "Technitium returned no recursive answer" >&2; return 1
+  }
+  [[ -n "$lan_answer" ]] || {
+    echo "Technitium returned no LAN-side answer" >&2; return 1
+  }
 }
 
 # #2974: a fresh/rebuilt host picks up NetworkManager's default resolver
@@ -2412,10 +2459,10 @@ step_host_resolver_order() {
   local conn
   # The connection actually carrying TECHNITIUM_LAN_IP, not a fixed
   # interface name -- NIC naming isn't stable across this fleet's hosts.
-  conn=$(nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null \
-    | while IFS=: read -r name dev; do
-        ip addr show "$dev" 2>/dev/null | grep -q "inet ${TECHNITIUM_LAN_IP}/" && echo "$name" && break
-      done)
+  conn=$(nmcli -t -f NAME,DEVICE connection show --active 2>/dev/null |
+    while IFS=: read -r name dev; do
+      ip addr show "$dev" 2>/dev/null | grep -q "inet ${TECHNITIUM_LAN_IP}/" && echo "$name" && break
+    done)
   if [[ -z "$conn" ]]; then
     echo "no active NetworkManager connection carries $TECHNITIUM_LAN_IP -- set resolver order by hand" >&2
     return 1
@@ -2459,7 +2506,9 @@ step_ghidra_stack_provision() {
   # correctly, matching what a real Dockge "point at this folder" stack
   # would do.
   local src="$REPO_DIR/analysis/ghidra"
-  [[ -d "$src" ]] || { echo "missing $src"; return 1; }
+  [[ -d "$src" ]] || {
+    echo "missing $src"; return 1
+  }
   # step_restore_env_files ran earlier and put ghidra's .env at
   # /var/dockge/stacks/ghidra/.env (a plain directory at that point) --
   # rescue it before replacing that path with a symlink, since Compose
@@ -2492,7 +2541,7 @@ step_revdeck_source() {
   if [[ -d "$dest/.git" ]]; then
     # Already present: fast-forward, but never fail the install over it. A
     # network blip must not take out the whole run for an optional analyst UI.
-    (cd "$dest" && git fetch -q origin && git merge -q --ff-only FETCH_HEAD) 2>/dev/null || \
+    (cd "$dest" && git fetch -q origin && git merge -q --ff-only FETCH_HEAD) 2>/dev/null ||
       echo "revdeck source present but could not be updated -- keeping the existing checkout"
     return 0
   fi
@@ -2553,7 +2602,9 @@ step_ollama_model_pull() {
   # ghidra-ollama-1 actually needs loaded.
   local model
   model=$(jq -r '.slots.ghidra.artifact.tag // empty' "$REPO_DIR/analysis/ghidra/models/approved-models.json" 2>/dev/null)
-  [[ -n "$model" ]] || { echo "could not resolve pinned model from approved-models.json"; return 1; }
+  [[ -n "$model" ]] || {
+    echo "could not resolve pinned model from approved-models.json"; return 1
+  }
   docker exec ghidra-ollama-1 ollama pull "$model"
 
   # #1236: the dashboard's own semantic search (dashboard/main.go's
@@ -2639,13 +2690,13 @@ step_ml_worker_start() {
   # container's own log for the exact line worker.py emits once it's
   # genuinely ready, instead of trusting compose's exit code.
   local waited=0 max_wait=90
-  while (( waited < max_wait )); do
+  while ((waited < max_wait)); do
     if docker logs hp-ml-worker 2>&1 | grep -q 'Worker ready\.'; then
       echo "ml-worker confirmed ready (found 'Worker ready.' in logs)"
       return 0
     fi
     sleep 5
-    waited=$(( waited + 5 ))
+    waited=$((waited + 5))
   done
   echo "ml-worker container is running but never logged 'Worker ready.' within ${max_wait}s -- likely stuck retrying a dependency (see #593)" >&2
   return 1
@@ -2686,7 +2737,7 @@ step_llm_worker_selftest() {
   # which is #1751's exact failure, hit again on the 2026-09-04 rebuild.
   local dir="/var/dockge/stacks/llm-worker" cf
   cf="$(jq -r '.[] | select(.syncName=="llm-worker") | .dockerComposePath' \
-        "$ARCANE_STACK_MANIFEST" 2>/dev/null)"
+    "$ARCANE_STACK_MANIFEST" 2>/dev/null)"
   cf="${cf##*/}"
   if [[ -z "$cf" || ! -f "$dir/$cf" ]]; then
     cf="$(stack_compose_file "$dir")" || {
@@ -2694,9 +2745,9 @@ step_llm_worker_selftest() {
       return 1
     }
   fi
-  ( cd "$dir" && \
-    with_retry 3 15 docker compose -f "$cf" up -d --build --wait && \
-    docker exec hp-llm-worker python worker.py --selftest )
+  (cd "$dir" &&
+    with_retry 3 15 docker compose -f "$cf" up -d --build --wait &&
+    docker exec hp-llm-worker python worker.py --selftest)
 }
 
 step_backup_timer_install() {
@@ -2793,8 +2844,10 @@ step_vfio_gpu_passthrough() {
   local boot_vga id
   for boot_vga in /sys/bus/pci/devices/*/boot_vga; do
     [[ -r "$boot_vga" && "$(cat "$boot_vga" 2>/dev/null)" == "1" ]] || continue
-    local dev; dev="$(basename "$(dirname "$boot_vga")")"
-    local vd; vd="$(lspci -n -s "${dev#0000:}" 2>/dev/null | awk '{print $3}')"
+    local dev
+    dev="$(basename "$(dirname "$boot_vga")")"
+    local vd
+    vd="$(lspci -n -s "${dev#0000:}" 2>/dev/null | awk '{print $3}')"
     for id in ${VFIO_PASSTHROUGH_PCI_IDS//,/ }; do
       if [[ -n "$vd" && "$vd" == "$id" ]]; then
         echo "REFUSING: $id is the boot VGA ($dev). Binding it to vfio-pci would" >&2
@@ -2826,7 +2879,7 @@ step_vfio_gpu_passthrough() {
   if [[ -f "$conf" ]] && grep -qxF "$desired" "$conf"; then
     echo "$conf already binds ${VFIO_PASSTHROUGH_PCI_IDS}"
   else
-    cat > "$conf" <<EOF
+    cat >"$conf" <<EOF
 # Written by install-homeserver.sh (step_vfio_gpu_passthrough, #1609 Phase 7).
 # Pre-binds the Windows sandbox's passthrough GPU to vfio-pci so the host's
 # own GPU driver never claims it. sandbox/windows/packer/win11-kvm.xml passes
@@ -2838,12 +2891,12 @@ softdep nouveau pre: vfio-pci
 softdep amdgpu pre: vfio-pci
 EOF
     echo "wrote $conf binding ${VFIO_PASSTHROUGH_PCI_IDS} to vfio-pci"
-    command -v dracut >/dev/null 2>&1 && dracut --force >/dev/null 2>&1 \
-      && echo "regenerated initramfs so the binding applies at boot"
+    command -v dracut >/dev/null 2>&1 && dracut --force >/dev/null 2>&1 &&
+      echo "regenerated initramfs so the binding applies at boot"
     reboot_needed=1
   fi
 
-  if (( reboot_needed )); then
+  if ((reboot_needed)); then
     echo
     echo "REBOOT REQUIRED for the vfio binding / IOMMU change to take effect."
     echo "After rebooting, re-run with: --force-rerun-from vfio-gpu-passthrough"
@@ -2876,8 +2929,8 @@ step_libvirt_install() {
   # RHEL 9+ splits libvirtd into modular per-driver daemons and may ship no
   # libvirtd.service at all. Enable whichever this host actually has rather
   # than assuming the monolithic one.
-  if systemctl list-unit-files libvirtd.service >/dev/null 2>&1 \
-     && systemctl cat libvirtd.service >/dev/null 2>&1; then
+  if systemctl list-unit-files libvirtd.service >/dev/null 2>&1 &&
+    systemctl cat libvirtd.service >/dev/null 2>&1; then
     # The modular virtproxyd sockets Conflicts= the monolithic libvirtd units
     # and bind the same /run/libvirt/libvirt-sock(-ro) paths. If a package
     # preset leaves both stacks enabled, whichever activates second stops the
@@ -2892,7 +2945,7 @@ step_libvirt_install() {
     # daemon, not just the proxy.
     local drv sfx modular_units=()
     for drv in virtqemud virtnetworkd virtnwfilterd virtstoraged virtnodedevd \
-               virtsecretd virtinterfaced virtproxyd; do
+      virtsecretd virtinterfaced virtproxyd; do
       for sfx in .socket -ro.socket -admin.socket .service; do
         systemctl cat "$drv$sfx" >/dev/null 2>&1 && modular_units+=("$drv$sfx")
       done
@@ -2907,8 +2960,8 @@ step_libvirt_install() {
     # enabled alongside the modular stack this branch is about to activate.
     systemctl disable --now libvirtd.socket libvirtd-ro.socket libvirtd.service >/dev/null 2>&1 || true
     systemctl enable --now virtqemud.socket virtnetworkd.socket virtstoraged.socket \
-      virtproxyd.socket virtproxyd-ro.socket \
-      || echo "WARNING: could not enable the modular libvirt sockets"
+      virtproxyd.socket virtproxyd-ro.socket ||
+      echo "WARNING: could not enable the modular libvirt sockets"
   fi
 
   # libvirt-daemon-config-nwfilter's postinst only copies the built-in
@@ -2979,7 +3032,7 @@ step_sandbox_checksum_verify() {
   # .sha256 the backup carried rather than trusting the transfer blindly.
   local sums failures=0
   while IFS= read -r -d '' sums; do
-    ( cd "$(dirname "$sums")" && sha256sum -c "$(basename "$sums")" ) || failures=$((failures + 1))
+    (cd "$(dirname "$sums")" && sha256sum -c "$(basename "$sums")") || failures=$((failures + 1))
   done < <(find /var/dockge/sandbox -name "*.sha256" -print0)
 
   # The loop above only checks whatever .sha256 files happen to exist --
@@ -3057,7 +3110,9 @@ step_ghosts_vm_start() {
   local golden="/var/dockge/sandbox/golden-images/win11-ghosts.qcow2"
   local disk="/var/dockge/sandbox/vms/win11-ghosts.qcow2"
   if [[ ! -e "$disk" ]]; then
-    [[ -f "$golden" ]] || { echo "golden image not found: $golden"; return 1; }
+    [[ -f "$golden" ]] || {
+      echo "golden image not found: $golden"; return 1
+    }
     mkdir -p "$(dirname "$disk")"
     qemu-img create -f qcow2 -F qcow2 -b "$golden" "$disk"
   fi
@@ -3068,9 +3123,9 @@ step_ghosts_vm_start() {
   # is not supported" at start.
   # shellcheck source=/dev/null
   . "$REPO_DIR/sandbox/windows/setup/host-paths.sh"
-  virsh list --all --name | grep -qx win11-ghosts \
-    || sandbox_define_domain "$REPO_DIR/sandbox/ghosts/win11-ghosts-kvm.xml" \
-    || return 1
+  virsh list --all --name | grep -qx win11-ghosts ||
+    sandbox_define_domain "$REPO_DIR/sandbox/ghosts/win11-ghosts-kvm.xml" ||
+    return 1
   virsh domstate win11-ghosts | grep -q running || virsh start win11-ghosts
 }
 
@@ -3118,7 +3173,9 @@ step_cape_network_setup() {
   # in step_cape_vm_create; defining it here first keeps the order of the
   # Windows steps above. redefine_idle_network never restarts a busy bridge.
   local net_xml="$REPO_DIR/sandbox/cape/network.xml"
-  [[ -f "$net_xml" ]] || { echo "missing $net_xml"; return 1; }
+  [[ -f "$net_xml" ]] || {
+    echo "missing $net_xml"; return 1
+  }
   # shellcheck source=../sandbox/isolation-lib.sh
   . "$REPO_DIR/sandbox/isolation-lib.sh"
   redefine_idle_network cape "$net_xml" virbr-cape
@@ -3173,7 +3230,8 @@ step_sandbox_verify_running() {
   # its isolation gate, and step_cape_vm_start already proved it boots.
   local doms=(win11-ghosts win11-sandbox)
   for dom in "${doms[@]}"; do
-    local state; state=$(virsh domstate "$dom" 2>&1)
+    local state
+    state=$(virsh domstate "$dom" 2>&1)
     echo "$dom: $state"
     [[ "$state" == "running" ]] || rc=1
   done
@@ -3188,13 +3246,16 @@ step_sandbox_park_detonation_vms() {
   local dom
   for dom in "${SANDBOX_DETONATION_DOMAINS[@]}"; do
     virsh list --all --name | grep -qx "$dom" || continue
-    [[ "$(virsh domstate "$dom" 2>/dev/null)" == "running" ]] || { echo "$dom: already off"; continue; }
+    [[ "$(virsh domstate "$dom" 2>/dev/null)" == "running" ]] || {
+      echo "$dom: already off"; continue
+    }
     echo "$dom: shutting down (started on demand by the detonation pipeline)"
     virsh shutdown "$dom" >/dev/null 2>&1 || true
     local waited=0
-    while (( waited < 90 )); do
+    while ((waited < 90)); do
       [[ "$(virsh domstate "$dom" 2>/dev/null)" == "running" ]] || break
-      sleep 5; waited=$(( waited + 5 ))
+      sleep 5
+      waited=$((waited + 5))
     done
     [[ "$(virsh domstate "$dom" 2>/dev/null)" == "running" ]] && virsh destroy "$dom" >/dev/null 2>&1 || true
     echo "$dom: $(virsh domstate "$dom" 2>/dev/null)"
@@ -3217,7 +3278,9 @@ step_linux_sandbox_base() {
   # restoring one -- unlike the Windows golden images (custom Packer builds,
   # days of hardening work, must be preserved), the Linux base is
   # reproducible on demand and was never part of the sandbox backup.
-  [[ -f /var/lib/honeypot-sandbox/base/ubuntu-noble.qcow2 ]] && { echo "base image already present"; return 0; }
+  [[ -f /var/lib/honeypot-sandbox/base/ubuntu-noble.qcow2 ]] && {
+    echo "base image already present"; return 0
+  }
   bash "$REPO_DIR/sandbox/prepare-linux-base.sh"
 }
 
@@ -3251,87 +3314,86 @@ step_linux_sandbox_verify() {
 # ---------------------------------------------------------------------------
 log "install-homeserver.sh starting — log: $RUN_LOG"
 
-run_step preflight-os          "Confirm supported OS"               step_preflight_os
-run_step preflight-disks       "Check disk layout against docs"    step_preflight_disks
-run_step preflight-platform    "Report SELinux/firewalld state"     step_preflight_rhel_platform
-run_step hostname-timezone     "Set hostname/timezone"              step_set_hostname
+run_step preflight-os "Confirm supported OS" step_preflight_os
+run_step preflight-disks "Check disk layout against docs" step_preflight_disks
+run_step preflight-platform "Report SELinux/firewalld state" step_preflight_rhel_platform
+run_step hostname-timezone "Set hostname/timezone" step_set_hostname
 
-run_step pkg-update            "Refresh package metadata"           step_pkg_update
-run_step base-packages         "Install base packages"              step_base_packages
+run_step pkg-update "Refresh package metadata" step_pkg_update
+run_step base-packages "Install base packages" step_base_packages
 
-run_step docker-repo           "Add Docker package repo"            step_docker_repo
-run_step docker-install        "Install Docker Engine + Compose"    step_docker_install
-run_step docker-daemon-config  "Write /etc/docker/daemon.json"      step_docker_daemon_config
+run_step docker-repo "Add Docker package repo" step_docker_repo
+run_step docker-install "Install Docker Engine + Compose" step_docker_install
+run_step docker-daemon-config "Write /etc/docker/daemon.json" step_docker_daemon_config
 
 if [[ "$ENABLE_GPU_STACK" == "true" ]]; then
-  run_step gpu-driver             "Install NVIDIA driver"                step_gpu_driver
-  run_step gpu-container-toolkit  "Install nvidia-container-toolkit"     step_gpu_container_toolkit
-  run_step gpu-verify              "Verify GPU visible to Docker"         step_gpu_verify_or_note_reboot
+  run_step gpu-driver "Install NVIDIA driver" step_gpu_driver
+  run_step gpu-container-toolkit "Install nvidia-container-toolkit" step_gpu_container_toolkit
+  run_step gpu-verify "Verify GPU visible to Docker" step_gpu_verify_or_note_reboot
 else
   skip_step gpu-driver "Install NVIDIA driver" "ENABLE_GPU_STACK=false"
   skip_step gpu-container-toolkit "Install nvidia-container-toolkit" "ENABLE_GPU_STACK=false"
   skip_step gpu-verify "Verify GPU visible to Docker" "ENABLE_GPU_STACK=false"
 fi
 
-run_step wireguard-install     "Install WireGuard"                  step_wireguard_install
-run_step wireguard-config      "Write wg0.conf and enable tunnel"   step_wireguard_config
-run_step wireguard-sync-vps    "Sync home pubkey+PSK to VPS peer config" step_wireguard_sync_vps_peer
-run_step wireguard-verify      "Verify tunnel is up"                step_wireguard_verify
+run_step wireguard-install "Install WireGuard" step_wireguard_install
+run_step wireguard-config "Write wg0.conf and enable tunnel" step_wireguard_config
+run_step wireguard-sync-vps "Sync home pubkey+PSK to VPS peer config" step_wireguard_sync_vps_peer
+run_step wireguard-verify "Verify tunnel is up" step_wireguard_verify
 
-run_step clone-repo            "Clone/update APIARY to $REPO_DIR" step_clone_repo
-run_step arcane-install        "Install Arcane (stack-management UI + import target)" step_arcane_install
+run_step clone-repo "Clone/update APIARY to $REPO_DIR" step_clone_repo
+run_step arcane-install "Install Arcane (stack-management UI + import target)" step_arcane_install
 
-run_step restore-env-files     "Restore .env files from LAN backup" step_restore_env_files
-run_step arcane-import-stacks  "Import honeypot-* + auth-events-worker/llm-worker/ml-worker as Arcane Git syncs" step_arcane_import_stacks
-run_step stage-keycloak-theme  "Check out and sync the Keycloak login theme" step_stage_keycloak_theme
+run_step restore-env-files "Restore .env files from LAN backup" step_restore_env_files
+run_step arcane-import-stacks "Import honeypot-* + auth-events-worker/llm-worker/ml-worker as Arcane Git syncs" step_arcane_import_stacks
+run_step stage-keycloak-theme "Check out and sync the Keycloak login theme" step_stage_keycloak_theme
 run_step bootstrap-missing-envs "Bootstrap any still-missing .env from .example" step_bootstrap_missing_envs
 run_step seed-canary-hostname "Seed honeypot-canarytokens' CANARY_PUBLIC_HOSTNAME from KEYCLOAK_PUBLIC_DOMAIN (#2498)" step_seed_canary_public_hostname
 run_step provision-keycloak-secrets "Generate Keycloak secrets (postgres + temporary bootstrap admin client)" step_provision_keycloak_secrets
 
-run_step shared-resources      "Create honeynet + placeholder volumes" step_create_shared_resources
+run_step shared-resources "Create honeynet + placeholder volumes" step_create_shared_resources
 run_step provision-buildx-cache "Create /var/buildx-cache for the CI runners (#2822)" step_provision_buildx_cache
-run_step provision-image-sbom   "Create /var/image-sbom for digest-bound SBOMs (#3321)" step_provision_image_sbom
-run_step build-zeek-image      "Build xore-zeek:local for zeek-proxy" step_build_zeek_image
-run_step start-elasticsearch   "Start honeypot-elk, wait healthy"   step_start_elasticsearch_first
-run_step start-init            "Start honeypot-init, wait for one-shots" step_start_init
+run_step provision-image-sbom "Create /var/image-sbom for digest-bound SBOMs (#3321)" step_provision_image_sbom
+run_step build-zeek-image "Build xore-zeek:local for zeek-proxy" step_build_zeek_image
+run_step start-elasticsearch "Start honeypot-elk, wait healthy" step_start_elasticsearch_first
+run_step start-init "Start honeypot-init, wait for one-shots" step_start_init
 # #2959: the sshfs mounts move up here, ahead of start-remaining. They can only
 # run after start-init (honeypot-init's log-init job is what creates the
 # logs/<name> mount points), but honeypot-elk's pcap-sync reads them, so
 # leaving them until after every sensor had started meant pcap-sync sat
 # unhealthy for the whole middle of the run and start-elasticsearch could never
 # gate on it. Placed at the first point in the run where they can succeed.
-run_step sshfs-install         "Install sshfs, place VPS key"        step_sshfs_install
-run_step sshfs-mounts          "Mount VPS Suricata/portbridge logs"  step_sshfs_mounts
-run_step sshfs-boot-ordering   "Install WireGuard-aware mount ordering" step_sshfs_boot_ordering
+run_step sshfs-install "Install sshfs, place VPS key" step_sshfs_install
+run_step sshfs-mounts "Mount VPS Suricata/portbridge logs" step_sshfs_mounts
+run_step sshfs-boot-ordering "Install WireGuard-aware mount ordering" step_sshfs_boot_ordering
 
-run_step geoip-reload-es       "Reload ES if geoip databases arrived after it started" step_geoip_reload_elasticsearch
-run_step fix-snare-ownership   "Set logs/snare root-owned (snare drops caps)" step_fix_snare_ownership
-run_step start-remaining       "Start remaining sensor/dashboard stacks" step_start_remaining_stacks
+run_step geoip-reload-es "Reload ES if geoip databases arrived after it started" step_geoip_reload_elasticsearch
+run_step fix-snare-ownership "Set logs/snare root-owned (snare drops caps)" step_fix_snare_ownership
+run_step start-remaining "Start remaining sensor/dashboard stacks" step_start_remaining_stacks
 
 run_step provision-keycloak-admin-client "Permanent master admin client, drop the bootstrap one, master realm settings (#3824)" step_provision_keycloak_admin_client
 run_step provision-events-poller-secrets "Grant auth-events-poller view-events + write its secret" step_provision_events_poller_secrets
-run_step pin-deploy-runner-gid  "Pin deploy-runner GID + enrichment dirs for the dashboard and workers" step_pin_deploy_runner_gid
+run_step pin-deploy-runner-gid "Pin deploy-runner GID + enrichment dirs for the dashboard and workers" step_pin_deploy_runner_gid
 run_step provision-dashboard-oidc-secret "Write dashboard's OIDC client secret from Keycloak" step_provision_dashboard_oidc_secret
 run_step fix-apiary-backend-permissions "Grant apiary-backend's nobody uid ACL access to dashboard-state/dionaea-lib/services-adapter-socket" step_fix_apiary_backend_permissions
 run_step provision-arcane-oidc-secret "Sync Arcane's real OIDC client secret from Keycloak, re-up" step_provision_arcane_oidc_secret
 run_step provision-account-console-scopes "Give Keycloak's account-console client its default scopes (#1697)" step_provision_account_console_scopes
 run_step auth-events-worker-start "Start auth-events-worker" step_auth_events_worker_start
 
-
-run_step technitium-provision  "Install Technitium DNS config"       step_technitium_provision
-run_step technitium-lan-route  "Assert LAN NIC owns lowest-metric route" step_technitium_lan_route
-run_step technitium-start      "Start Technitium DNS"                step_technitium_start
-run_step technitium-verify     "Resolve container and LAN"           step_technitium_verify
-run_step host-resolver-order   "Point host resolver at Technitium before public DNS" step_host_resolver_order
+run_step technitium-provision "Install Technitium DNS config" step_technitium_provision
+run_step technitium-lan-route "Assert LAN NIC owns lowest-metric route" step_technitium_lan_route
+run_step technitium-start "Start Technitium DNS" step_technitium_start
+run_step technitium-verify "Resolve container and LAN" step_technitium_verify
+run_step host-resolver-order "Point host resolver at Technitium before public DNS" step_host_resolver_order
 
 if [[ "$ENABLE_GPU_STACK" == "true" ]]; then
-  run_step ghidra-provision      "Link ghidra compose.yml"            step_ghidra_stack_provision
-  run_step revdeck-source        "Clone Rev·Deck build context"       step_revdeck_source
-  run_step ghidra-start          "Start ghidra/ollama stack"          step_ghidra_stack_start
-  run_step ollama-model-pull     "Pull pinned Ollama model"           step_ollama_model_pull
+  run_step ghidra-provision "Link ghidra compose.yml" step_ghidra_stack_provision
+  run_step revdeck-source "Clone Rev·Deck build context" step_revdeck_source
+  run_step ghidra-start "Start ghidra/ollama stack" step_ghidra_stack_start
+  run_step ollama-model-pull "Pull pinned Ollama model" step_ollama_model_pull
   run_step ghidra-worker-install "Install ghidra-worker.py systemd service" step_ghidra_worker_install
-  run_step ml-worker-start       "Start ml-worker"                    step_ml_worker_start
-  run_step llm-worker-selftest   "Run llm-worker --selftest"          step_llm_worker_selftest
+  run_step ml-worker-start "Start ml-worker" step_ml_worker_start
+  run_step llm-worker-selftest "Run llm-worker --selftest" step_llm_worker_selftest
 else
   skip_step ghidra-provision "Link ghidra compose.yml" "ENABLE_GPU_STACK=false"
   skip_step ghidra-start "Start ghidra/ollama stack" "ENABLE_GPU_STACK=false"
@@ -3341,36 +3403,36 @@ else
   skip_step llm-worker-selftest "Run llm-worker --selftest" "ENABLE_GPU_STACK=false"
 fi
 
-run_step backup-timer-install  "Install daily Elasticsearch/stack backup timer" step_backup_timer_install
-run_step analyzer-readiness    "Install the analyzer readiness probe timer (#4031)" step_analyzer_readiness_install
-run_step payload-sha256-rekey  "Install the Dionaea SHA-256 re-key path unit (#4030)" step_payload_rekey_install
-run_step verify-containers     "Check for unhealthy containers"     step_verify_containers_healthy
-run_step verify-exited         "Check for non-zero-exit containers" step_verify_exited
-run_step verify-es-events      "Check Elasticsearch is reachable"   step_verify_elasticsearch_events
+run_step backup-timer-install "Install daily Elasticsearch/stack backup timer" step_backup_timer_install
+run_step analyzer-readiness "Install the analyzer readiness probe timer (#4031)" step_analyzer_readiness_install
+run_step payload-sha256-rekey "Install the Dionaea SHA-256 re-key path unit (#4030)" step_payload_rekey_install
+run_step verify-containers "Check for unhealthy containers" step_verify_containers_healthy
+run_step verify-exited "Check for non-zero-exit containers" step_verify_exited
+run_step verify-es-events "Check Elasticsearch is reachable" step_verify_elasticsearch_events
 
 if [[ "$ENABLE_SANDBOX_RESTORE" == "true" ]]; then
-  run_step libvirt-install        "Install libvirt/KVM/QEMU"              step_libvirt_install
-  run_step vfio-gpu-passthrough   "Bind the sandbox GPU to vfio-pci (#1609 Phase 7)" step_vfio_gpu_passthrough
-  run_step sandbox-restore        "Pull sandbox backup from LAN host"     step_sandbox_backup_restore
-  run_step sandbox-checksum       "Verify golden-image checksums"         step_sandbox_checksum_verify
-  run_step ghosts-network         "Set up GHOSTS isolated libvirt network" step_ghosts_network_setup
-  run_step ghosts-host            "Deploy ghosts-api/ghosts-postgres"      step_ghosts_host_install
-  run_step ghosts-vm              "Define + start win11-ghosts VM"         step_ghosts_vm_start
+  run_step libvirt-install "Install libvirt/KVM/QEMU" step_libvirt_install
+  run_step vfio-gpu-passthrough "Bind the sandbox GPU to vfio-pci (#1609 Phase 7)" step_vfio_gpu_passthrough
+  run_step sandbox-restore "Pull sandbox backup from LAN host" step_sandbox_backup_restore
+  run_step sandbox-checksum "Verify golden-image checksums" step_sandbox_checksum_verify
+  run_step ghosts-network "Set up GHOSTS isolated libvirt network" step_ghosts_network_setup
+  run_step ghosts-host "Deploy ghosts-api/ghosts-postgres" step_ghosts_host_install
+  run_step ghosts-vm "Define + start win11-ghosts VM" step_ghosts_vm_start
   run_step windows-sandbox-network "Set up Windows sandbox libvirt network" step_windows_sandbox_network_setup
-  run_step windows-sandbox-create "Create win11-sandbox thin-clone VM"     step_windows_sandbox_vm_create
-  run_step windows-sandbox-start  "Start win11-sandbox VM"                 step_windows_sandbox_vm_start
-  run_step sandbox-verify         "Verify sandbox VMs running"             step_sandbox_verify_running
-  run_step sandbox-park-vms       "Shut the detonation VMs back down"      step_sandbox_park_detonation_vms
-  run_step sandbox-host-foundation "Set up Linux sandbox network + dirs"   step_sandbox_host_foundation
-  run_step linux-sandbox-base     "Download + verify Linux base image"    step_linux_sandbox_base
+  run_step windows-sandbox-create "Create win11-sandbox thin-clone VM" step_windows_sandbox_vm_create
+  run_step windows-sandbox-start "Start win11-sandbox VM" step_windows_sandbox_vm_start
+  run_step sandbox-verify "Verify sandbox VMs running" step_sandbox_verify_running
+  run_step sandbox-park-vms "Shut the detonation VMs back down" step_sandbox_park_detonation_vms
+  run_step sandbox-host-foundation "Set up Linux sandbox network + dirs" step_sandbox_host_foundation
+  run_step linux-sandbox-base "Download + verify Linux base image" step_linux_sandbox_base
   run_step linux-sandbox-isolation "Prove Linux sandbox isolation (#4041)" step_linux_sandbox_isolation
-  run_step linux-sandbox-worker   "Install Linux sandbox queue worker"     step_linux_sandbox_worker
-  run_step linux-sandbox-verify   "Run Linux sandbox smoke test"          step_linux_sandbox_verify
+  run_step linux-sandbox-worker "Install Linux sandbox queue worker" step_linux_sandbox_worker
+  run_step linux-sandbox-verify "Run Linux sandbox smoke test" step_linux_sandbox_verify
   # #4049: after the Linux worker, which installs the bridge isolation CAPE's
   # installer and gate require.
-  run_step cape-network           "Set up CAPE libvirt network"            step_cape_network_setup
-  run_step cape-vm-create         "Install CAPE host stack + win11-cape (#4049)" step_cape_vm_create
-  run_step cape-vm-start          "Prove CAPE isolation from inside win11-cape (#4049)" step_cape_vm_start
+  run_step cape-network "Set up CAPE libvirt network" step_cape_network_setup
+  run_step cape-vm-create "Install CAPE host stack + win11-cape (#4049)" step_cape_vm_create
+  run_step cape-vm-start "Prove CAPE isolation from inside win11-cape (#4049)" step_cape_vm_start
 else
   skip_step libvirt-install "Install libvirt/KVM/QEMU" "ENABLE_SANDBOX_RESTORE=false"
   skip_step vfio-gpu-passthrough "Bind the sandbox GPU to vfio-pci (#1609 Phase 7)" "ENABLE_SANDBOX_RESTORE=false"
@@ -3398,7 +3460,7 @@ fi
 # actually installed): needs libvirtd already present when
 # ENABLE_SANDBOX_RESTORE=true, and is a correct no-op for that part when it
 # is not.
-run_step quiet-veth-noise      "Quiet expected Docker veth noise from networkd-dispatcher/libvirtd/systemd-resolved" step_quiet_veth_noise
+run_step quiet-veth-noise "Quiet expected Docker veth noise from networkd-dispatcher/libvirtd/systemd-resolved" step_quiet_veth_noise
 
 print_summary
 exit $?

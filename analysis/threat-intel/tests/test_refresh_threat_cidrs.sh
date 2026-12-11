@@ -20,7 +20,9 @@ src_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 pass() { echo "ok - $*"; }
 
 # ── A tree to refresh into ───────────────────────────────────────────────────
@@ -32,32 +34,32 @@ cp "$src_root/threat-cidrs.csv.example" "$root/"
 # ── Fixture sources ───────────────────────────────────────────────────────────
 fixtures="$tmp/fixtures"
 mkdir -p "$fixtures"
-cat > "$fixtures/drop.txt" <<'EOF'
+cat >"$fixtures/drop.txt" <<'EOF'
 ; Spamhaus DROP List 2026/08/02
 ; (c) 2026 The Spamhaus Project
 ;
 192.0.2.0/24 ; SBL123456
 198.51.100.0/24 ; SBL234567
 EOF
-cat > "$fixtures/tor.txt" <<'EOF'
+cat >"$fixtures/tor.txt" <<'EOF'
 # Tor bulk exit list
 203.0.113.5
 203.0.113.6
 EOF
-cat > "$fixtures/aws.json" <<'EOF'
+cat >"$fixtures/aws.json" <<'EOF'
 {"prefixes":[{"ip_prefix":"192.0.2.0/24","region":"us-east-1"}],"ipv6_prefixes":[]}
 EOF
-cat > "$fixtures/gcp.json" <<'EOF'
+cat >"$fixtures/gcp.json" <<'EOF'
 {"prefixes":[{"ipv4Prefix":"198.51.100.0/24"},{"ipv6Prefix":"2001:db8::/32"}]}
 EOF
 
 run_refresh() {
-  ( cd "$root" && \
+  (cd "$root" &&
     THREAT_SPAMHAUS_URL="file://$fixtures/drop.txt" \
-    THREAT_TOR_URL="file://$fixtures/tor.txt" \
-    THREAT_AWS_URL="file://$fixtures/aws.json" \
-    THREAT_GCP_URL="file://$fixtures/gcp.json" \
-    "$root/refresh-threat-cidrs.sh" "$@" )
+      THREAT_TOR_URL="file://$fixtures/tor.txt" \
+      THREAT_AWS_URL="file://$fixtures/aws.json" \
+      THREAT_GCP_URL="file://$fixtures/gcp.json" \
+      "$root/refresh-threat-cidrs.sh" "$@")
 }
 
 # ── dry-run must not touch the filesystem ────────────────────────────────────
@@ -89,7 +91,7 @@ grep -qx "# 192.0.2.0/24,scanner" "$dest" || fail "the .example's starter conten
 pass "first run seeds the manual section from threat-cidrs.csv.example"
 
 # ── a manually-added line survives a refresh ─────────────────────────────────
-awk '/# BEGIN AUTO-FETCHED/{print "203.0.113.99/32,my-manual-entry"} {print}' "$dest" > "$tmp/with-manual.csv"
+awk '/# BEGIN AUTO-FETCHED/{print "203.0.113.99/32,my-manual-entry"} {print}' "$dest" >"$tmp/with-manual.csv"
 mv "$tmp/with-manual.csv" "$dest"
 run_refresh >/dev/null 2>&1 || fail "refresh after a manual edit failed"
 grep -qx "203.0.113.99/32,my-manual-entry" "$dest" || fail "manual entry did not survive a refresh"
@@ -104,12 +106,12 @@ pass "re-running regenerates the auto-fetched block instead of duplicating it"
 # $dest already carries real blocklist:spamhaus entries from the runs above --
 # a transient outage at one upstream must not silently drop that source's
 # coverage until the next successful refresh.
-out="$(cd "$root" && \
+out="$(cd "$root" &&
   THREAT_SPAMHAUS_URL="file:///nonexistent/drop.txt" \
-  THREAT_TOR_URL="file://$fixtures/tor.txt" \
-  THREAT_AWS_URL="file://$fixtures/aws.json" \
-  THREAT_GCP_URL="file://$fixtures/gcp.json" \
-  "$root/refresh-threat-cidrs.sh" 2>&1)" || fail "partial failure should still exit 0:\n$out"
+    THREAT_TOR_URL="file://$fixtures/tor.txt" \
+    THREAT_AWS_URL="file://$fixtures/aws.json" \
+    THREAT_GCP_URL="file://$fixtures/gcp.json" \
+    "$root/refresh-threat-cidrs.sh" 2>&1)" || fail "partial failure should still exit 0:\n$out"
 grep -q "WARN: spamhaus fetch failed" <<<"$out" || fail "spamhaus failure was not reported"
 grep -q "falling back to .* previous blocklist:spamhaus entries" <<<"$out" || fail "fallback was not reported:\n$out"
 grep -q "4/4 sources usable" <<<"$out" || fail "did not report 4/4 sources usable (3 fresh + 1 fallback):\n$out"
@@ -122,35 +124,35 @@ fresh_root="$tmp/geoip-fresh"
 mkdir -p "$fresh_root"
 cp "$src_root/refresh-threat-cidrs.sh" "$fresh_root/"
 # No threat-cidrs.csv and no .example here -- genuinely nothing to fall back to.
-( cd "$fresh_root" && \
+(cd "$fresh_root" &&
   THREAT_SPAMHAUS_URL="file:///nonexistent/a" \
-  THREAT_TOR_URL="file:///nonexistent/b" \
-  THREAT_AWS_URL="file:///nonexistent/c" \
-  THREAT_GCP_URL="file:///nonexistent/d" \
-  "$fresh_root/refresh-threat-cidrs.sh" >/dev/null 2>&1 ) && fail "a total fetch failure with nothing to fall back to exited 0"
+    THREAT_TOR_URL="file:///nonexistent/b" \
+    THREAT_AWS_URL="file:///nonexistent/c" \
+    THREAT_GCP_URL="file:///nonexistent/d" \
+    "$fresh_root/refresh-threat-cidrs.sh" >/dev/null 2>&1) && fail "a total fetch failure with nothing to fall back to exited 0"
 [ ! -e "$fresh_root/threat-cidrs.csv" ] || fail "threat-cidrs.csv should not have been created"
 pass "every source failing with no previous data anywhere is a hard failure"
 
 # ── every source failing, WITH previous data, recovers via fallback ─────────
-out="$(cd "$root" && \
+out="$(cd "$root" &&
   THREAT_SPAMHAUS_URL="file:///nonexistent/a" \
-  THREAT_TOR_URL="file:///nonexistent/b" \
-  THREAT_AWS_URL="file:///nonexistent/c" \
-  THREAT_GCP_URL="file:///nonexistent/d" \
-  "$root/refresh-threat-cidrs.sh" 2>&1)" || fail "a total fetch failure with previous data available should still succeed via fallback:\n$out"
+    THREAT_TOR_URL="file:///nonexistent/b" \
+    THREAT_AWS_URL="file:///nonexistent/c" \
+    THREAT_GCP_URL="file:///nonexistent/d" \
+    "$root/refresh-threat-cidrs.sh" 2>&1)" || fail "a total fetch failure with previous data available should still succeed via fallback:\n$out"
 grep -qx "192.0.2.0/24,blocklist:spamhaus" "$dest" || fail "spamhaus fallback data missing after every fetch failed"
 grep -qx "203.0.113.5/32,tor-exit" "$dest" || fail "tor fallback data missing after every fetch failed"
 grep -qx "203.0.113.99/32,my-manual-entry" "$dest" || fail "manual entry lost during a fully-fallback run"
 pass "every source failing with previous data available recovers entirely via fallback"
 
 # ── malformed/empty JSON from a source degrades to a warning, not a crash ───
-echo "not json" > "$fixtures/broken-aws.json"
-out="$(cd "$root" && \
+echo "not json" >"$fixtures/broken-aws.json"
+out="$(cd "$root" &&
   THREAT_SPAMHAUS_URL="file://$fixtures/drop.txt" \
-  THREAT_TOR_URL="file://$fixtures/tor.txt" \
-  THREAT_AWS_URL="file://$fixtures/broken-aws.json" \
-  THREAT_GCP_URL="file://$fixtures/gcp.json" \
-  "$root/refresh-threat-cidrs.sh" 2>&1)" || fail "malformed JSON from one source should not be fatal:\n$out"
+    THREAT_TOR_URL="file://$fixtures/tor.txt" \
+    THREAT_AWS_URL="file://$fixtures/broken-aws.json" \
+    THREAT_GCP_URL="file://$fixtures/gcp.json" \
+    "$root/refresh-threat-cidrs.sh" 2>&1)" || fail "malformed JSON from one source should not be fatal:\n$out"
 grep -q "aws fetch succeeded but yielded no usable entries" <<<"$out" || fail "malformed JSON was not reported as yielding nothing usable"
 grep -q "falling back to .* previous cloud:aws entries" <<<"$out" || fail "aws fallback was not reported after malformed JSON:\n$out"
 pass "malformed JSON from one source degrades to a warning and falls back, not a crash"

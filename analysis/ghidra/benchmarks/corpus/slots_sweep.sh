@@ -24,7 +24,9 @@ STOP_WORKERS=${STOP_WORKERS:-1}
 LIVE_WORKERS=${LIVE_WORKERS:-"hp-llm-worker ghidra-revdeck-1"}
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
-die() { log "ABORT: $*"; exit 1; }
+die() {
+  log "ABORT: $*"; exit 1
+}
 
 [ -s "$LIST" ] || die "LIST=$LIST is empty"
 command -v docker >/dev/null || die "no docker"
@@ -38,17 +40,17 @@ STOPPED_WORKERS=""
 restore_workers() {
   [ -n "$STOPPED_WORKERS" ] || return 0
   for c in $STOPPED_WORKERS; do
-    docker start "$c" >/dev/null 2>&1 \
-      && echo "$(date -u +%H:%M:%S) restored $c" \
-      || echo "$(date -u +%H:%M:%S) WARN could not restart $c -- do it by hand"
+    docker start "$c" >/dev/null 2>&1 &&
+      echo "$(date -u +%H:%M:%S) restored $c" ||
+      echo "$(date -u +%H:%M:%S) WARN could not restart $c -- do it by hand"
   done
   STOPPED_WORKERS=""
 }
 if [ "$STOP_WORKERS" = "1" ]; then
   for c in $LIVE_WORKERS; do
     if docker ps --format '{{.Names}}' | grep -qx "$c"; then
-      docker stop "$c" >/dev/null 2>&1 && STOPPED_WORKERS="$STOPPED_WORKERS $c" \
-        && echo "$(date -u +%FT%TZ) cold protocol: stopped $c"
+      docker stop "$c" >/dev/null 2>&1 && STOPPED_WORKERS="$STOPPED_WORKERS $c" &&
+        echo "$(date -u +%FT%TZ) cold protocol: stopped $c"
     fi
   done
   trap 'restore_workers' EXIT INT TERM
@@ -61,7 +63,7 @@ log "SLOTS_SWEEP_START list=$LIST slots=$SLOTS out=$OUT pin=$head"
 
 while read -r TAG; do
   [ -z "$TAG" ] && continue
-  case "$TAG" in \#*) continue;; esac
+  case "$TAG" in \#*) continue ;; esac
   slug=$(echo "$TAG" | tr ':/' '__')
   out_json="$OUT/slots_${slug}.json"
   if [ -s "$out_json" ]; then
@@ -72,7 +74,7 @@ while read -r TAG; do
   # Only pull what is not already local; local tags are never deleted
   # (the sweep_extra.sh lesson: deleting weights cost the requant sources).
   if ! docker exec "$OLLAMA" ollama list 2>/dev/null | awk '{print $1}' | grep -qixF "$TAG"; then
-    if ! docker exec "$OLLAMA" ollama pull "$TAG" > "$OUT/logs/pull_${slug}.log" 2>&1; then
+    if ! docker exec "$OLLAMA" ollama pull "$TAG" >"$OUT/logs/pull_${slug}.log" 2>&1; then
       log "PULL_FAILED $TAG -- marker written, next model"
       python3 - "$OUT" "UNMEASURED_slots_${slug}.status" "$TAG" "pull_failed" <<'EOF'
 import json, sys, datetime
@@ -94,11 +96,11 @@ EOF
   up0=$(awk '{print int($1)}' /proc/uptime)
   log "start slots $TAG"
   if timeout 21600 python3 analysis/ghidra/benchmarks/evaluate-models.py \
-       --slots "$SLOTS" --context "$CONTEXT" --operator bg-round7 \
-       --provenance synthetic "$TAG" \
-       > "$OUT/logs/slots_${slug}.log" 2>&1; then
-    up=$(( $(awk '{print int($1)}' /proc/uptime) - up0 ))
-    echo -e "$(date -u +%FT%TZ)\t$TAG\t${up}s" >> "$OUT/uptime.tsv"
+    --slots "$SLOTS" --context "$CONTEXT" --operator bg-round7 \
+    --provenance synthetic "$TAG" \
+    >"$OUT/logs/slots_${slug}.log" 2>&1; then
+    up=$(($(awk '{print int($1)}' /proc/uptime) - up0))
+    echo -e "$(date -u +%FT%TZ)\t$TAG\t${up}s" >>"$OUT/uptime.tsv"
     # Per-model result JSON -- the same idempotency contract sweep_extra.sh's
     # tier files carry: this file's existence is what makes re-runs skip and
     # lets an aggregator read outcomes without scraping logs.
@@ -121,9 +123,9 @@ json.dump({"tag": tag, "status": "UNMEASURED", "reason": reason,
            "ts": datetime.datetime.now(datetime.timezone.utc).isoformat()},
           open(os.path.join(path, name), "w"))
 EOF
-    echo "$(date -u +%FT%TZ) GIVEUP slots $TAG rc=$rc" >> "$OUT/failures.txt"
+    echo "$(date -u +%FT%TZ) GIVEUP slots $TAG rc=$rc" >>"$OUT/failures.txt"
   fi
   # keep the weights; drop nothing (KEEP_WEIGHTS lesson, sweep_extra.sh:153)
-done < "$LIST"
+done <"$LIST"
 
 log "SLOTS_SWEEP_COMPLETE"

@@ -124,11 +124,14 @@ run_eval() {
     docker exec rex86-eval-big sha256sum "$quant_path"
     echo "=== ${NAME}: ${tag} GGUF ready $(date -u +%FT%TZ) ==="
   fi
-  free_gpu; wait_gpu_free
+  free_gpu
+  wait_gpu_free
   docker exec -d rex86-eval-big bash -lc "cd /workbig && /work/llama.cpp/build/bin/llama-server -m ${quant_path} -ngl ${ngl} --port 8081 --host 0.0.0.0 > /tmp/${NAME}_${tag}_server.log 2>&1"
   local up=0
   for i in $(seq 1 120); do
-    if docker exec rex86-eval-big curl -sf http://127.0.0.1:8081/health >/dev/null 2>&1; then up=1; break; fi
+    if docker exec rex86-eval-big curl -sf http://127.0.0.1:8081/health >/dev/null 2>&1; then
+      up=1; break
+    fi
     sleep 3
   done
   if [[ "$up" -ne 1 ]]; then
@@ -154,9 +157,9 @@ run_eval() {
   fi
 }
 
-run_eval IQ2_XS 15  || echo "=== ${NAME} (IQ2_XS): FAILED, continuing ==="
+run_eval IQ2_XS 15 || echo "=== ${NAME} (IQ2_XS): FAILED, continuing ==="
 run_eval IQ2_XXS 20 || echo "=== ${NAME} (IQ2_XXS): FAILED, continuing ==="
-run_eval IQ1_S 30   || echo "=== ${NAME} (IQ1_S): FAILED, continuing ==="
+run_eval IQ1_S 30 || echo "=== ${NAME} (IQ1_S): FAILED, continuing ==="
 
 docker rm -f rex86-eval-big >/dev/null 2>&1 || true
 echo "=== ${NAME}: DONE $(date -u +%FT%TZ) ==="

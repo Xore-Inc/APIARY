@@ -23,10 +23,17 @@ root=/var/lib/honeypot-windows-sandbox/webtech
 dest="$root/$COMMIT"
 
 if [[ "${1:-}" == "--check" ]]; then
-  if [[ -f "$root/current/source.json" ]]; then cat "$root/current/source.json"; echo; else echo "no fingerprints installed"; exit 1; fi
+  if [[ -f "$root/current/source.json" ]]; then
+    cat "$root/current/source.json"
+    echo
+  else
+    echo "no fingerprints installed"; exit 1
+  fi
   exit 0
 fi
-[[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || {
+  echo "run as root" >&2; exit 1
+}
 
 if [[ ! -f "$dest/source.json" ]]; then
   tmp="$(mktemp -d)"
@@ -43,7 +50,7 @@ if [[ ! -f "$dest/source.json" ]]; then
   install -m 0644 "$tmp/$top/LICENSE" "$dest/LICENSE"
   count="$(find "$dest/technologies" -name '*.json' | wc -l)"
   printf '{"repository":"https://github.com/HTTPArchive/wappalyzer","commit":"%s","tarball_sha256":"%s","licence":"GPL-3.0","files":%s,"installed_at":"%s"}\n' \
-    "$COMMIT" "$SHA256" "$count" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$dest/source.json"
+    "$COMMIT" "$SHA256" "$count" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$dest/source.json"
   chmod 0644 "$dest/source.json"
 fi
 ln -sfn "$COMMIT" "$root/current.new" && mv -T "$root/current.new" "$root/current"

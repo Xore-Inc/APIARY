@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
-command -v tcpdump >/dev/null || { echo "tcpdump is required; rerun sandbox/install-host.sh" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
+command -v tcpdump >/dev/null || {
+  echo "tcpdump is required; rerun sandbox/install-host.sh" >&2; exit 1
+}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bash "$script_dir/extract-linux-boot.sh"
 target=/usr/local/libexec/honeypot-sandbox
@@ -81,7 +85,7 @@ for report in /var/lib/honeypot-sandbox/export/{linux,windows}-*.json; do
   for capture in network.pcap guest-network.pcap; do
     [[ -f $result/$capture && ! -L $result/$capture ]] || continue
     size=$(stat -c %s "$result/$capture")
-    (( size <= 67108864 )) || continue
+    ((size <= 67108864)) || continue
     suffix=host
     [[ $capture == guest-network.pcap ]] && suffix=guest
     install -m 0640 -o root -g xore "$result/$capture" \

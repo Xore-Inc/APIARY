@@ -34,14 +34,14 @@ ISO_EVAL_DAYS=90
 mkdir -p "$RESULTS_DIR"
 
 if [[ ! -f "$GOLDEN_IMAGE" ]]; then
-    printf '{"error":"golden image not found","path":%s}\n' "\"$GOLDEN_IMAGE\"" > "$OUT.tmp"
-    mv -f "$OUT.tmp" "$OUT"
-    exit 0
+  printf '{"error":"golden image not found","path":%s}\n' "\"$GOLDEN_IMAGE\"" >"$OUT.tmp"
+  mv -f "$OUT.tmp" "$OUT"
+  exit 0
 fi
 
 built_epoch="$(stat -c '%Y' "$GOLDEN_IMAGE")"
 now_epoch="$(date -u +%s)"
-age_days=$(( (now_epoch - built_epoch) / 86400 ))
+age_days=$(((now_epoch - built_epoch) / 86400))
 built_at="$(date -u -d "@$built_epoch" +%FT%TZ)"
 
 checksum_file="$GOLDEN_IMAGE.sha256"
@@ -51,17 +51,17 @@ checksum_written=false
 checksum_verified=false
 verified_stamp="${WINDOWS_SANDBOX_STATE_DIR:-/var/lib/honeypot-windows-sandbox}/golden-verified/$(basename "$GOLDEN_IMAGE").sha256.verified"
 if [[ -f "$verified_stamp" ]]; then
-    current="$(stat -c '%Y-%s' "$GOLDEN_IMAGE")"
-    [[ "$(cat "$verified_stamp")" == "$current" ]] && checksum_verified=true
+  current="$(stat -c '%Y-%s' "$GOLDEN_IMAGE")"
+  [[ "$(cat "$verified_stamp")" == "$current" ]] && checksum_verified=true
 fi
 
 stale_monthly=false
-(( age_days >= MONTHLY_DAYS )) && stale_monthly=true
+((age_days >= MONTHLY_DAYS)) && stale_monthly=true
 
 stale_iso_eval=false
-(( age_days >= ISO_EVAL_DAYS )) && stale_iso_eval=true
+((age_days >= ISO_EVAL_DAYS)) && stale_iso_eval=true
 
-cat > "$OUT.tmp" <<JSON
+cat >"$OUT.tmp" <<JSON
 {
   "path": "$GOLDEN_IMAGE",
   "built_at": "$built_at",

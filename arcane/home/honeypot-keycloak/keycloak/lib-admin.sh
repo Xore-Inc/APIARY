@@ -38,14 +38,16 @@ trap 'rm -rf "${kc_tmp}"' EXIT
 # confidential service-account client into ${kc_tmp}/auth (a curl header file).
 kc_login() {
   local client_id="$1" secret_file="$2"
-  [[ -r "${secret_file}" ]] || { echo "cannot read ${secret_file}" >&2; return 1; }
+  [[ -r "${secret_file}" ]] || {
+    echo "cannot read ${secret_file}" >&2; return 1
+  }
   curl -fsS -X POST "${KEYCLOAK_ADMIN_URL}/realms/master/protocol/openid-connect/token" \
     --data-urlencode grant_type=client_credentials \
     --data-urlencode "client_id=${client_id}" \
     --data-urlencode "client_secret@${secret_file}" \
     -o "${kc_tmp}/token.json"
   python3 -c 'import json,sys; print("Authorization: Bearer " + json.load(open(sys.argv[1]))["access_token"])' \
-    "${kc_tmp}/token.json" > "${kc_tmp}/auth"
+    "${kc_tmp}/token.json" >"${kc_tmp}/auth"
   rm -f "${kc_tmp}/token.json"
 }
 
@@ -71,9 +73,12 @@ kc_write_secret() {
   local realm="$1" uuid="$2" dest="$3" own="$4" mode="$5"
   local tmp
   tmp="$(mktemp "$(dirname -- "${dest}")/.secret.XXXXXX")"
-  kc_api GET "/${realm}/clients/${uuid}/client-secret" \
-    | python3 -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["value"])' > "${tmp}"
-  [[ -s "${tmp}" ]] || { rm -f "${tmp}"; echo "empty secret for ${uuid}" >&2; return 1; }
+  kc_api GET "/${realm}/clients/${uuid}/client-secret" |
+    python3 -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["value"])' >"${tmp}"
+  [[ -s "${tmp}" ]] || {
+    rm -f "${tmp}"
+    echo "empty secret for ${uuid}" >&2; return 1
+  }
   chown "${own}" "${tmp}"
   chmod "${mode}" "${tmp}"
   mv -f "${tmp}" "${dest}"

@@ -20,10 +20,10 @@ start_delay="${START_DELAY:-60}"
 # elasticsearch-setup.sh's ILM retention, since this is only raw on-disk
 # JSON that needs to outlive Filebeat's ingest lag, not the searchable
 # history ES/Kibana hold. JSON_RETENTION_MINUTES still overrides directly.
-json_retention_min="${JSON_RETENTION_MINUTES:-$(( ${HONEYPOT_RETENTION_DAYS:-30} * 1440 / 10 ))}"
+json_retention_min="${JSON_RETENTION_MINUTES:-$((${HONEYPOT_RETENTION_DAYS:-30} * 1440 / 10))}"
 
 size_of() {
-  stat -c %s "$1" 2>/dev/null || wc -c < "$1"
+  stat -c %s "$1" 2>/dev/null || wc -c <"$1"
 }
 
 rotate() {
@@ -43,7 +43,7 @@ rotate() {
   # writers. The short copy/truncate window may duplicate a partial line, which
   # is acceptable for diagnostic text logs and never affects JSON event logs.
   cp -p "$file" "$file.1"
-  : > "$file"
+  : >"$file"
   gzip -f "$file.1"
   echo "log-maintenance: rotated $file ($size bytes)" >&2
 }
@@ -120,7 +120,7 @@ while true; do
   # Same reasoning as json_retention_min above: default to the #261
   # knob's 1/10-of-retention window rather than inventing a day count.
   # MAILONEY_MAIL_RETENTION_DAYS overrides directly.
-  mail_retention_days="${MAILONEY_MAIL_RETENTION_DAYS:-$(( ${HONEYPOT_RETENTION_DAYS:-30} / 10 ))}"
+  mail_retention_days="${MAILONEY_MAIL_RETENTION_DAYS:-$((${HONEYPOT_RETENTION_DAYS:-30} / 10))}"
   find /logs/mailoney/mail -type f -name '*.eml' -mtime "+${mail_retention_days}" -print -delete 2>/dev/null || true
   # Empty <date>/<relay-ip> leaves add nothing once their bodies are gone;
   # -delete walks depth-first and mindepth 1 keeps mail/ itself.

@@ -22,7 +22,9 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 base_dir=/var/lib/honeypot-sandbox/base
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 unit=$(systemd-escape -p --suffix=mount "$base_dir")
@@ -52,7 +54,9 @@ seal() {
   fi
   local file
   for file in "${files[@]}"; do
-    [[ -f $file ]] || { echo "missing $file" >&2; exit 1; }
+    [[ -f $file ]] || {
+      echo "missing $file" >&2; exit 1
+    }
     chown root:root "$file"
     setfacl -b "$file"
     chmod 0444 "$file"
@@ -66,7 +70,9 @@ seal() {
   install -m 0644 -o root -g root "$script_dir/honeypot-sandbox-base.mount" "/etc/systemd/system/$unit"
   systemctl daemon-reload
   systemctl enable --now "$unit" >/dev/null
-  mounted_ro || { echo "$base_dir is not mounted read-only after sealing" >&2; exit 1; }
+  mounted_ro || {
+    echo "$base_dir is not mounted read-only after sealing" >&2; exit 1
+  }
   echo "sealed: $base_dir read-only, files root:root 0444 virt_content_t"
 }
 
@@ -79,7 +85,10 @@ unseal() {
 
 status() {
   local ok=0 file
-  if mounted_ro; then echo "PASS: $base_dir is a read-only mount"; else echo "FAIL: $base_dir is a read-only mount"; ok=1; fi
+  if mounted_ro; then echo "PASS: $base_dir is a read-only mount"; else
+    echo "FAIL: $base_dir is a read-only mount"
+    ok=1
+  fi
   for file in "${files[@]}"; do
     if [[ $(stat -c '%u %a' -- "$file" 2>/dev/null) == "0 444" ]]; then
       echo "PASS: $file is root-owned 0444"
@@ -95,5 +104,7 @@ case "${1:-}" in
   seal) seal ;;
   unseal) unseal ;;
   status) status ;;
-  *) echo "Usage: $0 <seal|unseal|status>" >&2; exit 2 ;;
+  *)
+    echo "Usage: $0 <seal|unseal|status>" >&2; exit 2
+    ;;
 esac

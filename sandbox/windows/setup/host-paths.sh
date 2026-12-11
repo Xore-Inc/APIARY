@@ -34,7 +34,9 @@
 _first_existing() {
   local candidate
   for candidate in "$@"; do
-    [[ -e "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
+    [[ -e "$candidate" ]] && {
+      printf '%s\n' "$candidate"; return 0
+    }
   done
   return 1
 }
@@ -44,16 +46,20 @@ sandbox_qemu_emulator() {
   _first_existing \
     /usr/bin/qemu-system-x86_64 \
     /usr/libexec/qemu-kvm \
-    /usr/bin/qemu-kvm \
-    || { echo "no QEMU x86_64 emulator found (looked for qemu-system-x86_64, qemu-kvm)" >&2; return 1; }
+    /usr/bin/qemu-kvm ||
+    {
+      echo "no QEMU x86_64 emulator found (looked for qemu-system-x86_64, qemu-kvm)" >&2; return 1
+    }
 }
 
 # Secure-Boot-capable OVMF code image (read-only half of the pflash pair).
 sandbox_ovmf_code() {
   _first_existing \
     /usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
-    /usr/share/edk2/ovmf/OVMF_CODE.secboot.fd \
-    || { echo "no Secure Boot OVMF code image found (install ovmf on Debian, edk2-ovmf on EL)" >&2; return 1; }
+    /usr/share/edk2/ovmf/OVMF_CODE.secboot.fd ||
+    {
+      echo "no Secure Boot OVMF code image found (install ovmf on Debian, edk2-ovmf on EL)" >&2; return 1
+    }
 }
 
 # OVMF variables template WITH the Microsoft keys enrolled -- Windows 11 will
@@ -61,8 +67,10 @@ sandbox_ovmf_code() {
 sandbox_ovmf_vars_template() {
   _first_existing \
     /usr/share/OVMF/OVMF_VARS_4M.ms.fd \
-    /usr/share/edk2/ovmf/OVMF_VARS.secboot.fd \
-    || { echo "no enrolled-keys OVMF vars template found (install ovmf on Debian, edk2-ovmf on EL)" >&2; return 1; }
+    /usr/share/edk2/ovmf/OVMF_VARS.secboot.fd ||
+    {
+      echo "no enrolled-keys OVMF vars template found (install ovmf on Debian, edk2-ovmf on EL)" >&2; return 1
+    }
 }
 
 # Owner for files libvirt's QEMU process must write (nvram, disks).
@@ -150,10 +158,12 @@ sandbox_render_domain_xml() {
 sandbox_define_domain() {
   local xml="$1" rendered raw rc=0
   raw="$(sandbox_nvram_raw_path "$(sandbox_nvram_path_in_xml "$xml")")"
-  [[ -n "$raw" ]] || { echo "no <nvram> element in $xml" >&2; return 1; }
+  [[ -n "$raw" ]] || {
+    echo "no <nvram> element in $xml" >&2; return 1
+  }
   sandbox_ensure_nvram "$raw" || return 1
   rendered="$(mktemp /tmp/apiary-domain.XXXXXX.xml)"
-  if sandbox_render_domain_xml "$xml" > "$rendered"; then
+  if sandbox_render_domain_xml "$xml" >"$rendered"; then
     virsh define "$rendered" || rc=1
   else
     rc=1

@@ -180,8 +180,8 @@ deploy_latest_main() {
 
   cp /opt/stacks/apiary/docker-compose.yml \
     /opt/stacks/apiary/compose.yml &&
-  compose_stack config --quiet &&
-  compose_stack up --detach --build --remove-orphans
+    compose_stack config --quiet &&
+    compose_stack up --detach --build --remove-orphans
 }
 
 show_admin_menu() {
@@ -251,7 +251,7 @@ EOF
           return
         fi
         ;;
-      d|D)
+      d | D)
         if confirm 'Disable the automatic login dashboard and menu?'; then
           install -d -m 0755 "${HOME}/.config"
           touch "$disable_file"
@@ -259,7 +259,7 @@ EOF
           return
         fi
         ;;
-      q|Q)
+      q | Q)
         printf 'Menu closed. Normal shell is ready.\n'
         return
         ;;

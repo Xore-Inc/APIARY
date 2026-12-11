@@ -23,12 +23,14 @@
 #         PORT_DASHBOARD=18000 ./debug-backends.sh   # home port override (PORT_* vars, see below)
 
 WG="${WG:-10.8.0.2}"
-PASS=0; FAIL=0; WARN=0
+PASS=0
+FAIL=0
+WARN=0
 
 # Home-side ports of the always-up gateways. The defaults are the live ports;
 # the env overrides exist so the regression test can bind ephemeral ports
 # instead of fighting whatever holds these on a shared CI host (#3951).
-PORT_DASHBOARD="${PORT_DASHBOARD:-19092}"  # apiary-dashboard
+PORT_DASHBOARD="${PORT_DASHBOARD:-19092}" # apiary-dashboard
 PORT_EVEBOX="${PORT_EVEBOX:-19636}"
 PORT_KIBANA="${PORT_KIBANA:-19601}"
 PORT_TANNER="${PORT_TANNER:-19091}"
@@ -36,14 +38,27 @@ PORT_ARKIME="${PORT_ARKIME:-19080}"
 PORT_KEYCLOAK="${PORT_KEYCLOAK:-18080}"
 PORT_ARCANE="${PORT_ARCANE:-3552}"
 
-GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[0;33m'
-CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+YELLOW='\033[0;33m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m'
 
-pass() { echo -e "  ${GREEN}[PASS]${NC} $*"; ((PASS++)); }
-fail() { echo -e "  ${RED}[FAIL]${NC} $*"; ((FAIL++)); }
-warn() { echo -e "  ${YELLOW}[WARN]${NC} $*"; ((WARN++)); }
+pass() {
+  echo -e "  ${GREEN}[PASS]${NC} $*"
+  ((PASS++))
+}
+fail() {
+  echo -e "  ${RED}[FAIL]${NC} $*"
+  ((FAIL++))
+}
+warn() {
+  echo -e "  ${YELLOW}[WARN]${NC} $*"
+  ((WARN++))
+}
 info() { echo -e "\n${CYAN}${BOLD}▶ $*${NC}"; }
-sep()  { echo -e "${CYAN}───────────────────────────────────────────────────────${NC}"; }
+sep() { echo -e "${CYAN}───────────────────────────────────────────────────────${NC}"; }
 
 # probe HOST PORT LABEL [PATH]
 probe() {
@@ -129,7 +144,7 @@ info "Diagnosing 502s: TCP-open-but-HTTP-broken"
 # another listener is one more word.
 specs=("$WG:$PORT_DASHBOARD:apiary-dashboard")
 for spec in "${specs[@]}"; do
-  IFS=: read -r h p lbl <<< "$spec"
+  IFS=: read -r h p lbl <<<"$spec"
   if tcp_open "$h" "$p"; then
     # Try with explicit HTTP/1.1
     resp=$(curl -s --max-time 5 --http1.1 -o /dev/null -w '%{http_code}' "http://$h:$p/" 2>/dev/null)
@@ -148,7 +163,7 @@ sep
 echo
 echo -e "${BOLD}502 root causes to check if backend is TCP-open but HTTP-broken:${NC}"
 echo "  1. App binds to 127.0.0.1 inside container — port is forwarded to host"
- echo "     but HTTP layer rejects requests without correct Host header"
+echo "     but HTTP layer rejects requests without correct Host header"
 echo "  2. Traefik backend URL has wrong scheme (https:// vs http://)"
 echo "  3. App expects a specific path prefix (e.g. /dashboard not /)"
 echo "  4. Check Traefik dynamic.yml: url: 'http://10.8.0.2:PORT' (not https)"

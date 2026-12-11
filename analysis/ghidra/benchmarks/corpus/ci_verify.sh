@@ -60,7 +60,7 @@ cp "$corpus_dir/verify_semantics.py" /work/verify_semantics.py
 
 echo "::group::rebuild corpus and diff against the committed manifest"
 python3 /work/build_corpus.py
-if ! diff -q "$corpus_dir/manifest.json" /work/corpus/manifest.json > /dev/null; then
+if ! diff -q "$corpus_dir/manifest.json" /work/corpus/manifest.json >/dev/null; then
   echo "FAIL: a fresh rebuild does not reproduce the committed manifest.json byte-for-byte." >&2
   echo "Either the source/toolchain changed without regenerating manifest.json, or a build is not reproducible." >&2
   diff "$corpus_dir/manifest.json" /work/corpus/manifest.json | head -50 >&2

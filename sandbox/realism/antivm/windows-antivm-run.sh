@@ -13,22 +13,40 @@
 # Output: OUT_DIR/{antivm-win.txt,pafish-stdout.txt,pafish-log.txt,pafish.json,
 # interaction.log,run-dir.txt}. Holds the KVM detonation lock like the worker.
 set -euo pipefail
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 image='' pafish='' out='' duration=150
 while (($#)); do
   case $1 in
-    --image) image=${2:?}; shift ;;
-    --pafish) pafish=${2:?}; shift ;;
-    --out) out=${2:?}; shift ;;
-    --duration) duration=${2:?}; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
-    *) echo "unknown argument $1" >&2; exit 2 ;;
+    --image)
+      image=${2:?}; shift
+      ;;
+    --pafish)
+      pafish=${2:?}; shift
+      ;;
+    --out)
+      out=${2:?}; shift
+      ;;
+    --duration)
+      duration=${2:?}; shift
+      ;;
+    -h | --help)
+      sed -n '2,16p' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument $1" >&2; exit 2
+      ;;
   esac
   shift
 done
-[[ $image =~ ^(win11|win10|server2025)$ ]] || { echo "--image must be win11, win10 or server2025" >&2; exit 2; }
-[[ -f $pafish && -n $out ]] || { echo "--pafish FILE and --out DIR are required" >&2; exit 2; }
+[[ $image =~ ^(win11|win10|server2025)$ ]] || {
+  echo "--image must be win11, win10 or server2025" >&2; exit 2
+}
+[[ -f $pafish && -n $out ]] || {
+  echo "--pafish FILE and --out DIR are required" >&2; exit 2
+}
 runner=/usr/local/libexec/honeypot-sandbox/windows/orchestrate/run_sample.py
 env_file=/etc/default/honeypot-windows-sandbox
 tools_dir=${RUN_TOOLS_DIR:-/var/lib/apiary-uploads/tools}
@@ -59,7 +77,9 @@ for d in $(ls -1dt "$work_root"/windows-* 2>/dev/null | head -5); do
   [[ $(stat -c %Y "$d") -ge $started ]] || continue
   run_dir=$d; break
 done
-[[ -n $run_dir ]] || { echo "no run directory newer than the start" >&2; exit 1; }
+[[ -n $run_dir ]] || {
+  echo "no run directory newer than the start" >&2; exit 1
+}
 echo "$run_dir" >"$out/run-dir.txt"
 for f in antivm-win.txt pafish-stdout.txt pafish-log.txt; do
   src=$(find "$run_dir" -name "$f" -type f 2>/dev/null | head -1)

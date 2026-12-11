@@ -16,7 +16,9 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GOLDEN_IMAGE=/var/dockge/sandbox/golden-images/win11-ghosts.qcow2
@@ -43,13 +45,21 @@ mac="52:54:00:ee:$(printf '%02x' $((RANDOM % 256))):$(printf '%02x' $((RANDOM % 
 work="$(mktemp -d)"
 DOMAIN_XML="$work/domain.xml"
 
-[[ -f "$GOLDEN_IMAGE" ]] || { echo "error: $GOLDEN_IMAGE not found -- run provision-golden-image.sh first" >&2; exit 1; }
-[[ -f "$DOMAIN_XML_TEMPLATE" ]] || { echo "error: $DOMAIN_XML_TEMPLATE not found -- #327 hasn't landed yet, nothing to boot this image with" >&2; exit 1; }
-command -v python3 >/dev/null && python3 -c 'import winrm' 2>/dev/null || {
-  echo "error: python3's winrm module is required (pip install pywinrm)" >&2; exit 1;
+[[ -f "$GOLDEN_IMAGE" ]] || {
+  echo "error: $GOLDEN_IMAGE not found -- run provision-golden-image.sh first" >&2; exit 1
 }
-virsh net-info ghosts >/dev/null 2>&1 || { echo "error: the 'ghosts' libvirt network doesn't exist -- run install-network.sh net-setup first" >&2; exit 1; }
-curl -sf -m5 "http://$GHOSTS_API_ADDR/" >/dev/null || { echo "error: $GHOSTS_API_ADDR (Ghosts.Api, #324) is not answering" >&2; exit 1; }
+[[ -f "$DOMAIN_XML_TEMPLATE" ]] || {
+  echo "error: $DOMAIN_XML_TEMPLATE not found -- #327 hasn't landed yet, nothing to boot this image with" >&2; exit 1
+}
+command -v python3 >/dev/null && python3 -c 'import winrm' 2>/dev/null || {
+  echo "error: python3's winrm module is required (pip install pywinrm)" >&2; exit 1
+}
+virsh net-info ghosts >/dev/null 2>&1 || {
+  echo "error: the 'ghosts' libvirt network doesn't exist -- run install-network.sh net-setup first" >&2; exit 1
+}
+curl -sf -m5 "http://$GHOSTS_API_ADDR/" >/dev/null || {
+  echo "error: $GHOSTS_API_ADDR (Ghosts.Api, #324) is not answering" >&2; exit 1
+}
 
 # This script doesn't own the domain's hardware profile (SMBIOS/firmware/
 # TPM have to match exactly what win11-analysis.pkr.hcl built the shared
@@ -62,7 +72,7 @@ sed \
   -e "s#/var/dockge/sandbox/vms/win11-ghosts\.qcow2#${VM_DISK}#" \
   -e "s#/var/lib/libvirt/qemu/nvram/win11-ghosts_VARS\.qcow2#${NVRAM_PATH}#" \
   -e "s#00:1a:a0:3c:4d:6f#${mac}#" \
-  "$DOMAIN_XML_TEMPLATE" > "$DOMAIN_XML"
+  "$DOMAIN_XML_TEMPLATE" >"$DOMAIN_XML"
 
 cleanup() {
   # Remove this run's API-socket exception before the domain goes away --
@@ -88,7 +98,9 @@ before="$(curl -sf "http://$GHOSTS_API_ADDR/api/machines/list" | grep -o '"id"' 
 echo "  $before"
 
 echo "== creating throwaway overlay + defining the domain ($vm)"
-[[ -e "$VM_DISK" ]] && { echo "error: $VM_DISK already exists -- remove it deliberately first" >&2; exit 1; }
+[[ -e "$VM_DISK" ]] && {
+  echo "error: $VM_DISK already exists -- remove it deliberately first" >&2; exit 1
+}
 qemu-img create -q -f qcow2 -F qcow2 -b "$GOLDEN_IMAGE" "$VM_DISK"
 chown libvirt-qemu:kvm "$VM_DISK"
 virsh define "$DOMAIN_XML" >/dev/null
@@ -122,7 +134,9 @@ while [ "$tries" -gt 0 ]; do
   tries=$((tries - 1))
   sleep 5
 done
-[ -n "$guest_ip" ] || { echo "error: WinRM never came up on $vm" >&2; exit 1; }
+[ -n "$guest_ip" ] || {
+  echo "error: WinRM never came up on $vm" >&2; exit 1
+}
 echo "  guest is at $guest_ip"
 
 echo "== granting this lease a scoped API-socket exception (#2444)"
@@ -180,7 +194,7 @@ started="$(date -u +%s)"
 reported_epoch=0
 tries=60
 while [ "$tries" -gt 0 ]; do
-  reported_epoch="$(curl -sf "http://$GHOSTS_API_ADDR/api/machines?q=" 2>/dev/null | \
+  reported_epoch="$(curl -sf "http://$GHOSTS_API_ADDR/api/machines?q=" 2>/dev/null |
     python3 -c "
 import json, sys, datetime
 try:

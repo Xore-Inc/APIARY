@@ -20,7 +20,9 @@
 # of one check, one of them silently wrong).
 set -euo pipefail
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2; exit 1
+}
 pass() { echo "pass: $*"; }
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -94,8 +96,8 @@ ALL_DIRS="/Tools/SysinternalsSuite /Analysis"
 # firing when a tool genuinely is absent.
 run_gate() {
   PATH="$stubs:$PATH" \
-  VIRT_LS_PATH="$stubs/virt-ls" \
-  VIRT_WIN_REG_PATH="$stubs/virt-win-reg" \
+    VIRT_LS_PATH="$stubs/virt-ls" \
+    VIRT_WIN_REG_PATH="$stubs/virt-win-reg" \
     bash "$gate" "$image" 2>&1
 }
 
@@ -116,10 +118,10 @@ write_stubs "$stale_shares" "$ALL_DIRS"
 if out="$(run_gate)"; then
   fail "gate ACCEPTED an image with no Inbox share (the #3018 state)"
 fi
-grep -q "SMB share 'Inbox'" <<<"$out" \
-  || fail "gate failed without naming the missing Inbox share: $out"
-grep -q 'Nothing has been promoted to the golden path' <<<"$out" \
-  || fail "gate failure did not say nothing was promoted: $out"
+grep -q "SMB share 'Inbox'" <<<"$out" ||
+  fail "gate failed without naming the missing Inbox share: $out"
+grep -q 'Nothing has been promoted to the golden path' <<<"$out" ||
+  fail "gate failure did not say nothing was promoted: $out"
 pass "image with 'Samples' and no 'Inbox' is rejected and named"
 
 # --- case 3: a missing tool file is rejected ----------------------------
@@ -166,7 +168,7 @@ pass "a failed share read is a failure, not a pass"
 # between a bad build and every detonation guest cloned from it.
 write_stubs "$good_shares" "$ALL_DIRS"
 if out="$(PATH="$stubs:$PATH" VIRT_LS_PATH="$work/no-such-virt-ls" \
-         VIRT_WIN_REG_PATH="$stubs/virt-win-reg" bash "$gate" "$image" 2>&1)"; then
+  VIRT_WIN_REG_PATH="$stubs/virt-win-reg" bash "$gate" "$image" 2>&1)"; then
   fail "gate PASSED with virt-ls absent -- a check that could not run is not a check that passed"
 fi
 grep -q 'no-such-virt-ls' <<<"$out" || fail "gate failure did not name the missing tool: $out"
@@ -179,13 +181,13 @@ gate_line=$(grep -n 'verify-built-image-contents.sh' "$build_retry" | grep -v '^
 promote_line=$(grep -n 'moving \$built_qcow2 -> \$qcow2_path' "$build_retry" | cut -d: -f1)
 sha_line=$(grep -n 'sha256sum "\$vm_name.qcow2"' "$build_retry" | cut -d: -f1)
 [[ -n $promote_line && -n $sha_line ]] || fail "could not locate promotion/checksum lines"
-(( gate_line < promote_line )) \
-  || fail "build-with-retry.sh promotes the image (line $promote_line) before verifying it (line $gate_line)"
-(( gate_line < sha_line )) \
-  || fail "build-with-retry.sh writes the checksum (line $sha_line) before verifying (line $gate_line)"
+((gate_line < promote_line)) ||
+  fail "build-with-retry.sh promotes the image (line $promote_line) before verifying it (line $gate_line)"
+((gate_line < sha_line)) ||
+  fail "build-with-retry.sh writes the checksum (line $sha_line) before verifying (line $gate_line)"
 # A failed gate must not fall through to a successful build exit.
-grep -q 'content check FAILED -- refusing to promote' "$build_retry" \
-  || fail "build-with-retry.sh does not abort on a content-check failure"
+grep -q 'content check FAILED -- refusing to promote' "$build_retry" ||
+  fail "build-with-retry.sh does not abort on a content-check failure"
 pass "build-with-retry.sh verifies before promoting and before checksumming"
 
 echo "OK: post-build content gate rejects incomplete images and build-with-retry runs it before promotion"

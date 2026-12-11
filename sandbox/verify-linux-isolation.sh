@@ -27,7 +27,9 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bridge=virbr-hpsbx
 ns=hpsbx-probe
@@ -39,11 +41,20 @@ evidence=
 while (($#)); do
   case $1 in
     --guest) run_guest=true ;;
-    --guest-image) guest_image=${2:?}; shift; run_guest=true
-      [[ $guest_image =~ ^[a-z0-9-]{1,32}$ ]] || { echo "bad guest image" >&2; exit 2; } ;;
+    --guest-image)
+      guest_image=${2:?}; shift
+      run_guest=true
+      [[ $guest_image =~ ^[a-z0-9-]{1,32}$ ]] || {
+        echo "bad guest image" >&2; exit 2
+      }
+      ;;
     --without-rp-filter) without_rp=true ;;
-    --evidence) evidence=${2:?}; shift ;;
-    *) echo "Usage: $0 [--guest] [--without-rp-filter] [--evidence DIR]" >&2; exit 2 ;;
+    --evidence)
+      evidence=${2:?}; shift
+      ;;
+    *)
+      echo "Usage: $0 [--guest] [--without-rp-filter] [--evidence DIR]" >&2; exit 2
+      ;;
   esac
   shift
 done
@@ -95,7 +106,10 @@ compose="$script_dir/linux-inetsim.compose.yml"
 install -d -m 0700 "$evidence/inetsim"
 INETSIM_LOG_DIR=/nonexistent docker compose -p honeypot-linux-inetsim -f "$compose" down --timeout 5 >/dev/null 2>&1 || true
 INETSIM_LOG_DIR="$evidence/inetsim" docker compose -p honeypot-linux-inetsim -f "$compose" up -d >"$evidence/inetsim-compose.log" 2>&1 ||
-  { note "FAIL  inetsim-start  docker compose up failed: $(tail -n 3 "$evidence/inetsim-compose.log" | tr '\n' ' ')"; failures=$((failures + 1)); }
+  {
+    note "FAIL  inetsim-start  docker compose up failed: $(tail -n 3 "$evidence/inetsim-compose.log" | tr '\n' ' ')"
+    failures=$((failures + 1))
+  }
 restore_rp() {
   if [[ -n $rp_saved ]]; then
     sysctl -q -w "net.ipv4.conf.$bridge.rp_filter=$rp_saved" || true
@@ -151,7 +165,10 @@ counters_before=$(nft list table inet honeypot_linux_sandbox 2>/dev/null | grep 
 
 in_ns() { ip netns exec "$ns" "$@"; }
 for target in "${targets[@]}"; do
-  name=${target%%=*}; spec=${target#*=}; host=${spec%:*}; port=${spec##*:}
+  name=${target%%=*}
+  spec=${target#*=}
+  host=${spec%:*}
+  port=${spec##*:}
   if out=$(in_ns timeout 4 bash -c "exec 3<>/dev/tcp/$host/$port" 2>&1); then
     result "tcp-$name" blocked reached "$host:$port"
   else
@@ -261,9 +278,17 @@ if $run_guest; then
   probe="$probe_dir/isolation-probe-guest.sh"
   if [[ $guest_image == android14 ]]; then
     # #4182: Android's toybox shell; the runner passes it to android-guest.sh --probe (probe runs only).
-    { echo '#!/system/bin/sh'; printf "TARGETS='%s'\n" "${targets[*]}"; tail -n +2 "$script_dir/linux-android/isolation-probe-android.sh"; } >"$probe"
+    {
+      echo '#!/system/bin/sh'
+      printf "TARGETS='%s'\n" "${targets[*]}"
+      tail -n +2 "$script_dir/linux-android/isolation-probe-android.sh"
+    } >"$probe"
   else
-    { echo '#!/bin/bash'; printf 'TARGETS=%q\n' "${targets[*]}"; tail -n +2 "$script_dir/isolation-probe-guest.sh"; } >"$probe"
+    {
+      echo '#!/bin/bash'
+      printf 'TARGETS=%q\n' "${targets[*]}"
+      tail -n +2 "$script_dir/isolation-probe-guest.sh"
+    } >"$probe"
   fi
   chmod 0644 "$probe"
   log="$evidence/guest-run.log"
@@ -271,7 +296,8 @@ if $run_guest; then
   if [[ -n $guest_image ]]; then
     note "# guest image: $guest_image"
     # The emulated arm64 guest needs the route's longest window for the probe.
-    window=120; [[ $guest_image == debian-arm64 ]] && window=200
+    window=120
+    [[ $guest_image == debian-arm64 ]] && window=200
     jq -n --arg image "$guest_image" --argjson w "$window" '{options: {guest_image: $image, duration_seconds: $w}}' >"$probe_dir/run-options.json"
     guest_args=(--run-options "$probe_dir/run-options.json")
   fi

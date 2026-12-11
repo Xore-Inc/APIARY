@@ -105,7 +105,9 @@ def _client_containers() -> dict:
         re.DOTALL | re.MULTILINE,
     )
     assert block, "could not find `declare -A CLIENT_CONTAINERS=(...)` in the script"
-    rows = re.findall(r"^\s*\[([^\]]+)\]=(\S+)", block.group(1), re.MULTILINE)
+    # A key may be quoted (`["traefik-dashboard"]=`): shfmt rewrites an unquoted
+    # hyphenated key as arithmetic, so hyphenated keys are quoted (#4460).
+    rows = re.findall(r"^\s*\[\"?([^\]\"]+)\"?\]=(\S+)", block.group(1), re.MULTILINE)
     mapping = dict(rows)
     assert len(mapping) == len(rows), f"duplicate CLIENT_CONTAINERS keys: {rows!r}"
     return mapping

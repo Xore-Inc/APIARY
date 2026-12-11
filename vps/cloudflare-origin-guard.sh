@@ -49,133 +49,150 @@ ports=${GUARD_PORTS:-80 443}
 min_ranges=${CF_MIN_RANGES:-10}
 max_ranges=${CF_MAX_RANGES:-64}
 
-usage() { echo 'usage: cloudflare-origin-guard.sh apply [LIST]|refresh|render LIST|rollback|status' >&2; exit 2; }
+usage() {
+  echo 'usage: cloudflare-origin-guard.sh apply [LIST]|refresh|render LIST|rollback|status' >&2; exit 2
+}
 
 public_if() {
-    if [ -n "${PUBLIC_IF:-}" ]; then
-        printf '%s\n' "$PUBLIC_IF"
-        return
-    fi
-    ip -4 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}'
+  if [ -n "${PUBLIC_IF:-}" ]; then
+    printf '%s\n' "$PUBLIC_IF"
+    return
+  fi
+  ip -4 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}'
 }
 
 # Print the list's CIDRs, one per line, or fail on any malformed row.
 read_list() {
-    list_path=$1
-    count=0
-    while read -r cidr extra; do
-        case "$cidr" in ''|'#'*) continue ;; esac
-        if [ -n "${extra:-}" ] || ! printf '%s\n' "$cidr" |
-            grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$'; then
-            echo "invalid CIDR row: $cidr" >&2
-            return 1
-        fi
-        IFS=./ read -r o1 o2 o3 o4 prefix <<EOF_CIDR
+  list_path=$1
+  count=0
+  while read -r cidr extra; do
+    case "$cidr" in '' | '#'*) continue ;; esac
+    if [ -n "${extra:-}" ] || ! printf '%s\n' "$cidr" |
+      grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$'; then
+      echo "invalid CIDR row: $cidr" >&2
+      return 1
+    fi
+    IFS=./ read -r o1 o2 o3 o4 prefix <<EOF_CIDR
 $cidr
 EOF_CIDR
-        for octet in "$o1" "$o2" "$o3" "$o4"; do
-            if [ "$octet" -gt 255 ]; then
-                echo "invalid CIDR row: $cidr" >&2
-                return 1
-            fi
-        done
-        # 0.0.0.0/0 or any very short prefix would let everyone in.
-        if [ "$prefix" -lt 8 ]; then
-            echo "refusing a prefix shorter than /8: $cidr" >&2
-            return 1
-        fi
-        printf '%s\n' "$cidr"
-        count=$((count + 1))
-    done < "$list_path"
-    if [ "$count" -lt "$min_ranges" ] || [ "$count" -gt "$max_ranges" ]; then
-        echo "list has $count ranges, expected $min_ranges to $max_ranges" >&2
+    for octet in "$o1" "$o2" "$o3" "$o4"; do
+      if [ "$octet" -gt 255 ]; then
+        echo "invalid CIDR row: $cidr" >&2
         return 1
+      fi
+    done
+    # 0.0.0.0/0 or any very short prefix would let everyone in.
+    if [ "$prefix" -lt 8 ]; then
+      echo "refusing a prefix shorter than /8: $cidr" >&2
+      return 1
     fi
+    printf '%s\n' "$cidr"
+    count=$((count + 1))
+  done <"$list_path"
+  if [ "$count" -lt "$min_ranges" ] || [ "$count" -gt "$max_ranges" ]; then
+    echo "list has $count ranges, expected $min_ranges to $max_ranges" >&2
+    return 1
+  fi
 }
 
 render() {
-    cidrs=$(read_list "$1")
-    iface=$(public_if)
-    [ -n "$iface" ] || { echo 'cannot determine the public interface; set PUBLIC_IF' >&2; exit 1; }
-    for port in $ports; do
-        case "$port" in ''|*[!0-9]*) echo "invalid port: $port" >&2; exit 2 ;; esac
-    done
-    checksum=$({ printf '%s\n' "$cidrs"; echo "$iface|$ports"; } | sha256sum | cut -c1-12)
-    echo '*filter'
-    # Declaring the chain in a --noflush restore empties it, so the new rules
-    # replace the old ones inside the same transaction.
-    echo ":$chain - [0:0]"
-    echo "-A $chain -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"
-    echo "-A $chain ! -i $iface -j RETURN"
-    printf '%s\n' "$cidrs" | while read -r cidr; do
-        echo "-A $chain -s $cidr -j RETURN"
-    done
-    for port in $ports; do
-        echo "-A $chain -p tcp -m conntrack --ctstate NEW --ctproto tcp --ctorigdstport $port -m conntrack --ctstate DNAT -m limit --limit 6/min -j LOG --log-prefix \"apiary-cf-origin: \" --log-level 4"
-        echo "-A $chain -p tcp -m conntrack --ctstate NEW --ctproto tcp --ctorigdstport $port -m conntrack --ctstate DNAT -j DROP"
-    done
-    echo "-A $chain -m comment --comment \"cf-origin $checksum\" -j RETURN"
-    echo 'COMMIT'
+  cidrs=$(read_list "$1")
+  iface=$(public_if)
+  [ -n "$iface" ] || {
+    echo 'cannot determine the public interface; set PUBLIC_IF' >&2; exit 1
+  }
+  for port in $ports; do
+    case "$port" in '' | *[!0-9]*)
+      echo "invalid port: $port" >&2; exit 2
+      ;;
+    esac
+  done
+  checksum=$({
+    printf '%s\n' "$cidrs"
+    echo "$iface|$ports"
+  } | sha256sum | cut -c1-12)
+  echo '*filter'
+  # Declaring the chain in a --noflush restore empties it, so the new rules
+  # replace the old ones inside the same transaction.
+  echo ":$chain - [0:0]"
+  echo "-A $chain -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN"
+  echo "-A $chain ! -i $iface -j RETURN"
+  printf '%s\n' "$cidrs" | while read -r cidr; do
+    echo "-A $chain -s $cidr -j RETURN"
+  done
+  for port in $ports; do
+    echo "-A $chain -p tcp -m conntrack --ctstate NEW --ctproto tcp --ctorigdstport $port -m conntrack --ctstate DNAT -m limit --limit 6/min -j LOG --log-prefix \"apiary-cf-origin: \" --log-level 4"
+    echo "-A $chain -p tcp -m conntrack --ctstate NEW --ctproto tcp --ctorigdstport $port -m conntrack --ctstate DNAT -j DROP"
+  done
+  echo "-A $chain -m comment --comment \"cf-origin $checksum\" -j RETURN"
+  echo 'COMMIT'
 }
 
 apply() {
-    list=${1:-$list_file}
-    [ -r "$list" ] || { echo "readable Cloudflare list required: $list" >&2; exit 2; }
-    payload=$(render "$list")
-    # DOCKER-USER exists once dockerd has started; the unit orders after it.
-    iptables -w -n -L DOCKER-USER >/dev/null 2>&1 || { echo 'DOCKER-USER chain missing (is docker running?)' >&2; exit 1; }
-    printf '%s\n' "$payload" | iptables-restore -w --noflush
-    if ! iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; then
-        iptables -w -I DOCKER-USER 1 -j "$chain"
-    fi
+  list=${1:-$list_file}
+  [ -r "$list" ] || {
+    echo "readable Cloudflare list required: $list" >&2; exit 2
+  }
+  payload=$(render "$list")
+  # DOCKER-USER exists once dockerd has started; the unit orders after it.
+  iptables -w -n -L DOCKER-USER >/dev/null 2>&1 || {
+    echo 'DOCKER-USER chain missing (is docker running?)' >&2; exit 1
+  }
+  printf '%s\n' "$payload" | iptables-restore -w --noflush
+  if ! iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; then
+    iptables -w -I DOCKER-USER 1 -j "$chain"
+  fi
 }
 
 refresh() {
-    tmp=$(mktemp)
-    trap 'rm -f "$tmp"' EXIT
-    if ! curl -fsS --max-time 30 --retry 3 "$url" -o "$tmp"; then
-        echo "fetch of $url failed; keeping the last good list" >&2
-        exit 1
-    fi
-    # The published file has no trailing newline; read(1) needs one.
-    printf '\n' >> "$tmp"
-    if ! read_list "$tmp" >/dev/null; then
-        echo "fetched list rejected; keeping the last good list" >&2
-        exit 1
-    fi
-    if [ -r "$list_file" ] && [ "$(read_list "$tmp")" = "$(read_list "$list_file" 2>/dev/null || true)" ]; then
-        apply "$list_file"
-        echo "Cloudflare list unchanged ($(read_list "$list_file" | wc -l) ranges)"
-        return
-    fi
-    install -d -m 0755 "$(dirname "$list_file")"
-    if [ -r "$list_file" ]; then
-        cp -p "$list_file" "$list_file.prev"
-    fi
-    read_list "$tmp" > "$list_file.new"
-    chmod 0644 "$list_file.new"
-    mv -f "$list_file.new" "$list_file"
+  tmp=$(mktemp)
+  trap 'rm -f "$tmp"' EXIT
+  if ! curl -fsS --max-time 30 --retry 3 "$url" -o "$tmp"; then
+    echo "fetch of $url failed; keeping the last good list" >&2
+    exit 1
+  fi
+  # The published file has no trailing newline; read(1) needs one.
+  printf '\n' >>"$tmp"
+  if ! read_list "$tmp" >/dev/null; then
+    echo "fetched list rejected; keeping the last good list" >&2
+    exit 1
+  fi
+  if [ -r "$list_file" ] && [ "$(read_list "$tmp")" = "$(read_list "$list_file" 2>/dev/null || true)" ]; then
     apply "$list_file"
-    echo "Cloudflare list updated ($(read_list "$list_file" | wc -l) ranges)"
+    echo "Cloudflare list unchanged ($(read_list "$list_file" | wc -l) ranges)"
+    return
+  fi
+  install -d -m 0755 "$(dirname "$list_file")"
+  if [ -r "$list_file" ]; then
+    cp -p "$list_file" "$list_file.prev"
+  fi
+  read_list "$tmp" >"$list_file.new"
+  chmod 0644 "$list_file.new"
+  mv -f "$list_file.new" "$list_file"
+  apply "$list_file"
+  echo "Cloudflare list updated ($(read_list "$list_file" | wc -l) ranges)"
 }
 
 [ "$#" -ge 1 ] || usage
 case "$1" in
-    apply) apply "${2:-}" ;;
-    refresh) refresh ;;
-    render) [ "$#" -eq 2 ] || usage; render "$2" ;;
-    rollback)
-        while iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; do
-            iptables -w -D DOCKER-USER -j "$chain"
-        done
-        if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-            iptables -w -F "$chain"
-            iptables -w -X "$chain"
-        fi
-        ;;
-    status)
-        iptables -w -S DOCKER-USER
-        iptables -w -S "$chain"
-        ;;
-    *) usage ;;
+  apply) apply "${2:-}" ;;
+  refresh) refresh ;;
+  render)
+    [ "$#" -eq 2 ] || usage
+    render "$2"
+    ;;
+  rollback)
+    while iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; do
+      iptables -w -D DOCKER-USER -j "$chain"
+    done
+    if iptables -w -n -L "$chain" >/dev/null 2>&1; then
+      iptables -w -F "$chain"
+      iptables -w -X "$chain"
+    fi
+    ;;
+  status)
+    iptables -w -S DOCKER-USER
+    iptables -w -S "$chain"
+    ;;
+  *) usage ;;
 esac

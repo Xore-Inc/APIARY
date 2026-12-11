@@ -26,7 +26,7 @@ pr="${1:?usage: dispatch-main-ci-after-merge.sh <pr-number>}"
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}"
 timeout="${TIMEOUT_SECONDS:-10800}"
 poll="${POLL_SECONDS:-30}"
-deadline=$(( $(date +%s) + timeout ))
+deadline=$(($(date +%s) + timeout))
 
 while :; do
   state=$(gh pr view "$pr" --repo "$repo" --json state --jq .state)

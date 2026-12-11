@@ -348,7 +348,7 @@ main() {
       commit_epoch=$(git_at "$repo_root" log -1 --format=%ct "$deployed_commit" 2>/dev/null || echo "")
       now_epoch=$(date -u +%s)
       if [ -n "$behind" ] && [ -n "$commit_epoch" ]; then
-        age_days=$(( (now_epoch - commit_epoch) / 86400 ))
+        age_days=$(((now_epoch - commit_epoch) / 86400))
         # A negative age means the deployed commit is dated in the future, which
         # is a clock problem, not a stale deploy. Report it as 0 rather than
         # letting a -3d read as "very stale".

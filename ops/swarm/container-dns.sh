@@ -4,8 +4,13 @@
 set -euo pipefail
 
 mode=${1:-}
-case "$mode" in check|rejoin) ;; *) echo 'usage: container-dns.sh check|rejoin' >&2; exit 2 ;; esac
-for tool in docker nsenter python3; do command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 2; }; done
+case "$mode" in check | rejoin) ;; *)
+  echo 'usage: container-dns.sh check|rejoin' >&2; exit 2
+  ;;
+esac
+for tool in docker nsenter python3; do command -v "$tool" >/dev/null || {
+  echo "$tool is required" >&2; exit 2
+}; done
 
 dns_resolves() {
   local pid
@@ -40,10 +45,14 @@ checked=0
 if [ "$mode" = rejoin ] && [ "$(docker container inspect hp-elasticsearch --format '{{.State.Running}}' 2>/dev/null)" = true ]; then
   if dns_resolves hp-elasticsearch hp-elasticsearch 2>/dev/null; then :; else
     rc=$?
-    if [ "$rc" -ne 10 ]; then echo "could not check hp-elasticsearch (probe exit $rc)" >&2; exit 1; fi
+    if [ "$rc" -ne 10 ]; then
+      echo "could not check hp-elasticsearch (probe exit $rc)" >&2; exit 1
+    fi
     echo 'rejoining hp-elasticsearch before consumers' >&2
     docker restart hp-elasticsearch >/dev/null
-    dns_resolves hp-elasticsearch hp-elasticsearch 2>/dev/null || { echo 'hp-elasticsearch DNS rejoin failed' >&2; exit 1; }
+    dns_resolves hp-elasticsearch hp-elasticsearch 2>/dev/null || {
+      echo 'hp-elasticsearch DNS rejoin failed' >&2; exit 1
+    }
   fi
 fi
 while IFS= read -r network; do
@@ -56,7 +65,7 @@ while IFS= read -r network; do
     # Docker's ingress sandbox is a network endpoint, not a container.
     project=$(docker container inspect "$member" --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null) || continue
     if [ -n "$project" ] && [ "$project" != '<no value>' ]; then compose_members+=("$member"); fi
-  done <<< "$members"
+  done <<<"$members"
   for member in "${compose_members[@]}"; do
     checked=$((checked + 1))
     if dns_resolves "$member" "$member" 2>/dev/null; then continue; else rc=$?; fi
@@ -76,7 +85,7 @@ while IFS= read -r network; do
       failed=1
     fi
   done
-done <<< "$networks"
+done <<<"$networks"
 
 echo "checked $checked Compose bridge-network names"
 exit "$failed"
