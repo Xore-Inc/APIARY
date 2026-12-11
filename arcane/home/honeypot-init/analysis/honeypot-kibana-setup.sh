@@ -9,7 +9,10 @@ header='kbn-xsrf: honeypot-setup'
 if [ -n "${KIBANA_USERNAME:-}" ]; then
   CURL_HOME=$(mktemp -d)
   export CURL_HOME
-  ( umask 077; printf 'user = "%s:%s"\n' "$KIBANA_USERNAME" "${KIBANA_PASSWORD:?KIBANA_PASSWORD is required with KIBANA_USERNAME}" ) > "$CURL_HOME/.curlrc"
+  (
+    umask 077
+    printf 'user = "%s:%s"\n' "$KIBANA_USERNAME" "${KIBANA_PASSWORD:?KIBANA_PASSWORD is required with KIBANA_USERNAME}"
+  ) >"$CURL_HOME/.curlrc"
 fi
 
 until curl -fsS "$kibana/api/status" | grep -q '"level":"available"'; do sleep 5; done

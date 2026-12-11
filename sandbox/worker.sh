@@ -54,7 +54,7 @@ sweep_stranded_running
 "$status_export" --worker-state running
 finish_status() {
   code=$?
-  if (( code == 0 )); then
+  if ((code == 0)); then
     "$status_export" --worker-state idle
   else
     "$status_export" --worker-state error
@@ -91,12 +91,12 @@ while true; do
       run_args=(--run-options "$run_options_file")
     fi
     if /usr/local/libexec/honeypot-sandbox/run-linux-sample.sh \
-        --i-understand-this-executes-untrusted-code "$root/inbox/samples/$sha" "${run_args[@]}" | tee "$log"; then
+      --i-understand-this-executes-untrusted-code "$root/inbox/samples/$sha" "${run_args[@]}" | tee "$log"; then
       result=$(sed -n 's/^RESULT_DIR=//p' "$log" | tail -n 1)
       if [[ $result == "$root/results/"* && -f $result/report.json ]]; then
         export_tmp="$root/export/$(basename "$result").json.new"
         if /usr/local/libexec/honeypot-sandbox/export-result.py \
-            --request "$running" --result "$result" --output "$export_tmp"; then
+          --request "$running" --result "$result" --output "$export_tmp"; then
           mv "$export_tmp" "${export_tmp%.new}"
           bundle_tmp="${export_tmp%.json.new}.diagnostics.zip.new"
           [[ ! -f $bundle_tmp ]] || mv "$bundle_tmp" "${bundle_tmp%.new}"
@@ -104,7 +104,7 @@ while true; do
           for capture in network.pcap guest-network.pcap; do
             [[ -f $result/$capture && ! -L $result/$capture ]] || continue
             size=$(stat -c %s "$result/$capture")
-            (( size <= 67108864 )) || continue
+            ((size <= 67108864)) || continue
             suffix=host
             [[ $capture == guest-network.pcap ]] && suffix=guest
             install -m 0640 -o root -g xore "$result/$capture" "$root/export/$job.$suffix.pcap"
@@ -117,13 +117,13 @@ while true; do
           # downloads endpoint serves it next to the PCAPs so the capture can be
           # decrypted offline.
           keys="$result/netgw/mitm/sslkeys.log"
-          if [[ -s $keys && ! -L $keys ]] && (( $(stat -c %s "$keys") <= 16777216 )); then
+          if [[ -s $keys && ! -L $keys ]] && (($(stat -c %s "$keys") <= 16777216)); then
             install -m 0640 -o root -g xore "$keys" "$root/export/$job.sslkeys.log"
             setfacl -m u:65534:r "$root/export/$job.sslkeys.log" 2>/dev/null || true
           fi
           # #4220: the run's screen recording (live video) and its sidecar, which
           # carries the expiry the recordings purge timer acts on.
-          if [[ -f $result/screen.webm && ! -L $result/screen.webm ]] && (( $(stat -c %s "$result/screen.webm") <= 268435456 )); then
+          if [[ -f $result/screen.webm && ! -L $result/screen.webm ]] && (($(stat -c %s "$result/screen.webm") <= 268435456)); then
             install -m 0640 -o root -g xore "$result/screen.webm" "$root/export/$job.screen.webm"
             setfacl -m u:65534:r "$root/export/$job.screen.webm" 2>/dev/null || true
             if [[ -f $result/screen.meta && ! -L $result/screen.meta ]]; then
@@ -158,8 +158,8 @@ while true; do
               -r "/opt/arkime/sandbox-import/$job.host.pcap" --copy \
               -n honeypot-sandbox --host honeypot-sandbox \
               -t "sandbox-$sha" \
-              >/dev/null 2>&1 \
-              || echo "Arkime import failed for $job (continuing)" >&2
+              >/dev/null 2>&1 ||
+              echo "Arkime import failed for $job (continuing)" >&2
           fi
           mv "$running" "$root/inbox/completed/$name"
           rm -f "$root/inbox/samples/$sha" "$log" "$run_options_file"

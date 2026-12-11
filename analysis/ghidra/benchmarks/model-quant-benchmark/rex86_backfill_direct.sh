@@ -34,12 +34,15 @@ run_direct() {
   local gguf="/work/other-models/${name}-${tag}.gguf"
   local result="$WORK/other-models/${name}-${tag}.corpus_eval.out"
   local tmp="${result}.tmp"
-  free_gpu; wait_gpu_free
+  free_gpu
+  wait_gpu_free
   echo "=== ${name} (${tag}): launching at -ngl ${ngl} (proven value from the original run) ==="
   docker exec -d rex86-eval bash -lc "cd /work && ./llama.cpp/build/bin/llama-server -m ${gguf} -ngl ${ngl} --port 8080 --host 0.0.0.0 > /tmp/${name}_${tag}_server.log 2>&1"
   local up=0
   for i in $(seq 1 60); do
-    if docker exec rex86-eval curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1; then up=1; break; fi
+    if docker exec rex86-eval curl -sf http://127.0.0.1:8080/health >/dev/null 2>&1; then
+      up=1; break
+    fi
     sleep 3
   done
   if [[ "$up" -ne 1 ]]; then
@@ -66,34 +69,34 @@ run_direct() {
   free_gpu
 }
 
-run_direct qwen-32b-instruct       Q6_K   24
-run_direct qwen-32b-instruct       Q5_K_M 49
-run_direct qwen-32b-instruct       Q4_K_M 99
-run_direct qwen-32b-instruct       Q3_K_M 99
+run_direct qwen-32b-instruct Q6_K 24
+run_direct qwen-32b-instruct Q5_K_M 49
+run_direct qwen-32b-instruct Q4_K_M 99
+run_direct qwen-32b-instruct Q3_K_M 99
 
-run_direct deepseek-coder-33b      Q6_K   24
-run_direct deepseek-coder-33b      Q5_K_M 49
-run_direct deepseek-coder-33b      Q4_K_M 49
-run_direct deepseek-coder-33b      Q3_K_M 99
+run_direct deepseek-coder-33b Q6_K 24
+run_direct deepseek-coder-33b Q5_K_M 49
+run_direct deepseek-coder-33b Q4_K_M 49
+run_direct deepseek-coder-33b Q3_K_M 99
 
-run_direct codellama-34b-instruct  Q6_K   24
-run_direct codellama-34b-instruct  Q5_K_M 24
-run_direct codellama-34b-instruct  Q4_K_M 24
-run_direct codellama-34b-instruct  Q3_K_M 99
+run_direct codellama-34b-instruct Q6_K 24
+run_direct codellama-34b-instruct Q5_K_M 24
+run_direct codellama-34b-instruct Q4_K_M 24
+run_direct codellama-34b-instruct Q3_K_M 99
 
-run_direct wizardcoder-33b         Q6_K   24
-run_direct wizardcoder-33b         Q5_K_M 49
-run_direct wizardcoder-33b         Q4_K_M 49
-run_direct wizardcoder-33b         Q3_K_M 99
+run_direct wizardcoder-33b Q6_K 24
+run_direct wizardcoder-33b Q5_K_M 49
+run_direct wizardcoder-33b Q4_K_M 49
+run_direct wizardcoder-33b Q3_K_M 99
 
-run_direct phind-codellama-34b     Q6_K   24
-run_direct phind-codellama-34b     Q5_K_M 24
-run_direct phind-codellama-34b     Q4_K_M 24
-run_direct phind-codellama-34b     Q3_K_M 99
+run_direct phind-codellama-34b Q6_K 24
+run_direct phind-codellama-34b Q5_K_M 24
+run_direct phind-codellama-34b Q4_K_M 24
+run_direct phind-codellama-34b Q3_K_M 99
 
-run_direct mixtral-8x7b            Q6_K   15
-run_direct mixtral-8x7b            Q5_K_M 17
-run_direct mixtral-8x7b            Q4_K_M 22
-run_direct mixtral-8x7b            Q3_K_M 15
+run_direct mixtral-8x7b Q6_K 15
+run_direct mixtral-8x7b Q5_K_M 17
+run_direct mixtral-8x7b Q4_K_M 22
+run_direct mixtral-8x7b Q3_K_M 15
 
 echo "=== DIRECT BACKFILL: ALL DONE $(date -u +%FT%TZ) ==="

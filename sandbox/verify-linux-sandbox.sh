@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 xml=$(virsh net-dumpxml honeypot-sandbox)
-grep -q '<forward' <<<"$xml" && { echo "isolated network unexpectedly forwards traffic" >&2; exit 1; }
-grep -q '<ip ' <<<"$xml" && { echo "isolated network unexpectedly has a host IP" >&2; exit 1; }
+grep -q '<forward' <<<"$xml" && {
+  echo "isolated network unexpectedly forwards traffic" >&2; exit 1
+}
+grep -q '<ip ' <<<"$xml" && {
+  echo "isolated network unexpectedly has a host IP" >&2; exit 1
+}
 if virsh net-info default >/dev/null 2>&1 && virsh net-info default | grep -q '^Active:.*yes'; then
   echo "default libvirt NAT network is active" >&2
   exit 1

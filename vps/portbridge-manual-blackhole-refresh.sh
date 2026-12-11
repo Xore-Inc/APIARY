@@ -85,7 +85,7 @@ set -eu
 
 url="${MANUAL_BLACKHOLE_URL:-http://10.8.0.2:19092/export/portbridge-manual-blackhole.txt}"
 dest="${BLACKHOLE_MANUAL_LIST:-/blackhole/manual.txt}"
-interval="${MANUAL_REFRESH_INTERVAL_SECONDS:-300}"  # 5m -- an operator block should take effect quickly, unlike the mostly-static maltrail feed
+interval="${MANUAL_REFRESH_INTERVAL_SECONDS:-300}" # 5m -- an operator block should take effect quickly, unlike the mostly-static maltrail feed
 token="${BLACKHOLE_EXPORT_TOKEN:-}"
 signer="${EXPORT_SIGNER:-}"
 signer_caller="${EXPORT_SIGNER_CALLER:-vps-export}"
@@ -166,7 +166,7 @@ credential() {
     fi
     rm -f "$errf"
     case "$assertion" in
-      *[!A-Za-z0-9._-]*|"") return 1 ;;
+      *[!A-Za-z0-9._-]* | "") return 1 ;;
     esac
     printf 'header = "X-Export-Assertion: %s"\n' "$assertion"
   else
@@ -185,8 +185,8 @@ while true; do
     refuse E-NO-EXPORT-TOKEN "neither EXPORT_SIGNER (the signed vps-export identity, #4432) nor BLACKHOLE_EXPORT_TOKEN is set, and $url is auth-gated: an unauthenticated request answers 401 or 307 to /auth/login, not the export. Install the signed pull with vps/install-manual-blackhole-pull.sh."
   elif ! config=$(credential); then
     refuse E-SIGN-FAILED "could not mint the $signer_caller assertion with $signer (no identity issued or activated in the service identity directory, or the key is unreadable). Nothing was requested."
-  elif meta=$(printf '%s\n' "$config" \
-      | curl -sS --max-time 30 -o "$tmp" -w '%{http_code} %{content_type}' -K - "$url"); then
+  elif meta=$(printf '%s\n' "$config" |
+    curl -sS --max-time 30 -o "$tmp" -w '%{http_code} %{content_type}' -K - "$url"); then
     code="${meta%% *}"
     ctype="${meta#* }"
     if [ "$code" != "200" ]; then

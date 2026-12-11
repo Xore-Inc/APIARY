@@ -48,15 +48,25 @@ env_file_arg=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --skip-enroll-test) SKIP_ENROLL_TEST=1; shift ;;
-    --stack-dir) STACK_DIR="${2?--stack-dir needs a value}"; shift 2 ;;
-    -h|--help) awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;;
-    *) echo "unknown argument: $1" >&2; exit 2 ;;
+    --skip-enroll-test)
+      SKIP_ENROLL_TEST=1; shift
+      ;;
+    --stack-dir)
+      STACK_DIR="${2?--stack-dir needs a value}"; shift 2
+      ;;
+    -h | --help)
+      awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2; exit 2
+      ;;
   esac
 done
 
 say() { printf '\n== %s\n' "$*"; }
-die() { echo "error: $*" >&2; exit 1; }
+die() {
+  echo "error: $*" >&2; exit 1
+}
 
 # ── Preflight ────────────────────────────────────────────────────────────────
 command -v docker >/dev/null 2>&1 || die "docker is required"
@@ -72,7 +82,7 @@ if [ -n "$STACK_DIR" ]; then
   cp "$compose_file" "$STACK_DIR/compose.yml"
   if [ ! -e "$STACK_DIR/.env" ]; then
     pw="$(openssl rand -base64 24 | tr -d '/+=' | head -c 32)"
-    printf 'POSTGRES_PASSWORD=%s\n' "$pw" > "$STACK_DIR/.env"
+    printf 'POSTGRES_PASSWORD=%s\n' "$pw" >"$STACK_DIR/.env"
     chmod 600 "$STACK_DIR/.env"
     echo "  generated $STACK_DIR/.env"
   else
@@ -109,14 +119,17 @@ say "waiting for ghosts-api to answer"
 tries=60
 until curl -sf -m 3 "http://$GHOSTS_API_ADDR/" >/dev/null 2>&1; do
   tries=$((tries - 1))
-  [ "$tries" -gt 0 ] || { dc ps --format '{{.Name}}	{{.Status}}' >&2 || true; die "ghosts-api did not answer at http://$GHOSTS_API_ADDR after 5 minutes"; }
+  [ "$tries" -gt 0 ] || {
+    dc ps --format '{{.Name}}	{{.Status}}' >&2 || true
+    die "ghosts-api did not answer at http://$GHOSTS_API_ADDR after 5 minutes"
+  }
   sleep 5
 done
 echo "  ghosts-api is up at http://$GHOSTS_API_ADDR"
 
 # ── Record the fixed address for later issues in the #331 chain ────────────
 if [ "$(id -u)" -eq 0 ] && [ ! -e "$env_file" ]; then
-  printf 'GHOSTS_API_ADDR=%s\n' "$GHOSTS_API_ADDR" > "$env_file"
+  printf 'GHOSTS_API_ADDR=%s\n' "$GHOSTS_API_ADDR" >"$env_file"
   echo "  wrote $env_file"
 elif [ "$(id -u)" -eq 0 ]; then
   echo "  kept the existing $env_file (compare against GHOSTS_API_ADDR=$GHOSTS_API_ADDR)"

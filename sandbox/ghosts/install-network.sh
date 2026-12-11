@@ -12,7 +12,9 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NET_NAME=ghosts
@@ -68,8 +70,10 @@ net_teardown() {
 
 CMD="${1:-}"
 case "$CMD" in
-  net-setup)    net_setup ;;
+  net-setup) net_setup ;;
   net-teardown) net_teardown ;;
-  verify)       "$LIBEXEC/network-filter.sh" verify && "$here/verify-network-isolation.sh" ;;
-  *) echo "Usage: $0 <net-setup|net-teardown|verify>" >&2; exit 2 ;;
+  verify) "$LIBEXEC/network-filter.sh" verify && "$here/verify-network-isolation.sh" ;;
+  *)
+    echo "Usage: $0 <net-setup|net-teardown|verify>" >&2; exit 2
+    ;;
 esac

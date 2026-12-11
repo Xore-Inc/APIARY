@@ -49,8 +49,12 @@ mode="dry-run"
 case "${1:---dry-run}" in
   --dry-run) mode="dry-run" ;;
   --run) mode="run" ;;
-  -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
-  *) echo "usage: $0 [--dry-run|--run]" >&2; exit 2 ;;
+  -h | --help)
+    sed -n '2,45p' "$0"; exit 0
+    ;;
+  *)
+    echo "usage: $0 [--dry-run|--run]" >&2; exit 2
+    ;;
 esac
 
 es_url="${ES_URL:-http://localhost:9200}"
@@ -75,8 +79,11 @@ es_exec=(${ES_EXEC:-})
 es_refuse_decoy() {
   local url="$1"; shift
   local banner scheme rest hostport
-  scheme="${url%%://*}"; rest="${url#*://}"; rest="${rest##*@}"; hostport="${rest%%/*}"  # no userinfo in the probe or the message
-  [ "$scheme" = "http" ] || return 0  # the decoy is plain HTTP; the real cluster and its shim are https
+  scheme="${url%%://*}"
+  rest="${url#*://}"
+  rest="${rest##*@}"
+  hostport="${rest%%/*}"             # no userinfo in the probe or the message
+  [ "$scheme" = "http" ] || return 0 # the decoy is plain HTTP; the real cluster and its shim are https
   banner="$("$@" curl -sS -m 5 "http://${hostport}/" 2>/dev/null || true)"
   if printf '%s' "$banner" | grep -Eq '"cluster_name" *: *"nexusai-logging-prod"|"number" *: *"7\.17\.9"'; then
     echo "refusing ${hostport}: it answers as Elasticsearch 7.17.9, cluster 'nexusai-logging-prod', which is the multipot decoy (#4012), not the real cluster. The real cluster is only reached through the shim, https://elasticsearch:9243, with credentials (docs/elasticsearch-security.md)." >&2
@@ -156,7 +163,9 @@ q() { printf '%s' "$queries" | python3 -I -c "import json,sys;print(json.dumps(j
 count() { q "$1" | es POST "/$index_pattern/_count?expand_wildcards=all" | python3 -I -c "import json,sys;print(json.load(sys.stdin)['count'])"; }
 
 total="$("${es_exec[@]}" curl -fsS "$es_url/$index_pattern/_count?expand_wildcards=all" | python3 -I -c "import json,sys;print(json.load(sys.stdin)['count'])")"
-n_a="$(count a)"; n_b="$(count b)"; n_all="$(count all)"
+n_a="$(count a)"
+n_b="$(count b)"
+n_all="$(count all)"
 echo "index pattern                                   : $index_pattern"
 echo "documents total                                 : $total"
 echo "A) no source.ip, promotable honeypot.* address  : $n_a"
@@ -168,12 +177,14 @@ if [ "$mode" = "dry-run" ]; then
   exit 0
 fi
 
-if [ "$n_all" -eq 0 ]; then echo "nothing to do."; exit 0; fi
+if [ "$n_all" -eq 0 ]; then
+  echo "nothing to do."; exit 0
+fi
 require_new_pipeline
 
 echo "starting throttled _update_by_query (requests_per_second=$rps, scroll_size=$scroll_size, slices=$slices)"
-task="$(q all | es POST "/$index_pattern/_update_by_query?expand_wildcards=all&pipeline=geoip-honeypot&conflicts=proceed&wait_for_completion=false&requests_per_second=$rps&scroll_size=$scroll_size&slices=$slices&refresh=false" \
-  | python3 -I -c "import json,sys;print(json.load(sys.stdin)['task'])")"
+task="$(q all | es POST "/$index_pattern/_update_by_query?expand_wildcards=all&pipeline=geoip-honeypot&conflicts=proceed&wait_for_completion=false&requests_per_second=$rps&scroll_size=$scroll_size&slices=$slices&refresh=false" |
+  python3 -I -c "import json,sys;print(json.load(sys.stdin)['task'])")"
 echo "task: $task   (cancel with: POST /_tasks/$task/_cancel; re-throttle with: POST /_update_by_query/$task/_rethrottle?requests_per_second=N)"
 
 while :; do

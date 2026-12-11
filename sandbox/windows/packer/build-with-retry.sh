@@ -108,7 +108,7 @@ rm -rf "$build_output_dir"
 cd "$dir"
 
 attempt=1
-while (( attempt <= max_attempts )); do
+while ((attempt <= max_attempts)); do
   echo "=== build-with-retry: attempt ${attempt}/${max_attempts} starting $(date -u +%FT%TZ) ==="
   # packer deletes build_output_dir itself on a failed attempt (see the
   # comment above the retry loop's own reasoning), but rm -rf it again
@@ -214,15 +214,15 @@ while (( attempt <= max_attempts )); do
       mv -f "$built_qcow2" "$qcow2_path.new"
       mv -f "$qcow2_path.new" "$qcow2_path"
       echo "=== build-with-retry: writing $qcow2_path.sha256 ==="
-      ( cd "$output_dir" && sha256sum "$vm_name.qcow2" > "$vm_name.qcow2.sha256" )
+      (cd "$output_dir" && sha256sum "$vm_name.qcow2" >"$vm_name.qcow2.sha256")
       rm -rf "$build_output_dir"
     else
       echo "=== build-with-retry: WARNING: packer reported success but $built_qcow2 is missing, no checksum written ===" >&2
     fi
     exit 0
   fi
-  echo "=== build-with-retry: attempt ${attempt} failed $(date -u +%FT%TZ), $(( max_attempts - attempt )) attempt(s) left ==="
-  attempt=$(( attempt + 1 ))
+  echo "=== build-with-retry: attempt ${attempt} failed $(date -u +%FT%TZ), $((max_attempts - attempt)) attempt(s) left ==="
+  attempt=$((attempt + 1))
 done
 
 echo "=== build-with-retry: all ${max_attempts} attempts failed ===" >&2

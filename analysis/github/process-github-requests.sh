@@ -59,9 +59,9 @@ export GITHUB_ANALYSIS_PENDING_DIR
 # chmod on a dir with an ACL recomputes the mask from the requested group
 # bits), silently reverting the grant below on this script's very next
 # invocation if it isn't reasserted every time alongside it.
-setfacl -m u:65534:rwx,mask::rwx "$pending" 2>/dev/null \
-  || echo "WARNING: could not grant uid 65534 rwx on $pending -- is setfacl installed ('acl' package)?" \
-          "Dashboard submissions will fail to land in the spool until this grant succeeds. (#2083)" >&2
+setfacl -m u:65534:rwx,mask::rwx "$pending" 2>/dev/null ||
+  echo "WARNING: could not grant uid 65534 rwx on $pending -- is setfacl installed ('acl' package)?" \
+    "Dashboard submissions will fail to land in the spool until this grant succeeds. (#2083)" >&2
 
 exec 9>"$GITHUB_ANALYSIS_LOCK"
 flock -n 9 || exit 0
@@ -202,17 +202,17 @@ while true; do
     fi
     reason_rc=0
     reason=$("$script_dir/check-denylist.sh" "$sample" "$sha" \
-        "$GITHUB_ANALYSIS_DENYLIST_STRINGS" "$GITHUB_ANALYSIS_DENYLIST_SOURCE_CIDRS" 2>&1) || reason_rc=$?
+      "$GITHUB_ANALYSIS_DENYLIST_STRINGS" "$GITHUB_ANALYSIS_DENYLIST_SOURCE_CIDRS" 2>&1) || reason_rc=$?
     # The decrypted copy exists only for this check (#4141): remove it on every path.
     [[ -z $denylist_dir ]] || rm -rf "$denylist_dir"
-    if (( reason_rc != 0 )); then
+    if ((reason_rc != 0)); then
       write_result "$sha" "denylist_blocked" "\"reason\":$(jq -Rn --arg r "$reason" '$r')"
       rm -f "$request"
       logger -t honeypot-github "denylist blocked $sha: $reason"
       continue
     fi
 
-    if (( $(publishes_today) >= GITHUB_ANALYSIS_DAILY_CAP )); then
+    if (($(publishes_today) >= GITHUB_ANALYSIS_DAILY_CAP)); then
       write_result "$sha" "quota_exceeded" "\"daily_cap\":$GITHUB_ANALYSIS_DAILY_CAP"
       rm -f "$request"
       logger -t honeypot-github "quota exceeded, deferring $sha (cap=$GITHUB_ANALYSIS_DAILY_CAP)"

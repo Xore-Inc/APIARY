@@ -10,7 +10,9 @@
 set -u
 BASE=${BASE:-/var/benchmarks}
 SMOKE=${SMOKE:-$BASE/smoke-round7/tierB_smoke.json}
-[ -s "$SMOKE" ] || { echo "ABORT: no Tier B smoke result at $SMOKE -- run round7_smoke.sh first"; exit 1; }
+[ -s "$SMOKE" ] || {
+  echo "ABORT: no Tier B smoke result at $SMOKE -- run round7_smoke.sh first"; exit 1
+}
 python3 - "$SMOKE" <<'PY' || exit 1
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -25,7 +27,10 @@ if pgrep -f "sweep_extra[.]sh" >/dev/null 2>&1 || pgrep -f "record_baseline[.]py
   echo "ABORT: a sweep is already running"; exit 1
 fi
 cd "$BASE" || exit 1
-pgrep -f "keep_and_sample[.]sh" >/dev/null 2>&1 || \
-  { setsid nohup bash "$BASE/keep_and_sample.sh" >> "$BASE/keepsample.log" 2>&1 < /dev/null & echo "sampler started"; }
-setsid nohup bash "$BASE/round7_coldrun.sh" >> "$BASE/round7.log" 2>&1 < /dev/null &
+pgrep -f "keep_and_sample[.]sh" >/dev/null 2>&1 ||
+  {
+    setsid nohup bash "$BASE/keep_and_sample.sh" >>"$BASE/keepsample.log" 2>&1 </dev/null &
+    echo "sampler started"
+  }
+setsid nohup bash "$BASE/round7_coldrun.sh" >>"$BASE/round7.log" 2>&1 </dev/null &
 echo "launched round7_coldrun.sh -> $BASE/round7.log"

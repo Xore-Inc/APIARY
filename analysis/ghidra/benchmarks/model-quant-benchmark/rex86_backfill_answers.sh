@@ -14,9 +14,9 @@ echo "=== BACKFILL: START $(date -u +%FT%TZ) ==="
 
 # --- Phase A: 3 small REx86-paper adapter models (no per-spec result check
 # in rex86_run_one.sh -- it always overwrites, so no pre-delete needed) ---
-bash rex86_run_one.sh qwen-3B       "qwen-3B_adapter/qwen-3B-fine-tuned"             "unsloth/Qwen2.5-Coder-3B"     5860becf0623c7cd81f5467a88de66b668a46d6c || echo "=== qwen-3B backfill FAILED, continuing ==="
-bash rex86_run_one.sh codegemma-7B  "codegemma-7B_adapter/codegemma-7B-fine-tuned"   "unsloth/codegemma-7b-it"      f1f500be8b896ae964017b4a3016ea6e47ea09bd || echo "=== codegemma-7B backfill FAILED, continuing ==="
-bash rex86_run_one.sh codellama-7B  "codellama-7B_adapter/codellama-7B-fine-tuned"   "unsloth/codellama-7b"         52ad3b73e63570b6c57ad1d8d46c6103b9ecfc76 || echo "=== codellama-7B backfill FAILED, continuing ==="
+bash rex86_run_one.sh qwen-3B "qwen-3B_adapter/qwen-3B-fine-tuned" "unsloth/Qwen2.5-Coder-3B" 5860becf0623c7cd81f5467a88de66b668a46d6c || echo "=== qwen-3B backfill FAILED, continuing ==="
+bash rex86_run_one.sh codegemma-7B "codegemma-7B_adapter/codegemma-7B-fine-tuned" "unsloth/codegemma-7b-it" f1f500be8b896ae964017b4a3016ea6e47ea09bd || echo "=== codegemma-7B backfill FAILED, continuing ==="
+bash rex86_run_one.sh codellama-7B "codellama-7B_adapter/codellama-7B-fine-tuned" "unsloth/codellama-7b" 52ad3b73e63570b6c57ad1d8d46c6103b9ecfc76 || echo "=== codellama-7B backfill FAILED, continuing ==="
 
 # --- Phase B: 32-34B tier + mixtral, 4 quants each. Each model's own
 # stale results are deleted immediately before ITS OWN rerun, not all 24

@@ -33,16 +33,23 @@ if [ ! -e "$lock" ] && [ ! -d "$dest" ]; then
   exit 0
 fi
 
-[ -f "$lock" ] || { echo "$dest exists but $lock does not - run arcane/home/honeypot-payload-analysis/analysis/yara/sync-yara.sh" >&2; exit 1; }
-[ -d "$dest" ] || { echo "$lock exists but $dest does not - run arcane/home/honeypot-payload-analysis/analysis/yara/sync-yara.sh" >&2; exit 1; }
-[ -f "$dest/MANIFEST" ] || { echo "missing $dest/MANIFEST" >&2; exit 1; }
+[ -f "$lock" ] || {
+  echo "$dest exists but $lock does not - run arcane/home/honeypot-payload-analysis/analysis/yara/sync-yara.sh" >&2; exit 1
+}
+[ -d "$dest" ] || {
+  echo "$lock exists but $dest does not - run arcane/home/honeypot-payload-analysis/analysis/yara/sync-yara.sh" >&2; exit 1
+}
+[ -f "$dest/MANIFEST" ] || {
+  echo "missing $dest/MANIFEST" >&2; exit 1
+}
 
 read_pin() { sed -n "s/^$1=//p" "$lock" | head -n1; }
 
 commit="$(read_pin commit)"
 expected="$(read_pin manifest_sha256)"
 [ -n "$commit" ] && [ -n "$expected" ] || {
-  echo "upstream.lock must define commit= and manifest_sha256=" >&2; exit 1; }
+  echo "upstream.lock must define commit= and manifest_sha256=" >&2; exit 1
+}
 
 actual="$(sha256sum "$dest/MANIFEST" | cut -d' ' -f1)"
 if [ "$actual" != "$expected" ]; then
@@ -67,7 +74,7 @@ fi
 
 # Every file the manifest lists must still be present, and nothing may have
 # been added by hand - MANIFEST itself is the one file not in its own list.
-listed="$(cut -d' ' -f3- < "$dest/MANIFEST" | sort)"
+listed="$(cut -d' ' -f3- <"$dest/MANIFEST" | sort)"
 present="$(cd "$rules" && find upstream -type f ! -name MANIFEST | sort)"
 if [ "$listed" != "$present" ]; then
   echo "the vendored tree does not match MANIFEST" >&2
@@ -75,10 +82,13 @@ if [ "$listed" != "$present" ]; then
   exit 1
 fi
 
-[ -f "$index" ] || { echo "missing $index - run arcane/home/honeypot-payload-analysis/analysis/yara/sync-yara.sh" >&2; exit 1; }
+[ -f "$index" ] || {
+  echo "missing $index - run arcane/home/honeypot-payload-analysis/analysis/yara/sync-yara.sh" >&2; exit 1
+}
 while read -r included; do
   [ -f "$rules/$included" ] || {
-    echo "index.yar includes $included, which does not exist" >&2; exit 1; }
+    echo "index.yar includes $included, which does not exist" >&2; exit 1
+  }
 done < <(sed -n 's/^include "\(.*\)"$/\1/p' "$index")
 
 # And the other direction: a vendored rule file nobody includes is a rule that
@@ -91,4 +101,4 @@ if [ "$index_files" != "$vendored" ]; then
   exit 1
 fi
 
-echo "yara corpus ok: $(grep -c . < "$dest/MANIFEST") vendored file(s) at ${commit:0:7}"
+echo "yara corpus ok: $(grep -c . <"$dest/MANIFEST") vendored file(s) at ${commit:0:7}"

@@ -29,7 +29,9 @@
 
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=isolation-lib.sh
 . "$script_dir/isolation-lib.sh"
@@ -125,7 +127,9 @@ expected_tables() {
 }
 
 apply() {
-  [[ -r $rules ]] || { echo "missing $rules" >&2; exit 1; }
+  [[ -r $rules ]] || {
+    echo "missing $rules" >&2; exit 1
+  }
   # Checked in an empty network namespace: `nft -c` against the live ruleset
   # rejects a file whose chain declaration differs from the loaded table,
   # which is exactly what an update does.
@@ -163,7 +167,7 @@ teardown() {
 
 verify() {
   local ok=0 live expected
-  live=$( { nft list table inet "$table" 2>/dev/null && nft list table arp "$table" 2>/dev/null; } | normalized || true)
+  live=$({ nft list table inet "$table" 2>/dev/null && nft list table arp "$table" 2>/dev/null; } | normalized || true)
   expected=$(expected_tables 2>/dev/null || true)
   if [[ -z $expected ]]; then
     echo "FAIL: $rules renders (nft could not parse it)"
@@ -238,12 +242,17 @@ case $action in
   apply) apply ;;
   verify) verify ;;
   pin-sysctl) pin_bridge_sysctl "$bridge" ;;
-  counters) table_drop_counters inet "$table"; table_drop_counters arp "$table" ;;
+  counters)
+    table_drop_counters inet "$table"
+    table_drop_counters arp "$table"
+    ;;
   reset-counters)
-    nft reset rules table inet "$table" >/dev/null  # inline counters: "reset counters" only zeroes named counter objects
+    nft reset rules table inet "$table" >/dev/null # inline counters: "reset counters" only zeroes named counter objects
     nft reset rules table arp "$table" >/dev/null  # inline counters: "reset counters" only zeroes named counter objects
     echo "reset: inet/arp $table counters"
     ;;
   teardown) teardown ;;
-  *) echo "Usage: $0 <apply|verify|pin-sysctl|counters|reset-counters|teardown> <cape|windows|ghosts>" >&2; exit 2 ;;
+  *)
+    echo "Usage: $0 <apply|verify|pin-sysctl|counters|reset-counters|teardown> <cape|windows|ghosts>" >&2; exit 2
+    ;;
 esac

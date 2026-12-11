@@ -26,14 +26,18 @@ SECRETS_DIR="${EVENTS_POLLER_SECRETS_DIR:-/var/dockge/stacks/auth-events-worker-
 kc_login "${ADMIN_ID}" "${KEYCLOAK_SECRETS_DIR}/admin-client-secret"
 
 client_uuid="$(kc_client_uuid "${REALM}" auth-events-poller)"
-[[ -n "$client_uuid" ]] || { echo "auth-events-poller client not found in realm $REALM -- import the realm first" >&2; exit 1; }
+[[ -n "$client_uuid" ]] || {
+  echo "auth-events-poller client not found in realm $REALM -- import the realm first" >&2; exit 1
+}
 
 sa_user_id="$(kc_api GET "/${REALM}/clients/${client_uuid}/service-account-user" | kc_json 'd["id"]')"
-[[ -n "$sa_user_id" ]] || { echo "auth-events-poller has no service-account user -- is serviceAccountsEnabled true?" >&2; exit 1; }
+[[ -n "$sa_user_id" ]] || {
+  echo "auth-events-poller has no service-account user -- is serviceAccountsEnabled true?" >&2; exit 1
+}
 
 rm_uuid="$(kc_client_uuid "${REALM}" realm-management)"
-kc_api GET "/${REALM}/clients/${rm_uuid}/roles/view-events" \
-  | python3 -c 'import json,sys; json.dump([json.load(sys.stdin)], sys.stdout)' > "${kc_tmp}/role.json"
+kc_api GET "/${REALM}/clients/${rm_uuid}/roles/view-events" |
+  python3 -c 'import json,sys; json.dump([json.load(sys.stdin)], sys.stdout)' >"${kc_tmp}/role.json"
 kc_api POST "/${REALM}/users/${sa_user_id}/role-mappings/clients/${rm_uuid}" "${kc_tmp}/role.json" >/dev/null
 echo "granted realm-management:view-events to auth-events-poller's service account"
 

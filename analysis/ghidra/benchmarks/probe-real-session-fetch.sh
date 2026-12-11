@@ -57,8 +57,8 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fetch_hits() { # $1: ES query body -- read-only _search, nothing written
   docker run --rm --network honeynet ghcr.io/xore-inc/base-curl:8.23.0@sha256:fb68c756fa8f29556c4ba530c0c35dcdf4de15540c8ee1ae2fc6f43647fffa84 -s \
     -H 'Content-Type: application/json' \
-    "$es_host/honeypot-v2-*/_search" -d "$1" \
-    | jq '.hits.hits'
+    "$es_host/honeypot-v2-*/_search" -d "$1" |
+    jq '.hits.hits'
 }
 
 command_query=$(jq -n --arg lookback "$lookback" '{

@@ -31,18 +31,26 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 PLAN=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --plan) PLAN=1; shift ;;
-    --*) echo "error: unknown flag '$1'" >&2; exit 1 ;;
+    --plan)
+      PLAN=1; shift
+      ;;
+    --*)
+      echo "error: unknown flag '$1'" >&2; exit 1
+      ;;
     *) break ;;
   esac
 done
-[ $# -ge 2 ] || { echo "usage: $0 [--plan] <base-branch> <PR#> [<PR#>...]" >&2; exit 1; }
+[ $# -ge 2 ] || {
+  echo "usage: $0 [--plan] <base-branch> <PR#> [<PR#>...]" >&2; exit 1
+}
 
 BASE=$1; shift
 PRS=("$@")
 for N in "${PRS[@]}"; do
   case "$N" in
-    ''|*[!0-9]*) echo "error: PR number '$N' is not numeric" >&2; exit 1 ;;
+    '' | *[!0-9]*)
+      echo "error: PR number '$N' is not numeric" >&2; exit 1
+      ;;
   esac
 done
 
@@ -54,19 +62,24 @@ if [ "$PLAN" = 1 ]; then
   exit 0
 fi
 
-command -v gh >/dev/null || { echo "error: gh not found" >&2; exit 1; }
+command -v gh >/dev/null || {
+  echo "error: gh not found" >&2; exit 1
+}
 
 # Resolve each PR's head branch. A closed/unknown PR is a usage error, not a skip:
 # silently dropping a member would validate a batch the caller did not ask for.
 BRANCHES=()
 for N in "${PRS[@]}"; do
   info=$(gh pr view "$N" --repo Xore/APIARY --json state,headRefName,headRefOid,mergeable \
-         --jq '"\(.state)|\(.headRefName)|\(.headRefOid)|\(.mergeable)"' 2>/dev/null) || {
-    echo "error: cannot read PR #$N" >&2; exit 1; }
+    --jq '"\(.state)|\(.headRefName)|\(.headRefOid)|\(.mergeable)"' 2>/dev/null) || {
+      echo "error: cannot read PR #$N" >&2; exit 1
+    }
   IFS='|' read -r state branch oid mergeable <<<"$info"
   case "$state" in
     OPEN) ;;
-    *) echo "error: PR #$N is $state, not OPEN — refusing to train it" >&2; exit 1 ;;
+    *)
+      echo "error: PR #$N is $state, not OPEN — refusing to train it" >&2; exit 1
+      ;;
   esac
   echo "  #$N  $branch  ${oid:0:8}  ($mergeable)"
   BRANCHES+=("$branch")
@@ -74,7 +87,8 @@ done
 
 git -C "$REPO_ROOT" fetch -q origin 2>/dev/null || true
 BASE_SHA=$(git -C "$REPO_ROOT" rev-parse "origin/$BASE" 2>/dev/null) || {
-  echo "error: no origin/$BASE" >&2; exit 1; }
+  echo "error: no origin/$BASE" >&2; exit 1
+}
 
 WT=$(mktemp -d "${TMPDIR:-/tmp}/merge-train-XXXXXX")
 # shellcheck disable=SC2064
@@ -83,11 +97,13 @@ echo
 echo "== throwaway worktree: $WT =="
 
 git -C "$REPO_ROOT" worktree add -q --detach "$WT" "$BASE_SHA" || {
-  echo "error: worktree add failed" >&2; exit 1; }
+  echo "error: worktree add failed" >&2; exit 1
+}
 
 EJECTED=()
 for i in "${!BRANCHES[@]}"; do
-  b=${BRANCHES[$i]}; n=${PRS[$i]}
+  b=${BRANCHES[$i]}
+  n=${PRS[$i]}
   if git -C "$WT" merge --no-edit -q "origin/$b" >"$WT/.merge.log" 2>&1; then
     echo "  merged  #$n  $b"
   else

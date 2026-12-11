@@ -44,62 +44,77 @@ local_ifs=${LOCAL_IFS:-docker0 docker_gwbridge br-+}
 # unchanged port list is not mistaken for the applied state.
 rules_version=scope-dnat-1
 
-usage() { echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE|rollback|status' >&2; exit 2; }
+usage() {
+  echo 'usage: home-swarm-host-guard.sh apply PORTS_FILE|rollback|status' >&2; exit 2
+}
 
 validate() {
-    while read -r proto port extra; do
-        case "$proto" in ''|'#'*) continue ;; tcp|udp) ;; *) echo "invalid protocol: $proto" >&2; exit 2 ;; esac
-        case "$port" in ''|*[!0-9]*) echo "invalid port: $port" >&2; exit 2 ;; esac
-        if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ] || [ -n "${extra:-}" ]; then
-            echo "invalid port row: $proto $port" >&2
-            exit 2
-        fi
-    done < "$1"
+  while read -r proto port extra; do
+    case "$proto" in '' | '#'*) continue ;; tcp | udp) ;; *)
+      echo "invalid protocol: $proto" >&2; exit 2
+      ;;
+    esac
+    case "$port" in '' | *[!0-9]*)
+      echo "invalid port: $port" >&2; exit 2
+      ;;
+    esac
+    if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ] || [ -n "${extra:-}" ]; then
+      echo "invalid port row: $proto $port" >&2
+      exit 2
+    fi
+  done <"$1"
 }
 
 [ "$#" -ge 1 ] || usage
 case "$1" in
-    apply)
-        { [ "$#" -eq 2 ] && [ -r "$2" ]; } || { echo 'readable port list required' >&2; exit 2; }
-        validate "$2"
-        checksum=$({ cat "$2"; echo "$rules_version"; } | sha256sum | cut -c1-12)
-        if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-            if iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null &&
-               iptables -w -S "$chain" | grep -q -- "--comment $checksum"; then
-                exit 0
-            fi
-            echo "$chain already exists; rollback before changing the port list" >&2
-            exit 1
-        fi
-        iptables -w -N "$chain"
-        iptables -w -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-        iptables -w -A "$chain" -i "$hub_if" -s "$hub_peer" -m conntrack --ctorigdst "$hub_addr" -j RETURN
-        for local_if in $local_ifs; do
-            iptables -w -A "$chain" -i "$local_if" -m conntrack --ctorigdst "$hub_addr" -j RETURN
-        done
-        while read -r proto port extra; do
-            case "$proto" in ''|'#'*) continue ;; esac
-            iptables -w -A "$chain" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
-                -m conntrack --ctstate DNAT \
-                -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-host: " --log-level 4
-            iptables -w -A "$chain" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
-                -m conntrack --ctstate DNAT -j DROP
-        done < "$2"
-        iptables -w -A "$chain" -m comment --comment "$checksum" -j RETURN
-        iptables -w -I DOCKER-USER 1 -j "$chain"
-        ;;
-    rollback)
-        while iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; do
-            iptables -w -D DOCKER-USER -j "$chain"
-        done
-        if iptables -w -n -L "$chain" >/dev/null 2>&1; then
-            iptables -w -F "$chain"
-            iptables -w -X "$chain"
-        fi
-        ;;
-    status)
-        iptables -w -S DOCKER-USER
-        iptables -w -S "$chain"
-        ;;
-    *) echo "unknown action: $1" >&2; exit 2 ;;
+  apply)
+    { [ "$#" -eq 2 ] && [ -r "$2" ]; } || {
+      echo 'readable port list required' >&2; exit 2
+    }
+    validate "$2"
+    checksum=$({
+      cat "$2"
+      echo "$rules_version"
+    } | sha256sum | cut -c1-12)
+    if iptables -w -n -L "$chain" >/dev/null 2>&1; then
+      if iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null &&
+        iptables -w -S "$chain" | grep -q -- "--comment $checksum"; then
+        exit 0
+      fi
+      echo "$chain already exists; rollback before changing the port list" >&2
+      exit 1
+    fi
+    iptables -w -N "$chain"
+    iptables -w -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    iptables -w -A "$chain" -i "$hub_if" -s "$hub_peer" -m conntrack --ctorigdst "$hub_addr" -j RETURN
+    for local_if in $local_ifs; do
+      iptables -w -A "$chain" -i "$local_if" -m conntrack --ctorigdst "$hub_addr" -j RETURN
+    done
+    while read -r proto port extra; do
+      case "$proto" in '' | '#'*) continue ;; esac
+      iptables -w -A "$chain" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
+        -m conntrack --ctstate DNAT \
+        -m limit --limit 6/min -j LOG --log-prefix "apiary-swarm-host: " --log-level 4
+      iptables -w -A "$chain" -m conntrack --ctstate NEW --ctproto "$proto" --ctorigdstport "$port" \
+        -m conntrack --ctstate DNAT -j DROP
+    done <"$2"
+    iptables -w -A "$chain" -m comment --comment "$checksum" -j RETURN
+    iptables -w -I DOCKER-USER 1 -j "$chain"
+    ;;
+  rollback)
+    while iptables -w -C DOCKER-USER -j "$chain" 2>/dev/null; do
+      iptables -w -D DOCKER-USER -j "$chain"
+    done
+    if iptables -w -n -L "$chain" >/dev/null 2>&1; then
+      iptables -w -F "$chain"
+      iptables -w -X "$chain"
+    fi
+    ;;
+  status)
+    iptables -w -S DOCKER-USER
+    iptables -w -S "$chain"
+    ;;
+  *)
+    echo "unknown action: $1" >&2; exit 2
+    ;;
 esac

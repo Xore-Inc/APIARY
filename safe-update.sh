@@ -22,8 +22,10 @@ snapshot_dir=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --snapshot-dir) snapshot_dir="${2:?--snapshot-dir requires a value}"; shift 2 ;;
-    -h|--help)
+    --snapshot-dir)
+      snapshot_dir="${2:?--snapshot-dir requires a value}"; shift 2
+      ;;
+    -h | --help)
       sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
@@ -47,13 +49,13 @@ log() { printf '[safe-update] %s\n' "$*"; }
 mkdir -p "$snapshot_dir"
 
 log "recording current git state"
-git -C "$STACK_DIR" rev-parse HEAD > "$snapshot_dir/git-head-sha.txt"
-git -C "$STACK_DIR" status --short > "$snapshot_dir/git-status.txt" || true
+git -C "$STACK_DIR" rev-parse HEAD >"$snapshot_dir/git-head-sha.txt"
+git -C "$STACK_DIR" status --short >"$snapshot_dir/git-status.txt" || true
 # Uncommitted changes to files git already tracks -- config drift a plain
 # commit SHA wouldn't reveal (e.g. a hand-edited compose file that was
 # never committed). Untracked drift (.env, per-stack config not in git)
 # is captured separately below since `git diff` can't see it at all.
-git -C "$STACK_DIR" diff > "$snapshot_dir/git-diff-tracked.patch" || true
+git -C "$STACK_DIR" diff >"$snapshot_dir/git-diff-tracked.patch" || true
 
 log "backing up .env files (not .env.example)"
 mkdir -p "$snapshot_dir/env"

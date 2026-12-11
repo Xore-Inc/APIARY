@@ -26,57 +26,57 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 extract_rules_ports() {
-    proto="$1"
-    grep -oE 'RULES=[^"]*' "$compose_file" \
-        | sed 's/^RULES=//' \
-        | tr ' ' '\n' \
-        | grep "^${proto}:" \
-        | cut -d: -f2 \
-        | sort -u
+  proto="$1"
+  grep -oE 'RULES=[^"]*' "$compose_file" |
+    sed 's/^RULES=//' |
+    tr ' ' '\n' |
+    grep "^${proto}:" |
+    cut -d: -f2 |
+    sort -u
 }
 
 extract_fw_ports() {
-    proto="$1"
-    # Both backends now share the TCP_PORTS/UDP_PORTS variables (the ufw loop
-    # iterates them too), so one extraction serves both.
-    case "$proto" in
-        tcp) grep -oE '^TCP_PORTS=".*"' "$firewall_script" | grep -oE '[0-9]+' | sort -u ;;
-        udp) grep -oE '^UDP_PORTS=".*"' "$firewall_script" | grep -oE '[0-9]+' | sort -u ;;
-    esac
+  proto="$1"
+  # Both backends now share the TCP_PORTS/UDP_PORTS variables (the ufw loop
+  # iterates them too), so one extraction serves both.
+  case "$proto" in
+    tcp) grep -oE '^TCP_PORTS=".*"' "$firewall_script" | grep -oE '[0-9]+' | sort -u ;;
+    udp) grep -oE '^UDP_PORTS=".*"' "$firewall_script" | grep -oE '[0-9]+' | sort -u ;;
+  esac
 }
 
 is_excepted() {
-    proto="$1"
-    port="$2"
-    for e in $EXCEPTIONS; do
-        case "$e" in
-            "${proto}:${port}:"*) return 0 ;;
-        esac
-    done
-    return 1
+  proto="$1"
+  port="$2"
+  for e in $EXCEPTIONS; do
+    case "$e" in
+      "${proto}:${port}:"*) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 report() {
-    label="$1"
-    proto="$2"
-    ports="$3"
-    found=0
-    for port in $ports; do
-        if is_excepted "$proto" "$port"; then
-            continue
-        fi
-        echo "$label: $proto/$port"
-        found=1
-    done
-    return $found
+  label="$1"
+  proto="$2"
+  ports="$3"
+  found=0
+  for port in $ports; do
+    if is_excepted "$proto" "$port"; then
+      continue
+    fi
+    echo "$label: $proto/$port"
+    found=1
+  done
+  return $found
 }
 
 status=0
 
-extract_rules_ports tcp > "$tmp/rules_tcp"
-extract_rules_ports udp > "$tmp/rules_udp"
-extract_fw_ports tcp > "$tmp/fw_tcp"
-extract_fw_ports udp > "$tmp/fw_udp"
+extract_rules_ports tcp >"$tmp/rules_tcp"
+extract_rules_ports udp >"$tmp/rules_udp"
+extract_fw_ports tcp >"$tmp/fw_tcp"
+extract_fw_ports udp >"$tmp/fw_udp"
 
 missing_tcp="$(comm -23 "$tmp/rules_tcp" "$tmp/fw_tcp")"
 missing_udp="$(comm -23 "$tmp/rules_udp" "$tmp/fw_udp")"
@@ -89,7 +89,7 @@ report "honeypot-firewall.sh opens this but portbridge does not forward it" tcp 
 report "honeypot-firewall.sh opens this but portbridge does not forward it" udp "$extra_udp" || status=1
 
 if [ "$status" -eq 0 ]; then
-    echo "OK: honeypot-firewall.sh matches portbridge's RULES exactly."
+  echo "OK: honeypot-firewall.sh matches portbridge's RULES exactly."
 fi
 
 exit "$status"

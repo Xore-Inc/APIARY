@@ -22,12 +22,16 @@ wait_gpu_free() {
 }
 start_vllm() {
   local extra_flags="$1"
-  free_gpu; wait_gpu_free
+  free_gpu
+  wait_gpu_free
   # shellcheck disable=SC2086
   docker run -d --name vllm-tune --gpus all -v "$WORK/rex86-merged":/model -p 18000:8000 \
     vllm/vllm-openai:v0.26.0@sha256:ffb2d59b1c059a5bd8d781320c9f5189de8293693b7d95da54befddaa54abf52 --model /model --dtype float16 --max-model-len 4096 \
     --gpu-memory-utilization 0.85 $extra_flags
-  for i in $(seq 1 40); do curl -sf http://127.0.0.1:18000/v1/models >/dev/null 2>&1 && return 0; sleep 5; done
+  for i in $(seq 1 40); do
+    curl -sf http://127.0.0.1:18000/v1/models >/dev/null 2>&1 && return 0
+    sleep 5
+  done
   echo "WARNING: vllm-tune did not come up in time"
   docker logs vllm-tune 2>&1 | tail -60
   return 1

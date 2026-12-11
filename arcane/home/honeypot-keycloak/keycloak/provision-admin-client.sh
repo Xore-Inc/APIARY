@@ -38,7 +38,7 @@ if [[ -f "${BOOT_SECRET}" ]]; then
 
   uuid="$(kc_client_uuid master "${ADMIN_ID}")"
   if [[ -z "${uuid}" ]]; then
-    python3 - "${ADMIN_ID}" > "${kc_tmp}/client.json" <<'EOF'
+    python3 - "${ADMIN_ID}" >"${kc_tmp}/client.json" <<'EOF'
 import json, sys
 json.dump({
     "clientId": sys.argv[1],
@@ -69,7 +69,7 @@ EOF
   fi
 
   sa_id="$(kc_api GET "/master/clients/${uuid}/service-account-user" | kc_json 'd["id"]')"
-  kc_api GET /master/roles/admin | python3 -c 'import json,sys; json.dump([json.load(sys.stdin)], sys.stdout)' > "${kc_tmp}/role.json"
+  kc_api GET /master/roles/admin | python3 -c 'import json,sys; json.dump([json.load(sys.stdin)], sys.stdout)' >"${kc_tmp}/role.json"
   kc_api POST "/master/users/${sa_id}/role-mappings/realm" "${kc_tmp}/role.json" >/dev/null
   echo "granted master realm role admin to service-account-${ADMIN_ID}"
 

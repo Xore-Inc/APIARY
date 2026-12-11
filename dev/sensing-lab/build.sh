@@ -12,4 +12,4 @@ ENGINE="${ENGINE:-podman}"
 echo
 echo "sensing-lab: loaded Zeek plugins in ${IMAGE}:"
 "$ENGINE" run --rm --entrypoint /bin/bash "$IMAGE" \
-    -lc 'cat /usr/local/share/zeek-lab/loaded-plugins.txt'
+  -lc 'cat /usr/local/share/zeek-lab/loaded-plugins.txt'

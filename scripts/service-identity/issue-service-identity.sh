@@ -37,11 +37,15 @@ case "${2:-}" in
   --registry) registry=${3:?--registry needs a file} ;;
   --activate) activate=${3:?--activate needs a kid} ;;
   "") ;;
-  *) echo "unknown option ${2}" >&2; exit 2 ;;
+  *)
+    echo "unknown option ${2}" >&2; exit 2
+    ;;
 esac
 case "$caller" in
-  diagnostics|dashboard|vps-export) ;;
-  *) echo "usage: $0 <caller> [--registry FILE]; known callers: diagnostics, dashboard (trust::Caller), vps-export (the dashboard's EXPORT_CALLERS)" >&2; exit 2 ;;
+  diagnostics | dashboard | vps-export) ;;
+  *)
+    echo "usage: $0 <caller> [--registry FILE]; known callers: diagnostics, dashboard (trust::Caller), vps-export (the dashboard's EXPORT_CALLERS)" >&2; exit 2
+    ;;
 esac
 if [[ $(id -u) -ne 0 && -z "${SERVICE_IDENTITY_ALLOW_NONROOT:-}" ]]; then
   echo "run as root: the private key must be root 0600" >&2
@@ -51,12 +55,14 @@ fi
 umask 077
 install -d -m 0700 "$dir"
 point_at() {
-  printf '%s\n' "$1" > "$dir/$caller.kid.tmp"
+  printf '%s\n' "$1" >"$dir/$caller.kid.tmp"
   chmod 0600 "$dir/$caller.kid.tmp"
   mv -f "$dir/$caller.kid.tmp" "$dir/$caller.kid"
 }
 if [[ -n "$activate" ]]; then
-  [[ "$activate" =~ ^$caller-[0-9]{8}-[0-9a-f]{6}$ && -f "$dir/$activate.key" ]] || { echo "no key $activate for $caller in $dir" >&2; exit 2; }
+  [[ "$activate" =~ ^$caller-[0-9]{8}-[0-9a-f]{6}$ && -f "$dir/$activate.key" ]] || {
+    echo "no key $activate for $caller in $dir" >&2; exit 2
+  }
   point_at "$activate"
   echo "activated $activate: the minter now signs with it"
   exit 0
@@ -72,7 +78,10 @@ line="$kid $caller $public"
 if [[ -n "$registry" ]]; then
   install -d -m 0755 "$(dirname "$registry")"
   tmp=$(mktemp "$registry.XXXXXX")
-  { [[ -f "$registry" ]] && cat "$registry"; printf '%s\n' "$line"; } > "$tmp"
+  {
+    [[ -f "$registry" ]] && cat "$registry"
+    printf '%s\n' "$line"
+  } >"$tmp"
   chmod 0644 "$tmp"
   mv -f "$tmp" "$registry"
   echo "registered $kid in $registry"

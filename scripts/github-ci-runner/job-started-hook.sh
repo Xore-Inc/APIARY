@@ -25,10 +25,11 @@ set -euo pipefail
 event="${GITHUB_EVENT_NAME:-}"
 
 case "$event" in
-  pull_request|pull_request_target|pull_request_review|pull_request_review_comment)
+  pull_request | pull_request_target | pull_request_review | pull_request_review_comment)
     ;;
   *)
-    exit 0 ;;
+    exit 0
+    ;;
 esac
 
 deny() {

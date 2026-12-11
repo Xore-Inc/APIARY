@@ -16,21 +16,33 @@
 #
 # Writes PREFIX/PROVENANCE (version, tarball sha256, signing fingerprint, configure line).
 set -euo pipefail
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 version=11.1.4
 prefix=/opt/apiary-qemu-aarch64
 # QEMU release signing key (Michael Roth), www.qemu.org/download/ "GPG public key".
 fingerprint=CEACC9E15534EBABB82D3FA03353C9CEF108B584
 while (($#)); do
   case $1 in
-    --version) version=${2:?}; shift ;;
-    --prefix) prefix=${2:?}; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
-    *) echo "unknown argument $1" >&2; exit 2 ;;
+    --version)
+      version=${2:?}; shift
+      ;;
+    --prefix)
+      prefix=${2:?}; shift
+      ;;
+    -h | --help)
+      sed -n '2,20p' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument $1" >&2; exit 2
+      ;;
   esac
   shift
 done
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version" >&2; exit 2; }
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+  echo "bad version" >&2; exit 2
+}
 
 # libfdt from the distribution (CRB), so the build fetches nothing beyond the
 # signed tarball (without it meson clones QEMU's dtc subproject from git).
@@ -49,7 +61,9 @@ install -d -m 0700 "$GNUPGHOME"
 gpg --quiet --batch --keyserver hkps://keys.openpgp.org --recv-keys "$fingerprint"
 gpg --batch --export "$fingerprint" >release-key.gpg
 got=$(gpg --batch --with-colons --show-keys release-key.gpg | awk -F: '$1 == "fpr" {print $10; exit}')
-[[ $got == "$fingerprint" ]] || { echo "release key fingerprint $got is not the pinned $fingerprint" >&2; exit 1; }
+[[ $got == "$fingerprint" ]] || {
+  echo "release key fingerprint $got is not the pinned $fingerprint" >&2; exit 1
+}
 gpgconf --kill all 2>/dev/null || true
 gpgv --keyring "$work/release-key.gpg" "qemu-$version.tar.xz.sig" "qemu-$version.tar.xz"
 sha=$(sha256sum "qemu-$version.tar.xz" | cut -d' ' -f1)
@@ -59,7 +73,9 @@ conf=(--prefix="$prefix" --target-list=aarch64-softmmu --disable-user --disable-
   --disable-sdl --disable-opengl --disable-spice --disable-werror --enable-slirp --enable-seccomp
   --enable-cap-ng --enable-vnc --enable-tcg --enable-fdt=system)
 ./configure "${conf[@]}" >"$work/configure.log"
-make -j"$(nproc)" >"$work/make.log" 2>&1 || { tail -40 "$work/make.log" >&2; exit 1; }
+make -j"$(nproc)" >"$work/make.log" 2>&1 || {
+  tail -40 "$work/make.log" >&2; exit 1
+}
 rm -rf -- "$prefix"
 make install >"$work/install.log" 2>&1
 chown -R root:root "$prefix"

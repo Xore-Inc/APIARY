@@ -11,7 +11,9 @@
 # one linear chain, not two independent path units racing each other).
 set -euo pipefail
 
-[[ ${EUID} -eq 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ ${EUID} -eq 0 ]] || {
+  echo "Run as root" >&2; exit 1
+}
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 target=/usr/local/libexec/honeypot-sandbox/windows
@@ -106,8 +108,8 @@ install -m 0644 -o root -g root "$script_dir/../../analysis/archive_diagnostics.
 install -m 0755 -o root -g root "$script_dir/archive-diagnostics.sh" "$target/archive-diagnostics.sh"
 
 for unit in honeypot-windows-sandbox-worker.service honeypot-windows-sandbox-worker.path honeypot-windows-sandbox-web-requests.service \
-    honeypot-windows-golden-image-status.service honeypot-windows-golden-image-status.timer \
-    archive-diagnostics.service archive-diagnostics.timer; do
+  honeypot-windows-golden-image-status.service honeypot-windows-golden-image-status.timer \
+  archive-diagnostics.service archive-diagnostics.timer; do
   install -m 0644 -o root -g root "$script_dir/$unit" "/etc/systemd/system/$unit"
 done
 install -m 0644 -o root -g root "$script_dir/vnc-bridge/honeypot-windows-vnc-bridge.service" \
@@ -134,7 +136,10 @@ systemctl enable --now honeypot-windows-golden-image-status.timer
 systemctl start honeypot-windows-golden-image-status.service || true
 # #3980: the VNC bridge needs its token and is not started by default.
 if [[ ! -s /etc/apiary/vnc-bridge-token ]]; then
-  (umask 077; python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))' > /etc/apiary/vnc-bridge-token)
+  (
+    umask 077
+    python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))' >/etc/apiary/vnc-bridge-token
+  )
 fi
 systemctl disable --now honeypot-windows-vnc-bridge.service 2>/dev/null || true
 systemctl enable --now honeypot-windows-gateway.service

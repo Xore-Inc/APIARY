@@ -51,6 +51,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -395,7 +396,7 @@ def test_elasticsearch_setup_keeps_a_bounded_non_fatal_arkime_wait():
     """The wait is an ordering nicety, not the fix -- it must not become a hang."""
     text = ES_SETUP.read_text(encoding="utf-8")
     assert "arkime_legacy_wait=60" in text
-    assert "arkime_legacy_wait=$(( arkime_legacy_wait - 2 ))" in text
+    assert re.search(r"arkime_legacy_wait=\$\(\(\s*arkime_legacy_wait - 2\s*\)\)", text)
     # The old message promised a permanent failure; the shadow makes the worst
     # case a needless shadow/restore cycle instead.
     assert "see #2961" not in text, "the timeout message still claims db.pl cannot recover"

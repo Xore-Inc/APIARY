@@ -49,12 +49,12 @@ reap_stale_fixtures() {
   now="$(date -u +%s)"
   for id in $(docker ps -aq --filter "name=^/${prefix}" 2>/dev/null); do
     epoch="$(fixture_created_epoch "$(docker inspect -f '{{.Created}}' "${id}" 2>/dev/null)")" || continue
-    [ "$(( now - epoch ))" -ge "${reap_min_age_s}" ] || continue
+    [ "$((now - epoch))" -ge "${reap_min_age_s}" ] || continue
     docker rm -fv "${id}" >/dev/null 2>&1 || true
   done
   for id in $(docker network ls -q --filter "name=^${prefix}" 2>/dev/null); do
     epoch="$(fixture_created_epoch "$(docker network inspect -f '{{.Created}}' "${id}" 2>/dev/null)")" || continue
-    [ "$(( now - epoch ))" -ge "${reap_min_age_s}" ] || continue
+    [ "$((now - epoch))" -ge "${reap_min_age_s}" ] || continue
     docker network rm "${id}" >/dev/null 2>&1 || true
   done
 }
@@ -62,9 +62,11 @@ reap_stale_fixtures 'kctest-import-'
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "${script_dir}/.." && pwd)"
-realm_file="${repo_root}/arcane/home/honeypot-keycloak/keycloak/realm/apiary-realm.json"  # #1502
+realm_file="${repo_root}/arcane/home/honeypot-keycloak/keycloak/realm/apiary-realm.json" # #1502
 
-command -v docker >/dev/null || { printf 'docker is required\n' >&2; exit 1; }
+command -v docker >/dev/null || {
+  printf 'docker is required\n' >&2; exit 1
+}
 
 network="kctest-import-$$"
 pg="kctest-import-pg-$$"
@@ -100,7 +102,7 @@ trap cleanup EXIT
 # 127.0.0.1:<port> origin. Fine here: this script only proves the *import*
 # succeeds, it never drives a login through these URLs.
 sed -E "s|https://[a-zA-Z0-9.-]*\\.example\\.invalid|http://127.0.0.1:${kc_port}|g" \
-  "${realm_file}" > "${rendered_realm}"
+  "${realm_file}" >"${rendered_realm}"
 # mktemp defaults to 0600, owned by whatever host UID runs this script. The
 # Keycloak container reads this bind-mounted file as its own non-root
 # in-container user -- on a CI runner that UID doesn't match the host UID

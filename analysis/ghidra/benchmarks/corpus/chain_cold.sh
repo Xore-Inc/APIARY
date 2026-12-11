@@ -23,7 +23,7 @@ set -u
 BASE=${BASE:-/var/benchmarks}
 RESULTS=${RESULTS:-$BASE/1947full}
 TAGLIST=${TAGLIST:-$BASE/models_requant.txt}
-MAX_WAIT_MIN=${MAX_WAIT_MIN:-4320}   # 72h
+MAX_WAIT_MIN=${MAX_WAIT_MIN:-4320} # 72h
 
 log() { echo "$(date -u +%FT%TZ) $*"; }
 
@@ -40,7 +40,9 @@ print(done, len(tags))
 EOF
 }
 
-[ -s "$TAGLIST" ] || { log "ABORT: $TAGLIST is empty -- nothing to wait for"; exit 1; }
+[ -s "$TAGLIST" ] || {
+  log "ABORT: $TAGLIST is empty -- nothing to wait for"; exit 1
+}
 log "COLD_CHAIN_ARMED waiting for the ladder in $TAGLIST to be scored"
 
 for _ in $(seq 1 "$MAX_WAIT_MIN"); do

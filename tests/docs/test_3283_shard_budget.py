@@ -255,10 +255,13 @@ def policy_ages(text: str, retention_days: int) -> dict[str, int]:
 
 
 def _evaluate_age(expr: str, retention_days: int) -> int:
+    # Whitespace inside the arithmetic is formatting, not meaning: shfmt
+    # writes `$((retention_days * 2))` (#4460), older code `$(( ... ))`.
+    expr = re.sub(r"\s+", "", expr)
     multipliers = {
         "${retention_days}d": retention_days,
-        "$(( retention_days * 2 ))d": retention_days * 2,
-        "$(( retention_days * 6 ))d": retention_days * 6,
+        "$((retention_days*2))d": retention_days * 2,
+        "$((retention_days*6))d": retention_days * 6,
     }
     if expr not in multipliers:
         raise AssertionError(

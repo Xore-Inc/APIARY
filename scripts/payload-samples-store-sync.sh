@@ -21,9 +21,15 @@ ES=${PAYLOAD_STORE_ES:-https://elasticsearch:9243}
 CURLRC=${PAYLOAD_STORE_ES_CURLRC:-/etc/apiary/es-clients/apiary-payload-store.curlrc}
 ES_CA=${PAYLOAD_STORE_ES_CA:-/etc/apiary/es-ca/ca.crt}
 
-[[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
-mountpoint -q "$MOUNT" || { echo "$MOUNT is not mounted; refusing to write" >&2; exit 1; }
-[[ -s $PASS ]] || { echo "passphrase file $PASS missing or empty" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || {
+  echo "run as root" >&2; exit 1
+}
+mountpoint -q "$MOUNT" || {
+  echo "$MOUNT is not mounted; refusing to write" >&2; exit 1
+}
+[[ -s $PASS ]] || {
+  echo "passphrase file $PASS missing or empty" >&2; exit 1
+}
 
 WORK=$(mktemp -d /run/apiary-payload-store.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
@@ -34,7 +40,7 @@ es_curl() {
   local tls=()
   [[ $ES != https:* ]] || tls=(--cacert "$ES_CA")
   if [[ -s $CURLRC ]]; then
-    docker exec -i "$WORKER" curl -K - "${tls[@]}" "$@" < "$CURLRC"
+    docker exec -i "$WORKER" curl -K - "${tls[@]}" "$@" <"$CURLRC"
   else
     docker exec "$WORKER" curl "${tls[@]}" "$@"
   fi
@@ -43,12 +49,12 @@ es_curl() {
 es_curl -sf -m 300 -H 'Content-Type: application/json' \
   "$ES/dashboard-payload-inventory-v1/_search?size=10000" \
   -d '{"size":10000,"track_total_hits":true,"query":{"match_all":{}},"_source":{"excludes":["Preview","AnalysisPath"]}}' \
-  > "$WORK/inventory.json"
+  >"$WORK/inventory.json"
 
 es_curl -sf -m 300 -H 'Content-Type: application/json' \
   "$ES/yara-analysis-v1/_search?size=10000" \
   -d '{"size":10000,"track_total_hits":true,"query":{"match_all":{}},"_source":["file.hash.sha256","yara.matches"]}' \
-  > "$WORK/yara.json"
+  >"$WORK/yara.json"
 
 exec nice -n 10 ionice -c3 /usr/bin/python3 -I "$ROOT/payload-samples-store.py" \
   --inventory "$WORK/inventory.json" \

@@ -15,29 +15,29 @@ LOGS_MAX_BYTES="${LOGS_MAX_BYTES:-$((500 * 1024 * 1024))}"
 
 dir_bytes() { du -sb "$1" 2>/dev/null | cut -f1 || echo 0; }
 
-mb() { echo $(( $1 / 1024 / 1024 )); }
+mb() { echo $(($1 / 1024 / 1024)); }
 
 group_total() {
-    # $1 = glob prefix under var/ ("pcap" or "logs")
-    local total=0 d
-    for d in "${here}"/var/"$1"*; do
-        [[ -d "$d" ]] || continue
-        total=$(( total + $(dir_bytes "$d") ))
-    done
-    echo "$total"
+  # $1 = glob prefix under var/ ("pcap" or "logs")
+  local total=0 d
+  for d in "${here}"/var/"$1"*; do
+    [[ -d "$d" ]] || continue
+    total=$((total + $(dir_bytes "$d")))
+  done
+  echo "$total"
 }
 
 report_group() {
-    local label="$1" prefix="$2" cap="$3"
-    local total pct d used
-    total=$(group_total "$prefix")
-    pct=$(( cap > 0 ? total * 100 / cap : 0 ))
-    printf '  %-6s TOTAL %6s MB / %6s MB  (%3s%%)\n' "$label" "$(mb "$total")" "$(mb "$cap")" "$pct"
-    for d in "${here}"/var/"$prefix"*; do
-        [[ -d "$d" ]] || continue
-        used=$(dir_bytes "$d")
-        printf '           %-16s %6s MB\n' "$(basename "$d")" "$(mb "$used")"
-    done
+  local label="$1" prefix="$2" cap="$3"
+  local total pct d used
+  total=$(group_total "$prefix")
+  pct=$((cap > 0 ? total * 100 / cap : 0))
+  printf '  %-6s TOTAL %6s MB / %6s MB  (%3s%%)\n' "$label" "$(mb "$total")" "$(mb "$cap")" "$pct"
+  for d in "${here}"/var/"$prefix"*; do
+    [[ -d "$d" ]] || continue
+    used=$(dir_bytes "$d")
+    printf '           %-16s %6s MB\n' "$(basename "$d")" "$(mb "$used")"
+  done
 }
 
 echo "sensing-lab disk usage:"

@@ -37,7 +37,13 @@ sample_roots=(/var/lib/docker/volumes/dionaea-lib/_data/binaries /opt/stacks/api
 rc=0
 
 log() { printf '%s apiary-feeds %s: %s\n' "$(date -u +%FT%TZ)" "$mode" "$*"; }
-step() { log "$*"; "$@" || { rc=2; log "FAILED: $*"; }; }
+step() {
+  log "$*"
+  "$@" || {
+    rc=2
+    log "FAILED: $*"
+  }
+}
 uks() { python3 -I "$bin/upstream-knowledge-sync.py" "$@"; }
 urf() { python3 -I "$bin/upstream-rule-feeds.py" "$@"; }
 urp() { python3 -I "$bin/upstream-reputation-feeds.py" "$@"; }
@@ -47,10 +53,14 @@ install -d -m 0755 "$knowledge" "$rules"
 # Sigma run that finds the previous one still going skips this slot.
 if [ "$mode" = sigma-run ]; then
   exec 9>/run/apiary-sigma-run.lock
-  flock -n 9 || { log "previous Sigma run still running, skipping"; exit 0; }
+  flock -n 9 || {
+    log "previous Sigma run still running, skipping"; exit 0
+  }
 elif [ "$mode" = reputation ]; then
   exec 9>/run/apiary-reputation.lock
-  flock -n 9 || { log "previous reputation pass still running, skipping"; exit 0; }
+  flock -n 9 || {
+    log "previous reputation pass still running, skipping"; exit 0
+  }
 else
   exec 9>/run/apiary-feeds.lock
   flock 9
@@ -67,13 +77,14 @@ es_run() { # es_run <user> <args...>: a throwaway container on the ES client net
 yara_build() {
   local image
   image=$(docker inspect hp-yara-scanner --format '{{.Image}}' 2>/dev/null) || image=honeypot-payload-analysis-yara-scanner:latest
-  urf benign-list | sed 's|^|/benign|' > "$rules/benign.txt" || return 1
+  urf benign-list | sed 's|^|/benign|' >"$rules/benign.txt" || return 1
   local mounts=(-v /usr/bin:/benign/usr/bin:ro -v /usr/sbin:/benign/usr/sbin:ro -v /usr/lib64:/benign/usr/lib64:ro)
   [ -d /opt/CAPEv2/analyzer/windows/bin ] && mounts+=(-v /opt/CAPEv2/analyzer/windows/bin:/benign/opt/CAPEv2/analyzer/windows/bin:ro)
   local args=() i=0
   for d in "${sample_roots[@]}"; do
     [ -d "$d" ] || continue
-    mounts+=(-v "$d:/samples/$i:ro"); args+=(--sample-root "/samples/$i")
+    mounts+=(-v "$d:/samples/$i:ro")
+    args+=(--sample-root "/samples/$i")
     [ -f "$d/$expect_sha" ] && args+=(--expect "$expect_sha:/samples/$i/$expect_sha")
     i=$((i + 1))
   done
@@ -157,7 +168,9 @@ sandbox_ids_rules() {
   # writes $rules/status/suricata-sandbox.json, which `load` publishes. Each run
   # records the release it used (sandbox/ids/sbx_ids.py).
   local ids=/usr/local/libexec/honeypot-sandbox/ids/sbx_ids.py
-  [ -f "$ids" ] || { log "sandbox IDS not installed (sandbox/install-run-targets.sh), skipping"; return 0; }
+  [ -f "$ids" ] || {
+    log "sandbox IDS not installed (sandbox/install-run-targets.sh), skipping"; return 0
+  }
   SANDBOX_IDS_RULES="$rules/suricata-sandbox" APIARY_RULES_ROOT="$rules" timeout 2400 python3 -I "$ids" update-rules
 }
 
@@ -205,7 +218,9 @@ case "$mode" in
     step rep_load --mode lookups
     step rep_load --mode status
     ;;
-  *) echo "unknown mode $mode" >&2; exit 2 ;;
+  *)
+    echo "unknown mode $mode" >&2; exit 2
+    ;;
 esac
 log "done rc=$rc"
 exit "$rc"

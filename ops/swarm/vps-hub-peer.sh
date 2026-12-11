@@ -60,20 +60,39 @@ file_key() { if [ -s "$1" ]; then tr -d ' \t\r\n' <"$1"; fi; }
 # the blocks that were printed are still valid.
 render() {
   peers_file=$1 home_addr=$2 home_pub=$3
-  [ -r "$peers_file" ] || { echo "cannot read hub peer list $peers_file" >&2; return 2; }
+  [ -r "$peers_file" ] || {
+    echo "cannot read hub peer list $peers_file" >&2; return 2
+  }
   status=0 seen_names=' ' seen_addrs=' ' home_found=
   # The list is read on fd 3 so nothing in the loop (wg, awk) can eat it.
   while read -r name addr extra <&3; do
     case $name in '' | '#'*) continue ;; esac
-    case $name in *[!a-z0-9-]*) echo "bad hub peer name '$name' in $peers_file" >&2; return 2 ;; esac
-    case $addr in '' | *[!0-9.]*) echo "bad hub address '$addr' for $name in $peers_file" >&2; return 2 ;; esac
-    [ -z "$extra" ] || { echo "unexpected column '$extra' for $name in $peers_file" >&2; return 2; }
-    case $seen_names in *" $name "*) echo "duplicate hub peer $name" >&2; return 2 ;; esac
-    case $seen_addrs in *" $addr "*) echo "duplicate hub address $addr" >&2; return 2 ;; esac
+    case $name in *[!a-z0-9-]*)
+      echo "bad hub peer name '$name' in $peers_file" >&2; return 2
+      ;;
+    esac
+    case $addr in '' | *[!0-9.]*)
+      echo "bad hub address '$addr' for $name in $peers_file" >&2; return 2
+      ;;
+    esac
+    [ -z "$extra" ] || {
+      echo "unexpected column '$extra' for $name in $peers_file" >&2; return 2
+    }
+    case $seen_names in *" $name "*)
+      echo "duplicate hub peer $name" >&2; return 2
+      ;;
+    esac
+    case $seen_addrs in *" $addr "*)
+      echo "duplicate hub address $addr" >&2; return 2
+      ;;
+    esac
     seen_names="$seen_names$name " seen_addrs="$seen_addrs$addr "
 
     pub='' psk=''
-    if [ "$addr" = "$home_addr" ]; then home_found=1; pub=$home_pub; fi
+    if [ "$addr" = "$home_addr" ]; then
+      home_found=1
+      pub=$home_pub
+    fi
     [ -n "$pub" ] || pub=$(conf_field PublicKey "$addr")
     [ -n "$pub" ] || pub=$(file_key "$wg_dir/$name.pub")
     psk=$(conf_field PresharedKey "$addr")
@@ -116,14 +135,18 @@ render() {
 
 case "${1:-}" in
   add)
-    [ "$#" -eq 5 ] || { echo 'usage: add PUBKEY_FILE PSK_FILE ADDR NAME' >&2; exit 2; }
+    [ "$#" -eq 5 ] || {
+      echo 'usage: add PUBKEY_FILE PSK_FILE ADDR NAME' >&2; exit 2
+    }
     pub=$(cat "$2")
     wg set wg0 peer "$pub" preshared-key "$3" allowed-ips "$4/32" persistent-keepalive 25
     if ! grep -qxF "PublicKey = $pub" "$conf"; then
       umask 077
-      { printf '\n[Peer]\n# %s\nPublicKey = %s\nPresharedKey = ' "$5" "$pub"
+      {
+        printf '\n[Peer]\n# %s\nPublicKey = %s\nPresharedKey = ' "$5" "$pub"
         cat "$3"
-        printf 'AllowedIPs = %s/32\nPersistentKeepalive = 25\n' "$4"; } >>"$conf"
+        printf 'AllowedIPs = %s/32\nPersistentKeepalive = 25\n' "$4"
+      } >>"$conf"
     fi
     # Keep the keys where install-vps.sh's render looks for them (#3619).
     for kind in pub psk; do
@@ -133,8 +156,12 @@ case "${1:-}" in
     done
     ;;
   arm)
-    [ "$#" -ge 2 ] || { echo 'usage: arm PUBKEY_FILE [10min]' >&2; exit 2; }
-    systemctl is-active --quiet "$unit.timer" && { echo 'rollback already armed' >&2; exit 1; }
+    [ "$#" -ge 2 ] || {
+      echo 'usage: arm PUBKEY_FILE [10min]' >&2; exit 2
+    }
+    systemctl is-active --quiet "$unit.timer" && {
+      echo 'rollback already armed' >&2; exit 1
+    }
     install -d -m 0700 "$backup_root"
     saved="$backup_root/wg0.conf.$(date -u +%Y%m%dT%H%M%SZ)"
     install -m 0600 "$conf" "$saved"
@@ -146,15 +173,22 @@ case "${1:-}" in
     ;;
   disarm) systemctl stop "$unit.timer" ;;
   remove)
-    [ "$#" -eq 3 ] || { echo 'usage: remove PUBKEY_FILE CONF_BACKUP' >&2; exit 2; }
+    [ "$#" -eq 3 ] || {
+      echo 'usage: remove PUBKEY_FILE CONF_BACKUP' >&2; exit 2
+    }
     wg set wg0 peer "$(cat "$2")" remove
     install -m 0600 "$3" "$conf"
     ;;
   render)
-    case $# in 2 | 3 | 4) ;; *) echo 'usage: render PEERS_FILE [HOME_ADDR [HOME_PUB]]' >&2; exit 2 ;; esac
+    case $# in 2 | 3 | 4) ;; *)
+      echo 'usage: render PEERS_FILE [HOME_ADDR [HOME_PUB]]' >&2; exit 2
+      ;;
+    esac
     rc=0
     render "$2" "${3:-}" "${4:-}" || rc=$?
     exit "$rc"
     ;;
-  *) sed -n '2,15p' "$0" >&2; exit 2 ;;
+  *)
+    sed -n '2,15p' "$0" >&2; exit 2
+    ;;
 esac

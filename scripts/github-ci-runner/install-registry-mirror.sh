@@ -79,15 +79,28 @@ username=""
 token=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --username) username="$2"; shift 2 ;;
-    --token)    token="$2";    shift 2 ;;
-    --bind)     BIND_ADDR="${2%%:*}"; BIND_PORT="${2##*:}"; shift 2 ;;
-    --data-dir) DATA_DIR="$2"; shift 2 ;;
+    --username)
+      username="$2"; shift 2
+      ;;
+    --token)
+      token="$2"; shift 2
+      ;;
+    --bind)
+      BIND_ADDR="${2%%:*}"
+      BIND_PORT="${2##*:}"; shift 2
+      ;;
+    --data-dir)
+      DATA_DIR="$2"; shift 2
+      ;;
     # Print the header, whatever length it has grown to: everything between
     # the shebang and the first line of code. A hardcoded range silently
     # truncated the usage text the moment #3380 lengthened the header.
-    -h|--help)  awk 'NR==1{next} /^set -euo/{exit} {print}' "$0"; exit 0 ;;
-    *) echo "unknown argument: $1" >&2; exit 2 ;;
+    -h | --help)
+      awk 'NR==1{next} /^set -euo/{exit} {print}' "$0"; exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2; exit 2
+      ;;
   esac
 done
 

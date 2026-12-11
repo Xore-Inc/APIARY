@@ -24,28 +24,28 @@
 # homeserver-pinned stacks run.
 
 task_container() {
-    if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
-        echo "task_container: usage: task_container SWARM_SERVICE COMPOSE_NAME" >&2
-        return 2
-    fi
-    _tc_names=$(
-        docker ps --filter "label=com.docker.swarm.service.name=$1" --filter status=running \
-            --format '{{.Names}}' 2>/dev/null
-        docker ps --filter "name=^$2\$" --filter status=running --format '{{.Names}}' 2>/dev/null
-    ) || true
-    _tc_count=$(printf '%s\n' "$_tc_names" | grep -c . || true)
-    case $_tc_count in
-        1)
-            printf '%s\n' "$_tc_names" | grep .
-            return 0
-            ;;
-        0)
-            echo "task_container: neither swarm service $1 nor container $2 is running on this node" >&2
-            return 1
-            ;;
-        *)
-            echo "task_container: $_tc_count running containers for $1/$2 ($(printf '%s' "$_tc_names" | tr '\n' ' ')); refusing to pick one" >&2
-            return 2
-            ;;
-    esac
+  if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
+    echo "task_container: usage: task_container SWARM_SERVICE COMPOSE_NAME" >&2
+    return 2
+  fi
+  _tc_names=$(
+    docker ps --filter "label=com.docker.swarm.service.name=$1" --filter status=running \
+      --format '{{.Names}}' 2>/dev/null
+    docker ps --filter "name=^$2\$" --filter status=running --format '{{.Names}}' 2>/dev/null
+  ) || true
+  _tc_count=$(printf '%s\n' "$_tc_names" | grep -c . || true)
+  case $_tc_count in
+    1)
+      printf '%s\n' "$_tc_names" | grep .
+      return 0
+      ;;
+    0)
+      echo "task_container: neither swarm service $1 nor container $2 is running on this node" >&2
+      return 1
+      ;;
+    *)
+      echo "task_container: $_tc_count running containers for $1/$2 ($(printf '%s' "$_tc_names" | tr '\n' ' ')); refusing to pick one" >&2
+      return 2
+      ;;
+  esac
 }

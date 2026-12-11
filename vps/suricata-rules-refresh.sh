@@ -60,13 +60,13 @@ write_status() { # write_status <ok|failed> <reloaded true|false> [error]
     updated=$(sed -n 's/.*"updated_at": "\([^"]*\)".*/\1/p' "$status_dir/rules-refresh.json" 2>/dev/null || true)
   fi
   printf '{"status": "%s", "attempted_at": "%s", "updated_at": "%s", "rules": %s, "rules_sha256": "%s", "reloaded": %s, "error": "%s"}\n' \
-    "$1" "$now" "$updated" "${count:-0}" "$sum" "$2" "${3:-}" > "$status_dir/rules-refresh.json.tmp" &&
+    "$1" "$now" "$updated" "${count:-0}" "$sum" "$2" "${3:-}" >"$status_dir/rules-refresh.json.tmp" &&
     mv "$status_dir/rules-refresh.json.tmp" "$status_dir/rules-refresh.json"
 }
 enable_live_reload="${ENABLE_LIVE_RELOAD:-}"
 
-interval="${REFRESH_INTERVAL_SECONDS:-21600}"  # 6h -- ET Open and friends do not publish more often than this
-start_delay="${START_DELAY:-21600}"            # first refresh well after the deploy-time suricata-update already ran
+interval="${REFRESH_INTERVAL_SECONDS:-21600}" # 6h -- ET Open and friends do not publish more often than this
+start_delay="${START_DELAY:-21600}"           # first refresh well after the deploy-time suricata-update already ran
 
 reload_suricata() {
   if [ -z "$enable_live_reload" ]; then
@@ -84,19 +84,19 @@ reload_suricata() {
 sleep "$start_delay"
 
 while true; do
-  if suricata-update update-sources \
-      && suricata-update enable-source et/open \
-      && suricata-update enable-source oisf/trafficid \
-      && suricata-update enable-source abuse.ch/sslbl-blacklist \
-      && suricata-update enable-source abuse.ch/sslbl-ja3 \
-      && suricata-update enable-source etnetera/aggressive \
-      && suricata-update enable-source tgreen/hunting \
-      && { suricata-update disable-source ptresearch/attackdetection || true; } \
-      && suricata-update \
-           --local /custom/rules \
-           --suricata-conf /custom/suricata.yaml \
-           --disable-conf /custom/disable.conf \
-           --no-reload
+  if suricata-update update-sources &&
+    suricata-update enable-source et/open &&
+    suricata-update enable-source oisf/trafficid &&
+    suricata-update enable-source abuse.ch/sslbl-blacklist &&
+    suricata-update enable-source abuse.ch/sslbl-ja3 &&
+    suricata-update enable-source etnetera/aggressive &&
+    suricata-update enable-source tgreen/hunting &&
+    { suricata-update disable-source ptresearch/attackdetection || true; } &&
+    suricata-update \
+      --local /custom/rules \
+      --suricata-conf /custom/suricata.yaml \
+      --disable-conf /custom/disable.conf \
+      --no-reload
   then
     if reload_suricata; then
       [ -n "$enable_live_reload" ] && write_status ok true || write_status ok false

@@ -25,3 +25,10 @@ Python is linted and formatted with ruff; CI runs `ruff check` and
 `ruff format --check` on every PR. Run both before pushing; the config and
 how to install the pinned version are in
 [docs/CI-CD.md](docs/CI-CD.md#python-lint-and-format-ruff-4460).
+
+## Shell style
+
+Shell scripts are formatted with shfmt (`-i 2 -ci`); CI runs
+`scripts/shell-format.sh` on every PR and fails on drift. Run
+`scripts/shell-format.sh --write` before pushing; details in
+[docs/CI-CD.md](docs/CI-CD.md#shell-format-shfmt-4460).
