@@ -249,6 +249,13 @@ that blocks for 30s is indistinguishable from the outage it exists to report.
 - **"Why is the dashboard empty?"** → `/api/v1/source-health` (the
   per-sensor freshness page). `/readyz` says the backend cannot write; only
   source-health says whether events are arriving.
+- **"Why did (or didn't) the dashboard toast?"** → `/api/v1/shell/summary`
+  (apiary-dashboard#578): the shell's one read per page. It carries the
+  open-alert count (every unacknowledged alert, counted by the store) with
+  the bell's words, the caller's toast preferences, and the health
+  conditions the toasts announce, derived from the source-health reading
+  (shared for 30 s, so open tabs do not recompute it). `conditions: null`
+  means source health could not be read; the shell then raises nothing.
 - **"Which commit is actually deployed?"** → `revision` on `/livez`, plus
   the image label. See below.
 
