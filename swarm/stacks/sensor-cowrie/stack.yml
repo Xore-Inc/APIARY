@@ -30,7 +30,7 @@
 # ip_enrichment tunnel join attributes by via_port, which host mode keeps).
 services:
   cowrie:
-    image: ghcr.io/xore-inc/honeypot-cowrie@sha256:efc87baa2135466174c8c61941f666e1c799be2e27ca8312047641a025b4c5a2
+    image: ghcr.io/xore-inc/honeypot-cowrie@sha256:259747f43afb366a8a7e68980779e88efee8dfbf36ad759e8acf5259029507d6
     entrypoint:
       - /bin/sh
       - -c
