@@ -34,6 +34,7 @@ use std::sync::Arc;
 
 pub mod aggregates;
 pub mod analysis_runs;
+pub mod attackers_page;
 pub mod artifacts;
 pub mod attacker_identity;
 pub mod audit;
@@ -1189,6 +1190,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(stores::campaigns))
         .routes(utoipa_axum::routes!(stores::clusters))
         .routes(utoipa_axum::routes!(stores::attackers))
+        // #578: the attacker identities list, one formatted page at a time.
+        .routes(utoipa_axum::routes!(attackers_page::page))
         // #2045: the raw evidence behind an attacker entity.
         .routes(utoipa_axum::routes!(attacker_identity::entity_events))
         .routes(utoipa_axum::routes!(stores::recordings))
