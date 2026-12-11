@@ -160,6 +160,7 @@ pub mod workbench_api;
 pub mod workbench_domain;
 pub mod workbench_es;
 pub mod workbench_orchestrator;
+pub mod workbench_targets;
 pub mod openapi;
 pub mod contract;
 
@@ -1080,6 +1081,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(mail::get))
         .routes(utoipa_axum::routes!(ml_health::list))
         .routes(utoipa_axum::routes!(gpu_queue::list))
+        // apiary-dashboard#578: the queue paged, counted and formatted here.
+        .routes(utoipa_axum::routes!(gpu_queue::page))
         .routes(utoipa_axum::routes!(gpu_queue::abort))
         .routes(utoipa_axum::routes!(aggregates::sources))
         // #578: the attack sources list, filtered, totalled and paged here.
@@ -1273,6 +1276,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(workbench_api::get_run))
         .routes(utoipa_axum::routes!(workbench_api::child_action))
         .routes(utoipa_axum::routes!(workbench_api::list_recipes, workbench_api::save_recipe))
+        // apiary-dashboard#578: the new-run dialog's sample picker, as it shows it.
+        .routes(utoipa_axum::routes!(workbench_targets::targets))
         .routes(utoipa_axum::routes!(workbench_api::list_presets, workbench_api::create_preset))
         .routes(utoipa_axum::routes!(workbench_api::update_preset, workbench_api::delete_preset))
         .routes(utoipa_axum::routes!(workbench_api::set_preset_prefs))

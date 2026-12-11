@@ -140,9 +140,14 @@ once more with the findings. Staleness bounds: summary
 or not at all.
 
 **Dashboard** (`arcane/home/honeypot-dashboard/backend-service/src/gpu_queue.rs`,
-routes `/api/v1/gpu-queue` and `/api/v1/gpu-queue/{job_id}/abort`): the payload
-workbench's "GPU queue" section lists every job (ES-only `search_index` against
-`gpu-job-queue`) and offers an Abort button on anything still `queued`.
+routes `/api/v1/gpu-queue`, `/api/v1/gpu-queue/page` and
+`/api/v1/gpu-queue/{job_id}/abort`): the payload workbench's "GPU queue"
+section reads `/page` (ES-only `search_index` against `gpu-job-queue`): 20
+jobs a page, newest first, filtered by status, with the status counts over the
+whole queue and every cell (job name, times in the operator's zone, run time,
+VRAM, result link or note) formatted by the backend (apiary-dashboard#578). It
+offers an Abort button on anything still `queued`. `/api/v1/gpu-queue` still
+answers the whole queue raw for other readers.
 Abort only has an effect before a drainer has committed to running a job
 — once `running`, the Ollama call is already in flight, matching
 `is_abort_requested()`'s own contract. Setting the flag on a

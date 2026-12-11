@@ -2086,7 +2086,23 @@ Three things about it are easy to get wrong:
 
 The installer authenticates the host daemon with the same credentials
 before pulling `registry:3`, because the bootstrap otherwise 429s on
-exactly the limit it is being installed to fix.
+exactly the limit it is being installed to fix. The image is pinned
+(`registry:3.1.4`), not the floating `registry:3` tag.
+
+**Empty blob answers (#4497).** On 2026-12-11 both mirrors, running registry
+3.1.2, answered an uncached Hub layer with `200`, the layer's `Content-Length`
+and an empty body, within 1 ms, with nothing in the registry log and no blob on
+disk; buildkit then fails with `short read: expected N bytes but got 0` and
+does not fall back to Hub. A restart of `ci-registry-mirror.service` healed it
+(the disk cache is kept). The installer therefore also installs
+`ci-registry-mirror-watch.timer` (every 3 minutes): `registry-mirror-watch.sh`
+looks in the registry's access log for a blob `GET` answered `200 0`, fetches it
+through the mirror again, and restarts the unit if the answer is still shorter
+than its `Content-Length` (at most once per 15 minutes). By hand:
+`registry-mirror-watch.sh --check-only` reports without restarting. The cause
+was not reproduced on a scratch registry; registry 3.1.3 changed when the
+in-memory blob descriptor cache is filled (distribution/distribution#5105), which
+is the candidate.
 
 ## VPS deployment
 
