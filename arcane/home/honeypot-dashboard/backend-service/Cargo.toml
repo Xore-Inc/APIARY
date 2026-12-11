@@ -26,6 +26,9 @@ async-stream = "0.3"
 base64 = "0.23"
 thiserror = "2"
 chrono = { version = "0.4", features = ["serde"] }
+# apiary-dashboard#578: the backend formats times in the operator's IANA time
+# zone (display.rs), so the dashboard only renders.
+chrono-tz = "0.10"
 futures = "0.3"
 # Payload Workbench (#1612 phase 3b): idempotency-key hashing and recipe-id
 # generation. Both need to agree with the Go tier's algorithm (SHA-256 of

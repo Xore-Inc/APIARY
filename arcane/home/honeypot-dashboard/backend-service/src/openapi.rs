@@ -487,7 +487,7 @@ fn tag_for(path: &str) -> &'static str {
         | "ml-anomalies" | "store" => "stores",
         "reports" | "run-reports" | "workbench" => "reports",
         "sandbox" | "ghidra" | "ghidra-callgraph" | "revdeck" | "cape" | "github-analysis"
-        | "artifacts" => "analysis",
+        | "artifacts" | "analysis" => "analysis",
         "export" => "export",
         "charts" => "charts",
         _ => "other",
