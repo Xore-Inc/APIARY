@@ -515,9 +515,11 @@ Rules the code enforces (`scripts/tests/test_upstream_reputation_feeds.py`):
   14 d; "not found" is cached too), a persistent queue per provider ordered by event count
   (a captured payload hash outranks a scanner), a budget per provider below its free limit
   (AbuseIPDB 500/day, VirusTotal 480/day and one call per 15.5 s, GreyNoise 40/week, CrowdSec
-  25/day, Pulsedive 40/day, URLScan 150/day, ...), pacing, exponential backoff on 429/5xx/timeouts
+  100/month at most 4 a day (the free key is 120 a month, #4468), Pulsedive 40/day, URLScan 150/day, ...), pacing, exponential backoff on 429/5xx/timeouts
   (Retry-After honoured; an exhausted day stops the provider until the next UTC day), and no retry
-  of a rejected key until its file changes;
+  of a rejected key until its file changes; a provider whose budget is spent shows `unchanged`
+  with "quota used up ... lookups resume <date>" instead of `failed` (the freshness alarm only
+  fires on a lookup service that fails with budget left);
 * a key is read from its file and placed in one request header (or, for MalShare and Pulsedive,
   which accept nothing else, the query string of one HTTPS request, never followed through a
   redirect); never in argv, logs, status files or error text.

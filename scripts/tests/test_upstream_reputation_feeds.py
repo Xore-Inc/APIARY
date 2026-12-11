@@ -476,6 +476,72 @@ def test_budget_backoff_and_rejected_keys():
         assert fake2.calls, "a new key file is tried again"
 
 
+def test_a_monthly_budget_is_spread_over_days_and_a_spent_one_is_not_a_failure():
+    # #4468: crowdsec's free key is 120 lookups a month. 25/day spent it in five
+    # days, then every attempt drew a 429 and the freshness alarm called it failed.
+    assert urf.PROVIDERS["crowdsec"]["window"] == "month"
+    assert urf.PROVIDERS["crowdsec"]["limit"] < 120
+    clock = Clock()
+    cands = [{"type": "ip", "value": f"8.8.{i}.{i}", "priority": 100 - i} for i in range(1, 40)]
+    with tempfile.TemporaryDirectory() as d:
+        kd = keydir(d, **{"crowdsec-api-key": "CROWD-KEY-0002"})
+        root = os.path.join(d, "k")
+        os.makedirs(root)
+        saved = dict(urf.PROVIDERS["crowdsec"])
+        urf.PROVIDERS["crowdsec"].update(limit=6, day_cap=2, interval=0.0)
+        try:
+            ok = Fake(lambda url, n: (404, {"message": "IP not observed"}, {}))
+            run_pass(root, kd, cands, ok, clock, only={"crowdsec"})
+            assert len(ok.calls) == 2, "the day cap spreads the month"
+            run_pass(root, kd, cands, ok, clock, only={"crowdsec"})
+            assert len(ok.calls) == 2
+            st = json.loads(Path(root, "status", "crowdsec.json").read_text())
+            assert st["status"] == "ok" and st["quota"]["day_cap"] == 2
+            for _ in range(2):  # days 2 and 3 of the month
+                clock.t += 86400
+                run_pass(root, kd, cands, ok, clock, only={"crowdsec"})
+            assert len(ok.calls) == 6, "the month's budget is a hard stop"
+            clock.t += 86400
+            run_pass(root, kd, cands, ok, clock, only={"crowdsec"})
+            assert len(ok.calls) == 6
+            st = json.loads(Path(root, "status", "crowdsec.json").read_text())
+            assert st["quota"]["used"] == 6 and st["quota"]["remaining"] == 0
+            assert st["status"] in ("ok", "unchanged") and st["status"] != "failed"
+        finally:
+            urf.PROVIDERS["crowdsec"].update(saved)
+
+
+def test_repeated_429_on_a_spent_budget_is_unchanged_not_failed_but_other_429s_still_are():
+    clock = Clock()
+    cands = [{"type": "ip", "value": f"8.8.{i}.{i}", "priority": 100 - i} for i in range(1, 10)]
+    with tempfile.TemporaryDirectory() as d:
+        kd = keydir(d, **{"crowdsec-api-key": "CROWD-KEY-0002"})
+        root = os.path.join(d, "k")
+        os.makedirs(root)
+        saved = dict(urf.PROVIDERS["crowdsec"])
+        urf.PROVIDERS["crowdsec"].update(limit=1000, day_cap=None, interval=0.0)
+        try:
+            rate = Fake(lambda url, n: (429, {"message": "slow"}, {"retry-after": "30"}))
+            for _ in range(4):
+                run_pass(root, kd, cands, rate, clock, only={"crowdsec"}, max_seconds=5)
+                clock.t += 60
+            st = json.loads(Path(root, "status", "crowdsec.json").read_text())
+            assert st["status"] == "failed", "429s with budget left are a real failure"
+            # the same 429s once the provider's month is used up: not a failure
+            db = urf.open_db(root)
+            db.execute(
+                "INSERT OR REPLACE INTO usage(source, day, n) VALUES('crowdsec', ?, 5000)",
+                (urf.day_of(clock.t),),
+            )
+            db.commit()
+            run_pass(root, kd, cands, rate, clock, only={"crowdsec"}, max_seconds=5)
+            st = json.loads(Path(root, "status", "crowdsec.json").read_text())
+            assert st["status"] == "unchanged" and "quota used up" in st["last_error"]
+            assert "lookups resume" in st["last_error"] and st["synced_at"]
+        finally:
+            urf.PROVIDERS["crowdsec"].update(saved)
+
+
 def test_missing_key_is_disabled_not_failed():
     clock = Clock()
     with tempfile.TemporaryDirectory() as d:

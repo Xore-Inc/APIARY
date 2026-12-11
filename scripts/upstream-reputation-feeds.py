@@ -1501,8 +1501,15 @@ PROVIDERS: dict[str, dict] = {
         "key": "crowdsec-api-key",
         "types": ("ip",),
         "interval": 2.0,
-        "limit": 25,
-        "window": "day",
+        # #4468: the free key is 120 lookups a MONTH (docs.crowdsec.net/u/cti_api/intro;
+        # an older plan was 50 a day). The 25/day this carried spent the month in
+        # five days and then drew a 429 on every attempt for three weeks. The
+        # budget is monthly and below the quota (headroom for `validate`), and
+        # day_cap spreads it so the top of the queue is looked up every day
+        # rather than all of it on the first.
+        "limit": 100,
+        "window": "month",
+        "day_cap": 4,
         "ttl": 5 * 86400,
         "neg_ttl": 3 * 86400,
         "api": "v2",
@@ -1807,6 +1814,14 @@ def day_of(ts: float) -> str:
 
 
 def used(db, source: str, window: str, ts: float) -> int:
+    if window == "month":
+        # Calendar month, UTC. A provider whose cycle is anniversary-based would
+        # answer 429 a little early or late; that is handled as an exhausted day.
+        row = db.execute(
+            "SELECT COALESCE(SUM(n), 0) FROM usage WHERE source=? AND day LIKE ?",
+            (source, day_of(ts)[:8] + "%"),
+        ).fetchone()
+        return int(row[0])
     total = 0
     for i in range(7 if window == "week" else 1):
         row = db.execute(
@@ -1895,6 +1910,23 @@ def enqueue(
     return n
 
 
+def quota_exhausted(db, name: str, ts: float) -> bool:
+    """Out of budget for now: the window's limit is spent, or the provider said so today."""
+    spec = PROVIDERS[name]
+    return used(db, name, spec["window"], ts) >= spec["limit"] or get_state(db, name)[
+        "exhausted_day"
+    ] == day_of(ts)
+
+
+def resumes(spec: dict, ts: float) -> str:
+    """When an exhausted budget is next available (UTC date)."""
+    if spec["window"] == "month":
+        d = dt.datetime.fromtimestamp(ts, dt.UTC)
+        first = (d.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+        return first.strftime("%Y-%m-%d")
+    return day_of(ts + 86400)
+
+
 def quota_row(db, name: str, ts: float) -> dict:
     spec = PROVIDERS[name]
     st = get_state(db, name)
@@ -1906,6 +1938,7 @@ def quota_row(db, name: str, ts: float) -> dict:
     return {
         "window": spec["window"],
         "limit": spec["limit"],
+        **({"day_cap": spec["day_cap"]} if spec.get("day_cap") else {}),
         "used": u,
         "remaining": max(0, spec["limit"] - u),
         "interval_s": spec["interval"],
@@ -2017,6 +2050,8 @@ def lookup_pass(
             if used(db, name, spec["window"], ts) >= spec["limit"] or st["exhausted_day"] == day_of(
                 ts
             ):
+                continue
+            if spec.get("day_cap") and used(db, name, "day", ts) >= spec["day_cap"]:
                 continue
             row = db.execute(
                 "SELECT indicator, itype, priority FROM queue WHERE source=? AND next_try<=? ORDER BY priority DESC, queued_at ASC LIMIT 1",
@@ -2172,6 +2207,13 @@ def finish_pass(root: str, db, report: dict, done: dict, ts: float) -> dict:
             status, err = "disabled", st["last_error"]
         elif st["key_status"] == "invalid":
             status, err = "failed", st["last_error"]
+        elif st["fails"] >= 3 and quota_exhausted(db, name, ts):
+            # #4468: repeated 429s on a spent budget are the provider working as
+            # limited, not a failure. The pass had nothing it was allowed to
+            # fetch ("unchanged"), so the freshness alarm stays quiet; the note
+            # says why and until when. Any other run of failures is still "failed".
+            status = "unchanged"
+            err = f"quota used up ({quota['used']}/{quota['limit']} per {spec['window']}); lookups resume {resumes(spec, ts)}"
         elif st["fails"] >= 3:
             status, err = "failed", st["last_error"]
         else:
@@ -2199,7 +2241,7 @@ def finish_pass(root: str, db, report: dict, done: dict, ts: float) -> dict:
             "ttl_hours": round(spec["ttl"] / 3600),
             "types": list(spec["types"]),
         }
-        if status == "ok":
+        if status in ("ok", "unchanged"):
             row["synced_at"] = iso(ts)
         write_lookup_status(root, name, row)
     return {"looked_up": done, "providers": report, "exported": exported}
