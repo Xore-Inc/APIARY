@@ -1078,6 +1078,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(mail::get))
         .routes(utoipa_axum::routes!(ml_health::list))
         .routes(utoipa_axum::routes!(gpu_queue::list))
+        // apiary-dashboard#578: the queue paged, counted and formatted here.
+        .routes(utoipa_axum::routes!(gpu_queue::page))
         .routes(utoipa_axum::routes!(gpu_queue::abort))
         .routes(utoipa_axum::routes!(aggregates::sources))
         .routes(utoipa_axum::routes!(aggregates::filter_values))
