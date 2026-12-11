@@ -289,6 +289,9 @@ for _ in $(seq 1 30); do
 done
 systemctl enable --now cape-processor.service cape-web.service
 systemctl enable --now honeypot-cape-worker.path
+# #4459: a running path unit keeps its old watch after daemon-reload; restart it so a
+# changed trigger (PathExistsGlob on requests/pending/*.request) takes effect.
+systemctl restart honeypot-cape-worker.path
 "$gate" verify cape >/dev/null && echo "virbr-cape isolation: PASS"
 echo "CAPE installed. Prove isolation from inside the guest before any sample:"
 echo "  sudo sandbox/cape/verify-cape-isolation.sh --guest --evidence DIR"

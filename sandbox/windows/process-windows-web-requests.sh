@@ -32,7 +32,15 @@ install -d -m 0700 -o root -g root "$request_dir" "$rejected_dir" "$samples_dir"
 setfacl -m u:65534:rwx,mask::rwx "$request_dir" 2>/dev/null || true
 
 exec 9>/run/lock/honeypot-windows-sandbox-web-requests.lock
-flock -n 9 || exit 0
+# #4459: a second trigger that found the lock held used to exit 0 at once. The
+# holder had already listed the spool, so a request written after that was never
+# resolved, and the worker then dropped it as a missing sample. Wait for the
+# holder instead (it needs only seconds, the unit allows 2 min); the waiter then
+# lists the spool afresh and sees the new request.
+if ! flock -w "${WEB_REQUESTS_LOCK_WAIT_SECS:-45}" 9; then
+  echo "web-requests lock busy for ${WEB_REQUESTS_LOCK_WAIT_SECS:-45}s; the next trigger resolves the spool" >&2
+  exit 0
+fi
 
 # Same capture roots submit-capture.sh (the Linux equivalent's resolution
 # step) already knows about, and the same three sources dashboard's own

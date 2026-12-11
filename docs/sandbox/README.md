@@ -365,6 +365,17 @@ overlay and runs the sample inside the VM. Never install or enable it on the
 host.
 
 The dashboard backend and the ES importer read `export/` as uid 65534.
+The other spool workers follow the same rule (#4459). The CAPE and Ghidra path
+units use `PathExistsGlob=…/requests/pending/*.request`, their workers wait up to
+`CAPE_LOCK_WAIT_SECS` / `GHIDRA_LOCK_WAIT_SECS` (60 s) for a running drain, list the
+spool again after each pass, and pause `*_RETRY_PAUSE_SECS` (60 s) when they could not
+consume the queue (service not ready), so systemd retries about once a minute instead
+of in a hot loop. The Windows and GHOSTS chains keep `PathChanged`: their request
+stays in the spool by design while the worker runs, so a glob would restart the
+hand-off service in a tight loop. `run_pending.sh` waits `*_SANDBOX_LOCK_WAIT_SECS`
+(60 s) and lists the spool again after each pass; the web-requests handlers wait
+`WEB_REQUESTS_LOCK_WAIT_SECS` (45 s) for the resolver lock.
+
 `install-worker.sh`, `worker.sh` and `submit-capture.sh` grant that uid read
 on the directory with a default ACL (the #4024 pattern); `process-web-requests.sh`
 grants it write on `requests/pending/`.

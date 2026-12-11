@@ -10,7 +10,14 @@ Documentation=file:/opt/CAPEv2/docs/sandbox/cape/IMPLEMENTATION_PLAN.md
 # The dashboard writes {sha256}.request here; it never calls CAPE's own
 # web/API service itself. Same trust boundary as the Ghidra and sandbox
 # spools.
-PathChanged=/var/lib/honeypot-cape/requests/pending
+# #4459: PathExistsGlob, not PathChanged on the directory. systemd checks the glob
+# again whenever the worker ends, so a request that arrived while a drain was
+# running, or that the worker could not take (lock held, CAPE not ready), starts
+# the worker again instead of waiting for the next unrelated change. The
+# dashboard publishes requests by rename (a hidden *.tmp, then {sha256}.request),
+# so only a complete request matches; claims (*.request.running) and rejects
+# (*.request.invalid, .missing-sample, .failed) do not.
+PathExistsGlob=/var/lib/honeypot-cape/requests/pending/*.request
 Unit=honeypot-cape-worker.service
 
 [Install]
