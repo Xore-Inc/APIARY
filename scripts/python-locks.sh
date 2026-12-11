@@ -50,7 +50,7 @@ locks=(
   "arcane/home/honeypot-tanner/snare/requirements.snare.txt --no-annotate"
   "arcane/home/honeypot-init/snare/requirements.snare.txt --no-annotate"
   "arcane/home/honeypot-mailoney/mailoney/requirements.mailoney.txt"
-  "sandbox/netgw/requirements.txt --python-version 3.13"
+  "sandbox/netgw/requirements.txt --python-version 3.13 --override sandbox/netgw/overrides.txt"
 )
 
 mode=check

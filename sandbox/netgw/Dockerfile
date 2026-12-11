@@ -26,10 +26,12 @@ RUN apt-get update \
 # hash-pinned lock of requirements.txt (scripts/python-locks.sh), installed by
 # uv into its own venv on trixie's python3. uv is mounted from its
 # digest-pinned image for this step only; its venv has no pip or setuptools.
+# --no-deps: the lock is complete and carries overrides.txt's aioquic, which
+# mitmproxy's own metadata still pins lower, so a re-resolve would refuse it.
 COPY requirements.lock /tmp/requirements.lock
 RUN --mount=from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8,source=/uv,target=/opt/uv/uv \
     /opt/uv/uv venv --python /usr/bin/python3 /opt/mitm \
-    && /opt/uv/uv pip install --no-cache --require-hashes --python /opt/mitm/bin/python -r /tmp/requirements.lock \
+    && /opt/uv/uv pip install --no-cache --require-hashes --no-deps --python /opt/mitm/bin/python -r /tmp/requirements.lock \
     && rm /tmp/requirements.lock \
     && useradd --system --no-create-home --uid 1100 --shell /usr/sbin/nologin mitm \
     && useradd --system --no-create-home --uid 1101 --shell /usr/sbin/nologin sbxdns \
