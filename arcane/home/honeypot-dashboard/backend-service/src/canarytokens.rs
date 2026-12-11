@@ -138,6 +138,40 @@ pub struct CreateBody {
     pub file_content_type: String,
 }
 
+/// The image types a web-image token may carry.
+pub const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif"];
+
+/// The web image's bytes, or why it cannot be uploaded, in words for the
+/// operator. The type is the declared one and the bytes must start the way
+/// that type does, so a label cannot pass off another file as an image.
+fn upload_image(body: &CreateBody) -> Result<Vec<u8>, &'static str> {
+    if body.file_base64.is_empty() {
+        return Err("A web image token needs an image.");
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(&body.file_base64).map_err(|_| "The image is not valid base64.")?;
+    if body.file_name.trim().is_empty() {
+        return Err("The image needs a file name.");
+    }
+    if !IMAGE_TYPES.contains(&body.file_content_type.as_str()) {
+        return Err("Use a PNG, JPEG or GIF image.");
+    }
+    if bytes.is_empty() {
+        return Err("The image is empty.");
+    }
+    if bytes.len() > MAX_UPLOAD_BYTES {
+        return Err("The image must be 8 MiB or smaller.");
+    }
+    let magic: &[u8] = match body.file_content_type.as_str() {
+        "image/png" => b"\x89PNG\r\n\x1a\n",
+        "image/jpeg" => b"\xff\xd8\xff",
+        _ => b"GIF8",
+    };
+    if !bytes.starts_with(magic) {
+        return Err("The file is not the image its type says it is.");
+    }
+    Ok(bytes)
+}
+
 #[derive(Serialize)]
 pub struct CreatedToken {
     pub id: String,
@@ -301,16 +335,12 @@ pub async fn create(
 
     let request = client.post(format!("{base}/generate"));
     let response = if info.requires_upload {
-        // upload-required type (web_image): multipart form.
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&body.file_base64)
-            .map_err(|_| (StatusCode::BAD_REQUEST, "a file upload is required for this token type".to_string()))?;
-        if bytes.is_empty() || bytes.len() > MAX_UPLOAD_BYTES {
-            return Err((StatusCode::BAD_REQUEST, "invalid upload size".into()));
-        }
+        // upload-required type (web_image): multipart form, of an image this
+        // checks (apiary-dashboard#578: the dashboard no longer does).
+        let bytes = upload_image(&body).map_err(|problem| (StatusCode::BAD_REQUEST, problem.to_string()))?;
         let part = reqwest::multipart::Part::bytes(bytes)
             .file_name(body.file_name.clone())
-            .mime_str(if body.file_content_type.is_empty() { "application/octet-stream" } else { &body.file_content_type })
+            .mime_str(&body.file_content_type)
             .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
         let form = reqwest::multipart::Form::new()
             .text("token_type", body.token_type.clone())
@@ -533,6 +563,37 @@ pub async fn download(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn image(bytes: &[u8], name: &str, kind: &str) -> CreateBody {
+        CreateBody {
+            token_type: "web_image".into(),
+            memo: "m".into(),
+            created_by: String::new(),
+            include_text_snippet: false,
+            text_snippet: String::new(),
+            file_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+            file_name: name.into(),
+            file_content_type: kind.into(),
+        }
+    }
+
+    #[test]
+    fn a_web_image_is_checked_here_in_the_dashboard_s_words() {
+        let png = b"\x89PNG\r\n\x1a\nrest";
+        assert_eq!(upload_image(&image(png, "a.png", "image/png")).map(|b| b.len()), Ok(png.len()));
+        assert!(upload_image(&image(b"\xff\xd8\xff\xe0", "a.jpg", "image/jpeg")).is_ok());
+        assert!(upload_image(&image(b"GIF89a", "a.gif", "image/gif")).is_ok());
+        let mut bad = image(png, "a.png", "image/png");
+        bad.file_base64 = "not base64!".into();
+        assert_eq!(upload_image(&bad), Err("The image is not valid base64."));
+        assert_eq!(upload_image(&image(png, " ", "image/png")), Err("The image needs a file name."));
+        assert_eq!(upload_image(&image(png, "a.svg", "image/svg+xml")), Err("Use a PNG, JPEG or GIF image."));
+        assert_eq!(upload_image(&image(png, "a.jpg", "image/jpeg")), Err("The file is not the image its type says it is."));
+        assert_eq!(upload_image(&image(&vec![0x89; MAX_UPLOAD_BYTES + 1], "a.png", "image/png")), Err("The image must be 8 MiB or smaller."));
+        let mut none = image(b"", "a.png", "image/png");
+        none.file_base64.clear();
+        assert_eq!(upload_image(&none), Err("A web image token needs an image."));
+    }
 
     #[test]
     fn adapter_webhook_accepts_private_http_and_public_https_endpoints() {

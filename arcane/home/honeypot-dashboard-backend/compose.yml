@@ -107,6 +107,14 @@ services:
     pull_policy: build
     container_name: hp-apiary-backend
     restart: unless-stopped
+    # Host-local env file holding SHARE_LINK_SECRET (0600, root, never
+    # committed): the HMAC key run-report share links are signed and checked
+    # with (#4102; signed here since apiary-dashboard#578, the same key the
+    # dashboard used, so its links still open). required: false so a clean
+    # sync still deploys; share links then answer "not configured".
+    env_file:
+      - path: ./share-link.env
+        required: false
     environment:
       # #4081: listen on the honeynet address only, not 0.0.0.0. The same
       # container also joins honeypot-llm and the llm_ollama overlay (Ollama
