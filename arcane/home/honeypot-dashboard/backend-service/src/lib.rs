@@ -33,6 +33,7 @@ use serde::Serialize;
 use std::sync::Arc;
 
 pub mod aggregates;
+pub mod analysis_runs;
 pub mod artifacts;
 pub mod attacker_identity;
 pub mod audit;
@@ -62,6 +63,7 @@ pub mod exploits;
 pub mod domain_intel;
 pub mod feeds;
 pub mod detections;
+pub mod display;
 pub mod events;
 pub mod facets;
 pub mod fleet;
@@ -1256,6 +1258,9 @@ pub fn api_router() -> ContractRouter {
         // backend-service-mounted, which has the write-capable spool mounts.
         .routes(utoipa_axum::routes!(workbench_api::analyzers))
         .routes(utoipa_axum::routes!(workbench_api::list_runs, workbench_api::create_run))
+        // apiary-dashboard#578: every analysis path's runs, merged, paged and formatted here.
+        .routes(utoipa_axum::routes!(analysis_runs::list))
+        .routes(utoipa_axum::routes!(analysis_runs::counts))
         .routes(utoipa_axum::routes!(workbench_api::get_run))
         .routes(utoipa_axum::routes!(workbench_api::child_action))
         .routes(utoipa_axum::routes!(workbench_api::list_recipes, workbench_api::save_recipe))

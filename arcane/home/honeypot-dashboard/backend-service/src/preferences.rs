@@ -105,6 +105,26 @@ async fn mutate_users<T>(
     Err((StatusCode::CONFLICT, "the preference record changed while saving; retry".into()))
 }
 
+/// How `subject` reads times (display.rs, apiary-dashboard#578): their
+/// preference record's `timezone`, `clock` and `timestamps`, with `browser_zone`
+/// standing in for the "browser" zone. A subject with no record yet, or a
+/// store that does not answer, reads with the record's defaults: a formatted
+/// time is never a reason to fail the read it belongs to. Read only: unlike
+/// `get`, this never creates a record.
+pub(crate) async fn time_display(state: &AppState, subject: Option<&str>, browser_zone: Option<&str>) -> crate::display::TimeDisplay {
+    let preferences = match subject.filter(|s| !s.trim().is_empty()) {
+        Some(subject) => match load_users_doc(state).await {
+            Ok(mut version) => find_user(&mut version.doc, subject).map(|user| user["preferences"].clone()).unwrap_or(Value::Null),
+            Err(error) => {
+                tracing::warn!(error = %error, "preferences unreadable for display; defaults used");
+                Value::Null
+            }
+        },
+        None => Value::Null,
+    };
+    crate::display::TimeDisplay::from_preferences(&preferences, browser_zone)
+}
+
 fn bad_gateway(error: anyhow::Error) -> (StatusCode, String) {
     // #3984 (947900813): the store's own error text stays in the log. The
     // caller gets a generic message, not index names or a store payload.
