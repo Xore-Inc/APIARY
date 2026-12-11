@@ -135,6 +135,7 @@ pub mod service_identity;
 pub mod services_control;
 pub mod session;
 pub mod shell_summary;
+pub mod sources_list;
 pub mod store_window;
 pub mod stores;
 pub mod ics_severity;
@@ -1081,6 +1082,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(gpu_queue::list))
         .routes(utoipa_axum::routes!(gpu_queue::abort))
         .routes(utoipa_axum::routes!(aggregates::sources))
+        // #578: the attack sources list, filtered, totalled and paged here.
+        .routes(utoipa_axum::routes!(sources_list::page))
         .routes(utoipa_axum::routes!(aggregates::filter_values))
         .routes(utoipa_axum::routes!(investigate::ip))
         .routes(utoipa_axum::routes!(investigate::cidr))
