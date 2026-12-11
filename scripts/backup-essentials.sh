@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # backup-essentials.sh — pull the minimum state needed to rebuild the APIARY
-# stack from scratch onto the workstation's three backup locations.
+# stack from scratch onto the homeserver's USB backup disk (the single target).
 #
 # This is the *rebuild* backup, deliberately not a data backup. It captures
 # the things that cannot be recreated from the git repo — secrets, keys,
 # certificates, the identity database, operator-edited config, and the
 # operator-authored Elasticsearch documents the dashboard keeps — and
 # nothing else. Everything captured here is small; the whole archive is
-# single-digit megabytes, so all three copies can be kept for a long
+# single-digit megabytes, so many generations can be kept for a long
 # retention window.
 #
 # Explicitly NOT backed up, because it is bulk capture data that the stack
@@ -34,34 +34,33 @@
 # the small set of `dashboard-*-v1` indices holding state an operator typed
 # rather than captured — see the ledger in scripts/es-operator-state-backup.py.
 #
-# Runs on the workstation (the backup host), reaching both servers over SSH.
+# Runs on the backup host (hermes), reaching both servers over SSH.
 # It only ever reads from them.
 #
 # Usage:
-#   scripts/backup-essentials.sh            # collect and fan out to all destinations
+#   scripts/backup-essentials.sh            # collect and write to the homeserver USB disk
 #   scripts/backup-essentials.sh --dry-run  # collect, report size, discard
-#   scripts/backup-essentials.sh --list     # list what each destination holds
+#   scripts/backup-essentials.sh --list     # list what the homeserver USB disk holds
 #   scripts/backup-essentials.sh --check    # exit non-zero if the newest archive
 #                                            # anywhere is missing or >MAX_AGE_HOURS old,
 #                                            # or the installed copy of this script is
 #                                            # older than the checkout (#3709)
 #
 # Exit status (#3709): 0 only when every REQUIRED item was collected and the
-# archive reached all three destinations. The required items are the
+# archive reached the homeserver USB disk. The required items are the
 # installer answers file, the es-operator-state export, the Keycloak dump,
 # the stack .env files and the WireGuard keys; a missing one, or a
-# destination that could not be written, makes the run exit 1 with an
+# USB write that failed, makes the run exit 1 with an
 # ERROR line naming it -- the archive is still written to whatever is
 # reachable, because a partial backup beats none, but the unit goes red.
 #
 # Env:
 #   HOMESERVER_SSH   ssh target for the homeserver      (default: homeserver)
 #   VPS_SSH          ssh target for the VPS             (default: vps)
-#   DEST_LOCAL_USB   workstation USB mount              (default: the Crucial X8 by UUID)
-#   DEST_LOCAL_DISK  workstation internal disk          (default: ~/apiary-backups)
 #   DEST_SERVER_USB  path on the homeserver's USB       (default: /mnt/usb-recovery/apiary-backups)
-#   REPO_DIR         checkout to take runbooks from     (default: ~/Github/APIARY)
-#   RETENTION        archives to keep per destination    (default: 30)
+#   REPO_DIR         checkout to take runbooks from     (default: ~/Github/APIARY-grit;
+#                    runbooks are taken from its origin/main, not its working tree)
+#   RETENTION        archives to keep on the USB disk    (default: 30)
 #   BACKUP_ENCRYPT   1 = gpg-encrypt the archive        (default: 1)
 #   PASSPHRASE_FILE  gpg symmetric passphrase           (default: /etc/apiary-backup.pass)
 #   MAX_AGE_HOURS    --check staleness threshold        (default: 48)
@@ -78,10 +77,8 @@ set -euo pipefail
 
 HOMESERVER_SSH=${HOMESERVER_SSH:-homeserver}
 VPS_SSH=${VPS_SSH:-vps}
-DEST_LOCAL_USB=${DEST_LOCAL_USB:-/run/media/xore/00586654-e69c-4513-b762-70dd6de80a62/apiary-backups}
-DEST_LOCAL_DISK=${DEST_LOCAL_DISK:-$HOME/apiary-backups}
 DEST_SERVER_USB=${DEST_SERVER_USB:-/mnt/usb-recovery/apiary-backups}
-REPO_DIR=${REPO_DIR:-$HOME/Github/APIARY}
+REPO_DIR=${REPO_DIR:-$HOME/Github/APIARY-grit}
 RETENTION=${RETENTION:-30}
 BACKUP_ENCRYPT=${BACKUP_ENCRYPT:-1}
 PASSPHRASE_FILE=${PASSPHRASE_FILE:-/etc/apiary-backup.pass}
@@ -155,7 +152,7 @@ installed_stale=0
 main_blob_sha256() {
   local rel=$1
   if [ -e "$REPO_DIR/.git" ] && git -C "$REPO_DIR" rev-parse --verify -q origin/main >/dev/null 2>&1; then
-    git -C "$REPO_DIR" show "origin/main:$rel" 2>/dev/null | sha256sum | cut -d' ' -f1
+    git -C "$REPO_DIR" show "origin/main:$rel" 2>/dev/null | sha256sum | cut -d" " -f1 || true
   elif [ -f "$REPO_DIR/$rel" ]; then
     sha256sum -- "$REPO_DIR/$rel" | cut -d' ' -f1
   fi
@@ -183,10 +180,6 @@ base="apiary-essentials-$stamp"
 # --- listing mode -----------------------------------------------------------
 
 if [ "$list_only" -eq 1 ]; then
-  for dest in "$DEST_LOCAL_USB" "$DEST_LOCAL_DISK"; do
-    printf '\n== %s\n' "$dest"
-    ls -lh "$dest"/apiary-essentials-*.tar.gz* 2>/dev/null || echo "  (nothing)"
-  done
   printf '\n== %s:%s\n' "$HOMESERVER_SSH" "$DEST_SERVER_USB"
   ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" \
     "ls -lh '$DEST_SERVER_USB'/apiary-essentials-*.tar.gz* 2>/dev/null" || echo "  (nothing)"
@@ -198,24 +191,18 @@ fi
 # For a health sweep or manual audit: the timer can silently stop existing
 # (a rebuild that drops the unit, an installer never re-run) with nothing
 # noticing until someone needs a restore. This finds the newest archive
-# across all three destinations and fails loudly if it is missing or stale.
+# on the homeserver USB disk and fails loudly if it is missing or stale.
 
 if [ "$check_only" -eq 1 ]; then
   check_installed_copy
   newest=0
-  for dir in "$DEST_LOCAL_USB" "$DEST_LOCAL_DISK"; do
-    while IFS= read -r t; do
-      [ -n "$t" ] && [ "${t%.*}" -gt "$newest" ] && newest=${t%.*}
-    done < <(find "$dir" -maxdepth 1 -name 'apiary-essentials-*.tar.gz*' ! -name '*.sha256' \
-      -printf '%T@\n' 2>/dev/null)
-  done
   remote_t=$(ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" \
     "find '$DEST_SERVER_USB' -maxdepth 1 -name 'apiary-essentials-*.tar.gz*' ! -name '*.sha256' -printf '%T@\n' 2>/dev/null | sort -rn | head -1" \
     2>/dev/null || true)
   remote_t=${remote_t%.*}
   [ -n "$remote_t" ] && [ "$remote_t" -gt "$newest" ] && newest=$remote_t
 
-  [ "$newest" -gt 0 ] || fail "no essentials archive found on any of the three destinations"
+  [ "$newest" -gt 0 ] || fail "no essentials archive found on the homeserver USB disk"
   age_h=$((($(date +%s) - newest) / 3600))
   [ "$age_h" -le "$MAX_AGE_HOURS" ] ||
     fail "newest essentials archive is ${age_h}h old (> ${MAX_AGE_HOURS}h) — check apiary-backup-essentials.timer"
@@ -399,7 +386,7 @@ fi
 # policy has ever existed (docs/BACKUP-ESSENTIALS.md, History).
 #
 # Kilobytes, exported as mapping + NDJSON, so they ride along in an archive
-# that already goes to three destinations off this host. The index list and
+# that already goes to the homeserver USB disk, off this host. The index list and
 # its deliberate exclusions live in the tool, not here.
 #
 # The tool runs on this side of the SSH hop, against the deployed checkout
@@ -550,10 +537,35 @@ done
 if [ -d "$REPO_DIR/docs" ]; then
   log "collecting runbooks from $REPO_DIR"
   mkdir -p "$staging/repo"
-  tar -C "$REPO_DIR" -cf - \
-    --exclude='.git' \
-    docs README.md SECURITY.md factory-reset.sh scripts analysis 2>/dev/null |
-    tar -C "$staging/repo" -xf - 2>/dev/null || true
+  # From origin/main, never the checkout's working tree: REPO_DIR is a grit
+  # base whose HEAD is a detached agent base that lags main or carries
+  # half-finished work. `git archive` of the freshly fetched origin/main gives
+  # the runbooks as merged. Without a usable origin/main (no .git, offline with
+  # no ref ever fetched) the working tree is the fallback, and says so.
+  runbook_src="working tree"
+  if [ -e "$REPO_DIR/.git" ]; then
+    timeout 30 git -C "$REPO_DIR" fetch -q origin main 2>/dev/null || true
+    if git -C "$REPO_DIR" rev-parse --verify -q origin/main >/dev/null 2>&1; then
+      runbook_paths=()
+      for rb in docs README.md SECURITY.md factory-reset.sh scripts analysis; do
+        git -C "$REPO_DIR" cat-file -e "origin/main:$rb" 2>/dev/null && runbook_paths+=("$rb")
+      done
+      if [ "${#runbook_paths[@]}" -gt 0 ] &&
+        git -C "$REPO_DIR" archive origin/main -- "${runbook_paths[@]}" 2>/dev/null |
+        tar -C "$staging/repo" -xf - 2>/dev/null; then
+        runbook_src="origin/main $(git -C "$REPO_DIR" rev-parse --short origin/main)"
+      fi
+    fi
+  fi
+  if [ "$runbook_src" = "working tree" ]; then
+    log "WARNING: no origin/main in $REPO_DIR -- runbooks taken from its working tree"
+    tar -C "$REPO_DIR" -cf - \
+      --exclude='.git' \
+      docs README.md SECURITY.md factory-reset.sh scripts analysis 2>/dev/null |
+      tar -C "$staging/repo" -xf - 2>/dev/null || true
+  else
+    log "runbooks from $runbook_src"
+  fi
   # Keep only what a human reads or runs during a rebuild.
   find "$staging/repo" -type f \
     ! -name '*.md' ! -name '*.sh' ! -name '*.py' ! -name '*.yml' ! -name '*.yaml' \
@@ -646,15 +658,14 @@ log "packaged $artifact ($(du -h "$archive" | cut -f1))"
 
 # --- fan out ----------------------------------------------------------------
 #
-# Every destination is verified by checksum after the copy, then pruned. A
-# destination that is unavailable (USB unplugged, not writable, server
-# unreachable) does not stop the others from being written -- but since #3709
-# it is no longer a quiet warning either: it is counted in `failed` and the
-# run exits non-zero at the end. The 2026-10-17 run skipped the workstation
-# USB as "not writable" and still exited 0, so that archive reached 2 of 3
-# targets with nothing anywhere saying so. Losing all three fails at once.
-# The mountpoint checks stay: they are what stops an unattended run writing
-# into an empty directory on the root filesystem.
+# The one destination is the homeserver USB disk (Xore, 2026-12-07; #4456): the
+# workstation USB and the workstation-internal copy are gone. The archive is
+# verified by checksum on the disk after the copy, then old generations are
+# pruned. A disk that is not mounted, not writable or unreachable is a failed
+# run (exit 1, #3709) -- with a single target there is nothing else to fall
+# back on, so it must not look like success. The mountpoint check stays: it is
+# what stops an unattended run writing into an empty directory on the
+# homeserver's root filesystem when the nofail USB mount is missing.
 
 written=0
 failed=0
@@ -710,58 +721,7 @@ Verify an archive before trusting it:
     sha256sum -c apiary-essentials-<stamp>.tar.gz.gpg.sha256
 NOTE
 
-prune_local() {
-  local dir=$1 keep=$2
-  find "$dir" -maxdepth 1 -name 'apiary-essentials-*.tar.gz*' ! -name '*.sha256' \
-    -printf '%f\n' 2>/dev/null | sort -r | tail -n "+$((keep + 1))" |
-    while IFS= read -r old; do
-      rm -f -- "$dir/$old" "$dir/$old.sha256"
-    done
-}
-
-copy_local() {
-  local label=$1 dir=$2
-  # A udisks auto-mount only exists while the drive is plugged in. Without
-  # this check an unattended run would write into an empty directory on the
-  # root filesystem and report success, and the "backup" would be invisible
-  # the next time the drive was mounted over the top of it.
-  case $dir in
-    /run/media/* | /media/* | /mnt/*)
-      local mnt=$dir
-      while [ "$mnt" != "/" ] && ! mountpoint -q "$mnt"; do mnt=$(dirname "$mnt"); done
-      # /run is a tmpfs mountpoint on every systemd host, so climbing to it
-      # (an unplugged drive: /run/media/<user>/<label> absent) used to count as
-      # "mounted" and the mkdir below wrote into RAM. Those are not USB mounts.
-      case $mnt in / | /run | /run/media | /media | /mnt) mnt=/ ;; esac
-      if [ "$mnt" = "/" ]; then
-        log "WARNING: $label ($dir) is not on a mounted filesystem — skipping"
-        return 1
-      fi
-      ;;
-  esac
-  mkdir -p "$dir" || {
-    log "WARNING: $label ($dir) not writable — skipping"; return 1
-  }
-  chmod 700 "$dir" 2>/dev/null || true
-  cp -- "$workdir/$artifact" "$workdir/$artifact.sha256" "$dir/" ||
-    {
-      log "WARNING: $label copy failed — skipping"; return 1
-    }
-  cp -- "$readme" "$dir/RESTORE-README.txt" 2>/dev/null || true
-  (cd "$dir" && sha256sum -c "$artifact.sha256" >/dev/null) ||
-    {
-      log "WARNING: $label checksum mismatch after copy — removing"
-      rm -f "$dir/$artifact" "$dir/$artifact.sha256"; return 1
-    }
-  prune_local "$dir" "$RETENTION"
-  log "wrote $label: $dir/$artifact"
-  return 0
-}
-
-if copy_local "local USB" "$DEST_LOCAL_USB"; then written=$((written + 1)); else failed=$((failed + 1)); fi
-if copy_local "local disk" "$DEST_LOCAL_DISK"; then written=$((written + 1)); else failed=$((failed + 1)); fi
-
-# The server USB was reformatted from Ventoy/exfat to a single ext4 partition
+# The homeserver USB was reformatted from Ventoy/exfat to a single ext4 partition
 # on 2026-08-23 (label APIARY-BACKUP). ext4 keeps ownership and permission
 # bits, so the destination directory is owned by the SSH user and the archive
 # arrives 0600 -- neither of which the old exfat filesystem could express.
@@ -795,13 +755,13 @@ else
   failed=$((failed + 1))
 fi
 
-[ "$written" -gt 0 ] || fail "no destination could be written — nothing was backed up"
+[ "$written" -gt 0 ] || fail "the homeserver USB disk could not be written — nothing was backed up"
 
-log "done — $artifact stored in $written of 3 locations"
+log "done — $artifact stored on $HOMESERVER_SSH:$DEST_SERVER_USB"
 
 status=0
 if [ "$failed" -gt 0 ]; then
-  log "ERROR: $failed destination(s) FAILED -- $artifact is NOT in all three locations (see WARNING lines above)"
+  log "ERROR: $failed destination(s) FAILED -- $artifact is NOT on the homeserver USB disk (see WARNING lines above)"
   status=1
 fi
 if [ "${#missing[@]}" -gt 0 ]; then
