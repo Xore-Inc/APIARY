@@ -2641,3 +2641,23 @@ recompiles every lock and fails when one no longer matches its requirements
 file. Regenerating keeps the versions already locked and moves only what the
 requirements file changed; to move a transitive package on purpose, use
 `uv pip compile ... --upgrade-package NAME` with the flags in the script.
+
+The sensor and analysis images followed in the second batch (#4460): cowrie,
+elasticpot, tanner, snare (both byte-identical contexts), mailoney and the
+sandbox netgw image install hash-pinned locks with uv, and sigma installs
+its already hash-pinned wheel list with uv. For an upstream project cloned
+at a pinned ref, the requirements file next to the Dockerfile
+(`requirements.<name>.txt`) records that ref's runtime requirements and says
+where they came from; the project itself installs with `--no-deps`. The
+lock moves when that file does, so a bump of the upstream ref has to
+re-derive the file and regenerate the lock. Single-stage images mount uv
+for the install step (`RUN --mount=from=ghcr.io/astral-sh/uv@sha256:...`)
+instead of copying it, so uv never becomes a layer. canarytokens keeps
+upstream's own `uv.lock` (`uv sync --frozen`) and now takes uv by digest; uv
+stays in that image because compose starts its services with `uv run`.
+Still on pip: conpot (two of its dependencies are git URLs, which a
+hash-checked install does not accept), ghidra-statictools (ssdeep is
+sdist-only and needs libfuzzy at metadata time, so the lock cannot be
+compiled on a plain runner) and the sandbox `install-worker.sh` scripts
+(a hash-locked system-wide install would replace RPM-owned requests and
+urllib3 on the host).

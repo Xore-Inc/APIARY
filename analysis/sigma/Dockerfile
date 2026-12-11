@@ -5,11 +5,16 @@
 # access is baked in: rules come from /var/lib/apiary/rules at run time.
 FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5
 RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+# #4460: uv installs the hash-pinned wheels (requirements.txt is already the
+# complete, hash-pinned set, see its header). uv is mounted from its
+# digest-pinned image for this step only; its venv has no pip.
 COPY requirements.txt /tmp/requirements.txt
-RUN python3 -m venv /opt/sigma \
-    && /opt/sigma/bin/pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /tmp/requirements.txt \
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8,source=/uv,target=/opt/uv/uv \
+    /opt/uv/uv venv --python /usr/bin/python3 /opt/sigma \
+    && /opt/uv/uv pip install --no-cache --no-deps --only-binary :all: --require-hashes \
+        --python /opt/sigma/bin/python -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 RUN useradd --system --uid 10941 --home-dir /nonexistent --shell /usr/sbin/nologin sigma
 USER sigma

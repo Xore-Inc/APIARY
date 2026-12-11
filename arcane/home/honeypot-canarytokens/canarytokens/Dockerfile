@@ -25,7 +25,11 @@ ARG ARCH=amd64
 # the build pins its target platform on purpose (ARCH above)
 # hadolint ignore=DL3029
 FROM --platform=linux/${ARCH} python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS builder
-COPY --from=ghcr.io/astral-sh/uv:0.11.24 /uv /uvx /usr/local/bin/
+# #4460: uv by digest (was the floating 0.11.24 tag). It stays in the image:
+# compose starts frontend and switchboard with `uv run --no-sync`. The
+# dependencies come from upstream's own uv.lock (hashes included) through
+# `uv sync --frozen` below, which fails instead of re-resolving.
+COPY --from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 /uv /uvx /usr/local/bin/
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV UV_LINK_MODE=copy
 

@@ -10,11 +10,15 @@
 # exists from the upstream git clone -- to avoid the custom /cowrie/bin/
 # directory that caused 'exec: no such file or directory' on multi-stage builds.
 
+# uv (#4460): the official image, pinned by digest. It is copied into the
+# build stage only; the final image gets the venv, not uv.
+FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 AS uv
+
 FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git python3 python3-venv python3-pip \
+      git python3 \
       libssl-dev libffi-dev build-essential ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
@@ -58,26 +62,21 @@ RUN python3 /tmp/txtcmds_priority_patch.py && rm /tmp/txtcmds_priority_patch.py
 COPY service_request_log_patch.py /tmp/service_request_log_patch.py
 RUN python3 /tmp/service_request_log_patch.py && rm /tmp/service_request_log_patch.py
 
-# #4277: requirements-output.txt's txmongo==26.0.0 pins `pymongo<=4.18.2`,
-# one fixable HIGH behind (CVE-2026-106435, fixed in 4.18.3) -- the same
-# shape upstream's own file already handles twice in its comments (s3's
-# botocore disabled as "too large", Oracle Cloud's oci disabled because it
-# "downgrades our cryptography package to vulnerable version"): an optional
-# output integration whose own pin drags in a vulnerable transitive
-# dependency. mongodb output is not configured in this stack's cowrie.cfg
-# (no [output_mongodb] section), so txmongo is dropped from the installed
-# set here -- the file itself is upstream's, left unedited; this filters the
-# one line that would install a package we never use and cannot clear the
-# gate with, rather than disabling it upstream never would.
-RUN python3 -m venv /cowrie/cowrie-env \
- && /cowrie/cowrie-env/bin/pip install --no-cache-dir --upgrade pip setuptools wheel \
- && /cowrie/cowrie-env/bin/pip install --no-cache-dir -r requirements.txt \
- && if [ -f requirements-output.txt ]; then \
-        grep -v '^txmongo' requirements-output.txt > /tmp/requirements-output.filtered.txt; \
-        /cowrie/cowrie-env/bin/pip install --no-cache-dir -r /tmp/requirements-output.filtered.txt; \
-        rm /tmp/requirements-output.filtered.txt; \
-    fi \
- && /cowrie/cowrie-env/bin/pip install --no-cache-dir .
+# #4460: the dependencies come from requirements.cowrie.lock, a hash-pinned
+# lock of upstream's requirements.txt at the commit above
+# (scripts/python-locks.sh), installed by uv into a venv on trixie's python3.
+# Upstream's optional output-plugin requirements stay out, as they always
+# did in practice: see requirements.cowrie.txt for why the old pip step never
+# installed them. Cowrie itself installs from the checkout with --no-deps.
+# uv's venv carries no pip, so nothing of pip's vendored tree reaches the
+# image.
+COPY --from=uv /uv /opt/uv/uv
+COPY requirements.cowrie.lock /tmp/requirements.cowrie.lock
+RUN /opt/uv/uv venv --python /usr/bin/python3 /cowrie/cowrie-env \
+ && /opt/uv/uv pip install --no-cache --require-hashes \
+      --python /cowrie/cowrie-env/bin/python -r /tmp/requirements.cowrie.lock \
+ && /opt/uv/uv pip install --no-cache --no-deps --python /cowrie/cowrie-env/bin/python . \
+ && rm /tmp/requirements.cowrie.lock
 
 # #1488: the old `cowrie.shell.fs.CowrieFilesystem('/').fs` snippet this
 # replaced no longer exists in current Cowrie (renamed to HoneyPotFilesystem
@@ -137,17 +136,6 @@ RUN chmod +x \
       /cowrie/cowrie-git/bin/entrypoint.sh \
       /cowrie/cowrie-git/bin/gen-dynamic-txtcmds.py \
       /cowrie/cowrie-git/bin/healthcheck-probe.py
-
-# pip is never run at container runtime (installs are finished here, in the
-# builder stage) -- only carried into the final image as part of the venv
-# this COPY --from=builder below. Its own vendored bundle (pip/_vendor/*,
-# plus a BOM/vendor manifest) names an old setuptools (70.3.0) as one of
-# pip's internal build dependencies, which is what the scan gate actually
-# flags (confirmed: `pip show setuptools` in this venv reports the real,
-# current, clean install; the flagged path is under pip's own tree).
-# Dropping the unused package removes the false target.
-RUN set -eu; venv_site=$(/cowrie/cowrie-env/bin/python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))'); \
-    rm -rf "$venv_site"/pip "$venv_site"/pip-*.dist-info
 
 RUN chown -R cowrie:cowrie /cowrie
 
