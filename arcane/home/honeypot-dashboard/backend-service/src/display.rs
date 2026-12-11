@@ -175,6 +175,17 @@ pub fn gib_from_mib(mib: i64) -> String {
     format!("{:.1} GB", mib as f64 / 1024.0)
 }
 
+/// A size in bytes as the dashboard prints it: `512 B`, `4.0 KB`, `5.0 MB`
+/// (binary multiples, one decimal).
+pub fn bytes(value: u64) -> String {
+    const KIB: f64 = 1024.0;
+    match value {
+        0..1024 => format!("{value} B"),
+        1024..1_048_576 => format!("{:.1} KB", value as f64 / KIB),
+        _ => format!("{:.1} MB", value as f64 / (KIB * KIB)),
+    }
+}
+
 /// A count as the dashboard prints it: `1,234`.
 pub fn count(value: u64) -> String {
     let digits = value.to_string();
@@ -192,6 +203,13 @@ pub fn count(value: u64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sizes_read_as_the_list_prints_them() {
+        assert_eq!(bytes(512), "512 B");
+        assert_eq!(bytes(4096), "4.0 KB");
+        assert_eq!(bytes(5_267_459), "5.0 MB");
+    }
 
     fn now() -> DateTime<Utc> {
         DateTime::parse_from_rfc3339("2026-12-11T18:00:00Z").unwrap().with_timezone(&Utc)

@@ -135,6 +135,7 @@ pub mod secrets_boundary;
 pub mod service_identity;
 pub mod services_control;
 pub mod session;
+pub mod payloads_page;
 pub mod shell_summary;
 pub mod sources_list;
 pub mod store_window;
@@ -1220,6 +1221,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(credentials::rotate))
         .routes(utoipa_axum::routes!(credentials::link_token))
         .routes(utoipa_axum::routes!(stores::payloads))
+        // apiary-dashboard#578: the payloads list, paged, filtered and written out here.
+        .routes(utoipa_axum::routes!(payloads_page::page))
         .routes(utoipa_axum::routes!(payload_detail::detail))
         .routes(utoipa_axum::routes!(payload_detail::raw))
         // #474 one-click payload PDF (hp-payload-report.js): ephemeral
