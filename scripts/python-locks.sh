@@ -24,8 +24,11 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-# Directory and any extra resolver flags. Every image here is built FROM
-# python:3.15-slim on linux/amd64, so that is what the locks resolve for.
+# Each entry: a directory (its requirements.txt -> requirements.lock) or a
+# requirements file (requirements.X.txt -> requirements.X.lock), then any
+# extra resolver flags. The images build for linux/amd64 on
+# python:3.15-slim unless the entry passes its own --python-version (the
+# Debian-based images run trixie's python3, 3.13).
 locks=(
   "auth-events-worker"
   "vault-worker"
@@ -35,6 +38,19 @@ locks=(
   "ml-worker --index-strategy unsafe-best-match"
   "arcane/home/honeypot-dashboard/analysis/es-results-importer"
   "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus"
+  # #4460 batch 2: the sensor and analysis images. Upstream projects cloned
+  # at a pinned ref get their runtime requirements from a file here (see its
+  # header for the upstream source); the project itself installs --no-deps.
+  "arcane/home/honeypot-cowrie/cowrie/requirements.cowrie.txt --python-version 3.13"
+  "arcane/home/honeypot-elasticpot/elasticpot/requirements.elasticpot.txt"
+  "arcane/home/honeypot-tanner/tanner/tanner/requirements.tanner.txt"
+  # snare's two build contexts must stay byte-identical
+  # (scripts/check-swarm-images.py also_contexts), so their locks carry no
+  # path annotations.
+  "arcane/home/honeypot-tanner/snare/requirements.snare.txt --no-annotate"
+  "arcane/home/honeypot-init/snare/requirements.snare.txt --no-annotate"
+  "arcane/home/honeypot-mailoney/mailoney/requirements.mailoney.txt"
+  "sandbox/netgw/requirements.txt --python-version 3.13"
 )
 
 mode=check
@@ -56,14 +72,16 @@ echo "python-locks: $(uv --version), ${#locks[@]} locks, mode $mode"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-compile() { # dir out [extra flags...]
-  local dir=$1 out=$2
+compile() { # requirements out [extra flags...]
+  local req=$1 out=$2
   shift 2
-  uv pip compile "$dir/requirements.txt" \
+  local py=(--python-version 3.15)
+  case " $* " in *" --python-version "*) py=() ;; esac
+  uv pip compile "$req" \
     --quiet \
     --generate-hashes \
     --emit-index-url \
-    --python-version 3.15 \
+    "${py[@]}" \
     --python-platform x86_64-unknown-linux-gnu \
     --custom-compile-command "scripts/python-locks.sh --write" \
     "$@" \
@@ -75,11 +93,17 @@ packages() { grep -v '^#' "$1" | grep -v '^[[:space:]]*$'; }
 drift=0
 for entry in "${locks[@]}"; do
   read -r -a parts <<<"$entry"
-  dir=${parts[0]}
+  target=${parts[0]}
   extra=("${parts[@]:1}")
-  lock="$dir/requirements.lock"
+  if [ -d "$target" ]; then
+    req="$target/requirements.txt"
+    lock="$target/requirements.lock"
+  else
+    req=$target
+    lock="${target%.txt}.lock"
+  fi
   if [ "$mode" = write ]; then
-    compile "$dir" "$lock" "${extra[@]}"
+    compile "$req" "$lock" "${extra[@]}"
     echo "wrote $lock"
     continue
   fi
@@ -88,11 +112,11 @@ for entry in "${locks[@]}"; do
     drift=1
     continue
   fi
-  tmp="$scratch/${dir//\//_}.lock"
+  tmp="$scratch/${lock//\//_}"
   cp "$lock" "$tmp"
-  compile "$dir" "$tmp" "${extra[@]}"
+  compile "$req" "$tmp" "${extra[@]}"
   if ! diff -u <(packages "$lock") <(packages "$tmp") >"$scratch/diff"; then
-    echo "python-locks: $lock does not match $dir/requirements.txt:" >&2
+    echo "python-locks: $lock does not match $req:" >&2
     cat "$scratch/diff" >&2
     drift=1
   else

@@ -33,7 +33,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends netcat-openbsd 
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /build /app
-RUN pip install --no-cache-dir -r requirements.txt
+# #4460: requirements.mailoney.lock is the hash-pinned lock of upstream's
+# runtime requirements (scripts/python-locks.sh; upstream's pytest, black,
+# isort and mypy lines are development tools and stay out), installed by uv.
+# uv is mounted from its digest-pinned image for this step only.
+COPY requirements.mailoney.lock /tmp/requirements.mailoney.lock
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8,source=/uv,target=/opt/uv/uv \
+    /opt/uv/uv pip install --no-cache --require-hashes --system -r /tmp/requirements.mailoney.lock \
+ && rm /tmp/requirements.mailoney.lock
 
 ENV MAILONEY_DB_URL=sqlite:////data/mailoney.db \
     MAILONEY_JSON_LOG=/var/log/honeypot/mailoney.json \

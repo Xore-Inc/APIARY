@@ -25,11 +25,15 @@ COPY compatibility_patch.py /tmp/snare-compatibility-patch.py
 RUN python /tmp/snare-compatibility-patch.py \
  && rm /tmp/snare-compatibility-patch.py
 
-COPY requirements.snare.txt /tmp/requirements.snare.txt
-RUN pip install --no-cache-dir -U pip setuptools wheel \
- && pip install --no-cache-dir -r /tmp/requirements.snare.txt \
- && pip install --no-cache-dir --no-deps . \
- && rm /tmp/requirements.snare.txt
+# #4460: requirements.snare.lock is the hash-pinned lock of
+# requirements.snare.txt (scripts/python-locks.sh), installed by uv; snare
+# itself installs from the checkout with --no-deps. uv is mounted from its
+# digest-pinned image for this step only, so it never becomes a layer.
+COPY requirements.snare.lock /tmp/requirements.snare.lock
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8,source=/uv,target=/opt/uv/uv \
+    /opt/uv/uv pip install --no-cache --require-hashes --system -r /tmp/requirements.snare.lock \
+ && /opt/uv/uv pip install --no-cache --no-deps --system . \
+ && rm /tmp/requirements.snare.lock
 
 ARG PAGE_URL=portal.meridian.example
 ARG TANNER=tanner

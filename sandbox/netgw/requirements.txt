@@ -1,0 +1,7 @@
+# mitmproxy for the netgw image (#4460: installed from requirements.lock with
+# uv). The floors lift transitive packages above fixed advisories, as the
+# Dockerfile's pip line did; uv's venv has no pip or setuptools of its own.
+mitmproxy==12.3.1
+msgpack>=1.2.3
+pyasn1>=0.6.5
+urllib3>=2.8.0

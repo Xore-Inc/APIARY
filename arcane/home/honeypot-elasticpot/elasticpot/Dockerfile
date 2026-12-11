@@ -28,6 +28,10 @@
 # threat-intel sharing) -- honeypot.cfg below only turns on output_jsonlog,
 # matching this repo's declined-third-party-sharing stance
 # (docs/community-threat-intel-sharing.md).
+# uv (#4460): the official image, pinned by digest. It is copied into the
+# build stage only; the final image gets the venv, not uv.
+FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 AS uv
+
 FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS build
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
@@ -37,22 +41,18 @@ RUN git clone https://gitlab.com/bontchev/elasticpot /build \
  && git checkout "$ELASTICPOT_REF"
 COPY no_egress_patch.py /tmp/no_egress_patch.py
 RUN python3 /tmp/no_egress_patch.py
-# setup.py's install_requires covers core + every output plugin's common
-# deps (requests, pytz, twisted, service_identity, geoip2, maxminddb,
-# configparser) -- only output_jsonlog is enabled (honeypot.cfg below),
-# which needs nothing beyond core, so `pip install .` alone (no extras)
-# installs exactly this set, at the newest versions pip resolves.
-RUN python3 -m venv /elasticpot-env \
- && /elasticpot-env/bin/pip install --no-cache-dir --upgrade pip \
- && /elasticpot-env/bin/pip install --no-cache-dir . \
- # pip is never run at container runtime -- only carried into the final
- # image as part of this venv. Its own vendored bundle (pip/_vendor/*, plus
- # a BOM/vendor manifest) names old msgpack/urllib3/setuptools as pip's own
- # internal build dependencies, which is what the scan gate actually flags
- # (the real, installed packages above are current and clean). Dropping
- # the unused package removes the false target.
- && venv_site=$(/elasticpot-env/bin/python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))') \
- && rm -rf "$venv_site"/pip "$venv_site"/pip-*.dist-info
+# #4460: setup.py's install_requires (core plus every output plugin's common
+# deps) is locked with hashes in requirements.elasticpot.lock
+# (scripts/python-locks.sh) and installed by uv; elasticpot itself installs
+# from the checkout with --no-deps. Only output_jsonlog is enabled
+# (honeypot.cfg below). uv's venv carries no pip, so pip's vendored bundle
+# (old msgpack/urllib3/setuptools the scan gate flagged) never lands in it.
+COPY --from=uv /uv /opt/uv/uv
+COPY requirements.elasticpot.lock /tmp/requirements.elasticpot.lock
+RUN /opt/uv/uv venv --python /usr/local/bin/python3 /elasticpot-env \
+ && /opt/uv/uv pip install --no-cache --require-hashes \
+      --python /elasticpot-env/bin/python -r /tmp/requirements.elasticpot.lock \
+ && /opt/uv/uv pip install --no-cache --no-deps --python /elasticpot-env/bin/python .
 
 FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 # apt-get upgrade (not just install): trivy flags libzstd1 HIGH
