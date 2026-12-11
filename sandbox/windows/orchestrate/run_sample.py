@@ -702,7 +702,6 @@ def regenerate_registry_baseline():
     edit_domain = f"{VM_DOMAIN}-baseline-regen"
     nvram_src = Path(f"/var/lib/libvirt/qemu/nvram/{VM_DOMAIN}_VARS.qcow2")
     nvram_dst = Path(f"/var/lib/libvirt/qemu/nvram/{edit_domain}_VARS.qcow2")
-    xml_tmp = Path(f"/tmp/{edit_domain}.xml")  # noqa: S108 - predictable path, tracked in #4462
     clone_disk = VM_DISK.with_name(f"{edit_domain}.qcow2")
 
     require_bridge_isolation()
@@ -729,10 +728,17 @@ def regenerate_registry_baseline():
     xml = xml.replace(f"<name>{VM_DOMAIN}</name>", f"<name>{edit_domain}</name>")
     xml = xml.replace(str(VM_DISK), str(clone_disk))
     xml = xml.replace(f"{VM_DOMAIN}_VARS.qcow2", f"{edit_domain}_VARS.qcow2")
-    xml_tmp.write_text(xml)
 
     subprocess.run(["cp", str(nvram_src), str(nvram_dst)], check=True)
     subprocess.run(["chown", "libvirt-qemu:kvm", str(nvram_dst)], check=True)
+
+    # #4462: a private, randomly named file (mkstemp: 0600, created exclusively), not a
+    # fixed name in the shared /tmp that a local user could pre-create or symlink before
+    # root writes the domain XML that `virsh define` then reads.
+    xml_fd, xml_name = tempfile.mkstemp(prefix=f"{edit_domain}-", suffix=".xml")
+    xml_tmp = Path(xml_name)
+    with os.fdopen(xml_fd, "w") as xml_file:
+        xml_file.write(xml)
 
     try:
         virsh(["define", str(xml_tmp)])

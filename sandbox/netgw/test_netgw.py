@@ -606,6 +606,67 @@ class Addon(unittest.TestCase):
             self.assertIn(hook, source)
 
 
+class CaptureDir(unittest.TestCase):
+    """#4462: the collector units' scratch directory is private and random, not a fixed /tmp name."""
+
+    def setUp(self):
+        self.parent = tempfile.TemporaryDirectory()
+        self.addCleanup(self.parent.cleanup)
+        self._saved = (netgw.CAPTURE_PARENT, netgw.run, netgw.write_state)
+        netgw.CAPTURE_PARENT = self.parent.name
+        netgw.run = lambda *a, **kw: None
+        netgw.write_state = lambda *a, **kw: None
+        self.addCleanup(self._restore)
+        self.profile = next(iter(netgw.PROFILES.values()))
+
+    def _restore(self):
+        netgw.CAPTURE_PARENT, netgw.run, netgw.write_state = self._saved
+
+    def _start(self, state):
+        plan = type("Plan", (), {"real_net": True})()
+        return netgw.start_collectors(
+            self.profile, plan, Path(self.parent.name), {"SBX_COLLECT_PCAP_PACKETS": "10"}, state
+        )
+
+    def test_each_run_gets_a_private_randomly_named_directory_recorded_in_its_state(self):
+        a, b = {}, {}
+        self._start(a)
+        self._start(b)
+        da, db = Path(a["capture_dir"]), Path(b["capture_dir"])
+        self.assertNotEqual(da, db)
+        self.assertEqual(da.parent, Path(self.parent.name))
+        self.assertTrue(da.name.startswith(f"sbx-capture-{self.profile.name}-"))
+        self.assertEqual(oct(da.stat().st_mode & 0o777), "0o700")
+        self.assertEqual(netgw.capture_dir(self.profile, a), da)
+
+    def test_a_pre_planted_fixed_name_or_symlink_is_never_used(self):
+        target = Path(self.parent.name) / "attacker-target"
+        target.mkdir()
+        legacy = Path(self.parent.name) / f"sbx-capture-{self.profile.name}"
+        legacy.symlink_to(target)
+        state = {}
+        self._start(state)
+        self.assertNotEqual(Path(state["capture_dir"]), legacy)
+        self.assertEqual(list(target.iterdir()), [], "nothing was written through the symlink")
+        # a state with no capture_dir does not follow the planted symlink either
+        self.assertIsNone(netgw.capture_dir(self.profile, {}))
+        # and a recorded path outside the parent or with a foreign name is refused
+        self.assertIsNone(netgw.capture_dir(self.profile, {"capture_dir": str(target)}))
+
+    def test_bring_back_copies_regular_files_and_removes_the_directory(self):
+        state = {}
+        self._start(state)
+        capdir = Path(state["capture_dir"])
+        (capdir / "egress-bridge.pcap").write_bytes(b"pcap")
+        (capdir / "link").symlink_to("/etc/hostname")
+        out = Path(self.parent.name) / "out"
+        out.mkdir()
+        netgw.bring_back_captures(self.profile, out, state)
+        self.assertEqual((out / "egress-bridge.pcap").read_bytes(), b"pcap")
+        self.assertFalse((out / "link").exists(), "a symlink in the scratch is not followed")
+        self.assertFalse(capdir.exists())
+
+
 class ImageRebuildGuards(unittest.TestCase):
     """#4363: an image rebuild must not be able to silently break the network modes."""
 
