@@ -99,6 +99,7 @@ jobs:
       actions: write
     with:
       ci_homeserver_prs: ${{ vars.CI_HOMESERVER_PRS || '' }}
+      ci_firecracker: ${{ vars.CI_FIRECRACKER || '' }}
       force_github_hosted: ${{ inputs.force_github_hosted || '' }}
 
   # Naming rule for every pair below: the homeserver twin carries the
@@ -825,16 +826,21 @@ jobs:
     # radius for a suite whose production form powers a machine off and
     # takes the shared KVM detonation lock. Nothing else -- every
     # remaining row is flagged.
-    name: ${{ matrix.name }}${{ matrix.home == true && needs.ci-target.outputs.homeserver != 'true' && ' (GitHub-hosted)' || '' }}
+    # #4460 runner pilot: rows flagged `fc: true` run in a throwaway
+    # Firecracker VM (label apiary-fc) when ci-target's firecracker output
+    # is true -- push to main with vars.CI_FIRECRACKER=true only. They keep
+    # their canonical name there, as on the homeserver.
+    name: ${{ matrix.name }}${{ matrix.home == true && needs.ci-target.outputs.homeserver != 'true' && !(matrix.fc == true && needs.ci-target.outputs.firecracker == 'true') && ' (GitHub-hosted)' || '' }}
     needs: [ci-target]
-    runs-on: ${{ matrix.home == true && needs.ci-target.outputs.homeserver == 'true' && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
-    timeout-minutes: ${{ (matrix.home == true && needs.ci-target.outputs.homeserver == 'true') && 45 || 360 }}
+    runs-on: ${{ (matrix.fc == true && needs.ci-target.outputs.firecracker == 'true') && fromJSON('["self-hosted", "linux", "x64", "apiary-fc"]') || (matrix.home == true && needs.ci-target.outputs.homeserver == 'true') && fromJSON('["self-hosted", "linux", "x64", "honeypot-ci"]') || fromJSON('["ubuntu-latest"]') }}
+    timeout-minutes: ${{ ((matrix.fc == true && needs.ci-target.outputs.firecracker == 'true') || (matrix.home == true && needs.ci-target.outputs.homeserver == 'true')) && 45 || 360 }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Python syntax
             home: true
+            fc: true
             run: find . -path '*/vendor' -prune -o -name '*.py' -type f -print0 | xargs -0 -r python -m py_compile
 
           # #4460: ruff is the Python linter and formatter. Rules, excludes and
@@ -845,6 +851,7 @@ jobs:
           # ruff excludes.
           - name: Python lint (ruff)
             home: true
+            fc: true
             run: |
               uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
               ruff --version
@@ -852,6 +859,7 @@ jobs:
 
           - name: Python format (ruff)
             home: true
+            fc: true
             run: |
               uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
               ruff --version
@@ -864,6 +872,7 @@ jobs:
           # `scripts/python-locks.sh --write` is committed with it.
           - name: Python image locks
             home: true
+            fc: true
             run: scripts/python-locks.sh
 
           # #4460: ty (Astral's type checker). Blocking for the packages that
@@ -872,6 +881,7 @@ jobs:
           # job summary. A package joins the blocking list once it is clean.
           - name: Python types (ty, blocking)
             home: true
+            fc: true
             run: |
               uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
               uv pip install -q pytest pyyaml \
@@ -882,6 +892,7 @@ jobs:
 
           - name: Python types (ty, advisory)
             home: true
+            fc: true
             run: |
               uv pip install -q --require-hashes -r .github/python-tools/requirements.txt
               ty --version

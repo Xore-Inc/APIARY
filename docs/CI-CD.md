@@ -1416,6 +1416,41 @@ Controls that hold on every runner host:
     update --force` the ones stuck in a restart loop; wait for the fakenet and deploy legs'
     lines in the LOG before starting.
 
+### Throwaway Firecracker VMs for push-to-main rows (#4460 pilot)
+
+A pilot alongside the fleet above, not a replacement for it. Jobs labelled
+`apiary-fc` run in a Firecracker microVM on precision that exists for exactly
+one job: a JIT runner registration, the job, then the VM and its disk are
+deleted. Today only Quality's six Python rows carry the flag (`fc: true` in the
+`scripts-and-compose` matrix), and only on a push to `main` while the repository
+variable `CI_FIRECRACKER` is `true`: `ci-router.yml` then sets its `firecracker`
+output, and every other event (pull requests included), ref or variable value
+leaves the rows on their usual executor. Unsetting the variable is the off
+switch; there is no liveness probe, so it must be unset whenever the controller
+is stopped, or the rows wait for a runner that never comes.
+
+- **Controller.** Runs on hermes, which holds the only credential: a GitHub App
+  installed on this repository alone with `administration: write`,
+  `actions: read` and `metadata: read`. It polls for queued `apiary-fc` jobs,
+  mints a repo-level JIT config per job and passes it over ssh stdin to
+  precision, where it lives only in tmpfs and in that VM. precision holds no
+  secret.
+- **Isolation.** A VM has no network interface. Firecracker runs under its
+  jailer in the `apiary-fc` network namespace, which has only loopback and its
+  own `inet apiary_fc` nftables table; the host's firewalld and Docker rules are
+  not involved. The only way out is a vsock to a host-side CONNECT proxy that
+  allows GitHub/Actions hosts, the package registries and the registry mirror,
+  and refuses any name that resolves to a private address: the LAN, the
+  WireGuard peers, the homeserver, the Docker socket and `/etc/apiary` are out
+  of reach (40-check proof from inside a VM on #4460).
+- **Images.** Guest kernel and root filesystem from Ubuntu 24.04 cloud images
+  (GPG-signed checksums), Firecracker and the runner from their official
+  releases (SHA-256 checked). Build caches (uv and its Pythons, the Actions
+  tool cache, Go, cargo, bun, npm) sit on a cache image every VM gets a
+  throwaway copy of; only a trusted seed run writes it back.
+
+Setup, the controller's run mode and the removal procedure are on #4460.
+
 ### Docker-group membership is an accepted trade-off, not an isolation gap (#2780)
 
 Earlier prose in this section (and in `install-ci-runner.sh`'s own header)
