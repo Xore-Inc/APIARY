@@ -1416,7 +1416,13 @@ class TranscriptCacheTests(unittest.TestCase):
                     {
                         "_source": {
                             "analysis_id": "orig-1",
-                            "@timestamp": "2026-12-01T10:00:00Z",
+                            # Relative to now: the in-process memo keeps a hit
+                            # until its original's TTL runs out, so a fixed date
+                            # made the "no second ES query" check below fail once
+                            # that date was more than a week old.
+                            "@timestamp": (dt.now(UTC) - timedelta(hours=1))
+                            .isoformat()
+                            .replace("+00:00", "Z"),
                             "summary": "A dropper downloaded and ran a payload.",
                             "intent": "payload-deployment",
                             "mitre_attack": ["T1105"],
