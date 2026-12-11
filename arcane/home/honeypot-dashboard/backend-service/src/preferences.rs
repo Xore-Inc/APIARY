@@ -111,8 +111,11 @@ async fn mutate_users<T>(
 /// store that does not answer, reads with the record's defaults: a formatted
 /// time is never a reason to fail the read it belongs to. Read only: unlike
 /// `get`, this never creates a record.
-pub(crate) async fn time_display(state: &AppState, subject: Option<&str>, browser_zone: Option<&str>) -> crate::display::TimeDisplay {
-    let preferences = match subject.filter(|s| !s.trim().is_empty()) {
+/// The caller's stored preferences, or `null` when they have none (or the
+/// store cannot be read: a read for display never fails over preferences).
+/// Never creates a record.
+pub(crate) async fn caller_preferences(state: &AppState, subject: Option<&str>) -> Value {
+    match subject.filter(|s| !s.trim().is_empty()) {
         Some(subject) => match load_users_doc(state).await {
             Ok(mut version) => find_user(&mut version.doc, subject).map(|user| user["preferences"].clone()).unwrap_or(Value::Null),
             Err(error) => {
@@ -121,8 +124,11 @@ pub(crate) async fn time_display(state: &AppState, subject: Option<&str>, browse
             }
         },
         None => Value::Null,
-    };
-    crate::display::TimeDisplay::from_preferences(&preferences, browser_zone)
+    }
+}
+
+pub(crate) async fn time_display(state: &AppState, subject: Option<&str>, browser_zone: Option<&str>) -> crate::display::TimeDisplay {
+    crate::display::TimeDisplay::from_preferences(&caller_preferences(state, subject).await, browser_zone)
 }
 
 fn bad_gateway(error: anyhow::Error) -> (StatusCode, String) {

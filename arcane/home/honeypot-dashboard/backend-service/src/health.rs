@@ -756,6 +756,13 @@ fn with_recent(snapshot: &serde_json::Value, recent: &serde_json::Value) -> serd
     security(("serviceToken" = [])),
 )]
 pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceHealth>, (StatusCode, String)> {
+    read_source_health(&state).await.map(Json)
+}
+
+/// The source-health reading behind `/api/v1/source-health`, for the shell
+/// summary's conditions as well as the page.
+pub(crate) async fn read_source_health(state: &AppState) -> Result<SourceHealth, (StatusCode, String)> {
+    let state = state.clone();
     // #3908: the fleet-wide aggregation skips the per-PDU Modbus log, which
     // is counted on its own beside it.
     let (result, (modbus_pdus, modbus_per_sensor)) = tokio::join!(sensor_activity(&state), modbus_pdu_counts(&state));
@@ -809,7 +816,7 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
     let gpu_queue = gpu_queue_health(&state).await;
     let payload_capture = crate::payload_seen::capture_health(&state).await;
     let feeds = crate::feeds::load(&state).await;
-    Ok(Json(SourceHealth {
+    Ok(SourceHealth {
         feeds,
         cluster_status,
         payload_capture,
@@ -830,7 +837,7 @@ pub async fn source_health(State(state): State<AppState>) -> Result<Json<SourceH
         workbench,
         gpu_queue,
         sandbox_isolation: sandbox_isolation_from(crate::analyzer_readiness::load().as_ref(), chrono::Utc::now()),
-    }))
+    })
 }
 
 
