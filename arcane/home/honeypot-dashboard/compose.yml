@@ -64,6 +64,14 @@ services:
     pull_policy: never
     container_name: hp-apiary-backend-mounted
     restart: unless-stopped
+    # Host-local env file holding SHARE_LINK_SECRET (0600, root, never
+    # committed): the HMAC key run-report share links are signed and checked
+    # with (#4102; signed here since apiary-dashboard#578, the same key the
+    # dashboard used, so its links still open). required: false so a clean
+    # sync still deploys; share links then answer "not configured".
+    env_file:
+      - path: ./share-link.env
+        required: false
     environment:
       - LISTEN_ADDR=0.0.0.0:8082
       # The mounted HTTP API can move separately from sensor-bound workers.

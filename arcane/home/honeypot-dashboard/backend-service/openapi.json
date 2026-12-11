@@ -15888,6 +15888,112 @@
         ]
       }
     },
+    "/api/v1/workbench/shares/open": {
+      "post": {
+        "operationId": "post_api_v1_workbench_shares_open",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenShareLinkBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "`{opened: true, view}` with the redacted report, or `{opened: false, refused, message}` where `refused` is malformed, signature, expired, unavailable, code (with `attempts_left` after a wrong code) or locked."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the JSON body is not well-formed."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "A service identity named a viewer."
+          },
+          "415": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The `Content-Type` is not `application/json`; the extractor refused the body before the handler ran."
+          },
+          "422": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The Json<T> extractor refused the body (no `token`) before the handler ran."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Elasticsearch refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Share links are not configured on this backend."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          },
+          {
+            "serviceAssertion": []
+          }
+        ],
+        "summary": "Open a share link by its token (#4102, apiary-dashboard#578): the token is checked here (signature, then expiry), then the link as the run-scoped open does. A signed-in viewer opens without a code; anyone else needs the link's access code, and a code-less attempt is refused without being counted. Refusals answer 200 with `opened: false`, the reason and its words.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/workbench/tools": {
       "post": {
         "operationId": "post_api_v1_workbench_tools",

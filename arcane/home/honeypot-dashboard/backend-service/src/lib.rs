@@ -107,6 +107,7 @@ pub mod run_tools;
 pub mod upload_store;
 pub mod live_view;
 pub mod run_share_access;
+pub mod run_share_token;
 pub mod run_shares;
 pub mod preferences;
 pub mod problem_reports;
@@ -1275,6 +1276,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(workbench_api::create_run_share))
         .routes(utoipa_axum::routes!(workbench_api::revoke_run_share, workbench_api::view_run_share))
         .routes(utoipa_axum::routes!(workbench_api::open_run_share))
+        // apiary-dashboard#578: the same open, by the link's token, checked here.
+        .routes(utoipa_axum::routes!(workbench_api::open_share_link))
         .routes(utoipa_axum::routes!(workbench_api::run_share_access))
         // #4220: live view tokens and screen recordings of sandbox children.
         .routes(utoipa_axum::routes!(live_view::create_live_session))

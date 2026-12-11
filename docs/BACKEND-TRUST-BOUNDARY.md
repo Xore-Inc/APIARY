@@ -118,7 +118,7 @@ do not hold the BFF token.
 | Caller | Credential | Reaches |
 |---|---|---|
 | dashboard BFF, for an operator | `DASHBOARD_SERVICE_TOKEN` + the operator's actor assertion | every route, as the asserted operator; admin-only reads only as a verified admin (#4422) |
-| dashboard BFF, no operator behind the call | service identity `dashboard` (#4424) | `GET /api/v1/live`, `GET /api/v1/ip-block-export`, `POST /api/v1/workbench/runs/{id}/shares/{share_id}/open` (a code holder's open, naming no viewer) |
+| dashboard BFF, no operator behind the call | service identity `dashboard` (#4424) | `GET /api/v1/live`, `GET /api/v1/ip-block-export`, `POST /api/v1/workbench/runs/{id}/shares/{share_id}/open` and `POST /api/v1/workbench/shares/open` (a code holder's open, naming no viewer; the second by the link's token, which the backend checks, apiary-dashboard#578) |
 | diagnostics workflow and `analysis/verify-stack.py` | service identity `diagnostics` (#4422; was `BACKEND_DIAGNOSTICS_TOKEN`) | `GET /api/v1/source-health` |
 | VPS blocklist pull | none on the backend: it pulls the dashboard's export route | nothing (the export bearer is retired, #4424) |
 | loop-only workers | none | nothing |
@@ -288,8 +288,10 @@ key, the `dashboard` caller:
   request scope;
 - `GET /api/v1/ip-block-export`: the blocklist export the VPS pulls through
   the dashboard;
-- `POST /api/v1/workbench/runs/{id}/shares/{share_id}/open`: a code holder's
-  share-link open. This is the one POST any service identity may make. A
+- `POST /api/v1/workbench/runs/{id}/shares/{share_id}/open` and
+  `POST /api/v1/workbench/shares/open` (the same open by the link's token,
+  apiary-dashboard#578): a code holder's share-link open. These are the only
+  POSTs any service identity may make. A
   service identity that names a `viewer` in the body is refused with 403,
   since that would be the service acting as a user. A signed-in user's open
   carries that user's own assertion instead, and the backend takes the viewer

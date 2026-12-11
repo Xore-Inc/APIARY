@@ -475,6 +475,21 @@ pub async fn save_recipe(
 }
 
 #[cfg(test)]
+mod share_link_tests {
+    use super::refused;
+    use serde_json::json;
+
+    #[test]
+    fn a_refusal_carries_its_reason_and_the_shared_page_s_words() {
+        let answer = refused("expired", json!({})).0;
+        assert_eq!(answer, json!({"opened": false, "refused": "expired", "message": "This link has expired."}));
+        let answer = refused("code", json!({"attempts_left": 3})).0;
+        assert_eq!(answer["attempts_left"], 3);
+        assert_eq!(refused("signature", json!({})).0["message"], "This link is not valid.");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::{require_actor, run_list_scope, share_write_scope, CreateRunBody, SaveRecipeBody};
     use crate::trust::{Role, VerifiedActor};
@@ -962,9 +977,18 @@ async fn issue_share(
     expires_in_days: u32,
     label: &str,
 ) -> Result<Value, (StatusCode, Json<Value>)> {
+    // apiary-dashboard#578: the link's token is signed here, so a link is
+    // only made where it can be signed.
+    let secret = crate::run_share_token::secret()
+        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "share links are not configured on this backend"))?;
     let now = chrono::Utc::now();
     let share = crate::run_shares::new_share(actor, expires_in_days, label, now)
         .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+    // The token expires with the record, never later.
+    let exp = chrono::DateTime::parse_from_rfc3339(&share.expires_at)
+        .map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, format!("share expiry: {err}")))?
+        .timestamp();
+    let token = crate::run_share_token::sign(id, &share.id, exp, &secret);
     let stored = share.clone();
     match workbench_es::update_run_in_scope(&state.es, id, scope, |run| {
         // The cap is per run, whoever made the links (the owner or an
@@ -993,10 +1017,10 @@ async fn issue_share(
     let access = crate::run_share_access::new_access(id, &share.id, &code);
     let doc = serde_json::to_value(&access).map_err(|err| error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()))?;
     match state.es.index_doc_create(crate::run_share_access::ACCESS_INDEX, &share.id, doc).await {
-        Ok(()) => Ok(json!({"share": share, "code": code})),
+        Ok(()) => Ok(json!({"share": share, "code": code, "token": token})),
         Err(err) => {
             tracing::warn!(share = %share.id, "share access record not written: {err:?}");
-            Ok(json!({"share": share, "code": Value::Null}))
+            Ok(json!({"share": share, "code": Value::Null, "token": token}))
         }
     }
 }
@@ -1135,20 +1159,125 @@ pub async fn open_run_share(
     Path((id, share_id)): Path<(String, String)>,
     Json(body): Json<OpenShareBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    // #4424: who is opening. A verified operator is the viewer, whatever the
-    // body says. A service identity (the BFF for a code holder) never names
-    // one: that would be the service acting as a user, so it is a 403. A
-    // request on the bearer alone keeps the body's viewer, as before; under
-    // IDENTITY_MODE=strict it never gets here.
-    let body_viewer = body.viewer.trim();
-    let viewer_name = match (&verified, &service) {
-        (Some(Extension(actor)), _) => actor.username.clone(),
+    let viewer_name = share_viewer(verified.as_ref(), service.as_ref(), &body.viewer)?;
+    open_share(&state, &viewer_name, &id, &share_id, &body).await
+}
+
+/// #4424: who is opening. A verified operator is the viewer, whatever the
+/// body says. A service identity (the BFF for a code holder) never names
+/// one: that would be the service acting as a user, so it is a 403. A
+/// request on the bearer alone keeps the body's viewer, as before; under
+/// IDENTITY_MODE=strict it never gets here.
+fn share_viewer(
+    verified: Option<&Extension<VerifiedActor>>,
+    service: Option<&Extension<crate::service_identity::ServiceIdentity>>,
+    viewer: &str,
+) -> Result<String, (StatusCode, Json<Value>)> {
+    let body_viewer = viewer.trim();
+    match (verified, service) {
+        (Some(Extension(actor)), _) => Ok(actor.username.clone()),
         (None, Some(Extension(identity))) if !body_viewer.is_empty() => {
             tracing::warn!(kid = %identity.kid, "[E-IDENTITY] refused: a service identity named a share-link viewer");
-            return Err(error(StatusCode::FORBIDDEN, "a service identity carries no viewer"));
+            Err(error(StatusCode::FORBIDDEN, "a service identity carries no viewer"))
         }
-        _ => body_viewer.to_string(),
+        _ => Ok(body_viewer.to_string()),
+    }
+}
+
+/// Body of an attempt to open a share link by its token (apiary-dashboard#578):
+/// the token as the link carries it, and the rest as [`OpenShareBody`].
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct OpenShareLinkBody {
+    token: String,
+    #[serde(default)]
+    viewer: String,
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    client: String,
+    #[serde(default)]
+    user_agent: String,
+}
+
+/// A refusal as the shared page shows it: the reason and its words.
+fn refused(reason: &str, extra: Value) -> Json<Value> {
+    let message = match reason {
+        "expired" => "This link has expired.",
+        "malformed" | "signature" => "This link is not valid.",
+        "unavailable" => "This link has been revoked or is no longer available.",
+        "locked" => "This link is locked after repeated wrong access codes. Ask the person who shared it for a new link.",
+        "code" => "The code does not match this link. After five wrong codes the link is locked.",
+        _ => "This link is not available.",
     };
+    let mut answer = json!({"opened": false, "refused": reason, "message": message});
+    if let (Some(answer), Some(extra)) = (answer.as_object_mut(), extra.as_object()) {
+        answer.extend(extra.clone());
+    }
+    Json(answer)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/workbench/shares/open",
+    summary = "Open a share link by its token (#4102, apiary-dashboard#578): the token is checked here (signature, then expiry), then the link as the run-scoped open does. A signed-in viewer opens without a code; anyone else needs the link's access code, and a code-less attempt is refused without being counted. Refusals answer 200 with `opened: false`, the reason and its words.",
+    request_body = OpenShareLinkBody,
+    responses(
+        (status = 200, description = "`{opened: true, view}` with the redacted report, or `{opened: false, refused, message}` where `refused` is malformed, signature, expired, unavailable, code (with `attempts_left` after a wrong code) or locked.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the JSON body is not well-formed.", body = String, content_type = "text/plain"),
+        (status = 403, description = "A service identity named a viewer.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 415, description = "The `Content-Type` is not `application/json`; the extractor refused the body before the handler ran.", body = String, content_type = "text/plain"),
+        (status = 422, description = "The Json<T> extractor refused the body (no `token`) before the handler ran.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch refused or failed the query.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 503, description = "Share links are not configured on this backend.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn open_share_link(
+    State(state): State<AppState>,
+    verified: Option<Extension<VerifiedActor>>,
+    service: Option<Extension<crate::service_identity::ServiceIdentity>>,
+    Json(body): Json<OpenShareLinkBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let secret = crate::run_share_token::secret()
+        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "share links are not configured on this backend"))?;
+    let claims = match crate::run_share_token::verify(body.token.trim(), &secret, chrono::Utc::now().timestamp()) {
+        Ok(claims) => claims,
+        Err(refusal) => {
+            // The token itself is never logged.
+            tracing::info!(event = "run-share.access", outcome = refusal.reason(), "share link refused");
+            return Ok(refused(refusal.reason(), json!({})));
+        }
+    };
+    let viewer_name = share_viewer(verified.as_ref(), service.as_ref(), &body.viewer)?;
+    // No viewer: nothing without a code, and a code-less first look is
+    // neither counted against the link nor logged on it.
+    if viewer_name.trim().is_empty() && body.code.trim().is_empty() {
+        return Ok(Json(json!({"opened": false, "refused": "code", "message": "Enter the access code that came with this link."})));
+    }
+    let open = OpenShareBody { viewer: String::new(), code: body.code, client: body.client, user_agent: body.user_agent };
+    let outcome = open_share(&state, &viewer_name, &claims.run, &claims.share, &open).await;
+    let via = if viewer_name.trim().is_empty() { "code" } else { "user" };
+    let (outcome_name, answer) = match outcome {
+        Ok(Json(view)) => ("ok", Json(json!({"opened": true, "view": view}))),
+        Err((StatusCode::NOT_FOUND, _)) => ("unavailable", refused("unavailable", json!({}))),
+        Err((StatusCode::LOCKED, _)) => ("locked", refused("locked", json!({}))),
+        Err((StatusCode::FORBIDDEN, Json(err))) => ("code", refused("code", json!({"attempts_left": err["attempts_left"]}))),
+        Err(other) => return Err(other),
+    };
+    tracing::info!(event = "run-share.access", via, outcome = outcome_name, run = %claims.run, share = %claims.share, "share link opened");
+    Ok(answer)
+}
+
+/// One attempt to open a share link on a run: checks the record, the viewer
+/// or the access code, and logs the attempt on the link.
+async fn open_share(
+    state: &AppState,
+    viewer_name: &str,
+    id: &str,
+    share_id: &str,
+    body: &OpenShareBody,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let (id, share_id) = (id.to_string(), share_id.to_string());
     use crate::run_share_access::{self as access_mod, Opened, ShareAccess};
     use crate::es::WriteError;
     let not_found = || error(StatusCode::NOT_FOUND, "shared report not found");
@@ -1167,7 +1296,7 @@ pub async fn open_run_share(
     if !crate::run_shares::share_is_live(share, now) {
         return Err(not_found());
     }
-    let viewer = Some(viewer_name.as_str()).filter(|v| !v.trim().is_empty());
+    let viewer = Some(viewer_name).filter(|v| !v.trim().is_empty());
     let code = Some(body.code.as_str()).filter(|c| !c.trim().is_empty());
     let stamp = now.to_rfc3339();
     for _ in 0..OPEN_RETRIES {
