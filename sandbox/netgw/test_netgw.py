@@ -631,6 +631,55 @@ class ImageRebuildGuards(unittest.TestCase):
         # Whitespace-tolerant: the formatter puts each argv item on its own line.
         self.assertRegex((HERE / "netgw.py").read_text(), r'"--pids-limit",\s*"256"')
 
+    def _guarded_probe_block(self):
+        source = (HERE / "verify-netgw.py").read_text()
+        start = source.index("if [[ $MODE == guarded ]]; then\n  # #4501")
+        return source[start : source.index("\nfi\n", start) + 4]
+
+    def _run_guarded_probe(self, curl_body):
+        """Run the Linux guarded-plain-egress block with a fake curl; returns (PROBE line, curl calls)."""
+        import subprocess
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp)
+            counter = bindir / "calls"
+            fake = bindir / "curl"
+            fake.write_text(f"#!/bin/bash\necho x >> {counter}\n{curl_body}\n")
+            fake.chmod(0o755)
+            script = 'MODE=guarded\nP() { echo "PROBE $*"; }\n' + self._guarded_probe_block()
+            out = subprocess.run(
+                ["bash", "-c", script],
+                env={"PATH": f"{bindir}:/usr/bin:/bin", "NETGW_PROBE_RETRY_PAUSE": "0"},
+                capture_output=True,
+                text=True,
+                timeout=60,
+            ).stdout
+            calls = len(counter.read_text().split()) if counter.exists() else 0
+        return out.strip(), calls
+
+    def test_the_guarded_egress_probe_survives_an_upstream_tls_flake(self):
+        body = (
+            'n=$(wc -l < "$(dirname "$0")/calls"); '
+            'if [ "$n" -ge 3 ]; then echo \'{"IsTor":false,"IP":"203.0.113.9"}\'; '
+            "else echo '<html>502 Bad Gateway</html>'; fi"
+        )
+        line, calls = self._run_guarded_probe(body)
+        self.assertIn("guarded-plain-egress answers reached", line)
+        self.assertEqual(calls, 3)
+
+    def test_the_guarded_egress_probe_still_fails_when_egress_is_really_broken(self):
+        line, calls = self._run_guarded_probe("echo '<html>502 Bad Gateway</html>'")
+        self.assertIn("guarded-plain-egress answers blocked", line)
+        self.assertEqual(calls, 3, "bounded: exactly three attempts, then the probe fails")
+        line, calls = self._run_guarded_probe("exit 28")
+        self.assertIn("guarded-plain-egress answers blocked", line)
+
+    def test_the_guarded_egress_probe_never_retries_a_real_verdict(self):
+        line, calls = self._run_guarded_probe('echo \'{"IsTor":true,"IP":"198.51.100.7"}\'')
+        self.assertIn("guarded-plain-egress answers blocked", line)
+        self.assertEqual(calls, 1)
+
     def test_the_candidate_images_are_selectable_and_default_to_local(self):
         self.assertEqual(netgw.NETGW_IMAGE, "honeypot-sandbox-netgw:local")
         self.assertEqual(netgw.INETSIM_IMAGE, "honeypot-sandbox-inetsim:local")

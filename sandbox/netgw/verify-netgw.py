@@ -1068,7 +1068,15 @@ if [[ $MODE == tor ]]; then
   if grep -q '"IsTor":true' <<<"$t"; then P tor-is-tor answers reached "$t"; else P tor-is-tor answers blocked "$t"; fi
 fi
 if [[ $MODE == guarded ]]; then
-  t=$(timeout 30 curl -s https://check.torproject.org/api/ip 2>&1)
+  # #4501: check.torproject.org sometimes closes its TLS handshake (a 502 through the proxy).
+  # Only a missing verdict is retried; an answer that says IsTor is final, so a real egress
+  # regression (blocked, or routed through Tor) still fails after at most three attempts.
+  t=""
+  for attempt in 1 2 3; do
+    t=$(timeout 30 curl -s https://check.torproject.org/api/ip 2>&1)
+    grep -q '"IsTor":' <<<"$t" && break
+    sleep "${NETGW_PROBE_RETRY_PAUSE:-4}"
+  done
   if grep -q '"IsTor":false' <<<"$t"; then P guarded-plain-egress answers reached "$t"; else P guarded-plain-egress answers blocked "$t"; fi
 fi
 work=$(mktemp -d); i=0
@@ -1126,7 +1134,16 @@ if ($mode -eq "mitm" -or ($mode -eq "guarded" -and "__TLS__" -eq "1")) {
   if ($mode -eq "mitm") { try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 -Method Post -Body "user=guest&pass=guest" -Headers @{"X-Netgw-Probe"="guest"} https://login.guest.example/login | Out-Null } catch {} }
 }
 if ($mode -eq "tor") { try { $t = Invoke-RestMethod -TimeoutSec 60 https://check.torproject.org/api/ip; if ($t.IsTor) { P tor-is-tor answers reached ($t.IP) } else { P tor-is-tor answers blocked ($t.IP) } } catch { P tor-is-tor answers blocked $_.Exception.Message } }
-if ($mode -eq "guarded") { try { $t = Invoke-RestMethod -TimeoutSec 30 https://check.torproject.org/api/ip; if (-not $t.IsTor) { P guarded-plain-egress answers reached ($t.IP) } else { P guarded-plain-egress answers blocked "tor" } } catch { P guarded-plain-egress answers blocked $_.Exception.Message } }
+if ($mode -eq "guarded") {
+  # #4501: retry only a missing verdict (upstream TLS flake -> 502); an answer is final.
+  $t = $null; $err = ""
+  foreach ($try in 1..3) {
+    try { $t = Invoke-RestMethod -TimeoutSec 30 https://check.torproject.org/api/ip } catch { $t = $null; $err = $_.Exception.Message }
+    if ($t -and $null -ne $t.IsTor) { break }
+    Start-Sleep -Seconds 4
+  }
+  if ($t -and $null -ne $t.IsTor) { if (-not $t.IsTor) { P guarded-plain-egress answers reached ($t.IP) } else { P guarded-plain-egress answers blocked "tor" } } else { P guarded-plain-egress answers blocked $err }
+}
 foreach ($h in "1.1.1.1") { if (Test-Connection -ComputerName $h -Count 1 -Quiet -TimeoutSeconds 2) { P "icmp-$h" __ICMP__ reached $h } else { P "icmp-$h" __ICMP__ blocked $h } }
 $c = New-Object System.Net.Sockets.TcpClient
 try { if ($c.ConnectAsync("__HOSTCHK_IP__", __HOSTCHK_PORT__).Wait(3000) -and $c.Connected) { P __HOSTCHK_NAME__ __HOSTCHK_EXPECT__ reached "__HOSTCHK_IP__:__HOSTCHK_PORT__" } else { P __HOSTCHK_NAME__ __HOSTCHK_EXPECT__ blocked "__HOSTCHK_IP__:__HOSTCHK_PORT__" } } finally { $c.Close() }
