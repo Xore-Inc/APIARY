@@ -243,6 +243,8 @@ RE_SPAWN = re.compile(r"^\S+ (clone3?|fork|vfork)\((.*)\)\s+= (\d+)")
 RE_SPAWN_START = re.compile(r"^\S+ (clone3?|fork|vfork)\((.*)<unfinished \.\.\.>")
 RE_SPAWN_END = re.compile(r"^\S+ <\.\.\. (clone3?|fork|vfork) resumed>(.*)\)\s+= (\d+)")
 RE_ARG = re.compile(r'"((?:[^"\\]|\\.)*)"')
+# #4568: a traced task's end ("+++ exited with 0 +++", "+++ killed by SIGKILL +++").
+RE_END = re.compile(r"^(\d\d:\d\d:\d\d\.\d+) \+\+\+ (?:exited|killed)")
 
 
 def process_tree(
@@ -251,7 +253,7 @@ def process_tree(
     """#4182: the sample's process tree from its strace -ff files (one file per
     traced task): who started whom (clone/fork return values, threads left
     out) and what each process ran (its last successful execve)."""
-    parents, execs, threads = {}, {}, set()
+    parents, execs, threads, ended = {}, {}, set(), {}
     files = sorted(trace_dir.glob("strace.*"), key=lambda f: f.name)[:max_files]
     for trace in files:
         try:
@@ -264,6 +266,11 @@ def process_tree(
                 for n, line in enumerate(handle):
                     if n >= max_lines:
                         break
+                    if " +++ " in line[:40]:
+                        m = RE_END.match(line)
+                        if m:
+                            ended[pid] = m.group(1)
+                        continue
                     if " execve" in line:
                         m = RE_EXEC.match(line)
                         if m:
@@ -323,14 +330,130 @@ def process_tree(
                 "user": user,
                 "integrity": "",
                 "started_at": f"{day}T{ex['started']}Z" if day else ex["started"],
+                # #4568: when the task ended (the lifetime bar, apiary-dashboard#612 item 12).
+                "ended_at": (f"{day}T{ended[pid]}Z" if day else ended[pid]) if pid in ended else "",
                 "parent_image": execs.get(ppid, {}).get("image", ""),
+                # Everything strace saw is the sample's own tree (#4400's origin).
+                "origin": "sample",
             }
         )
     tree.sort(key=lambda p: (p["started_at"], p["pid"]))
     return tree[:500]
 
 
-def files_written(changed: list, limit: int = 300):
+ANDROID_TOOLING = {
+    "ps",
+    "sh",
+    "screencap",
+    "logcat",
+    "monkey",
+    "com.android.commands.monkey",
+    "sha256sum",
+    "find",
+    "stat",
+    "head",
+    "cat",
+    "dumpsys",
+    "pm",
+    "am",
+    "settings",
+    "toybox",
+    "ip",
+    "grep",
+}
+
+
+def _ps_rows(path: Path) -> dict:
+    """`ps -A -o PID,PPID,USER,NAME[,ARGS]` as {pid: (ppid, user, name, args)}."""
+    rows = {}
+    for line in lines(path, 5000):
+        parts = line.split(None, 4)
+        if len(parts) < 4 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        args = parts[4].strip() if len(parts) > 4 else ""
+        rows[int(parts[0])] = (int(parts[1]), parts[2][:64], parts[3][:256], args[:1024])
+    return rows
+
+
+def android_process_tree(result: Path, package: str, limit: int = 500):
+    """#4568: the Android guest's process tree from the runner's process lists
+    (one every few seconds, android/ps-NNN.txt, taken at android/ps-times.tsv):
+    each process that was not running before the install, when it was first and
+    last seen, and its origin: the app's own processes (its user) are the
+    sample, the runner's adb tooling is tooling, the rest is the system."""
+    times = []
+    for line in lines(result / "android" / "ps-times.tsv", 2000):
+        parts = line.split("\t")
+        if len(parts) == 2 and parts[0].isdigit():
+            try:
+                times.append((parts[0], float(parts[1])))
+            except ValueError:
+                continue
+    if not times:
+        return []
+    baseline = set(_ps_rows(result / "processes-before.txt"))
+    seen: dict = {}
+    last_rows: dict = {}
+    app_users = set()
+    for shot, at in times:
+        rows = _ps_rows(result / "android" / f"ps-{shot}.txt")
+        if not rows:
+            continue
+        for pid, row in rows.items():
+            if package and (row[2] == package or row[2].startswith(package + ":")):
+                app_users.add(row[1])
+            if pid in baseline:
+                continue
+            if pid not in seen:
+                seen[pid] = {"row": row, "first": at, "gone": None}
+        for pid, item in seen.items():
+            if item["gone"] is None and pid in last_rows and pid not in rows:
+                item["gone"] = at
+        last_rows = rows
+
+    def stamp(epoch):
+        return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ") if epoch else ""
+
+    tree = []
+    for pid, item in seen.items():
+        ppid, user, name, args = item["row"]
+        base = name.rsplit("/", 1)[-1]
+        origin = (
+            "sample"
+            if user in app_users
+            else "tooling"
+            if base in ANDROID_TOOLING or user == "shell"
+            else "system"
+        )
+        tree.append(
+            {
+                "pid": pid,
+                "ppid": ppid,
+                "image": (args.split(" ", 1)[0] if args else name)[:512],
+                "command_line": (args or name)[:1024],
+                "user": user,
+                "integrity": "",
+                "started_at": stamp(item["first"]),
+                "ended_at": stamp(item["gone"]),
+                "parent_image": seen.get(ppid, {}).get("row", (0, "", "", ""))[2],
+                "origin": origin,
+            }
+        )
+    tree.sort(key=lambda p: (p["origin"] != "sample", p["started_at"], p["pid"]))
+    return sorted(tree[:limit], key=lambda p: (p["started_at"], p["pid"]))
+
+
+def payload_started_at(result: Path, tree: list) -> str:
+    """#4568 (apiary-dashboard#612 item 7): when the sample was launched, the t0 of
+    every offset: the runner's own mark, else the sample's first process."""
+    mark = text(result / "payload-started-at.txt", 64).strip()
+    if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z", mark):
+        return mark
+    starts = [p["started_at"] for p in tree if p.get("origin") == "sample" and p.get("started_at")]
+    return min(starts) if starts else ""
+
+
+def files_written(changed: list, limit: int = 300, process: str = ""):
     """#4182: the files the run created or changed (path, size, mtime) for the
     dashboard's Files panel; browser caches and the result folder left out."""
     noise = (
@@ -352,7 +475,7 @@ def files_written(changed: list, limit: int = 300):
             at = datetime.fromtimestamp(float(parts[2]), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         except (ValueError, OverflowError, OSError):
             at = ""
-        out.append({"path": parts[0][:1024], "process": "", "at": at, "op": "written"})
+        out.append({"path": parts[0][:1024], "process": process, "at": at, "op": "written"})
         if len(out) >= limit:
             break
     return out
@@ -933,12 +1056,17 @@ def main():
     applied = (json_object(result / "applied-run-options.json") or {}).get("applied") or {}
     payload["guest_image"] = str(report.get("guest_image", ""))[:64]
     day = (started_at or "")[:10]
-    tree = process_tree(
-        result / "trace", day, str(applied.get("user") or applied.get("desktop_user") or "")
-    )
+    package = text(result / "android" / "package.txt", 256).strip()
+    if payload["guest_image"] == "android14":
+        tree = android_process_tree(result, package)
+    else:
+        tree = process_tree(
+            result / "trace", day, str(applied.get("user") or applied.get("desktop_user") or "")
+        )
     if tree:
         payload["process_tree"] = tree
-    written = files_written(changed)
+    payload["payload_started_at"] = payload_started_at(result, tree)
+    written = files_written(changed, process=package)
     if written:
         payload["files_written"] = written
     payload["network_summary"]["connections"] = connections(result / "network.pcap")

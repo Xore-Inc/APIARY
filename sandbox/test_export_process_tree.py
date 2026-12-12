@@ -57,3 +57,44 @@ def test_files_written_leaves_out_profiles_and_caches():
     ]
     out = export_result.files_written(rows)
     assert [f["path"] for f in out] == ["/home/r/Downloads/x.sh"]
+
+
+def test_exit_times_and_origin(tmp_path):
+    """#4568: each traced process carries when it ended and its origin."""
+    trace = tmp_path / "trace"
+    trace.mkdir()
+    write(
+        trace,
+        20,
+        '10:00:00.000001 execve("/opt/honeypot/input/sample", ["sample"], 0x7f /* 3 vars */) = 0',
+        "10:00:02.500000 +++ exited with 0 +++",
+    )
+    tree = export_result.process_tree(trace, "2026-12-13", "anna")
+    assert tree[0]["ended_at"] == "2026-12-13T10:00:02.500000Z"
+    assert tree[0]["origin"] == "sample"
+
+
+def test_android_tree_from_process_lists(tmp_path):
+    """#4568: the Android guest's tree from the timed process lists."""
+    (tmp_path / "android").mkdir()
+    (tmp_path / "processes-before.txt").write_text(
+        "PID PPID USER NAME\n1 0 root init\n300 1 root zygote64\n"
+    )
+    (tmp_path / "android" / "ps-times.tsv").write_text("000\t1700000000.0\n001\t1700000010.0\n")
+    (tmp_path / "android" / "ps-000.txt").write_text(
+        "PID PPID USER NAME ARGS\n1 0 root init init\n300 1 root zygote64 zygote64\n"
+        "900 300 u0_a190 org.example.app org.example.app\n950 1 shell ps ps -A\n"
+    )
+    (tmp_path / "android" / "ps-001.txt").write_text(
+        "PID PPID USER NAME ARGS\n1 0 root init init\n300 1 root zygote64 zygote64\n"
+        "900 300 u0_a190 org.example.app org.example.app\n"
+        "901 900 u0_a190 sh sh -c id\n960 300 system com.android.x com.android.x\n"
+    )
+    tree = export_result.android_process_tree(tmp_path, "org.example.app")
+    by_pid = {p["pid"]: p for p in tree}
+    assert set(by_pid) == {900, 950, 901, 960}
+    assert by_pid[900]["origin"] == "sample" and by_pid[901]["origin"] == "sample"
+    assert by_pid[950]["origin"] == "tooling" and by_pid[950]["ended_at"].startswith("2023-11-14T22:13:30")
+    assert by_pid[960]["origin"] == "system"
+    assert by_pid[900]["parent_image"] == ""
+    assert export_result.payload_started_at(tmp_path, tree) == by_pid[900]["started_at"]

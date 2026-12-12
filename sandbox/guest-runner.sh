@@ -462,6 +462,9 @@ if ((${#runner[@]})); then
   # trace keeps processes, network and the file calls that change things.
   strace_filter=()
   ${gui_app:-false} && strace_filter=(-e 'trace=%process,%network,openat,creat,unlink,unlinkat,rename,renameat,renameat2,chmod,fchmodat,mkdir,mkdirat,symlink,symlinkat')
+  # #4568: the moment the sample (or the URL's browser) starts, the t0 of every
+  # offset the run view shows.
+  date -u +%FT%T.%3NZ >"$result/payload-started-at.txt"
   # #4338: in the background with its pid published, so the monitor can end
   # the window early on the host's stop key; the exit status is the same.
   timeout --signal=TERM --kill-after=10s "${window:-120}s" \

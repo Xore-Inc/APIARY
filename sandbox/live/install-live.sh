@@ -31,7 +31,7 @@ check() {
     echo "group apiary-live missing"
     rc=1
   }
-  for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py guest_telemetry.py cape_monitor.py; do
+  for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py guest_telemetry.py cape_monitor.py linux_replay.py; do
     if cmp -s "$here/$f" "$dest/$f"; then echo "$dest/$f current"; else
       echo "$dest/$f differs or missing"
       rc=1
@@ -76,7 +76,7 @@ fi
 getent group apiary-live >/dev/null || groupadd --system apiary-live
 
 install -d -m 0755 "$dest"
-for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py guest_telemetry.py cape_monitor.py; do
+for f in live_common.py live_bridge.py live_feed.py live_control.py recorder.py recordings_purge.py live_session.py geo_mmdb.py guest_telemetry.py cape_monitor.py linux_replay.py; do
   if [[ -f $dest/$f ]] && ! cmp -s "$here/$f" "$dest/$f"; then
     cp -a "$dest/$f" "$dest/$f.bak-live-$stamp"
   fi

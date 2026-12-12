@@ -369,8 +369,33 @@ recording, time-synced to the video:
 | `<job>.stream-<conn>.jsonl` | one TCP connection's bytes, message by message (the stream viewer's format, `live_feed.dump_streams`) | 300 connections, 1 MiB per direction, 64 MiB per run |
 | `stats.jsonl` (run dir) | the guest's CPU and memory every 2 s while it ran (`live_feed.stats_logger`), replayed as the CPU/RAM series | one line per sample |
 
-The Linux runner records none of these yet (APIARY#4568). For a run that
-kept no such file, the artifact route answers 404 with `{error, state}`:
+The Linux route records the same since APIARY#4568, for every guest kind
+(Ubuntu desktop, console, Debian ARM, Android 14). `worker.sh` calls
+`live/linux_replay.py` once the export is written; its facts go into the
+export as `replay` (`recorded`, `events`, `streams`, `sources`). The feed
+holds the run's own sources (the bridge PCAP, Suricata's EVE log, the
+gateway's flows, the guest monitor's console lines when the run had live
+video, the action log, the CPU/RAM samples) and what the export knows:
+
+| Guest | Processes | Files | Other |
+|---|---|---|---|
+| Linux | the sample's strace tree, start and exit (`process_tree[].ended_at`), origin `sample` | every file the run changed, at its mtime | the payload start (`payload_started_at`, the guest runner's mark before strace starts) |
+| Android | each process list (one every ~5 s, `android/ps-times.tsv`) diffed against the pre-install list: first and last seen; origin `sample` for the app's user, `tooling` for the runner's adb tools, else `system` | the app's own directories | the app's logcat lines and the system's lines that name it (`gsys`, `logcat -v year -v UTC`); install, launch and monkey steps (`actions.jsonl`); the launch as the payload start |
+
+The Android screen is recorded at one frame a second (`recorder.py
+--frame-cmd-json`, `adb exec-out screencap -p` in the emulator's namespace as
+its user) into `screen.webm`, and the emulator's processes' CPU and memory
+into `stats.jsonl` (`live_feed.py stats --pid`). The Linux guests' CPU and
+memory come from libvirt (`live_feed.py stats --domain`) on every run.
+
+The analyst's forwarded input on an interactive run (apiary-dashboard#612
+item 23): the bridge appends each click (button, position) and the number of
+key presses per second (never which keys) to
+`/run/apiary-live/control/<route>.input.jsonl`; at the run's end the runner
+moves that run's lines into `input.jsonl` and the replay shows them as
+`input click` / `input keys` actions by the analyst.
+
+For a run that kept no such file, the artifact route answers 404 with `{error, state}`:
 `state` is `not_captured` (a Linux run's replay, or a run that kept none) or
 `pending` (the run has not ended), and `error` is the sentence the live
 view shows under "Load the recording" (apiary-dashboard#619).
