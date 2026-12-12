@@ -115,6 +115,38 @@ requests need the repository variable `CI_HOMESERVER_PRS=true`, and fork
 PRs are excluded regardless of that variable — defense-in-depth against a
 compromised contributor account, not just fork-origin PRs.
 
+## Dependency audit (#3515)
+
+`dependency-review.yml` only judges what a pull request adds, and Dependabot only
+proposes updates. Neither notices that a package pinned months ago got an advisory
+today. `dependency-audit.yml` does, every Monday 05:15 Berlin (after the base-image
+scan) and on demand: `trivy fs` over the whole tree, same pinned binary as the image
+scans (`scripts/install-trivy.sh`), policy applied by `scripts/check-dependency-audit.py`.
+
+**Measured first (2026-12-12, trivy 0.74.0, HIGH/CRITICAL, fixable only):** 9 advisories,
+all in the vendored Ghosts source (`sandbox/ghosts/vendor`, NuGet lockfiles: AutoMapper,
+Microsoft.AspNetCore.Mvc.NewtonsoftJson, Microsoft.OpenApi, SignalR.Common, SSH.NET,
+System.Security.Cryptography.Pkcs). 0 in our own dependencies. No CRITICAL.
+
+**Covered:** every lockfile or manifest trivy reads. Today that is 21 Go modules, 10
+Python requirements files, 2 Cargo lockfiles and 4 NuGet lockfiles. The report
+prints the ecosystems it read, and the check fails if Go, Python or Cargo files are
+missing, so a trivy change that stops reading a lockfile type cannot pass as "clean".
+
+**Not covered:** packages installed inside a Dockerfile (`apt-get`, `pip install` in a
+`RUN`), which are the image scans' job (#3321, #3923); npm, because no npm lockfile is
+tracked in this repository (the dashboard lives in `Xore-Inc/apiary-dashboard` and has
+its own audit there); transitive dependencies of anything resolved at build time and
+not pinned; advisories with no fixed version (`--ignore-unfixed`); LOW and MEDIUM.
+
+**Decision: a gate for our code, advisory for vendored upstream.** A fixable
+HIGH/CRITICAL advisory in our own dependencies fails the run. Advisories under
+`sandbox/ghosts/vendor/` are listed in the job summary but do not fail it: that tree
+is kept verbatim from upstream (`sandbox/ghosts/vendor/ghosts-src/VENDORED.md`) and cannot be patched in place, so the
+fix is a re-vendor at a newer upstream, not an exemption. There is no exemption list
+and no ignore file. The workflow is not part of `main-health-watch`, so a red audit
+does not raise the main-red alarm; it shows as a red scheduled run.
+
 ## Base-image CVE gate (#3501, #3964)
 
 `.github/workflows/image-security-scan.yml` runs
