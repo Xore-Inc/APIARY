@@ -1220,7 +1220,7 @@ jobs:
           - name: Docs regression tests (#2576)
             home: true
             run: |
-              uv pip install pytest
+              uv pip install pytest pyyaml
               python -m pytest tests/docs/ -v
 
           - name: "Dionaea SMB exploit-signature incidents (#622, #1775)"
