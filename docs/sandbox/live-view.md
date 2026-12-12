@@ -369,6 +369,12 @@ recording, time-synced to the video:
 | `<job>.stream-<conn>.jsonl` | one TCP connection's bytes, message by message (the stream viewer's format, `live_feed.dump_streams`) | 300 connections, 1 MiB per direction, 64 MiB per run |
 | `stats.jsonl` (run dir) | the guest's CPU and memory every 2 s while it ran (`live_feed.stats_logger`), replayed as the CPU/RAM series | one line per sample |
 
+The Linux runner records none of these yet (APIARY#4568). For a run that
+kept no such file, the artifact route answers 404 with `{error, state}`:
+`state` is `not_captured` (a Linux run's replay, or a run that kept none) or
+`pending` (the run has not ended), and `error` is the sentence the live
+view shows under "Load the recording" (apiary-dashboard#619).
+
 A URL run also gets its dynamic web-page analysis:
 
 | File | What |

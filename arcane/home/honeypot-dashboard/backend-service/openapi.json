@@ -15679,7 +15679,7 @@
                 "schema": {}
               }
             },
-            "description": "No such run, child or file (yet)."
+            "description": "No such run or child, or the run kept no such file: `{error, state}`, `error` the sentence the dashboard shows as it is and `state` `not_captured` (the run never keeps it: a Linux run's replay, APIARY#4568; or it kept none) or `pending` (written when the run ends) (apiary-dashboard#619)."
           },
           "501": {
             "content": {

@@ -361,6 +361,37 @@ pub fn artifact_candidates(child: &WorkbenchChild, kind: &str) -> Option<(Root, 
     Some((root, names))
 }
 
+/// Why a child has no file of `kind`, as `(state, sentence)` for the 404
+/// the dashboard shows as it is (apiary-dashboard#619): `not_captured`
+/// (the run never keeps it, or kept none) or `pending` (the run has not
+/// ended, so it is not written yet). Pure.
+pub fn missing_reason(child: &WorkbenchChild, kind: &str) -> (&'static str, String) {
+    let what = match kind {
+        "feed" => "recorded feed (the replay)",
+        "pcap" => "packet capture",
+        "sslkeys" => "TLS key log",
+        "webpages" => "web-page analysis",
+        "bodies" => "HTTP bodies file",
+        k if stream_conn(k).is_some() => "stream of this connection",
+        k if shot_index(k).is_some() => "screen frame",
+        _ => return ("not_captured", format!("A sandbox run keeps no file of kind {kind}.")),
+    };
+    let replay = kind == "feed" || stream_conn(kind).is_some() || shot_index(kind).is_some();
+    if replay && child.analyzer_id == LINUX_ROUTE {
+        return (
+            "not_captured",
+            "Linux sandbox runs do not record a replay yet: the recorded feed, its connection streams and the screen frames are captured by the Windows sandbox only (APIARY#4568).".into(),
+        );
+    }
+    if !crate::workbench_domain::is_terminal_state(&child.state) {
+        return ("pending", format!("The run has not ended yet: its {what} is written when it ends."));
+    }
+    if kind == "webpages" || kind == "bodies" || kind == "sslkeys" {
+        return ("not_captured", format!("This run kept no {what}: only URL runs on the TLS-intercepting route keep one."));
+    }
+    ("not_captured", format!("This run kept no {what}: runs from before it was recorded, and runs whose capture held no data, have none."))
+}
+
 /// `stream-tcp-0123456789abcd` -> the connection id (live_feed.py conn_id).
 fn stream_conn(kind: &str) -> Option<&str> {
     let conn = kind.strip_prefix("stream-")?;
@@ -438,7 +469,7 @@ pub(crate) async fn read_artifact(child: &WorkbenchChild, kind: &str, cap: u64) 
         (status = 206, description = "The requested range of the file.", body = Vec<u8>, content_type = "application/octet-stream"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 403, description = "A viewer: no raw capture downloads.", body = inline(serde_json::Value), content_type = "application/json"),
-        (status = 404, description = "No such run, child or file (yet).", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run or child, or the run kept no such file: `{error, state}`, `error` the sentence the dashboard shows as it is and `state` `not_captured` (the run never keeps it: a Linux run's replay, APIARY#4568; or it kept none) or `pending` (written when the run ends) (apiary-dashboard#619).", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 501, description = "This backend reaches host files through a gateway, which does not stream them.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch refused or failed the read.", body = inline(serde_json::Value), content_type = "application/json"),
     ),
@@ -458,15 +489,16 @@ pub async fn artifact(
         .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "workbench record not found"))?;
     let child = live_child(&run, &analyzer_id).ok_or_else(|| error(StatusCode::NOT_FOUND, "no such sandbox child"))?;
-    let (root, names) = artifact_candidates(child, &kind).ok_or_else(|| error(StatusCode::NOT_FOUND, format!("no {kind} for this child")))?;
+    let not_kept = || {
+        let (state, reason) = missing_reason(child, &kind);
+        (StatusCode::NOT_FOUND, Json(json!({"error": reason, "state": state})))
+    };
+    let (root, names) = artifact_candidates(child, &kind).ok_or_else(not_kept)?;
     let HostFs::Local = host_fs::host() else {
         return Err(error(StatusCode::NOT_IMPLEMENTED, "captures are streamed only where the export directories are local"));
     };
     let dirs = host_fs::Dirs::from_env();
-    let (path, name) = names
-        .iter()
-        .find_map(|name| artifact_path(&dirs, root, name).map(|p| (p, name.clone())))
-        .ok_or_else(|| error(StatusCode::NOT_FOUND, format!("this run kept no {kind} (yet: it is written when the run ends)")))?;
+    let (path, name) = names.iter().find_map(|name| artifact_path(&dirs, root, name).map(|p| (p, name.clone()))).ok_or_else(not_kept)?;
     // The caller's Range (the web-page analysis reads one body out of the bodies file).
     let mut inner = axum::http::Request::new(Body::empty());
     if let Some(range) = headers.get(header::RANGE) {
@@ -677,6 +709,23 @@ mod tests {
 
     fn live(interactivity: &str) -> RunOptions {
         RunOptions { live_video: true, interactivity: interactivity.into(), duration_seconds: 120, ..Default::default() }
+    }
+
+    /// apiary-dashboard#619: a missing file says why, so "Load the recording"
+    /// never just does nothing.
+    #[test]
+    fn a_missing_artifact_says_why() {
+        let child = |route: &str, state: &str| WorkbenchChild { analyzer_id: route.into(), state: state.into(), job: "j".into(), ..Default::default() };
+        let (state, text) = missing_reason(&child(LINUX_ROUTE, "completed"), "feed");
+        assert_eq!(state, "not_captured");
+        assert!(text.contains("Linux sandbox runs do not record a replay"), "{text}");
+        assert_eq!(missing_reason(&child(LINUX_ROUTE, "running"), "stream-tcp-0123456789abcd").0, "not_captured");
+        assert_eq!(missing_reason(&child(WINDOWS_ROUTE, "running"), "feed"), ("pending", "The run has not ended yet: its recorded feed (the replay) is written when it ends.".to_string()));
+        let (state, text) = missing_reason(&child(WINDOWS_ROUTE, "completed"), "feed");
+        assert_eq!(state, "not_captured");
+        assert!(text.starts_with("This run kept no recorded feed"), "{text}");
+        assert_eq!(missing_reason(&child(LINUX_ROUTE, "completed"), "pcap").0, "not_captured");
+        assert!(missing_reason(&child(LINUX_ROUTE, "completed"), "webpages").1.contains("only URL runs"));
     }
 
     #[test]
