@@ -70,8 +70,11 @@ The SDK packages are under the Android Software Development Kit License Agreemen
 - Only APKs are accepted: the backend classifies a ZIP with `AndroidManifest.xml` and
   `classes.dex`/`resources.arsc` as `apk` (platform Android, dynamic), offers the Linux
   sandbox for it, and refuses an APK on the other Linux guests and anything but an
-  APK on this one (`linux_guest_payload_refusal`); the runner checks the ZIP magic again. The isolated network mode only: the other modes
-  are proven per guest, and the Android guest's per-mode proofs are not written yet.
+  APK on this one (`linux_guest_payload_refusal`); the runner checks the ZIP magic again. The isolated network mode only until its per-mode proofs pass: `verify-netgw.py` proves the
+  Android guest per mode with the benign proof APK as its probe (the run's egress matches the mode,
+  the request is a decoded flow in the intercepting modes), and `rebuild-netgw-images.sh` includes
+  it once the AVD and `/var/lib/honeypot-sandbox/proof/apiary-test.apk` exist (#4182). The
+  backend offers a mode for the guest only after that, and refuses the others.
   URL runs, live video, elevate and analyst control are refused with their reasons
   (the backend refuses the same).
 
