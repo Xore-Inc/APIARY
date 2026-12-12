@@ -674,7 +674,10 @@ setfacl -m "u:${qemu_user}:rw" "$result/console.log"
 
 # Capture on the host bridge, filtered to this job's fixed MAC. The guest never
 # receives packet-capture access and cannot alter the root-owned PCAP.
-tcpdump -i virbr-hpsbx -U -n -s 0 -w "$result/network.pcap" "ether host $mac" \
+# #3985: bounded too -- 2,000,000 packets (about 3 GB at full frames, far above a real
+# detonation; override with SANDBOX_PCAP_MAX_PACKETS). tcpdump then exits cleanly and
+# the file keeps everything captured up to the cap.
+tcpdump -i virbr-hpsbx -U -n -s 0 -c "${SANDBOX_PCAP_MAX_PACKETS:-2000000}" -w "$result/network.pcap" "ether host $mac" \
   >"$result/tcpdump.log" 2>&1 &
 pcap_pid=$!
 # #4047: a second, raw capture on every interface, filtered to the sandbox

@@ -192,9 +192,12 @@ services:
       - NET_RAW
     security_opt:
       - no-new-privileges:true
+    # #3985: bounded per run. tcpdump exits cleanly after this many packets (restart
+    # is "no", so nothing reopens and truncates the file); the cap is the worst case
+    # of roughly 3 GB at full frames, far above any real detonation.
     command: >
       tcpdump -i ${SANDBOX_BRIDGE:-virbr-sandbox}
-      -s 0 -U -w /capture/network.pcap
+      -s 0 -U -c ${SANDBOX_PCAP_MAX_PACKETS:-2000000} -w /capture/network.pcap
     volumes:
       - ${SANDBOX_RESULTS_DIR:-./sandbox/results/current}:/capture
 
