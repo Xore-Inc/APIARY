@@ -13,8 +13,8 @@
 //! the start as an offset from payload start, user and integrity, how it was
 //! spawned (from its parent: WMI, COM, service, scheduled task, shell,
 //! script host), its counters (files, registry, network) and whether it is
-//! "important", with the reason. `q` keeps the processes whose PID, name or
-//! command line match and their ancestors; `important=true` keeps the
+//! "important", with the reason. `q` keeps the processes whose PID, full
+//! image path or command line match and their ancestors; `important=true` keeps the
 //! important ones and their ancestors. The tree is paged in depth-first
 //! order, `PAGE_SIZE` rows a page, and each page comes nested (a node whose
 //! parent is on an earlier page is a root marked `continued`).
@@ -88,7 +88,7 @@ pub struct ProcessesQuery {
     params(
         ("id" = inline(String), Path, description = "Workbench run id."),
         ("analyzer_id" = inline(String), Path, description = "The sandbox analyzer of the run."),
-        ("q" = inline(Option<String>), Query, description = "Keeps the processes whose PID equals it, or whose image name or command line contains it (any case), and their ancestors."),
+        ("q" = inline(Option<String>), Query, description = "Keeps the processes whose PID equals it, or whose full image path or command line contains it (any case), and their ancestors."),
         ("important" = inline(Option<bool>), Query, description = "`true`: only the important processes and their ancestors."),
         ("page" = inline(Option<usize>), Query, description = "Page number, from 1; 100 rows a page in depth-first order."),
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
@@ -125,7 +125,7 @@ pub async fn processes(
 #[utoipa::path(
     get,
     path = "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}",
-    summary = "One process of the run viewer's tree, for the details drawer under it (apiary-dashboard#612, step 2a): its facts written out (PID, parent, image, command line, start offset, user, integrity, how it was spawned, the important flag and why, its counters), its score and behaviours (or why they are not captured), and the process-detail link (step 7).",
+    summary = "One process of the run viewer's tree, for the details drawer under it (apiary-dashboard#612, step 2a): its facts written out (PID, parent, image, command line, start offset, user, integrity, how it was spawned, the important flag and why, its counters), its score and behaviours as the process detail computes them (step 7, from the process's own record), and the process-detail switch.",
     params(
         ("id" = inline(String), Path, description = "Workbench run id."),
         ("analyzer_id" = inline(String), Path, description = "The sandbox analyzer of the run."),
@@ -155,12 +155,38 @@ pub async fn process(
         .ok_or_else(|| crate::run_viewer::error(StatusCode::NOT_FOUND, format!("no process {pid} in this run's tree")))
 }
 
-/// One process for the details drawer. Pure. The capture records no
-/// per-process detections yet (dash#612 capture need 6), so the score and
-/// the behaviours say so; the process detail is step 7.
+/// Every process of the payload's tree, written out with its facts, in
+/// depth-first order: the base of the drawer and the process detail
+/// (`run_viewer_process_detail`). Pure.
+pub(crate) fn rows(sandbox: &Value) -> Vec<Value> {
+    build(sandbox, None, false).rows.into_iter().map(|(_, _, _, row)| row).collect()
+}
+
+/// One process for the details drawer: the process detail's answer, cut
+/// down (its facts, score and behaviours). Pure.
 fn detail(sandbox: &Value, pid: i64) -> Option<Value> {
-    let Built { rows, .. } = build(sandbox, None, false);
-    let (_, _, _, row) = rows.into_iter().find(|(_, _, _, row)| row["pid"].as_i64() == Some(pid))?;
+    use crate::run_viewer_process_detail as full;
+    let all = rows(sandbox);
+    let row = all.iter().find(|row| row["pid"].as_i64() == Some(pid))?;
+    let found = full::behaviours(sandbox, row, &full::sample_names(sandbox));
+    let grouped = full::grouped(&found);
+    let groups: Vec<Value> = grouped["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|group| {
+            let mut items: Vec<Value> = Vec::new();
+            for technique in group["techniques"].as_array().into_iter().flatten() {
+                for item in technique["items"].as_array().into_iter().flatten() {
+                    items.push(json!({"label": item["title"], "technique": technique["id"]}));
+                }
+            }
+            for item in group["items"].as_array().into_iter().flatten() {
+                items.push(json!({"label": item["title"], "technique": ""}));
+            }
+            json!({"severity": group["severity"], "label": group["label"], "items": items})
+        })
+        .collect();
     Some(json!({
         "pid": pid,
         "name": row["name"],
@@ -168,22 +194,9 @@ fn detail(sandbox: &Value, pid: i64) -> Option<Value> {
         "facts": row["facts"],
         "important": row["important"],
         "important_reason": row["important_reason"],
-        "score": {
-            "state": "not_captured",
-            "value": null,
-            "label": "Not scored",
-            "text": "The capture records no per-process detections yet, so this process has no score of its own (dash#612 capture need 6).",
-        },
-        "behaviours": {
-            "groups": [],
-            "empty_text": "No behaviours recorded for this process: the capture records no per-process detections yet (dash#612 capture need 6).",
-        },
-        "more_info": {
-            "label": "More info",
-            "href": null,
-            "enabled": false,
-            "reason": "The full process view comes with step 7 of dash#612.",
-        },
+        "score": full::score(&found, full::user_started(&all, pid)),
+        "behaviours": {"groups": groups, "empty_text": grouped["empty_text"]},
+        "more_info": {"label": "More info", "href": null, "enabled": true, "reason": ""},
     }))
 }
 
@@ -394,7 +407,7 @@ fn build(sandbox: &Value, needle: Option<&str>, only_important: bool) -> Built {
         let (important, reason) = importance(p, root_set.contains(&i) && source == "tree", files, registry);
         let parent_command = full_commands.get(&p.ppid).map(String::as_str).unwrap_or("");
         let matched = needle.is_none_or(|n| {
-            p.pid.to_string() == n || basename(&p.image).to_lowercase().contains(n) || p.command_line.to_lowercase().contains(n)
+            p.pid.to_string() == n || p.image.to_lowercase().contains(n) || p.command_line.to_lowercase().contains(n)
         });
         let keep = matched && (!only_important || important);
         let counter = |id: &str, label: &str, n: usize, note: &str| json!({"id": id, "label": label, "count": n, "count_text": count(n as u64), "note": note});
@@ -433,6 +446,7 @@ fn build(sandbox: &Value, needle: Option<&str>, only_important: bool) -> Built {
             "path": p.image,
             "command_line": p.command_line,
             "started": started,
+            "started_at": p.started_at,
             "user": p.user,
             "integrity": p.integrity,
             "spawn": spawn.unwrap_or(Value::Null),
@@ -607,8 +621,10 @@ mod tests {
         assert_eq!(cmd["children"][0]["spawn"]["label"], "Command shell");
         assert!(root.get("facts").is_none());
         let drawer = detail(&windows(), 8888).unwrap();
-        assert_eq!(drawer["score"]["state"], "not_captured");
-        assert_eq!(drawer["more_info"]["enabled"], false);
+        assert_eq!(drawer["score"]["state"], "scored");
+        assert_eq!(drawer["score"]["label"], "Low");
+        assert_eq!(drawer["behaviours"]["groups"][0]["items"][0]["technique"], "T1218.011");
+        assert_eq!(drawer["more_info"]["enabled"], true);
         assert!(detail(&windows(), 6172).is_none());
         let facts: Vec<(String, String)> = drawer["facts"].as_array().unwrap().iter().map(|f| (f["label"].as_str().unwrap().to_string(), f["value"].as_str().unwrap().to_string())).collect();
         assert!(facts.contains(&("Integrity".into(), "Medium".into())));
@@ -623,6 +639,8 @@ mod tests {
         assert_eq!(pids(&a["nodes"]), [(8888, 0), (952, 1), (4000, 2), (4100, 3)]);
         assert_eq!(a["nodes"][0]["matched"], false);
         assert_eq!(a["nodes"][0]["children"][0]["children"][0]["children"][0]["matched"], true);
+        let by_path = answer(&windows(), &q(Some("syswow64"), None, None));
+        assert_eq!(pids(&by_path["nodes"]), [(8888, 0), (952, 1)]);
         let by_pid = answer(&windows(), &q(Some("7000"), None, None));
         assert_eq!(pids(&by_pid["nodes"]), [(7000, 0)]);
         let none = answer(&windows(), &q(Some("nothing-here"), None, None));
