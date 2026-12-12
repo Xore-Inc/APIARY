@@ -574,6 +574,18 @@ impl Es {
         Ok(())
     }
 
+    /// Makes the index's recent writes visible to search now, instead of at
+    /// its next periodic refresh. For a write whose answer reports a count
+    /// over the documents it just changed (apiary-dashboard#607).
+    pub async fn refresh(&self, index: &str) -> anyhow::Result<()> {
+        let response = self.send(Method::POST, &[index, "_refresh"], &[], None).await?;
+        let status = response.status();
+        if !status.is_success() {
+            anyhow::bail!("elasticsearch refresh {index}: {status}");
+        }
+        Ok(())
+    }
+
     /// Conditional overwrite: only applies if the document's current
     /// seq_no/primary_term still match what the caller read (from
     /// get_doc_meta). `WriteError::Conflict` on a lost race (409) — the
@@ -1796,10 +1808,12 @@ mod tests {
         es.index_doc_create("runs", "new", serde_json::json!({})).await.expect("created");
         assert!(matches!(es.index_doc_create("runs", "taken", serde_json::json!({})).await, Err(WriteError::Conflict)));
         es.index_doc_cas("runs", "new", serde_json::json!({}), 7, 2).await.expect("cas");
+        es.refresh("runs").await.expect("refresh");
         assert!(matches!(es.index_doc_cas("runs", "taken", serde_json::json!({}), 7, 2).await, Err(WriteError::Conflict)));
         let seen = seen.lock().unwrap().clone();
         assert_eq!(seen[0].target, "/runs/_doc/new?op_type=create&refresh=wait_for");
         assert_eq!(seen[2].target, "/runs/_doc/new?if_seq_no=7&if_primary_term=2");
+        assert_eq!((seen[3].method.as_str(), seen[3].target.as_str()), ("POST", "/runs/_refresh"));
     }
 
     #[tokio::test]
