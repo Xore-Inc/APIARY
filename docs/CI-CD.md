@@ -161,9 +161,8 @@ Dockerfiles gave 107 findings: 43 `DS-0002` (no `USER`, so root) and 1 each of
 `DS-0017` and `DS-0029` (HIGH), 5 `DS-0013` (MEDIUM), 57 `DS-0026` (no HEALTHCHECK,
 LOW; compose healthchecks are checked by `check-autoheal-labels.py`). No CRITICAL.
 They are **not gated**: hadolint already gates the explicit `USER root` case
-(DL3002) and the apt/pip hygiene the same rules cover, the 43 root images are a
-per-image decision (sensors bind low ports or need capabilities; most are
-non-root already through compose `user:`), and a gate that lands 45 red HIGH
+(DL3002) and the apt/pip hygiene the same rules cover, the 43 images without a
+`USER` are a per-image decision that has not been audited here, and a gate that lands 45 red HIGH
 findings on its first run is a permanently ignored red X. The follow-up, if wanted,
 is a ratchet: a `trivy config` step with a path-scoped ignore file that starts at
 today's 43 `DS-0002` entries, so only a new root image fails.
