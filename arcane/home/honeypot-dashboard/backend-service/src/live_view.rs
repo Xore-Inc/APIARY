@@ -454,6 +454,30 @@ pub(crate) async fn read_artifact(child: &WorkbenchChild, kind: &str, cap: u64) 
     tokio::fs::read(&path).await.map(Some).map_err(|err| err.to_string())
 }
 
+/// Every connection stream a sandbox child kept (`<job>.stream-<conn>.jsonl`,
+/// `live_feed.dump_streams`), name and bytes, for the run viewer's Network
+/// stream dialog (apiary-dashboard#612, step 3a). Empty when the run kept
+/// none or this backend reaches host files through a gateway. At most 64 MiB
+/// read in all (the runner's own bound).
+pub(crate) async fn stream_files(child: &WorkbenchChild) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let Some((root, _)) = artifact_candidates(child, "feed") else { return Ok(Vec::new()) };
+    let HostFs::Local = host_fs::host() else { return Ok(Vec::new()) };
+    let prefix = format!("{}.stream-", child.job);
+    tokio::task::spawn_blocking(move || {
+        let dirs = host_fs::Dirs::from_env();
+        let filter = host_fs::ListFilter { prefix, ..host_fs::ListFilter::files_with_suffix(".jsonl") }.with_content(4 << 20);
+        let mut files: Vec<(String, Vec<u8>)> = host_fs::local::list(&dirs, root, &filter)
+            .map_err(|err| err.to_string())?
+            .into_iter()
+            .filter_map(|entry| entry.content.map(|body| (entry.name, body)))
+            .collect();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(files)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/workbench/runs/{id}/artifacts/{analyzer_id}/{kind}",

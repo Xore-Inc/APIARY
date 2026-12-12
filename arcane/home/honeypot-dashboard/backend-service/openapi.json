@@ -17367,6 +17367,150 @@
         ]
       }
     },
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/network/{tab}/{row}": {
+      "get": {
+        "operationId": "get_api_v1_workbench_runs__id__viewer__analyzer_id__network__tab___row_",
+        "parameters": [
+          {
+            "description": "Workbench run id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The sandbox analyzer of the run.",
+            "in": "path",
+            "name": "analyzer_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`connections`, `http` or `threats`.",
+            "in": "path",
+            "name": "tab",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The row's `detail` cell: its place in the whole table.",
+            "in": "path",
+            "name": "row",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "connections: which kept stream to the destination, from 1.",
+            "in": "query",
+            "name": "stream",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "connections: the chunk page, from 1; 10 chunks a page.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "connections: `true` shows every chunk.",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: threats `{kind: threat, title, subtitle, source: {label, href}, badge: {label, tone}, severity_label, facts, metadata, metadata_empty, rule: {state, text}, stream: {row, label, reason}, raw}`; http `{kind: request, title, source, note, sections: [{id, label, facts, headers: [{name, value}], headers_note, body: {state, render, text, lines: [{offset, hex, ascii}], size_text, note}}], raw}`; connections `{kind: stream, state, reason, note, header: {remote, proto, text}, fingerprints: {state, text, items}, facts, streams, index, position_text, prev, next, chunks: {items: [{index, direction, label, size_text, offset_text, lines, text, more_text}], page, pages, size, total, total_text, all}}`."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the query string is not acceptable."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such run in the caller's scope, analyzer, tab with dialogs, or row."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Elasticsearch refused or failed the read, or the stream files could not be read."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The run viewer's row detail dialogs (apiary-dashboard#612, steps 3a, 3b, 3d): Network stream (a connection's kept bytes as Send/Recv chunks, hex and text, paged), Request details (request and response with every header and the body preview) or Threat details (the IDS alert joined to its flow, its rule metadata and the connection to open), every value written out.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/pages": {
       "get": {
         "operationId": "get_api_v1_workbench_runs__id__viewer__analyzer_id__pages",

@@ -167,6 +167,29 @@ fn host_of(address: &str) -> &str {
     address.rsplit_once(':').map(|(host, _)| host.trim_matches(['[', ']'])).unwrap_or(address)
 }
 
+/// The gateway's HTTP flows the HTTP tab lists (the mitm route), in order.
+pub(crate) fn mitm_http_flows(sandbox: &Value) -> Vec<&Value> {
+    list(&sandbox["netgw"]["mitm"], "flows").iter().filter(|f| text(f, "kind") == "http").collect()
+}
+
+/// The IDS alerts with an HTTP record the HTTP tab lists without the mitm
+/// route, one per flow, in order.
+pub(crate) fn ids_http_alerts(sandbox: &Value) -> Vec<&Value> {
+    let mut seen = HashSet::new();
+    list(&sandbox["ids"], "alerts").iter().filter(|alert| alert["http"].is_object()).filter(|alert| seen.insert(alert["flow_id"].as_u64().unwrap_or(0))).collect()
+}
+
+/// The IDS alerts in the Network threats tab's order (by time).
+pub(crate) fn sorted_alerts(sandbox: &Value) -> Vec<&Value> {
+    let mut alerts: Vec<&Value> = list(&sandbox["ids"], "alerts").iter().collect();
+    alerts.sort_by(|a, b| text(a, "timestamp").cmp(text(b, "timestamp")));
+    alerts
+}
+
+pub(crate) fn severity_text(severity: u64) -> &'static str {
+    severity_label(severity)
+}
+
 fn http(sandbox: &Value, t0: Option<DateTime<Utc>>) -> Sheet {
     let (addresses, names) = alerted(sandbox);
     let columns = vec![
@@ -177,7 +200,7 @@ fn http(sandbox: &Value, t0: Option<DateTime<Utc>>) -> Sheet {
         Column::text("content_type", "Content type"),
         Column::code("server", "Server"),
     ];
-    let flows: Vec<&Value> = list(&sandbox["netgw"]["mitm"], "flows").iter().filter(|f| text(f, "kind") == "http").collect();
+    let flows = mitm_http_flows(sandbox);
     if !flows.is_empty() {
         let lines = flows
             .iter()
@@ -206,11 +229,8 @@ fn http(sandbox: &Value, t0: Option<DateTime<Utc>>) -> Sheet {
         };
         return Sheet { label: "HTTP requests", columns, lines, source: "mitm", description, empty: "" };
     }
-    let mut seen = HashSet::new();
-    let lines = list(&sandbox["ids"], "alerts")
-        .iter()
-        .filter(|alert| alert["http"].is_object())
-        .filter(|alert| seen.insert(alert["flow_id"].as_u64().unwrap_or(0)))
+    let lines = ids_http_alerts(sandbox)
+        .into_iter()
         .map(|alert| {
             let h = &alert["http"];
             Line {
@@ -296,8 +316,7 @@ fn dns(sandbox: &Value) -> Sheet {
 
 fn threats(sandbox: &Value, t0: Option<DateTime<Utc>>) -> Sheet {
     let ids = &sandbox["ids"];
-    let mut alerts: Vec<&Value> = list(ids, "alerts").iter().collect();
-    alerts.sort_by(|a, b| text(a, "timestamp").cmp(text(b, "timestamp")));
+    let alerts = sorted_alerts(sandbox);
     let lines = alerts
         .iter()
         .map(|alert| {
@@ -425,22 +444,26 @@ pub(crate) fn paged_region(
     let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
     let only_important = q.important.unwrap_or(false);
     let all = lines.len();
-    let kept: Vec<Line> = lines
+    // Each row keeps its place in the whole table: its id and its `detail`
+    // cell (the row a detail dialog asks for, step 3) stay the same under a
+    // filter.
+    let kept: Vec<(usize, Line)> = lines
         .into_iter()
-        .filter(|line| !only_important || line.important)
-        .filter(|line| needle.as_ref().is_none_or(|n| line.cells.iter().any(|(_, cell)| cell.to_lowercase().contains(n))))
+        .enumerate()
+        .filter(|(_, line)| !only_important || line.important)
+        .filter(|(_, line)| needle.as_ref().is_none_or(|n| line.cells.iter().any(|(_, cell)| cell.to_lowercase().contains(n))))
         .collect();
     let total = kept.len();
     let pages = total.div_ceil(PAGE_SIZE).max(1);
     let page = q.page.unwrap_or(1).clamp(1, pages);
     let rows: Vec<Row> = kept
         .into_iter()
-        .enumerate()
         .skip((page - 1) * PAGE_SIZE)
         .take(PAGE_SIZE)
         .map(|(i, line)| {
             let mut row = Row::new(format!("{table_id}-{i}"), line.cells);
             row.cells.insert("important".into(), Value::String(if line.important { "yes".into() } else { String::new() }));
+            row.cells.insert("detail".into(), Value::String(i.to_string()));
             row
         })
         .collect();
