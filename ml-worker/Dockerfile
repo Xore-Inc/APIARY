@@ -1,6 +1,6 @@
 # uv (#4460): the official image, pinned by digest. It runs only in the deps
 # stage; the final image gets the installed packages, not uv.
-FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
 
 # The packages from the hash-pinned lock (scripts/python-locks.sh), installed
 # under /install; the final stage copies that tree over /usr/local.
