@@ -249,15 +249,13 @@ if [[ -n $run_options_file ]]; then
     exit 1
   fi
   # #4182: the Android guest takes an APK and runs it as an app (same reasons as the backend).
+  # Its network modes are the route's: the Linux-route gate proves them on this guest too.
   if [[ $guest_kind == android ]]; then
     [[ $live_video == false ]] || {
       echo "live video is not wired on the Android guest yet (the emulator runs headless)" >&2; exit 1
     }
     [[ $elevate != true ]] || {
       echo "the Android guest installs the APK as an ordinary app; elevate does not apply" >&2; exit 1
-    }
-    [[ $run_net == isolated ]] || $netgw_probe || {
-      echo "the Android guest runs in the isolated mode only" >&2; exit 1
     }
   fi
   run_id=$(jq -r '.options.run_id // ""' "$run_options_file")

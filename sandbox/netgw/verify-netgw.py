@@ -1338,8 +1338,8 @@ def guest_egress_checks(evidence, summary_path, mode):
         check("guest-egress-summary", False, "no egress summary")
 
 
-# #4182: the Linux route's guest images that can run the bash probe (the Android
-# guest runs the isolated mode only; its own probe is in verify-linux-isolation.sh).
+# #4182: the Linux route's guest images the gate proves every mode on (the Android
+# guest with the proof APK below instead of the bash probe).
 LINUX_GUESTS = ("default", "debian-arm64", "android14")
 # #4182: the Android guest cannot run the bash probe. Its probe is the benign proof APK
 # (sandbox/realism/proof/apk): one HTTP request to cdn-update.example.net per launch. What
