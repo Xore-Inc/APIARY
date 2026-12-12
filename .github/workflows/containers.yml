@@ -103,8 +103,6 @@ jobs:
       # VPS-side and out of #1502's scope entirely.
       matrix:
         include:
-          - image: agent-intrusion-worker
-            context: arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus
           - image: backend-service
             context: arcane/home/honeypot-dashboard/backend-service
             # #3321: the image whose contents had no inventory, so
@@ -284,9 +282,6 @@ jobs:
             scoped: true
           - image: tanner-sandbox
             context: arcane/home/honeypot-tanner/tanner/sandbox
-            scoped: true
-          - image: vault-worker
-            context: vault-worker
             scoped: true
           - image: vps-huginn-sidecar
             context: vps/huginn-sidecar

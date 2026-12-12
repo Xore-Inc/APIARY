@@ -2619,7 +2619,7 @@ checks Python types. No type checker ran before it (no mypy, no pyright).
 - **Config:** `[tool.ty]` in the root `pyproject.toml`: Python 3.11 (same
   floor as ruff), same exclusions as ruff.
 - **Blocking** (`Python types (ty, blocking)` row of **Scripts and Compose**):
-  `auth-events-worker`, `vault-worker`, `ops`, checked with their own
+  `auth-events-worker`, `ops`, checked with their own
   requirements installed so third-party imports resolve.
 - **Advisory** (`Python types (ty, advisory)`): the whole repository, with a
   per-directory count in the job summary. It fails only if ty itself fails.
@@ -2640,8 +2640,7 @@ package set); llm-worker 6.2 s against 2.0 s cold, 0.1 s warm.
 
 ### Python images install a hash-pinned lock with uv
 
-The worker images (auth-events-worker, vault-worker, llm-worker, ml-worker,
-es-results-importer, agent-intrusion-corpus) no longer run `pip install -r
+The worker images (auth-events-worker, llm-worker, ml-worker) no longer run `pip install -r
 requirements.txt`. Each directory has a `requirements.lock` next to its
 `requirements.txt`: `uv pip compile --generate-hashes` output with every
 package the image installs, transitive ones included, and the sha256 of each

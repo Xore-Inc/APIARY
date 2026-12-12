@@ -84,7 +84,7 @@ flowchart TB
     direction TB
     wdash["honeypot-dashboard loops<br/>alert-notifier · attacker-identity ·<br/>correlator · agent-intrusion ·<br/>dashboard-rollups · threat-intel ·<br/>zeek-proxy-attribution"]
     wded["loop-only services<br/>backend-worker-payload-inventory<br/>backend-worker-importer · -enrichment"]
-    wtop["top-level stacks<br/>auth-events-worker · ml-worker ·<br/>llm-worker · vault-worker"]
+    wtop["top-level stacks<br/>auth-events-worker · ml-worker ·<br/>llm-worker"]
   end
 
   subgraph z4["B5 · Detonation · entered by hash only"]
@@ -174,7 +174,7 @@ malware, and is reached by the scoring loops — never by a browser.
 | `dashboard-payload-inventory-v1`, `dashboard-payload-bytes-v1` | backend-worker-payload-inventory | payloads page, charts |
 | `ml-anomalies`, `dashboard-ml-anomaly-ack-v1` | ml-worker, llm-worker | ml-anomalies page, composite score |
 | `auth-failure-events`, `auth-events-worker-state` | auth-events-worker | dashboard auth panes |
-| `knowledge-vault-search-v1`, `knowledge-vault-state-v1` | vault-worker | vault search |
+| `knowledge-vault-search-v1`, `knowledge-vault-state-v1` | (the Python vault-worker, removed in #4006; never deployed) | vault search |
 | `reporter-metrics-v1` | `honeypot-utilities` reporter | settings stats pane |
 | Arkime index + `arkime-pcap` volume | `pcap-sync` → arkime-capture | arkime-viewer |
 | host `logs/` + `state/` bind mounts | sensors, tanner, `honeypot-init` | Filebeat, workers, payload path |
@@ -214,12 +214,11 @@ shards answer repeated aggregations from that cache.
 | auth-events-worker | top-level `auth-events-worker/` | Keycloak realm events | `auth-failure-events` |
 | ml-worker | top-level `ml-worker/` | payloads + events | `ml-anomalies` |
 | llm-worker | top-level `llm-worker/` | payloads + sessions | `llm-analysis`, `ml-anomalies` |
-| vault-worker | top-level `vault-worker/` | `*-analysis-v1`, `llm-analysis` | vault markdown + `knowledge-vault-search-v1` |
 
 Two structural facts the diagram encodes deliberately, because both were
 got wrong in an earlier draft:
 
-- Only `auth-events-worker`, `llm-worker`, `ml-worker` and `vault-worker`
+- Only `auth-events-worker`, `llm-worker` and `ml-worker`
   are top-level directories. `arcane/home/honeypot-attacker-identity-worker/`,
   `-correlator-worker/`, `-payload-inventory-worker/` and
   `-agent-intrusion-worker/` still exist as Arcane sync entries, but every

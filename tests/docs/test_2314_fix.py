@@ -101,8 +101,6 @@ SAME_VERSION_REFRESHES = {
         "new": "sha256:c3e521df8b2b498a7a682e7e18676771cb80c6b75b8699af886b2d554ce40151",
         "files": [
             "analysis/ghidra/statictools/Dockerfile",
-            "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/Dockerfile",
-            "arcane/home/honeypot-dashboard/analysis/es-results-importer/Dockerfile",
             "arcane/home/honeypot-dashboard/services-adapter/Dockerfile",
             "auth-events-worker/Dockerfile",
             "llm-worker/Dockerfile",

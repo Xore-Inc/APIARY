@@ -73,7 +73,7 @@ GHIDRA_TRIAGE_RUNTIME_TIMEOUT=10
 
 # gpu-queue-drain.py also drains `vault-rag` jobs (#2928), which it answers
 # through the same Ollama the runtime base above points at. The embedding
-# model must match what vault-worker stamped on the notes and what the
+# model must match what the vault indexer stamped on the notes and what the
 # backend's LLM_EMBEDDING_MODEL is set to, or retrieval silently finds
 # nothing (llm_search.rs's embedding_model filter). Chat completion bound
 # matches vault_rag.rs's own 120s.
