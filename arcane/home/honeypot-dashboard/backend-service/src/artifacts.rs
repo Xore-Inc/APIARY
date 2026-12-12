@@ -44,17 +44,25 @@ pub async fn list(
     Path((kind, key)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let (index, field) = store_for(&kind).ok_or((StatusCode::NOT_FOUND, "unknown artifact kind".to_string()))?;
+    let rows = rows(&state.es, index, field, &key).await.map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    Ok(Json(json!({"rows": rows})))
+}
+
+/// The sandbox artifacts one job exported, one row per filename, newest
+/// first (the run view's artifact list, #4182).
+pub async fn sandbox_rows(es: &crate::es::Es, job: &str) -> anyhow::Result<Vec<Value>> {
+    let (index, field) = store_for("sandbox").expect("sandbox store");
+    rows(es, index, field, job).await
+}
+
+async fn rows(es: &crate::es::Es, index: &str, field: &str, key: &str) -> anyhow::Result<Vec<Value>> {
     let body = json!({
         "size": 100,
         "_source": {"excludes": ["data_base64"]},
         "query": {"term": {field: key}},
         "sort": [{"imported_at": {"order": "desc", "unmapped_type": "date"}}]
     });
-    let result = state
-        .es
-        .search_index(&[index], body)
-        .await
-        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let result = es.search_index(&[index], body).await?;
     // Chunked artifacts collapse to one row per filename.
     let mut rows: Vec<Value> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -72,7 +80,7 @@ pub async fn list(
             "imported_at": source["imported_at"],
         }));
     }
-    Ok(Json(json!({"rows": rows})))
+    Ok(rows)
 }
 
 #[utoipa::path(
