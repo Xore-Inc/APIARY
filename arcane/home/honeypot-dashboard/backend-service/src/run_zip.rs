@@ -307,6 +307,8 @@ pub async fn zip(State(state): State<AppState>, Path((kind, id)): Path<(String, 
         what: if kind == "cape" { "CAPE's report as stored".into() } else { "the sandbox run's record as stored".into() },
     });
 
+    left_out.push("the text report, JSON summary, IOC list, STIX and MISP exports: made by the backend's report service (APIARY#4560), not generated yet; the run's whole record is report/run.json".into());
+
     // The local-LLM output.
     match crate::run_report_llm::stored_outputs(&state, &kind, &id).await {
         Ok((summary, rules)) => {
