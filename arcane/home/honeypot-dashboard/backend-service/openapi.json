@@ -4597,7 +4597,7 @@
             }
           },
           {
-            "description": "Single source address.",
+            "description": "Source address, or a comma list of them.",
             "in": "query",
             "name": "ip",
             "required": false,
@@ -4615,7 +4615,7 @@
             }
           },
           {
-            "description": "Sensor name (honeypot.dionaea, suricata, ...).",
+            "description": "Sensor name (honeypot.dionaea, suricata, ...), or a comma list.",
             "in": "query",
             "name": "sensor",
             "required": false,
@@ -4624,7 +4624,7 @@
             }
           },
           {
-            "description": "ISO country code.",
+            "description": "ISO country code, or a comma list.",
             "in": "query",
             "name": "country",
             "required": false,
@@ -4642,7 +4642,7 @@
             }
           },
           {
-            "description": "Destination port.",
+            "description": "Destination port, or a comma list.",
             "in": "query",
             "name": "port",
             "required": false,
@@ -4651,7 +4651,7 @@
             }
           },
           {
-            "description": "Transport protocol.",
+            "description": "Transport protocol, or a comma list.",
             "in": "query",
             "name": "proto",
             "required": false,
@@ -4660,7 +4660,7 @@
             }
           },
           {
-            "description": "honeypot.event kind (command, login, ...).",
+            "description": "honeypot.event kind (command, login, ...), or a comma list.",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -4696,7 +4696,7 @@
             }
           },
           {
-            "description": "Go-style relative window (24h, 7d), or `all` for every event on record.",
+            "description": "Go-style relative window (24h, 7d), `all` for every event on record, or a span `<start>..<end>` of two UTC instants (RFC 3339 or 2026-11-01T00:00Z).",
             "in": "query",
             "name": "since",
             "required": false,
