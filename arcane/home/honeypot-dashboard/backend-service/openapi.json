@@ -16929,7 +16929,7 @@
                 "schema": {}
               }
             },
-            "description": "Success: `{source, total, total_text, shown_text, page, pages, q, important, note, empty_text, nodes: [{key, pid, ppid, name, path, command_line, started, user, integrity, spawn: {kind, label} | null, started_by, counters: [{id, label, count, count_text, note}], important, important_reason, matched, continued, children: [...]}]}`."
+            "description": "Success: `{source, total, total_text, shown_text, page, pages, q, important, note, empty_text, nodes: [{key, pid, ppid, name, path, command_line, started, user, integrity, spawn: {kind, label} | null, started_by, counters: [{id, label, count, count_text, note}], important, important_reason, facts: [{label, value, code}], matched, continued, children: [...]}]}`."
           },
           "400": {
             "content": {

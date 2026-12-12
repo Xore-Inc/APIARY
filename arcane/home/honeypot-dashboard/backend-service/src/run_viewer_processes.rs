@@ -94,7 +94,7 @@ pub struct ProcessesQuery {
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
     ),
     responses(
-        (status = 200, description = "Success: `{source, total, total_text, shown_text, page, pages, q, important, note, empty_text, nodes: [{key, pid, ppid, name, path, command_line, started, user, integrity, spawn: {kind, label} | null, started_by, counters: [{id, label, count, count_text, note}], important, important_reason, matched, continued, children: [...]}]}`.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "Success: `{source, total, total_text, shown_text, page, pages, q, important, note, empty_text, nodes: [{key, pid, ppid, name, path, command_line, started, user, integrity, spawn: {kind, label} | null, started_by, counters: [{id, label, count, count_text, note}], important, important_reason, facts: [{label, value, code}], matched, continued, children: [...]}]}`.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the query string is not acceptable.", body = String, content_type = "text/plain"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such run in the caller's scope, or no sandbox analyzer of that id in it.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -328,6 +328,32 @@ fn answer(sandbox: &Value, q: &ProcessesQuery) -> Value {
         });
         let keep = matched && (!only_important || important);
         let counter = |id: &str, label: &str, n: usize, note: &str| json!({"id": id, "label": label, "count": n, "count_text": count(n as u64), "note": note});
+        let started = if p.started_at.is_empty() { String::new() } else { offset_text(t0, &p.started_at) };
+        let spawn = spawn(p, parent_command);
+        let notes = [
+            ("Files", files, "matched by image: file events carry no PID yet"),
+            ("Registry", registry, "matched by image name: registry events carry no PID yet"),
+        ];
+        let mut facts: Vec<Value> = [
+            ("PID", p.pid.to_string(), true),
+            ("Parent PID", if p.ppid >= 0 { p.ppid.to_string() } else { String::new() }, true),
+            ("Image", p.image.clone(), true),
+            ("Command line", p.command_line.clone(), true),
+            ("Started", started.clone(), false),
+            ("User", p.user.clone(), false),
+            ("Integrity", p.integrity.clone(), false),
+            ("Spawned via", spawn.as_ref().and_then(|s| s["label"].as_str()).unwrap_or("").to_string(), false),
+            ("Started by", p.started_by.clone(), false),
+            ("Important", if important { reason.clone() } else { "No".to_string() }, false),
+        ]
+        .into_iter()
+        .filter(|(_, value, _)| !value.is_empty())
+        .map(|(label, value, code)| json!({"label": label, "value": value, "code": code}))
+        .collect();
+        for (label, n, note) in notes {
+            facts.push(json!({"label": label, "value": format!("{} ({note})", count(n as u64)), "code": false}));
+        }
+        facts.push(json!({"label": "Network", "value": "not attributed: network events carry no process yet (dash#612 capture need 1)", "code": false}));
         let row = json!({
             "key": format!("{}-{}", p.pid, i),
             "pid": p.pid,
@@ -336,10 +362,10 @@ fn answer(sandbox: &Value, q: &ProcessesQuery) -> Value {
             "name": basename(&p.image),
             "path": p.image,
             "command_line": p.command_line,
-            "started": if p.started_at.is_empty() { String::new() } else { offset_text(t0, &p.started_at) },
+            "started": started,
             "user": p.user,
             "integrity": p.integrity,
-            "spawn": spawn(p, parent_command).unwrap_or(Value::Null),
+            "spawn": spawn.unwrap_or(Value::Null),
             "started_by": if p.started_by.is_empty() { Value::Null } else { json!(p.started_by) },
             "counters": [
                 counter("files", "Files", files, "Matched by image: file events carry no PID yet."),
@@ -348,6 +374,7 @@ fn answer(sandbox: &Value, q: &ProcessesQuery) -> Value {
             ],
             "important": important,
             "important_reason": reason,
+            "facts": facts,
             "matched": needle.is_some() && matched,
         });
         rows.push((i, parent, keep, row));
@@ -491,6 +518,11 @@ mod tests {
         assert_eq!(cmd["spawn"], Value::Null);
         assert_eq!(cmd["children"][0]["counters"][1]["count"], 1);
         assert_eq!(cmd["children"][0]["spawn"]["label"], "Command shell");
+        let facts: Vec<(String, String)> = root["facts"].as_array().unwrap().iter().map(|f| (f["label"].as_str().unwrap().to_string(), f["value"].as_str().unwrap().to_string())).collect();
+        assert!(facts.contains(&("Integrity".into(), "Medium".into())));
+        assert!(facts.contains(&("Spawned via".into(), "Service host".into())));
+        assert!(facts.contains(&("Files".into(), "0 (matched by image: file events carry no PID yet)".into())));
+        assert!(!facts.iter().any(|(label, _)| label == "Started by"));
     }
 
     #[test]
