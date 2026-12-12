@@ -287,7 +287,7 @@ fn parse_changed(line: &str, time: &TimeDisplay) -> (String, String, String, Str
 
 /// A path segment, percent-encoded like the dashboard's
 /// `encodeURIComponent`.
-fn encode(segment: &str) -> String {
+pub(crate) fn encode(segment: &str) -> String {
     let mut out = String::with_capacity(segment.len());
     for byte in segment.bytes() {
         match byte {

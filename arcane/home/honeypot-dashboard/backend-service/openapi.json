@@ -16862,6 +16862,139 @@
         ]
       }
     },
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/network/{tab}": {
+      "get": {
+        "operationId": "get_api_v1_workbench_runs__id__viewer__analyzer_id__network__tab_",
+        "parameters": [
+          {
+            "description": "Workbench run id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The sandbox analyzer of the run.",
+            "in": "path",
+            "name": "analyzer_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`http`, `connections`, `dns` or `threats`.",
+            "in": "path",
+            "name": "tab",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keeps the rows that contain it in any cell (any case).",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true`: only alerts of severity high or medium and the rows they touch.",
+            "in": "query",
+            "name": "important",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Page number, from 1; 100 rows a page.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{tab, label, count, count_text, source, region: {id, title, description, empty, tables: [{id, caption, columns, rows, note, empty}], pager: {param, page, pages, size, total, range_text}}, captures: [{id, label, href, enabled, reason, size}]}`. Every row carries `important` beside its cells."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the query string is not acceptable."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such run in the caller's scope, no sandbox analyzer of that id in it, or no such tab."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Elasticsearch refused or failed the read."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The run viewer's Network section (apiary-dashboard#612, step 3): one tab's table (HTTP requests, connections, DNS requests or the IDS's network threats) written out as a display region, filtered by text and importance and paged, with the run's capture files (PCAP, TLS key log) and their links.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes": {
       "get": {
         "operationId": "get_api_v1_workbench_runs__id__viewer__analyzer_id__processes",

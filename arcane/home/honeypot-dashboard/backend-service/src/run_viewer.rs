@@ -418,17 +418,17 @@ fn tabs(run: &WorkbenchRun, sandbox: &Value) -> Vec<Value> {
     ]
 }
 
-fn panel(run: &WorkbenchRun, sandbox: &Value) -> Vec<Value> {
-    let summary = &sandbox["network_summary"];
-    let http = if is_url_run(run, sandbox) { sandbox["webpages"]["requests"].as_u64().unwrap_or(0) as usize } else { 0 };
-    let http_note = if is_url_run(run, sandbox) { "" } else { "HTTP request rows are recorded for URL runs; for a sample run they need the decrypted capture (dash#612 capture need 2)." };
-    let threats = sandbox["ids"]["alerts_total"].as_u64().unwrap_or_else(|| list(&sandbox["ids"], "alerts").len() as u64) as usize;
+fn panel(_run: &WorkbenchRun, sandbox: &Value) -> Vec<Value> {
+    use crate::run_viewer_network::tab_count;
+    let http = tab_count("http", sandbox);
+    let http_note = if http == 0 { "All HTTP requests are kept for runs on the TLS-intercepting route; other runs list the requests the IDS alerted on (dash#612 capture need 2)." } else { "" };
+    let threats = tab_count("threats", sandbox);
     let debug = non_empty_lines(text(sandbox, "stdout")) + non_empty_lines(text(sandbox, "stderr"));
     vec![
         json!({"id": "network", "label": "Network", "tabs": [
             tab("http", "HTTP requests", http, http_note),
-            tab("connections", "Connections", list(summary, "connections").len(), ""),
-            tab("dns", "DNS requests", list(summary, "dns_queries").len(), ""),
+            tab("connections", "Connections", tab_count("connections", sandbox), ""),
+            tab("dns", "DNS requests", tab_count("dns", sandbox), ""),
             tab("threats", "Network threats", threats, if text(&sandbox["ids"], "status").is_empty() { "The IDS did not run for this job." } else { "" }),
         ]}),
         json!({"id": "files", "label": "Files", "tabs": [
@@ -750,6 +750,7 @@ mod tests {
         let mut w = windows();
         w["target"] = json!({"kind": "url", "url": "https://example.test/page"});
         w["webpages"] = json!({"pages": 1, "requests": 312});
+        w["netgw"] = json!({"mitm": {"flow_count": 312, "flows": [{"kind": "http", "url": "https://example.test/page"}]}});
         let answer = shell(&run(true), &child("completed"), Some(&w), &time);
         assert_eq!(answer["header"]["name"], "https://example.test/page");
         assert_eq!(answer["header"]["kind_label"], "URL");

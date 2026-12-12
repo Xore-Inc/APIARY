@@ -1,0 +1,568 @@
+//! `GET /api/v1/workbench/runs/{id}/viewer/{analyzer_id}/network/{tab}`
+//! (apiary-dashboard#612, step 3): the run viewer's bottom panel, Network
+//! section. One table per tab, written out as a display region:
+//!
+//! - `http`: the TLS-intercepting gateway's flows (`netgw.mitm.flows`, the
+//!   mitm route) when the run has them, else the HTTP requests the IDS
+//!   alerted on (one row per flow). Other runs keep no HTTP rows (dash#612
+//!   capture need 2).
+//! - `connections`: the guest's connections (`network_summary.connections`)
+//!   with the process the guest named for each, where it did.
+//! - `dns`: the names the guest resolved (`network_summary.dns_queries`).
+//! - `threats`: the IDS alerts: time from payload start, severity, class,
+//!   signature, connection and protocol.
+//!
+//! `q` keeps the rows whose any cell contains it (any case); `important=true`
+//! keeps the important ones: alerts of severity 1–2 (high, medium) and the
+//! rows they touch (a connection to an alerted address, a name an alert
+//! names). 100 rows a page. The answer also lists the run's capture files
+//! (PCAP, the TLS key log) with their download links, or why there is none.
+
+use std::collections::{HashMap, HashSet};
+
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use chrono::{DateTime, TimeZone, Utc};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::display::count;
+use crate::display_regions::{Column, Pager, Region, Row, Table};
+use crate::run_records::encode;
+use crate::run_viewer::{error, list, offset_text, payload_start, text, Failure};
+use crate::trust::VerifiedActor;
+use crate::AppState;
+
+/// Rows a page.
+pub const PAGE_SIZE: usize = 100;
+
+/// The tabs of the Network section.
+pub const TABS: [&str; 4] = ["http", "connections", "dns", "threats"];
+
+#[derive(Deserialize, Default, Debug)]
+pub struct NetworkQuery {
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub important: Option<bool>,
+    #[serde(default)]
+    pub page: Option<usize>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/network/{tab}",
+    summary = "The run viewer's Network section (apiary-dashboard#612, step 3): one tab's table (HTTP requests, connections, DNS requests or the IDS's network threats) written out as a display region, filtered by text and importance and paged, with the run's capture files (PCAP, TLS key log) and their links.",
+    params(
+        ("id" = inline(String), Path, description = "Workbench run id."),
+        ("analyzer_id" = inline(String), Path, description = "The sandbox analyzer of the run."),
+        ("tab" = inline(String), Path, description = "`http`, `connections`, `dns` or `threats`."),
+        ("q" = inline(Option<String>), Query, description = "Keeps the rows that contain it in any cell (any case)."),
+        ("important" = inline(Option<bool>), Query, description = "`true`: only alerts of severity high or medium and the rows they touch."),
+        ("page" = inline(Option<usize>), Query, description = "Page number, from 1; 100 rows a page."),
+        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
+    ),
+    responses(
+        (status = 200, description = "Success: `{tab, label, count, count_text, source, region: {id, title, description, empty, tables: [{id, caption, columns, rows, note, empty}], pager: {param, page, pages, size, total, range_text}}, captures: [{id, label, href, enabled, reason, size}]}`. Every row carries `important` beside its cells.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the query string is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run in the caller's scope, no sandbox analyzer of that id in it, or no such tab.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the read.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn network(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
+    Path((id, analyzer_id, tab)): Path<(String, String, String)>,
+    Query(q): Query<NetworkQuery>,
+) -> Result<Json<Value>, Failure> {
+    if !TABS.contains(&tab.as_str()) {
+        return Err(error(StatusCode::NOT_FOUND, format!("no network tab {tab}")));
+    }
+    let verified = verified.as_ref().map(|Extension(v)| v);
+    let (_run, child, record) = crate::run_viewer::load(&state, &headers, verified, &id, &analyzer_id).await?;
+    let artifacts = if child.job.is_empty() {
+        Vec::new()
+    } else {
+        crate::artifacts::sandbox_rows(&state.es, &child.job).await.map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?
+    };
+    let empty = Value::Null;
+    let notice = match (child.job.is_empty(), record.is_some()) {
+        (true, _) => "This analyzer has not started a sandbox job yet.",
+        (false, false) => "The sandbox has not stored this job's record yet: it is written when the job ends.",
+        (false, true) => "",
+    };
+    Ok(Json(answer(&tab, record.as_ref().unwrap_or(&empty), &q, &child.job, &artifacts, notice)))
+}
+
+/// One row before it is written into the table.
+struct Line {
+    cells: Vec<(&'static str, String)>,
+    important: bool,
+}
+
+/// What a tab holds for one record: its columns, rows, where they come from
+/// and what the table says when it has none.
+struct Sheet {
+    label: &'static str,
+    columns: Vec<Column>,
+    lines: Vec<Line>,
+    source: &'static str,
+    description: String,
+    empty: &'static str,
+}
+
+fn epoch_iso(seconds: f64) -> String {
+    Utc.timestamp_millis_opt((seconds * 1000.0) as i64).single().map(|at: DateTime<Utc>| at.to_rfc3339()).unwrap_or_default()
+}
+
+/// Alerts of severity 1–2 (high, medium).
+fn serious(alert: &Value) -> bool {
+    alert["alert"]["severity"].as_u64().is_some_and(|s| s <= 2)
+}
+
+fn severity_label(severity: u64) -> &'static str {
+    match severity {
+        1 => "High",
+        2 => "Medium",
+        3 => "Low",
+        _ => "Info",
+    }
+}
+
+/// The addresses and names the serious alerts touch.
+fn alerted(sandbox: &Value) -> (HashSet<String>, HashSet<String>) {
+    let mut addresses = HashSet::new();
+    let mut names = HashSet::new();
+    for alert in list(&sandbox["ids"], "alerts").iter().filter(|a| serious(a)) {
+        for side in ["dest_ip", "src_ip"] {
+            let ip = text(alert, side);
+            if !ip.is_empty() {
+                addresses.insert(ip.to_string());
+            }
+        }
+        for name in [text(&alert["http"], "hostname"), text(&alert["tls"], "sni")] {
+            if !name.is_empty() {
+                names.insert(name.to_ascii_lowercase());
+            }
+        }
+        for query in list(&alert["dns"], "query") {
+            let name = text(query, "rrname");
+            if !name.is_empty() {
+                names.insert(name.to_ascii_lowercase());
+            }
+        }
+        let name = text(&alert["dns"], "rrname");
+        if !name.is_empty() {
+            names.insert(name.to_ascii_lowercase());
+        }
+    }
+    (addresses, names)
+}
+
+fn host_of(address: &str) -> &str {
+    address.rsplit_once(':').map(|(host, _)| host.trim_matches(['[', ']'])).unwrap_or(address)
+}
+
+fn http(sandbox: &Value, t0: Option<DateTime<Utc>>) -> Sheet {
+    let (addresses, names) = alerted(sandbox);
+    let columns = vec![
+        Column::narrow("time", "Time"),
+        Column::narrow("method", "Method"),
+        Column::code("url", "URL"),
+        Column::number("status", "Status"),
+        Column::text("content_type", "Content type"),
+        Column::code("server", "Server"),
+    ];
+    let flows: Vec<&Value> = list(&sandbox["netgw"]["mitm"], "flows").iter().filter(|f| text(f, "kind") == "http").collect();
+    if !flows.is_empty() {
+        let lines = flows
+            .iter()
+            .map(|flow| {
+                let at = flow["ts_start"].as_f64().map(epoch_iso).unwrap_or_default();
+                let status = flow["status"].as_u64().unwrap_or(0);
+                let important = names.contains(&text(flow, "host").to_ascii_lowercase()) || addresses.contains(host_of(text(flow, "server_addr")));
+                Line {
+                    cells: vec![
+                        ("time", offset_text(t0, &at)),
+                        ("method", text(flow, "method").to_string()),
+                        ("url", text(flow, "url").to_string()),
+                        ("status", if status == 0 { text(flow, "error").to_string() } else { status.to_string() }),
+                        ("content_type", text(flow, "content_type").to_string()),
+                        ("server", text(flow, "server_addr").to_string()),
+                    ],
+                    important,
+                }
+            })
+            .collect();
+        let total = sandbox["netgw"]["mitm"]["flow_count"].as_u64().unwrap_or(flows.len() as u64);
+        let description = if total as usize > flows.len() {
+            format!("Every HTTP(S) request the gateway decrypted; the record keeps the first {} of {}.", count(flows.len() as u64), count(total))
+        } else {
+            "Every HTTP(S) request the gateway decrypted (the TLS-intercepting route).".to_string()
+        };
+        return Sheet { label: "HTTP requests", columns, lines, source: "mitm", description, empty: "" };
+    }
+    let mut seen = HashSet::new();
+    let lines = list(&sandbox["ids"], "alerts")
+        .iter()
+        .filter(|alert| alert["http"].is_object())
+        .filter(|alert| seen.insert(alert["flow_id"].as_u64().unwrap_or(0)))
+        .map(|alert| {
+            let h = &alert["http"];
+            Line {
+                cells: vec![
+                    ("time", offset_text(t0, text(alert, "timestamp"))),
+                    ("method", text(h, "http_method").to_string()),
+                    ("url", format!("{}{}", text(h, "hostname"), text(h, "url"))),
+                    ("status", h["status"].as_u64().map(|s| s.to_string()).unwrap_or_default()),
+                    ("content_type", text(h, "http_content_type").to_string()),
+                    ("server", format!("{}:{}", text(alert, "dest_ip"), alert["dest_port"].as_u64().unwrap_or(0))),
+                ],
+                important: serious(alert),
+            }
+        })
+        .collect();
+    Sheet {
+        label: "HTTP requests",
+        columns,
+        lines,
+        source: "ids",
+        description: "The HTTP requests the IDS alerted on, one per connection. All requests are kept only for runs on the TLS-intercepting route (dash#612 capture need 2).".into(),
+        empty: "The IDS alerted on no HTTP request, and this run's route keeps no request log.",
+    }
+}
+
+fn connections(sandbox: &Value) -> Sheet {
+    let (addresses, _) = alerted(sandbox);
+    // "image proto host:port" lines the guest wrote, keyed by "proto host:port".
+    let mut process: HashMap<String, String> = HashMap::new();
+    for line in list(&sandbox["network_summary"], "events").iter().filter_map(Value::as_str) {
+        let mut parts = line.rsplitn(3, ' ');
+        if let (Some(dst), Some(proto), Some(image)) = (parts.next(), parts.next(), parts.next()) {
+            process.entry(format!("{proto} {dst}")).or_insert_with(|| image.to_string());
+        }
+    }
+    let lines = list(&sandbox["network_summary"], "connections")
+        .iter()
+        .map(|c| {
+            let dst = text(c, "dst");
+            let proto = text(c, "proto");
+            Line {
+                cells: vec![
+                    ("proto", proto.to_ascii_uppercase()),
+                    ("dst", dst.to_string()),
+                    ("packets", count(c["packets"].as_u64().unwrap_or(0))),
+                    ("process", process.get(&format!("{proto} {dst}")).cloned().unwrap_or_default()),
+                ],
+                important: addresses.contains(host_of(dst)),
+            }
+        })
+        .collect();
+    Sheet {
+        label: "Connections",
+        columns: vec![
+            Column::narrow("proto", "Protocol"),
+            Column::code("dst", "Destination"),
+            Column::number("packets", "Packets"),
+            Column::code("process", "Process"),
+        ],
+        lines,
+        source: "network_summary",
+        description: "The guest's connections from the capture. The process is the one the guest named for the address; connections carry no PID yet (dash#612 capture need 1).".into(),
+        empty: "The guest made no connection the capture recorded.",
+    }
+}
+
+fn dns(sandbox: &Value) -> Sheet {
+    let (_, names) = alerted(sandbox);
+    let lines = list(&sandbox["network_summary"], "dns_queries")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|name| Line { cells: vec![("name", name.to_string())], important: names.contains(&name.to_ascii_lowercase()) })
+        .collect();
+    Sheet {
+        label: "DNS requests",
+        columns: vec![Column::code("name", "Name")],
+        lines,
+        source: "network_summary",
+        description: "The names the guest resolved. Answers and times are not captured per query yet (dash#612 capture need 1).".into(),
+        empty: "The guest resolved no name.",
+    }
+}
+
+fn threats(sandbox: &Value, t0: Option<DateTime<Utc>>) -> Sheet {
+    let ids = &sandbox["ids"];
+    let mut alerts: Vec<&Value> = list(ids, "alerts").iter().collect();
+    alerts.sort_by(|a, b| text(a, "timestamp").cmp(text(b, "timestamp")));
+    let lines = alerts
+        .iter()
+        .map(|alert| {
+            let severity = alert["alert"]["severity"].as_u64().unwrap_or(4);
+            let proto = if text(alert, "app_proto").is_empty() || text(alert, "app_proto") == "failed" {
+                text(alert, "proto").to_string()
+            } else {
+                format!("{} / {}", text(alert, "proto"), text(alert, "app_proto"))
+            };
+            Line {
+                cells: vec![
+                    ("time", offset_text(t0, text(alert, "timestamp"))),
+                    ("severity", severity_label(severity).to_string()),
+                    ("class", text(&alert["alert"], "category").to_string()),
+                    ("signature", text(&alert["alert"], "signature").to_string()),
+                    (
+                        "connection",
+                        format!(
+                            "{}:{} → {}:{}",
+                            text(alert, "src_ip"),
+                            alert["src_port"].as_u64().unwrap_or(0),
+                            text(alert, "dest_ip"),
+                            alert["dest_port"].as_u64().unwrap_or(0)
+                        ),
+                    ),
+                    ("proto", proto),
+                ],
+                important: severity <= 2,
+            }
+        })
+        .collect();
+    let total = ids["alerts_total"].as_u64().unwrap_or(alerts.len() as u64);
+    let engine = text(ids, "engine");
+    let ruleset = text(&ids["ruleset"], "name");
+    let mut description = if engine.is_empty() { "The IDS alerts for this run.".to_string() } else { format!("The {engine} alerts for this run.") };
+    if !ruleset.is_empty() {
+        description.push_str(&format!(" Ruleset: {ruleset}."));
+    }
+    if total as usize > alerts.len() {
+        description.push_str(&format!(" The record keeps {} of {} alerts.", count(alerts.len() as u64), count(total)));
+    }
+    Sheet {
+        label: "Network threats",
+        columns: vec![
+            Column::narrow("time", "Time"),
+            Column::narrow("severity", "Severity"),
+            Column::text("class", "Class"),
+            Column::text("signature", "Signature"),
+            Column::code("connection", "Connection"),
+            Column::narrow("proto", "Protocol"),
+        ],
+        lines,
+        source: "ids",
+        description,
+        empty: if text(ids, "status").is_empty() { "The IDS did not run for this job." } else { "The IDS raised no alert for this run." },
+    }
+}
+
+fn sheet(tab: &str, sandbox: &Value) -> Sheet {
+    let t0 = payload_start(sandbox);
+    match tab {
+        "http" => http(sandbox, t0),
+        "connections" => connections(sandbox),
+        "dns" => dns(sandbox),
+        _ => threats(sandbox, t0),
+    }
+}
+
+/// How many rows a tab has, for the shell's counts (`run_viewer`), so the
+/// tab title and the table agree.
+pub fn tab_count(tab: &str, sandbox: &Value) -> usize {
+    match tab {
+        "http" => {
+            let flows = list(&sandbox["netgw"]["mitm"], "flows").len();
+            if flows > 0 {
+                sandbox["netgw"]["mitm"]["flow_count"].as_u64().map(|n| n as usize).unwrap_or(flows)
+            } else {
+                http(sandbox, None).lines.len()
+            }
+        }
+        "threats" => sandbox["ids"]["alerts_total"].as_u64().map(|n| n as usize).unwrap_or_else(|| list(&sandbox["ids"], "alerts").len()),
+        other => sheet(other, sandbox).lines.len(),
+    }
+}
+
+/// The run's capture files: the PCAPs and the TLS key log, with their
+/// links, and the per-process PCAP that is not captured yet.
+fn captures(job: &str, artifacts: &[Value]) -> Vec<Value> {
+    let find = |kind: &str| artifacts.iter().find(|row| text(row, "kind") == kind);
+    let link = |id: &str, label: &str, kind: &str, missing: &str| match find(kind) {
+        Some(row) => json!({
+            "id": id,
+            "label": label,
+            "href": format!("/api/artifact/sandbox/{}/{}", encode(job), encode(text(row, "filename"))),
+            "enabled": true,
+            "reason": "",
+            "size": row["size_bytes"].as_u64().map(crate::display::bytes).unwrap_or_default(),
+        }),
+        None => json!({"id": id, "label": label, "href": null, "enabled": false, "reason": missing, "size": ""}),
+    };
+    vec![
+        link("host_pcap", "PCAP: full capture (host side)", "host_pcap", "The run exported no host-side capture."),
+        link("guest_pcap", "PCAP: guest interface", "guest_pcap", "The run exported no guest-interface capture."),
+        json!({"id": "process_pcap", "label": "PCAP: the run's processes only", "href": null, "enabled": false, "reason": "Needs connections with their PID (dash#612 capture need 1).", "size": ""}),
+        link("ssl_keys", "TLS key log", "ssl_keys", "Only runs on the TLS-intercepting route keep a TLS key log."),
+    ]
+}
+
+/// The answer for one record. Pure.
+fn answer(tab: &str, sandbox: &Value, q: &NetworkQuery, job: &str, artifacts: &[Value], notice: &str) -> Value {
+    let Sheet { label, columns, lines, source, description, empty } = sheet(tab, sandbox);
+    let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
+    let only_important = q.important.unwrap_or(false);
+    let all = lines.len();
+    let kept: Vec<Line> = lines
+        .into_iter()
+        .filter(|line| !only_important || line.important)
+        .filter(|line| needle.as_ref().is_none_or(|n| line.cells.iter().any(|(_, cell)| cell.to_lowercase().contains(n))))
+        .collect();
+    let total = kept.len();
+    let pages = total.div_ceil(PAGE_SIZE).max(1);
+    let page = q.page.unwrap_or(1).clamp(1, pages);
+    let rows: Vec<Row> = kept
+        .into_iter()
+        .enumerate()
+        .skip((page - 1) * PAGE_SIZE)
+        .take(PAGE_SIZE)
+        .map(|(i, line)| {
+            let mut row = Row::new(format!("{tab}-{i}"), line.cells);
+            row.cells.insert("important".into(), Value::String(if line.important { "yes".into() } else { String::new() }));
+            row
+        })
+        .collect();
+    let filtering = needle.is_some() || only_important;
+    let first = (page - 1) * PAGE_SIZE + 1;
+    let range_text = if total == 0 {
+        String::new()
+    } else {
+        format!("{first}–{} of {} rows", (first + rows.len()).saturating_sub(1), count(total as u64))
+    };
+    let table_empty = if filtering && all > 0 { "No row matches the filter." } else { empty };
+    let mut region = Region::new("network", label).description(description);
+    if !notice.is_empty() {
+        region.empty = notice.to_string();
+    }
+    region.tables.push(Table::new(tab, "", columns, rows).empty(table_empty));
+    region.pager = Some(Pager { param: "page", page, pages, size: PAGE_SIZE, total, range_text });
+    let n = tab_count(tab, sandbox);
+    json!({
+        "tab": tab,
+        "label": label,
+        "count": n,
+        "count_text": count(n as u64),
+        "source": source,
+        "region": region,
+        "captures": captures(job, artifacts),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record() -> Value {
+        json!({
+            "started_at": "2026-12-11T02:54:00Z",
+            "process_tree": [{"pid": 1, "origin": "sample", "started_at": "2026-12-11T02:54:20Z"}],
+            "network_summary": {
+                "connections": [{"dst": "10.10.10.1:443", "packets": 1104, "proto": "tcp"}, {"dst": "203.0.113.9:80", "packets": 12, "proto": "tcp"}],
+                "events": ["MpDefenderCoreService.exe tcp 10.10.10.1:443"],
+                "dns_queries": ["www.msftconnecttest.com", "evil.example"]
+            },
+            "ids": {"status": "ok", "engine": "suricata", "alerts_total": 3, "alerts": [
+                {"timestamp": "2026-12-11T02:54:21.500000+0000", "flow_id": 7, "src_ip": "10.10.10.2", "src_port": 49669, "dest_ip": "203.0.113.9", "dest_port": 80, "proto": "TCP", "app_proto": "http",
+                 "alert": {"severity": 2, "category": "Potentially Bad Traffic", "signature": "ET POLICY bad"},
+                 "http": {"hostname": "evil.example", "url": "/x", "http_method": "GET", "status": 200, "http_content_type": "text/html"}},
+                {"timestamp": "2026-12-11T02:54:19+0000", "flow_id": 7, "src_ip": "10.10.10.2", "src_port": 49669, "dest_ip": "203.0.113.9", "dest_port": 80, "proto": "TCP", "app_proto": "http",
+                 "alert": {"severity": 3, "category": "Misc activity", "signature": "ET INFO seen"},
+                 "http": {"hostname": "evil.example", "url": "/x", "http_method": "GET", "status": 200}}
+            ]}
+        })
+    }
+
+    fn q(text: Option<&str>, important: Option<bool>, page: Option<usize>) -> NetworkQuery {
+        NetworkQuery { q: text.map(str::to_string), important, page }
+    }
+
+    fn cells(answer: &Value, column: &str) -> Vec<String> {
+        answer["region"]["tables"][0]["rows"].as_array().unwrap().iter().map(|r| r["cells"][column].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn threats_are_written_out_in_time_order_with_offsets() {
+        let a = answer("threats", &record(), &q(None, None, None), "job-1", &[], "");
+        assert_eq!(cells(&a, "time"), ["BEFORE", "+1,500 ms"]);
+        assert_eq!(cells(&a, "severity"), ["Low", "Medium"]);
+        assert_eq!(cells(&a, "connection")[1], "10.10.10.2:49669 → 203.0.113.9:80");
+        assert_eq!(cells(&a, "proto")[1], "TCP / http");
+        assert_eq!(cells(&a, "important"), ["", "yes"]);
+        assert_eq!(a["count"], 3);
+        assert_eq!(a["region"]["pager"]["range_text"], "1–2 of 2 rows");
+        assert!(a["region"]["description"].as_str().unwrap().contains("keeps 2 of 3"));
+        let important = answer("threats", &record(), &q(None, Some(true), None), "job-1", &[], "");
+        assert_eq!(cells(&important, "signature"), ["ET POLICY bad"]);
+    }
+
+    #[test]
+    fn connections_name_the_process_and_flag_alerted_addresses() {
+        let a = answer("connections", &record(), &q(None, None, None), "", &[], "");
+        assert_eq!(cells(&a, "process"), ["MpDefenderCoreService.exe", ""]);
+        assert_eq!(cells(&a, "proto"), ["TCP", "TCP"]);
+        assert_eq!(cells(&a, "packets"), ["1,104", "12"]);
+        assert_eq!(cells(&a, "important"), ["", "yes"]);
+        let found = answer("connections", &record(), &q(Some("DEFENDER"), None, None), "", &[], "");
+        assert_eq!(cells(&found, "dst"), ["10.10.10.1:443"]);
+        let none = answer("connections", &record(), &q(Some("nothing"), None, None), "", &[], "");
+        assert_eq!(none["region"]["tables"][0]["empty"], "No row matches the filter.");
+    }
+
+    #[test]
+    fn dns_flags_the_names_an_alert_names() {
+        let a = answer("dns", &record(), &q(None, Some(true), None), "", &[], "");
+        assert_eq!(cells(&a, "name"), ["evil.example"]);
+        assert_eq!(a["count"], 2);
+    }
+
+    #[test]
+    fn http_uses_the_gateway_flows_else_the_alerted_requests() {
+        let a = answer("http", &record(), &q(None, None, None), "", &[], "");
+        assert_eq!(a["source"], "ids");
+        assert_eq!(cells(&a, "url"), ["evil.example/x"]);
+        assert_eq!(a["count"], 1);
+        let mut mitm = record();
+        mitm["netgw"] = json!({"mitm": {"flow_count": 5, "flows": [
+            {"kind": "http", "ts_start": 1796957662.0, "method": "GET", "url": "https://evil.example/a", "host": "evil.example", "status": 0, "error": "connection reset", "server_addr": "203.0.113.9:443", "content_type": ""},
+            {"kind": "tls_failed_client", "ts_start": 1796957663.0}
+        ]}});
+        let b = answer("http", &mitm, &q(None, None, None), "", &[], "");
+        assert_eq!(b["source"], "mitm");
+        assert_eq!(cells(&b, "status"), ["connection reset"]);
+        assert_eq!(cells(&b, "important"), ["yes"]);
+        assert_eq!(b["count"], 5);
+        assert!(b["region"]["description"].as_str().unwrap().contains("first 1 of 5"));
+    }
+
+    #[test]
+    fn captures_link_the_exported_files_and_say_what_is_missing() {
+        let artifacts = vec![json!({"filename": "job 1.host.pcap", "kind": "host_pcap", "size_bytes": 2048})];
+        let a = answer("dns", &record(), &q(None, None, None), "job 1", &artifacts, "");
+        let captures = a["captures"].as_array().unwrap();
+        assert_eq!(captures[0]["href"], "/api/artifact/sandbox/job%201/job%201.host.pcap");
+        assert_eq!(captures[0]["size"], "2.0 KB");
+        assert_eq!(captures[1]["enabled"], false);
+        assert_eq!(captures[2]["enabled"], false);
+        assert_eq!(captures[3]["reason"], "Only runs on the TLS-intercepting route keep a TLS key log.");
+    }
+
+    #[test]
+    fn pages_cut_at_one_hundred_rows() {
+        let mut r = record();
+        r["network_summary"]["dns_queries"] = json!((0..250).map(|i| format!("n{i}.example")).collect::<Vec<_>>());
+        let a = answer("dns", &r, &q(None, None, Some(3)), "", &[], "");
+        assert_eq!(a["region"]["pager"]["page"], 3);
+        assert_eq!(a["region"]["pager"]["pages"], 3);
+        assert_eq!(a["region"]["pager"]["range_text"], "201–250 of 250 rows");
+        assert_eq!(cells(&a, "name")[0], "n200.example");
+    }
+}
