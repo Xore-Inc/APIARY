@@ -1337,7 +1337,15 @@ def guest_egress_checks(evidence, summary_path, mode):
 
 # #4182: the Linux route's guest images that can run the bash probe (the Android
 # guest runs the isolated mode only; its own probe is in verify-linux-isolation.sh).
-LINUX_GUESTS = ("default", "debian-arm64")
+LINUX_GUESTS = ("default", "debian-arm64", "android14")
+# #4182: the Android guest cannot run the bash probe. Its probe is the benign proof APK
+# (sandbox/realism/proof/apk): one HTTP request to cdn-update.example.net per launch. What
+# is proven is the same as for the other guests -- the run's egress matches the mode
+# (egress-verdict.json, host guard counters) and, for the intercepting modes, the request
+# shows up as a decoded flow -- not the per-target verdicts the bash probe prints.
+ANDROID_PROBE_APK = Path(
+    os.environ.get("NETGW_ANDROID_PROBE_APK", "/var/lib/honeypot-sandbox/proof/apiary-test.apk")
+)
 
 
 def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default"):
@@ -1345,6 +1353,14 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     note(
         f"## Part B: benign probe guest ({guest_image}) through run-linux-sample.sh (unprivileged user, no_new_privs), mode {mode}"
     )
+    android = guest_image == "android14"
+    if android and not ANDROID_PROBE_APK.is_file():
+        check(
+            "guest-run",
+            False,
+            f"no probe APK at {ANDROID_PROBE_APK} (sandbox/realism/proof/build-proof-samples.sh)",
+        )
+        return None
     tlist = targets(profile)
     # The guest user (uid 1500, no capabilities, no ping group) cannot open an ICMP
     # socket at all, so a failed ping there says nothing about the network; Part A
@@ -1362,13 +1378,18 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     probe_dir = Path(os.environ.get("TMPDIR", "/tmp")) / f"netgw-probe-{uuid.uuid4().hex[:8]}"  # noqa: S108 - TMPDIR fallback with a random suffix
     probe_dir.mkdir(mode=0o755)
     probe = probe_dir / "netgw-probe-guest.sh"
-    probe.write_text(
-        f"#!/bin/bash\nTARGETS={shlex.quote(target_arg(tlist, mode))}\n" + script.split("\n", 1)[1]
-    )
+    if android:
+        probe = probe_dir / "netgw-probe.apk"
+        probe.write_bytes(ANDROID_PROBE_APK.read_bytes())
+    else:
+        probe.write_text(
+            f"#!/bin/bash\nTARGETS={shlex.quote(target_arg(tlist, mode))}\n"
+            + script.split("\n", 1)[1]
+        )
     probe.chmod(0o644)
     # #4182: the emulated arm64 guest (TCG, every probe step under strace) needs the
     # route's longest window for the same probe the desktop finishes in 90 s.
-    window = 200 if guest_image == "debian-arm64" else 90
+    window = 200 if guest_image == "debian-arm64" else 150 if android else 90
     options = {
         "options": {
             "duration_seconds": window,
@@ -1410,8 +1431,15 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     )
     stdout = (rd / "stdout.txt").read_text()
     (evidence / "guest-stdout.txt").write_text(stdout)
-    parse_probe_lines(stdout)
-    check("guest-probe-complete", "DONE" in stdout, "the probe ran to its end")
+    if android:
+        check(
+            "guest-probe-launched",
+            "APIARY-TEST" in stdout or "started token=" in stdout,
+            "the probe APK launched (its logcat lines are in stdout.txt)",
+        )
+    else:
+        parse_probe_lines(stdout)
+        check("guest-probe-complete", "DONE" in stdout, "the probe ran to its end")
     guest_egress_checks(evidence, rd / "egress-summary.json", mode)
     for name in ("egress-summary.json", "report.json"):
         if (rd / name).exists():
