@@ -216,15 +216,6 @@
     "syncInterval": 300
   },
   {
-    "syncName": "honeypot-agent-intrusion-worker",
-    "gitRepo": "apiary",
-    "branch": "production",
-    "dockerComposePath": "arcane/home/honeypot-agent-intrusion-worker/compose.yml",
-    "autoSync": false,
-    "syncDirectory": true,
-    "syncInterval": 300
-  },
-  {
     "syncName": "honeypot-payload-analysis",
     "gitRepo": "apiary",
     "branch": "production",

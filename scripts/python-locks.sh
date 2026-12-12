@@ -36,8 +36,6 @@ locks=(
   # The PyTorch CPU index and PyPI both list some packages: pip's
   # resolution, best version across both, as Quality's install row does.
   "ml-worker --index-strategy unsafe-best-match"
-  "arcane/home/honeypot-dashboard/analysis/es-results-importer"
-  "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus"
   # #4460 batch 2: the sensor and analysis images. Upstream projects cloned
   # at a pinned ref get their runtime requirements from a file here (see its
   # header for the upstream source); the project itself installs --no-deps.

@@ -85,7 +85,8 @@ ALLOWED_FILES: dict[str, str] = {
     # hex runs as a key.
     "arcane/home/honeypot-dashboard/backend-service/src/entity_details.rs": "JA4 fingerprint values in the IOC catalog test fixture (#4075), not secrets",
     # A truncated attacker-command log line, quoted as a fixture for the
-    # criticality rules. Not a key: gitleaks reads `token=` plus the
+    # criticality rules. The file was removed in #4006 but stays in history,
+    # which this gate scans in full, so the entry stays. Not a key: gitleaks reads `token=` plus the
     # high-entropy JWT-shaped run that follows it.
     "arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py": "captured attacker command line used as a scoring fixture for the criticality rules",
     # Dependency pins and prose. `uec_key_fpr` is a CloudFormation instance

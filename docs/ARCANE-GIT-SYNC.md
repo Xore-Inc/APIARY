@@ -1,6 +1,6 @@
 # Arcane Git sync
 
-How the 39 home-hosted stacks (33 that live under `arcane/home/` plus 6
+How the 39 home-hosted stacks (32 that live under `arcane/home/` plus 7
 that were already self-contained and stayed at their existing path) get to
 the live host, replacing the old model of copying or symlinking top-level
 `docker-compose.*.yml` files into place. Everything here was confirmed live
@@ -25,7 +25,7 @@ is the single source of truth for which 39 stacks exist, what branch/path
 each syncs from, and any per-stack sync limits — `scripts/install-homeserver.sh`,
 CI, and this doc all read from it rather than maintaining separate lists.
 
-- The 33 `honeypot-*` stacks live under `arcane/home/<name>/`: their build
+- The 32 `honeypot-*` stacks live under `arcane/home/<name>/`: their build
   context and git-tracked config were moved there from repository root
   (see each compose file's own `#1502` comment for what moved and why).
   `unsloth` was the 33rd directory there (#3092, removed in #4072).

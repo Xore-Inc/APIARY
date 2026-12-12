@@ -2724,8 +2724,7 @@ package set); llm-worker 6.2 s against 2.0 s cold, 0.1 s warm.
 
 ### Python images install a hash-pinned lock with uv
 
-The worker images (auth-events-worker, vault-worker, llm-worker, ml-worker,
-es-results-importer, agent-intrusion-corpus) no longer run `pip install -r
+The worker images (auth-events-worker, vault-worker, llm-worker, ml-worker) no longer run `pip install -r
 requirements.txt`. Each directory has a `requirements.lock` next to its
 `requirements.txt`: `uv pip compile --generate-hashes` output with every
 package the image installs, transitive ones included, and the sha256 of each

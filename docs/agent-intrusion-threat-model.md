@@ -151,7 +151,7 @@ own code.**
   (#150, just landed) explicitly re-derives this same reasoning for model
   output specifically because it is a second layer of untrusted free text on
   top of the underlying event.
-- Archive/container-format processing: `arcane/home/honeypot-dashboard/analysis/es-results-importer/` and
+- Archive/container-format processing: the removed Python es-results-importer (#4006; now the Rust importer loop) and
   the Ghidra/sandbox result pipelines parse producer-written JSON, not
   archives directly — no code in this tree currently unpacks
   attacker-supplied ZIP/TAR/container images. This is a **currently-absent

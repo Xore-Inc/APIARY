@@ -65,8 +65,6 @@ updates:
     # (already self-contained before #1502); portbridge/vps/p0f/
     # vps/portbridge are VPS-side, out of scope, unchanged.
     directories:
-      - /arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus
-      - /arcane/home/honeypot-dashboard/analysis/es-results-importer
       - /analysis/ghidra/service
       - /arcane/home/honeypot-payload-analysis/analysis/yara
       - /auth-events-worker
@@ -188,36 +186,8 @@ updates:
         versions: [">=3.16"]
     labels: [dependencies, containers]
 
-  - package-ecosystem: pip
-    # es-results-importer and llm-worker also carry their own
-    # requirements.txt with no pip coverage here -- a pre-existing gap,
-    # not introduced by this list; flagged rather than silently fixed here
-    # since auditing every pip-based directory is a separate piece of work
-    # from what added agent-intrusion-corpus's own requirements.txt (#154).
-    directories:
-      - /arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus  # #1502
-    schedule:
-      interval: weekly
-      day: monday
-      time: "05:00"
-      timezone: Europe/Berlin
-    groups:
-      python-compatible:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    # #2090 and B5b (#3941): the elasticsearch pin is 9.5.1, matching the
-    # deployed 9.5.7 server. Majors are ignored (a 10.x client waits for a
-    # 10.x server); 9.x minors and patches flow.
-    ignore:
-      - dependency-name: elasticsearch
-        update-types: ["version-update:semver-major"]
-    labels: [dependencies, python]
-
   # #174: split out of the shared pip entry below specifically so the
   # ignore rules here apply only to ml-worker's own requirements.txt.
-  # agent-intrusion-corpus's separate pip entry carries its own
-  # elasticsearch ignore rule now too (#2090), with that directory's own
-  # version of the same story.
   #
   # numpy/elasticsearch here have both been silently re-bumped back to a
   # version their own in-file comments already document as broken, twice
@@ -255,27 +225,6 @@ updates:
   # requirements.txt, not every Python stack's).
   - package-ecosystem: pip
     directory: /auth-events-worker
-    schedule:
-      interval: weekly
-      day: monday
-      time: "05:00"
-      timezone: Europe/Berlin
-    groups:
-      python-compatible:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    ignore:
-      - dependency-name: elasticsearch
-        update-types: ["version-update:semver-major"]
-    labels: [dependencies, python]
-
-  # #2221: es-results-importer and llm-worker were the pre-existing pip
-  # coverage gap the shared entry above flagged but never filed. Both pin
-  # elasticsearch==9.5.1 (B5b, #3941) with the same major-only ignore as
-  # ml-worker/auth-events-worker above -- same split-entry-with-ignore treatment, not a range
-  # limit, for the same reason: a code comment is invisible to Dependabot.
-  - package-ecosystem: pip
-    directory: /arcane/home/honeypot-dashboard/analysis/es-results-importer
     schedule:
       interval: weekly
       day: monday

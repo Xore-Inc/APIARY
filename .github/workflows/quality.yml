@@ -1520,7 +1520,7 @@ jobs:
               python -m unittest discover -s llm-worker/tests -v
               python llm-worker/worker.py --selftest
 
-          # ml-worker/, analysis/es-results-importer/, personas/, and
+          # ml-worker/, personas/, and
           # services-adapter/ are all deployed by deploy.yml but had zero test
           # coverage wired into any workflow -- 189 tests across 11 files
           # (found while auditing #982's own CI gap; this is the same class of
@@ -1557,12 +1557,6 @@ jobs:
               mkdir -p .ci-artifacts
               python -m pytest auth-events-worker/tests/ -v \
                 --junitxml=.ci-artifacts/auth-events-worker-junit.xml
-
-          - name: es-results-importer chunked-upload and dedup contracts
-            home: true
-            run: |
-              uv pip install -r arcane/home/honeypot-dashboard/analysis/es-results-importer/requirements.txt
-              python -m unittest discover -s arcane/home/honeypot-dashboard/analysis/es-results-importer/tests -v
 
           - name: Persona application is idempotent
             home: true
@@ -2028,56 +2022,14 @@ jobs:
             home: true
             run: |
               # #154's own acceptance criteria: "CI verifies schemas, safe
-              # fixtures, and replay expectations." Runs both the standalone
+              # fixtures, and replay expectations." (The corpus is what the Rust
+              # agent-intrusion port and llm-worker read.) Runs both the standalone
               # validator (the same one a human runs by hand when editing the
               # corpus) and its test suite (which additionally proves the
               # validator catches deliberately-broken input, not just that
               # today's corpus happens to pass).
               python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/validate_corpus.py
               python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_corpus.py -v
-
-          - name: Agent-intrusion decode/correlate pipeline (#154 phase 2)
-            home: true
-            run: |
-              # Bounded, non-executing base64/gzip/zlib/xor decoder plus
-              # multi-part message-chunk reassembly, proven against the real
-              # corpus above -- not just hand-built fixtures -- per that
-              # corpus's own README ("expected_findings is ground truth for
-              # phase 2's decoder").
-              python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_decode_correlate.py -v
-
-          - name: Agent-intrusion campaign correlator (#154 phase 2)
-            home: true
-            run: |
-              # Second half of phase 2 ("correlate events across sensors into
-              # one campaign timeline using stable IDs and time windows") --
-              # union-find over session/IP/channel identifiers, proven against
-              # the real corpus's own multi-hop case (a C2 channel ID bridging
-              # two otherwise-unconnected actor identities into one campaign).
-              python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_campaign_correlator.py -v
-
-          - name: Agent-intrusion criticality rules (#154 phase 3)
-            home: true
-            run: |
-              # Deterministic, structural rules (never reads the corpus's own
-              # phase/should_escalate labels -- see criticality_rules.py's own
-              # module docstring) proven against every one of the 27 real
-              # corpus events matching its own independently-established
-              # ground truth, plus the campaign-level severity scoring proven
-              # against the real merged 8-event campaign reaching "critical".
-              python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_criticality_rules.py -v
-
-          - name: Agent-intrusion campaign worker (#154 phase 5)
-            home: true
-            run: |
-              # Wires decode_correlate/campaign_correlator/criticality_rules
-              # against Elasticsearch-shaped data for real (a hand-rolled fake
-              # ES client, no network) -- including an end-to-end run of the
-              # real corpus through the worker's own correlate-then-score call
-              # sequence, proving the pipeline wiring itself is correct, not
-              # just each module independently.
-              uv pip install -r arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/requirements.txt
-              python3 arcane/home/honeypot-agent-intrusion-worker/analysis/agent-intrusion-corpus/tests/test_worker.py -v
 
           - name: Sandbox VNC bridge read-only enforcement (#805)
             home: true

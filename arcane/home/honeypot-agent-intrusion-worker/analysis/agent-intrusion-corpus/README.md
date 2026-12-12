@@ -1,4 +1,4 @@
-# Agent-intrusion synthetic replay corpus, decode/correlate pipeline, criticality rules, and campaign worker (#154 phases 1-5)
+# Agent-intrusion synthetic replay corpus (#154)
 
 A versioned, fully synthetic corpus of ordered events representing the
 July 2026 agent-intrusion campaign's own phase structure, replayed in
@@ -43,115 +43,15 @@ not as the live writer.
   Proves the corpus validates clean *and* that the validator actually
   catches deliberately-broken input, not just that today's corpus happens
   to pass.
-- **`decode_correlate.py`** — phase 2's decoder (`bounded_decode`: bounded,
-  non-executing base64/gzip/zlib decode, with a single-byte-XOR brute-force
-  fallback, full provenance chain, depth/size caps) and chunk correlator
-  (`ChunkCorrelator`: reassembles the campaign's own type/channel/sequence/
-  checksum message protocol before a multi-part payload is even decodable).
-  No third-party dependencies, same reasoning as `validate_corpus.py`.
-- **`tests/test_decode_correlate.py`** — unit tests against hand-built
-  fixtures (including the decoder's own bounds: depth cap, size cap,
-  malformed/adversarial input never raising) *and* end-to-end tests that
-  run the real corpus's encoded events through the pipeline and confirm
-  the recovered plaintext actually matches what each event's own
-  `expected_findings.decoded_summary` claims — cashing in the corpus's own
-  "ground truth" contract for real, not just trusting the prose.
-- **`campaign_correlator.py`** — phase 2's other half ("Correlate events
-  across sensors into one campaign timeline using stable IDs and time
-  windows"). Distinct from `decode_correlate.py`'s `ChunkCorrelator`,
-  which reassembles fragments of *one message*; this correlates separate,
-  already-complete *events* into one campaign, union-find style over
-  shared session/source-IP/C2-channel identifiers within a time window.
-  No ML, no fuzzy matching — deterministic, same posture as
-  `bounded_decode`.
-- **`tests/test_campaign_correlator.py`** — unit tests plus an end-to-end
-  proof against the real corpus of the actual motivating case #154 opens
-  with: a C2 channel ID reused across a "stage" and an "exfil" message
-  bridges two events sharing *no* session or IP of their own into one
-  8-event campaign. Also asserts two real, deliberate scope limits this
-  identifier-only approach doesn't solve (fleet siblings on different
-  hosts; an actor's IP changing across a mesh/NAT pivot) rather than
-  leaving them as silent gaps.
-- **`criticality_rules.py`** — phase 3's deterministic escalation rules
-  (11 of them: sensitive-path reads, the campaign's own chunked-C2
-  protocol shape, verified encoded-execution, encoded egress to a
-  different network segment, the cloud metadata address, privileged
-  container creation, broad-scope identity tokens, covert mesh
-  enrollment, internal-connector enumeration, source-control writes from
-  an unnamed actor, and staged-payload references), plus
-  `campaign_severity()`, which scores a whole campaign by the *distinct*
-  rule categories it trips (not raw match count) — 3+ distinct categories
-  reaches "critical". Every rule inspects raw event structure only, never
-  the corpus's own `phase`/`should_escalate` labels (see the module's own
-  docstring for why getting that backwards would make it a no-op).
-- **`tests/test_criticality_rules.py`** — unit tests per rule, a dedicated
-  regression test for a real bug (`ipaddress.is_private()` conflates RFC
-  1918 with RFC 5737 TEST-NET, which broke "internal vs. external"
-  classification in both directions against a TEST-NET-only corpus before
-  landing on a same-/24 check instead), the full-corpus proof that all 27
-  events match their own independently-established ground truth, and the
-  capstone: the merged 8-event campaign (see above) scores "critical".
-- **`worker.py`** — polls the real `honeypot-v2-*`/`suricata-v2-*`
-  Elasticsearch indices (the same two `ml-worker/worker.py` itself already
-  polls), maps each document into the `{event_id, timestamp, raw}` shape
-  the corpus already uses, and runs the exact same `correlate_campaigns` →
-  `evaluate_event` → `campaign_severity` call sequence proven above —
-  against real data this time, not the corpus. Writes one provenance-rich
-  verdict document per `high`/`critical` campaign to a new
-  `agent-intrusion-campaigns` index (`campaign_id` deterministic from the
-  sorted event-ID set, so re-processing the same campaign on a later poll
-  is an idempotent upsert), each matched rule carrying its own
-  `trust_boundary` (`criticality_rules.TRUST_BOUNDARIES`) and — for the two
-  rules that actually decode anything (`encoded-execution`,
-  `encoded-egress-external`) — a `decode_chain` of the real
-  `decode_correlate.DecodeStep` hashes, #154 phase 5's own
-  "decoded-artifact hashes" requirement. `low`-severity campaigns (nothing
-  matched) are deliberately never written — that's the isolated/benign
-  case this whole pipeline exists not to separately alarm on. Bounded
-  rolling re-fetch each cycle (`FETCH_WINDOW_DAYS`, default 10), not an
-  incremental checkpoint like `ml-worker`'s own — a deliberate tradeoff
-  (some repeated ES query cost) for a lot less state-management
-  complexity, since campaign correlation needs to see the *whole* window
-  at once regardless of what's new since the last poll.
-- **`/agent-campaigns`** — the operator-facing half of phase 5, now served
-  by `backend-service`'s Rust cutover: `src/agent_intrusion.rs` writes
-  `agent-intrusion-campaigns`, and `src/stores.rs`'s generic index-store
-  passthrough serves it to the route (`agent_intrusion.rs`'s own doc
-  comment: "`/agent-campaigns` route reads this — see src/stores.rs's
-  generic index store"). This was originally the Go dashboard's
-  `dashboard/agent_campaigns.go`, since retired along with the rest of
-  `dashboard/`. Every member event's matched rule, trust boundary, and
-  decode-chain hashes still render the same way; no model-generated
-  narrative text is rendered on this page — every field traces to a
-  deterministic rule match, so there's no untrusted free-text output to
-  guard against here the way `llm_analysis.go` (also retired) had to.
-- **`Dockerfile`** / **`arcane/home/honeypot-agent-intrusion-worker/compose.yml`**
-  (repo root) — builds and runs `worker.py` as its own Dockge stack,
-  modelled directly on `ml-worker/docker-compose.yml`'s own shape (joins
-  `honeynet` as an external network, same hardening: `no-new-privileges`,
-  `cap_drop: [ALL]`, `read_only`). Retired (#1649) now that
-  `backend-service`'s Rust port (`src/agent_intrusion.rs`) dual-wrote and
-  then took over the same index — this stack's own compose header
-  documents the retirement. It carries `profiles: ["legacy"]` for
-  rollback and is no longer deployed by `deploy.yml`'s per-stack
-  "Synchronize ..." copy step (gone since #1502's Arcane transition for
-  every stack that lives under `arcane/home/`) — the whole directory now
-  ships as an Arcane-managed, directory-aware git sync
-  (`arcane/manifests/home-production.json`: `syncName
-  honeypot-agent-intrusion-worker`), with a relative build context since
-  there's no shared checkout for an absolute path to point at.
-  Also built/scanned in `containers.yml` and provisioned by
-  `scripts/install-homeserver.sh`'s `STACK_DEFS` for a fresh install.
-- **`tests/test_worker.py`** — a hand-rolled fake Elasticsearch client (no
-  network, no real ES needed), unit tests for the ES-hit-to-event mapping
-  and timestamp normalization (real `@timestamp` values are full ISO 8601
-  with fractional seconds/UTC offsets, unlike the corpus's own bare
-  `...Z`-suffixed fixture strings), and — the actual point of this file —
-  an end-to-end run of the *real corpus* through `worker.py`'s own
-  correlate-then-score call sequence, proving the capstone 8-event
-  campaign still reaches "critical" through the worker's own wiring, not
-  just when `campaign_correlator.py`/`criticality_rules.py` are called
-  directly in their own test files.
+- **Removed in #4006:** the Python decoder, chunk and campaign correlators,
+  criticality rules, polling worker, their tests, the Dockerfile and the
+  `honeypot-agent-intrusion-worker` compose stack. The same logic runs in
+  `backend-service` (`src/decode_correlate.rs`, `src/campaign_correlator.rs`,
+  `src/criticality_rules.rs`, `src/agent_intrusion.rs`, as
+  `WORKER_LOOPS=agent-intrusion`), which replays this corpus in its own tests
+  and writes `agent-intrusion-campaigns`; `/agent-campaigns` reads that index
+  through `src/stores.rs`. `llm-worker` also reads `corpus.jsonl`. What stays
+  here is the corpus, its schema and the validator.
 
 ## Design
 
