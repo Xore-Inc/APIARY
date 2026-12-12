@@ -23,7 +23,9 @@ chmod 0700 "$root/inbox"/{queued,running,completed,failed,samples}
 # reasserted after every mode change.
 chmod 0750 "$root/export"
 setfacl -m u:65534:rx,d:u:65534:rx,mask::rx "$root/export" 2>/dev/null || true
-status_export=/usr/local/libexec/honeypot-sandbox/status-export.py
+# The installed helpers; SANDBOX_LIBEXEC points the tests at stand-ins.
+libexec=${SANDBOX_LIBEXEC:-/usr/local/libexec/honeypot-sandbox}
+status_export=$libexec/status-export.py
 
 # A job whose worker died mid-run (OOM kill, SIGKILL, the 20min
 # TimeoutStartSec on honeypot-sandbox-worker.service, power loss) is moved
@@ -36,19 +38,32 @@ status_export=/usr/local/libexec/honeypot-sandbox/status-export.py
 # well past that has no living owner left to finish it.
 sweep_stranded_running() {
   local stale_secs=${WORKER_STALE_RUNNING_SECS:-1800}
-  local running name sha mtime age
+  local running name stem mtime age
   for running in "$root/inbox/running"/*.json; do
     [[ -e $running ]] || continue
     name=$(basename "$running")
-    sha=${name%.json}
+    stem=${name%.json}
     mtime=$(stat -c %Y "$running" 2>/dev/null) || continue
     age=$(($(date +%s) - mtime))
     ((age >= stale_secs)) || continue
     echo "recovering stranded running job $name (age ${age}s >= ${stale_secs}s, no living worker)" >&2
     printf 'stranded in inbox/running for %ss with no living worker (recovered at startup)\n' "$age" >"$root/inbox/failed/$name.error"
     mv -f "$running" "$root/inbox/failed/$name"
-    [[ ! -f $root/inbox/running/$sha.log ]] || mv -f "$root/inbox/running/$sha.log" "$root/inbox/failed/$sha.log"
+    [[ ! -f $root/inbox/running/$stem.log ]] || mv -f "$root/inbox/running/$stem.log" "$root/inbox/failed/$stem.log"
   done
+}
+
+# APIARY#4582: a job is <sha>.json (a capture queued without options) or
+# <sha>-<run tag>.json (one workbench run, which carries its options). Several
+# runs of one sample can be queued at once; they share inbox/samples/<sha>, so
+# the sample is removed only once no queued or running job still needs it.
+sample_still_needed() {
+  local sha=$1 job
+  for job in "$root/inbox/queued/$sha.json" "$root/inbox/queued/$sha"-*.json \
+    "$root/inbox/running/$sha.json" "$root/inbox/running/$sha"-*.json; do
+    [[ -e $job ]] && return 0
+  done
+  return 1
 }
 sweep_stranded_running
 "$status_export" --worker-state running
@@ -76,26 +91,27 @@ while true; do
     # via set -e before this job (or any other job still queued this batch)
     # gets routed through the normal .error/failed handling.
     sha=$(jq -r '.sha256 // empty' "$running" 2>/dev/null) || sha=""
-    if [[ ! $sha =~ ^[0-9a-f]{64}$ || $name != "$sha.json" || ! -f $root/inbox/samples/$sha ]]; then
+    stem=${name%.json}
+    if [[ ! $sha =~ ^[0-9a-f]{64}$ || ! ($stem == "$sha" || $stem =~ ^$sha-[A-Za-z0-9_]{1,80}$) || ! -f $root/inbox/samples/$sha ]]; then
       printf 'invalid request\n' >"$root/inbox/failed/$name.error"
       mv "$running" "$root/inbox/failed/$name"
       continue
     fi
-    log="$root/inbox/running/$sha.log"
+    log="$root/inbox/running/$stem.log"
     # #4102: run options, when the job has them. Named without a .json suffix so
     # the stranded-job sweep above never reads it as a job.
-    run_options_file="$root/inbox/running/$sha.run-options"
+    run_options_file="$root/inbox/running/$stem.run-options"
     run_args=()
     if jq -e '(.run_options | type) == "object"' "$running" >/dev/null 2>&1; then
       jq -c '{options: .run_options, capture_name: (.capture_name // ""), source: (.source // "")}' "$running" >"$run_options_file"
       run_args=(--run-options "$run_options_file")
     fi
-    if /usr/local/libexec/honeypot-sandbox/run-linux-sample.sh \
+    if "$libexec/run-linux-sample.sh" \
       --i-understand-this-executes-untrusted-code "$root/inbox/samples/$sha" "${run_args[@]}" | tee "$log"; then
       result=$(sed -n 's/^RESULT_DIR=//p' "$log" | tail -n 1)
       if [[ $result == "$root/results/"* && -f $result/report.json ]]; then
         export_tmp="$root/export/$(basename "$result").json.new"
-        if /usr/local/libexec/honeypot-sandbox/export-result.py \
+        if "$libexec/export-result.py" \
           --request "$running" --result "$result" --output "$export_tmp"; then
           mv "$export_tmp" "${export_tmp%.new}"
           bundle_tmp="${export_tmp%.json.new}.diagnostics.zip.new"
@@ -162,20 +178,21 @@ while true; do
               echo "Arkime import failed for $job (continuing)" >&2
           fi
           mv "$running" "$root/inbox/completed/$name"
-          rm -f "$root/inbox/samples/$sha" "$log" "$run_options_file"
+          rm -f "$log" "$run_options_file"
+          sample_still_needed "$sha" || rm -f "$root/inbox/samples/$sha"
           "$status_export" --worker-state running
           continue
         fi
       fi
       printf 'result export failed at %s\n' "$(date -u +%FT%TZ)" >"$root/inbox/failed/$name.error"
       mv "$running" "$root/inbox/failed/$name"
-      mv "$log" "$root/inbox/failed/$sha.log" 2>/dev/null || true
+      mv "$log" "$root/inbox/failed/$stem.log" 2>/dev/null || true
       rm -f "$run_options_file"
       "$status_export" --worker-state running
     else
       printf 'analysis failed at %s\n' "$(date -u +%FT%TZ)" >"$root/inbox/failed/$name.error"
       mv "$running" "$root/inbox/failed/$name"
-      mv "$log" "$root/inbox/failed/$sha.log" 2>/dev/null || true
+      mv "$log" "$root/inbox/failed/$stem.log" 2>/dev/null || true
       rm -f "$run_options_file"
       "$status_export" --worker-state running
     fi
