@@ -9,8 +9,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.UUID;
 
-/** Benign test app (#4182): logs a marker, writes a file in its own data
+/** Benign test app (#4182): logs a marker, writes a file with a run token in its own data
  * directory and makes one HTTP request to a test name that the sandbox's fake
  * internet answers. Nothing else. */
 public class MainActivity extends Activity {
@@ -22,10 +23,14 @@ public class MainActivity extends Activity {
         TextView view = new TextView(this);
         view.setText("Apiary test app");
         setContentView(view);
-        Log.i(TAG, "started");
-        try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), "apiary-test-marker.txt"))) {
-            out.write(("APIARY-TEST " + System.currentTimeMillis() + "\n").getBytes());
-            Log.i(TAG, "wrote marker");
+        // A token that is new on every launch: the marker file and the log carry it,
+        // so a run's captured results tie the file write to this launch.
+        String token = UUID.randomUUID().toString().replace("-", "");
+        Log.i(TAG, "started token=" + token);
+        File marker = new File(getFilesDir(), "apiary-test-marker.txt");
+        try (FileOutputStream out = new FileOutputStream(marker)) {
+            out.write(("APIARY-TEST token=" + token + " time=" + System.currentTimeMillis() + "\n").getBytes());
+            Log.i(TAG, "wrote marker " + marker.getAbsolutePath() + " token=" + token);
         } catch (Exception e) {
             Log.w(TAG, "marker: " + e);
         }

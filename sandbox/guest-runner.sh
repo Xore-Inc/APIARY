@@ -502,6 +502,25 @@ ps auxww >"$result/processes-after.txt"
 ss -H -t -u -n -a -p >"$result/sockets-after.txt" 2>&1 || true
 find /etc /home /opt /tmp /var/tmp -xdev -printf '%p\t%s\t%T@\n' 2>/dev/null | sort >"$result/files-after.tsv"
 comm -13 "$result/files-before.tsv" "$result/files-after.tsv" >"$result/files-created-or-changed.tsv" || true
+# #4182: what the run wrote, from the guest itself. The report's stdout gets the first bytes of
+# each small text file the run created or changed under /home and /tmp (browser, desktop and
+# cache noise left out), so the results show the content of a marker file, not only its path.
+{
+  echo
+  echo "## files written by the run (small text files, first 256 bytes)"
+  shown=0
+  while IFS=$'\t' read -r fpath fsize _; do
+    case $fpath in /home/* | /tmp/*) ;; *) continue ;; esac
+    case $fpath in */.cache/* | */.mozilla/* | */.config/* | */.local/* | */.thumbnails/* | */.dbus/* | /tmp/.X11-unix/* | /tmp/.ICE-unix/* | /tmp/systemd-private-*) continue ;; esac
+    [[ $fsize =~ ^[0-9]+$ ]] && ((fsize > 0 && fsize <= 4096)) || continue
+    [[ -f $fpath && ! -L $fpath ]] || continue
+    LC_ALL=C grep -Iq . "$fpath" 2>/dev/null || continue
+    printf '%s (%s bytes): %s\n' "$fpath" "$fsize" "$(head -c 256 -- "$fpath" 2>/dev/null | tr '\n\r' '  ')"
+    shown=$((shown + 1))
+    ((shown >= 40)) && break
+  done <"$result/files-created-or-changed.tsv"
+  ((shown > 0)) || echo "(none)"
+} >>"$result/stdout.txt" 2>/dev/null || true
 stop_instrumentation
 pcap_pid=
 date -u +%FT%TZ >"$result/finished-at.txt"

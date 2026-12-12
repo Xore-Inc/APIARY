@@ -1,0 +1,61 @@
+name: Dependency audit
+
+# #3515: the weekly full audit of every dependency the repository's lockfiles
+# and manifests pin. dependency-review.yml only looks at what a pull request
+# ADDS, and Dependabot only proposes updates; neither tells us that a package
+# we pinned months ago got an advisory today. This does, on a schedule.
+#
+# trivy reads the lockfiles directly (go.mod/go.sum, Cargo.lock, requirements
+# files, NuGet packages.lock.json, npm/yarn/pnpm locks) -- no build, no network
+# beyond its advisory database. Same pinned, checksum-verified binary as the
+# image scans (scripts/install-trivy.sh).
+#
+# Policy (docs/CI-CD.md, "Dependency audit"): a fixable HIGH or CRITICAL
+# advisory in our own dependencies fails the run. Vendored upstream source
+# (sandbox/ghosts/vendor, kept verbatim per ghosts-src/VENDORED.md) is reported in the
+# job summary but does not fail the run: we cannot patch it in place.
+
+on:
+  schedule:
+    # Monday 05:15 Europe/Berlin, after the base-image scan (04:45) and
+    # Dependabot's slot, so one operator sweep covers all three.
+    - cron: "15 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependency-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Audit dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install trivy
+        run: scripts/install-trivy.sh
+
+      - name: Audit lockfiles and manifests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/dependency-audit"
+          mkdir -p "$out"
+          # One scan, then split by path, so the vendored set is measured too.
+          trivy fs --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --skip-dirs .git --skip-dirs node_modules \
+            --format json --output "$out/all.json" .
+          python3 scripts/check-dependency-audit.py "$out/all.json" | tee "$out/summary.txt"
+          {
+            echo '### Dependency audit'
+            echo '```'
+            cat "$out/summary.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

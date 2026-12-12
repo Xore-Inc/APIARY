@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -340,6 +341,27 @@ def test_lint_runs_offline_in_the_sigma_image():
         and any("target=/opt/sigma_feeds.py,readonly" in str(c) for c in seen["cmd"]),
         "with checks, the matcher is mounted read-only and the events go in on stdin",
     )
+    # #4417: with a custom-sigma directory under the rules root, the gate may write apiary/custom.
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as root:
+        os.mkdir(os.path.join(root, "custom-sigma"))
+        old_root = report_llm.RULES_ROOT
+        report_llm.RULES_ROOT = root
+        report_llm.sigma_image = lambda: "apiary-sigma:test"
+        try:
+            report_llm.lint("title: x", "m", "ref", checks={"own": {}}, runner=runner)
+        finally:
+            report_llm.sigma_image = old
+            report_llm.RULES_ROOT = old_root
+        mounts = [str(c) for c in seen["cmd"]]
+        real = os.path.realpath(root)
+        check(
+            json.loads(seen["input"])["checks"]["custom_root"] == "/opt/rules"
+            and f"type=bind,source={real},target=/opt/rules,readonly" in mounts
+            and f"type=bind,source={real}/custom-sigma,target=/opt/rules/custom-sigma" in mounts,
+            "with custom-sigma present the rules root is read-only and custom-sigma writable",
+        )
 
 
 def test_drainer_runs_a_report_job():
