@@ -83,9 +83,14 @@ The SDK packages are under the Android Software Development Kit License Agreemen
   of `rebuild-netgw-images.sh` when the golden AVD is installed.
 - Detonation proof: the benign test APK (`sandbox/realism/proof/apk`, built by
   `build-proof-samples.sh` with the JDK and the official build tools, signed with a
-  throwaway key): it logs `APIARY-TEST`, writes a marker in its data directory and
-  makes one HTTP request to `cdn-update.example.net`, which the fake internet
-  answers.
+  throwaway key): on each launch it makes a new random run token, logs it
+  (`APIARY-TEST: started token=...`), writes it to a marker in its data directory
+  (`apiary-test-marker.txt`) and makes one HTTP request to `cdn-update.example.net`,
+  which the fake internet answers. The run's own results carry the proof: stdout has
+  the install, the launch (`monkey`), the logcat lines with the token and a
+  "files written by the app" section with the marker's path and first bytes, and
+  `files_written` lists the path (`files-created-or-changed.tsv`, built from the
+  guest with `stat`).
 
 ## Anti-VM state
 

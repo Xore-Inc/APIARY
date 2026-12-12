@@ -357,6 +357,26 @@ run() {
     adb_ shell "find /data/data/$pkg /data/user_de/0/$pkg /sdcard/Android/data/$pkg -type f -exec ls -la {} + 2>/dev/null" >"$out/app-files.txt" 2>&1 || true
     adb_ shell "find /data/data/$pkg -type f -size -1024k -exec sha256sum {} + 2>/dev/null" >"$out/app-files.sha256" 2>&1 || true
     adb_ shell 'find /sdcard -newer /data/system/packages.xml -type f 2>/dev/null | head -200' >"$out/sdcard-new.txt" 2>&1 || true
+    # #4182: the files the app wrote, in the Linux runner's files-created-or-changed.tsv shape
+    # (path, size, mtime), and the first bytes of each small text one into stdout, so the run's
+    # report shows the marker file's path and content, not only logcat.
+    adb_ shell "find /data/data/$pkg /data/user_de/0/$pkg /sdcard/Android/data/$pkg -type f -exec stat -c '%n|%s|%Y' {} + 2>/dev/null" |
+      tr -d '\r' | awk -F'|' 'NF==3 {printf "%s\t%s\t%s\n", $1, $2, $3}' >"$result/files-created-or-changed.tsv" || true
+    {
+      echo
+      echo "## files written by the app (small text files, first 256 bytes)"
+      local fpath fsize fmt shown=0
+      while IFS=$'\t' read -r fpath fsize _; do
+        [[ $fsize =~ ^[0-9]+$ ]] && ((fsize > 0 && fsize <= 4096)) || continue
+        case $fpath in */cache/* | */code_cache/* | */lib/*) continue ;; esac
+        fmt=$(adb_ shell "head -c 256 '$fpath' 2>/dev/null" </dev/null | tr -d '\r' | tr '\n' ' ')
+        [[ -n $fmt ]] || continue
+        printf '%s (%s bytes): %s\n' "$fpath" "$fsize" "$fmt"
+        shown=$((shown + 1))
+        ((shown >= 40)) && break
+      done <"$result/files-created-or-changed.tsv"
+      ((shown > 0)) || echo "(none)"
+    } >>"$result/stdout.txt" 2>/dev/null || true
     adb_ shell "dumpsys activity processes $pkg; dumpsys jobscheduler $pkg; dumpsys alarm | grep -A3 $pkg" >"$out/dumpsys-runtime.txt" 2>&1 || true
     printf 'completed\n' >"$result/exit-status.txt"
   fi
