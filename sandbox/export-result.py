@@ -859,6 +859,10 @@ def main():
             "hide_source": hide_source,
         },
         "requested_at": request.get("requested_at", ""),
+        # APIARY#4582: the workbench run this result was made for, at the top
+        # level as the Windows export has it, so the backend binds the result
+        # to that run only.
+        "run_id": str((run_options or {}).get("run_id") or "")[:128],
         "started_at": started_at,
         "completed_at": completed_at,
         "duration_seconds": duration_seconds,

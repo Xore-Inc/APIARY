@@ -58,10 +58,14 @@ while true; do
       fi
       inbox=/var/lib/honeypot-sandbox/inbox
       install -d -m 0700 "$inbox/queued" "$inbox/samples"
-      if [[ -e $inbox/queued/$hash.json || -e $inbox/running/$hash.json ]]; then
-        mv -f "$request" "$rejected/$name"
-        printf 'a run of this URL is already queued at %s\n' "$(date -u +%FT%TZ)" >"$rejected/$name.error"
-        rm -f "$options_file"
+      # APIARY#4582: one job per run (<key>-<run id>.json, as submit-capture.sh
+      # names them), so two runs of one URL both execute.
+      job_tag=$(jq -r '.run_id // "" | strings' "$request")
+      [[ $job_tag =~ ^[A-Za-z0-9_]{1,80}$ ]] || job_tag="url_$(date -u +%Y%m%dT%H%M%S)_$$"
+      job=$hash-$job_tag
+      if [[ -e $inbox/queued/$job.json || -e $inbox/running/$job.json ]]; then
+        rm -f "$request" "$options_file"
+        logger -t honeypot-sandbox "web request $hash: run already queued ($job)"
         continue
       fi
       printf '%s' "$url" >"$inbox/samples/$hash.new"
@@ -69,8 +73,8 @@ while true; do
       mv -f "$inbox/samples/$hash.new" "$inbox/samples/$hash"
       jq -n --arg sha256 "$hash" --arg requested_at "$(date -u +%FT%TZ)" --slurpfile o "$options_file" --slurpfile r "$request" \
         '{version:1, sha256:$sha256, requested_at:$requested_at, source:"url", capture_name:"",
-          run_options: ($o[0] + {target: $r[0].target})}' >"$inbox/queued/$hash.json.new"
-      mv -f "$inbox/queued/$hash.json.new" "$inbox/queued/$hash.json"
+          run_options: ($o[0] + {target: $r[0].target})}' >"$inbox/queued/$job.json.new"
+      mv -f "$inbox/queued/$job.json.new" "$inbox/queued/$job.json"
       rm -f "$request" "$options_file"
       logger -t honeypot-sandbox "web request $hash: queued URL run"
       continue

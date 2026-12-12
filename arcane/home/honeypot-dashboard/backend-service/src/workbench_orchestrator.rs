@@ -136,7 +136,39 @@ const SANDBOX_FIELDS: &[(&str, result_envelope::Field)] = &[
     ("route", result_envelope::Field::Keep),
     // The workbench run the result was made for, when the runner records it.
     ("run_id", result_envelope::Field::Keep),
+    // APIARY#4582: where the Linux export kept it before it had a top-level
+    // `run_id`: the request's own options.
+    (
+        "run_options",
+        result_envelope::Field::Nested(&[(
+            "requested",
+            result_envelope::Field::Nested(&[("run_id", result_envelope::Field::Keep)]),
+        )]),
+    ),
 ];
+
+/// APIARY#4582: the workbench run a sandbox result or queue job names, if any:
+/// the top-level `run_id`, else the one in the request's options.
+fn named_run_id(value: &Value) -> Option<&str> {
+    [&value["run_id"], &value["run_options"]["requested"]["run_id"], &value["run_options"]["run_id"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .find(|id| !id.is_empty())
+}
+
+/// APIARY#4582: whether a sandbox result or queue job may belong to `run_id`.
+/// The routes whose request marker carries the run id (Linux, Android, Windows,
+/// the Browser-only check) record it in their result and queue job, so only
+/// their own run's result or job counts: a result for the same sample made for
+/// another run, or by a capture queued without a run, never completes this one.
+/// The GHOSTS route writes an empty marker, so its results name no run and are
+/// matched by sample and time as before.
+fn belongs_to_run(value: &Value, run_id: &str, analyzer_id: &str) -> bool {
+    match named_run_id(value) {
+        Some(named) => named == run_id,
+        None => analyzer_id == "windows-ghosts",
+    }
+}
 
 /// One result read at a time in this process (#4196). The reconcile runs in
 /// the sweep and in every request that opens or acts on a run, each on its
@@ -1086,8 +1118,8 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     if (child.analyzer_id == "browser-check") != browser_result {
                         return false;
                     }
-                    // A result that names its run belongs to that run only.
-                    if r["run_id"].as_str().is_some_and(|id| !id.is_empty() && id != run.id) {
+                    // A result belongs to the run it names, and only to it (#4582).
+                    if !belongs_to_run(r, &run.id, &child.analyzer_id) {
                         return false;
                     }
                     r["sha256"].as_str() == Some(run.payload_sha256.as_str())
@@ -1132,7 +1164,8 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     continue;
                 }
                 if let Some(job) = status["jobs"].as_array().into_iter().flatten().find(|job| {
-                    job["sha256"].as_str() == Some(run.payload_sha256.as_str())
+                    belongs_to_run(job, &run.id, &child.analyzer_id)
+                        && job["sha256"].as_str() == Some(run.payload_sha256.as_str())
                         && result_after(
                             job["requested_at"].as_str().unwrap_or(""),
                             &child.created_at,
@@ -1769,6 +1802,36 @@ async fn sweep_once(state: &AppState) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_sandbox_result_belongs_only_to_the_run_it_names() {
+        // APIARY#4582: four runs of one sample; the host made one result, for
+        // the first. Only that run may take it.
+        let linux = json!({"job": "linux-20261212T225501Z-26a34c7d6ddb", "run_id": "",
+            "run_options": {"requested": {"run_id": "run_first"}}});
+        assert!(belongs_to_run(&linux, "run_first", "linux-sandbox"));
+        assert!(!belongs_to_run(&linux, "run_second", "linux-sandbox"));
+        let windows = json!({"run_id": "run_w"});
+        assert!(belongs_to_run(&windows, "run_w", "windows-sandbox"));
+        assert!(!belongs_to_run(&windows, "run_x", "browser-check"));
+        // A result that names no run (a capture queued without a run, or an
+        // older result) completes no run on a route whose marker names it.
+        let unnamed = json!({"job": "linux-x", "run_options": null});
+        for route in ["linux-sandbox", "windows-sandbox", "browser-check"] {
+            assert!(!belongs_to_run(&unnamed, "run_first", route), "{route}");
+        }
+        // GHOSTS writes an empty marker; its results are matched by time.
+        assert!(belongs_to_run(&unnamed, "run_first", "windows-ghosts"));
+        // A queue job (status.json) names its run at the top level.
+        assert!(belongs_to_run(&json!({"run_id": "run_second", "state": "failed"}), "run_second", "linux-sandbox"));
+    }
+
+    #[test]
+    fn the_sandbox_envelope_keeps_the_requested_run_id() {
+        let body = br#"{"sha256":"aa","job":"linux-1","run_options":{"requested":{"run_id":"run_ab","network_mode":"tor"},"applied":{}},"timeline":[1,2]}"#;
+        let value = Value::Object(result_envelope::parse(body, SANDBOX_FIELDS).expect("object"));
+        assert_eq!(named_run_id(&value), Some("run_ab"));
+    }
     use crate::payload_kind::classify_payload;
     use super::*;
     use crate::workbench_domain::WorkbenchChild;
