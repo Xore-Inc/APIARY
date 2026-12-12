@@ -80,3 +80,13 @@ At each Debian point release (about every two months) and at least quarterly, wi
 a new persona seed; after a rebuild one isolation proof and one detonation before
 relying on it. Debian 13 is supported until 2028 (LTS to 2030). The emulator is
 rebuilt with each QEMU stable release (`--version`).
+
+## The netgw gate's probe window (#4543)
+
+The probe runs under the guest runner's window. On this emulated guest in tor mode it
+finished just after the old 200 s window twice (guest exit 124, every egress check
+passed, no `DONE`), which rolled the gate back. `--netgw-probe` runs may now ask for up
+to 360 s (a detonation is still capped at 200 s), the gate uses 300 s for this guest, and
+the probe prints `TRUNCATED` when the window ends it, so a cut-off run is told apart from
+a hung one. The `guest-probe-complete` check still needs `DONE`: a guest that does not
+finish still fails the gate.

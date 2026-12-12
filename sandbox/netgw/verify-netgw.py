@@ -1045,6 +1045,9 @@ def cap_test(profile, evidence):
 
 LINUX_PROBE = r"""#!/bin/bash
 set -u
+# #4543: a window that ends the probe before DONE says so, so a cut-off run is told apart
+# from a hung one; the gate still fails either way.
+trap 'echo TRUNCATED; exit 143' TERM
 tcp() { timeout __TCPT__ bash -c "exec 3<>/dev/tcp/$1/$2" 2>&1; }
 P() { echo "PROBE $*"; }
 MODE="__MODE__"
@@ -1389,7 +1392,7 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
     probe.chmod(0o644)
     # #4182: the emulated arm64 guest (TCG, every probe step under strace) needs the
     # route's longest window for the same probe the desktop finishes in 90 s.
-    window = 200 if guest_image == "debian-arm64" else 150 if android else 90
+    window = 300 if guest_image == "debian-arm64" else 150 if android else 90
     options = {
         "options": {
             "duration_seconds": window,
@@ -1439,7 +1442,13 @@ def part_b_linux(profile, mode, evidence, tls, tor_country, guest_image="default
         )
     else:
         parse_probe_lines(stdout)
-        check("guest-probe-complete", "DONE" in stdout, "the probe ran to its end")
+        check(
+            "guest-probe-complete",
+            "DONE" in stdout,
+            "the probe was cut off by the window (TRUNCATED)"
+            if "TRUNCATED" in stdout and "DONE" not in stdout
+            else "the probe ran to its end",
+        )
     guest_egress_checks(evidence, rd / "egress-summary.json", mode)
     for name in ("egress-summary.json", "report.json"):
         if (rd / name).exists():

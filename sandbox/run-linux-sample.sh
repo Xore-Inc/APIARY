@@ -140,8 +140,13 @@ if [[ -n $run_options_file ]]; then
     exit 1
   }
   duration=$(jq -r '.options.duration_seconds // 120' "$run_options_file")
-  [[ $duration =~ ^[0-9]+$ ]] && ((duration >= 30 && duration <= 200)) || {
-    echo "duration_seconds must be between 30 and 200 on the Linux sandbox" >&2
+  # #4543: the netgw gate's probe on the emulated arm64 guest can need more than the 200 s
+  # a detonation gets, so --netgw-probe runs may ask for up to 360 s. The host deadline
+  # below follows the duration, and a guest that does not finish still fails the gate.
+  max_duration=200
+  $netgw_probe && max_duration=360
+  [[ $duration =~ ^[0-9]+$ ]] && ((duration >= 30 && duration <= max_duration)) || {
+    echo "duration_seconds must be between 30 and $max_duration on the Linux sandbox" >&2
     exit 1
   }
   start_location=$(jq -r '.options.start_location // "home"' "$run_options_file")
