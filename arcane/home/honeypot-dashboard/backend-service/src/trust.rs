@@ -821,6 +821,8 @@ const ADMIN_READ_ROUTES: &[&str] = &[
     // The sandbox run viewer: its shell and its Results menu (apiary-dashboard#612).
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}",
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/results",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}",
     "/api/v1/config/history",
 ];
 
