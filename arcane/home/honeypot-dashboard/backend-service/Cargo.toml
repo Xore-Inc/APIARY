@@ -35,6 +35,10 @@ futures = "0.3"
 # the same material; crypto/rand-strength ids) while both write
 # dashboard-workbench-runs-v1/-recipes-v1 during the cutover window.
 sha2 = "0.11"
+# apiary-dashboard#596: the Static tab's SHA-1 and MD5 of the mirrored sample
+# (payload_static.rs), for lookups by the hashes other tools still use.
+sha1 = "0.11"
+md-5 = "0.11"
 rand = "0.10"
 # PDF report composer (#1612 follow-up): only the core Op/graphics/
 # builtin-font API is used (no HTML layout, no raster image decoding — the
