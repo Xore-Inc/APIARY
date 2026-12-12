@@ -637,6 +637,21 @@ step_container_watchdog() {
   systemctl enable --now apiary-container-watchdog.timer
 }
 
+# #3844 / #3837: the OIDC proxies run on their edge stacks' attachable overlays
+# (edge-*_gw). After a dockerd restart or reboot dockerd can try to restore them
+# before its swarm part is up, and a failed start is never retried. This unit
+# starts the ones that failed once swarm is active (ops/swarm/README.md). The
+# list is the repo's, so it follows vps/docker-compose.yml (test_3837).
+step_overlay_attach() {
+  local src="${REPO_DIR}/ops/swarm"
+  install -d -m 755 /etc/apiary /usr/local/libexec
+  install -m 0755 "$src/overlay-attach.py" /usr/local/libexec/apiary-overlay-attach
+  install -m 0644 "$src/hosts/vps-overlay-attach.txt" /etc/apiary/overlay-attach.txt
+  install -m 0644 "$src/apiary-overlay-attach.service" /etc/systemd/system/apiary-overlay-attach.service
+  systemctl daemon-reload
+  systemctl enable --now apiary-overlay-attach.service
+}
+
 step_restore_env() {
   local src="${BACKUP_HOST_PATH}/vps/.env"
   if with_retry 3 5 scp -i "$BACKUP_HOST_KEY" -P 22 -o StrictHostKeyChecking=accept-new \
@@ -803,6 +818,7 @@ run_step stage-vps-dir "Stage vps/ into /root/vps" step_stage_vps_dir
 run_step restore-env "Restore .env from LAN backup" step_restore_env
 run_step capture-interface "Pin the capture NIC to this host's own name" step_capture_interface
 run_step container-watchdog "Force-start containers dockerd's restart policy failed to bring back (#2898)" step_container_watchdog
+run_step overlay-attach "Start overlay-bound containers dockerd failed to restore (#3844)" step_overlay_attach
 run_step restore-certs "Restore Traefik origin certs from LAN backup" step_restore_certs
 run_step render-traefik-dynamic "Substitute real domain into dynamic.yml" step_render_traefik_dynamic
 run_step prepare-log-dirs "Create host-side log/pcap directories" step_prepare_log_dirs
