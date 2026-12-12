@@ -76,6 +76,10 @@ SIGMA_IMAGE_FILE = os.environ.get(
     "GPU_QUEUE_SIGMA_IMAGE_FILE", "/usr/local/libexec/apiary-feeds/sigma-image"
 )
 SIGMA_LINT = os.environ.get("GPU_QUEUE_SIGMA_LINT", str(HERE / "sigma_lint.py"))
+# #4417: the rules root. A rule that passes the gate is written to <root>/custom-sigma
+# (apiary/custom) through sigma_feeds.write_custom_sigma, inside the sigma container, which
+# gets the root read-only and custom-sigma writable. No such directory: nothing is written.
+RULES_ROOT = os.environ.get("APIARY_RULES_ROOT", "/var/lib/apiary/rules")
 # scripts/sigma_feeds.py (installed by install-upstream-feeds.sh): its rule_fires is the
 # matcher the rule gate uses inside the linter container (#4417).
 SIGMA_FEEDS = os.environ.get(
@@ -362,7 +366,23 @@ def lint(
     if checks:
         # The matcher the gate uses (#4417); the checks ride in the request as data.
         cmd += ["--mount", f"type=bind,source={SIGMA_FEEDS},target=/opt/sigma_feeds.py,readonly"]
+    custom_root = ""
+    if checks and os.path.isdir(os.path.join(RULES_ROOT, "custom-sigma")):
+        # The feed's helpers read the SigmaHQ release and write the custom rule (#4417).
+        rules = os.path.realpath(RULES_ROOT)
+        urf = os.path.join(os.path.dirname(SIGMA_FEEDS), "upstream-rule-feeds.py")
+        cmd += [
+            "--mount",
+            f"type=bind,source={urf},target=/opt/upstream-rule-feeds.py,readonly",
+            "--mount",
+            f"type=bind,source={rules},target=/opt/rules,readonly",
+            "--mount",
+            f"type=bind,source={os.path.join(rules, 'custom-sigma')},target=/opt/rules/custom-sigma",
+        ]
+        custom_root = "/opt/rules"
     cmd += [image, "/opt/sigma_lint.py"]
+    if custom_root:
+        checks = {**checks, "custom_root": custom_root}
     request = json.dumps(
         {
             "yaml": rules_yaml,
@@ -450,6 +470,7 @@ def sigma_rules(
                 "warnings",
                 "generalised",
                 "gate",
+                "custom",
             )
         }
         for r in rules

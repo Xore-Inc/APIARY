@@ -24,6 +24,13 @@ Per rule, the checks `sigma check` makes, and one more:
      fire on its own run's events and on none of the baseline runs' events.
 A rule that fails any of these is "ok": false with the reasons.
 
+A rule that passes all of it is also written to apiary/custom (DIR/custom-sigma/<id>.yml,
+with its provenance) when the request names the rules root (`checks.custom_root`, mounted
+with custom-sigma writable): sigma_feeds.write_custom_sigma is the feed's gate (no upstream
+SigmaHQ rule already fires on the run's events, the rule fires on its own run and on no
+baseline run). The rule's result carries `custom` ({created, reason | path, rule_id}); a
+rule that upstream covers is still offered, just not written.
+
 ATT&CK tags are checked against the host's own copy of the MITRE ATT&CK
 release (the knowledge sync's upstream/mitre-attack/current, mounted at
 /opt/attack): the image has no network, and pySigma would otherwise download
@@ -211,7 +218,26 @@ def gate(rule, checks: dict) -> dict:
     return result
 
 
-def lint_one(text: str, model: str, validators, backend, checks: dict | None = None) -> dict:
+def write_custom(rule, rule_yaml: str, checks: dict, model: str, run: str) -> dict:
+    """The rule into apiary/custom through the feed's gate (#4417); never raises."""
+    sys.path.insert(0, FEEDS_DIR)
+    try:
+        import sigma_feeds
+
+        return sigma_feeds.write_custom_sigma(
+            str(checks["custom_root"]),
+            rule_yaml,
+            {"generated_by": model, "run": run},
+            _events_for(rule, checks.get("own") or {}),
+            _events_for(rule, checks.get("baseline") or {}),
+        )
+    except Exception as e:  # noqa: BLE001 -- the rule is still offered; the result says why it was not written
+        return {"created": False, "reason": f"custom gate failed: {e}"[:300]}
+
+
+def lint_one(
+    text: str, model: str, validators, backend, checks: dict | None = None, run: str = ""
+) -> dict:
     import yaml
     from sigma.collection import SigmaCollection
     from sigma.exceptions import SigmaError
@@ -303,6 +329,8 @@ def lint_one(text: str, model: str, validators, backend, checks: dict | None = N
     if checks and not result["errors"]:
         result["gate"] = gate(rule, checks)
         result["errors"].extend(result["gate"].pop("errors"))
+    if checks and checks.get("custom_root") and not result["errors"]:
+        result["custom"] = write_custom(rule, rule_yaml, checks, model, run)
     result["ok"] = not result["errors"]
     return result
 
@@ -331,7 +359,14 @@ def main() -> int:
     docs = split_documents(request.get("yaml") or "")
     limit = int(request.get("max_rules") or 5)
     rules = [
-        lint_one(d, str(request.get("model") or ""), validators, backend, request.get("checks"))
+        lint_one(
+            d,
+            str(request.get("model") or ""),
+            validators,
+            backend,
+            request.get("checks"),
+            str(request.get("run") or ""),
+        )
         for d in docs[:limit]
     ]
     for _extra in docs[limit:]:
