@@ -176,7 +176,18 @@ that is unmounted, unwritable or unreachable fails the run (exit 1). The
 a missing mount, and without the check the archive would land on the
 homeserver's root filesystem and look like success.
 
-Retention is 30 archives, pruned oldest-first after each successful write.
+Retention (#4517) is the newest 30 archives **plus the first archive of each of
+the last 12 calendar months** (`RETENTION`, `RETENTION_MONTHS`; about 150 MB
+each). Pruning runs after each successful write and never touches a monthly
+keeper: the rule is `scripts/lib/backup-retention.sh`
+(`backup_retention_prune_list`, tested in
+`tests/docs/test_4517_backup_retention.py`), installed beside the script by
+`install-backup-essentials.sh`. See what a run would delete, without deleting:
+
+```
+scripts/backup-essentials.sh --prune-dry-run          # the real rule
+RETENTION=5 scripts/backup-essentials.sh --prune-dry-run   # make the monthly keepers visible
+```
 
 The runbooks that ride in the archive (`repo/`) are taken from `origin/main` of
 the checkout named by `REPO_DIR` (fetched at the start of the run), via
@@ -456,6 +467,23 @@ repository — `install-homeserver.conf.example` carries only placeholders.
    `/etc/wireguard/`. The Traefik origin certificates matter — they are valid
    until 2028 and cannot be regenerated from this repo, which is why
    `deploy.yml` refuses to overwrite `traefik/` on a normal deploy.
+
+   `install-vps.sh` does the `.env` and the certificate pair itself (#4517): its
+   `restore-env` step runs `scripts/vps-restore-from-usb.sh`, which copies the newest
+   archive from the homeserver's USB disk over WireGuard (`BACKUP_HOST` = the
+   homeserver's tunnel address), checks its `.sha256`, decrypts it **on the VPS** with
+   `/etc/apiary-backup.pass` (place it there, mode 0600, before the run) and
+   installs `vps.env`, `origin.pem` and `origin-key.pem`. No folder is staged on any
+   other host. Rehearse it without reinstalling anything:
+
+   ```
+   scripts/vps-restore-from-usb.sh --host <homeserver tunnel address> --user <user> \
+       --key <key file> --dry-run
+   ```
+
+   It fetches, decrypts and checks the files in a private temp dir (certificate parses,
+   the key matches it, `vps.env` has no `CHANGE_ME`), prints a summary without any
+   secret value, and wipes the dir.
 
 Then bring the stacks up. For a deliberate reset follow
 [`STACK-REBUILD.md`](STACK-REBUILD.md)'s start order — `honeypot-elk`

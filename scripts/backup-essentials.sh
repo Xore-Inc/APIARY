@@ -61,7 +61,9 @@
 #   DEST_SERVER_USB  path on the homeserver's USB       (default: /mnt/usb-recovery/apiary-backups)
 #   REPO_DIR         checkout to take runbooks from     (default: ~/Github/APIARY-grit;
 #                    runbooks are taken from its origin/main, not its working tree)
-#   RETENTION        archives to keep on the USB disk    (default: 30)
+#   RETENTION        newest archives to keep on the USB disk (default: 30)
+#   RETENTION_MONTHS also keep the first archive of each of the last N calendar
+#                    months, whatever their age       (default: 12, #4517)
 #   BACKUP_ENCRYPT   1 = gpg-encrypt the archive        (default: 1)
 #   PASSPHRASE_FILE  gpg symmetric passphrase           (default: /etc/apiary-backup.pass)
 #   MAX_AGE_HOURS    --check staleness threshold        (default: 48)
@@ -81,6 +83,7 @@ VPS_SSH=${VPS_SSH:-vps}
 DEST_SERVER_USB=${DEST_SERVER_USB:-/mnt/usb-recovery/apiary-backups}
 REPO_DIR=${REPO_DIR:-$HOME/Github/APIARY-grit}
 RETENTION=${RETENTION:-30}
+RETENTION_MONTHS=${RETENTION_MONTHS:-12}
 BACKUP_ENCRYPT=${BACKUP_ENCRYPT:-1}
 PASSPHRASE_FILE=${PASSPHRASE_FILE:-/etc/apiary-backup.pass}
 MAX_AGE_HOURS=${MAX_AGE_HOURS:-48}
@@ -102,6 +105,23 @@ fi
 # remote script instead of run from its /opt/stacks/apiary checkout, which
 # nothing updates (it was still the 2026-10-18 tree). Next to the checkout
 # copy, or installed beside the libexec copy by install-backup-essentials.sh.
+# The pruning rule (#4517): next to the checkout copy in scripts/lib/, or installed
+# beside the libexec copy by install-backup-essentials.sh.
+RETENTION_LIB=${RETENTION_LIB:-}
+if [ -z "$RETENTION_LIB" ]; then
+  for candidate in "$(dirname -- "$SELF")/lib/backup-retention.sh" "$(dirname -- "$SELF")/apiary-backup-retention.sh"; do
+    [ -f "$candidate" ] && {
+      RETENTION_LIB=$candidate; break
+    }
+  done
+fi
+[ -f "${RETENTION_LIB:-}" ] || {
+  echo "[backup-essentials] ERROR: backup-retention.sh not found (set RETENTION_LIB or re-run install-backup-essentials.sh)" >&2
+  exit 1
+}
+# shellcheck source=lib/backup-retention.sh
+. "$RETENTION_LIB"
+
 ES_STATE_PY=${ES_STATE_PY:-}
 if [ -z "$ES_STATE_PY" ]; then
   for candidate in "$(dirname -- "$SELF")/es-operator-state-backup.py" "$(dirname -- "$SELF")/apiary-es-operator-state-backup.py"; do
@@ -115,11 +135,13 @@ SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15)
 dry_run=0
 list_only=0
 check_only=0
+prune_dry_run=0
 for arg in "$@"; do
   case $arg in
     --dry-run) dry_run=1 ;;
     --list) list_only=1 ;;
     --check) check_only=1 ;;
+    --prune-dry-run) prune_dry_run=1 ;;
     -h | --help)
       sed -n '2,60p' "$0"; exit 0
       ;;
@@ -184,6 +206,24 @@ if [ "$list_only" -eq 1 ]; then
   printf '\n== %s:%s\n' "$HOMESERVER_SSH" "$DEST_SERVER_USB"
   ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" \
     "ls -lh '$DEST_SERVER_USB'/apiary-essentials-*.tar.gz* 2>/dev/null" || echo "  (nothing)"
+  exit 0
+fi
+
+# --- pruning dry run (#4517) ------------------------------------------------
+#
+# Shows what the retention rule would delete from the USB disk right now and what
+# it keeps, without writing or deleting anything. RETENTION=5 makes the monthly
+# keepers visible on a disk that holds fewer than 30 archives.
+
+if [ "$prune_dry_run" -eq 1 ]; then
+  listing=$(ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "ls -1 '$DEST_SERVER_USB'" 2>/dev/null) ||
+    fail "could not list $HOMESERVER_SSH:$DEST_SERVER_USB"
+  doomed=$(printf '%s\n' "$listing" | backup_retention_prune_list "$RETENTION" "$RETENTION_MONTHS")
+  total=$(printf '%s\n' "$listing" | grep -c 'apiary-essentials-.*\.tar\.gz\.gpg$' || true)
+  log "retention: newest $RETENTION + first of each of the last $RETENTION_MONTHS months; $total archives on disk"
+  printf '%s\n' "$listing" | grep 'apiary-essentials-.*\.tar\.gz\.gpg$' | while IFS= read -r name; do
+    if printf '%s\n' "$doomed" | grep -qxF -- "$name"; then echo "  DELETE $name"; else echo "  keep   $name"; fi
+  done
   exit 0
 fi
 
@@ -741,11 +781,19 @@ if ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "mountpoint -q '$server_usb_mount'" 2>
       "$readme" "$HOMESERVER_SSH:$DEST_SERVER_USB/" 2>/dev/null &&
     ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" \
       "cd '$DEST_SERVER_USB' && sha256sum -c '$artifact.sha256' >/dev/null" 2>/dev/null; then
-    ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "
-      cd '$DEST_SERVER_USB' || exit 0
-      ls -1 apiary-essentials-*.tar.gz* 2>/dev/null | grep -v '\.sha256\$' | sort -r \
-        | tail -n +$((RETENTION + 1)) | while IFS= read -r old; do rm -f -- \"\$old\" \"\$old.sha256\"; done
-    " 2>/dev/null || true
+    # Pruning: the rule is computed here (scripts/lib/backup-retention.sh, tested in
+    # tests/docs/test_4517_backup_retention.py) from the disk's own listing; only the
+    # names it returns are removed, each with its .sha256. Never delete on an empty or
+    # failed listing.
+    if listing=$(ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "ls -1 '$DEST_SERVER_USB'" 2>/dev/null) &&
+      printf '%s\n' "$listing" | grep -qxF -- "$artifact"; then
+      printf '%s\n' "$listing" | backup_retention_prune_list "$RETENTION" "$RETENTION_MONTHS" |
+        while IFS= read -r old; do
+          case $old in apiary-essentials-*.tar.gz.gpg) ;; *) continue ;; esac
+          ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "cd '$DEST_SERVER_USB' && rm -f -- '$old' '$old.sha256'" 2>/dev/null || true
+          log "pruned $old"
+        done
+    fi
     log "wrote server USB: $HOMESERVER_SSH:$DEST_SERVER_USB/$artifact"
     written=$((written + 1))
   else
