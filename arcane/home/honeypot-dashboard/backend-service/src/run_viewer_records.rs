@@ -172,7 +172,7 @@ fn path_tags(path: &str) -> Vec<&'static str> {
     tags
 }
 
-fn epoch_iso(seconds: f64) -> String {
+pub(crate) fn epoch_iso(seconds: f64) -> String {
     DateTime::<Utc>::from_timestamp_millis((seconds * 1000.0) as i64).map(|at| at.to_rfc3339()).unwrap_or_default()
 }
 

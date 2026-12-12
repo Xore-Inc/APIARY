@@ -258,7 +258,7 @@ fn severity_counts(sandbox: &Value) -> [u64; 3] {
 
 /// The ATT&CK techniques the run named (the record's and the scoped
 /// behaviour's), each once.
-fn techniques(sandbox: &Value) -> Vec<String> {
+pub(crate) fn techniques(sandbox: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for entry in list(sandbox, "techniques").iter().chain(list(&sandbox["behaviour"], "techniques")) {
         let id = entry.as_str().map(str::to_string).or_else(|| entry["id"].as_str().map(str::to_string)).unwrap_or_default();
