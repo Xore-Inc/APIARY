@@ -1,0 +1,547 @@
+//! "Download all data (zip)" of a run (APIARY#4560, apiary-dashboard#578):
+//! the backend builds the whole archive; the dashboard only hands it on.
+//!
+//! `GET /api/v1/run-reports/{kind}/{id}/zip`, an administrator's read
+//! (`trust::ADMIN_READ_ROUTES`), `kind` and `id` as for the run report's LLM
+//! outputs: `sandbox` and a sandbox job id, or `cape` and the sample's SHA-256.
+//!
+//! The archive holds:
+//! - `report/run.json`: the run's record as stored (the sandbox export, or
+//!   CAPE's whole report);
+//! - `report/summary.md` and `sigma/*.yml`: the local-LLM summary and the
+//!   Sigma rules that passed the linter, when they were generated;
+//! - `captures/`: every file the sandbox exported for the job (PCAPs, TLS key
+//!   log, screen recording and frames, the recorded feed and connection
+//!   streams, web-page analysis and HTTP bodies, the diagnostics bundle), from
+//!   the export directory and the artifact store;
+//! - `sample/<sha256>.malware.bin`: the submitted sample;
+//! - `manifest.json`: every entry with its size, SHA-256 (of the plain
+//!   content) and whether it is encrypted, plus what was left out and why;
+//! - `README.txt`: the same for a person.
+//!
+//! Malicious content (the sample, and every capture that carries bytes the
+//! sample or its network produced: PCAPs, HTTP bodies, connection streams,
+//! bundles and anything not known to be a plain record) is encrypted with
+//! AES-256 under the standard `infected` password, so a scanner or a double
+//! click does not reach it. The reports, the LLM output, the TLS key log, the
+//! recorded feed and the screen images stay readable.
+//!
+//! The archive is written to a temporary file (one input file in memory at a
+//! time; the container has 1 GiB; RUN_ZIP_MAX_BYTES caps what it takes in) and streamed from it; the file is removed
+//! once the response holds it open. One archive is built at a time.
+
+use std::io::{Seek, Write};
+
+use axum::{
+    body::Body,
+    extract::{Path, State},
+    http::{header, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::host_fs::{self, ListFilter, Root};
+use crate::AppState;
+
+/// The password of every encrypted entry: the convention for malware archives.
+pub const PASSWORD: &str = "infected";
+/// Generator id written into the manifest; bump when the layout changes.
+const GENERATOR: &str = "apiary-backend run-zip 1";
+
+/// The most the archive may take in, uncompressed (RUN_ZIP_MAX_BYTES).
+fn max_input_bytes() -> u64 {
+    std::env::var("RUN_ZIP_MAX_BYTES").ok().and_then(|v| v.parse().ok()).filter(|v| *v > 0).unwrap_or(768 << 20)
+}
+
+static BUILDING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+/// Where one entry's bytes come from.
+pub enum Source {
+    Bytes(Vec<u8>),
+    /// A file of a host export directory, read when it is written.
+    Host(Root, String),
+}
+
+/// One file of the archive.
+pub struct Part {
+    pub path: String,
+    pub source: Source,
+    pub encrypted: bool,
+    pub what: String,
+}
+
+/// Whether a captured file is malicious content (encrypted in the archive).
+/// Only the plain records are left readable; anything unknown is encrypted.
+pub fn malicious_capture(name: &str) -> bool {
+    const PLAIN: [&str; 7] = [".sslkeys.log", ".feed.jsonl", ".webpages.jsonl", ".png", ".screen.webm", ".screen.meta", ".screenshots.zip"];
+    !PLAIN.iter().any(|suffix| name.ends_with(suffix))
+}
+
+/// What a captured file is, for the manifest.
+pub fn capture_label(name: &str) -> &'static str {
+    match name {
+        n if n.ends_with(".host.pcap") => "packet capture, host side",
+        n if n.ends_with(".guest.pcap") => "packet capture, guest side",
+        n if n.ends_with(".pcap") => "packet capture",
+        n if n.ends_with(".sslkeys.log") => "TLS key log of the intercepted connections",
+        n if n.ends_with(".feed.jsonl") => "the run's recorded live feed (the replay)",
+        n if n.contains(".stream-") => "one connection's bytes",
+        n if n.ends_with(".webpages.jsonl") => "web-page analysis",
+        n if n.ends_with(".bodies.bin") => "decoded HTTP bodies",
+        n if n.ends_with(".screen.webm") => "screen recording",
+        n if n.ends_with(".screen.meta") => "screen recording facts",
+        n if n.ends_with(".png") => "screen frame",
+        n if n.ends_with(".screenshots.zip") => "screenshots",
+        n if n.ends_with(".diagnostics.zip") => "the run's logs: guest output, processes, sockets, strings, console, Zeek and Suricata",
+        _ => "exported file",
+    }
+}
+
+/// A name safe as one path segment of the archive.
+pub fn safe_name(name: &str) -> String {
+    let cleaned: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    let trimmed = cleaned.trim_start_matches('.');
+    let out: String = trimmed.chars().take(120).collect();
+    if out.is_empty() {
+        "file".into()
+    } else {
+        out
+    }
+}
+
+/// The Sigma rules as one file each, named after their titles.
+pub fn sigma_parts(rules: &[(String, String)]) -> Vec<Part> {
+    rules
+        .iter()
+        .enumerate()
+        .map(|(i, (title, rule))| Part {
+            path: format!("sigma/{:02}-{}.yml", i + 1, safe_name(&title.to_lowercase())),
+            source: Source::Bytes(rule.clone().into_bytes()),
+            encrypted: false,
+            what: format!("Sigma rule: {title}"),
+        })
+        .collect()
+}
+
+fn already_compressed(path: &str) -> bool {
+    [".zip", ".png", ".webm", ".gz", ".bin", ".malware.bin"].iter().any(|s| path.ends_with(s))
+}
+
+/// Writes the archive into `out`: every part, then `manifest.json` and
+/// `README.txt`. Fails when the parts take in more than `cap` bytes.
+pub fn write_archive<W: Write + Seek>(
+    out: W,
+    header: &Value,
+    parts: Vec<Part>,
+    left_out: &[String],
+    cap: u64,
+) -> Result<W, String> {
+    use zip::write::SimpleFileOptions;
+    let mut zip = zip::ZipWriter::new(out);
+    let mut entries = Vec::new();
+    let mut total = 0u64;
+    for part in parts {
+        let bytes = match part.source {
+            Source::Bytes(bytes) => bytes,
+            Source::Host(root, name) => {
+                let left = cap.saturating_sub(total);
+                let (bytes, size) = host_fs::host().read(root, &name, left.saturating_add(1)).map_err(|e| format!("{}: {e}", part.path))?;
+                if size > bytes.len() as u64 {
+                    return Err(format!("the run's data is over the {cap}-byte limit of one archive"));
+                }
+                bytes
+            }
+        };
+        total += bytes.len() as u64;
+        if total > cap {
+            return Err(format!("the run's data is over the {cap}-byte limit of one archive"));
+        }
+        let method = if already_compressed(&part.path) { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
+        let mut options = SimpleFileOptions::default().compression_method(method).large_file(bytes.len() as u64 >= u32::MAX as u64);
+        if part.encrypted {
+            options = options.with_aes_encryption(zip::AesMode::Aes256, PASSWORD);
+        }
+        zip.start_file(part.path.as_str(), options).map_err(|e| e.to_string())?;
+        zip.write_all(&bytes).map_err(|e| e.to_string())?;
+        entries.push(json!({
+            "path": part.path,
+            "bytes": bytes.len(),
+            "sha256": hex(&Sha256::digest(&bytes)),
+            "encrypted": part.encrypted,
+            "what": part.what,
+        }));
+    }
+    let encrypted = entries.iter().filter(|e| e["encrypted"] == true).count();
+    let manifest = json!({
+        "generator": GENERATOR,
+        "run": header,
+        "password": if encrypted > 0 { json!(PASSWORD) } else { Value::Null },
+        "password_note": "Entries marked encrypted hold malicious content (the sample and what it or its network produced). They are AES-256 encrypted with the password `infected`, the convention for malware archives; open them only in an analysis environment.",
+        "entries": entries,
+        "not_included": left_out,
+    });
+    let mut readme = vec![
+        format!("APIARY run data: {} {}", header["kind"].as_str().unwrap_or(""), header["id"].as_str().unwrap_or("")),
+        format!("Made {} by {GENERATOR}.", header["generated_at"].as_str().unwrap_or("")),
+        String::new(),
+    ];
+    if encrypted > 0 {
+        readme.push(format!("WARNING: {encrypted} entr{} hold malicious content (marked * below), AES-256 encrypted with the password \"infected\". Open them only in an analysis environment; never run the sample outside a sandbox.", if encrypted == 1 { "y" } else { "ies" }));
+    } else {
+        readme.push("No entry holds malicious content; nothing is encrypted.".into());
+    }
+    readme.push(String::new());
+    readme.push("Contents (SHA-256 of the plain content, size in bytes):".into());
+    for e in manifest["entries"].as_array().into_iter().flatten() {
+        readme.push(format!(
+            "{} {}  {}  {}  ({})",
+            if e["encrypted"] == true { "*" } else { " " },
+            e["path"].as_str().unwrap_or(""),
+            e["sha256"].as_str().unwrap_or(""),
+            e["bytes"],
+            e["what"].as_str().unwrap_or("")
+        ));
+    }
+    readme.push("  manifest.json  (this list, as JSON)".into());
+    readme.push(String::new());
+    readme.push("Not included:".into());
+    if left_out.is_empty() {
+        readme.push("  - nothing".into());
+    }
+    for item in left_out {
+        readme.push(format!("  - {item}"));
+    }
+    readme.push(String::new());
+    let plain = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for (name, body) in [
+        ("manifest.json", format!("{}\n", serde_json::to_string_pretty(&manifest).unwrap_or_default())),
+        ("README.txt", readme.join("\n")),
+    ] {
+        zip.start_file(name, plain).map_err(|e| e.to_string())?;
+        zip.write_all(body.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    zip.finish().map_err(|e| e.to_string())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn problem(status: StatusCode, message: impl Into<String>) -> Response {
+    (status, message.into()).into_response()
+}
+
+/// The export directory a sandbox job's files are in, by its route.
+fn job_root(job: &str) -> Root {
+    if job.starts_with("windows-ghosts-") {
+        Root::GhostsSandboxResults
+    } else if job.starts_with("windows-") {
+        Root::WindowsSandboxResults
+    } else {
+        Root::SandboxResults
+    }
+}
+
+/// The sample's SHA-256 a sandbox record names, if it is one.
+fn record_sha(record: &Value) -> Option<String> {
+    [&record["sandbox"]["sha256"], &record["sha256"], &record["file"]["hash"]["sha256"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .map(str::to_ascii_lowercase)
+        .find(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Whether a record is a URL run (its "sample" is the URL, not a file).
+fn url_run(record: &Value) -> bool {
+    [&record["target"]["kind"], &record["sandbox"]["target"]["kind"]].iter().any(|k| k.as_str() == Some("url"))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/run-reports/{kind}/{id}/zip",
+    summary = "All of a run's data as one zip, built here (APIARY#4560): its record, the local-LLM output, every exported capture and the sample, with a manifest of sizes and SHA-256s. Malicious content is AES-256 encrypted with the password `infected`. Administrators only.",
+    params(
+        ("kind" = inline(String), Path, description = "sandbox (a sandbox job id) or cape (a CAPE SHA-256)."),
+        ("id" = inline(String), Path, description = "The run's key."),
+        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
+    ),
+    responses(
+        (status = 200, description = "The zip.", body = Vec<u8>, content_type = "application/zip"),
+        (status = 403, description = "A viewer: the run's data is for administrators.", body = String, content_type = "text/plain"),
+        (status = 404, description = "No such run.", body = String, content_type = "text/plain"),
+        (status = 413, description = "The run's data is over the archive's size limit.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch refused or failed a read.", body = String, content_type = "text/plain"),
+        (status = 503, description = "Another archive is being built; retry shortly.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn zip(State(state): State<AppState>, Path((kind, id)): Path<(String, String)>) -> Response {
+    if !crate::run_report_llm::valid_key(&kind, &id) {
+        return problem(StatusCode::NOT_FOUND, "no such run");
+    }
+    let Ok(_slot) = BUILDING.try_acquire() else {
+        return problem(StatusCode::SERVICE_UNAVAILABLE, "another run archive is being built; retry shortly");
+    };
+    let bad_gateway = |e: anyhow::Error| problem(StatusCode::BAD_GATEWAY, e.to_string());
+    let mut parts = Vec::new();
+    let mut left_out = Vec::new();
+
+    // The record.
+    let record = if kind == "cape" {
+        match state.es.get_doc("cape-analysis-v1", &format!("cape:{id}")).await {
+            Ok(Some(doc)) => doc,
+            Ok(None) => return problem(StatusCode::NOT_FOUND, "no such run"),
+            Err(e) => return bad_gateway(e),
+        }
+    } else {
+        match crate::detail::sandbox_run(State(state.clone()), Path(id.clone())).await {
+            Ok(axum::Json(doc)) => doc,
+            Err((status, message)) => return problem(status, message),
+        }
+    };
+    parts.push(Part {
+        path: "report/run.json".into(),
+        source: Source::Bytes(format!("{}\n", serde_json::to_string_pretty(&record).unwrap_or_default()).into_bytes()),
+        encrypted: false,
+        what: if kind == "cape" { "CAPE's report as stored".into() } else { "the sandbox run's record as stored".into() },
+    });
+
+    // The local-LLM output.
+    match crate::run_report_llm::stored_outputs(&state, &kind, &id).await {
+        Ok((summary, rules)) => {
+            match summary {
+                Some(text) => parts.push(Part {
+                    path: "report/summary.md".into(),
+                    source: Source::Bytes(text.into_bytes()),
+                    encrypted: false,
+                    what: "summary and recommendations by the local LLM".into(),
+                }),
+                None => left_out.push("the local-LLM summary: not generated for this run".into()),
+            }
+            if rules.is_empty() {
+                left_out.push("Sigma rules: none generated for this run, or none passed the linter".into());
+            }
+            parts.extend(sigma_parts(&rules));
+        }
+        Err(e) => return bad_gateway(e),
+    }
+
+    // The captures.
+    if kind == "cape" {
+        left_out.push("captures: CAPE's PCAP, dumps and screenshots stay on the sample host and are not exported".into());
+    } else {
+        let mut local_names = std::collections::HashSet::new();
+        let root = job_root(&id);
+        let filter = ListFilter { prefix: format!("{id}."), files_only: true, ..Default::default() };
+        match tokio::task::spawn_blocking(move || host_fs::host().list(root, &filter)).await {
+            Ok(Ok(mut files)) => {
+                files.sort_by(|a, b| a.name.cmp(&b.name));
+                for file in files {
+                    // The record itself is report/run.json; `.new` is a file still being written.
+                    if file.name == format!("{id}.json") || file.name.ends_with(".new") {
+                        continue;
+                    }
+                    local_names.insert(file.name.clone());
+                    parts.push(Part {
+                        path: format!("captures/{}", safe_name(&file.name)),
+                        encrypted: malicious_capture(&file.name),
+                        what: capture_label(&file.name).into(),
+                        source: Source::Host(root, file.name),
+                    });
+                }
+            }
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => left_out.push("captures in the export directory: it could not be listed".into()),
+        }
+        match crate::artifacts::sandbox_rows(&state.es, &id).await {
+            Ok(rows) => {
+                for row in rows {
+                    let name = row["filename"].as_str().unwrap_or("").to_string();
+                    if name.is_empty() || local_names.contains(&name) {
+                        continue;
+                    }
+                    match crate::artifacts::reassemble(&state.es, "sandbox", &id, &name, true).await {
+                        Ok((bytes, _)) => parts.push(Part {
+                            path: format!("captures/{}", safe_name(&name)),
+                            source: Source::Bytes(bytes),
+                            encrypted: malicious_capture(&name),
+                            what: capture_label(&name).into(),
+                        }),
+                        Err((_, message)) => left_out.push(format!("{name}: {message}")),
+                    }
+                }
+            }
+            Err(e) => left_out.push(format!("the artifact store: {e}")),
+        }
+        left_out.push("dropped files and memory dumps beyond what the sandbox exported: the list of files the run wrote is in report/run.json (changed_files)".into());
+        if !parts.iter().any(|p| p.path.starts_with("captures/")) {
+            left_out.push("captures: this run kept no PCAP, TLS keys, recording, screenshots or diagnostics".into());
+        }
+    }
+
+    // The sample.
+    let sha = if kind == "cape" { Some(id.clone()) } else { record_sha(&record) };
+    match sha {
+        _ if kind != "cape" && url_run(&record) => left_out.push("the sample: a URL run has no sample file (the URL is in report/run.json)".into()),
+        None => left_out.push("the sample: the record names no SHA-256".into()),
+        Some(sha) => {
+            let mut doc = state.es.get_doc("dashboard-payload-bytes-v1", &sha).await.ok().flatten();
+            if doc.is_none() {
+                crate::payload_bytes::ensure_mirrored(&state, &sha).await;
+                doc = state.es.get_doc("dashboard-payload-bytes-v1", &sha).await.ok().flatten();
+            }
+            use base64::Engine;
+            let bytes = doc
+                .filter(|d| !d["too_large"].as_bool().unwrap_or(false))
+                .and_then(|d| base64::engine::general_purpose::STANDARD.decode(d["data_base64"].as_str().unwrap_or("")).ok());
+            match bytes {
+                Some(bytes) => parts.push(Part {
+                    path: format!("sample/{sha}.malware.bin"),
+                    source: Source::Bytes(bytes),
+                    encrypted: true,
+                    what: "the submitted sample (live malware)".into(),
+                }),
+                None => left_out.push("the sample: the payload store does not hold its bytes, or it is over the download size cap".into()),
+            }
+        }
+    }
+
+    let generated_at = chrono::Utc::now();
+    let header = json!({
+        "kind": kind,
+        "id": id,
+        "generated_at": generated_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        "revision": std::env::var("GIT_SHA").unwrap_or_default(),
+    });
+    let stem = format!("{kind}-{}", safe_name(&id.chars().take(40).collect::<String>()));
+    let tmp = std::env::temp_dir().join(format!("run-zip-{}-{}.zip", std::process::id(), generated_at.timestamp_nanos_opt().unwrap_or(0)));
+    let cap = max_input_bytes();
+    let tmp_build = tmp.clone();
+    let built = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let file = std::fs::OpenOptions::new().write(true).read(true).create_new(true).open(&tmp_build).map_err(|e| e.to_string())?;
+        write_archive(file, &header, parts, &left_out, cap)?.sync_all().map_err(|e| e.to_string())
+    })
+    .await;
+    let failure = match built {
+        Ok(Ok(())) => None,
+        Ok(Err(message)) => Some(if message.contains("-byte limit") { (StatusCode::PAYLOAD_TOO_LARGE, message) } else { (StatusCode::INTERNAL_SERVER_ERROR, message) }),
+        Err(e) => Some((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    };
+    if let Some((status, message)) = failure {
+        let _ = std::fs::remove_file(&tmp);
+        return problem(status, message);
+    }
+    // Streamed from the file; once it is open the name goes.
+    let file = match tokio::fs::File::open(&tmp).await {
+        Ok(file) => file,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return problem(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        }
+    };
+    let length = file.metadata().await.map(|m| m.len()).ok();
+    let _ = std::fs::remove_file(&tmp);
+    let stream = futures::stream::unfold(file, |mut file| async move {
+        use tokio::io::AsyncReadExt;
+        let mut chunk = vec![0u8; 256 << 10];
+        match file.read(&mut chunk).await {
+            Ok(0) => None,
+            Ok(n) => {
+                chunk.truncate(n);
+                Some((Ok::<_, std::io::Error>(axum::body::Bytes::from(chunk)), file))
+            }
+            Err(e) => Some((Err(e), file)),
+        }
+    });
+    let mut response = Response::new(Body::from_stream(stream));
+    let h = response.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/zip"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if let Some(length) = length {
+        h.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    }
+    if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{stem}.zip\"")) {
+        h.insert(header::CONTENT_DISPOSITION, value);
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Read};
+
+    fn read(zip: &mut zip::ZipArchive<Cursor<Vec<u8>>>, name: &str, password: Option<&str>) -> Vec<u8> {
+        let mut out = Vec::new();
+        match password {
+            Some(p) => zip.by_name_decrypt(name, p.as_bytes()).expect("entry").read_to_end(&mut out).expect("read"),
+            None => zip.by_name(name).expect("entry").read_to_end(&mut out).expect("read"),
+        };
+        out
+    }
+
+    #[test]
+    fn malicious_entries_are_encrypted_with_infected_and_the_manifest_hashes_them() {
+        let parts = vec![
+            Part { path: "report/run.json".into(), source: Source::Bytes(b"{}\n".to_vec()), encrypted: false, what: "record".into() },
+            Part { path: "captures/linux-1.host.pcap".into(), source: Source::Bytes(b"pcap".to_vec()), encrypted: malicious_capture("linux-1.host.pcap"), what: "pcap".into() },
+            Part { path: "sample/aa.malware.bin".into(), source: Source::Bytes(b"MZ evil".to_vec()), encrypted: true, what: "sample".into() },
+        ];
+        let header = json!({"kind": "sandbox", "id": "linux-1", "generated_at": "2026-12-13T00:00:00Z"});
+        let left = vec!["the local-LLM summary: not generated for this run".to_string()];
+        let bytes = write_archive(Cursor::new(Vec::new()), &header, parts, &left, 1 << 20).expect("built").into_inner();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).expect("a zip");
+        assert_eq!(read(&mut zip, "report/run.json", None), b"{}\n");
+        assert!(zip.by_name("sample/aa.malware.bin").is_err(), "no plain read of the sample");
+        assert_eq!(read(&mut zip, "sample/aa.malware.bin", Some("infected")), b"MZ evil");
+        assert_eq!(read(&mut zip, "captures/linux-1.host.pcap", Some("infected")), b"pcap");
+        assert!(zip.by_name_decrypt("sample/aa.malware.bin", b"wrong").is_err());
+        let manifest: Value = serde_json::from_slice(&read(&mut zip, "manifest.json", None)).expect("json");
+        let entries = manifest["entries"].as_array().expect("entries");
+        assert_eq!(entries.len(), 3);
+        let sample = entries.iter().find(|e| e["path"] == "sample/aa.malware.bin").expect("sample");
+        assert_eq!(sample["sha256"], hex(&Sha256::digest(b"MZ evil")));
+        assert_eq!(sample["encrypted"], true);
+        assert_eq!(manifest["password"], "infected");
+        assert_eq!(manifest["not_included"][0], "the local-LLM summary: not generated for this run");
+        let readme = String::from_utf8(read(&mut zip, "README.txt", None)).expect("utf-8");
+        assert!(readme.contains("* sample/aa.malware.bin"), "{readme}");
+        assert!(readme.contains("  report/run.json"), "{readme}");
+    }
+
+    #[test]
+    fn an_archive_over_its_limit_is_refused() {
+        let parts = vec![Part { path: "captures/x.bin".into(), source: Source::Bytes(vec![0; 64]), encrypted: true, what: "x".into() }];
+        let err = write_archive(Cursor::new(Vec::new()), &json!({}), parts, &[], 10).expect_err("refused");
+        assert!(err.contains("-byte limit"), "{err}");
+    }
+
+    #[test]
+    fn only_plain_records_stay_readable() {
+        for name in ["j.host.pcap", "j.guest.pcap", "j.bodies.bin", "j.stream-tcp-0123456789abcd.jsonl", "j.diagnostics.zip", "j.unknown"] {
+            assert!(malicious_capture(name), "{name}");
+        }
+        for name in ["j.sslkeys.log", "j.feed.jsonl", "j.webpages.jsonl", "j.shot-01.png", "j.screen.webm", "j.screen.meta"] {
+            assert!(!malicious_capture(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn names_are_single_safe_segments() {
+        assert_eq!(safe_name("../../etc/passwd"), "_.._etc_passwd");
+        assert_eq!(safe_name("..."), "file");
+        assert_eq!(sigma_parts(&[("Proc Spawns/Shell".into(), "title: x".into())])[0].path, "sigma/01-proc_spawns_shell.yml");
+    }
+
+    #[test]
+    fn the_sample_hash_and_url_runs_come_from_the_record() {
+        assert_eq!(record_sha(&json!({"sandbox": {"sha256": "AB".repeat(32)}})), Some("ab".repeat(32)));
+        assert_eq!(record_sha(&json!({"sha256": "nothex"})), None);
+        assert!(url_run(&json!({"target": {"kind": "url"}})));
+        assert_eq!(job_root("windows-ghosts-1"), Root::GhostsSandboxResults);
+        assert_eq!(job_root("windows-1"), Root::WindowsSandboxResults);
+        assert_eq!(job_root("linux-1"), Root::SandboxResults);
+    }
+}
