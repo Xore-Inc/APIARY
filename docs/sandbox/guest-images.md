@@ -128,9 +128,20 @@ interaction module. Evidence: `evidence/images-4182-*/antivm/`.
   needs a golden re-bake with an activation check, not done in this round.
 - **UEFI firmware vendor** (`EDK II - 10000` in SystemBiosVersion, the EFI system
   table): only a custom OVMF build would change it.
-- **Install age and USB history** on the Windows images: the OS install date is
-  the build date and no USB storage device was ever attached. Both are registry
-  values a golden patch (or the build's realism step) can set; open.
+- **Install age and USB history** on the Windows images: fixed by
+  `sandbox/windows/packer/golden-history.py`, which `patch-golden.sh` runs offline (#4182).
+  The install date moves back by the machine's age (five to fourteen weeks, from the
+  patch's seed) and one USB flash drive that was plugged in weeks ago leaves its USBSTOR
+  and USB keys with first-install timestamps. The file-system and event-log dates were
+  already simulated; the setupapi device log is not (it would still show the build date).
+- **Ubuntu desktop guest, in one list** (the Linux persona image; measured in
+  [linux-desktop.md](linux-desktop.md)): the QEMU VGA adapter and the `bochs` DRM driver;
+  the q35 chipset's PCI subsystem ids; the Red Hat PCIe root ports and qemu-xhci; the
+  OVMF firmware vendor; uptime of a few minutes (cold boot per run); `rdtsc` VM-exit
+  timing; the KVM CPUID leaf on the host-passthrough CPU; and the virtio devices, which
+  the guest needs (blocklisting the VMware modules is done, the virtio ones stay). None
+  has a QEMU setting or guest change that hides it without breaking the guest or the
+  isolation gates.
 - **Android emulator identity**: the AOSP emulator image is recognisable by
   design (`ro.hardware=ranchu`, goldfish devices, `sdk_gphone` build
   properties, the emulator's 10.0.2.x user-mode network). Changing the system
