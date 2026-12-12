@@ -107,6 +107,7 @@ pub mod run_report_llm;
 pub mod run_presets;
 pub mod run_purge;
 pub mod run_records;
+pub mod run_zip;
 pub mod run_viewer;
 pub mod run_viewer_network;
 pub mod run_viewer_process_detail;
@@ -1161,6 +1162,8 @@ pub fn api_router() -> ContractRouter {
         // #4146: the run report's local-LLM summary and Sigma rules (GPU queue jobs).
         .routes(utoipa_axum::routes!(run_report_llm::get))
         .routes(utoipa_axum::routes!(run_report_llm::request))
+        // APIARY#4560: a run's whole data as one zip, built here.
+        .routes(utoipa_axum::routes!(run_zip::zip))
         .routes(utoipa_axum::routes!(detail::github_analysis_run))
         .routes(utoipa_axum::routes!(detail::attackers_graph))
         .routes(utoipa_axum::routes!(detail::attack_vectors))
