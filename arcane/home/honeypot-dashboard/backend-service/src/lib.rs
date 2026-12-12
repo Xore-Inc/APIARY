@@ -108,6 +108,7 @@ pub mod run_presets;
 pub mod run_purge;
 pub mod run_records;
 pub mod run_viewer;
+pub mod run_viewer_processes;
 pub mod run_target;
 pub mod run_tools;
 pub mod upload_store;
@@ -1316,6 +1317,7 @@ pub fn api_router() -> ContractRouter {
         // apiary-dashboard#612: the sandbox run viewer's shell and Results menu.
         .routes(utoipa_axum::routes!(run_viewer::viewer))
         .routes(utoipa_axum::routes!(run_viewer::results))
+        .routes(utoipa_axum::routes!(run_viewer_processes::processes))
         .routes(utoipa_axum::routes!(workbench_api::list_automation_profiles, workbench_api::create_automation_profile))
         .routes(utoipa_axum::routes!(workbench_api::update_automation_profile, workbench_api::delete_automation_profile))
         // #4222/#4223: operator uploads (admin only, streamed to disk).

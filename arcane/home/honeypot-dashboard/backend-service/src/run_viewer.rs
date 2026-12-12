@@ -44,16 +44,16 @@ pub struct ViewerQuery {
     pub tz: Option<String>,
 }
 
-type Failure = (StatusCode, Json<Value>);
+pub(crate) type Failure = (StatusCode, Json<Value>);
 
-fn error(status: StatusCode, message: impl Into<String>) -> Failure {
+pub(crate) fn error(status: StatusCode, message: impl Into<String>) -> Failure {
     (status, Json(json!({"error": message.into()})))
 }
 
 /// The run (in the caller's scope), its sandbox child and the child's
 /// record (`None` before the importer stored it, or before the child
 /// started a job).
-async fn load(
+pub(crate) async fn load(
     state: &AppState,
     headers: &HeaderMap,
     verified: Option<&VerifiedActor>,
@@ -148,15 +148,15 @@ pub async fn results(
 // ---------------------------------------------------------------------------
 // The record, read.
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("")
 }
 
-fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+pub(crate) fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
-fn parse_time(iso: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_time(iso: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(iso)
         .ok()
         .or_else(|| DateTime::parse_from_str(iso, "%Y-%m-%dT%H:%M:%S%.f%z").ok())
