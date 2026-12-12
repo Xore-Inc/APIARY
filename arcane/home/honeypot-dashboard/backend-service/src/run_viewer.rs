@@ -96,7 +96,7 @@ pub(crate) async fn load(
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
     ),
     responses(
-        (status = 200, description = "Success: `{run_id, analyzer_id, job, imported, notice, header: {name, kind_label, facts: [{label, value, code}]}, verdict: {level, label, description, score, detail, status}, tags: [{label, kind}], links: [{label, href}], actions: {download: {label, href, enabled, reason}, restart: {label, enabled, reason}}, tabs: [{id, label, title, count, count_text, note}], panel: [{id, label, tabs: [{id, label, title, count, count_text, note}]}], status_line: {tone, offset, process, text}, key_findings: {title, columns: [{id, label}], rows: [{id, label, note, cells: [{class, count, count_text, filter: {view, important} | null}]}]}}`.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "Success: `{run_id, analyzer_id, job, imported, notice, header: {name, kind_label, facts: [{label, value, code}]}, verdict: {level, label, description, score, detail, status}, tags: [{label, kind}], links: [{label, href}], actions: {download: {label, href, enabled, reason}, restart: {label, enabled, reason}}, tabs: [{id, label, title, count, count_text, note}], panel: [{id, label, tabs: [{id, label, title, count, count_text, note}]}], status_line: {tone, offset, process, text}, key_findings: {title, columns: [{id, label}], rows: [{id, label, note, cells: [{class, count, count_text, filter: {view, important} | null}]}]}, timeline: {resources: {state, text}, recording: {href, content_type, duration_text, start_text, label} | null, frames: [{index, offset_text, href, alt}], replay_text}}`.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the query string is not acceptable.", body = String, content_type = "text/plain"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such run in the caller's scope, or no sandbox analyzer of that id in it.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -554,6 +554,71 @@ pub fn shell(run: &WorkbenchRun, child: &WorkbenchChild, record: Option<&Value>,
         "panel": panel(run, sandbox),
         "status_line": status_line(sandbox, t0),
         "key_findings": key_findings(sandbox),
+        "timeline": timeline(&run.id, &child.analyzer_id, sandbox, t0),
+    })
+}
+
+fn duration_text(seconds: f64) -> String {
+    let s = seconds.round() as u64;
+    match (s / 60, s % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s} s"),
+    }
+}
+
+/// The timeline and replay region (apiary-dashboard#612, step 6): CPU and
+/// RAM over the run (not captured yet: capture need 3), the guest's screen
+/// recording and the screenshot frames, each placed from payload start.
+fn timeline(run_id: &str, analyzer: &str, sandbox: &Value, t0: Option<DateTime<Utc>>) -> Value {
+    let run = crate::run_records::encode(run_id);
+    let analyzer_enc = crate::run_records::encode(analyzer);
+    let rec = &sandbox["recording"];
+    let recording = if !text(rec, "file").is_empty() && text(rec, "error").is_empty() {
+        let seconds = rec["seconds"].as_f64().unwrap_or(0.0);
+        json!({
+            "href": format!("/api/run-recording/{run}/{analyzer_enc}"),
+            "content_type": text(rec, "content_type"),
+            "duration_text": duration_text(seconds),
+            "start_text": offset_text(t0, text(rec, "started_at")),
+            "label": format!("The guest's screen, {} from {}", duration_text(seconds), offset_text(t0, text(rec, "started_at"))),
+        })
+    } else {
+        Value::Null
+    };
+    let frames: Vec<Value> = list(&sandbox["screenshots"], "frames")
+        .iter()
+        .map(|frame| {
+            let index = frame["index"].as_u64().unwrap_or(0);
+            let at = offset_text(t0, text(frame, "at"));
+            json!({
+                "index": index,
+                "offset_text": at,
+                "href": format!("/api/run-artifact/{run}/{analyzer_enc}/shot-{index:02}"),
+                "alt": format!("The guest's screen at {at}"),
+            })
+        })
+        .collect();
+    let parts: Vec<String> = [
+        (!frames.is_empty()).then(|| if frames.len() == 1 { "1 screenshot".to_string() } else { format!("{} screenshots", crate::display::count(frames.len() as u64)) }),
+        recording.is_object().then(|| format!("{} of screen recording", recording["duration_text"].as_str().unwrap_or(""))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let replay_text = if parts.is_empty() {
+        "This run kept no screen recording and no screenshot.".to_string()
+    } else {
+        format!("{}.", parts.join(", "))
+    };
+    json!({
+        "resources": {
+            "state": "not_captured",
+            "text": "CPU and RAM over the run are not captured yet (dash#612 capture need 3).",
+        },
+        "recording": recording,
+        "frames": frames,
+        "replay_text": replay_text,
     })
 }
 
@@ -793,5 +858,27 @@ mod tests {
         assert_eq!(by_id["zip"]["download"], true);
         let none = results_menu(&child("running"), None);
         assert_eq!(none["groups"][2]["entries"][5]["state"], "unavailable");
+    }
+
+    #[test]
+    fn the_timeline_places_the_recording_and_frames_from_payload_start() {
+        let sandbox = json!({
+            "started_at": "2026-12-11T02:52:30Z",
+            "process_tree": [{"pid": 1, "origin": "sample", "started_at": "2026-12-11T02:54:00Z"}],
+            "recording": {"file": "w.screen.webm", "error": "", "seconds": 189.0, "content_type": "video/webm", "started_at": "2026-12-11T02:53:52Z"},
+            "screenshots": {"count": 2, "frames": [{"at": "2026-12-11T02:53:52Z", "index": 0}, {"at": "2026-12-11T02:54:12Z", "index": 1}]}
+        });
+        let t0 = payload_start(&sandbox);
+        let t = timeline("run 1", "windows-sandbox", &sandbox, t0);
+        assert_eq!(t["resources"]["state"], "not_captured");
+        assert_eq!(t["recording"]["href"], "/api/run-recording/run%201/windows-sandbox");
+        assert_eq!(t["recording"]["duration_text"], "3 min 9 s");
+        assert_eq!(t["recording"]["start_text"], "BEFORE");
+        assert_eq!(t["frames"][1]["href"], "/api/run-artifact/run%201/windows-sandbox/shot-01");
+        assert_eq!(t["frames"][1]["offset_text"], "+12,000 ms");
+        assert_eq!(t["replay_text"], "2 screenshots, 3 min 9 s of screen recording.");
+        let none = timeline("r", "linux-sandbox", &json!({}), None);
+        assert_eq!(none["recording"], Value::Null);
+        assert_eq!(none["replay_text"], "This run kept no screen recording and no screenshot.");
     }
 }
