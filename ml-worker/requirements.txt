@@ -4,7 +4,7 @@
 # a 9.x client against an 8.x server is unsupported. Dependabot ignores majors
 # of this package for this directory (.github/dependabot.yml); 9.x minors and
 # patches flow.
-elasticsearch==9.5.1
+elasticsearch==9.6.0
 
 # ML core
 scikit-learn==1.9.1
