@@ -133,7 +133,23 @@ sync's local MITRE release) plus a Lucene conversion; id, date, author and
 status are set there, never taken from the model. A rule with a parse error, a
 medium/high validator issue or a failed conversion is not offered (only its
 title and the reasons are kept), and when nothing passes the model is asked
-once more with the findings. Staleness bounds: summary
+once more with the findings.
+
+A sandbox run's rules are also gated on what they match (#4417). The drainer reads the
+run's document and up to 30 other runs of the same platform (not a rerun of the same
+sample, nothing the sandbox scored 50 or more) from `sandbox-analysis-v1` (the
+`apiary_gpu_queue` role has read on it), maps their process tree, registry and file
+changes and network summary to Sigma field names per log source
+(`sigma_events.py`), and hands them to the linter. Before the checks, values that belong
+to one guest (user SIDs, profile folders `C:\Users\<name>` and `/home/<name>`, the
+computer and user names) are rewritten to the stable tail of the value under
+`|endswith` or `|contains`; the offered rule records what changed (`generalised`). A rule
+is offered only if it fires on its own run's events and on none of the baseline runs'
+(`gate` on each rule has the counts; the result's `gate` says whether the check ran).
+CAPE runs have no such events and are offered ungated, and so is a run whose document
+cannot be read; the result says so in `gate.note`. The matcher is
+`scripts/sigma_feeds.py`'s `rule_fires`, bind-mounted read-only into the linter
+container. Staleness bounds: summary
 `GPU_QUEUE_REPORT_SUMMARY_TIMEOUT` (900 s) + 600, Sigma twice
 (`GPU_QUEUE_REPORT_SIGMA_TIMEOUT` 600 s + the linter's 120 s) + 600. Like
 `vault-rag`, the call is not streamed, so an abort lands before the job starts

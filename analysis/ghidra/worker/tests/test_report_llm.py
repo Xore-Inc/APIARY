@@ -164,7 +164,7 @@ def test_sigma_offers_only_what_passed():
         calls.append((model, system, user))
         return "```yaml\ntitle: Run key\n---\ntitle: Broken\n```", {"seconds": 1.0}
 
-    def linter(rules_yaml, model, ref):
+    def linter(rules_yaml, model, ref, checks=None):
         check(
             rules_yaml == "title: Run key\n---\ntitle: Broken",
             "only the fenced YAML reaches the linter",
@@ -215,6 +215,7 @@ def test_sigma_retries_with_the_findings():
         "job",
         asker=asker,
         linter=lambda *a: next(answers),
+        events_loader=lambda *a: None,
     )
     check(
         len(users) == 2 and "failed the Sigma linter" in users[1] and "containz" in users[1],
@@ -228,10 +229,70 @@ def test_sigma_retries_with_the_findings():
         "job",
         asker=asker,
         linter=lambda *a: {"rules": [BAD]},
+        events_loader=lambda *a: None,
     )
     check(
         none["rules_offered"] == 0 and none["rules"] == [] and len(none["attempts"]) == 2,
         "two failed attempts offer nothing",
+    )
+
+
+def test_sigma_gate_checks_travel_to_the_linter_and_the_result_says_so():
+    seen = {}
+    checks = {"own": {"registry_set": [{"TargetObject": "x"}]}, "baseline": {}, "baseline_runs": 7}
+
+    def asker(base, model, system, user, num_ctx, num_predict, timeout):
+        return "```yaml\ntitle: x\n```", {}
+
+    def linter(rules_yaml, model, ref, checks=None):
+        seen["checks"] = checks
+        gated = dict(GOOD, gate={"own": 3, "baseline": 0, "baseline_runs": 7}, generalised=[])
+        return {"rules": [gated]}
+
+    r = report_llm.sigma_rules(
+        "http://x",
+        "m",
+        {"evidence": {"sandbox": {"process_tree": [1]}}, "platform": "Windows"},
+        "job",
+        asker=asker,
+        linter=linter,
+        events_loader=lambda es, ref, sandbox: seen.update(ref=ref, sandbox=sandbox) or checks,
+    )
+    check(seen["checks"] is checks and seen["ref"] == "job", "the linter gets the run's checks")
+    check(
+        seen["sandbox"] == {"process_tree": [1]},
+        "the payload's sandbox object is the fallback source of events",
+    )
+    check(
+        r["gate"] == {"checked": True, "baseline_runs": 7, "note": ""}
+        and r["rules"][0]["gate"]["own"] == 3,
+        "the result records the gate and what each rule fired on",
+    )
+    cape = report_llm.sigma_rules(
+        "http://x",
+        "m",
+        {"evidence": {}, "kind": "cape", "platform": ""},
+        "sha",
+        asker=asker,
+        linter=lambda *a: {"rules": [GOOD]},
+        events_loader=lambda *a: (_ for _ in ()).throw(AssertionError("CAPE has no events")),
+    )
+    check(
+        cape["gate"]["checked"] is False and "CAPE" in cape["gate"]["note"],
+        "a CAPE run is offered ungated and the result says so",
+    )
+    broken = report_llm.sigma_rules(
+        "http://x",
+        "m",
+        {"evidence": {}, "platform": "Linux"},
+        "job",
+        asker=asker,
+        linter=lambda *a: {"rules": [GOOD]},
+        events_loader=lambda *a: (_ for _ in ()).throw(OSError("es down")),
+    )
+    check(
+        broken["gate"]["checked"] is False and "could not be read" in broken["gate"]["note"],
+        "an unreadable run leaves the gate off, said in the result",
     )
 
 
@@ -265,6 +326,20 @@ def test_lint_runs_offline_in_the_sigma_image():
         "read-only, no capabilities, the sigma image",
     )
     check(json.loads(seen["input"])["yaml"] == "title: x", "the rules go in on stdin")
+    check(
+        "checks" not in json.loads(seen["input"]) and not any("sigma_feeds" in str(c) for c in cmd),
+        "without checks nothing extra is mounted or sent",
+    )
+    report_llm.sigma_image = lambda: "apiary-sigma:test"
+    try:
+        report_llm.lint("title: x", "m", "ref", checks={"own": {}}, runner=runner)
+    finally:
+        report_llm.sigma_image = old
+    check(
+        json.loads(seen["input"])["checks"] == {"own": {}}
+        and any("target=/opt/sigma_feeds.py,readonly" in str(c) for c in seen["cmd"]),
+        "with checks, the matcher is mounted read-only and the events go in on stdin",
+    )
 
 
 def test_drainer_runs_a_report_job():

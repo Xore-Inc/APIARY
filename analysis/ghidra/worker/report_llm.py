@@ -38,6 +38,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import sigma_events
+
 HERE = Path(__file__).resolve().parent
 
 SUMMARY_JOB_TYPE = "sandbox-report-summary"
@@ -45,7 +47,7 @@ SIGMA_JOB_TYPE = "sandbox-report-sigma"
 JOB_TYPES = (SUMMARY_JOB_TYPE, SIGMA_JOB_TYPE)
 
 SUMMARY_PROMPT_VERSION = "report-summary-v1"
-SIGMA_PROMPT_VERSION = "report-sigma-v1"
+SIGMA_PROMPT_VERSION = "report-sigma-v2"
 
 # docs/llm-benchmark.md section 10: OrcaSAQ-2 27B is the Rev·Deck pick (64k
 # baked into the model, 17,926 MiB peak, queue estimate 18,600), the model the
@@ -74,6 +76,11 @@ SIGMA_IMAGE_FILE = os.environ.get(
     "GPU_QUEUE_SIGMA_IMAGE_FILE", "/usr/local/libexec/apiary-feeds/sigma-image"
 )
 SIGMA_LINT = os.environ.get("GPU_QUEUE_SIGMA_LINT", str(HERE / "sigma_lint.py"))
+# scripts/sigma_feeds.py (installed by install-upstream-feeds.sh): its rule_fires is the
+# matcher the rule gate uses inside the linter container (#4417).
+SIGMA_FEEDS = os.environ.get(
+    "GPU_QUEUE_SIGMA_FEEDS", "/usr/local/libexec/apiary-feeds/sigma_feeds.py"
+)
 # The knowledge sync's MITRE ATT&CK release, for the ATT&CK tag check offline.
 ATTACK_DIR = os.environ.get(
     "GPU_QUEUE_SIGMA_ATTACK_DIR", "/var/lib/apiary/knowledge/upstream/mitre-attack/current"
@@ -116,6 +123,11 @@ SIGMA_SYSTEM = (
     "- uses only these field names: {fields};\n"
     "- copies its values exactly from the evidence, never invented; prefer distinctive values (the sample's "
     "own file names, registry keys, command lines, domains) over generic ones such as cmd.exe or /bin/sh;\n"
+    "- never keeps a value that belongs to this one guest: user SIDs, user profile folders (C:\\Users\\<name>, "
+    "/home/<name>), user names and the computer name. Keep the stable part and match it with |endswith or "
+    "|contains (for example TargetObject|endswith: '\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Name'). "
+    "Each rule is also run against this run's own events, where it must fire, and against other runs, "
+    "where it must not;\n"
     "- uses modifiers (|contains, |endswith, |startswith) instead of wildcards, and a condition that "
     "names its selections;\n"
     "- has no id, date, author, status or other fields: they are added afterwards.\n"
@@ -317,7 +329,9 @@ def sigma_image() -> str:
     return image
 
 
-def lint(rules_yaml: str, model: str, ref: str, runner=subprocess.run) -> dict:
+def lint(
+    rules_yaml: str, model: str, ref: str, checks: dict | None = None, runner=subprocess.run
+) -> dict:
     """Run sigma_lint.py in the apiary-sigma image (no network, read-only,
     no capabilities) over the model's YAML. Returns its JSON answer."""
     image = sigma_image()
@@ -345,9 +359,18 @@ def lint(rules_yaml: str, model: str, ref: str, runner=subprocess.run) -> dict:
             "--mount",
             f"type=bind,source={os.path.realpath(ATTACK_DIR)},target=/opt/attack,readonly",
         ]
+    if checks:
+        # The matcher the gate uses (#4417); the checks ride in the request as data.
+        cmd += ["--mount", f"type=bind,source={SIGMA_FEEDS},target=/opt/sigma_feeds.py,readonly"]
     cmd += [image, "/opt/sigma_lint.py"]
     request = json.dumps(
-        {"yaml": rules_yaml, "model": model, "run": ref, "max_rules": SIGMA_MAX_RULES}
+        {
+            "yaml": rules_yaml,
+            "model": model,
+            "run": ref,
+            "max_rules": SIGMA_MAX_RULES,
+            **({"checks": checks} if checks else {}),
+        }
     )
     done = runner(cmd, input=request, capture_output=True, text=True, timeout=LINT_TIMEOUT)
     if done.returncode != 0:
@@ -356,9 +379,31 @@ def lint(rules_yaml: str, model: str, ref: str, runner=subprocess.run) -> dict:
 
 
 def sigma_rules(
-    base: str, model: str, payload: dict, ref: str, asker=ask_model, linter=lint
+    base: str,
+    model: str,
+    payload: dict,
+    ref: str,
+    asker=ask_model,
+    linter=lint,
+    events_loader=None,
 ) -> dict:
     windows = is_windows(payload)
+    # #4417: the run's events and the baseline runs' events, for the rule gate. A CAPE run
+    # has no such events, and a failed read leaves the gate off; either way the result says
+    # so instead of claiming a check that was not made.
+    checks, gate_note = None, "not gated: a CAPE run has no mapped events"
+    if payload.get("kind") != "cape":
+        loader = events_loader or sigma_events.load
+        try:
+            checks = loader(
+                gpu_queue_es_host(), ref, (payload.get("evidence") or {}).get("sandbox")
+            )
+        except Exception as e:  # noqa: BLE001 -- the gate is off, said in the result
+            checks, gate_note = None, f"not gated: events could not be read ({type(e).__name__})"
+        else:
+            gate_note = "" if checks else "not gated: the run recorded no events"
+    if checks and checks.get("baseline_error"):
+        gate_note = f"baseline not checked: {checks['baseline_error']}"
     system = SIGMA_SYSTEM.format(
         max_rules=SIGMA_MAX_RULES,
         logsources=WINDOWS_LOGSOURCES if windows else LINUX_LOGSOURCES,
@@ -372,7 +417,7 @@ def sigma_rules(
         content, meta = asker(
             base, model, system, user, SIGMA_NUM_CTX, SIGMA_NUM_PREDICT, SIGMA_TIMEOUT
         )
-        checked = linter(extract_yaml(content), model, ref)
+        checked = linter(extract_yaml(content), model, ref, checks)
         rules = checked.get("rules") or []
         passed = [r for r in rules if r.get("ok")]
         attempts.append(
@@ -393,7 +438,20 @@ def sigma_rules(
         )
     rules = checked.get("rules") or []
     offered = [
-        {k: r.get(k) for k in ("title", "level", "logsource", "tags", "rule", "query", "warnings")}
+        {
+            k: r.get(k)
+            for k in (
+                "title",
+                "level",
+                "logsource",
+                "tags",
+                "rule",
+                "query",
+                "warnings",
+                "generalised",
+                "gate",
+            )
+        }
         for r in rules
         if r.get("ok")
     ]
@@ -412,9 +470,18 @@ def sigma_rules(
         # same index (dynamic mapping), and a count there fails the write.
         "rules_offered": len(offered),
         "linter": checked.get("linter") or {},
+        "gate": {
+            "checked": bool(checks) and not (checks or {}).get("baseline_error"),
+            "baseline_runs": (checks or {}).get("baseline_runs", 0),
+            "note": gate_note,
+        },
         "evidence_cut": cut,
         "attempts": attempts,
     }
+
+
+def gpu_queue_es_host() -> str:
+    return os.environ.get("GPU_QUEUE_ES_HOST", "https://elasticsearch:9243")
 
 
 def run(

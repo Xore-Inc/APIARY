@@ -136,9 +136,184 @@ def test_lint():
         )
 
 
+SID = "S-1-5-21-4075154221-3842808766-262536205-1000"
+TOKENS = ["DESKTOP-HJDP6TC", "s.iverson"]
+
+
+def test_generalise():
+    g = sigma_lint.generalise_value
+    key = rf"HKU\{SID}\Software\Microsoft\Windows\CurrentVersion\Run\ApiaryRebootProof"
+    check(
+        g(key, [], TOKENS)
+        == (["endswith"], r"\Software\Microsoft\Windows\CurrentVersion\Run\ApiaryRebootProof"),
+        "an exact registry path with a user SID keeps the stable tail under |endswith",
+    )
+    check(
+        g(r"C:\Users\s.iverson\AppData\Roaming\X\a.bat", [], TOKENS)
+        == (["endswith"], r"\AppData\Roaming\X\a.bat"),
+        "a user profile folder goes the same way",
+    )
+    check(
+        g(r'cmd.exe /c "C:\Users\s.iverson\AppData\Roaming\X\a.bat"', ["contains"], TOKENS)
+        == (["contains"], r'\AppData\Roaming\X\a.bat"'),
+        "|contains stays |contains",
+    )
+    check(
+        g(r"C:\Users\s.iverson\AppData\Roaming\X", ["startswith"], TOKENS)
+        == (["contains"], r"\AppData\Roaming\X"),
+        "|startswith on a value that starts per-host becomes |contains of the tail",
+    )
+    check(
+        g("/home/jhartmann/.cache/x/run.sh", [], ["jhartmann"])
+        == (["endswith"], "/.cache/x/run.sh"),
+        "Linux home folders too",
+    )
+    check(
+        g(r"C:\Users\Public\Documents\x.exe", [], TOKENS)
+        == ([], r"C:\Users\Public\Documents\x.exe"),
+        "shared profiles (Public, Default) are not per-host",
+    )
+    check(
+        g(r"\Windows\Temp\x.exe", [], TOKENS) == ([], r"\Windows\Temp\x.exe"),
+        "a value with nothing per-host is unchanged",
+    )
+    check(
+        g(r"DESKTOP-HJDP6TC\s.iverson", [], TOKENS) is None,
+        "a value that is only per-host material has no stable part",
+    )
+    check(g(rf"HKU\{SID}\x", [], TOKENS) is None, "a tail too short to mean anything is dropped")
+    check(
+        g(rf"HKU\{SID}\Software\Run", ["re"], TOKENS) == (["re"], rf"HKU\{SID}\Software\Run"),
+        "regexes are left alone",
+    )
+
+
+def test_generalise_detection():
+    det = {
+        "selection": {
+            "TargetObject": [
+                rf"HKU\{SID}\Software\Microsoft\Windows\CurrentVersion\Run\A",
+                r"HKLM\Software\Vendor\Key",
+            ],
+            "Image|endswith": r"\a.exe",
+        },
+        "condition": "selection",
+    }
+    out, changes, errors = sigma_lint.generalise_detection(det, TOKENS)
+    sel = out["selection"]
+    check(
+        isinstance(sel, list) and len(sel) == 2 and not errors,
+        "values of one key that need different modifiers become an OR of maps",
+    )
+    check(
+        {
+            "TargetObject|endswith": r"\Software\Microsoft\Windows\CurrentVersion\Run\A",
+            "Image|endswith": r"\a.exe",
+        }
+        in sel
+        and {"TargetObject": r"HKLM\Software\Vendor\Key", "Image|endswith": r"\a.exe"} in sel,
+        "each map keeps the other keys",
+    )
+    check(len(changes) == 1 and changes[0]["field"] == "TargetObject", "the change is recorded")
+    _, _, errors = sigma_lint.generalise_detection(
+        {"selection": {"User": r"DESKTOP-HJDP6TC\s.iverson"}, "condition": "selection"}, TOKENS
+    )
+    check(errors, "a selection with nothing but per-host values is an error")
+    plain, changes, errors = sigma_lint.generalise_detection(
+        {"selection": {"Image|endswith": r"\evil.exe"}, "condition": "selection"}, TOKENS
+    )
+    check(
+        plain["selection"] == {"Image|endswith": r"\evil.exe"} and not changes and not errors,
+        "a clean rule is untouched",
+    )
+
+
+RUN_KEY = rf"""title: Run key written by the sample
+description: The sample registers itself to start at logon
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  selection:
+    TargetObject: 'HKU\{SID}\Software\Microsoft\Windows\CurrentVersion\Run\ApiaryRebootProof'
+  condition: selection
+falsepositives:
+  - Installers that register an autostart entry
+level: medium
+tags:
+  - attack.persistence
+"""
+
+
+def test_gate():
+    tools = setup()
+    if tools is None:
+        print("  SKIP  gate checks (pySigma not installed; run this inside the apiary-sigma image)")
+        return
+    validators, backend = tools
+    own_ev = {
+        "TargetObject": rf"HKU\{SID}\Software\Microsoft\Windows\CurrentVersion\Run\ApiaryRebootProof",
+        "EventType": "SetValue",
+    }
+    other_run_key = {
+        "TargetObject": r"HKU\S-1-5-21-1-2-3-1001\Software\Microsoft\Windows\CurrentVersion\Run\OneDrive"
+    }
+    checks = {
+        "own": {"registry_set": [own_ev]},
+        "baseline": {"registry_set": [other_run_key]},
+        "baseline_runs": 4,
+        "host_tokens": TOKENS,
+    }
+    r = sigma_lint.lint_one(RUN_KEY, "m", validators, backend, checks)
+    check(
+        r["ok"] and r["gate"]["own"] == 1 and r["gate"]["baseline"] == 0,
+        f"the overfitted SID rule is generalised and passes the gate ({r['errors']})",
+    )
+    check(
+        SID not in r["rule"] and "endswith" in r["rule"] and r["generalised"],
+        "the offered rule no longer carries the guest's SID, and says what changed",
+    )
+    broad = RUN_KEY.replace(
+        rf"TargetObject: 'HKU\{SID}\Software\Microsoft\Windows\CurrentVersion\Run\ApiaryRebootProof'",
+        "TargetObject|contains: '\\CurrentVersion\\Run\\'",
+    )
+    broad = broad.replace("Run key written", "Broad run key written")
+    r = sigma_lint.lint_one(broad, "m", validators, backend, checks)
+    check(
+        not r["ok"] and any("baseline" in e for e in r["errors"]),
+        "a rule that fires on a baseline run is rejected",
+    )
+    miss = RUN_KEY.replace("ApiaryRebootProof", "SomethingElse").replace(SID, "S-1-5-21-9-9-9-1000")
+    miss = miss.replace("Run key written", "Missing run key written")
+    r = sigma_lint.lint_one(miss, "m", validators, backend, checks)
+    check(
+        not r["ok"] and any("own run" in e for e in r["errors"]),
+        "a rule that does not fire on its own run is rejected",
+    )
+    noevents = (
+        RUN_KEY.replace("registry_set", "dns_query")
+        .replace("TargetObject", "QueryName")
+        .replace("Run key written", "No events run key written")
+    )
+    r = sigma_lint.lint_one(noevents, "m", validators, backend, checks)
+    check(
+        not r["ok"] and any("no dns_query events" in e for e in r["errors"]),
+        "a category the run has no events for cannot pass",
+    )
+    ungated = RUN_KEY.replace("Run key written", "Ungated run key written")
+    r = sigma_lint.lint_one(ungated, "m", validators, backend)
+    check(
+        r["ok"] is True and "gate" not in r,
+        "without checks nothing is gated or rewritten (CAPE runs)",
+    )
+
+
 if __name__ == "__main__":
     test_documents_and_stamp()
     test_lint()
+    test_generalise()
+    test_generalise_detection()
+    test_gate()
     if fails:
         print(f"{len(fails)} check(s) failed")
         sys.exit(1)
