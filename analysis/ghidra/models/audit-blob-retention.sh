@@ -19,7 +19,7 @@ APPROVED_MODELS="$REPO_ROOT/analysis/ghidra/models/approved-models.json"
 # Extra roster files: one tag per line, '#' comments allowed. Pass paths as
 # args, e.g. the paused #1947 benchmark's models_all.txt/models_extra_all.txt
 # on the homeserver at /var/benchmarks/. Without any, only approved-models.json
-# and the live compose LLM_MODEL references and the embedding model are honored.
+# and the live compose LLM_MODEL/VAULT_EMBEDDING_MODEL references are honored.
 ROSTER_FILES=("$@")
 
 live_tags() {
@@ -40,10 +40,7 @@ PY
   # one without a test that fails when this extraction returns empty.
   grep -h 'LLM_MODEL=' "$REPO_ROOT/arcane/home/honeypot-galah/compose.yml" 2>/dev/null |
     sed -n 's/.*LLM_MODEL=\([^"]*\)".*/\1/p; s/.*LLM_MODEL=\([^[:space:]"]*\)$/\1/p'
-  # The embedding model the vault RAG and install-analysis-host.sh use. It was read from
-  # vault-worker/.env.example until that worker was removed (#4006); the tag is a fixed
-  # fact of the analysis host now, so it is listed here and in the installer's pull.
-  echo "nomic-embed-text:latest"
+  grep -h '^\s*VAULT_EMBEDDING_MODEL=' "$REPO_ROOT/vault-worker/.env.example" 2>/dev/null | cut -d= -f2-
 }
 
 roster_tags() {

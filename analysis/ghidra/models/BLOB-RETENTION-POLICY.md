@@ -18,9 +18,8 @@ classifies every pulled model against two sources:
 1. **Live-service tags** — read straight from config: `approved-models.json`'s
    three slot artifacts (all `qwen3:14b`), `llm-worker/.env.example`'s
    `LLM_MODEL` default, `honeypot-galah/compose.yml`'s `LLM_MODEL`
-   (`qwen2.5:7b-instruct-q4_K_M`), and the vault embedding model
-   (`nomic-embed-text:latest`, fixed in `audit-blob-retention.sh` since the Python
-   vault-worker was removed in #4006).
+   (`qwen2.5:7b-instruct-q4_K_M`), and `vault-worker/.env.example`'s
+   `VAULT_EMBEDDING_MODEL` (`nomic-embed-text:latest`).
 2. **Roster files** passed as arguments — the paused #1947 benchmark's own
    model lists on the homeserver, `/var/benchmarks/models_all.txt` (38
    models, phase 1's corpus, already run) and `/var/benchmarks/models_extra_all.txt`
@@ -61,10 +60,12 @@ own baseline."
 4. **The three live-service tags are permanent exceptions** regardless of
    benchmark state: `qwen3:14b` (ghidra/revdeck/sessions slots, and
    `llm-worker`'s default), `qwen2.5:7b-instruct-q4_K_M` (galah), and
-   `nomic-embed-text:latest` (the vault RAG embedding model, pinned in
-   `audit-blob-retention.sh` and pulled by `install-analysis-host.sh`).
+   `nomic-embed-text:latest` (vault-worker's embedding model, currently
+   disabled by `VAULT_EMBEDDING_ENABLED=false` but pinned for when it is
+   turned on).
 5. **A model bump changes what's "live"** — if `approved-models.json`,
-   `llm-worker/.env.example` or `honeypot-galah/compose.yml` change which tag they reference, the old tag
+   `llm-worker/.env.example`, `honeypot-galah/compose.yml` or
+   `vault-worker/.env.example` change which tag they reference, the old tag
    drops out of the live set on the next audit run; it isn't removed
    automatically, and shouldn't be until the new tag has actually been
    verified serving traffic.

@@ -5,7 +5,7 @@ Decision record for #2289, gating #2290–#2292. This was the design pass
 shipped with the document itself.
 
 > **Status, re-measured 2026-09-27: authored and tracked, not deployed.** The
-> ingest worker existed in git until #4006 removed it — `vault-worker/` carried a `worker.py`, a
+> ingest worker does exist in git — `vault-worker/` carries a `worker.py`, a
 > `sanitize.py`, a `Dockerfile` and two compose files, the shipped output of
 > #2289/#2290 — but nothing deploys it. It is absent from
 > `arcane/manifests/home-production.json`; no vault-worker container has ever

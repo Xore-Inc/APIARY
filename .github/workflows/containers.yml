@@ -283,6 +283,9 @@ jobs:
           - image: tanner-sandbox
             context: arcane/home/honeypot-tanner/tanner/sandbox
             scoped: true
+          - image: vault-worker
+            context: vault-worker
+            scoped: true
           - image: vps-huginn-sidecar
             context: vps/huginn-sidecar
             scoped: true

@@ -1,0 +1,7 @@
+# Elasticsearch client, 9.5.1 (B5b, #3941): same pin as ml-worker/requirements.txt.
+elasticsearch==9.5.1
+
+pyyaml==6.0.3
+
+# #2291: local-only Ollama embed client. Same pin as llm-worker/requirements.txt.
+requests==2.34.2

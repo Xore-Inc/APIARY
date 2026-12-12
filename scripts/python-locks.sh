@@ -31,6 +31,7 @@ cd "$(git rev-parse --show-toplevel)"
 # Debian-based images run trixie's python3, 3.13).
 locks=(
   "auth-events-worker"
+  "vault-worker"
   "llm-worker"
   # The PyTorch CPU index and PyPI both list some packages: pip's
   # resolution, best version across both, as Quality's install row does.
