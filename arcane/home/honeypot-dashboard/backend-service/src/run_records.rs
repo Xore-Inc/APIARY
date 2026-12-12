@@ -177,12 +177,13 @@ fn output_sections(sandbox: &Value) -> Vec<Value> {
         .into_iter()
         .filter(|(_, lines)| lines.iter().any(|line| !line.trim().is_empty()))
         .enumerate()
-        .map(|(index, (title, lines))| excerpt(&title, &lines, index == 0 || title.contains("logcat")))
+        .map(|(index, (title, lines))| excerpt(&title, &lines, index == 0 || title.contains("logcat") || title.starts_with("files written by")))
         .collect()
 }
 
 /// One section's excerpt. `open`: the view shows it unfolded (the first
-/// section and the logcat lines, the proof most runs are opened for).
+/// section, the logcat lines and the files the run wrote with their content,
+/// the proof most runs are opened for).
 fn excerpt(title: &str, lines: &[&str], open: bool) -> Value {
     let shown: Vec<String> = lines.iter().take(OUTPUT_LINES).map(|line| clip(line, LINE_CHARS)).collect();
     let note = if lines.len() > OUTPUT_LINES {
@@ -200,14 +201,15 @@ fn clip(line: &str, max: usize) -> String {
     }
 }
 
-/// The content previews the Android runner prints under "files written by
-/// the app": `path (N bytes): first bytes`, by path.
+/// The content previews the runners print under "files written by the app"
+/// (Android) or "files written by the run" (Linux, the ELF runner):
+/// `path (N bytes): first bytes`, by path.
 fn previews(stdout: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let mut inside = false;
     for line in stdout.lines() {
         if let Some(title) = line.strip_prefix("## ") {
-            inside = title.starts_with("files written by the app");
+            inside = title.starts_with("files written by");
             continue;
         }
         if !inside {
@@ -326,7 +328,27 @@ mod tests {
         assert_eq!(titles, ["install", "files written by the app (small text files, first 256 bytes)", "logcat lines of the app (pid-tagged), first 200"]);
         assert_eq!(out[2]["text"], "12-12 14:25:06.983 W app: started");
         assert_eq!(out[2]["note"], "");
-        assert_eq!(out.iter().map(|s| s["open"].as_bool().unwrap()).collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!(out.iter().map(|s| s["open"].as_bool().unwrap()).collect::<Vec<_>>(), [true, true, true]);
+    }
+
+    /// The Linux runner (an ELF run, #4182) heads its previews "files written
+    /// by the run"; the content reaches the file's row and its section is
+    /// unfolded.
+    #[test]
+    fn linux_elf_files_carry_their_content_preview() {
+        let elf = json!({
+            "stdout": "APIARY-TEST benign linux/arm64 pid 721\nAPIARY-TEST done\n\n## files written by the run (small text files, first 256 bytes)\n/home/u/apiary-test-marker.txt (80 bytes): APIARY-TEST token=f1 arch=arm64 \n",
+            "changed_files": ["/home/u/26a34c7d\t5636256\t1797109976.7280000000", "/home/u\t4096\t1797109978.4440000000", "/home/u/apiary-test-marker.txt\t80\t1797109978.4640000000"],
+        });
+        let out = output_sections(&elf);
+        assert_eq!(out[1]["title"], "files written by the run (small text files, first 256 bytes)");
+        assert_eq!(out[1]["text"], "/home/u/apiary-test-marker.txt (80 bytes): APIARY-TEST token=f1 arch=arm64 ");
+        assert_eq!(out[1]["open"], true);
+        let time = TimeDisplay::absolute_utc();
+        let (rows, total) = file_rows(&elf, &previews(elf["stdout"].as_str().unwrap()), &time);
+        assert_eq!(total, 3);
+        assert_eq!(rows[2]["preview"], "APIARY-TEST token=f1 arch=arm64");
+        assert_eq!(rows[0]["preview"], "");
     }
 
     #[test]
