@@ -460,12 +460,27 @@ fn strings_region(src: &Sources, page: usize) -> Region {
 
 const NO_STATICTOOLS: &str = "No Static tools or Ghidra run has analysed this payload.";
 
+/// Why a tool recorded no result for this sample: it declined the input
+/// (`unsupported`) or failed (`error`), as Static tools writes it.
+fn declined(tool: &str, record: &Value) -> Option<String> {
+    let unsupported = text(&record["unsupported"]);
+    let error = text(&record["error"]);
+    match (unsupported.is_empty(), error.is_empty()) {
+        (false, _) => Some(format!("{tool} does not cover this sample: {unsupported}.")),
+        (true, false) => Some(format!("{tool} failed on this sample: {error}.")),
+        _ => None,
+    }
+}
+
 fn floss_region(ghidra: Option<&Value>) -> Region {
     let title = "Decoded strings (FLOSS)";
     let Some(g) = ghidra else { return Region::absent("floss", title, NO_STATICTOOLS) };
     let floss = &g["ghidra"]["floss"];
     if floss.is_null() {
         return Region::absent("floss", title, "The analysis recorded no FLOSS result.");
+    }
+    if let Some(why) = declined("FLOSS", floss) {
+        return Region::absent("floss", title, why);
     }
     let mut region = Region::new("floss", title).description("Strings FLOSS recovered: decoded at run time, built on the stack, tight loops, and the static strings.");
     for (key, caption) in [("decoded_strings", "Decoded"), ("stack_strings", "Stack"), ("tight_strings", "Tight"), ("static_strings", "Static")] {
@@ -487,6 +502,9 @@ fn capa_region(ghidra: Option<&Value>) -> Region {
     let capa = &g["ghidra"]["capa"];
     if capa.is_null() {
         return Region::absent("capa", title, "The analysis recorded no capa result.");
+    }
+    if let Some(why) = declined("capa", capa) {
+        return Region::absent("capa", title, why);
     }
     let mut region = Region::new("capa", title).description("What the code can do, matched by capa's rules, with the ATT&CK techniques and MBC behaviours they map to.");
     region.fact("Format", or_dash(text(&capa["format"])));
@@ -577,6 +595,9 @@ fn structure_region(ghidra: Option<&Value>, time: &TimeDisplay) -> Region {
     if lief.is_null() {
         return Region::absent("structure", title, "The analysis recorded no LIEF result.");
     }
+    if let Some(why) = declined("LIEF", lief) {
+        return Region::absent("structure", title, why);
+    }
     let mut region = Region::new("structure", title).description("The executable's headers, sections and linked libraries, as LIEF parsed them.");
     region.fact("Format", or_dash(text(&lief["format"])));
     region.fact("Architecture", or_dash(text(&lief["architecture"])));
@@ -629,6 +650,9 @@ fn embedded_region(ghidra: Option<&Value>) -> Region {
     let from = g["ghidra"]["embedded_from"].as_array().cloned().unwrap_or_default();
     if embedded.is_null() && from.is_empty() {
         return Region::absent("embedded", title, "The analysis recorded no embedded-artifact scan.");
+    }
+    if let Some(why) = declined("The embedded-artifact scan", embedded) {
+        return Region::absent("embedded", title, why);
     }
     let mut region = Region::new("embedded", title)
         .description("Payloads carried inside the sample (nested executables, appended archives), found by structure; nothing is run, decompressed or decrypted.");
@@ -1058,6 +1082,22 @@ mod tests {
         src.size_bytes = 1 << 30;
         let answer = answer(&src, 1, &TimeDisplay::absolute_utc());
         assert!(fact(region(&regions(&answer), "file"), "SHA-1 and MD5").starts_with("Not computed"));
+    }
+
+    #[test]
+    fn a_tool_that_declined_the_sample_says_why() {
+        let mut src = sample();
+        src.ghidra = Some(json!({"ghidra": {
+            "capa": {"unsupported": "unsupported architecture -- capa's default backend covers only x86/amd64/arm64"},
+            "floss": {"error": "floss timed out"}
+        }}));
+        let answer = answer(&src, 1, &TimeDisplay::absolute_utc());
+        let regions = regions(&answer);
+        assert_eq!(
+            region(&regions, "capa")["empty"],
+            "capa does not cover this sample: unsupported architecture -- capa's default backend covers only x86/amd64/arm64."
+        );
+        assert_eq!(region(&regions, "floss")["empty"], "FLOSS failed on this sample: floss timed out.");
     }
 
     #[test]
