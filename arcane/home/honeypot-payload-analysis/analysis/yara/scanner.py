@@ -259,12 +259,24 @@ def scan_batch(rules: RuleSet, paths: list) -> tuple[dict, dict, str]:
 def scan_all(rules: RuleSet) -> dict:
     previous = load_previous()
     samples, errors, todo = {}, [], []
+    # #4042: a hardlink alias (the SHA-256 name next to the MD5 name after a re-key)
+    # is the same inode as a file that already has a result. It costs a stat, not a
+    # scan: reuse by (device, inode, size, mtime_ns) as well as by name.
+    by_inode: dict = {}
+    pending_alias: dict = {}
+    entries = []
     for path in candidates():
         try:
             stat = path.stat()
         except OSError as error:
             errors.append(f"{path}: {error}")
             continue
+        entries.append((path, stat))
+    for path, stat in entries:
+        prev = previous.get(path.name, previous.get(path.name.lower(), {}))
+        if stat.st_size <= MAX_BYTES and fresh(prev, stat, rules.version):
+            by_inode.setdefault((stat.st_dev, stat.st_ino), prev)
+    for path, stat in entries:
         key = path.name.lower()
         source = path.parts[2] if len(path.parts) > 2 else "payloads"
         prev = previous.get(path.name, previous.get(key, {}))
@@ -281,6 +293,16 @@ def scan_all(rules: RuleSet) -> dict:
         if fresh(prev, stat, rules.version):
             samples[key] = {**prev, "source": source}
             continue
+        inode = (stat.st_dev, stat.st_ino)
+        alias = by_inode.get(inode)
+        if alias is not None and fresh(alias, stat, rules.version):
+            samples[key] = {**alias, "source": source}
+            continue
+        if inode in pending_alias:
+            # Same inode as a file queued for scanning this cycle: copy its result after.
+            pending_alias[inode].append((key, source))
+            continue
+        pending_alias[inode] = []
         todo.append((path, stat, key, source))
     for start in range(0, len(todo), 100):
         batch = todo[start : start + 100]
@@ -310,6 +332,8 @@ def scan_all(rules: RuleSet) -> dict:
             except OSError as error:
                 result["error"] = str(error)[:500]
             samples[key] = result
+            for alias_key, alias_source in pending_alias.get((stat.st_dev, stat.st_ino), []):
+                samples[alias_key] = {**result, "source": alias_source}
         # A full rescan takes hours: publish what is done after every batch,
         # with the not-yet-rescanned samples' previous results kept, so the
         # importer and the dashboard never lose a sample meanwhile.
