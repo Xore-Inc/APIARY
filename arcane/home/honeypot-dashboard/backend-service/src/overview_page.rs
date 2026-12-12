@@ -284,17 +284,15 @@ fn dashboard_query(parts: &str) -> crate::dashboard::DashboardQuery {
 /// The heatmap of the selected sensors, and what the picker offers.
 fn activity_answer(dashboard: Option<&Value>, raw: Option<&str>, now: DateTime<Utc>) -> Value {
     let Some(rows) = dashboard.and_then(|d| d["heatmap"].as_array()) else {
-        return json!({"rows": null, "offered": [], "selected": [], "counts": [], "start": null, "empty_text": null});
+        return json!({"rows": null, "offered": [], "selected": [], "options": [], "start": null, "empty_text": null});
     };
     let offered: Vec<String> = rows.iter().map(|r| text(&r["sensor"]).to_string()).collect();
     let picked = selected(raw, &offered);
     let cells = |row: &Value| -> Vec<u64> { row["cells"].as_array().into_iter().flatten().map(|c| u(&c["count"])).collect() };
-    let counts: Vec<Value> = rows
+    // The picker's options, each with its 24-hour total.
+    let options: Vec<Value> = rows
         .iter()
-        .map(|row| {
-            let total: u64 = cells(row).iter().sum();
-            json!({"sensor": row["sensor"], "count": total, "count_display": display::count(total)})
-        })
+        .map(|row| json!({"value": row["sensor"], "count": cells(row).iter().sum::<u64>()}))
         .collect();
     let shown: Vec<Value> = rows
         .iter()
@@ -305,7 +303,7 @@ fn activity_answer(dashboard: Option<&Value>, raw: Option<&str>, now: DateTime<U
         "rows": shown,
         "offered": offered,
         "selected": picked,
-        "counts": counts,
+        "options": options,
         "start": (now - Duration::hours(24)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         "empty_text": (picked.is_empty() && !offered.is_empty()).then_some("Select one or more sensors to see their hourly activity."),
     })
@@ -633,7 +631,7 @@ mod tests {
         let all = activity_answer(Some(&d), None, now);
         assert_eq!(all["offered"], json!(["cowrie", "dionaea"]));
         assert_eq!(all["rows"].as_array().unwrap().len(), 2);
-        assert_eq!(all["counts"][0], json!({"sensor": "cowrie", "count": 5, "count_display": "5"}));
+        assert_eq!(all["options"][0], json!({"value": "cowrie", "count": 5}));
         let one = activity_answer(Some(&d), Some("dionaea,nope"), now);
         assert_eq!(one["selected"], json!(["dionaea"]));
         assert_eq!(one["rows"], json!([{"sensor": "dionaea", "cells": [1]}]));
