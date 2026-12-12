@@ -332,9 +332,17 @@ def test_lint_runs_offline_in_the_sigma_image():
         "without checks nothing extra is mounted or sent",
     )
     report_llm.sigma_image = lambda: "apiary-sigma:test"
+    # The host's own rules root (the homeserver has /var/lib/apiary/rules/custom-sigma since
+    # #4417) must not change what this case sees: point it at an empty directory.
+    import tempfile as _tempfile
+
+    old_root_plain = report_llm.RULES_ROOT
     try:
-        report_llm.lint("title: x", "m", "ref", checks={"own": {}}, runner=runner)
+        with _tempfile.TemporaryDirectory() as empty_root:
+            report_llm.RULES_ROOT = empty_root
+            report_llm.lint("title: x", "m", "ref", checks={"own": {}}, runner=runner)
     finally:
+        report_llm.RULES_ROOT = old_root_plain
         report_llm.sigma_image = old
     check(
         json.loads(seen["input"])["checks"] == {"own": {}}
