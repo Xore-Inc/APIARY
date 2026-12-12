@@ -15,10 +15,10 @@
 # before disabling enforcing.
 # system into a running APIARY VPS edge host (Docker, WireGuard, the
 # firewall, the NIC offload fix, the vps/ stack checkout, secret restore
-# from the LAN backup, and starting the Compose stack). It does NOT
+# from the homeserver's USB archive, and starting the Compose stack). It does NOT
 # partition disks or install the OS itself, and it does NOT issue the
 # Cloudflare origin TLS certificate -- it restores the existing one from the
-# LAN backup (step_restore_certs); issuing or renewing one is a manual
+# newest essentials archive on the homeserver USB disk (step_restore_env, #4517); issuing or renewing one is a manual
 # Cloudflare-dashboard procedure, documented in docs/CGNAT-DEPLOYMENT.md,
 # "Origin certificate" (#3328).
 #
@@ -106,8 +106,19 @@ for _cand in \
     APIARY_HUB_PEERS="$(readlink -f "$_cand")"; break
   fi
 done
+# The restore helper (#4517): fetches vps.env and the origin certificate out of the newest
+# essentials archive on the homeserver USB disk. Same lookup as the hub files above.
+APIARY_VPS_RESTORE_SH=""
+for _cand in \
+  "${APIARY_VPS_RESTORE_SH_OVERRIDE:-}" \
+  "$(dirname "$INSTALLER_SELF_PATH")/vps-restore-from-usb.sh" \
+  "$INSTALL_SELF_LIB_DIR/vps-restore-from-usb.sh"; do
+  if [[ -n "$_cand" && -r "$_cand" ]]; then
+    APIARY_VPS_RESTORE_SH="$(readlink -f "$_cand")"; break
+  fi
+done
 # shellcheck disable=SC2034  # consumed by install_common_install_self
-INSTALL_SELF_EXTRA_FILES=("$APIARY_HUB_PEER_SH" "$APIARY_HUB_PEERS")
+INSTALL_SELF_EXTRA_FILES=("$APIARY_HUB_PEER_SH" "$APIARY_HUB_PEERS" "$APIARY_VPS_RESTORE_SH")
 
 # This script's summary carries a trailer the homeserver's does not: the
 # freshly generated WireGuard public key, which is the value the operator has
@@ -148,8 +159,18 @@ fi
 # shellcheck disable=SC1090
 source "$CONFIG_FILE"
 
+# #4517: BACKUP_HOST_PATH named a staged folder on a backup host that no longer exists.
+# The secrets now come out of the newest archive on the homeserver's USB disk
+# (BACKUP_ARCHIVE_DIR, BACKUP_PASSPHRASE_FILE below).
+BACKUP_ARCHIVE_DIR="${BACKUP_ARCHIVE_DIR:-/mnt/usb-recovery/apiary-backups}"
+BACKUP_PASSPHRASE_FILE="${BACKUP_PASSPHRASE_FILE:-/etc/apiary-backup.pass}"
+if [[ -n "${BACKUP_HOST_PATH:-}" ]]; then
+  echo "NOTE: BACKUP_HOST_PATH is ignored since #4517 -- the VPS secrets come from the" >&2
+  echo "      newest essentials archive in $BACKUP_ARCHIVE_DIR on $BACKUP_HOST_USER@${BACKUP_HOST:-?}." >&2
+fi
+
 for var in GIT_REPO_URL GIT_REF VPS_WG_ADDRESS HOME_WG_ADDRESS \
-  BACKUP_HOST BACKUP_HOST_USER BACKUP_HOST_KEY BACKUP_HOST_PATH; do
+  BACKUP_HOST BACKUP_HOST_USER BACKUP_HOST_KEY; do
   if [[ -z "${!var:-}" || "${!var}" == *'<'*'>'* ]]; then
     echo "Config value $var is unset or still a <PLACEHOLDER> in $CONFIG_FILE." >&2
     echo "Fill in every field before running unattended." >&2
@@ -595,10 +616,12 @@ step_stage_vps_dir() {
 }
 
 # ---------------------------------------------------------------------------
-# Phase 7 -- secret restore from the LAN backup host. Mirrors
-# install-homeserver.sh's step_restore_env_files mechanism, adapted for the
-# VPS's single-directory layout (one .env, one certs/ pair) instead of one
-# subfolder per Dockge stack.
+# Phase 7 -- secret restore from the newest essentials archive on the homeserver's
+# USB disk (#4517), over the WireGuard tunnel. The VPS needs vps/.env and the Traefik
+# origin certificate pair; both live in the archive (docs/BACKUP-ESSENTIALS.md). The
+# archive is copied here and opened here with BACKUP_PASSPHRASE_FILE (mode 0600, placed
+# by the operator before the run, like on the homeserver); the passphrase never leaves
+# this host. No staged folder on any other machine is involved.
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
 # Phase 7b -- pin the capture NIC to whatever this machine actually calls it.
@@ -638,36 +661,48 @@ step_container_watchdog() {
 }
 
 step_restore_env() {
-  local src="${BACKUP_HOST_PATH}/vps/.env"
-  if with_retry 3 5 scp -i "$BACKUP_HOST_KEY" -P 22 -o StrictHostKeyChecking=accept-new \
-    -o ConnectTimeout=10 "${BACKUP_HOST_USER}@${BACKUP_HOST}:${src}" /root/vps/.env 2>/dev/null; then
-    chmod 600 /root/vps/.env
-    echo "restored .env from $src"
-  else
-    echo "WARNING: no backed-up .env found for VPS at $src -- copy vps/.env.example to"
-    echo "/root/vps/.env and fill in every CHANGE_ME by hand before starting the stack."
+  # Fetches vps.env AND the origin certificate pair in one pass (one 150 MB copy, not
+  # two); step_restore_certs below only checks what landed.
+  local stage rc=0
+  stage=$(mktemp -d /root/.vps-restore.XXXXXX)
+  chmod 700 "$stage"
+  if [[ -z "$APIARY_VPS_RESTORE_SH" ]]; then
+    echo "vps-restore-from-usb.sh not found beside this script or in the --install-self staging dir." >&2
+    rm -rf "$stage"; return 1
   fi
+  bash "$APIARY_VPS_RESTORE_SH" --host "$BACKUP_HOST" --user "$BACKUP_HOST_USER" --key "$BACKUP_HOST_KEY" \
+    --archive-dir "$BACKUP_ARCHIVE_DIR" --passphrase-file "$BACKUP_PASSPHRASE_FILE" --out "$stage" || rc=$?
+  case "$rc" in
+    0)
+      install -m 600 "$stage/vps.env" /root/vps/.env
+      install -d -m 750 /root/vps/traefik/certs
+      install -m 644 "$stage/origin.pem" /root/vps/traefik/certs/origin.pem
+      install -m 600 "$stage/origin-key.pem" /root/vps/traefik/certs/origin-key.pem
+      echo "restored .env and the origin certificate pair from the homeserver USB archive"
+      ;;
+    3)
+      echo "WARNING: no essentials archive reachable on $BACKUP_HOST -- copy vps/.env.example to"
+      echo "/root/vps/.env and fill in every CHANGE_ME by hand before starting the stack."
+      rc=0
+      ;;
+    *)
+      echo "FAILED: an archive exists on $BACKUP_HOST but its VPS files could not be restored (see above)." >&2
+      ;;
+  esac
+  rm -rf "$stage"
+  return "$rc"
 }
 
 step_restore_certs() {
-  # Restoring the existing Cloudflare origin cert from backup is the only
-  # path this script automates. If the backup genuinely has no certs
-  # (first-ever install, not a rebuild), this step warns and Traefik cannot
-  # serve TLS until one is issued and placed by hand -- the procedure is
-  # docs/CGNAT-DEPLOYMENT.md, "Origin certificate" (#3328).
+  # The certificates were restored with .env by step_restore_env. If the archive
+  # genuinely has none (first-ever install, not a rebuild), Traefik cannot serve TLS
+  # until one is issued and placed by hand -- docs/CGNAT-DEPLOYMENT.md, "Origin
+  # certificate" (#3328).
   install -d -m 750 /root/vps/traefik/certs
-  local ok=1
-  for f in origin.pem origin-key.pem; do
-    if ! with_retry 3 5 scp -i "$BACKUP_HOST_KEY" -P 22 -o StrictHostKeyChecking=accept-new \
-      -o ConnectTimeout=10 "${BACKUP_HOST_USER}@${BACKUP_HOST}:${BACKUP_HOST_PATH}/vps/traefik/certs/${f}" \
-      "/root/vps/traefik/certs/${f}" 2>/dev/null; then
-      ok=0
-    fi
-  done
   chmod 600 /root/vps/traefik/certs/origin-key.pem 2>/dev/null || true
   chmod 644 /root/vps/traefik/certs/origin.pem 2>/dev/null || true
-  if [[ "$ok" -eq 0 ]]; then
-    echo "WARNING: could not restore both origin.pem and origin-key.pem from backup."
+  if [[ ! -s /root/vps/traefik/certs/origin.pem || ! -s /root/vps/traefik/certs/origin-key.pem ]]; then
+    echo "WARNING: origin.pem and origin-key.pem are not both in place."
     echo "Traefik will not serve TLS until real certificates are placed at"
     echo "/root/vps/traefik/certs/ by hand."
   fi
@@ -800,10 +835,10 @@ run_step clone-repo "Clone/update APIARY to $REPO_DIR" step_clone_repo
 run_step firewall-honeypot-ports "Open honeypot ports (vps/honeypot-firewall.sh)" step_firewall_honeypot_ports
 run_step nic-gro-fix "Disable virtio-net hardware GRO (#342)" step_nic_gro_fix
 run_step stage-vps-dir "Stage vps/ into /root/vps" step_stage_vps_dir
-run_step restore-env "Restore .env from LAN backup" step_restore_env
+run_step restore-env "Restore .env + origin certs from the homeserver USB archive" step_restore_env
 run_step capture-interface "Pin the capture NIC to this host's own name" step_capture_interface
 run_step container-watchdog "Force-start containers dockerd's restart policy failed to bring back (#2898)" step_container_watchdog
-run_step restore-certs "Restore Traefik origin certs from LAN backup" step_restore_certs
+run_step restore-certs "Check the Traefik origin certs are in place" step_restore_certs
 run_step render-traefik-dynamic "Substitute real domain into dynamic.yml" step_render_traefik_dynamic
 run_step prepare-log-dirs "Create host-side log/pcap directories" step_prepare_log_dirs
 run_step compose-up "docker compose up -d --build --remove-orphans" step_compose_up
