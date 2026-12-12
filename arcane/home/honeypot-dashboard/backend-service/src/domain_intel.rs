@@ -239,6 +239,17 @@ pub struct RdapQuery {
     domain: String,
 }
 
+/// The registration facts already known for a host's registrable domain,
+/// without a registry lookup: the cached answer while it is fresh, else
+/// `None` ("not yet enriched"). The run viewer's web pages read this
+/// (apiary-dashboard#612), so listing pages never spends the lookup budget.
+pub(crate) async fn known(host: &str) -> Option<Value> {
+    let domain = registrable(host)?;
+    let guard = intel().lock().await;
+    let hit = guard.cache.get(&domain)?;
+    (hit.ok && hit.at.elapsed() < ANSWER_TTL).then(|| hit.value.clone())
+}
+
 #[utoipa::path(get, path = "/api/v1/intel/rdap", summary = "Registration facts of a domain from its registry's RDAP service (#4338): created, age, registrar, registrant, status. Cached 24 h, rate-limited; only the registrable domain name is sent upstream.",
     params(("domain" = inline(String), Query, description = "A host or domain name; the registrable domain is looked up.")),
     responses(

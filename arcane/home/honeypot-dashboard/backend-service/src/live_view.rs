@@ -406,6 +406,23 @@ fn artifact_path(dirs: &host_fs::Dirs, root: Root, name: &str) -> Option<std::pa
     host_fs::local::contained_path(dirs, root, name).ok()
 }
 
+/// The bytes of one of a sandbox child's run-side files (`kind` as in
+/// `artifact_candidates`), for the backend's own reads (the run viewer's
+/// web pages, apiary-dashboard#612). `Ok(None)`: the run kept no such file
+/// (yet), or this backend reaches host files through a gateway. Files over
+/// `cap` bytes are refused rather than read.
+pub(crate) async fn read_artifact(child: &WorkbenchChild, kind: &str, cap: u64) -> Result<Option<Vec<u8>>, String> {
+    let Some((root, names)) = artifact_candidates(child, kind) else { return Ok(None) };
+    let HostFs::Local = host_fs::host() else { return Ok(None) };
+    let dirs = host_fs::Dirs::from_env();
+    let Some(path) = names.iter().find_map(|name| artifact_path(&dirs, root, name)) else { return Ok(None) };
+    let size = tokio::fs::metadata(&path).await.map_err(|err| err.to_string())?.len();
+    if size > cap {
+        return Err(format!("the run's {kind} file is {size} bytes, over the {cap}-byte read limit"));
+    }
+    tokio::fs::read(&path).await.map(Some).map_err(|err| err.to_string())
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/workbench/runs/{id}/artifacts/{analyzer_id}/{kind}",
