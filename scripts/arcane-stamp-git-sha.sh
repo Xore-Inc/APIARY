@@ -61,8 +61,11 @@ if [[ -z "$ARCANE_API_KEY_FILE" || ! -r "$ARCANE_API_KEY_FILE" ]]; then
 fi
 
 # The sync list, the key on stdin as a header line.
-syncs=$({ printf 'X-API-Key: '; cat "$ARCANE_API_KEY_FILE"; } |
-  curl -sS -f -m 60 -H @- "${ARCANE_URL%/}/api/agents/0/gitops/syncs?limit=100")
+key_header() {
+  printf 'X-API-Key: '
+  cat "$ARCANE_API_KEY_FILE"
+}
+syncs=$(key_header | curl -sS -f -m 60 -H @- "${ARCANE_URL%/}/api/agents/0/gitops/syncs?limit=100")
 
 commit=$(SOURCE_SYNC="$SOURCE_SYNC" python3 -c '
 import json, os, sys
