@@ -33,7 +33,7 @@
 # adjudicates -- portbridge's record on the raw path, the forwarded chain
 # on the proxied one. It must run after router_patch.py, whose output it
 # matches on.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:f6e175e05c7533f82b849424990f6610ff441cdf33939f88d1c4406f6cba247b AS build
 RUN apk add --no-cache python3 git
 ARG HELLPOT_REF=0ba62c99ea4599ec32474e4982a8ea4d4105c471
 WORKDIR /build

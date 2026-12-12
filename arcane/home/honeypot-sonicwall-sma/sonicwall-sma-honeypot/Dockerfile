@@ -1,6 +1,6 @@
 # SonicWall SMA1000 Work Place/AMC decoy for the CVE-2026-83548/83549
 # SSRF+RCE chain (#3033) -- see main.go's own doc comment.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:f6e175e05c7533f82b849424990f6610ff441cdf33939f88d1c4406f6cba247b AS build
 WORKDIR /src
 COPY go.mod .
 COPY *.go ./

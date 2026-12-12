@@ -7,7 +7,7 @@
 # module, on our patched alpine base plus jq (the healthcheck needs it). Runs as
 # root like upstream: the host's GeoIP directory is owned by another uid and the
 # stack grants only DAC_OVERRIDE.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:f6e175e05c7533f82b849424990f6610ff441cdf33939f88d1c4406f6cba247b AS build
 ARG GEOIPUPDATE_VERSION=v8.0.0
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 RUN go install -ldflags "-s -w" "github.com/maxmind/geoipupdate/v8/cmd/geoipupdate@${GEOIPUPDATE_VERSION}" \

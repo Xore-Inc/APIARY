@@ -14,7 +14,7 @@
 # requirements.txt lifts msgpack, pyasn1 and urllib3 above the fixed
 # versions. Rebuild on a host WITH internet; the containers run on
 # an internal macvlan or the guarded egress bridge only.
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:0ac18fe34ccef71d28e21e60b9ad97e0dc624ba96f78de2029638661e8b79935
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \

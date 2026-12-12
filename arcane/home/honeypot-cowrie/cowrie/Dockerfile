@@ -14,7 +14,7 @@
 # build stage only; the final image gets the venv, not uv.
 FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
 
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5 AS builder
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:0ac18fe34ccef71d28e21e60b9ad97e0dc624ba96f78de2029638661e8b79935 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -140,7 +140,7 @@ RUN chmod +x \
 RUN chown -R cowrie:cowrie /cowrie
 
 # ---- Stage 2: lean runtime ----
-FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:03dcdbd5884394f64fe80fd54aff9ed7687af2a9d3e4ad09a62ff43c5d9a32f5
+FROM ghcr.io/xore-inc/base-debian:trixie-slim@sha256:0ac18fe34ccef71d28e21e60b9ad97e0dc624ba96f78de2029638661e8b79935
 
 ENV DEBIAN_FRONTEND=noninteractive
 # #3964: upgrade the packages this layer inherits from the trixie-slim digest to

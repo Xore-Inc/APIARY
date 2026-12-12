@@ -374,7 +374,7 @@ services:
   # overlap is with our composable template's pattern, not EveBox's.
   evebox:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:149bd4cf0a81289c9a6049d1225a662f41af0f147d3ea00a56c03c0cf95fb0e3
+    image: ghcr.io/xore-inc/base-evebox:0.32.0@sha256:b6436207598ba528bcea3fe6aab7c2d598e6ffac0b2cd8ea2248e825a4c7b36f
     container_name: hp-evebox
     restart: unless-stopped
     command:
@@ -679,7 +679,7 @@ services:
   # needed for the chmod once root no longer owns the path post-chown).
   arkime-pcap-init:
     <<: *runtime-defaults
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:e7f8a38304e0c612a9c725f5ce4b94e87231fdb941aee3b681b9007aba52a3b8
+    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:f2734445ca804a0267809560aaa037c5bbe746f0abaac33e4e3231ff67ca8b56
     container_name: hp-arkime-pcap-init
     restart: "no"
     entrypoint: ["/bin/sh", "-c"]
@@ -701,7 +701,7 @@ services:
     # the exact deadlock this container hit live -- "Waiting for reader
     # slot N to drain, finishWaiting=255" repeating forever until manually
     # restarted. v6.8.0 is the latest stable release and includes it.
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:e7f8a38304e0c612a9c725f5ce4b94e87231fdb941aee3b681b9007aba52a3b8
+    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:f2734445ca804a0267809560aaa037c5bbe746f0abaac33e4e3231ff67ca8b56
     container_name: hp-arkime-capture
     restart: unless-stopped
     # Offline import mode: -R watches the locally synced pcap dir (see
@@ -856,7 +856,7 @@ services:
     <<: *runtime-defaults
     # #1497: pinned for the same reason as arkime-capture above -- keep
     # both in lockstep, same image either way.
-    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:e7f8a38304e0c612a9c725f5ce4b94e87231fdb941aee3b681b9007aba52a3b8
+    image: ghcr.io/xore-inc/base-arkime:v6.9.2@sha256:f2734445ca804a0267809560aaa037c5bbe746f0abaac33e4e3231ff67ca8b56
     container_name: hp-arkime-viewer
     restart: unless-stopped
     # #126: waits on the marker directly instead of depends_on-ing

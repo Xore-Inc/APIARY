@@ -929,7 +929,7 @@ services:
   # mounted yaml is ignored entirely and pcap-log never activates.
   # =====================================================================
   suricata-update:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:85f4c832762bdc9c0c7a320ebba098caf52ea6bb36da97c85e6f71e1f2b7b374
     container_name: hp-suricata-update
     restart: "no"
     network_mode: host
@@ -957,7 +957,7 @@ services:
           --no-reload
 
   suricata:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:85f4c832762bdc9c0c7a320ebba098caf52ea6bb36da97c85e6f71e1f2b7b374
     container_name: hp-suricata
     restart: unless-stopped
     network_mode: host
@@ -1015,7 +1015,7 @@ services:
   # cold-start guarantee -- it only keeps an already-running Suricata's
   # rules current. See suricata-rules-refresh.sh for the reload mechanism.
   suricata-rules-refresh:
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:85f4c832762bdc9c0c7a320ebba098caf52ea6bb36da97c85e6f71e1f2b7b374
     container_name: hp-suricata-rules-refresh
     restart: unless-stopped
     network_mode: host
@@ -1176,7 +1176,7 @@ services:
   # still 403 through it -- same check honeypot-utilities' own comment
   # documents having done for that instance.
   docker-socket-proxy:
-    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:7c884a23ffce5c39bb3dfd9ae305454b9f8d5e59cdf5871a476d3a37405358ac
+    image: ghcr.io/xore-inc/base-docker-socket-proxy:3.4@sha256:21296081fa30e5544f119235ad8ed007ee7baacba844b75a657ea37c810548fd
     container_name: docker-socket-proxy
     restart: unless-stopped
     environment:

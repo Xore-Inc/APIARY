@@ -106,7 +106,7 @@ services:
     # #3923: follows Keycloak to the derived base (postgres 18.7 plus the
     # distribution's package fixes, gosu rebuilt; base-images/postgres-18.7-bookworm).
     # Same major, same PGDATA layout, so the volume opens unchanged.
-    image: ghcr.io/xore-inc/base-postgres:18.7-bookworm@sha256:3663958aad2a15cec355a7070a95e6e5eac5a0106f908920c4681d77db8adbe6
+    image: ghcr.io/xore-inc/base-postgres:18.7-bookworm@sha256:3adec2a96e877c2a8b142aa8f1956948dc8aee786729f80d31f7914f6312719c
     environment:
       POSTGRES_DB: ghosts
       POSTGRES_USER: ghosts
