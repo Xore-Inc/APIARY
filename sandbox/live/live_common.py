@@ -221,6 +221,7 @@ def publish_active(
                 "extend_max",
                 "idle_fallback",
                 "boot_allowance",
+                "reboot_allowance",
             )
             if k in control
         }
