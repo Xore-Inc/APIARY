@@ -5,8 +5,11 @@ condition naming a selection that does not exist, a medium-severity validator
 finding, a d3fend tag). Needs pySigma: it skips without it, and runs in full
 inside the apiary-sigma image, where the drainer runs the linter:
 
-  docker run --rm --network none -v "$PWD/analysis/ghidra/worker:/w:ro" \\
+  docker run --rm --network none -v "$PWD/analysis/ghidra/worker:/w:ro" -v "$PWD/scripts/sigma_feeds.py:/opt/sigma_feeds.py:ro" \\
+    -v "$PWD/scripts/upstream-rule-feeds.py:/opt/upstream-rule-feeds.py:ro" \\
     --entrypoint python3 "$(cat /usr/local/libexec/apiary-feeds/sigma-image)" -I /w/tests/test_sigma_lint.py
+
+(The two scripts are mounted into /opt as report_llm.lint() does.)
 """
 
 from __future__ import annotations
@@ -308,7 +311,70 @@ def test_gate():
     )
 
 
+def test_custom_write():
+    """#4417: a rule that passes the gate is written to apiary/custom with its provenance."""
+    import tempfile
+
+    tools = setup()
+    if tools is None:
+        print(
+            "  SKIP  custom-rule checks (pySigma not installed; run this inside the apiary-sigma image)"
+        )
+        return
+    validators, backend = tools
+    own_ev = {
+        "TargetObject": rf"HKU\{SID}\Software\Microsoft\Windows\CurrentVersion\Run\ApiaryRebootProof",
+        "EventType": "SetValue",
+    }
+    base = {"own": {"registry_set": [own_ev]}, "baseline": {"registry_set": []}, "baseline_runs": 4}
+    with tempfile.TemporaryDirectory() as root:
+        os.mkdir(os.path.join(root, "custom-sigma"))
+        checks = {**base, "host_tokens": TOKENS, "custom_root": root}
+        r = sigma_lint.lint_one(RUN_KEY, "model-x", *tools, checks, "run_abc")
+        written = r.get("custom") or {}
+        check(
+            r["ok"] and written.get("created") is True,
+            f"a passing rule is written to custom-sigma ({written})",
+        )
+        files = os.listdir(os.path.join(root, "custom-sigma"))
+        text = open(os.path.join(root, "custom-sigma", files[0])).read() if files else ""
+        check(
+            len(files) == 1
+            and "apiary_source: apiary/custom" in text
+            and "generated_by: model-x" in text
+            and "run: run_abc" in text,
+            "the file carries its provenance (source, model, run)",
+        )
+        check(SID not in text, "the stored rule is the generalised one, without the guest's SID")
+        broad = RUN_KEY.replace(
+            rf"TargetObject: 'HKU\{SID}\Software\Microsoft\Windows\CurrentVersion\Run\ApiaryRebootProof'",
+            "TargetObject|contains: '\\CurrentVersion\\Run\\'",
+        ).replace("Run key written", "Broad run key written")
+        checks["baseline"] = {
+            "registry_set": [
+                {
+                    "TargetObject": r"HKU\S-1-5-21-1-2-3-1001\Software\Microsoft\Windows\CurrentVersion\Run\OneDrive"
+                }
+            ]
+        }
+        r = sigma_lint.lint_one(broad, "model-x", *tools, checks, "run_abc")
+        check(
+            not r["ok"]
+            and "custom" not in r
+            and len(os.listdir(os.path.join(root, "custom-sigma"))) == 1,
+            "a rejected rule is not written",
+        )
+        r = sigma_lint.lint_one(
+            RUN_KEY.replace("Run key written", "No root run key written"),
+            "m",
+            *tools,
+            {**base, "host_tokens": TOKENS},
+        )
+        check(r["ok"] and "custom" not in r, "without custom_root nothing is written")
+
+
 if __name__ == "__main__":
+    test_custom_write()
     test_documents_and_stamp()
     test_lint()
     test_generalise()
