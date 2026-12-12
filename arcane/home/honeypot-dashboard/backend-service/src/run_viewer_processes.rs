@@ -409,8 +409,10 @@ fn answer(sandbox: &Value, q: &ProcessesQuery) -> Value {
     let nodes = nest(slice, &on_page);
     let shown_text = if pages > 1 {
         format!("Page {page} of {pages}: rows {} to {} of {}", (page - 1) * PAGE_SIZE + 1, ((page - 1) * PAGE_SIZE + PAGE_SIZE).min(total), count(total as u64))
+    } else if total == 1 {
+        "1 process".to_string()
     } else {
-        String::new()
+        format!("{} processes", count(total as u64))
     };
     let empty_text = if filtering {
         "No process matches the filter."
@@ -504,6 +506,7 @@ mod tests {
     fn the_tree_starts_at_the_payload_nested_with_badges_and_counters() {
         let a = answer(&windows(), &q(None, None, None));
         assert_eq!(a["source"], "tree");
+        assert_eq!(a["shown_text"], "5 processes");
         assert_eq!(a["total"], 5);
         assert_eq!(pids(&a["nodes"]), [(8888, 0), (952, 1), (4000, 2), (4100, 3), (7000, 0)]);
         let root = &a["nodes"][0];
