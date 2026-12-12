@@ -6,7 +6,7 @@ A runner starts this next to its guest for every run with live video:
 
     live_control.py serve --route R --run-id ID --domain D --control-mode M
         --duration S --extend-max S --idle-fallback S --boot-allowance S
-        --actions FILE
+        [--reboot-allowance S] --actions FILE
 
 It is the only writer of the route's control state
 (/run/apiary-live/control/<route>.state.json, root 0600) and of the run's
@@ -110,6 +110,7 @@ class Control:
         idle_fallback: int,
         boot_allowance: int,
         actions: Path,
+        reboot_allowance: int = 0,
         now: float,
         sender=send_key,
         directory: Path | None = None,
@@ -125,7 +126,11 @@ class Control:
             extend_max = 0
         self.idle_fallback = max(15, int(idle_fallback))
         self.started = now
-        self.ends_by = now + boot_allowance + duration
+        # #4431: an automation profile that reboots the guest costs a shutdown,
+        # a boot and a logon; the runner observes that much longer, so the
+        # session ends that much later and the workspace says why.
+        self.reboot_allowance = max(0, int(reboot_allowance))
+        self.ends_by = now + boot_allowance + self.reboot_allowance + duration
         self.cap_ends_by = self.ends_by + (max(0, extend_max) if self.controllable else 0)
         self.mode = "analyst" if control_mode == "manual" else "automation"
         self.mode_since = now
@@ -170,6 +175,7 @@ class Control:
             "started": int(self.started),
             "ends_by": int(self.ends_by),
             "cap_ends_by": int(self.cap_ends_by),
+            "reboot_allowance": self.reboot_allowance,
             "idle_fallback": self.idle_fallback if self.controllable else 0,
             "stopping": self.stopping,
             "ended": self.ended,
@@ -346,6 +352,7 @@ def serve(args) -> int:
         extend_max=args.extend_max,
         idle_fallback=args.idle_fallback,
         boot_allowance=args.boot_allowance,
+        reboot_allowance=args.reboot_allowance,
         actions=Path(args.actions),
         now=time.time(),
         fixed_end=args.fixed_end,
@@ -386,6 +393,7 @@ def main(argv=None) -> int:
     s.add_argument("--extend-max", type=int, default=0)
     s.add_argument("--idle-fallback", type=int, default=120)
     s.add_argument("--boot-allowance", type=int, default=0)
+    s.add_argument("--reboot-allowance", type=int, default=0)
     s.add_argument("--actions", required=True)
     s.add_argument(
         "--fixed-end",

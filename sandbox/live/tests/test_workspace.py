@@ -265,6 +265,23 @@ class ControlMachine(unittest.TestCase):
         ctl.tick(ctl.cap_ends_by + 2)
         self.assertEqual(self.actions()[-1], "refused")
 
+    def test_a_reboot_moves_the_end_and_says_so(self):
+        # #4431: the automation's reboot adds its allowance to the session.
+        ctl = self.make(reboot_allowance=120)
+        self.assertEqual(ctl.ends_by, 1000 + 20 + 120 + 120)
+        self.assertEqual(ctl.cap_ends_by, ctl.ends_by + 300)
+        ctl.write(1000)
+        state = live_common.read_control("linux-sandbox", "run_" + "b" * 16, self.dir)
+        self.assertEqual(state["reboot_allowance"], 120)
+        ctl.tick(1000 + 20 + 120 + 1)
+        self.assertFalse(ctl.stopping)
+        ctl.tick(ctl.ends_by + 1)
+        self.assertTrue(ctl.stopping)
+
+    def test_no_reboot_publishes_zero(self):
+        ctl = self.make()
+        self.assertEqual(ctl.state(1000)["reboot_allowance"], 0)
+
     def test_manual_falls_back_to_automation_when_idle(self):
         ctl = self.make("manual")
         self.assertEqual(ctl.mode, "analyst")

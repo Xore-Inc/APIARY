@@ -1076,6 +1076,19 @@ jobs:
               uv pip install -q pyyaml
               python scripts/check-autoheal-labels.py
 
+          # #3514: the compose files are the whole deployment surface, and neither
+          # compose-drift-watch (live vs committed) nor the image scans (CVEs) ask
+          # whether a file grants too much. trivy has no compose parser, so this is
+          # a script: privileged, host network/PID, host-path and Docker-socket
+          # binds, dangerous capabilities, switched-off confinement, literal
+          # secrets. Every deliberate exposure is listed in the script with its
+          # reason (fail-closed, like check-public-leaks.py's ALLOWED_DOTENV).
+          - name: Compose misconfiguration (#3514)
+            home: true
+            run: |
+              uv pip install -q pyyaml
+              python scripts/check-compose-misconfig.py
+
           # #2320: every WORKER_LOOPS consumer boots through the same
           # apiary-backend entrypoint whose gate (#2183) refuses an empty
           # SERVICE_TOKEN unless APIARY_ALLOW_UNAUTH_DEV=1 -- both arrive as
@@ -1207,7 +1220,7 @@ jobs:
           - name: Docs regression tests (#2576)
             home: true
             run: |
-              uv pip install pytest
+              uv pip install pytest pyyaml
               python -m pytest tests/docs/ -v
 
           - name: "Dionaea SMB exploit-signature incidents (#622, #1775)"

@@ -471,7 +471,14 @@ retirement (`custom_retire` in the manifest, `retire` in `rules-meta.json`) once
 an upstream rule matches its sample. The Sigma equivalent for the #4146 run
 report is `sigma_coverage` / `write_custom_sigma` (evaluates the SigmaHQ rules
 of the events' log source on the run's events; the custom rule must fire on its
-own run and on no other run).
+own run and on no other run). A Sigma rule the report job
+offers (it passed the linter and the run/baseline gate, #4417) goes through that gate
+too: inside the sigma container, `sigma_lint.py` calls `write_custom_sigma` and the rule
+lands in `/var/lib/apiary/rules/custom-sigma/<id>.yml` with `apiary_source`, `generated_by`,
+`run`, `generated_at` and `coverage_release`. A rule an upstream SigmaHQ rule already
+covers is still offered, but not written (its `custom.reason` says so). The directory
+belongs to the sigma image's uid (`install-analysis-host.sh` creates it); the next
+`apiary-feeds-run.sh daily` build picks the files up (`load_rules` reads `custom-sigma/`).
 
 **IOC sources.** abuse.ch serves URLhaus, ThreatFox and MalwareBazaar exports
 only with an Auth-Key since 2026-10-21. Put it in `/etc/apiary/abusech-auth-key`

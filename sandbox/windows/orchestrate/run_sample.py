@@ -1952,6 +1952,7 @@ def detonate_inguest(
                 staged_obs,
                 out=out,
                 feeds=live_feeds(out, options, guest_capture, url_run, bool(pump), ids.eve),
+                reboot_allowance=winsbx.REBOOT_ALLOWANCE_SECONDS if reboot else 0,
             )
             # #4338 add. 2: the guest's CPU and memory over the run, for the replay.
             stop_stats = winsbx.start_stats_log(VM_DOMAIN, out / "stats.jsonl")
@@ -2387,7 +2388,14 @@ def live_feeds(
     return feeds
 
 
-def start_live(options: dict, job: str, obs: int, out: Path = None, feeds: dict = None):
+def start_live(
+    options: dict,
+    job: str,
+    obs: int,
+    out: Path = None,
+    feeds: dict = None,
+    reboot_allowance: int = 0,
+):
     """#4220: record the guest screen into the export directory and, when the
     run has its Workbench id, publish it to the live view bridge. #4338: with
     the run's live sources and control facts, and live_control.py beside it.
@@ -2424,6 +2432,8 @@ def start_live(options: dict, job: str, obs: int, out: Path = None, feeds: dict 
             "extend_max": int(options["extend_max_seconds"]),
             "idle_fallback": int(options["idle_fallback_seconds"]),
             "boot_allowance": winsbx.BOOT_ALLOWANCE_SECONDS,
+            # #4431: the automation's reboot, which the observation already includes.
+            "reboot_allowance": int(reboot_allowance),
             "started": int(time.time()),
         }
         try:
@@ -2468,6 +2478,8 @@ def start_live(options: dict, job: str, obs: int, out: Path = None, feeds: dict 
                         str(facts["idle_fallback"]),
                         "--boot-allowance",
                         str(facts["boot_allowance"]),
+                        "--reboot-allowance",
+                        str(facts["reboot_allowance"]),
                         "--actions",
                         str(out / "actions.jsonl"),
                     ],

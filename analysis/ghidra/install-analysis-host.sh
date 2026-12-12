@@ -369,6 +369,9 @@ install -m 0644 -o root -g root "$here/worker/llm_rules.py" "$target/worker/llm_
 install -m 0644 -o root -g root "$here/worker/report_llm.py" "$target/worker/report_llm.py"
 install -m 0644 -o root -g root "$here/worker/sigma_lint.py" "$target/worker/sigma_lint.py"
 install -m 0644 -o root -g root "$here/worker/sigma_events.py" "$target/worker/sigma_events.py"
+# #4417: apiary/custom for Sigma. A rule that passes the gate is written to custom-sigma/ by
+# sigma_lint.py inside the apiary-sigma image (uid 10941), so the directory is that user's.
+install -d -m 0755 -o 10941 -g 10941 /var/lib/apiary/rules/custom-sigma
 # #4338 part C: Rev·Deck profiles; ghidra-worker.py imports it as a sibling.
 install -m 0644 -o root -g root "$here/worker/revdeck_profiles.py" "$target/worker/revdeck_profiles.py"
 # ghidra-worker.py's generate_report() imports this as a local sibling

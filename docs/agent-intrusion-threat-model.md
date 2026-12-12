@@ -449,8 +449,63 @@ squarely phase 3's scope, not something to build inside this research pass.
 
 > **2026-10-30 (#3749):** the BFF and renderer analysed in this section were
 > `frontend-next`, removed after production moved to Xore-Inc/apiary-dashboard.
-> The cited `frontend-next/` paths are historical. Re-assessing these entries
-> against apiary-dashboard is #3751.
+> The cited `frontend-next/` paths are historical. The 2026-12-12
+> re-assessment against apiary-dashboard (#3751) follows; the entries below it are
+> the original text.
+
+**Re-assessment against apiary-dashboard (#3751, 2026-12-12).** Read from
+Xore-Inc/apiary-dashboard `main` (`src/server/`) and the running deployment, not from
+the old text. Paths below are in that repository unless they say APIARY.
+
+- **10.1 (ID token and session): the gap stands, the code moved.**
+  `src/server/oidc.server.ts` runs the authorization-code flow with PKCE and a
+  one-time `state` and `nonce` held in Redis, a signed browser binding cookie
+  (`loginBinding.ts`, login CSRF #353) the callback must present, and
+  `openid-client` checks the ID token against that nonce. The session
+  (`src/server/session.ts`) is an opaque 32-byte id in the `__Host-apiary_bff` cookie
+  (HttpOnly, Secure, same origin only); the record in Redis (`bff:session:*`) holds
+  `sub`, `username`, `role` and the ID token, with `EX` of 12 hours
+  (`SESSION_TTL_SECONDS`). The role is read once at sign-in from
+  `resource_access.<client>.roles`. Nothing re-reads it: a grep of `src/` for
+  introspection, userinfo, refresh-token use or a back-channel logout endpoint finds
+  none, and `/auth/logout` (same-origin only, #3153) ends the Redis session and sends
+  the browser to Keycloak's end-session URL with the ID token as hint. **Still
+  open:** a user disabled, demoted or logged out at the IdP keeps a working session,
+  with the role it had at sign-in, for up to 12 hours; the only revocation is deleting
+  the `bff:session:*` key. Tracked in Xore-Inc/apiary-dashboard#599. What changed for
+  the better: a revoked session answers 401 and `src/lib/reauth.ts` starts one sign-in
+  instead of a loop; `session-probe` (live checks) detects a store that forgot its
+  sessions (dash#565).
+- **10.2 (the BFF-to-Rust hop): stronger than the original text, one residual left.**
+  The shared `SERVICE_TOKEN` (`x-service-token`, constant-time compare, boot refused
+  when unset outside the dev override, `src/server/serviceToken.ts`, `policy.ts`) is
+  no longer enough alone. The production backend runs `IDENTITY_MODE=strict` and
+  `ACTOR_ASSERTION_MODE=enforce` (checked on the running containers 2026-12-12; the
+  contract is `docs/BACKEND-TRUST-BOUNDARY.md`): a request on the token must carry
+  an operator assertion, and the dashboard's own calls with no operator (the event
+  stream outside a request, share-link opens, the blocklist export) carry a service
+  assertion instead, sent alone. The scoped export credential (#4432) is a separate
+  Ed25519 identity per caller (`exportIdentity.ts`), kids revocable without a
+  redeploy through the denylist file. **Residual:** the bearer still exists and is
+  still a plain environment variable on the dashboard container (`SERVICE_TOKEN`, not
+  the `SERVICE_TOKEN_FILE` form the code also accepts), so it is
+  `/proc/<pid>/environ`-readable as §3 describes; holding it no longer makes a caller
+  an operator, but it still opens the machine-callable surface.
+- **10.3 (per-operator identity): the header is no longer the control.** The BFF
+  signs a per-call Ed25519 JWS (`src/server/actorAssertion.ts`: `EdDSA`, `iss`,
+  `aud=apiary-backend`, `nbf`, a one-time `jti`, bound to one request by `htm`/`htu`,
+  60 s lifetime). The backend holds only the public key, so neither the bearer nor
+  the backend's own environment can mint an operator (APIARY#3577, #4422, #4424).
+  This replaces the 10.3 residual risk ("the header is unforgeable only to the degree
+  that `SERVICE_TOKEN` is"). The private key reaches the dashboard as a file
+  (`ACTOR_ASSERTION_PRIVATE_KEY_FILE`). Identity headers a browser sends (`x-actor-*`, proxy user headers) are
+  stripped before any handler runs (`stripIdentityHeaders.ts`), and the backend's
+  headers are built by `src/data/api.ts` alone.
+- **10.4 (auth-failure telemetry):** unchanged by the dashboard move: it is the
+  worker (`auth-events-worker/worker.py`) and the index, not the BFF. Not
+  re-assessed here beyond noting that its page now renders in apiary-dashboard
+  (`src/routes/_layout/auth-events.*`) under the same React escaping as 11.1.
+
 
 **Extends §5.** §5 covers workload identity for service-to-service calls;
 this section covers the *human* identity tier — the Keycloak-issued token and
@@ -564,8 +619,36 @@ the session derived from it, as it moves through
 
 > **2026-10-30 (#3749):** the BFF and renderer analysed in this section were
 > `frontend-next`, removed after production moved to Xore-Inc/apiary-dashboard.
-> The cited `frontend-next/` paths are historical. Re-assessing these entries
-> against apiary-dashboard is #3751.
+> The cited `frontend-next/` paths are historical. The 2026-12-12
+> re-assessment against apiary-dashboard (#3751) follows; the entries below it are
+> the original text.
+
+**Re-assessment against apiary-dashboard (#3751, 2026-12-12).**
+
+- **11.1 (escaping of attacker-controlled strings): the structural half holds, the
+  audit half is now missing.** Payload, event and model text reaches the page as
+  JSON from the backend and is rendered as React text children (the sandbox, event
+  and payload pages under `src/routes/_layout/`). `package.json` has no markdown,
+  sanitiser or HTML-string renderer (no `marked`, `DOMPurify`, `react-markdown`), so
+  there is no markdown-to-HTML path, as before. The only raw-HTML sink in `src/` is
+  `dangerouslySetInnerHTML` in `src/routes/__root.tsx`, and what it injects is
+  `EARLY_NAVIGATION_SCRIPT`, a constant from `src/lib/earlyNavigation.ts` with no
+  request data in it, emitted with the CSP nonce. The CSP is
+  `script-src 'self' 'nonce-<per request>'; object-src 'none'; base-uri 'self';
+  frame-ancestors 'self'` (`src/lib/cspNonce.server.ts`); there is deliberately no
+  `default-src` (the attack map loads off-origin tiles). **What is gone:** the old
+  `csp.test.ts` allowlist check. Nothing in the new repository pins the sink: no test
+  scans for `dangerouslySetInnerHTML`, and `.oxlintrc.json` does not enable a no-danger
+  rule, so the first sink added in any component would pass CI. The nonce stays the
+  backstop (it stops an injected script, not an HTML injection that rewrites visible
+  text). Tracked in Xore-Inc/apiary-dashboard#600 (a tree-wide check, an allowlist of
+  exactly `__root.tsx`).
+- **11.2 (YARA), 11.3 (detonation submission):** not part of the dashboard; unchanged
+  by this move and not re-assessed here.
+- **11.4 (model text shown as a finding):** the pages it names went with
+  `frontend-next`. Their replacements render model text through the same React
+  escaping and CSP as 11.1; the per-row labelling of that text in the new pages was
+  not re-audited here.
 
 **Extends §2.** §2 covers untrusted structured-data processing generally;
 this section follows one specific object — a captured payload — through the
