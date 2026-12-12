@@ -741,6 +741,26 @@ pub fn idempotency_key(
     to_hex(&digest)
 }
 
+/// How long an identical submit counts as the same one (#4582): a double
+/// click or a retried request within this window lands on the run already in
+/// flight. Any later submit of the same sample and options is a new run.
+pub const SUBMIT_WINDOW_SECONDS: i64 = 30;
+
+/// The run id for a submit (#4582): the identical-submit key, the window it
+/// falls in, and a salt (empty for the window's own id). Ids stay
+/// `run_` + 64 hex.
+pub fn run_id_for(idempotency: &str, window: i64, salt: &str) -> String {
+    let digest = Sha256::digest(format!("{idempotency}\x00{window}\x00{salt}").as_bytes());
+    format!("run_{}", to_hex(&digest))
+}
+
+/// The windows an identical submit at `unix_seconds` may share a run with:
+/// its own and the one before, so a pair straddling a boundary still matches.
+pub fn submit_windows(unix_seconds: i64) -> [i64; 2] {
+    let own = unix_seconds.div_euclid(SUBMIT_WINDOW_SECONDS);
+    [own, own - 1]
+}
+
 pub fn valid_id(id: &str, prefix: &str) -> bool {
     match id.strip_prefix(prefix) {
         Some(rest) => rest.len() == 32 && rest.chars().all(|c| c.is_ascii_hexdigit()),
@@ -816,5 +836,17 @@ mod registry_tests {
             assert_eq!(github.confirmation, "publish");
             assert!(!ALLOWED_ANALYZERS.contains(&"github"), "a workbench run cannot carry it");
         }
+    }
+
+    #[test]
+    fn an_identical_submit_shares_a_run_only_within_its_window() {
+        let key = "k".repeat(64);
+        let a = run_id_for(&key, 100, "");
+        assert!(valid_run_id(&a));
+        assert_eq!(a, run_id_for(&key, 100, ""), "the same window is the same run");
+        assert_ne!(a, run_id_for(&key, 101, ""), "a later window is a new run");
+        assert_ne!(a, run_id_for(&key, 100, "1"), "a salted id is a new run");
+        assert_eq!(submit_windows(SUBMIT_WINDOW_SECONDS * 7), [7, 6]);
+        assert_eq!(submit_windows(SUBMIT_WINDOW_SECONDS * 7 + SUBMIT_WINDOW_SECONDS - 1), [7, 6]);
     }
 }
