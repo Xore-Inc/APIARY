@@ -269,10 +269,6 @@ fn techniques(sandbox: &Value) -> Vec<String> {
     out
 }
 
-fn non_empty_lines(value: &str) -> usize {
-    value.lines().filter(|line| !line.trim().is_empty()).count()
-}
-
 // ---------------------------------------------------------------------------
 // The answer.
 
@@ -423,7 +419,7 @@ fn panel(_run: &WorkbenchRun, sandbox: &Value) -> Vec<Value> {
     let http = tab_count("http", sandbox);
     let http_note = if http == 0 { "All HTTP requests are kept for runs on the TLS-intercepting route; other runs list the requests the IDS alerted on (dash#612 capture need 2)." } else { "" };
     let threats = tab_count("threats", sandbox);
-    let debug = non_empty_lines(text(sandbox, "stdout")) + non_empty_lines(text(sandbox, "stderr"));
+    let debug = crate::run_viewer_records::debug_count(sandbox);
     vec![
         json!({"id": "network", "label": "Network", "tabs": [
             tab("http", "HTTP requests", http, http_note),
@@ -432,7 +428,7 @@ fn panel(_run: &WorkbenchRun, sandbox: &Value) -> Vec<Value> {
             tab("threats", "Network threats", threats, if text(&sandbox["ids"], "status").is_empty() { "The IDS did not run for this job." } else { "" }),
         ]}),
         json!({"id": "files", "label": "Files", "tabs": [
-            tab("files", "File modifications", list(sandbox, "changed_files").len(), ""),
+            tab("files", "File modifications", crate::run_viewer_records::files_count(sandbox), ""),
         ]}),
         json!({"id": "debug", "label": "Debug", "tabs": [
             tab("debug", "Debug output", debug, if debug == 0 { "The guest wrote no output for this run." } else { "" }),

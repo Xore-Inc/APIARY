@@ -99,9 +99,9 @@ pub async fn network(
 }
 
 /// One row before it is written into the table.
-struct Line {
-    cells: Vec<(&'static str, String)>,
-    important: bool,
+pub(crate) struct Line {
+    pub cells: Vec<(&'static str, String)>,
+    pub important: bool,
 }
 
 /// What a tab holds for one record: its columns, rows, where they come from
@@ -406,9 +406,22 @@ fn captures(job: &str, artifacts: &[Value]) -> Vec<Value> {
     ]
 }
 
-/// The answer for one record. Pure.
-fn answer(tab: &str, sandbox: &Value, q: &NetworkQuery, job: &str, artifacts: &[Value], notice: &str) -> Value {
-    let Sheet { label, columns, lines, source, description, empty } = sheet(tab, sandbox);
+/// A table of `lines` as a display region, filtered by `q` (any cell
+/// contains it, any case) and `important`, and paged (`PAGE_SIZE` rows).
+/// Each row carries `important` beside its cells. The Files and Debug
+/// sections (`run_viewer_records`) answer in the same shape.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paged_region(
+    region_id: &'static str,
+    table_id: &str,
+    label: &str,
+    description: String,
+    columns: Vec<Column>,
+    lines: Vec<Line>,
+    empty: &str,
+    q: &NetworkQuery,
+    notice: &str,
+) -> Region {
     let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
     let only_important = q.important.unwrap_or(false);
     let all = lines.len();
@@ -426,7 +439,7 @@ fn answer(tab: &str, sandbox: &Value, q: &NetworkQuery, job: &str, artifacts: &[
         .skip((page - 1) * PAGE_SIZE)
         .take(PAGE_SIZE)
         .map(|(i, line)| {
-            let mut row = Row::new(format!("{tab}-{i}"), line.cells);
+            let mut row = Row::new(format!("{table_id}-{i}"), line.cells);
             row.cells.insert("important".into(), Value::String(if line.important { "yes".into() } else { String::new() }));
             row
         })
@@ -439,12 +452,19 @@ fn answer(tab: &str, sandbox: &Value, q: &NetworkQuery, job: &str, artifacts: &[
         format!("{first}–{} of {} rows", (first + rows.len()).saturating_sub(1), count(total as u64))
     };
     let table_empty = if filtering && all > 0 { "No row matches the filter." } else { empty };
-    let mut region = Region::new("network", label).description(description);
+    let mut region = Region::new(region_id, label).description(description);
     if !notice.is_empty() {
         region.empty = notice.to_string();
     }
-    region.tables.push(Table::new(tab, "", columns, rows).empty(table_empty));
+    region.tables.push(Table::new(table_id, "", columns, rows).empty(table_empty));
     region.pager = Some(Pager { param: "page", page, pages, size: PAGE_SIZE, total, range_text });
+    region
+}
+
+/// The answer for one record. Pure.
+fn answer(tab: &str, sandbox: &Value, q: &NetworkQuery, job: &str, artifacts: &[Value], notice: &str) -> Value {
+    let Sheet { label, columns, lines, source, description, empty } = sheet(tab, sandbox);
+    let region = paged_region("network", tab, label, description, columns, lines, empty, q, notice);
     let n = tab_count(tab, sandbox);
     json!({
         "tab": tab,
