@@ -364,6 +364,17 @@ def postprocess_annotation(annotation: AnnotationT, evidence: str) -> tuple[Anno
         if "T1563.001" in grounded_mitre and not _SSH_HIJACK_RE.search(evidence):
             grounded_mitre.remove("T1563.001")
             corrected_mitre = True
+        # #4253: Account Manipulation is only stored when the transcript shows it. The
+        # model reports T1098/T1098.004 on ordinary download-and-run droppers; the
+        # parent ID is kept when either child behaviour is present.
+        ssh_keys = bool(_SSH_PERSISTENCE_RE.search(evidence))
+        credential_change = bool(_ACCOUNT_CREDENTIAL_CHANGE_RE.search(evidence))
+        if "T1098.004" in grounded_mitre and not ssh_keys:
+            grounded_mitre.remove("T1098.004")
+            corrected_mitre = True
+        if "T1098" in grounded_mitre and not (credential_change or ssh_keys):
+            grounded_mitre.remove("T1098")
+            corrected_mitre = True
         if persistence_evidence:
             updates["intent"] = "persistence"
         if "ssh_authorized_keys_persistence" in flags and "T1098.004" not in grounded_mitre:
