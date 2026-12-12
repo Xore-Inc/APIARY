@@ -135,6 +135,7 @@ pub mod secrets_boundary;
 pub mod service_identity;
 pub mod services_control;
 pub mod session;
+pub mod overview_page;
 pub mod payloads_page;
 pub mod shell_summary;
 pub mod sources_list;
@@ -1070,6 +1071,8 @@ pub type ContractRouter = utoipa_axum::router::OpenApiRouter<AppState>;
 pub fn api_router() -> ContractRouter {
     ContractRouter::default()
         .routes(utoipa_axum::routes!(overview::kpis))
+        // apiary-dashboard#578: the overview's live view, one region per call, composed and written out here.
+        .routes(utoipa_axum::routes!(overview_page::page))
         .routes(utoipa_axum::routes!(dashboard::dashboard))
         .routes(utoipa_axum::routes!(dashboard::credential_pairs))
         .routes(utoipa_axum::routes!(events::list))
