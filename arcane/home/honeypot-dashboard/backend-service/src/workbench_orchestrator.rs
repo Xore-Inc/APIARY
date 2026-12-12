@@ -870,6 +870,9 @@ pub async fn create_run(
         created_at: now.clone(),
         updated_at: now,
         children,
+        archived: false,
+        archived_at: String::new(),
+        archived_by: String::new(),
     };
     workbench_domain::update_run_state(&mut run);
     crate::workbench_es::create_or_reuse_run(&state.es, run)

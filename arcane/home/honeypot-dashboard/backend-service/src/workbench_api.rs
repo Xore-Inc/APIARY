@@ -287,6 +287,16 @@ pub struct ListRunsQuery {
     /// The `next` cursor of the page before, with `paging=cursor`.
     #[serde(default)]
     after: Option<String>,
+    /// apiary-dashboard#607: `exclude` (the default), `include` or `only`
+    /// archived runs.
+    #[serde(default)]
+    archived: Option<String>,
+    /// `oldest` lists oldest first (to pick runs to archive); newest first otherwise.
+    #[serde(default)]
+    order: Option<String>,
+    /// `true`: only the caller's own runs, also for an administrator.
+    #[serde(default)]
+    mine: bool,
 }
 
 #[utoipa::path(
@@ -301,6 +311,9 @@ pub struct ListRunsQuery {
         ("to" = inline(Option<String>), Query, description = "Window end, RFC 3339, inclusive. Replaces since."),
         ("paging" = inline(Option<String>), Query, description = "`cursor` pages the list by search_after on one point-in-time snapshot, newest first (`limit` is then the page size, at most 100); the answer carries `total` and `next` (apiary-dashboard#554)."),
         ("after" = inline(Option<String>), Query, description = "The `next` cursor of the page before (with paging=cursor). A cursor older than two minutes is answered 410."),
+        ("archived" = inline(Option<String>), Query, description = "apiary-dashboard#607: `exclude` (default) leaves archived runs out, `include` lists them too, `only` lists only them."),
+        ("order" = inline(Option<String>), Query, description = "`oldest` lists oldest first (with paging=cursor); newest first otherwise."),
+        ("mine" = inline(Option<bool>), Query, description = "`true` lists only the caller's own runs, also for an administrator."),
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards; workbench_api.rs's require_actor rejects a missing or blank value with a JSON 401. A verified administrator (the actor assertion) lists every account's runs; any other caller lists its own."),
     ),
     responses(
@@ -326,14 +339,29 @@ pub async fn list_runs(
         query.to.as_deref(),
     )
     .map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
-    let scope = run_list_scope(verified.as_ref().map(|Extension(v)| v), &actor);
+    let archived = workbench_es::Archived::parse(query.archived.as_deref()).map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+    let oldest_first = match query.order.as_deref().map(str::trim).unwrap_or("") {
+        "" | "newest" => false,
+        "oldest" => true,
+        other => return Err(error(StatusCode::BAD_REQUEST, format!("unknown order {other}; use newest or oldest"))),
+    };
+    let scope = if query.mine { RunScope::Owner(&actor) } else { run_list_scope(verified.as_ref().map(|Extension(v)| v), &actor) };
+    // apiary-dashboard#607: the caller's own runs that count toward the limit.
+    let quota = match workbench_es::count_runs_for_owner(&state.es, &actor).await {
+        Ok(active) => json!({"active": active, "max": workbench_domain::MAX_RUNS_PER_OWNER}),
+        Err(err) => {
+            tracing::warn!(error = %err, "workbench runs: owner count failed");
+            Value::Null
+        }
+    };
     if query.paging.as_deref() == Some("cursor") {
         let after = query.after.as_deref().filter(|text| !text.is_empty());
         if let Some(after) = after {
             crate::store_window::check_cursor_shape(after).map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
         }
         let size = if query.limit == 0 { workbench_es::RUN_PAGE_MAX } else { query.limit };
-        let page = workbench_es::list_runs_page(&state.es, scope, &query.hash, size, window, after)
+        let list = workbench_es::RunListFilter { hash: query.hash.clone(), window, archived, oldest_first };
+        let page = workbench_es::list_runs_page(&state.es, scope, &list, size, after)
             .await
             .map_err(|err| {
                 let text = err.to_string();
@@ -345,12 +373,114 @@ pub async fn list_runs(
                     error(StatusCode::BAD_GATEWAY, text)
                 }
             })?;
-        return Ok(Json(json!({"runs": page.runs, "total": page.total, "next": page.next})));
+        return Ok(Json(json!({"runs": page.runs, "total": page.total, "next": page.next, "quota": quota})));
     }
-    let runs = workbench_es::list_runs_in_scope(&state.es, scope, &query.hash, query.limit, window)
+    let runs = workbench_es::list_runs_in_scope(&state.es, scope, &query.hash, query.limit, window, archived)
         .await
         .map_err(|err| error(StatusCode::BAD_GATEWAY, err.to_string()))?;
-    Ok(Json(json!({"runs": runs})))
+    Ok(Json(json!({"runs": runs, "quota": quota})))
+}
+
+/// The most runs one archive request changes.
+pub const ARCHIVE_MAX: usize = 100;
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct ArchiveRunsBody {
+    /// The runs to change: one, or a selection of at most 100.
+    ids: Vec<String>,
+    /// True archives them, false restores them.
+    archived: bool,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/workbench/runs/archive",
+    summary = "Archive or restore runs (apiary-dashboard#607): one or a selection of the caller's own, or any account's for a verified administrator. An archived run is out of the owner's run count and hidden from the run list by default; nothing of it is deleted. Each change is audited.",
+    request_body = ArchiveRunsBody,
+    params(
+        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards; workbench_api.rs's require_actor rejects a missing or blank value with a JSON 401."),
+    ),
+    responses(
+        (status = 200, description = "{changed: [run ids], unchanged: [run ids already in that state], missing: [run ids not found in the caller's scope], quota: {active, max}}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "No ids, more than 100, or an id that is not a run id.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 415, description = "The `Content-Type` is not `application/json`; the extractor refused the body before the handler ran.", body = String, content_type = "text/plain"),
+        (status = 422, description = "The Json<T> extractor refused the body (not `{ids, archived}`) before the handler ran.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch refused or failed a write.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn archive_runs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
+    Json(body): Json<ArchiveRunsBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let actor = require_actor(&headers)?;
+    let ids = archive_ids(&body.ids).map_err(|message| error(StatusCode::BAD_REQUEST, message))?;
+    let verified = verified.as_ref().map(|Extension(v)| v);
+    // The same reach as a share-link write: a verified production
+    // administrator changes any account's run, everyone else their own.
+    let scope = share_write_scope(verified, &actor);
+    let action = if body.archived { "workbench_run.archive" } else { "workbench_run.unarchive" };
+    let now = chrono::Utc::now().to_rfc3339();
+    let (mut changed, mut unchanged, mut missing) = (Vec::new(), Vec::new(), Vec::new());
+    for id in ids {
+        let mut did = false;
+        let outcome = workbench_es::update_run_in_scope(&state.es, &id, scope, |run| {
+            did = workbench_domain::set_archived(run, body.archived, &actor, &now);
+            Ok(did)
+        })
+        .await;
+        let (result, owner) = match &outcome {
+            Ok(run) if did => ("success", run.owner.clone()),
+            Ok(run) => ("unchanged", run.owner.clone()),
+            Err(UpdateRunError::NotFound) => ("not_found", String::new()),
+            Err(_) => ("error", String::new()),
+        };
+        state.audit.log(crate::audit::AuditEvent {
+            actor_subject: verified.map(|v| v.subject.clone()).unwrap_or_default(),
+            actor_username: actor.clone(),
+            action: action.into(),
+            fields: [id.clone(), owner].into_iter().filter(|f| !f.is_empty()).collect(),
+            result: result.into(),
+            ..Default::default()
+        });
+        match outcome {
+            Ok(_) if did => changed.push(id),
+            Ok(_) => unchanged.push(id),
+            Err(UpdateRunError::NotFound) => missing.push(id),
+            Err(UpdateRunError::Mutate(message)) => return Err(error(StatusCode::BAD_REQUEST, message)),
+            Err(UpdateRunError::Storage(err)) => return Err(error(StatusCode::BAD_GATEWAY, err.to_string())),
+        }
+    }
+    let quota = match workbench_es::count_runs_for_owner(&state.es, &actor).await {
+        Ok(active) => json!({"active": active, "max": workbench_domain::MAX_RUNS_PER_OWNER}),
+        Err(_) => Value::Null,
+    };
+    Ok(Json(json!({"changed": changed, "unchanged": unchanged, "missing": missing, "quota": quota})))
+}
+
+/// The ids of an archive request: at least one, at most `ARCHIVE_MAX`, each a
+/// run id, duplicates dropped in order.
+fn archive_ids(ids: &[String]) -> Result<Vec<String>, String> {
+    if ids.is_empty() {
+        return Err("no runs given".into());
+    }
+    if ids.len() > ARCHIVE_MAX {
+        return Err(format!("at most {ARCHIVE_MAX} runs per request"));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        let id = id.trim();
+        if !workbench_domain::valid_run_id(id) {
+            return Err(format!("not a run id: {}", id.chars().take(80).collect::<String>()));
+        }
+        if !out.iter().any(|seen| seen == id) {
+            out.push(id.to_string());
+        }
+    }
+    Ok(out)
 }
 
 #[utoipa::path(
@@ -491,7 +621,7 @@ mod share_link_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{require_actor, run_list_scope, share_write_scope, CreateRunBody, SaveRecipeBody};
+    use super::{archive_ids, require_actor, run_list_scope, share_write_scope, CreateRunBody, SaveRecipeBody, ARCHIVE_MAX};
     use crate::trust::{Role, VerifiedActor};
     use crate::workbench_es::RunScope;
     use axum::http::{HeaderMap, StatusCode};
@@ -586,6 +716,16 @@ mod tests {
         ]))
         .expect("must accept");
         assert_eq!(run_list_scope(None, &actor), RunScope::Owner("root"));
+    }
+
+    #[test]
+    fn archive_requests_take_one_to_a_hundred_run_ids() {
+        assert!(archive_ids(&[]).is_err());
+        let id = format!("run_{}", "a".repeat(64));
+        assert_eq!(archive_ids(&[id.clone(), id.clone()]).unwrap(), vec![id.clone()]);
+        assert!(archive_ids(&["../etc".to_string()]).is_err());
+        let many: Vec<String> = (0..=ARCHIVE_MAX).map(|i| format!("run_{:064x}", i)).collect();
+        assert!(archive_ids(&many).is_err());
     }
 
     #[test]

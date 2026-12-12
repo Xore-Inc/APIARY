@@ -1997,6 +1997,9 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
         "state": { "type": "keyword" },
         "created_at": { "type": "date" },
         "updated_at": { "type": "date" },
+        "archived": { "type": "boolean" },
+        "archived_at": { "type": "date" },
+        "archived_by": { "type": "keyword" },
         "children": {
           "properties": {
             "analyzer_id": { "type": "keyword" },
@@ -2033,6 +2036,13 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
     }
   }
 }' >/dev/null
+# apiary-dashboard#607: the archive flag, added after the index first existed.
+# A mapping update only adds properties, so this is safe to repeat; an index
+# that does not exist yet takes them from the template above.
+if curl -fsS -o /dev/null "$es_url/dashboard-workbench-runs-v1"; then
+  curl -fsS -X PUT "$es_url/dashboard-workbench-runs-v1/_mapping" -H 'Content-Type: application/json' \
+    --data-binary '{"properties": {"archived": {"type": "boolean"}, "archived_at": {"type": "date"}, "archived_by": {"type": "keyword"}}}' >/dev/null
+fi
 
 # Payload Workbench recipes (#405 follow-up, workbench_es.go): each revision
 # is its own immutable ES document keyed "<id>:<revision>" and written with

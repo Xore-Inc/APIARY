@@ -1289,6 +1289,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(analysis_runs::counts))
         .routes(utoipa_axum::routes!(workbench_api::get_run))
         .routes(utoipa_axum::routes!(workbench_api::child_action))
+        // apiary-dashboard#607: archive and restore runs.
+        .routes(utoipa_axum::routes!(workbench_api::archive_runs))
         .routes(utoipa_axum::routes!(workbench_api::list_recipes, workbench_api::save_recipe))
         // apiary-dashboard#578: the new-run dialog's sample picker, as it shows it.
         .routes(utoipa_axum::routes!(workbench_targets::targets))

@@ -167,9 +167,15 @@ fn run_answer(run: &WorkbenchRun, time: &TimeDisplay) -> Value {
     if let Some(url) = &run.url {
         facts.push(Fact { label: "Target URL".into(), value: url.url.clone(), code: true });
     }
+    if run.archived {
+        let when = if run.archived_at.is_empty() { String::new() } else { time.absolute(&run.archived_at) };
+        let by = if run.archived_by.is_empty() { String::new() } else { format!(" by {}", run.archived_by) };
+        facts.push(fact("Archived", format!("{when}{by} (out of the owner's run count)").trim().to_string()));
+    }
     json!({
         "id": run.id,
         "state": run.state,
+        "archived": run.archived,
         "title": format!("Run of {}", time.absolute(&run.created_at)),
         "facts": facts,
         "children": run.children.iter().map(|c| child_answer(run, c, time)).collect::<Vec<_>>(),
@@ -196,7 +202,13 @@ pub fn answer(hash: &str, runs: Vec<WorkbenchRun>, q: &RunsQuery, all_accounts: 
             let names: Vec<String> = children.iter().map(|c| child_name(c)).collect();
             json!({
                 "value": run.id,
-                "label": format!("{} · {} · {}", time.absolute(&run.created_at), names.join(", "), state_label(&run.state)),
+                "label": format!(
+                    "{} · {} · {}{}",
+                    time.absolute(&run.created_at),
+                    names.join(", "),
+                    state_label(&run.state),
+                    if run.archived { " · archived" } else { "" }
+                ),
                 "state": run.state,
             })
         })
@@ -256,7 +268,7 @@ pub async fn runs(
     let scope = crate::workbench_api::run_list_scope(verified, &actor);
     let hash = crate::payload_paths::canonical_key(&hash);
     let (runs, time) = tokio::join!(
-        crate::workbench_es::list_runs_in_scope(&state.es, scope, &hash, crate::workbench_domain::MAX_RUNS, None),
+        crate::workbench_es::list_runs_in_scope(&state.es, scope, &hash, crate::workbench_domain::MAX_RUNS, None, crate::workbench_es::Archived::Include),
         crate::preferences::time_display(&state, verified.map(|v| v.subject.as_str()), q.tz.as_deref()),
     );
     let runs = runs.map_err(|error| {
@@ -319,6 +331,18 @@ mod tests {
         assert_eq!(answer["options"][1]["label"], "12 Dec, 05:44:24 UTC · Deterministic local analysis · completed");
         assert_eq!(answer["run"]["children"][0]["result_href"], "/r/deterministic");
         assert_eq!(answer["run"]["children"][0]["workspace_href"], "");
+    }
+
+    #[test]
+    fn an_archived_run_stays_listed_and_says_it_is_archived() {
+        let mut old = run("run_old", "2026-12-12T05:00:00Z", vec![child("deterministic", "Deterministic local analysis", "completed")]);
+        crate::workbench_domain::set_archived(&mut old, true, "admin", "2026-12-12T07:00:00Z");
+        let answer = answer("h", vec![old], &q(None, None), false, &TimeDisplay::absolute_utc());
+        assert_eq!(answer["options"][0]["label"], "12 Dec, 05:00:00 UTC · Deterministic local analysis · completed · archived");
+        assert_eq!(answer["run"]["archived"], true);
+        let facts = answer["run"]["facts"].as_array().unwrap();
+        let archived = facts.iter().find(|f| f["label"] == "Archived").unwrap();
+        assert_eq!(archived["value"], "12 Dec, 07:00:00 UTC by admin (out of the owner's run count)");
     }
 
     #[test]
