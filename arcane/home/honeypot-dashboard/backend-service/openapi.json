@@ -16986,6 +16986,102 @@
         ]
       }
     },
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}": {
+      "get": {
+        "operationId": "get_api_v1_workbench_runs__id__viewer__analyzer_id__processes__pid_",
+        "parameters": [
+          {
+            "description": "Workbench run id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The sandbox analyzer of the run.",
+            "in": "path",
+            "name": "analyzer_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The process id, as the tree lists it.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{pid, name, path, facts: [{label, value, code}], important, important_reason, score: {state, value, label, text}, behaviours: {groups: [{severity, label, items: [{label, technique}]}], empty_text}, more_info: {label, href, enabled, reason}}`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such run in the caller's scope, no sandbox analyzer of that id in it, or no process of that PID in its tree."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Elasticsearch refused or failed the read."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "One process of the run viewer's tree, for the details drawer under it (apiary-dashboard#612, step 2a): its facts written out (PID, parent, image, command line, start offset, user, integrity, how it was spawned, the important flag and why, its counters), its score and behaviours (or why they are not captured), and the process-detail link (step 7).",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/results": {
       "get": {
         "operationId": "get_api_v1_workbench_runs__id__viewer__analyzer_id__results",

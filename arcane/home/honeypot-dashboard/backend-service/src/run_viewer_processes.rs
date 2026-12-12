@@ -27,7 +27,7 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -120,6 +120,71 @@ pub async fn processes(
         return Ok(Json(empty_answer(&q, notice)));
     };
     Ok(Json(answer(&record, &q)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}",
+    summary = "One process of the run viewer's tree, for the details drawer under it (apiary-dashboard#612, step 2a): its facts written out (PID, parent, image, command line, start offset, user, integrity, how it was spawned, the important flag and why, its counters), its score and behaviours (or why they are not captured), and the process-detail link (step 7).",
+    params(
+        ("id" = inline(String), Path, description = "Workbench run id."),
+        ("analyzer_id" = inline(String), Path, description = "The sandbox analyzer of the run."),
+        ("pid" = inline(i64), Path, description = "The process id, as the tree lists it."),
+        ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
+    ),
+    responses(
+        (status = 200, description = "Success: `{pid, name, path, facts: [{label, value, code}], important, important_reason, score: {state, value, label, text}, behaviours: {groups: [{severity, label, items: [{label, technique}]}], empty_text}, more_info: {label, href, enabled, reason}}`.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such run in the caller's scope, no sandbox analyzer of that id in it, or no process of that PID in its tree.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed the read.", body = inline(serde_json::Value), content_type = "application/json"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn process(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    verified: Option<Extension<VerifiedActor>>,
+    Path((id, analyzer_id, pid)): Path<(String, String, i64)>,
+) -> Result<Json<Value>, Failure> {
+    let verified = verified.as_ref().map(|Extension(v)| v);
+    let (_run, _child, record) = crate::run_viewer::load(&state, &headers, verified, &id, &analyzer_id).await?;
+    record
+        .as_ref()
+        .and_then(|record| detail(record, pid))
+        .map(Json)
+        .ok_or_else(|| crate::run_viewer::error(StatusCode::NOT_FOUND, format!("no process {pid} in this run's tree")))
+}
+
+/// One process for the details drawer. Pure. The capture records no
+/// per-process detections yet (dash#612 capture need 6), so the score and
+/// the behaviours say so; the process detail is step 7.
+fn detail(sandbox: &Value, pid: i64) -> Option<Value> {
+    let Built { rows, .. } = build(sandbox, None, false);
+    let (_, _, _, row) = rows.into_iter().find(|(_, _, _, row)| row["pid"].as_i64() == Some(pid))?;
+    Some(json!({
+        "pid": pid,
+        "name": row["name"],
+        "path": row["path"],
+        "facts": row["facts"],
+        "important": row["important"],
+        "important_reason": row["important_reason"],
+        "score": {
+            "state": "not_captured",
+            "value": null,
+            "label": "Not scored",
+            "text": "The capture records no per-process detections yet, so this process has no score of its own (dash#612 capture need 6).",
+        },
+        "behaviours": {
+            "groups": [],
+            "empty_text": "No behaviours recorded for this process: the capture records no per-process detections yet (dash#612 capture need 6).",
+        },
+        "more_info": {
+            "label": "More info",
+            "href": null,
+            "enabled": false,
+            "reason": "The full process view comes with step 7 of dash#612.",
+        },
+    }))
 }
 
 fn empty_answer(q: &ProcessesQuery, notice: &str) -> Value {
@@ -264,10 +329,17 @@ fn importance(process: &Proc, root: bool, files: usize, registry: usize) -> (boo
     }
 }
 
-/// The answer for one record. Pure.
-fn answer(sandbox: &Value, q: &ProcessesQuery) -> Value {
+/// The tree's rows for one record, written out, in depth-first order:
+/// `(index, parent index, kept by the filter, row)`. Pure.
+struct Built {
+    source: &'static str,
+    note: &'static str,
+    rows: Vec<(usize, Option<usize>, bool, Value)>,
+}
+
+fn build(sandbox: &Value, needle: Option<&str>, only_important: bool) -> Built {
     let tree = list(sandbox, "process_tree");
-    let (source, procs, note): (&str, Vec<Proc>, &str) = if !tree.is_empty() {
+    let (source, procs, note): (&'static str, Vec<Proc>, &'static str) = if !tree.is_empty() {
         let note = if tree.iter().any(|p| p.get("origin").is_some()) {
             "From payload start: the processes the payload started and their children. Boot, setup, sandbox-agent and baseline processes are left out."
         } else {
@@ -313,9 +385,7 @@ fn answer(sandbox: &Value, q: &ProcessesQuery) -> Value {
     }
     let root_set: HashSet<usize> = roots.iter().copied().collect();
 
-    // Rows written out, then filtered (a match keeps its ancestors).
-    let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
-    let only_important = q.important.unwrap_or(false);
+    // Rows written out; `keep` says whether the filter matched the row itself.
     let mut rows: Vec<(usize, Option<usize>, bool, Value)> = Vec::new();
     for &(i, depth, parent) in &flat {
         let p = &procs[i];
@@ -323,8 +393,8 @@ fn answer(sandbox: &Value, q: &ProcessesQuery) -> Value {
         let registry = counts.registry.get(&basename(&p.image).to_ascii_lowercase()).copied().unwrap_or(0);
         let (important, reason) = importance(p, root_set.contains(&i) && source == "tree", files, registry);
         let parent_command = full_commands.get(&p.ppid).map(String::as_str).unwrap_or("");
-        let matched = needle.as_ref().is_none_or(|n| {
-            p.pid.to_string() == *n || basename(&p.image).to_lowercase().contains(n) || p.command_line.to_lowercase().contains(n)
+        let matched = needle.is_none_or(|n| {
+            p.pid.to_string() == n || basename(&p.image).to_lowercase().contains(n) || p.command_line.to_lowercase().contains(n)
         });
         let keep = matched && (!only_important || important);
         let counter = |id: &str, label: &str, n: usize, note: &str| json!({"id": id, "label": label, "count": n, "count_text": count(n as u64), "note": note});
@@ -379,6 +449,14 @@ fn answer(sandbox: &Value, q: &ProcessesQuery) -> Value {
         });
         rows.push((i, parent, keep, row));
     }
+    Built { source, note, rows }
+}
+
+/// The answer for one record. Pure.
+fn answer(sandbox: &Value, q: &ProcessesQuery) -> Value {
+    let needle = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
+    let only_important = q.important.unwrap_or(false);
+    let Built { source, note, rows } = build(sandbox, needle.as_deref(), only_important);
     let filtering = needle.is_some() || only_important;
     let kept: HashSet<usize> = if filtering {
         let parent_of: HashMap<usize, Option<usize>> = rows.iter().map(|(i, parent, _, _)| (*i, *parent)).collect();
@@ -399,7 +477,13 @@ fn answer(sandbox: &Value, q: &ProcessesQuery) -> Value {
         rows.iter().map(|(i, ..)| *i).collect()
     };
     let visible: Vec<(usize, Option<usize>, Value)> =
-        rows.into_iter().filter(|(i, ..)| kept.contains(i)).map(|(i, parent, _, row)| (i, parent, row)).collect();
+        rows.into_iter().filter(|(i, ..)| kept.contains(i)).map(|(i, parent, _, mut row)| {
+            // The full record is the drawer's read (`…/processes/{pid}`).
+            if let Some(fields) = row.as_object_mut() {
+                fields.remove("facts");
+            }
+            (i, parent, row)
+        }).collect();
 
     let total = visible.len();
     let pages = total.div_ceil(PAGE_SIZE).max(1);
@@ -521,7 +605,12 @@ mod tests {
         assert_eq!(cmd["spawn"], Value::Null);
         assert_eq!(cmd["children"][0]["counters"][1]["count"], 1);
         assert_eq!(cmd["children"][0]["spawn"]["label"], "Command shell");
-        let facts: Vec<(String, String)> = root["facts"].as_array().unwrap().iter().map(|f| (f["label"].as_str().unwrap().to_string(), f["value"].as_str().unwrap().to_string())).collect();
+        assert!(root.get("facts").is_none());
+        let drawer = detail(&windows(), 8888).unwrap();
+        assert_eq!(drawer["score"]["state"], "not_captured");
+        assert_eq!(drawer["more_info"]["enabled"], false);
+        assert!(detail(&windows(), 6172).is_none());
+        let facts: Vec<(String, String)> = drawer["facts"].as_array().unwrap().iter().map(|f| (f["label"].as_str().unwrap().to_string(), f["value"].as_str().unwrap().to_string())).collect();
         assert!(facts.contains(&("Integrity".into(), "Medium".into())));
         assert!(facts.contains(&("Spawned via".into(), "Service host".into())));
         assert!(facts.contains(&("Files".into(), "0 (matched by image: file events carry no PID yet)".into())));
