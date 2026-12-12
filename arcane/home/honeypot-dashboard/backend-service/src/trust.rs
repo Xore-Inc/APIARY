@@ -816,6 +816,8 @@ const ADMIN_READ_ROUTES: &[&str] = &[
     "/api/v1/mail/{session_id}",
     "/api/v1/artifacts/{kind}/{key}",
     "/api/v1/artifacts/{kind}/{key}/{filename}",
+    // A sandbox run's guest output, written files and downloads (#4182).
+    "/api/v1/workbench/runs/{id}/records/{analyzer_id}",
     "/api/v1/config/history",
 ];
 
