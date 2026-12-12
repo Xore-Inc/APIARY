@@ -115,12 +115,12 @@ if [ -z "$RETENTION_LIB" ]; then
     }
   done
 fi
-[ -f "${RETENTION_LIB:-}" ] || {
-  echo "[backup-essentials] ERROR: backup-retention.sh not found (set RETENTION_LIB or re-run install-backup-essentials.sh)" >&2
-  exit 1
-}
-# shellcheck source=lib/backup-retention.sh
-. "$RETENTION_LIB"
+# A missing library is not fatal for the backup itself: pruning is skipped (it never
+# deletes on a guess) and the run says so.
+if [ -f "${RETENTION_LIB:-}" ]; then
+  # shellcheck source=lib/backup-retention.sh
+  . "$RETENTION_LIB"
+fi
 
 ES_STATE_PY=${ES_STATE_PY:-}
 if [ -z "$ES_STATE_PY" ]; then
@@ -216,6 +216,7 @@ fi
 # keepers visible on a disk that holds fewer than 30 archives.
 
 if [ "$prune_dry_run" -eq 1 ]; then
+  declare -F backup_retention_prune_list >/dev/null || fail "backup-retention.sh not found (set RETENTION_LIB or re-run install-backup-essentials.sh)"
   listing=$(ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "ls -1 '$DEST_SERVER_USB'" 2>/dev/null) ||
     fail "could not list $HOMESERVER_SSH:$DEST_SERVER_USB"
   doomed=$(printf '%s\n' "$listing" | backup_retention_prune_list "$RETENTION" "$RETENTION_MONTHS")
@@ -785,7 +786,9 @@ if ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "mountpoint -q '$server_usb_mount'" 2>
     # tests/docs/test_4517_backup_retention.py) from the disk's own listing; only the
     # names it returns are removed, each with its .sha256. Never delete on an empty or
     # failed listing.
-    if listing=$(ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "ls -1 '$DEST_SERVER_USB'" 2>/dev/null) &&
+    if ! declare -F backup_retention_prune_list >/dev/null; then
+      log "WARNING: backup-retention.sh not found -- nothing was pruned; re-run scripts/install-backup-essentials.sh"
+    elif listing=$(ssh "${SSH_OPTS[@]}" "$HOMESERVER_SSH" "ls -1 '$DEST_SERVER_USB'" 2>/dev/null) &&
       printf '%s\n' "$listing" | grep -qxF -- "$artifact"; then
       printf '%s\n' "$listing" | backup_retention_prune_list "$RETENTION" "$RETENTION_MONTHS" |
         while IFS= read -r old; do
