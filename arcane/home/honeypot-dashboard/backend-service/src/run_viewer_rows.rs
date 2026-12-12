@@ -330,7 +330,7 @@ pub(crate) fn stream_answer(sandbox: &Value, analyzer_id: &str, row: usize, file
             "kind": "stream", "state": "not_captured", "reason": reason,
             "header": header, "fingerprints": fingerprints, "facts": [fact("Packets", count(conn["packets"].as_u64().unwrap_or(0)), false)],
             "streams": streams.len(), "index": 0, "position_text": "", "prev": null, "next": null,
-            "chunks": {"items": [], "page": 1, "pages": 1, "total": 0, "total_text": "", "all": false},
+            "chunks": {"items": [], "page": 1, "pages": 1, "size": CHUNKS_PER_PAGE, "total": 0, "total_text": "", "all": false},
         }));
     };
     let stream = streams[index];
@@ -384,7 +384,7 @@ pub(crate) fn stream_answer(sandbox: &Value, analyzer_id: &str, row: usize, file
         "position_text": format!("{} of {}", index + 1, streams.len()),
         "prev": if index > 0 { json!(index) } else { Value::Null },
         "next": if index + 1 < streams.len() { json!(index + 2) } else { Value::Null },
-        "chunks": {"items": items, "page": page, "pages": pages, "total": messages.len(), "total_text": format!("{} chunks", count(messages.len() as u64)), "all": all},
+        "chunks": {"items": items, "page": page, "pages": pages, "size": per_page, "total": messages.len(), "total_text": format!("{} chunks", count(messages.len() as u64)), "all": all},
     }))
 }
 
@@ -403,7 +403,7 @@ pub(crate) fn stream_answer(sandbox: &Value, analyzer_id: &str, row: usize, file
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
     ),
     responses(
-        (status = 200, description = "Success: threats `{kind: threat, title, subtitle, source: {label, href}, badge: {label, tone}, severity_label, facts, metadata, metadata_empty, rule: {state, text}, stream: {row, label, reason}, raw}`; http `{kind: request, title, source, note, sections: [{id, label, facts, headers: [{name, value}], headers_note, body: {state, render, text, lines: [{offset, hex, ascii}], size_text, note}}], raw}`; connections `{kind: stream, state, reason, note, header: {remote, proto, text}, fingerprints: {state, text, items}, facts, streams, index, position_text, prev, next, chunks: {items: [{index, direction, label, size_text, offset_text, lines, text, more_text}], page, pages, total, total_text, all}}`.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "Success: threats `{kind: threat, title, subtitle, source: {label, href}, badge: {label, tone}, severity_label, facts, metadata, metadata_empty, rule: {state, text}, stream: {row, label, reason}, raw}`; http `{kind: request, title, source, note, sections: [{id, label, facts, headers: [{name, value}], headers_note, body: {state, render, text, lines: [{offset, hex, ascii}], size_text, note}}], raw}`; connections `{kind: stream, state, reason, note, header: {remote, proto, text}, fingerprints: {state, text, items}, facts, streams, index, position_text, prev, next, chunks: {items: [{index, direction, label, size_text, offset_text, lines, text, more_text}], page, pages, size, total, total_text, all}}`.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the query string is not acceptable.", body = String, content_type = "text/plain"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such run in the caller's scope, analyzer, tab with dialogs, or row.", body = inline(serde_json::Value), content_type = "application/json"),

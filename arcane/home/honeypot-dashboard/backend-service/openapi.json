@@ -17454,7 +17454,7 @@
                 "schema": {}
               }
             },
-            "description": "Success: threats `{kind: threat, title, subtitle, source: {label, href}, badge: {label, tone}, severity_label, facts, metadata, metadata_empty, rule: {state, text}, stream: {row, label, reason}, raw}`; http `{kind: request, title, source, note, sections: [{id, label, facts, headers: [{name, value}], headers_note, body: {state, render, text, lines: [{offset, hex, ascii}], size_text, note}}], raw}`; connections `{kind: stream, state, reason, note, header: {remote, proto, text}, fingerprints: {state, text, items}, facts, streams, index, position_text, prev, next, chunks: {items: [{index, direction, label, size_text, offset_text, lines, text, more_text}], page, pages, total, total_text, all}}`."
+            "description": "Success: threats `{kind: threat, title, subtitle, source: {label, href}, badge: {label, tone}, severity_label, facts, metadata, metadata_empty, rule: {state, text}, stream: {row, label, reason}, raw}`; http `{kind: request, title, source, note, sections: [{id, label, facts, headers: [{name, value}], headers_note, body: {state, render, text, lines: [{offset, hex, ascii}], size_text, note}}], raw}`; connections `{kind: stream, state, reason, note, header: {remote, proto, text}, fingerprints: {state, text, items}, facts, streams, index, position_text, prev, next, chunks: {items: [{index, direction, label, size_text, offset_text, lines, text, more_text}], page, pages, size, total, total_text, all}}`."
           },
           "400": {
             "content": {
