@@ -789,11 +789,25 @@ pub async fn create_run(
         &selections,
         &privacy,
     );
-    let run_id = format!("run_{idempotency}");
-
-    if let Some(existing) = crate::workbench_es::find_run(&state.es, &run_id, &request.owner).await
-    {
-        return Ok((existing, true));
+    // #4582: an identical submit is the same run only while it is in flight
+    // and within a short window (a double click, a retried request). Any other
+    // submit of the same sample and options is a new run with its own id, so
+    // it is queued and executed rather than answered with an older run's
+    // result.
+    let windows = workbench_domain::submit_windows(chrono::Utc::now().timestamp());
+    let mut run_id = workbench_domain::run_id_for(&idempotency, windows[0], "");
+    for window in windows {
+        let candidate = workbench_domain::run_id_for(&idempotency, window, "");
+        if let Some(existing) = crate::workbench_es::find_run(&state.es, &candidate, &request.owner).await {
+            if !workbench_domain::is_terminal_state(&existing.state) {
+                return Ok((existing, true));
+            }
+            if candidate == run_id {
+                // This window's id is taken by a run that already finished.
+                let salt = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default().to_string();
+                run_id = workbench_domain::run_id_for(&idempotency, windows[0], &salt);
+            }
+        }
     }
     let count = crate::workbench_es::count_runs(&state.es)
         .await
