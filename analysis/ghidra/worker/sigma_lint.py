@@ -2,7 +2,9 @@
 image (analysis/sigma/Dockerfile: pySigma 2.2 with the Elasticsearch backend),
 started by report_llm.lint() with no network and a read-only root.
 
-stdin:  {"yaml": "<rules as YAML documents>", "model": "...", "run": "...", "max_rules": 5}
+stdin:  {"yaml": "<rules as YAML documents>", "model": "...", "run": "...", "max_rules": 5,
+         "checks": {"own": {<category>: [event, ...]}, "baseline": {...}, "baseline_runs": 30,
+                    "host_tokens": ["DESKTOP-ABC", "user"]}}   (checks is optional, #4417)
 stdout: {"linter": {...}, "rules": [{"title", "ok", "errors", "warnings", "rule", "query", ...}]}
 
 Per rule, the checks `sigma check` makes, and one more:
@@ -15,7 +17,11 @@ Per rule, the checks `sigma check` makes, and one more:
      dangling detections, wildcards instead of modifiers, tag formats, field
      names that do not belong to the log source, ...). A low-severity finding
      is reported as a warning; medium or high rejects the rule;
-  5. it converts to an Elasticsearch Lucene query.
+  5. it converts to an Elasticsearch Lucene query;
+  6. (#4417, when the request carries the run's events) per-host values are
+     generalised first (user SIDs, profile folders, computer and user names become
+     the stable tail of the value under |endswith or |contains), then the rule must
+     fire on its own run's events and on none of the baseline runs' events.
 A rule that fails any of these is "ok": false with the reasons.
 
 ATT&CK tags are checked against the host's own copy of the MITRE ATT&CK
@@ -30,12 +36,22 @@ from __future__ import annotations
 
 import datetime as dt
 import glob
+import itertools
 import json
 import re
 import sys
 import uuid
 
 ATTACK_DIR = "/opt/attack"
+# scripts/sigma_feeds.py (rule_fires), bind-mounted next to this file by report_llm.lint().
+FEEDS_DIR = "/opt"
+
+SID_RE = re.compile(r"S-1-5-21-\d+-\d+-\d+-\d+")
+# A user profile folder: C:\Users\<name>, /Users/<name>, /home/<name>.
+PROFILE_RE = re.compile(r"(?i)(?:[A-Z]:)?[\\/](?:users|home)[\\/]([^\\/*?]+)(?=[\\/*]|$)")
+SHARED_PROFILES = {"public", "default", "default user", "all users", "administrator", "shared"}
+MIN_STABLE_TAIL = 6
+VALUE_MODS = ("contains", "startswith", "endswith")
 
 
 def split_documents(text: str) -> list[str]:
@@ -55,7 +71,147 @@ def stamp(doc: dict, model: str) -> dict:
     return out
 
 
-def lint_one(text: str, model: str, validators, backend) -> dict:
+# --- generalising per-host values (#4417) ----------------------------------------------
+
+
+def _per_host_end(value: str, tokens: list[str]) -> int:
+    """Index just past the last per-host token in `value` (0 when there is none)."""
+    end = 0
+    for m in SID_RE.finditer(value):
+        end = max(end, m.end())
+    for m in PROFILE_RE.finditer(value):
+        if m.group(1).lower() not in SHARED_PROFILES:
+            end = max(end, m.end(1))
+    for tok in tokens:
+        for m in re.finditer(r"(?<![\w.-])" + re.escape(tok) + r"(?![\w-])", value, re.I):
+            end = max(end, m.end())
+    return end
+
+
+def generalise_value(value: str, mods: list[str], tokens: list[str]):
+    """(new_mods, new_value) for one value, or None when only per-host material is left.
+    Unchanged (mods, value) when the value carries nothing per-host."""
+    end = _per_host_end(value, tokens)
+    if not end:
+        return mods, value
+    if "re" in mods:
+        return mods, value  # not rewritten; the baseline gate still sees it
+    tail = value[end:]
+    if len(re.sub(r"[\\/*?\"' ]", "", tail)) < MIN_STABLE_TAIL:
+        return None
+    keep = [m for m in mods if m not in VALUE_MODS]
+    primary = "contains" if ("contains" in mods or "startswith" in mods) else "endswith"
+    return keep + [primary], tail
+
+
+def generalise_detection(detection: dict, tokens: list[str]) -> tuple[dict, list[dict], list[str]]:
+    """The detection with per-host values rewritten. Returns (detection, changes, errors).
+    A map is an AND of keys; a list of values is an OR. When one key's values end up under
+    different modifiers the map becomes a list of maps (an OR) so the meaning is kept."""
+    changes: list[dict] = []
+    errors: list[str] = []
+
+    def one_map(m: dict) -> list[dict]:
+        per_key = []
+        for key, val in m.items():
+            field, *mods = str(key).split("|")
+            values = val if isinstance(val, list) else [val]
+            groups: dict[tuple, list] = {}
+            dropped = 0
+            for v in values:
+                if not isinstance(v, str):
+                    groups.setdefault(tuple(mods), []).append(v)
+                    continue
+                res = generalise_value(v, mods, tokens)
+                if res is None:
+                    dropped += 1
+                    changes.append({"field": field, "from": v[:200], "to": None})
+                    continue
+                new_mods, new_v = res
+                if new_v != v or list(new_mods) != mods:
+                    changes.append(
+                        {
+                            "field": field,
+                            "from": v[:200],
+                            "to": "|".join([field, *new_mods]) + ": " + new_v[:200],
+                        }
+                    )
+                groups.setdefault(tuple(new_mods), []).append(new_v)
+            if not groups:
+                errors.append(f"{field}: every value is specific to this one guest")
+                continue
+            per_key.append(
+                [("|".join([field, *g]), vs[0] if len(vs) == 1 else vs) for g, vs in groups.items()]
+            )
+        if not per_key:
+            return []
+        return [dict(combo) for combo in itertools.product(*per_key)]
+
+    out: dict = {}
+    for name, sel in detection.items():
+        if name in ("condition", "timeframe"):
+            out[name] = sel
+            continue
+        if isinstance(sel, dict):
+            maps = one_map(sel)
+        elif isinstance(sel, list) and sel and all(isinstance(i, dict) for i in sel):
+            maps = [mm for i in sel for mm in one_map(i)]
+        else:
+            out[name] = sel
+            continue
+        if not maps:
+            errors.append(f"selection {name}: nothing but per-host values")
+            out[name] = sel
+        else:
+            out[name] = maps[0] if len(maps) == 1 else maps
+    return out, changes, errors
+
+
+# --- the gate: fires on its own run, on no baseline run (#4417) ------------------------
+
+
+def _events_for(rule, by_category: dict) -> list[dict]:
+    cat = (rule.logsource.category or "").lower()
+    if cat:
+        return list(by_category.get(cat) or [])
+    return [e for evs in by_category.values() for e in evs]
+
+
+def gate(rule, checks: dict) -> dict:
+    """{"errors": [...], "own": n, "baseline": n} for one parsed rule."""
+    sys.path.insert(0, FEEDS_DIR)
+    import sigma_feeds
+
+    result: dict = {
+        "errors": [],
+        "own": 0,
+        "baseline": 0,
+        "baseline_runs": checks.get("baseline_runs", 0),
+    }
+    own = _events_for(rule, checks.get("own") or {})
+    if not own:
+        result["errors"].append(
+            f"the run recorded no {rule.logsource.category or 'matching'} events to check the rule against"
+        )
+        return result
+    try:
+        result["own"] = len(sigma_feeds.rule_fires(rule, own))
+        result["baseline"] = len(
+            sigma_feeds.rule_fires(rule, _events_for(rule, checks.get("baseline") or {}))
+        )
+    except Exception as e:  # noqa: BLE001 -- an evaluator crash is a failed check, never a pass
+        result["errors"].append(f"the rule could not be evaluated against the events: {e}"[:300])
+        return result
+    if not result["own"]:
+        result["errors"].append("does not fire on its own run's events")
+    if result["baseline"]:
+        result["errors"].append(
+            f"fires on {result['baseline']} event(s) of the {result['baseline_runs']} baseline run(s)"
+        )
+    return result
+
+
+def lint_one(text: str, model: str, validators, backend, checks: dict | None = None) -> dict:
     import yaml
     from sigma.collection import SigmaCollection
     from sigma.exceptions import SigmaError
@@ -85,6 +241,15 @@ def lint_one(text: str, model: str, validators, backend) -> dict:
     if missing:
         result["errors"].append(f"missing {', '.join(missing)}")
         return result
+    if checks and isinstance(doc.get("detection"), dict):
+        detection, changes, gen_errors = generalise_detection(
+            doc["detection"], list(checks.get("host_tokens") or [])
+        )
+        doc["detection"] = detection
+        result["generalised"] = changes
+        if gen_errors:
+            result["errors"].extend(gen_errors)
+            return result
     rule_yaml = yaml.safe_dump(stamp(doc, model), sort_keys=False, allow_unicode=True, width=1000)
     result["rule"] = rule_yaml
     try:
@@ -135,6 +300,9 @@ def lint_one(text: str, model: str, validators, backend) -> dict:
         result["errors"].append(f"does not convert to an Elasticsearch query: {e}"[:300])
     if not result["query"] and not any(e.startswith("does not convert") for e in result["errors"]):
         result["errors"].append("converts to no query")
+    if checks and not result["errors"]:
+        result["gate"] = gate(rule, checks)
+        result["errors"].extend(result["gate"].pop("errors"))
     result["ok"] = not result["errors"]
     return result
 
@@ -163,7 +331,8 @@ def main() -> int:
     docs = split_documents(request.get("yaml") or "")
     limit = int(request.get("max_rules") or 5)
     rules = [
-        lint_one(d, str(request.get("model") or ""), validators, backend) for d in docs[:limit]
+        lint_one(d, str(request.get("model") or ""), validators, backend, request.get("checks"))
+        for d in docs[:limit]
     ]
     for _extra in docs[limit:]:
         rules.append(
@@ -184,7 +353,12 @@ def main() -> int:
                     "validators": sorted(used),
                     "skipped": skipped,
                     "attack_data": attack[-1].rsplit("/", 1)[-1] if attack else "",
-                    "fail_on": "any parse error, medium/high validator issue, failed conversion",
+                    "fail_on": "any parse error, medium/high validator issue, failed conversion"
+                    + (
+                        ", a rule that does not fire on its own run or fires on a baseline run"
+                        if request.get("checks")
+                        else ""
+                    ),
                 },
                 "rules": rules,
             }
