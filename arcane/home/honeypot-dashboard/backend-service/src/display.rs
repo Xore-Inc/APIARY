@@ -112,6 +112,20 @@ impl TimeDisplay {
         self.render(at, "%d %b", false)
     }
 
+    /// `08:05` (`08:05 am` on a 12-hour clock): a time of day, its zone in the column header.
+    pub fn clock(&self, iso: &str) -> String {
+        let Some(at) = Self::parse(iso) else { return UNKNOWN_TIME.into() };
+        self.render(at, if self.hour12 { "%I:%M %P" } else { "%H:%M" }, false)
+    }
+
+    /// The zone's short name (`UTC`, `CET`) for a column header.
+    pub fn zone_label(&self) -> String {
+        match self.zone {
+            Some(zone) => Utc::now().with_timezone(&zone).format("%Z").to_string(),
+            None => "UTC".into(),
+        }
+    }
+
     /// `5 min ago`, `in 3 h`, or the day past 30 days, against `now`.
     pub fn relative_at(&self, iso: &str, now: DateTime<Utc>) -> String {
         let Some(at) = Self::parse(iso) else { return UNKNOWN_TIME.into() };
