@@ -205,6 +205,31 @@ def test_list_queue_omits_filters_that_were_not_requested():
     )
 
 
+def test_list_queue_on_a_fresh_elasticsearch_is_an_empty_queue():
+    """#3717: the index only exists after the first enqueue; before it a search is a
+    404 index_not_found, which is an empty queue and not a failed drain tick."""
+    import urllib.error
+
+    def missing(es_host, method, path, body=None):
+        raise urllib.error.HTTPError(es_host + path, 404, "index_not_found_exception", None, None)
+
+    def broken(es_host, method, path, body=None):
+        raise urllib.error.HTTPError(es_host + path, 500, "boom", None, None)
+
+    saved = gpu_queue._request
+    try:
+        gpu_queue._request = missing
+        check(gpu_queue.list_queue("http://es.invalid:9200") == [], "index not found -> no jobs")
+        gpu_queue._request = broken
+        try:
+            gpu_queue.list_queue("http://es.invalid:9200")
+            check(False, "a server error still fails the tick")
+        except urllib.error.HTTPError:
+            check(True, "a server error still fails the tick")
+    finally:
+        gpu_queue._request = saved
+
+
 def test_requeue_clears_started_at_and_keeps_attempts():
     # #2075: the stale-running sweep ages jobs by started_at, so a requeued
     # job must have it cleared -- otherwise the next sweep pass would see an
@@ -308,6 +333,7 @@ if __name__ == "__main__":
     test_list_queue_filters_use_keyword_subfield()
     test_ensure_index_mapping_resolves_every_queried_path()
     test_list_queue_omits_filters_that_were_not_requested()
+    test_list_queue_on_a_fresh_elasticsearch_is_an_empty_queue()
     test_requeue_clears_started_at_and_keeps_attempts()
     test_transport_direct_reaches_a_local_endpoint_without_docker()
     if fails:

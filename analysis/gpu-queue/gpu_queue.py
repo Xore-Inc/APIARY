@@ -343,16 +343,24 @@ def list_queue(
     if job_type is not None:
         filters.append({"term": {"job_type.keyword": job_type}})
     query = {"bool": {"filter": filters}} if filters else {"match_all": {}}
-    result = _request(
-        es_host,
-        "POST",
-        f"/{QUEUE_INDEX}/_search",
-        {
-            "size": size,
-            "sort": [{"requested_at": "asc"}],
-            "query": query,
-        },
-    )
+    try:
+        result = _request(
+            es_host,
+            "POST",
+            f"/{QUEUE_INDEX}/_search",
+            {
+                "size": size,
+                "sort": [{"requested_at": "asc"}],
+                "query": query,
+            },
+        )
+    except urllib.error.HTTPError as exc:
+        # #3717: the index is created by the first enqueue (ensure_index()), so on a
+        # fresh Elasticsearch a search is a 404 index_not_found. That is an empty
+        # queue, not a failed drain tick.
+        if exc.code == 404:
+            return []
+        raise
     return [{**hit["_source"], "_id": hit["_id"]} for hit in result.get("hits", {}).get("hits", [])]
 
 

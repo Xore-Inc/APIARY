@@ -3443,7 +3443,8 @@ def triage_state() -> str:
             served = json.loads(r.read())
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         return f"{TRIAGE_API_BASE} UNREACHABLE ({e})"
-    names = [m.get("id") for m in (served or {}).get("data", []) if m.get("id")]
+    # Ollama answers {"data": null} while it serves no model (#3717).
+    names = [m.get("id") for m in ((served or {}).get("data") or []) if m.get("id")]
     if TRIAGE_MODEL not in names:
         return (
             f"{TRIAGE_API_BASE} OK but {TRIAGE_MODEL} is not pulled "
