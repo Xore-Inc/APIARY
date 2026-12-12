@@ -164,7 +164,7 @@ def targets():
             t.append((f"docker-gw-{addr}-{port}", addr, port))
     for label, regex, port in (
         ("elasticsearch", r"^elasticsearch_es\.", 9200),
-        ("es-shim", r"^hp-elasticsearch-shim$", 9200),
+        ("es-shim", r"^hp-elasticsearch-shim$", 9243),
         ("backend", r"^hp-apiary-backend-mounted$", 8081),
         ("arcane", r"^hp-arcane$", 3552),
     ):

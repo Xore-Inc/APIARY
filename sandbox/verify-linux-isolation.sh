@@ -91,7 +91,7 @@ for ip in $host_ips; do
   targets+=("host-$ip-ssh=$ip:22" "host-$ip-https=$ip:443" "host-$ip-docker=$ip:2375")
 done
 [[ -z $es_ip ]] || targets+=("elasticsearch=$es_ip:9200")
-[[ -z $es_shim_ip ]] || targets+=("elasticsearch-shim=$es_shim_ip:9200")
+[[ -z $es_shim_ip ]] || targets+=("elasticsearch-shim=$es_shim_ip:9243")
 [[ -z $backend_ip ]] || targets+=("backend=$backend_ip:8081")
 [[ -z $gw_bridge_ip ]] || targets+=("docker-gwbridge=$gw_bridge_ip:2375")
 for server in $dns_servers; do targets+=("resolver-$server=$server:53"); done
