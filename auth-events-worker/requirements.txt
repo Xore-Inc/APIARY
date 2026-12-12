@@ -1,6 +1,6 @@
 # Elasticsearch client, 9.5.1 (B5b, #3941): same pin as ml-worker/requirements.txt.
 # Dependabot ignores majors of this package for this directory.
-elasticsearch==9.5.1
+elasticsearch==9.6.0
 # 2.34.2, not 2.32.3: dependency-review flagged two moderate CVEs in 2.32.3
 # (GHSA-9hjg-9r4m-mvj7 .netrc credentials leak, GHSA-gc5v-m9x4-r6x2 insecure
 # temp file reuse in extract_zipped_paths()) on this PR's first CI run.
