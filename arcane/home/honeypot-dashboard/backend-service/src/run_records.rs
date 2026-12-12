@@ -63,7 +63,7 @@ fn error(status: StatusCode, message: impl Into<String>) -> (StatusCode, Json<Va
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
     ),
     responses(
-        (status = 200, description = "Success: `{job, imported, notice, output: [{title, text, note}], files: {rows: [{path, operation, size, modified, process, preview}], note, empty_text}, artifacts: {rows: [{filename, kind, size, href}], empty_text}}`.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "Success: `{job, imported, notice, output: [{title, text, note, open}], files: {rows: [{id, path, operation, size, modified, process, preview}], note, empty_text}, artifacts: {rows: [{filename, kind, size, href}], empty_text}}`.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the query string is not acceptable.", body = String, content_type = "text/plain"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such run in the caller's scope, or no sandbox analyzer of that id in it.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -176,18 +176,21 @@ fn output_sections(sandbox: &Value) -> Vec<Value> {
     sections
         .into_iter()
         .filter(|(_, lines)| lines.iter().any(|line| !line.trim().is_empty()))
-        .map(|(title, lines)| excerpt(&title, &lines))
+        .enumerate()
+        .map(|(index, (title, lines))| excerpt(&title, &lines, index == 0 || title.contains("logcat")))
         .collect()
 }
 
-fn excerpt(title: &str, lines: &[&str]) -> Value {
+/// One section's excerpt. `open`: the view shows it unfolded (the first
+/// section and the logcat lines, the proof most runs are opened for).
+fn excerpt(title: &str, lines: &[&str], open: bool) -> Value {
     let shown: Vec<String> = lines.iter().take(OUTPUT_LINES).map(|line| clip(line, LINE_CHARS)).collect();
     let note = if lines.len() > OUTPUT_LINES {
         format!("The first {OUTPUT_LINES} of {} lines.", lines.len())
     } else {
         String::new()
     };
-    json!({"title": title, "text": shown.join("\n"), "note": note})
+    json!({"title": title, "text": shown.join("\n"), "note": note, "open": open})
 }
 
 fn clip(line: &str, max: usize) -> String {
@@ -238,7 +241,8 @@ fn file_rows(sandbox: &Value, previews: &HashMap<String, String>, time: &TimeDis
     let rows = lines
         .iter()
         .take(FILE_ROWS)
-        .map(|line| {
+        .enumerate()
+        .map(|(index, line)| {
             let (path, operation, size, modified) = parse_changed(line, time);
             let entry = written.get(path.as_str()).copied().unwrap_or(&Value::Null);
             let operation = if operation.is_empty() { entry["op"].as_str().unwrap_or("").to_string() } else { operation };
@@ -248,6 +252,7 @@ fn file_rows(sandbox: &Value, previews: &HashMap<String, String>, time: &TimeDis
                 modified
             };
             json!({
+                "id": index,
                 "path": path,
                 "operation": operation,
                 "size": size,
@@ -321,6 +326,7 @@ mod tests {
         assert_eq!(titles, ["install", "files written by the app (small text files, first 256 bytes)", "logcat lines of the app (pid-tagged), first 200"]);
         assert_eq!(out[2]["text"], "12-12 14:25:06.983 W app: started");
         assert_eq!(out[2]["note"], "");
+        assert_eq!(out.iter().map(|s| s["open"].as_bool().unwrap()).collect::<Vec<_>>(), [true, false, true]);
     }
 
     #[test]
@@ -342,6 +348,7 @@ mod tests {
         let (rows, total) = file_rows(&a, &previews(a["stdout"].as_str().unwrap()), &time);
         assert_eq!(total, 2);
         assert_eq!(rows[1]["path"], "/data/data/app/files/marker.txt");
+        assert_eq!(rows[1]["id"], 1);
         assert_eq!(rows[1]["size"], "70 B");
         assert_eq!(rows[1]["operation"], "written");
         assert_eq!(rows[1]["preview"], "APIARY-TEST token=abc");

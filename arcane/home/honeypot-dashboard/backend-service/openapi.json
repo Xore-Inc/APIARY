@@ -16304,7 +16304,7 @@
                 "schema": {}
               }
             },
-            "description": "Success: `{job, imported, notice, output: [{title, text, note}], files: {rows: [{path, operation, size, modified, process, preview}], note, empty_text}, artifacts: {rows: [{filename, kind, size, href}], empty_text}}`."
+            "description": "Success: `{job, imported, notice, output: [{title, text, note, open}], files: {rows: [{id, path, operation, size, modified, process, preview}], note, empty_text}, artifacts: {rows: [{filename, kind, size, href}], empty_text}}`."
           },
           "400": {
             "content": {
