@@ -823,6 +823,9 @@ const ADMIN_READ_ROUTES: &[&str] = &[
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/results",
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes",
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/network/{tab}",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/files",
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/debug",
     "/api/v1/config/history",
 ];
 
