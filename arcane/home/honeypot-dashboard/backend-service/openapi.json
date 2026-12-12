@@ -16805,7 +16805,7 @@
                 "schema": {}
               }
             },
-            "description": "Success: `{run_id, analyzer_id, job, imported, notice, header: {name, kind_label, facts: [{label, value, code}]}, verdict: {level, label, score, detail, status}, tags: [{label, kind}], links: [{label, href}], actions: {download: {label, href, enabled, reason}, restart: {label, enabled, reason}}, tabs: [{id, label, count, count_text, note}], panel: [{id, label, tabs: [{id, label, count, count_text, note}]}], status_line: {tone, offset, process, text}, key_findings: {title, columns: [{id, label}], rows: [{id, label, note, cells: [{class, count, count_text, filter: {view, important} | null}]}]}}`."
+            "description": "Success: `{run_id, analyzer_id, job, imported, notice, header: {name, kind_label, facts: [{label, value, code}]}, verdict: {level, label, description, score, detail, status}, tags: [{label, kind}], links: [{label, href}], actions: {download: {label, href, enabled, reason}, restart: {label, enabled, reason}}, tabs: [{id, label, title, count, count_text, note}], panel: [{id, label, tabs: [{id, label, title, count, count_text, note}]}], status_line: {tone, offset, process, text}, key_findings: {title, columns: [{id, label}], rows: [{id, label, note, cells: [{class, count, count_text, filter: {view, important} | null}]}]}}`."
           },
           "400": {
             "content": {

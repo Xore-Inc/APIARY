@@ -96,7 +96,7 @@ async fn load(
         ("X-Actor-Username" = inline(String), Header, description = "Operator identity the BFF forwards."),
     ),
     responses(
-        (status = 200, description = "Success: `{run_id, analyzer_id, job, imported, notice, header: {name, kind_label, facts: [{label, value, code}]}, verdict: {level, label, score, detail, status}, tags: [{label, kind}], links: [{label, href}], actions: {download: {label, href, enabled, reason}, restart: {label, enabled, reason}}, tabs: [{id, label, count, count_text, note}], panel: [{id, label, tabs: [{id, label, count, count_text, note}]}], status_line: {tone, offset, process, text}, key_findings: {title, columns: [{id, label}], rows: [{id, label, note, cells: [{class, count, count_text, filter: {view, important} | null}]}]}}`.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "Success: `{run_id, analyzer_id, job, imported, notice, header: {name, kind_label, facts: [{label, value, code}]}, verdict: {level, label, description, score, detail, status}, tags: [{label, kind}], links: [{label, href}], actions: {download: {label, href, enabled, reason}, restart: {label, enabled, reason}}, tabs: [{id, label, title, count, count_text, note}], panel: [{id, label, tabs: [{id, label, title, count, count_text, note}]}], status_line: {tone, offset, process, text}, key_findings: {title, columns: [{id, label}], rows: [{id, label, note, cells: [{class, count, count_text, filter: {view, important} | null}]}]}}`.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the query string is not acceptable.", body = String, content_type = "text/plain"),
         (status = 401, description = "No actor identity.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 404, description = "No such run in the caller's scope, or no sandbox analyzer of that id in it.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -291,7 +291,8 @@ fn guest_label(image: &str) -> String {
 
 fn verdict(sandbox: &Value, imported: bool) -> Value {
     if !imported {
-        return json!({"level": "unknown", "label": "No verdict yet", "score": "", "detail": "The verdict is written when the sandbox stores the job's record.", "status": "info"});
+        const DETAIL: &str = "The verdict is written when the sandbox stores the job's record.";
+        return json!({"level": "unknown", "label": "No verdict yet", "description": DETAIL, "score": "", "detail": DETAIL, "status": "info"});
     }
     let status = text(sandbox, "run_status");
     if !status.is_empty() && status != "completed" {
@@ -301,7 +302,7 @@ fn verdict(sandbox: &Value, imported: bool) -> Value {
         } else {
             format!("The run did not complete (run status {status}: {reason}), so it has no verdict.")
         };
-        return json!({"level": "unknown", "label": "Run did not complete", "score": "no score", "detail": detail, "status": "info"});
+        return json!({"level": "unknown", "label": "Run did not complete", "description": format!("no score · {detail}"), "score": "no score", "detail": detail, "status": "info"});
     }
     let risk = sandbox["risk_score"].as_f64().unwrap_or(0.0);
     let (level, label, status) = if risk > 70.0 {
@@ -312,11 +313,14 @@ fn verdict(sandbox: &Value, imported: bool) -> Value {
         ("clean", "No threats detected", "success")
     };
     let risk_level = text(sandbox, "risk_level");
+    let score = format!("Risk {} / 100", risk.round() as i64);
+    let detail = if risk_level.is_empty() { String::new() } else { format!("The sandbox rated the run's risk {risk_level}.") };
     json!({
         "level": level,
         "label": label,
-        "score": format!("Risk {} / 100", risk.round() as i64),
-        "detail": if risk_level.is_empty() { String::new() } else { format!("The sandbox rated the run's risk {risk_level}.") },
+        "description": if detail.is_empty() { score.clone() } else { format!("{score} · {detail}") },
+        "score": score,
+        "detail": detail,
         "status": status,
     })
 }
@@ -390,7 +394,7 @@ fn tags(sandbox: &Value) -> Vec<Value> {
 }
 
 fn tab(id: &str, label: &str, n: usize, note: &str) -> Value {
-    json!({"id": id, "label": label, "count": n, "count_text": count(n as u64), "note": note})
+    json!({"id": id, "label": label, "title": format!("{label} ({})", count(n as u64)), "count": n, "count_text": count(n as u64), "note": note})
 }
 
 fn tabs(run: &WorkbenchRun, sandbox: &Value) -> Vec<Value> {
@@ -720,6 +724,8 @@ mod tests {
         assert_eq!(facts["Run time"], "5 m 57 s");
         assert_eq!(answer["verdict"]["label"], "No threats detected");
         assert_eq!(answer["verdict"]["score"], "Risk 5 / 100");
+        assert_eq!(answer["verdict"]["description"], "Risk 5 / 100 · The sandbox rated the run's risk low.");
+        assert_eq!(answer["tabs"][0]["title"], "Processes (3)");
         assert_eq!(answer["tabs"][0]["count"], 3);
         assert_eq!(answer["tabs"][2]["count"], 1);
         assert_eq!(answer["panel"][0]["tabs"][2]["count_text"], "2");
