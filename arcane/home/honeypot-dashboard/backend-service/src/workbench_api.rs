@@ -454,6 +454,14 @@ pub async fn archive_runs(
             Err(UpdateRunError::Storage(err)) => return Err(error(StatusCode::BAD_GATEWAY, err.to_string())),
         }
     }
+    // The count below, and the list the caller reads next, must see these
+    // changes: without a refresh they show the runs as they were for up to
+    // the index's refresh interval.
+    if !changed.is_empty() {
+        if let Err(err) = state.es.refresh(workbench_es::RUNS_INDEX).await {
+            tracing::warn!(error = %err, "workbench runs refresh after archive failed; the quota may lag");
+        }
+    }
     let quota = match workbench_es::count_runs_for_owner(&state.es, &actor).await {
         Ok(active) => json!({"active": active, "max": workbench_domain::MAX_RUNS_PER_OWNER}),
         Err(_) => Value::Null,
