@@ -301,7 +301,8 @@
         {
           "names": [
             "dashboard-payload-bytes-v1*",
-            "knowledge-vault-search-v1*"
+            "knowledge-vault-search-v1*",
+            "sandbox-analysis-v1*"
           ],
           "privileges": [
             "read",

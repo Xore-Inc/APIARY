@@ -72,6 +72,7 @@ homeserver	/opt/honeypot-ghidra/worker/llm_rules.py	analysis/ghidra/worker/llm_r
 homeserver	/opt/honeypot-ghidra/worker/report_llm.py	analysis/ghidra/worker/report_llm.py
 homeserver	/opt/honeypot-ghidra/worker/revdeck_followup.py	analysis/ghidra/worker/revdeck_followup.py
 homeserver	/opt/honeypot-ghidra/worker/revdeck_profiles.py	analysis/ghidra/worker/revdeck_profiles.py
+homeserver	/opt/honeypot-ghidra/worker/sigma_events.py	analysis/ghidra/worker/sigma_events.py
 homeserver	/opt/honeypot-ghidra/worker/sigma_lint.py	analysis/ghidra/worker/sigma_lint.py
 homeserver	/usr/local/libexec/apiary-analyzer-readiness-probe.py	scripts/analyzer-readiness-probe.py
 homeserver	/usr/local/libexec/apiary-backup-honeypot.sh	analysis/backup-honeypot.sh
