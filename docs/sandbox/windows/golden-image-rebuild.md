@@ -113,7 +113,9 @@ the domain. It prints `eval_expires_utc=`.
 
 `patch-golden.sh <golden> <out>` writes the current in-guest orchestrator, the
 default app associations and the Edge policies (`edge-policies.reg`) into a
-copy of an activated image, offline. The persona's profile exists already, so
+copy of an activated image, offline. It also sets the install date and one USB drive in
+the plug-in history (`golden-history.py`, #4182), once: an image that already has a
+USBSTOR entry keeps its date. `HISTORY_SEED=<text>` gives another drive and age. The persona's profile exists already, so
 one thing cannot be done offline: Windows' first "Select an app to open this
 'http' link" prompt (see "Default browser" below). `prime-default-browser.py`
 answers it and writes the image that is installed:

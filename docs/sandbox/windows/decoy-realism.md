@@ -44,8 +44,9 @@ CPU socket, no optical drive, the dialog watcher and idle clicks), is in
   are QEMU's; the Red Hat PCIe root ports and qemu-xhci (1B36) could move to Intel/NEC
   models only with a golden re-bake (the NIC would re-enumerate).
 - **The UEFI firmware vendor** (`EDK II` in SystemBiosVersion).
-- **Install date and USB history**: the OS install date is the build date and no USB
-  storage was ever attached (open: a golden patch can set both).
+- **Install date and USB history**: set by `patch-golden.sh` through
+  `golden-history.py` (InstallDate/InstallTime moved back by the machine's age, one USB
+  flash drive in USBSTOR/USB). The setupapi device log still shows the build date.
 - **Event-log record times** for the simulated history are real records
   written while the clock was set back; the event-log file's own creation
   time is the build date.

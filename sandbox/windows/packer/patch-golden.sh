@@ -14,6 +14,11 @@
 #   * the Edge policies of edge-policies.reg (#4320: no first run, no download
 #     prompt, no SmartScreen on downloads), the same list 05-offline-software.ps1
 #     sets in a fresh build;
+#   * the OS install date and one USB flash drive in the plug-in history
+#     (golden-history.py, #4182): the install date moves back by the machine's age so it
+#     agrees with the simulated event-log history, and a drive that was plugged in
+#     weeks ago leaves its USBSTOR/USB keys. Skipped when the image already has a USBSTOR
+#     entry, so patching a patched image does not move the date again;
 # then converts the result to <out.qcow2> (+ .sha256, 0400). The persona's
 # profile exists already, so the one step the policy cannot do, pressing
 # "Always" on Windows' first link chooser, is prime-default-browser.py (#4296),
@@ -62,6 +67,19 @@ virt-copy-in -a "$work/overlay.qcow2" "$work/orchestrator.ps1" /Analysis
 virt-copy-in -a "$work/overlay.qcow2" "$work/DefaultAssociations.xml" /ProgramData/Microsoft
 virt-win-reg --merge "$work/overlay.qcow2" "$work/policy.reg"
 virt-win-reg --merge "$work/overlay.qcow2" "$dir/edge-policies.reg"
+nt='HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+if virt-win-reg "$work/overlay.qcow2" 'HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Enum\USBSTOR' 2>/dev/null |
+  grep -q '^\[.*Disk&Ven_'; then
+  echo "USB history present, install date left as is"
+else
+  built=$(virt-win-reg "$work/overlay.qcow2" "$nt" | sed -n 's/^"InstallDate"=dword:\([0-9a-f]*\)$/\1/p')
+  [[ -n $built ]] || {
+    echo "no InstallDate in $golden" >&2; exit 1
+  }
+  python3 -I "$dir/golden-history.py" --build-date "$((16#$built))" \
+    --seed "$(basename "$golden")-$built${HISTORY_SEED:+-$HISTORY_SEED}" >"$work/history.reg"
+  virt-win-reg --merge "$work/overlay.qcow2" "$work/history.reg"
+fi
 qemu-img convert -O qcow2 "$work/overlay.qcow2" "$out"
 (cd "$(dirname "$out")" && sha256sum "$(basename "$out")" >"$out.sha256")
 chmod 0400 "$out" "$out.sha256"
