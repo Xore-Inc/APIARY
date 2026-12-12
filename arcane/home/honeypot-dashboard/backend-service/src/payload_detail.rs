@@ -101,7 +101,7 @@ fn workbench_static_from(runs: &Value) -> Option<Value> {
 }
 
 /// Best-effort: an Elasticsearch error costs this card, not the page.
-async fn workbench_static(state: &AppState, hash: &str) -> Option<Value> {
+pub(crate) async fn workbench_static(state: &AppState, hash: &str) -> Option<Value> {
     let runs = state
         .es
         .search_index(
@@ -113,7 +113,7 @@ async fn workbench_static(state: &AppState, hash: &str) -> Option<Value> {
     workbench_static_from(&runs)
 }
 
-fn hexdump(bytes: &[u8]) -> Vec<String> {
+pub(crate) fn hexdump(bytes: &[u8]) -> Vec<String> {
     bytes
         .chunks(16)
         .enumerate()

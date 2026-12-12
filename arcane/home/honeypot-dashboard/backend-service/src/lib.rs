@@ -65,6 +65,7 @@ pub mod domain_intel;
 pub mod feeds;
 pub mod detections;
 pub mod display;
+pub mod display_regions;
 pub mod events;
 pub mod facets;
 pub mod fleet;
@@ -92,8 +93,10 @@ pub mod overview;
 pub mod overview_range;
 pub mod payload_bytes;
 pub mod payload_detail;
+pub mod payload_static;
 pub mod payload_inventory;
 pub mod payload_kind;
+pub mod payload_runs;
 pub mod payload_seen;
 pub mod payload_paths;
 pub mod payload_static_analysis;
@@ -1228,6 +1231,10 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(payloads_page::page))
         .routes(utoipa_axum::routes!(payload_detail::detail))
         .routes(utoipa_axum::routes!(payload_detail::raw))
+        // apiary-dashboard#596: the Static tab's whole static analysis, one read.
+        .routes(utoipa_axum::routes!(payload_static::static_analysis))
+        // apiary-dashboard#596/#580: the payload's run view, its runs and the selected one.
+        .routes(utoipa_axum::routes!(payload_runs::runs))
         // #474 one-click payload PDF (hp-payload-report.js): ephemeral
         // payload-scoped report into the generated store, no saved
         // definition. See reports_api::generate_payload_report.

@@ -24,6 +24,9 @@ pytest suites and the Rust test log. See
 below.
 - hadolint over every tracked Dockerfile, failing on warnings and errors
   (policy and exemptions in `.hadolint.yaml`, #3320);
+- compose misconfiguration over every tracked compose file and swarm stack
+  (`scripts/check-compose-misconfig.py`, #3514,
+  [below](#compose-misconfiguration-3514));
 - a digest-bound CycloneDX SBOM for the `backend-service` image, uploaded as
   an artifact and kept on the homeserver at `/var/image-sbom/`, plus a
   `trivy sbom` scan over that same file
@@ -114,6 +117,87 @@ push-to-main (already reviewed and merged), the `schedule` and
 requests need the repository variable `CI_HOMESERVER_PRS=true`, and fork
 PRs are excluded regardless of that variable — defense-in-depth against a
 compromised contributor account, not just fork-origin PRs.
+
+## Compose misconfiguration (#3514)
+
+`compose-drift-watch.yml` finds a deployed stack that differs from its committed
+file; the image scans find CVEs in base layers. Neither asks whether the committed
+file grants too much, and the compose files are the whole deployment surface.
+`scripts/check-compose-misconfig.py` does, in the **Scripts and Compose** job.
+
+**Tool, and why.** `trivy config` (already a dependency, see
+`scripts/install-trivy.sh`) was the first candidate, and was measured on 2026-12-12
+(trivy 0.74.0, whole repository): every result it returned was a Dockerfile; it has
+no docker-compose parser, so it checked none of the 98 compose files and stacks.
+Checkov was not adopted for the same reason of coverage plus a second toolchain. The
+compose half is therefore a small script (PyYAML, no network) and the Dockerfile half
+stays with hadolint.
+
+**Rules**: `privileged: true` (C001), `network_mode: host` (C002), host `pid`/`ipc`/
+`uts`/`userns_mode` (C003), a bind mount of `/`, the Docker socket, `/etc`, `/root`,
+`/proc`, `/sys`, `/dev`, `/boot`, `/var/lib/docker`, `/var/run` or `/run` (C004),
+`cap_add` of SYS_ADMIN, SYS_MODULE, SYS_PTRACE, SYS_RAWIO, DAC_READ_SEARCH or ALL
+(C005), a `security_opt` that switches confinement off (C006), and an environment
+variable named like a password, secret, token, API key or private key that carries a
+literal value instead of `${...}` or a `_FILE` pointer (C007).
+
+**Measured first.** The first run found 29 raw findings; 24 remain after the script
+learned that a `true`/`false` flag with TOKEN in its name is not a secret. All 24 are
+deliberate and listed in `ALLOWED` with their reason: 12 `network_mode: host` sensors
+and agents, 5 Docker-socket holders (the deploy plane, its edge agent, the two socket
+proxies, the services adapter), 4 `DAC_READ_SEARCH` readers of root-owned results, the
+nested Docker daemon of the Tanner stack (`privileged`), the edge agent's disabled
+SELinux label, and Ollama's placeholder API key.
+
+**Gate, not advisory.** It fails on any finding not in `ALLOWED`, and also on an
+`ALLOWED` entry that matches nothing, so the list cannot rot into a blanket exemption.
+That is the explicit, commented, fail-closed idiom of `ALLOWED_DOTENV` in
+`scripts/check-public-leaks.py`. To add a service that needs one of these, list it
+with the reason in the same change, and say in the PR why the exposure is needed.
+`scripts/check-compose-misconfig.py --list` prints every finding, listed or not.
+
+**Dockerfiles (same measurement).** `trivy config` over the repository's 80
+Dockerfiles gave 107 findings: 43 `DS-0002` (no `USER`, so root) and 1 each of
+`DS-0017` and `DS-0029` (HIGH), 5 `DS-0013` (MEDIUM), 57 `DS-0026` (no HEALTHCHECK,
+LOW; compose healthchecks are checked by `check-autoheal-labels.py`). No CRITICAL.
+They are **not gated**: hadolint already gates the explicit `USER root` case
+(DL3002) and the apt/pip hygiene the same rules cover, the 43 images without a
+`USER` are a per-image decision that has not been audited here, and a gate that lands 45 red HIGH
+findings on its first run is a permanently ignored red X. The follow-up, if wanted,
+is a ratchet: a `trivy config` step with a path-scoped ignore file that starts at
+today's 43 `DS-0002` entries, so only a new root image fails.
+
+## Dependency audit (#3515)
+
+`dependency-review.yml` only judges what a pull request adds, and Dependabot only
+proposes updates. Neither notices that a package pinned months ago got an advisory
+today. `dependency-audit.yml` does, every Monday 05:15 Berlin (after the base-image
+scan) and on demand: `trivy fs` over the whole tree, same pinned binary as the image
+scans (`scripts/install-trivy.sh`), policy applied by `scripts/check-dependency-audit.py`.
+
+**Measured first (2026-12-12, trivy 0.74.0, HIGH/CRITICAL, fixable only):** 9 advisories,
+all in the vendored Ghosts source (`sandbox/ghosts/vendor`, NuGet lockfiles: AutoMapper,
+Microsoft.AspNetCore.Mvc.NewtonsoftJson, Microsoft.OpenApi, SignalR.Common, SSH.NET,
+System.Security.Cryptography.Pkcs). 0 in our own dependencies. No CRITICAL.
+
+**Covered:** every lockfile or manifest trivy reads. Today that is 21 Go modules, 10
+Python requirements files, 2 Cargo lockfiles and 4 NuGet lockfiles. The report
+prints the ecosystems it read, and the check fails if Go, Python or Cargo files are
+missing, so a trivy change that stops reading a lockfile type cannot pass as "clean".
+
+**Not covered:** packages installed inside a Dockerfile (`apt-get`, `pip install` in a
+`RUN`), which are the image scans' job (#3321, #3923); npm, because no npm lockfile is
+tracked in this repository (the dashboard lives in `Xore-Inc/apiary-dashboard` and has
+its own audit there); transitive dependencies of anything resolved at build time and
+not pinned; advisories with no fixed version (`--ignore-unfixed`); LOW and MEDIUM.
+
+**Decision: a gate for our code, advisory for vendored upstream.** A fixable
+HIGH/CRITICAL advisory in our own dependencies fails the run. Advisories under
+`sandbox/ghosts/vendor/` are listed in the job summary but do not fail it: that tree
+is kept verbatim from upstream (`sandbox/ghosts/vendor/ghosts-src/VENDORED.md`) and cannot be patched in place, so the
+fix is a re-vendor at a newer upstream, not an exemption. There is no exemption list
+and no ignore file. The workflow is not part of `main-health-watch`, so a red audit
+does not raise the main-red alarm; it shows as a red scheduled run.
 
 ## Base-image CVE gate (#3501, #3964)
 

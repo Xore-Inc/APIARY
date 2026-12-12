@@ -93,6 +93,19 @@ class RebootOption(unittest.TestCase):
                 )
 
 
+class RebootCountdown(unittest.TestCase):
+    """#4431: the live controller's session end includes the reboot's 120 s."""
+
+    text = (HERE / "run_sample.py").read_text(encoding="utf-8")
+
+    def test_the_runner_hands_the_reboot_allowance_to_the_controller(self):
+        self.assertIn(
+            "reboot_allowance=winsbx.REBOOT_ALLOWANCE_SECONDS if reboot else 0", self.text
+        )
+        self.assertIn('"reboot_allowance": int(reboot_allowance)', self.text)
+        self.assertRegex(self.text, r'"--reboot-allowance",\s+str\(facts\["reboot_allowance"\]\)')
+
+
 class Orchestrator(unittest.TestCase):
     text = (HERE / "guest-orchestrator.ps1").read_text(encoding="utf-8-sig")
 

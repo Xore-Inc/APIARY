@@ -29,7 +29,12 @@ ProtectHome=true
 # the job's sample places it in the inventory store (see
 # honeypot-ghidra-worker.service for that last path and the leading "-").
 # These must agree with the paths in /etc/default/honeypot-ghidra.
-ReadWritePaths=/var/lib/honeypot-ghidra/results /var/lib/honeypot-revdeck/requests/pending /var/lib/honeypot-revdeck/results -/var/lib/docker/volumes/dashboard-state/_data/script-payloads
+# #4417/#4339: the YARA gate (llm_rules.py) writes a passing rule to
+# /var/lib/apiary/rules/custom/ from this process; under ProtectSystem=strict that
+# directory has to be writable, or the rule is generated, passes the gate and is lost
+# (EROFS). The installer creates it; the "-" only keeps the unit startable without it.
+# The Sigma path writes through the apiary-sigma container (docker), so it needs no entry.
+ReadWritePaths=/var/lib/honeypot-ghidra/results /var/lib/honeypot-revdeck/requests/pending /var/lib/honeypot-revdeck/results -/var/lib/apiary/rules/custom -/var/lib/docker/volumes/dashboard-state/_data/script-payloads
 
 [Install]
 WantedBy=multi-user.target

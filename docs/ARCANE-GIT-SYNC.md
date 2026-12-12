@@ -706,28 +706,29 @@ gets `unknown` and a developer never has to pass the arg to get a working
 image. CI (`.github/workflows/containers.yml`) passes `github.sha` for
 exactly the two Dockerfiles that declare the arg.
 
-**Nothing on the homeserver sets it yet, and that is deliberate to state
-plainly.** Arcane reads `${GIT_SHA:-}` out of the stack's own `.env`, and no
-repo-tracked file, deploy step or installer writes that variable — the
-`.env` files are root-owned `0600` and are provisioned outside this
-repository (the same root-owned `.env` the #3312 token helper exists for).
-It also cannot be computed in place: `/opt/stacks/apiary` looks like a
-checkout but is a working-tree rsync with `.git/` excluded (`deploy.yml`'s
-own sync step), and Arcane's synced directory has no `.git` either, so
-there is no repository on the host to ask. So the first
-`verify-deploy.sh` run after this lands reports **not stamped**, correctly:
-the live image was built before the knob existed. Turning it on is one line
-per stack, from whatever clone you are deploying —
+**How it is set: `scripts/arcane-stamp-git-sha.sh` (apiary-dashboard#578).**
+Arcane reads `${GIT_SHA:-}` out of each stack's own `.env`, and the synced
+directory has no `.git` to ask. Arcane itself records the commit it synced,
+though: the `honeypot-dashboard` GitOps sync (whose directory holds the
+`backend-service` source) reports it as `lastSyncCommit`. The script reads
+that commit and writes it into the `GIT_SHA` line of
+`honeypot-dashboard-backend/.env`, the one stack that builds
+`apiary-backend:latest`, with a timestamped backup
+(`.env.bak-gitsha-<UTC>`), and refuses to keep an edit that touched any
+other line. It runs on the homeserver, as root (the `.env` files are
+root-owned `0600`), between the source sync and the build:
 
 ```
-echo "GIT_SHA=$(git rev-parse HEAD)" \
-  >> /var/dockge/stacks/honeypot-dashboard-backend/.env
+# 1. sync honeypot-dashboard (the source), as in "Two facts" above
+# 2. stamp the backend stack from that sync's commit (--check: print only)
+sudo ARCANE_API_KEY_FILE=<0600 key file> scripts/arcane-stamp-git-sha.sh
+# 3. build + redeploy honeypot-dashboard-backend, then honeypot-dashboard
 ```
 
-— followed by the `POST /projects/{id}/build` the "Two facts" section above
-says a content-change sync does *not* do. The two dashboard stacks carry
-the variable independently, so it goes in both. Reporting the gap honestly
-beats having the image invent a revision.
+The key is read from a file and handed to curl on stdin, never on a command
+line. Skipping step 2 does not break a build: the image is stamped with the
+previous commit, and `verify-deploy.sh` (below) reports it as stale, which
+is the honest answer.
 
 Both tiers normalize the value to a bare lowercase hex object name
 (optional `sha256:` prefix stripped, 7–64 hex characters) or `unknown`, and

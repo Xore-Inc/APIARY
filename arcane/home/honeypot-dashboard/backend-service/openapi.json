@@ -9760,6 +9760,211 @@
         ]
       }
     },
+    "/api/v1/payloads/{hash}/runs": {
+      "get": {
+        "operationId": "get_api_v1_payloads__hash__runs",
+        "parameters": [
+          {
+            "description": "Payload id: 32 or 64 lower-case hex characters.",
+            "in": "path",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-fA-F]{32}([0-9a-fA-F]{32})?$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run to select. Without one, or one the caller cannot see, the newest completed run (the newest run when none has completed).",
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`sandbox`: only the runs with a sandbox analyzer.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA time zone the browser reports, used when the caller's time-zone preference is `browser`.",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards. The caller's own runs; a verified administrator's include every account's.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{hash, scope_text, options: [{value, label, state}], selected, notice, empty_text, run: {id, state, title, facts, children: [{analyzer_id, label, state, summary, detail, result_href, result_label, workspace_href, workspace_label, sandbox}]} | null}`."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "One payload's Workbench runs for the payload page's run view: the drop-down's runs, newest first, and the selected run written out (apiary-dashboard#596, #580).",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/api/v1/payloads/{hash}/static": {
+      "get": {
+        "operationId": "get_api_v1_payloads__hash__static",
+        "parameters": [
+          {
+            "description": "Payload id: 32 or 64 lower-case hex characters.",
+            "in": "path",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-fA-F]{32}([0-9a-fA-F]{32})?$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1-based page of the strings table (100 per page); past the last page answers the last.",
+            "in": "query",
+            "name": "strings_page",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The IANA time zone the browser reports, used when the caller's time-zone preference is `browser`.",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{hash, sample_in_store, regions: [{id, title, description?, empty?, facts?, text?, code_block?, tables?, lists?, pager?}]}`."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No such record, store, or route for the values given."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "One payload's whole static analysis in one read, written out as display regions for the dashboard's Static tab (apiary-dashboard#596).",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
     "/api/v1/payloads/{id}/delivery": {
       "get": {
         "operationId": "get_api_v1_payloads__id__delivery",
