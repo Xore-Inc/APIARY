@@ -17514,7 +17514,7 @@
             }
           },
           {
-            "description": "Keeps the processes whose PID equals it, or whose image name or command line contains it (any case), and their ancestors.",
+            "description": "Keeps the processes whose PID equals it, or whose full image path or command line contains it (any case), and their ancestors.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -17705,7 +17705,389 @@
             "serviceToken": []
           }
         ],
-        "summary": "One process of the run viewer's tree, for the details drawer under it (apiary-dashboard#612, step 2a): its facts written out (PID, parent, image, command line, start offset, user, integrity, how it was spawned, the important flag and why, its counters), its score and behaviours (or why they are not captured), and the process-detail link (step 7).",
+        "summary": "One process of the run viewer's tree, for the details drawer under it (apiary-dashboard#612, step 2a): its facts written out (PID, parent, image, command line, start offset, user, integrity, how it was spawned, the important flag and why, its counters), its score and behaviours as the process detail computes them (step 7, from the process's own record), and the process-detail switch.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}/behaviours/{behaviour}": {
+      "get": {
+        "operationId": "get_api_v1_workbench_runs__id__viewer__analyzer_id__processes__pid__behaviours__behaviour_",
+        "parameters": [
+          {
+            "description": "Workbench run id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The sandbox analyzer of the run.",
+            "in": "path",
+            "name": "analyzer_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The process id, as the tree lists it.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The behaviour's id, as the detail view lists it.",
+            "in": "path",
+            "name": "behaviour",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which evidence event, from 1.",
+            "in": "query",
+            "name": "event",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{id, title, category, severity_label, tone, technique: {id, name, href} | null, pid, process, index, total, position_text, prev, next, event: {source, facts: [{label, value, code}], raw}, sigma: {state, text, rules: [{title, level, gate_text, gate_passed, rule}]}}`."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the query string is not acceptable."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such run in the caller's scope, no sandbox analyzer of that id in it, no record yet, no process of that PID in its tree, or no such behaviour of it."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Elasticsearch refused or failed the read."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The run viewer's Behavior activities dialog (apiary-dashboard#612, step 9): one evidence event of a process's behaviour (time from payload start, source, operation, object, value), its place (\"N of M\") with the neighbours, and the local model's Sigma rules for the run that name the behaviour's ATT&CK technique with each rule's own-run/baseline gate result (#4417).",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}/detail": {
+      "get": {
+        "operationId": "get_api_v1_workbench_runs__id__viewer__analyzer_id__processes__pid__detail",
+        "parameters": [
+          {
+            "description": "Workbench run id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The sandbox analyzer of the run.",
+            "in": "path",
+            "name": "analyzer_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The process id, as the tree lists it.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{pid, name, path, title, tags: [{label, tone}], sections: [{id, label, group, count, count_text, state, note}], score: {state, value, value_text, label, tone, text, indicators: {label, href} | null}, process_facts, file_facts, command_line, lifetime: {state, start_pct, end_pct, start_text, end_text, run_text, label, note}, behaviours: {count, count_text, groups: [{severity, label, tone, count, count_text, techniques: [{id, name, href, label, items: [{id, title, category, events_text}]}], items}], deep: [{id, title, category, severity_label, technique, events_text}], empty_text}, signing: {state, label, text, chain, download}, dumps: {items, empty_text}}`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such run in the caller's scope, no sandbox analyzer of that id in it, no record yet, or no process of that PID in its tree."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Elasticsearch refused or failed the read."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The run viewer's \"Advanced details of process\" (apiary-dashboard#612, step 7): the header, the navigation with counts, the score and how it is computed, process and file facts, the command line, the lifetime bar, the behaviours grouped by severity and ATT&CK technique (and as a flat list), code signing and process dumps, every value written out.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/processes/{pid}/events/{kind}": {
+      "get": {
+        "operationId": "get_api_v1_workbench_runs__id__viewer__analyzer_id__processes__pid__events__kind_",
+        "parameters": [
+          {
+            "description": "Workbench run id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The sandbox analyzer of the run.",
+            "in": "path",
+            "name": "analyzer_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The process id, as the tree lists it.",
+            "in": "path",
+            "name": "pid",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`files`, `registry`, `sync`, `http`, `connections`, `threats`, `modules` or `debug`.",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Segment start, ms from payload start (negative is before it).",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Segment end, ms from payload start.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Keeps the rows that contain it in any cell (any case).",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`simple` (default) or `raw`: each row's record as captured.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Page number, from 1; 100 rows a page.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{kind, label, count, count_text, state, view, views: [{id, label}], segment: {enabled, min, max, from, to, step, min_text, max_text, from_text, to_text, narrowed, note}, region}`. `state` is `ok`, `not_captured` or `not_attributed`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Rejected: the query string is not acceptable, or an unknown kind."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such run in the caller's scope, no sandbox analyzer of that id in it, no record yet, or no process of that PID in its tree."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Elasticsearch refused or failed the read."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "One events table of a process in the run viewer's process detail (apiary-dashboard#612, step 8): modified files, registry keys, synchronization, HTTP requests, connections, network threats, modules or debug, each row's time from payload start (BEFORE or +N ms), filtered to a time segment, by text and paged; Simple or Raw view; what the capture does not record says so.",
         "tags": [
           "reports"
         ]

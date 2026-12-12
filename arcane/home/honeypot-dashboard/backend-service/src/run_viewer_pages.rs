@@ -113,7 +113,7 @@ pub async fn behaviours(
     Ok(Json(behaviours_answer(record.as_ref().unwrap_or(&empty), webpages.as_ref(), &q)))
 }
 
-async fn read_webpages(child: &crate::workbench_domain::WorkbenchChild) -> Result<Option<Value>, Failure> {
+pub(crate) async fn read_webpages(child: &crate::workbench_domain::WorkbenchChild) -> Result<Option<Value>, Failure> {
     let bytes = crate::live_view::read_artifact(child, "webpages", WEBPAGES_CAP)
         .await
         .map_err(|err| error(axum::http::StatusCode::BAD_GATEWAY, err))?;
@@ -267,7 +267,11 @@ fn priority(severity: &str) -> (u8, &'static str) {
     }
 }
 
-fn behaviours_answer(sandbox: &Value, webpages: Option<&Value>, q: &NetworkQuery) -> Value {
+/// The Actions tab's rows, highest priority first: the web-page analysis's
+/// detections, the behaviours of the payload's processes (from their own
+/// records, `run_viewer_process_detail`) and the ATT&CK techniques the run
+/// named. The shell's Actions count is their number (`behaviour_count`).
+fn behaviour_lines(sandbox: &Value, webpages: Option<&Value>) -> Vec<Line> {
     let mut found: Vec<(u8, Line)> = Vec::new();
     for page in webpages.map(|w| list(w, "pages")).unwrap_or(&[]) {
         let seen = if text(page, "title").is_empty() { text(&page["url_parts"], "fqdn") } else { text(page, "title") };
@@ -288,6 +292,18 @@ fn behaviours_answer(sandbox: &Value, webpages: Option<&Value>, q: &NetworkQuery
             ));
         }
     }
+    for (severity, b, seen) in crate::run_viewer_process_detail::run_behaviours(sandbox) {
+        let (rank, label) = severity.priority();
+        let group = match b.technique {
+            Some((id, _)) => format!("{} · {id}", b.category),
+            None => b.category.to_string(),
+        };
+        let detail = match b.events.first() {
+            Some(event) if event.source == "process" => event.value.clone(),
+            _ => if b.events.len() == 1 { "1 event".to_string() } else { format!("{} events", count(b.events.len() as u64)) },
+        };
+        found.push((rank, Line { cells: vec![("priority", label.to_string()), ("behaviour", b.title), ("group", group), ("detail", detail), ("seen", seen)], important: rank <= 1 }));
+    }
     for id in crate::run_viewer::techniques(sandbox) {
         found.push((
             3,
@@ -304,18 +320,27 @@ fn behaviours_answer(sandbox: &Value, webpages: Option<&Value>, q: &NetworkQuery
         ));
     }
     found.sort_by_key(|(rank, _)| *rank);
-    let lines: Vec<Line> = found.into_iter().map(|(_, line)| line).collect();
+    found.into_iter().map(|(_, line)| line).collect()
+}
+
+/// How many rows the Actions tab lists, for the shell's tab count.
+pub(crate) fn behaviour_count(sandbox: &Value, webpages: Option<&Value>) -> usize {
+    behaviour_lines(sandbox, webpages).len()
+}
+
+fn behaviours_answer(sandbox: &Value, webpages: Option<&Value>, q: &NetworkQuery) -> Value {
+    let lines = behaviour_lines(sandbox, webpages);
     let n = lines.len();
     let has_pages = webpages.is_some();
     let empty = if has_pages {
         "The web-page analysis detected no behaviour on the pages."
     } else {
-        "Behaviour detections are not captured for this run yet: the sandbox records processes, files and network, not per-process detections (dash#612 capture need 6)."
+        "No behaviour found: the payload's processes match no rule of the backend's, and the capture records no per-process detections yet (dash#612 capture need 6)."
     };
     let description = if has_pages {
         "The behaviours the web-page analysis detected on the pages the browser opened, highest priority first."
     } else {
-        "The behaviours detected during the run, highest priority first."
+        "The behaviours of the payload's processes, from their own records (how they were started, the files and registry values their images changed), and the ATT&CK techniques the run named, highest priority first."
     };
     let columns = vec![
         Column::narrow("priority", "Priority"),

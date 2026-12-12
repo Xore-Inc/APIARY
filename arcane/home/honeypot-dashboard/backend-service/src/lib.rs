@@ -109,6 +109,7 @@ pub mod run_purge;
 pub mod run_records;
 pub mod run_viewer;
 pub mod run_viewer_network;
+pub mod run_viewer_process_detail;
 pub mod run_viewer_processes;
 pub mod run_viewer_pages;
 pub mod run_viewer_records;
@@ -1322,6 +1323,9 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(run_viewer::results))
         .routes(utoipa_axum::routes!(run_viewer_processes::processes))
         .routes(utoipa_axum::routes!(run_viewer_processes::process))
+        .routes(utoipa_axum::routes!(run_viewer_process_detail::detail))
+        .routes(utoipa_axum::routes!(run_viewer_process_detail::events))
+        .routes(utoipa_axum::routes!(run_viewer_process_detail::behaviour))
         .routes(utoipa_axum::routes!(run_viewer_network::network))
         .routes(utoipa_axum::routes!(run_viewer_records::files))
         .routes(utoipa_axum::routes!(run_viewer_records::debug))

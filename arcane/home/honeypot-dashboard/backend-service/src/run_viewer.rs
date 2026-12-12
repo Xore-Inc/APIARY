@@ -114,7 +114,9 @@ pub async fn viewer(
     let verified = verified.as_ref().map(|Extension(v)| v);
     let (run, child, record) = load(&state, &headers, verified, &id, &analyzer_id).await?;
     let time = crate::preferences::time_display(&state, verified.map(|v| v.subject.as_str()), q.tz.as_deref()).await;
-    Ok(Json(shell(&run, &child, record.as_ref(), &time)))
+    // The Actions count is the Actions table's rows, page detections included.
+    let webpages = crate::run_viewer_pages::read_webpages(&child).await.ok().flatten();
+    Ok(Json(shell(&run, &child, record.as_ref(), webpages.as_ref(), &time)))
 }
 
 #[utoipa::path(
@@ -393,11 +395,11 @@ fn tab(id: &str, label: &str, n: usize, note: &str) -> Value {
     json!({"id": id, "label": label, "title": format!("{label} ({})", count(n as u64)), "count": n, "count_text": count(n as u64), "note": note})
 }
 
-fn tabs(run: &WorkbenchRun, sandbox: &Value) -> Vec<Value> {
+fn tabs(run: &WorkbenchRun, sandbox: &Value, webpages: Option<&Value>) -> Vec<Value> {
     let (processes, note) = process_count(sandbox);
     let url_run = is_url_run(run, sandbox);
     let pages = sandbox["webpages"]["pages"].as_u64().unwrap_or(0) as usize;
-    let techniques = techniques(sandbox).len();
+    let actions = crate::run_viewer_pages::behaviour_count(sandbox, webpages);
     vec![
         tab("processes", "Processes", processes, note),
         if url_run {
@@ -408,8 +410,8 @@ fn tabs(run: &WorkbenchRun, sandbox: &Value) -> Vec<Value> {
         tab(
             "actions",
             "Actions",
-            techniques,
-            if techniques == 0 { "The run named no ATT&CK technique; per-event detections are not captured yet (dash#612 capture need 6)." } else { "" },
+            actions,
+            if actions == 0 { "No behaviour found; per-process detections are not captured yet (dash#612 capture need 6)." } else { "" },
         ),
     ]
 }
@@ -472,6 +474,7 @@ fn cell(class: &str, n: u64, filter: Option<Value>) -> Value {
 /// click on a non-zero cell applies.
 fn key_findings(sandbox: &Value) -> Value {
     let (processes, _) = process_count(sandbox);
+    let (malicious, suspicious) = crate::run_viewer_process_detail::verdict_counts(sandbox);
     let [high, medium, low] = severity_counts(sandbox);
     let techniques = techniques(sandbox).len() as u64;
     let filter = |view: &str, important: bool| Some(json!({"view": view, "important": important}));
@@ -483,8 +486,8 @@ fn key_findings(sandbox: &Value) -> Value {
             {"id": "key", "label": "Key"},
         ],
         "rows": [
-            {"id": "processes", "label": "Processes", "note": "Per-process verdicts need the detection list (dash#612 capture need 6); Key counts the processes the payload started.", "cells": [
-                cell("malicious", 0, None), cell("suspicious", 0, None), cell("key", processes as u64, filter("processes", false)),
+            {"id": "processes", "label": "Processes", "note": "Malicious and Suspicious count the processes whose score (from their own records) says so; Key counts the processes the payload started.", "cells": [
+                cell("malicious", malicious, filter("processes", true)), cell("suspicious", suspicious, filter("processes", true)), cell("key", processes as u64, filter("processes", false)),
             ]},
             {"id": "signatures", "label": "Signatures", "note": "This sandbox produces no behaviour signature set yet.", "cells": [
                 cell("malicious", 0, None), cell("suspicious", 0, None), cell("key", 0, None),
@@ -524,7 +527,7 @@ fn actions(run: &WorkbenchRun, child: &WorkbenchChild, sandbox: &Value) -> Value
 }
 
 /// The viewer's shell for one child. Pure.
-pub fn shell(run: &WorkbenchRun, child: &WorkbenchChild, record: Option<&Value>, time: &TimeDisplay) -> Value {
+pub fn shell(run: &WorkbenchRun, child: &WorkbenchChild, record: Option<&Value>, webpages: Option<&Value>, time: &TimeDisplay) -> Value {
     let empty = Value::Null;
     let imported = record.is_some();
     let sandbox = record.unwrap_or(&empty);
@@ -550,7 +553,7 @@ pub fn shell(run: &WorkbenchRun, child: &WorkbenchChild, record: Option<&Value>,
         "tags": tags(sandbox),
         "links": links,
         "actions": actions(run, child, sandbox),
-        "tabs": tabs(run, sandbox),
+        "tabs": tabs(run, sandbox, webpages),
         "panel": panel(run, sandbox),
         "status_line": status_line(sandbox, t0),
         "key_findings": key_findings(sandbox),
@@ -775,7 +778,7 @@ mod tests {
     fn the_shell_writes_out_the_header_verdict_counts_and_findings() {
         let time = TimeDisplay::absolute_utc();
         let w = windows();
-        let answer = shell(&run(false), &child("completed"), Some(&w), &time);
+        let answer = shell(&run(false), &child("completed"), Some(&w), None, &time);
         assert_eq!(answer["imported"], true);
         assert_eq!(answer["header"]["name"], "70ec257976f345ab.dll");
         assert_eq!(answer["header"]["kind_label"], "File");
@@ -788,7 +791,7 @@ mod tests {
         assert_eq!(answer["verdict"]["description"], "Risk 5 / 100 · The sandbox rated the run's risk low.");
         assert_eq!(answer["tabs"][0]["title"], "Processes (3)");
         assert_eq!(answer["tabs"][0]["count"], 3);
-        assert_eq!(answer["tabs"][2]["count"], 1);
+        assert_eq!(answer["tabs"][2]["count"], 3);
         assert_eq!(answer["panel"][0]["tabs"][2]["count_text"], "2");
         assert_eq!(answer["panel"][0]["tabs"][3]["count"], 3);
         assert_eq!(answer["panel"][1]["tabs"][0]["count"], 2);
@@ -812,7 +815,7 @@ mod tests {
         w["target"] = json!({"kind": "url", "url": "https://example.test/page"});
         w["webpages"] = json!({"pages": 1, "requests": 312});
         w["netgw"] = json!({"mitm": {"flow_count": 312, "flows": [{"kind": "http", "url": "https://example.test/page"}]}});
-        let answer = shell(&run(true), &child("completed"), Some(&w), &time);
+        let answer = shell(&run(true), &child("completed"), Some(&w), None, &time);
         assert_eq!(answer["header"]["name"], "https://example.test/page");
         assert_eq!(answer["header"]["kind_label"], "URL");
         assert_eq!(answer["tabs"][1]["count"], 1);
@@ -836,7 +839,7 @@ mod tests {
     #[test]
     fn a_missing_record_says_so_and_no_warning_reads_plainly() {
         let time = TimeDisplay::absolute_utc();
-        let answer = shell(&run(false), &child("running"), None, &time);
+        let answer = shell(&run(false), &child("running"), None, None, &time);
         assert_eq!(answer["imported"], false);
         assert!(answer["notice"].as_str().unwrap().contains("has not stored"));
         assert_eq!(answer["status_line"]["text"], "No warnings in this run.");
