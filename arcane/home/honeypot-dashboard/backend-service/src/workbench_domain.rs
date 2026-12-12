@@ -156,6 +156,33 @@ pub struct WorkbenchRun {
     pub updated_at: String,
     #[serde(default)]
     pub children: Vec<WorkbenchChild>,
+    /// apiary-dashboard#607: an archived run is out of the owner's run count
+    /// and hidden from the run list by default. Nothing of it is deleted: it
+    /// stays readable and can be restored.
+    #[serde(default)]
+    pub archived: bool,
+    /// When it was archived (RFC 3339) and by whom; empty when not archived.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub archived_at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub archived_by: String,
+}
+
+/// Archives or restores `run` for `actor` (apiary-dashboard#607). False when
+/// it is already in that state, so the caller writes nothing.
+pub fn set_archived(run: &mut WorkbenchRun, archived: bool, actor: &str, now: &str) -> bool {
+    if run.archived == archived {
+        return false;
+    }
+    run.archived = archived;
+    if archived {
+        run.archived_at = now.to_string();
+        run.archived_by = actor.to_string();
+    } else {
+        run.archived_at.clear();
+        run.archived_by.clear();
+    }
+    true
 }
 
 #[derive(Serialize, Clone, Copy, Debug, Default)]

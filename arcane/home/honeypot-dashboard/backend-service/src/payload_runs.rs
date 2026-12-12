@@ -256,7 +256,7 @@ pub async fn runs(
     let scope = crate::workbench_api::run_list_scope(verified, &actor);
     let hash = crate::payload_paths::canonical_key(&hash);
     let (runs, time) = tokio::join!(
-        crate::workbench_es::list_runs_in_scope(&state.es, scope, &hash, crate::workbench_domain::MAX_RUNS, None),
+        crate::workbench_es::list_runs_in_scope(&state.es, scope, &hash, crate::workbench_domain::MAX_RUNS, None, crate::workbench_es::Archived::Include),
         crate::preferences::time_display(&state, verified.map(|v| v.subject.as_str()), q.tz.as_deref()),
     );
     let runs = runs.map_err(|error| {
