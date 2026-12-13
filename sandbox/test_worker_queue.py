@@ -52,7 +52,7 @@ class WorkerQueueTests(unittest.TestCase):
             ("status-export.py", "#!/bin/sh\nexit 0\n"),
         ):
             path = self.libexec / name
-            path.write_text(body)
+            path.write_text(body)  # nosemgrep: AIK_py_LFI -- test fixture: path is tmpdir + hardcoded name
             path.chmod(0o755)
         inbox = self.root / "inbox"
         for name in ("queued", "samples"):
@@ -74,7 +74,7 @@ class WorkerQueueTests(unittest.TestCase):
         job = {"version": 1, "sha256": SHA, "requested_at": "2026-12-12T22:55:00Z"}
         if run_id:
             job["run_options"] = {"run_id": run_id, "network_mode": "fakenet"}
-        (self.root / "inbox" / "queued" / name).write_text(json.dumps(job))
+        (self.root / "inbox" / "queued" / name).write_text(json.dumps(job))  # nosemgrep: AIK_py_LFI -- test fixture: path is tmpdir + literal job name
 
     def run_worker(self):
         return subprocess.run(
