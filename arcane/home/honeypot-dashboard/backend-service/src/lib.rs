@@ -1193,6 +1193,7 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(page_compose::sensor_page))
         .routes(utoipa_axum::routes!(page_compose::topology_page))
         .routes(utoipa_axum::routes!(page_compose::ml_anomalies_page))
+        .routes(utoipa_axum::routes!(page_compose::overview_views))
         .routes(utoipa_axum::routes!(reports_api::list_definitions, reports_api::create_definition))
         .routes(utoipa_axum::routes!(reports_api::get_definition, reports_api::replace_definition, reports_api::delete_definition))
         .routes(utoipa_axum::routes!(reports_api::preview))

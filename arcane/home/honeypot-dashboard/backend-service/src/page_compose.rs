@@ -851,6 +851,106 @@ fn score_rows(series: &Value) -> Value {
     Value::Array(rows.into_values().collect())
 }
 
+// ---- Overview views -------------------------------------------------------------
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/overview/views",
+    summary = "The overview's views in one read (apiary-dashboard#578).",
+    responses(
+        (status = 200, description = "{dashboard: GET /api/v1/overview/dashboard, payloads: GET /api/v1/payloads?size=15&aggs=sources, campaigns: GET /api/v1/campaigns?size=15, charts: {<chart name>: GET /api/v1/charts/<chart name>} for os-distribution, tcp-stack-clusters, ics-functions, decoy-requests, decoy-client-fingerprints, ja4h-fingerprints, ja4l-fingerprints, ja4x-fingerprints, tls-fingerprints, ssh-fingerprints, endlessh-held-histogram, dionaea-cves, ml-backlog, netflow-bytes, netflow-packets and anomaly-trend}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "A part failed.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn overview_views(State(state): State<AppState>) -> Answer {
+    use crate::charts;
+    let s = || State(state.clone());
+    let (dashboard, payloads, campaigns) = tokio::join!(
+        async {
+            part(
+                "dashboard",
+                crate::dashboard::dashboard(s(), query(json!({}))).await,
+            )
+            .await
+        },
+        async {
+            part(
+                "payloads",
+                crate::stores::payloads(
+                    s(),
+                    query(json!({"offset": 0, "size": 15, "aggs": "sources"})),
+                    query(json!({})),
+                )
+                .await,
+            )
+            .await
+        },
+        async {
+            part(
+                "campaigns",
+                crate::stores::campaigns(s(), query(json!({"offset": 0, "size": 15}))).await,
+            )
+            .await
+        },
+    );
+    let (a, b, c, d, e, f, g, h) = tokio::join!(
+        async { part("os-distribution", charts::os_distribution(s()).await).await },
+        async { part("tcp-stack-clusters", charts::tcp_stack_clusters(s()).await).await },
+        async { part("ics-functions", charts::ics_functions(s()).await).await },
+        async { part("decoy-requests", charts::decoy_requests(s()).await).await },
+        async {
+            part(
+                "decoy-client-fingerprints",
+                charts::decoy_client_fingerprints(s()).await,
+            )
+            .await
+        },
+        async { part("ja4h-fingerprints", charts::ja4h_fingerprints(s()).await).await },
+        async { part("ja4l-fingerprints", charts::ja4l_fingerprints(s()).await).await },
+        async { part("ja4x-fingerprints", charts::ja4x_fingerprints(s()).await).await },
+    );
+    let (i, j, k, l, m, n, o, p) = tokio::join!(
+        async { part("tls-fingerprints", charts::tls_fingerprints(s()).await).await },
+        async { part("ssh-fingerprints", charts::ssh_fingerprints(s()).await).await },
+        async {
+            part(
+                "endlessh-held-histogram",
+                charts::endlessh_histogram(s()).await,
+            )
+            .await
+        },
+        async { part("dionaea-cves", charts::dionaea_cves(s()).await).await },
+        async { part("ml-backlog", charts::ml_backlog(s()).await).await },
+        async { part("netflow-bytes", charts::netflow_bytes(s()).await).await },
+        async { part("netflow-packets", charts::netflow_packets(s()).await).await },
+        async { part("anomaly-trend", charts::anomaly_trend(s()).await).await },
+    );
+    Ok(Json(json!({
+        "dashboard": dashboard?,
+        "payloads": payloads?,
+        "campaigns": campaigns?,
+        "charts": {
+            "os-distribution": a?,
+            "tcp-stack-clusters": b?,
+            "ics-functions": c?,
+            "decoy-requests": d?,
+            "decoy-client-fingerprints": e?,
+            "ja4h-fingerprints": f?,
+            "ja4l-fingerprints": g?,
+            "ja4x-fingerprints": h?,
+            "tls-fingerprints": i?,
+            "ssh-fingerprints": j?,
+            "endlessh-held-histogram": k?,
+            "dionaea-cves": l?,
+            "ml-backlog": m?,
+            "netflow-bytes": n?,
+            "netflow-packets": o?,
+            "anomaly-trend": p?,
+        },
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
