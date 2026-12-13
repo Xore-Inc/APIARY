@@ -14125,7 +14125,7 @@
                 "schema": {}
               }
             },
-            "description": "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none)}."
+            "description": "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none), feed: that source-health row as the page shows it ({sensor, state: fresh|delayed|stale|silent, documents, lastSeen, modbusPdus?}, null when none), exposure_view: this sensor's row of the topology page's `view` (null when none), sensors: every sensor name of GET /api/v1/sensors/catalog, busiest first}."
           },
           "400": {
             "content": {
@@ -15708,7 +15708,7 @@
                 "schema": {}
               }
             },
-            "description": "{shape: GET /api/v1/topology, health: GET /api/v1/source-health, services: GET /api/v1/services (its 503 body when the Docker API is unreachable)}."
+            "description": "{shape: GET /api/v1/topology, health: GET /api/v1/source-health, services: GET /api/v1/services (its 503 body when the Docker API is unreachable), view: the page as drawn: {flow: {nodes: [{name}], links: [{source, target, value: 1}] (node indices)}, sensors: [{sensor, ingress (traefik, portbridge, tunnel-only, direct or proxy only), hostnames, ports: [{proto: tcp|udp, public, host}], rawIndex, feed: fresh|delayed|stale|silent}], stacks: [{stack, containers: [{name, state: running|restarting|exited|unknown, exitCode? (an exited container's)}]}]}}."
           },
           "401": {
             "content": {
