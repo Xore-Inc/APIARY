@@ -426,6 +426,191 @@ pub async fn campaign_timeline(
     Ok(Json(rows))
 }
 
+// --- The kill-chain page (apiary-dashboard#578) ---
+
+/// One ATT&CK grid cell as the page lists it.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct CoverageCell {
+    pub tactic: &'static str,
+    pub technique: String,
+    pub name: String,
+    pub events: u64,
+}
+
+/// A sankey link between two of the page's nodes, by position.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct FlowLink {
+    pub source: usize,
+    pub target: usize,
+    pub value: u64,
+}
+
+#[derive(Serialize)]
+pub struct Flow {
+    pub nodes: Vec<SankeyNode>,
+    pub links: Vec<FlowLink>,
+}
+
+/// A campaign on the page's timeline, its span as ISO instants.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct TimelineSpan {
+    pub cidr: String,
+    pub first: String,
+    pub last: String,
+    pub events: u64,
+}
+
+#[derive(Serialize)]
+pub struct KillChainPage {
+    pub tactics: Vec<&'static str>,
+    pub coverage: Vec<CoverageCell>,
+    pub flow: Flow,
+    pub timeline: Vec<TimelineSpan>,
+}
+
+/// The grid as the page lists it: one row per cell, the technique's id
+/// and name apart (the grid joins them for the Go-era chart builders).
+fn coverage_cells(grid: &AttckGrid) -> Vec<CoverageCell> {
+    grid.cells
+        .iter()
+        .filter_map(|cell| {
+            let tactic = grid.tactics.get(cell.tactic_idx)?;
+            let entry = grid.techniques.get(cell.technique_idx)?;
+            let (technique, name) = entry.split_once(' ').unwrap_or((entry.as_str(), ""));
+            Some(CoverageCell {
+                tactic,
+                technique: technique.to_string(),
+                name: name.to_string(),
+                events: cell.count,
+            })
+        })
+        .collect()
+}
+
+/// The sankey with its links pointing at nodes by position, which is what
+/// the page's chart draws; a link naming no node is dropped.
+fn flow_of(sankey: SankeyData) -> Flow {
+    let index: HashMap<&str, usize> =
+        sankey.nodes.iter().enumerate().map(|(i, node)| (node.name.as_str(), i)).collect();
+    let links = sankey
+        .links
+        .iter()
+        .filter_map(|link| {
+            Some(FlowLink {
+                source: *index.get(link.source.as_str())?,
+                target: *index.get(link.target.as_str())?,
+                value: link.value,
+            })
+        })
+        .collect();
+    Flow { nodes: sankey.nodes, links }
+}
+
+/// Epoch milliseconds as the ISO instant the page shows (millisecond
+/// precision, UTC).
+fn iso_millis(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn timeline_spans(rows: Vec<TimelineRow>) -> Vec<TimelineSpan> {
+    rows.into_iter()
+        .map(|row| TimelineSpan {
+            cidr: row.cidr,
+            first: iso_millis(row.start_ms),
+            last: iso_millis(row.end_ms),
+            events: row.events,
+        })
+        .collect()
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/kill-chain/page",
+    summary = "The kill-chain page in one answer: the ATT&CK coverage, the tactic flow and the campaign timeline.",
+    description = "apiary-dashboard#578: the page made three reads (the three charts) and reshaped them itself. The window applies to the coverage and the flow, as on the two chart endpoints; the timeline is every campaign.",
+    params(
+        ("since" = inline(Option<String>), Query, description = "Window: `all` (capped at 168 hours), or a duration such as `24h` or `7d` (capped at 168 hours). Unset, the last 48 hours (#426)."),
+    ),
+    responses(
+        (status = 400, description = "Rejected: the window is not one this endpoint reads.", body = String, content_type = "text/plain"),
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed a query.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn page(
+    State(state): State<AppState>,
+    Query(window): Query<WindowQuery>,
+) -> Result<Json<KillChainPage>, (StatusCode, String)> {
+    let since = || WindowQuery { since: window.since.clone() };
+    let (grid, sankey, timeline) = tokio::try_join!(
+        attck_coverage(State(state.clone()), Query(since())),
+        self::sankey(State(state.clone()), Query(since())),
+        campaign_timeline(State(state.clone())),
+    )?;
+    let Json(grid) = grid;
+    Ok(Json(KillChainPage {
+        coverage: coverage_cells(&grid),
+        tactics: grid.tactics,
+        flow: flow_of(sankey.0),
+        timeline: timeline_spans(timeline.0),
+    }))
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn a_cell_splits_its_technique_and_drops_when_out_of_range() {
+        let grid = AttckGrid {
+            tactics: vec!["Execution", "Persistence"],
+            techniques: vec!["T1059.004 Unix Shell".into(), "T1098 Account Manipulation".into()],
+            cells: vec![
+                AttckCell { tactic_idx: 0, technique_idx: 0, count: 7 },
+                AttckCell { tactic_idx: 1, technique_idx: 1, count: 2 },
+                AttckCell { tactic_idx: 5, technique_idx: 0, count: 1 },
+                AttckCell { tactic_idx: 0, technique_idx: 9, count: 1 },
+            ],
+        };
+        assert_eq!(
+            coverage_cells(&grid),
+            vec![
+                CoverageCell { tactic: "Execution", technique: "T1059.004".into(), name: "Unix Shell".into(), events: 7 },
+                CoverageCell { tactic: "Persistence", technique: "T1098".into(), name: "Account Manipulation".into(), events: 2 },
+            ]
+        );
+    }
+
+    #[test]
+    fn links_point_at_nodes_by_position_and_unknown_names_drop() {
+        let flow = flow_of(SankeyData {
+            nodes: vec![SankeyNode { name: "Execution".into() }, SankeyNode { name: "Persistence".into() }],
+            links: vec![
+                SankeyLink { source: "Execution".into(), target: "Persistence".into(), value: 3 },
+                SankeyLink { source: "Execution".into(), target: "Impact".into(), value: 1 },
+            ],
+        });
+        assert_eq!(flow.links, vec![FlowLink { source: 0, target: 1, value: 3 }]);
+    }
+
+    #[test]
+    fn timeline_spans_are_iso_instants_with_milliseconds() {
+        let spans = timeline_spans(vec![TimelineRow {
+            cidr: "198.51.100.0/24".into(),
+            start_ms: 1_765_584_000_000,
+            end_ms: 1_765_587_600_500,
+            score: 1.0,
+            events: 12,
+        }]);
+        assert_eq!(spans[0].first, "2025-12-13T00:00:00.000Z");
+        assert_eq!(spans[0].last, "2025-12-13T01:00:00.500Z");
+        assert_eq!(spans[0].events, 12);
+    }
+}
+
 #[cfg(test)]
 mod window_tests {
     use super::*;
