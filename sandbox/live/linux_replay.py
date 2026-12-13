@@ -45,9 +45,9 @@ MAX_LOGCAT = 5_000
 WINDOW_SLACK = 120.0  # seconds around the run's host start and end
 JOB_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 RUN_RE = re.compile(r"^run_[0-9a-f]{8,64}$")
-# logcat -v threadtime -v year -v UTC: "2026-12-13 01:02:03.456  1234  1250 I Tag: message"
+# logcat -v threadtime -v year -v UTC: "2026-12-13 01:02:03.456 +0000  1234  1250 I Tag: message"
 LOGCAT_RE = re.compile(
-    r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d\.\d+)\s+(\d+)\s+(\d+)\s+([VDIWEFA])\s+(.*?)\s*: (.*)$"
+    r"^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d\.\d+)(?: ([+-]\d\d)(\d\d))?\s+(\d+)\s+(\d+)\s+([VDIWEFA])\s+(.*?)\s*: (.*)$"
 )
 START_PROC_RE = re.compile(r"Start proc (\d+):([A-Za-z0-9_.]+)(?::[A-Za-z0-9_.]+)?/")
 
@@ -157,8 +157,8 @@ def logcat_events(path: Path, package: str, sample_pids: set) -> list[dict]:
         m = LOGCAT_RE.match(line)
         if not m:
             continue
-        day, clock, pid_text, _tid, level, tag, message = m.groups()
-        t = epoch(f"{day}T{clock}Z")
+        day, clock, zh, zm, pid_text, _tid, level, tag, message = m.groups()
+        t = epoch(f"{day}T{clock}{f'{zh}:{zm}' if zh else 'Z'}")
         if t <= 0:
             continue
         pid = int(pid_text)

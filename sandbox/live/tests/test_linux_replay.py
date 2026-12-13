@@ -156,8 +156,8 @@ class LinuxReplay(unittest.TestCase):
             (result / "android" / "package.txt").write_text("org.example.app\n")
             (result / "android" / "logcat.txt").write_text(
                 "--------- beginning of main\n"
-                "2023-11-14 22:13:20.100  500  520 I ActivityManager: Start proc 900:org.example.app/u0a190 for activity\n"
-                "2023-11-14 22:13:20.200  900  900 W Example : started\n"
+                "2023-11-14 22:13:20.100 +0000  500  520 I ActivityManager: Start proc 900:org.example.app/u0a190 for activity\n"
+                "2023-11-14 23:13:20.200 +0100  900  900 W Example : started\n"
                 "2023-11-14 22:13:20.300  777  777 I Other   : unrelated line\n"
                 "2023-11-14 22:13:20.400  901  901 I Probe   : APIARY-TEST token=abc\n"
             )
