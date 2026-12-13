@@ -36,17 +36,17 @@ from __future__ import annotations
 import argparse
 import base64
 import html
+import http.client
 import json
 import os
+import re
 import secrets
 import struct
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import zlib
 from pathlib import Path
 
@@ -102,20 +102,34 @@ def assertion(method: str, path: str) -> str:
     return f"{signing_input}.{b64url(sign(key, signing_input.encode()))}"
 
 
+def backend() -> tuple[str, str, int]:
+    """The backend's scheme, host and port. Only http(s) to a host the operator
+    configured: this script never follows a URL it was handed by a response."""
+    base = urllib.parse.urlsplit(
+        os.environ.get("CANARY_BENCH_BACKEND_URL", "http://127.0.0.1:8081")
+    )
+    if base.scheme not in ("http", "https") or not base.hostname or base.path not in ("", "/"):
+        sys.exit("CANARY_BENCH_BACKEND_URL must be http(s)://host[:port]")
+    return base.scheme, base.hostname, base.port or (443 if base.scheme == "https" else 80)
+
+
 def call(method: str, path: str, body: dict | None = None) -> tuple[int, bytes, str]:
-    base = os.environ.get("CANARY_BENCH_BACKEND_URL", "http://127.0.0.1:8081").rstrip("/")
+    scheme, host, port = backend()
     token = secret_file("CANARY_BENCH_TOKEN_FILE", CONFIG / "dev-service-token").read_text().strip()
     headers = {"x-service-token": token, "x-actor-assertion": assertion(method, path)}
     data = None
     if body is not None:
         data = json.dumps(body).encode()
         headers["content-type"] = "application/json"
-    request = urllib.request.Request(base + path, data=data, method=method, headers=headers)
+    connection = (http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection)(
+        host, port, timeout=60
+    )
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return response.status, response.read(), response.headers.get("content-type", "")
-    except urllib.error.HTTPError as error:
-        return error.code, error.read(), error.headers.get("content-type", "")
+        connection.request(method, path, body=data, headers=headers)
+        response = connection.getresponse()
+        return response.status, response.read(), response.getheader("content-type", "")
+    finally:
+        connection.close()
 
 
 def ok(status: int, payload: bytes, what: str) -> bytes:
@@ -160,6 +174,16 @@ def mint(args: argparse.Namespace) -> None:
             f"mint: the backend did not mark {record.get('id')} as a self-test token; retire it by hand"
         )
     print(json.dumps(record, indent=2))
+
+
+TOKEN_ID = re.compile(r"[A-Za-z0-9]{8,64}")
+
+
+def token_id(value: str) -> str:
+    """A canarytoken id as upstream mints them, so it is safe in a path and a file name."""
+    if not TOKEN_ID.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"not a canarytoken id: {value!r}")
+    return value
 
 
 def record_of(token: str) -> dict:
@@ -233,14 +257,14 @@ def main() -> None:
     p.add_argument("--image")
     p.set_defaults(run=mint)
     p = sub.add_parser("carrier")
-    p.add_argument("id")
+    p.add_argument("id", type=token_id)
     p.add_argument("out_dir")
     p.set_defaults(run=carrier)
     p = sub.add_parser("fires")
-    p.add_argument("id")
+    p.add_argument("id", type=token_id)
     p.set_defaults(run=fires)
     p = sub.add_parser("retire")
-    p.add_argument("id")
+    p.add_argument("id", type=token_id)
     p.set_defaults(run=retire)
     args = parser.parse_args()
     args.run(args)
