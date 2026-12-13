@@ -3904,17 +3904,7 @@
                 }
               }
             },
-            "description": "Elasticsearch refused or failed the canarytoken query."
-          },
-          "503": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "The credential store could not be read."
+            "description": "Elasticsearch refused or failed a query: the credential store's error, or the canarytoken query's."
           }
         },
         "security": [

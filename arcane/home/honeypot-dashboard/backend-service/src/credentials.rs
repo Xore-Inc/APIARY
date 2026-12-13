@@ -175,8 +175,7 @@ pub fn page_token(record: &Value) -> Value {
     description = "apiary-dashboard#578: the page made two reads and reshaped them itself. Administrators only, like the credential list.",
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
-        (status = 502, description = "Elasticsearch refused or failed the canarytoken query.", body = String, content_type = "text/plain"),
-        (status = 503, description = "The credential store could not be read.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch refused or failed a query: the credential store's error, or the canarytoken query's.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
 )]
@@ -185,7 +184,7 @@ pub async fn page(State(state): State<AppState>) -> Result<Json<Value>, (StatusC
     if credentials["available"].as_bool() != Some(true) {
         let error = text(&credentials, "error");
         return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::BAD_GATEWAY,
             if error.is_empty() { "credentials are unavailable".to_string() } else { error },
         ));
     }
