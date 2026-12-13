@@ -878,7 +878,7 @@ pub fn secret_pivot_read(method: &Method, matched: Option<&str>, path: &str, que
     let secret = |kind: &str| SECRET_INDICATOR_KINDS.contains(&kind.trim().to_ascii_lowercase().as_str());
     let segment = |prefix: &str| percent_decode(path.strip_prefix(prefix).unwrap_or("").split('/').next().unwrap_or(""));
     match matched {
-        Some("/api/v1/ioc/{kind}/{value}") => secret(&segment("/api/v1/ioc/")),
+        Some("/api/v1/ioc/{kind}/{value}") | Some("/api/v1/ioc/{kind}/{value}/members") => secret(&segment("/api/v1/ioc/")),
         Some("/api/v1/entities/{id}/related") | Some("/api/v1/entities/{id}/timeline") => {
             let id = segment("/api/v1/entities/");
             let id = id.trim();
@@ -1461,6 +1461,9 @@ mod tests {
         assert!(secret_pivot_read(&get, ioc, "/api/v1/ioc/password/toor", ""));
         assert!(secret_pivot_read(&get, ioc, "/api/v1/ioc/%70assword/toor", ""), "percent-encoded kind");
         assert!(!secret_pivot_read(&get, ioc, "/api/v1/ioc/username/root", ""));
+        let members = Some("/api/v1/ioc/{kind}/{value}/members");
+        assert!(secret_pivot_read(&get, members, "/api/v1/ioc/password/toor/members", ""));
+        assert!(!secret_pivot_read(&get, members, "/api/v1/ioc/technique/T1110/members", ""));
         let related = Some("/api/v1/entities/{id}/related");
         assert!(secret_pivot_read(&get, related, "/api/v1/entities/ioc%3Acredential%3Aroot%3Atoor/related", ""));
         assert!(secret_pivot_read(&get, Some("/api/v1/entities/{id}/timeline"), "/api/v1/entities/cluster:password:toor/timeline", ""));

@@ -1293,6 +1293,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(entity_details::blocked_ips))
         .routes(utoipa_axum::routes!(entity_details::ioc_catalog))
         .routes(utoipa_axum::routes!(entity_details::ioc))
+        // apiary-dashboard#634: an indicator's addresses, profiled, for its Sources tab.
+        .routes(utoipa_axum::routes!(entity_details::ioc_members))
         .routes(utoipa_axum::routes!(exploits::exploits))
         .routes(utoipa_axum::routes!(exploits::techniques))
         .routes(utoipa_axum::routes!(feeds::feeds))

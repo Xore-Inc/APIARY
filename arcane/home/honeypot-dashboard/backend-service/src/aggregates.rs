@@ -108,6 +108,41 @@ pub async fn sources(
     Ok(Json(with_reputation(&state, sources_page(&result, q.offset, size)).await))
 }
 
+/// The profile of each address in `ips`, in their order (apiary-dashboard#634:
+/// the join the dashboard ran for an indicator's members). An address the
+/// sources snapshot holds is its snapshot row (no `org`); the others are read
+/// live, at most [`SOURCES_IPS_MAX`] per search (with `org`). An address with
+/// no event in the window, or that is not an address, has no row. Every row
+/// carries its reputation badge when one is known.
+pub(crate) async fn profiles(state: &AppState, ips: &[String]) -> Result<Vec<SourceRow>, (StatusCode, String)> {
+    let mut wanted: Vec<String> = Vec::with_capacity(ips.len());
+    for ip in ips.iter().filter_map(|ip| ip.parse::<std::net::IpAddr>().ok()) {
+        let ip = ip.to_string();
+        if !wanted.contains(&ip) {
+            wanted.push(ip);
+        }
+    }
+    let mut found: std::collections::HashMap<String, SourceRow> = std::collections::HashMap::new();
+    if let Some(snapshot) = crate::page_rollup::read(state, crate::page_rollup::SOURCES).await {
+        for row in sources_page(&snapshot, 0, SOURCES_CAP).rows {
+            if wanted.contains(&row.ip) {
+                found.insert(row.ip.clone(), row);
+            }
+        }
+    }
+    let missing: Vec<String> = wanted.iter().filter(|ip| !found.contains_key(*ip)).cloned().collect();
+    for chunk in missing.chunks(SOURCES_IPS_MAX) {
+        let size = chunk.len() as u64;
+        let result = state.es.search(sources_body_for(size, Some(chunk))).await.map_err(bad_gateway)?;
+        for row in sources_page(&result, 0, size).rows {
+            found.insert(row.ip.clone(), row);
+        }
+    }
+    let rows: Vec<SourceRow> = wanted.iter().filter_map(|ip| found.remove(ip)).collect();
+    let total_unique = rows.len() as u64;
+    Ok(with_reputation(state, SourcesPage { total_unique, truncated: false, rows }).await.rows)
+}
+
 /// Adds the reputation badge to the busiest rows of a page (#4339 feeds-2):
 /// one read of the reputation tables for all of them, best effort.
 pub(crate) async fn with_reputation(state: &AppState, mut page: SourcesPage) -> SourcesPage {

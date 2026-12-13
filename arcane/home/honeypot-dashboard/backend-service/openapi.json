@@ -8383,6 +8383,101 @@
         ]
       }
     },
+    "/api/v1/ioc/{kind}/{value}/members": {
+      "get": {
+        "operationId": "get_api_v1_ioc__kind___value__members",
+        "parameters": [
+          {
+            "description": "As GET /api/v1/ioc/{kind}/{value}.",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "As GET /api/v1/ioc/{kind}/{value}.",
+            "in": "path",
+            "name": "value",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "1h, 6h, 24h, 7d or 30d (default): the window the addresses are taken from.",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{rows: [{ip, country, events, logins, sessions, sensors, first, last, org?, rep?}], networks: [{id, label, count}]}. `rows`: the indicator's top 20 source addresses (the detail's `sources`, busiest first), each profiled over the last 10 days as GET /api/v1/sources does: from its snapshot when that holds the address (no `org`), else live (with `org`); an address without events in those 10 days has no row. `networks`: the /24 (IPv4) or /48 (IPv6) of each row's address, most rows first."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Unknown kind, malformed value or bad range."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The indicator was not seen in range."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch failed."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The addresses that used one indicator, each profiled.",
+        "tags": [
+          "other"
+        ]
+      }
+    },
     "/api/v1/ip-block": {
       "post": {
         "operationId": "post_api_v1_ip_block",
