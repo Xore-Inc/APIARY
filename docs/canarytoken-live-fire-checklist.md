@@ -114,6 +114,23 @@ writes the HTML carrier page that loads the image.
 A fire in `honeypot-v2-*` from a token whose memo carries the prefix is a
 routing failure. Report it; never delete the record.
 
+Two things suppress a repeat fire, and a benchmark has to allow for both:
+
+- Upstream alerts at most once a minute per token. A second hit inside the
+  minute is logged by the switchboard as "not alertable at this stage" and
+  sends no webhook. Space repeat fires of one token more than 60 s apart.
+- Before APIARY#4613, no public trigger reached canarytokens. The token-host
+  router on the VPS still held the template placeholder, and the apex URL that
+  Word, Excel, web-image and QR carriers embed
+  (`https://<domain>/<words>/<token>/<page>`) went to the hellpot decoy.
+  Cloudflare cached the decoy's answer for paths with a static extension. Now
+  the token-host router matches the real domain, a second router sends apex
+  paths that carry a token id to canarytokens, and both send
+  `Cache-Control: no-store` (the `canary-no-store` middleware), so every hit
+  reaches the origin (`cf-cache-status: BYPASS`). A URL requested before the
+  fix can still be cached at the edge for up to four hours: fire a fresh path
+  on the token host (`https://<token host>/<anything>`) or wait.
+
 ## Types to cover
 
 The authoritative list is `TYPES` in

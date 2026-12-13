@@ -638,7 +638,7 @@ jobs:
           ssh_options=(-i ~/.ssh/honeypot_vps -p "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new)
           report "# OIDC discovery check"
           if ssh "${ssh_options[@]}" "${VPS_USER:-root}@${VPS_HOST}" \
-            'grep -q "honeypot.example" /root/vps/traefik/dynamic.yml 2>/dev/null'; then
+            'grep -qF -e "honeypot.example" -e "honeypot\\\\.example" /root/vps/traefik/dynamic.yml 2>/dev/null'; then
             alert fault "VPS traefik/dynamic.yml" "traefik/dynamic.yml on the live VPS contains placeholder domains (auth.honeypot.example) -- every Traefik router keyed on the real domain is unreachable. Was this file touched outside deploy.yml's own domain-substitution step? See #1225."
             exit 1
           fi

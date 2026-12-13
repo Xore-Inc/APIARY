@@ -354,10 +354,9 @@ jobs:
             echo "::error::DOMAIN secret is not set -- refusing to deploy a config with placeholder domains"
             exit 1
           fi
-          sed "s/honeypot\.example/${DOMAIN}/g" vps/traefik/dynamic.yml > /tmp/dynamic.yml.deployable
-          python3 -c "import yaml; yaml.safe_load(open('/tmp/dynamic.yml.deployable'))"
-          if grep -q "honeypot.example" /tmp/dynamic.yml.deployable; then
-            echo "::error::generated dynamic.yml still contains placeholder domains after substitution"
+          # Both placeholder forms, plain and regex-escaped (#4613).
+          if ! python3 scripts/render-traefik-dynamic.py "$DOMAIN" vps/traefik/dynamic.yml /tmp/dynamic.yml.deployable; then
+            echo "::error::rendering dynamic.yml failed or left placeholder domains"
             exit 1
           fi
           scp -i ~/.ssh/honeypot_vps -P "${VPS_PORT:-2222}" -o StrictHostKeyChecking=accept-new \
@@ -396,7 +395,7 @@ jobs:
             for f in traefik/certs/origin.pem traefik/certs/origin-key.pem traefik/dynamic.yml; do
               if [ ! -s "$f" ]; then echo "::error::$f is missing or empty after deploy"; fail=1; fi
             done
-            if grep -q "honeypot.example" traefik/dynamic.yml 2>/dev/null; then
+            if grep -qF -e "honeypot.example" -e "honeypot\\\\.example" traefik/dynamic.yml 2>/dev/null; then
               echo "::error::traefik/dynamic.yml contains placeholder domains — routing is down"
               fail=1
             fi
