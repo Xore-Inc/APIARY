@@ -75,6 +75,10 @@ class Renderers(unittest.TestCase):
         self.assertIn("file=/usr/local/share/apiary-sandbox/smbios/w.bin", xml)
         self.assertNotIn("<bios>", xml)
         self.assertNotIn("device='cdrom'", xml)
+        # Intel root ports and an NEC xHCI instead of Red Hat's 1B36:000C/000D.
+        self.assertEqual(xml.count("<model name='ioh3420'/>"), 3)
+        self.assertIn("model='nec-xhci'", xml)
+        self.assertNotIn("qemu-xhci", xml)
         plain = win.render(p, "win11-sandbox", True, "/x.qcow2")
         self.assertIn("device='cdrom'", plain)
         self.assertNotIn("x-oem-id", plain)

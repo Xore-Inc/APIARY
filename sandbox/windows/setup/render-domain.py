@@ -276,7 +276,10 @@ def render(persona: dict, name: str, plain: bool, disk_path: str, type0_file: st
     </disk>
 {cdrom}    <controller type='sata' index='0'/>
     <controller type='pci' index='0' model='pcie-root'/>
-    <controller type='usb' index='0' model='qemu-xhci' ports='8'/>
+    <controller type='pci' index='1' model='pcie-root-port'><model name='ioh3420'/></controller>
+    <controller type='pci' index='2' model='pcie-root-port'><model name='ioh3420'/></controller>
+    <controller type='pci' index='3' model='pcie-root-port'><model name='ioh3420'/></controller>
+    <controller type='usb' index='0' model='nec-xhci' ports='8'/>
     <interface type='network'>
       <mac address='{MAC}'/>
       <source network='sandbox'/>

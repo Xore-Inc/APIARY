@@ -178,10 +178,10 @@
 
     <controller type='sata' index='0'/>
     <controller type='pci' index='0' model='pcie-root'/>
-    <controller type='pci' index='1' model='pcie-root-port'/>
-    <controller type='pci' index='2' model='pcie-root-port'/>
-    <controller type='pci' index='3' model='pcie-root-port'/>
-    <controller type='usb' index='0' model='qemu-xhci' ports='8'/>
+    <controller type='pci' index='1' model='pcie-root-port'><model name='ioh3420'/></controller>
+    <controller type='pci' index='2' model='pcie-root-port'><model name='ioh3420'/></controller>
+    <controller type='pci' index='3' model='pcie-root-port'><model name='ioh3420'/></controller>
+    <controller type='usb' index='0' model='nec-xhci' ports='8'/>
 
     <!-- net_device = "e1000e" in packer: an Intel 82574L, a card that
          genuinely shipped in workstations.

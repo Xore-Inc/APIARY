@@ -41,8 +41,8 @@ CPU socket, no optical drive, the dialog watcher and idle clicks), is in
   memory snapshots (#358).
 - **rdtsc VM-exit timing**: no KVM setting hides the cost of a forced exit.
 - **The display adapter and the chipset's PCI subsystem ids** (1234:1111, 1AF4:1100)
-  are QEMU's; the Red Hat PCIe root ports and qemu-xhci (1B36) could move to Intel/NEC
-  models only with a golden re-bake (the NIC would re-enumerate).
+  are QEMU's. The PCIe root ports and the USB controller are Intel `ioh3420` and an
+  NEC xHCI since the 2026-12-13 golden re-bake, not Red Hat's 1B36 devices.
 - **The UEFI firmware vendor** (`EDK II` in SystemBiosVersion).
 - **Install date and USB history**: set by `patch-golden.sh` through
   `golden-history.py` (InstallDate/InstallTime moved back by the machine's age, one USB

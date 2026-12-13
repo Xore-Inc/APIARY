@@ -107,6 +107,15 @@ interaction module. Evidence: `evidence/images-4182-*/antivm/`.
   topology fixes (`cape/win11-cape-kvm.xml`). Its remaining click and dialog
   checks belong to CAPE's own human module (the dialog watcher is in the Windows
   sandbox's orchestrator, not in CAPE's analyzer): open.
+- **PCIe root ports and the USB controller** (Windows guests, 2026-12-13): Intel
+  `ioh3420` root ports (8086:3420) and an NEC uPD720200 xHCI (`nec-xhci`, 1033:0194)
+  instead of Red Hat's 1B36:000C/000D, in `windows/setup/render-domain.py`,
+  `cape/win11-cape-kvm.xml` and `ghosts/win11-ghosts-kvm.xml`. Windows re-enumerates
+  every device behind the ports on the first boot (the NIC comes up as a new adapter),
+  so each golden booted once on the new domain and was activated again
+  (`activate-sandbox.py`, `cape/packer/activate-golden.py`) before it was installed.
+  The previous goldens and their domain XML, NVRAM and TPM state are in `rollback/`
+  (`*-pre-ioh3420-*`). The Linux desktop guest keeps the Red Hat devices.
 
 ### What cannot be fixed here, and why
 
@@ -122,10 +131,6 @@ interaction module. Evidence: `evidence/images-4182-*/antivm/`.
   and is not used.
 - **The q35 chipset's PCI subsystem ids** (1AF4:1100 on the built-in ICH9
   devices): QEMU has no property to change them.
-- **Red Hat PCIe root ports and qemu-xhci** (1B36:000C/000D): Intel `ioh3420` root
-  ports and `nec-usb-xhci` exist, but moving the Windows goldens to them
-  re-enumerates every device behind them (the NIC becomes a new adapter); that
-  needs a golden re-bake with an activation check, not done in this round.
 - **UEFI firmware vendor** (`EDK II - 10000` in SystemBiosVersion, the EFI system
   table): only a custom OVMF build would change it.
 - **Install age and USB history** on the Windows images: fixed by
