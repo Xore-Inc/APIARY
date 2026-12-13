@@ -850,6 +850,21 @@ impl HostFs {
         }
     }
 
+    /// A file directly under its root opened for a streaming read, with its
+    /// size (APIARY#4609): `read` stops at `MAX_READ_BYTES`, and a run's PCAPs
+    /// can be larger. Local roots only; through a gateway this is `None` and
+    /// the caller falls back to `read`.
+    pub fn open(&self, root: Root, name: &str) -> Option<io::Result<(std::fs::File, u64)>> {
+        match self {
+            HostFs::Local => Some(local::contained_path(&Dirs::from_env(), root, name).and_then(|path| {
+                let file = std::fs::File::open(path)?;
+                let size = file.metadata()?.len();
+                Ok((file, size))
+            })),
+            HostFs::Remote(_) => None,
+        }
+    }
+
     /// Reads and parses a JSON file no larger than `cap`.
     pub fn read_json(&self, root: Root, name: &str, cap: u64) -> Option<serde_json::Value> {
         let (body, size) = self.read(root, name, cap).ok()?;
