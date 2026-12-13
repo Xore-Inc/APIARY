@@ -8,9 +8,13 @@
 # have cp315 wheels or are pure Python, and compatibility_patch.py carries the
 # few source changes 3.14+/aiohttp 3.14 need (an explicit event loop, ssl=False
 # instead of the removed-in-4 verify_ssl).
-FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# #4579: `apt-get -y upgrade` takes the trixie-security fixes the pinned base
+# digest has not picked up yet (shadow's passwd/login.defs at the time of
+# writing), the #3923 stopgap; the digest itself carries openssl
+# 3.5.10-1~deb13u1 and glibc 2.41-12+deb13u6.
+RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends \
         git wget libxml2-dev libxslt-dev gcc \
     && rm -rf /var/lib/apt/lists/*
 
