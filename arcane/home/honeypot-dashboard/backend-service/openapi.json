@@ -11651,6 +11651,55 @@
         ]
       }
     },
+    "/api/v1/reports/page": {
+      "get": {
+        "operationId": "get_api_v1_reports_page",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch refused or failed a query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The reports page in one answer: the template and element catalog, the saved definitions and the newest 100 generated reports.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/reports/preview": {
       "post": {
         "operationId": "post_api_v1_reports_preview",
