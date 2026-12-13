@@ -1232,6 +1232,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(stores::alerts))
         .routes(utoipa_axum::routes!(stores::acknowledge))
         .routes(utoipa_axum::routes!(canarytokens::types))
+        // apiary-dashboard#578: the canarytokens page, its three reads composed and shaped here.
+        .routes(utoipa_axum::routes!(canarytokens::page))
         .routes(utoipa_axum::routes!(canarytokens::list, canarytokens::create))
         .routes(utoipa_axum::routes!(canarytokens::download))
         // #1612 misc write paths: honeyfs-implant credential provisioning/

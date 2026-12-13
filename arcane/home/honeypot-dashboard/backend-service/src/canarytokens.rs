@@ -486,6 +486,138 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, (StatusC
     Ok(Json(json!({"tokens": records})))
 }
 
+// --- The canarytokens page (apiary-dashboard#578) ---
+
+fn text(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_string()
+}
+
+/// A mintable type as the page offers it.
+pub fn page_type(entry: &Value) -> Value {
+    json!({
+        "type": entry["token_type"],
+        "label": entry["label"],
+        "description": entry["description"],
+        "requiresUpload": entry["requires_upload"],
+        "supportsSnippet": entry["supports_snippet"],
+    })
+}
+
+/// A canarytoken as the page lists it; its artifact's file name only when
+/// the record names one.
+pub fn page_token(record: &Value) -> Value {
+    let mut out = json!({
+        "id": text(record, "id"),
+        "type": text(record, "token_type"),
+        "memo": text(record, "memo"),
+        "url": text(record, "token_url"),
+        "hostname": text(record, "hostname"),
+        "createdAt": text(record, "created_at"),
+        "createdBy": text(record, "created_by"),
+    });
+    let hint = text(record, "filename_hint");
+    if !hint.is_empty() {
+        out["artifact"] = json!(hint);
+    }
+    out
+}
+
+/// A token firing, from its canarytokens event row. The row names neither
+/// the token id nor the user agent, so both stay empty.
+pub fn page_trigger(row: &Value) -> Value {
+    let honeypot = &row["record"]["honeypot"];
+    let first = |keys: &[&str]| keys.iter().map(|key| text(honeypot, key)).find(|value| !value.is_empty());
+    let mut out = json!({
+        "id": text(row, "id"),
+        "tokenId": "",
+        "memo": first(&["memo"]).unwrap_or_else(|| text(row, "detail")),
+        "type": first(&["token_type", "channel"]).unwrap_or_default(),
+        "triggeredAt": text(row, "time"),
+        "srcIp": text(row, "src_ip"),
+        "userAgent": "",
+        "location": text(row, "country"),
+    });
+    let manage = text(honeypot, "manage_url");
+    if !manage.is_empty() {
+        out["manageUrl"] = json!(manage);
+    }
+    out
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/canarytokens/page",
+    summary = "The canarytokens page in one answer: the mintable types, the newest tokens and the last year's firings.",
+    description = "apiary-dashboard#578: the page made three reads and reshaped them itself. The tokens are the store's default page (25, newest first); the firings the newest 50 canarytokens events of the last 365 days.",
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed a query.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn page(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, String)> {
+    let store: crate::stores::StoreQuery =
+        serde_json::from_value(json!({"offset": 0, "size": 25})).expect("a store query");
+    let fired: crate::events::EventsQuery =
+        serde_json::from_value(json!({"sensor": "canarytokens", "size": 50, "since": "365d"})).expect("an events query");
+    let (Json(types), Json(tokens), Json(fired)) = tokio::try_join!(
+        async { Ok(types().await) },
+        crate::stores::generic(State(state.clone()), Path("canarytokens".to_string()), axum::extract::Query(store)),
+        crate::events::list(State(state.clone()), axum::extract::Query(fired)),
+    )?;
+    let fired = serde_json::to_value(fired).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let rows = |value: &Value, key: &str, map: fn(&Value) -> Value| -> Vec<Value> {
+        value[key].as_array().into_iter().flatten().map(map).collect()
+    };
+    Ok(Json(json!({
+        "types": types.as_array().into_iter().flatten().map(page_type).collect::<Vec<_>>(),
+        "tokens": rows(&tokens, "rows", page_token),
+        "triggers": rows(&fired, "rows", page_trigger),
+    })))
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn a_firing_falls_back_to_the_row_detail_and_the_channel() {
+        let row = json!({"id": "e1", "time": "t", "src_ip": "192.0.2.1", "country": "DE", "detail": "dns lookup",
+            "record": {"honeypot": {"channel": "DNS", "memo": ""}}});
+        let page = page_trigger(&row);
+        assert_eq!(page["memo"], "dns lookup");
+        assert_eq!(page["type"], "DNS");
+        assert_eq!(page["tokenId"], "");
+        assert!(page.get("manageUrl").is_none());
+        let mut managed = row.clone();
+        managed["record"]["honeypot"]["manage_url"] = json!("https://canary.example.test/manage");
+        managed["record"]["honeypot"]["token_type"] = json!("aws_keys");
+        assert_eq!(page_trigger(&managed)["type"], "aws_keys");
+        assert_eq!(page_trigger(&managed)["manageUrl"], "https://canary.example.test/manage");
+    }
+
+    #[test]
+    fn every_mintable_type_is_offered() {
+        let Json(types) = tokio_test_block(types());
+        let offered: Vec<Value> = types.as_array().unwrap().iter().map(page_type).collect();
+        assert_eq!(offered.len(), TYPES.len());
+        assert!(offered.iter().all(|t| t["type"].is_string() && t["requiresUpload"].is_boolean()));
+    }
+
+    fn tokio_test_block<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread().build().expect("a runtime").block_on(future)
+    }
+
+    #[test]
+    fn a_token_names_its_artifact_only_when_it_has_one() {
+        let record = json!({"id": "t1", "token_type": "aws_keys", "token_url": "u", "created_by": "admin"});
+        assert!(page_token(&record).get("artifact").is_none());
+        let mut named = record.clone();
+        named["filename_hint"] = json!("payroll.docx");
+        assert_eq!(page_token(&named)["artifact"], "payroll.docx");
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/canarytokens/{id}/download",
