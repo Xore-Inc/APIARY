@@ -1189,6 +1189,8 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(kill_chain::sankey))
         .routes(utoipa_axum::routes!(kill_chain::attck_coverage))
         .routes(utoipa_axum::routes!(kill_chain::campaign_timeline))
+        // apiary-dashboard#578: the kill-chain page, its three charts composed and shaped here.
+        .routes(utoipa_axum::routes!(kill_chain::page))
         .routes(utoipa_axum::routes!(charts::ml_backlog))
         .routes(utoipa_axum::routes!(charts::netflow_bytes))
         .routes(utoipa_axum::routes!(charts::netflow_packets))
