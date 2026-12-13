@@ -628,6 +628,22 @@ fixture:
 sudo bash sandbox/verify-windows-sandbox.sh
 ```
 
+### Download all data (zip) (#4560)
+
+`GET /api/v1/run-reports/{kind}/{id}/zip` builds a run's whole data as one zip
+in the backend; the dashboard's "Download all data (zip)" entry only hands it
+on. It is an administrator's read. The archive holds the run's record
+(`report/run.json`), the local-LLM summary and the Sigma rules that passed the
+linter, every file the job exported (PCAPs, TLS key log, screen recording and
+frames, the recorded feed and connection streams, the diagnostics bundle with
+the guest's logs), and the sample. `manifest.json` and `README.txt` list every
+entry with its size and SHA-256 and say what was left out and why. The sample
+and everything carrying bytes the sample or its network produced (PCAPs, HTTP
+bodies, streams, bundles) are AES-256 encrypted with the password `infected`;
+the records, the AI output, the TLS key log and the screen images stay
+readable. The archive is built in a temporary file, one at a time, and capped
+at `RUN_ZIP_MAX_BYTES` (768 MiB) of input.
+
 ## Captured-payload queue and dashboard export
 
 After the smoke test passes, install the root-owned worker copies and systemd

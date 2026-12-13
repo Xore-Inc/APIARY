@@ -81,7 +81,7 @@ fn task(name: &str) -> Option<Task> {
 
 /// A run key: a sandbox job id (`linux-<stamp>-<sha12>`, `windows-...`) for
 /// kind `sandbox`, a lower-case SHA-256 for kind `cape`.
-fn valid_key(kind: &str, id: &str) -> bool {
+pub(crate) fn valid_key(kind: &str, id: &str) -> bool {
     match kind {
         "cape" => id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
         "sandbox" => {
@@ -248,6 +248,26 @@ async fn queue_ahead(state: &AppState, requested_at: &str) -> Option<i64> {
     });
     let result = state.es.search_index(&[QUEUE_INDEX], body).await.ok()?;
     result["hits"]["total"]["value"].as_i64()
+}
+
+/// The run's finished local-LLM outputs for its zip (APIARY#4560): the summary
+/// text and the Sigma rules that passed the linter (title, rule), each only
+/// when its job completed.
+pub(crate) async fn stored_outputs(state: &AppState, kind: &str, id: &str) -> anyhow::Result<(Option<String>, Vec<(String, String)>)> {
+    let done = |doc: &Option<Value>| doc.as_ref().filter(|d| d["status"].as_str() == Some("completed")).map(|d| d["result"].clone());
+    let summary = state.es.get_doc(QUEUE_INDEX, &job_id(SUMMARY_JOB_TYPE, kind, id)).await?;
+    let sigma = state.es.get_doc(QUEUE_INDEX, &job_id(SIGMA_JOB_TYPE, kind, id)).await?;
+    let text = done(&summary).and_then(|r| r["summary"].as_str().map(str::to_string)).filter(|t| !t.trim().is_empty());
+    let rules = done(&sigma)
+        .and_then(|r| r["rules"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|rule| {
+            let body = rule["rule"].as_str().filter(|b| !b.trim().is_empty())?;
+            Some((rule["title"].as_str().unwrap_or("rule").to_string(), body.to_string()))
+        })
+        .collect();
+    Ok((text, rules))
 }
 
 async fn job_view(state: &AppState, job_type: &str, kind: &str, id: &str) -> Result<Value, (StatusCode, String)> {

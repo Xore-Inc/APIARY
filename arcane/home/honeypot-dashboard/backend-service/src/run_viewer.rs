@@ -658,7 +658,7 @@ pub fn results_menu(child: &WorkbenchChild, record: Option<&Value>) -> Value {
     let later = |id: &str, label: &str, description: &str| entry(id, label, description, "unavailable", LATER, String::new(), false);
     let mut recommendations = area("summary", "AI recommendations", "Recommendations by the local model", "on_request");
     recommendations["id"] = json!("recommendations");
-    const ZIP: &str = "The run's records and exported files, without the sample";
+    const ZIP: &str = "The record, the AI output, every capture, the logs and the sample, with a manifest of SHA-256s; the sample and what it produced are encrypted with the password infected (APIARY#4560)";
     let zip = if report {
         entry("zip", "Download all data (zip)", ZIP, "ready", "", format!("/api/run-zip/sandbox/{job}"), true)
     } else {

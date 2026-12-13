@@ -818,6 +818,8 @@ const ADMIN_READ_ROUTES: &[&str] = &[
     "/api/v1/artifacts/{kind}/{key}/{filename}",
     // A sandbox run's guest output, written files and downloads (#4182).
     "/api/v1/workbench/runs/{id}/records/{analyzer_id}",
+    // A run's whole data as one zip, with the sample (APIARY#4560).
+    "/api/v1/run-reports/{kind}/{id}/zip",
     // The sandbox run viewer: its shell and its Results menu (apiary-dashboard#612).
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}",
     "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/results",
