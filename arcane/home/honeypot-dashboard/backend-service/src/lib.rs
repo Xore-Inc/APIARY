@@ -75,6 +75,7 @@ pub mod ghidra_submit;
 pub mod revdeck_actions;
 pub mod github_analysis_submit;
 pub mod gpu_queue;
+pub mod keyset_cursor;
 pub mod health;
 pub mod host_fs;
 pub mod host_gateway;
@@ -92,6 +93,7 @@ pub mod ml_health;
 pub mod overview;
 pub mod overview_range;
 pub mod payload_bytes;
+pub mod payload_analysis;
 pub mod payload_detail;
 pub mod payload_static;
 pub mod payload_inventory;
@@ -1269,6 +1271,10 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(payload_static::static_analysis))
         // apiary-dashboard#596/#580: the payload's run view, its runs and the selected one.
         .routes(utoipa_axum::routes!(payload_runs::runs))
+        // apiary-dashboard#579: the payload analysis page's sub-pages, one read each.
+        .routes(utoipa_axum::routes!(payload_analysis::summary))
+        .routes(utoipa_axum::routes!(payload_analysis::indicators))
+        .routes(utoipa_axum::routes!(payload_analysis::history))
         // #474 one-click payload PDF (hp-payload-report.js): ephemeral
         // payload-scoped report into the generated store, no saved
         // definition. See reports_api::generate_payload_report.
@@ -1323,6 +1329,8 @@ pub fn api_router() -> ContractRouter {
         // apiary-dashboard#578: every analysis path's runs, merged, paged and formatted here.
         .routes(utoipa_axum::routes!(analysis_runs::list))
         .routes(utoipa_axum::routes!(analysis_runs::counts))
+        // apiary-dashboard#579: one payload's analysis paths, each with its newest run.
+        .routes(utoipa_axum::routes!(analysis_runs::paths))
         .routes(utoipa_axum::routes!(workbench_api::get_run))
         .routes(utoipa_axum::routes!(workbench_api::child_action))
         // apiary-dashboard#607: archive and restore runs.

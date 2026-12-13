@@ -145,6 +145,10 @@ pub struct PageQuery {
     /// 1-based page; past the last page answers the last.
     #[serde(default)]
     pub page: Option<usize>,
+    /// A `next` or `prev` cursor of an earlier answer (apiary-dashboard#579);
+    /// it replaces `page`.
+    #[serde(default)]
+    pub cursor: Option<String>,
     #[serde(default)]
     pub size: Option<usize>,
     /// The IANA zone the browser reports, for the "browser" time-zone preference.
@@ -233,40 +237,74 @@ fn job_row(source: &Value, time: &TimeDisplay, now: DateTime<Utc>) -> Value {
     })
 }
 
+/// Where a page of jobs starts: an offset (the first page, or a page number
+/// from an old link), or the rows after or before a job a cursor names
+/// (`search_after` on the sort, so a page continues from that job).
+#[derive(Debug, Clone, PartialEq)]
+enum Start {
+    Offset(usize),
+    After(Vec<Value>),
+    Before(Vec<Value>),
+}
+
 /// The search for one page of jobs, newest first, with the status counts.
-fn page_search(status: Option<&str>, from: usize, size: usize) -> Value {
+/// A page before a job reads backwards from it; the caller turns it round.
+fn page_search(status: Option<&str>, start: &Start, size: usize) -> Value {
     let query = match status {
         Some(word) => json!({"bool": {"filter": [{"term": {"status.keyword": word}}]}}),
         None => json!({"match_all": {}}),
     };
-    json!({
-        "from": from,
+    let order = if matches!(start, Start::Before(_)) { "asc" } else { "desc" };
+    let mut body = json!({
+        "from": 0,
         "size": size,
         "track_total_hits": true,
         "query": query,
         "sort": [
-            {"requested_at": {"order": "desc", "unmapped_type": "date"}},
-            {"job_id": {"order": "desc", "unmapped_type": "keyword"}}
+            {"requested_at": {"order": order, "unmapped_type": "date"}},
+            {"job_id": {"order": order, "unmapped_type": "keyword"}}
         ],
         // Over every job, whatever the status filter: the filter's own choices.
         "aggs": {"all": {"global": {}, "aggs": {"statuses": {"terms": {"field": "status.keyword", "size": 50}}}}},
-    })
+    });
+    match start {
+        Start::Offset(from) => body["from"] = json!(from),
+        Start::After(key) | Start::Before(key) => body["search_after"] = json!(key),
+    }
+    body
 }
 
 /// The answer for one page: the rows, the pager, the status filter with its
 /// counts (over the whole queue), and the texts.
+/// `start` is the position of the page's first job in the whole list; a
+/// page read backwards (`reversed`) is turned round here.
 fn page_answer(
     result: &Value,
     status: Option<&str>,
-    page: usize,
+    start: usize,
+    reversed: bool,
     size: usize,
     time: &TimeDisplay,
     now: DateTime<Utc>,
 ) -> Value {
     let total = result["hits"]["total"]["value"].as_u64().unwrap_or(0) as usize;
     let pages = total.div_ceil(size).max(1);
-    let rows: Vec<Value> =
-        result["hits"]["hits"].as_array().into_iter().flatten().map(|hit| job_row(&hit["_source"], time, now)).collect();
+    let mut hits: Vec<&Value> = result["hits"]["hits"].as_array().into_iter().flatten().collect();
+    if reversed {
+        hits.reverse();
+    }
+    let rows: Vec<Value> = hits.iter().map(|hit| job_row(&hit["_source"], time, now)).collect();
+    let key = |hit: &Value| hit["sort"].as_array().cloned().unwrap_or_default();
+    use crate::keyset_cursor::{encode, Dir};
+    let next = match hits.last() {
+        Some(last) if start + hits.len() < total && !key(last).is_empty() => Some(encode(Dir::After, key(last), start + hits.len() - 1)),
+        _ => None,
+    };
+    let prev = match hits.first() {
+        Some(first) if start > 0 && !key(first).is_empty() => Some(encode(Dir::Before, key(first), start)),
+        _ => None,
+    };
+    let page = (start.div_ceil(size) + 1).min(pages);
     let buckets: Vec<(String, u64)> = result["aggregations"]["all"]["statuses"]["buckets"]
         .as_array()
         .into_iter()
@@ -283,23 +321,15 @@ fn page_answer(
             statuses.push(json!({"value": word, "label": format!("{} (0)", run_state(word)), "count": 0}));
         }
     }
-    let start = (page - 1) * size;
-    let range_text = if total == 0 {
-        String::new()
-    } else {
-        format!(
-            "{}–{} of {}",
-            display::count((start + 1) as u64),
-            display::count((start + rows.len()) as u64),
-            display::count(total as u64)
-        )
-    };
+    let range_text = crate::keyset_cursor::range_text(start, rows.len(), total);
     json!({
         "rows": rows,
         "page": page,
         "pages": pages,
         "size": size,
         "total": total,
+        "next": next,
+        "prev": prev,
         "range_text": range_text,
         "filters": {"status": status.unwrap_or("all")},
         "options": {"statuses": statuses},
@@ -314,6 +344,7 @@ fn page_answer(
     params(
         ("status" = inline(Option<String>), Query, description = "A status word as the queue stores it (`queued`, `running`, `completed`, `failed`, `aborted`, ...), or `all`."),
         ("page" = inline(Option<contract::PositiveCount>), Query, description = "1-based page; past the last page answers the last."),
+        ("cursor" = inline(Option<String>), Query, description = "The `next` or `prev` cursor of an earlier answer (apiary-dashboard#579): the jobs after (or before) the job it names, read with search_after. Replaces `page`. Cursors do not expire."),
         ("size" = inline(Option<contract::PositiveCount>), Query, description = "Jobs per page, default 20, at most 100."),
         ("tz" = inline(Option<String>), Query, description = "The IANA time zone the browser reports, used when the caller's time-zone preference is `browser`."),
     ),
@@ -335,26 +366,37 @@ pub async fn page(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let status = status_filter(q.status.as_deref()).map_err(|m| (StatusCode::BAD_REQUEST, m))?;
     let size = q.size.unwrap_or(PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
+    let cursor = crate::keyset_cursor::decode(q.cursor.as_deref()).map_err(|m| (StatusCode::BAD_REQUEST, m))?;
     let subject = verified.as_ref().map(|Extension(v)| v.subject.as_str());
-    let search = |page: usize| {
-        let from = ((page - 1) * size).min(WINDOW - size);
-        state.es.search_index(&[INDEX], page_search(status.as_deref(), from, size))
-    };
     let bad = |error: anyhow::Error| {
         tracing::warn!(error = %error, "gpu queue page: search failed");
         (StatusCode::BAD_GATEWAY, "the GPU queue could not be read".to_string())
     };
-    let mut page = q.page.unwrap_or(1).max(1);
-    let (result, time) =
-        tokio::join!(search(page), crate::preferences::time_display(&state, subject, q.tz.as_deref()));
+    use crate::keyset_cursor::Dir;
+    // Where the page starts, and its first job's position in the list.
+    let (start, at) = match cursor {
+        Some(c) if c.dir == Dir::After => (Start::After(c.key), c.at + 1),
+        // The page before a job near the top is the first page, whole.
+        Some(c) if c.at > size => (Start::Before(c.key), c.at - size),
+        Some(_) => (Start::Offset(0), 0),
+        None => {
+            let from = ((q.page.unwrap_or(1).max(1) - 1) * size).min(WINDOW - size);
+            (Start::Offset(from), from)
+        }
+    };
+    let search = |start: Start| state.es.search_index(&[INDEX], page_search(status.as_deref(), &start, size));
+    let reversed = matches!(start, Start::Before(_));
+    let (result, time) = tokio::join!(search(start), crate::preferences::time_display(&state, subject, q.tz.as_deref()));
     let mut result = result.map_err(bad)?;
+    let mut at = at;
     let total = result["hits"]["total"]["value"].as_u64().unwrap_or(0) as usize;
-    let pages = total.div_ceil(size).clamp(1, WINDOW / size);
-    if page > pages {
-        page = pages;
-        result = search(page).await.map_err(bad)?;
+    let empty = result["hits"]["hits"].as_array().is_none_or(Vec::is_empty);
+    if empty && total > 0 && !reversed && at > 0 {
+        // Past the end (an old page number, or a cursor at the last job): the last page.
+        at = ((total - 1) / size * size).min(WINDOW - size);
+        result = search(Start::Offset(at)).await.map_err(bad)?;
     }
-    Ok(Json(page_answer(&result, status.as_deref(), page, size, &time, Utc::now())))
+    Ok(Json(page_answer(&result, status.as_deref(), at, reversed, size, &time, Utc::now())))
 }
 
 #[utoipa::path(
@@ -463,12 +505,12 @@ mod tests {
                 {"key": "completed", "doc_count": 40}, {"key": "queued", "doc_count": 5}
             ]}}},
         });
-        let answer = page_answer(&result, None, 3, 20, &TimeDisplay::absolute_utc(), now());
+        let answer = page_answer(&result, None, 40, false, 20, &TimeDisplay::absolute_utc(), now());
         assert_eq!(answer["pages"], 3);
         assert_eq!(answer["range_text"], "41–41 of 45");
         assert_eq!(answer["options"]["statuses"][0]["label"], "All statuses (45)");
         assert_eq!(answer["options"]["statuses"][2]["label"], "queued (5)");
-        let filtered = page_answer(&result, Some("aborted"), 1, 20, &TimeDisplay::absolute_utc(), now());
+        let filtered = page_answer(&result, Some("aborted"), 0, false, 20, &TimeDisplay::absolute_utc(), now());
         assert_eq!(filtered["options"]["statuses"][3]["value"], "aborted");
         assert_eq!(filtered["filters"]["status"], "aborted");
         assert_eq!(filtered["empty_text"], "No job has this status.");
@@ -484,9 +526,31 @@ mod tests {
 
     #[test]
     fn the_search_filters_on_the_keyword_form_and_counts_globally() {
-        let body = page_search(Some("queued"), 40, 20);
+        let body = page_search(Some("queued"), &Start::Offset(40), 20);
         assert_eq!(body["query"]["bool"]["filter"][0]["term"]["status.keyword"], "queued");
         assert_eq!((body["from"].as_u64(), body["size"].as_u64()), (Some(40), Some(20)));
         assert!(body["aggs"]["all"]["global"].is_object());
+        assert!(body.get("search_after").is_none());
+    }
+
+    #[test]
+    fn a_cursor_reads_after_its_job_and_a_page_before_reads_backwards() {
+        let key = vec![json!(1_797_000_000_000_i64), json!("job-9")];
+        let after = page_search(None, &Start::After(key.clone()), 20);
+        assert_eq!((after["search_after"].clone(), after["sort"][0]["requested_at"]["order"].clone()), (json!(key), json!("desc")));
+        let before = page_search(None, &Start::Before(key.clone()), 20);
+        assert_eq!(before["sort"][0]["requested_at"]["order"], "asc");
+        assert_eq!(before["sort"][1]["job_id"]["order"], "asc");
+        // Read backwards, the answer is turned round and names both neighbours.
+        let hit = |id: &str, t: i64| json!({"_source": job("revdeck", "completed"), "sort": [t, id]});
+        let result = json!({"hits": {"total": {"value": 60}, "hits": [hit("b", 2), hit("a", 3)]},
+            "aggregations": {"all": {"statuses": {"buckets": []}}}});
+        let answer = page_answer(&result, None, 20, true, 2, &TimeDisplay::absolute_utc(), now());
+        let next = crate::keyset_cursor::decode(answer["next"].as_str()).unwrap().unwrap();
+        assert_eq!((next.key, next.at), (vec![json!(2), json!("b")], 21));
+        let prev = crate::keyset_cursor::decode(answer["prev"].as_str()).unwrap().unwrap();
+        assert_eq!((prev.key, prev.at), (vec![json!(3), json!("a")], 20));
+        assert_eq!(answer["page"], 11);
+        assert_eq!(answer["range_text"], "21–22 of 60");
     }
 }
