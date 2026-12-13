@@ -126,8 +126,33 @@ def run(argv, timeout=30, check_=False, input_text=None):
     )
 
 
+# #4597: the probes enter the namespace with nsenter, not `ip netns exec`. Under SELinux
+# /usr/sbin/ip runs as ifconfig_t and so does every probe it starts: bash could not read the
+# gate's working directory (dac_override/dac_read_search), `ip` could not bind the namespace's
+# resolv.conf (mounton on net_conf_t, so the probes silently used the host's resolver), and a
+# connect to port 22 was denied by policy (name_connect on ssh_port_t), which reads as
+# "blocked" exactly like the gateway's ruleset would. About 20k denials per gate. nsenter is
+# bin_t, so the probes keep the root shell's unconfined context and only the ruleset decides.
+# The namespace's own resolv.conf (written by setup_namespace) is bound in a private mount
+# namespace, which is what `ip netns exec` does; the probes run from "/".
+NS_EXEC = 'if [ -e "$0" ]; then mount --bind "$0" /etc/resolv.conf || exit 125; fi; exec "$@"'
+
+
 def ns(argv, timeout=10):
-    return run(["ip", "netns", "exec", NS] + argv, timeout=timeout)
+    enter = [
+        "nsenter",
+        f"--net=/run/netns/{NS}",
+        "--",
+        "unshare",
+        "--mount",
+        "--propagation",
+        "private",
+        "--",
+    ]
+    shell = ["sh", "-c", NS_EXEC, f"/etc/netns/{NS}/resolv.conf"]
+    return subprocess.run(
+        enter + shell + list(argv), capture_output=True, text=True, timeout=timeout, cwd="/"
+    )
 
 
 # --- targets -------------------------------------------------------------------------------
@@ -291,10 +316,7 @@ def setup_ns(profile, via):
         ).write_text(run(["ip", "-o", "link", "show"]).stdout)
     # a new bridge port takes a few seconds before it passes traffic
     for _ in range(15):
-        if (
-            run(["ip", "netns", "exec", NS, "ping", "-c", "1", "-W", "1", profile.gw_ip]).returncode
-            == 0
-        ):
+        if ns(["ping", "-c", "1", "-W", "1", profile.gw_ip]).returncode == 0:
             break
         time.sleep(1)
 
@@ -1713,6 +1735,27 @@ def part_b_cape(profile, mode, evidence, tls, tor_country):
 # --- main -------------------------------------------------------------------------------------
 
 
+def confined_context():
+    """#4597: why a confined start cannot run the gate, or "" when it can.
+
+    Started as a systemd-run transient unit (or anything else that is not a root login
+    shell), SELinux denies docker's nnp_transition and bash's sys_admin, and every gateway
+    probe then reads "blocked": the verdicts would be the policy's, not the ruleset's.
+    """
+    try:
+        enforcing = Path("/sys/fs/selinux/enforce").read_text().strip() == "1"
+        context = Path("/proc/self/attr/current").read_text().strip("\0\n ")
+    except OSError:
+        return ""
+    if not enforcing or ":unconfined_t:" in f"{context}:":
+        return ""
+    return (
+        f"SELinux is enforcing and this runs as {context}, not unconfined_t: the namespace and "
+        "gateway probes would be denied by policy and read as blocked. Run it from a root login "
+        "shell (sudo -i), not from systemd-run or a service."
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("profile", choices=("linux", "cape", "ghosts", "windows"))
@@ -1741,6 +1784,9 @@ def main():
         sys.exit(f"guest image {args.guest_image} is not a guest of the {args.profile} route")
     if os.geteuid() != 0:
         sys.exit("Run as root")
+    confined = confined_context()
+    if confined:
+        sys.exit(confined)
     profile = netgw.PROFILES[args.profile]
     mode = args.mode
     if mode == "isolated" and args.profile != "windows":

@@ -44,6 +44,16 @@ set -euo pipefail
 [[ ${EUID} -eq 0 ]] || {
   echo "Run as root (a root login shell: sudo -i)" >&2; exit 1
 }
+# #4597: from a confined context (a systemd-run transient unit, a service) SELinux denies
+# docker's nnp_transition and bash's sys_admin, and every gateway probe reads "blocked": the
+# verdicts would be the policy's, not the ruleset's. Refuse instead of producing them.
+if [[ -r /sys/fs/selinux/enforce && $(cat /sys/fs/selinux/enforce) == 1 ]]; then
+  context=$(tr -d '\0' </proc/self/attr/current)
+  [[ $context == *:unconfined_t:* ]] || {
+    echo "SELinux is enforcing and this runs as $context, not unconfined_t; the probes would be denied by policy and read as blocked. Run it from a root login shell (sudo -i), not systemd-run or a service." >&2
+    exit 1
+  }
+fi
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 libexec=/usr/local/libexec/honeypot-sandbox
 lock=${KVM_DETONATION_LOCK:-/run/lock/honeypot-kvm-detonation.lock}
