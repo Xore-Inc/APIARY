@@ -61,6 +61,18 @@ class RenderTest(unittest.TestCase):
         headers = out["http"]["middlewares"]["canary-no-store"]["headers"]["customResponseHeaders"]
         self.assertEqual(headers["Cache-Control"], "no-store")
 
+    def test_apex_token_paths_go_to_canarytokens_before_the_decoy(self):
+        routers = self.rendered()["http"]["routers"]
+        apex = routers["honeypot-canarytokens-apex"]
+        self.assertEqual(apex["service"], "honeypot-canarytokens")
+        self.assertIn("Host(`example.org`)", apex["rule"])
+        self.assertIn("canary-no-store", apex["middlewares"])
+        # The decoy on the apex has no explicit priority, so Traefik ranks it
+        # by rule length; the token router has to outrank that.
+        decoy = routers["honeypot-hellpot-root"]
+        self.assertNotIn("priority", decoy)
+        self.assertGreater(apex["priority"], len(decoy["rule"]))
+
     def test_a_domain_with_a_label_or_odd_characters_is_refused(self):
         for bad in ("", "localhost", "Example.org", "example.org/x", "a b.org"):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):

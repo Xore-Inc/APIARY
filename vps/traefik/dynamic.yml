@@ -357,6 +357,21 @@ http:
     # down, in oidc-dashboard's own OAUTH2_PROXY_REDIRECT_URL/CSRF-cookie
     # scoping (e8bba20) -- the compatibility gateway this router used before
     # #1026's cutover.
+    # #4613: upstream builds a token URL on the bare apex (CANARY_DOMAINS),
+    # /<words>/<token>/<page>, and that is what Word, Excel, web-image and QR
+    # carriers embed. The apex itself is the hellpot decoy, so only a path
+    # carrying a token id (25 lower-case letters and digits, one segment) goes
+    # to canarytokens. Priority above honeypot-hellpot-root, which also
+    # matches the apex.
+    honeypot-canarytokens-apex:
+      rule: "Host(`honeypot.example`) && PathRegexp(`/[a-z0-9]{25}(/|$)`)"
+      priority: 100
+      entryPoints: [websecure]
+      service: honeypot-canarytokens
+      tls:
+        options: modern
+      middlewares: [security-headers, canary-no-store]
+
     honeypot-dashboard:
       rule: "Host(`honeypot.honeypot.example`)"
       entryPoints: [websecure]
