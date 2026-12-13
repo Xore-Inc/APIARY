@@ -404,6 +404,20 @@ class Monitor(unittest.TestCase):
         later = self.drain(monitor)
         self.assertEqual((later[0]["op"], later[0]["sha256"]), ("uploaded (procdump)", ""))
 
+    def test_files_json_entries_take_the_upload_time(self):
+        """#4429: an entry is placed at its uploaded copy's mtime, not the read time."""
+        files = self.root / "files.json"
+        sha = "ab" * 32
+        (self.root / "files").mkdir()
+        copy = self.root / "files" / sha
+        copy.write_bytes(b"MZ")
+        os.utime(copy, (1_700_000_000, 1_700_000_000))
+        files.write_text(
+            json.dumps({"path": f"files/{sha}", "filepath": "C:\\a.exe", "pids": [1]}) + "\n"
+        )
+        events = self.drain(cape_monitor.CapeMonitor(None, files))
+        self.assertEqual(events[0]["t"], 1_700_000_000)
+
 
 class FeedWiring(unittest.TestCase):
     def test_a_cape_task_with_its_logs_is_live_in_every_behaviour_tab(self):
@@ -469,3 +483,39 @@ class FixedEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CapeReplay(unittest.TestCase):
+    def test_the_live_session_records_the_task_replay(self):
+        """#4429: the CAPE task's feed and streams beside the recording, by job."""
+        os.environ.setdefault("SANDBOX_RECORDING_WORK", tempfile.mkdtemp(prefix="rec-work-"))
+        import argparse
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_workspace import Pcap, http_exchange, load
+
+        live_session = load("live_session")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            pcap = Pcap(tmp / "dump.pcap")
+            http_exchange(pcap)
+            pcap.close()
+            stats = tmp / "stats.jsonl"
+            stats.write_text(json.dumps({"t": 1_700_000_000.2, "cpu_pct": 5.0}) + "\n")
+            args = argparse.Namespace(
+                out=str(tmp / "abc.screen.webm"),
+                route="cape",
+                run_id="run_" + "a" * 16,
+                job="cape-20261213T000000Z-abc",
+                interactive="0",
+                control_mode="",
+            )
+            feeds = {"pcap": str(tmp / "dump.pcap"), "guest_net": "198.18.0.", "stats_domain": "x"}
+            facts = live_session.record_replay(args, feeds, stats, 1_700_000_000.0)
+            self.assertTrue(facts["recorded"], facts)
+            self.assertEqual(facts["streams"]["files"], 1)
+            feed = (tmp / f"{args.job}.feed.jsonl").read_text().splitlines()
+            kinds = {json.loads(line)["k"] for line in feed}
+            self.assertTrue({"hello", "conn", "http", "stats", "end"} <= kinds)
+            meta = json.loads((tmp / f"{args.job}.replay.meta").read_text())
+            self.assertEqual(meta["events"], facts["events"])

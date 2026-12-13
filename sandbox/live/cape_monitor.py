@@ -815,6 +815,20 @@ class CapeMonitor:
         out += self._files_json(now)
         return out
 
+    def _uploaded_at(self, sha: str, now: float) -> float:
+        """#4429: when the monitor uploaded the file: its copy's mtime in the
+        task's files/ directory (files.json lines carry no time; a replay
+        would place them at the moment they were read). Never later than now."""
+        if not sha or self.files_json is None:
+            return now
+        try:
+            st = os.stat(self.files_json.parent / "files" / sha, follow_symlinks=False)
+        except OSError:
+            return now
+        if not stat.S_ISREG(st.st_mode):
+            return now
+        return min(now, st.st_mtime)
+
     def _files_json(self, now: float) -> list:
         if self.files_json is None:
             return []
@@ -857,7 +871,7 @@ class CapeMonitor:
                     "k": "file",
                     "source": "cape",
                     "origin": "sample",
-                    "t": round(now, 3),
+                    "t": round(self._uploaded_at(sha, now), 3),
                     "op": f"uploaded ({category or 'file'})",
                     "path": clean(entry.get("filepath")),
                     "sha256": sha,

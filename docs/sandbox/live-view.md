@@ -155,8 +155,19 @@ four levels of nesting, only the BSON types capemon writes, 4 MiB read per poll,
 events the Windows telemetry produces (`source: "cape"`, every argument in the
 raw view). capemon stamps calls in the guest's clock; the offset to this host's
 is measured from each file's last write. `files.json` adds every file CAPE
-uploads with its SHA-256. The worker starts the live unit after submitting the
+uploads with its SHA-256, at the uploaded copy's mtime in the task's `files/`
+directory (#4429; the lines carry no time). The worker starts the live unit after submitting the
 task (`live_session.py --feeds-json ... --control-mode ...`).
+
+When the task ends, the live unit records the run's replay (#4429), as the
+Windows and Linux runners do. It writes `<job>.feed.jsonl` (`live_feed.record_feed`
+over the same sources plus the domain's CPU/RAM sampled every 2 s while the
+task ran) and `<job>.stream-<conn>.jsonl` (`dump_streams` over `dump.pcap`)
+into the CAPE results directory, beside the recording. Its facts go into
+`<job>.replay.meta`. The worker grants the backend read access to the files
+and moves the facts into the result as `replay`. Serving them is the
+backend's `live_view::artifact_candidates`, which needs a `cape` root
+(the results directory) and the CAPE child's job.
 
 ### Control modes (run option `control_mode`)
 
