@@ -163,6 +163,7 @@ while true; do
             setfacl -m u:65534:r "$root/export/$job.screen.webm" 2>/dev/null || true
             if [[ -f $result/screen.meta && ! -L $result/screen.meta ]]; then
               install -m 0640 -o root -g xore "$result/screen.meta" "$root/export/$job.screen.meta"
+              setfacl -m u:65534:r "$root/export/$job.screen.meta" 2>/dev/null || true
             fi
           fi
           # #87: index the host-side capture into Arkime, tagged with the
