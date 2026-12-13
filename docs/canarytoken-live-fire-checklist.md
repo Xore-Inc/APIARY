@@ -107,6 +107,10 @@ it as a **self-test token**: `POST /api/v1/canarytokens` with
   upstream `/delete` with the sealed management credential, and the record
   keeps `retired_at` and `retired_by`. Retiring real tokens is APIARY#4475.
 
+`scripts/canary-benchmark.py` does all four steps (`mint`, `carrier`, `fires`,
+`retire`) as a signed dev actor (#3866). For a `web_image` token it also
+writes the HTML carrier page that loads the image.
+
 A fire in `honeypot-v2-*` from a token whose memo carries the prefix is a
 routing failure. Report it; never delete the record.
 
