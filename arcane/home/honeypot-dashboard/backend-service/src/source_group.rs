@@ -95,6 +95,14 @@ pub fn network_of(ip: &str) -> Option<String> {
     }
 }
 
+/// `[{id, label, count}]` of the networks ([`network_of`]) the given
+/// addresses sit in, most addresses first (apiary-dashboard#634: the IOC
+/// members' networks, which the dashboard used to tally itself).
+pub fn networks<'a>(ips: impl IntoIterator<Item = &'a str>) -> Value {
+    let networks: Vec<String> = ips.into_iter().filter_map(network_of).collect();
+    tally(networks.iter().map(String::as_str))
+}
+
 /// Distinct values in the order first seen.
 fn distinct<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
     let mut seen = Vec::new();
@@ -352,6 +360,19 @@ pub fn source_counts(rows: &[Value]) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn networks_count_addresses_per_network_most_first() {
+        let networks = networks(["192.0.2.7", "192.0.2.9", "2001:db8:1::5", "198.51.100.1", "not an address"]);
+        assert_eq!(
+            networks,
+            json!([
+                {"id": "192.0.2.0/24", "label": "192.0.2.0/24", "count": 2},
+                {"id": "198.51.100.0/24", "label": "198.51.100.0/24", "count": 1},
+                {"id": "2001:db8:1::/48", "label": "2001:db8:1::/48", "count": 1}
+            ])
+        );
+    }
+
     use super::*;
 
     fn row(ip: &str, time: &str, extra: Value) -> Value {
