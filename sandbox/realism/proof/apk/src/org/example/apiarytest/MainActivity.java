@@ -8,6 +8,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.UUID;
 
@@ -19,6 +20,19 @@ import java.util.UUID;
  * which tells the app's request apart from the system's in the run's capture. Nothing else. */
 public class MainActivity extends Activity {
     static final String TAG = "APIARY-TEST";
+    /** The two fixed requests: a test name only the fake internet answers, and the public
+     * connectivity check the guest's own system already makes. */
+    static final URL FAKE_INTERNET;
+    static final URL CONNECTIVITY_CHECK;
+
+    static {
+        try {
+            FAKE_INTERNET = new URL("http://cdn-update.example.net/apiary-test?os=android");
+            CONNECTIVITY_CHECK = new URL("http://connectivitycheck.gstatic.com/generate_204");
+        } catch (MalformedURLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -39,14 +53,14 @@ public class MainActivity extends Activity {
         }
         String agent = "ApiaryTest/1 (" + getPackageName() + "; token=" + token + ")";
         new Thread(() -> {
-            fetch("http", "http://cdn-update.example.net/apiary-test?os=android", agent);
-            fetch("connectivity", "http://connectivitycheck.gstatic.com/generate_204", agent);
+            fetch("http", FAKE_INTERNET, agent);
+            fetch("connectivity", CONNECTIVITY_CHECK, agent);
         }).start();
     }
 
-    static void fetch(String label, String url, String agent) {
+    static void fetch(String label, URL target, String agent) {
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            HttpURLConnection c = (HttpURLConnection) target.openConnection();
             c.setRequestProperty("User-Agent", agent);
             c.setConnectTimeout(8000);
             c.setReadTimeout(8000);
