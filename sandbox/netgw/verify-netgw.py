@@ -1342,7 +1342,8 @@ def guest_egress_checks(evidence, summary_path, mode):
 # guest with the proof APK below instead of the bash probe).
 LINUX_GUESTS = ("default", "debian-arm64", "android14")
 # #4182: the Android guest cannot run the bash probe. Its probe is the benign proof APK
-# (sandbox/realism/proof/apk): one HTTP request to cdn-update.example.net per launch. What
+# (sandbox/realism/proof/apk): an HTTP request to cdn-update.example.net and one to the public
+# connectivity check per launch. What
 # is proven is the same as for the other guests -- the run's egress matches the mode
 # (egress-verdict.json, host guard counters) and, for the intercepting modes, the request
 # shows up as a decoded flow -- not the per-target verdicts the bash probe prints.
