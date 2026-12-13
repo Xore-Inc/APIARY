@@ -113,10 +113,29 @@ while true; do
         export_tmp="$root/export/$(basename "$result").json.new"
         if "$libexec/export-result.py" \
           --request "$running" --result "$result" --output "$export_tmp"; then
+          job=$(basename "$result")
+          # #4568: the run's replay (its feed and connection streams) beside the
+          # export, as the Windows runner records its own; best effort, and its
+          # facts go into the export as `replay`.
+          if [[ -f $libexec/live/linux_replay.py ]]; then
+            replay=$(python3 -I "$libexec/live/linux_replay.py" record --result "$result" --export "$export_tmp" \
+              --out-dir "$root/export" --job "$job" 2>"$result/replay.log") || true
+            for artifact in "$root/export/$job.feed.jsonl" "$root/export/$job".stream-*.jsonl; do
+              [[ -f $artifact && ! -L $artifact ]] || continue
+              chown root:xore "$artifact" 2>/dev/null || true
+              chmod 0640 "$artifact"
+              # Created inside the export dir, they inherit its default ACL
+              # (group r-x): set the group entry too, so the mask stays r.
+              setfacl -m g::r,u:65534:r "$artifact" 2>/dev/null || true
+            done
+            if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$replay"; then
+              jq --argjson replay "$replay" '.replay = $replay' "$export_tmp" >"$export_tmp.replay" &&
+                mv "$export_tmp.replay" "$export_tmp"
+            fi
+          fi
           mv "$export_tmp" "${export_tmp%.new}"
           bundle_tmp="${export_tmp%.json.new}.diagnostics.zip.new"
           [[ ! -f $bundle_tmp ]] || mv "$bundle_tmp" "${bundle_tmp%.new}"
-          job=$(basename "$result")
           for capture in network.pcap guest-network.pcap; do
             [[ -f $result/$capture && ! -L $result/$capture ]] || continue
             size=$(stat -c %s "$result/$capture")

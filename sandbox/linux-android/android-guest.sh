@@ -16,6 +16,7 @@
 #
 #   android-guest.sh run --job JOB --mac MAC --sample APK --result DIR
 #                        [--duration S] [--interactivity default|automated|off]
+#                        [--run-id RUN] [--expires-at RFC3339]
 #       One detonation (run-linux-sample.sh calls it): a reflink copy of the
 #       golden AVD, the emulator inside a network namespace whose only way out is
 #       a veth port on virbr-hpsbx with the guest's address (198.18.0.2, gateway
@@ -27,6 +28,11 @@
 #       installed (runtime permissions granted, like a user tapping Allow),
 #       launched, driven by monkey unless interactivity is off, watched (process
 #       lists, logcat, screenshots, the app's files), and the copy is deleted.
+#       #4568: the run is recorded for its replay like the other guests: the
+#       screen (adb screencap, one frame a second, live/recorder.py) into
+#       screen.webm, the emulator's CPU and memory into stats.jsonl, the
+#       install, launch and monkey steps into actions.jsonl, the process lists
+#       with their times (android/ps-times.tsv) and logcat in UTC with the year.
 #
 # Prints RESULT lines; writes the Linux runner's result files (stdout.txt,
 # processes-*.txt, sockets-*.txt, exit-status.txt, ...) plus android/.
@@ -105,6 +111,25 @@ wait_boot() { # seconds
     sleep 3
   done
   return 1
+}
+
+# #4568: the run's screen recording and CPU/RAM samples, stopped before the emulator.
+rec_pid='' stats_pid=''
+bg_stop() {
+  local pid
+  for pid in "$rec_pid" "$stats_pid"; do
+    [[ -n $pid ]] || continue
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+  rec_pid='' stats_pid=''
+}
+
+action_seq=0
+act() { # by action detail-json: one line of the run's action log (live_control.py's shape)
+  action_seq=$((action_seq + 1))
+  jq -cn --argjson seq "$action_seq" --argjson t "$(date +%s.%3N)" --arg by "$1" --arg action "$2" --argjson detail "${3:-"{}"}" \
+    '{seq: $seq, t: $t, actor: "android-guest", by: $by, action: $action, detail: $detail}' >>"$result/actions.jsonl" 2>/dev/null || true
 }
 
 emu_stop() {
@@ -218,7 +243,8 @@ build() {
 
 # ---- run ---------------------------------------------------------------------------------
 run() {
-  local job='' mac='' sample='' result='' duration=120 interactivity=default probe=false
+  local job='' mac='' sample='' result='' duration=120 interactivity=default probe=false run_id='' expires_at=''
+
   while (($#)); do
     case $1 in
       --job)
@@ -239,6 +265,12 @@ run() {
       --interactivity)
         interactivity=${2:?}; shift
         ;;
+      --run-id)
+        run_id=${2:?}; shift
+        ;;
+      --expires-at)
+        expires_at=${2:?}; shift
+        ;;
       --probe) probe=true ;;
       *)
         echo "unknown argument $1" >&2; exit 2
@@ -248,6 +280,9 @@ run() {
   done
   [[ $job =~ ^[A-Za-z0-9-]{8,80}$ && $mac =~ ^[0-9a-f]{2}(:[0-9a-f]{2}){5}$ && -f $sample && -d $result ]] || {
     echo "bad run arguments" >&2; exit 2
+  }
+  [[ -z $run_id || $run_id =~ ^run_[0-9a-f]{8,64}$ ]] && [[ -z $expires_at || $expires_at =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || {
+    echo "bad run id or recording expiry" >&2; exit 2
   }
   [[ $duration =~ ^[0-9]+$ ]] && ((duration >= 30 && duration <= 300)) || {
     echo "bad duration" >&2; exit 2
@@ -281,9 +316,15 @@ run() {
   install -m 0644 -o "$user" -g "$user" "$sample" "$work/sample.apk"
   ns_up "$ns" "$mac"
   ip -o link show "hpv$short" >"$result/android-port.txt"
-  trap 'emu_stop; ns_down "$ns"; rm -rf -- "$work"' EXIT
+  trap 'bg_stop; emu_stop; ns_down "$ns"; rm -rf -- "$work"' EXIT
   emu_start "$ns" "$home" "$avdhome" "$out/emulator.log"
   printf 'RESULT_PORT=hpv%s\n' "$short"
+  # #4568: the emulator's processes' CPU and memory every 2 s (4 vCPUs, config.ini).
+  if [[ -f $sandbox_dir/live/live_feed.py ]] && ! $probe; then
+    python3 -I "$sandbox_dir/live/live_feed.py" stats --pid "$emu_pid:4" --out "$result/stats.jsonl" \
+      >/dev/null 2>"$out/stats.log" &
+    stats_pid=$!
+  fi
   if ! wait_boot 240; then
     echo "the Android guest did not boot" >"$result/stderr.txt"
     printf 'guest-boot-failed\n' >"$result/exit-status.txt"
@@ -316,12 +357,26 @@ run() {
   adb_ root >/dev/null 2>&1 || true
   sleep 2
   adb_ wait-for-device
+  # #4568: the screen, one frame a second, from here to the end of the run.
+  if [[ -f $sandbox_dir/live/recorder.py ]]; then
+    local frame_cmd
+    frame_cmd=$(jq -cn --arg ip "$(command -v ip)" --arg ns "$ns" --arg user "$user" --arg home "$home" --arg sdk "$sdk" \
+      --arg avdhome "$avdhome" '[$ip, "netns", "exec", $ns, "setpriv", "--reuid=\($user)", "--regid=\($user)", "--init-groups",
+        "--no-new-privs", "env", "-i", "PATH=/usr/bin:/bin", "HOME=\($home)", "ANDROID_SDK_ROOT=\($sdk)",
+        "ANDROID_AVD_HOME=\($avdhome)", "ANDROID_EMULATOR_HOME=\($home)/.android", "\($sdk)/platform-tools/adb",
+        "exec-out", "screencap", "-p"]')
+    python3 -I "$sandbox_dir/live/recorder.py" run --domain android14 --out "$result/screen.webm" \
+      --max-seconds $((duration + 240)) --job "$job" ${run_id:+--run-id "$run_id"} ${expires_at:+--expires-at "$expires_at"} \
+      --frame-cmd-json "$frame_cmd" >"$result/recording-run.json" 2>"$result/recording.log" &
+    rec_pid=$!
+  fi
   adb_ shell 'ps -A -o PID,PPID,USER,NAME' >"$result/processes-before.txt" 2>&1 || true
   adb_ shell 'cat /proc/net/tcp /proc/net/tcp6 /proc/net/udp 2>/dev/null' >"$result/sockets-before.txt" 2>&1 || true
   adb_ shell 'pm list packages' | tr -d '\r' | sort >"$out/packages-before.txt"
   adb_ logcat -c >/dev/null 2>&1 || true
-  as_user "$ns" "$home" "$avdhome" timeout $((duration + 90)) "$sdk/platform-tools/adb" logcat -v threadtime >"$out/logcat.txt" 2>&1 &
+  as_user "$ns" "$home" "$avdhome" timeout $((duration + 90)) "$sdk/platform-tools/adb" logcat -v threadtime -v year -v UTC >"$out/logcat.txt" 2>&1 &
   local logcat_pid=$!
+  act system install "$(jq -cn --arg sha "$(sha256sum "$work/sample.apk" | cut -c1-64)" '{sha256: $sha}')"
   {
     echo "## install"
     adb_ install -r -g "$work/sample.apk" 2>&1 | tr -d '\r'
@@ -335,21 +390,29 @@ run() {
   else
     printf '%s\n' "$pkg" >"$out/package.txt"
     adb_ shell "dumpsys package $pkg" >"$out/dumpsys-package.txt" 2>&1 || true
+    act system "package installed" "$(jq -cn --arg pkg "$pkg" '{package: $pkg}')"
     echo "## launch $pkg" >>"$result/stdout.txt"
+    date -u +%FT%T.%3NZ >"$result/payload-started-at.txt"
+    act system launch "$(jq -cn --arg pkg "$pkg" '{package: $pkg}')"
     adb_ shell "monkey -p $pkg -c android.intent.category.LAUNCHER 1" 2>&1 | tr -d '\r' >>"$result/stdout.txt" || true
     local end=$((SECONDS + duration)) shot=0 events=0
     while ((SECONDS < end)); do
-      if [[ $interactivity != off ]]; then
-        adb_ shell "monkey -p $pkg --throttle 600 --pct-syskeys 0 --pct-appswitch 5 --ignore-crashes --ignore-timeouts 15" >>"$out/monkey.txt" 2>&1 || true
-        events=$((events + 15))
-      fi
+      # #4568: each process list with its time, so the replay places each process.
+      printf '%03d\t%s\n' "$shot" "$(date +%s.%N)" >>"$out/ps-times.tsv"
       adb_ shell 'ps -A -o PID,PPID,USER,NAME,ARGS' >"$out/ps-$(printf '%03d' $shot).txt" 2>&1 || true
       if ((shot % 3 == 0)); then
         adb_ exec-out screencap -p >"$out/screen-$(printf '%03d' $shot).png" 2>/dev/null || true
       fi
+      if [[ $interactivity != off ]]; then
+        act automation monkey '{"events": 15, "throttle_ms": 600}'
+        adb_ shell "monkey -p $pkg --throttle 600 --pct-syskeys 0 --pct-appswitch 5 --ignore-crashes --ignore-timeouts 15" >>"$out/monkey.txt" 2>&1 || true
+        events=$((events + 15))
+      fi
       shot=$((shot + 1))
       sleep 5
     done
+    printf '%03d\t%s\n' "$shot" "$(date +%s.%N)" >>"$out/ps-times.tsv"
+    adb_ shell 'ps -A -o PID,PPID,USER,NAME,ARGS' >"$out/ps-$(printf '%03d' $shot).txt" 2>&1 || true
     jq -n --arg mode "$interactivity" --argjson events "$events" --arg pkg "$pkg" \
       '{tool: "monkey", mode: $mode, events: $events, package: $pkg}' >"$result/interaction-summary.json"
     adb_ shell 'ps -A -o PID,PPID,USER,NAME,ARGS' >"$result/processes-after.txt" 2>&1 || true
@@ -382,6 +445,7 @@ run() {
   fi
   kill "$logcat_pid" 2>/dev/null || true
   wait "$logcat_pid" 2>/dev/null || true
+  bg_stop
   {
     echo "## logcat lines of the app (pid-tagged), first 200"
     [[ -n $pkg ]] && grep -E "($pkg|APIARY-TEST|ActivityManager: Start proc)" "$out/logcat.txt" | head -200

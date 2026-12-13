@@ -1107,6 +1107,57 @@ def domstats(domain: str) -> dict:
     return values
 
 
+def proc_tree_stats(spec: str) -> dict:
+    """#4568: the CPU time and resident memory of a host process and every
+    process under it, in domstats' keys, for a guest that is not a libvirt
+    domain (the Android emulator). `spec` is "<pid>" or "<pid>:<vcpus>"."""
+    pid_text, _, vcpus = spec.partition(":")
+    if not pid_text.isdigit():
+        return {}
+    root = int(pid_text)
+    tick = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+    page_kib = (os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096) // 1024
+    stats: dict[int, tuple[int, int, int]] = {}  # pid -> (ppid, cpu ticks, rss pages)
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return {}
+    for name in entries:
+        if not name.isdigit():
+            continue
+        try:
+            raw = Path(f"/proc/{name}/stat").read_text()
+        except OSError:
+            continue
+        # The command name is in parentheses and may hold spaces; the fields after it are fixed.
+        fields = raw[raw.rfind(")") + 2 :].split()
+        try:
+            stats[int(name)] = (int(fields[1]), int(fields[11]) + int(fields[12]), int(fields[21]))
+        except (IndexError, ValueError):
+            continue
+    if root not in stats:
+        return {}
+    children: dict[int, list[int]] = {}
+    for pid, (ppid, _, _) in stats.items():
+        children.setdefault(ppid, []).append(pid)
+    todo, seen = [root], set()
+    cpu = rss = 0
+    while todo and len(seen) < 4096:
+        pid = todo.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        _, ticks, pages = stats[pid]
+        cpu += ticks
+        rss += pages
+        todo += children.get(pid, [])
+    return {
+        "cpu.time": str(cpu * 1_000_000_000 // max(1, tick)),
+        "vcpu.current": vcpus if vcpus.isdigit() else "1",
+        "balloon.rss": str(rss * page_kib),
+    }
+
+
 class Stats:
     def __init__(self, domain: str, reader=domstats):
         self.domain = domain
@@ -1460,13 +1511,22 @@ def _event_time(ev: dict) -> float:
     return 0.0
 
 
+RECORD_EXTRA_KINDS = ("proc", "proc_exit", "file", "reg", "gnet", "gdns", "gsys", "action", "note")
+
+
 def record_feed(
-    state: dict, out: Path, cap_bytes: int = RECORD_CAP, extra: list | None = None
+    state: dict,
+    out: Path,
+    cap_bytes: int = RECORD_CAP,
+    extra: list | None = None,
+    extra_from: str = "the guest's Sysmon log",
 ) -> dict:
     """The run's feed, read to the end of every source the run kept, written to
     `out` (hello first, then events by time, then "end"). `extra` are events
     the runner derived after the run (the Windows guest's Sysmon processes and
-    file writes, which have no live channel), merged in by time. Never follows
+    file writes, which have no live channel; the Linux guest's strace tree and
+    the Android guest's process lists and logcat, #4568), merged in by time;
+    `extra_from` names where they came from in the hello's notes. Never follows
     a symlink at `out`; stops at `cap_bytes` and says so in the last line."""
     feed = Feed(
         {
@@ -1494,8 +1554,7 @@ def record_feed(
     sysmon = [
         e
         for e in (extra or [])[:MAX_EVENTS]
-        if isinstance(e, dict)
-        and e.get("k") in ("proc", "proc_exit", "file", "reg", "gnet", "gdns", "gsys")
+        if isinstance(e, dict) and e.get("k") in RECORD_EXTRA_KINDS
     ]
     live_guest = any(
         e.get("k") in ("proc", "file", "reg") and e.get("source") == "guest" for e in events
@@ -1505,12 +1564,13 @@ def record_feed(
     hello = feed.hello()
     hello["recorded"] = True
     # #4370: with the live channel, `extra` holds only what it missed (source "sysmon").
-    gap = " Events the live channel missed are added from the end-of-run export (source: sysmon)."
+    gap = f" Events the live channel missed are added from {extra_from}, read when the run ended."
+    source = extra_from[:1].upper() + extra_from[1:]
     if any(e["k"] == "proc" for e in sysmon) and not live_guest:
         hello["sources"]["processes"] = {
             "live": True,
             "reason": "",
-            "note": "From the guest's Sysmon log, read when the run ended and placed at the time each process started.",
+            "note": f"From {extra_from}, read when the run ended and placed at the time each process started.",
         }
     elif sysmon and live_guest:
         hello["sources"]["processes"]["note"] = (
@@ -1520,14 +1580,22 @@ def record_feed(
         hello["sources"]["files"] = {
             "live": True,
             "reason": "",
-            "note": "From the guest's Sysmon log, read when the run ended.",
+            "note": f"From {extra_from}, read when the run ended.",
         }
     if any(e["k"] == "reg" for e in sysmon) and not live_guest:
         hello["sources"]["registry"] = {
             "live": True,
             "reason": "",
-            "note": "From the guest's Sysmon log, read when the run ended.",
+            "note": f"From {extra_from}, read when the run ended.",
         }
+    if any(e["k"] == "gsys" for e in sysmon) and "system" not in hello["sources"]:
+        hello["sources"]["system"] = {
+            "live": True,
+            "reason": "",
+            "note": f"{source}, read when the run ended.",
+        }
+    if any(e["k"] == "action" for e in sysmon):
+        hello["sources"]["actions"] = {"live": True, "reason": "", "note": ""}
     first = next((_event_time(e) for e in events if _event_time(e) > 0), 0.0)
     last = max((_event_time(e) for e in events), default=0.0)
     hello["first_event"], hello["last_event"] = round(first, 3), round(last, 3)
@@ -1613,9 +1681,16 @@ def dump_streams(
 
 
 def main(argv=None) -> int:
-    """`live_feed.py record --state STATE.json --out FEED.jsonl [--streams DIR --job JOB]`:
-    records a finished run for replay (the runners call record_feed/dump_streams directly)."""
+    """`live_feed.py record --state STATE.json --out FEED.jsonl [--streams DIR --job JOB]
+    [--extra EVENTS.jsonl --extra-from TEXT]`: records a finished run for replay (the
+    Windows runner calls record_feed/dump_streams directly; the Linux one through
+    linux_replay.py).
+    `live_feed.py stats (--domain D | --pid PID[:VCPUS]) --out STATS.jsonl`: samples the
+    guest's CPU and memory every 2 s until SIGTERM (#4568: every Linux-route run, the
+    Android emulator's process tree included)."""
     import argparse
+    import signal
+    import threading
 
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1624,9 +1699,43 @@ def main(argv=None) -> int:
     r.add_argument("--out", required=True)
     r.add_argument("--streams")
     r.add_argument("--job", default="")
+    r.add_argument("--extra")
+    r.add_argument("--extra-from", default="the guest's Sysmon log")
+    st = sub.add_parser("stats")
+    who = st.add_mutually_exclusive_group(required=True)
+    who.add_argument("--domain")
+    who.add_argument("--pid")
+    st.add_argument("--out", required=True)
+    st.add_argument("--every", type=float, default=STATS_EVERY)
     args = parser.parse_args(argv)
+    if args.cmd == "stats":
+        if args.domain and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", args.domain):
+            parser.error("bad domain name")
+        if args.pid and not re.fullmatch(r"\d{1,9}(:\d{1,3})?", args.pid):
+            parser.error("bad pid")
+        out = Path(args.out)
+        if out.is_symlink():
+            parser.error("the stats log is a symlink")
+        stop = threading.Event()
+        signal.signal(signal.SIGTERM, lambda *_: stop.set())
+        signal.signal(signal.SIGINT, lambda *_: stop.set())
+        reader = domstats if args.domain else proc_tree_stats
+        stats_logger(args.domain or args.pid, out, stop, max(0.5, args.every), reader)
+        return 0
     state = json.loads(Path(args.state).read_text()[:1_000_000])
-    print(json.dumps(record_feed(state, Path(args.out))))
+    extra = []
+    if args.extra:
+        with Path(args.extra).open(encoding="utf-8", errors="replace") as handle:
+            for n, line in enumerate(handle):
+                if n >= MAX_EVENTS:
+                    break
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict):
+                    extra.append(ev)
+    print(json.dumps(record_feed(state, Path(args.out), extra=extra, extra_from=args.extra_from)))
     pcap = (state.get("feeds") or {}).get("pcap")
     if args.streams and pcap:
         print(
