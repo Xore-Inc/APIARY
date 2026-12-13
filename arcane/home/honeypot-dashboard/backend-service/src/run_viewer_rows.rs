@@ -422,13 +422,14 @@ pub async fn row(
         return Err(error(StatusCode::NOT_FOUND, format!("the {tab} tab has no row dialog")));
     }
     let verified = verified.as_ref().map(|Extension(v)| v);
-    let (_run, child, record) = crate::run_viewer::load(&state, &headers, verified, &id, &analyzer_id).await?;
+    let (run, child, record) = crate::run_viewer::load(&state, &headers, verified, &id, &analyzer_id).await?;
     let empty = Value::Null;
     let sandbox = record.as_ref().unwrap_or(&empty);
     let answer = match tab.as_str() {
         "threats" => threat_answer(sandbox, row),
         "http" => request_answer(sandbox, row),
         _ => {
+            let child = crate::live_view::replay_child(&run, &child).await;
             let files = crate::live_view::stream_files(&child).await.map_err(|err| error(StatusCode::BAD_GATEWAY, err))?;
             let parsed: Vec<Value> = files.iter().filter_map(|(_, body)| serde_json::from_slice(body).ok()).collect();
             stream_answer(sandbox, &analyzer_id, row, &parsed, &q)

@@ -17118,7 +17118,7 @@
             }
           },
           {
-            "description": "The sandbox child: windows-sandbox or linux-sandbox.",
+            "description": "The sandbox child: windows-sandbox, linux-sandbox or cape (its replay only: feed and stream-<conn>, APIARY#4429).",
             "in": "path",
             "name": "analyzer_id",
             "required": true,
