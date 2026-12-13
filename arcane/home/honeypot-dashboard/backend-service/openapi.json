@@ -1310,6 +1310,45 @@
         ]
       }
     },
+    "/api/v1/auth-events/page": {
+      "get": {
+        "operationId": "get_api_v1_auth_events_page",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{page: the newest 100 of GET /api/v1/store/auth-events, day: {total, by_client: [{key, count}] (top 10, a missing client as \"\"), top_sources: [{key, count}] (top 10)} over the last 24 hours, counted over the whole window}."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The identity-provider failures page in one read (apiary-dashboard#578).",
+        "tags": [
+          "other"
+        ]
+      }
+    },
     "/api/v1/campaigns": {
       "get": {
         "operationId": "get_api_v1_campaigns",
@@ -1414,6 +1453,45 @@
           }
         ],
         "summary": "Campaign store.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/api/v1/campaigns/page": {
+      "get": {
+        "operationId": "get_api_v1_campaigns_page",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{campaigns: the first 100 of GET /api/v1/campaigns, cred_reuse: GET /api/v1/cred-reuse (administrators only, else null)}."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The campaigns page in one read (apiary-dashboard#578).",
         "tags": [
           "stores"
         ]
@@ -8886,6 +8964,73 @@
         ]
       }
     },
+    "/api/v1/ml-anomalies/{id}/page": {
+      "get": {
+        "operationId": "get_api_v1_ml_anomalies__id__page",
+        "parameters": [
+          {
+            "description": "The ml-anomalies document id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{row: the ml-anomalies document with its `_doc_id`, acks: GET /api/v1/ml-anomalies/acks, event: GET /api/v1/event/{source_event_id} (null without one)}."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "No such anomaly."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch failed."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "One ML anomaly's page in one read (apiary-dashboard#578).",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
     "/api/v1/ml-health": {
       "get": {
         "operationId": "get_api_v1_ml_health",
@@ -10957,6 +11102,55 @@
           }
         ],
         "summary": "One TTY recording as asciicast.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/api/v1/recordings/{shasum}/page": {
+      "get": {
+        "operationId": "get_api_v1_recordings__shasum__page",
+        "parameters": [
+          {
+            "description": "The recording's SHA-256.",
+            "in": "path",
+            "name": "shasum",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{replay: GET /api/v1/recordings/{shasum} (null when there is none), sessions: the rows of the newest 100 recordings that carry this shasum (one recording is shared by every session that produced the same bytes)}."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "One recording's replay page in one read (apiary-dashboard#578).",
         "tags": [
           "stores"
         ]
@@ -13429,6 +13623,83 @@
         "summary": "One session: its events, commands and credentials.",
         "tags": [
           "investigate"
+        ]
+      }
+    },
+    "/api/v1/settings/page": {
+      "get": {
+        "operationId": "get_api_v1_settings_page",
+        "parameters": [
+          {
+            "description": "OIDC subject of the signed-in operator, for their stored preferences. Empty: no preferences part.",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operator name, as GET /api/v1/preferences takes it.",
+            "in": "query",
+            "name": "username",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operator role, as GET /api/v1/preferences takes it.",
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "{config, users, history (administrators only, else null), audit (newest 100), services, reporter, storage, templates, preferences ({preferences, revision}, or null without a subject)}: the bodies of GET /api/v1/config, /users, /config/history, /audit, /services, /reporter-stats, /settings/storage, /reports/templates and /preferences."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The settings dialog in one read (apiary-dashboard#578).",
+        "tags": [
+          "platform"
         ]
       }
     },
