@@ -873,6 +873,60 @@ fn raw_command_fallback(value: &str) -> Vec<Value> {
     ]
 }
 
+/// dash#630: the most event ids one technique's Sigma detections add. The
+/// newest are kept; the bound keeps the `ids` clause a reasonable query.
+const DETECTED_EVENTS_CAP: u64 = 5_000;
+
+/// A Sigma rule's ATT&CK tags are written to its detection documents
+/// (`apiary-detections-v1`, `threat.technique.id`), not to the event the rule
+/// matched: a Zeek HTTP event a C2 rule fired on carries no technique field of
+/// its own. So a technique the Detections page links to had no events here
+/// (dash#630). For the `technique` kind this returns the ids of the events
+/// those detections point at (`event.id`), newest first and deduplicated;
+/// every other kind gets none. A missing detections index is no detections.
+async fn detected_event_ids(state: &AppState, def: &IocKindDef, value: &str) -> Result<Vec<String>, (StatusCode, String)> {
+    if def.name != "technique" {
+        return Ok(vec![]);
+    }
+    let body = detected_events_body(value);
+    let result = match state.es.search_index(&[crate::detections::DETECTIONS_INDEX], body).await {
+        Ok(result) => result,
+        Err(error) if error.to_string().contains("index_not_found") => return Ok(vec![]),
+        Err(error) => return Err(bad_gateway(error)),
+    };
+    Ok(detected_ids(&result))
+}
+
+fn detected_events_body(value: &str) -> Value {
+    json!({
+        "size": DETECTED_EVENTS_CAP,
+        "_source": ["event.id"],
+        "sort": [{"@timestamp": {"order": "desc"}}],
+        "query": {"term": {"threat.technique.id": value}}
+    })
+}
+
+fn detected_ids(result: &Value) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    result["hits"]["hits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|hit| hit["_source"]["event"]["id"].as_str())
+        .filter(|id| !id.is_empty() && id.len() <= 512)
+        .filter(|id| seen.insert(id.to_string()))
+        .map(String::from)
+        .collect()
+}
+
+/// The indicator's clause, widened to the detected events' ids when there are any.
+fn with_detected(clause: Value, detected: &[String]) -> Value {
+    if detected.is_empty() {
+        return clause;
+    }
+    json!({"bool": {"should": [clause, {"ids": {"values": detected}}], "minimum_should_match": 1}})
+}
+
 fn ioc_extra_must_not(def: &IocKindDef) -> Vec<Value> {
     if def.secret { secret_exclusion() } else { vec![] }
 }
@@ -887,8 +941,8 @@ const IOC_RECENT_EVENTS: u64 = 20;
 const IOC_SESSION_FIELD: &str = "session.id";
 const IOC_LIST_SIZE: u64 = 20;
 
-fn ioc_detail_body(def: &IocKindDef, value: &str, range: &str) -> Result<Value, (StatusCode, String)> {
-    let clause = ioc_value_clause(def, value)?;
+fn ioc_detail_body(def: &IocKindDef, value: &str, range: &str, detected: &[String]) -> Result<Value, (StatusCode, String)> {
+    let clause = with_detected(ioc_value_clause(def, value)?, detected);
     let mut body = json!({
         "size": IOC_RECENT_EVENTS,
         "track_total_hits": true,
@@ -1051,7 +1105,7 @@ pub(crate) fn catalog_default_body() -> Value {
 #[utoipa::path(get, path = "/api/v1/ioc/{kind}/{value}", summary = "One indicator: counts, sensors, top sources, sessions, payloads and recent events.",
     params(
         ("kind" = inline(String), Path, description = "hash, domain, url, credential, command, fingerprint, cve, technique, signature, username or password."),
-        ("value" = inline(String), Path, description = "The indicator value, URL-encoded. A credential is user:password."),
+        ("value" = inline(String), Path, description = "The indicator value, URL-encoded. A credential is user:password. A technique also matches the events a Sigma detection carrying it points at (apiary-detections-v1 event.id, newest 5000)."),
         ("range" = inline(Option<String>), Query, description = "1h, 6h, 24h, 7d or 30d (default).")
     ),
     responses(
@@ -1068,7 +1122,8 @@ pub async fn ioc(State(state): State<AppState>, Path((kind, value)): Path<(Strin
         return Err((StatusCode::BAD_REQUEST, "invalid value".into()));
     }
     let value = if def.name == "cve" { normalize_cve(&value) } else { value };
-    let result = state.es.search(ioc_detail_body(def, &value, &range)?).await.map_err(bad_gateway)?;
+    let detected = detected_event_ids(&state, def, &value).await?;
+    let result = state.es.search(ioc_detail_body(def, &value, &range, &detected)?).await.map_err(bad_gateway)?;
     if total(&result) == 0 {
         return Ok((StatusCode::NOT_FOUND, Json(Value::Null)));
     }
@@ -1111,7 +1166,9 @@ enum Entity {
     Campaign(String),
     /// `kind:value` of an infrastructure cluster; served as the indicator.
     Cluster { kind: String, value: String },
-    Ioc { kind: String, value: String },
+    /// `detected`: for a technique, the ids of the events a Sigma detection
+    /// carrying it points at (dash#630), once resolved; empty otherwise.
+    Ioc { kind: String, value: String, detected: Vec<String> },
 }
 
 impl Entity {
@@ -1134,7 +1191,7 @@ impl Entity {
             Entity::Ip(v) | Entity::Cidr(v) | Entity::Session(v) | Entity::Payload(v) | Entity::Campaign(v) => v.clone(),
             Entity::Asn(n) => n.to_string(),
             Entity::Identity { id, .. } => id.clone(),
-            Entity::Cluster { kind, value } | Entity::Ioc { kind, value } => format!("{kind}:{value}"),
+            Entity::Cluster { kind, value } | Entity::Ioc { kind, value, .. } => format!("{kind}:{value}"),
         }
     }
 
@@ -1144,7 +1201,7 @@ impl Entity {
 
     fn indicator(&self) -> Option<(&str, &str)> {
         match self {
-            Entity::Cluster { kind, value } | Entity::Ioc { kind, value } => Some((kind, value)),
+            Entity::Cluster { kind, value } | Entity::Ioc { kind, value, .. } => Some((kind, value)),
             _ => None,
         }
     }
@@ -1220,7 +1277,7 @@ fn parse_entity(raw: &str) -> Result<Entity, (StatusCode, String)> {
                 "identity" => Ok(Entity::Identity { id: rest.to_string(), ips: vec![] }),
                 "campaign" => valid_cidr(rest).map(Entity::Campaign).ok_or_else(|| bad_entity("campaign ids are CIDRs")),
                 "cluster" => cluster_pair(rest).map(|(kind, value)| Entity::Cluster { kind, value }),
-                _ => indicator_pair(rest).map(|(kind, value)| Entity::Ioc { kind, value }),
+                _ => indicator_pair(rest).map(|(kind, value)| Entity::Ioc { kind, value, detected: vec![] }),
             };
         }
     }
@@ -1266,9 +1323,13 @@ fn entity_clause(entity: &Entity) -> Value {
         Entity::Identity { ips, .. } if ips.is_empty() => json!({"match_none": {}}),
         Entity::Identity { ips, .. } => json!({"terms": {"source.ip": ips}}),
         Entity::Cluster { kind, value } if kind == "provider" => json!({"term": {"source.as.type": value}}),
-        Entity::Cluster { kind, value } | Entity::Ioc { kind, value } => {
+        Entity::Cluster { kind, value } => {
             ioc_kind(kind).and_then(|def| ioc_value_clause(def, value).ok()).unwrap_or_else(|| json!({"match_none": {}}))
         }
+        Entity::Ioc { kind, value, detected } => ioc_kind(kind)
+            .and_then(|def| ioc_value_clause(def, value).ok())
+            .map(|clause| with_detected(clause, detected))
+            .unwrap_or_else(|| json!({"match_none": {}})),
     }
 }
 
@@ -1309,6 +1370,13 @@ async fn resolve_entity(state: &AppState, entity: Entity) -> Result<Entity, (Sta
         Entity::Campaign(cidr) => {
             state.es.get_doc("campaigns-v1", &cidr).await.map_err(bad_gateway)?.ok_or_else(missing)?;
             Ok(Entity::Campaign(cidr))
+        }
+        Entity::Ioc { kind, value, .. } => {
+            let detected = match ioc_kind(&kind) {
+                Some(def) => detected_event_ids(state, def, &value).await?,
+                None => vec![],
+            };
+            Ok(Entity::Ioc { kind, value, detected })
         }
         other => Ok(other),
     }
@@ -2045,6 +2113,31 @@ mod tests {
     fn rendered(value: &Value) -> String { value.to_string() }
 
     #[test]
+    fn a_technique_also_matches_the_events_its_detections_point_at() {
+        // dash#630: Sigma tags live on the detection document, not the event.
+        let result = json!({"hits": {"hits": [
+            {"_source": {"event": {"id": "e2"}}},
+            {"_source": {"event": {"id": "e1"}}},
+            {"_source": {"event": {"id": "e2"}}},
+            {"_source": {"event": {}}},
+        ]}});
+        let ids = detected_ids(&result);
+        assert_eq!(ids, vec!["e2".to_string(), "e1".to_string()]);
+        let entity = Entity::Ioc { kind: "technique".into(), value: "T1071.001".into(), detected: ids.clone() };
+        let clause = rendered(&entity_clause(&entity));
+        assert!(clause.contains("threat.technique.subtechnique.id"));
+        assert!(clause.contains(r#""ids":{"values":["e2","e1"]}"#), "{clause}");
+        let detail = rendered(&ioc_detail_body(ioc_kind("technique").unwrap(), "T1071.001", "now-30d", &ids).unwrap());
+        assert!(detail.contains(r#""ids":{"values":["e2","e1"]}"#), "{detail}");
+        // No detections: the clause is the indicator's own, unchanged.
+        let plain = ioc_value_clause(ioc_kind("technique").unwrap(), "T1071.001").unwrap();
+        assert_eq!(with_detected(plain.clone(), &[]), plain);
+        let body = rendered(&detected_events_body("T1071.001"));
+        assert!(body.contains(r#""term":{"threat.technique.id":"T1071.001"}"#), "{body}");
+        assert!(body.contains(r#""size":5000"#), "{body}");
+    }
+
+    #[test]
     fn source_ranges_are_bounded() {
         assert_eq!(range(&RangeQuery { range: "24h".into() }).unwrap(), "now-24h");
         assert!(range(&RangeQuery { range: "forever".into() }).is_err());
@@ -2166,7 +2259,7 @@ mod tests {
             for sensor in crate::secrets_boundary::CREDENTIAL_SENSORS {
                 assert!(text.contains(sensor), "{name} must exclude {sensor}: {text}");
             }
-            let detail = rendered(&ioc_detail_body(def, "root:x", "now-30d").unwrap());
+            let detail = rendered(&ioc_detail_body(def, "root:x", "now-30d", &[]).unwrap());
             assert!(detail.contains("http-honeypot") && detail.contains("cisco-asa-honeypot"), "{detail}");
         }
         // Not secret: a username, a command.
@@ -2331,7 +2424,7 @@ mod tests {
 
     #[test]
     fn ioc_detail_queries_the_value_in_range_and_aggregates_bounded_lists() {
-        let body = ioc_detail_body(ioc_kind("command").unwrap(), "enable", "now-30d").unwrap();
+        let body = ioc_detail_body(ioc_kind("command").unwrap(), "enable", "now-30d", &[]).unwrap();
         let query = rendered(&body["query"]);
         assert!(query.contains("\"honeypot.canonical_command\":\"enable\"") && query.contains("now-30d"), "{query}");
         assert_eq!(body["size"], 20);
@@ -2411,7 +2504,7 @@ mod tests {
         assert_eq!(parse_entity("campaign:203.0.113.0/24").unwrap(), Entity::Campaign("203.0.113.0/24".into()));
         assert_eq!(parse_entity("cluster:fingerprint:JA4:t13").unwrap(), Entity::Cluster { kind: "fingerprint".into(), value: "JA4:t13".into() });
         assert_eq!(parse_entity("cluster:provider:hosting").unwrap(), Entity::Cluster { kind: "provider".into(), value: "hosting".into() });
-        assert_eq!(parse_entity("ioc:credential:root:toor").unwrap(), Entity::Ioc { kind: "credential".into(), value: "root:toor".into() });
+        assert_eq!(parse_entity("ioc:credential:root:toor").unwrap(), Entity::Ioc { kind: "credential".into(), value: "root:toor".into(), detected: vec![] });
     }
 
     #[test]
@@ -2466,14 +2559,14 @@ mod tests {
         assert!(rendered(&entity_clause(&Entity::Payload("ab".into()))).contains("\"honeypot.canonical_shasum\":\"ab\""));
         assert!(rendered(&entity_clause(&Entity::Identity { id: "i".into(), ips: vec!["203.0.113.7".into()] })).contains("\"source.ip\":[\"203.0.113.7\"]"));
         assert!(rendered(&entity_clause(&Entity::Identity { id: "i".into(), ips: vec![] })).contains("match_none"));
-        assert!(rendered(&entity_clause(&Entity::Ioc { kind: "signature".into(), value: "ET X".into() })).contains("suricata.eve.alert.signature.keyword"));
+        assert!(rendered(&entity_clause(&Entity::Ioc { kind: "signature".into(), value: "ET X".into(), detected: vec![] })).contains("suricata.eve.alert.signature.keyword"));
         assert!(rendered(&entity_clause(&Entity::Cluster { kind: "bogus".into(), value: "x".into() })).contains("match_none"));
         assert!(rendered(&entity_clause(&Entity::Cluster { kind: "provider".into(), value: "network".into() })).contains("\"source.as.type\":\"network\""));
     }
 
     #[test]
     fn a_secret_indicator_entity_keeps_the_scrubbed_sensors_out() {
-        let entity = Entity::Ioc { kind: "password".into(), value: "hunter2".into() };
+        let entity = Entity::Ioc { kind: "password".into(), value: "hunter2".into(), detected: vec![] };
         assert!(rendered(&entity_scope(&entity, "now-24h")).contains("cisco-asa-honeypot"));
         assert!(!rendered(&entity_scope(&Entity::Asn(1), "now-24h")).contains("cisco-asa-honeypot"));
     }
