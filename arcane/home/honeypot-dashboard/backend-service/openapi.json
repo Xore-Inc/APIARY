@@ -7975,7 +7975,7 @@
             }
           },
           {
-            "description": "The indicator value, URL-encoded. A credential is user:password.",
+            "description": "The indicator value, URL-encoded. A credential is user:password. A technique also matches the events a Sigma detection carrying it points at (apiary-detections-v1 event.id, newest 5000).",
             "in": "path",
             "name": "value",
             "required": true,

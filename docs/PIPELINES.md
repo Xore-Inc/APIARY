@@ -231,6 +231,11 @@ only, never part of the readiness verdict). `/api/v1/detections` serves the
 Sigma hits the scheduled run stores in `apiary-detections-v1` (one document per
 rule and event, rule metadata incl. ATT&CK ids and licence), newest first with a
 per-rule rollup, filterable by `session_id`, `event_id`, `rule_id` and `level`.
+The ATT&CK ids live on the detection document, not on the event the rule
+matched, so `/api/v1/ioc/technique/{id}` (and the entity reads under
+`ioc:technique:{id}`) also match the events those detections point at
+(`event.id`, newest 5000), not only events that carry `threat.technique.id`
+themselves (dash#630).
 
 ### 1c. Read path: how the dashboard consumes events
 
