@@ -1,0 +1,50 @@
+{
+  "ended": "2026-12-13T01:04:30.000Z",
+  "generator": "apiary-backend run-exports 1",
+  "id": "7f384496-3757-5402-ad54-2cb686c98233",
+  "ioc_counts": {
+    "domain": 3,
+    "file-path": 2,
+    "ipv4": 3,
+    "md5": 1,
+    "sha1": 1,
+    "sha256": 1,
+    "url": 2
+  },
+  "platform": "Windows",
+  "run": {
+    "engine": "APIARY sandbox",
+    "id": "windows-20261213T010000Z-0123456789ab",
+    "kind": "sandbox"
+  },
+  "sample": {
+    "md5": "0123456789abcdef0123456789abcdef",
+    "name": "invoice-update.exe",
+    "sha1": "0123456789abcdef0123456789abcdef01234567",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "type": "PE32+ executable (GUI) x86-64, for MS Windows"
+  },
+  "schema": "apiary.run-summary/1",
+  "signatures": [
+    {
+      "description": "A Network Trojan was detected",
+      "name": "ET MALWARE Example beacon",
+      "severity": 1
+    },
+    {
+      "description": "Misc activity",
+      "name": "ET INFO Connectivity check",
+      "severity": 3
+    }
+  ],
+  "started": "2026-12-13T01:00:20.000Z",
+  "techniques": [
+    "T1059.001",
+    "T1547.001"
+  ],
+  "verdict": {
+    "label": "Malicious activity",
+    "level": "malicious",
+    "score": "Risk 85 / 100"
+  }
+}

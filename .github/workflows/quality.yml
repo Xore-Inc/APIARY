@@ -1217,6 +1217,18 @@ jobs:
           # so the wrong claim can't silently drift back in on a rewrap or a
           # synonym swap. pytest installed inline, same as the other
           # pytest-based rows above -- it isn't a production dependency.
+          # #4560: the backend's run exports against their standards. The
+          # golden files are what backend-service renders (its run_exports
+          # test fails when they are stale), so this validates the code's
+          # output with the OASIS STIX 2.1 validator and MISP's own schema.
+          - name: Run exports validate (STIX 2.1, MISP) (#4560)
+            home: true
+            fc: true
+            run: |
+              uv pip install -q stix2-validator==3.3.2 pymisp==3.0.0
+              python scripts/validate-run-exports.py \
+                arcane/home/honeypot-dashboard/backend-service/src/run_exports_golden
+
           - name: Docs regression tests (#2576)
             home: true
             run: |
