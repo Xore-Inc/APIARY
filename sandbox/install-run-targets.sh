@@ -97,6 +97,9 @@ units=(honeypot-sandbox-purge.service windows/honeypot-windows-golden-image-stat
 cape_pairs=(
   "$here/cape/capev2-overrides/analyzer/windows/modules/auxiliary/apiary_hostkeys.py:/opt/CAPEv2/analyzer/windows/modules/auxiliary/apiary_hostkeys.py"
   "$here/cape/capev2-overrides/conf/auxiliary.conf.d/60-apiary-hostkeys.conf:/opt/CAPEv2/conf/auxiliary.conf.d/60-apiary-hostkeys.conf"
+  # #4182: the dialog and click watcher (real mouse input) and its conf.
+  "$here/cape/capev2-overrides/analyzer/windows/modules/auxiliary/apiary_clicker.py:/opt/CAPEv2/analyzer/windows/modules/auxiliary/apiary_clicker.py"
+  "$here/cape/capev2-overrides/conf/auxiliary.conf.d/61-apiary-clicker.conf:/opt/CAPEv2/conf/auxiliary.conf.d/61-apiary-clicker.conf"
 )
 
 check() {
