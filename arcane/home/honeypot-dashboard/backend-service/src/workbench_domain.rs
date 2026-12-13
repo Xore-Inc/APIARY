@@ -458,6 +458,8 @@ fn registry_base(
 
     let linux_applicable = !url_target && classification.dynamic && classification.platform != "Windows";
     let windows_applicable = !url_target && classification.dynamic && classification.platform == "Windows";
+    // #4522: the Windows sandbox also opens Office and PDF documents (shell association).
+    let windows_sandbox_applicable = !url_target && crate::payload_kind::opens_in_windows_guest(classification);
 
     // The Linux spool keeps its /sandbox-requests and /sandbox-results defaults (host_fs::Root).
     let linux_configured = pair(Root::SandboxRequests, Root::SandboxResults);
@@ -557,8 +559,8 @@ fn registry_base(
             accepted_kinds: vec!["windows".into(), "url".into()],
             availability: availability_name(windows_configured, windows.0).into(),
             available: windows.0,
-            applicable: windows_applicable || url_target,
-            reason: if windows_applicable || url_target { windows.1.clone() } else { "payload is not compatible with the Windows detonation route".into() },
+            applicable: windows_sandbox_applicable || url_target,
+            reason: if windows_sandbox_applicable || url_target { windows.1.clone() } else { "payload is not compatible with the Windows detonation route".into() },
             result_link_shape: "/payloads/{sha256}/sandbox".into(),
             required_role: "admin".into(),
             confirmation: "detonation".into(),
@@ -836,6 +838,19 @@ mod registry_tests {
             assert_eq!(github.confirmation, "publish");
             assert!(!ALLOWED_ANALYZERS.contains(&"github"), "a workbench run cannot carry it");
         }
+    }
+
+    /// #4522: a PDF or Office document can go to the Windows sandbox (Acrobat,
+    /// Office), but not to CAPE (no Office) or the GHOSTS guest.
+    #[test]
+    fn documents_go_to_the_windows_sandbox_only() {
+        let registry = registry_base(&classify(b"%PDF-1.7\n1 0 obj"));
+        let applicable = |id: &str| analyzer_by_id(&registry, id).expect("row").applicable;
+        assert!(applicable("windows-sandbox"));
+        assert!(!applicable("cape"));
+        assert!(!applicable("windows-ghosts"));
+        let registry = registry_base(&classify(b"just some notes\n"));
+        assert!(!analyzer_by_id(&registry, "windows-sandbox").expect("row").applicable);
     }
 
     #[test]
