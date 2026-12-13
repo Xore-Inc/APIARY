@@ -154,6 +154,7 @@ existing field.
 | `elf-library` (Linux `.so`) | `Linux` | **Linux VM** — static analysis only, `Dynamic: false`, no detonation either way |
 | `shell`, `python`, `javascript`, `php` | `Linux` / `Cross-platform` | **Linux VM** — the existing Linux runner already detonates these under `strace`; Windows adds nothing to `bash`/CPython/Node.js analysis |
 | anything with `Dynamic: false` (documents, static-only libraries) | — | **No VM at all** — static analysis only, matches existing `classifyPayload` behavior (`pdf`, `ole`, `pe-dll`, `elf-library`) |
+| `ooxml`, `ole`, `pdf` (documents, #4522) | `Cross-platform` / `Windows` | **Windows sandbox from the payload workbench** (`payload_kind::opens_in_windows_guest`): the guest opens them by shell association, Office or Acrobat Reader. CAPE and the GHOSTS guest keep the rule above (CAPE has no Office). `ooxml` also opens in LibreOffice on the Linux desktop |
 
 ### Determination function (`dashboard/sandbox_submit.go`)
 
