@@ -456,6 +456,9 @@ def android_process_tree(result: Path, package: str, limit: int = 500):
                 continue
             if pid not in seen:
                 seen[pid] = {"row": row, "first": at, "gone": None}
+            elif seen[pid]["gone"] is None:
+                # A new app process is "<pre-initialized>" until it is renamed.
+                seen[pid]["row"] = row
         for pid, item in seen.items():
             if item["gone"] is None and pid in last_rows and pid not in rows:
                 item["gone"] = at

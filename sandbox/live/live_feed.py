@@ -1564,7 +1564,7 @@ def record_feed(
     hello = feed.hello()
     hello["recorded"] = True
     # #4370: with the live channel, `extra` holds only what it missed (source "sysmon").
-    gap = " Events the live channel missed are added from the end-of-run export (source: sysmon)."
+    gap = f" Events the live channel missed are added from {extra_from}, read when the run ended."
     source = extra_from[:1].upper() + extra_from[1:]
     if any(e["k"] == "proc" for e in sysmon) and not live_guest:
         hello["sources"]["processes"] = {

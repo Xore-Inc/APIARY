@@ -83,7 +83,7 @@ def test_android_tree_from_process_lists(tmp_path):
     (tmp_path / "android" / "ps-times.tsv").write_text("000\t1700000000.0\n001\t1700000010.0\n")
     (tmp_path / "android" / "ps-000.txt").write_text(
         "PID PPID USER NAME ARGS\n1 0 root init init\n300 1 root zygote64 zygote64\n"
-        "900 300 u0_a190 org.example.app org.example.app\n950 1 shell ps ps -A\n"
+        "900 300 u0_a190 <pre-initialized> <pre-initialized>\n950 1 shell ps ps -A\n"
     )
     (tmp_path / "android" / "ps-001.txt").write_text(
         "PID PPID USER NAME ARGS\n1 0 root init init\n300 1 root zygote64 zygote64\n"
@@ -99,6 +99,7 @@ def test_android_tree_from_process_lists(tmp_path):
     )
     assert by_pid[960]["origin"] == "system"
     assert by_pid[900]["parent_image"] == ""
+    assert by_pid[900]["image"] == "org.example.app"
     assert export_result.payload_started_at(tmp_path, tree) == by_pid[900]["started_at"]
 
 
