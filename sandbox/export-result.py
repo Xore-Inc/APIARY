@@ -247,12 +247,55 @@ RE_ARG = re.compile(r'"((?:[^"\\]|\\.)*)"')
 RE_END = re.compile(r"^(\d\d:\d\d:\d\d\.\d+) \+\+\+ (?:exited|killed)")
 
 
+def _tod(text: str) -> float:
+    hours, minutes, seconds = text.split(":")
+    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def guest_clock(mark: str, first_local: str):
+    """#4568: strace -tt stamps are the guest's local time of day. The guest
+    runner's payload mark (UTC, payload-started-at.txt) is taken just before
+    strace starts, so its first stamp is the same moment: their difference,
+    rounded to a quarter hour, is the guest's UTC offset. Returns a function
+    from a local time of day to a UTC ISO stamp; None without a usable mark."""
+    try:
+        when = datetime.fromisoformat(mark.replace("Z", "+00:00"))
+        mark_tod = when.hour * 3600 + when.minute * 60 + when.second + when.microsecond / 1e6
+        offset = _tod(first_local) - mark_tod
+    except (ValueError, AttributeError):
+        return None
+    if offset > 14 * 3600:
+        offset -= 86400
+    elif offset < -12 * 3600:
+        offset += 86400
+    offset = round(offset / 900) * 900
+    local_midnight = (when.timestamp() + offset) // 86400 * 86400
+
+    def to_utc(local: str) -> str:
+        try:
+            epoch = local_midnight + _tod(local) - offset
+        except ValueError:
+            return local
+        if epoch < when.timestamp() - 3600:
+            epoch += 86400  # past the guest's midnight
+        return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+    return to_utc
+
+
 def process_tree(
-    trace_dir: Path, day: str, user: str, max_files: int = 4000, max_lines: int = 40000
+    trace_dir: Path,
+    day: str,
+    user: str,
+    max_files: int = 4000,
+    max_lines: int = 40000,
+    mark: str = "",
 ):
     """#4182: the sample's process tree from its strace -ff files (one file per
     traced task): who started whom (clone/fork return values, threads left
-    out) and what each process ran (its last successful execve)."""
+    out) and what each process ran (its last successful execve). With the
+    payload mark (#4568) the stamps are converted from the guest's local time
+    to UTC; without it they are the host's day plus the guest's time."""
     parents, execs, threads, ended = {}, {}, set(), {}
     files = sorted(trace_dir.glob("strace.*"), key=lambda f: f.name)[:max_files]
     for trace in files:
@@ -337,6 +380,13 @@ def process_tree(
                 "origin": "sample",
             }
         )
+    starts = [ex["started"] for ex in execs.values() if ex.get("started")]
+    to_utc = guest_clock(mark, min(starts)) if mark and starts else None
+    if to_utc:
+        for p in tree:
+            p["started_at"] = to_utc(p["started_at"].split("T")[-1].rstrip("Z"))
+            if p["ended_at"]:
+                p["ended_at"] = to_utc(p["ended_at"].split("T")[-1].rstrip("Z"))
     tree.sort(key=lambda p: (p["started_at"], p["pid"]))
     return tree[:500]
 
@@ -1057,11 +1107,15 @@ def main():
     payload["guest_image"] = str(report.get("guest_image", ""))[:64]
     day = (started_at or "")[:10]
     package = text(result / "android" / "package.txt", 256).strip()
+    mark = text(result / "payload-started-at.txt", 64).strip()
     if payload["guest_image"] == "android14":
         tree = android_process_tree(result, package)
     else:
         tree = process_tree(
-            result / "trace", day, str(applied.get("user") or applied.get("desktop_user") or "")
+            result / "trace",
+            day,
+            str(applied.get("user") or applied.get("desktop_user") or ""),
+            mark=mark,
         )
     if tree:
         payload["process_tree"] = tree

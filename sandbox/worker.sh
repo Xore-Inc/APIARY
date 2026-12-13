@@ -124,7 +124,9 @@ while true; do
               [[ -f $artifact && ! -L $artifact ]] || continue
               chown root:xore "$artifact" 2>/dev/null || true
               chmod 0640 "$artifact"
-              setfacl -m u:65534:r "$artifact" 2>/dev/null || true
+              # Created inside the export dir, they inherit its default ACL
+              # (group r-x): set the group entry too, so the mask stays r.
+              setfacl -m g::r,u:65534:r "$artifact" 2>/dev/null || true
             done
             if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$replay"; then
               jq --argjson replay "$replay" '.replay = $replay' "$export_tmp" >"$export_tmp.replay" &&

@@ -112,10 +112,18 @@ class LinuxReplay(unittest.TestCase):
                     {"pid": 101, "image": "/bin/sh", "started_at": ""},
                 ],
                 "files_written": [
-                    {"path": "/home/anna/marker.txt", "at": "2023-11-14T22:13:20Z", "op": "written"}
+                    {
+                        "path": "/home/anna/marker.txt",
+                        "at": "2023-11-14T22:13:20Z",
+                        "op": "written",
+                    },
+                    # A file the run touched whose mtime is months old: not in the replay.
+                    {"path": "/home/anna/.bashrc", "at": "2023-02-01T00:00:00Z", "op": "written"},
                 ],
             }
             (out / f"{JOB}.json.new").write_text(json.dumps(export))
+            (result / "host-started-at.txt").write_text("2023-11-14T22:13:10Z\n")
+            (result / "finished-at.txt").write_text("2023-11-14T22:13:40Z\n")
             facts = linux_replay.record(result, out / f"{JOB}.json.new", out, JOB)
             self.assertTrue(facts["recorded"], facts)
             self.assertNotIn("eve", facts["sources"])
@@ -131,6 +139,8 @@ class LinuxReplay(unittest.TestCase):
             self.assertEqual((proc["pid"], proc["name"], proc["origin"]), (100, "sample", "sample"))
             actions = [e["action"] for e in feed if e["k"] == "action"]
             self.assertEqual(actions, ["payload start", "input click", "input keys"])
+            paths = [e["path"] for e in feed if e["k"] == "file"]
+            self.assertEqual(paths, ["/home/anna/marker.txt"])
             times = [live_feed._event_time(e) for e in feed[1:-1]]
             self.assertEqual(times, sorted(times))
             self.assertEqual(feed[-1]["k"], "end")

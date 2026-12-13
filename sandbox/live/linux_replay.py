@@ -42,6 +42,7 @@ ROUTE = "linux-sandbox"
 GUEST_NET = "198.18.0.2"
 MAX_EXTRA = 50_000
 MAX_LOGCAT = 5_000
+WINDOW_SLACK = 120.0  # seconds around the run's host start and end
 JOB_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 RUN_RE = re.compile(r"^run_[0-9a-f]{8,64}$")
 # logcat -v threadtime -v year -v UTC: "2026-12-13 01:02:03.456  1234  1250 I Tag: message"
@@ -73,6 +74,11 @@ def read_json(path: Path, limit: int = 64 * 1024 * 1024) -> dict:
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def read_text(path: Path, limit: int = 256) -> str:
+    lines = read_lines(path, limit)
+    return lines[0].strip() if lines else ""
 
 
 def read_lines(path: Path, limit: int = 8 * 1024 * 1024) -> list[str]:
@@ -196,7 +202,7 @@ def input_events(path: Path) -> list[dict]:
             continue
         detail = {
             k: entry[k]
-            for k in ("button", "x", "y", "count", "since")
+            for k in ("button", "x", "y", "count", "until")
             if isinstance(entry.get(k), (int, float, str))
         }
         out.append(
@@ -240,6 +246,13 @@ def extra_events(result: Path, export: dict) -> tuple[list[dict], str]:
             }
         )
     events += input_events(result / "input.jsonl")
+    # Only what happened while the run ran: the changed-files list carries each
+    # file's own mtime, which can be months old (a dotfile the run touched).
+    start = epoch(read_text(result / "host-started-at.txt") or read_text(result / "started-at.txt"))
+    end = epoch(read_text(result / "finished-at.txt"))
+    if start > 0:
+        last = end + WINDOW_SLACK if end >= start else float("inf")
+        events = [e for e in events if start - WINDOW_SLACK <= e["t"] <= last]
     label = (
         "the Android guest's process lists, logcat and the app's files"
         if android

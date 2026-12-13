@@ -255,7 +255,14 @@ class InputGate:
         now = time.time()
         start, count = self._keys
         if count and now - start >= 1.0:
-            self._log({"kind": "keys", "count": count, "since": round(start, 3)})
+            self._log(
+                {
+                    "kind": "keys",
+                    "count": count,
+                    "t": round(start, 3),
+                    "until": round(time.time(), 3),
+                }
+            )
             start, count = now, 0
         self._keys = (start if count else now, count + 1)
 
@@ -272,7 +279,14 @@ class InputGate:
     def flush_keys(self) -> None:
         start, count = self._keys
         if count:
-            self._log({"kind": "keys", "count": count, "since": round(start, 3)})
+            self._log(
+                {
+                    "kind": "keys",
+                    "count": count,
+                    "t": round(start, 3),
+                    "until": round(time.time(), 3),
+                }
+            )
             self._keys = (0.0, 0)
 
     def analyst_drives(self) -> bool:
