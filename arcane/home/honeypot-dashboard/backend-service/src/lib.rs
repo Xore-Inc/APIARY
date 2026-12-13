@@ -1239,6 +1239,8 @@ pub fn api_router() -> ContractRouter {
         // to a WireGuard-reachable URL, no host mount — same tier as
         // canarytokens.rs above, not the mounted-worker-role service.
         .routes(utoipa_axum::routes!(credentials::list, credentials::create))
+        // apiary-dashboard#578: the credentials page, its two reads composed and shaped here (admin only).
+        .routes(utoipa_axum::routes!(credentials::page))
         .routes(utoipa_axum::routes!(credentials::rotate))
         .routes(utoipa_axum::routes!(credentials::link_token))
         .routes(utoipa_axum::routes!(stores::payloads))

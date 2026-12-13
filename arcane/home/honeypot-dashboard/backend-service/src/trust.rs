@@ -811,6 +811,7 @@ const ADMIN_READ_ROUTES: &[&str] = &[
     // Credentials and bait: HoneyFS implants with their bait passwords, and
     // the credential pairs reused across addresses.
     "/api/v1/credentials",
+    "/api/v1/credentials/page",
     "/api/v1/cred-reuse",
     // Raw EML, run artifacts (captures, reports) and configuration history.
     "/api/v1/mail/{session_id}",

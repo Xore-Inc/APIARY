@@ -117,6 +117,117 @@ pub async fn list(State(state): State<AppState>) -> Json<Value> {
     Json(json!({"available": true, "credentials": records}))
 }
 
+// --- The credentials page (apiary-dashboard#578) ---
+
+/// Where a bait credential can be planted: the one target the page offers.
+const PAGE_TARGETS: &[&str] = &["cowrie_honeyfs"];
+
+fn text(record: &Value, key: &str) -> String {
+    record[key].as_str().unwrap_or_default().to_string()
+}
+
+/// A bait credential as the page lists it; the link and rotation fields
+/// only when set.
+pub fn page_credential(record: &Value) -> Value {
+    let mut out = json!({
+        "id": text(record, "id"),
+        "path": text(record, "path"),
+        "target": text(record, "target"),
+        "username": text(record, "username"),
+        "password": text(record, "password"),
+        "memo": text(record, "memo"),
+        "template": text(record, "content_template"),
+        "createdAt": text(record, "created_at"),
+        "createdBy": text(record, "created_by"),
+    });
+    for (wire, page) in [("linked_token_id", "linkedTokenId"), ("rotated_at", "rotatedAt"), ("rotated_by", "rotatedBy")] {
+        let value = text(record, wire);
+        if !value.is_empty() {
+            out[page] = json!(value);
+        }
+    }
+    out
+}
+
+/// A canarytoken as the page lists it; its artifact's file name only when
+/// the record names one.
+pub fn page_token(record: &Value) -> Value {
+    let mut out = json!({
+        "id": text(record, "id"),
+        "type": text(record, "token_type"),
+        "memo": text(record, "memo"),
+        "url": text(record, "token_url"),
+        "hostname": text(record, "hostname"),
+        "createdAt": text(record, "created_at"),
+        "createdBy": text(record, "created_by"),
+    });
+    let hint = text(record, "filename_hint");
+    if !hint.is_empty() {
+        out["artifact"] = json!(hint);
+    }
+    out
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/credentials/page",
+    summary = "The credentials page in one answer: the bait credentials, the canarytokens and the plant targets.",
+    description = "apiary-dashboard#578: the page made two reads and reshaped them itself. Administrators only, like the credential list.",
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch refused or failed a query: the credential store's error, or the canarytoken query's.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn page(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, String)> {
+    let (Json(credentials), tokens) = tokio::join!(list(State(state.clone())), crate::canarytokens::list(State(state.clone())));
+    if credentials["available"].as_bool() != Some(true) {
+        let error = text(&credentials, "error");
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            if error.is_empty() { "credentials are unavailable".to_string() } else { error },
+        ));
+    }
+    let Json(tokens) = tokens?;
+    let rows = |value: &Value, key: &str, map: fn(&Value) -> Value| -> Vec<Value> {
+        value[key].as_array().into_iter().flatten().map(map).collect()
+    };
+    Ok(Json(json!({
+        "credentials": rows(&credentials, "credentials", page_credential),
+        "tokens": rows(&tokens, "tokens", page_token),
+        "targets": PAGE_TARGETS,
+    })))
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn a_credential_carries_its_link_and_rotation_only_when_set() {
+        let record = json!({"id": "c1", "path": "/root/.aws/credentials", "target": "cowrie_honeyfs",
+            "username": "deploy", "password": "bait", "memo": "m", "content_template": "",
+            "created_at": "2026-12-01T00:00:00Z", "created_by": "admin", "linked_token_id": "t1", "rotated_at": ""});
+        let page = page_credential(&record);
+        assert_eq!(page["template"], "");
+        assert_eq!(page["createdBy"], "admin");
+        assert_eq!(page["linkedTokenId"], "t1");
+        assert!(page.get("rotatedAt").is_none());
+        assert!(page.get("rotatedBy").is_none());
+    }
+
+    #[test]
+    fn a_token_names_its_artifact_only_when_it_has_one() {
+        let record = json!({"id": "t1", "token_type": "aws_keys", "memo": "m", "token_url": "u",
+            "hostname": "h", "created_at": "c", "created_by": "admin"});
+        assert_eq!(page_token(&record)["type"], "aws_keys");
+        assert!(page_token(&record).get("artifact").is_none());
+        let mut named = record.clone();
+        named["filename_hint"] = json!("report.docx");
+        assert_eq!(page_token(&named)["artifact"], "report.docx");
+    }
+}
+
 #[derive(Deserialize)]
 pub struct CreateBody {
     #[serde(default)]
