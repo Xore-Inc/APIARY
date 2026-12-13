@@ -134,6 +134,7 @@ interaction module. Evidence: `evidence/images-4182-*/antivm/`.
   patch's seed) and one USB flash drive that was plugged in weeks ago leaves its USBSTOR
   and USB keys with first-install timestamps. The file-system and event-log dates were
   already simulated; the setupapi device log is not (it would still show the build date).
+  The CAPE guest and `server2025-sandbox` get only the history (`HISTORY_ONLY=1`).
 - **Ubuntu desktop guest, in one list** (the Linux persona image; measured in
   [linux-desktop.md](linux-desktop.md)): the QEMU VGA adapter and the `bochs` DRM driver;
   the q35 chipset's PCI subsystem ids; the Red Hat PCIe root ports and qemu-xhci; the
