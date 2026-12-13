@@ -129,7 +129,9 @@ fn already_compressed(path: &str) -> bool {
 }
 
 /// Writes the archive into `out`: every part, then `manifest.json` and
-/// `README.txt`. Fails when the parts take in more than `cap` bytes.
+/// `README.txt`. A host file that cannot be read is named in `not_included`
+/// instead of failing the whole archive. Fails when the parts take in more
+/// than `cap` bytes.
 pub fn write_archive<W: Write + Seek>(
     out: W,
     header: &Value,
@@ -140,13 +142,20 @@ pub fn write_archive<W: Write + Seek>(
     use zip::write::SimpleFileOptions;
     let mut zip = zip::ZipWriter::new(out);
     let mut entries = Vec::new();
+    let mut left_out = left_out.to_vec();
     let mut total = 0u64;
     for part in parts {
         let bytes = match part.source {
             Source::Bytes(bytes) => bytes,
             Source::Host(root, name) => {
                 let left = cap.saturating_sub(total);
-                let (bytes, size) = host_fs::host().read(root, &name, left.saturating_add(1)).map_err(|e| format!("{}: {e}", part.path))?;
+                let (bytes, size) = match host_fs::host().read(root, &name, left.saturating_add(1)) {
+                    Ok(read) => read,
+                    Err(e) => {
+                        left_out.push(format!("{}: the backend could not read it on the host ({e})", part.path));
+                        continue;
+                    }
+                };
                 if size > bytes.len() as u64 {
                     return Err(format!("the run's data is over the {cap}-byte limit of one archive"));
                 }
@@ -511,6 +520,28 @@ mod tests {
         let readme = String::from_utf8(read(&mut zip, "README.txt", None)).expect("utf-8");
         assert!(readme.contains("* sample/aa.malware.bin"), "{readme}");
         assert!(readme.contains("  report/run.json"), "{readme}");
+    }
+
+    #[test]
+    fn a_host_file_it_cannot_read_is_named_not_fatal() {
+        let parts = vec![
+            Part { path: "report/run.json".into(), source: Source::Bytes(b"{}".to_vec()), encrypted: false, what: "record".into() },
+            Part {
+                path: "captures/no-such-run-4560.screen.meta".into(),
+                source: Source::Host(Root::SandboxResults, "no-such-run-4560.screen.meta".into()),
+                encrypted: false,
+                what: "screen recording facts".into(),
+            },
+        ];
+        let bytes = write_archive(Cursor::new(Vec::new()), &json!({}), parts, &[], 1 << 20).expect("built").into_inner();
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).expect("a zip");
+        assert!(zip.by_name("captures/no-such-run-4560.screen.meta").is_err());
+        let manifest: Value = serde_json::from_slice(&read(&mut zip, "manifest.json", None)).expect("json");
+        assert_eq!(manifest["entries"].as_array().map(Vec::len), Some(1));
+        let note = manifest["not_included"][0].as_str().unwrap_or("");
+        assert!(note.starts_with("captures/no-such-run-4560.screen.meta: the backend could not read it"), "{note}");
+        let readme = String::from_utf8(read(&mut zip, "README.txt", None)).expect("utf-8");
+        assert!(readme.contains("no-such-run-4560.screen.meta: the backend could not read it"), "{readme}");
     }
 
     #[test]

@@ -7,7 +7,8 @@
 # distribution's Go (static, no cgo). apiary-test.apk: apk/ compiled with the
 # JDK and the official Android build tools and platform (fetch-android-sdk.py),
 # signed with a throwaway key made here and deleted afterwards. All benign:
-# one HTTP request to a test name, a marker file, logs.
+# an HTTP request to a fake-internet test name and one to the public connectivity
+# check (User-Agent with the run token), a marker file, logs.
 set -euo pipefail
 out=${1:?OUT_DIR}
 sdk=${2:-/var/lib/honeypot-sandbox/android/sdk}

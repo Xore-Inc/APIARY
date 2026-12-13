@@ -76,6 +76,11 @@ ns_up() { # ns [mac]: a namespace with loopback, a dummy IPv6 address and, with 
   else
     printf 'nameserver 127.0.0.1\n' >"/etc/netns/$ns/resolv.conf"
   fi
+  # #4588: the emulator runs as its own user and reads this file for its DNS
+  # forwarder. Under the worker unit's UMask=0077 it was root-only: the emulator
+  # logged "Failed to retrieve DNS servers list" and every lookup in the guest
+  # timed out (the gate, with umask 022, never saw it).
+  chmod 0644 "/etc/netns/$ns/resolv.conf"
 }
 
 ns_down() {
