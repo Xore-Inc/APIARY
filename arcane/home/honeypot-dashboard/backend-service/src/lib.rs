@@ -1254,6 +1254,9 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(canarytokens::page))
         .routes(utoipa_axum::routes!(canarytokens::list, canarytokens::create))
         .routes(utoipa_axum::routes!(canarytokens::download))
+        // APIARY#4522: the canarytoken benchmark's self-test fires and the retirement of its tokens.
+        .routes(utoipa_axum::routes!(canarytokens::self_tests))
+        .routes(utoipa_axum::routes!(canarytokens::retire))
         // #1612 misc write paths: honeyfs-implant credential provisioning/
         // rotation (credentials_manager.go/credentials_api.go). Plain HTTP
         // to a WireGuard-reachable URL, no host mount — same tier as

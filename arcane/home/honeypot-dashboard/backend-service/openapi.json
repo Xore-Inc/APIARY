@@ -1864,6 +1864,86 @@
         ]
       }
     },
+    "/api/v1/canarytokens/self-tests": {
+      "get": {
+        "operationId": "get_api_v1_canarytokens_self_tests",
+        "parameters": [
+          {
+            "description": "Only this token's fires.",
+            "in": "query",
+            "name": "token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rows, newest first; default 100, at most 500.",
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Self-test (benchmark) canarytoken fires, newest first (APIARY#4522); they never enter honeypot-v2-*.",
+        "tags": [
+          "operations"
+        ]
+      }
+    },
     "/api/v1/canarytokens/types": {
       "get": {
         "operationId": "get_api_v1_canarytokens_types",
@@ -1992,6 +2072,95 @@
           }
         ],
         "summary": "The canarytoken's landing URL, as a redirect.",
+        "tags": [
+          "operations"
+        ]
+      }
+    },
+    "/api/v1/canarytokens/{id}/retire": {
+      "post": {
+        "operationId": "post_api_v1_canarytokens__id__retire",
+        "parameters": [
+          {
+            "description": "Canarytoken id.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Retired (or already retired): the record as stored, credential redacted."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No such record, store, or route for the values given."
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Not a self-test token: retiring real tokens is APIARY#4475."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A dependency this route needs is not configured or not reachable."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "Retire a self-test canarytoken at its upstream authority (APIARY#4522); the record and its fires are kept.",
         "tags": [
           "operations"
         ]

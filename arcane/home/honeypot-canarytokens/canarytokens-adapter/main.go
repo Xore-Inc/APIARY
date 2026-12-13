@@ -71,6 +71,22 @@ var senderZones = map[string]*time.Location{
 // is not a fire and is not indexed (#3899). A generated token never equals it.
 const upstreamWebhookTestToken = "a+test+token"
 
+// selfTestMemoPrefix marks a benchmark token (APIARY#4522). The backend sets
+// it on the memo when it mints a self-test token and refuses it on any other
+// mint (canarytokens.rs, SELF_TEST_MEMO_PREFIX). The memo is fixed upstream
+// at mint time, so whoever trips a token cannot add or remove it. A fire of
+// such a token is written with self_test set, and Filebeat routes it to
+// canary-selftest-v1-* instead of honeypot-v2-*: it is a result of the
+// benchmark, never an alert or part of any statistic.
+const selfTestMemoPrefix = "[apiary self-test]"
+
+// selfTestMarker is the value of self_test on a benchmark fire.
+const selfTestMarker = "canary-benchmark"
+
+func isSelfTest(memo string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(memo)), selfTestMemoPrefix)
+}
+
 // parseCanarytokensTime reads a payload time in canarytokensTimeLayout, and
 // the same wall-clock layout stamped with a CET/CEST abbreviation.
 func parseCanarytokensTime(s string) (time.Time, error) {
@@ -154,7 +170,7 @@ func buildEvent(p alertPayload, now time.Time) map[string]any {
 			ts = parsed.UTC().Format(time.RFC3339)
 		}
 	}
-	return map[string]any{
+	event := map[string]any{
 		"sensor":          "canarytokens",
 		"timestamp":       ts,
 		"channel":         p.Channel,
@@ -167,6 +183,10 @@ func buildEvent(p alertPayload, now time.Time) map[string]any {
 		"additional_data": p.AdditionalData,
 		"public_domain":   p.PublicDomain,
 	}
+	if isSelfTest(p.Memo) {
+		event["self_test"] = selfTestMarker
+	}
+	return event
 }
 
 func writeEvent(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +243,11 @@ func writeEvent(w http.ResponseWriter, r *http.Request) {
 	// validated before this point) -- a newline/control character in
 	// token_type or src_ip could otherwise forge fake log lines. %q quotes
 	// and escapes them the same way it already (correctly) did for memo.
-	log.Printf("token fired: type=%q memo=%q src_ip=%q", p.TokenType, p.Memo, p.SrcIP)
+	kind := "token fired"
+	if isSelfTest(p.Memo) {
+		kind = "self-test token fired"
+	}
+	log.Printf("%s: type=%q memo=%q src_ip=%q", kind, p.TokenType, p.Memo, p.SrcIP)
 	w.WriteHeader(http.StatusOK)
 }
 
