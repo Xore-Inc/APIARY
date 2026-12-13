@@ -109,6 +109,27 @@ Microsoft licensing hosts only, every request logged), removes the job and its
 logs from the overlay, converts it, and hands the TPM/NVRAM state it used to
 the domain. It prints `eval_expires_utc=`.
 
+### Changing the virtual hardware
+
+A device change in the domain (2026-12-13: Intel `ioh3420` root ports and an NEC xHCI
+instead of Red Hat's 1B36 devices) makes Windows re-enumerate everything behind the
+changed devices on its next boot; the NIC comes up as a new adapter. Every golden is
+therefore booted once on the new domain and activated again before it is installed:
+
+1. Under the KVM detonation lock, keep the domain XML, the NVRAM and the TPM state in
+   `rollback/` (`<os>-sandbox-{domain,VARS,swtpm}-pre-<change>-<ts>`).
+2. `virsh define` the changed domain.
+3. Run `activate-sandbox.py --domain <os>-sandbox` with the current golden as
+   `--image`. The script makes its scratch directory beside `--image`, and the golden
+   mount is read-only, so pass a thin qcow2 overlay on the golden from a writable
+   directory instead (the output is flattened).
+4. Copy the current golden to `rollback/`, then install the output as under "Install".
+
+If activation fails, nothing is written; put the saved XML, NVRAM and TPM state back.
+The CAPE guest does the same with `cape/packer/activate-golden.py` and installs like
+`cape/install-host.sh --golden-only`. Its `.eval` keeps the earlier expiry, because
+re-activating does not restart the evaluation period.
+
 ## Patching (no rebuild)
 
 `patch-golden.sh <golden> <out>` writes the current in-guest orchestrator, the
@@ -199,12 +220,19 @@ rebuild, re-render the domain (`render-domain.py --persona ... --type0-file
 /usr/local/share/apiary-sandbox/smbios/<name>-type0.bin`), check activation in the
 `windows-antivm-run.sh` report (`info licence`), and rerun the anti-VM check.
 
-## Current images (2026-12-04)
+## Current images (2026-12-13)
 
-- win11: candidate `win11-sandbox-20261201T213915Z`, persona seed 4182
-  (DESKTOP-HJDP6TC, s.iverson), activated sha256 `a215a8f1...`; patched golden
-  `6e4a1f42...` (2026-12-01); patched + Edge policies + default browser primed
-  `8948f4ee...` (2026-12-04, #4296/#4320; `rollback/win11-sandbox-6e4a1f42-pre4296.qcow2`).
-- server2025: candidate `server2025-sandbox-20261201T213753Z`, persona seed
-  4183, activated sha256 `09e46d0e...`; patched golden sha256 `09605480...`
-  (not yet patched with the Edge policies or primed; same procedure).
+All on Intel `ioh3420` root ports and an NEC xHCI ("Changing the virtual hardware"),
+each booted once on that hardware and activated again; the image before each step is in
+`rollback/`.
+
+- win11: build `win11-sandbox-20261201T213915Z`, persona seed 4182 (DESKTOP-HJDP6TC,
+  s.iverson); primed `8948f4ee...` (2026-12-04, #4296/#4320); history patch (#4182)
+  `a49c0807...`; on the new devices `b5dbef40...` (Windows licensed, Office licensed).
+- win10: history patch `c2a7c31f...`; on the new devices `6ae7d892...` (Windows
+  licensed; Office not licensed, as before: the retail key belongs to the win11 image).
+- server2025: candidate `server2025-sandbox-20261201T213753Z`, persona seed 4183;
+  history patch `895c0724...`; on the new devices `198ea207...` (evaluation, expires
+  2027-05-30).
+- win11-cape (see `../cape/golden-image-rebuild.md`): history patch `e2bef2a9...`; on the
+  new devices `7959c82c...` (evaluation, expires 2027-02-27).
