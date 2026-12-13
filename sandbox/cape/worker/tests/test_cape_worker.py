@@ -725,6 +725,30 @@ def test_control_modes_live_feeds_and_the_live_suricata_pass():
         )
 
 
+def test_collect_replay_grants_the_backend_and_returns_the_facts():
+    """#4429: the live unit's replay files become readable by the backend and
+    their facts go into the result; the meta file is consumed."""
+    with tempfile.TemporaryDirectory() as tmp:
+        req, res = Path(tmp) / "req", Path(tmp) / "res"
+        req.mkdir()
+        res.mkdir()
+        mod = load_worker(req, res)
+        granted = []
+        mod.grant_backend = lambda path, spec: granted.append(path.name)
+        job = "cape-20261213T000000Z-abc"
+        (res / f"{job}.feed.jsonl").write_text("{}\n")
+        (res / f"{job}.stream-tcp-1.jsonl").write_text("{}\n")
+        (res / f"{job}.replay.meta").write_text(json.dumps({"recorded": True, "events": 3}))
+        facts = mod.collect_replay(job)
+        check(facts == {"recorded": True, "events": 3}, "collect_replay returns the recorded facts")
+        check(
+            sorted(granted) == sorted([f"{job}.feed.jsonl", f"{job}.stream-tcp-1.jsonl"]),
+            "collect_replay grants the backend the feed and every stream",
+        )
+        check(not (res / f"{job}.replay.meta").exists(), "collect_replay consumes the meta file")
+        check(mod.collect_replay(job) is None, "collect_replay without a recorded replay is None")
+
+
 def main():
     test_drain_refuses_to_submit_when_isolation_fails()
     test_missing_gate_is_a_problem_not_a_pass()
@@ -741,6 +765,7 @@ def main():
     test_a_huge_report_is_bounded_before_it_is_stored()
     test_live_video_options_and_marker_meta()
     test_control_modes_live_feeds_and_the_live_suricata_pass()
+    test_collect_replay_grants_the_backend_and_returns_the_facts()
     if fails:
         print(f"\n{len(fails)} FAILURE(S):")
         for f in fails:
