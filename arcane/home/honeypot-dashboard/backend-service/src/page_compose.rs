@@ -625,7 +625,7 @@ pub async fn ip_page(
     summary = "One sensor's page in one read (apiary-dashboard#578).",
     params(("sensor" = inline(String), Path, description = "The sensor name.")),
     responses(
-        (status = 200, description = "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none)}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none), feed: that source-health row as the page shows it ({sensor, state: fresh|delayed|stale|silent, documents, lastSeen, modbusPdus?}, null when none), exposure_view: this sensor's row of the topology page's `view` (null when none), sensors: every sensor name of GET /api/v1/sensors/catalog, busiest first}.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
         (status = 404, description = "No such sensor.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch failed.", body = String, content_type = "text/plain"),
@@ -640,7 +640,7 @@ pub async fn sensor_page(
         "limit".to_string(),
         "200".to_string(),
     )]));
-    let (overview, events, health, topology) = tokio::join!(
+    let (overview, events, health, topology, catalog) = tokio::join!(
         async {
             part(
                 "overview",
@@ -663,6 +663,13 @@ pub async fn sensor_page(
             .await
         },
         async { part("topology", crate::topology::topology().await).await },
+        async {
+            part(
+                "sensor catalog",
+                crate::sensors::catalog(State(state.clone())).await,
+            )
+            .await
+        },
     );
     let overview = overview?;
     if overview.is_null() {
@@ -677,14 +684,28 @@ pub async fn sensor_page(
             .cloned()
             .unwrap_or(Value::Null)
     };
-    let feed = of_sensor(&health?);
+    let health = health?;
+    let topology = topology?;
+    let feed = of_sensor(&health);
+    // apiary-dashboard#578: the rows the dashboard used to find itself in
+    // three more reads (catalog, source health, topology), page-shaped.
+    let view = topology_view(&topology, &health, &Value::Null);
+    let sensors: Vec<Value> = catalog?["sensors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["sensor"].as_str().map(|name| json!(name)))
+        .collect();
     Ok((
         StatusCode::OK,
         Json(json!({
             "overview": overview,
             "events": events?,
             "feed_state": feed["state"].clone(),
-            "exposure": of_sensor(&topology?),
+            "exposure": of_sensor(&topology),
+            "feed": if feed.is_null() { Value::Null } else { feed_row(&feed) },
+            "exposure_view": of_sensor(&view),
+            "sensors": sensors,
         })),
     ))
 }
@@ -696,7 +717,7 @@ pub async fn sensor_page(
     path = "/api/v1/topology/page",
     summary = "The topology page in one read (apiary-dashboard#578).",
     responses(
-        (status = 200, description = "{shape: GET /api/v1/topology, health: GET /api/v1/source-health, services: GET /api/v1/services (its 503 body when the Docker API is unreachable)}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 200, description = "{shape: GET /api/v1/topology, health: GET /api/v1/source-health, services: GET /api/v1/services (its 503 body when the Docker API is unreachable), view: the page as drawn: {flow: {nodes: [{name}], links: [{source, target, value: 1}] (node indices)}, sensors: [{sensor, ingress (traefik, portbridge, tunnel-only, direct or proxy only), hostnames, ports: [{proto: tcp|udp, public, host}], rawIndex, feed: fresh|delayed|stale|silent}], stacks: [{stack, containers: [{name, state: running|restarting|exited|unknown, exitCode? (an exited container's)}]}]}}.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "A part failed.", body = String, content_type = "text/plain"),
     ),
     security(("serviceToken" = [])),
@@ -719,9 +740,107 @@ pub async fn topology_page(State(state): State<AppState>) -> Answer {
             .await
         },
     );
+    let (shape, health, services) = (shape?, health?, services?);
+    let view = topology_view(&shape, &health, &services);
     Ok(Json(
-        json!({"shape": shape?, "health": health?, "services": services?}),
+        json!({"shape": shape, "health": health, "services": services, "view": view}),
     ))
+}
+
+/// A source-health sensor state as the page names it.
+fn feed_state(state: &str) -> &'static str {
+    match state {
+        "ACTIVE" => "fresh",
+        "QUIET" => "delayed",
+        "STALE" => "stale",
+        _ => "silent",
+    }
+}
+
+/// One source-health sensor row as the page shows it.
+fn feed_row(row: &Value) -> Value {
+    let mut feed = json!({
+        "sensor": row["sensor"],
+        "state": feed_state(row["state"].as_str().unwrap_or("")),
+        "documents": row["documents"].as_u64().unwrap_or(0),
+        "lastSeen": row["last_seen"].as_str().unwrap_or(""),
+    });
+    if let Some(pdus) = row["modbus_pdus"].as_u64() {
+        feed["modbusPdus"] = json!(pdus);
+    }
+    feed
+}
+
+/// The ingress kinds the topology page draws; any other is left out.
+const INGRESS: &[&str] = &["traefik", "portbridge", "tunnel-only", "direct", "proxy"];
+
+/// A Docker status as one of the page's four container states.
+fn container_state(state: &str) -> &'static str {
+    match state {
+        "running" => "running",
+        "exited" => "exited",
+        "restarting" => "restarting",
+        _ => "unknown",
+    }
+}
+
+/// The topology page as the dashboard draws it (apiary-dashboard#578, which
+/// joined these three reads itself): the flow's links by node index, each
+/// sensor's known ingress kinds, ports and feed state (from source health,
+/// `silent` when it has no row), and each stack's containers with their
+/// live state (from the services list, `unknown` outside it) and an exited
+/// container's exit code.
+fn topology_view(shape: &Value, health: &Value, services: &Value) -> Value {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let nodes = list(&shape["flow"]["nodes"]);
+    let index: std::collections::HashMap<&str, usize> = nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(at, node)| node["name"].as_str().map(|name| (name, at)))
+        .collect();
+    let at = |value: &Value| value.as_str().and_then(|name| index.get(name)).copied().unwrap_or(0);
+    let feeds: std::collections::HashMap<String, &'static str> = list(&health["sensors"])
+        .iter()
+        .filter_map(|row| row["sensor"].as_str().map(|sensor| (sensor.to_string(), feed_state(row["state"].as_str().unwrap_or("")))))
+        .collect();
+    let running = list(&services["services"]);
+    let service = |name: &str| running.iter().find(|row| row["name"].as_str() == Some(name));
+    json!({
+        "flow": {
+            "nodes": nodes.iter().map(|node| json!({"name": node["name"]})).collect::<Vec<_>>(),
+            "links": list(&shape["flow"]["links"]).iter().map(|link| json!({"source": at(&link["source"]), "target": at(&link["target"]), "value": 1})).collect::<Vec<_>>(),
+        },
+        "sensors": list(&shape["sensors"]).iter().map(|row| {
+            let sensor = row["sensor"].as_str().unwrap_or("");
+            json!({
+                "sensor": sensor,
+                "ingress": list(&row["ingress"]).into_iter().filter(|kind| kind.as_str().is_some_and(|kind| INGRESS.contains(&kind))).collect::<Vec<_>>(),
+                "hostnames": row["hostnames"],
+                "ports": list(&row["ports"]).iter().map(|port| json!({
+                    "proto": if port["proto"].as_str() == Some("udp") { "udp" } else { "tcp" },
+                    "public": port["public"],
+                    "host": port["host"],
+                })).collect::<Vec<_>>(),
+                "rawIndex": row["rawIndex"],
+                "feed": feeds.get(sensor).copied().unwrap_or("silent"),
+            })
+        }).collect::<Vec<_>>(),
+        "stacks": list(&shape["stacks"]).iter().map(|stack| json!({
+            "stack": stack["stack"],
+            "containers": list(&stack["containers"]).iter().map(|container| {
+                let name = container["name"].as_str().unwrap_or("");
+                let found = service(name);
+                let state = found.map(|row| container_state(row["state"].as_str().unwrap_or(""))).unwrap_or("unknown");
+                let mut out = json!({"name": name, "state": state});
+                if state == "exited" {
+                    if let Some(code) = found.and_then(|row| row["exit_code"].as_i64()) {
+                        out["exitCode"] = json!(code);
+                    }
+                }
+                out
+            }).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })
 }
 
 // ---- ML anomalies ----------------------------------------------------------------
@@ -953,6 +1072,41 @@ pub async fn overview_views(State(state): State<AppState>) -> Answer {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_topology_view_joins_shape_health_and_services_as_the_page_draws_them() {
+        let shape = json!({
+            "flow": {"nodes": [{"name": "internet", "layer": 0}, {"name": "traefik", "layer": 1}], "links": [{"source": "internet", "target": "traefik"}, {"source": "internet", "target": "nowhere"}]},
+            "sensors": [
+                {"sensor": "cowrie", "ingress": ["portbridge", "carrier-pigeon"], "hostnames": ["h"], "ports": [{"proto": "tcp", "public": 22, "host": 2222}, {"proto": "udp", "public": 161, "host": 1161}, {"proto": "sctp", "public": 1, "host": 1}], "rawIndex": "honeypot-v2-cowrie"},
+                {"sensor": "conpot", "ingress": [], "hostnames": [], "ports": [], "rawIndex": ""}
+            ],
+            "stacks": [{"stack": "s", "containers": [{"name": "a", "adapter_visible": true}, {"name": "b", "adapter_visible": true}, {"name": "c", "adapter_visible": false}]}]
+        });
+        let health = json!({"sensors": [{"sensor": "cowrie", "state": "QUIET"}]});
+        let services = json!({"available": true, "services": [{"name": "a", "state": "running", "exit_code": null}, {"name": "b", "state": "exited", "exit_code": 137}]});
+        let view = topology_view(&shape, &health, &services);
+        assert_eq!(view["flow"]["nodes"], json!([{"name": "internet"}, {"name": "traefik"}]));
+        assert_eq!(view["flow"]["links"], json!([{"source": 0, "target": 1, "value": 1}, {"source": 0, "target": 0, "value": 1}]));
+        assert_eq!(view["sensors"][0]["ingress"], json!(["portbridge"]));
+        assert_eq!(view["sensors"][0]["ports"][1], json!({"proto": "udp", "public": 161, "host": 1161}));
+        assert_eq!(view["sensors"][0]["ports"][2]["proto"], "tcp");
+        assert_eq!(view["sensors"][0]["feed"], "delayed");
+        assert_eq!(view["sensors"][1]["feed"], "silent");
+        assert_eq!(view["stacks"][0]["containers"], json!([{"name": "a", "state": "running"}, {"name": "b", "state": "exited", "exitCode": 137}, {"name": "c", "state": "unknown"}]));
+        let offline = topology_view(&shape, &health, &json!({"available": false}));
+        assert_eq!(offline["stacks"][0]["containers"][0]["state"], "unknown");
+    }
+
+    #[test]
+    fn a_feed_row_reads_as_the_page_names_it() {
+        assert_eq!(
+            feed_row(&json!({"sensor": "conpot", "state": "ACTIVE", "documents": 5, "last_seen": "2026-12-13T00:00:00Z", "modbus_pdus": 9})),
+            json!({"sensor": "conpot", "state": "fresh", "documents": 5, "lastSeen": "2026-12-13T00:00:00Z", "modbusPdus": 9})
+        );
+        assert_eq!(feed_row(&json!({"sensor": "x", "state": "GONE"}))["state"], "silent");
+        assert!(feed_row(&json!({"sensor": "x", "state": "STALE"})).get("modbusPdus").is_none());
+    }
     use super::*;
 
     #[test]
