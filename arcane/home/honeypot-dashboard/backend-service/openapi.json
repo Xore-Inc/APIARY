@@ -305,6 +305,15 @@
             }
           },
           {
+            "description": "The `next` or `prev` cursor of an earlier answer (apiary-dashboard#579): the page after (or before) the row it names, wherever that row is now. Replaces `page`. Cursors do not expire.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Rows per page, default 50, at most 200.",
             "in": "query",
             "name": "size",
@@ -479,6 +488,93 @@
           }
         ],
         "summary": "The results page's tab counts: each analyzer tab's runs in the window, and the caller's workbench runs (apiary-dashboard#578).",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/api/v1/analysis/runs/paths": {
+      "get": {
+        "operationId": "get_api_v1_analysis_runs_paths",
+        "parameters": [
+          {
+            "description": "The payload's hash.",
+            "in": "query",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA time zone the browser reports, used when the caller's time-zone preference is `browser`.",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Operator identity the BFF forwards. Workbench runs are the caller's own; a verified administrator's include every account's.",
+            "in": "header",
+            "name": "X-Actor-Username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{hash, rows: [{id, label, status, at_display, at_title, detail, result_href, result_label}], missing, missing_notice}`, one row per path in the order a payload reads them."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "One payload's analysis paths, each with its newest run or why it has none, formatted for the caller (apiary-dashboard#579).",
         "tags": [
           "analysis"
         ]
@@ -7241,6 +7337,15 @@
             }
           },
           {
+            "description": "The `next` or `prev` cursor of an earlier answer (apiary-dashboard#579): the jobs after (or before) the job it names, read with search_after. Replaces `page`. Cursors do not expire.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Jobs per page, default 20, at most 100.",
             "in": "query",
             "name": "size",
@@ -10124,6 +10229,282 @@
           }
         ],
         "summary": "One captured payload and its analysis.",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/api/v1/payloads/{hash}/analysis": {
+      "get": {
+        "operationId": "get_api_v1_payloads__hash__analysis",
+        "parameters": [
+          {
+            "description": "Payload id: 32 or 64 lower-case hex characters.",
+            "in": "path",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-fA-F]{32}([0-9a-fA-F]{32})?$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA time zone the browser reports, used when the caller's time-zone preference is `browser`.",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{hash, state: result|summary_only|none, text, run_id, risk: {label, color}, facts_text, rules: [{id, name, severity, description}], rules_title, rules_empty, yara: [name], yara_title, indicators_text, tabs: [{id, label, href, count}], legacy: {text, href, label}}`."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "404": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No captured payload, analysis or run has this hash."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The payload analysis page's summary: the latest deterministic analysis written out, the sub-pages' counts and the legacy document's note (apiary-dashboard#579).",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/api/v1/payloads/{hash}/analysis/history": {
+      "get": {
+        "operationId": "get_api_v1_payloads__hash__analysis_history",
+        "parameters": [
+          {
+            "description": "Payload id: 32 or 64 lower-case hex characters.",
+            "in": "path",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-fA-F]{32}([0-9a-fA-F]{32})?$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next` or `prev` cursor of an earlier answer. Cursors do not expire.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Runs per page, default 25, at most 200.",
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The IANA time zone the browser reports, used when the caller's time-zone preference is `browser`.",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{rows: [{id, run_id, latest, created_display, created_title, state, result_text}], total, size, page, next, prev, range_text, empty_text}`."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "One page of the payload's deterministic runs, newest first, formatted for the caller (apiary-dashboard#579).",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/api/v1/payloads/{hash}/analysis/indicators": {
+      "get": {
+        "operationId": "get_api_v1_payloads__hash__analysis_indicators",
+        "parameters": [
+          {
+            "description": "Payload id: 32 or 64 lower-case hex characters.",
+            "in": "path",
+            "name": "hash",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-fA-F]{32}([0-9a-fA-F]{32})?$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next` or `prev` cursor of an earlier answer. Cursors do not expire.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Indicators per page, default 25, at most 200.",
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: `{rows: [{id, value}], total, size, page, next, prev, range_text, empty_text}`."
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Rejected: the request was understood but its input is not acceptable."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch (or a sibling it proxies) refused or failed the query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "One page of the latest deterministic analysis's indicators (apiary-dashboard#579).",
         "tags": [
           "stores"
         ]
