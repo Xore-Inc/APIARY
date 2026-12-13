@@ -1177,6 +1177,8 @@ pub fn api_router() -> ContractRouter {
         // definitions CRUD, and on-demand generate. See reports_store.rs's
         // module doc comment for the sandbox/payload/ghidra scope decision.
         .routes(utoipa_axum::routes!(reports_api::templates))
+        // apiary-dashboard#578: the reports page, its three reads composed and shaped here.
+        .routes(utoipa_axum::routes!(reports_api::page))
         .routes(utoipa_axum::routes!(reports_api::list_definitions, reports_api::create_definition))
         .routes(utoipa_axum::routes!(reports_api::get_definition, reports_api::replace_definition, reports_api::delete_definition))
         .routes(utoipa_axum::routes!(reports_api::preview))
