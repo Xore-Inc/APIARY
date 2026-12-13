@@ -405,18 +405,24 @@ class Monitor(unittest.TestCase):
         self.assertEqual((later[0]["op"], later[0]["sha256"]), ("uploaded (procdump)", ""))
 
     def test_files_json_entries_take_the_upload_time(self):
-        """#4429: an entry is placed at its uploaded copy's mtime, not the read time."""
+        """#4429: an entry is placed at its uploaded copy's mtime, not the read time,
+        for files/ and CAPE/ copies alike, and also under a recording's run-relative
+        clock (seen live: every entry landed at t=2.0)."""
         files = self.root / "files.json"
-        sha = "ab" * 32
-        (self.root / "files").mkdir()
-        copy = self.root / "files" / sha
-        copy.write_bytes(b"MZ")
-        os.utime(copy, (1_700_000_000, 1_700_000_000))
-        files.write_text(
-            json.dumps({"path": f"files/{sha}", "filepath": "C:\\a.exe", "pids": [1]}) + "\n"
-        )
-        events = self.drain(cape_monitor.CapeMonitor(None, files))
-        self.assertEqual(events[0]["t"], 1_700_000_000)
+        lines = []
+        for n, folder in enumerate(("files", "CAPE")):
+            sha = f"{n:02x}" * 32
+            (self.root / folder).mkdir()
+            copy = self.root / folder / sha
+            copy.write_bytes(b"MZ")
+            os.utime(copy, (1_700_000_000 + n, 1_700_000_000 + n))
+            lines.append(
+                json.dumps({"path": f"{folder}/{sha}", "filepath": "C:\\a.exe", "pids": [1]})
+            )
+        lines.append(json.dumps({"path": "../" + "cd" * 32, "filepath": "C:\\b.exe", "pids": [1]}))
+        files.write_text("\n".join(lines) + "\n")
+        events = self.drain(cape_monitor.CapeMonitor(None, files), now=2.0)
+        self.assertEqual([e["t"] for e in events], [1_700_000_000, 1_700_000_001, 2.0])
 
 
 class FeedWiring(unittest.TestCase):
