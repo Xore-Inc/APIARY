@@ -287,7 +287,7 @@ fn guest_label(image: &str) -> String {
     }
 }
 
-fn verdict(sandbox: &Value, imported: bool) -> Value {
+pub(crate) fn verdict(sandbox: &Value, imported: bool) -> Value {
     if !imported {
         const DETAIL: &str = "The verdict is written when the sandbox stores the job's record.";
         return json!({"level": "unknown", "label": "No verdict yet", "description": DETAIL, "score": "", "detail": DETAIL, "status": "info"});

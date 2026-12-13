@@ -13527,7 +13527,7 @@
             "serviceToken": []
           }
         ],
-        "summary": "All of a run's data as one zip, built here (APIARY#4560): its record, the local-LLM output, every exported capture and the sample, with a manifest of sizes and SHA-256s. Malicious content is AES-256 encrypted with the password `infected`. Administrators only.",
+        "summary": "All of a run's data as one zip, built here (APIARY#4560): its record, its text report, JSON summary, IOC list (JSON and CSV), STIX 2.1 bundle and MISP event, the local-LLM output, every exported capture and the sample, with a manifest of sizes and SHA-256s. Malicious content is AES-256 encrypted with the password `infected`. Administrators only.",
         "tags": [
           "reports"
         ]

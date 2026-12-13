@@ -8,6 +8,10 @@
 //! The archive holds:
 //! - `report/run.json`: the run's record as stored (the sandbox export, or
 //!   CAPE's whole report);
+//! - `report/report.txt`, `report/summary.json`, `report/iocs.json`,
+//!   `report/iocs.csv`, `report/stix-2.1.json` and `report/misp-event.json`:
+//!   the text report, JSON summary, IOC list, STIX 2.1 bundle and MISP event
+//!   (`run_exports`), rendered from the record;
 //! - `report/summary.md` and `sigma/*.yml`: the local-LLM summary and the
 //!   Sigma rules that passed the linter, when they were generated;
 //! - `captures/`: every file the sandbox exported for the job (PCAPs, TLS key
@@ -269,7 +273,7 @@ fn url_run(record: &Value) -> bool {
 #[utoipa::path(
     get,
     path = "/api/v1/run-reports/{kind}/{id}/zip",
-    summary = "All of a run's data as one zip, built here (APIARY#4560): its record, the local-LLM output, every exported capture and the sample, with a manifest of sizes and SHA-256s. Malicious content is AES-256 encrypted with the password `infected`. Administrators only.",
+    summary = "All of a run's data as one zip, built here (APIARY#4560): its record, its text report, JSON summary, IOC list (JSON and CSV), STIX 2.1 bundle and MISP event, the local-LLM output, every exported capture and the sample, with a manifest of sizes and SHA-256s. Malicious content is AES-256 encrypted with the password `infected`. Administrators only.",
     params(
         ("kind" = inline(String), Path, description = "sandbox (a sandbox job id) or cape (a CAPE SHA-256)."),
         ("id" = inline(String), Path, description = "The run's key."),
@@ -316,7 +320,13 @@ pub async fn zip(State(state): State<AppState>, Path((kind, id)): Path<(String, 
         what: if kind == "cape" { "CAPE's report as stored".into() } else { "the sandbox run's record as stored".into() },
     });
 
-    left_out.push("the text report, JSON summary, IOC list, STIX and MISP exports: made by the backend's report service (APIARY#4560), not generated yet; the run's whole record is report/run.json".into());
+    // The reports and exports, rendered from the record (APIARY#4560).
+    parts.extend(crate::run_exports::build(&kind, &id, &record).into_iter().map(|file| Part {
+        path: file.path.into(),
+        source: Source::Bytes(file.bytes),
+        encrypted: false,
+        what: file.what.into(),
+    }));
 
     // The local-LLM output.
     match crate::run_report_llm::stored_outputs(&state, &kind, &id).await {

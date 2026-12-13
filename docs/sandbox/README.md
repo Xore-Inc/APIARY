@@ -644,6 +644,21 @@ the records, the AI output, the TLS key log and the screen images stay
 readable. The archive is built in a temporary file, one at a time, and capped
 at `RUN_ZIP_MAX_BYTES` (768 MiB) of input.
 
+The archive also carries the run's reports and exports, rendered by the backend
+from the stored record (`run_exports.rs`): `report/report.txt` (text report),
+`report/summary.json` (JSON summary), `report/iocs.json` and `report/iocs.csv`
+(hashes, public IPs, domains, URLs, mutexes, registry keys and file paths, each
+with where the run saw it), `report/stix-2.1.json` (a STIX 2.1 bundle: the
+malware analysis, ATT&CK techniques and one indicator per IOC) and
+`report/misp-event.json` (a MISP event, `tlp:amber`, unpublished). Their ids are
+UUIDv5 of the run's key and the generator version, and their times are the
+run's own, so the same record always gives the same files. Only IOCs the run
+observed in a malicious run are marked `to_ids`; ones the static analysis named
+are labelled `static`. CI validates the golden exports in
+`backend-service/src/run_exports_golden/` with the OASIS STIX 2.1 validator and
+MISP's event schema and type/category table (`scripts/validate-run-exports.py`),
+and a backend test keeps those files equal to what the code renders.
+
 ## Captured-payload queue and dashboard export
 
 After the smoke test passes, install the root-owned worker copies and systemd
