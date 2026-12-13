@@ -4,6 +4,12 @@
 # hardware identity are untouched.
 #
 #   sudo patch-golden.sh <golden.qcow2> <out.qcow2>
+#   sudo HISTORY_ONLY=1 patch-golden.sh <golden.qcow2> <out.qcow2>
+#
+# HISTORY_ONLY=1 writes only the install date and USB history (the last bullet
+# below), for an image without the in-guest orchestrator: the CAPE guest
+# (win11-cape), whose analyzer is CAPE's own. No prime-default-browser.py run
+# follows it.
 #
 # What it writes into a copy of the image:
 #   * C:\Analysis\orchestrator.ps1 from 11-detonation-orchestrator.ps1 (the
@@ -63,10 +69,12 @@ Windows Registry Editor Version 5.00
 EOF
 
 qemu-img create -q -f qcow2 -F qcow2 -b "$(readlink -f "$golden")" "$work/overlay.qcow2"
-virt-copy-in -a "$work/overlay.qcow2" "$work/orchestrator.ps1" /Analysis
-virt-copy-in -a "$work/overlay.qcow2" "$work/DefaultAssociations.xml" /ProgramData/Microsoft
-virt-win-reg --merge "$work/overlay.qcow2" "$work/policy.reg"
-virt-win-reg --merge "$work/overlay.qcow2" "$dir/edge-policies.reg"
+if [[ ${HISTORY_ONLY:-0} != 1 ]]; then
+  virt-copy-in -a "$work/overlay.qcow2" "$work/orchestrator.ps1" /Analysis
+  virt-copy-in -a "$work/overlay.qcow2" "$work/DefaultAssociations.xml" /ProgramData/Microsoft
+  virt-win-reg --merge "$work/overlay.qcow2" "$work/policy.reg"
+  virt-win-reg --merge "$work/overlay.qcow2" "$dir/edge-policies.reg"
+fi
 nt='HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 if virt-win-reg "$work/overlay.qcow2" 'HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Enum\USBSTOR' 2>/dev/null |
   grep -q '^\[.*Disk&Ven_'; then
