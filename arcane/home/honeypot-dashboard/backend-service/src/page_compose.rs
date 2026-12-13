@@ -419,6 +419,438 @@ fn sessions_of(page: &Value, shasum: &str) -> Value {
     )
 }
 
+// ---- One network campaign --------------------------------------------------
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/campaigns/{id}/page",
+    summary = "One network campaign's page in one read (apiary-dashboard#578).",
+    params(("id" = inline(String), Path, description = "The campaigns-v1 document id.")),
+    responses(
+        (status = 200, description = "{campaign: the campaigns-v1 document, events: the correlated event rows of its block (GET /api/v1/investigate/cidr/{cidr} records), correlation: {total, tunnel_connections, tunnel_os_guesses, sensors, sensors_total}, group: {members, first, last, countries, networks, ports, credentials, commands, payloads} folded from those rows, shared: the signals two or more member addresses share}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such campaign.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch failed.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn campaign_page(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, String)> {
+    let campaign = part(
+        "campaign",
+        crate::entity_details::campaign(State(state.clone()), Path(id)).await,
+    )
+    .await?;
+    if campaign.is_null() {
+        return Ok((StatusCode::NOT_FOUND, Json(Value::Null)));
+    }
+    let cidr = campaign["cidr"].as_str().unwrap_or_default().to_string();
+    let wire = if cidr.is_empty() {
+        Value::Null
+    } else {
+        part(
+            "correlation",
+            crate::investigate::cidr(State(state.clone()), Path(cidr)).await,
+        )
+        .await?
+    };
+    let correlation = &wire["correlation"];
+    let events: Vec<Value> = correlation["records"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "campaign": campaign,
+            "correlation": {
+                "total": correlation["total"].as_u64().unwrap_or(0),
+                "tunnel_connections": correlation["tunnel_connections"].as_u64().unwrap_or(0),
+                "tunnel_os_guesses": correlation["tunnel_os_guesses"].as_array().cloned().unwrap_or_default(),
+                "sensors": count_rows_of(&correlation["sensors"]),
+                "sensors_total": correlation["sensors_total"].as_u64().unwrap_or_else(|| correlation["sensors"].as_array().map_or(0, |rows| rows.len() as u64)),
+            },
+            "group": crate::source_group::fold(&events),
+            "shared": crate::source_group::shared_signals(&events),
+            "events": events,
+        })),
+    ))
+}
+
+/// `[{key, count}]` → `[{id, label, count}]`.
+fn count_rows_of(rows: &Value) -> Value {
+    Value::Array(
+        rows.as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| {
+                let key = match &row["key"] {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                };
+                json!({"id": key, "label": key, "count": row["count"].as_u64().unwrap_or(0)})
+            })
+            .collect(),
+    )
+}
+
+// ---- One payload's delivery --------------------------------------------------
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/payloads/{id}/delivery/page",
+    summary = "One payload's delivery tab in one read (apiary-dashboard#578).",
+    params(("id" = inline(String), Path, description = "Payload SHA-256.")),
+    responses(
+        (status = 200, description = "{events: the newest 100 event rows carrying the hash over the last 365 days (GET /api/v1/events?shasum=&since=365d), sessions: [{id, srcIp, sensors, first, last, events, logins?, commands?, downloads?}], sources: [{id, label, count}]}. Sessions and sources are the delivery aggregation's (GET /api/v1/payloads/{id}/delivery) when it has the hash, else folded from the rows.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch failed.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn payload_delivery_page(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Answer {
+    let window = query(json!({"offset": 0, "size": 100, "shasum": id, "since": "365d"}));
+    let (delivery, page) = tokio::join!(
+        async {
+            part(
+                "delivery",
+                crate::entity_details::payload_delivery(State(state.clone()), Path(id.clone()))
+                    .await,
+            )
+            .await
+        },
+        async {
+            part(
+                "events",
+                crate::events::list(State(state.clone()), window).await,
+            )
+            .await
+        },
+    );
+    let (delivery, page) = (delivery?, page?);
+    let events: Vec<Value> = page["rows"].as_array().cloned().unwrap_or_default();
+    let (sessions, sources) = if delivery.is_null() {
+        (
+            crate::source_group::session_summaries(&events),
+            crate::source_group::source_counts(&events),
+        )
+    } else {
+        let buckets = delivery["sessions"].as_array().cloned().unwrap_or_default();
+        let sources = count_rows_of(&delivery["sources"]);
+        let sources = Value::Array(
+            sources
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|row| row["id"] != "")
+                .cloned()
+                .collect(),
+        );
+        (
+            crate::source_group::session_buckets(&buckets, &events),
+            sources,
+        )
+    };
+    Ok(Json(
+        json!({"events": events, "sessions": sessions, "sources": sources}),
+    ))
+}
+
+// ---- One source address ------------------------------------------------------
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/investigate/ip/{ip}/page",
+    summary = "One source address's profile in one read (apiary-dashboard#578).",
+    params(("ip" = inline(String), Path, description = "The source address.")),
+    responses(
+        (status = 200, description = "{profile: GET /api/v1/investigate/ip/{ip}, block: GET /api/v1/ip-block/{ip} (null when it has none), attacker_id: the id of the attacker identity holding the address (null when none)}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 404, description = "Nothing is known about the address.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch failed.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn ip_page(
+    State(state): State<AppState>,
+    Path(ip): Path<String>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, String)> {
+    let (profile, block, attackers) = tokio::join!(
+        async {
+            part(
+                "profile",
+                crate::investigate::ip(State(state.clone()), Path(ip.clone())).await,
+            )
+            .await
+        },
+        async {
+            part(
+                "block",
+                crate::ip_block::get_block(State(state.clone()), Path(ip.clone())).await,
+            )
+            .await
+        },
+        async {
+            part(
+                "attackers",
+                crate::stores::attackers(
+                    State(state.clone()),
+                    query(json!({"offset": 0, "size": 100, "ip": ip})),
+                )
+                .await,
+            )
+            .await
+        },
+    );
+    let profile = profile?;
+    if profile.is_null() {
+        return Ok((StatusCode::NOT_FOUND, Json(Value::Null)));
+    }
+    let attacker_id = attackers?["rows"][0]["id"].clone();
+    Ok((
+        StatusCode::OK,
+        Json(json!({"profile": profile, "block": block?, "attacker_id": attacker_id})),
+    ))
+}
+
+// ---- One sensor ----------------------------------------------------------------
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/sensors/{sensor}/page",
+    summary = "One sensor's page in one read (apiary-dashboard#578).",
+    params(("sensor" = inline(String), Path, description = "The sensor name.")),
+    responses(
+        (status = 200, description = "{overview: GET /api/v1/sensors/{sensor}/overview, events: GET /api/v1/sensors/{sensor}/events?limit=200, feed_state: this sensor's state in GET /api/v1/source-health (null when it has none), exposure: this sensor's row in GET /api/v1/topology (null when it has none)}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 404, description = "No such sensor.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "Elasticsearch failed.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn sensor_page(
+    State(state): State<AppState>,
+    Path(sensor): Path<String>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, String)> {
+    let limit = axum::extract::Query(std::collections::HashMap::from([(
+        "limit".to_string(),
+        "200".to_string(),
+    )]));
+    let (overview, events, health, topology) = tokio::join!(
+        async {
+            part(
+                "overview",
+                crate::sensors::overview(State(state.clone()), Path(sensor.clone())).await,
+            )
+            .await
+        },
+        async {
+            part(
+                "events",
+                crate::sensors::events(State(state.clone()), Path(sensor.clone()), limit).await,
+            )
+            .await
+        },
+        async {
+            part(
+                "source health",
+                crate::health::source_health(State(state.clone())).await,
+            )
+            .await
+        },
+        async { part("topology", crate::topology::topology().await).await },
+    );
+    let overview = overview?;
+    if overview.is_null() {
+        return Ok((StatusCode::NOT_FOUND, Json(Value::Null)));
+    }
+    let of_sensor = |doc: &Value| -> Value {
+        doc["sensors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["sensor"].as_str() == Some(sensor.as_str()))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let feed = of_sensor(&health?);
+    Ok((
+        StatusCode::OK,
+        Json(json!({
+            "overview": overview,
+            "events": events?,
+            "feed_state": feed["state"].clone(),
+            "exposure": of_sensor(&topology?),
+        })),
+    ))
+}
+
+// ---- Topology ------------------------------------------------------------------
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/topology/page",
+    summary = "The topology page in one read (apiary-dashboard#578).",
+    responses(
+        (status = 200, description = "{shape: GET /api/v1/topology, health: GET /api/v1/source-health, services: GET /api/v1/services (its 503 body when the Docker API is unreachable)}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "A part failed.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn topology_page(State(state): State<AppState>) -> Answer {
+    let (shape, health, services) = tokio::join!(
+        async { part("topology", crate::topology::topology().await).await },
+        async {
+            part(
+                "source health",
+                crate::health::source_health(State(state.clone())).await,
+            )
+            .await
+        },
+        async {
+            part(
+                "services",
+                crate::services_control::list(State(state.clone())).await,
+            )
+            .await
+        },
+    );
+    Ok(Json(
+        json!({"shape": shape?, "health": health?, "services": services?}),
+    ))
+}
+
+// ---- ML anomalies ----------------------------------------------------------------
+
+/// The severity scale the page shows; a stored value outside it reads as info.
+const SEVERITIES: [&str; 5] = ["critical", "high", "medium", "low", "info"];
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/ml-anomalies/page",
+    summary = "The ML anomalies page in one read (apiary-dashboard#578).",
+    responses(
+        (status = 200, description = "{page: the newest 100 ml-anomalies documents, acks, stats, health: GET /api/v1/ml-health, scores: [{time, isolation_forest, lstm_ae, hbos}] (the GET /api/v1/charts/ml-anomaly-scores series, one row per instant, 0 where a model has no point), day: {total, by_severity (top 5, a value outside critical/high/medium/low/info counted as info), top_sources (top 10), event_types (top 10)} over the last 24 hours, counted over the whole window}.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 502, description = "A part failed.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn ml_anomalies_page(State(state): State<AppState>) -> Answer {
+    let (page, acks, stats, health, scores, day) = tokio::join!(
+        async {
+            part(
+                "ml-anomalies",
+                crate::stores::generic(
+                    State(state.clone()),
+                    Path("ml-anomalies".to_string()),
+                    query(json!({"offset": 0, "size": 100})),
+                )
+                .await,
+            )
+            .await
+        },
+        async {
+            part(
+                "acks",
+                crate::detail::ml_anomaly_acks(State(state.clone())).await,
+            )
+            .await
+        },
+        async {
+            part(
+                "stats",
+                crate::detail::ml_anomaly_stats(State(state.clone())).await,
+            )
+            .await
+        },
+        async {
+            part(
+                "ml-health",
+                crate::ml_health::list(State(state.clone())).await,
+            )
+            .await
+        },
+        async {
+            part(
+                "scores",
+                crate::charts::ml_anomaly_scores(State(state.clone())).await,
+            )
+            .await
+        },
+        day_counts(
+            &state,
+            "ml-anomalies",
+            &[
+                ("by_severity", "severity", 50, Some("")),
+                ("top_sources", "src_ip", 10, None),
+                ("event_types", "event_type", 10, None)
+            ]
+        ),
+    );
+    let mut day = day?;
+    day["by_severity"] = severity_counts(&day["by_severity"]);
+    Ok(Json(json!({
+        "page": page?,
+        "acks": acks?,
+        "stats": stats?,
+        "health": health?,
+        "scores": score_rows(&scores?),
+        "day": day,
+    })))
+}
+
+/// Severity buckets folded onto the page's scale, most frequent first, top 5.
+fn severity_counts(buckets: &Value) -> Value {
+    let mut counts: Vec<(&str, u64)> = Vec::new();
+    for bucket in buckets.as_array().into_iter().flatten() {
+        let key = bucket["key"].as_str().unwrap_or("");
+        let key = SEVERITIES
+            .iter()
+            .copied()
+            .find(|s| *s == key)
+            .unwrap_or("info");
+        let count = bucket["count"].as_u64().unwrap_or(0);
+        match counts.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => entry.1 += count,
+            None => counts.push((key, count)),
+        }
+    }
+    counts.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+    Value::Array(
+        counts
+            .into_iter()
+            .take(5)
+            .map(|(key, count)| json!({"key": key, "count": count}))
+            .collect(),
+    )
+}
+
+/// The per-model score series, transposed: one row per instant (ascending),
+/// a field per model the page names, 0 where a model has no point there. A
+/// model outside the three has no column and is left out.
+fn score_rows(series: &Value) -> Value {
+    let mut rows: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    for model in series.as_array().into_iter().flatten() {
+        let name = model["name"].as_str().unwrap_or("");
+        for point in model["points"].as_array().into_iter().flatten() {
+            let Some(time) = point["time"].as_str() else {
+                continue;
+            };
+            let row = rows.entry(time.to_string()).or_insert_with(
+                || json!({"time": time, "isolation_forest": 0, "lstm_ae": 0, "hbos": 0}),
+            );
+            if matches!(name, "isolation_forest" | "lstm_ae" | "hbos") {
+                row[name] = point["value"].clone();
+            }
+        }
+    }
+    Value::Array(rows.into_values().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,5 +917,40 @@ mod tests {
         )
         .await;
         assert_eq!(busy.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[test]
+    fn unknown_severities_count_as_info_and_the_top_five_stay() {
+        let buckets = json!([{"key": "critical", "count": 2}, {"key": "weird", "count": 3}, {"key": "info", "count": 1}, {"key": "", "count": 1}]);
+        assert_eq!(
+            severity_counts(&buckets),
+            json!([{"key": "info", "count": 5}, {"key": "critical", "count": 2}])
+        );
+    }
+
+    #[test]
+    fn score_series_are_one_row_per_instant_with_a_field_per_model() {
+        let series = json!([
+            {"name": "hbos", "points": [{"time": "2026-12-13T01:00:00Z", "value": 0.5}]},
+            {"name": "isolation_forest", "points": [{"time": "2026-12-13T00:00:00Z", "value": 0.9}, {"time": "2026-12-13T01:00:00Z", "value": 0.2}]},
+            {"name": "other", "points": [{"time": "2026-12-13T02:00:00Z", "value": 1.0}]}
+        ]);
+        assert_eq!(
+            score_rows(&series),
+            json!([
+                {"time": "2026-12-13T00:00:00Z", "isolation_forest": 0.9, "lstm_ae": 0, "hbos": 0},
+                {"time": "2026-12-13T01:00:00Z", "isolation_forest": 0.2, "lstm_ae": 0, "hbos": 0.5},
+                {"time": "2026-12-13T02:00:00Z", "isolation_forest": 0, "lstm_ae": 0, "hbos": 0}
+            ])
+        );
+    }
+
+    #[test]
+    fn key_counts_become_count_rows() {
+        assert_eq!(
+            count_rows_of(&json!([{"key": "cowrie", "count": 3}])),
+            json!([{"id": "cowrie", "label": "cowrie", "count": 3}])
+        );
+        assert_eq!(count_rows_of(&Value::Null), json!([]));
     }
 }

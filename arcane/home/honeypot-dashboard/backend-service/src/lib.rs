@@ -149,6 +149,7 @@ pub mod services_control;
 pub mod session;
 pub mod overview_page;
 pub mod page_compose;
+pub mod source_group;
 pub mod payloads_page;
 pub mod shell_summary;
 pub mod sources_list;
@@ -1186,6 +1187,12 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(page_compose::auth_events_page))
         .routes(utoipa_axum::routes!(page_compose::ml_anomaly_page))
         .routes(utoipa_axum::routes!(page_compose::recording_page))
+        .routes(utoipa_axum::routes!(page_compose::campaign_page))
+        .routes(utoipa_axum::routes!(page_compose::payload_delivery_page))
+        .routes(utoipa_axum::routes!(page_compose::ip_page))
+        .routes(utoipa_axum::routes!(page_compose::sensor_page))
+        .routes(utoipa_axum::routes!(page_compose::topology_page))
+        .routes(utoipa_axum::routes!(page_compose::ml_anomalies_page))
         .routes(utoipa_axum::routes!(reports_api::list_definitions, reports_api::create_definition))
         .routes(utoipa_axum::routes!(reports_api::get_definition, reports_api::replace_definition, reports_api::delete_definition))
         .routes(utoipa_axum::routes!(reports_api::preview))
