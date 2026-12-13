@@ -342,7 +342,7 @@ http:
       service: honeypot-canarytokens
       tls:
         options: modern
-      middlewares: [security-headers]
+      middlewares: [security-headers, canary-no-store]
 
     # dashboard.honeypot.example redirects here rather than sharing this
     # router: the dashboard's own native OIDC runtime (#1026) has
@@ -688,6 +688,15 @@ http:
     # frame-ancestors 'self' is the CSP-level equivalent, kept for browsers
     # that honour it preferentially, matching security-headers-keycloak-frame
     # below.
+    # #4613: a token trigger must never be answered from the Cloudflare edge
+    # cache. Without a Cache-Control from the origin, Cloudflare caches any
+    # path with a static extension (.png, .js, ...) for its default edge TTL,
+    # so a second trigger of the same URL never reaches canarytokens.
+    canary-no-store:
+      headers:
+        customResponseHeaders:
+          Cache-Control: "no-store"
+
     security-headers-dashboard-frame:
       headers:
         customFrameOptionsValue: "SAMEORIGIN"

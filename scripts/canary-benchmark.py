@@ -132,7 +132,7 @@ def call(method: str, path: str, body: dict | None = None) -> tuple[int, bytes, 
         connection.close()
 
 
-def ok(status: int, payload: bytes, what: str) -> bytes:
+def ok(status: int, payload: bytes, _content_type: str, what: str) -> bytes:
     if status != 200:
         sys.exit(f"{what}: HTTP {status}: {payload.decode(errors='replace')[:300]}")
     return payload
@@ -211,7 +211,7 @@ def carrier(args: argparse.Namespace) -> None:
     status, payload, kind = call(
         "GET", f"/api/v1/canarytokens/{urllib.parse.quote(args.id)}/download"
     )
-    ok(status, payload, "download")
+    ok(status, payload, kind, "download")
     suffix = {"application/pdf": ".pdf", "application/zip": ".zip", "image/png": ".png"}.get(
         kind.split(";")[0].strip(), ""
     )
