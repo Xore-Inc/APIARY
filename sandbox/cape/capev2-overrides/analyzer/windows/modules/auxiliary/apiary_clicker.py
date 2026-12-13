@@ -58,6 +58,10 @@ BM_CLICK = 0x00F5
 MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
 DESKTOP_CLASSES = ("Progman", "WorkerW")
 HOSTKEYS = "modules.auxiliary.apiary_hostkeys"
+DPI_PER_MONITOR_V2 = -4
+HWND_TOPMOST = -1
+SWP_NOSIZE, SWP_NOMOVE = 0x0001, 0x0002
+WM_NULL, SMTO_ABORTIFHUNG = 0x0000, 0x0002
 
 
 def label_of(text: str) -> str:
@@ -115,6 +119,7 @@ class ApiaryClicker(Auxiliary, Thread):
         self.done = set()
         self.dialogs = 0
         self.idle_clicks = 0
+        self.quiet_until = 0.0
 
     # --- Win32 ---------------------------------------------------------------
     def _bind(self):
@@ -122,7 +127,7 @@ class ApiaryClicker(Auxiliary, Thread):
         self.enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         u.EnumWindows.argtypes = [self.enum_proc, wintypes.LPARAM]
         u.EnumChildWindows.argtypes = [wintypes.HWND, self.enum_proc, wintypes.LPARAM]
-        for name in ("IsWindowVisible", "IsWindowEnabled", "SetForegroundWindow"):
+        for name in ("IsWindow", "IsWindowVisible", "IsWindowEnabled", "SetForegroundWindow"):
             getattr(u, name).argtypes = [wintypes.HWND]
         u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
         u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
@@ -134,6 +139,16 @@ class ApiaryClicker(Auxiliary, Thread):
         u.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
         u.GetAncestor.restype = wintypes.HWND
         u.GetForegroundWindow.restype = wintypes.HWND
+        u.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            ctypes.c_ssize_t,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        u.BringWindowToTop.argtypes = [wintypes.HWND]
         u.mouse_event.argtypes = [wintypes.DWORD] * 4 + [ctypes.c_size_t]
         u.SendMessageTimeoutW.argtypes = [
             wintypes.HWND,
@@ -145,6 +160,15 @@ class ApiaryClicker(Auxiliary, Thread):
             ctypes.POINTER(ctypes.c_size_t),
         ]
         self.u = u
+        # Window rects and the cursor in the same (physical) pixels: a DPI-unaware
+        # thread gets scaled rects on a scaled display, and its click misses the
+        # button (seen live: every dialog "covered"). Only this thread.
+        try:
+            u.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_ssize_t]
+            u.SetThreadDpiAwarenessContext.restype = ctypes.c_ssize_t
+            u.SetThreadDpiAwarenessContext(DPI_PER_MONITOR_V2)
+        except AttributeError:
+            pass
 
     def _text(self, hwnd) -> str:
         buf = ctypes.create_unicode_buffer(256)
@@ -221,14 +245,47 @@ class ApiaryClicker(Auxiliary, Thread):
         self._move(x, y)
         time.sleep(random.uniform(0.06, 0.14))
         hit = self.u.WindowFromPoint(wintypes.POINT(x, y))
+        if hit != button and self.u.GetAncestor(hit, GA_ROOT) != window:
+            # Another window is on top (a browser the analysis opened, say): raise
+            # the dialog above it and look again before falling back to BM_CLICK.
+            self.u.SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE)
+            self.u.BringWindowToTop(window)
+            time.sleep(random.uniform(0.05, 0.1))
+            hit = self.u.WindowFromPoint(wintypes.POINT(x, y))
         self.dialogs += 1
+        self.quiet_until = time.monotonic() + 2.0  # no idle click moves the cursor off the button
         if hit == button or self.u.GetAncestor(hit, GA_ROOT) == window:
-            self._press()
-            log.info("apiary: clicked %s with the mouse", what)
+            # A dialog whose thread is still busy (the monitor dumping memory as it
+            # opens, seen live) may drop the first click: wait until it answers,
+            # click, and click again while it is still there.
+            attempt = 0
+            while attempt < 3:
+                attempt += 1
+                result = ctypes.c_size_t()
+                self.u.SendMessageTimeoutW(
+                    window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1500, ctypes.byref(result)
+                )
+                self._press()
+                time.sleep(0.4)
+                if not self.u.IsWindow(button) or not self.u.IsWindowVisible(button):
+                    break
+            log.info("apiary: clicked %s with the mouse (%d click(s))", what, attempt)
         else:
             result = ctypes.c_size_t()
             self.u.SendMessageTimeoutW(button, BM_CLICK, 0, 0, 0x0002, 2000, ctypes.byref(result))
-            log.info("apiary: %s is covered; pressed it with BM_CLICK", what)
+            cursor = self._cursor()
+            log.info(
+                'apiary: %s is covered (by "%s" at %d,%d; button %d,%d-%d,%d, cursor %d,%d); pressed it with BM_CLICK',
+                what,
+                self._class(hit) if hit else "",
+                x,
+                y,
+                r.L,
+                r.T,
+                r.R,
+                r.B,
+                *cursor,
+            )
 
     # --- idle clicks -------------------------------------------------------------
     def _idle_click(self, double):
@@ -263,7 +320,7 @@ class ApiaryClicker(Auxiliary, Thread):
             if analyst_drives():
                 continue
             try:
-                if time.monotonic() >= next_idle:
+                if time.monotonic() >= max(next_idle, self.quiet_until):
                     next_idle = time.monotonic() + random.uniform(0.7, 2.2)
                     count += 1
                     self._idle_click(count % 3 == 0)

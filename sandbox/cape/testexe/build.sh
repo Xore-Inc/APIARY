@@ -7,5 +7,5 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 out=${1:?usage: build.sh <output-dir>}
 mkdir -p "$out"
 x86_64-w64-mingw32-gcc -O2 -s -Wall -Wextra -o "$out/appdata_probe.exe" "$here/appdata_probe.c"
-x86_64-w64-mingw32-gcc -O2 -s -Wall -Wextra -o "$out/dialog_probe.exe" "$here/dialog_probe.c" -luser32
+x86_64-w64-mingw32-gcc -O2 -s -Wall -Wextra -mwindows -o "$out/dialog_probe.exe" "$here/dialog_probe.c" -luser32
 sha256sum "$out/appdata_probe.exe" "$out/dialog_probe.exe"
