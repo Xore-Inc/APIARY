@@ -8,8 +8,8 @@
 #
 # Pinned the same way tanner/tanner/Dockerfile pins TANNER_REF: building an
 # unpinned master would change behavior whenever this image happens to
-# rebuild. BEELZEBUB_REF is the commit tagged v3.10.0 (#3941 B6; was v3.9.0 at integration
-# time, confirmed via `git ls-remote --tags`).
+# rebuild. BEELZEBUB_REF is the commit tagged v3.10.1 (#4576; v3.10.0 since #3941 B6,
+# v3.9.0 at integration time, confirmed via `git ls-remote --tags`).
 #
 # No plugins (configurations/plugins.yaml ships empty in upstream and stays
 # that way here) -- every service this stack uses is upstream's own built-in
@@ -24,17 +24,24 @@
 # close/rename/reopen io.Writer wrapper inserted at build time, keeping
 # Builder.logsFile (which Builder.Close() closes) pointed at the live
 # generation. See that patch's own docstring.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:5f4465ec94965e636c00f4619c78ff2c3658992a1d0fdd00efd7cd7e82b786da AS build
 # python3 only runs json_log_rotation_patch.py (#2892) below; the runtime
 # stage never sees it.
 RUN apk add --no-cache git python3
-ARG BEELZEBUB_REF=a02d0354e19a01e97eeccaf1874419dcb05b94ca
+ARG BEELZEBUB_REF=6932956ed3e9cacabae3bdc4c94d38af03423edd
 WORKDIR /build
 RUN git clone https://github.com/mariocandela/beelzebub /build \
  && git checkout "$BEELZEBUB_REF"
 COPY json_log_rotation_patch.py /tmp/json_log_rotation_patch.py
 RUN python3 /tmp/json_log_rotation_patch.py
 RUN go mod download
+# #4576: upstream's go.mod (v3.10.1 and master) still requires golang.org/x/net
+# v0.59.0 indirectly, which carries CVE-2026-78663 (critical) and five high
+# advisories fixed in v0.60.0-v0.62.0. Raise the x/ modules to their newest
+# releases here as a recorded deviation from upstream until its go.mod moves;
+# drop this step once the pinned ref already requires these versions or newer.
+RUN go get golang.org/x/net@v0.65.0 golang.org/x/crypto@v0.61.0 golang.org/x/sys@v0.51.0 \
+ && go mod tidy
 # go run . plugin install --no-build is upstream's own Dockerfile step for
 # compiling declared plugins in -- skipped here, plugins.yaml is empty.
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /beelzebub .

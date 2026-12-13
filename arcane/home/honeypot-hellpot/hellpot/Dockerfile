@@ -33,7 +33,7 @@
 # adjudicates -- portbridge's record on the raw path, the forwarded chain
 # on the proxied one. It must run after router_patch.py, whose output it
 # matches on.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:5f4465ec94965e636c00f4619c78ff2c3658992a1d0fdd00efd7cd7e82b786da AS build
 RUN apk add --no-cache python3 git
 ARG HELLPOT_REF=0ba62c99ea4599ec32474e4982a8ea4d4105c471
 WORKDIR /build
@@ -44,6 +44,14 @@ RUN python3 /tmp/router_patch.py
 COPY xff_trust_patch.py /tmp/xff_trust_patch.py
 RUN python3 /tmp/xff_trust_patch.py
 RUN go mod download
+# #4578: upstream's go.mod (v0.5.4+build2, also master) pins brotli v1.2.0,
+# klauspost/compress v1.18.0, fasthttp v1.63.0, mapstructure v2.3.0 and
+# x/sys v0.33.0, all with published advisories. Raise them to their newest
+# releases as a recorded deviation from upstream until its go.mod moves.
+RUN go get github.com/andybalholm/brotli@v1.3.0 github.com/klauspost/compress@v1.20.5 \
+      github.com/valyala/fasthttp@v1.82.0 github.com/go-viper/mapstructure/v2@v2.5.0 \
+      golang.org/x/sys@v0.51.0 \
+ && go mod tidy
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
     -ldflags "-s -w -X main.version=$HELLPOT_REF" \
     -o /hellpot cmd/HellPot/*.go
