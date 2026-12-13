@@ -88,8 +88,11 @@ The SDK packages are under the Android Software Development Kit License Agreemen
   `build-proof-samples.sh` with the JDK and the official build tools, signed with a
   throwaway key): on each launch it makes a new random run token, logs it
   (`APIARY-TEST: started token=...`), writes it to a marker in its data directory
-  (`apiary-test-marker.txt`) and makes one HTTP request to `cdn-update.example.net`,
-  which the fake internet answers. The run's own results carry the proof: stdout has
+  (`apiary-test-marker.txt`) and makes two HTTP requests with a User-Agent carrying its
+  package and the token: one to `cdn-update.example.net`, which only the fake internet
+  answers, and one to `connectivitycheck.gstatic.com/generate_204`, the public check the
+  guest's own system already makes, so the app's own request also shows over guarded and
+  Tor (logcat `APIARY-TEST: connectivity 204`). The run's own results carry the proof: stdout has
   the install, the launch (`monkey`), the logcat lines with the token and a
   "files written by the app" section with the marker's path and first bytes, and
   `files_written` lists the path (`files-created-or-changed.tsv`, built from the
