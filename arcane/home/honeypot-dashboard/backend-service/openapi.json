@@ -1574,6 +1574,55 @@
         ]
       }
     },
+    "/api/v1/canarytokens/page": {
+      "get": {
+        "operationId": "get_api_v1_canarytokens_page",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success."
+          },
+          "401": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "No accepted credential, or (under ACTOR_ASSERTION_MODE=enforce) a missing or invalid actor assertion; on the Workbench, also no actor identity."
+          },
+          "502": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Elasticsearch refused or failed a query."
+          }
+        },
+        "security": [
+          {
+            "serviceToken": []
+          },
+          {
+            "actorAssertion": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "The canarytokens page in one answer: the mintable types, the newest tokens and the last year's firings.",
+        "tags": [
+          "operations"
+        ]
+      }
+    },
     "/api/v1/canarytokens/types": {
       "get": {
         "operationId": "get_api_v1_canarytokens_types",
