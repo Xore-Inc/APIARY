@@ -30,11 +30,13 @@
 //! click does not reach it. The reports, the LLM output, the TLS key log, the
 //! recorded feed and the screen images stay readable.
 //!
-//! The archive is written to a temporary file (one input file in memory at a
-//! time; the container has 1 GiB; RUN_ZIP_MAX_BYTES caps what it takes in) and streamed from it; the file is removed
-//! once the response holds it open. One archive is built at a time.
+//! The archive is written to a temporary file (host files are streamed into
+//! it in chunks, so no capture is held whole in memory; the container has
+//! 1 GiB; RUN_ZIP_MAX_BYTES caps what it takes in) and streamed from it; the
+//! file is removed once the response holds it open. One archive is built at a
+//! time.
 
-use std::io::{Seek, Write};
+use std::io::{Read, Seek, Write};
 
 use axum::{
     body::Body,
@@ -143,44 +145,97 @@ pub fn write_archive<W: Write + Seek>(
     left_out: &[String],
     cap: u64,
 ) -> Result<W, String> {
+    write_archive_with(out, header, parts, left_out, cap, |root, name| host_fs::host().open(root, name))
+}
+
+/// A host file's content for one entry.
+enum Content {
+    /// Opened for streaming, with its size.
+    Open(std::fs::File, u64),
+    /// Already in memory (a rendered part, or a whole read through the gateway).
+    Bytes(Vec<u8>),
+}
+
+/// The archive's limit, as the refusal names it (answered as 413).
+fn over_limit(cap: u64) -> String {
+    format!("the run's data is over the {cap}-byte limit of one archive")
+}
+
+/// `write_archive`, with how a host file is opened for streaming (`open`:
+/// `None` means the root is behind the gateway, which only reads whole files
+/// up to `host_fs::MAX_READ_BYTES`).
+///
+/// APIARY#4609: a host file is streamed into its entry, so a capture larger
+/// than one host read (a run's PCAPs pass 32 MiB) goes in whole. Before, the
+/// capped read came back short and the whole archive was refused as over its
+/// 768 MiB limit. A file the gateway can only read in part is named in
+/// `not_included`; only the archive's own limit refuses the archive.
+fn write_archive_with<W: Write + Seek>(
+    out: W,
+    header: &Value,
+    parts: Vec<Part>,
+    left_out: &[String],
+    cap: u64,
+    open: impl Fn(Root, &str) -> Option<std::io::Result<(std::fs::File, u64)>>,
+) -> Result<W, String> {
     use zip::write::SimpleFileOptions;
     let mut zip = zip::ZipWriter::new(out);
     let mut entries = Vec::new();
     let mut left_out = left_out.to_vec();
     let mut total = 0u64;
+    let mut hashing = Hashing::default();
     for part in parts {
-        let bytes = match part.source {
-            Source::Bytes(bytes) => bytes,
-            Source::Host(root, name) => {
-                let left = cap.saturating_sub(total);
-                let (bytes, size) = match host_fs::host().read(root, &name, left.saturating_add(1)) {
-                    Ok(read) => read,
+        let left = cap.saturating_sub(total);
+        let content = match part.source {
+            Source::Bytes(bytes) => Content::Bytes(bytes),
+            Source::Host(root, name) => match open(root, &name) {
+                Some(Ok((file, size))) => Content::Open(file, size),
+                Some(Err(e)) => {
+                    left_out.push(format!("{}: the backend could not read it on the host ({e})", part.path));
+                    continue;
+                }
+                None => match host_fs::host().read(root, &name, left.saturating_add(1)) {
+                    Ok((_, size)) if size > left => return Err(over_limit(cap)),
+                    Ok((bytes, size)) if size > bytes.len() as u64 => {
+                        left_out.push(format!(
+                            "{}: {size} bytes, over the {}-byte limit of one read through the host gateway",
+                            part.path,
+                            host_fs::MAX_READ_BYTES
+                        ));
+                        continue;
+                    }
+                    Ok((bytes, _)) => Content::Bytes(bytes),
                     Err(e) => {
                         left_out.push(format!("{}: the backend could not read it on the host ({e})", part.path));
                         continue;
                     }
-                };
-                if size > bytes.len() as u64 {
-                    return Err(format!("the run's data is over the {cap}-byte limit of one archive"));
-                }
-                bytes
-            }
+                },
+            },
         };
-        total += bytes.len() as u64;
-        if total > cap {
-            return Err(format!("the run's data is over the {cap}-byte limit of one archive"));
+        let size = match &content {
+            Content::Open(_, size) => *size,
+            Content::Bytes(bytes) => bytes.len() as u64,
+        };
+        if size > left {
+            return Err(over_limit(cap));
         }
         let method = if already_compressed(&part.path) { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
-        let mut options = SimpleFileOptions::default().compression_method(method).large_file(bytes.len() as u64 >= u32::MAX as u64);
+        let mut options = SimpleFileOptions::default().compression_method(method).large_file(size >= u32::MAX as u64);
         if part.encrypted {
             options = options.with_aes_encryption(zip::AesMode::Aes256, PASSWORD);
         }
         zip.start_file(part.path.as_str(), options).map_err(|e| e.to_string())?;
-        zip.write_all(&bytes).map_err(|e| e.to_string())?;
+        let copied = match content {
+            // At most `size` bytes: a file still growing cannot pass the limit checked above.
+            Content::Open(file, size) => hashing.copy(file.take(size), &mut zip),
+            Content::Bytes(bytes) => hashing.copy(bytes.as_slice(), &mut zip),
+        };
+        let (bytes, sha256) = copied.map_err(|e| format!("{}: {e}", part.path))?;
+        total += bytes;
         entries.push(json!({
             "path": part.path,
-            "bytes": bytes.len(),
-            "sha256": hex(&Sha256::digest(&bytes)),
+            "bytes": bytes,
+            "sha256": sha256,
             "encrypted": part.encrypted,
             "what": part.what,
         }));
@@ -235,6 +290,32 @@ pub fn write_archive<W: Write + Seek>(
         zip.write_all(body.as_bytes()).map_err(|e| e.to_string())?;
     }
     zip.finish().map_err(|e| e.to_string())
+}
+
+/// Copies one entry's content into the open zip entry in chunks, and gives
+/// its size and SHA-256 (of the plain content, for the manifest).
+#[derive(Default)]
+struct Hashing {
+    buf: Vec<u8>,
+}
+
+impl Hashing {
+    fn copy(&mut self, mut from: impl Read, to: &mut impl Write) -> std::io::Result<(u64, String)> {
+        self.buf.resize(256 << 10, 0);
+        let mut digest = Sha256::new();
+        let mut bytes = 0u64;
+        loop {
+            let n = match from.read(&mut self.buf) {
+                Ok(0) => return Ok((bytes, hex(&digest.finalize()))),
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            digest.update(&self.buf[..n]);
+            to.write_all(&self.buf[..n])?;
+            bytes += n as u64;
+        }
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -552,6 +633,66 @@ mod tests {
         assert!(note.starts_with("captures/no-such-run-4560.screen.meta: the backend could not read it"), "{note}");
         let readme = String::from_utf8(read(&mut zip, "README.txt", None)).expect("utf-8");
         assert!(readme.contains("no-such-run-4560.screen.meta: the backend could not read it"), "{readme}");
+    }
+
+    /// A temporary file of `size` bytes with a repeating pattern, removed on drop.
+    struct TempCapture(std::path::PathBuf);
+
+    impl TempCapture {
+        fn new(tag: &str, size: usize) -> Self {
+            let path = std::env::temp_dir().join(format!("run-zip-test-{tag}-{}", std::process::id()));
+            let body: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            std::fs::write(&path, body).expect("write");
+            Self(path)
+        }
+
+        fn open(&self) -> Option<std::io::Result<(std::fs::File, u64)>> {
+            Some(std::fs::File::open(&self.0).and_then(|f| f.metadata().map(|m| (f, m.len()))))
+        }
+    }
+
+    impl Drop for TempCapture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_capture_larger_than_one_host_read_goes_in_whole() {
+        // APIARY#4609: a 35 MB guest PCAP came back cut at the 32 MiB read cap,
+        // and the whole archive was refused as over its own limit.
+        let size = host_fs::MAX_READ_BYTES as usize + 4097;
+        let capture = TempCapture::new("4609", size);
+        let parts = vec![Part {
+            path: "captures/linux-1.guest.pcap".into(),
+            source: Source::Host(Root::SandboxResults, "linux-1.guest.pcap".into()),
+            encrypted: true,
+            what: "pcap".into(),
+        }];
+        let built = write_archive_with(Cursor::new(Vec::new()), &json!({}), parts, &[], 768 << 20, |_, _| capture.open());
+        let mut zip = zip::ZipArchive::new(Cursor::new(built.expect("built").into_inner())).expect("a zip");
+        let expected = std::fs::read(&capture.0).expect("read");
+        assert_eq!(read(&mut zip, "captures/linux-1.guest.pcap", Some("infected")), expected);
+        let manifest: Value = serde_json::from_slice(&read(&mut zip, "manifest.json", None)).expect("json");
+        assert_eq!(manifest["entries"][0]["bytes"], size as u64);
+        assert_eq!(manifest["entries"][0]["sha256"], hex(&Sha256::digest(&expected)));
+        assert_eq!(manifest["not_included"].as_array().map(Vec::len), Some(0));
+    }
+
+    #[test]
+    fn a_host_file_over_what_the_archive_has_left_is_refused_before_it_is_read() {
+        let capture = TempCapture::new("4609-cap", 4096);
+        let parts = vec![
+            Part { path: "report/run.json".into(), source: Source::Bytes(vec![b'x'; 100]), encrypted: false, what: "record".into() },
+            Part {
+                path: "captures/linux-1.host.pcap".into(),
+                source: Source::Host(Root::SandboxResults, "linux-1.host.pcap".into()),
+                encrypted: true,
+                what: "pcap".into(),
+            },
+        ];
+        let err = write_archive_with(Cursor::new(Vec::new()), &json!({}), parts, &[], 4096, |_, _| capture.open()).expect_err("refused");
+        assert!(err.contains("-byte limit"), "{err}");
     }
 
     #[test]
