@@ -498,7 +498,7 @@ fn submit_child(
             // #4221: a URL run needs no sample; the host opens the URL in the
             // guest's browser. The Browser-only check takes URLs only.
             let url_run = marker_run.url.is_some();
-            if !url_run && !crate::payload_kind::opens_in_windows_guest(&classification) {
+            if !url_run && !crate::payload_kind::opens_in_windows_guest(classification) {
                 return Err("payload is not compatible with the Windows sandbox".into());
             }
             if child.analyzer_id == "browser-check" && !url_run {
