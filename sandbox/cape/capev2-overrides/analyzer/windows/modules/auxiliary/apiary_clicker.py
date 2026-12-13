@@ -185,6 +185,9 @@ class ApiaryClicker(Auxiliary, Thread):
         self.u.GetCursorPos(ctypes.byref(p))
         return p.x, p.y
 
+    def _shown(self, hwnd) -> bool:
+        return bool(self.u.IsWindow(hwnd) and self.u.IsWindowVisible(hwnd))
+
     def _root_at(self, x, y):
         return self.u.GetAncestor(self.u.WindowFromPoint(wintypes.POINT(x, y)), GA_ROOT)
 
@@ -253,23 +256,33 @@ class ApiaryClicker(Auxiliary, Thread):
             time.sleep(random.uniform(0.05, 0.1))
             hit = self.u.WindowFromPoint(wintypes.POINT(x, y))
         self.dialogs += 1
-        self.quiet_until = time.monotonic() + 2.0  # no idle click moves the cursor off the button
+        self.quiet_until = time.monotonic() + 12.0  # no idle click moves the cursor off the button
         if hit == button or self.u.GetAncestor(hit, GA_ROOT) == window:
-            # A dialog whose thread is still busy (the monitor dumping memory as it
-            # opens, seen live) may drop the first click: wait until it answers,
-            # click, and click again while it is still there.
-            attempt = 0
-            while attempt < 3:
-                attempt += 1
+            # A dialog whose thread is still busy as it opens (the monitor works in
+            # the process then, seen live for up to ~7 s) drops clicks: press only
+            # while it answers messages, and again while the button is still there.
+            started = time.monotonic()
+            presses = 0
+            while time.monotonic() - started < 10 and self._shown(button):
                 result = ctypes.c_size_t()
-                self.u.SendMessageTimeoutW(
-                    window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1500, ctypes.byref(result)
+                responsive = self.u.SendMessageTimeoutW(
+                    window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 300, ctypes.byref(result)
                 )
+                if not responsive:
+                    time.sleep(0.2)
+                    continue
+                if self._root_at(*self._cursor()) != window:
+                    self._move(x, y)
                 self._press()
-                time.sleep(0.4)
-                if not self.u.IsWindow(button) or not self.u.IsWindowVisible(button):
-                    break
-            log.info("apiary: clicked %s with the mouse (%d click(s))", what, attempt)
+                presses += 1
+                time.sleep(0.5)
+            log.info(
+                "apiary: clicked %s with the mouse (%d press(es), %s after %.1f s)",
+                what,
+                presses,
+                "closed" if not self._shown(button) else "still open",
+                time.monotonic() - started,
+            )
         else:
             result = ctypes.c_size_t()
             self.u.SendMessageTimeoutW(button, BM_CLICK, 0, 0, 0x0002, 2000, ctypes.byref(result))
