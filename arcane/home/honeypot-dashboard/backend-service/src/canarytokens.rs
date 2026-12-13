@@ -136,6 +136,35 @@ pub struct CreateBody {
     pub file_name: String,
     #[serde(default)]
     pub file_content_type: String,
+    /// APIARY#4522: a benchmark token. Its memo gets [`SELF_TEST_MEMO_PREFIX`],
+    /// which the adapter turns into a self-test fire routed to its own index
+    /// family, never `honeypot-v2-*` (no alert, no statistic).
+    #[serde(default)]
+    pub self_test: bool,
+}
+
+/// APIARY#4522: the memo marker of a self-test (benchmark) token. The adapter
+/// (`canarytokens-adapter/main.go`, `selfTestMemoPrefix`) recognises it on a
+/// fire, and Filebeat routes such fires to `canary-selftest-v1-*`. The memo is
+/// fixed at mint time, so whoever trips a token cannot set it; a normal mint
+/// may not use the marker.
+pub const SELF_TEST_MEMO_PREFIX: &str = "[apiary self-test] ";
+/// The index family self-test fires land in (Filebeat's indices rule).
+pub const SELF_TEST_INDEX_PATTERN: &str = "canary-selftest-v1-*";
+
+/// The memo sent upstream and stored, or why the request is refused.
+fn minted_memo(memo: &str, self_test: bool) -> Result<String, &'static str> {
+    let memo = memo.trim();
+    if memo.is_empty() {
+        return Err("memo is required");
+    }
+    let marked = memo.to_ascii_lowercase().starts_with(SELF_TEST_MEMO_PREFIX.trim_end());
+    match (self_test, marked) {
+        (false, true) => Err("the memo prefix is reserved for self-test tokens"),
+        (true, true) => Ok(memo.to_string()),
+        (true, false) => Ok(format!("{SELF_TEST_MEMO_PREFIX}{memo}")),
+        (false, false) => Ok(memo.to_string()),
+    }
 }
 
 /// The image types a web-image token may carry.
@@ -181,6 +210,7 @@ pub struct CreatedToken {
     pub hostname: String,
     pub created_by: String,
     pub created_at: String,
+    pub self_test: bool,
 }
 
 /// Marks a stored credential as sealed. Documents from before #3979 carry the
@@ -323,10 +353,7 @@ pub async fn create(
         ))?;
     let info = type_info(&body.token_type)
         .ok_or((StatusCode::BAD_REQUEST, "unsupported token_type".to_string()))?;
-    let memo = body.memo.trim().to_string();
-    if memo.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "memo is required".into()));
-    }
+    let memo = minted_memo(&body.memo, body.self_test).map_err(|problem| (StatusCode::BAD_REQUEST, problem.to_string()))?;
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
@@ -409,6 +436,7 @@ pub async fn create(
         "auth_token": sealed_auth,
         "created_by": body.created_by,
         "created_at": created_at,
+        "self_test": body.self_test,
     });
     state
         .es
@@ -424,7 +452,153 @@ pub async fn create(
         hostname: result["hostname"].as_str().unwrap_or("").to_string(),
         created_by: body.created_by,
         created_at,
+        self_test: body.self_test,
     }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/canarytokens/{id}/retire",
+    summary = "Retire a self-test canarytoken at its upstream authority (APIARY#4522); the record and its fires are kept.",
+    params(
+        ("id" = inline(String), Path, description = "Canarytoken id."),
+    ),
+    responses(
+        (status = 200, description = "Retired (or already retired): the record as stored, credential redacted.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 404, description = "No such record, store, or route for the values given.", body = String, content_type = "text/plain"),
+        (status = 409, description = "Not a self-test token: retiring real tokens is APIARY#4475.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
+        (status = 503, description = "A dependency this route needs is not configured or not reachable.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+/// APIARY#4522: a benchmark run retires its tokens when it ends. Only
+/// self-test tokens: retiring a real token needs #4475's lifecycle (pending,
+/// reconciliation, blocked downloads). Upstream `POST /delete` with the
+/// sealed management credential, then `retired_at`/`retired_by` on the
+/// record; a repeat answers the stored record.
+pub async fn retire(
+    State(state): State<AppState>,
+    binding: crate::trust::ActorBinding,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let retired_by = binding.bind("retired_by", crate::trust::ActorField::Username, "")?;
+    let record = state
+        .es
+        .get_doc(CANARY_INDEX, &id)
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?
+        .ok_or((StatusCode::NOT_FOUND, "no such token".to_string()))?;
+    if record["self_test"].as_bool() != Some(true) {
+        return Err((StatusCode::CONFLICT, "only self-test tokens are retired here; retiring real tokens is #4475".into()));
+    }
+    if record["retired_at"].as_str().is_some_and(|at| !at.is_empty()) {
+        return Ok(Json(redact_record(record)));
+    }
+    let base = base_url().ok_or((StatusCode::SERVICE_UNAVAILABLE, "not configured".to_string()))?;
+    let auth = open_secret(record["auth_token"].as_str().unwrap_or("")).ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "canary credential could not be read on this host".to_string(),
+    ))?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let upstream = client
+        .post(format!("{base}/delete"))
+        .json(&json!({"token": id, "auth": auth}))
+        .send()
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, format!("canarytokens: {error}")))?;
+    if !upstream.status().is_success() {
+        return Err((StatusCode::BAD_GATEWAY, format!("canarytokens: delete failed with status {}", upstream.status())));
+    }
+    let retired = json!({"retired_at": chrono::Utc::now().to_rfc3339(), "retired_by": retired_by});
+    state
+        .es
+        .update_doc(CANARY_INDEX, &id, retired.clone())
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let mut record = record;
+    if let (Some(object), Some(update)) = (record.as_object_mut(), retired.as_object()) {
+        object.extend(update.clone());
+    }
+    Ok(Json(redact_record(record)))
+}
+
+#[derive(Deserialize)]
+pub struct SelfTestQuery {
+    /// Only this token's fires.
+    #[serde(default)]
+    pub token: String,
+    /// Newest first; at most 500.
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/canarytokens/self-tests",
+    summary = "Self-test (benchmark) canarytoken fires, newest first (APIARY#4522); they never enter honeypot-v2-*.",
+    params(
+        ("token" = inline(Option<String>), Query, description = "Only this token's fires."),
+        ("size" = inline(Option<u64>), Query, description = "Rows, newest first; default 100, at most 500."),
+    ),
+    responses(
+        (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
+        (status = 400, description = "Rejected: the request was understood but its input is not acceptable.", body = String, content_type = "text/plain"),
+        (status = 502, description = "Elasticsearch (or a sibling it proxies) refused or failed the query.", body = String, content_type = "text/plain"),
+    ),
+    security(("serviceToken" = [])),
+)]
+pub async fn self_tests(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<SelfTestQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let result = state
+        .es
+        .search_index(&[SELF_TEST_INDEX_PATTERN], self_test_body(&query))
+        .await
+        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+    let rows: Vec<Value> = result["hits"]["hits"].as_array().into_iter().flatten().map(self_test_row).collect();
+    Ok(Json(json!({"total": result["hits"]["total"]["value"].as_u64().unwrap_or(rows.len() as u64), "rows": rows})))
+}
+
+fn self_test_body(query: &SelfTestQuery) -> Value {
+    let size = query.size.unwrap_or(100).clamp(1, 500);
+    let mut filter = vec![json!({"exists": {"field": "honeypot.self_test"}})];
+    let token = query.token.trim();
+    if !token.is_empty() {
+        filter.push(json!({"term": {"honeypot.token": token}}));
+    }
+    json!({
+        "size": size,
+        "track_total_hits": true,
+        "sort": [{"@timestamp": {"order": "desc", "unmapped_type": "date"}}],
+        "query": {"bool": {"filter": filter}},
+    })
+}
+
+/// One self-test fire, in the adapter's words (the line Filebeat nested
+/// under `honeypot.*`): `time` is when the token fired (upstream's alert
+/// time), `shipped_at` when Filebeat read the line (`@timestamp`; the family
+/// has no ingest pipeline to overwrite it), so the two give the delay.
+fn self_test_row(hit: &Value) -> Value {
+    let source = &hit["_source"];
+    let h = &source["honeypot"];
+    json!({
+        "id": hit["_id"],
+        "index": hit["_index"],
+        "time": h["timestamp"].as_str().unwrap_or(""),
+        "shipped_at": source["@timestamp"].as_str().unwrap_or(""),
+        "token": h["token"],
+        "token_type": h["token_type"],
+        "channel": h["channel"],
+        "src_ip": h["src_ip"],
+        "memo": h["memo"],
+        "src_data": h["src_data"],
+        "additional_data": h["additional_data"],
+    })
 }
 
 /// One history record's browser-facing shape: auth_token stripped,
@@ -518,6 +692,14 @@ pub fn page_token(record: &Value) -> Value {
     let hint = text(record, "filename_hint");
     if !hint.is_empty() {
         out["artifact"] = json!(hint);
+    }
+    // APIARY#4522: a benchmark token says so, and when it was retired.
+    if record["self_test"].as_bool() == Some(true) {
+        out["selfTest"] = json!(true);
+    }
+    let retired = text(record, "retired_at");
+    if !retired.is_empty() {
+        out["retiredAt"] = json!(retired);
     }
     out
 }
@@ -706,6 +888,7 @@ mod tests {
             file_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
             file_name: name.into(),
             file_content_type: kind.into(),
+            self_test: false,
         }
     }
 
@@ -751,6 +934,31 @@ mod tests {
         ] {
             assert!(adapter_webhook_url(value).is_none(), "accepted {value}");
         }
+    }
+
+    #[test]
+    fn a_self_test_memo_is_marked_and_the_marker_is_reserved() {
+        assert_eq!(minted_memo("  bench pdf ", true).as_deref(), Ok("[apiary self-test] bench pdf"));
+        assert_eq!(minted_memo("[apiary self-test] bench", true).as_deref(), Ok("[apiary self-test] bench"));
+        assert_eq!(minted_memo("payroll", false).as_deref(), Ok("payroll"));
+        assert_eq!(minted_memo("[APIARY self-test] fake", false), Err("the memo prefix is reserved for self-test tokens"));
+        assert_eq!(minted_memo("  ", true), Err("memo is required"));
+    }
+
+    #[test]
+    fn self_test_fires_are_read_from_their_own_family_only() {
+        assert!(!SELF_TEST_INDEX_PATTERN.starts_with("honeypot-"));
+        let body = self_test_body(&SelfTestQuery { token: " abc ".into(), size: Some(9999) });
+        assert_eq!(body["size"], 500);
+        assert_eq!(body["query"]["bool"]["filter"][1]["term"]["honeypot.token"], "abc");
+        let row = self_test_row(&json!({"_id": "e1", "_index": "canary-selftest-v1-2026.12",
+            "_source": {"@timestamp": "t2",
+                "honeypot": {"timestamp": "t1", "token": "abc", "token_type": "adobe_pdf", "channel": "DNS",
+                    "src_ip": "192.0.2.7", "memo": "[apiary self-test] x", "self_test": "canary-benchmark"}}}));
+        assert_eq!(row["time"], "t1");
+        assert_eq!(row["shipped_at"], "t2");
+        assert_eq!(row["channel"], "DNS");
+        assert_eq!(row["token_type"], "adobe_pdf");
     }
 
     #[test]
@@ -864,6 +1072,7 @@ mod tests {
             hostname: record["hostname"].as_str().unwrap().to_string(),
             created_by: record["created_by"].as_str().unwrap().to_string(),
             created_at: record["created_at"].as_str().unwrap().to_string(),
+            self_test: false,
         };
         let wire = serde_json::to_string(&created).unwrap();
         assert_no_credential(&wire);

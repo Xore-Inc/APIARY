@@ -114,7 +114,8 @@ for spec in "suricata-7d:${retention_days}d" \
   "zeek-60d:$((retention_days * 2))d" "zeek-proxy-60d:$((retention_days * 2))d" \
   "extracted-files-30d:${retention_days}d" \
   "dashboard-app-30d:${retention_days}d" \
-  "analysis-results-180d:$((retention_days * 6))d"; do
+  "analysis-results-180d:$((retention_days * 6))d" \
+  "canary-selftest-60d:$((retention_days * 2))d"; do
   name=${spec%%:*}
   age=${spec#*:}
   curl -fsS -X PUT "$es_url/_ilm/policy/$name" \
@@ -1304,6 +1305,35 @@ curl -fsS -X PUT "$es_url/_index_template/extracted-files" \
           "ip": { "type": "ip", "ignore_malformed": true },
           "port": { "type": "integer", "ignore_malformed": true }
         } }
+      }
+    }
+  }
+}
+JSON
+
+# APIARY#4522: canarytoken benchmark fires (filebeat.yml routes a line with
+# honeypot.self_test here instead of honeypot-v2-*). Same honeypot.* shape as
+# a real fire, kept apart so no alert or statistic reads it. No default
+# pipeline: these are results of a test, not attacker telemetry to enrich.
+# Monthly indices, so the policy keeps each month 30-60 days like zeek-60d.
+curl -fsS -X PUT "$es_url/_index_template/canary-selftest-events" \
+  -H 'Content-Type: application/json' \
+  --data-binary @- <<'JSON'
+{
+  "index_patterns": ["canary-selftest-v1-*"],
+  "priority": 470,
+  "template": {
+    "settings": {
+      "index.lifecycle.name": "canary-selftest-60d",
+      "index.number_of_replicas": 0,
+      "index.mapping.total_fields.limit": 300,
+      "index.mapping.ignore_malformed": true,
+      "index.refresh_interval": "5s"
+    },
+    "mappings": {
+      "properties": {
+        "honeypot": { "type": "flattened", "ignore_above": 32000 },
+        "logset": { "type": "keyword" }
       }
     }
   }

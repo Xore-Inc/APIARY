@@ -83,6 +83,37 @@ For each type: create → plant/open → observe the fire → confirm it lands.
    and it is never a reason to escalate on its own. Only an origin *outside*
    the list is an unexplained event.
 
+## Benchmark runs: self-test tokens (APIARY#4522)
+
+A token minted for a benchmark or this checklist must not alert or count. Mint
+it as a **self-test token**: `POST /api/v1/canarytokens` with
+`"self_test": true` (admin only). Then:
+
+- The backend prefixes the memo with `[apiary self-test] ` and stores
+  `self_test: true` on the record. A normal mint whose memo starts with that
+  prefix is refused, so a real token cannot pose as a test.
+- When the token fires, `canarytokens-adapter` sees the prefix on the memo,
+  which upstream fixed at mint time. It writes the line with
+  `self_test: "canary-benchmark"`.
+- Filebeat routes any line with `honeypot.self_test` to
+  `canary-selftest-v1-<yyyy.MM>.01`, never to `honeypot-v2-*`. No alert,
+  correlation or statistic reads that family. Retention is the ILM policy
+  `canary-selftest-60d`.
+- Benchmark fires are read with `GET /api/v1/canarytokens/self-tests?token=<id>`
+  (admin only). `time` is when upstream saw the fire and `shipped_at` is when
+  Filebeat read the line.
+- When the run is over, retire every token with
+  `POST /api/v1/canarytokens/<id>/retire` (self-test tokens only). This calls
+  upstream `/delete` with the sealed management credential, and the record
+  keeps `retired_at` and `retired_by`. Retiring real tokens is APIARY#4475.
+
+`scripts/canary-benchmark.py` does all four steps (`mint`, `carrier`, `fires`,
+`retire`) as a signed dev actor (#3866). For a `web_image` token it also
+writes the HTML carrier page that loads the image.
+
+A fire in `honeypot-v2-*` from a token whose memo carries the prefix is a
+routing failure. Report it; never delete the record.
+
 ## Types to cover
 
 The authoritative list is `TYPES` in
