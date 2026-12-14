@@ -29,6 +29,13 @@ written; the domain's TPM/NVRAM are not touched.
 
 Output: PRIMED.qcow2 (+ .sha256, 0400) and `PRIME ok` on stdout.
 
+`--webview2 SETUP.exe --webview2-sha256 HEX` (#4644, with --documents) stages
+Microsoft's Evergreen Standalone WebView2 installer: the host checks the pinned
+sha256 before staging it, the job installs it per machine only when its
+Authenticode signature is valid and Microsoft's, and the image is written only
+when the runtime reports a version (Windows 10 has none, and Acrobat Reader
+stops every PDF at "needs WebView2 to run" without it).
+
 `--documents` (#4622) primes the document apps instead, on an image whose
 browser is primed already. A document run otherwise stops at the same kind of
 chooser ("Select an app to open this .docx file", Word and LibreOffice both
@@ -188,6 +195,18 @@ def make_documents(directory):
     )
     (directory / "probe.pdf").write_bytes(pdf)
     return sorted(path.name for path in directory.iterdir() if path.name.startswith("probe."))
+
+
+def webview2_ok(text):
+    """--webview2 acceptance (#4644): the installer's signature was valid and
+    Microsoft's, and the runtime reports an installed version."""
+    line = next((line for line in text.splitlines() if line.startswith("WEBVIEW2 ")), "")
+    fields = dict(kv.split("=", 1) for kv in line.split()[1:] if "=" in kv)
+    return (
+        fields.get("signature") == "Valid"
+        and fields.get("microsoft") == "True"
+        and fields.get("version", "none") != "none"
+    )
 
 
 def documents_ok(text):
@@ -377,7 +396,16 @@ def main():
         action="store_true",
         help="prime the document apps (#4622) instead of the browser",
     )
+    parser.add_argument(
+        "--webview2",
+        help="with --documents: Microsoft's Evergreen Standalone WebView2 installer to install first (#4644)",
+    )
+    parser.add_argument(
+        "--webview2-sha256", help="the installer's pinned sha256; required with --webview2"
+    )
     args = parser.parse_args()
+    if args.webview2 and not (args.documents and args.webview2_sha256):
+        parser.error("--webview2 needs --documents and --webview2-sha256")
     global LAYOUT
     LAYOUT = LAYOUTS[args.layout]
     if os.geteuid() != 0:
@@ -433,6 +461,16 @@ def main():
         )
         (stage / "probe.ps1").write_text(probe, encoding="utf-8-sig")
         documents = make_documents(stage) if args.documents else []
+        if args.webview2:
+            setup = stage / "webview2-setup.exe"
+            shutil.copyfile(args.webview2, setup)
+            digest = run(["sha256sum", str(setup)]).split()[0]
+            if digest != args.webview2_sha256.lower():
+                sys.exit(
+                    f"the WebView2 installer's sha256 is {digest}, not the pinned one; nothing staged"
+                )
+            print(f"# WebView2 installer sha256 {digest} matches the pin", flush=True)
+            documents.append(setup.name)
         (stage / "job.json").write_text(
             json.dumps(
                 {
@@ -529,7 +567,7 @@ def main():
                     parts[0] + (":" + parts[1].split("=")[0] if parts[0] == "CHOICE" else "")
                 ] = dict(kv.split("=", 1) for kv in parts[1:] if "=" in kv)
         ok = (
-            documents_ok(text)
+            documents_ok(text) and (not args.webview2 or webview2_ok(text))
             if args.documents
             else (
                 clicks
