@@ -1,4 +1,4 @@
 # Fixture: an untagged name resolves to :latest.
 services:
   web:
-    image: ghcr.io/example-org/honeypot-dashboard-next
+    image: ghcr.io/example-org/honeypot-app
