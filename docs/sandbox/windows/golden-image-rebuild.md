@@ -219,6 +219,17 @@ LibreOffice's own first-start questions are turned off in its profile: the
 "Default file formats not registered" prompt and Document Recovery after an
 unclean exit.
 
+Windows 10 has no WebView2 Runtime (Windows 11 and Server 2025 ship it), and
+Acrobat Reader stops every PDF at "needs WebView2 to run" without it (#4644).
+For win10, pass Microsoft's Evergreen Standalone installer (x64, from
+`https://go.microsoft.com/fwlink/?linkid=2124701`) with its sha256:
+`--webview2 MicrosoftEdgeWebView2RuntimeInstallerX64.exe --webview2-sha256 HEX`.
+Download it on the homeserver and record the hash there. The host refuses a
+file that does not match the hash. The guest installs it per machine, offline,
+before Acrobat's first start, and only when `Get-AuthenticodeSignature` reports
+it Valid and signed by Microsoft Corporation. The image is written only when
+the runtime then reports a version (the `WEBVIEW2 ...` line of the log).
+
 Then it opens every type again. The image is written only when each type
 opened in its app with no chooser and no other window. Before the image is
 written, the probe files and their recent-file entries (Explorer, Office MRU,

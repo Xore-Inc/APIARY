@@ -261,6 +261,29 @@ function Open($f) {
 
 $types = @(".docx", ".xlsx", ".pdf", ".rtf", ".doc", ".xls")
 Start-Sleep -Seconds 30
+# #4644: Windows 10 has no WebView2 Runtime (Windows 11 and Server 2025 ship it), and
+# Acrobat Reader puts "needs WebView2 to run" in front of every PDF without it. The
+# host stages Microsoft's Evergreen Standalone installer (sha256-pinned there); it is
+# installed per machine, offline, only when its Authenticode signature is valid and
+# Microsoft's, before Acrobat's first start below.
+$wv2 = "C:\Analysis\Inbox\webview2-setup.exe"
+if (Test-Path $wv2) {
+  $sig = Get-AuthenticodeSignature -LiteralPath $wv2
+  $signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { "" }
+  $microsoft = $signer -match '(^|, )O=Microsoft Corporation(,|$)'
+  $wv2Version = "none"
+  if ($sig.Status -eq "Valid" -and $microsoft) {
+    $p = Start-Process -FilePath $wv2 -ArgumentList "/silent /install" -PassThru
+    if (-not $p.WaitForExit(900000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+    foreach ($k in "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+      "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}") {
+      $pv = (Get-ItemProperty -LiteralPath $k -Name pv -ErrorAction SilentlyContinue).pv
+      if ($pv -and $pv -ne "0.0.0.0") { $wv2Version = $pv; break }
+    }
+  }
+  Log ("WEBVIEW2 signature={0} microsoft={1} version={2}" -f $sig.Status, $microsoft, $wv2Version)
+  Remove-Item -LiteralPath $wv2 -Force -ErrorAction SilentlyContinue
+}
 # Real .doc and .xls files: the installed LibreOffice converts the staged .docx
 # and .xlsx (a renamed file would make Office ask about the format).
 $so = Join-Path $env:ProgramFiles "LibreOffice\program\soffice.com"
