@@ -27,28 +27,22 @@ RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-reco
 
 # #4574: Ghidra 12.2 (was 11.3.2). It already moves most of the bundled
 # libraries Aikido flagged (BouncyCastle 1.86, log4j 2.26.1, protobuf 4.31.0,
-# commons-* in the core). The rest of this step trims or replaces what the
-# headless service never uses or what 12.2 still ships vulnerable:
+# commons-* in the core). The full distribution stays: GhidraServer with its
+# yajsw service wrapper, BSim, and the Extensions/ tree of optional extension
+# zips. On top of it:
 # - Jython is an optional extension since Ghidra 12; export_json.py is a
 #   Jython script, so the bundled Jython extension is installed into
-#   Ghidra/Extensions (the install-time extension location).
-# - Extensions/ (the remaining extension zips and Eclipse plugins) is removed:
-#   nothing is installed from it.
-# - GhidraServer's yajsw service wrapper (netty 4.2.6, commons-*, groovy) only
-#   runs a Ghidra Server as a system service; it is data, not on the classpath.
-# - The BSim feature (PostgreSQL JDBC 42.7.13, h2, a PostgreSQL source tarball)
-#   is a database-backed similarity search; no module depends on it and the
-#   service never starts it.
-# - guava 32.1.3 (core, CVE-2026-102554) is replaced by guava 33.8.0-jre with
-#   the failureaccess 1.0.3 it requires, both from Maven Central and checked
-#   against maven-jars.sha256 (bump the versions and that file together).
+#   Ghidra/Extensions (the install-time extension location), as is the
+#   MachineLearning extension.
+# - replace_jars.py swaps the bundled jars that 12.2 still ships vulnerable for
+#   the patched Maven Central releases in maven-jars.list, checked by sha256
+#   (guava and BouncyCastle in the core, ASM in Emulation, PostgreSQL JDBC in
+#   BSim, netty and commons-* in yajsw).
 ARG GHIDRA_VERSION=12.2
 ARG GHIDRA_BUILD_DATE=20261016
 ARG GHIDRA_SHA256=2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
-ARG GUAVA_VERSION=33.8.0-jre
-ARG FAILUREACCESS_VERSION=1.0.3
-COPY maven-jars.sha256 /tmp/maven-jars.sha256
-# the pipes end in `sha256sum -c -`, whose exit status already decides this step
+COPY maven-jars.list replace_jars.py /tmp/jars/
+# the pipe ends in `sha256sum -c -`, whose exit status already decides this step
 # hadolint ignore=DL4006
 RUN curl -fsSL -o /tmp/ghidra.zip \
       "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_${GHIDRA_VERSION}_build/ghidra_${GHIDRA_VERSION}_PUBLIC_${GHIDRA_BUILD_DATE}.zip" \
@@ -56,19 +50,12 @@ RUN curl -fsSL -o /tmp/ghidra.zip \
     && unzip -q /tmp/ghidra.zip -d /opt \
     && mv "/opt/ghidra_${GHIDRA_VERSION}_PUBLIC" /opt/ghidra \
     && rm /tmp/ghidra.zip \
-    && unzip -q "/opt/ghidra/Extensions/Ghidra/ghidra_${GHIDRA_VERSION}_PUBLIC_${GHIDRA_BUILD_DATE}_Jython.zip" \
-         -d /opt/ghidra/Ghidra/Extensions \
-    && rm -rf /opt/ghidra/Extensions \
-         /opt/ghidra/Ghidra/Features/GhidraServer/data/yajsw-stable-* \
-         /opt/ghidra/Ghidra/Features/BSim \
-    && lib=/opt/ghidra/Ghidra/Framework/Generic/lib \
-    && rm "$lib"/guava-*.jar "$lib"/failureaccess-*.jar \
-    && curl -fsSL -o "$lib/guava-${GUAVA_VERSION}.jar" \
-      "https://repo1.maven.org/maven2/com/google/guava/guava/${GUAVA_VERSION}/guava-${GUAVA_VERSION}.jar" \
-    && curl -fsSL -o "$lib/failureaccess-${FAILUREACCESS_VERSION}.jar" \
-      "https://repo1.maven.org/maven2/com/google/guava/failureaccess/${FAILUREACCESS_VERSION}/failureaccess-${FAILUREACCESS_VERSION}.jar" \
-    && (cd "$lib" && sha256sum -c /tmp/maven-jars.sha256) \
-    && rm /tmp/maven-jars.sha256 \
+    && for ext in Jython MachineLearning; do \
+         unzip -q "/opt/ghidra/Extensions/Ghidra/ghidra_${GHIDRA_VERSION}_PUBLIC_${GHIDRA_BUILD_DATE}_${ext}.zip" \
+           -d /opt/ghidra/Ghidra/Extensions || exit 1; \
+       done \
+    && python3 /tmp/jars/replace_jars.py /opt/ghidra /tmp/jars/maven-jars.list \
+    && rm -rf /tmp/jars \
     && chmod +x /opt/ghidra/support/analyzeHeadless
 
 COPY server.py /opt/service/server.py
