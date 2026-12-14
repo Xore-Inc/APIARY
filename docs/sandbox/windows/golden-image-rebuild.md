@@ -203,17 +203,26 @@ persona. It opens each type as a run does (copied to Downloads with the Mark
 of the Web) and uses UI Automation to find the controls, then real pointer
 input to press them. On the Windows 11 chooser the controls are only visible
 through its WinUI child window, so the job looks there as well. It picks Word,
-Excel or Acrobat (LibreOffice where Office is not installed) and presses
+Excel or Acrobat, and presses
 "Always" (or ticks "Always use this app" and presses OK on the older chooser).
 It answers each first-start notice with "No, don't send optional data",
 Accept, Done, Next or Yes, and never with "Sign in" or "Enable Editing". The
 document stays in Protected View. During a run, the guest orchestrator's
 dialog clicker presses "Enable Editing" for documents.
 
+Word and Excel are picked only where Office is activated (`OSPP.VBS
+/dstatus` reports `---LICENSED---`). Where it is not (the win10 image carries
+Office unlicensed, see the Office note above) or not installed (server2025),
+LibreOffice Writer and Calc are picked: an unlicensed Word or Excel opens the
+Activation Wizard on every start, offline, so a run would stop there instead.
+LibreOffice's own first-start questions are turned off in its profile: the
+"Default file formats not registered" prompt and Document Recovery after an
+unclean exit.
+
 Then it opens every type again. The image is written only when each type
 opened in its app with no chooser and no other window. Before the image is
 written, the probe files and their recent-file entries (Explorer, Office MRU,
-Acrobat) are removed. The UserChoice ProgIds are in `prime-guest.txt`
+Acrobat, LibreOffice) are removed. The UserChoice ProgIds are in `prime-guest.txt`
 (`CHOICE` lines).
 
 ### Evaluation watermark (#4296)

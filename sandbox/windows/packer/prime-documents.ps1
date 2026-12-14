@@ -110,9 +110,22 @@ $Tree = [System.Windows.Automation.TreeScope]
 $CT = [System.Windows.Automation.ControlType]
 $dl = Join-Path $env:USERPROFILE "Downloads"
 $appProcs = "WINWORD", "EXCEL", "Acrobat", "AcroRd32", "soffice.bin", "soffice"
+# An Office that is installed but not activated (the win10 image: the retail key
+# belongs to the win11 one) shows its Activation Wizard on every start, offline
+# for good. A person without a working Office uses LibreOffice, so it goes first.
+$officeLicensed = $false
+foreach ($ospp in @("$env:ProgramFiles\Microsoft Office\Office16\OSPP.VBS", "${env:ProgramFiles(x86)}\Microsoft Office\Office16\OSPP.VBS")) {
+  if (Test-Path $ospp) {
+    $status = & cscript.exe //nologo $ospp /dstatus 2>&1 | Out-String
+    if ($status -match "LICENSE STATUS:\s+---LICENSED---") { $officeLicensed = $true }
+  }
+}
+Log "OFFICE licensed=$officeLicensed"
+$writer = if ($officeLicensed) { @("Word", "LibreOffice Writer") } else { @("LibreOffice Writer", "Word") }
+$calc = if ($officeLicensed) { @("Excel", "LibreOffice Calc") } else { @("LibreOffice Calc", "Excel") }
 $prefer = @{
-  ".docx" = @("Word", "LibreOffice Writer"); ".doc" = @("Word", "LibreOffice Writer"); ".rtf" = @("Word", "LibreOffice Writer")
-  ".xlsx" = @("Excel", "LibreOffice Calc"); ".xls" = @("Excel", "LibreOffice Calc"); ".pdf" = @("Adobe Acrobat", "Adobe Acrobat Reader")
+  ".docx" = $writer; ".doc" = $writer; ".rtf" = $writer
+  ".xlsx" = $calc; ".xls" = $calc; ".pdf" = @("Adobe Acrobat", "Adobe Acrobat Reader")
 }
 # Labels pressed on a first-start dialog, in this order of preference. Never
 # "Sign in", "Enable Editing" or anything that changes what a document may do.
@@ -259,6 +272,18 @@ if (Test-Path $so) {
   foreach ($c in "probe.doc", "probe.xls") { if (Test-Path "$conv\$c") { Copy-Item "$conv\$c" "C:\Analysis\Inbox\$c" -Force } }
   Remove-Item $conv -Recurse -Force -ErrorAction SilentlyContinue
 }
+# LibreOffice asks on every start to become the default for Microsoft formats
+# ("Default file formats not registered"), and after any unclean exit it opens
+# Document Recovery first. Neither is a question a sample's victim gets, so
+# the profile (made by the conversion above) turns both off.
+$lo = Join-Path $env:APPDATA "LibreOffice\4\user\registrymodifications.xcu"
+if (Test-Path $lo) {
+  $xcu = [IO.File]::ReadAllText($lo)
+  $loQuiet = '<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="PerformFileExtCheck" oor:op="fuse"><value>false</value></prop></item>' +
+    '<item oor:path="/org.openoffice.Office.Recovery/RecoveryInfo"><prop oor:name="Enabled" oor:op="fuse"><value>false</value></prop></item>'
+  if ($xcu -notmatch 'PerformFileExtCheck" oor:op="fuse"><value>false') { [IO.File]::WriteAllText($lo, $xcu.Replace("</oor:items>", "$loQuiet`n</oor:items>")) }
+  Log ("LIBREOFFICE quiet={0}" -f ([IO.File]::ReadAllText($lo) -match "PerformFileExtCheck"))
+}
 $types = @($types | Where-Object { Test-Path "C:\Analysis\Inbox\probe$_" })
 Log ("TYPES {0}" -f ($types -join " "))
 foreach ($ext in $types) {
@@ -333,6 +358,14 @@ foreach ($app in "Word", "Excel") {
 foreach ($k in Get-ChildItem "HKCU:\Software\Adobe\Adobe Acrobat\DC\AVGeneral\cRecentFiles" -ErrorAction SilentlyContinue) {
   $v = (Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).tDIText
   if ("$v" -match "probe\.") { Remove-Item $k.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
+}
+# LibreOffice keeps its recent files and the recovery copies of the probes in
+# the profile.
+Remove-Item (Join-Path $env:APPDATA "LibreOffice\4\user\backup\*") -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path $lo) {
+  $xcu = [IO.File]::ReadAllText($lo)
+  $kept = ($xcu -split "`n") | Where-Object { -not ($_ -match "probe\." -and $_ -match "<item ") }
+  [IO.File]::WriteAllText($lo, ($kept -join "`n"))
 }
 $left = @(Get-ChildItem "$env:APPDATA\Microsoft\Windows\Recent", $dl -Filter "probe*" -ErrorAction SilentlyContinue).Count
 Log ("CLEAN recent_left={0}" -f $left)
