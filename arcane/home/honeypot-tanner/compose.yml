@@ -164,13 +164,26 @@ services:
     tmpfs:
       - /tmp
     restart: unless-stopped
+    # #4629: phpox really evaluates attacker PHP (php_code_injection,
+    # php_object_injection, rfi). It sits only on phpox_net, which is
+    # internal (no gateway, no route out) and shared with tanner alone, so
+    # an evaluated payload reaches nothing but tanner's request. Each
+    # evaluation is its own `php -n` child with process/network functions
+    # disabled, a 3 s CPU and wall limit and 32 MB (server.php); the pids
+    # limit caps what a payload can spawn even past that.
     networks:
-      - tanner_local
+      - phpox_net
+    hostname: customer-portal-02
+    # The image's HEALTHCHECK (any answer to GET) is acted on by the autoheal
+    # sidecar, like tanner_redis_relay above.
+    labels:
+      - autoheal=true
     deploy:
       resources:
         limits:
           cpus: "1.0"
           memory: 1G
+          pids: 64
   tanner_api:
     <<: *runtime-defaults
     build: ./tanner/tanner
@@ -293,9 +306,11 @@ services:
     # http://tanner:8090 over that stack's attachable overlay; Compose aliases
     # this container `tanner` there too. tanner_local stays first and keeps
     # the default route, so the overlay adds no egress path.
+    # phpox_net (#4629): internal, only tanner and tanner_phpox; adds no route.
     networks:
       - tanner_local
       - snare_decoy
+      - phpox_net
     deploy:
       resources:
         limits:
@@ -331,6 +346,12 @@ networks:
   tanner_local:
     driver: bridge
     internal: ${TANNER_AIR_GAPPED:-false}
+  # #4629: tanner -> tanner_phpox only. internal: true always (not tied to
+  # TANNER_AIR_GAPPED): the sandbox that evaluates attacker PHP never gets
+  # a route out, whatever tanner_local allows for the rfi download.
+  phpox_net:
+    driver: bridge
+    internal: true
   # #3593 option 1: the overlay the swarm stack sensor-snare owns
   # (10.200.29.0/24). Only tanner joins it (hp-tanner-docker and the other
   # tanner services do not). Exists once
