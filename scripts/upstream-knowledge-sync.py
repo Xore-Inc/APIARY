@@ -233,6 +233,39 @@ def http_get(url: str, timeout: int = 600, headers: dict | None = None) -> bytes
         return resp.read()
 
 
+# One stalled connection or one 5xx from a CDN edge used to cost a daily feed
+# the whole day and trip the freshness alarm (#4571: urlhaus, one HTTP 502;
+# #4632: the same for spamhaus-drop in upstream-reputation-feeds.py). A daily
+# export download is retried a few times within the run instead.
+FEED_ATTEMPTS = 3
+FEED_RETRY_PAUSE_S = 30
+FEED_TRANSIENT_STATUS = {429, 500, 502, 503, 504}
+_sleep = time.sleep
+
+
+def http_get_retry(url: str, timeout: int = 120, headers: dict | None = None) -> bytes:
+    """`http_get` with a bounded retry of transport errors (timeout, reset) and
+    transient statuses. A 4xx other than 429 is raised at once (a bad key or a
+    moved export is not transient). The error text never carries the URL."""
+    for attempt in range(1, FEED_ATTEMPTS + 1):
+        try:
+            return http_get(url, timeout=timeout, headers=headers)
+        except urllib.error.HTTPError as e:
+            if e.code not in FEED_TRANSIENT_STATUS or attempt == FEED_ATTEMPTS:
+                raise
+            why = f"HTTP {e.code}"
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            if attempt == FEED_ATTEMPTS:
+                raise
+            why = type(getattr(e, "reason", e)).__name__
+        print(
+            f"upstream-knowledge-sync: attempt {attempt}/{FEED_ATTEMPTS} failed ({why}), retrying",
+            file=sys.stderr,
+        )
+        _sleep(FEED_RETRY_PAUSE_S * attempt)
+    raise AssertionError("unreachable")
+
+
 def http_get_to(url: str, root: str, path: str, timeout: int = 3600) -> tuple[str, int]:
     """Streams a large download to `path` (inside `root`); returns (sha256, bytes)."""
     req = urllib.request.Request(checked_url(url), headers={"User-Agent": USER_AGENT})
@@ -953,9 +986,11 @@ def fetch_abusech(root: str, feed: str, key: str) -> str:
         raise PermissionError("no abuse.ch Auth-Key (see docs/OPERATIONS.md, upstream feeds)")
     url = ABUSECH_EXPORTS[feed].format(key=key)
     try:
-        data = http_get(url, timeout=300)
+        data = http_get_retry(url, timeout=120)
     except urllib.error.HTTPError as e:
         raise ValueError(f"{feed}: HTTP {e.code} from the export") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise OSError(f"{feed}: {type(getattr(e, 'reason', e)).__name__}") from None
     if data[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             data = zf.read(zf.namelist()[0])
