@@ -69,6 +69,9 @@ pub const TYPES: &[TokenType] = &[
     TokenType { id: "web_image", label: "Custom web image", description: "A web bug behind your own image; fires on load.", download_fmt: "", content_type: "", filename_suffix: "", requires_upload: true, supports_snippet: false },
     TokenType { id: "windows_dir", label: "Windows Folder token", description: "A desktop.ini + icon bundle that fires when the folder is opened in Explorer.", download_fmt: "zip", content_type: "application/zip", filename_suffix: ".zip", requires_upload: false, supports_snippet: false },
     TokenType { id: "qr_code", label: "QR code", description: "A PNG QR code that fires when scanned and opened.", download_fmt: "qr_code", content_type: "image/png", filename_suffix: ".png", requires_upload: false, supports_snippet: false },
+    // APIARY#4522: the URL and hostname themselves are the bait (no file to download).
+    TokenType { id: "web", label: "Web bug (URL)", description: "A URL that fires when anything fetches it: a browser, a link in a document or a mail, a script.", download_fmt: "", content_type: "", filename_suffix: "", requires_upload: false, supports_snippet: false },
+    TokenType { id: "dns", label: "DNS hostname", description: "A hostname that fires when it is resolved, even when nothing connects to it.", download_fmt: "", content_type: "", filename_suffix: "", requires_upload: false, supports_snippet: false },
 ];
 
 fn base_url() -> Option<String> {
@@ -776,6 +779,14 @@ mod page_tests {
         managed["record"]["honeypot"]["token_type"] = json!("aws_keys");
         assert_eq!(page_trigger(&managed)["type"], "aws_keys");
         assert_eq!(page_trigger(&managed)["manageUrl"], "https://canary.example.test/manage");
+    }
+
+    #[test]
+    fn a_url_or_hostname_token_has_no_artifact_to_download() {
+        for id in ["web", "dns"] {
+            let info = type_info(id).expect("offered");
+            assert!(info.download_fmt.is_empty() && !info.requires_upload);
+        }
     }
 
     #[test]

@@ -135,7 +135,7 @@ Two things suppress a repeat fire, and a benchmark has to allow for both:
 
 The authoritative list is `TYPES` in
 `arcane/home/honeypot-dashboard/backend-service/src/canarytokens.rs`. As of
-2026-09-01 it is six:
+2026-12-14 it is eight (`web` and `dns` added for APIARY#4522):
 
 | id | what fires it | notes |
 |---|---|---|
@@ -145,6 +145,12 @@ The authoritative list is `TYPES` in
 | `web_image` | loading the image from a page or client that fetches it | requires an upload at creation time |
 | `windows_dir` | opening the extracted folder in Windows Explorer | `desktop.ini` + icon bundle; needs a real Explorer, not a file manager |
 | `qr_code` | scanning the PNG and following the URL | |
+| `web` | anything fetching the URL: a browser, a link in a document or a mail, a script | no artifact; the URL is the bait |
+| `dns` | anything resolving the hostname, even without connecting | no artifact; the hostname is the bait. A resolver that already cached the name does not ask again |
+
+Not offered: `aws_keys` and `kubeconfig`. Upstream mints them only with its AWS
+infrastructure (`AWSID_URL`) and its mTLS Kubernetes channel (port 6443), and
+this deployment has neither (APIARY#4522).
 
 ## Known origins
 

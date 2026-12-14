@@ -28,7 +28,10 @@ Carriers: upstream builds the PDF, .docx, .xlsx, folder zip and QR PNG, and
 `carrier` downloads those. A `web_image` token is an image URL, so its carrier
 is an HTML page that loads the image, written here. `--image` lets you pick the
 image; the default is a 1x1 PNG generated on the spot, so there is no external
-file and nothing captured is used.
+file and nothing captured is used. A `web` or `dns` token is a URL or a
+hostname with nothing to download: its carrier is a Windows Internet Shortcut
+(`.url`) to the URL (`http://<hostname>/` for `dns`), and the path is printed
+together with the URL for a URL run.
 """
 
 from __future__ import annotations
@@ -207,6 +210,16 @@ def carrier(args: argparse.Namespace) -> None:
             f'<body><h1>Quarterly figures</h1><p>Loading chart&hellip;</p><img src="{url}" alt="chart"></body></html>\n'
         )
         print(page)
+        return
+    kind_of = record.get("token_type")
+    if kind_of in ("web", "dns"):
+        url = record["token_url"] if kind_of == "web" else f"http://{record['hostname']}/"
+        if not re.fullmatch(r"https?://[^\s\r\n]+", url):
+            sys.exit(f"carrier: {args.id} has no usable URL")
+        shortcut = out / f"canary-{args.id[:12]}.url"
+        shortcut.write_text(f"[InternetShortcut]\r\nURL={url}\r\n")
+        print(shortcut)
+        print(url)
         return
     status, payload, kind = call(
         "GET", f"/api/v1/canarytokens/{urllib.parse.quote(args.id)}/download"
