@@ -91,6 +91,10 @@ pub struct WorkbenchChild {
     /// to purge the job's export files.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub job: String,
+    /// When the reconcile first saw the host working on this child (#4621).
+    /// Its analysis time counts from here, not from when it was queued.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub started_at: String,
 }
 
 /// A share link's record on its run (#4102): who made it, when it expires, and
