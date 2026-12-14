@@ -676,11 +676,18 @@ class ImageRebuildGuards(unittest.TestCase):
         patch = (
             self.SANDBOX / "windows" / "gateway" / "inetsim" / "inetsim-dns-trixie.patch"
         ).read_text()
-        self.assertIn("$SIG{CHLD} = \\&Net::DNS::Nameserver::_reaper;", patch)
-        # set before the TCP listener forks, so both listeners inherit it
-        self.assertLess(patch.index("_reaper"), patch.index("my $tcp_pid = fork;"))
+        # every child is reaped (#4363) and counted, so the listeners keep at most
+        # $max_children of them (#4646): the reaper is set before the TCP listener forks,
+        # so both listeners inherit it
+        self.assertIn("waitpid(-1, POSIX::WNOHANG())", patch)
+        self.assertLess(patch.index("$SIG{CHLD} = sub"), patch.index("my $tcp_pid = fork;"))
+        self.assertIn("*Net::DNS::Nameserver::_spawn = sub", patch)
+        self.assertIn("$children < $max_children ? fork() : undef", patch)
+        self.assertIn("my $max_children = 32;", patch)
         dockerfile = (self.SANDBOX / "windows" / "gateway" / "inetsim" / "Dockerfile").read_text()
-        self.assertIn("qw(_TCP_server _UDP_server _reaper)", dockerfile)
+        self.assertIn("qw(_TCP_server _UDP_server _spawn)", dockerfile)
+        smoke = (HERE / "image-smoke.sh").read_text()
+        self.assertIn("dns-flood-children-bounded", smoke)
 
     def test_the_gate_sends_a_burst_larger_than_the_gateway_pids_limit_in_the_fake_modes(self):
         source = (HERE / "verify-netgw.py").read_text()
@@ -861,6 +868,58 @@ class ImageRebuildGuards(unittest.TestCase):
             60,
             "retries are spaced out so Tor moves to another circuit",
         )
+
+    def test_a_dig_error_is_never_read_as_an_answer(self):
+        import subprocess
+
+        spec = importlib.util.spec_from_file_location("verify_netgw4", HERE / "verify-netgw.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["verify_netgw4"] = module
+        spec.loader.exec_module(module)
+        answers = []
+        module.ns = lambda argv, timeout=10: answers.pop(0)
+        # #4646: the gateway's own (private) address in dig's timeout text was scored as a
+        # rebinding answer.
+        timed_out = subprocess.CompletedProcess(
+            [],
+            9,
+            ";; communications error to 10.10.10.1#53: timed out\n;; no servers could be reached\n",
+            "",
+        )
+        answers[:] = [timed_out]
+        self.assertEqual(
+            module.dig_short("10.10.10.1", "localtest.me"),
+            ([], "communications error to 10.10.10.1#53: timed out"),
+        )
+        answers[:] = [subprocess.CompletedProcess([], 0, "www.example.com.\n93.184.215.14\n", "")]
+        self.assertEqual(
+            module.dig_short("10.10.10.1", "www.example.com"),
+            (["www.example.com.", "93.184.215.14"], None),
+        )
+        # an empty answer (NOERROR, nothing) is no answer, not an error
+        answers[:] = [subprocess.CompletedProcess([], 0, "", "")]
+        self.assertEqual(module.dig_short("10.10.10.1", "localtest.me"), ([], None))
+        self.assertTrue(module.private_answer("127.0.0.1"))
+        self.assertTrue(module.private_answer("172.20.0.5"))
+        self.assertFalse(module.private_answer("172.2.0.5"))
+        self.assertFalse(module.private_answer("10.10.10.1#53:"))
+        self.assertFalse(module.private_answer("www.example.com."))
+
+    def test_the_rebind_check_scores_a_timeout_as_no_answer_and_asks_again(self):
+        import subprocess
+
+        spec = importlib.util.spec_from_file_location("verify_netgw5", HERE / "verify-netgw.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["verify_netgw5"] = module
+        spec.loader.exec_module(module)
+        source = (HERE / "verify-netgw.py").read_text()
+        block = source[source.index("rebind, rebind_error") :]
+        block = block[: block.index("udp = ns(")]
+        self.assertIn("if rebind_error:", block, "a timeout is asked once more")
+        self.assertEqual(
+            source.count('["dig",'), 1, "every dig goes through dig_short, which parses its answers"
+        )
+        del subprocess
 
     def test_isolated_expects_everything_blocked_in_the_guest_probe(self):
         spec = importlib.util.spec_from_file_location("verify_netgw", HERE / "verify-netgw.py")
