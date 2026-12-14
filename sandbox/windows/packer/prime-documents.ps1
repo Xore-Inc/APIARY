@@ -110,9 +110,22 @@ $Tree = [System.Windows.Automation.TreeScope]
 $CT = [System.Windows.Automation.ControlType]
 $dl = Join-Path $env:USERPROFILE "Downloads"
 $appProcs = "WINWORD", "EXCEL", "Acrobat", "AcroRd32", "soffice.bin", "soffice"
+# An Office that is installed but not activated (the win10 image: the retail key
+# belongs to the win11 one) shows its Activation Wizard on every start, offline
+# for good. A person without a working Office uses LibreOffice, so it goes first.
+$officeLicensed = $false
+foreach ($ospp in @("$env:ProgramFiles\Microsoft Office\Office16\OSPP.VBS", "${env:ProgramFiles(x86)}\Microsoft Office\Office16\OSPP.VBS")) {
+  if (Test-Path $ospp) {
+    $status = & cscript.exe //nologo $ospp /dstatus 2>&1 | Out-String
+    if ($status -match "LICENSE STATUS:\s+---LICENSED---") { $officeLicensed = $true }
+  }
+}
+Log "OFFICE licensed=$officeLicensed"
+$writer = if ($officeLicensed) { @("Word", "LibreOffice Writer") } else { @("LibreOffice Writer", "Word") }
+$calc = if ($officeLicensed) { @("Excel", "LibreOffice Calc") } else { @("LibreOffice Calc", "Excel") }
 $prefer = @{
-  ".docx" = @("Word", "LibreOffice Writer"); ".doc" = @("Word", "LibreOffice Writer"); ".rtf" = @("Word", "LibreOffice Writer")
-  ".xlsx" = @("Excel", "LibreOffice Calc"); ".xls" = @("Excel", "LibreOffice Calc"); ".pdf" = @("Adobe Acrobat", "Adobe Acrobat Reader")
+  ".docx" = $writer; ".doc" = $writer; ".rtf" = $writer
+  ".xlsx" = $calc; ".xls" = $calc; ".pdf" = @("Adobe Acrobat", "Adobe Acrobat Reader")
 }
 # Labels pressed on a first-start dialog, in this order of preference. Never
 # "Sign in", "Enable Editing" or anything that changes what a document may do.
