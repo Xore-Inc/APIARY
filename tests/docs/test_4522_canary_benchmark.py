@@ -48,7 +48,7 @@ def test_a_url_or_dns_token_is_carried_by_an_internet_shortcut(tmp_path, monkeyp
         "token_url": "",
         "hostname": "abc1.canary.example.test",
     }
-    monkeypatch.setattr(bench, "record_of", lambda token: record)
+    monkeypatch.setattr(bench, "record_of", lambda token, wait=0: record)
     path, url = bench.carried("abcdefgh12345", tmp_path)
     assert url == "http://abc1.canary.example.test/"
     assert (

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # canary-benchmark-timer.sh: the scheduled canarytoken benchmark (APIARY#4522).
-# Runs `canary-benchmark.py matrix` over the cells file through two short-lived
-# ssh tunnels to the homeserver's backend (the API side on 8081, the upload
-# side on 8082), with the dev credential pair (0600 files, see
-# canary-benchmark.py). Every token is a self-test token and is retired, every
+# Runs `canary-benchmark.py matrix` over the cells file through short-lived ssh
+# tunnels to the homeserver's backend: the regular instance (8081) for the
+# canarytokens, the mounted one (8082) for uploads and the workbench. Uses the
+# dev credential pair (0600 files, see canary-benchmark.py). Every token is a self-test token and is retired, every
 # run archived. One JSON line per cell goes to
 # ~/.local/state/apiary/canary-benchmark/<UTC stamp>.jsonl; exit 1 on a FAIL.
 #   CANARY_BENCH_SSH    ssh alias of the homeserver (default homeserver)
@@ -30,5 +30,5 @@ for _ in $(seq 1 50); do
   (exec 3<>/dev/tcp/127.0.0.1/18182) 2>/dev/null && break
   sleep 0.2
 done
-CANARY_BENCH_BACKEND_URL=http://127.0.0.1:18181 CANARY_BENCH_UPLOAD_URL=http://127.0.0.1:18182 \
+CANARY_BENCH_BACKEND_URL=http://127.0.0.1:18181 CANARY_BENCH_MOUNTED_URL=http://127.0.0.1:18182 \
   python3 -I "$here/canary-benchmark.py" matrix "$cells" --out "$state/carriers" | tee "$state/$stamp.jsonl"
