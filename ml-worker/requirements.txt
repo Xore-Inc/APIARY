@@ -4,10 +4,10 @@
 # a 9.x client against an 8.x server is unsupported. Dependabot ignores majors
 # of this package for this directory (.github/dependabot.yml); 9.x minors and
 # patches flow.
-elasticsearch==9.5.1
+elasticsearch==9.6.1
 
 # ML core
-scikit-learn==1.9.1
+scikit-learn==1.10.0
 joblib==1.6.0
 # numpy 2.5.5, verified 2026-11-27 (B5a, #3941) against the interpreter
 # ml-worker/Dockerfile ships: python:3.15-slim, digest-pinned. Treat the
