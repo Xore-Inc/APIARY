@@ -167,6 +167,41 @@ class GuardRefresh(unittest.TestCase):
 
     SANDBOX = HERE.parent
 
+    def lock_path(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        return Path(d.name) / "egress.lock"
+
+    def test_a_busy_egress_gateway_is_waited_for_then_fails_past_the_wait(self):
+        holders = ["windows", "windows", ""]
+        slept = []
+        self.patch(egress_holder=lambda own: holders.pop(0), log=lambda message: None)
+        netgw.wait_for_egress("linux", 60, sleep=slept.append)
+        self.assertEqual(holders, [])
+        self.assertEqual(len(slept), 2, "it polls while the other route holds the gateway")
+        self.patch(egress_holder=lambda own: "windows")
+        with self.assertRaisesRegex(netgw.NetgwError, "in use by the windows sandbox"):
+            netgw.wait_for_egress("linux", 0, sleep=slept.append)
+
+    def test_the_busy_check_and_the_start_are_one_step_under_the_egress_lock(self):
+        import fcntl
+
+        lock = self.lock_path()
+        seen = []
+
+        def fake_up(profile, mode, **kw):
+            with open(lock) as other:
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    seen.append("free")
+                except BlockingIOError:
+                    seen.append("held")
+
+        self.patch(EGRESS_LOCK=lock, egress_holder=lambda own: "", _up=fake_up)
+        netgw.up("linux", "guarded", job="j", result_dir="/x")
+        netgw.up("linux", "fakenet", job="j", result_dir="/x")
+        self.assertEqual(seen, ["held", "free"], "only the real-network modes take the lock")
+
     def patch(self, **attrs):
         for name, value in attrs.items():
             original = getattr(netgw, name)
@@ -285,6 +320,8 @@ class GuardRefresh(unittest.TestCase):
             guard_loaded_text=lambda: "table inet x {}",
             refresh_ours=lambda cfg: order.append("refresh") or [],
             verify_static=fake_verify,
+            egress_holder=lambda own: "",
+            EGRESS_LOCK=self.lock_path(),
         )
         with self.assertRaises(Stop):
             netgw.up("linux", "tor", job="j", result_dir="/nonexistent")

@@ -83,6 +83,26 @@ sweep_stranded_claims
 
 processed=0
 
+# #4641: one real-network run at a time across the Linux and Windows routes
+# (netgw.py: one egress gateway). A real-network request whose gateway the Linux
+# route holds is left unclaimed in the spool, where the backend reads it as
+# waiting, and the drain polls until the gateway is free, instead of failing at
+# once. A request older than WINDOWS_SANDBOX_EGRESS_WAIT_SECS (the backend's 6 h
+# queue cap, #4621) is no longer held back and fails as before.
+netgw_py=${WINDOWS_SANDBOX_NETGW_PY:-/usr/local/libexec/honeypot-sandbox/netgw.py}
+egress_wait_secs=${WINDOWS_SANDBOX_EGRESS_WAIT_SECS:-21600}
+egress_poll_secs=${WINDOWS_SANDBOX_EGRESS_POLL_SECS:-15}
+declare -A egress_announced=()
+egress_holder_for() {
+  local request=$1 mode mtime
+  mode=$(jq -r '.options.network_mode // "isolated"' "$request" 2>/dev/null) || return 1
+  case $mode in tor | guarded | proxy) ;; *) return 1 ;; esac
+  mtime=$(stat -c %Y "$request" 2>/dev/null) || return 1
+  (($(date +%s) - mtime < egress_wait_secs)) || return 1
+  [[ -f $netgw_py ]] || return 1
+  python3 -I "$netgw_py" egress-holder windows 2>/dev/null
+}
+
 # #4459: list the spool again after each pass. A request written (and resolved by
 # the web-requests handler) while this drain was busy was never seen, and its own
 # trigger found the lock held. A later pass leaves a request whose sample is not
@@ -91,6 +111,7 @@ pass=0
 while :; do
   pass=$((pass + 1))
   handled=0
+  waiting=0
   for request in "$request_dir"/*.request; do
     sha=$(basename "$request" .request)
     handled=$((handled + 1))
@@ -117,6 +138,16 @@ while :; do
     # Claim the request before detonating. If the host dies mid-run the file is
     # already out of the spool, so the path unit will not hand the same sample
     # back on the next boot.
+    holder=$(egress_holder_for "$request") || holder=""
+    if [[ -n $holder ]]; then
+      if [[ -z ${egress_announced[$sha]:-} ]]; then
+        echo "leaving $sha unclaimed: the egress gateway is in use by the $holder sandbox (one real-network run at a time)" >&2
+        egress_announced[$sha]=1
+      fi
+      waiting=$((waiting + 1))
+      continue
+    fi
+
     claimed="$request.running"
     mv -f "$request" "$claimed"
 
@@ -147,6 +178,8 @@ while :; do
     fi
   done
   ((handled)) || break
+  # Only requests waiting for the egress gateway were left this pass.
+  ((handled > waiting)) || sleep "$egress_poll_secs"
 done
 
 echo "windows sandbox worker: $processed request(s) processed"

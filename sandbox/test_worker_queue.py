@@ -114,6 +114,64 @@ class WorkerQueueTests(unittest.TestCase):
         self.assertTrue((self.root / "inbox" / "failed" / f"{'c' * 64}-run_a.json").exists())
         self.assertFalse(self.run_log.exists(), "nothing ran")
 
+    def stand_in_netgw(self, busy_answers):
+        """A netgw.py stand-in whose egress-holder answers "windows" busy_answers
+        times, then nothing (#4641)."""
+        counter = Path(self.tmp.name) / "holder-calls"
+        # nosemgrep: AIK_py_LFI -- test fixture: tmpdir path, hardcoded name
+        (self.libexec / "netgw.py").write_text(
+            "import os, sys\n"
+            f"counter = {str(counter)!r}\n"
+            "n = int(open(counter).read()) if os.path.exists(counter) else 0\n"
+            "open(counter, 'w').write(str(n + 1))\n"
+            f"if sys.argv[1:] == ['egress-holder', 'linux'] and n < {busy_answers}:\n"
+            "    print('windows')\n"
+        )
+        self.env.update(WORKER_EGRESS_POLL_SECS="0")
+        return counter
+
+    def queue_mode(self, run_id, mode):
+        job = {
+            "version": 1,
+            "sha256": SHA,
+            "requested_at": "2026-12-14T05:19:00Z",
+            "run_options": {"run_id": run_id, "network_mode": mode},
+        }
+        # nosemgrep: AIK_py_LFI -- test fixture: tmpdir path, literal job name
+        (self.root / "inbox" / "queued" / f"{SHA}-{run_id}.json").write_text(json.dumps(job))
+
+    def test_a_guarded_job_waits_while_the_other_route_holds_the_egress_gateway(self):
+        self.stand_in_netgw(busy_answers=3)
+        self.queue_mode("run_g", "guarded")
+        self.queue_mode("run_i", "isolated")
+        res = self.run_worker()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(
+            self.run_log.read_text().splitlines(),
+            ["run_i present", "run_g present"],
+            "the isolated job does not wait; the guarded one runs once the gateway is free",
+        )
+        self.assertEqual(list((self.root / "inbox" / "failed").iterdir()), [])
+        self.assertEqual(res.stderr.count("leaving"), 1, "announced once, not every poll")
+        self.assertIn("in use by the windows sandbox", res.stderr)
+
+    def test_a_waiting_job_stays_queued_when_the_pass_ends(self):
+        self.stand_in_netgw(busy_answers=10**6)
+        self.env.update(WORKER_EGRESS_PASS_SECS="0")
+        self.queue_mode("run_g", "tor")
+        res = self.run_worker()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((self.root / "inbox" / "queued" / f"{SHA}-run_g.json").exists())
+        self.assertFalse(self.run_log.exists(), "nothing ran")
+
+    def test_past_the_wait_cap_a_job_is_no_longer_held_back(self):
+        self.stand_in_netgw(busy_answers=10**6)
+        self.env.update(WORKER_EGRESS_WAIT_SECS="0")
+        self.queue_mode("run_g", "guarded")
+        res = self.run_worker()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.run_log.read_text().splitlines(), ["run_g present"])
+
 
 if __name__ == "__main__":
     unittest.main()

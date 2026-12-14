@@ -1206,7 +1206,7 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
         }
         if is_serial_sandbox_route(&child.analyzer_id) {
             let load = if matches!(child.state.as_str(), "queued" | "claimed") {
-                route_load(&child.analyzer_id, &run.payload_sha256, &run.id, &status)
+                route_load(child, &run.payload_sha256, &run.id, &status)
             } else {
                 RouteLoad::default()
             };
@@ -1251,11 +1251,53 @@ fn is_serial_sandbox_route(analyzer_id: &str) -> bool {
 }
 
 /// What a serial route's host is doing besides this child (#4621): other runs
-/// it is running now, and other runs waiting.
+/// it is running now, and other runs waiting. `egress` (#4641): for a
+/// real-network child, the runs the other sandbox route is running, since both
+/// routes share one egress gateway and its host holds this child back while
+/// the other route has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RouteLoad {
     running: usize,
     waiting: usize,
+    egress: usize,
+}
+
+/// The network modes that go out through the shared egress gateway (netgw.py
+/// REAL_NET_MODES): one such run at a time across the Linux and Windows routes.
+fn uses_egress_gateway(child: &WorkbenchChild) -> bool {
+    child
+        .run_options
+        .as_ref()
+        .is_some_and(|options| matches!(options.network_mode.as_str(), "tor" | "guarded" | "proxy"))
+}
+
+/// The sandbox route whose gateway competes with this one for the egress gateway.
+fn egress_peer_route(analyzer_id: &str) -> Option<&'static str> {
+    match analyzer_id {
+        "linux-sandbox" => Some("windows-sandbox"),
+        "windows-sandbox" | "browser-check" => Some("linux-sandbox"),
+        _ => None,
+    }
+}
+
+/// How many runs a route's host is running now: its spool's claimed requests
+/// and, for the Linux route, the worker's running jobs.
+fn running_on_route(analyzer_id: &str, status: &Value) -> usize {
+    let mut running = 0;
+    if let Some(root) = marker_root(analyzer_id).filter(|root| host().configured(*root)) {
+        if let Ok(entries) = host().list(root, &ListFilter { files_only: true, ..Default::default() }) {
+            running += entries.iter().filter(|entry| entry.name.ends_with(".request.running")).count();
+        }
+    }
+    if analyzer_id == "linux-sandbox" {
+        running += status["jobs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|job| job["state"].as_str() == Some("running"))
+            .count();
+    }
+    running
 }
 
 /// The other runs' requests in a route's spool (#4621): `.request` waits for
@@ -1276,7 +1318,8 @@ fn spool_load<'a>(names: impl IntoIterator<Item = &'a str>, hash: &str) -> Route
 
 /// The child's route load: its spool and, for the Linux route, whose handoff
 /// moves a request into the worker's own queue at once, that queue's jobs.
-fn route_load(analyzer_id: &str, hash: &str, run_id: &str, status: &Value) -> RouteLoad {
+fn route_load(child: &WorkbenchChild, hash: &str, run_id: &str, status: &Value) -> RouteLoad {
+    let analyzer_id = child.analyzer_id.as_str();
     let mut load = RouteLoad::default();
     if let Some(root) = marker_root(analyzer_id).filter(|root| host().configured(*root)) {
         if let Ok(entries) = host().list(root, &ListFilter { files_only: true, ..Default::default() }) {
@@ -1293,6 +1336,11 @@ fn route_load(analyzer_id: &str, hash: &str, run_id: &str, status: &Value) -> Ro
                 "queued" => load.waiting += 1,
                 _ => {}
             }
+        }
+    }
+    if uses_egress_gateway(child) {
+        if let Some(peer) = egress_peer_route(analyzer_id) {
+            load.egress = running_on_route(peer, status);
         }
     }
     load
@@ -1312,12 +1360,14 @@ fn pace_serial_child(child: &mut WorkbenchChild, load: RouteLoad, now: chrono::D
     let waiting = matches!(child.state.as_str(), "queued" | "claimed");
     let within_cap = chrono::DateTime::parse_from_rfc3339(&child.created_at)
         .map_or(true, |created| now < created + HOST_QUEUE_WAIT_CAP);
-    if waiting && load.running > 0 && within_cap {
+    if waiting && (load.running > 0 || load.egress > 0) && within_cap {
         child.queue_deadline = (now + chrono::Duration::seconds(child.options.max_queue_age_seconds)).to_rfc3339();
         child.deadline = (now + timeout).to_rfc3339();
-        child.reason = match load.waiting {
-            0 => "waiting for the host-side worker: it is running another run of this route".to_string(),
-            n => format!(
+        child.reason = match (load.running, load.waiting) {
+            (0, _) => "waiting for the egress gateway: the other sandbox route is running a run (one real-network run at a time)"
+                .to_string(),
+            (_, 0) => "waiting for the host-side worker: it is running another run of this route".to_string(),
+            (_, n) => format!(
                 "waiting for the host-side worker: it is running another run of this route, {n} more waiting"
             ),
         };
@@ -1965,7 +2015,7 @@ mod tests {
             queue_deadline: (created + chrono::Duration::minutes(15)).to_rfc3339(),
             ..Default::default()
         };
-        pace_serial_child(&mut child, RouteLoad { running: 1, waiting: 3 }, now);
+        pace_serial_child(&mut child, RouteLoad { running: 1, waiting: 3, ..Default::default() }, now);
         assert_eq!(child.queue_deadline, (now + chrono::Duration::seconds(900)).to_rfc3339());
         assert_eq!(child.deadline, (now + chrono::Duration::seconds(1800)).to_rfc3339());
         assert_eq!(child.reason, "waiting for the host-side worker: it is running another run of this route, 3 more waiting");
@@ -1978,7 +2028,7 @@ mod tests {
         // A running marker that never goes away holds it no longer than the cap.
         let stale = created + HOST_QUEUE_WAIT_CAP + chrono::Duration::minutes(1);
         let before = child.queue_deadline.clone();
-        pace_serial_child(&mut child, RouteLoad { running: 1, waiting: 0 }, stale);
+        pace_serial_child(&mut child, RouteLoad { running: 1, waiting: 0, ..Default::default() }, stale);
         assert_eq!(child.queue_deadline, before);
     }
 
@@ -1992,7 +2042,7 @@ mod tests {
             deadline: (now - chrono::Duration::minutes(5)).to_rfc3339(),
             ..Default::default()
         };
-        pace_serial_child(&mut child, RouteLoad { running: 0, waiting: 4 }, now);
+        pace_serial_child(&mut child, RouteLoad { running: 0, waiting: 4, ..Default::default() }, now);
         assert_eq!(child.started_at, now.to_rfc3339());
         assert_eq!(child.deadline, (now + chrono::Duration::seconds(1800)).to_rfc3339());
         // Only the first sighting moves it.
@@ -2000,6 +2050,36 @@ mod tests {
         child.state = "running".into();
         pace_serial_child(&mut child, RouteLoad::default(), now + chrono::Duration::minutes(10));
         assert_eq!(child.deadline, deadline);
+    }
+
+    #[test]
+    fn a_real_network_child_waits_while_the_other_route_holds_the_egress_gateway() {
+        // #4641: a guarded Linux run queued behind a Windows guarded run is held
+        // back by its worker; its deadlines move and the reason says why.
+        let now = chrono::Utc::now();
+        let created = now - chrono::Duration::minutes(40);
+        let mut child = WorkbenchChild {
+            analyzer_id: "linux-sandbox".into(),
+            state: "claimed".into(),
+            options: crate::workbench_domain::default_options("linux-sandbox"),
+            created_at: created.to_rfc3339(),
+            deadline: (created + chrono::Duration::minutes(30)).to_rfc3339(),
+            queue_deadline: (created + chrono::Duration::minutes(15)).to_rfc3339(),
+            run_options: Some(crate::run_options::RunOptions { network_mode: "guarded".into(), ..Default::default() }),
+            ..Default::default()
+        };
+        assert!(uses_egress_gateway(&child));
+        pace_serial_child(&mut child, RouteLoad { egress: 1, ..Default::default() }, now);
+        assert_eq!(child.queue_deadline, (now + chrono::Duration::seconds(900)).to_rfc3339());
+        assert!(child.started_at.is_empty());
+        assert_eq!(
+            child.reason,
+            "waiting for the egress gateway: the other sandbox route is running a run (one real-network run at a time)"
+        );
+        child.run_options = Some(crate::run_options::RunOptions { network_mode: "fakenet".into(), ..Default::default() });
+        assert!(!uses_egress_gateway(&child), "the fake modes never wait for the egress gateway");
+        assert_eq!(egress_peer_route("browser-check"), Some("linux-sandbox"));
+        assert_eq!(egress_peer_route("ghidra"), None);
     }
 
     #[test]
@@ -2013,7 +2093,7 @@ mod tests {
             format!("{}.request.failed", "d".repeat(64)),
             format!("{}.request.missing-sample", "e".repeat(64)),
         ];
-        assert_eq!(spool_load(names.iter().map(String::as_str), &own), RouteLoad { running: 1, waiting: 2 });
+        assert_eq!(spool_load(names.iter().map(String::as_str), &own), RouteLoad { running: 1, waiting: 2, ..Default::default() });
     }
 
     #[test]
