@@ -1,6 +1,6 @@
 --- a/usr/share/perl5/INetSim/DNS.pm
 +++ b/usr/share/perl5/INetSim/DNS.pm
-@@ -66,7 +66,23 @@
+@@ -66,7 +66,58 @@
  
      $0 = 'inetsim_' . INetSim::Config::getConfigParameter("DNS_ServiceName");
      INetSim::Log::MainLog("started (PID $CPID)", INetSim::Config::getConfigParameter("DNS_ServiceName"));
@@ -9,14 +9,49 @@
 +    # listeners, but it croaks outside the process that loaded the module, so serve the
 +    # TCP and UDP listeners directly. The alarm limit is large enough to never expire.
 +    my $listen_forever = 2147483647;
-+    # start_server() forks each listener through _spawn, which installs Net::DNS::Nameserver's
-+    # _reaper as SIGCHLD handler; the listeners fork one child per query (UDP and TCP). Serving
-+    # them directly skipped that, so every answered query left a zombie behind and the
-+    # container's pids limit stopped the resolver for good after a few hundred queries (#4363).
-+    $SIG{CHLD} = \&Net::DNS::Nameserver::_reaper;
++    # The listeners fork one child per query (UDP and TCP) through Net::DNS::Nameserver's
++    # _spawn. The gateway container's limits break that twice over:
++    # - every answered query must be reaped, or it stays a zombie and the pids limit stops
++    #   the resolver after a few hundred queries (#4363);
++    # - the children must be bounded. A guest's burst of reverse lookups on the container's
++    #   one CPU had about 140 children alive at once, each a copy of this Perl process; the
++    #   container reached its 512 MiB limit and the OOM killer ended INetSim (#4646). _spawn
++    #   also dies outright when a fork fails.
++    # So each listener counts its children: past $max_children, or when fork fails, it
++    # answers the query itself. That is slower, but it is backpressure (the socket buffer
++    # queues, and a client retries a query the buffer dropped), not a dead resolver.
++    my $max_children = 32;
++    my $children = 0;
++    $SIG{CHLD} = sub {
++        local ($!, $?);
++        while ((my $pid = waitpid(-1, POSIX::WNOHANG())) > 0) {
++            $children-- if $children > 0;
++        }
++    };
++    {
++        no warnings 'redefine';
++        *Net::DNS::Nameserver::_spawn = sub {
++            my $coderef = shift;
++            my $pid = $children < $max_children ? fork() : undef;
++            if (!defined $pid) {
++                eval { $coderef->(); 1 }
++                    or INetSim::Log::MainLog("query failed: $@", INetSim::Config::getConfigParameter("DNS_ServiceName"));
++                return 0;
++            }
++            if ($pid) {
++                $children++;
++                return $pid;
++            }
++            local $SIG{TERM} = 'DEFAULT';
++            local $SIG{CHLD} = 'DEFAULT';
++            $coderef->();
++            exit 0;
++        };
++    }
 +    my $tcp_pid = fork;
 +    die "fork failed: $!" unless defined $tcp_pid;
 +    if ($tcp_pid == 0) {
++        $children = 0;
 +        $server->_TCP_server($_, $server->{LocalPort}, $listen_forever) for @{ $server->{LocalAddr} };
 +        exit 0;
 +    }
