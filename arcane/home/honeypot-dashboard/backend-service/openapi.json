@@ -19054,7 +19054,7 @@
             "serviceToken": []
           }
         ],
-        "summary": "The run viewer's Network section (apiary-dashboard#612, step 3): one tab's table (HTTP requests, connections, DNS requests or the IDS's network threats) written out as a display region, filtered by text and importance and paged, with the run's capture files (PCAP, TLS key log) and their links.",
+        "summary": "The run viewer's Network section (apiary-dashboard#612, step 3): one tab's table (HTTP requests, connections, DNS requests, with whether and when a canarytoken hostname's token fired, or the IDS's network threats) written out as a display region, filtered by text and importance and paged, with the run's capture files (PCAP, TLS key log) and their links.",
         "tags": [
           "reports"
         ]

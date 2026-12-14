@@ -16,6 +16,19 @@ other route to its port 8081. Secrets are read from 0600 files only.
   canary-benchmark.py carrier ID OUT_DIR                   -> the file a victim would open
   canary-benchmark.py fires ID                             -> the token's self-test fires
   canary-benchmark.py retire ID                            -> the retired record
+  canary-benchmark.py cell TYPE ROUTE GUEST MODE [--out D] -> one matrix cell, end to end, as JSON
+  canary-benchmark.py matrix CELLS_FILE [--out D]          -> every cell of the file; exit 1 on a FAIL
+
+`cell` mints a fresh self-test token, builds its carrier, queues a sandbox run
+of it through the payload workbench (a file run, or a URL run for web_image,
+web and dns), waits for the run, reads the token's fires, retires the token and
+archives the run. Its verdict: in a mode that delivers (guarded, tor, proxy)
+the token must fire; in one that does not (fakenet, isolated, mitm without
+egress) it must not fire and the run's DNS tab must show the token's hostname
+(the callback was attempted and captured). A CELLS_FILE has one cell per line,
+`TYPE ROUTE GUEST MODE` (`#` starts a comment), e.g.
+`ms_word windows-sandbox win11 guarded`. GUEST is the guest image
+(`win11`, `win10`, `server2025`; `default` on the Linux route).
 
 Environment:
   CANARY_BENCH_BACKEND_URL      default http://127.0.0.1:8081
@@ -23,18 +36,23 @@ Environment:
   CANARY_BENCH_KEY_FILE         default ~/.config/apiary/dev-actor-signing-key.pem
   CANARY_BENCH_AUDIENCE         default apiary-backend:api
   CANARY_BENCH_ACTOR            default canary-benchmark
+  CANARY_BENCH_UPLOAD_URL       default http://127.0.0.1:8082 (the backend's write/upload side)
 
 Carriers: upstream builds the PDF, .docx, .xlsx, folder zip and QR PNG, and
 `carrier` downloads those. A `web_image` token is an image URL, so its carrier
 is an HTML page that loads the image, written here. `--image` lets you pick the
 image; the default is a 1x1 PNG generated on the spot, so there is no external
-file and nothing captured is used.
+file and nothing captured is used. A `web` or `dns` token is a URL or a
+hostname with nothing to download: its carrier is a Windows Internet Shortcut
+(`.url`) to the URL (`http://<hostname>/` for `dns`), and the path is printed
+together with the URL for a URL run.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import calendar
 import html
 import http.client
 import json
@@ -102,27 +120,41 @@ def assertion(method: str, path: str) -> str:
     return f"{signing_input}.{b64url(sign(key, signing_input.encode()))}"
 
 
-def backend() -> tuple[str, str, int]:
+DEFAULT_URLS = {
+    "CANARY_BENCH_BACKEND_URL": "http://127.0.0.1:8081",
+    "CANARY_BENCH_UPLOAD_URL": "http://127.0.0.1:8082",
+}
+
+
+def backend(env: str = "CANARY_BENCH_BACKEND_URL") -> tuple[str, str, int]:
     """The backend's scheme, host and port. Only http(s) to a host the operator
     configured: this script never follows a URL it was handed by a response."""
-    base = urllib.parse.urlsplit(
-        os.environ.get("CANARY_BENCH_BACKEND_URL", "http://127.0.0.1:8081")
-    )
+    base = urllib.parse.urlsplit(os.environ.get(env, DEFAULT_URLS[env]))
     if base.scheme not in ("http", "https") or not base.hostname or base.path not in ("", "/"):
-        sys.exit("CANARY_BENCH_BACKEND_URL must be http(s)://host[:port]")
+        sys.exit(f"{env} must be http(s)://host[:port]")
     return base.scheme, base.hostname, base.port or (443 if base.scheme == "https" else 80)
 
 
-def call(method: str, path: str, body: dict | None = None) -> tuple[int, bytes, str]:
-    scheme, host, port = backend()
+def call(
+    method: str,
+    path: str,
+    body: dict | None = None,
+    *,
+    raw: bytes | None = None,
+    base_env: str = "CANARY_BENCH_BACKEND_URL",
+) -> tuple[int, bytes, str]:
+    scheme, host, port = backend(base_env)
     token = secret_file("CANARY_BENCH_TOKEN_FILE", CONFIG / "dev-service-token").read_text().strip()
     headers = {"x-service-token": token, "x-actor-assertion": assertion(method, path)}
     data = None
     if body is not None:
         data = json.dumps(body).encode()
         headers["content-type"] = "application/json"
+    elif raw is not None:
+        data = raw
+        headers["content-type"] = "application/octet-stream"
     connection = (http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection)(
-        host, port, timeout=60
+        host, port, timeout=120
     )
     try:
         connection.request(method, path, body=data, headers=headers)
@@ -156,13 +188,17 @@ def tiny_png() -> bytes:
 
 
 def mint(args: argparse.Namespace) -> None:
+    print(json.dumps(minted(args.type, args.memo, args.image), indent=2))
+
+
+def minted(kind: str, memo: str | None = None, image: str | None = None) -> dict:
     body: dict = {
-        "token_type": args.type,
-        "memo": args.memo or f"bench {args.type} {time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}",
+        "token_type": kind,
+        "memo": memo or f"bench {kind} {time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}",
         "self_test": True,
     }
-    if args.type == "web_image":
-        image = Path(args.image).read_bytes() if args.image else tiny_png()
+    if kind == "web_image":
+        image = Path(image).read_bytes() if image else tiny_png()
         body.update(
             file_base64=base64.b64encode(image).decode(),
             file_name="pixel.png",
@@ -173,7 +209,7 @@ def mint(args: argparse.Namespace) -> None:
         sys.exit(
             f"mint: the backend did not mark {record.get('id')} as a self-test token; retire it by hand"
         )
-    print(json.dumps(record, indent=2))
+    return record
 
 
 TOKEN_ID = re.compile(r"[A-Za-z0-9]{8,64}")
@@ -196,8 +232,14 @@ def record_of(token: str) -> dict:
 
 
 def carrier(args: argparse.Namespace) -> None:
-    out = Path(args.out_dir)
+    for line in carried(args.id, Path(args.out_dir)):
+        print(line)
+
+
+def carried(token: str, out: Path) -> list[str]:
+    """The carrier's path (and, for a URL token, the URL to open)."""
     out.mkdir(parents=True, exist_ok=True)
+    args = argparse.Namespace(id=token)
     record = record_of(args.id)
     if record.get("token_type") == "web_image":
         url = html.escape(record["token_url"], quote=True)
@@ -206,8 +248,15 @@ def carrier(args: argparse.Namespace) -> None:
             '<!doctype html>\n<html><head><meta charset="utf-8"><title>Quarterly figures</title></head>\n'
             f'<body><h1>Quarterly figures</h1><p>Loading chart&hellip;</p><img src="{url}" alt="chart"></body></html>\n'
         )
-        print(page)
-        return
+        return [str(page), record["token_url"]]
+    kind_of = record.get("token_type")
+    if kind_of in ("web", "dns"):
+        url = record["token_url"] if kind_of == "web" else f"http://{record['hostname']}/"
+        if not re.fullmatch(r"https?://[^\s\r\n]+", url):
+            sys.exit(f"carrier: {args.id} has no usable URL")
+        shortcut = out / f"canary-{args.id[:12]}.url"
+        shortcut.write_text(f"[InternetShortcut]\r\nURL={url}\r\n")
+        return [str(shortcut), url]
     status, payload, kind = call(
         "GET", f"/api/v1/canarytokens/{urllib.parse.quote(args.id)}/download"
     )
@@ -219,31 +268,177 @@ def carrier(args: argparse.Namespace) -> None:
         suffix = {"ms_word": ".docx", "ms_excel": ".xlsx"}.get(record.get("token_type", ""), ".bin")
     path = out / f"canary-{args.id[:12]}{suffix}"
     path.write_bytes(payload)
-    print(path)
+    return [str(path)]
 
 
 def fires(args: argparse.Namespace) -> None:
-    query = urllib.parse.urlencode({"token": args.id, "size": 100})
-    print(
-        json.dumps(
-            json.loads(ok(*call("GET", f"/api/v1/canarytokens/self-tests?{query}"), "fires")),
-            indent=2,
-        )
-    )
+    print(json.dumps(fired(args.id), indent=2))
+
+
+def fired(token: str) -> dict:
+    query = urllib.parse.urlencode({"token": token, "size": 100})
+    return json.loads(ok(*call("GET", f"/api/v1/canarytokens/self-tests?{query}"), "fires"))
 
 
 def retire(args: argparse.Namespace) -> None:
-    print(
-        json.dumps(
-            json.loads(
-                ok(
-                    *call("POST", f"/api/v1/canarytokens/{urllib.parse.quote(args.id)}/retire"),
-                    "retire",
-                )
+    print(json.dumps(retired(args.id), indent=2))
+
+
+def retired(token: str) -> dict:
+    return json.loads(
+        ok(*call("POST", f"/api/v1/canarytokens/{urllib.parse.quote(token)}/retire"), "retire")
+    )
+
+
+# --- One matrix cell, end to end (APIARY#4522's scripted rerun) ---
+
+DELIVERING = ("guarded", "tor", "proxy")
+URL_TYPES = ("web_image", "web", "dns")
+TERMINAL = ("completed", "skipped", "failed", "timed_out", "cancelled")
+RUN_ID = re.compile(r"run_[0-9a-f]{16,64}")
+
+
+def upload(path: Path) -> str:
+    """The carrier as a new sample (administrators only); its SHA-256."""
+    query = urllib.parse.urlencode({"filename": path.name})
+    answer = json.loads(
+        ok(
+            *call(
+                "POST",
+                f"/api/v1/payloads/upload?{query}",
+                raw=path.read_bytes(),
+                base_env="CANARY_BENCH_UPLOAD_URL",
             ),
-            indent=2,
+            "upload",
         )
     )
+    sha = answer.get("sha256") or answer.get("payload", {}).get("sha256", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha or ""):
+        sys.exit(f"upload: no sha256 in the answer: {json.dumps(answer)[:300]}")
+    return sha
+
+
+def queue(route: str, guest: str, mode: str, *, sha: str = "", url: str = "") -> dict:
+    run_options = {"network_mode": mode, "duration_seconds": 120}
+    if guest != "default":
+        run_options["guest_image"] = guest
+    body = {
+        "recipe_id": "one-off",
+        "recipe_name": "One-off analysis",
+        "analyzers": [{"analyzer_id": route, "run": run_options}],
+    }
+    if url:
+        body.update(target_url=url, url_mode="open")
+    else:
+        body["payload_sha256"] = sha
+    answer = json.loads(ok(*call("POST", "/api/v1/workbench/runs", body), "queue"))
+    if answer.get("reused"):
+        sys.exit(f"queue: the backend reused run {answer['run'].get('id')}; a cell needs a new run")
+    return answer["run"]
+
+
+def child_of(run: dict, route: str) -> dict:
+    return next((c for c in run.get("children", []) if c.get("analyzer_id") == route), {})
+
+
+def wait_run(run_id: str, route: str, timeout: int) -> dict:
+    if not RUN_ID.fullmatch(run_id):
+        sys.exit(f"not a run id: {run_id!r}")
+    end = time.monotonic() + timeout
+    while True:
+        run = json.loads(ok(*call("GET", f"/api/v1/workbench/runs/{run_id}"), "run"))
+        run = run.get("run", run)
+        if child_of(run, route).get("state") in TERMINAL or time.monotonic() > end:
+            return run
+        time.sleep(30)
+
+
+def captured(run_id: str, route: str, hostname: str) -> bool:
+    """The run's DNS tab names the token's hostname: the guest tried to call back."""
+    query = urllib.parse.urlencode({"q": hostname})
+    status, payload, _ = call(
+        "GET", f"/api/v1/workbench/runs/{run_id}/viewer/{route}/network/dns?{query}"
+    )
+    if status != 200:
+        return False
+    region = json.loads(payload).get("region", {})
+    return any(table.get("rows") for table in region.get("tables", []))
+
+
+def archive(run_id: str) -> None:
+    ok(
+        *call("POST", "/api/v1/workbench/runs/archive", {"ids": [run_id], "archived": True}),
+        "archive",
+    )
+
+
+def verdict(mode: str, state: str, fires: int, was_captured: bool) -> str:
+    """A delivering mode must fire; any other must not, and must have captured the attempt."""
+    if state != "completed":
+        return "FAIL"
+    if mode in DELIVERING:
+        return "PASS" if fires else "FAIL"
+    return "PASS" if not fires and was_captured else "FAIL"
+
+
+def run_cell(kind: str, route: str, guest: str, mode: str, out: Path, timeout: int) -> dict:
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    cell = {"type": kind, "route": route, "guest": guest, "mode": mode, "started": stamp}
+    record = minted(kind, f"bench {kind} {route} {guest} {mode} {stamp}")
+    token = record["id"]
+    cell.update(token=token, hostname=record.get("hostname", ""))
+    try:
+        lines = carried(token, out / f"{stamp}-{kind}-{guest}-{mode}")
+        if kind in URL_TYPES:
+            run = queue(route, guest, mode, url=lines[1])
+        else:
+            run = queue(route, guest, mode, sha=upload(Path(lines[0])))
+        queued = time.time()
+        cell["run"] = run["id"]
+        run = wait_run(run["id"], route, timeout)
+        child = child_of(run, route)
+        cell.update(state=child.get("state", ""), reason=child.get("reason", ""))
+        time.sleep(90)  # the adapter ships a fire to Elasticsearch within about a minute
+        rows = fired(token).get("rows", [])
+        cell["fires"] = len(rows)
+        if rows:
+            first = min(row.get("time", "") for row in rows)
+            cell["first_fire"] = first
+            at = calendar.timegm(time.strptime(first[:19], "%Y-%m-%dT%H:%M:%S"))
+            cell["since_queued_s"] = round(at - queued)
+        cell["captured"] = (
+            captured(run["id"], route, cell["hostname"]) if cell["hostname"] else False
+        )
+        cell["verdict"] = verdict(mode, cell["state"], len(rows), cell["captured"])
+    finally:
+        cell["retired"] = bool(retired(token).get("retired_at"))
+        if cell.get("run"):
+            archive(cell["run"])
+    return cell
+
+
+def cell(args: argparse.Namespace) -> None:
+    print(
+        json.dumps(
+            run_cell(args.type, args.route, args.guest, args.mode, Path(args.out), args.timeout)
+        )
+    )
+
+
+def matrix(args: argparse.Namespace) -> None:
+    cells = []
+    for line in Path(args.cells).read_text().splitlines():
+        fields = line.split("#", 1)[0].split()
+        if fields:
+            if len(fields) != 4:
+                sys.exit(f"matrix: a cell is TYPE ROUTE GUEST MODE, not {line!r}")
+            cells.append(fields)
+    failed = 0
+    for kind, route, guest, mode in cells:
+        result = run_cell(kind, route, guest, mode, Path(args.out), args.timeout)
+        failed += result["verdict"] != "PASS"
+        print(json.dumps(result), flush=True)
+    sys.exit(1 if failed else 0)
 
 
 def main() -> None:
@@ -266,6 +461,20 @@ def main() -> None:
     p = sub.add_parser("retire")
     p.add_argument("id", type=token_id)
     p.set_defaults(run=retire)
+    for name, run in (("cell", cell), ("matrix", matrix)):
+        p = sub.add_parser(name)
+        if name == "cell":
+            p.add_argument("type")
+            p.add_argument("route", choices=("windows-sandbox", "linux-sandbox"))
+            p.add_argument("guest")
+            p.add_argument(
+                "mode", choices=("guarded", "tor", "proxy", "fakenet", "isolated", "mitm")
+            )
+        else:
+            p.add_argument("cells")
+        p.add_argument("--out", default=str(Path.home() / ".local/state/apiary/canary-benchmark"))
+        p.add_argument("--timeout", type=int, default=3600, help="seconds to wait for a run")
+        p.set_defaults(run=run)
     args = parser.parse_args()
     args.run(args)
 

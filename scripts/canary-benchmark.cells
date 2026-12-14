@@ -1,0 +1,7 @@
+# The scheduled canarytoken benchmark (APIARY#4522): TYPE ROUTE GUEST MODE per line.
+# Kept short: every cell is one real sandbox run (about 6-10 minutes).
+ms_word   windows-sandbox win11 guarded
+adobe_pdf windows-sandbox win11 guarded
+web       windows-sandbox win11 guarded
+dns       windows-sandbox win11 guarded
+ms_word   windows-sandbox win11 isolated
