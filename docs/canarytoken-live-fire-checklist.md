@@ -111,6 +111,40 @@ it as a **self-test token**: `POST /api/v1/canarytokens` with
 `retire`) as a signed dev actor (#3866). For a `web_image` token it also
 writes the HTML carrier page that loads the image.
 
+`canary-benchmark.py cell TYPE ROUTE GUEST MODE` runs one matrix cell end to
+end:
+1. It mints a fresh self-test token and builds its carrier.
+2. It queues a sandbox run through the payload workbench. This is a file run;
+   `web_image`, `web` and `dns` get a URL run.
+3. It waits for the run, then reads the fires.
+4. It retires the token and archives the run, so the account's run limit is
+   not used up.
+
+The verdict depends on the network mode:
+- In a mode that delivers (guarded, tor, proxy), the token must fire.
+- In any other mode, it must not fire, and the run's DNS tab must name the
+  token's hostname: the callback was attempted and captured.
+
+`matrix CELLS_FILE` runs every cell of a file and exits 1 on a FAIL.
+
+Where the results show:
+- The canarytokens page lists benchmark fires beside the real ones, marked
+  `selfTest`. A token's detail counts the fires that carry its id.
+- The run viewer's DNS tab gets a Canarytoken column on a run whose guest
+  resolved a token hostname. It says whether and when that token fired.
+
+**Scheduled rerun.** `scripts/install-canary-benchmark.sh` installs a weekly
+user timer, `apiary-canary-benchmark.timer` (Sunday 04:20 UTC), on the
+workstation that holds the dev credential pair. It needs
+`loginctl enable-linger` for the user.
+- `canary-benchmark-timer.sh` runs `matrix` over `scripts/canary-benchmark.cells`
+  through ssh tunnels to the homeserver's backend.
+- That file holds five win11 cells: Word, PDF, URL and DNS tokens in guarded,
+  and Word in isolated.
+- Each cell is one JSON line in
+  `~/.local/state/apiary/canary-benchmark/<UTC stamp>.jsonl`.
+- A FAIL makes the service fail, so `systemctl --user --failed` shows it.
+
 A fire in `honeypot-v2-*` from a token whose memo carries the prefix is a
 routing failure. Report it; never delete the record.
 
