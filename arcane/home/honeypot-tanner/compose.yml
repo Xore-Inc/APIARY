@@ -174,11 +174,15 @@ services:
     networks:
       - phpox_net
     hostname: customer-portal-02
+    # The image's HEALTHCHECK (any answer to GET) is acted on by the autoheal
+    # sidecar, like tanner_redis_relay above.
+    labels:
+      - autoheal=true
     deploy:
       resources:
         limits:
           cpus: "1.0"
-          memory: 512M
+          memory: 1G
           pids: 64
   tanner_api:
     <<: *runtime-defaults
