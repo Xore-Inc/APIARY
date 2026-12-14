@@ -121,6 +121,21 @@ function evaluate(string $code): string
     }
 }
 
+/* tanner's php_code_injection emulator sends the attacker's expression inside
+ * eval('$a = CODE'); between the PHP open and close tags, without escaping it,
+ * so every CODE with a single quote in it (system('id'); is the usual one) is
+ * a parse error before it runs (#4629). That one fixed form is unwrapped and
+ * CODE runs as written; anything else runs unchanged. */
+function unwrap(string $code): string
+{
+    $head = "<?php eval('\$a = ";
+    $tail = "'); ?>";
+    if (strlen($code) > strlen($head) + strlen($tail) && str_starts_with($code, $head) && str_ends_with($code, $tail)) {
+        return "<?php\n\$a = " . substr($code, strlen($head), -strlen($tail)) . "\n";
+    }
+    return $code;
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     return answer(405, ['error' => 'POST the PHP code']);
 }
@@ -132,4 +147,4 @@ if (isset($_FILES['file']['tmp_name']) && is_uploaded_file($_FILES['file']['tmp_
 if ($code === '' || strlen($code) > MAX_CODE) {
     return answer(400, ['error' => 'empty or too large']);
 }
-return answer(200, ['stdout' => evaluate($code), 'file_md5' => md5($code)]);
+return answer(200, ['stdout' => evaluate(unwrap($code)), 'file_md5' => md5($code)]);
