@@ -1204,11 +1204,28 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
             }
             _ => {}
         }
+        if is_serial_sandbox_route(&child.analyzer_id) {
+            let load = if matches!(child.state.as_str(), "queued" | "claimed") {
+                route_load(&child.analyzer_id, &run.payload_sha256, &run.id, &status)
+            } else {
+                RouteLoad::default()
+            };
+            pace_serial_child(child, load, now);
+        }
         if child.state == "queued" && now_str.as_str() > child.queue_deadline.as_str() {
             child.state = "timed_out".into();
             child.reason = "maximum queue age exceeded".into();
             child.cancelable = false;
             child.retryable = child.attempts <= child.options.retry_limit;
+            // #4621: the host must not detonate a request the run has given up
+            // on. On these routes the marker carries this run's options and a
+            // second run of the target is refused while it waits, so it is this
+            // child's own; a worker that claimed it meanwhile has renamed it.
+            if is_serial_sandbox_route(&child.analyzer_id) {
+                if let Some(root) = marker_root(&child.analyzer_id).filter(|root| host().configured(*root)) {
+                    let _ = host().remove(root, &format!("{}.request", run.payload_sha256));
+                }
+            }
         } else if !workbench_domain::is_terminal_state(&child.state)
             && now_str.as_str() > child.deadline.as_str()
         {
@@ -1222,6 +1239,98 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
     let _ = now;
     workbench_domain::update_run_state(&mut run);
     (run, true)
+}
+
+/// The longest a serial-route child waits for its host before the ordinary
+/// queue and analysis timeouts apply again (#4621): about 45 Windows runs.
+const HOST_QUEUE_WAIT_CAP: chrono::Duration = chrono::Duration::hours(6);
+
+/// The routes whose host detonates one request at a time (#4621).
+fn is_serial_sandbox_route(analyzer_id: &str) -> bool {
+    matches!(analyzer_id, "linux-sandbox" | "windows-sandbox" | "windows-ghosts" | "browser-check")
+}
+
+/// What a serial route's host is doing besides this child (#4621): other runs
+/// it is running now, and other runs waiting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RouteLoad {
+    running: usize,
+    waiting: usize,
+}
+
+/// The other runs' requests in a route's spool (#4621): `.request` waits for
+/// the worker, `.request.running` is the one it is detonating. `names` are the
+/// spool's file names.
+fn spool_load<'a>(names: impl IntoIterator<Item = &'a str>, hash: &str) -> RouteLoad {
+    let own = format!("{hash}.");
+    let mut load = RouteLoad::default();
+    for name in names.into_iter().filter(|name| !name.starts_with(&own)) {
+        if name.ends_with(".request.running") {
+            load.running += 1;
+        } else if name.ends_with(".request") {
+            load.waiting += 1;
+        }
+    }
+    load
+}
+
+/// The child's route load: its spool and, for the Linux route, whose handoff
+/// moves a request into the worker's own queue at once, that queue's jobs.
+fn route_load(analyzer_id: &str, hash: &str, run_id: &str, status: &Value) -> RouteLoad {
+    let mut load = RouteLoad::default();
+    if let Some(root) = marker_root(analyzer_id).filter(|root| host().configured(*root)) {
+        if let Ok(entries) = host().list(root, &ListFilter { files_only: true, ..Default::default() }) {
+            load = spool_load(entries.iter().map(|entry| entry.name.as_str()), hash);
+        }
+    }
+    if analyzer_id == "linux-sandbox" {
+        for job in status["jobs"].as_array().into_iter().flatten() {
+            if job["sha256"].as_str() == Some(hash) && belongs_to_run(job, run_id, analyzer_id) {
+                continue;
+            }
+            match job["state"].as_str().unwrap_or("") {
+                "running" => load.running += 1,
+                "queued" => load.waiting += 1,
+                _ => {}
+            }
+        }
+    }
+    load
+}
+
+/// #4621: a serial route's host detonates one run at a time, 5-8 minutes each
+/// on the Windows sandbox. While it is busy with another run, a child that is
+/// still waiting (queued, or handed off into the worker's queue) is in that
+/// queue, not lost: its queue age and its analysis time do not run, so both
+/// deadlines move with the queue and the reason says so. The first time the
+/// host is seen working on the child itself, its analysis time starts there.
+/// A marker the host left behind (a worker that died mid-run) must not hold a
+/// child forever: past HOST_QUEUE_WAIT_CAP from its creation the deadlines no
+/// longer move and the ordinary timeouts apply.
+fn pace_serial_child(child: &mut WorkbenchChild, load: RouteLoad, now: chrono::DateTime<chrono::Utc>) {
+    let timeout = chrono::Duration::seconds(child.options.timeout_seconds);
+    let waiting = matches!(child.state.as_str(), "queued" | "claimed");
+    let within_cap = chrono::DateTime::parse_from_rfc3339(&child.created_at)
+        .map_or(true, |created| now < created + HOST_QUEUE_WAIT_CAP);
+    if waiting && load.running > 0 && within_cap {
+        child.queue_deadline = (now + chrono::Duration::seconds(child.options.max_queue_age_seconds)).to_rfc3339();
+        child.deadline = (now + timeout).to_rfc3339();
+        child.reason = match load.waiting {
+            0 => "waiting for the host-side worker: it is running another run of this route".to_string(),
+            n => format!(
+                "waiting for the host-side worker: it is running another run of this route, {n} more waiting"
+            ),
+        };
+        return;
+    }
+    if matches!(child.state.as_str(), "claimed" | "running") && child.started_at.is_empty() {
+        child.started_at = now.to_rfc3339();
+        let from_start = now + timeout;
+        let earlier = chrono::DateTime::parse_from_rfc3339(&child.deadline).map_or(true, |deadline| deadline < from_start);
+        if earlier {
+            child.deadline = from_start.to_rfc3339();
+        }
+    }
 }
 
 fn normalize_queue_state(state: &str) -> String {
@@ -1838,6 +1947,73 @@ mod tests {
         assert!(belongs_to_run(&unnamed, "run_first", "windows-ghosts"));
         // A queue job (status.json) names its run at the top level.
         assert!(belongs_to_run(&json!({"run_id": "run_second", "state": "failed"}), "run_second", "linux-sandbox"));
+    }
+
+    #[test]
+    fn a_waiting_sandbox_child_keeps_its_deadlines_while_the_host_runs_another() {
+        // #4621: nine Windows runs queued within two minutes; the host runs one
+        // at a time. A child waiting behind a running one keeps both deadlines
+        // ahead of now and says why.
+        let now = chrono::Utc::now();
+        let created = now - chrono::Duration::minutes(40);
+        let mut child = WorkbenchChild {
+            analyzer_id: "windows-sandbox".into(),
+            state: "queued".into(),
+            options: crate::workbench_domain::default_options("windows-sandbox"),
+            created_at: created.to_rfc3339(),
+            deadline: (created + chrono::Duration::minutes(30)).to_rfc3339(),
+            queue_deadline: (created + chrono::Duration::minutes(15)).to_rfc3339(),
+            ..Default::default()
+        };
+        pace_serial_child(&mut child, RouteLoad { running: 1, waiting: 3 }, now);
+        assert_eq!(child.queue_deadline, (now + chrono::Duration::seconds(900)).to_rfc3339());
+        assert_eq!(child.deadline, (now + chrono::Duration::seconds(1800)).to_rfc3339());
+        assert_eq!(child.reason, "waiting for the host-side worker: it is running another run of this route, 3 more waiting");
+        assert!(child.started_at.is_empty());
+        // The host idle and the request still not taken: the queue age runs
+        // from the last time the host was busy, and then times the child out.
+        let later = now + chrono::Duration::minutes(20);
+        pace_serial_child(&mut child, RouteLoad::default(), later);
+        assert!(child.queue_deadline.as_str() < later.to_rfc3339().as_str());
+        // A running marker that never goes away holds it no longer than the cap.
+        let stale = created + HOST_QUEUE_WAIT_CAP + chrono::Duration::minutes(1);
+        let before = child.queue_deadline.clone();
+        pace_serial_child(&mut child, RouteLoad { running: 1, waiting: 0 }, stale);
+        assert_eq!(child.queue_deadline, before);
+    }
+
+    #[test]
+    fn a_sandbox_childs_analysis_time_counts_from_when_the_host_starts_it() {
+        let now = chrono::Utc::now();
+        let mut child = WorkbenchChild {
+            analyzer_id: "windows-sandbox".into(),
+            state: "claimed".into(),
+            options: crate::workbench_domain::default_options("windows-sandbox"),
+            deadline: (now - chrono::Duration::minutes(5)).to_rfc3339(),
+            ..Default::default()
+        };
+        pace_serial_child(&mut child, RouteLoad { running: 0, waiting: 4 }, now);
+        assert_eq!(child.started_at, now.to_rfc3339());
+        assert_eq!(child.deadline, (now + chrono::Duration::seconds(1800)).to_rfc3339());
+        // Only the first sighting moves it.
+        let deadline = child.deadline.clone();
+        child.state = "running".into();
+        pace_serial_child(&mut child, RouteLoad::default(), now + chrono::Duration::minutes(10));
+        assert_eq!(child.deadline, deadline);
+    }
+
+    #[test]
+    fn a_spool_counts_the_other_runs_requests_only() {
+        let own = "a".repeat(64);
+        let names = [
+            format!("{own}.request.running"),
+            format!("{}.request", "b".repeat(64)),
+            format!("{}.request", "f".repeat(64)),
+            format!("{}.request.running", "c".repeat(64)),
+            format!("{}.request.failed", "d".repeat(64)),
+            format!("{}.request.missing-sample", "e".repeat(64)),
+        ];
+        assert_eq!(spool_load(names.iter().map(String::as_str), &own), RouteLoad { running: 1, waiting: 2 });
     }
 
     #[test]

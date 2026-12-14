@@ -2042,6 +2042,7 @@ curl -fsS -X PUT "$es_url/_index_template/dashboard-workbench-runs" \
             "updated_at": { "type": "date" },
             "deadline": { "type": "date" },
             "queue_deadline": { "type": "date" },
+            "started_at": { "type": "date" },
             "attempts": { "type": "integer" },
             "retryable": { "type": "boolean" },
             "cancelable": { "type": "boolean" },
