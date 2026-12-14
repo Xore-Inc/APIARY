@@ -145,7 +145,11 @@ answers it and writes the image that is installed:
 ```bash
 sudo bash patch-golden.sh <golden> patched.qcow2
 sudo python3 -I prime-default-browser.py --domain win11-sandbox --image patched.qcow2 --out primed.qcow2 --log-dir DIR
+sudo python3 -I prime-default-browser.py --documents --domain win11-sandbox --image primed.qcow2 --out documents.qcow2 --log-dir DIR
 ```
+
+The second run primes the document apps (see "Document apps" below); install
+its output.
 
 Keep the previous golden under `rollback/`, install the primed image on the
 read-only mount (`unshare -m` + `mount -o remount,bind,rw` in that namespace
@@ -179,6 +183,38 @@ screen over QMP, and presses "Always" on the chooser. The same job then opens an
 http and an https link again; the image is only written when the chooser stayed
 away and Edge started both times. The job and its logs are removed; the
 domain's TPM and NVRAM are not touched.
+
+### Document apps (#4622)
+
+A document run stopped at the same kind of prompt: "Select an app to open this
+.docx file", with Word and LibreOffice Writer both marked "New", and no
+"Always" pressed. The same happened for .xlsx and .rtf, and for .pdf with Acrobat
+next to Edge. Behind the chooser, Word, Excel and Acrobat each had their first
+start ahead of them ("The Start screen closed unexpectedly", "Microsoft
+respects your privacy", "Getting better together", "Powering your
+experiences"). The per-user choice for these types is not something the image
+build can write, for the reasons given under "Default browser".
+
+`prime-default-browser.py --documents` does it once, the way a person does. It
+boots the browser-primed image like the browser step and stages benign
+one-line documents (.docx, .xlsx, .pdf, .rtf; the guest's LibreOffice makes the
+.doc and .xls from them). The in-guest job `prime-documents.ps1` runs as the
+persona. It opens each type as a run does (copied to Downloads with the Mark
+of the Web) and uses UI Automation to find the controls, then real pointer
+input to press them. On the Windows 11 chooser the controls are only visible
+through its WinUI child window, so the job looks there as well. It picks Word,
+Excel or Acrobat (LibreOffice where Office is not installed) and presses
+"Always" (or ticks "Always use this app" and presses OK on the older chooser).
+It answers each first-start notice with "No, don't send optional data",
+Accept, Done, Next or Yes, and never with "Sign in" or "Enable Editing". The
+document stays in Protected View. During a run, the guest orchestrator's
+dialog clicker presses "Enable Editing" for documents.
+
+Then it opens every type again. The image is written only when each type
+opened in its app with no chooser and no other window. Before the image is
+written, the probe files and their recent-file entries (Explorer, Office MRU,
+Acrobat) are removed. The UserChoice ProgIds are in `prime-guest.txt`
+(`CHOICE` lines).
 
 ### Evaluation watermark (#4296)
 
