@@ -165,9 +165,8 @@ def make_documents(directory):
             + "</row></sheetData></worksheet>",
         },
     )
-    (directory / "probe.rtf").write_text(
-        "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\\f0\\fs22 " + DOCUMENT_TEXT + "\\par}\n"
-    )
+    rtf = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\\f0\\fs22 " + DOCUMENT_TEXT + "\\par}\n"
+    (directory / "probe.rtf").write_bytes(rtf.encode("ascii"))
     stream = f"BT /F1 18 Tf 72 720 Td ({DOCUMENT_TEXT}) Tj ET".encode()
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
