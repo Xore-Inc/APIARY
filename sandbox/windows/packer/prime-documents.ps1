@@ -272,6 +272,18 @@ if (Test-Path $so) {
   foreach ($c in "probe.doc", "probe.xls") { if (Test-Path "$conv\$c") { Copy-Item "$conv\$c" "C:\Analysis\Inbox\$c" -Force } }
   Remove-Item $conv -Recurse -Force -ErrorAction SilentlyContinue
 }
+# LibreOffice asks on every start to become the default for Microsoft formats
+# ("Default file formats not registered"), and after any unclean exit it opens
+# Document Recovery first. Neither is a question a sample's victim gets, so
+# the profile (made by the conversion above) turns both off.
+$lo = Join-Path $env:APPDATA "LibreOffice\4\user\registrymodifications.xcu"
+if (Test-Path $lo) {
+  $xcu = [IO.File]::ReadAllText($lo)
+  $loQuiet = '<item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="PerformFileExtCheck" oor:op="fuse"><value>false</value></prop></item>' +
+    '<item oor:path="/org.openoffice.Office.Recovery/RecoveryInfo"><prop oor:name="Enabled" oor:op="fuse"><value>false</value></prop></item>'
+  if ($xcu -notmatch 'PerformFileExtCheck" oor:op="fuse"><value>false') { [IO.File]::WriteAllText($lo, $xcu.Replace("</oor:items>", "$loQuiet`n</oor:items>")) }
+  Log ("LIBREOFFICE quiet={0}" -f ([IO.File]::ReadAllText($lo) -match "PerformFileExtCheck"))
+}
 $types = @($types | Where-Object { Test-Path "C:\Analysis\Inbox\probe$_" })
 Log ("TYPES {0}" -f ($types -join " "))
 foreach ($ext in $types) {
@@ -346,6 +358,14 @@ foreach ($app in "Word", "Excel") {
 foreach ($k in Get-ChildItem "HKCU:\Software\Adobe\Adobe Acrobat\DC\AVGeneral\cRecentFiles" -ErrorAction SilentlyContinue) {
   $v = (Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue).tDIText
   if ("$v" -match "probe\.") { Remove-Item $k.PSPath -Recurse -Force -ErrorAction SilentlyContinue }
+}
+# LibreOffice keeps its recent files and the recovery copies of the probes in
+# the profile.
+Remove-Item (Join-Path $env:APPDATA "LibreOffice\4\user\backup\*") -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path $lo) {
+  $xcu = [IO.File]::ReadAllText($lo)
+  $kept = ($xcu -split "`n") | Where-Object { -not ($_ -match "probe\." -and $_ -match "<item ") }
+  [IO.File]::WriteAllText($lo, ($kept -join "`n"))
 }
 $left = @(Get-ChildItem "$env:APPDATA\Microsoft\Windows\Recent", $dl -Filter "probe*" -ErrorAction SilentlyContinue).Count
 Log ("CLEAN recent_left={0}" -f $left)
