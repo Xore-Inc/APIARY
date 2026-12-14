@@ -24,8 +24,10 @@ of it through the payload workbench (a file run, or a URL run for web_image,
 web and dns), waits for the run, reads the token's fires, retires the token and
 archives the run. Its verdict: in a mode that delivers (guarded, tor, proxy)
 the token must fire; in one that does not (fakenet, isolated, mitm without
-egress) it must not fire and the run's DNS tab must show the token's hostname
-(the callback was attempted and captured). A CELLS_FILE has one cell per line,
+egress) it must not fire. `captured` says whether the run's DNS or HTTP tab
+names the token (its hostname or its id): a record, not part of the verdict,
+because an Office or URL token calls the apex domain with the id in the path,
+and an isolated guest resolves nothing. A CELLS_FILE has one cell per line,
 `TYPE ROUTE GUEST MODE` (`#` starts a comment), e.g.
 `ms_word windows-sandbox win11 guarded`. GUEST is the guest image
 (`win11`, `win10`, `server2025`; `default` on the Linux route).
@@ -353,16 +355,21 @@ def wait_run(run_id: str, route: str, timeout: int) -> dict:
         time.sleep(30)
 
 
-def captured(run_id: str, route: str, hostname: str) -> bool:
-    """The run's DNS tab names the token's hostname: the guest tried to call back."""
-    query = urllib.parse.urlencode({"q": hostname})
-    status, payload, _ = call(
-        "GET", f"/api/v1/workbench/runs/{run_id}/viewer/{route}/network/dns?{query}"
-    )
-    if status != 200:
-        return False
-    region = json.loads(payload).get("region", {})
-    return any(table.get("rows") for table in region.get("tables", []))
+def captured(run_id: str, route: str, token: str, hostname: str) -> bool:
+    """The run's DNS tab names the token's hostname, or its HTTP tab the token
+    id (an Office token calls the apex domain with the id in the path)."""
+    for tab, text in (("dns", hostname), ("http", token)):
+        if not text:
+            continue
+        query = urllib.parse.urlencode({"q": text})
+        status, payload, _ = call(
+            "GET", f"/api/v1/workbench/runs/{run_id}/viewer/{route}/network/{tab}?{query}"
+        )
+        if status == 200 and any(
+            table.get("rows") for table in json.loads(payload).get("region", {}).get("tables", [])
+        ):
+            return True
+    return False
 
 
 def archive(run_id: str) -> None:
@@ -372,13 +379,11 @@ def archive(run_id: str) -> None:
     )
 
 
-def verdict(mode: str, state: str, fires: int, was_captured: bool) -> str:
-    """A delivering mode must fire; any other must not, and must have captured the attempt."""
+def verdict(mode: str, state: str, fires: int) -> str:
+    """A completed run: a delivering mode must fire, any other must not."""
     if state != "completed":
         return "FAIL"
-    if mode in DELIVERING:
-        return "PASS" if fires else "FAIL"
-    return "PASS" if not fires and was_captured else "FAIL"
+    return "PASS" if bool(fires) == (mode in DELIVERING) else "FAIL"
 
 
 def run_cell(kind: str, route: str, guest: str, mode: str, out: Path, timeout: int) -> dict:
@@ -406,10 +411,8 @@ def run_cell(kind: str, route: str, guest: str, mode: str, out: Path, timeout: i
             cell["first_fire"] = first
             at = calendar.timegm(time.strptime(first[:19], "%Y-%m-%dT%H:%M:%S"))
             cell["since_queued_s"] = round(at - queued)
-        cell["captured"] = (
-            captured(run["id"], route, cell["hostname"]) if cell["hostname"] else False
-        )
-        cell["verdict"] = verdict(mode, cell["state"], len(rows), cell["captured"])
+        cell["captured"] = captured(run["id"], route, token, cell["hostname"])
+        cell["verdict"] = verdict(mode, cell["state"], len(rows))
     finally:
         cell["retired"] = bool(retired(token).get("retired_at"))
         if cell.get("run"):

@@ -122,8 +122,13 @@ end:
 
 The verdict depends on the network mode:
 - In a mode that delivers (guarded, tor, proxy), the token must fire.
-- In any other mode, it must not fire, and the run's DNS tab must name the
-  token's hostname: the callback was attempted and captured.
+- In any other mode, it must not fire.
+
+`captured` records whether the run's DNS tab names the token's hostname or
+its HTTP tab the token id. It is not part of the verdict:
+- An Office or URL token calls the apex domain with the id in the path, so
+  its hostname is never resolved.
+- An isolated guest resolves nothing.
 
 `matrix CELLS_FILE` runs every cell of a file and exits 1 on a FAIL.
 
