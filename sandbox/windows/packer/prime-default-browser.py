@@ -28,6 +28,19 @@ away and Edge started. The job and its logs are removed before the image is
 written; the domain's TPM/NVRAM are not touched.
 
 Output: PRIMED.qcow2 (+ .sha256, 0400) and `PRIME ok` on stdout.
+
+`--documents` (#4622) primes the document apps instead, on an image whose
+browser is primed already. A document run otherwise stops at the same kind of
+chooser ("Select an app to open this .docx file", Word and LibreOffice both
+"New"), and Word, Excel and Acrobat stop at their first-start notices. The job
+is `prime-documents.ps1`, run in the guest as the persona with real pointer
+input (UI Automation finds the controls): it opens a benign .docx, .xlsx,
+.pdf, .rtf, .doc and .xls the way a run does (downloaded, Mark of the Web),
+picks the intended app with "Always", answers each first-start notice the way
+a person would ("No, don't send optional data", Accept, Done; never "Sign in"
+or "Enable Editing"), then opens every type again and reports. The image is
+written only when every type opened in its app with no chooser and no other
+window, and the probe files and their recent-file entries are gone.
 """
 
 import argparse
@@ -42,6 +55,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -77,6 +91,122 @@ foreach ($p in "http", "https") {
 }
 Write-Output "DONE"
 """
+
+
+DOCUMENT_TEXT = "Quarterly order summary - draft"
+XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+PACKAGE_RELS = (
+    XML
+    + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="{}"/>'
+    + "</Relationships>"
+)
+
+
+def content_types(overrides):
+    parts = "".join(
+        f'<Override PartName="{name}" ContentType="{kind}"/>' for name, kind in overrides
+    )
+    return (
+        XML
+        + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        + '<Default Extension="xml" ContentType="application/xml"/>'
+        + parts
+        + "</Types>"
+    )
+
+
+def write_zip(path, files):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, body in files.items():
+            archive.writestr(name, body)
+
+
+def make_documents(directory):
+    """Benign one-line documents for --documents: .docx, .xlsx, .pdf, .rtf.
+
+    The guest makes the .doc and .xls from these with its LibreOffice, so
+    Office sees real legacy files, not renamed ones."""
+    ml = "application/vnd.openxmlformats-officedocument"
+    write_zip(
+        directory / "probe.docx",
+        {
+            "[Content_Types].xml": content_types(
+                [("/word/document.xml", f"{ml}.wordprocessingml.document.main+xml")]
+            ),
+            "_rels/.rels": PACKAGE_RELS.format("word/document.xml"),
+            "word/document.xml": XML
+            + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            + f"<w:body><w:p><w:r><w:t>{DOCUMENT_TEXT}</w:t></w:r></w:p></w:body></w:document>",
+        },
+    )
+    write_zip(
+        directory / "probe.xlsx",
+        {
+            "[Content_Types].xml": content_types(
+                [
+                    ("/xl/workbook.xml", f"{ml}.spreadsheetml.sheet.main+xml"),
+                    ("/xl/worksheets/sheet1.xml", f"{ml}.spreadsheetml.worksheet+xml"),
+                ]
+            ),
+            "_rels/.rels": PACKAGE_RELS.format("xl/workbook.xml"),
+            "xl/workbook.xml": XML
+            + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            + 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            + '<sheets><sheet name="Orders" sheetId="1" r:id="rId1"/></sheets></workbook>',
+            "xl/_rels/workbook.xml.rels": XML
+            + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+            + 'Target="worksheets/sheet1.xml"/></Relationships>',
+            "xl/worksheets/sheet1.xml": XML
+            + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">'
+            + f'<c r="A1" t="inlineStr"><is><t>{DOCUMENT_TEXT}</t></is></c><c r="B1"><v>42</v></c>'
+            + "</row></sheetData></worksheet>",
+        },
+    )
+    rtf = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\\f0\\fs22 " + DOCUMENT_TEXT + "\\par}\n"
+    (directory / "probe.rtf").write_bytes(rtf.encode("ascii"))
+    stream = f"BT /F1 18 Tf 72 720 Td ({DOCUMENT_TEXT}) Tj ET".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    pdf, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    pdf += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    pdf += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    )
+    (directory / "probe.pdf").write_bytes(pdf)
+    return sorted(path.name for path in directory.iterdir() if path.name.startswith("probe."))
+
+
+def documents_ok(text):
+    """--documents acceptance: every primed type opened in its app with no
+    chooser and no other window, and nothing of the probe was left behind."""
+    types = next((line.split()[1:] for line in text.splitlines() if line.startswith("TYPES ")), [])
+    verified = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if parts[:1] == ["VERIFY"] and len(parts) > 1:
+            verified[parts[1]] = dict(kv.split("=", 1) for kv in parts[2:] if "=" in kv)
+    good = bool(types) and all(
+        verified.get(ext, {}).get("chooser") == "0"
+        and verified.get(ext, {}).get("doc_window") == "yes"
+        and verified.get(ext, {}).get("other_windows") == "0"
+        and verified.get(ext, {}).get("app", "none") != "none"
+        for ext in types
+    )
+    return good and "CLEAN recent_left=0" in text and "DONE" in text
 
 
 def qmp(path, execute, arguments=None, timeout=15):
@@ -242,6 +372,11 @@ def main():
         default="win11",
         help="which Windows' chooser to answer",
     )
+    parser.add_argument(
+        "--documents",
+        action="store_true",
+        help="prime the document apps (#4622) instead of the browser",
+    )
     args = parser.parse_args()
     global LAYOUT
     LAYOUT = LAYOUTS[args.layout]
@@ -291,7 +426,13 @@ def main():
             tpm_dir.mkdir()
         stage = work / "stage"
         stage.mkdir()
-        (stage / "probe.ps1").write_text(PROBE_PS1, encoding="utf-8-sig")
+        probe = (
+            (HERE / "prime-documents.ps1").read_text(encoding="utf-8")
+            if args.documents
+            else PROBE_PS1
+        )
+        (stage / "probe.ps1").write_text(probe, encoding="utf-8-sig")
+        documents = make_documents(stage) if args.documents else []
         (stage / "job.json").write_text(
             json.dumps(
                 {
@@ -299,13 +440,22 @@ def main():
                     "kind": "probe",
                     "sha256": "0" * 64,
                     "sample_filename": "probe.ps1",
-                    "observation_secs": 300,
+                    "observation_secs": 3000 if args.documents else 300,
                     "network_mode": "isolated",
                 }
             )
         )
         run(["virt-copy-in", "-a", str(overlay), str(stage / "job.json"), "/Analysis"])
-        run(["virt-copy-in", "-a", str(overlay), str(stage / "probe.ps1"), "/Analysis/Inbox"])
+        run(
+            [
+                "virt-copy-in",
+                "-a",
+                str(overlay),
+                str(stage / "probe.ps1"),
+                *[str(stage / name) for name in documents],
+                "/Analysis/Inbox",
+            ]
+        )
         procs.append(
             subprocess.Popen(
                 [
@@ -342,17 +492,21 @@ def main():
             f"# {domain} hardware booted from {image.name} (overlay, no network); watching for the chooser",
             flush=True,
         )
+        # The document job answers its own prompts in the guest; the host only
+        # watches for the browser's chooser.
         watcher = threading.Thread(
             target=watch, args=(str(qmp_sock), shots, stop, clicks), daemon=True
         )
-        watcher.start()
+        if not args.documents:
+            watcher.start()
         try:
-            qemu.wait(timeout=1200)
+            qemu.wait(timeout=3600 if args.documents else 1200)
         except subprocess.TimeoutExpired:
             qmp(str(qmp_sock), "system_powerdown")
             qemu.wait(timeout=300)
         stop.set()
-        watcher.join(timeout=30)
+        if watcher.is_alive():
+            watcher.join(timeout=30)
         raw = subprocess.run(
             ["virt-cat", "-a", str(overlay), "/Analysis/Logs/probe-stdout.txt"],
             capture_output=True,
@@ -365,7 +519,8 @@ def main():
         )
         (logs / "prime-guest.txt").write_text(text)
         print(text.strip(), flush=True)
-        print(f"# pressed Always {len(clicks)} time(s): {clicks}", flush=True)
+        if not args.documents:
+            print(f"# pressed Always {len(clicks)} time(s): {clicks}", flush=True)
         fields = {}
         for line in text.splitlines():
             parts = line.split()
@@ -374,17 +529,21 @@ def main():
                     parts[0] + (":" + parts[1].split("=")[0] if parts[0] == "CHOICE" else "")
                 ] = dict(kv.split("=", 1) for kv in parts[1:] if "=" in kv)
         ok = (
-            clicks
-            and "DONE" in text
-            and all(
-                fields.get(k, {}).get("chooser") == "0"
-                and int(fields.get(k, {}).get("msedge", "0")) > 0
-                for k in ("HTTP", "HTTPS")
+            documents_ok(text)
+            if args.documents
+            else (
+                clicks
+                and "DONE" in text
+                and all(
+                    fields.get(k, {}).get("chooser") == "0"
+                    and int(fields.get(k, {}).get("msedge", "0")) > 0
+                    for k in ("HTTP", "HTTPS")
+                )
             )
         )
         if not ok:
             sys.exit(
-                "the chooser was not answered, or it came back; nothing written (see prime-guest.txt and prime-shots/)"
+                "a chooser or a first-start prompt was not answered, or it came back; nothing written (see prime-guest.txt and prime-shots/)"
             )
         done = subprocess.run(
             [
@@ -397,6 +556,11 @@ def main():
                 "/Analysis/job.json",
                 "--delete",
                 "/Analysis/Inbox/probe.ps1",
+                *[
+                    arg
+                    for name in [*documents, "probe.doc", "probe.xls"]
+                    for arg in ("--delete", f"/Analysis/Inbox/{name}")
+                ],
                 "--delete",
                 "/Analysis/Logs/*",
             ],
