@@ -387,6 +387,44 @@ def http(
         raise OSError(f"{type(reason).__name__}") from None
 
 
+# A feed download is one request a day. One stalled connection or one 5xx
+# from a CDN edge used to cost the whole day and tripped the freshness alarm
+# (#4632: spamhaus-drop, a 300 s read timeout; #4571: urlhaus, one 502).
+# So a feed download is retried a few times within the run, each attempt with
+# a shorter timeout. Lookups keep their own queue backoff and never use this.
+FEED_ATTEMPTS = 3
+FEED_TIMEOUT_S = 120
+FEED_RETRY_PAUSE_S = 30
+FEED_TRANSIENT_STATUS = {429, 500, 502, 503, 504}
+_sleep = time.sleep
+
+
+def http_feed(url: str, headers: dict | None = None, timeout: int = FEED_TIMEOUT_S) -> Resp:
+    """`http()` for a feed download: a transport error (timeout, reset) or a
+    transient status is retried up to FEED_ATTEMPTS times with a growing pause.
+    Returns the last answer, or raises the last transport error."""
+    last_err: OSError | None = None
+    for attempt in range(1, FEED_ATTEMPTS + 1):
+        try:
+            r = http(url, headers=headers, timeout=timeout)
+        except OSError as e:
+            last_err, r = e, None
+        if r is not None and r.status not in FEED_TRANSIENT_STATUS:
+            return r
+        if attempt == FEED_ATTEMPTS:
+            break
+        why = f"HTTP {r.status}" if r is not None else str(last_err)
+        print(
+            f"upstream-reputation-feeds: {os.path.basename(urllib.parse.urlsplit(url).path)}"
+            f" attempt {attempt}/{FEED_ATTEMPTS} failed ({why}), retrying",
+            file=sys.stderr,
+        )
+        _sleep(FEED_RETRY_PAUSE_S * attempt)
+    if r is not None:
+        return r
+    raise last_err or OSError("no answer")
+
+
 # ---- address rules --------------------------------------------------------
 
 _NON_PUBLIC = [
@@ -818,7 +856,7 @@ def fetch_misp(root: str, source: str, d: dict) -> tuple[list[dict], list[dict],
     upstream/<source>/_events (by uuid and timestamp) so a daily run downloads only
     what changed."""
     base = d["misp"]
-    mresp = http(base + "manifest.json", timeout=300)
+    mresp = http_feed(base + "manifest.json", timeout=300)
     if mresp.status != 200:
         raise ValueError(f"manifest HTTP {mresp.status}")
     manifest = mresp.json()
@@ -906,7 +944,7 @@ def fetch_feed(root: str, source: str, own: set[str], abusech_key_path: str) -> 
     else:
         headers = abusech_headers(abusech_key_path) if d.get("auth") == "abusech" else {}
         for url in d["urls"]:
-            r = http(url, headers=headers, timeout=300)
+            r = http_feed(url, headers=headers)
             if r.status != 200:
                 raise ValueError(
                     f"{os.path.basename(urllib.parse.urlsplit(url).path)}: HTTP {r.status}"
