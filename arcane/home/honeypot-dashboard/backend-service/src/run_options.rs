@@ -241,8 +241,8 @@ pub const NETWORK_MODES: &[(&str, &str)] = &[
 /// one golden image per id (`<id>-sandbox.qcow2`) and its probe reports each
 /// one's readiness under `guest_images["windows-sandbox"]`.
 pub const WINDOWS_GUEST_IMAGES: &[(&str, &str)] = &[
-    ("win11", "Windows 11 Enterprise 26H2 (evaluation)"),
-    ("win10", "Windows 10 22H2"),
+    ("win11", "Windows 11 Pro 26H2"),
+    ("win10", "Windows 10 Pro 22H2"),
     ("server2025", "Windows Server 2025 (evaluation)"),
 ];
 
