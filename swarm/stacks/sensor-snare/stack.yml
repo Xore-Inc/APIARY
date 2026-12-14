@@ -31,7 +31,7 @@
 #   8080 so swarm replaces a task that stops listening.
 services:
   snare:
-    image: ghcr.io/xore-inc/honeypot-snare@sha256:29bcbbaae21805354a4a76c3c1b2a350c77cc54b8bd371d1dc28c37ae12e1f0d
+    image: ghcr.io/xore-inc/honeypot-snare@sha256:4313c99bcc889fb115476924d033d612aa7546ca34150d5eefaec9d99947de43
     entrypoint:
       - /bin/sh
       - -c
