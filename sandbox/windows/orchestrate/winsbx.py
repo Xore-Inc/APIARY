@@ -47,6 +47,7 @@ from pathlib import Path
 
 LIBEXEC = Path(os.environ.get("SANDBOX_LIBEXEC", "/usr/local/libexec/honeypot-sandbox"))
 NETGW_PY = Path(os.environ.get("NETGW_PY", str(LIBEXEC / "netgw.py")))
+NETGW_WAIT_BUSY_SECONDS = 600
 EGRESS_SUMMARY = Path(os.environ.get("EGRESS_SUMMARY", str(LIBEXEC / "egress-summary.py")))
 # #4369: Suricata over the guest tap's capture (sandbox/ids, install-run-targets.sh).
 IDS_PY = Path(os.environ.get("SANDBOX_IDS_PY", str(LIBEXEC / "ids" / "sbx_ids.py")))
@@ -788,6 +789,10 @@ def netgw_up(
         str(result_dir),
         "--cap-seconds",
         str(cap_seconds),
+        # #4641: run_pending.sh holds a real-network request back while the Linux route
+        # holds the egress gateway; this covers the two starting at the same moment.
+        "--wait-busy",
+        str(NETGW_WAIT_BUSY_SECONDS),
     ]
     if options.get("tls_intercept"):
         argv.append("--tls-intercept")
@@ -795,7 +800,7 @@ def netgw_up(
         argv += ["--tor-country", options.get("tor_exit_country", "any")]
     if allow_unproven:
         argv.append("--allow-unproven")
-    done = _run(argv, timeout=400)
+    done = _run(argv, timeout=400 + NETGW_WAIT_BUSY_SECONDS)
     (result_dir / "netgw-up.log").write_text(done.stdout + done.stderr)
     if done.returncode != 0:
         last = (done.stderr or done.stdout).strip().splitlines()[-1:] or ["netgw up failed"]

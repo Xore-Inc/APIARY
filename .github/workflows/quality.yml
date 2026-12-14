@@ -1586,6 +1586,10 @@ jobs:
             home: true
             run: python3 sandbox/test_worker_lock.py -v
 
+          - name: Sandbox Linux worker queue (#4582) and egress-gateway wait (#4641)
+            home: true
+            run: python3 sandbox/test_worker_queue.py -v
+
           - name: Sandbox Linux guest interaction module (#4227)
             home: true
             run: |
