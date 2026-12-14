@@ -8,6 +8,7 @@ Build-time only; the image does not keep it.
 """
 
 import hashlib
+import re
 import sys
 import time
 import urllib.request
@@ -16,6 +17,7 @@ from pathlib import Path
 
 CENTRAL = "https://repo1.maven.org/maven2"
 MANIFEST = "META-INF/MANIFEST.MF"
+COORDINATE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def download(url: str, attempts: int = 4) -> bytes:
@@ -36,6 +38,9 @@ def replace(root: Path, line: str) -> tuple[Path, Path]:
     group, artifact, version = coordinate.split(":")
     lib = root / directory
     old_artifact = previous[0] if previous else artifact
+    # the URL and the glob are built from these, so they stay plain names
+    if not all(COORDINATE.fullmatch(part) for part in (group, artifact, version, old_artifact)):
+        sys.exit(f"{line}: unexpected characters in the coordinate")
     old = list(lib.glob(f"{old_artifact}-[0-9]*.jar"))
     if len(old) != 1:
         sys.exit(f"{lib}: expected one {old_artifact}-*.jar, found {old}")
