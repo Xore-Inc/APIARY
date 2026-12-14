@@ -24,8 +24,10 @@ of it through the payload workbench (a file run, or a URL run for web_image,
 web and dns), waits for the run, reads the token's fires, retires the token and
 archives the run. Its verdict: in a mode that delivers (guarded, tor, proxy)
 the token must fire; in one that does not (fakenet, isolated, mitm without
-egress) it must not fire and the run's DNS tab must show the token's hostname
-(the callback was attempted and captured). A CELLS_FILE has one cell per line,
+egress) it must not fire. `captured` says whether the run's DNS or HTTP tab
+names the token (its hostname or its id): a record, not part of the verdict,
+because an Office or URL token calls the apex domain with the id in the path,
+and an isolated guest resolves nothing. A CELLS_FILE has one cell per line,
 `TYPE ROUTE GUEST MODE` (`#` starts a comment), e.g.
 `ms_word windows-sandbox win11 guarded`. GUEST is the guest image
 (`win11`, `win10`, `server2025`; `default` on the Linux route).
@@ -35,8 +37,10 @@ Environment:
   CANARY_BENCH_TOKEN_FILE       default ~/.config/apiary/dev-service-token
   CANARY_BENCH_KEY_FILE         default ~/.config/apiary/dev-actor-signing-key.pem
   CANARY_BENCH_AUDIENCE         default apiary-backend:api
+  CANARY_BENCH_MOUNTED_AUDIENCE default apiary-backend:mounted (the mounted instance's own audience)
   CANARY_BENCH_ACTOR            default canary-benchmark
-  CANARY_BENCH_UPLOAD_URL       default http://127.0.0.1:8082 (the backend's write/upload side)
+  CANARY_BENCH_MOUNTED_URL      default http://127.0.0.1:8082 (the mounted instance: uploads and
+                                the payload workbench, as the dashboard calls them)
 
 Carriers: upstream builds the PDF, .docx, .xlsx, folder zip and QR PNG, and
 `carrier` downloads those. A `web_image` token is an image URL, so its carrier
@@ -97,7 +101,7 @@ def sign(key: Path, message: bytes) -> bytes:
         ).stdout
 
 
-def assertion(method: str, path: str) -> str:
+def assertion(method: str, path: str, audience: str) -> str:
     """The actor assertion the backend verifies (trust.rs): one per request, `jti` used once."""
     now = int(time.time())
     actor = os.environ.get("CANARY_BENCH_ACTOR", "canary-benchmark")
@@ -105,7 +109,7 @@ def assertion(method: str, path: str) -> str:
         "sub": actor,
         "username": actor,
         "role": "admin",
-        "aud": os.environ.get("CANARY_BENCH_AUDIENCE", "apiary-backend:api"),
+        "aud": audience,
         "iss": ISSUER,
         "iat": now,
         "nbf": now,
@@ -120,9 +124,12 @@ def assertion(method: str, path: str) -> str:
     return f"{signing_input}.{b64url(sign(key, signing_input.encode()))}"
 
 
+# The mounted instance serves uploads and the payload workbench (the dashboard
+# routes every workbench call there); the regular one serves the canarytokens.
+MOUNTED = "CANARY_BENCH_MOUNTED_URL"
 DEFAULT_URLS = {
     "CANARY_BENCH_BACKEND_URL": "http://127.0.0.1:8081",
-    "CANARY_BENCH_UPLOAD_URL": "http://127.0.0.1:8082",
+    "CANARY_BENCH_MOUNTED_URL": "http://127.0.0.1:8082",
 }
 
 
@@ -145,7 +152,12 @@ def call(
 ) -> tuple[int, bytes, str]:
     scheme, host, port = backend(base_env)
     token = secret_file("CANARY_BENCH_TOKEN_FILE", CONFIG / "dev-service-token").read_text().strip()
-    headers = {"x-service-token": token, "x-actor-assertion": assertion(method, path)}
+    audience = (
+        os.environ.get("CANARY_BENCH_MOUNTED_AUDIENCE", "apiary-backend:mounted")
+        if base_env == MOUNTED
+        else os.environ.get("CANARY_BENCH_AUDIENCE", "apiary-backend:api")
+    )
+    headers = {"x-service-token": token, "x-actor-assertion": assertion(method, path, audience)}
     data = None
     if body is not None:
         data = json.dumps(body).encode()
@@ -222,13 +234,19 @@ def token_id(value: str) -> str:
     return value
 
 
-def record_of(token: str) -> dict:
-    listing = json.loads(ok(*call("GET", "/api/v1/canarytokens"), "list"))
-    rows = listing.get("tokens", listing) if isinstance(listing, dict) else listing
-    for row in rows:
-        if row.get("id") == token:
-            return row
-    sys.exit(f"no token {token}")
+def record_of(token: str, wait: int = 0) -> dict:
+    """The token's record. A token just minted is found only after the
+    store's next refresh, so `wait` seconds are allowed for it to appear."""
+    end = time.monotonic() + wait
+    while True:
+        listing = json.loads(ok(*call("GET", "/api/v1/canarytokens"), "list"))
+        rows = listing.get("tokens", listing) if isinstance(listing, dict) else listing
+        for row in rows:
+            if row.get("id") == token:
+                return row
+        if time.monotonic() > end:
+            sys.exit(f"no token {token}")
+        time.sleep(3)
 
 
 def carrier(args: argparse.Namespace) -> None:
@@ -240,7 +258,7 @@ def carried(token: str, out: Path) -> list[str]:
     """The carrier's path (and, for a URL token, the URL to open)."""
     out.mkdir(parents=True, exist_ok=True)
     args = argparse.Namespace(id=token)
-    record = record_of(args.id)
+    record = record_of(args.id, wait=60)
     if record.get("token_type") == "web_image":
         url = html.escape(record["token_url"], quote=True)
         page = out / f"canary-{args.id[:12]}.html"
@@ -307,7 +325,7 @@ def upload(path: Path) -> str:
                 "POST",
                 f"/api/v1/payloads/upload?{query}",
                 raw=path.read_bytes(),
-                base_env="CANARY_BENCH_UPLOAD_URL",
+                base_env=MOUNTED,
             ),
             "upload",
         )
@@ -322,16 +340,15 @@ def queue(route: str, guest: str, mode: str, *, sha: str = "", url: str = "") ->
     run_options = {"network_mode": mode, "duration_seconds": 120}
     if guest != "default":
         run_options["guest_image"] = guest
-    body = {
-        "recipe_id": "one-off",
-        "recipe_name": "One-off analysis",
-        "analyzers": [{"analyzer_id": route, "run": run_options}],
-    }
+    # No recipe id: the analyzers given here are the run (a one-off analysis).
+    body = {"analyzers": [{"analyzer_id": route, "run": run_options}]}
     if url:
         body.update(target_url=url, url_mode="open")
     else:
         body["payload_sha256"] = sha
-    answer = json.loads(ok(*call("POST", "/api/v1/workbench/runs", body), "queue"))
+    answer = json.loads(
+        ok(*call("POST", "/api/v1/workbench/runs", body, base_env=MOUNTED), "queue")
+    )
     if answer.get("reused"):
         sys.exit(f"queue: the backend reused run {answer['run'].get('id')}; a cell needs a new run")
     return answer["run"]
@@ -346,39 +363,44 @@ def wait_run(run_id: str, route: str, timeout: int) -> dict:
         sys.exit(f"not a run id: {run_id!r}")
     end = time.monotonic() + timeout
     while True:
-        run = json.loads(ok(*call("GET", f"/api/v1/workbench/runs/{run_id}"), "run"))
+        run = json.loads(
+            ok(*call("GET", f"/api/v1/workbench/runs/{run_id}", base_env=MOUNTED), "run")
+        )
         run = run.get("run", run)
         if child_of(run, route).get("state") in TERMINAL or time.monotonic() > end:
             return run
         time.sleep(30)
 
 
-def captured(run_id: str, route: str, hostname: str) -> bool:
-    """The run's DNS tab names the token's hostname: the guest tried to call back."""
-    query = urllib.parse.urlencode({"q": hostname})
-    status, payload, _ = call(
-        "GET", f"/api/v1/workbench/runs/{run_id}/viewer/{route}/network/dns?{query}"
-    )
-    if status != 200:
-        return False
-    region = json.loads(payload).get("region", {})
-    return any(table.get("rows") for table in region.get("tables", []))
+def captured(run_id: str, route: str, token: str, hostname: str) -> bool:
+    """The run's DNS tab names the token's hostname, or its HTTP tab the token
+    id (an Office token calls the apex domain with the id in the path)."""
+    for tab, text in (("dns", hostname), ("http", token)):
+        if not text:
+            continue
+        query = urllib.parse.urlencode({"q": text})
+        status, payload, _ = call(
+            "GET",
+            f"/api/v1/workbench/runs/{run_id}/viewer/{route}/network/{tab}?{query}",
+            base_env=MOUNTED,
+        )
+        if status == 200 and any(
+            table.get("rows") for table in json.loads(payload).get("region", {}).get("tables", [])
+        ):
+            return True
+    return False
 
 
 def archive(run_id: str) -> None:
-    ok(
-        *call("POST", "/api/v1/workbench/runs/archive", {"ids": [run_id], "archived": True}),
-        "archive",
-    )
+    body = {"ids": [run_id], "archived": True}
+    ok(*call("POST", "/api/v1/workbench/runs/archive", body, base_env=MOUNTED), "archive")
 
 
-def verdict(mode: str, state: str, fires: int, was_captured: bool) -> str:
-    """A delivering mode must fire; any other must not, and must have captured the attempt."""
+def verdict(mode: str, state: str, fires: int) -> str:
+    """A completed run: a delivering mode must fire, any other must not."""
     if state != "completed":
         return "FAIL"
-    if mode in DELIVERING:
-        return "PASS" if fires else "FAIL"
-    return "PASS" if not fires and was_captured else "FAIL"
+    return "PASS" if bool(fires) == (mode in DELIVERING) else "FAIL"
 
 
 def run_cell(kind: str, route: str, guest: str, mode: str, out: Path, timeout: int) -> dict:
@@ -406,10 +428,8 @@ def run_cell(kind: str, route: str, guest: str, mode: str, out: Path, timeout: i
             cell["first_fire"] = first
             at = calendar.timegm(time.strptime(first[:19], "%Y-%m-%dT%H:%M:%S"))
             cell["since_queued_s"] = round(at - queued)
-        cell["captured"] = (
-            captured(run["id"], route, cell["hostname"]) if cell["hostname"] else False
-        )
-        cell["verdict"] = verdict(mode, cell["state"], len(rows), cell["captured"])
+        cell["captured"] = captured(run["id"], route, token, cell["hostname"])
+        cell["verdict"] = verdict(mode, cell["state"], len(rows))
     finally:
         cell["retired"] = bool(retired(token).get("retired_at"))
         if cell.get("run"):

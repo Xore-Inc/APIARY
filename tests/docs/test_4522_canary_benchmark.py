@@ -11,13 +11,13 @@ bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
 
 
-def test_a_delivering_mode_must_fire_and_any_other_must_only_capture():
-    assert bench.verdict("guarded", "completed", 1, True) == "PASS"
-    assert bench.verdict("guarded", "completed", 0, True) == "FAIL"
-    assert bench.verdict("isolated", "completed", 0, True) == "PASS"
-    assert bench.verdict("fakenet", "completed", 0, False) == "FAIL"
-    assert bench.verdict("isolated", "completed", 1, True) == "FAIL"
-    assert bench.verdict("guarded", "timed_out", 3, True) == "FAIL"
+def test_a_delivering_mode_must_fire_and_any_other_must_not():
+    assert bench.verdict("guarded", "completed", 1) == "PASS"
+    assert bench.verdict("guarded", "completed", 0) == "FAIL"
+    assert bench.verdict("isolated", "completed", 0) == "PASS"
+    assert bench.verdict("fakenet", "completed", 0) == "PASS"
+    assert bench.verdict("isolated", "completed", 1) == "FAIL"
+    assert bench.verdict("guarded", "timed_out", 3) == "FAIL"
 
 
 def test_the_scheduled_cells_are_well_formed():
@@ -48,7 +48,7 @@ def test_a_url_or_dns_token_is_carried_by_an_internet_shortcut(tmp_path, monkeyp
         "token_url": "",
         "hostname": "abc1.canary.example.test",
     }
-    monkeypatch.setattr(bench, "record_of", lambda token: record)
+    monkeypatch.setattr(bench, "record_of", lambda token, wait=0: record)
     path, url = bench.carried("abcdefgh12345", tmp_path)
     assert url == "http://abc1.canary.example.test/"
     assert (
