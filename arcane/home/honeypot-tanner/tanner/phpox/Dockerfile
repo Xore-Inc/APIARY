@@ -25,4 +25,7 @@ EXPOSE 8088
 # Four workers so one payload that runs its full 3 s does not hold up the
 # next request.
 ENV PHP_CLI_SERVER_WORKERS=4
+# A GET answers 405 with a JSON body; any answer means the server is up.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD ["php", "-r", "exit(@file_get_contents('http://127.0.0.1:8088/', false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 4]])) === false ? 1 : 0);"]
 CMD ["php", "-S", "0.0.0.0:8088", "server.php"]
