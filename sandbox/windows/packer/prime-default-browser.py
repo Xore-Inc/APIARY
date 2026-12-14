@@ -519,7 +519,8 @@ def main():
         )
         (logs / "prime-guest.txt").write_text(text)
         print(text.strip(), flush=True)
-        print(f"# pressed Always {len(clicks)} time(s): {clicks}", flush=True)
+        if not args.documents:
+            print(f"# pressed Always {len(clicks)} time(s): {clicks}", flush=True)
         fields = {}
         for line in text.splitlines():
             parts = line.split()
