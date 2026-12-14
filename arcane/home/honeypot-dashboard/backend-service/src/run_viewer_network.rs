@@ -9,6 +9,8 @@
 //! - `connections`: the guest's connections (`network_summary.connections`)
 //!   with the process the guest named for each, where it did.
 //! - `dns`: the names the guest resolved (`network_summary.dns_queries`).
+//!   A name that is a canarytoken's hostname says whether and when that
+//!   token fired (APIARY#4522), from the token store and the fire indices.
 //! - `threats`: the IDS alerts: time from payload start, severity, class,
 //!   signature, connection and protocol.
 //!
@@ -53,7 +55,7 @@ pub struct NetworkQuery {
 #[utoipa::path(
     get,
     path = "/api/v1/workbench/runs/{id}/viewer/{analyzer_id}/network/{tab}",
-    summary = "The run viewer's Network section (apiary-dashboard#612, step 3): one tab's table (HTTP requests, connections, DNS requests or the IDS's network threats) written out as a display region, filtered by text and importance and paged, with the run's capture files (PCAP, TLS key log) and their links.",
+    summary = "The run viewer's Network section (apiary-dashboard#612, step 3): one tab's table (HTTP requests, connections, DNS requests, with whether and when a canarytoken hostname's token fired, or the IDS's network threats) written out as a display region, filtered by text and importance and paged, with the run's capture files (PCAP, TLS key log) and their links.",
     params(
         ("id" = inline(String), Path, description = "Workbench run id."),
         ("analyzer_id" = inline(String), Path, description = "The sandbox analyzer of the run."),
@@ -95,7 +97,108 @@ pub async fn network(
         (false, false) => "The sandbox has not stored this job's record yet: it is written when the job ends.",
         (false, true) => "",
     };
-    Ok(Json(answer(&tab, record.as_ref().unwrap_or(&empty), &q, &child.job, &artifacts, notice)))
+    let sandbox = record.as_ref().unwrap_or(&empty);
+    let canaries = if tab == "dns" { canary_notes(&state, sandbox).await } else { HashMap::new() };
+    Ok(Json(answer_with(&tab, sandbox, &q, &child.job, &artifacts, notice, &canaries)))
+}
+
+/// APIARY#4522: what the canarytoken stores say about one resolved name.
+pub(crate) struct CanaryNote {
+    text: String,
+    fired: bool,
+}
+
+/// The token id a canarytoken hostname starts with (`<token>.<domain>`):
+/// upstream's ids are 16-40 lowercase letters and digits with a digit.
+fn token_label(name: &str) -> Option<String> {
+    let (label, rest) = name.split_once('.')?;
+    let label = label.to_ascii_lowercase();
+    let shaped = (16..=40).contains(&label.len())
+        && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && label.bytes().any(|b| b.is_ascii_digit());
+    (shaped && !rest.is_empty()).then_some(label)
+}
+
+/// The resolved names that are canarytoken hostnames, each with whether and
+/// when its token fired (benchmark fires in `canary-selftest-v1-*`, real ones
+/// in `honeypot-v2-*`). A store that cannot be read leaves the column out
+/// rather than failing the tab.
+async fn canary_notes(state: &AppState, sandbox: &Value) -> HashMap<String, CanaryNote> {
+    let mut by_label: HashMap<String, Vec<String>> = HashMap::new();
+    for name in list(&sandbox["network_summary"], "dns_queries").iter().filter_map(Value::as_str) {
+        if let Some(label) = token_label(name) {
+            by_label.entry(label).or_default().push(name.to_ascii_lowercase());
+        }
+    }
+    if by_label.is_empty() {
+        return HashMap::new();
+    }
+    let labels: Vec<&String> = by_label.keys().collect();
+    let tokens = state
+        .es
+        .search_index(
+            &["dashboard-canarytokens-v1"],
+            json!({"size": labels.len(), "_source": ["id", "self_test", "token_type"], "query": {"terms": {"id": labels}}}),
+        )
+        .await;
+    let fires = state
+        .es
+        .search_index(
+            &[crate::canarytokens::SELF_TEST_INDEX_PATTERN, "honeypot-v2-*"],
+            json!({
+                "size": 0,
+                "query": {"bool": {"filter": [{"terms": {"honeypot.token": labels}}]}},
+                "aggs": {"token": {"terms": {"field": "honeypot.token", "size": labels.len()}, "aggs": {"first": {"min": {"field": "@timestamp"}}}}},
+            }),
+        )
+        .await;
+    let (tokens, fires) = match (tokens, fires) {
+        (Ok(tokens), Ok(fires)) => (tokens, fires),
+        (Err(err), _) | (_, Err(err)) => {
+            tracing::warn!(error = %err, "run viewer: the canarytoken stores could not be read; the DNS tab goes without its canarytoken column");
+            return HashMap::new();
+        }
+    };
+    let known: HashMap<String, &Value> = tokens["hits"]["hits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|hit| (text(&hit["_source"], "id").to_ascii_lowercase(), &hit["_source"]))
+        .collect();
+    let fired: HashMap<String, (u64, String)> = fires["aggregations"]["token"]["buckets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|bucket| {
+            let first = bucket["first"]["value_as_string"].as_str().unwrap_or_default().to_string();
+            (text(bucket, "key").to_ascii_lowercase(), (bucket["doc_count"].as_u64().unwrap_or(0), first))
+        })
+        .collect();
+    let mut notes = HashMap::new();
+    for (label, names) in by_label {
+        let token = known.get(&label);
+        let fire = fired.get(&label);
+        if token.is_none() && fire.is_none() {
+            continue;
+        }
+        let kind = match token {
+            Some(record) if record["self_test"].as_bool() == Some(true) => format!("Benchmark {} token", text(record, "token_type")),
+            Some(record) => format!("Canarytoken ({})", text(record, "token_type")),
+            None => "Canarytoken".to_string(),
+        };
+        let text = match fire {
+            Some((n, first)) => format!("{kind}: fired {}, first at {first}", count_times(*n)),
+            None => format!("{kind}: no fire recorded"),
+        };
+        for name in names {
+            notes.insert(name, CanaryNote { text: text.clone(), fired: fire.is_some() });
+        }
+    }
+    notes
+}
+
+fn count_times(n: u64) -> String {
+    if n == 1 { "once".to_string() } else { format!("{n} times") }
 }
 
 /// One row before it is written into the table.
@@ -297,19 +400,33 @@ fn connections(sandbox: &Value) -> Sheet {
     }
 }
 
-fn dns(sandbox: &Value) -> Sheet {
+fn dns(sandbox: &Value, canaries: &HashMap<String, CanaryNote>) -> Sheet {
     let (_, names) = alerted(sandbox);
     let lines = list(&sandbox["network_summary"], "dns_queries")
         .iter()
         .filter_map(Value::as_str)
-        .map(|name| Line { cells: vec![("name", name.to_string())], important: names.contains(&name.to_ascii_lowercase()) })
+        .map(|name| {
+            let lower = name.to_ascii_lowercase();
+            let mut cells = vec![("name", name.to_string())];
+            let note = canaries.get(&lower);
+            if !canaries.is_empty() {
+                cells.push(("canarytoken", note.map(|n| n.text.clone()).unwrap_or_default()));
+            }
+            Line { cells, important: names.contains(&lower) || note.is_some_and(|n| n.fired) }
+        })
         .collect();
+    let mut columns = vec![Column::code("name", "Name")];
+    let mut description = "The names the guest resolved. Answers and times are not captured per query yet (dash#612 capture need 1).".to_string();
+    if !canaries.is_empty() {
+        columns.push(Column::text("canarytoken", "Canarytoken"));
+        description.push_str(" A canarytoken's hostname says whether and when its token fired, at any time (APIARY#4522).");
+    }
     Sheet {
         label: "DNS requests",
-        columns: vec![Column::code("name", "Name")],
+        columns,
         lines,
         source: "network_summary",
-        description: "The names the guest resolved. Answers and times are not captured per query yet (dash#612 capture need 1).".into(),
+        description,
         empty: "The guest resolved no name.",
     }
 }
@@ -375,12 +492,12 @@ fn threats(sandbox: &Value, t0: Option<DateTime<Utc>>) -> Sheet {
     }
 }
 
-fn sheet(tab: &str, sandbox: &Value) -> Sheet {
+fn sheet(tab: &str, sandbox: &Value, canaries: &HashMap<String, CanaryNote>) -> Sheet {
     let t0 = payload_start(sandbox);
     match tab {
         "http" => http(sandbox, t0),
         "connections" => connections(sandbox),
-        "dns" => dns(sandbox),
+        "dns" => dns(sandbox, canaries),
         _ => threats(sandbox, t0),
     }
 }
@@ -398,7 +515,7 @@ pub fn tab_count(tab: &str, sandbox: &Value) -> usize {
             }
         }
         "threats" => sandbox["ids"]["alerts_total"].as_u64().map(|n| n as usize).unwrap_or_else(|| list(&sandbox["ids"], "alerts").len()),
-        other => sheet(other, sandbox).lines.len(),
+        other => sheet(other, sandbox, &HashMap::new()).lines.len(),
     }
 }
 
@@ -485,8 +602,21 @@ pub(crate) fn paged_region(
 }
 
 /// The answer for one record. Pure.
+#[cfg(test)]
 fn answer(tab: &str, sandbox: &Value, q: &NetworkQuery, job: &str, artifacts: &[Value], notice: &str) -> Value {
-    let Sheet { label, columns, lines, source, description, empty } = sheet(tab, sandbox);
+    answer_with(tab, sandbox, q, job, artifacts, notice, &HashMap::new())
+}
+
+fn answer_with(
+    tab: &str,
+    sandbox: &Value,
+    q: &NetworkQuery,
+    job: &str,
+    artifacts: &[Value],
+    notice: &str,
+    canaries: &HashMap<String, CanaryNote>,
+) -> Value {
+    let Sheet { label, columns, lines, source, description, empty } = sheet(tab, sandbox, canaries);
     let region = paged_region("network", tab, label, description, columns, lines, empty, q, notice);
     let n = tab_count(tab, sandbox);
     json!({
@@ -522,6 +652,34 @@ mod tests {
                  "http": {"hostname": "evil.example", "url": "/x", "http_method": "GET", "status": 200}}
             ]}
         })
+    }
+
+    #[test]
+    fn a_canarytoken_hostname_is_named_by_its_token_id() {
+        assert_eq!(token_label("chyn3soupq4024rmw8pdfbqm9.canary.example").as_deref(), Some("chyn3soupq4024rmw8pdfbqm9"));
+        assert_eq!(token_label("CHYN3SOUPQ4024RMW8PDFBQM9.canary.example").as_deref(), Some("chyn3soupq4024rmw8pdfbqm9"));
+        assert!(token_label("www.msftconnecttest.com").is_none());
+        assert!(token_label("chyn3soupq4024rmw8pdfbqm9").is_none());
+        assert!(token_label("averylonglabelwithoutdigits.example").is_none());
+    }
+
+    #[test]
+    fn a_fired_canarytoken_name_says_so_and_is_important() {
+        let mut r = record();
+        r["network_summary"]["dns_queries"] = json!(["www.msftconnecttest.com", "chyn3soupq4024rmw8pdfbqm9.canary.example"]);
+        let mut canaries = HashMap::new();
+        canaries.insert(
+            "chyn3soupq4024rmw8pdfbqm9.canary.example".to_string(),
+            CanaryNote { text: "Benchmark ms_word token: fired once, first at 2026-12-14T05:20:37.000Z".into(), fired: true },
+        );
+        let a = answer_with("dns", &r, &q(None, Some(true), None), "", &[], "", &canaries);
+        let rows = a["region"]["tables"][0]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0]["cells"].to_string().contains("fired once"));
+        let columns = a["region"]["tables"][0]["columns"].to_string();
+        assert!(columns.contains("Canarytoken"));
+        let plain = answer("dns", &r, &q(None, None, None), "", &[], "");
+        assert!(!plain["region"]["tables"][0]["columns"].to_string().contains("Canarytoken"));
     }
 
     fn q(text: Option<&str>, important: Option<bool>, page: Option<usize>) -> NetworkQuery {

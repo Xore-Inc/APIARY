@@ -111,6 +111,40 @@ it as a **self-test token**: `POST /api/v1/canarytokens` with
 `retire`) as a signed dev actor (#3866). For a `web_image` token it also
 writes the HTML carrier page that loads the image.
 
+`canary-benchmark.py cell TYPE ROUTE GUEST MODE` runs one matrix cell end to
+end:
+1. It mints a fresh self-test token and builds its carrier.
+2. It queues a sandbox run through the payload workbench. This is a file run;
+   `web_image`, `web` and `dns` get a URL run.
+3. It waits for the run, then reads the fires.
+4. It retires the token and archives the run, so the account's run limit is
+   not used up.
+
+The verdict depends on the network mode:
+- In a mode that delivers (guarded, tor, proxy), the token must fire.
+- In any other mode, it must not fire, and the run's DNS tab must name the
+  token's hostname: the callback was attempted and captured.
+
+`matrix CELLS_FILE` runs every cell of a file and exits 1 on a FAIL.
+
+Where the results show:
+- The canarytokens page lists benchmark fires beside the real ones, marked
+  `selfTest`. A token's detail counts the fires that carry its id.
+- The run viewer's DNS tab gets a Canarytoken column on a run whose guest
+  resolved a token hostname. It says whether and when that token fired.
+
+**Scheduled rerun.** `scripts/install-canary-benchmark.sh` installs a weekly
+user timer, `apiary-canary-benchmark.timer` (Sunday 04:20 UTC), on the
+workstation that holds the dev credential pair. It needs
+`loginctl enable-linger` for the user.
+- `canary-benchmark-timer.sh` runs `matrix` over `scripts/canary-benchmark.cells`
+  through ssh tunnels to the homeserver's backend.
+- That file holds five win11 cells: Word, PDF, URL and DNS tokens in guarded,
+  and Word in isolated.
+- Each cell is one JSON line in
+  `~/.local/state/apiary/canary-benchmark/<UTC stamp>.jsonl`.
+- A FAIL makes the service fail, so `systemctl --user --failed` shows it.
+
 A fire in `honeypot-v2-*` from a token whose memo carries the prefix is a
 routing failure. Report it; never delete the record.
 
@@ -135,7 +169,7 @@ Two things suppress a repeat fire, and a benchmark has to allow for both:
 
 The authoritative list is `TYPES` in
 `arcane/home/honeypot-dashboard/backend-service/src/canarytokens.rs`. As of
-2026-09-01 it is six:
+2026-12-14 it is eight (`web` and `dns` added for APIARY#4522):
 
 | id | what fires it | notes |
 |---|---|---|
@@ -145,6 +179,12 @@ The authoritative list is `TYPES` in
 | `web_image` | loading the image from a page or client that fetches it | requires an upload at creation time |
 | `windows_dir` | opening the extracted folder in Windows Explorer | `desktop.ini` + icon bundle; needs a real Explorer, not a file manager |
 | `qr_code` | scanning the PNG and following the URL | |
+| `web` | anything fetching the URL: a browser, a link in a document or a mail, a script | no artifact; the URL is the bait |
+| `dns` | anything resolving the hostname, even without connecting | no artifact; the hostname is the bait. A resolver that already cached the name does not ask again |
+
+Not offered: `aws_keys` and `kubeconfig`. Upstream mints them only with its AWS
+infrastructure (`AWSID_URL`) and its mTLS Kubernetes channel (port 6443), and
+this deployment has neither (APIARY#4522).
 
 ## Known origins
 
