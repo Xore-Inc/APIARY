@@ -707,19 +707,21 @@ pub fn page_token(record: &Value) -> Value {
     out
 }
 
-/// A token firing, from its canarytokens event row. The row names neither
-/// the token id nor the user agent, so both stay empty.
+/// A token firing, from its canarytokens event row. The token id and the
+/// user agent come from the adapter's record (`honeypot.token`,
+/// `honeypot.src_data.useragent`) when it names them (APIARY#4522: the
+/// token page counts a token's firings by its id).
 pub fn page_trigger(row: &Value) -> Value {
     let honeypot = &row["record"]["honeypot"];
     let first = |keys: &[&str]| keys.iter().map(|key| text(honeypot, key)).find(|value| !value.is_empty());
     let mut out = json!({
         "id": text(row, "id"),
-        "tokenId": "",
+        "tokenId": text(honeypot, "token"),
         "memo": first(&["memo"]).unwrap_or_else(|| text(row, "detail")),
         "type": first(&["token_type", "channel"]).unwrap_or_default(),
         "triggeredAt": text(row, "time"),
         "srcIp": text(row, "src_ip"),
-        "userAgent": "",
+        "userAgent": text(&honeypot["src_data"], "useragent"),
         "location": text(row, "country"),
     });
     let manage = text(honeypot, "manage_url");
@@ -733,7 +735,7 @@ pub fn page_trigger(row: &Value) -> Value {
     get,
     path = "/api/v1/canarytokens/page",
     summary = "The canarytokens page in one answer: the mintable types, the newest tokens and the last year's firings.",
-    description = "apiary-dashboard#578: the page made three reads and reshaped them itself. The tokens are the store's default page (25, newest first); the firings the newest 50 canarytokens events of the last 365 days.",
+    description = "apiary-dashboard#578: the page made three reads and reshaped them itself. The tokens are the store's default page (25, newest first); the firings the newest 50 canarytokens events of the last 365 days, with the newest 50 benchmark (self-test) firings beside them, marked `selfTest` (APIARY#4522). Every firing names its token (`tokenId`).",
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
         (status = 502, description = "Elasticsearch refused or failed a query.", body = String, content_type = "text/plain"),
@@ -745,25 +747,69 @@ pub async fn page(State(state): State<AppState>) -> Result<Json<Value>, (StatusC
         serde_json::from_value(json!({"offset": 0, "size": 25})).expect("a store query");
     let fired: crate::events::EventsQuery =
         serde_json::from_value(json!({"sensor": "canarytokens", "size": 50, "since": "365d"})).expect("an events query");
-    let (Json(types), Json(tokens), Json(fired)) = tokio::try_join!(
+    let benchmark = SelfTestQuery { token: String::new(), size: Some(50) };
+    let (Json(types), Json(tokens), Json(fired), benchmark) = tokio::try_join!(
         async { Ok(types().await) },
         crate::stores::generic(State(state.clone()), Path("canarytokens".to_string()), axum::extract::Query(store)),
         crate::events::list(State(state.clone()), axum::extract::Query(fired)),
+        async {
+            state
+                .es
+                .search_index(&[SELF_TEST_INDEX_PATTERN], self_test_body(&benchmark))
+                .await
+                .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))
+        },
     )?;
     let fired = serde_json::to_value(fired).map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     let rows = |value: &Value, key: &str, map: fn(&Value) -> Value| -> Vec<Value> {
         value[key].as_array().into_iter().flatten().map(map).collect()
     };
+    let mut triggers = rows(&fired, "rows", page_trigger);
+    triggers.extend(benchmark["hits"]["hits"].as_array().into_iter().flatten().map(page_self_test));
+    triggers.sort_by_key(|a| std::cmp::Reverse(text(a, "triggeredAt")));
     Ok(Json(json!({
         "types": types.as_array().into_iter().flatten().map(page_type).collect::<Vec<_>>(),
         "tokens": rows(&tokens, "rows", page_token),
-        "triggers": rows(&fired, "rows", page_trigger),
+        "triggers": triggers,
     })))
+}
+
+/// APIARY#4522: a benchmark (self-test) firing as the page lists it, beside
+/// the real ones: its memo carries the self-test mark and `selfTest` says so,
+/// so the token page counts it on its token. It never enters `honeypot-v2-*`,
+/// so no alert or statistic sees it.
+pub fn page_self_test(hit: &Value) -> Value {
+    let h = &hit["_source"]["honeypot"];
+    let kind = [text(h, "token_type"), text(h, "channel")].into_iter().find(|v| !v.is_empty()).unwrap_or_default();
+    json!({
+        "id": text(hit, "_id"),
+        "tokenId": text(h, "token"),
+        "memo": text(h, "memo"),
+        "type": kind,
+        "triggeredAt": text(h, "timestamp"),
+        "srcIp": text(h, "src_ip"),
+        "userAgent": text(&h["src_data"], "useragent"),
+        "location": "",
+        "selfTest": true,
+    })
 }
 
 #[cfg(test)]
 mod page_tests {
     use super::*;
+
+    #[test]
+    fn a_firing_names_its_token_and_a_benchmark_firing_says_it_is_one() {
+        let row = json!({"id": "e2", "time": "2026-12-14T05:20:37Z", "record": {"honeypot": {"token": "abc123def456ghi789", "memo": "m", "token_type": "ms_word", "src_data": {"useragent": "ms-office"}}}});
+        assert_eq!(page_trigger(&row)["tokenId"], "abc123def456ghi789");
+        assert_eq!(page_trigger(&row)["userAgent"], "ms-office");
+        let hit = json!({"_id": "f1", "_source": {"honeypot": {"token": "abc123def456ghi789", "memo": "[apiary self-test] x", "token_type": "ms_word", "channel": "HTTP", "timestamp": "2026-12-14T05:20:37Z", "src_ip": "192.0.2.7"}}});
+        let page = page_self_test(&hit);
+        assert_eq!(page["tokenId"], "abc123def456ghi789");
+        assert_eq!(page["selfTest"], true);
+        assert_eq!(page["type"], "ms_word");
+        assert_eq!(page["triggeredAt"], "2026-12-14T05:20:37Z");
+    }
 
     #[test]
     fn a_firing_falls_back_to_the_row_detail_and_the_channel() {
