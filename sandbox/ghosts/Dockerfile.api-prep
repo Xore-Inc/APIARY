@@ -115,12 +115,12 @@ COPY vendor/ghosts-src/Ghosts.Api/config /app/dist/config
 CMD ["dotnet", "run"]
 
 # multi-stage target: prod
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-resolute@sha256:f198eefd7be1ca040f297ebad00bd4b61537fb3e827971b0ae83e5be87bf99a6 AS prod
-# #4573: take the Ubuntu security updates the pinned digest has not picked up
-# yet, and drop /usr/bin/pebble (the base image's service manager, owned by no
-# dpkg package and never run here; it is the only Go binary in the image).
-RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
- && rm -f /usr/bin/pebble
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-azurelinux3.0@sha256:1d1cc18e4952d44d45a89efb21b4f70bc8a1a9b64eccea575dcf5c1b2c99b2ea AS prod
+# #4573: Azure Linux 3.0 rather than Ubuntu resolute. Every Debian/Ubuntu
+# aspnet 10.0.16 digest still carries the glibc CVE-2026-136270 that the base
+# image gate (#3964) counts; this one scans clean. `tdnf upgrade` takes the
+# updates published after the pinned digest.
+RUN tdnf -y upgrade && tdnf clean all
 ARG commit
 ENV COMMIT=$commit
 COPY --from=dev /app/dist /app
