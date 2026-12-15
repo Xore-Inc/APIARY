@@ -24,7 +24,7 @@
 # close/rename/reopen io.Writer wrapper inserted at build time, keeping
 # Builder.logsFile (which Builder.Close() closes) pointed at the live
 # generation. See that patch's own docstring.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:5f4465ec94965e636c00f4619c78ff2c3658992a1d0fdd00efd7cd7e82b786da AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:9c6316e836d00616da8671f6406fbf118ab976a37a810e028b571afeba5ec9cb AS build
 # python3 only runs json_log_rotation_patch.py (#2892) below; the runtime
 # stage never sees it.
 RUN apk add --no-cache git python3

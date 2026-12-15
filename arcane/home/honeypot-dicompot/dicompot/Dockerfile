@@ -42,7 +42,7 @@
 # above and hard-fails if any anchor stops matching exactly once, so a pin
 # bump that moves the patched code fails the image build loudly instead of
 # silently shipping an unpatched sensor.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:9c6316e836d00616da8671f6406fbf118ab976a37a810e028b571afeba5ec9cb AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

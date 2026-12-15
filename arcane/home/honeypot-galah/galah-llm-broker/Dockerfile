@@ -3,7 +3,7 @@
 # See main.go's own doc comment for what it does and doesn't allow.
 # Written from scratch (not vendored): this is this stack's own boundary
 # enforcement, not third-party sensor logic.
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:094c4082ee5002758fad019c7ea937cabed130bdc8e77997896f693be234fef4 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:9c6316e836d00616da8671f6406fbf118ab976a37a810e028b571afeba5ec9cb AS build
 WORKDIR /build
 COPY go.mod .
 COPY *.go .

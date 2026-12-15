@@ -99,7 +99,7 @@ services:
   # dropped except the three it needs.
   zeek:
     <<: *gateway-defaults
-    image: ghcr.io/xore-inc/base-zeek:9.0.2@sha256:62400a6edd1005b1ef30dbc9312f1e3827fcea4a422fd782d9eb429c9da859ca
+    image: ghcr.io/xore-inc/base-zeek:9.0.2@sha256:5a84de3244de02456ab1f68f0b8dedefeea075a9768c0a93cb4d6db7cdb374a2
     container_name: sbx-zeek
     network_mode: host
     cap_drop:
@@ -121,7 +121,7 @@ services:
   # identically to everything else in this repository.
   suricata:
     <<: *gateway-defaults
-    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:00c4af204a4c99c20c524fcbce7b48e45b630e26bb1ecce4effb82bc685ba231
+    image: ghcr.io/xore-inc/base-suricata:8.0.8@sha256:122416d0a3d78902603c8d593980939431a20a24e27e5a582195ce16d013789f
     container_name: sbx-suricata
     network_mode: host
     cap_drop:
