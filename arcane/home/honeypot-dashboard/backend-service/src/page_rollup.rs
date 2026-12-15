@@ -139,10 +139,15 @@ fn fingerprint(page: &Page) -> String {
 }
 
 fn document(page: &Page, generated_at: DateTime<Utc>, result: &Value, elapsed_ms: i64) -> Value {
-    let answer = json!({
+    let mut answer = json!({
         "aggregations": result["aggregations"],
         "hits": {"total": result["hits"]["total"]},
     });
+    if matches!(page.id, FACETS_EVENTS | FACETS_EVENTS_PROVIDERS) {
+        answer["timed_out"] = result["timed_out"].clone();
+        answer["_shards"] = json!({"failed": result["_shards"]["failed"]});
+        answer["terminated_early"] = result["terminated_early"].clone();
+    }
     json!({
         "page": page.id,
         "schema": SCHEMA,
@@ -278,6 +283,17 @@ mod tests {
 
     fn ja4l() -> Page {
         find(JA4L_FINGERPRINTS).unwrap()
+    }
+
+    #[test]
+    fn facet_snapshot_preserves_live_coverage() {
+        let now = at("2026-11-07T22:00:00Z");
+        let page = find(FACETS_EVENTS).unwrap();
+        let mut live = answer();
+        live["aggregations"]["sensors"] = json!({"buckets":[],"sum_other_doc_count":12,"doc_count_error_upper_bound":3});
+        let cached = usable(&document(&page,now,&live,9000),&page,now).unwrap();
+        let parse = |v| crate::facets::parse_facets("events",v,&Value::Null);
+        assert_eq!(parse(&live),parse(&cached));
     }
 
     #[test]

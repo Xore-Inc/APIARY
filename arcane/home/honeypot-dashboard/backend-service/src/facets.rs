@@ -1,6 +1,6 @@
 //! /api/v1/facets/{kind} -- counted value lists for the filter pickers
 //! (#3524). One aggregation request over EVENT_INDICES returns, for the
-//! events explorer's filter set, every value each picker can take and how
+//! events explorer's filter set, the top values each picker can take and how
 //! many events carry it.
 //!
 //! The query is the explorer's own: `events::build_filters` for the filters
@@ -44,6 +44,7 @@ pub struct FacetValue {
 
 #[derive(Serialize, Debug, Default, PartialEq, Eq)]
 pub struct Facets {
+    pub coverage: std::collections::BTreeMap<&'static str, FacetCoverage>,
     /// Echo of the facet family requested (`events`).
     pub kind: String,
     /// Events matched by the filters, i.e. the explorer's `total`.
@@ -137,38 +138,68 @@ fn bucket_value(bucket: &Value) -> String {
     }
 }
 
-fn parse_list(aggs: &Value, name: &str, keep: impl Fn(&str) -> bool, limit: usize) -> Vec<FacetValue> {
-    aggs[name]["buckets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|bucket| {
-            let value = bucket_value(bucket);
-            let count = bucket["doc_count"].as_u64().unwrap_or(0);
-            (!value.trim().is_empty() && count > 0 && keep(&value)).then_some(FacetValue { value, count })
-        })
-        .take(limit)
-        .collect()
+/// No raw omitted-document or excluded-address counts cross the wire.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct FacetCoverage {
+    pub available: bool,
+    pub upstream_omitted: Option<bool>,
+    pub clipped: bool,
+    pub partial: Option<bool>,
+    pub count_error_upper_bound: Option<u64>,
 }
 
-/// Maps the two ES aggregation responses (`facet_body`, `provider_body`) to
-/// the wire shape.
+fn parse_list(result: &Value, name: &str, limit: usize) -> (Vec<FacetValue>, FacetCoverage) {
+    let agg = &result["aggregations"][name];
+    let buckets = agg["buckets"].as_array();
+    let mut values: Vec<_> = buckets.into_iter().flatten().filter_map(|bucket| {
+        let value = bucket_value(bucket);
+        let count = bucket["doc_count"].as_u64()?;
+        if value.trim().is_empty() || count == 0 || (name == "sources" && is_fleet_address(&value)) {
+            return None;
+        }
+        Some(FacetValue { value, count })
+    }).take(limit + 1).collect();
+    let clipped = values.len() > limit;
+    values.truncate(limit);
+    let partial = match (result["timed_out"].as_bool(), result["_shards"]["failed"].as_u64()) {
+        _ if result["terminated_early"] == true => Some(true),
+        (Some(false), Some(0)) => Some(false),
+        (Some(true), _) | (_, Some(1..)) => Some(true),
+        _ => None,
+    };
+    let coverage = FacetCoverage {
+        available: buckets.is_some(),
+        clipped,
+        partial,
+        upstream_omitted: agg["sum_other_doc_count"].as_u64().map(|n| n > 0),
+        count_error_upper_bound: agg["doc_count_error_upper_bound"].as_u64(),
+    };
+    (values, coverage)
+}
+
 pub fn parse_facets(kind: &str, result: &Value, provider_result: &Value) -> Facets {
-    let aggs = &result["aggregations"];
-    let any = |_: &str| true;
+    let mut coverage = std::collections::BTreeMap::new();
+    let mut list = |name: &'static str| {
+        let response = if name == "providers" { provider_result } else { result };
+        let limit = if name == "countries" { COUNTRY_LIMIT } else { FACET_LIMIT };
+        let (values, metadata) = parse_list(response, name, limit);
+        coverage.insert(name, metadata);
+        values
+    };
     Facets {
         kind: kind.to_string(),
         total: result["hits"]["total"]["value"].as_u64().unwrap_or(0),
-        sensors: parse_list(aggs, "sensors", any, FACET_LIMIT),
-        sources: parse_list(aggs, "sources", |ip| !is_fleet_address(ip), FACET_LIMIT),
-        countries: parse_list(aggs, "countries", any, COUNTRY_LIMIT),
-        protocols: parse_list(aggs, "protocols", any, FACET_LIMIT),
-        ports: parse_list(aggs, "ports", any, FACET_LIMIT),
-        signatures: parse_list(aggs, "signatures", any, FACET_LIMIT),
-        kinds: parse_list(aggs, "kinds", any, FACET_LIMIT),
-        personas: parse_list(aggs, "personas", any, FACET_LIMIT),
-        providers: parse_list(&provider_result["aggregations"], "providers", any, FACET_LIMIT),
-        cities: parse_list(aggs, "cities", any, FACET_LIMIT),
+        sensors: list("sensors"),
+        sources: list("sources"),
+        countries: list("countries"),
+        protocols: list("protocols"),
+        ports: list("ports"),
+        signatures: list("signatures"),
+        kinds: list("kinds"),
+        personas: list("personas"),
+        providers: list("providers"),
+        cities: list("cities"),
+        coverage,
     }
 }
 
@@ -341,6 +372,43 @@ mod tests {
             .collect();
         let f = parse_facets("events", &json!({"aggregations": {"sources": {"buckets": buckets}}}), &Value::Null);
         assert_eq!(f.sources.len(), FACET_LIMIT);
+    }
+
+    #[test]
+    fn coverage_separates_limits_partial_reads_and_count_uncertainty() {
+        let mut buckets: Vec<_> = (0..50).map(|i| json!({"key":format!("s{i:02}"),"doc_count":9})).collect();
+        let mut result = json!({"timed_out":false,"_shards":{"failed":0},"aggregations":{
+            "sensors":{"buckets":buckets,"sum_other_doc_count":0,"doc_count_error_upper_bound":0}
+        }});
+        let first = parse_facets("events", &result, &Value::Null);
+        assert!(!first.coverage["sensors"].clipped);
+        assert_eq!(first.coverage["sensors"].upstream_omitted, Some(false));
+        assert!(!first.coverage["providers"].available);
+        assert_eq!(first.coverage["providers"].partial, None);
+        buckets.push(json!({"key":"s50","doc_count":9}));
+        result["aggregations"]["sensors"] = json!({"buckets":buckets,"sum_other_doc_count":731,"doc_count_error_upper_bound":7});
+        let skew = parse_facets("events", &result, &json!({"_shards":{"failed":1},"aggregations":{"providers":{"buckets":[]}}}));
+        assert_eq!(first.sensors, skew.sensors);
+        let meta = &skew.coverage["sensors"];
+        assert!(meta.clipped);
+        assert_eq!(meta.upstream_omitted, Some(true));
+        assert_eq!(meta.count_error_upper_bound, Some(7));
+        assert_eq!(meta.partial, Some(false));
+        assert_eq!(skew.coverage["providers"].partial, Some(true));
+        result["timed_out"] = json!(true);
+        assert_eq!(parse_facets("events",&result,&Value::Null).coverage["sensors"].partial, Some(true));
+    }
+
+    #[test]
+    fn fleet_candidates_can_exhaust_the_upstream_window() {
+        let result = json!({"aggregations":{"sources":{"sum_other_doc_count":98,"buckets":[
+            {"key":"10.8.0.1","doc_count":12345},{"key":"203.0.113.9","doc_count":7}
+        ]}}});
+        let page = parse_facets("events", &result, &Value::Null);
+        assert_eq!(page.sources.len(), 1);
+        assert_eq!(page.coverage["sources"].upstream_omitted, Some(true));
+        assert!(!page.coverage["sources"].clipped);
+        assert!(!serde_json::to_string(&page).unwrap().contains("12345"));
     }
 
     #[test]
