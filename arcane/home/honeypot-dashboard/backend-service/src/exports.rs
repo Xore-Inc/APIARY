@@ -113,6 +113,34 @@ fn csv_response(filename: &'static str, body: String) -> impl IntoResponse {
     )
 }
 
+// A lower bound above the cap proves omission. Equality only proves
+// completeness when the search itself finished and the total is exact.
+fn export_state(result: &Value, rows: usize, cap: usize) -> &'static str {
+    if result["timed_out"] != false || result["_shards"]["failed"] != 0
+        || result["terminated_early"] == true || !result["hits"]["hits"].is_array()
+    {
+        return "unknown";
+    }
+    let total = &result["hits"]["total"];
+    match (total["relation"].as_str(), total["value"].as_u64()) {
+        (Some("eq"), Some(n)) if n == rows as u64 => "complete",
+        (Some("eq" | "gte"), Some(n)) if rows == cap && n > cap as u64 => "limited",
+        _ => "unknown",
+    }
+}
+
+fn event_response(result: &Value, rows: &[Vec<String>], cap: usize) -> axum::response::Response {
+    let exported = capped(rows, cap);
+    let status = export_state(result, exported.len(), cap);
+    let mut response = csv_response("honeypot-events.csv", csv_body(EVENTS_CSV_COLUMNS, exported)).into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("private, no-store"));
+    headers.insert("x-export-state", header::HeaderValue::from_static(status));
+    headers.insert("x-export-rows", exported.len().into());
+    headers.insert("x-export-limit", cap.into());
+    response
+}
+
 fn bad_gateway(error: anyhow::Error) -> (StatusCode, String) {
     (StatusCode::BAD_GATEWAY, error.to_string())
 }
@@ -179,6 +207,7 @@ pub async fn events_csv(
     let filters = build_filters(&q);
     let body = json!({
         "size": cap,
+        "track_total_hits": cap + 1,
         "sort": [{"@timestamp": {"order": "desc"}}],
         "query": {"bool": {"filter": filters, "must_not": suricata_noise_exclusion()}}
     });
@@ -189,7 +218,7 @@ pub async fn events_csv(
         .flatten()
         .map(|hit| events_csv_row(&row_from_source(&hit["_source"])))
         .collect();
-    Ok(csv_response("honeypot-events.csv", csv_body(EVENTS_CSV_COLUMNS, capped(&rows, cap))))
+    Ok(event_response(&result, &rows, cap))
 }
 
 /// The `honeypot-events.csv` header.
@@ -579,6 +608,35 @@ fn scrub_history_hits(result: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn event_export_coverage_uses_total_relation_and_current_cap() {
+        let response = |total, relation: &str| json!({
+            "timed_out":false, "_shards":{"failed":0},
+            "hits":{"total":{"value":total,"relation":relation},"hits":[]}
+        });
+        for (total, count, relation, expected) in [
+            (1,1,"eq","complete"), (2,2,"eq","complete"), (3,2,"eq","limited"),
+            (3,2,"gte","limited"), (2,2,"gte","unknown"), (3,1,"eq","unknown")
+        ] {
+            assert_eq!(export_state(&response(total,relation), count,2), expected);
+        }
+        let mut partial = response(2,"eq");
+        partial["timed_out"] = json!(true);
+        assert_eq!(export_state(&partial,2,2),"unknown");
+        partial["timed_out"] = json!(false);
+        partial["_shards"]["failed"] = json!(1);
+        assert_eq!(export_state(&partial,2,2),"unknown");
+        let row = events_csv_row(&row_from_source(&stored_login()));
+        let rows = vec![row.clone(), row];
+        for (limit,state) in [(1,"limited"),(2,"complete")] {
+            let file = event_response(&response(2,"eq"),&rows,limit);
+            assert_eq!(file.headers()["x-export-state"],state);
+            assert_eq!(file.headers()["x-export-rows"],limit.to_string());
+            assert_eq!(file.headers()["x-export-limit"],limit.to_string());
+            assert_eq!(file.headers()[header::CACHE_CONTROL],"private, no-store");
+        }
+    }
 
     #[test]
     fn the_export_cap_is_the_configured_rows_within_the_ceiling() {
