@@ -170,7 +170,7 @@ pub async fn request_shared_with_other_run(
             "filter": [
                 {"term": {"children.analyzer_id": analyzer_id}},
                 {"term": {"children.target_hash": target_hash}},
-                {"terms": {"children.state": ["queued", "claimed", "running"]}}
+                {"terms": {"children.state": ["queued", "claimed", "running", "unknown"]}}
             ],
             "must_not": [{"ids": {"values": [run_id]}}]
         }}

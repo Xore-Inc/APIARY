@@ -801,6 +801,9 @@ pub fn update_run_state(run: &mut WorkbenchRun) {
     let get = |state: &str| *counts.get(state).unwrap_or(&0);
     run.state = if get("queued") + get("claimed") + get("running") > 0 {
         "running"
+    } else if get("unknown") > 0 {
+        // Keep unresolved runs eligible for reconciliation and submit deduplication.
+        "unknown"
     } else if get("completed") > 0
         && get("failed") + get("timed_out") + get("cancelled") + get("skipped") > 0
     {
