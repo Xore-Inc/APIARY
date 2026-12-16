@@ -1585,30 +1585,48 @@ async fn reports_scheduler_tick(state: &AppState) {
         }
     };
     for definition in due {
-        let ran_at = chrono::Utc::now();
-        // One poisoned definition costs itself: siblings still render in
-        // this pass, and None (panic) is counted like any other failure.
-        let result = crate::isolate::item(
+        let Some(occurrence) = crate::reports_store::occurrence_id(&definition) else { continue };
+        // This future is only polled if reconciliation finds no prior PDF.
+        let render = crate::isolate::item(
             "reports-scheduler",
             &definition.id,
-            crate::reports_api::render_definition_to_stored(state, &definition, "schedule"),
-        )
-        .await;
-        match &result {
-            Some(Ok(_)) => {}
-            Some(Err(error)) => {
-                tracing::warn!(id = %definition.id, name = %definition.name, %error, "scheduled report failed");
-            }
-            None => {
-                tracing::warn!(id = %definition.id, name = %definition.name, "scheduled report panicked; isolated (#2181)");
+            crate::reports_api::render_definition_to_stored(state, &definition, "schedule", Some(&occurrence)),
+        );
+        if let Err(error) = run_occurrence(state, &definition.id, &occurrence, render).await {
+            tracing::warn!(id = %definition.id, %occurrence, %error, "scheduled report reconciliation or checkpoint failed; retry next tick");
+        }
+    }
+}
+
+async fn run_occurrence(
+    state: &AppState,
+    id: &str,
+    occurrence: &str,
+    render: impl std::future::Future<Output = Option<Result<crate::reports_store::GeneratedReportMeta, String>>>,
+) -> anyhow::Result<()> {
+    use crate::reports_store::{mark_scheduled_run, scheduled_success};
+    let started = chrono::Utc::now();
+    let stored = match scheduled_success(state, occurrence).await? {
+        Some(meta) => Some(meta),
+        None => {
+            // Err and panic still advance the failure streak (#2181). A
+            // lost write response or another worker may already have won.
+            match render.await {
+                Some(Ok(meta)) => Some(meta),
+                failure => {
+                    if let Some(Err(error)) = failure {
+                        tracing::warn!(id, %error, "scheduled report failed");
+                    }
+                    scheduled_success(state, occurrence).await?
+                }
             }
         }
-        // Both Err and panic must still advance next_run_at — a failing
-        // definition may not hot-loop — and both feed the failure streak
-        // that eventually quarantines the schedule.
-        let success = matches!(result, Some(Ok(_)));
-        crate::reports_store::mark_scheduled_run(state, &definition.id, ran_at, success).await;
-    }
+    };
+    let ran_at = match &stored {
+        Some(meta) => chrono::DateTime::parse_from_rfc3339(&meta.created_at)?.to_utc(),
+        None => started,
+    };
+    mark_scheduled_run(state, id, occurrence, ran_at, stored.is_some()).await
 }
 
 async fn alert_notifier_loop(state: AppState) {
@@ -1745,3 +1763,6 @@ mod tests {
         assert_eq!(seen.len(), total);
     }
 }
+
+#[cfg(test)]
+mod report_tests;

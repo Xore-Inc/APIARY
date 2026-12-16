@@ -156,6 +156,7 @@ pub struct Metrics {
     latency_buckets: Mutex<HashMap<String, u64>>,
     latency_sum_ms: AtomicU64,
     latency_count: AtomicU64,
+    pub(crate) report_retries: AtomicU64,
     pub(crate) geo_rejections: AtomicU64,
     pub(crate) geo_live_fallbacks: AtomicU64,
 }
@@ -173,6 +174,7 @@ impl Metrics {
             latency_buckets: Mutex::new(HashMap::new()),
             latency_sum_ms: AtomicU64::new(0),
             latency_count: AtomicU64::new(0),
+            report_retries: AtomicU64::new(0),
             geo_rejections: AtomicU64::new(0),
             geo_live_fallbacks: AtomicU64::new(0),
         }
@@ -203,6 +205,7 @@ impl Metrics {
     pub fn render(&self) -> String {
         let mut out = String::with_capacity(4096);
         for (name, counter) in [
+            ("report_retries", &self.report_retries),
             ("geo_rejected_publications", &self.geo_rejections),
             ("geo_live_fallbacks", &self.geo_live_fallbacks),
         ] {
