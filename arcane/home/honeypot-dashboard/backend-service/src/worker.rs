@@ -597,6 +597,12 @@ impl Notifier {
     /// loadSandboxStatus (merged across Linux/Windows/GHOSTS backends) and
     /// store.go's sandbox:handoff/sandbox:worker/sandbox:failed alerts.
     async fn sandbox_alerts(&mut self, mark_only: bool) {
+        let windows = env_or("WINDOWS_SANDBOX_RESULTS_DIR", "/windows-sandbox-results");
+        let failure = Path::new(&windows).join(".web-requests-failed");
+        if recent_validator_failure(&failure).await {
+            let message = "Windows request validation failed in the last 30 minutes. Check honeypot-windows-sandbox-web-requests.service";
+            self.observe("sandbox:windows-validator", message.into(), "", mark_only).await;
+        }
         let mut results_dirs = vec![env_or("SANDBOX_RESULTS_DIR", "/sandbox-results")];
         for var in ["WINDOWS_SANDBOX_RESULTS_DIR", "GHOSTS_SANDBOX_RESULTS_DIR"] {
             let dir = env_or(var, "");
@@ -606,7 +612,7 @@ impl Notifier {
         }
         let mut request_dirs = vec![env_or("SANDBOX_REQUEST_DIR", "/sandbox-requests")];
         for var in ["WINDOWS_SANDBOX_REQUEST_DIR", "GHOSTS_SANDBOX_REQUEST_DIR"] {
-            let dir = env_or(var, "");
+            let dir = env_or(var, if var == "WINDOWS_SANDBOX_REQUEST_DIR" { "/windows-sandbox-requests" } else { "" });
             if !dir.is_empty() && !request_dirs.contains(&dir) {
                 request_dirs.push(dir);
             }
@@ -630,16 +636,15 @@ impl Notifier {
             }
         }
 
-        let (mut handoff, mut handoff_old) = (0i64, false);
+        let (mut handoff, mut oldest) = (0i64, Duration::ZERO);
         for dir in &request_dirs {
             let (count, old) = scan_request_dir(dir).await;
             handoff += count;
-            handoff_old = handoff_old || old;
+            oldest = oldest.max(old);
         }
 
-        if handoff_old {
-            let message =
-                format!("sandbox handoff stalled: {handoff} dashboard request(s) are waiting for the host watcher");
+        if oldest > HANDOFF_STALE_AFTER {
+            let message = format!("sandbox handoff stalled: {handoff} dashboard request(s) waiting, oldest {}s", oldest.as_secs());
             self.observe("sandbox:handoff", message, "", mark_only).await;
         }
         if merged_state == "stale" || merged_state == "error" {
@@ -800,9 +805,9 @@ impl Notifier {
             None => stale = true,
         }
 
-        let (handoff, handoff_old) = scan_request_dir(&request_dir).await;
+        let (handoff, oldest) = scan_request_dir(&request_dir).await;
 
-        if handoff_old {
+        if oldest > HANDOFF_STALE_AFTER {
             let message = format!("github-analysis handoff stalled: {handoff} request(s) waiting for the host publisher");
             self.observe("github-analysis:handoff", message, "", mark_only).await;
         }
@@ -1398,15 +1403,20 @@ async fn read_sandbox_queue_file(dir: &str) -> Option<(String, (i64, i64, i64, i
     Some((state, counts))
 }
 
-/// Counts `*.request` markers in a spool dir and reports whether the oldest
-/// is older than HANDOFF_STALE_AFTER. Shared by sandbox/github-analysis
+async fn recent_validator_failure(path: &Path) -> bool {
+    tokio::fs::metadata(path).await.and_then(|m| m.modified()).is_ok_and(|at| {
+        at.elapsed().unwrap_or_default() < SPOOL_STALE_AFTER
+    })
+}
+
+/// Counts `*.request` markers in a spool dir and reports the age of the oldest. Shared by sandbox/github-analysis
 /// handoff scans (sandbox.go's request-dir loop / githubAnalysisHandoffCounts).
-async fn scan_request_dir(dir: &str) -> (i64, bool) {
+async fn scan_request_dir(dir: &str) -> (i64, Duration) {
     if dir.is_empty() {
-        return (0, false);
+        return (0, Duration::ZERO);
     }
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else { return (0, false) };
-    let (mut count, mut old) = (0i64, false);
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else { return (0, Duration::ZERO) };
+    let (mut count, mut old) = (0i64, Duration::ZERO);
     while let Ok(Some(entry)) = entries.next_entry().await {
         let name = entry.file_name().to_string_lossy().to_string();
         if !name.ends_with(".request") {
@@ -1415,9 +1425,7 @@ async fn scan_request_dir(dir: &str) -> (i64, bool) {
         count += 1;
         if let Ok(meta) = entry.metadata().await {
             if let Ok(modified) = meta.modified() {
-                if modified.elapsed().unwrap_or_default() > HANDOFF_STALE_AFTER {
-                    old = true;
-                }
+                old = old.max(modified.elapsed().unwrap_or_default());
             }
         }
     }
@@ -1699,6 +1707,27 @@ mod delivery_lag_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn validator_failure_and_oldest_pending_age_are_independent() {
+        let dir = std::env::temp_dir().join(format!("windows-validator-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let stamp = dir.join(".web-requests-failed");
+        let failure = std::fs::File::create(&stamp).unwrap();
+        assert!(recent_validator_failure(&stamp).await);
+        let spool = dir.to_str().unwrap();
+        assert_eq!(scan_request_dir(spool).await, (0, Duration::ZERO));
+        let old = std::time::SystemTime::now() - SPOOL_STALE_AFTER - INTERVAL;
+        failure.set_modified(old).unwrap();
+        std::fs::File::create(dir.join("old.request")).unwrap().set_modified(old).unwrap();
+        std::fs::File::create(dir.join("new.request")).unwrap();
+        std::fs::File::create(dir.join("old.request.rejected")).unwrap();
+        let (count, age) = scan_request_dir(spool).await;
+        assert_eq!(count, 2);
+        assert!(age > HANDOFF_STALE_AFTER);
+        assert!(!recent_validator_failure(&stamp).await);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn index(minutes_stale: u64) -> IngestIndex {
         IngestIndex { pattern: "honeypot-v2-*", stale_after: minutes(minutes_stale) }

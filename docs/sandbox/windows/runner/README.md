@@ -19,6 +19,7 @@ is a two-hop handoff, not a straight line to detonation:
 |---|---|
 | Path unit watching the spool | `sandbox/windows/honeypot-windows-sandbox-worker.path` |
 | Oneshot service it starts — resolves the hash against the capture roots and copies the sample bytes in, root-owned, then `systemctl start --no-block`s the worker | `sandbox/windows/honeypot-windows-sandbox-web-requests.service` (`process-windows-web-requests.sh`) |
+| Retry unfinished batches after a minute | `sandbox/windows/honeypot-windows-sandbox-web-requests.timer` |
 | Queue drain, one sample at a time under `flock` | `sandbox/windows/honeypot-windows-sandbox-worker.service` (`sandbox/windows/run_pending.sh`) |
 | Per-sample orchestration | `sandbox/windows/orchestrate/run_sample.py` |
 | Host-specific values (never in the repo) | `/etc/default/honeypot-windows-sandbox` |
@@ -64,3 +65,27 @@ It is the wrong place for it anyway:
 Nothing here is scheduled work. If a CI-driven path is ever wanted (for
 example, a nightly regression detonation of a known-benign fixture), it is a
 new proposal and needs an issue, not a revival of this file.
+
+
+## Windows request validation (#4612)
+
+The validator checks the shared sample inbox and searches capture roots by
+SHA-256 filename. It verifies the bytes of a named match before publishing.
+An MD5-only capture needs an existing SHA-256 inbox entry. A miss never
+triggers a content scan of the store.
+
+Each request gets eight seconds plus one second for forced termination.
+The validator stops taking new requests after 55 seconds to leave room for
+the lock wait and handoff within the two-minute service limit. Install the
+timer alongside the service using `sandbox/windows/install-worker.sh`.
+
+Check `requests/rejected/<sha256>.request.error` for the reason. Workbench
+runs also receive a terminal marker scoped to the run and route. After a
+storage error, restore the store and submit a fresh request. The rejected
+one cannot run when the file arrives later.
+
+The notifier checks the oldest pending request independently of service
+status and alerts after five minutes. A failed service exit stamps
+`.web-requests-failed` in the Windows export directory. The notifier watches
+that stamp for 30 minutes under `sandbox:windows-validator`, including
+after a successful retry. Inspect the validator journal for the failure.
