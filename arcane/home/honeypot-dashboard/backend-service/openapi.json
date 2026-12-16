@@ -19236,9 +19236,18 @@
             }
           },
           {
-            "description": "`true`: only pages with a verdict other than \"no threats\" or with detections.",
+            "description": "`true`: only suspicious or malicious pages and pages with recorded detections.",
             "in": "query",
             "name": "important",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "`true`: only pages with missing or unsupported assessments. Combines with text and importance filters.",
+            "in": "query",
+            "name": "unresolved",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -19271,7 +19280,7 @@
                 "schema": {}
               }
             },
-            "description": "Success: `{count, count_text, empty, source, pages: [{id, title, url, first_seen, verdict: {label, tone}, facts, detections_text, screenshot: {href, alt} | null, screenshots_text, analysis_href}], pager}`."
+            "description": "Success: `{count, count_text, empty, source, pages: [{id, title, url, first_seen, verdict: {label, tone}, important, facts, detections_text, screenshot: {href, alt} | null, screenshots_text, analysis_href}], pager}`. A neutral tone means assessment unavailable. Only `no-threats` has success tone."
           },
           "400": {
             "content": {
