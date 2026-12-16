@@ -46,6 +46,92 @@ pub struct PageQuery {
     pub tz: Option<String>,
 }
 
+/// Refuse an oversized snapshot instead of silently filtering a prefix.
+/// At most 50 full batches and one lookahead for an exact multiple.
+const MAX_SOURCES: u64 = 50_000;
+
+/// Keep each aggregation under the ES bucket limit even with 30 sensors
+/// per address. The worker fingerprints this body so older top-1000
+/// snapshots without organizations cannot answer a filtered request.
+pub(crate) fn population_body() -> Value {
+    let mut body = aggregates::sources_body(aggregates::SOURCES_CAP);
+    let mut details = body["aggs"]["ips"]["aggs"].take();
+    details["org"] = json!({"terms": {"field": "source.as.organization_name", "size": 1}});
+    body["aggs"].as_object_mut().unwrap().remove("unique");
+    body["aggs"]["ips"] = json!({
+        "composite": {"size": aggregates::SOURCES_CAP, "sources": [{"ip": {"terms": {"field": "source.ip"}}}]},
+        "aggs": details
+    });
+    body
+}
+
+/// Build the same ranked snapshot in the worker and on a cache miss.
+/// Freeze both ends of the window and compute country totals only once.
+pub(crate) async fn population(state: &AppState, started: chrono::DateTime<chrono::Utc>) -> anyhow::Result<Value> {
+    let mut body = population_body();
+    crate::es::absolute_time(&mut body, started);
+    body["query"]["bool"]["filter"][0]["range"]["@timestamp"]["lte"] = json!(started.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    let mut result = Value::Null;
+    let mut rows = Vec::new();
+    let mut took = 0;
+    let mut cursors = std::collections::HashSet::new();
+    loop {
+        let mut page = state.es.search(body.clone()).await?;
+        anyhow::ensure!(page["timed_out"] == false && page["_shards"]["failed"] == 0
+            && page["terminated_early"] != true, "partial source aggregation");
+        took += page["took"].as_u64().unwrap_or_default();
+        let ips = &mut page["aggregations"]["ips"];
+        let Value::Array(buckets) = ips["buckets"].take() else { anyhow::bail!("missing source buckets") };
+        let count = buckets.len() as u64;
+        anyhow::ensure!(count <= aggregates::SOURCES_CAP, "oversized source batch");
+        anyhow::ensure!(rows.len() as u64 + count <= MAX_SOURCES, "source snapshot too large");
+        for mut bucket in buckets {
+            let ip = bucket["key"]["ip"].take();
+            anyhow::ensure!(ip.is_string(), "missing source address");
+            bucket["key"] = ip;
+            rows.push(bucket);
+        }
+        let after = ips["after_key"].take();
+        if result.is_null() {
+            result = page;
+            body["aggs"].as_object_mut().unwrap().remove("source_events");
+        }
+        if count < aggregates::SOURCES_CAP {
+            break;
+        }
+        let cursor = &mut body["aggs"]["ips"]["composite"]["after"];
+        anyhow::ensure!(after["ip"].as_str().is_some_and(|ip| cursors.insert(ip.to_owned())), "invalid source cursor");
+        *cursor = after;
+    }
+    // Stable sort preserves composite IP order for ties.
+    rows.sort_by_key(|row| std::cmp::Reverse(row["doc_count"].as_u64().unwrap_or_default()));
+    result["aggregations"]["unique"] = json!({"value": rows.len()});
+    result["aggregations"]["ips"] = json!({});
+    result["aggregations"]["ips"]["buckets"] = Value::Array(rows);
+    result["took"] = json!(took);
+    result["as_of"] = json!(started.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    Ok(result)
+}
+
+pub(crate) async fn sources(state: &AppState) -> Result<(SourcesPage, Value), (StatusCode, String)> {
+    let mut result = match crate::page_rollup::read(state, crate::page_rollup::SOURCES).await {
+        Some(snapshot) => snapshot,
+        None => population(state, chrono::Utc::now()).await.map_err(|error| {
+            tracing::warn!(error = %error, "sources: search failed");
+            (StatusCode::BAD_GATEWAY, "the attack sources could not be read".to_string())
+        })?,
+    };
+    let listed = aggregates::sources_page(&result, 0, MAX_SOURCES);
+    result["aggregations"]["ips"].take();
+    Ok((listed, result))
+}
+
+pub(crate) fn filtered<'a>(listed: &'a SourcesPage, q: Option<&str>) -> (String, Vec<&'a SourceRow>) {
+    let needle = q.unwrap_or_default().trim().to_lowercase();
+    let rows = listed.rows.iter().filter(|row| matches(row, &needle)).collect();
+    (needle, rows)
+}
+
 /// Whether a listed source matches the operator's text: part of its address
 /// or provider, or exactly its country code (what the page's filter did).
 fn matches(row: &SourceRow, needle: &str) -> bool {
@@ -227,31 +313,14 @@ pub async fn page(
     Query(q): Query<PageQuery>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let size = q.size.unwrap_or(PAGE_SIZE).clamp(1, MAX_PAGE_SIZE);
-    let needle = q.q.as_deref().map(str::trim).unwrap_or("").to_lowercase();
     let subject = verified.as_ref().map(|Extension(v)| v.subject.as_str());
-    let listing = async {
-        // The same answer `/api/v1/sources` lists: the worker's snapshot at
-        // the cap when a recent one exists, otherwise the live aggregation.
-        let started = chrono::Utc::now();
-        let mut result = match crate::page_rollup::read(&state, crate::page_rollup::SOURCES).await {
-            Some(snapshot) => snapshot,
-            None => state.es.search(aggregates::sources_body(aggregates::SOURCES_CAP)).await.map_err(|error| {
-                tracing::warn!(error = %error, "sources page: search failed");
-                (StatusCode::BAD_GATEWAY, "the attack sources could not be read".to_string())
-            })?,
-        };
-        if result["as_of"].is_null() {
-            result["as_of"] = json!(started.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-        }
-        Ok::<_, (StatusCode, String)>(result)
-    };
+    let listing = sources(&state);
     let points = dashboard::dashboard(State(state.clone()), Query(DashboardQuery { parts: Some("map_points".into()) }));
     let (listed, points, time) =
         tokio::join!(listing, points, crate::preferences::time_display(&state, subject, q.tz.as_deref()));
-    let result = listed?;
-    let listed = aggregates::sources_page(&result, 0, aggregates::SOURCES_CAP);
+    let (listed, result) = listed?;
     let Json(map) = points?;
-    let matched: Vec<&SourceRow> = listed.rows.iter().filter(|row| matches(row, &needle)).collect();
+    let (needle, matched) = filtered(&listed, q.q.as_deref());
     let pages = matched.len().div_ceil(size).max(1);
     let page = q.page.unwrap_or(1).clamp(1, pages);
     let start = (page - 1) * size;

@@ -104,7 +104,7 @@ fn page(id: &'static str, indices: &'static [&'static str], body: Value) -> Page
 /// Every snapshot, in the order the worker refreshes them.
 fn pages() -> Vec<Page> {
     let mut pages = vec![
-        page(SOURCES, crate::es::EVENT_INDICES, crate::aggregates::sources_body(crate::aggregates::SOURCES_CAP)),
+        page(SOURCES, crate::es::EVENT_INDICES, crate::sources_list::population_body()),
         page(JA4L_FINGERPRINTS, crate::charts::JA4L_INDICES, crate::charts::ja4l_body()),
         page(SOURCE_HEALTH, crate::es::EVENT_INDICES_AGG, crate::health::all_time_body()),
         page(SOURCE_HEALTH_MODBUS, crate::es::MODBUS_DETAIL_INDICES, crate::health::modbus_pdu_body()),
@@ -241,7 +241,12 @@ pub async fn write_cycle(state: &AppState) {
     for page in pages() {
         let started = Utc::now();
         let clock = std::time::Instant::now();
-        let result = match state.es.search_index(page.indices, page.body.clone()).await {
+        let answer = if page.id == SOURCES {
+            crate::sources_list::population(state, started).await
+        } else {
+            state.es.search_index(page.indices, page.body.clone()).await
+        };
+        let result = match answer {
             Ok(result) if complete(&result)
                 && (page.id != SOURCES || crate::sources_list::country_totals(&result).is_some()) => result,
             Ok(result) => {
@@ -415,7 +420,7 @@ mod tests {
         assert_eq!(unique.len(), ids.len(), "one document per page");
         let by_id = |id: &str| pages.iter().find(|page| page.id == id).unwrap().clone();
         assert_eq!(by_id(SOURCES).indices, crate::es::EVENT_INDICES);
-        assert_eq!(by_id(SOURCES).body, crate::aggregates::sources_body(1000));
+        assert_eq!(by_id(SOURCES).body, crate::sources_list::population_body());
         assert_eq!(by_id(JA4L_FINGERPRINTS).indices, &["zeek-v1-conn-*"][..]);
         assert_eq!(by_id(JA4L_FINGERPRINTS).body, crate::charts::ja4l_body());
         assert_eq!(by_id(TCP_STACK_CLUSTERS).indices, &["zeek-v1-conn-*"][..]);

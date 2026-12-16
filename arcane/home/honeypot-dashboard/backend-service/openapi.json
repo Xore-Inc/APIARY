@@ -6558,7 +6558,7 @@
         "operationId": "get_api_v1_export_ips_csv",
         "parameters": [
           {
-            "description": "Result window start.",
+            "description": "Legacy parameter, ignored. Exports start at the first match.",
             "in": "query",
             "name": "offset",
             "required": false,
@@ -6569,7 +6569,7 @@
             }
           },
           {
-            "description": "Page size.",
+            "description": "Legacy parameter, ignored. The configured export limit applies.",
             "in": "query",
             "name": "size",
             "required": false,
@@ -6577,6 +6577,15 @@
               "format": "int64",
               "minimum": 1,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Same as /sources/page: address or provider fragment, or exact country code.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -6587,7 +6596,7 @@
                 "schema": {}
               }
             },
-            "description": "CSV of source addresses."
+            "description": "CSV of source addresses. X-Export-Limit gives the effective cap, X-Export-Rows the row count and X-Export-State is complete or limited."
           },
           "400": {
             "content": {
@@ -6629,7 +6638,7 @@
             "serviceToken": []
           }
         ],
-        "summary": "Every source address in the window as CSV.",
+        "summary": "Filtered attack sources, busiest first. The configured max_export_rows defaults to 5000 and is bounded to 1–10000.",
         "tags": [
           "export"
         ]
