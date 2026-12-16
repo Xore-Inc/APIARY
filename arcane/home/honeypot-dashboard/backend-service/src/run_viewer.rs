@@ -287,6 +287,17 @@ fn guest_label(image: &str) -> String {
     }
 }
 
+/// The sandbox's own 0–100 scale. Older records omit run_status.
+/// Only a JSON number from a completed run can support an assessment.
+pub(crate) fn sandbox_assessment(sandbox: &Value) -> Option<(f64, &'static str)> {
+    if !matches!(text(sandbox, "run_status"), "" | "completed") {
+        return None;
+    }
+    let risk = sandbox["risk_score"].as_f64().filter(|n| (0.0..=100.0).contains(n))?;
+    let level = if risk > 70.0 { "malicious" } else if risk > 40.0 { "suspicious" } else { "clean" };
+    Some((risk, level))
+}
+
 pub(crate) fn verdict(sandbox: &Value, imported: bool) -> Value {
     if !imported {
         const DETAIL: &str = "The verdict is written when the sandbox stores the job's record.";
@@ -302,17 +313,18 @@ pub(crate) fn verdict(sandbox: &Value, imported: bool) -> Value {
         };
         return json!({"level": "unknown", "label": "Run did not complete", "description": format!("no score · {detail}"), "score": "no score", "detail": detail, "status": "info"});
     }
-    let risk = sandbox["risk_score"].as_f64().unwrap_or(0.0);
-    let (level, label, status) = if risk > 70.0 {
-        ("malicious", "Malicious activity", "error")
-    } else if risk > 40.0 {
-        ("suspicious", "Suspicious activity", "warning")
-    } else {
-        ("clean", "No threats detected", "success")
+    let Some((risk, level)) = sandbox_assessment(sandbox) else {
+        const DETAIL: &str = "The sandbox supplied no valid risk score on its 0–100 scale. Review the recorded findings.";
+        return json!({"level": "unknown", "label": "Assessment unavailable", "description": DETAIL, "score": "no score", "detail": DETAIL, "status": "info"});
+    };
+    let (label, status) = match level {
+        "malicious" => ("Malicious activity", "error"),
+        "suspicious" => ("Suspicious activity", "warning"),
+        _ => ("No threats detected", "success"),
     };
     let risk_level = text(sandbox, "risk_level");
-    let score = format!("Risk {} / 100", risk.round() as i64);
-    let detail = if risk_level.is_empty() { String::new() } else { format!("The sandbox rated the run's risk {risk_level}.") };
+    let score = format!("Risk {risk} / 100");
+    let detail = if risk_level.is_empty() { "Source: APIARY sandbox.".into() } else { format!("The sandbox rated the run's risk {risk_level}.") };
     json!({
         "level": level,
         "label": label,
@@ -824,6 +836,27 @@ mod tests {
         assert_eq!(answer["panel"][0]["tabs"][0]["count"], 312);
         assert_eq!(answer["actions"]["download"]["enabled"], false);
         assert_eq!(answer["links"], json!([]));
+    }
+
+    #[test]
+    fn only_a_valid_sandbox_score_can_support_a_verdict() {
+        let mut record = json!({"run_status":"completed", "risk_level":"low"});
+        assert_eq!(verdict(&record, true)["label"], "Assessment unavailable");
+        for invalid in [Value::Null, json!("0"), json!(false), json!(-1), json!(101)] {
+            record["risk_score"] = invalid;
+            let v = verdict(&record, true);
+            assert_eq!(v["level"], "unknown");
+            assert_eq!(v["score"], "no score");
+            assert_eq!(v["status"], "info");
+        }
+        for (score, level) in [(0, "clean"), (40, "clean"), (41, "suspicious"), (70, "suspicious"), (71, "malicious"), (100, "malicious")] {
+            record["risk_score"] = json!(score);
+            assert_eq!(verdict(&record, true)["level"], level);
+        }
+        assert_eq!(verdict(&json!({"risk_score":0}), true)["score"], "Risk 0 / 100");
+        assert_eq!(verdict(&json!({"risk_score":0.1}), true)["score"], "Risk 0.1 / 100");
+        assert_eq!(verdict(&json!({"run_status":"failed","risk_score":0}), true)["label"], "Run did not complete");
+        assert_eq!(verdict(&record, false)["label"], "No verdict yet");
     }
 
     #[test]

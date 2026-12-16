@@ -1170,12 +1170,11 @@ fn reconcile_observations(mut run: WorkbenchRun, sandbox_results: &[Value], stat
                         child.state = "completed".into();
                         child.reason.clear();
                         let techniques = count(&result["techniques"]);
-                        child.summary = format!(
-                            "risk {}/100 ({}); {} ATT&CK technique(s)",
-                            result["risk_score"].as_i64().unwrap_or(0),
-                            result["risk_level"].as_str().unwrap_or(""),
-                            techniques
-                        );
+                        let assessment = match crate::run_viewer::sandbox_assessment(result) {
+                            Some((score, _)) => format!("risk {score}/100 ({})", result["risk_level"].as_str().unwrap_or("")),
+                            None => "assessment unavailable".into(),
+                        };
+                        child.summary = format!("{assessment}; {techniques} ATT&CK technique(s)");
                     }
                     continue;
                 }
@@ -2141,6 +2140,26 @@ mod tests {
             attempts: 1,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn completed_sandbox_child_keeps_findings_without_a_score() {
+        let mut child = new_deterministic_child();
+        child.analyzer_id = "linux-sandbox".into();
+        let run = WorkbenchRun {
+            id: "run_one".into(),
+            payload_sha256: "a".repeat(64),
+            children: vec![child],
+            ..Default::default()
+        };
+        let result = json!({
+            "job":"linux-1", "run_id":run.id, "sha256":run.payload_sha256,
+            "completed_at":run.children[0].created_at, "run_status":"completed",
+            "techniques":[{"id":"T1000"}]
+        });
+        let (updated, _) = reconcile_observations(run, &[result], &Value::Null);
+        assert_eq!(updated.state, "completed");
+        assert_eq!(updated.children[0].summary, "assessment unavailable; 1 ATT&CK technique(s)");
     }
 
     #[test]
