@@ -785,16 +785,28 @@ impl Es {
     /// The rewrite happens here, at send time, so the bodies callers build
     /// (and the `page_rollup` request fingerprints made from them) stay
     /// stable across minutes.
-    pub async fn search_index(&self, indices: &[&str], mut body: Value) -> anyhow::Result<Value> {
+    pub async fn search_index(&self, indices: &[&str], body: Value) -> anyhow::Result<Value> {
+        self.search_with_policy(indices, body, false).await
+    }
+
+    pub(crate) async fn complete_aggregation(&self, body: Value) -> anyhow::Result<Value> {
+        self.search_with_policy(EVENT_INDICES_AGG, body, true).await
+    }
+
+    async fn search_with_policy(&self, indices: &[&str], mut body: Value, strict: bool) -> anyhow::Result<Value> {
         absolute_time(&mut body, chrono::Utc::now());
         let aggregation_only = body.get("size").and_then(Value::as_u64) == Some(0);
         let aggregations = aggregation_names(&body);
         let request_cache = if aggregation_only { "true" } else { "false" };
+        let mut params = vec![("ignore_unavailable", if strict { "false" } else { "true" }), ("request_cache", request_cache)];
+        if strict {
+            params.push(("allow_partial_search_results", "false"));
+        }
         let response = self
             .send(
                 Method::POST,
                 &[&indices.join(","), "_search"],
-                &[("ignore_unavailable", "true"), ("request_cache", request_cache)],
+                &params,
                 Some(&body),
             )
             .await?;
@@ -1744,9 +1756,11 @@ mod tests {
         let es = Es::connect(&format!("{url}/")).expect("client");
         es.search_index(&["honeypot-v2-*", "-.ds-x*"], serde_json::json!({"size": 0})).await.expect("search");
         es.search_index(&["a"], serde_json::json!({"size": 5})).await.expect("search");
+        es.complete_aggregation(serde_json::json!({"size": 0})).await.expect("strict search");
         let seen = seen.lock().unwrap().clone();
         assert_eq!(seen[0].target, "/honeypot-v2-*,-.ds-x*/_search?ignore_unavailable=true&request_cache=true");
         assert_eq!(seen[1].target, "/a/_search?ignore_unavailable=true&request_cache=false");
+        assert!(seen[2].target.ends_with("ignore_unavailable=false&request_cache=true&allow_partial_search_results=false"));
     }
 
     #[tokio::test]

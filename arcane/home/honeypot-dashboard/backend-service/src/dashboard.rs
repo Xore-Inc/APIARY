@@ -28,7 +28,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{es::logins_filter, AppState};
+use crate::{es::logins_filter, rollups::geo, AppState};
 
 #[derive(Deserialize)]
 pub struct DashboardQuery {
@@ -162,19 +162,7 @@ pub(crate) fn main_body() -> Value {
                 }}}
             }}
         },
-        "points": {
-            "filter": {"exists": {"field": "source.geo.location"}},
-            "aggs": {"by_place": {
-                "multi_terms": {
-                    "terms": [{"field": "source.geo.city_name"}, {"field": "source.geo.country_iso_code"}],
-                    "size": 500
-                },
-                "aggs": {
-                    "centroid": {"geo_centroid": {"field": "source.geo.location"}},
-                    "unique_ips": {"cardinality": {"field": "source.ip"}}
-                }
-            }}
-        }
+        "points": geo::points_aggregation()
     }
 })
 }
@@ -246,7 +234,14 @@ fn slices(snapshot: &Value, allowed: &HashSet<&str>) -> Option<Value> {
     }
     let kept: serde_json::Map<String, Value> =
         aggregations.iter().filter(|(name, _)| allowed.contains(name.as_str())).map(|(name, agg)| (name.clone(), agg.clone())).collect();
-    Some(json!({"aggregations": kept}))
+    let mut answer = json!({"aggregations": kept});
+    if allowed.contains("points") {
+        for key in ["_shards", "timed_out", "terminated_early"] {
+            answer[key] = snapshot[key].clone();
+        }
+        geo::cities(&answer).ok()?;
+    }
+    Some(answer)
 }
 
 /// Each sensor's last event over the last hour, under the main search's own
@@ -615,6 +610,7 @@ pub struct Dashboard {
     pub map_points: Vec<MapPoint>,
     #[serde(skip)]
     pub(crate) map_window_hours: u8,
+    pub map_snapshot_age_seconds: Option<i64>,
     pub sensors: Vec<SensorFeed>,
 }
 
@@ -710,7 +706,10 @@ pub async fn dashboard(
         main_allowed.remove("heatmap");
     }
     let rolled_points = if main_allowed.contains("points") {
-        map_points_from_rollup(&state).await
+        geo::read(&state.es).await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "geo snapshot unavailable");
+            None
+        })
     } else {
         None
     };
@@ -743,11 +742,13 @@ pub async fn dashboard(
                     Ok(with_recent_sensors(snapshot, &recent))
                 }
                 Some(snapshot) => Ok(snapshot),
-                None => state
-                    .es
-                    .search_agg(limit_aggs(main_body(), &main_allowed))
-                    .await
-                    .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string())),
+                None => {
+                    if main_allowed.contains("points") {
+                        state.observability.metrics.geo_live_fallbacks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    state.es.search_agg(limit_aggs(main_body(), &main_allowed)).await
+                        .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))
+                }
             }
         },
         async {
@@ -848,10 +849,15 @@ pub async fn dashboard(
             .collect(),
     };
 
-    let (map_points, map_window_hours) = match rolled_points {
-        Some(points) => (points, 24),
-        None => (build_live_map_points(&main), 48),
+    let (cities, map_window_hours, map_snapshot_age_seconds) = match rolled_points {
+        Some((cities, age)) => (cities, 24, Some(age)),
+        None if main_allowed.contains("points") => {
+            let cities = geo::cities(&main).map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+            (cities, 48, None)
+        }
+        None => (Vec::new(), 48, None),
     };
+    let map_points = cities.into_iter().map(map_point_from_geo_city).collect();
 
     let now_ms = chrono::Utc::now().timestamp_millis();
     let sensors = main["aggregations"]["sensors"]["buckets"]
@@ -897,6 +903,7 @@ pub async fn dashboard(
         heatmap,
         map_points,
         map_window_hours,
+        map_snapshot_age_seconds,
         sensors,
     }))
 }
@@ -913,28 +920,16 @@ fn pin_url(country: &str, city: &str) -> String {
     }
 }
 
-/// The live multi_terms aggregation result → MapPoints: the original path,
-/// kept as #2046's fall-through when geo-rollup-v1 isn't populated yet.
-fn build_live_map_points(main: &Value) -> Vec<MapPoint> {
-    main["aggregations"]["points"]["by_place"]["buckets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|bucket| {
-            let key = bucket["key"].as_array()?;
-            let country = key.get(1)?.as_str().unwrap_or("").to_string();
-            let city = key.first()?.as_str().unwrap_or("").to_string();
-            Some(MapPoint {
-                url: pin_url(&country, &city),
-                city,
-                country,
-                lat: bucket["centroid"]["location"]["lat"].as_f64()?,
-                lon: bucket["centroid"]["location"]["lon"].as_f64()?,
-                events: bucket["doc_count"].as_u64().unwrap_or(0),
-                ips: bucket["unique_ips"]["value"].as_u64().unwrap_or(0),
-            })
-        })
-        .collect()
+fn map_point_from_geo_city(city: geo::City) -> MapPoint {
+    MapPoint {
+        url: pin_url(&city.country, &city.city),
+        city: city.city,
+        country: city.country,
+        lat: city.lat,
+        lon: city.lon,
+        events: city.events,
+        ips: city.unique_ips,
+    }
 }
 
 /// #2046: 24h heat rows from rolled fleet hour docs — per-hour per-sensor
@@ -993,35 +988,6 @@ async fn heatmap_from_rollup(state: &AppState) -> Option<Vec<HeatRow>> {
     )
 }
 
-/// #2046: map points from geo-rollup-v1's per-city docs. An empty/unreadable
-/// rollup index falls through to the live aggregation rather than serving an
-/// empty map — for a genuinely quiet window both paths agree on "no pins",
-/// so no coverage gate is needed here.
-async fn map_points_from_rollup(state: &AppState) -> Option<Vec<MapPoint>> {
-    let cities = crate::rollups::geo_cities(state).await.ok()?;
-    if cities.is_empty() {
-        return None;
-    }
-    Some(cities.iter().filter_map(map_point_from_geo_city).collect())
-}
-
-/// One geo-rollup-v1 city doc to a map pin. The IP count is stored as
-/// `unique_ips` by `rollups::geo_city_doc` (#3938: this used to read `ips`,
-/// so every rollup pin showed 0 addresses).
-fn map_point_from_geo_city(city: &Value) -> Option<MapPoint> {
-    let country = city["country"].as_str()?;
-    let name = city["city"].as_str()?;
-    Some(MapPoint {
-        url: pin_url(country, name),
-        city: name.to_string(),
-        country: country.to_string(),
-        lat: city["lat"].as_f64()?,
-        lon: city["lon"].as_f64()?,
-        events: city["events"].as_u64().unwrap_or(0),
-        ips: city["unique_ips"].as_u64().unwrap_or(0),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1030,16 +996,9 @@ mod tests {
     /// address count (the rollup path used to read `ips` and serve 0).
     #[test]
     fn map_pin_reads_the_unique_ip_count_the_geo_writer_stores() {
-        let doc = crate::rollups::geo_city_doc(
-            "Munich",
-            "DE",
-            48.14,
-            11.58,
-            42,
-            7,
-            "2026-11-30T00:00:00.000Z",
-        );
-        let pin = map_point_from_geo_city(&doc).expect("a complete city doc makes a pin");
+        let pin = map_point_from_geo_city(geo::City {
+            city: "Munich".into(), country: "DE".into(), lat: 48.14, lon: 11.58, events: 42, unique_ips: 7,
+        });
         assert_eq!(pin.ips, 7);
         assert_eq!(pin.events, 42);
         assert_eq!(pin.city, "Munich");

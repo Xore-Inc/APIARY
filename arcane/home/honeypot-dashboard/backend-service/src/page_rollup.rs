@@ -143,9 +143,12 @@ fn document(page: &Page, generated_at: DateTime<Utc>, result: &Value, elapsed_ms
         "aggregations": result["aggregations"],
         "hits": {"total": result["hits"]["total"]},
     });
-    if matches!(page.id, FACETS_EVENTS | FACETS_EVENTS_PROVIDERS | SOURCES) {
+    if matches!(page.id, FACETS_EVENTS | FACETS_EVENTS_PROVIDERS | SOURCES | OVERVIEW_MAIN) {
         answer["timed_out"] = result["timed_out"].clone();
         answer["_shards"] = json!({"failed": result["_shards"]["failed"]});
+        if page.id == OVERVIEW_MAIN {
+            answer["_shards"] = result["_shards"].clone();
+        }
         answer["terminated_early"] = result["terminated_early"].clone();
     }
     if page.id == SOURCES {

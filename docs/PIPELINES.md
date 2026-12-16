@@ -317,6 +317,21 @@ flowchart TB
 | es-results-importer | root-owned result spools | `*-analysis-v1` | continuous | read-only mirror, shard-partitionable |
 | vault-worker (#2290) | `*-analysis-v1`, `llm-analysis` | markdown notes under the knowledge-vault directory (#2289) | `VAULT_POLL_INTERVAL_SECONDS`, default 900s | one note per payload/session entity, sha256-keyed filename ⇒ upsert not duplicate; checkpointed via `knowledge-vault-state-v1`, batch-run so a capture flood can't swamp the vault |
 
+### Map snapshot (#4688)
+
+The dashboard rollup worker replaces `geo-rollup-v1/_doc/current` with
+one conditional write. A realtime GET returns a complete 24-hour window
+with up to 500 pins. Readers ignore legacy city documents. A complete
+empty window clears the map. A failed search or write leaves the last
+successful snapshot available for 15 minutes from the window end.
+
+The overview and sources responses expose `map_snapshot_age_seconds`.
+A null age means the dedicated snapshot was unused. When a map is
+requested without a usable snapshot, the overview tries its 48-hour
+page cache and then a live aggregation. Monitor
+`apiary_backend_geo_rejected_publications_total` on the worker and
+`apiary_backend_geo_live_fallbacks_total` on the serving tier.
+
 Operational caveat from #1980 — worker panics used to kill the whole
 container on one malformed document — is fixed: every runloop carries a
 `recover()` boundary now, so a poison document fails that iteration, not
