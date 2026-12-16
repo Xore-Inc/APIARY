@@ -678,6 +678,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn endpoint_candidates_do_not_become_process_claims_in_exports() {
+        let mut doc = json!({"sandbox": {
+            "network_summary": {"connections": [{"proto":"tcp", "dst":"203.0.113.9:443", "packets":4}]},
+            "iocs": {"remote_ips":["203.0.113.9"]}
+        }});
+        let baseline = build("sandbox", "job", &doc);
+        doc["sandbox"]["network_summary"]["events"] = json!([
+            "Editor.exe tcp 203.0.113.9:443", "Reader.exe tcp 203.0.113.9:443"
+        ]);
+        // The archive's derived reports export observations, not endpoint owners.
+        for (before, after) in baseline.iter().zip(build("sandbox", "job", &doc)) {
+            assert_eq!(before.bytes, after.bytes, "{}", before.path);
+        }
+    }
+
+    #[test]
     fn unscored_sandbox_exports_keep_observations_without_claiming_a_verdict() {
         let mut doc = json!({"sandbox":{"run_status":"completed","iocs":{"dns_domains":["example.org"]}}});
         let facts = sandbox_facts("job", &doc);

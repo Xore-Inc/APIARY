@@ -7,7 +7,7 @@
 //!   alerted on (one row per flow). Other runs keep no HTTP rows (dash#612
 //!   capture need 2).
 //! - `connections`: the guest's connections (`network_summary.connections`)
-//!   with the process the guest named for each, where it did.
+//!   with candidate images observed at the same endpoint, when available.
 //! - `dns`: the names the guest resolved (`network_summary.dns_queries`).
 //!   A name that is a canarytoken's hostname says whether and when that
 //!   token fired (APIARY#4522), from the token store and the fire indices.
@@ -20,7 +20,7 @@
 //! names). 100 rows a page. The answer also lists the run's capture files
 //! (PCAP, the TLS key log) with their download links, or why there is none.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -359,16 +359,43 @@ fn http(sandbox: &Value, t0: Option<DateTime<Utc>>) -> Sheet {
     }
 }
 
+/// The guest records image names, not process identities. A matching
+/// protocol and destination can associate an image with an endpoint only,
+/// even when there is just one name and the capture has just one stream.
+#[derive(Default)]
+pub(crate) struct EndpointImages<'a> {
+    by_endpoint: HashMap<(String, &'a str), BTreeSet<&'a str>>,
+}
+
+impl<'a> EndpointImages<'a> {
+    pub(crate) fn from_record(sandbox: &'a Value) -> Self {
+        let mut images = Self::default();
+        for line in list(&sandbox["network_summary"], "events").iter().filter_map(Value::as_str) {
+            // Read from the right because an image name can contain spaces.
+            let mut parts = line.rsplitn(3, ' ');
+            if let (Some(dst), Some(proto), Some(image)) = (parts.next(), parts.next(), parts.next()) {
+                let image = image.trim();
+                if !image.is_empty() && !proto.is_empty() && !dst.is_empty() {
+                    images.by_endpoint.entry((proto.to_ascii_lowercase(), dst)).or_default().insert(image);
+                }
+            }
+        }
+        images
+    }
+
+    pub(crate) fn describe(&self, conn: &Value) -> String {
+        let key = (text(conn, "proto").to_ascii_lowercase(), text(conn, "dst"));
+        let Some(names) = self.by_endpoint.get(&key) else {
+            return "Unavailable".into();
+        };
+        let label = if names.len() == 1 { "Endpoint only" } else { "Multiple endpoint candidates" };
+        format!("{label}: {}", names.iter().copied().collect::<Vec<_>>().join(", "))
+    }
+}
+
 fn connections(sandbox: &Value) -> Sheet {
     let (addresses, _) = alerted(sandbox);
-    // "image proto host:port" lines the guest wrote, keyed by "proto host:port".
-    let mut process: HashMap<String, String> = HashMap::new();
-    for line in list(&sandbox["network_summary"], "events").iter().filter_map(Value::as_str) {
-        let mut parts = line.rsplitn(3, ' ');
-        if let (Some(dst), Some(proto), Some(image)) = (parts.next(), parts.next(), parts.next()) {
-            process.entry(format!("{proto} {dst}")).or_insert_with(|| image.to_string());
-        }
-    }
+    let images = EndpointImages::from_record(sandbox);
     let lines = list(&sandbox["network_summary"], "connections")
         .iter()
         .map(|c| {
@@ -379,7 +406,7 @@ fn connections(sandbox: &Value) -> Sheet {
                     ("proto", proto.to_ascii_uppercase()),
                     ("dst", dst.to_string()),
                     ("packets", count(c["packets"].as_u64().unwrap_or(0))),
-                    ("process", process.get(&format!("{proto} {dst}")).cloned().unwrap_or_default()),
+                    ("process", images.describe(c)),
                 ],
                 important: addresses.contains(host_of(dst)),
             }
@@ -391,11 +418,11 @@ fn connections(sandbox: &Value) -> Sheet {
             Column::narrow("proto", "Protocol"),
             Column::code("dst", "Destination"),
             Column::number("packets", "Packets"),
-            Column::code("process", "Process"),
+            Column::code("process", "Process attribution"),
         ],
         lines,
         source: "network_summary",
-        description: "The guest's connections from the capture. The process is the one the guest named for the address; connections carry no PID yet (dash#612 capture need 1).".into(),
+        description: "The guest reported these images for each protocol and destination. The capture has no process ID linking a connection to an image. Several processes may share one name.".into(),
         empty: "The guest made no connection the capture recorded.",
     }
 }
@@ -515,6 +542,7 @@ pub fn tab_count(tab: &str, sandbox: &Value) -> usize {
             }
         }
         "threats" => sandbox["ids"]["alerts_total"].as_u64().map(|n| n as usize).unwrap_or_else(|| list(&sandbox["ids"], "alerts").len()),
+        "connections" => list(&sandbox["network_summary"], "connections").len(),
         other => sheet(other, sandbox, &HashMap::new()).lines.len(),
     }
 }
@@ -706,9 +734,48 @@ mod tests {
     }
 
     #[test]
-    fn connections_name_the_process_and_flag_alerted_addresses() {
+    fn endpoint_candidates_are_order_independent_and_filters_keep_the_original_row() {
+        let mut r = record();
+        r["network_summary"]["events"] = json!([
+            "Reader App.exe tcp 203.0.113.9:80",
+            "Editor.exe TCP 203.0.113.9:80",
+            "Reader App.exe tcp 203.0.113.9:80",
+            "other.exe udp 203.0.113.9:80",
+            "other.exe tcp 203.0.113.9:8080"
+        ]);
+        let expected = "Multiple endpoint candidates: Editor.exe, Reader App.exe";
+        let all = answer("connections", &r, &q(None, None, None), "", &[], "");
+        assert_eq!(cells(&all, "process"), ["Unavailable", expected]);
+        assert_eq!(all["count"], 2);
+        r["network_summary"]["events"].as_array_mut().unwrap().reverse();
+        assert_eq!(answer("connections", &r, &q(None, None, None), "", &[], ""), all);
+        for term in ["reader app", "EDITOR"] {
+            let found = answer("connections", &r, &q(Some(term), Some(true), None), "", &[], "");
+            assert_eq!(found["region"]["pager"]["total"], 1);
+            assert_eq!(cells(&found, "detail"), ["1"]);
+            assert_eq!(cells(&found, "process"), [expected]);
+            assert_eq!(cells(&found, "packets"), ["12"]);
+        }
+    }
+
+    #[test]
+    fn a_repeated_image_is_not_an_exact_process_even_with_a_process_tree() {
+        let mut r = record();
+        r["process_tree"] = json!([{"pid":1,"image":"Reader.exe"},{"pid":2,"image":"Reader.exe"}]);
+        r["network_summary"]["events"] = json!([
+            "Reader.exe tcp 10.10.10.1:443", "Reader.exe tcp 10.10.10.1:443",
+            " tcp 203.0.113.9:80", null, "incomplete"
+        ]);
+        let read = |s: &Value| answer("connections", s, &q(None, None, None), "", &[], "");
+        assert_eq!(cells(&read(&r), "process"), ["Endpoint only: Reader.exe", "Unavailable"]);
+        r["network_summary"].as_object_mut().unwrap().remove("events");
+        assert_eq!(cells(&read(&r), "process"), ["Unavailable", "Unavailable"]);
+    }
+
+    #[test]
+    fn connections_show_the_endpoint_image_and_flag_alerted_addresses() {
         let a = answer("connections", &record(), &q(None, None, None), "", &[], "");
-        assert_eq!(cells(&a, "process"), ["MpDefenderCoreService.exe", ""]);
+        assert_eq!(cells(&a, "process"), ["Endpoint only: MpDefenderCoreService.exe", "Unavailable"]);
         assert_eq!(cells(&a, "proto"), ["TCP", "TCP"]);
         assert_eq!(cells(&a, "packets"), ["1,104", "12"]);
         assert_eq!(cells(&a, "important"), ["", "yes"]);
