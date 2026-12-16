@@ -1204,6 +1204,18 @@ fn reconcile_observations(mut run: WorkbenchRun, sandbox_results: &[Value], stat
                         host().configured(root) && marker_exists(root, &run.payload_sha256, ".request")
                     })
                 {
+                    if matches!(child.analyzer_id.as_str(), "windows-sandbox" | "browser-check") {
+                        if let Some(reason) = host()
+                            .read_json(Root::WindowsSandboxRequests, &format!("{}.request.rejected", run.payload_sha256), 4096)
+                            .and_then(|v| windows_rejection(&v, &run.id, &child.analyzer_id))
+                        {
+                            child.state = "failed".into();
+                            child.reason = reason.into();
+                            child.retryable = child.attempts <= child.options.retry_limit;
+                            child.cancelable = false;
+                            continue;
+                        }
+                    }
                     child.state = "claimed".into();
                     child.reason = "accepted by the host-side handoff".into();
                     child.cancelable = false;
@@ -1433,6 +1445,21 @@ fn cape_outcome(result: &Value) -> (String, String, String) {
         String::new(),
         format!("malscore {score}; {signatures} signature(s); {category}"),
     )
+}
+
+// A terminal marker names the exact run and route. Never display arbitrary
+// spool text or apply an earlier same-hash rejection to another run.
+fn windows_rejection(value: &Value, run: &str, route: &str) -> Option<&'static str> {
+    if value["run_id"] != run || value["route"] != route {
+        return None;
+    }
+    Some(match value["code"].as_str()? {
+        "missing-sample" => "no cached sample or capture named by this SHA-256",
+        "store-unavailable" => "sample store unavailable, retry when storage recovers",
+        "lookup-timeout" => "sample lookup exceeded its time budget",
+        "invalid" => "host rejected the request or the sample did not match its SHA-256",
+        _ => return None,
+    })
 }
 
 const MARKER_STATES: &[(&str, &str, &str)] = &[
@@ -1990,6 +2017,14 @@ async fn sweep_once(state: &AppState) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn windows_rejections_belong_to_one_run_and_route() {
+        let marker = json!({"run_id":"run_a","route":"windows-sandbox","code":"store-unavailable"});
+        assert!(windows_rejection(&marker, "run_a", "windows-sandbox").unwrap().contains("unavailable"));
+        assert_eq!(windows_rejection(&marker, "run_b", "windows-sandbox"), None);
+        assert_eq!(windows_rejection(&marker, "run_a", "browser-check"), None);
+    }
 
     #[test]
     fn a_sandbox_result_belongs_only_to_the_run_it_names() {

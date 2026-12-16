@@ -105,11 +105,9 @@ egress_holder_for() {
 
 # #4459: list the spool again after each pass. A request written (and resolved by
 # the web-requests handler) while this drain was busy was never seen, and its own
-# trigger found the lock held. A later pass leaves a request whose sample is not
-# there yet (the handler has not resolved it) instead of dropping it.
-pass=0
+# trigger found the lock held. Unresolved markers belong to the validator on
+# every pass, including after a restart partway through a bounded batch.
 while :; do
-  pass=$((pass + 1))
   handled=0
   waiting=0
   for request in "$request_dir"/*.request; do
@@ -126,12 +124,7 @@ while :; do
 
     sample="$samples_dir/$sha"
     if [[ ! -f $sample ]]; then
-      if ((pass > 1)); then
-        handled=$((handled - 1))
-        continue
-      fi
-      echo "sample $sha is not in $samples_dir — dropping request" >&2
-      mv -f "$request" "$request.missing-sample"
+      handled=$((handled - 1))
       continue
     fi
 
