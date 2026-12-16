@@ -513,6 +513,8 @@ fn actions(run: &WorkbenchRun, child: &WorkbenchChild, sandbox: &Value) -> Value
     let retryable = child.retryable && child.attempts <= child.options.retry_limit;
     let reason = if retryable {
         String::new()
+    } else if child.state == "unknown" {
+        "Waiting for the sandbox worker to confirm the job state.".to_string()
     } else if matches!(child.state.as_str(), "queued" | "running" | "submitted") {
         "The run is still going.".to_string()
     } else if child.state == "completed" {
@@ -844,6 +846,13 @@ mod tests {
         assert!(answer["notice"].as_str().unwrap().contains("has not stored"));
         assert_eq!(answer["status_line"]["text"], "No warnings in this run.");
         assert_eq!(answer["actions"]["restart"]["reason"], "The run is still going.");
+    }
+
+    #[test]
+    fn an_unknown_worker_state_does_not_claim_attempts_are_exhausted() {
+        let answer = actions(&run(false), &child("unknown"), &Value::Null);
+        assert_eq!(answer["restart"]["enabled"], false);
+        assert_eq!(answer["restart"]["reason"], "Waiting for the sandbox worker to confirm the job state.");
     }
 
     #[test]

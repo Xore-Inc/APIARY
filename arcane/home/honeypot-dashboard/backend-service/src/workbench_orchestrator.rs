@@ -928,7 +928,7 @@ pub async fn create_run(
 
 /// reconcileWorkbenchRun: re-checks each non-terminal child against local
 /// results/status, applies queue/run timeouts. Returns (run, changed).
-pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
+pub fn reconcile_run(run: WorkbenchRun) -> (WorkbenchRun, bool) {
     if run
         .children
         .iter()
@@ -936,10 +936,12 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
     {
         return (run, false);
     }
+    reconcile_observations(run, &local_sandbox_results(), &sandbox_status())
+}
+
+fn reconcile_observations(mut run: WorkbenchRun, sandbox_results: &[Value], status: &Value) -> (WorkbenchRun, bool) {
     let now = chrono::Utc::now();
     let now_str = now.to_rfc3339();
-    let sandbox_results = local_sandbox_results();
-    let status = sandbox_status();
 
     for child in run.children.iter_mut() {
         if workbench_domain::is_terminal_state(&child.state) {
@@ -1185,8 +1187,17 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                             &child.created_at,
                         )
                 }) {
-                    child.state = normalize_queue_state(job["state"].as_str().unwrap_or(""));
-                    child.reason = "reported by the sandbox worker".into();
+                    let raw = job["state"].as_str().unwrap_or("").trim();
+                    child.state = normalize_queue_state(raw);
+                    child.reason = if child.state == "unknown" {
+                        // Keep the worker's diagnostic bounded and single-line.
+                        let word: String = raw.chars().take(48)
+                            .map(|c| if c.is_ascii_graphic() { c } else { '?' })
+                            .collect();
+                        format!("unknown sandbox worker state: {}", if word.is_empty() { "empty" } else { &word })
+                    } else {
+                        "reported by the sandbox worker".into()
+                    };
                     child.cancelable = false;
                 }
                 if child.state == "queued"
@@ -1206,7 +1217,7 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
         }
         if is_serial_sandbox_route(&child.analyzer_id) {
             let load = if matches!(child.state.as_str(), "queued" | "claimed") {
-                route_load(child, &run.payload_sha256, &run.id, &status)
+                route_load(child, &run.payload_sha256, &run.id, status)
             } else {
                 RouteLoad::default()
             };
@@ -1226,6 +1237,11 @@ pub fn reconcile_run(mut run: WorkbenchRun) -> (WorkbenchRun, bool) {
                     let _ = host().remove(root, &format!("{}.request", run.payload_sha256));
                 }
             }
+        } else if child.state == "unknown" {
+            // #4070: the worker may still own this request. Leave its deadline
+            // visible to source health, even if the next status read is empty.
+            child.retryable = false;
+            child.cancelable = false;
         } else if !workbench_domain::is_terminal_state(&child.state)
             && now_str.as_str() > child.deadline.as_str()
         {
@@ -1384,12 +1400,12 @@ fn pace_serial_child(child: &mut WorkbenchChild, load: RouteLoad, now: chrono::D
 }
 
 fn normalize_queue_state(state: &str) -> String {
-    match state.to_lowercase().trim() {
+    match state.trim().to_ascii_lowercase().as_str() {
         "queued" | "pending" => "queued",
         "claimed" => "claimed",
         "running" => "running",
         "failed" | "error" => "failed",
-        _ => "running",
+        _ => "unknown",
     }
     .to_string()
 }
@@ -1542,7 +1558,7 @@ pub async fn child_action(
                 // rejected it for no longer being queued.
                 let now = chrono::Utc::now().to_rfc3339();
                 let child_state = run.children[index].state.clone();
-                let expired = !workbench_domain::is_terminal_state(&child_state)
+                let expired = child_state != "unknown" && !workbench_domain::is_terminal_state(&child_state)
                     && (now.as_str() > run.children[index].queue_deadline.as_str()
                         || now.as_str() > run.children[index].deadline.as_str());
                 if !expired && (!cancelable || !queued) {
@@ -2125,6 +2141,55 @@ mod tests {
             attempts: 1,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn queue_state_preserves_aliases_and_rejects_unrecognized_words() {
+        for (raw, expected) in [
+            (" QUEUED ", "queued"), ("Pending", "queued"), ("Claimed", "claimed"),
+            (" RuNning ", "running"), ("Failed", "failed"), (" ERROR ", "failed"),
+            ("", "unknown"), ("  ", "unknown"), ("paused", "unknown"), ("completed", "unknown"),
+        ] {
+            assert_eq!(normalize_queue_state(raw), expected, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_queue_state_waits_for_worker_evidence_before_retry() {
+        let mut child = new_deterministic_child();
+        child.analyzer_id = "linux-sandbox".into();
+        child.created_at = "2026-01-01T00:00:00Z".into();
+        child.deadline = "2026-01-01T00:10:00Z".into();
+        child.options = workbench_domain::default_options("linux-sandbox");
+        child.options.retry_limit = 3;
+        child.retryable = true;
+        let mut run = WorkbenchRun {
+            id: "run_one".into(),
+            payload_sha256: "a".repeat(64),
+            children: vec![child, WorkbenchChild { state: "completed".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let status = |state: Value| json!({"jobs": [{
+            "run_id": "run_one", "sha256": "a".repeat(64), "requested_at": "2026-01-01T00:01:00Z", "state": state
+        }]});
+        for raw in [Value::Null, json!("  "), json!("future\n".repeat(100))] {
+            (run, _) = reconcile_observations(run, &[], &status(raw));
+            let observed = &run.children[0];
+            assert_eq!(observed.state, "unknown");
+            assert!(!observed.retryable && !observed.cancelable);
+            assert!(observed.started_at.is_empty());
+            assert!(observed.reason.len() <= 100 && !observed.reason.contains('\n'));
+            assert_eq!(run.state, "unknown");
+            assert!(!workbench_domain::is_terminal_state(&run.state));
+        }
+        assert!(run.children[0].reason.contains("future"));
+        (run, _) = reconcile_observations(run, &[], &Value::Null);
+        assert_eq!(run.state, "unknown");
+        assert!(!run.children[0].retryable);
+        (run, _) = reconcile_observations(run, &[], &status(json!("running")));
+        assert_eq!(run.state, "running");
+        assert!(!run.children[0].started_at.is_empty());
+        assert_eq!(run.children[0].attempts, 1);
     }
 
     /// A child left queued past its own queue deadline must reconcile to a

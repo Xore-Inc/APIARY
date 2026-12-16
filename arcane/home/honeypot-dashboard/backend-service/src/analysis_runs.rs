@@ -106,7 +106,7 @@ fn source_label(source: &str) -> &'static str {
 /// A known state passes through; any other word, the empty one included,
 /// is `unknown (<word>)`, so a new producer state shows instead of a guess.
 pub fn run_state(word: &str) -> String {
-    if KNOWN_STATES.contains(&word) {
+    if word == "unknown" || KNOWN_STATES.contains(&word) {
         word.to_string()
     } else {
         format!("unknown ({})", if word.is_empty() { "empty" } else { word })
@@ -1097,6 +1097,7 @@ mod tests {
     #[test]
     fn states_pass_known_words_and_name_the_rest() {
         assert_eq!(run_state("running"), "running");
+        assert_eq!(run_state("unknown"), "unknown");
         assert_eq!(run_state("published"), "unknown (published)");
         assert_eq!(run_state(""), "unknown (empty)");
         assert_eq!(revdeck_state("complete"), "completed");
