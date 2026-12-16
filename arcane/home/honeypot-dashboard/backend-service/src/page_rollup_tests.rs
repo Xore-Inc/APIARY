@@ -45,6 +45,11 @@ async fn answer(
     body: Bytes,
 ) -> axum::response::Response {
     let path = uri.path().to_string();
+    if path == "/geo-rollup-v1/_doc/current" && method == Method::GET {
+        if let Some(doc) = stub.docs.get("geo") {
+            return axum::Json(json!({"_source": doc})).into_response();
+        }
+    }
     if let Some(id) = path.strip_prefix(&format!("/{}/_doc/", page_rollup::INDEX)) {
         if method == Method::GET {
             return match stub.docs.get(id) {
@@ -378,7 +383,9 @@ async fn source_page_reuses_the_snapshot_even_when_the_map_is_empty() {
     }}));
     let (id, doc) = fresh(page_rollup::SOURCES, &source);
     let generated = doc["generated_at"].clone();
-    let (state, _) = state_with(HashMap::from([(id, doc)]), es_answer(json!({}))).await;
+    let (state, _) = state_with(HashMap::from([(id, doc)]), es_answer(json!({
+        "points": {"doc_count": 0, "by_place": {"buckets": []}}
+    }))).await;
     let page = crate::sources_list::page(State(state), None, axum::extract::Query(Default::default())).await.unwrap().0;
     assert_eq!(page["country_coverage"]["as_of"], generated);
     assert_eq!(page["country_coverage"]["unknown_events"], 1);
@@ -386,4 +393,29 @@ async fn source_page_reuses_the_snapshot_even_when_the_map_is_empty() {
     assert_eq!(page["map_points"], json!([]));
     assert_eq!(page["stats"]["countries"], 1);
     assert_eq!(page["by_country"][0]["events"], 2);
+}
+
+#[tokio::test]
+async fn a_quiet_geo_snapshot_skips_the_live_search_and_partial_live_results_fail() {
+    let end = Utc::now() - Duration::seconds(60);
+    let doc = json!({
+        "generation": end.timestamp_micros(), "window_start": end - Duration::hours(24),
+        "window_end": end, "completed_at": end, "source_status": "complete",
+        "row_count": 0, "rows": []
+    });
+    let mut partial = es_answer(json!({"points": {"doc_count": 0, "by_place": {"buckets": []}}}));
+    partial["_shards"]["failed"] = json!(1);
+    let map = |state| crate::dashboard::dashboard(State(state), Query(crate::dashboard::DashboardQuery { parts: Some("map_points".into()) }));
+    let (state, stub) = state_with(HashMap::from([("geo".into(), doc)]), partial.clone()).await;
+    let page = map(state.clone()).await.unwrap().0;
+    assert!(page.map_points.is_empty());
+    assert!(page.map_snapshot_age_seconds.unwrap() >= 60);
+    assert!(searches(&stub).is_empty());
+    assert!(crate::rollups::geo::refresh(&state).await.is_err());
+    assert!(state.observability.metrics.render().contains("apiary_backend_geo_rejected_publications_total 1"));
+    assert!(map(state).await.unwrap().0.map_points.is_empty());
+
+    let (state, _) = state_with(HashMap::new(), partial).await;
+    assert!(matches!(map(state.clone()).await, Err((StatusCode::BAD_GATEWAY, _))));
+    assert!(state.observability.metrics.render().contains("apiary_backend_geo_live_fallbacks_total 1"));
 }

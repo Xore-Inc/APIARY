@@ -259,6 +259,10 @@ pub async fn page(
     let shown = slice.len();
     let listing = Listing { listed: &listed, matched, points: &map.map_points, map_hours: map.map_window_hours, result: &result };
     let mut answer = summary(&listing, &needle, page, size, shown);
+    answer["map_snapshot_age_seconds"] = json!(map.map_snapshot_age_seconds);
+    if let Some(age) = map.map_snapshot_age_seconds {
+        answer["listed_note"] = json!(format!("{} Map snapshot age is {age} s.", answer["listed_note"].as_str().unwrap_or_default()));
+    }
     // The reputation badges of this page's rows only: one read for all of them.
     let rated = aggregates::with_reputation(&state, SourcesPage { total_unique: 0, truncated: false, rows: slice }).await;
     answer["rows"] = rated.rows.iter().map(|r| row(r, &time)).collect();

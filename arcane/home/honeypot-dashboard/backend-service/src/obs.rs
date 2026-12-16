@@ -156,6 +156,8 @@ pub struct Metrics {
     latency_buckets: Mutex<HashMap<String, u64>>,
     latency_sum_ms: AtomicU64,
     latency_count: AtomicU64,
+    pub(crate) geo_rejections: AtomicU64,
+    pub(crate) geo_live_fallbacks: AtomicU64,
 }
 
 impl Default for Metrics {
@@ -171,6 +173,8 @@ impl Metrics {
             latency_buckets: Mutex::new(HashMap::new()),
             latency_sum_ms: AtomicU64::new(0),
             latency_count: AtomicU64::new(0),
+            geo_rejections: AtomicU64::new(0),
+            geo_live_fallbacks: AtomicU64::new(0),
         }
     }
 
@@ -198,6 +202,12 @@ impl Metrics {
     /// series so rate()/histogram_quantile() behave as documented.
     pub fn render(&self) -> String {
         let mut out = String::with_capacity(4096);
+        for (name, counter) in [
+            ("geo_rejected_publications", &self.geo_rejections),
+            ("geo_live_fallbacks", &self.geo_live_fallbacks),
+        ] {
+            out.push_str(&format!("# TYPE apiary_backend_{name}_total counter\napiary_backend_{name}_total {}\n", counter.load(Ordering::Relaxed)));
+        }
         out.push_str("# HELP apiary_backend_requests_total Requests by route family and status class.\n");
         out.push_str("# TYPE apiary_backend_requests_total counter\n");
         let mut rows: Vec<((String, String), u64)> =
