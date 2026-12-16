@@ -1,21 +1,11 @@
-//! Report definitions (dashboard-reports-definitions-v1, one singleton
-//! document — same read-modify-write pattern as config.rs/preferences.rs,
-//! not Go's generic esSettingsStore[T]) and generated-report storage
-//! (dashboard-generated-reports-v1, one document per produced PDF), ported
-//! from dashboard/reports_store.go + reports_es.go.
-//!
-//! Scope decision (#1612): the "sandbox"/"payload"/"ghidra" templates
-//! render one referenced artifact through their own dedicated renderers
-//! (sandbox_pdf.go/ghidra_pdf.go/a payload equivalent) that this pass does
-//! not port — those three templates are still accepted here (so saving and
-//! listing a definition for them works), but generating one returns a
-//! clear "not yet implemented" error instead of attempting to render. See
-//! reports_api.rs's generate handler.
+//! Report definitions share one versioned document. Each scheduled PDF
+//! has an occurrence ID, so a restart can recover the artifact before
+//! checkpointing its schedule. Manual generation always uses a fresh ID.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 
-use crate::AppState;
+use crate::{es::WriteError, AppState};
 
 pub const DEFINITIONS_INDEX: &str = "dashboard-reports-definitions-v1";
 const DEFINITIONS_DOC_ID: &str = "definitions";
@@ -572,29 +562,44 @@ fn valid_report_id(id: &str, prefix: &str) -> bool {
 // Singleton document CRUD (dashboard-reports-definitions-v1)
 // ---------------------------------------------------------------------------
 
-async fn load_definitions_doc(state: &AppState) -> anyhow::Result<Value> {
-    Ok(state
-        .es
-        .get_doc(DEFINITIONS_INDEX, DEFINITIONS_DOC_ID)
-        .await?
-        .unwrap_or_else(
-            || json!({"schema_version": 1, "revision": 0, "payload": {"definitions": []}}),
-        ))
-}
-
-async fn save_definitions_doc(state: &AppState, mut doc: Value) -> anyhow::Result<()> {
-    doc["revision"] = json!(doc["revision"].as_u64().unwrap_or(0) + 1);
-    doc["updated"] = json!(chrono::Utc::now().to_rfc3339());
-    state
-        .es
-        .index_doc(DEFINITIONS_INDEX, DEFINITIONS_DOC_ID, doc)
-        .await
+/// Every writer shares this singleton, including the manual editor. Retry
+/// a conflict against the latest document and re-check the target each time.
+async fn edit_definitions<T>(
+    state: &AppState,
+    mut edit: impl FnMut(&mut Vec<ReportDefinition>) -> anyhow::Result<Option<T>>,
+) -> anyhow::Result<Option<T>> {
+    for attempt in 0..4 {
+        if attempt > 0 {
+            report_retry(state);
+        }
+        let current = state.es.get_doc_meta(DEFINITIONS_INDEX, DEFINITIONS_DOC_ID).await?;
+        let (mut doc, version) = match current {
+            Some((doc, seq, term)) => (doc, Some((seq, term))),
+            None => (json!({"schema_version": 1, "revision": 0, "payload": {"definitions": []}}), None),
+        };
+        let mut definitions = serde_json::from_value(doc["payload"]["definitions"].take())?;
+        let Some(result) = edit(&mut definitions)? else { return Ok(None) };
+        doc["payload"]["definitions"] = json!(definitions);
+        doc["revision"] = json!(doc["revision"].as_u64().unwrap_or(0) + 1);
+        doc["updated"] = json!(chrono::Utc::now().to_rfc3339());
+        let write = match version {
+            Some((seq, term)) => state.es.index_doc_cas(DEFINITIONS_INDEX, DEFINITIONS_DOC_ID, doc, seq, term).await,
+            None => state.es.index_doc_create(DEFINITIONS_INDEX, DEFINITIONS_DOC_ID, doc).await,
+        };
+        match write {
+            Ok(()) => return Ok(Some(result)),
+            Err(WriteError::Conflict) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    anyhow::bail!("report definitions changed concurrently")
 }
 
 pub async fn list_definitions(state: &AppState) -> anyhow::Result<Vec<ReportDefinition>> {
-    let doc = load_definitions_doc(state).await?;
-    let list = doc["payload"]["definitions"].clone();
-    Ok(serde_json::from_value(list).unwrap_or_default())
+    let Some(mut doc) = state.es.get_doc(DEFINITIONS_INDEX, DEFINITIONS_DOC_ID).await? else {
+        return Ok(Vec::new());
+    };
+    Ok(serde_json::from_value(doc["payload"]["definitions"].take())?)
 }
 
 pub async fn get_definition(
@@ -614,7 +619,8 @@ pub async fn put_definition(
     mut def: ReportDefinition,
 ) -> Result<ReportDefinition, String> {
     let now = chrono::Utc::now();
-    if def.id.is_empty() {
+    let creating = def.id.is_empty();
+    if creating {
         def.id = new_report_id("rep_");
         def.created = now.to_rfc3339();
     } else if !valid_report_id(&def.id, "rep_") {
@@ -631,60 +637,37 @@ pub async fn put_definition(
     }
     validate_definition_fields(&def)?;
 
-    let mut doc = load_definitions_doc(state)
-        .await
-        .map_err(|e| e.to_string())?;
-    let list = doc["payload"]["definitions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let mut definitions: Vec<ReportDefinition> =
-        serde_json::from_value(Value::Array(list)).unwrap_or_default();
-    match definitions.iter_mut().find(|existing| existing.id == def.id) {
-        Some(existing) => {
-            if def.created.is_empty() {
-                def.created = existing.created.clone();
-            }
+    let mut original = None;
+    edit_definitions(state, |definitions| {
+        if creating {
+            anyhow::ensure!(definitions.len() < MAX_REPORT_DEFINITIONS, "report definition limit reached ({MAX_REPORT_DEFINITIONS})");
+            definitions.push(def.clone());
+        } else {
+            let existing = definitions.iter_mut().find(|d| d.id == def.id)
+                .ok_or_else(|| anyhow::anyhow!("no report definition with this id"))?;
+            // A retry can merge changes to other definitions, but must
+            // never replay a stale replacement over a changed target.
+            let previous = original.get_or_insert_with(|| json!(existing));
+            anyhow::ensure!(*previous == json!(existing), "report definition changed concurrently");
+            def.created = existing.created.clone();
             *existing = def.clone();
         }
-        None => {
-            if def.created.is_empty() {
-                return Err("no report definition with this id".into());
-            }
-            if definitions.len() >= MAX_REPORT_DEFINITIONS {
-                return Err(format!(
-                    "report definition limit reached ({MAX_REPORT_DEFINITIONS})"
-                ));
-            }
-            definitions.push(def.clone());
-        }
-    }
-    doc["payload"]["definitions"] = json!(definitions);
-    save_definitions_doc(state, doc)
-        .await
-        .map_err(|e| e.to_string())?;
+        Ok(Some(()))
+    }).await.map_err(|e| e.to_string())?;
     Ok(def)
 }
 
 pub async fn delete_definition(state: &AppState, id: &str) -> Result<(), String> {
-    let mut doc = load_definitions_doc(state)
-        .await
-        .map_err(|e| e.to_string())?;
-    let list = doc["payload"]["definitions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let mut definitions: Vec<ReportDefinition> =
-        serde_json::from_value(Value::Array(list)).unwrap_or_default();
-    let before = definitions.len();
-    definitions.retain(|d| d.id != id);
-    if definitions.len() == before {
-        return Err("no report definition with this id".into());
-    }
-    doc["payload"]["definitions"] = json!(definitions);
-    save_definitions_doc(state, doc)
-        .await
-        .map_err(|e| e.to_string())
+    let mut original = None;
+    edit_definitions(state, |definitions| {
+        let index = definitions.iter().position(|d| d.id == id)
+            .ok_or_else(|| anyhow::anyhow!("no report definition with this id"))?;
+        let previous = original.get_or_insert_with(|| json!(definitions[index]));
+        anyhow::ensure!(*previous == json!(definitions[index]), "report definition changed concurrently");
+        definitions.remove(index);
+        Ok(Some(()))
+    }).await.map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Definitions whose schedule is enabled and due (next_run_at <= now).
@@ -705,52 +688,56 @@ pub async fn due_definitions(state: &AppState) -> anyhow::Result<Vec<ReportDefin
         .collect())
 }
 
-/// Records one scheduled run's outcome: next_run_at always advances (a
-/// failing definition must not hot-loop); last_run_at only on success; and
-/// a definition that fails or panics repeatedly parks itself behind its own
-/// disabled schedule (#2181) rather than being recycled due every interval
-/// forever — the same way mark_scheduled_run is what keeps a panicked
-/// render from pinning the scheduler to it tick after tick now that
-/// worker.rs isolates per-definition panics.
-pub async fn mark_scheduled_run(
+/// Definitions are re-scheduled on every user save. Their server-stamped
+/// updated time is the revision, unchanged by checkpoints or sibling edits.
+/// Include cadence for legacy definitions without a timestamp. Preserve the
+/// gen_ + 32 hex format used by the download and delete endpoints.
+pub(crate) fn occurrence_id(def: &ReportDefinition) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let schedule = def.schedule.as_ref().filter(|s| s.enabled)?;
+    let due = chrono::DateTime::parse_from_rfc3339(&schedule.next_run_at).ok()?.to_utc();
+    let key = json!([def.id, def.updated, schedule.frequency, schedule.hour,
+        schedule.minute, schedule.weekday, schedule.month_day, due]);
+    let digest = Sha256::digest(key.to_string());
+    Some(format!("gen_{}", digest[..16].iter().map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
+fn report_retry(state: &AppState) {
+    state.observability.metrics.report_retries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A prior worker may have stored the PDF and lost its checkpoint. Reads
+/// by ID are realtime, including just after an ambiguous create response.
+pub(crate) async fn scheduled_success(state: &AppState, id: &str) -> anyhow::Result<Option<GeneratedReportMeta>> {
+    let Some(doc) = state.es.get_doc(GENERATED_INDEX, id).await? else { return Ok(None) };
+    anyhow::ensure!(doc["id"] == id && doc["origin"] == "schedule"
+        && doc["pdf_base64"].as_str().is_some_and(|s| !s.is_empty()), "invalid scheduled report artifact");
+    let meta = serde_json::from_value(doc)?;
+    report_retry(state);
+    Ok(Some(meta))
+}
+
+/// Recheck the original occurrence after every conflict. An edit, deletion
+/// or another worker advancing this schedule makes the checkpoint a no-op.
+pub(crate) async fn mark_scheduled_run(
     state: &AppState,
     id: &str,
+    occurrence: &str,
     ran_at: chrono::DateTime<chrono::Utc>,
     success: bool,
-) {
-    let Ok(mut doc) = load_definitions_doc(state).await else {
-        return;
-    };
-    let list = doc["payload"]["definitions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let mut definitions: Vec<ReportDefinition> =
-        serde_json::from_value(Value::Array(list)).unwrap_or_default();
-    let mut changed = false;
-    for def in definitions.iter_mut() {
-        if def.id == id {
-            if let Some(schedule) = def.schedule.as_mut() {
-                changed = true;
-                if apply_scheduled_outcome(schedule, ran_at, success) {
-                    // Logged here, where the definition's name is at hand:
-                    // this is the diagnostics line quarantine exists for.
-                    tracing::warn!(
-                        id,
-                        name = %def.name,
-                        failures = schedule.failures,
-                        "scheduled report quarantined: schedule disabled after consecutive failures; fix the render and re-enable it via the reports API (#2181)"
-                    );
-                }
-            }
-            break;
+) -> anyhow::Result<()> {
+    let parked = edit_definitions(state, |definitions| {
+        let Some(def) = definitions.iter_mut().find(|d| d.id == id) else { return Ok(None) };
+        if occurrence_id(def).as_deref() != Some(occurrence) {
+            return Ok(None);
         }
+        let schedule = def.schedule.as_mut().expect("an occurrence requires a schedule");
+        Ok(Some(apply_scheduled_outcome(schedule, ran_at, success)))
+    }).await?;
+    if parked == Some(true) {
+        tracing::warn!(id, "scheduled report quarantined after consecutive failures (#2181)");
     }
-    if !changed {
-        return;
-    }
-    doc["payload"]["definitions"] = json!(definitions);
-    let _ = save_definitions_doc(state, doc).await;
+    Ok(())
 }
 
 /// Consecutive failed scheduled runs before a definition quarantines itself
@@ -792,19 +779,18 @@ pub(crate) fn apply_scheduled_outcome(
 
 const GENERATED_MAX_BYTES: usize = 24 << 20;
 
-/// Renders-then-stores in one step: assigns a server-side id, base64-
-/// encodes the PDF, writes metadata+PDF as one document, and prunes the
-/// oldest records past the retention cap. Mirrors reports_es.go's
-/// addGenerated/pruneGenerated.
+/// Only the worker provides an occurrence ID. A caller-supplied origin
+/// is display metadata and cannot change manual generation semantics.
 pub async fn add_generated(
     state: &AppState,
     mut meta: GeneratedReportMeta,
     pdf: Vec<u8>,
+    occurrence: Option<&str>,
 ) -> anyhow::Result<GeneratedReportMeta> {
     if pdf.is_empty() {
         anyhow::bail!("refusing to record an empty report PDF");
     }
-    meta.id = new_report_id("gen_");
+    meta.id = occurrence.map(str::to_owned).unwrap_or_else(|| new_report_id("gen_"));
     meta.size_bytes = pdf.len() as i64;
     meta.created_at = chrono::Utc::now().to_rfc3339();
     if meta.origin.is_empty() {
@@ -817,7 +803,16 @@ pub async fn add_generated(
     if approx_bytes > GENERATED_MAX_BYTES {
         anyhow::bail!("generated report exceeds the {GENERATED_MAX_BYTES}-byte storage cap");
     }
-    state.es.index_doc(GENERATED_INDEX, &meta.id, doc).await?;
+    if let Some(id) = occurrence {
+        match state.es.index_doc_create(GENERATED_INDEX, id, doc).await {
+            Ok(()) => {}
+            Err(WriteError::Conflict) => return scheduled_success(state, id).await?
+                .ok_or_else(|| anyhow::anyhow!("scheduled report missing after create conflict")),
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        state.es.index_doc(GENERATED_INDEX, &meta.id, doc).await?;
+    }
     prune_generated(state).await;
     Ok(meta)
 }
