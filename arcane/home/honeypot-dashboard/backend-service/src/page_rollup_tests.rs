@@ -312,11 +312,24 @@ async fn the_sankey_snapshot_answers_before_the_rollup() {
 
 #[tokio::test]
 async fn the_worker_stores_complete_answers_and_skips_partial_ones() {
-    let (state, stub) = state_with(HashMap::new(), es_answer(json!({"x": {"value": 1}}))).await;
+    let mut result = es_answer(json!({"source_events": {
+        "doc_count": 0,
+        "countries": {"buckets": [], "sum_other_doc_count": 0, "doc_count_error_upper_bound": 0}
+    }}));
+    let (state, stub) = state_with(HashMap::new(), result.clone()).await;
     page_rollup::write_cycle(&state).await;
     let pages = stub.seen.lock().unwrap().writes.len();
     assert_eq!(pages, searches(&stub).len(), "one write per page searched");
     assert!(pages >= 17);
+
+    result["aggregations"]["source_events"]["countries"]["sum_other_doc_count"] = json!(1);
+    let (state, stub) = state_with(HashMap::new(), result).await;
+    page_rollup::write_cycle(&state).await;
+    {
+        let seen = stub.seen.lock().unwrap();
+        assert_eq!(seen.writes.len(), pages - 1);
+        assert!(!seen.writes.iter().any(|id| id == page_rollup::SOURCES));
+    }
 
     let mut partial = es_answer(json!({"x": {"value": 1}}));
     partial["_shards"]["failed"] = json!(1);
@@ -352,4 +365,25 @@ async fn kpis_without_rollup_coverage_read_the_fallback_snapshot() {
         ),
         (Some(42), Some(30), Some(12))
     );
+}
+
+#[tokio::test]
+async fn source_page_reuses_the_snapshot_even_when_the_map_is_empty() {
+    let source = es_answer(json!({"source_events": {
+        "doc_count": 3,
+        "countries": {
+            "buckets": [{"key":"DE","doc_count":2},{"key":"-","doc_count":1}],
+            "sum_other_doc_count": 0, "doc_count_error_upper_bound": 0
+        }
+    }}));
+    let (id, doc) = fresh(page_rollup::SOURCES, &source);
+    let generated = doc["generated_at"].clone();
+    let (state, _) = state_with(HashMap::from([(id, doc)]), es_answer(json!({}))).await;
+    let page = crate::sources_list::page(State(state), None, axum::extract::Query(Default::default())).await.unwrap().0;
+    assert_eq!(page["country_coverage"]["as_of"], generated);
+    assert_eq!(page["country_coverage"]["unknown_events"], 1);
+    assert_eq!(page["map_window_hours"], 48);
+    assert_eq!(page["map_points"], json!([]));
+    assert_eq!(page["stats"]["countries"], 1);
+    assert_eq!(page["by_country"][0]["events"], 2);
 }

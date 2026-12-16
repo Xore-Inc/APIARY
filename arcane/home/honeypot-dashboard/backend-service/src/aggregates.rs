@@ -162,6 +162,7 @@ pub(crate) async fn with_reputation(state: &AppState, mut page: SourcesPage) -> 
 /// The most rows `/api/v1/sources` lists; the terms aggregation asks for
 /// `offset + size` buckets up to this ceiling.
 pub(crate) const SOURCES_CAP: u64 = 1000;
+pub(crate) const COUNTRY_CAP: usize = 1024;
 
 /// The request behind `/api/v1/sources` for `size` buckets. The worker's
 /// snapshot (`page_rollup`) sends it with `SOURCES_CAP`.
@@ -215,7 +216,7 @@ pub(crate) fn sources_body_for(size: u64, ips: Option<&[String]>) -> Value {
         filter.push(json!({"terms": {"source.ip": ips}}));
         per_ip["org"] = json!({"terms": {"field": "source.as.organization_name", "size": 1}});
     }
-    json!({
+    let mut body = json!({
         "size": 0,
         // #2145: the /ips top-attacker list; probes mostly drop out via the
         // source.ip aggs, but the exclusion makes that incidental protection
@@ -231,7 +232,18 @@ pub(crate) fn sources_body_for(size: u64, ips: Option<&[String]>) -> Value {
                 "aggs": per_ip
             }
         }
-    })
+    });
+    if ips.is_none() {
+        // Count events with an address, including those with no geolocation.
+        // This sibling sees every matching document before the IP terms cap.
+        body["aggs"]["source_events"] = json!({
+            "filter": {"exists": {"field": "source.ip"}},
+            "aggs": {"countries": {"terms": {
+                "field": "source.geo.country_iso_code", "size": COUNTRY_CAP, "missing": "-"
+            }}}
+        });
+    }
+    body
 }
 
 /// The page for `offset` out of an answer to `sources_body`. `size` is the

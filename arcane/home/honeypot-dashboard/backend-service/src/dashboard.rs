@@ -613,6 +613,8 @@ pub struct Dashboard {
     pub logins: u64,
     pub heatmap: Vec<HeatRow>,
     pub map_points: Vec<MapPoint>,
+    #[serde(skip)]
+    pub(crate) map_window_hours: u8,
     pub sensors: Vec<SensorFeed>,
 }
 
@@ -846,9 +848,9 @@ pub async fn dashboard(
             .collect(),
     };
 
-    let map_points = match rolled_points {
-        Some(points) => points,
-        None => build_live_map_points(&main),
+    let (map_points, map_window_hours) = match rolled_points {
+        Some(points) => (points, 24),
+        None => (build_live_map_points(&main), 48),
     };
 
     let now_ms = chrono::Utc::now().timestamp_millis();
@@ -894,6 +896,7 @@ pub async fn dashboard(
         logins: main["aggregations"]["logins"]["doc_count"].as_u64().unwrap_or(0),
         heatmap,
         map_points,
+        map_window_hours,
         sensors,
     }))
 }
