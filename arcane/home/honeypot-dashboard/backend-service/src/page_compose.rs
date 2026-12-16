@@ -859,9 +859,9 @@ const SEVERITIES: [&str; 5] = ["critical", "high", "medium", "low", "info"];
     security(("serviceToken" = [])),
 )]
 pub async fn ml_anomalies_page(State(state): State<AppState>) -> Answer {
-    let (page, acks, stats, health, scores, day) = tokio::join!(
+    let (listing, health, scores, day) = tokio::join!(
         async {
-            part(
+            let page = part(
                 "ml-anomalies",
                 crate::stores::generic(
                     State(state.clone()),
@@ -869,22 +869,12 @@ pub async fn ml_anomalies_page(State(state): State<AppState>) -> Answer {
                     query(json!({"offset": 0, "size": 100})),
                 )
                 .await,
-            )
-            .await
-        },
-        async {
-            part(
-                "acks",
-                crate::detail::ml_anomaly_acks(State(state.clone())).await,
-            )
-            .await
-        },
-        async {
-            part(
-                "stats",
-                crate::detail::ml_anomaly_stats(State(state.clone())).await,
-            )
-            .await
+            ).await?;
+            let visible: Vec<_> = page["rows"].as_array().into_iter().flatten()
+                .filter_map(|row| row["_doc_id"].as_str()).collect();
+            let (stats, acks) = crate::detail::ml_decisions(&state, &visible).await
+                .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
+            Ok::<_, (StatusCode, String)>((page, acks, stats))
         },
         async {
             part(
@@ -910,12 +900,13 @@ pub async fn ml_anomalies_page(State(state): State<AppState>) -> Answer {
             ]
         ),
     );
+    let (page, acks, stats) = listing?;
     let mut day = day?;
     day["by_severity"] = severity_counts(&day["by_severity"]);
     Ok(Json(json!({
-        "page": page?,
-        "acks": acks?,
-        "stats": stats?,
+        "page": page,
+        "acks": acks,
+        "stats": stats,
         "health": health?,
         "scores": score_rows(&scores?),
         "day": day,
