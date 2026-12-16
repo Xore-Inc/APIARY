@@ -65,8 +65,17 @@ async fn answer(
             .into_response();
     }
     if path.ends_with("/_search") {
-        let _ = body;
         stub.seen.lock().unwrap().searches.push(path);
+        if let Some(next) = stub.docs.get("source_tail") {
+            let query: Value = serde_json::from_slice(&body).unwrap();
+            let ips = &query["aggs"]["ips"];
+            assert_eq!(ips["composite"]["size"], 1000);
+            assert_eq!(ips["aggs"]["org"]["terms"]["field"], "source.as.organization_name");
+            if let Some(after) = ips["composite"].get("after") {
+                assert_eq!(after["ip"], "192.0.5.231");
+                return axum::Json(next.clone()).into_response();
+            }
+        }
         return axum::Json(stub.answer.clone()).into_response();
     }
     (
@@ -317,7 +326,7 @@ async fn the_sankey_snapshot_answers_before_the_rollup() {
 
 #[tokio::test]
 async fn the_worker_stores_complete_answers_and_skips_partial_ones() {
-    let mut result = es_answer(json!({"source_events": {
+    let mut result = es_answer(json!({"ips": {"buckets": []}, "source_events": {
         "doc_count": 0,
         "countries": {"buckets": [], "sum_other_doc_count": 0, "doc_count_error_upper_bound": 0}
     }}));
@@ -374,7 +383,7 @@ async fn kpis_without_rollup_coverage_read_the_fallback_snapshot() {
 
 #[tokio::test]
 async fn source_page_reuses_the_snapshot_even_when_the_map_is_empty() {
-    let source = es_answer(json!({"source_events": {
+    let source = es_answer(json!({"ips": {"buckets": []}, "source_events": {
         "doc_count": 3,
         "countries": {
             "buckets": [{"key":"DE","doc_count":2},{"key":"-","doc_count":1}],
@@ -418,4 +427,48 @@ async fn a_quiet_geo_snapshot_skips_the_live_search_and_partial_live_results_fai
     let (state, _) = state_with(HashMap::new(), partial).await;
     assert!(matches!(map(state.clone()).await, Err((StatusCode::BAD_GATEWAY, _))));
     assert!(state.observability.metrics.render().contains("apiary_backend_geo_live_fallbacks_total 1"));
+}
+
+#[tokio::test]
+async fn source_export_matches_all_filtered_pages_including_the_second_batch() {
+    use crate::{exports, sources_list};
+    let first: Vec<_> = (0..1000).map(|i| json!({
+        "key": {"ip": format!("192.0.{}.{}", 2 + i / 256, i % 256)}, "doc_count": 2,
+        "country": {"buckets": [{"key":"FR"}]},
+    })).collect();
+    let tail: Vec<_> = (1..=3).map(|i| json!({
+        "key": {"ip": format!("203.0.113.{i}")}, "doc_count": 1,
+        "country": {"buckets": [{"key":"DE"}]}, "org": {"buckets": [{"key":"Rare + Co"}]},
+    })).collect();
+    let first = es_answer(json!({"ips": {"buckets": first, "after_key": {"ip":"192.0.5.231"}}}));
+    let tail = es_answer(json!({"ips": {"buckets": tail}}));
+    let (state, stub) = state_with(HashMap::from([("source_tail".into(), tail)]), first).await;
+    let snapshot = sources_list::population(&state, Utc::now()).await.unwrap();
+    assert_eq!(searches(&stub).len(), 2);
+    let docs = HashMap::from([fresh(page_rollup::SOURCES, &snapshot)]);
+    let (state, _) = state_with(docs, es_answer(json!({"points": {"doc_count": 0, "by_place": {"buckets": []}}}))).await;
+    for (q, expected, cap) in [
+        (None, 1003, 5000), (Some("203.0.113."), 3, 3), (Some("  rArE + co "), 3, 2),
+        (Some("de"), 3, 5000), (Some("d"), 0, 5000), (Some("  "), 1003, 2),
+    ] {
+        let mut addresses = Vec::new();
+        for page in 1..=6 {
+            let query = sources_list::PageQuery {
+                q: q.map(str::to_owned), page: Some(page), size: Some(if expected > 3 { 200 } else { 2 }), tz: None,
+            };
+            let answer = sources_list::page(State(state.clone()), None, Query(query)).await.unwrap().0;
+            addresses.extend(answer["rows"].as_array().unwrap().iter().map(|r| r["ip"].as_str().unwrap().to_string()));
+            if answer["pages"] == page { break; }
+        }
+        assert_eq!(addresses.len(), expected, "{q:?}");
+        let (listed, _) = sources_list::sources(&state).await.unwrap();
+        let response = exports::source_response(&listed, q, cap);
+        assert_eq!(response.headers()["x-export-state"], if expected > cap { "limited" } else { "complete" });
+        assert_eq!(response.headers()["x-export-limit"], cap.to_string());
+        assert_eq!(response.headers()["x-export-rows"], expected.min(cap).to_string());
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let mut lines = std::str::from_utf8(&bytes).unwrap().lines();
+        assert_eq!(lines.next(), Some("ip,country,events,logins,sessions,sensors,first,last"));
+        assert!(lines.map(|line| line.split(',').next().unwrap()).eq(addresses.iter().take(cap)));
+    }
 }
