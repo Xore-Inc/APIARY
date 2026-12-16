@@ -143,10 +143,13 @@ fn document(page: &Page, generated_at: DateTime<Utc>, result: &Value, elapsed_ms
         "aggregations": result["aggregations"],
         "hits": {"total": result["hits"]["total"]},
     });
-    if matches!(page.id, FACETS_EVENTS | FACETS_EVENTS_PROVIDERS) {
+    if matches!(page.id, FACETS_EVENTS | FACETS_EVENTS_PROVIDERS | SOURCES) {
         answer["timed_out"] = result["timed_out"].clone();
         answer["_shards"] = json!({"failed": result["_shards"]["failed"]});
         answer["terminated_early"] = result["terminated_early"].clone();
+    }
+    if page.id == SOURCES {
+        answer["as_of"] = json!(generated_at.to_rfc3339_opts(SecondsFormat::Millis, true));
     }
     json!({
         "page": page.id,
@@ -236,7 +239,8 @@ pub async fn write_cycle(state: &AppState) {
         let started = Utc::now();
         let clock = std::time::Instant::now();
         let result = match state.es.search_index(page.indices, page.body.clone()).await {
-            Ok(result) if complete(&result) => result,
+            Ok(result) if complete(&result)
+                && (page.id != SOURCES || crate::sources_list::country_totals(&result).is_some()) => result,
             Ok(result) => {
                 tracing::warn!(
                     page = page.id,

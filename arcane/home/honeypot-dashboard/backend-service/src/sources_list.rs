@@ -79,32 +79,76 @@ fn row(source: &SourceRow, time: &TimeDisplay) -> Value {
     })
 }
 
-/// The map's pins summed per country, busiest first.
-fn by_country(points: &[MapPoint]) -> Vec<(String, u64)> {
-    let mut sums: BTreeMap<&str, u64> = BTreeMap::new();
-    for point in points.iter().filter(|p| !p.country.is_empty()) {
-        *sums.entry(point.country.as_str()).or_default() += point.events;
+pub(crate) struct CountryTotals {
+    ranked: Vec<(String, u64)>,
+    eligible: u64,
+    unknown: u64,
+}
+
+/// A terms result is usable only when every eligible event is accounted
+/// for exactly once. Never treat omitted buckets as unknown locations.
+pub(crate) fn country_totals(result: &Value) -> Option<CountryTotals> {
+    let events = &result["aggregations"]["source_events"];
+    let terms = &events["countries"];
+    let buckets = terms["buckets"].as_array()?;
+    if result["timed_out"] != false
+        || result["_shards"]["failed"] != 0
+        || result["terminated_early"] == true
+        || terms["sum_other_doc_count"] != 0
+        || terms["doc_count_error_upper_bound"] != 0
+        || buckets.len() > aggregates::COUNTRY_CAP
+    {
+        return None;
     }
-    let mut countries: Vec<(String, u64)> = sums.into_iter().map(|(c, n)| (c.to_string(), n)).collect();
-    countries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    countries
+    let eligible = events["doc_count"].as_u64()?;
+    let mut remaining = eligible;
+    let mut unknown = 0u64;
+    let mut counts = BTreeMap::<String, u64>::new();
+    for bucket in buckets {
+        let code = bucket["key"].as_str()?.to_ascii_uppercase();
+        let count = bucket["doc_count"].as_u64()?;
+        remaining = remaining.checked_sub(count)?;
+        if code.len() == 2 && code.bytes().all(|c| c.is_ascii_uppercase()) && code != "ZZ" {
+            *counts.entry(code).or_default() += count;
+        } else {
+            unknown += count;
+        }
+    }
+    let mut ranked: Vec<_> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    (remaining == 0).then_some(CountryTotals { ranked, eligible, unknown })
 }
 
 struct Listing<'a> {
     listed: &'a SourcesPage,
     matched: Vec<&'a SourceRow>,
     points: &'a [MapPoint],
+    map_hours: u8,
+    result: &'a Value,
 }
 
 /// Everything but the page's rows, which need the reputation read first.
 fn summary(listing: &Listing, needle: &str, page: usize, size: usize, shown: usize) -> Value {
-    let Listing { listed, matched, points } = listing;
+    let Listing { listed, matched, points, map_hours, result } = listing;
     let total = matched.len();
     let pages = total.div_ceil(size).max(1);
     let start = (page - 1) * size;
     let sessions: u64 = listed.rows.iter().map(|r| r.sessions).sum();
     let logins: u64 = listed.rows.iter().map(|r| r.logins).sum();
-    let countries = by_country(points);
+    let totals = country_totals(result);
+    let countries = totals.as_ref().map(|t| t.ranked.as_slice()).unwrap_or_default();
+    let mut note = match &totals {
+        Some(t) => format!("Countries cover 10 days. {} events had no known country.", display::count(t.unknown)),
+        None => "Country totals for the last 10 days are unavailable because coverage is incomplete.".to_string(),
+    };
+    note.push_str(&format!(" The map shows up to 500 locations over {map_hours} hours."));
+    if listed.truncated {
+        note.push_str(&format!(
+            " The busiest {} of {} sources are listed. Sessions and logins cover those sources.",
+            display::count(listed.rows.len() as u64),
+            display::count(listed.total_unique),
+        ));
+    }
     let range_text = if shown == 0 {
         String::new()
     } else {
@@ -121,8 +165,8 @@ fn summary(listing: &Listing, needle: &str, page: usize, size: usize, shown: usi
         "stats": {
             "unique": listed.total_unique,
             "unique_display": display::count(listed.total_unique),
-            "countries": countries.len(),
-            "countries_display": display::count(countries.len() as u64),
+            "countries": totals.as_ref().map(|t| t.ranked.len()),
+            "countries_display": totals.as_ref().map(|t| display::count(t.ranked.len() as u64)).unwrap_or_else(|| "Unavailable".into()),
             "sessions": sessions,
             "sessions_display": display::count(sessions),
             "logins": logins,
@@ -134,21 +178,23 @@ fn summary(listing: &Listing, needle: &str, page: usize, size: usize, shown: usi
             "events_display": display::count(*events),
             "href": format!("/events?country={country}"),
         })).collect::<Vec<_>>(),
-        "map_points": points.iter().map(|p| json!({
+        "map_points": points.iter().take(500).map(|p| json!({
             "country": p.country,
             "lat": p.lat,
             "lon": p.lon,
             "events": p.events,
             "ips": p.ips,
         })).collect::<Vec<_>>(),
-        "listed_note": if listed.truncated {
-            Some(format!(
-                "The busiest {} of {} sources are listed; the sessions and logins are theirs.",
-                display::count(listed.rows.len() as u64),
-                display::count(listed.total_unique),
-            ))
-        } else {
-            None
+        "listed_note": note,
+        "map_window_hours": map_hours,
+        "country_coverage": {
+            "window_days": 10,
+            "exclusions": ["internal_probe", "missing_source_ip"],
+            "as_of": result["as_of"],
+            "complete": totals.is_some(),
+            "eligible_events": totals.as_ref().map(|t| t.eligible),
+            "unknown_events": totals.as_ref().map(|t| t.unknown),
+            "other_known_events": totals.as_ref().map(|t| t.ranked.iter().skip(COUNTRIES_SHOWN).map(|c| c.1).sum::<u64>()),
         },
         "empty_text": if needle.is_empty() {
             "No source was seen in the last 10 days."
@@ -186,27 +232,33 @@ pub async fn page(
     let listing = async {
         // The same answer `/api/v1/sources` lists: the worker's snapshot at
         // the cap when a recent one exists, otherwise the live aggregation.
-        let result = match crate::page_rollup::read(&state, crate::page_rollup::SOURCES).await {
+        let started = chrono::Utc::now();
+        let mut result = match crate::page_rollup::read(&state, crate::page_rollup::SOURCES).await {
             Some(snapshot) => snapshot,
             None => state.es.search(aggregates::sources_body(aggregates::SOURCES_CAP)).await.map_err(|error| {
                 tracing::warn!(error = %error, "sources page: search failed");
                 (StatusCode::BAD_GATEWAY, "the attack sources could not be read".to_string())
             })?,
         };
-        Ok::<_, (StatusCode, String)>(aggregates::sources_page(&result, 0, aggregates::SOURCES_CAP))
+        if result["as_of"].is_null() {
+            result["as_of"] = json!(started.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        }
+        Ok::<_, (StatusCode, String)>(result)
     };
     let points = dashboard::dashboard(State(state.clone()), Query(DashboardQuery { parts: Some("map_points".into()) }));
     let (listed, points, time) =
         tokio::join!(listing, points, crate::preferences::time_display(&state, subject, q.tz.as_deref()));
-    let listed = listed?;
-    let points = points.map(|Json(d)| d.map_points)?;
+    let result = listed?;
+    let listed = aggregates::sources_page(&result, 0, aggregates::SOURCES_CAP);
+    let Json(map) = points?;
     let matched: Vec<&SourceRow> = listed.rows.iter().filter(|row| matches(row, &needle)).collect();
     let pages = matched.len().div_ceil(size).max(1);
     let page = q.page.unwrap_or(1).clamp(1, pages);
     let start = (page - 1) * size;
     let slice: Vec<SourceRow> = matched.iter().skip(start).take(size).map(|row| (*row).clone()).collect();
     let shown = slice.len();
-    let mut answer = summary(&Listing { listed: &listed, matched, points: &points }, &needle, page, size, shown);
+    let listing = Listing { listed: &listed, matched, points: &map.map_points, map_hours: map.map_window_hours, result: &result };
+    let mut answer = summary(&listing, &needle, page, size, shown);
     // The reputation badges of this page's rows only: one read for all of them.
     let rated = aggregates::with_reputation(&state, SourcesPage { total_unique: 0, truncated: false, rows: slice }).await;
     answer["rows"] = rated.rows.iter().map(|r| row(r, &time)).collect();
@@ -246,10 +298,86 @@ mod tests {
         assert!(!matches(&row, "198.51"));
     }
 
+    fn response(eligible: u64, buckets: Value) -> Value {
+        json!({
+            "timed_out": false, "terminated_early": false, "_shards": {"failed": 0},
+            "aggregations": {"source_events": {
+                "doc_count": eligible,
+                "countries": {"buckets": buckets, "sum_other_doc_count": 0, "doc_count_error_upper_bound": 0}
+            }}
+        })
+    }
+
     #[test]
-    fn countries_are_summed_from_the_pins_busiest_first() {
-        let points = [point("NL", 5), point("US", 7), point("NL", 4), point("", 100)];
-        assert_eq!(by_country(&points), vec![("NL".to_string(), 9), ("US".to_string(), 7)]);
+    fn coverage_requires_exact_buckets_and_a_complete_search() {
+        let good = response(1, json!([{"key":"DE","doc_count":1}]));
+        assert!(country_totals(&good).is_some());
+        assert!(country_totals(&response(0, json!([]))).is_some());
+        for (path, value) in [
+            ("/timed_out", json!(true)),
+            ("/terminated_early", json!(true)),
+            ("/_shards/failed", json!(1)),
+            ("/aggregations/source_events/doc_count", json!(2)),
+            ("/aggregations/source_events/countries/sum_other_doc_count", json!(1)),
+            ("/aggregations/source_events/countries/doc_count_error_upper_bound", json!(-1)),
+            ("/aggregations/source_events/countries/buckets/0/doc_count", json!(null)),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert!(country_totals(&bad).is_none(), "{path}");
+        }
+        let overflow = response(u64::MAX, json!([{"key":"DE","doc_count":u64::MAX},{"key":"US","doc_count":1}]));
+        assert!(country_totals(&overflow).is_none());
+    }
+
+    #[test]
+    fn country_counts_cover_all_events_before_ip_and_city_limits() {
+        let body = aggregates::sources_body(1);
+        assert_eq!(body["query"]["bool"]["filter"], json!([{"range":{"@timestamp":{"gte":"now-10d"}}}]));
+        assert_eq!(body["query"]["bool"]["must_not"], json!([crate::es::internal_probe_exclusion()]));
+        let population = &body["aggs"]["source_events"];
+        assert_eq!(population["filter"], json!({"exists":{"field":"source.ip"}}));
+        assert_eq!(population["aggs"]["countries"]["terms"]["field"], "source.geo.country_iso_code");
+        assert_eq!(population["aggs"]["countries"]["terms"]["missing"], "-");
+        assert_eq!(population, &aggregates::sources_body(1000)["aggs"]["source_events"]);
+
+        // (address, country, city, age in hours). Include repeated addresses,
+        // country-only data, a day-two observation and missing locations.
+        let mut events: Vec<_> = (0..501).map(|i| (i % 2, if i < 500 { "NL" } else { "JP" }, Some(i), 1)).collect();
+        events.extend([(0, "DE", None, 1), (1, "NL", Some(0), 36), (1, "-", None, 3)]);
+        let mut reference = BTreeMap::new();
+        let mut points = Vec::new();
+        for (_, code, city, hours) in &events {
+            *reference.entry(*code).or_insert(0_u64) += 1;
+            if city.is_some() && *hours <= 24 {
+                points.push(point(code, 1));
+            }
+        }
+        let buckets: Vec<_> = reference.iter().map(|(key,n)| json!({"key":key,"doc_count":n})).collect();
+        let result = response(events.len() as u64, json!(buckets));
+        let listed = SourcesPage { total_unique: 2, truncated: false, rows: vec![source("a","NL",252),source("b","NL",252)] };
+        let listing = Listing { listed: &listed, matched: listed.rows.iter().collect(), points: &points, map_hours: 24, result: &result };
+        let first = summary(&listing, "", 1, 1, 1);
+        let second = summary(&listing, "", 2, 1, 1);
+        assert_eq!(first["map_points"].as_array().unwrap().len(), 500);
+        assert_eq!(first["map_window_hours"], 24);
+        assert_eq!(first["stats"]["countries"], 3);
+        assert_eq!(first["by_country"], second["by_country"]);
+        assert_eq!(first["country_coverage"], second["country_coverage"]);
+        let coverage = &first["country_coverage"];
+        assert_eq!(coverage["eligible_events"], 504);
+        assert_eq!(coverage["unknown_events"], 1);
+        assert_eq!(first["by_country"][0]["events"], 501);
+        assert_eq!(first["by_country"][1]["country"], "DE");
+        assert_eq!(first["by_country"][2]["country"], "JP");
+        let known: u64 = first["by_country"].as_array().unwrap().iter().map(|r| r["events"].as_u64().unwrap()).sum();
+        assert_eq!(known + coverage["unknown_events"].as_u64().unwrap(), events.len() as u64);
+
+        let bad = response(504, json!([]));
+        let partial = summary(&Listing { result: &bad, ..listing }, "", 1, 1, 1);
+        assert!(partial["stats"]["countries"].is_null());
+        assert_eq!(partial["country_coverage"]["complete"], false);
+        assert_eq!(partial["by_country"], json!([]));
     }
 
     #[test]
@@ -260,8 +388,9 @@ mod tests {
             rows: (0..120).map(|i| source(&format!("203.0.113.{i}"), "NL", 1_000 + i)).collect(),
         };
         let matched: Vec<&SourceRow> = listed.rows.iter().collect();
-        let points = [point("NL", 1_234_567)];
-        let answer = summary(&Listing { listed: &listed, matched, points: &points }, "", 3, 50, 20);
+        let points = [point("NL", 1)];
+        let result = response(1_234_567, json!([{"key":"NL","doc_count":1_234_567}]));
+        let answer = summary(&Listing { listed: &listed, matched, points: &points, map_hours: 48, result: &result }, "", 3, 50, 20);
         assert_eq!(answer["pages"], 3);
         assert_eq!(answer["range_text"], "101–120 of 120");
         assert_eq!(answer["offset"], 100);
