@@ -50,14 +50,17 @@ stage() {
 }
 
 case ${1:-} in
-  --stage) stage "$2" "$3"; exit 0 ;;
+  --stage)
+    stage "$2" "$3"; exit 0
+    ;;
   --record-result)
     # ExecStopPost runs even when systemd kills a hung validator. Keep a
     # timestamp across successful retries so the notifier can see the failure.
     if [[ ${SERVICE_RESULT:-success} != success ]]; then
       touch "${WINDOWS_SANDBOX_RESULTS_DIR:-/var/lib/honeypot-windows-sandbox/export}/.web-requests-failed"
     fi
-    exit 0 ;;
+    exit 0
+    ;;
 esac
 
 shopt -s nullglob
@@ -109,11 +112,20 @@ for request in "$request_dir"/*.request; do
     fi
     rm -f -- "$staged"
     case $status in
-      124|137) suffix=lookup-timeout; reason="sample lookup exceeded 8 seconds" ;;
-      66) suffix=missing-sample; reason="no cached sample or capture named by this SHA-256" ;;
+      124 | 137)
+        suffix=lookup-timeout
+        reason="sample lookup exceeded 8 seconds"
+        ;;
+      66)
+        suffix=missing-sample
+        reason="no cached sample or capture named by this SHA-256"
+        ;;
       65) reason="capture content does not match the requested SHA-256" ;;
       2) reason="invalid URL request" ;;
-      *) suffix=store-unavailable; reason="sample store unavailable, retry when storage recovers" ;;
+      *)
+        suffix=store-unavailable
+        reason="sample store unavailable, retry when storage recovers"
+        ;;
     esac
   fi
   # Publish before removing the pending marker so reconciliation never sees
