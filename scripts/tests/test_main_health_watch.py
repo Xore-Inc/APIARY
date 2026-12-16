@@ -44,10 +44,16 @@ class FakeGh:
             return json.dumps(self.runs)
         if a[0] == "api" and "/jobs?" in a[1]:
             assert "--paginate" in a and "--slurp" in a
-            return json.dumps([
-                {"jobs": [{"name": "ok", "conclusion": "success"}]},
-                {"jobs": [{"name": "Dashboard backend-service (Rust)", "conclusion": "failure"}]},
-            ])
+            return json.dumps(
+                [
+                    {"jobs": [{"name": "ok", "conclusion": "success"}]},
+                    {
+                        "jobs": [
+                            {"name": "Dashboard backend-service (Rust)", "conclusion": "failure"}
+                        ]
+                    },
+                ]
+            )
         if a[0] == "api" and "/compare/" in a[1]:
             return json.dumps(
                 {
