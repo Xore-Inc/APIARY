@@ -42,14 +42,17 @@ class FakeGh:
             return json.dumps([{"databaseId": 9}] if self.runs_for_head else [])
         if a[:2] == ["run", "list"]:
             return json.dumps(self.runs)
-        if a[:2] == ["run", "view"]:
+        if a[0] == "api" and "/jobs?" in a[1]:
+            assert "--paginate" in a and "--slurp" in a
             return json.dumps(
-                {
-                    "jobs": [
-                        {"name": "Dashboard backend-service (Rust)", "conclusion": "failure"},
-                        {"name": "ok", "conclusion": "success"},
-                    ]
-                }
+                [
+                    {"jobs": [{"name": "ok", "conclusion": "success"}]},
+                    {
+                        "jobs": [
+                            {"name": "Dashboard backend-service (Rust)", "conclusion": "failure"}
+                        ]
+                    },
+                ]
             )
         if a[0] == "api" and "/compare/" in a[1]:
             return json.dumps(
