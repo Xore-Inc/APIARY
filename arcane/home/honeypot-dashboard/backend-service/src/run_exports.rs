@@ -678,6 +678,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unscored_sandbox_exports_keep_observations_without_claiming_a_verdict() {
+        let mut doc = json!({"sandbox":{"run_status":"completed","iocs":{"dns_domains":["example.org"]}}});
+        let facts = sandbox_facts("job", &doc);
+        assert_eq!(summary(&facts)["verdict"]["level"], "unknown");
+        assert_eq!(summary(&facts)["verdict"]["score"], "no score");
+        assert_eq!(summary(&facts)["run"]["engine"], "APIARY sandbox");
+        let bundle = stix_bundle(&facts);
+        assert!(list(&bundle, "objects").iter().any(|o| o["type"] == "malware-analysis" && o["result"] == "unknown"));
+        let event = misp_event(&facts);
+        assert_eq!(event["Event"]["threat_level_id"], "4");
+        assert_eq!(event["Event"]["Attribute"][0]["value"], "example.org");
+        assert_eq!(event["Event"]["Attribute"][0]["to_ids"], false);
+        doc["sandbox"]["risk_score"] = json!(0);
+        assert_eq!(summary(&sandbox_facts("job", &doc))["verdict"]["level"], "clean");
+    }
+
+    #[test]
     fn uuid_v5_matches_rfc_4122() {
         // The DNS namespace and "python.org": Python's uuid.uuid5 answer.
         let dns = [0x6b, 0xa7, 0xb8, 0x10, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8];
