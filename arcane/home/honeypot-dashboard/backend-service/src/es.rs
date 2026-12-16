@@ -1882,3 +1882,6 @@ IQCPws04xc1KL8RkEZ9ln/VWFo7huxND8MeFLN9R5prkzw==\n\
         assert_eq!(reqwest::Certificate::from_pem_bundle(TEST_CA_PEM.as_bytes()).expect("pem").len(), 1);
     }
 }
+
+mod decision_ids;
+pub(crate) use decision_ids::exact_total;
