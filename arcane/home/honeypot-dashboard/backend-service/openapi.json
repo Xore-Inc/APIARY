@@ -14148,12 +14148,32 @@
             }
           },
           {
-            "description": "How many events to return; clamped by the handler.",
+            "description": "How many full events to return, clamped by the handler.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "table returns projected rows, exact total and pageable count.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Table page, 1 to 200, 50 rows each.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],
@@ -14291,6 +14311,15 @@
             "in": "path",
             "name": "sensor",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "summary omits event history. The default retains the latest 200 events.",
+            "in": "query",
+            "name": "view",
+            "required": false,
             "schema": {
               "type": "string"
             }
