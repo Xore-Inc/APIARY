@@ -40,20 +40,6 @@ async fn one_doc(
     one_doc_body(state, index, json!({"size": 1, "query": query})).await
 }
 
-/// The newest matching doc, for a key that several runs can share.
-async fn newest_doc(
-    state: &AppState,
-    index: &str,
-    query: Value,
-) -> Result<Json<Value>, (StatusCode, String)> {
-    one_doc_body(
-        state,
-        index,
-        json!({"size": 1, "query": query, "sort": [{"@timestamp": {"order": "desc", "unmapped_type": "date"}}]}),
-    )
-    .await
-}
-
 async fn one_doc_body(
     state: &AppState,
     index: &str,
@@ -91,25 +77,43 @@ async fn one_doc_body(
 )]
 pub async fn sandbox_run(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    verified: Option<axum::Extension<crate::trust::VerifiedActor>>,
     Path(job): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    // #4041: the payload page's Sandbox tab asks by the payload's SHA-256,
-    // and job ids (`linux-<stamp>-<sha12>`) are never 64 hex characters, so
-    // the two keys cannot collide. A sample can have several runs; the
-    // newest one answers.
+    let actor = crate::workbench_api::require_actor(&headers).ok();
+    let scope = actor
+        .as_deref()
+        .map(|name| crate::workbench_api::run_list_scope(verified.as_ref().map(|v| &v.0), name));
+    let missing = || (StatusCode::NOT_FOUND, "not found".to_owned());
     if let Some(sha) = sandbox_sha_key(&job) {
-        return newest_doc(
-            &state,
-            "sandbox-analysis-v1",
-            json!({"bool": {"should": [
-                {"term": {"file.hash.sha256": &sha}},
-                {"term": {"sandbox.sha256": &sha}}
-            ], "minimum_should_match": 1}}),
-        )
-        .await;
+        return crate::payload_sandbox::newest(&state, &sha, scope)
+            .await
+            .map_err(bad_gateway)?
+            .map(Json)
+            .ok_or_else(missing);
     }
+    let doc = sandbox_job(&state, &job).await?;
+    if let Some(id) = crate::workbench_orchestrator::named_run_id(&doc["sandbox"]) {
+        let run = crate::workbench_es::view_run_in_scope(&state.es, id, scope.ok_or_else(missing)?)
+            .await
+            .map_err(bad_gateway)?
+            .ok_or_else(missing)?;
+        if doc["file"]["hash"]["sha256"] != run.payload_sha256
+            && doc["sandbox"]["sha256"] != run.payload_sha256
+        {
+            return Err(missing());
+        }
+    }
+    Ok(doc)
+}
+
+pub(crate) async fn sandbox_job(
+    state: &AppState,
+    job: &str,
+) -> Result<Json<Value>, (StatusCode, String)> {
     one_doc(
-        &state,
+        state,
         "sandbox-analysis-v1",
         json!({"bool": {"should": [
             {"term": {"sandbox.job": job}},

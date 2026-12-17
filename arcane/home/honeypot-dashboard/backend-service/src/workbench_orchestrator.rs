@@ -149,7 +149,7 @@ const SANDBOX_FIELDS: &[(&str, result_envelope::Field)] = &[
 
 /// APIARY#4582: the workbench run a sandbox result or queue job names, if any:
 /// the top-level `run_id`, else the one in the request's options.
-fn named_run_id(value: &Value) -> Option<&str> {
+pub(crate) fn named_run_id(value: &Value) -> Option<&str> {
     [&value["run_id"], &value["run_options"]["requested"]["run_id"], &value["run_options"]["run_id"]]
         .into_iter()
         .filter_map(Value::as_str)

@@ -596,7 +596,7 @@ pub async fn render_definition_to_stored(
             if job.is_empty() {
                 return Err("scope.job does not resolve to a completed sandbox result".to_string());
             }
-            let doc = crate::detail::sandbox_run(State(state.clone()), Path(job.to_string()))
+            let doc = crate::detail::sandbox_job(state, job)
                 .await
                 .map_err(|_| "scope.job does not resolve to a completed sandbox result".to_string())?
                 .0;
@@ -618,7 +618,7 @@ pub async fn render_definition_to_stored(
             if hash.is_empty() {
                 return Err("scope.hash does not resolve to a captured payload".to_string());
             }
-            let detail = crate::payload_detail::detail(State(state.clone()), Path(hash.to_string()))
+            let detail = crate::payload_detail::detail(State(state.clone()), Default::default(), None, Path(hash.to_string()))
                 .await
                 .map_err(|_| "scope.hash does not resolve to a captured payload".to_string())?
                 .0;

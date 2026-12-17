@@ -95,6 +95,7 @@ pub mod overview_range;
 pub mod payload_bytes;
 pub mod payload_analysis;
 pub mod payload_detail;
+mod payload_sandbox;
 pub mod payload_static;
 pub mod payload_inventory;
 pub mod payload_kind;
