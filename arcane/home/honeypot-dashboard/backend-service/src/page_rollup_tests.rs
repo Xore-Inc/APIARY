@@ -28,6 +28,7 @@ use crate::{audit, config_history, es, obs, trust, AppState};
 
 #[derive(Default)]
 struct Seen {
+    preference_reads: usize,
     searches: Vec<String>,
     writes: Vec<String>,
 }
@@ -45,6 +46,12 @@ async fn answer(
     body: Bytes,
 ) -> axum::response::Response {
     let path = uri.path().to_string();
+    if path == "/dashboard-users-v1/_doc/users" {
+        stub.seen.lock().unwrap().preference_reads += 1;
+        return axum::Json(json!({"_source":{"payload":{"users":[
+            {"subject":"alice","preferences":{"timezone":"Europe/Berlin"}}
+        ]}}})).into_response();
+    }
     if path == "/geo-rollup-v1/_doc/current" && method == Method::GET {
         if let Some(doc) = stub.docs.get("geo") {
             return axum::Json(json!({"_source": doc})).into_response();
@@ -471,4 +478,38 @@ async fn source_export_matches_all_filtered_pages_including_the_second_batch() {
         assert_eq!(lines.next(), Some("ip,country,events,logins,sessions,sensors,first,last"));
         assert!(lines.map(|line| line.split(',').next().unwrap()).eq(addresses.iter().take(cap)));
     }
+}
+
+#[tokio::test]
+async fn only_overview_regions_formatting_timestamps_read_preferences() {
+    use crate::overview_page::{page, PageQuery};
+    let (state, stub) = state_with(HashMap::new(), es_answer(json!({}))).await;
+    let actor = trust::VerifiedActor {
+        subject: "alice".into(),
+        username: "alice".into(),
+        role: trust::Role::Viewer,
+    };
+    let load = |part: &str, custom: bool| {
+        let q = PageQuery {
+            part: part.into(),
+            tz: Some("Asia/Tokyo".into()),
+            from: custom.then(|| "2026-01-01T00:00:00Z".into()),
+            to: custom.then(|| "2026-01-02T00:00:00Z".into()),
+            ..Default::default()
+        };
+        page(State(state.clone()), Some(axum::Extension(actor.clone())), Query(q))
+    };
+    let reads = || stub.seen.lock().unwrap().preference_reads;
+    for part in ["activity", "origins", "vectors"] {
+        let _ = load(part, false).await.unwrap();
+        assert_eq!(reads(), 0, "{part}");
+    }
+    assert!(matches!(load("unknown", false).await, Err((StatusCode::BAD_REQUEST, _))));
+    assert_eq!(reads(), 0);
+    let head = load("head", false).await.unwrap().0;
+    assert_eq!(reads(), 1);
+    assert!(matches!(head["zone"].as_str(), Some("CET" | "CEST")));
+    let vectors = load("vectors", true).await.unwrap().0;
+    assert_eq!(reads(), 2);
+    assert!(vectors["empty_text"].as_str().unwrap().contains("01:00:00"));
 }
