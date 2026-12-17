@@ -78,8 +78,10 @@ pub const KILL_CHAIN_SANKEY: &str = "kill-chain-sankey";
 const SCHEMA: u64 = 2;
 
 /// Three cycles of the default `ROLLUP_RUN_INTERVAL_SECS` (300 s).
+pub(crate) const MAX_AGE_SECS: u64 = 900;
+
 fn max_age() -> Duration {
-    Duration::seconds(900)
+    Duration::seconds(MAX_AGE_SECS as i64)
 }
 
 /// A writer clock slightly ahead of the reader's is tolerated; a snapshot
@@ -193,15 +195,23 @@ fn complete(result: &Value) -> bool {
         && result["_shards"]["failed"].as_u64().unwrap_or(0) == 0
 }
 
+fn snapshot_age(doc: &Value, now: DateTime<Utc>) -> Option<Duration> {
+    let generated = DateTime::parse_from_rfc3339(doc["generated_at"].as_str()?).ok()?;
+    Some(now - generated.with_timezone(&Utc))
+}
+
 /// The stored answer in the shape of a `_search` response (`aggregations`
 /// and `hits.total`), or `None` when the document must not be served for
 /// `page`.
+#[cfg(test)]
 fn usable(doc: &Value, page: &Page, now: DateTime<Utc>) -> Option<Value> {
+    usable_at_age(doc, page, snapshot_age(doc, now)?)
+}
+
+fn usable_at_age(doc: &Value, page: &Page, age: Duration) -> Option<Value> {
     if doc["schema"].as_u64() != Some(SCHEMA) || doc["request"].as_str() != Some(fingerprint(page).as_str()) {
         return None;
     }
-    let generated_at = DateTime::parse_from_rfc3339(doc["generated_at"].as_str()?).ok()?.with_timezone(&Utc);
-    let age = now - generated_at;
     if age > max_age() || age < -clock_skew() {
         return None;
     }
@@ -232,14 +242,19 @@ fn matching(id: &str, indices: &[&str], body: &Value) -> Option<Page> {
 }
 
 async fn read_page(state: &AppState, page: &Page) -> Option<Value> {
-    match state.es.get_doc(INDEX, page.id).await {
-        Ok(Some(doc)) => usable(&doc, page, Utc::now()),
-        Ok(None) => None,
+    let doc = match state.es.get_doc(INDEX, page.id).await {
+        Ok(doc) => doc,
         Err(error) => {
             tracing::debug!(%error, page = page.id, "page rollup unreadable, answering live");
             None
         }
-    }
+    };
+    let age = doc.as_ref().and_then(|d| snapshot_age(d, Utc::now()));
+    let answer = doc.as_ref().zip(age).and_then(|(d, age)| usable_at_age(d, page, age));
+    state.observability.metrics.page_read(
+        page.id, age.map(|a| a.num_milliseconds()), age.is_some_and(|a| a > max_age()), answer.is_none(),
+    );
+    answer
 }
 
 /// One refresh of every page, called from `rollups::run_cycle`. A failed or
@@ -250,6 +265,7 @@ pub async fn write_cycle(state: &AppState) {
     let cycle = std::time::Instant::now();
     let mut took_total: u64 = 0;
     for page in pages() {
+        let queue_ms = cycle.elapsed().as_millis() as u64;
         let started = Utc::now();
         let clock = std::time::Instant::now();
         let answer = if page.id == SOURCES {
@@ -257,12 +273,13 @@ pub async fn write_cycle(state: &AppState) {
         } else {
             state.es.search_index(page.indices, page.body.clone()).await
         };
+        let elapsed_ms = clock.elapsed().as_millis() as i64;
         let result = match answer {
             Ok(result) if complete(&result)
                 && (page.id != SOURCES || crate::sources_list::country_totals(&result).is_some()) => result,
             Ok(result) => {
                 tracing::warn!(
-                    page = page.id,
+                    page = page.id, queue_ms, elapsed_ms, partial = true, took_ms = %result["took"],
                     timed_out = %result["timed_out"],
                     failed_shards = %result["_shards"]["failed"],
                     "page rollup: partial answer, previous snapshot kept"
@@ -270,18 +287,17 @@ pub async fn write_cycle(state: &AppState) {
                 continue;
             }
             Err(error) => {
-                tracing::warn!(%error, page = page.id, "page rollup query failed");
+                tracing::warn!(%error, page = page.id, queue_ms, elapsed_ms, "page rollup query failed");
                 continue;
             }
         };
-        let elapsed_ms = clock.elapsed().as_millis() as i64;
         let took_ms = result["took"].as_u64().unwrap_or(0);
         took_total += took_ms;
         if let Err(error) = state.es.index_doc(INDEX, page.id, document(&page, started, &result, elapsed_ms)).await {
-            tracing::warn!(%error, page = page.id, "page rollup write failed");
+            tracing::warn!(%error, page = page.id, queue_ms, elapsed_ms, took_ms, "page rollup write failed");
             continue;
         }
-        tracing::info!(page = page.id, took_ms, elapsed_ms, "page rollup written");
+        tracing::info!(page = page.id, queue_ms, took_ms, elapsed_ms, partial = false, "page rollup written");
     }
     tracing::info!(took_ms = took_total, elapsed_ms = cycle.elapsed().as_millis() as u64, "page rollup cycle done");
 }

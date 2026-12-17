@@ -317,6 +317,41 @@ flowchart TB
 | es-results-importer | root-owned result spools | `*-analysis-v1` | continuous | read-only mirror, shard-partitionable |
 | vault-worker (#2290) | `*-analysis-v1`, `llm-analysis` | markdown notes under the knowledge-vault directory (#2289) | `VAULT_POLL_INTERVAL_SECONDS`, default 900s | one note per payload/session entity, sha256-keyed filename ⇒ upsert not duplicate; checkpointed via `knowledge-vault-state-v1`, batch-run so a capture flood can't swamp the vault |
 
+### Snapshot cadence (#4685)
+
+The worker refreshes all pages serially before recent hours, geo and historical
+backfill. Each actual start anchors the next interval. The pause is at least
+10% of the interval, clamped to 1–30 seconds. A slow cycle never queues
+catch-up runs. A 650-second cycle at the 300-second default therefore leaves
+680 seconds between starts. A sufficiently slow or failed refresh can still
+expire. Readers retain the 900-second limit measured from query start.
+
+Historical work admits at most 24 missing hours, newest first. The coverage
+scan and bucket starts share a quarter of the interval, capped at 60 seconds
+and cut off 750 seconds into the cycle. An admitted hour finishes both writes.
+The limit leaves room for pruning and the pause while allowing some historical
+progress under load. Watch the worker's `history_budget_ms`, `backfilled`
+(successful pairs) and `total_ms`. Sustained zero progress warrants checking
+recent, page and geo search costs.
+
+Page refresh logs include `page`, `queue_ms` from the start of the serial
+pass, search `elapsed_ms`, Elasticsearch `took_ms` when available and
+`partial` for returned results. Partial answers never replace a good document.
+On the reader, inspect these metrics by registered page ID.
+
+- `apiary_backend_page_last_read_age_ms` records age at lookup and disappears
+  when the last read had no parseable timestamp.
+- `apiary_backend_page_expired_reads_total` counts reads beyond 900 seconds.
+- `apiary_backend_page_live_fallbacks_total` counts eligible snapshot misses
+  handed back to the caller. Parameterized requests bypassing the cache are
+  excluded. A handler can combine misses into one live search.
+
+Run `cargo test --locked cadence_tests -- --nocapture` in the backend for
+the deterministic comparison. Across 1,900 simulated reads with slow geo,
+missing history and a single failed refresh, p95 document age fell from 950
+to 490 seconds and expired reads requiring fallback from 190 to 10. Historical
+progress fell from 144 to 66 hours over the same 95 minutes.
+
 ### Map snapshot (#4688)
 
 The dashboard rollup worker replaces `geo-rollup-v1/_doc/current` with
