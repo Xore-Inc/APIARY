@@ -39,11 +39,14 @@
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::time::{Duration as Span, Instant};
 
 use crate::AppState;
 
 pub const OVERVIEW_INDEX: &str = "overview-rollup-v1";
 pub(crate) mod geo;
+#[cfg(test)]
+mod cadence_tests;
 pub const ATTACK_INDEX: &str = "attack-rollup-v1";
 
 /// The netflow leg families, matching charts.rs::traffic_sum's index
@@ -59,9 +62,7 @@ pub(crate) const FAMILY_SURICATA: &str = "suricata-netflow";
 const RETENTION_HOURS: i64 = 24 * 8;
 
 /// How many missing buckets a single cycle backfills beyond the current and
-/// previous hour it always recomputes. Bounds each tick's cost; a fresh
-/// deployment converges to full 8-day coverage within roughly a tick budget
-/// of 169 hours ÷ 24 ≈ 8 cycles (≈40 min at the default interval).
+/// previous hour it always recomputes. The elapsed budget may admit fewer.
 const BACKFILL_PER_CYCLE: usize = 24;
 
 const SENSOR_LIST_CAP: usize = 60;
@@ -572,9 +573,26 @@ async fn missing_buckets(state: &AppState, now: DateTime<Utc>) -> anyhow::Result
     Ok(missing)
 }
 
-pub async fn run_cycle(state: &AppState) -> anyhow::Result<()> {
+// Start-to-start when healthy. Rebase on each actual start, leaving
+// breathing room even after an overrun or a zero configured interval.
+fn cycle_pause(interval: Span, elapsed: Span) -> Span {
+    let floor = (interval / 10).clamp(Span::from_secs(1), Span::from_secs(30));
+    interval.saturating_sub(elapsed).max(floor)
+}
+
+// Allow some progress even on slow ticks, but reserve the last 150s
+// of the freshness window for in-flight work, pruning and the pause.
+fn history_budget(interval: Span, elapsed: Span) -> Span {
+    let deadline = crate::page_rollup::MAX_AGE_SECS - 150;
+    (interval / 4).min(Span::from_secs(60))
+        .min(Span::from_secs(deadline).saturating_sub(elapsed))
+}
+
+pub(crate) async fn run_cycle(state: &AppState, interval: Span) {
+    let started = Instant::now();
+    crate::page_rollup::write_cycle(state).await;
+    let rollups = Instant::now();
     let now = Utc::now();
-    let started = std::time::Instant::now();
     let current = hour_floor(now);
     let always: Vec<DateTime<Utc>> = vec![current - Duration::hours(1), current];
 
@@ -587,52 +605,63 @@ pub async fn run_cycle(state: &AppState) -> anyhow::Result<()> {
         }
     }
 
-    // Backfill what's absent, newest-first, bounded per cycle. Buckets whose
-    // hour + 2h <= now are only visited when genuinely missing from the
-    // index — completed-hour docs stay immutable (late events accepted as a
-    // documented loss; delete + rebuild restores them because rollups are
-    // disposable by design).
-    match missing_buckets(state, now).await {
-        Ok(missing) => {
-            for hour in missing.into_iter().take(BACKFILL_PER_CYCLE) {
-                if always.contains(&hour) {
-                    continue;
-                }
-                if let Err(error) = write_overview_bucket(state, hour).await {
-                    tracing::warn!(%error, bucket = %bucket_key(hour), "overview backfill failed");
-                }
-                if let Err(error) = write_attack_bucket(state, hour).await {
-                    tracing::warn!(%error, bucket = %bucket_key(hour), "attack backfill failed");
-                }
-            }
-        }
-        Err(error) => tracing::warn!(%error, "rollup coverage scan failed"),
-    }
-
     if let Err(error) = geo::refresh(state).await {
         tracing::warn!(%error, "geo rollup refresh failed");
     }
-    // The hour, geo and attack rollups above; the page snapshots below log
-    // their own times.
-    let rollups_ms = started.elapsed().as_millis() as u64;
-    // #3756: whole-page snapshots of the reads too slow to run per request.
-    crate::page_rollup::write_cycle(state).await;
+
+    let budget = history_budget(interval, started.elapsed());
+    let backfilled = backfill(state, now, &always, budget).await;
     prune_old_buckets(state, now).await;
     tracing::info!(
-        rollups_ms,
+        backfilled,
+        history_budget_ms = budget.as_millis() as u64,
+        rollups_ms = rollups.elapsed().as_millis() as u64,
         total_ms = started.elapsed().as_millis() as u64,
         "dashboard rollup cycle done"
     );
-    Ok(())
+}
+
+// Count the coverage scan against the budget. Finish an admitted hour:
+// interrupting it after the overview write can strand its attack slice
+// because missing_buckets uses overview coverage.
+pub(crate) async fn backfill(state: &AppState, now: DateTime<Utc>, always: &[DateTime<Utc>], budget: Span) -> usize {
+    if budget.is_zero() {
+        return 0;
+    }
+    let started = Instant::now();
+    let missing = match missing_buckets(state, now).await {
+        Ok(missing) => missing,
+        Err(error) => {
+            tracing::warn!(%error, "rollup coverage scan failed");
+            return 0;
+        }
+    };
+    let mut completed = 0;
+    for hour in missing.into_iter().filter(|h| !always.contains(h)).take(BACKFILL_PER_CYCLE) {
+        if started.elapsed() >= budget {
+            break;
+        }
+        let overview = write_overview_bucket(state, hour).await;
+        let attack = write_attack_bucket(state, hour).await;
+        if overview.is_ok() && attack.is_ok() {
+            completed += 1;
+        }
+        if let Err(error) = overview {
+            tracing::warn!(%error, bucket = %bucket_key(hour), "overview backfill failed");
+        }
+        if let Err(error) = attack {
+            tracing::warn!(%error, bucket = %bucket_key(hour), "attack backfill failed");
+        }
+    }
+    completed
 }
 
 pub async fn dashboard_rollups_loop(state: AppState) {
-    let interval_secs = env_duration_seconds("ROLLUP_RUN_INTERVAL_SECS", 300);
+    let interval = Span::from_secs(env_duration_seconds("ROLLUP_RUN_INTERVAL_SECS", 300));
     loop {
-        if let Err(error) = run_cycle(&state).await {
-            tracing::warn!(%error, "dashboard rollup cycle failed");
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+        let start = Instant::now();
+        run_cycle(&state, interval).await;
+        tokio::time::sleep(cycle_pause(interval, start.elapsed())).await;
     }
 }
 

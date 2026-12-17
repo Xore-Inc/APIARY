@@ -147,7 +147,15 @@ pub fn mint_request_id(inbound: Option<&str>) -> String {
     format!("req-{mixed:016x}")
 }
 
+#[derive(Default, Clone)]
+struct PageReads {
+    age_ms: Option<i64>,
+    expired: u64,
+    fallbacks: u64,
+}
+
 pub struct Metrics {
+    pages: Mutex<HashMap<&'static str, PageReads>>,
     /// {family,status_class} → count. One Mutex over plain counters: writes
     /// are a short critical section each and the scrape takes it once — fine
     /// at dashboard-grade traffic (#1616 caps this tier at 64 inflight).
@@ -170,6 +178,7 @@ impl Default for Metrics {
 impl Metrics {
     pub fn new() -> Self {
         Self {
+            pages: Mutex::new(HashMap::new()),
             requests: Mutex::new(HashMap::new()),
             latency_buckets: Mutex::new(HashMap::new()),
             latency_sum_ms: AtomicU64::new(0),
@@ -178,6 +187,14 @@ impl Metrics {
             geo_rejections: AtomicU64::new(0),
             geo_live_fallbacks: AtomicU64::new(0),
         }
+    }
+
+    pub(crate) fn page_read(&self, page: &'static str, age_ms: Option<i64>, expired: bool, fallback: bool) {
+        let mut pages = self.pages.lock().unwrap_or_else(|p| p.into_inner());
+        let row = pages.entry(page).or_default();
+        row.age_ms = age_ms;
+        row.expired += u64::from(expired);
+        row.fallbacks += u64::from(fallback);
     }
 
     pub fn record(&self, family: &str, status: u16, duration_ms: u64) {
@@ -204,6 +221,22 @@ impl Metrics {
     /// series so rate()/histogram_quantile() behave as documented.
     pub fn render(&self) -> String {
         let mut out = String::with_capacity(4096);
+        let pages = self.pages.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        for (metric, kind) in [("last_read_age_ms", "gauge"), ("expired_reads_total", "counter"), ("live_fallbacks_total", "counter")] {
+            let name = format!("apiary_backend_page_{metric}");
+            out.push_str(&format!("# TYPE {name} {kind}\n"));
+            for (page, row) in &pages {
+                let value = match metric {
+                    "last_read_age_ms" => match row.age_ms {
+                        Some(ms) => ms.to_string(),
+                        None => continue,
+                    },
+                    "expired_reads_total" => row.expired.to_string(),
+                    _ => row.fallbacks.to_string(),
+                };
+                out.push_str(&format!("{name}{{page=\"{page}\"}} {value}\n"));
+            }
+        }
         for (name, counter) in [
             ("report_retries", &self.report_retries),
             ("geo_rejected_publications", &self.geo_rejections),

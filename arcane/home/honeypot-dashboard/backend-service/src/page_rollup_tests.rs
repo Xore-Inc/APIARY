@@ -162,7 +162,7 @@ async fn a_recent_snapshot_answers_without_a_search_and_parses_like_live() {
     )
     .await;
     assert_eq!(
-        tcp_stack(state).await,
+        tcp_stack(state.clone()).await,
         json!([{"name": "t_snapshot", "value": 7}])
     );
     assert!(
@@ -170,6 +170,9 @@ async fn a_recent_snapshot_answers_without_a_search_and_parses_like_live() {
         "served from the snapshot: {:?}",
         searches(&stub)
     );
+
+    let metrics = state.observability.metrics.render();
+    assert!(metrics.contains(r#"apiary_backend_page_live_fallbacks_total{page="tcp-stack-clusters"} 0"#));
 
     // The same answer read live gives the same payload.
     let (state, stub) = state_with(HashMap::new(), snapshot).await;
@@ -197,11 +200,16 @@ async fn a_stale_foreign_or_missing_snapshot_falls_back_to_the_live_search() {
     ] {
         let (state, stub) = state_with(docs, stacks("t_live", 3)).await;
         assert_eq!(
-            tcp_stack(state).await,
+            tcp_stack(state.clone()).await,
             json!([{"name": "t_live", "value": 3}]),
             "{case}"
         );
         assert_eq!(searches(&stub).len(), 1, "{case}: one live search");
+        let metrics = state.observability.metrics.render();
+        let expired = u8::from(case == "stale");
+        assert!(metrics.contains(&format!(r#"apiary_backend_page_live_fallbacks_total{{page="{id}"}} 1"#)));
+        assert!(metrics.contains(&format!(r#"apiary_backend_page_expired_reads_total{{page="{id}"}} {expired}"#)));
+        assert_eq!(metrics.contains("apiary_backend_page_last_read_age_ms{"), case != "missing");
     }
 }
 
@@ -329,6 +337,30 @@ async fn the_sankey_snapshot_answers_before_the_rollup() {
         data["links"],
         json!([{"source": "Execution", "target": "Credential Access", "value": 1}])
     );
+}
+
+#[tokio::test]
+async fn page_refresh_precedes_bucket_work_and_coverage_consumes_the_budget() {
+    use crate::rollups;
+    use std::time::Duration as Span;
+
+    let (state, stub) = state_with(HashMap::new(), es_answer(json!({}))).await;
+    page_rollup::write_cycle(&state).await;
+    let pages = searches(&stub);
+    stub.seen.lock().unwrap().searches.clear();
+    rollups::run_cycle(&state, Span::ZERO).await;
+    let cycle = searches(&stub);
+    assert!(cycle.starts_with(&pages));
+    assert!(cycle.len() > pages.len());
+    assert!(!cycle.iter().any(|path| path.contains(rollups::OVERVIEW_INDEX)));
+
+    // The scan reports a completely empty index. With one nanosecond
+    // left the HTTP round trip alone exhausts the budget.
+    stub.seen.lock().unwrap().searches.clear();
+    let count = rollups::backfill(&state, Utc::now(), &[], Span::from_nanos(1)).await;
+    assert_eq!(count, 0);
+    assert_eq!(searches(&stub).len(), 1);
+    assert!(searches(&stub)[0].contains(rollups::OVERVIEW_INDEX));
 }
 
 #[tokio::test]
