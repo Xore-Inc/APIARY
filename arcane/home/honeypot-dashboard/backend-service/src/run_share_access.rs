@@ -37,6 +37,7 @@ const MAX_CLIENT: usize = 64;
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 pub struct AccessEntry {
+    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "crate::workbench_domain::nullable_stamp")]
     pub at: String,
     /// `user` (a signed-in user) or `code` (a code holder).
     pub via: String,
@@ -57,8 +58,10 @@ pub struct ShareAccess {
     pub salt: String,
     pub code_hash: String,
     pub failed_attempts: u32,
+    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "crate::workbench_domain::nullable_stamp")]
     pub locked_at: String,
     pub views: u64,
+    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "crate::workbench_domain::nullable_stamp")]
     pub last_access_at: String,
     pub entries: Vec<AccessEntry>,
 }
@@ -197,6 +200,19 @@ mod tests {
     use super::*;
 
     const NOW: &str = "2026-12-01T03:00:00Z";
+
+    #[test]
+    fn unset_access_dates_are_omitted_but_the_summary_keeps_its_strings() {
+        let access: ShareAccess = serde_json::from_value(json!({
+            "locked_at": null, "last_access_at": "", "entries": [{"at": NOW}]
+        })).unwrap();
+        let stored = serde_json::to_value(&access).unwrap();
+        for field in ["locked_at", "last_access_at"] {
+            assert!(stored.get(field).is_none());
+            assert_eq!(summary(&access)[field], "");
+        }
+        assert_eq!(stored["entries"][0]["at"], NOW);
+    }
 
     #[test]
     fn a_code_is_ten_unambiguous_characters_and_only_its_hash_is_kept() {
