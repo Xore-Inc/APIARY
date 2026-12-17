@@ -13,8 +13,10 @@
 //! Identity: an operator read, like every read the shell makes; the
 //! preferences are the verified caller's own.
 
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::OnceCell;
+use tokio::time::{timeout_at, Instant};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -149,32 +151,66 @@ async fn open_alerts(state: &AppState) -> anyhow::Result<u64> {
     Ok(answer["hits"]["total"]["value"].as_u64().unwrap_or(0))
 }
 
-type HealthCache = Mutex<Option<(Instant, Vec<Condition>)>>;
+/// Leave room for the rest of the response within the BFF's default 30 s.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(25);
 
-fn health_cache() -> &'static HealthCache {
-    static CACHE: OnceLock<HealthCache> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(None))
+/// One generation per shell route. Router clones share this slot, while a
+/// new backend (including its ES client and configuration) starts empty.
+#[derive(Clone, Default)]
+pub struct HealthCache(Arc<Mutex<Option<Arc<Reading>>>>);
+
+struct Reading {
+    deadline: Instant,
+    result: OnceCell<(Instant, Option<Vec<Condition>>)>,
 }
 
-/// The current conditions: the shared reading while it is fresh, else a new
-/// one. `None` when source health cannot be read: the dashboard failing to
-/// read its own backend is the page's to show, not a toast.
-async fn conditions(state: &AppState) -> Option<Vec<Condition>> {
-    if let Ok(cache) = health_cache().lock() {
-        if let Some((at, conditions)) = cache.as_ref() {
-            if at.elapsed() < HEALTH_TTL {
-                return Some(conditions.clone());
+impl HealthCache {
+    async fn get(
+        &self,
+        refresh: impl std::future::Future<Output = Option<Vec<Condition>>>,
+    ) -> Option<Vec<Condition>> {
+        let reading = {
+            let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            // Inspect the cell just once. Publication can race this lock.
+            // Waiters keep their generation even if the next caller retries.
+            let reuse = slot.as_ref().is_some_and(|r| match r.result.get() {
+                Some((at, Some(_))) => at.elapsed() < HEALTH_TTL,
+                Some((_, None)) => false,
+                None => Instant::now() < r.deadline,
+            });
+            if !reuse {
+                *slot = None;
             }
-        }
+            slot.get_or_insert_with(|| {
+                Arc::new(Reading {
+                    deadline: Instant::now() + HEALTH_TIMEOUT,
+                    result: OnceCell::new(),
+                })
+            })
+            .clone()
+        };
+
+        // OnceCell releases the initializer on cancellation. A waiter can
+        // take over, still bounded by the original deadline.
+        let (_, conditions) = reading
+            .result
+            .get_or_init(|| async {
+                let result = timeout_at(reading.deadline, refresh)
+                    .await
+                    .unwrap_or_else(|_| {
+                        tracing::warn!("shell summary: source health timed out");
+                        None
+                    });
+                (Instant::now(), result)
+            })
+            .await;
+        conditions.clone()
     }
+}
+
+async fn conditions(state: &AppState) -> Option<Vec<Condition>> {
     match crate::health::read_source_health(state).await {
-        Ok(health) => {
-            let conditions = conditions_from(&serde_json::to_value(&health).unwrap_or(Value::Null));
-            if let Ok(mut cache) = health_cache().lock() {
-                *cache = Some((Instant::now(), conditions.clone()));
-            }
-            Some(conditions)
-        }
+        Ok(health) => Some(conditions_from(&serde_json::to_value(&health).ok()?)),
         Err((status, error)) => {
             tracing::warn!(%status, %error, "shell summary: source health unreadable");
             None
@@ -192,10 +228,17 @@ async fn conditions(state: &AppState) -> Option<Vec<Condition>> {
     ),
     security(("serviceToken" = [])),
 )]
-pub async fn summary(State(state): State<AppState>, verified: Option<Extension<VerifiedActor>>) -> Result<Json<Value>, (StatusCode, String)> {
+pub async fn summary(
+    State(state): State<AppState>,
+    Extension(cache): Extension<HealthCache>,
+    verified: Option<Extension<VerifiedActor>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
     let subject = verified.as_ref().map(|Extension(v)| v.subject.as_str());
-    let (open, preferences, conditions) =
-        tokio::join!(open_alerts(&state), crate::preferences::caller_preferences(&state, subject), conditions(&state));
+    let (open, preferences, conditions) = tokio::join!(
+        open_alerts(&state),
+        crate::preferences::caller_preferences(&state, subject),
+        cache.get(conditions(&state))
+    );
     let open = match open {
         Ok(open) => Some(open),
         Err(error) => {
@@ -214,6 +257,74 @@ pub async fn summary(State(state): State<AppState>, verified: Option<Extension<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn expired() -> HealthCache {
+        let reading = Reading {
+            deadline: Instant::now(),
+            result: OnceCell::new_with(Some((Instant::now() - HEALTH_TTL, Some(vec![])))),
+        };
+        HealthCache(Arc::new(Mutex::new(Some(Arc::new(reading)))))
+    }
+
+    #[tokio::test]
+    async fn concurrent_expired_reads_share_success_or_failure_and_retry_only_failures() {
+        for answer in [Some(vec![]), None] {
+            let cache = expired();
+            let calls = std::cell::Cell::new(0);
+            let results = futures::future::join_all((0..25).map(|_| {
+                cache.get(async {
+                    calls.set(calls.get() + 1);
+                    tokio::task::yield_now().await;
+                    answer.clone()
+                })
+            }))
+            .await;
+            assert_eq!(calls.get(), 1);
+            assert!(results.iter().all(|result| *result == answer));
+            let next = cache
+                .get(async {
+                    calls.set(calls.get() + 1);
+                    Some(vec![])
+                })
+                .await;
+            assert_eq!(next, Some(vec![]));
+            assert_eq!(calls.get(), if answer.is_none() { 2 } else { 1 });
+        }
+    }
+
+    #[tokio::test]
+    async fn a_waiter_takes_over_when_the_reader_disconnects() {
+        let cache = HealthCache::default();
+        let mut leader = Box::pin(cache.get(std::future::pending()));
+        assert!(futures::poll!(&mut leader).is_pending());
+        let mut waiter = Box::pin(cache.get(async { Some(vec![]) }));
+        assert!(futures::poll!(&mut waiter).is_pending());
+        drop(leader);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), waiter)
+                .await
+                .unwrap(),
+            Some(vec![])
+        );
+        assert_eq!(HealthCache::default().get(async { None }).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_stalled_refresh_is_unavailable_then_can_recover() {
+        let reading = Reading {
+            deadline: Instant::now() + Duration::from_millis(50),
+            result: OnceCell::new(),
+        };
+        let cache = HealthCache(Arc::new(Mutex::new(Some(Arc::new(reading)))));
+        let stalled = cache.get(std::future::pending());
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), stalled)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(cache.get(async { Some(vec![]) }).await, Some(vec![]));
+    }
 
     #[test]
     fn a_healthy_fleet_has_no_conditions() {
