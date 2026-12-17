@@ -101,36 +101,47 @@ fn page(id: &'static str, indices: &'static [&'static str], body: Value) -> Page
     Page { id, indices, body }
 }
 
-/// Every snapshot, in the order the worker refreshes them.
+/// Keep the worker's refresh order. Only it needs the entire registry.
 fn pages() -> Vec<Page> {
-    let mut pages = vec![
-        page(SOURCES, crate::es::EVENT_INDICES, crate::sources_list::population_body()),
-        page(JA4L_FINGERPRINTS, crate::charts::JA4L_INDICES, crate::charts::ja4l_body()),
-        page(SOURCE_HEALTH, crate::es::EVENT_INDICES_AGG, crate::health::all_time_body()),
-        page(SOURCE_HEALTH_MODBUS, crate::es::MODBUS_DETAIL_INDICES, crate::health::modbus_pdu_body()),
-        page(OVERVIEW_MAIN, crate::es::EVENT_INDICES_AGG, crate::dashboard::main_body()),
-        page(OVERVIEW_BEHAVIOR, crate::es::EVENT_INDICES_AGG, crate::dashboard::behavior_body()),
-        page(OVERVIEW_KPIS_WINDOW, crate::es::EVENT_INDICES_AGG, crate::overview::live_window_body()),
-        page(OVERVIEW_KPIS, crate::es::EVENT_INDICES_AGG, crate::overview::fallback_body()),
-        page(FACETS_EVENTS, crate::es::EVENT_INDICES_AGG, crate::facets::default_facet_body()),
-        page(FACETS_EVENTS_PROVIDERS, crate::es::EVENT_INDICES_AGG, crate::facets::default_provider_body()),
-        page(FILTER_VALUES, crate::es::EVENT_INDICES_AGG, crate::aggregates::filter_values_body()),
-        page(TCP_STACK_CLUSTERS, crate::charts::TCP_STACK_INDICES, crate::charts::tcp_stack_body()),
-    ];
-    for (id, _, index, field) in crate::charts::ICS_FUNCTION_SOURCES {
-        pages.push(page(id, std::slice::from_ref(index), crate::charts::ics_function_body(field)));
-    }
-    pages.push(page(IOC_CATALOG, crate::es::EVENT_INDICES, crate::entity_details::catalog_default_body()));
-    pages.push(page(KILL_CHAIN_SANKEY, crate::es::EVENT_INDICES_AGG, crate::kill_chain::sankey_body()));
-    pages
+    [
+        SOURCES, JA4L_FINGERPRINTS, SOURCE_HEALTH, SOURCE_HEALTH_MODBUS,
+        OVERVIEW_MAIN, OVERVIEW_BEHAVIOR, OVERVIEW_KPIS_WINDOW, OVERVIEW_KPIS,
+        FACETS_EVENTS, FACETS_EVENTS_PROVIDERS, FILTER_VALUES, TCP_STACK_CLUSTERS,
+    ]
+    .into_iter()
+    .chain(crate::charts::ICS_FUNCTION_SOURCES.iter().map(|source| source.0))
+    .chain([IOC_CATALOG, KILL_CHAIN_SANKEY])
+    .map(|id| find(id).expect("registered rollup page"))
+    .collect()
 }
 
+/// Build exactly one live request. Re-evaluate the handler's body on every
+/// read so its exclusions and relative windows are also the reader's.
 fn find(id: &str) -> Option<Page> {
-    pages().into_iter().find(|page| page.id == id)
+    Some(match id {
+        SOURCES => page(SOURCES, crate::es::EVENT_INDICES, crate::sources_list::population_body()),
+        JA4L_FINGERPRINTS => page(JA4L_FINGERPRINTS, crate::charts::JA4L_INDICES, crate::charts::ja4l_body()),
+        SOURCE_HEALTH => page(SOURCE_HEALTH, crate::es::EVENT_INDICES_AGG, crate::health::all_time_body()),
+        SOURCE_HEALTH_MODBUS => page(SOURCE_HEALTH_MODBUS, crate::es::MODBUS_DETAIL_INDICES, crate::health::modbus_pdu_body()),
+        OVERVIEW_MAIN => page(OVERVIEW_MAIN, crate::es::EVENT_INDICES_AGG, crate::dashboard::main_body()),
+        OVERVIEW_BEHAVIOR => page(OVERVIEW_BEHAVIOR, crate::es::EVENT_INDICES_AGG, crate::dashboard::behavior_body()),
+        OVERVIEW_KPIS_WINDOW => page(OVERVIEW_KPIS_WINDOW, crate::es::EVENT_INDICES_AGG, crate::overview::live_window_body()),
+        OVERVIEW_KPIS => page(OVERVIEW_KPIS, crate::es::EVENT_INDICES_AGG, crate::overview::fallback_body()),
+        FACETS_EVENTS => page(FACETS_EVENTS, crate::es::EVENT_INDICES_AGG, crate::facets::default_facet_body()),
+        FACETS_EVENTS_PROVIDERS => page(FACETS_EVENTS_PROVIDERS, crate::es::EVENT_INDICES_AGG, crate::facets::default_provider_body()),
+        FILTER_VALUES => page(FILTER_VALUES, crate::es::EVENT_INDICES_AGG, crate::aggregates::filter_values_body()),
+        TCP_STACK_CLUSTERS => page(TCP_STACK_CLUSTERS, crate::charts::TCP_STACK_INDICES, crate::charts::tcp_stack_body()),
+        IOC_CATALOG => page(IOC_CATALOG, crate::es::EVENT_INDICES, crate::entity_details::catalog_default_body()),
+        KILL_CHAIN_SANKEY => page(KILL_CHAIN_SANKEY, crate::es::EVENT_INDICES_AGG, crate::kill_chain::sankey_body()),
+        _ => {
+            let (id, _, index, field) = crate::charts::ICS_FUNCTION_SOURCES.iter().find(|source| source.0 == id)?;
+            page(id, std::slice::from_ref(index), crate::charts::ics_function_body(field))
+        }
+    })
 }
 
 /// What a snapshot answers: the indices and the body, hashed. The reader
-/// computes it from its own `pages()`, so a snapshot written by a worker
+/// computes it from its own request, so a snapshot written by a worker
 /// that builds the request differently (other code, other
 /// `HONEYPOT_SELF_IPS`) is never served for this reader's request.
 fn fingerprint(page: &Page) -> String {
@@ -433,8 +444,21 @@ mod tests {
         // Every page is one parameter-free request: rebuilding it gives the
         // same fingerprint, which is what lets the reader trust the writer.
         for page in &pages {
-            assert_eq!(fingerprint(page), fingerprint(&find(page.id).unwrap()), "{}", page.id);
+            let reader = find(page.id).unwrap();
+            assert_eq!(&reader, page);
+            assert_eq!(fingerprint(page), fingerprint(&reader), "{}", page.id);
         }
+    }
+
+    #[test]
+    fn overview_lookup_rebuilds_after_an_exclusion_change() {
+        let ips = crate::dashboard::override_self_ips("192.0.2.1");
+        let writer = find(OVERVIEW_MAIN).unwrap();
+        let now = Utc::now();
+        let doc = document(&writer, now, &answer(), 1);
+        ips.set("192.0.2.2");
+        assert!(usable(&doc, &find(OVERVIEW_MAIN).unwrap(), now).is_none());
+        assert!(matching(OVERVIEW_MAIN, writer.indices, &writer.body).is_none());
     }
 
     #[test]
