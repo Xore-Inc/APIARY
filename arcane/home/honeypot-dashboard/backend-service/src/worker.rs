@@ -1485,8 +1485,6 @@ async fn read_spool_status(results_dir: &str, request_dir: &str) -> SpoolStatus 
     SpoolStatus { configured: true, stale, queued, running, failed }
 }
 
-const USERS_INDEX: &str = "dashboard-users-v1";
-const USERS_ID: &str = "users";
 const RETENTION_SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
 
 async fn retention_sweep_loop(state: AppState) {
@@ -1511,42 +1509,33 @@ async fn retention_sweep_once(state: &AppState) {
     if retention_days <= 0 {
         return;
     }
-    let mut doc = match state.es.get_doc(USERS_INDEX, USERS_ID).await {
-        Ok(Some(doc)) => doc,
-        Ok(None) => return,
-        Err(error) => {
-            tracing::warn!(%error, "retention sweep: users doc fetch failed");
+    let Some(cutoff) = chrono::Duration::try_days(retention_days)
+        .and_then(|window| chrono::Utc::now().checked_sub_signed(window))
+    else {
+        tracing::warn!("retention sweep: invalid retention window");
+        return;
+    };
+    sweep_inactive(state, cutoff).await;
+}
+
+async fn sweep_inactive(state: &AppState, cutoff: chrono::DateTime<chrono::Utc>) {
+    let removed = match crate::preferences::remove_inactive(state, cutoff).await {
+        Ok(removed) => removed,
+        Err((status, error)) => {
+            tracing::warn!(%status, %error, "retention sweep failed");
             return;
         }
     };
-    let cutoff = chrono::Utc::now() - chrono::Duration::days(retention_days);
-    let users = doc["payload"]["users"].as_array().cloned().unwrap_or_default();
-    let (removed, kept): (Vec<Value>, Vec<Value>) = users.into_iter().partition(|user| {
-        user["last_seen_at"]
-            .as_str()
-            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-            .is_some_and(|at| at.with_timezone(&chrono::Utc) < cutoff)
-    });
-    if removed.is_empty() {
-        return;
-    }
-    doc["payload"]["users"] = json!(kept);
-    doc["revision"] = json!(doc["revision"].as_u64().unwrap_or(0) + 1);
-    doc["updated"] = json!(chrono::Utc::now().to_rfc3339());
-    if let Err(error) = state.es.index_doc(USERS_INDEX, USERS_ID, doc).await {
-        tracing::warn!(%error, "retention sweep: users doc write failed");
-        return;
-    }
     let removed_count = removed.len();
-    for user in removed {
+    if removed_count == 0 {
+        return;
+    }
+    for (subject, username) in removed {
         state.audit.log(AuditEvent {
             actor_subject: "system".into(),
             actor_username: "retention".into(),
             action: "users.retention".into(),
-            fields: vec![
-                user["subject"].as_str().unwrap_or_default().to_string(),
-                user["last_username"].as_str().unwrap_or_default().to_string(),
-            ],
+            fields: vec![subject, username],
             result: "success".into(),
             ..Default::default()
         });
@@ -1795,3 +1784,6 @@ mod tests {
 
 #[cfg(test)]
 mod report_tests;
+
+#[cfg(test)]
+mod retention_tests;
