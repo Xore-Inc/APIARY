@@ -1116,7 +1116,11 @@ pub fn api_router() -> ContractRouter {
         .routes(utoipa_axum::routes!(investigate::cluster))
         .routes(utoipa_axum::routes!(health::source_health))
         // apiary-dashboard#578: the shell's one read per page.
-        .routes(utoipa_axum::routes!(shell_summary::summary))
+        .merge(
+            ContractRouter::default()
+                .routes(utoipa_axum::routes!(shell_summary::summary))
+                .layer(axum::Extension(shell_summary::HealthCache::default())),
+        )
         // #3330: the alert fan-out's own delivery outcomes. Also a field on
         // /api/v1/source-health; this route is what the Settings card
         // reads, so the operations page's one-snapshot design is not the
