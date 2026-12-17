@@ -513,3 +513,22 @@ async fn only_overview_regions_formatting_timestamps_read_preferences() {
     assert_eq!(reads(), 2);
     assert!(vectors["empty_text"].as_str().unwrap().contains("01:00:00"));
 }
+
+#[tokio::test]
+async fn sensor_summary_skips_the_history_search_but_legacy_pages_keep_it() {
+    use crate::page_compose::sensor_page;
+    use axum::Json;
+    let (state, stub) = state_with(HashMap::new(), es_answer(json!({}))).await;
+    let load = |params| sensor_page(State(state.clone()), Path("mailoney".into()), Query(params));
+    let (_, Json(summary)) = load(HashMap::from([("view".into(), "summary".into())])).await.unwrap();
+    assert!(summary.get("events").is_none());
+    assert_eq!(summary["overview"]["events"], 42);
+    let count = || searches(&stub).iter().filter(|p| *p == "/honeypot-v2-*/_search").count();
+    let shared = count();
+    let (_, Json(mut legacy)) = load(HashMap::new()).await.unwrap();
+    assert_eq!(count(), shared * 2 + 1);
+    assert_eq!(legacy["events"]["total"], 42);
+    assert!(legacy["events"].get("pageable").is_none());
+    legacy.as_object_mut().unwrap().remove("events");
+    assert_eq!(summary, legacy);
+}

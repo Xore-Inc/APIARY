@@ -401,6 +401,9 @@ pub struct SensorEvents {
     pub sensor: String,
     pub total: u64,
     pub rows: Vec<SensorEvent>,
+    /// The table is bounded by the default Elasticsearch result window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pageable: Option<u64>,
 }
 
 /// How far back the catalog looks. Wider than the per-sensor WINDOW on
@@ -460,13 +463,34 @@ pub async fn catalog(State(state): State<AppState>) -> Result<Json<SensorCatalog
     Ok(Json(SensorCatalog { window: CATALOG_WINDOW.to_string(), sensors }))
 }
 
+const TABLE_SIZE: u64 = 50;
+const TABLE_WINDOW: u64 = 10_000;
+
+/// Keep the original timestamp and the sensors' own field names. Full
+/// evidence stays on event detail and on the unprojected public read.
+fn table_fields(sensor: &str) -> Vec<&'static str> {
+    let mut fields = vec![
+        "@timestamp", "session.id", "honeypot.session", "honeypot.session_id",
+        "honeypot.src_ip", "honeypot.src_port", "honeypot.dst_port", "honeypot.port",
+        "honeypot.eventid", "honeypot.event",
+    ];
+    match sensor {
+        "mailoney" => fields.extend(["honeypot.mail_from", "honeypot.rcpt_to"]),
+        "cowrie" => fields.push("honeypot.input"),
+        _ => {}
+    }
+    fields
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/sensors/{sensor}/events",
     summary = "Recent events from one sensor.",
     params(
         ("sensor" = inline(contract::SensorName), Path, description = "Sensor name; the handler rejects an empty value or one over 128 characters."),
-        ("limit" = inline(Option<String>), Query, description = "How many events to return; clamped by the handler."),
+        ("limit" = inline(Option<String>), Query, description = "How many full events to return, clamped by the handler."),
+        ("view" = inline(Option<String>), Query, description = "table returns projected rows, exact total and pageable count."),
+        ("page" = inline(Option<u64>), Query, description = "Table page, 1 to 200, 50 rows each."),
     ),
     responses(
         (status = 200, description = "Success.", body = inline(serde_json::Value), content_type = "application/json"),
@@ -484,30 +508,24 @@ pub async fn events(
     if sensor.is_empty() || sensor.len() > 128 {
         return Err((StatusCode::BAD_REQUEST, "invalid sensor name".into()));
     }
-    let limit = params
-        .get("limit")
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(EVENT_LIMIT_DEFAULT)
-        .clamp(1, EVENT_LIMIT_MAX);
-
-    let body = json!({
-        "size": limit,
-        "track_total_hits": true,
-        "sort": [{"@timestamp": {"order": "desc"}}],
-        "query": {"bool": {
-            "filter": [
-                {"term": {"event.sensor": sensor}},
-                {"range": {"@timestamp": {"gte": WINDOW}}}
-            ],
-            "must_not": excluding_health_checks()
-        }}
-    });
+    let table = params.get("view").is_some_and(|view| view == "table");
+    let body = event_request(&sensor, &params, table)?;
     let result = state
         .es
         .search_index(&["honeypot-v2-*"], body)
         .await
         .map_err(|error| (StatusCode::BAD_GATEWAY, error.to_string()))?;
-    let hits = result["hits"]["hits"].as_array().cloned().unwrap_or_default();
+    if table && (result["timed_out"] == true
+        || result["terminated_early"] == true
+        || crate::es::shards_failed(&result) > 0
+        || !result["hits"]["hits"].is_array()
+        || !result["hits"]["total"]["value"].is_u64()
+        || result["hits"]["total"]["relation"] == "gte")
+    {
+        return Err((StatusCode::BAD_GATEWAY, "incomplete sensor history".into()));
+    }
+    let total = n(&result["hits"]["total"]["value"]);
+    let hits = result["hits"]["hits"].as_array().map(Vec::as_slice).unwrap_or_default();
     let rows = hits
         .iter()
         .map(|hit| {
@@ -525,15 +543,56 @@ pub async fn events(
                     let dst = n(&event["dst_port"]);
                     if dst > 0 { dst } else { n(&event["port"]) }
                 },
-                fields: event.clone(),
+                fields: if table {
+                    let mut fields = event.as_object().cloned().unwrap_or_default();
+                    if let Some(session) = [&event["session_id"], &event["session"], &source["session"]["id"]]
+                        .into_iter().filter_map(Value::as_str).find(|id| !id.is_empty())
+                    {
+                        fields.insert("session_id".into(), json!(session));
+                    }
+                    Value::Object(fields)
+                } else {
+                    event.clone()
+                },
             }
         })
         .collect();
     Ok(Json(SensorEvents {
         sensor,
-        total: n(&result["hits"]["total"]["value"]),
+        total,
         rows,
+        pageable: table.then_some(total.min(TABLE_WINDOW)),
     }))
+}
+
+fn event_request(sensor: &str, params: &HashMap<String, String>, table: bool) -> Result<Value, (StatusCode, String)> {
+    let limit = params
+        .get("limit")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(EVENT_LIMIT_DEFAULT)
+        .clamp(1, EVENT_LIMIT_MAX);
+
+    let mut body = json!({
+        "size": limit,
+        "track_total_hits": true,
+        "sort": [{"@timestamp": {"order": "desc"}}],
+        "query": {"bool": {
+            "filter": [
+                {"term": {"event.sensor": sensor}},
+                {"range": {"@timestamp": {"gte": WINDOW}}}
+            ],
+            "must_not": excluding_health_checks()
+        }}
+    });
+    if table {
+        let page = params.get("page").map(String::as_str).unwrap_or("1").parse::<u64>()
+            .ok().filter(|p| (1..=TABLE_WINDOW / TABLE_SIZE).contains(p))
+            .ok_or((StatusCode::BAD_REQUEST, "invalid sensor events page".into()))?;
+        body["size"] = json!(TABLE_SIZE);
+        body["from"] = json!((page - 1) * TABLE_SIZE);
+        body["_source"] = json!(table_fields(sensor));
+    }
+    Ok(body)
 }
 
 // ---------------------------------------------------------------------------
@@ -864,6 +923,28 @@ pub async fn overview(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn history_projection_is_opt_in_and_keeps_totals_and_filtering() {
+        let mut params = HashMap::from([("page".into(), "2".into())]);
+        let legacy = event_request("mailoney", &params, false).unwrap();
+        assert_eq!(legacy["size"], 200);
+        assert!(legacy.get("_source").is_none());
+        assert!(legacy.get("from").is_none());
+        let table = event_request("mailoney", &params, true).unwrap();
+        assert_eq!(table["from"], 50);
+        assert_eq!(table["size"], 50);
+        assert_eq!(table["track_total_hits"], true);
+        assert_eq!(table["query"], legacy["query"]);
+        for name in ["honeypot.session_id", "session.id", "honeypot.mail_from", "honeypot.rcpt_to"] {
+            assert!(table["_source"].as_array().unwrap().contains(&json!(name)));
+        }
+        assert!(!table_fields("cowrie").contains(&"honeypot.mail_from"));
+        for page in ["0", "201", "invalid", "18446744073709551615"] {
+            params.insert("page".into(), page.into());
+            assert_eq!(event_request("mailoney", &params, true).unwrap_err().0, StatusCode::BAD_REQUEST);
+        }
+    }
 
     // #3827: no measure may aggregate `stats` straight on the flattened
     // `honeypot.*` namespace; each one goes through its runtime field.
