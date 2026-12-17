@@ -779,6 +779,25 @@ pub(crate) fn apply_scheduled_outcome(
 
 const GENERATED_MAX_BYTES: usize = 24 << 20;
 
+fn generated_document(
+    meta: &GeneratedReportMeta,
+    pdf: Vec<u8>,
+    limit: usize,
+) -> anyhow::Result<serde_json::Value> {
+    let mut doc = serde_json::to_value(meta)?;
+    doc["pdf_base64"] = serde_json::Value::String(String::new());
+    // Standard padded base64 contains no JSON escape characters. Count the
+    // serialized envelope once, including quotes and escaped metadata.
+    let envelope = serde_json::to_vec(&doc)?.len();
+    let fits = base64::encoded_len(pdf.len(), true)
+        .and_then(|len| envelope.checked_add(len))
+        .is_some_and(|len| len <= limit);
+    anyhow::ensure!(fits, "generated report exceeds the {limit}-byte storage cap");
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, pdf);
+    doc["pdf_base64"] = serde_json::Value::String(encoded);
+    Ok(doc)
+}
+
 /// Only the worker provides an occurrence ID. A caller-supplied origin
 /// is display metadata and cannot change manual generation semantics.
 pub async fn add_generated(
@@ -796,13 +815,7 @@ pub async fn add_generated(
     if meta.origin.is_empty() {
         meta.origin = "manual".into();
     }
-    let pdf_base64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &pdf);
-    let mut doc = serde_json::to_value(&meta)?;
-    doc["pdf_base64"] = json!(pdf_base64);
-    let approx_bytes = serde_json::to_vec(&doc)?.len();
-    if approx_bytes > GENERATED_MAX_BYTES {
-        anyhow::bail!("generated report exceeds the {GENERATED_MAX_BYTES}-byte storage cap");
-    }
+    let doc = generated_document(&meta, pdf, GENERATED_MAX_BYTES)?;
     if let Some(id) = occurrence {
         match state.es.index_doc_create(GENERATED_INDEX, id, doc).await {
             Ok(()) => {}
@@ -858,6 +871,25 @@ pub async fn list_generated(state: &AppState) -> anyhow::Result<Vec<GeneratedRep
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_cap_counts_escaped_metadata_and_padded_base64_exactly() {
+        let meta = GeneratedReportMeta {
+            title: "Résumé \"Q1\"\n".into(),
+            ..Default::default()
+        };
+        for len in 1..=6 {
+            let pdf = vec![255; len];
+            let mut expected = serde_json::to_value(&meta).unwrap();
+            expected["pdf_base64"] = json!(base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD, &pdf,
+            ));
+            let exact = serde_json::to_vec(&expected).unwrap().len();
+            assert_eq!(generated_document(&meta, pdf.clone(), exact).unwrap(), expected);
+            let error = generated_document(&meta, pdf, exact - 1).unwrap_err();
+            assert!(error.to_string().contains("storage cap"));
+        }
+    }
 
     fn daily_schedule() -> ReportSchedule {
         ReportSchedule {
