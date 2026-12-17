@@ -12,6 +12,11 @@ import requests
 IMAGE = "docker.elastic.co/elasticsearch/elasticsearch:9.5.7"
 
 
+def check(condition):
+    if not condition:
+        raise AssertionError("report storage invariant failed")
+
+
 def docker(*args):
     return subprocess.check_output(["docker", *args], text=True).strip()
 
@@ -83,7 +88,7 @@ def compare(url, container):
             meta["sha256"] = base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
             # Per-report immutable ownership, default request translog durability.
             result = api("PUT", "/payload/_create/" + key, payload)
-            assert result["_shards"]["successful"] == 1
+            check(result["_shards"]["successful"] == 1)
             if interrupt:
                 return
             api("PUT", "/meta/_create/" + key, meta)
@@ -132,7 +137,7 @@ def compare(url, container):
             repo + "/sample?wait_for_completion=true",
             {"indices": indices, "include_global_state": False},
         )
-        assert result["snapshot"]["state"] == "SUCCESS"
+        check(result["snapshot"]["state"] == "SUCCESS")
         snap = docker("exec", container, "du", "-sb", directory).split()[0]
 
         def restore(repo=repo, indices=indices):
@@ -146,14 +151,14 @@ def compare(url, container):
                     "rename_replacement": "restored_$1",
                 },
             )
-            assert result["snapshot"]["shards"]["failed"] == 0
+            check(result["snapshot"]["shards"]["failed"] == 0)
 
         print(index, "index bytes", size, "snapshot bytes", snap, "restore ms", measure(restore))
-        assert download(index, "r3", "restored_") == data
+        check(download(index, "r3", "restored_") == data)
 
     for index in ("legacy", "meta"):
-        assert len(listing(index)["hits"]["hits"]) == 4
-        assert download(index, "r3") == data
+        check(len(listing(index)["hits"]["hits"]) == 4)
+        check(download(index, "r3") == data)
     for index in ("legacy", "meta"):
         fetch = [listing(index)["took"] for _ in range(9)]
         latency = [measure(lambda index=index: download(index, "r3")) for _ in range(9)]
@@ -177,7 +182,7 @@ def compare(url, container):
         return hits[-1]["sort"] if hits else None
 
     publish("lost", b"interrupted", interrupt=True)
-    assert api("GET", "/meta/_doc/lost", missing=True) is None
+    check(api("GET", "/meta/_doc/lost", missing=True) is None)
     publish("a", b"same")
     publish("b", b"same")
     api("DELETE", "/meta/_doc/a")
@@ -188,8 +193,8 @@ def compare(url, container):
         if cursor is None:
             break
     for key in ("lost", "a"):
-        assert api("GET", "/payload/_doc/" + key, missing=True) is None
-    assert download("meta", "b") == b"same"
+        check(api("GET", "/payload/_doc/" + key, missing=True) is None)
+    check(download("meta", "b") == b"same")
     for patch in ({"size_bytes": 5}, {"sha256": "bad", "size_bytes": 4}, {"sha256": None}):
         api("POST", "/meta/_update/b", {"doc": patch})
         try:
@@ -205,19 +210,17 @@ def compare(url, container):
         if i % 2:
             api("PUT", "/restored_meta/_doc/" + key, legacy)
         pdf = download("meta", key, "restored_")
-        assert pdf == download("legacy", key, "restored_")
+        check(pdf == download("legacy", key, "restored_"))
         doc = api("GET", "/restored_meta/_doc/" + key)["_source"]
         doc.pop("sha256", None)
         doc["pdf_base64"] = base64.b64encode(pdf).decode("ascii")
-        assert doc == legacy
+        check(doc == legacy)
         api("PUT", "/restored_legacy/_doc/" + key, doc)
-        assert download("legacy", key, "restored_") == pdf
+        check(download("legacy", key, "restored_") == pdf)
     print("recovery, integrity, mixed reads and rollback passed")
 
 
 if __name__ == "__main__":
-    if not __debug__:
-        raise RuntimeError("validation requires assertions")
     instance = docker(
         "run",
         "--rm",
