@@ -75,3 +75,6 @@ tcp 19800
 tcp 19880
 # phase 6 (#3593): dns-honeypot (swarm/stacks/sensor-dns-honeypot), remapped; the public port is udp 53 on the VPS
 udp 19053
+# #3593 (#3587 phase B): honeyfs-implant (swarm/stacks/honeyfs-implant), called by the
+# backend from a local Docker bridge only (the guard lets local bridges through)
+tcp 19428
