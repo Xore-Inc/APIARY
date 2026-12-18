@@ -251,6 +251,19 @@ function CloseApps {
   Get-Process OpenWith -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 3
 }
+# #4645: on Server 2025 the shell starts the "Select an app" chooser (OpenWith)
+# only once per Explorer instance. After one has been answered, opening the
+# next type that needs it starts no OpenWith at all, and nothing asks (seen
+# with .pdf then .rtf, and with .rtf then .pdf). A fresh Explorer starts it
+# again, so the shell is restarted after every answered chooser.
+function RestartShell {
+  Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
+  $until = (Get-Date).AddSeconds(30)
+  while ((Get-Date) -lt $until -and -not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 1 }
+  if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
+  Start-Sleep -Seconds 8
+  Log ("  shell restarted (explorer {0})" -f ((Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) -join ","))
+}
 function Open($f) {
   $path = Join-Path $dl $f
   Copy-Item "C:\Analysis\Inbox\$f" $path -Force
@@ -331,6 +344,7 @@ foreach ($ext in $types) {
   Log ("  result chooser_answered={0} doc_window={1} apps={2}" -f $answered, $(if ($dw) { "'" + $dw.Current.Name + "'" } else { "none" }), ((Get-Process $appProcs -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ","))
   foreach ($w in WindowsOf (PidsOf $appProcs)) { $h = [IntPtr]$w.Current.NativeWindowHandle; Log ("  window {0} class {1} at {2} inner [{3}]" -f (Describe $w), [PrimeInput]::ClassOf($h), [PrimeInput]::Box($h), [PrimeInput]::Captions($h)) }
   CloseApps
+  if ($answered) { RestartShell }
 }
 # Again, as a run would: nothing may ask anything now.
 foreach ($ext in $types) {
