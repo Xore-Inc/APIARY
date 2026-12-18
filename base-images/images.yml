@@ -82,7 +82,7 @@ images:
     name: dionaea
     tag: "0.11.0"
     upstream: dinotools/dionaea:latest
-  - dir: ollama-0.40.24
-    name: ollama
-    tag: "0.40.24"
-    upstream: ollama/ollama:0.40.24
+  - dir: eclipse-temurin-27-jdk
+    name: eclipse-temurin
+    tag: "27-jdk"
+    upstream: eclipse-temurin:27-jdk
