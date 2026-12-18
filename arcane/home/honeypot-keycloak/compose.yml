@@ -59,8 +59,8 @@ services:
     # section 7). The base-image gate (scripts/check-base-image-gate.py)
     # measures the new digest against this one on the PR that moves it.
     #
-    # 26.8.2 = 26.8 = latest on quay.io as of 2026-11-05.
-    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    # 26.8.3 = 26.8 = latest on quay.io as of 2026-12-18.
+    image: quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
     # With a digest pin there is nothing newer to fetch; `missing` keeps a
     # redeploy working while quay.io is unreachable.
     pull_policy: missing
